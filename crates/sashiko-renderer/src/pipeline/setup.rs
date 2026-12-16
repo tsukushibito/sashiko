@@ -144,6 +144,16 @@ impl<'a> SceneAssets<'a> {
         self
     }
 
+    /// Enable volumetric fog on a perspective view with single-sample depth.
+    /// Its history is independent of temporal antialiasing. Standard BLEND
+    /// materials load fog variants from the PBR shader library. Enable
+    /// `VfxPrograms::with_froxel` when using world effects.
+    #[must_use]
+    pub fn with_froxel_programs(mut self, programs: crate::passes::froxel::FroxelPrograms) -> Self {
+        self.frame_programs.froxel = Some(programs);
+        self
+    }
+
     /// Enable atmospheric composition with optional temporal reconstruction
     /// for perspective views with single-sample depth.
     pub fn with_temporal_programs(

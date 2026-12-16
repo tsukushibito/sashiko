@@ -40,11 +40,22 @@ impl<'a> Frame<'a> {
             ));
         }
         let projection = self.project_scene(scale, input.sun)?;
+        let mut input = input;
+        if let (Some(h), Some(programs)) = (self.temporal.as_mut(), self.programs.froxel.as_ref()) {
+            input.fog = Some(h.start_fog(
+                programs,
+                self.recording.graph(),
+                self.film_capture,
+                projection.camera.camera,
+                input.sun,
+                !input.lights.is_empty(),
+            )?);
+        }
         let Projection {
             camera, resolved, ..
         } = projection;
         #[cfg(feature = "vfx")]
-        let vfx = self.prepare_effects(projection, effects, input.sun)?;
+        let vfx = self.prepare_effects(projection, effects, input.sun, input.fog)?;
         #[cfg(feature = "vfx")]
         let input = {
             let mut input = input;
@@ -111,7 +122,7 @@ impl<'a> Frame<'a> {
             scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
         };
         camera.camera.pre_exposure = gain;
-        if !self.film_capture && self.temporal.is_some() {
+        if (!self.film_capture && self.temporal.is_some()) || self.programs.froxel.is_some() {
             camera.camera = camera.camera.unit_clip_depth()?;
         }
         #[cfg(feature = "vfx")]
@@ -182,6 +193,13 @@ impl<'a> Frame<'a> {
         // The film pass consumes coverage in alpha. Motion and temporal
         // reconstruction subsequently reuse alpha for exposure and depth.
 
+        if !self.film_capture
+            && !self.programs.needs_motion_pass()
+            && let Some(h) = self.temporal.as_mut()
+        {
+            h.record_view(camera.camera);
+            return Ok((images, images.color, None));
+        }
         let (hdr, velocity) = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
         {
@@ -220,6 +238,7 @@ impl<'a> Frame<'a> {
         projection: Projection,
         effects: Option<(&'f mut crate::vfx::VfxLayer, crate::core::graph::ImageView)>,
         sun: Sun,
+        fog: Option<crate::passes::froxel::FogFrame<'_>>,
     ) -> Result<Option<crate::vfx::DrawList<'f>>, GraphError>
     where
         'a: 'f,
@@ -243,8 +262,12 @@ impl<'a> Frame<'a> {
                 .vfx
                 .as_ref()
                 .ok_or_else(|| GraphError::invalid_input("VFX not prepared"))?;
-            let air = self.temporal.as_ref().and_then(|h| h.atmosphere);
-            Some(layer.world(
+            let air = self
+                .temporal
+                .as_ref()
+                .and_then(|h| h.atmosphere)
+                .filter(|_| fog.is_none());
+            let list = layer.world(
                 self.recording.graph(),
                 p,
                 atlas,
@@ -258,7 +281,12 @@ impl<'a> Frame<'a> {
                 ),
                 sun,
                 air,
-            )?)
+            )?;
+            Some(if let Some(fog) = fog {
+                list.with_fog(self.recording.graph(), p, fog)?
+            } else {
+                list
+            })
         } else {
             None
         };

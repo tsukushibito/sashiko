@@ -674,6 +674,7 @@ fn indexed(
 pub(crate) enum Bindings<'a> {
     Scene {
         programs: &'a super::scene::ScenePrograms,
+        fog: Option<(BufferHandle, ImageView)>,
         shadow_view: Option<ImageView>,
         stage: ShadowStage,
         half: Option<ImageView>,
@@ -850,6 +851,19 @@ impl<'a> Bindings<'a> {
         {
             bindings[count] = image_binding(2, 6, image);
             count += 1;
+        }
+        if let Self::Scene {
+            fog: Some((params, integrated)),
+            ..
+        } = self
+            && program.blend() == sashiko_renderer_core::program::BlendState::Alpha
+        {
+            bindings[count] = Binding {
+                group: 2,
+                ..buffer_binding(6, params, 0, crate::passes::froxel::PARAM_BYTES)
+            };
+            bindings[count + 1] = image_binding(2, 7, integrated);
+            count += 2;
         }
         graph.raster_bindings(program, &bindings[..count])
     }

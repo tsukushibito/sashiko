@@ -1,7 +1,9 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
 use crate::shader_assets::{self, ShaderFormat};
 use sashiko_renderer_core::{
-    capacity::Preparation, graph::GraphError, program::ManagedRasterProgram,
+    capacity::Preparation,
+    graph::GraphError,
+    program::{ManagedRasterProgram, RasterProgramDescriptor, ShaderImportError},
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -12,7 +14,11 @@ type ReadStage = dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync;
 
 /// Application-owned source for a selected backend. A default source produces CPU planning metadata.
 #[derive(Clone, Default)]
-pub struct PbrShaderAssets(Option<Arc<Library>>, pub(crate) usize);
+pub struct PbrShaderAssets {
+    library: Option<Arc<Library>>,
+    pub(crate) surfaces: usize,
+    pub(crate) fog: bool,
+}
 
 struct Library {
     format: ShaderFormat,
@@ -23,23 +29,23 @@ struct Library {
 #[derive(Default)]
 struct Cache {
     bytes: HashMap<String, Arc<[u8]>>,
-    programs: HashMap<(usize, usize), ManagedRasterProgram>,
+    programs: HashMap<(usize, usize, bool), ManagedRasterProgram>,
 }
 
 impl std::fmt::Debug for PbrShaderAssets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("PbrShaderAssets")
-            .field(&self.0.as_ref().map(|library| library.format))
+            .field(&self.library.as_ref().map(|library| library.format))
             .finish()
     }
 }
 impl PbrShaderAssets {
     pub(crate) fn check_character_support(&self) -> Result<(), GraphError> {
         if self
-            .0
+            .library
             .as_ref()
             .is_some_and(|lib| lib.format == ShaderFormat::Wgsl)
-            || self.1 != 0
+            || self.surfaces != 0
         {
             return Err(GraphError::invalid_input(
                 "character materials require native HDR color without auxiliary surface outputs",
@@ -48,20 +54,20 @@ impl PbrShaderAssets {
         Ok(())
     }
     pub(crate) fn set_surfaces(&mut self, count: usize) {
-        self.1 = count;
+        self.surfaces = count;
     }
     pub fn new(
         format: ShaderFormat,
         read: impl Fn(&str) -> Result<Vec<u8>, String> + Send + Sync + 'static,
     ) -> Self {
-        Self(
-            Some(Arc::new(Library {
+        Self {
+            library: Some(Arc::new(Library {
                 format,
                 read: Box::new(read),
                 cache: Default::default(),
             })),
-            0,
-        )
+            ..Default::default()
+        }
     }
     /// Open stages by their standard relative names in an application's backend directories.
     pub fn from_directory(format: ShaderFormat, root: impl AsRef<std::path::Path>) -> Self {
@@ -86,7 +92,7 @@ pub fn raster_modules(plan: &Preparation) -> BTreeSet<&'static str> {
 impl PbrShaderAssets {
     pub(crate) fn tile_culling(&self) -> Result<super::forward_plus::TileCulling, GraphError> {
         use super::forward_plus::TileCulling;
-        if self.0.is_none() {
+        if self.library.is_none() {
             return Ok(TileCulling::metadata());
         }
         let (format, bytes) = self.lighting_stage(TileCulling::MODULE)?;
@@ -96,7 +102,7 @@ impl PbrShaderAssets {
 
     pub(crate) fn lighting_stage(&self, name: &str) -> Result<(ShaderFormat, Vec<u8>), GraphError> {
         let library = self
-            .0
+            .library
             .as_ref()
             .ok_or_else(|| GraphError::invalid_input("missing PBR stage library"))?;
         Ok((
@@ -110,7 +116,7 @@ impl PbrShaderAssets {
         &self,
         program: ManagedRasterProgram,
     ) -> Result<ManagedRasterProgram, GraphError> {
-        let Some(library) = &self.0 else {
+        let Some(library) = &self.library else {
             return Ok(program);
         };
         let Some(template) = program.static_descriptor() else {
@@ -126,11 +132,14 @@ impl PbrShaderAssets {
             && !assets.fragment.starts_with("receiver_")
             && template.color_outputs.len() == 1
         {
-            self.1
+            self.surfaces
         } else {
             0
         };
-        let key = (std::ptr::from_ref(template).addr(), extra);
+        let fog = self.fog
+            && template.blend == sashiko_renderer_core::program::BlendState::Alpha
+            && assets.fragment.starts_with("pbr");
+        let key = (std::ptr::from_ref(template).addr(), extra, fog);
         let cache = || {
             library
                 .cache
@@ -157,6 +166,7 @@ impl PbrShaderAssets {
         let name = match extra {
             2 => format!("ao_{}", assets.fragment),
             3 => format!("reflect_{}", assets.fragment),
+            _ if fog => format!("froxel_{}", assets.fragment),
             _ => assets.fragment.to_owned(),
         };
         let fragment = load(&name)?;
@@ -171,23 +181,74 @@ impl PbrShaderAssets {
         .map_err(|e| {
             GraphError::invalid_input(format!("{} + {}: {e}", assets.vertex, assets.fragment))
         })?;
-        // SAFETY: Only our reviewed descriptor constructors reach this point. Both
-        // stage hashes are tied to their names, format, ABI and fixed states.
-        let resolved = unsafe {
-            if extra == 0 {
-                ManagedRasterProgram::from_trusted_template(template, shaders)
-            } else {
-                ManagedRasterProgram::from_trusted_owned_descriptor(
-                    sashiko_renderer_core::program::RasterProgramDescriptor {
-                        color_outputs: &[sashiko_renderer_core::ImageFormat::Rgba16Float; 4]
-                            [..=extra],
-                        shaders,
-                        ..*template
-                    },
-                )
+        let resolved = if fog {
+            fog_blend(RasterProgramDescriptor {
+                shaders,
+                ..*template
+            })
+        } else if extra == 0 {
+            // SAFETY: the reviewed stages match the unmodified standard template.
+            unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
+        } else {
+            // SAFETY: the AO/reflect variants only add the selected HDR outputs.
+            unsafe {
+                ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                    color_outputs: &[sashiko_renderer_core::ImageFormat::Rgba16Float; 4][..=extra],
+                    shaders,
+                    ..*template
+                })
             }
         }
         .map_err(|e| GraphError::invalid_input(e.to_string()))?;
         Ok(cache()?.programs.entry(key).or_insert(resolved).clone())
+    }
+}
+
+// Only called after verifying the corresponding froxel_pbr* fragment.
+// Append the two resources in the order used by the scene binding builder.
+fn fog_blend(
+    template: RasterProgramDescriptor<'_>,
+) -> Result<ManagedRasterProgram, ShaderImportError> {
+    use sashiko_renderer_core::program::{
+        BindingLayout, BindingType, SampledImageSamplerPair, ShaderStages,
+    };
+    let size = crate::passes::froxel::PARAM_BYTES;
+    let mut bindings = template.bindings.to_vec();
+    let mut bytes = template.binding_bytes.to_vec();
+    let mut pairs = template.sampling_pairs.to_vec();
+    bindings.extend([
+        BindingLayout {
+            group: 2,
+            binding: 6,
+            kind: BindingType::Uniform,
+            stages: ShaderStages::FRAGMENT,
+            min_size: size,
+        },
+        BindingLayout {
+            group: 2,
+            binding: 7,
+            kind: BindingType::SampledImage,
+            stages: ShaderStages::FRAGMENT,
+            min_size: 0,
+        },
+    ]);
+    bytes.extend([size, 0]);
+    pairs.push(SampledImageSamplerPair {
+        image_group: 2,
+        image_binding: 7,
+        sampler_group: 2,
+        sampler_binding: 3,
+    });
+    // SAFETY: The reviewed fragment extends the original BLEND layout
+    // with a fixed-size view uniform and a linearly sampled 2D integral.
+    // UVs address texel centres inside a single slice, using the existing
+    // environment sampler. All vertex, blend and depth state is unchanged.
+    unsafe {
+        ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+            bindings: &bindings,
+            binding_bytes: &bytes,
+            sampling_pairs: &pairs,
+            ..template
+        })
     }
 }

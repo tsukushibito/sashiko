@@ -149,6 +149,12 @@ impl LocalLightLayout {
         Ok(())
     }
 
+    // The volume kernel shares both forward light layouts. Mark the
+    // availability of conservative XY masks in the second header texel.
+    pub(crate) fn set_tiled(self, bytes: &mut [u8], tiled: bool) {
+        bytes[16..20].copy_from_slice(&f32::from(tiled).to_le_bytes());
+    }
+
     pub fn upload(self, graph: &mut Graph, bytes: &[u8]) -> Result<ImageView, GraphError> {
         let image = graph.image("local lights", self.desc)?;
         graph.upload_image("local light update", image, bytes)?;

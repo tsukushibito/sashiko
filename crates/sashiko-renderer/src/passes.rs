@@ -1,6 +1,7 @@
 //! Reusable mesh drawing and scene output declarations.
 
 pub mod bloom;
+pub mod froxel;
 pub mod output;
 pub mod pbr;
 pub mod post;

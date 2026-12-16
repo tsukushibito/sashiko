@@ -15,7 +15,11 @@ Air daylight(float mu) {
     // Rayleigh and Henyey-Greenstein, both multiplied by pi because the
     // shared scene illuminance was divided by pi on the host.
     float rayleigh = (3./16.)*(1.+mu*mu);
+#ifdef SASHIKO_FROXEL_GRID
+    float g = fog_settings.x;
+#else
     const float g = 0.83;
+#endif
     float inv = rsqrt(1.+g*g-2.*g*mu);
     float mie = 0.25*(1.-g*g)*inv*inv*inv;
     Air air;
@@ -27,7 +31,7 @@ Air daylight(float mu) {
 // Approximate two ordered layers: thin local aerosols in front of the
 // molecular column. In each layer L = source*(1-T) + background*T.
 // Use the same transfer for depth hits, the open sky and cloud radiance.
-float3 aerial(Air air, float3 background, float elevation, float distance_m, bool sky) {
+float3 aerial_residual(Air air, float3 background, float elevation, float distance_m, bool sky, float local_m) {
     if (options.z<=0) return background;
     float molecules, particles;
     if (sky) {
@@ -42,6 +46,12 @@ float3 aerial(Air air, float3 background, float elevation, float distance_m, boo
     }
     float3 beta = float3(5.80,13.56,33.13)*1.e-6;
     float3 tr = exp(-beta*(options.w*molecules));
+    // The local volume has already integrated the near aerosol column.
+    if (local_m>0.) particles = max(0.,particles-columnLength(local_m,local_m*elevation,options.z));
     float tm = exp(-aerosol.w*particles);
     return lerp(air.mist,lerp(air.molecular,background,tr),tm);
+}
+
+float3 aerial(Air air, float3 background, float elevation, float distance_m, bool sky) {
+    return aerial_residual(air,background,elevation,distance_m,sky,0.);
 }

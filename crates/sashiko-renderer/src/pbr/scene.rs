@@ -737,6 +737,11 @@ impl PreparedScene {
                 .encode_slots(self.config.extent, frame.lights, &mut state.bytes, |i| {
                     frame.rect_target.map_or(i, |t| t.slot(i))
                 })?;
+            if frame.fog.is_some() {
+                state
+                    .layout
+                    .set_tiled(&mut state.bytes, state.mask.is_some());
+            }
         }
         let transform_end = self.check_frame(graph, &frame)?;
         let camera = match frame.camera_target {
@@ -809,6 +814,7 @@ impl PreparedScene {
         extended[..lighting.len()].copy_from_slice(&lighting);
         let mut count = lighting.len();
         let mut programs = &self.programs;
+        let mut fog_mask = None;
         let mut point_lights = None;
         let mut tiled_light_source = None;
         if !frame.lights.is_empty() {
@@ -818,6 +824,7 @@ impl PreparedScene {
                 let target = graph.image("tile light masks", *desc)?;
                 let tiles = graph.image_view(target, 0, 0)?;
                 crate::pbr_forward_plus::append_culling(program, graph, camera, view, tiles)?;
+                fog_mask = Some(tiles);
                 tiled_light_source = Some((view, state.layout.image_desc()));
                 Some(tiles)
             } else {
@@ -831,6 +838,7 @@ impl PreparedScene {
             point_lights = Some((view, atlas.unwrap_or(view)));
         }
         let mut opaque_bindings = Bindings::Scene {
+            fog: None,
             programs,
             stage: if frame.view.shadow_view.is_some() {
                 ShadowStage::Full
@@ -849,6 +857,10 @@ impl PreparedScene {
         };
         // All forward surfaces need full lighting, including in Deferred views.
         let forward_bindings = Bindings::Scene {
+            fog: match frame.fog {
+                Some(fog) => Some((fog.params, graph.image_view(fog.integrated, 0, 0)?)),
+                None => None,
+            },
             programs,
             stage: ShadowStage::Off,
             half: None,
@@ -967,6 +979,14 @@ impl PreparedScene {
                 camera,
                 lighting,
                 local_lights: point_lights,
+                fog: frame.fog.map(|fog| crate::passes::froxel::Lighting {
+                    frame: fog,
+                    camera,
+                    shadows: shadow_views,
+                    irradiance: frame.view.environment().irradiance,
+                    lights: point_lights.map(|(v, _)| v),
+                    mask: fog_mask,
+                }),
                 has_transparency: !frame.transparent.is_empty()
                     || frame.forward_draws.is_some_and(|draws| draws.has_blend()),
                 forward_draws: frame.forward_draws,
@@ -1342,6 +1362,7 @@ impl DepthBatch<'_> {
 }
 
 pub(crate) struct RasterScene<'a> {
+    pub(crate) fog: Option<crate::passes::froxel::Lighting<'a>>,
     pub(crate) prepass: Option<DepthBatch<'a>>,
     characters: Option<CharacterBatch<'a>>,
     pub(crate) camera: BufferHandle,

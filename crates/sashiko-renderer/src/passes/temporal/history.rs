@@ -46,6 +46,7 @@ impl Default for Pose {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) fog: Option<Box<crate::passes::froxel::History>>,
     pub(crate) atmosphere: Option<Atmosphere>,
     pub(crate) reactive: Option<ImageHandle>,
     clouds: Option<(CloudLayer, [f32; 2])>,
@@ -76,6 +77,9 @@ impl History {
     }
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.geometry.begin();
+        if let Some(f) = &mut self.fog {
+            f.begin();
+        }
         self.jitter = None;
         self.atmosphere = None;
         self.reactive = None;
@@ -95,6 +99,9 @@ impl History {
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         self.cut();
         self.geometry.close(rt)?;
+        if let Some(f) = &mut self.fog {
+            f.close(rt)?;
+        }
         for slot in self
             .images
             .iter_mut()
@@ -109,6 +116,9 @@ impl History {
         Ok(())
     }
     pub(crate) fn accept(&mut self, submission: &FrameSubmission) -> PipelineResult<()> {
+        if let Some(f) = &mut self.fog {
+            f.accept(submission, self.pending.is_some())?;
+        }
         if let Some((image, view)) = self.pending.take() {
             self.geometry.accept(submission)?;
             if let Some(image) = image {
@@ -189,6 +199,58 @@ impl History {
         self.current.len = pose.len();
         Ok(())
     }
+    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 8] {
+        let mut data = [[0.; 4]; 8];
+        let [ex, ey, ez] = view.eye();
+        if let Some(air) = self.atmosphere {
+            let (aerosols, profile) = air.coefficients(ey);
+            data[0] = aerosols;
+            data[1][2..].copy_from_slice(&profile);
+        }
+        if self.atmosphere.is_some() || self.clouds.is_some() || self.fog.is_some() {
+            // Share the scene's calibrated sunlight. Phase functions in the
+            // shader include a factor of pi to match this Lambertian scale.
+            let scale = view.pre_exposure / std::f32::consts::PI;
+            let [r, g, b] = sun.rgb_lux().map(|v| (v * scale).min(65504.));
+            let [sx, sy, sz] = sun.direction();
+            data[3] = [sx, sy, sz, 0.];
+            data[4] = [r, g, b, 0.];
+            let illumination = Atmosphere::daylight(data[1][3], sy, [r, g, b]);
+            data[6..].copy_from_slice(&illumination);
+        }
+        data[5] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
+        if let Some((layer, [x, z])) = self.clouds {
+            data[2] = layer.0;
+            data[3][3] = x;
+            data[4][3] = z;
+        }
+        data
+    }
+
+    pub(crate) fn start_fog<'a>(
+        &mut self,
+        programs: &'a crate::passes::froxel::FroxelPrograms,
+        g: &mut Graph,
+        snapshot: bool,
+        view: ViewInput,
+        sun: Sun,
+        has_lights: bool,
+    ) -> Result<crate::passes::froxel::FogFrame<'a>, GraphError> {
+        let params = crate::passes::froxel::FogView {
+            inverse_clip: inverse(view.clip_from_world())?,
+            sky: self.sky_constants(view, sun),
+            previous: self.view,
+            exposure: view.pre_exposure,
+            has_lights,
+            temporal_aa: self.jitter.is_some(),
+            snapshot,
+        };
+        self.fog
+            .as_mut()
+            .ok_or_else(|| GraphError::invalid_input("missing froxel view"))?
+            .start(g, programs, params)
+    }
+
     fn constants(&self, view: ViewInput, sun: Sun) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
         data[..4].copy_from_slice(&inverse(view.clip_from_world())?);
@@ -220,31 +282,23 @@ impl History {
                 }
             }
         }
-        let [ex, ey, ez] = view.eye();
-        if let Some(air) = self.atmosphere {
-            let (aerosols, profile) = air.coefficients(ey);
-            data[8] = aerosols;
-            data[9][2..].copy_from_slice(&profile);
-        }
-        if self.atmosphere.is_some() || self.clouds.is_some() {
-            // Share the scene's calibrated sunlight. Phase functions in the
-            // shader include a factor of pi to match this Lambertian scale.
-            let scale = view.pre_exposure / std::f32::consts::PI;
-            let [r, g, b] = sun.rgb_lux().map(|v| (v * scale).min(65504.));
-            let [sx, sy, sz] = sun.direction();
-            data[CLOUDS + 1] = [sx, sy, sz, 0.];
-            data[CLOUDS + 2] = [r, g, b, 0.];
-            let illumination = Atmosphere::daylight(data[9][3], sy, [r, g, b]);
-            data[CLOUDS + 4..].copy_from_slice(&illumination);
-        }
-        data[CLOUDS + 3] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
-        if let Some((layer, [x, z])) = self.clouds {
-            data[CLOUDS] = layer.0;
-            data[CLOUDS + 1][3] = x;
-            data[CLOUDS + 2][3] = z;
+        if self.fog.is_none() {
+            let sky = self.sky_constants(view, sun);
+            data[8] = sky[0];
+            data[9][2..].copy_from_slice(&sky[1][2..]);
+            data[CLOUDS..].copy_from_slice(&sky[2..]);
+        } else {
+            // The atmosphere was composited before transparent surfaces.
+            // Motion still needs the current eye for rotation-only sky rays.
+            data[CLOUDS + 3][..3].copy_from_slice(&view.eye());
         }
         Ok(data)
     }
+    /// Advance only the view when the frame did not require motion vectors.
+    pub(crate) fn record_view(&mut self, view: ViewInput) {
+        self.pending = Some((None, view));
+    }
+
     pub(crate) fn record(
         &mut self,
         programs: &TemporalPrograms,
@@ -308,7 +362,7 @@ impl History {
             world.motion(g, previous, depth, velocity)?;
         }
         let Some(resolve) = &programs.resolve else {
-            self.pending = Some((None, view));
+            self.record_view(view);
             return Ok((scene, velocity));
         };
         let sample = self

@@ -354,6 +354,7 @@ impl<'a> ReflectionProbeInput<'a> {
 /// Borrow the same object list for any number of cameras.
 #[derive(Clone, Copy)]
 pub struct SceneInput<'a> {
+    pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
     #[cfg(feature = "vfx")]
@@ -383,6 +384,7 @@ impl<'a> SceneInput<'a> {
     pub fn new(meshes: &'a Meshes, materials: &'a Materials, objects: &'a [RenderObject]) -> Self {
         Self {
             ddgi: None,
+            fog: None,
             world: None,
             post: None,
             #[cfg(feature = "vfx")]

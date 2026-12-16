@@ -200,6 +200,11 @@ float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float3
                     saturate(1.0 + (depth_to_wall - distance) / fade);
                 weight *= min(visibility.x, min(visibility.y, visibility.z));
                 uint at_key = p + 2u + coefficients * key;
+#ifdef FROXEL_INDIRECT
+                // Isotropic volume lighting uses the spherical mean (L0),
+                // with the same visibility, relocation and time keys.
+                float3 sh = probe_coefficient(at_key,coefficients,mix,dims);
+#else
                 float3 sh = 0.0;
                 [unroll] for (uint k = 0u; k < 4u; ++k) {
                     sh += probe_coefficient(at_key + k, coefficients, mix, dims) * float4(1.0, n)[k];
@@ -213,6 +218,7 @@ float3 sample_probe_volume(uint2 dims, float4 bounds, float3 f, float3 n, float3
                         sh += probe_coefficient(at_key + 4u + k, coefficients, mix, dims) * quadratic[k];
                     }
                 }
+#endif
                 sum += sh * weight;
                 weights += weight;
             }

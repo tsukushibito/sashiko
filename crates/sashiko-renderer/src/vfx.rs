@@ -30,6 +30,7 @@ pub struct VfxPrograms {
     reset: ManagedProgram,
     sim: ManagedProgram,
     world: [ManagedRasterProgram; 2],
+    fog: Option<[ManagedRasterProgram; 2]>,
     screen: [ManagedRasterProgram; 2],
     world_pages: usize,
     overlay_pages: Vec<usize>,
@@ -45,6 +46,14 @@ fn pages(c: VfxCapacity) -> usize {
 
 impl VfxPrograms {
     pub fn reserve(&self, p: &mut Preparation, samples: SampleCount) -> Result<(), GraphError> {
+        self.reserve_for_view(p, samples, false)
+    }
+    pub(crate) fn reserve_for_view(
+        &self,
+        p: &mut Preparation,
+        samples: SampleCount,
+        fog: bool,
+    ) -> Result<(), GraphError> {
         if self.world_pages > 0 && samples != SampleCount::X1 {
             return Err(GraphError::invalid_input(
                 "world VFX needs single sample depth",
@@ -92,6 +101,13 @@ impl VfxPrograms {
                     pass.indirect_batches(&pair[0], n)
                 })?;
             }
+            let pair = if !screen && fog {
+                self.fog.as_ref().ok_or_else(|| {
+                    GraphError::invalid_input("enable VfxPrograms::with_froxel for world effects")
+                })?
+            } else {
+                pair
+            };
             p.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
                 pass.attachment()?;
                 pass.indirect_batches(&pair[0], n * if screen { 2 } else { 4 })?;
@@ -216,7 +232,7 @@ struct Page {
     args: [IndexedIndirectArgs; BINS],
     mask: u8,
     // Set only for this graph checkout, after the view depth is known.
-    bindings: [std::cell::Cell<Option<RasterBindings>>; 2],
+    bindings: [std::cell::Cell<Option<RasterBindings>>; 3],
 }
 /// Per-world CPU workspaces are allocated once. Graph handles are overwritten
 /// on every checkout, never carried across submissions.
@@ -285,6 +301,7 @@ fn image(binding: u32, view: ImageView) -> Binding {
 pub(crate) struct DrawList<'a> {
     pages: &'a [Page],
     programs: &'a [ManagedRasterProgram; 2],
+    fog: Option<(&'a [ManagedRasterProgram; 2], BufferHandle, ImageView)>,
     atlas: ImageView,
     decals: bool,
     sprites: bool,
@@ -426,6 +443,7 @@ impl VfxLayer {
         }
         Ok(DrawList {
             pages: &self.chunks,
+            fog: None,
             programs: if screen {
                 &programs.screen
             } else {
@@ -438,7 +456,29 @@ impl VfxLayer {
     }
 }
 
-impl DrawList<'_> {
+enum Layer {
+    World,
+    Decals,
+    Screen,
+}
+
+impl<'a> DrawList<'a> {
+    pub(crate) fn with_fog(
+        mut self,
+        g: &Graph,
+        programs: &'a VfxPrograms,
+        fog: crate::passes::froxel::FogFrame<'_>,
+    ) -> Result<Self, GraphError> {
+        self.fog = Some((
+            programs
+                .fog
+                .as_ref()
+                .ok_or_else(|| GraphError::invalid_input("missing volumetric VFX"))?,
+            fog.params,
+            g.image_view(fog.integrated, 0, 0)?,
+        ));
+        Ok(self)
+    }
     pub(crate) fn decals(self) -> Option<Self> {
         self.decals.then_some(self)
     }
@@ -451,7 +491,7 @@ impl DrawList<'_> {
         hdr: ImageHandle,
         depth: ImageHandle,
     ) -> Result<(), GraphError> {
-        self.draw(g, hdr, Some(depth), 5..6, None)
+        self.draw(g, hdr, Some(depth), Layer::Decals, None)
     }
     pub(crate) fn compose(
         self,
@@ -459,7 +499,7 @@ impl DrawList<'_> {
         hdr: ImageHandle,
         depth: ImageHandle,
     ) -> Result<(), GraphError> {
-        self.draw(g, hdr, Some(depth), 0..5, None)
+        self.draw(g, hdr, Some(depth), Layer::World, None)
     }
     pub(crate) fn screen(
         self,
@@ -467,22 +507,37 @@ impl DrawList<'_> {
         hdr: ImageHandle,
         clip: Option<RasterRect>,
     ) -> Result<(), GraphError> {
-        self.draw(g, hdr, None, 0..6, clip)
+        self.draw(g, hdr, None, Layer::Screen, clip)
     }
     fn draw(
         self,
         g: &mut Graph,
         target: ImageHandle,
         depth: Option<ImageHandle>,
-        bins: std::ops::Range<usize>,
+        layer: Layer,
         clip: Option<RasterRect>,
     ) -> Result<(), GraphError> {
         let view = g.image_view(target, 0, 0)?;
         let depth = depth.map(|d| g.image_view(d, 0, 0)).transpose()?;
+        let bins = match layer {
+            Layer::World => 0..5,
+            Layer::Decals => 5..6,
+            Layer::Screen => 0..6,
+        };
         let mask = bins.clone().fold(0u8, |m, b| m | (1 << b));
         if !self.pages.iter().any(|page| page.mask & mask != 0) {
             return Ok(());
         }
+        // A decal cannot sample the integral that it helps produce.
+        let fog = self.fog.filter(|_| matches!(layer, Layer::World));
+        let programs = fog.map_or(self.programs, |(p, _, _)| p);
+        let key = |kind: usize| {
+            if matches!(layer, Layer::Decals) && self.fog.is_some() {
+                2
+            } else {
+                kind
+            }
+        };
         for page in self.pages {
             let slots = [
                 buffer(0, page.camera, CAMERA),
@@ -490,13 +545,26 @@ impl DrawList<'_> {
                 buffer(2, page.list, LIST),
                 image(3, self.atlas),
                 image(4, depth.unwrap_or(self.atlas)),
+                buffer(
+                    5,
+                    fog.map_or(page.camera, |(_, u, _)| u),
+                    crate::passes::froxel::PARAM_BYTES,
+                ),
+                image(6, fog.map_or(self.atlas, |(_, _, v)| v)),
+                Binding {
+                    group: 0,
+                    binding: 7,
+                    resource: BindingResource::Sampler(
+                        crate::core::program::SamplerDescriptor::LinearClamp,
+                    ),
+                },
             ];
             for (kind, bits) in [0b10_1111, 0b01_0000].into_iter().enumerate() {
-                if page.mask & mask & bits != 0 && page.bindings[kind].get().is_none() {
-                    let program = &self.programs[kind];
+                if page.mask & mask & bits != 0 && page.bindings[key(kind)].get().is_none() {
+                    let program = &programs[kind];
                     let bindings =
                         g.raster_bindings(program, &slots[..program.bindings().len()])?;
-                    page.bindings[kind].set(Some(bindings));
+                    page.bindings[key(kind)].set(Some(bindings));
                 }
             }
         }
@@ -520,9 +588,9 @@ impl DrawList<'_> {
                     let kind = usize::from(bin == 4);
                     for page in self.pages.iter().filter(|p| p.mask & (1 << bin) != 0) {
                         pass.draw_indirect(
-                            &self.programs[kind],
+                            &programs[kind],
                             page.args[bin],
-                            page.bindings[kind].get(),
+                            page.bindings[key(kind)].get(),
                             RasterConstants::default(),
                         )?;
                     }
@@ -558,8 +626,8 @@ impl VfxLayer {
         }
         let cam = camera(view, view, target.extent, Sun::OFF, None)?;
         let d = self.record(g, programs, target.atlas, cam, programs.world_pages)?;
-        d.draw(g, target.color, Some(depth), 5..6, target.clip)?;
-        d.draw(g, target.color, Some(depth), 0..5, target.clip)
+        d.draw(g, target.color, Some(depth), Layer::Decals, target.clip)?;
+        d.draw(g, target.color, Some(depth), Layer::World, target.clip)
     }
     /// Host pass in logical pixels. The scissor remains in target pixels.
     pub fn draw_screen(

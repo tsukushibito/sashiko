@@ -126,6 +126,7 @@ impl SceneShadows {
         bounds: Bounds,
         settings: ShadowSettings,
         cache: Option<CacheTargets<'_>>,
+        fog: Option<crate::passes::froxel::FogFrame<'_>>,
         order: Option<impl Iterator<Item = usize>>,
     ) -> Result<VirtualSun, GraphError> {
         let camera = super::camera_matrix(graph, view)?;
@@ -144,6 +145,9 @@ impl SceneShadows {
         let requests = self
             .programs
             .request_pages(graph, depth, view, sun, bounds, settings)?;
+        if let Some(fog) = fog {
+            fog.request_pages(graph, depth, requests)?;
+        }
         let previous = cache.filter(|c| c.reuse).map(|c| c.owners);
         let pages = self.programs.assign_pages(graph, requests, previous)?;
         let atlas = if let Some(cache) = cache {

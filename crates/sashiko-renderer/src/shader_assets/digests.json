@@ -369,6 +369,76 @@
     "ac848f6b40b3519abf2e946d1d28e9ac027863cdadadc4a4fa6852aaa67bb48e",
     "ce9770dd33a3b00e094cffdb89ce8b9fa6630faf076e16d273452724210e496b"
   ],
+  "froxel_budget.comp": [
+    "2898e1002073e20b4a693bdd348b832bd758df1893b777a2d2e7538d385bbea3",
+    "ba1489c0ee8a50e1ff37b3b2e415484d2ba252d689f9eb44835e32a1a5391bd8",
+    null
+  ],
+  "froxel_composite.comp": [
+    "56bbfa562a32ab66eddbc6a81e63405a3b44f1b8d572c0ed6f675e7ee775a9b2",
+    "22f4e50ebcafc3860e662cc00083d3cb20c9e3320fcc69ce419f02aa92a8a0da",
+    null
+  ],
+  "froxel_demand.comp": [
+    "c2ed7a04ab616e9e6b12c4f72b5b95f1129ad3ddee250648c28360244d3cecdd",
+    "0704ff44140f72085553ded893fc264da813e2b509f6473a6edcecba57b6d94f",
+    null
+  ],
+  "froxel_depth.comp": [
+    "2f86deb72f80a0af186a886a16c99e5269ceff1f4f7351e8a59cefd12d61265e",
+    "c346b1f81513f7ad84a15850216171f9f8b073537a0be8beb2a6129d9fb89fb1",
+    null
+  ],
+  "froxel_inject.comp": [
+    "95e856ed2be2e8f95225e82071b4fddf85f538e267926e18bc38c4ead1f4966b",
+    "643528663b97d332dc362f0fe06b520260d2520fce972127dee4ebba787d27e8",
+    null
+  ],
+  "froxel_integrate.comp": [
+    "5b1f5ac314870fef91187e54f77ca96a6e01462c7fec3ddfac2385e4b58ce7bf",
+    "845ef293db5dfb0c62eb5093f576871f32ce3b1626207ac7ea2da27511296eaa",
+    null
+  ],
+  "froxel_pbr.frag": [
+    "12a7003b39df96cfc317dec5f9696b5d58a82771552160026733ddb2b3925f5e",
+    "b05d34002729112a580961a10c644906a6c1175d2c879b3a9c067cfd5945bf30",
+    null
+  ],
+  "froxel_pbr_all_lights.frag": [
+    "7b56693d351dc9f826edc6203008e39535516ab872dfaca46749249d03fdba31",
+    "6a29d3db15b0cd5ccd7027c45c893e47d29200043b2e77bac94a8fc56a5687e6",
+    null
+  ],
+  "froxel_pbr_all_lights_transformed.frag": [
+    "7bdb903602274d3209ecad839a4de23e334a42bfef56ff86eea0c2e1af94179a",
+    "5eab6e18c1985d87c0b32118873e69ea6716fbeedabdd18bd536b5266e879cb6",
+    null
+  ],
+  "froxel_pbr_forward_plus.frag": [
+    "d879c1dd83a7bfecb70c699076c0e6c3f2bfc1954de04d478b4da8ff7679d1a9",
+    "b8896df1d120ffe497a84266e7166d424c5ea55302dc98066555e59c08d9aa9b",
+    null
+  ],
+  "froxel_pbr_forward_plus_transformed.frag": [
+    "b8cf2dfbac8ace3bdc82d8f4ce76feebe47b043e9ddd89ea083080d60f1207de",
+    "77f56cf5cbae1aaa5b74beca78fde7cb59fbc8365bfdb7c12ec5c1e0f7ffabc7",
+    null
+  ],
+  "froxel_pbr_transformed.frag": [
+    "96066719de85d9ad2d8a5d2d944550b1be9c883d68b7b43d0860674738008438",
+    "23726f90f5683c41fb05deb08479231a5cfb1a18b8101ffdbe8d220774a7ac5a",
+    null
+  ],
+  "froxel_vfx.frag": [
+    "8088342d7def588ae797d0fc82ec18a7d422c47f86cefa62fd94addcf30ff56e",
+    "2721260a78bd7818b652847b9de42b98af3b91dc79e558d2f6175e0237b08518",
+    null
+  ],
+  "froxel_vfx_additive.frag": [
+    "b74ab68881fd237298de6b62f65b892adffbcd2937691219b3a430b6e29db8c1",
+    "fec685ca67618f0f65603a2eb261ce3fc7ac3eb5a68c2f2ea6fd8c30868402df",
+    null
+  ],
   "frustum_visibility.comp": [
     "f935ef99008ae8ffde76bab956ae093a4cb5de1530f5676e6055d61686cf9c85",
     "992a408d628572fdd46f200f88d19c278c61538d3f20ae14b751fbf714d716df",
@@ -905,7 +975,7 @@
     "4d5a6dbe489298ea81958ed3f5c30037a8cb968f32d28e7c3c75bdecd91d9cd3"
   ],
   "temporal_motion.comp": [
-    "7b7e855c02fe65aec6b6c799ff26bd1db54984e200ee0db6e2ad9005dae8dec0",
+    "9b9e355de45479ba3fe33c86e205339d673e5d16e0613a3c1966ee025e1d0c3b",
     "27ceb00f24f23c24b1dc3af3835d698eff34528b300260e0504be06f29ea875e",
     "8df7e6d7d83143e468f5e07c3e29c1b0d10f7fcdedfc1df6eafb31ec708e2778"
   ],

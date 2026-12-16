@@ -48,6 +48,8 @@ pub mod ui;
 #[cfg(feature = "rendering")]
 pub mod view;
 #[cfg(feature = "rendering")]
+pub use sashiko_renderer::passes::froxel;
+#[cfg(feature = "rendering")]
 pub use sashiko_renderer::passes::post as post_process;
 #[cfg(feature = "rendering")]
 pub use sashiko_renderer::world;

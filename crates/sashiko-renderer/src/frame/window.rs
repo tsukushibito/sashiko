@@ -208,10 +208,7 @@ impl WindowRenderer {
                     .as_ref()
                     .map(|_| crate::world::State::new())
                     .transpose()?,
-                temporal: frame_programs
-                    .temporal
-                    .as_ref()
-                    .map(crate::passes::temporal::History::prepared),
+                temporal: frame_programs.history(camera.extent)?,
                 programs: frame_programs,
                 drawing,
                 eye,

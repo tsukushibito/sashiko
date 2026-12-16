@@ -763,6 +763,7 @@ impl StandardPipeline {
         )?;
         frame.world = scene.and_then(|s| s.world);
         frame.post = scene.and_then(|s| s.post);
+        frame.fog = scene.and_then(|s| s.fog);
         #[cfg(feature = "vfx")]
         {
             frame.decals = scene.and_then(|s| s.decals);
@@ -779,6 +780,7 @@ impl StandardPipeline {
                     bounds,
                     settings,
                     virtual_cache,
+                    frame.fog,
                     self.sort_shadows
                         .then(|| self.shadow_order.iter().map(|k| k.slot)),
                 )?,

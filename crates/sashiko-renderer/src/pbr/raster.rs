@@ -71,6 +71,7 @@ pub fn add_scene_passes(
         None,
         None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         None,
+        None,
         #[cfg(feature = "vfx")]
         None,
     )
@@ -90,6 +91,7 @@ pub(crate) fn add_forward_passes(
     post: Option<crate::passes::post::PostProcessFrame<'_>>,
     extra: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     world: Option<crate::world::Draw<'_>>,
+    fog: Option<crate::passes::froxel::Lighting<'_>>,
     #[cfg(feature = "vfx")] decals: Option<crate::vfx::DrawList<'_>>,
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
     let color_desc = ImageDesc::rgba16_float(width, height);
@@ -188,6 +190,13 @@ pub(crate) fn add_forward_passes(
     if let Some(layer) = world {
         layer.record(graph, hdr, depth)?;
     }
+    let hdr = if let Some(fog) = fog {
+        let hdr = fog.apply(graph, hdr, depth)?;
+        load_color.view = graph.image_view(hdr, 0, 0)?;
+        hdr
+    } else {
+        hdr
+    };
     if has_transparency {
         let store = if resolve.is_some() {
             StoreOp::Discard

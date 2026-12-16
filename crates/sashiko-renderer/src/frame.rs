@@ -184,6 +184,7 @@ pub(crate) struct FramePrograms {
     pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
     pub(crate) world: Option<crate::world::WorldPrograms>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
+    pub(crate) froxel: Option<crate::passes::froxel::FroxelPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: FrameCanvas,
     pub(crate) film: Option<output::FilmProgram>,
@@ -192,6 +193,29 @@ pub(crate) struct FramePrograms {
 }
 
 impl FramePrograms {
+    fn history(
+        &self,
+        display: [u32; 2],
+    ) -> Result<Option<Box<crate::passes::temporal::History>>, GraphError> {
+        let mut h = match &self.temporal {
+            Some(programs) => crate::passes::temporal::History::prepared(programs),
+            None if self.froxel.is_some() => Box::default(),
+            None => return Ok(None),
+        };
+        if let Some(fog) = &self.froxel {
+            h.fog = Some(crate::passes::froxel::History::prepared(fog, display)?);
+        }
+        Ok(Some(h))
+    }
+
+    // Fog already composed the atmosphere. Only a consumer of velocities
+    // then needs the full resolution motion pass and its two HDR targets.
+    fn needs_motion_pass(&self) -> bool {
+        self.froxel.is_none()
+            || self.temporal.as_ref().is_some_and(|p| p.reconstructs())
+            || self.post.as_ref().is_some_and(|p| p.motion_required())
+    }
+
     fn output(&self) -> Result<&output::OutputPrograms, GraphError> {
         self.output
             .as_ref()
@@ -257,6 +281,12 @@ impl Renderer {
         if let Some(shaders) = &programs.pbr {
             config.shader_assets = shaders.clone();
         }
+        if programs.froxel.is_some()
+            && camera.camera.projection() == crate::pbr::Projection::Orthographic
+        {
+            return Err("froxel fog requires a perspective camera".into());
+        }
+        config.shader_assets.fog = programs.froxel.is_some();
         if let Some(p) = &programs.post {
             if p.depth_required()
                 && (config.samples != sashiko_renderer_core::graph::SampleCount::X1
@@ -499,10 +529,7 @@ impl Renderer {
                 .as_ref()
                 .map(|_| crate::world::State::new())
                 .transpose()?,
-            temporal: frame_programs
-                .temporal
-                .as_ref()
-                .map(crate::passes::temporal::History::prepared),
+            temporal: frame_programs.history(camera.extent)?,
             programs: frame_programs,
             eye,
             drawing,
@@ -959,7 +986,7 @@ pub struct Frame<'a> {
 
 impl Frame<'_> {
     /// Set this frame's optional cloud layer and horizontal displacement in metres.
-    /// Ignored without temporal programs.
+    /// Ignored unless temporal or froxel programs are enabled.
     pub fn set_clouds(
         &mut self,
         layer: crate::passes::temporal::CloudLayer,
@@ -972,11 +999,29 @@ impl Frame<'_> {
     }
 
     /// Use daylight scattering on depth-clear pixels, surfaces and clouds for this frame.
-    /// Ignored without temporal programs.
+    /// Ignored unless temporal or froxel programs are enabled.
     pub fn set_atmosphere(&mut self, atmosphere: crate::passes::temporal::Atmosphere) {
         if let Some(h) = self.temporal.as_mut() {
             h.atmosphere = Some(atmosphere);
         }
+    }
+
+    /// Replace this frame's local fog volumes. Omit the call to use only
+    /// the atmosphere. Copies into storage reserved when preparing the view.
+    pub fn set_fog_volumes(
+        &mut self,
+        volumes: &[crate::passes::froxel::FogVolume],
+    ) -> Result<(), GraphError> {
+        if self.scene_scale.is_some() {
+            return Err(GraphError::invalid_input(
+                "set fog before drawing the main view",
+            ));
+        }
+        self.temporal
+            .as_mut()
+            .and_then(|h| h.fog.as_mut())
+            .ok_or_else(|| GraphError::invalid_input("froxel programs are not enabled"))?
+            .set_volumes(volumes)
     }
 
     /// Reject temporal history for animated shading or alpha blending

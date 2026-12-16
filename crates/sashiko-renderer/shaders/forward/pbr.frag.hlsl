@@ -10,6 +10,12 @@
 #endif
 
 #include "lightmap.hlsli"
+#ifdef FROXEL_BLEND
+#define FROXEL_VIEW b6,space2
+#define FROXEL_TEXTURE t7,space2
+#define FROXEL_SAMPLER environment_sampler
+#include "froxel_transfer.hlsli"
+#endif
 struct PixelInput {
     BISTRO_LOCATION(0) float3 world_position : TEXCOORD0;
     BISTRO_LOCATION(1) float3 world_normal : TEXCOORD1;
@@ -86,6 +92,11 @@ float4 main(PixelInput input) : SV_Target0 {
     // The ideal low-roughness peak may exceed binary16's finite range. Preserve
     // finite linear target values; final SDR clamping remains a separate pass.
     float4 hdr = float4(clamp(color * scene_gain(camera.light_color.w), 0.0, 65504.0), sampled.output_alpha);
+#ifdef FROXEL_BLEND
+    float4 clip = mul(float4(input.world_position,1.),camera.view_projection);
+    float2 fog_uv_at_pixel = clip.xy/max(clip.w,1.e-6)*0.5+0.5;
+    hdr.rgb = fog_surface(hdr.rgb,fog_uv_at_pixel,clip.w,false);
+#endif
 #ifdef POST_SURFACE
     return shaded_pixel(hdr,surface);
 #else

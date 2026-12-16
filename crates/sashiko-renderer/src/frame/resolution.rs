@@ -55,7 +55,7 @@ impl FramePrograms {
         let resolved = self.resolved_extent(render, display);
         #[cfg(feature = "vfx")]
         if let Some(progs) = &self.vfx {
-            progs.reserve(prep, config.samples)?;
+            progs.reserve_for_view(prep, config.samples, self.froxel.is_some())?;
             if self.temporal.as_ref().is_some_and(|p| p.outputs_history()) {
                 prep.reserve_copy(VFX_BACKGROUND)?;
                 if resolved != render {
@@ -85,11 +85,19 @@ impl FramePrograms {
                 },
             )?;
         }
+        if let Some(fog) = &self.froxel {
+            if config.samples != SampleCount::X1 {
+                return Err("froxel fog requires single-sample depth".into());
+            }
+            fog.reserve(prep, render, display, config.virtual_shadows.is_some())?;
+        }
         if let Some(progs) = &self.temporal {
             if config.samples != SampleCount::X1 {
                 return Err("temporal reconstruction requires single-sample depth".into());
             }
-            progs.reserve(prep, render, resolved)?;
+            if self.needs_motion_pass() {
+                progs.reserve(prep, render, resolved)?;
+            }
         }
         if self.film.is_some() && (config.display.is_some() || self.temporal.is_some()) {
             prep.reserve_transient_image(
@@ -250,6 +258,9 @@ impl Renderer {
                     == self.programs.resolved_extent(new, camera.extent);
             if !compatible && let Some(h) = self.temporal.as_mut() {
                 h.close(self.drawing.runtime())?;
+                if let Some(fog) = &mut h.fog {
+                    fog.resize(camera.extent)?;
+                }
             }
             if let Some(w) = self.world.as_mut() {
                 w.cut();

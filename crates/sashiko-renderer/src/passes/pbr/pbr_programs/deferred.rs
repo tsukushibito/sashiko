@@ -223,7 +223,7 @@ impl DeferredPrograms {
         assets: &crate::passes::pbr::PbrShaderAssets,
     ) -> Result<Self, sashiko_renderer_core::graph::GraphError> {
         use sashiko_renderer_core::graph::GraphError;
-        let extra = assets.1;
+        let extra = assets.surfaces;
         if extra == 0 {
             return Ok(self);
         }

@@ -72,23 +72,92 @@ impl VfxPrograms {
                 shaders: shader_assets::module(format, sim, &sim_bytes, &[])?,
             })
         }?;
+        Ok(Self {
+            reset,
+            sim,
+            world: Self::pair(
+                format,
+                &vertex_bytes,
+                [(world_frag, world_bytes.as_slice()); 2],
+                false,
+                false,
+            )?,
+            screen: Self::pair(
+                format,
+                &vertex_bytes,
+                [(ui_frag, ui_bytes.as_slice()); 2],
+                true,
+                false,
+            )?,
+            fog: None,
+            world_pages: world.map_or(0, pages),
+            overlay_pages: overlays.iter().copied().map(pages).collect(),
+        })
+    }
+
+    /// Add per-pixel volumetric transfer for world sprites and ribbons.
+    /// Decals still feed the opaque pass and overlays bypass the atmosphere.
+    pub fn with_froxel<E: From<ShaderImportError>>(
+        mut self,
+        format: ShaderFormat,
+        mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
+    ) -> Result<Self, E> {
+        let vertex = read(Self::MODULES[2])?;
+        let alpha = "froxel_vfx.frag";
+        let add = "froxel_vfx_additive.frag";
+        self.fog = Some(Self::pair(
+            format,
+            &vertex,
+            [(alpha, &read(alpha)?), (add, &read(add)?)],
+            false,
+            true,
+        )?);
+        Ok(self)
+    }
+
+    fn pair(
+        format: ShaderFormat,
+        vertex_bytes: &[u8],
+        fragments: [(&str, &[u8]); 2],
+        screen: bool,
+        fog: bool,
+    ) -> Result<[ManagedRasterProgram; 2], ShaderImportError> {
+        use BindingType::*;
+        use ShaderStages as S;
         let layout = [
             slot(0, Uniform, CAMERA, S::VERTEX.union(S::FRAGMENT)),
             slot(1, StorageRead, DATA, S::VERTEX),
             slot(2, StorageRead, LIST, S::VERTEX),
             slot(3, SampledImage, 0, S::FRAGMENT),
             slot(4, SampledDepth, 0, S::FRAGMENT),
+            slot(5, Uniform, crate::passes::froxel::PARAM_BYTES, S::FRAGMENT),
+            slot(6, SampledImage, 0, S::FRAGMENT),
+            slot(7, Sampler, 0, S::FRAGMENT),
         ];
         let mut ui = layout;
         ui[0].stages = S::VERTEX;
-        let raster = |screen: bool, blend| {
-            let (name, bytes) = if screen {
-                (ui_frag, &ui_bytes)
-            } else {
-                (world_frag, &world_bytes)
-            };
-            let shaders =
-                shader_assets::raster(format, (vertex, name), &vertex_bytes, bytes, None, &[])?;
+        let count = if screen {
+            4
+        } else if fog {
+            8
+        } else {
+            5
+        };
+        let pairs = [SampledImageSamplerPair {
+            image_group: 0,
+            image_binding: 6,
+            sampler_group: 0,
+            sampler_binding: 7,
+        }];
+        let raster = |(name, bytes): (&str, &[u8]), blend| {
+            let shaders = shader_assets::raster(
+                format,
+                (Self::MODULES[2], name),
+                vertex_bytes,
+                bytes,
+                None,
+                &[],
+            )?;
             // SAFETY: reviewed vertex uses one float3 attribute, clamps
             // bucket and masks instance and list indices. Both fragments
             // bound all loads to the dimensions of their respective views.
@@ -108,28 +177,27 @@ impl VfxPrograms {
                         stages: S::EMPTY,
                     },
                     color_outputs: &[ImageFormat::Rgba16Float],
-                    bindings: if screen { &ui[..4] } else { &layout },
-                    binding_bytes: &[CAMERA, DATA, LIST, 0, 0][..if screen { 4 } else { 5 }],
-                    sampling_pairs: &[],
+                    bindings: if screen { &ui[..4] } else { &layout[..count] },
+                    binding_bytes: &[
+                        CAMERA,
+                        DATA,
+                        LIST,
+                        0,
+                        0,
+                        crate::passes::froxel::PARAM_BYTES,
+                        0,
+                        0,
+                    ][..count],
+                    sampling_pairs: if fog { &pairs } else { &[] },
                     blend,
                     depth: DepthState::Disabled,
                     shaders,
                 })
             }
         };
-        let pair = |screen| -> Result<_, ShaderImportError> {
-            Ok([
-                raster(screen, BlendState::PremultipliedAlpha)?,
-                raster(screen, BlendState::Additive)?,
-            ])
-        };
-        Ok(Self {
-            reset,
-            sim,
-            world: pair(false)?,
-            screen: pair(true)?,
-            world_pages: world.map_or(0, pages),
-            overlay_pages: overlays.iter().copied().map(pages).collect(),
-        })
+        Ok([
+            raster(fragments[0], BlendState::PremultipliedAlpha)?,
+            raster(fragments[1], BlendState::Additive)?,
+        ])
     }
 }

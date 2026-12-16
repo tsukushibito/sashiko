@@ -190,6 +190,114 @@
       "defines": [],
       "group": "standard"
     },
+    "froxel_pbr.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_pbr_all_lights.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_pbr_forward_plus.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_pbr_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_pbr_all_lights_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_pbr_forward_plus_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_vfx.frag": {
+      "source": "vfx/vfx.frag.hlsl",
+      "defines": [
+        "FROXEL_BLEND=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_vfx_additive.frag": {
+      "source": "vfx/vfx.frag.hlsl",
+      "defines": [
+        "FROXEL_BLEND=1",
+        "FROXEL_ADDITIVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_depth.comp": {
+      "source": "post/froxel/froxel_depth.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_inject.comp": {
+      "source": "post/froxel/froxel_inject.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_integrate.comp": {
+      "source": "post/froxel/froxel_integrate.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_composite.comp": {
+      "source": "post/froxel/froxel_composite.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_demand.comp": {
+      "source": "post/froxel/froxel_demand.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "froxel_budget.comp": {
+      "source": "post/froxel/froxel_budget.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
     "temporal_motion.comp": {
       "source": "post/temporal_motion.comp.hlsl",
       "defines": [],
@@ -1704,6 +1812,12 @@
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",
+        "post/clouds.hlsli",
+        "shadow/virtual/grid.hlsli",
+        "post/froxel/froxel_grid.hlsli",
+        "post/froxel/froxel_lighting.hlsli",
+        "post/froxel/froxel_shadow.hlsli",
+        "post/froxel/froxel_transfer.hlsli",
         "vfx/vfx.hlsli",
         "geometry/lod.hlsli",
         "visibility/world_layout.hlsli",

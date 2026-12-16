@@ -136,59 +136,69 @@ impl Prepared {
                 |pass, _| scene.draw_pbr_opaque(pass),
             )?;
             consume(graph, views)?;
-            let hdr_view = graph.image_view(hdr, 0, 0)?;
-            let forward =
-                |graph: &mut Graph, opaque: bool, transparent: bool| -> Result<(), GraphError> {
-                    if !opaque && !transparent {
-                        return Ok(());
-                    }
-                    graph.raster(
+            let forward = |graph: &mut Graph,
+                           hdr,
+                           opaque: bool,
+                           transparent: bool|
+             -> Result<(), GraphError> {
+                if !opaque && !transparent {
+                    return Ok(());
+                }
+                graph.raster(
+                    if opaque {
+                        "scene_forward"
+                    } else {
+                        "scene_transparent"
+                    },
+                    RasterAttachments {
+                        color_resolves: &[],
+                        colors: &[Attachment {
+                            view: graph.image_view(hdr, 0, 0)?,
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }],
+                        depth: Some(Attachment {
+                            view: depth_view,
+                            load: LoadOp::Load,
+                            store: StoreOp::Store,
+                        }),
+                    },
+                    |pass| {
                         if opaque {
-                            "scene_forward"
-                        } else {
-                            "scene_transparent"
-                        },
-                        RasterAttachments {
-                            color_resolves: &[],
-                            colors: &[Attachment {
-                                view: hdr_view,
-                                load: LoadOp::Load,
-                                store: StoreOp::Store,
-                            }],
-                            depth: Some(Attachment {
-                                view: depth_view,
-                                load: LoadOp::Load,
-                                store: StoreOp::Store,
-                            }),
-                        },
-                        |pass| {
-                            if opaque {
-                                scene.draw_forward_opaque(pass)?;
-                            }
-                            if transparent {
-                                scene.draw_transparent(pass)?;
-                            }
-                            Ok(())
-                        },
-                    )?;
-                    Ok(())
-                };
+                            scene.draw_forward_opaque(pass)?;
+                        }
+                        if transparent {
+                            scene.draw_transparent(pass)?;
+                        }
+                        Ok(())
+                    },
+                )?;
+                Ok(())
+            };
             let opaque = scene.has_forward_opaque();
             #[cfg(feature = "vfx")]
             let opaque = if let Some(draws) = decals {
-                forward(graph, opaque, false)?;
+                forward(graph, hdr, opaque, false)?;
                 draws.project(graph, hdr, depth)?;
                 false
             } else {
                 opaque
             };
-            if let Some(layer) = world {
-                forward(graph, opaque, false)?;
-                layer.record(graph, hdr, depth)?;
-                forward(graph, false, scene.has_transparency)?;
+            let hdr = if world.is_some() || scene.fog.is_some() {
+                forward(graph, hdr, opaque, false)?;
+                if let Some(layer) = world {
+                    layer.record(graph, hdr, depth)?;
+                }
+                let hdr = match scene.fog {
+                    Some(fog) => fog.apply(graph, hdr, depth)?,
+                    None => hdr,
+                };
+                forward(graph, hdr, false, scene.has_transparency)?;
+                hdr
             } else {
-                forward(graph, opaque, scene.has_transparency)?;
-            }
+                forward(graph, hdr, opaque, scene.has_transparency)?;
+                hdr
+            };
             // A later depth writer invalidates the link to the deferred planes.
             gbuffer = (!scene.has_forward_opaque() && world.is_none()).then_some(views);
             Ok((hdr, Some(depth)))

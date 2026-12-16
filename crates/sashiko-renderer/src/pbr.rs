@@ -345,6 +345,7 @@ pub enum SunShadows<'a> {
 }
 
 pub struct PbrDrawInput<'a> {
+    pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
     #[cfg(feature = "vfx")]
@@ -455,6 +456,7 @@ impl<'a> PbrDrawInput<'a> {
             rect_target: None,
             transforms: &[],
             forward_draws: None,
+            fog: None,
             world: None,
             post: None,
             #[cfg(feature = "vfx")]

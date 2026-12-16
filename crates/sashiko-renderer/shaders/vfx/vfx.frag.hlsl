@@ -1,3 +1,19 @@
+#ifdef FROXEL_BLEND
+#define FROXEL_VIEW b5,space0
+#define FROXEL_TEXTURE t6,space0
+SamplerState fog_linear : register(s7,space0);
+#define FROXEL_SAMPLER fog_linear
+#include "froxel_transfer.hlsli"
+// Both camera blocks retain their normal byte layouts.
+#define inverse_clip vfx_inverse_clip
+#define options vfx_options
+#define eye vfx_eye
+#define aerosol vfx_aerosol
+#define sun_wind_x vfx_sun
+#define light_wind_z vfx_light
+#define incident vfx_incident
+#define diffuse vfx_diffuse
+#endif
 #include "vfx.hlsli"
 Texture2D<float4> atlas : register(t3);
 #ifndef SCREEN
@@ -54,5 +70,17 @@ float4 main(Pixel i) : SV_Target0 {
     float4 tex=lerp(lerp(atlas.Load(int3(base,0)),atlas.Load(int3(next.x,base.y,0)),f.x),
                     lerp(atlas.Load(int3(base.x,next.y,0)),atlas.Load(int3(next,0)),f.x),f.y);
     float alpha=saturate(opacity*tex.a);
-    return float4(clamp(tex.rgb*i.color.rgb,0.,65504.)*alpha,alpha);
+    float3 color = clamp(tex.rgb*i.color.rgb,0.,65504.);
+#ifdef FROXEL_BLEND
+#ifdef FROXEL_ADDITIVE
+    const bool additive=true;
+#else
+    const bool additive=false;
+#endif
+    // Reconstruct from the fragment's device depth on both native targets.
+    // The rasterizer W convention differs between shader front ends.
+    float z = rcp(max(inverse_clip[2].w*i.position.z+inverse_clip[3].w,1.e-8));
+    color = fog_surface(color,sample_at/extent,z,additive);
+#endif
+    return float4(color*alpha,alpha);
 }
