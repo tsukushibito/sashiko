@@ -781,9 +781,8 @@ impl View {
         Ok((world, renderer))
     }
     #[cfg(feature = "capture")]
-    pub fn trial_view(&self, frame: u64) -> Option<sashiko::space::OrbitView> {
-        self.trial?;
-        Some(forest_trial::camera(frame))
+    pub fn forest_trial(&self) -> bool {
+        self.trial.is_some()
     }
     #[cfg(feature = "capture")]
     pub fn complete(&self, game: &Game, menu: &super::Menu) -> bool {

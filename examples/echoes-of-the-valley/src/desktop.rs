@@ -305,8 +305,13 @@ impl Session {
             .view
             .view(ViewId(0), self.size, VERTICAL_FOV, [0.08, 1350.])?;
         #[cfg(feature = "capture")]
-        let camera = if let Some(pose) = self.view.trial_view(self.frames) {
-            pose.view(ViewId(0), self.size, VERTICAL_FOV, [0.25, 2900.])?
+        let camera = if self.view.forest_trial() {
+            crate::valley::forest_trial::camera(self.frames).view(
+                ViewId(0),
+                self.size,
+                VERTICAL_FOV,
+                [0.25, 2900.],
+            )?
         } else {
             camera
         };
@@ -429,7 +434,12 @@ impl WindowGame<Controls> for Session {
                 .elapsed_ticks(elapsed.min(Duration::from_millis(100)))
         };
         #[cfg(feature = "capture")]
-        let count = if self.stress.is_some() {
+        let count = if self.view.forest_trial() {
+            // The flight has its own ground and camera. Keep wind and sky
+            // moving without streaming unused Valley physics or terrain.
+            self.app.game.clock += u64::from(self.stride);
+            0
+        } else if self.stress.is_some() {
             self.reverse()?;
             0
         } else {
@@ -694,13 +704,21 @@ fn play(
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
-    #[cfg(feature = "capture")]
-    if matches!(
+    let forest_trial = matches!(
         arg("--world").as_deref().and_then(std::ffi::OsStr::to_str),
         Some("forest" | "forest-faults")
-    ) {
-        if !has("--tour") || editing || has("--ddgi") {
-            return Err("use --world forest with --tour and environment lighting".into());
+    );
+    if forest_trial {
+        if !cfg!(feature = "capture")
+            || !has("--tour")
+            || editing
+            || has("--ddgi")
+            || has("--ddgi-approx")
+        {
+            return Err("use --world forest with capture, --tour and environment lighting".into());
+        }
+        if has("--record") || has("--replay") || has("--skip") {
+            return Err("the forest flight has no gameplay recording or replay".into());
         }
         reconstruction.ddgi = scene::Lighting::Off;
     }
@@ -809,7 +827,8 @@ fn play(
         .clamp(1, 32);
     let limit = arg("--frames")
         .map(|s| s.to_string_lossy().parse::<usize>())
-        .transpose()?;
+        .transpose()?
+        .or(forest_trial.then_some(960));
     // Keep two Graph slots for streaming. Pace Vulkan FIFO at the presenter
     // so the next draw can be recorded while the previous present retires.
     let mut window_config = WindowRendererConfig::new(2usize.try_into()?);
