@@ -435,7 +435,7 @@ fn check_casters(
 ) {
     use sashiko_renderer::{
         material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
-        pbr::Transform,
+        pbr::{AtlasTile, Transform},
     };
     use sashiko_renderer_core::graph::BufferDesc;
     // An opaque square or an alpha-tested leaf covers the receiver. Reversing
@@ -466,15 +466,25 @@ fn check_casters(
     ];
     let cases = materials
         .into_iter()
-        .map(|case| (case, [0, 0]))
+        .map(|case| (case, [0, 0], None))
+        // UV 0.5 straddles the two texels in the ordinary half-shadow
+        // case. An atlas transform must move it to exactly one texel.
+        .chain([(0, 0x3c00), (1, 0)].map(|(x, expected)| {
+            (
+                (AlphaMode::Mask, [0, 255], false, false, true, expected),
+                [0, 0],
+                Some(AtlasTile::new(2, x, 0).unwrap()),
+            )
+        }))
         .chain(gutters.map(|side| {
             let expected = if side.contains(&0) { 0x3b00 } else { 0x3be0 };
             (
                 (AlphaMode::Opaque, [255; 2], false, true, false, expected),
                 side,
+                None,
             )
         }));
-    for ((mode, alpha, back, double_sided, mirror, expected), side) in cases {
+    for ((mode, alpha, back, double_sided, mirror, expected), side, tile) in cases {
         let camera = if side == [0, 0] {
             camera
         } else {
@@ -560,6 +570,12 @@ fn check_casters(
             "receiver surface",
             MaterialFactors {
                 double_sided: true,
+                alpha_mode: if tile.is_some() {
+                    AlphaMode::Mask
+                } else {
+                    AlphaMode::Opaque
+                },
+                alpha_cutoff: 0.75,
                 ..Default::default()
             },
         )
@@ -567,6 +583,11 @@ fn check_casters(
         let receiver = GraphMaterial::new(receiver_factors, MaterialTextures::uniform(texture));
         let receiver_pose =
             Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -1.]]).unwrap();
+        let receiver_pose = if tile.is_some() {
+            receiver_pose.with_atlas_tile(AtlasTile::new(2, 1, 0).unwrap())
+        } else {
+            receiver_pose
+        };
         let receiver = programs
             .bind_receiver(&mut graph, projection, mesh, receiver_pose, receiver)
             .unwrap()
@@ -613,7 +634,14 @@ fn check_casters(
             ..mesh
         };
         casters.add(&requests, triangle, remote, material).unwrap();
-        casters.add(&requests, mesh, transform, material).unwrap();
+        casters
+            .add(
+                &requests,
+                mesh,
+                transform.with_atlas_tile(tile.unwrap_or_default()),
+                material,
+            )
+            .unwrap();
         casters
             .draw(programs, &mut graph, &requests, &pages, atlas, false)
             .unwrap();
@@ -633,7 +661,7 @@ fn check_casters(
         assert_eq!(
             u16::from_le_bytes([pixel[0], pixel[1]]),
             expected,
-            "{mode:?} alpha {alpha:?} back {back} double {double_sided} mirror {mirror} gutter {side:?}"
+            "{mode:?} alpha {alpha:?} back {back} double {double_sided} mirror {mirror} gutter {side:?} tile {tile:?}"
         );
     }
 }

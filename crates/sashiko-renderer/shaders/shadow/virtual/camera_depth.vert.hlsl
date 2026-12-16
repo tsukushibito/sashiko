@@ -17,8 +17,8 @@ Vertex main(BISTRO_LOCATION(0) float3 position : TEXCOORD0, BISTRO_LOCATION(3) f
     float3 world = float3(dot(local_position, placement.model[0]), dot(local_position, placement.model[1]),
                           dot(local_position, placement.model[2]));
     Vertex v;
-    v.uv = uv;
-    v.mirrored = placement.mirrored;
+    v.uv = atlas_uv(uv, placement.mirrored >> 1u);
+    v.mirrored = placement.mirrored & 1u;
     v.clip = project_vertex(clip_from_world, world);
     return v;
 }

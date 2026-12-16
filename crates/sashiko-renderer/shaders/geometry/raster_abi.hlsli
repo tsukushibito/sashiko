@@ -7,6 +7,15 @@
 #define BISTRO_LOCATION(n)
 #endif
 
+// A zero code selects ordinary UVs. An atlas carries a square side in
+// cells and a pair of four-bit coordinates. The tile contains all mips
+// and its own gutter, so no sampler state or derivative adjustment is needed.
+float2 atlas_uv(float2 uv, uint code) {
+    if (code == 0u) return uv;
+    float2 cell = float2(code & 15u, (code >> 4u) & 15u);
+    return (uv + cell) / float(max(code >> 8u, 1u));
+}
+
 // The CPU stores columns consecutively. They are indexed as rows in HLSL,
 // so matrix products in this file's consumers use mul(vector, matrix).
 struct CameraData {

@@ -39,6 +39,30 @@ impl InstanceTier {
     }
 }
 
+/// One cell in a square, equally spaced texture atlas. Cell coordinates
+/// are zero based, starting at the top left. Include gutters in each mip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtlasTile(u16);
+
+impl AtlasTile {
+    /// The default tile leaves the original UVs unchanged.
+    pub const FULL: Self = Self(0);
+
+    pub fn new(side: u8, x: u8, y: u8) -> Result<Self, GraphError> {
+        if side > 16 || x >= side || y >= side {
+            return Err(GraphError::invalid_input(
+                "PBR atlas cell outside a 1..=16 grid",
+            ));
+        }
+        if side == 1 {
+            return Ok(Self::FULL);
+        }
+        Ok(Self(
+            u16::from(side) << 8 | u16::from(y) << 4 | u16::from(x),
+        ))
+    }
+}
+
 /// A model-to-world affine transform and its inverse-transpose normal matrix.
 ///
 /// The three rows of the affine matrix store the linear coefficients in
@@ -172,8 +196,45 @@ impl Transform {
         self
     }
 
+    /// Apply a per-instance UV tile to the standard PBR material, camera
+    /// depth and shadow passes. Replaces any terrain morph on this transform.
+    /// Uses the existing fourth component, preserving the 96-byte stride.
+    #[must_use]
+    pub fn with_atlas_tile(mut self, tile: AtlasTile) -> Self {
+        self.normal[2][3] = if tile == AtlasTile::FULL {
+            0.
+        } else {
+            -f32::from(tile.0)
+        };
+        self
+    }
+
+    /// Bend in world X by `slope * (world_y - pivot_y)`, preserving
+    /// coverage and UV controls. Compute the new normal transform once.
+    pub fn shear_x(self, pivot_y: f32, slope: f32) -> Result<Self, GraphError> {
+        let mut model = self.model;
+        for (x, y) in model[0][..3].iter_mut().zip(self.model[1]) {
+            *x += slope * y;
+        }
+        model[0][3] += slope * (model[1][3] - pivot_y);
+        let mut changed = Self::new(model)?;
+        changed.normal[1][3] = self.normal[1][3];
+        changed.normal[2][3] = self.normal[2][3];
+        Ok(changed)
+    }
+
+    pub(crate) fn uses_atlas(&self) -> bool {
+        self.normal[2][3] < 0.
+    }
+
+    pub(crate) fn shadow_controls(self) -> u32 {
+        let tile = (-self.normal[2][3]) as u32;
+        (tile << 1) | u32::from(self.mirrored())
+    }
+
     /// Standard PBR and CSM terrain layout. Vertices carry [parent height,
     /// planar UV scale] in UV0. The local bounds must contain both surfaces.
+    /// Replaces any atlas tile.
     #[must_use]
     pub fn with_terrain_morph(mut self, parent_weight: u8) -> Self {
         self.normal[2][3] = 1. + parent_weight as f32 / 255.;
@@ -375,6 +436,40 @@ mod tests {
                 0.0,
             ]
         );
+    }
+
+    #[test]
+    fn atlas_cells_reuse_the_vertex_mode_word_and_preserve_parity_and_coverage() {
+        for (side, x, y) in [(0, 0, 0), (17, 0, 0), (4, 4, 0), (4, 0, 4)] {
+            assert!(AtlasTile::new(side, x, y).is_err());
+        }
+        let t = Transform::new([[-1., 0., 0., 2.], IDENTITY_ROWS[1], IDENTITY_ROWS[2]])
+            .unwrap()
+            .with_lod_coverage(91, true);
+        let end = t.with_atlas_tile(AtlasTile::new(16, 15, 15).unwrap());
+        assert_eq!(&t.encode()[..92], &end.encode()[..92]);
+        assert_eq!(end.normal[2][3], -4351.);
+        assert_eq!(end.shadow_controls(), (4351 << 1) | 1);
+        assert_ne!(end.instance_key(), t.instance_key());
+        assert_eq!(
+            end.with_atlas_tile(AtlasTile::new(1, 0, 0).unwrap())
+                .encode(),
+            t.encode()
+        );
+        assert_eq!(end.with_terrain_morph(120).shadow_controls(), 1);
+    }
+
+    #[test]
+    fn shear_fixes_the_root_and_retains_atlas_and_dither_fields() {
+        let t = Transform::IDENTITY
+            .with_atlas_tile(AtlasTile::new(4, 2, 3).unwrap())
+            .with_lod_coverage(122, false);
+        let bend = t.shear_x(2., 0.25).unwrap();
+        assert_eq!(bend.transform_point([1., 2., 3.]), [1., 2., 3.]);
+        assert_eq!(bend.transform_point([1., 6., 3.]), [2., 6., 3.]);
+        assert_eq!(bend.transform_normal([1., 0., 0.]), [1., -0.25, 0.]);
+        assert_eq!(t.instance_key().1, bend.instance_key().1);
+        assert!(t.shear_x(0., f32::NAN).is_err());
     }
 
     #[test]

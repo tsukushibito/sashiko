@@ -26,6 +26,13 @@ fn depth_band(origin: [f32; 3], direction: [f64; 3], bounds: pbr::Bounds) -> u32
     (nearest(origin, direction, bounds) / BAND_WIDTH) as u32
 }
 
+// Distant cutouts in a shared atlas cover few pixels each. Keep the
+// ordinary 24 m bands up close, then double their width with distance so
+// instancing one grove is inexpensive even across a long sight line.
+fn atlas_band(band: u32) -> u32 {
+    if band < 4 { band } else { 1 << band.ilog2() }
+}
+
 // A directional light has no eye. Preserve the sign on both sides of the
 // world origin, and start at the corner closest to the sun.
 fn sun_band(to_sun: [f64; 3], bounds: pbr::Bounds) -> i64 {
@@ -75,17 +82,21 @@ impl OpaqueKey {
     pub fn new(
         view: &super::PreparedView,
         bounds: Option<pbr::Bounds>,
-        material: super::MaterialHandle,
+        draw: &super::Draw,
         mesh: Option<crate::mesh::MeshHandle>,
-        first_index: u32,
         index: usize,
     ) -> Self {
         let band = bounds.map_or(u32::MAX, |b| {
-            depth_band(view.sort_origin, view.sort_direction, b)
+            let band = depth_band(view.sort_origin, view.sort_direction, b);
+            if draw.transform.as_ref().is_some_and(Transform::uses_atlas) {
+                atlas_band(band)
+            } else {
+                band
+            }
         });
         Self {
             band,
-            geometry: bounds.map(|_| (material, mesh, first_index)),
+            geometry: bounds.map(|_| (draw.material, mesh, draw.mesh.first_index)),
             index,
         }
     }
@@ -159,6 +170,15 @@ pub(super) fn merge(draws: &mut Vec<Draw>, transforms: &mut Vec<Transform>, limi
 mod tests {
     use super::*;
     use sashiko_renderer_core::graph::{BufferDesc, GraphPool};
+
+    #[test]
+    fn distant_atlas_instances_group_without_changing_near_depth_bands() {
+        assert_eq!(
+            [0, 1, 2, 3, 4, 7, 8, 15, 16].map(atlas_band),
+            [0, 1, 2, 3, 4, 4, 8, 8, 16]
+        );
+        assert_eq!(atlas_band(u32::MAX), 1 << 31);
+    }
 
     #[test]
     fn light_order_keeps_signed_bands_and_uses_the_sunward_corner() {

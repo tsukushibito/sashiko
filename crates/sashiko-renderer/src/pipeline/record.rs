@@ -138,9 +138,8 @@ impl StandardPipeline {
                 self.opaque_order.push(batching::OpaqueKey::new(
                     view,
                     result.bounds,
-                    draw.material,
+                    draw,
                     scene.map(|s| s.objects[i].mesh),
-                    draw.mesh.first_index,
                     i,
                 ));
             } else {

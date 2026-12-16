@@ -40,51 +40,71 @@ var<private> out_u002e_var_u002e_TEXCOORD1_: u32;
 var<private> global_1: vec4<f32> = vec4<f32>(0f, 0f, 0f, 1f);
 
 fn main_1() {
-    var phi_98_: vec2<f32>;
-    var phi_99_: vec3<f32>;
+    var phi_125_: vec2<f32>;
+    var phi_126_: vec2<f32>;
+    var phi_127_: vec2<f32>;
+    var phi_128_: vec3<f32>;
 
-    let _e25 = in_u002e_var_u002e_TEXCOORD0_1;
-    let _e26 = in_u002e_var_u002e_TEXCOORD3_1;
-    let _e27 = global;
-    let _e29 = parameters.cascade_index;
-    let _e32 = parameters.first_transform;
-    let _e33 = min(_e32, 1023u);
-    let _e37 = ((_e33 + min(_e27, (1023u - _e33))) * 96u);
-    let _e43 = transform_table.member[((_e37 + 92u) >> bitcast<u32>(2u))];
-    let _e44 = bitcast<f32>(_e43);
-    phi_98_ = _e26;
-    phi_99_ = _e25;
-    if (_e44 >= 1f) {
-        let _e53 = vec3<f32>(_e25.x, mix(_e25.y, _e26.x, (_e44 - 1f)), _e25.z);
-        phi_98_ = (_e53.xz * _e26.y);
-        phi_99_ = _e53;
+    let _e28 = in_u002e_var_u002e_TEXCOORD0_1;
+    let _e29 = in_u002e_var_u002e_TEXCOORD3_1;
+    let _e30 = global;
+    let _e32 = parameters.cascade_index;
+    let _e35 = parameters.first_transform;
+    let _e36 = min(_e35, 1023u);
+    let _e40 = ((_e36 + min(_e30, (1023u - _e36))) * 96u);
+    let _e46 = transform_table.member[((_e40 + 92u) >> bitcast<u32>(2u))];
+    let _e47 = bitcast<f32>(_e46);
+    if (_e47 >= 1f) {
+        let _e56 = vec3<f32>(_e28.x, mix(_e28.y, _e29.x, (_e47 - 1f)), _e28.z);
+        phi_127_ = (_e56.xz * _e29.y);
+        phi_128_ = _e56;
+    } else {
+        phi_126_ = _e29;
+        if (_e47 < 0f) {
+            let _e63 = u32(min(-(_e47), 4351f));
+            switch bitcast<i32>(0u) {
+                default: {
+                    if (_e63 == 0u) {
+                        phi_125_ = _e29;
+                        break;
+                    }
+                    phi_125_ = ((_e29 + vec2<f32>(f32((_e63 & 15u)), f32(((_e63 >> bitcast<u32>(4u)) & 15u)))) / vec2(f32(max((_e63 >> bitcast<u32>(8u)), 1u))));
+                    break;
+                }
+            }
+            let _e81 = phi_125_;
+            phi_126_ = _e81;
+        }
+        let _e83 = phi_126_;
+        phi_127_ = _e83;
+        phi_128_ = _e28;
     }
-    let _e58 = phi_98_;
-    let _e60 = phi_99_;
-    let _e62 = (_e37 >> bitcast<u32>(2u));
-    let _e65 = transform_table.member[_e62];
-    let _e69 = transform_table.member[(_e62 + 1u)];
-    let _e73 = transform_table.member[(_e62 + 2u)];
-    let _e77 = transform_table.member[(_e62 + 3u)];
-    let _e79 = bitcast<vec4<f32>>(vec4<u32>(_e65, _e69, _e73, _e77));
-    let _e82 = ((_e37 + 16u) >> bitcast<u32>(2u));
-    let _e85 = transform_table.member[_e82];
-    let _e89 = transform_table.member[(_e82 + 1u)];
-    let _e93 = transform_table.member[(_e82 + 2u)];
-    let _e97 = transform_table.member[(_e82 + 3u)];
-    let _e99 = bitcast<vec4<f32>>(vec4<u32>(_e85, _e89, _e93, _e97));
-    let _e102 = ((_e37 + 32u) >> bitcast<u32>(2u));
-    let _e105 = transform_table.member[_e102];
-    let _e109 = transform_table.member[(_e102 + 1u)];
-    let _e113 = transform_table.member[(_e102 + 2u)];
-    let _e117 = transform_table.member[(_e102 + 3u)];
-    let _e119 = bitcast<vec4<f32>>(vec4<u32>(_e105, _e109, _e113, _e117));
-    let _e144 = ((((vec3<f32>(_e79.x, _e99.x, _e119.x) * _e60.x) + (vec3<f32>(_e79.y, _e99.y, _e119.y) * _e60.y)) + (vec3<f32>(_e79.z, _e99.z, _e119.z) * _e60.z)) + vec3<f32>(_e79.w, _e99.w, _e119.w));
-    let _e147 = camera.shadow_view_projection[min(_e29, 3u)];
-    let _e166 = transform_table.member[((_e37 + 60u) >> bitcast<u32>(2u))];
-    out_u002e_var_u002e_TEXCOORD0_ = _e58;
-    out_u002e_var_u002e_TEXCOORD1_ = select(0u, 1u, (bitcast<f32>(_e166) < 0f));
-    global_1 = ((((_e147[0] * _e144.x) + (_e147[1] * _e144.y)) + (_e147[2] * _e144.z)) + _e147[3]);
+    let _e85 = phi_127_;
+    let _e87 = phi_128_;
+    let _e89 = (_e40 >> bitcast<u32>(2u));
+    let _e92 = transform_table.member[_e89];
+    let _e96 = transform_table.member[(_e89 + 1u)];
+    let _e100 = transform_table.member[(_e89 + 2u)];
+    let _e104 = transform_table.member[(_e89 + 3u)];
+    let _e106 = bitcast<vec4<f32>>(vec4<u32>(_e92, _e96, _e100, _e104));
+    let _e109 = ((_e40 + 16u) >> bitcast<u32>(2u));
+    let _e112 = transform_table.member[_e109];
+    let _e116 = transform_table.member[(_e109 + 1u)];
+    let _e120 = transform_table.member[(_e109 + 2u)];
+    let _e124 = transform_table.member[(_e109 + 3u)];
+    let _e126 = bitcast<vec4<f32>>(vec4<u32>(_e112, _e116, _e120, _e124));
+    let _e129 = ((_e40 + 32u) >> bitcast<u32>(2u));
+    let _e132 = transform_table.member[_e129];
+    let _e136 = transform_table.member[(_e129 + 1u)];
+    let _e140 = transform_table.member[(_e129 + 2u)];
+    let _e144 = transform_table.member[(_e129 + 3u)];
+    let _e146 = bitcast<vec4<f32>>(vec4<u32>(_e132, _e136, _e140, _e144));
+    let _e171 = ((((vec3<f32>(_e106.x, _e126.x, _e146.x) * _e87.x) + (vec3<f32>(_e106.y, _e126.y, _e146.y) * _e87.y)) + (vec3<f32>(_e106.z, _e126.z, _e146.z) * _e87.z)) + vec3<f32>(_e106.w, _e126.w, _e146.w));
+    let _e174 = camera.shadow_view_projection[min(_e32, 3u)];
+    let _e193 = transform_table.member[((_e40 + 60u) >> bitcast<u32>(2u))];
+    out_u002e_var_u002e_TEXCOORD0_ = _e85;
+    out_u002e_var_u002e_TEXCOORD1_ = select(0u, 1u, (bitcast<f32>(_e193) < 0f));
+    global_1 = ((((_e174[0] * _e171.x) + (_e174[1] * _e171.y)) + (_e174[2] * _e171.z)) + _e174[3]);
     return;
 }
 

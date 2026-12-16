@@ -28,9 +28,9 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
 #endif
             BISTRO_LOCATION(3) float2 uv : TEXCOORD3, uint instance : SV_InstanceID) {
     Vertex v;
-    v.uv = uv;
+    v.uv = atlas_uv(uv, placement.mirrored >> 1u);
     v.tile = 0;
-    v.mirrored = placement.mirrored;
+    v.mirrored = placement.mirrored & 1u;
 #if !defined(__spirv__) || defined(VSM_CLIP_TILE)
     v.tile_planes = -1.0;
 #endif

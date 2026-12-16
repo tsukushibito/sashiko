@@ -37,7 +37,7 @@ pub use draw::{Draw, DrawLightmap, IndexedDraw};
 pub use history::ShadowHistoryError;
 pub(crate) use history::{MapFrame, MapHistory, MapUpdates};
 pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
-pub use instances::Transform;
+pub use instances::{AtlasTile, Transform};
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
 pub use vertex::PbrVertex;

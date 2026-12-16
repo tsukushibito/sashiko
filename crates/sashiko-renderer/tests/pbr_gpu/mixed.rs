@@ -193,6 +193,8 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     let map_desc = sashiko_renderer_core::graph::ImageDesc::rgba8(1, 1);
     prep.reserve_buffer(offset_desc, 1)?;
     prep.reserve_image(map_desc, 3)?;
+    let atlas_desc = sashiko_renderer_core::graph::ImageDesc::rgba8(8, 8);
+    prep.reserve_image(atlas_desc, 1)?;
     let capacity = prep.graph_capacity(GraphCapacity::default())?;
     let mut pool = GraphPool::new(capacity, 1)?;
     let mut runtime = Runtime::new(
@@ -225,12 +227,24 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     let cyan = map(&[0, 255, 255, 255])?;
     let yellow = map(&[255, 255, 0, 255])?;
     let leaf_detail = map(&[128, 128, 255, 192])?;
+    // The quad uses UV (0,0). Only the lower-right cell of a 2x2
+    // atlas samples the opaque centre. Both boundary texels are padded.
+    let atlas = graph.image("masked atlas", atlas_desc)?;
+    let mut tiles = [0u8; 8 * 8 * 4];
+    for y in 2..6 {
+        for x in 2..6 {
+            tiles[(y * 8 + x) * 4 + 3] = 255;
+        }
+    }
+    graph.upload_image("atlas cells", atlas, &tiles)?;
+    graph.export_image(atlas)?;
     let plan = graph.compile()?;
     let pending = runtime.submit(&plan)?;
     let offset = pending.export_buffer(offset)?;
     let cyan = pending.export_image(cyan)?;
     let yellow = pending.export_image(yellow)?;
     let leaf_detail = pending.export_image(leaf_detail)?;
+    let atlas = pending.export_image(atlas)?;
     drop(
         runtime
             .wait_for_frame(pending.id(), Duration::from_secs(10))?
@@ -559,13 +573,28 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
         let mut rear = RenderObject::new(mesh, unlit).with_transform(at(0.75)?);
         rear.casts_shadow = false;
         let blend = LodSelection::select(&mut Default::default(), [0.25, 1.], 100., 100., 1.);
-        for alpha in [1., 0.] {
+        for (alpha, cell, visible) in [
+            (1., None, true),
+            (0., None, false),
+            (1., Some((1, 1)), true),
+            (1., Some((0, 1)), false),
+        ] {
             let mut mask = brick(AlphaMode::Mask, alpha);
             mask.factors.alpha_cutoff = 0.33;
-            mask.textures.base_color = Some(yellow.clone().into());
+            let tile = if let Some((x, y)) = cell {
+                mask.textures.base_color = Some(atlas.clone().into());
+                pbr::AtlasTile::new(2, x, y)?
+            } else {
+                mask.textures.base_color = Some(yellow.clone().into());
+                pbr::AtlasTile::FULL
+            };
             materials.update_pbr(floor, mask)?;
-            if let Some(id) =
-                materials.prepare_gpu(&mut runtime, &mut GraphPool::new(capacity, 1)?)?
+            // Every sample below waits for its frame before editing again.
+            // Reclaim superseded uniforms within the same material budget.
+            materials.collect_gpu(&mut runtime)?;
+            if let Some(id) = materials
+                .prepare_gpu(&mut runtime, &mut GraphPool::new(capacity, 1)?)
+                .map_err(|e| format!("coverage upload for atlas cell {cell:?}: {e:?}"))?
             {
                 drop(
                     runtime
@@ -578,7 +607,7 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
                 for layer in selection.layers(coverage) {
                     let depth = if layer.level == 2 { 0.5 } else { 0.25 };
                     let mut object = RenderObject::new(pbr_mesh, floor)
-                        .with_transform(layer.transform(at(depth)?));
+                        .with_transform(layer.transform(at(depth)?.with_atlas_tile(tile)));
                     object.casts_shadow = false;
                     objects.push(object);
                 }
@@ -617,7 +646,7 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
                         assert!(red < 0.01 && blue > 0.99);
                     }
                 }
-                if alpha == 0. {
+                if !visible {
                     assert_eq!(covered, [0, 0]);
                 } else {
                     // Full overlap must leave no holes. With a distance fade,
@@ -654,7 +683,13 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     scene.clear(&mut runtime)?;
     meshes.release_gpu(&mut runtime)?;
     materials.clear(&mut runtime)?;
-    for key in [offset.key(), cyan.key(), yellow.key(), leaf_detail.key()] {
+    for key in [
+        offset.key(),
+        cyan.key(),
+        yellow.key(),
+        leaf_detail.key(),
+        atlas.key(),
+    ] {
         runtime.delete(key)?;
     }
     super::runtime::check_validation(runtime)

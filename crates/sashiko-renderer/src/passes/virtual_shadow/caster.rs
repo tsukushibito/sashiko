@@ -213,7 +213,7 @@ impl CasterBatch {
         }
         let mut words = [0u32; 13];
         words[..12].copy_from_slice(transform.model_key().as_flattened());
-        words[12] = u32::from(transform.mirrored());
+        words[12] = transform.shadow_controls();
         let constants = RasterConstants::new(&words)?;
         let mut sequence = self.whole.draws.len();
         if let Some((options, stream)) = &mut self.grouped {

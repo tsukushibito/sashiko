@@ -88,7 +88,7 @@ impl VirtualShadowPrograms {
         )?;
         let mut words = [0; 13];
         words[..12].copy_from_slice(transform.model_key().as_flattened());
-        words[12] = u32::from(transform.mirrored());
+        words[12] = transform.shadow_controls();
         Ok(Some(RasterDraw {
             vertices: mesh.vertices,
             indices: mesh.indices,

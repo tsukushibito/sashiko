@@ -34,6 +34,8 @@ ShadowVertex main(
     if (morph >= 1.) {
         position.y = lerp(position.y,uv.x,morph-1.);
         uv = position.xz*uv.y;
+    } else if (morph < 0.) {
+        uv = atlas_uv(uv, uint(min(-morph, 4351.)));
     }
     float3 world = transform_position(load_transform_rows(address), position);
     ShadowVertex output;

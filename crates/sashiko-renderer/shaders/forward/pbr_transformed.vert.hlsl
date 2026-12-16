@@ -35,6 +35,8 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
     if (normal.z.w >= 1.) {
         vertex.position.y = lerp(vertex.position.y,uv.x,normal.z.w-1.);
         uv = vertex.position.xz*uv.y;
+    } else if (normal.z.w < 0.) {
+        uv = atlas_uv(uv, uint(min(-normal.z.w, 4351.)));
     }
     float3 world = transform_position(model, vertex.position);
 
