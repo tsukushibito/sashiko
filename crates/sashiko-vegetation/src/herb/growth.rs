@@ -92,9 +92,16 @@ pub fn grow_herb(d: &HerbDesign) -> Result<HerbSkeleton, Error> {
                 let root = root * if grass { 0.74 } else { 0.48 };
                 let bend = d.arch * (age * (0.74 + 0.44 * rnd(11))).min(1.);
                 let tip = root + out * spread + Vec3::Y * (h * (1. - bend * 0.98));
+                // Short, upright blades need less curvature than old leaves.
+                // Keep a smooth silhouette with only two or three segments.
+                let arch = if grass {
+                    0.63 + (0.04 + 0.32 * rnd(15)) * bend
+                } else {
+                    0.65 + 0.48 * bend
+                };
                 let control = root
                     + out * (spread * (0.09 + 0.36 * rnd(7)))
-                    + Vec3::Y * (h * (0.65 + 0.48 * bend))
+                    + Vec3::Y * (h * arch)
                     + across * (spread * (rnd(14) - 0.5) * 0.54);
                 let (tile, shape) = if grass {
                     (if old { Tile::Straw } else { Tile::Blade }, Shape::Blade)
@@ -117,22 +124,8 @@ pub fn grow_herb(d: &HerbDesign) -> Result<HerbSkeleton, Error> {
                     shape,
                 });
                 if grass && i < 2 && (i == 0 && d.maturity > 0.6 || rnd(9) < d.maturity * 0.71) {
-                    let head = tip + Vec3::Y * h * 0.21 + out * h * 0.055;
-                    organs.push(stem(tip, head, across, width * 0.18, Tile::Culm));
-                    for k in 0..4 {
-                        let p = tip + (head - tip) * (k as f32 * 0.24);
-                        let q = p
-                            + (Vec3::Y + across * if k % 2 == 0 { 0.56 } else { -0.56 })
-                                * (h * 0.07);
-                        organs.push(Organ {
-                            curve: [p, (p + q) * 0.5, q],
-                            width: width * 0.74,
-                            across,
-                            twist: 0.,
-                            tile: Tile::Plume,
-                            shape: Shape::Grain,
-                        });
-                    }
+                    let head = root + Vec3::Y * h * 1.21 + out * (spread + h * 0.055);
+                    panicle(&mut organs, root, head, across, width);
                 }
             }
             HerbKind::Sasa => {
@@ -151,8 +144,10 @@ pub fn grow_herb(d: &HerbDesign) -> Result<HerbSkeleton, Error> {
                         (axis * side + out * 0.5 + direction(azimuth + t) * rnd(13 + k) * 0.56)
                             .normalize_or_zero();
                     let length = h * (0.31 + 0.18 * rnd(19 + k));
-                    let b = a + (dir * 0.48 + Vec3::Y * 0.46) * length;
-                    let c = a + (dir + Vec3::Y * (t - 0.5 - d.arch * 1.17)) * length;
+                    let slope = t - 0.5 - d.arch * (0.78 + 0.68 * rnd(24 + k));
+                    let c = a + (dir + Vec3::Y * slope) * length;
+                    let arch = 0.18 + d.arch * 0.32 + 0.13 * rnd(29 + k);
+                    let b = (a + c) * 0.5 + Vec3::Y * (arch * length);
                     organs.push(Organ {
                         curve: [a, b, c],
                         width,
@@ -249,6 +244,29 @@ fn stem(a: Vec3, b: Vec3, across: Vec3, width: f32, tile: Tile) -> Organ {
         twist: 0.,
         tile,
         shape: Shape::Stem,
+    }
+}
+
+// A flowering culm grows from the base of the tuft. Each spikelet
+// starts on its straight axis and gets shorter towards the tip.
+fn panicle(organs: &mut Vec<Organ>, root: Vec3, head: Vec3, across: Vec3, width: f32) {
+    let culm = stem(root, head, across, width * 0.18, Tile::Culm);
+    organs.push(culm);
+    let axis = head - root;
+    for k in 0..4 {
+        let t = k as f32 / 3.;
+        let p = culm.point(0.81 + 0.15 * t);
+        let side = if k % 2 == 0 { 1. } else { -1. };
+        let q =
+            p + axis * (0.07 - 0.018 * t) + across * (axis.length() * side * (0.046 - 0.03 * t));
+        organs.push(Organ {
+            curve: [p, (p + q) * 0.5, q],
+            width: width * (0.68 - 0.16 * t),
+            across,
+            twist: 0.,
+            tile: Tile::Plume,
+            shape: Shape::Grain,
+        });
     }
 }
 

@@ -1,5 +1,5 @@
 use super::{
-    Error, HerbKind, HerbSkeleton, Tile, Vec3,
+    Error, HerbDesign, HerbKind, HerbSkeleton, Tile, Vec3,
     growth::{Organ, Shape},
 };
 use crate::{Mesh, Vertex, mesh::tangent_frame};
@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq)]
 pub struct HerbAsset {
     pub kind: HerbKind,
+    /// Ray count for the middle-distance corolla in the shared atlas.
+    pub petals: u8,
     pub lods: [Arc<Mesh>; 3],
     pub shadow: Option<Arc<Mesh>>,
     pub height: f32,
@@ -148,7 +150,7 @@ pub(super) fn single(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
         }
     }
     let shadow = (!shadow.indices.is_empty()).then_some(shadow);
-    finish(kind, [near, middle, far], shadow, None)
+    finish(&plant.design, [near, middle, far], shadow, None)
 }
 
 pub(super) fn top(m: &Mesh) -> f32 {
@@ -158,11 +160,12 @@ pub(super) fn top(m: &Mesh) -> f32 {
 /// Set motion weights in the final coordinate system. Include all display and
 /// shadow levels in the same bounds, even if an impostor extends past the tips.
 pub(super) fn finish(
-    kind: HerbKind,
+    design: &HerbDesign,
     mut levels: [Mesh; 3],
     mut shadow: Option<Mesh>,
     patch: Option<[Projection; 2]>,
 ) -> Result<HerbAsset, Error> {
+    let kind = design.herb;
     let height = top(&levels[0]);
     let budgets = if patch.is_some() {
         kind.patch_budgets()
@@ -182,6 +185,7 @@ pub(super) fn finish(
     }
     Ok(HerbAsset {
         kind,
+        petals: design.petals,
         patch,
         lods: levels.map(Arc::new),
         height,

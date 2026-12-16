@@ -1,7 +1,7 @@
 //! Authored in organ coordinates. No external photography enters the atlas.
 use super::{Filter, Image, Result, leaf};
 use crate::raster::Panel;
-use sashiko_vegetation::{HerbAsset, Vec3, cooked::TreeMap, herb::Tile};
+use sashiko_vegetation::{HerbAsset, HerbKind, Vec3, cooked::TreeMap, herb::Tile};
 use std::{
     f32::consts::{PI, TAU},
     fs::File,
@@ -20,7 +20,7 @@ impl HerbMaps {
     pub fn bake(plants: &[&HerbAsset]) -> Self {
         use super::relief::Atlas;
         let flowers = plants[0].kind.is_flower();
-        let mut color = paint(flowers);
+        let mut color = paint(plants);
         for plant in plants {
             for side in [false, true] {
                 project(&mut color, plant, side);
@@ -113,8 +113,9 @@ fn project(image: &mut Image, asset: &HerbAsset, side: bool) {
     }
 }
 
-fn paint(flowers: bool) -> Image {
+fn paint(plants: &[&HerbAsset]) -> Image {
     use Tile::*;
+    let flowers = plants[0].kind.is_flower();
     let tiles: &[Tile] = if flowers {
         &[
             Leaf, DryLeaf, Stem, Ray, Blue, Gold, Pollen, Bud, YellowHead, BlueHead,
@@ -124,13 +125,27 @@ fn paint(flowers: bool) -> Image {
     };
     let mut image = Image::build(SIDE, |_, _| [71, 105, 47, 0]);
     for &tile in tiles {
+        let petals = match tile {
+            YellowHead | BlueHead => {
+                let kind = if tile == BlueHead {
+                    HerbKind::BlueFlower
+                } else {
+                    HerbKind::YellowFlower
+                };
+                let Some(plant) = plants.iter().find(|p| p.kind == kind) else {
+                    continue;
+                };
+                plant.petals
+            }
+            _ => 0,
+        };
         let [x, y, _, h] = tile.rect();
         let n = SIDE / 4;
         for j in 0..n * h {
             for i in 0..n {
                 let u = ((i as f32 + 0.5) / n as f32 - 0.5) / 0.46;
                 let t = (0.96 - (j as f32 + 0.5) / (n * h) as f32) / 0.92;
-                let pixel = texel(tile, u, t);
+                let pixel = texel(tile, u, t, petals);
                 image.pixels[(y * n + j) * SIDE + x * n + i] = pixel;
             }
         }
@@ -164,7 +179,7 @@ fn tint(rgb: [f32; 3], light: f32, visible: bool) -> [u8; 4] {
     [r, g, b, if visible { 255 } else { 0 }]
 }
 
-fn texel(tile: Tile, x: f32, t: f32) -> [u8; 4] {
+fn texel(tile: Tile, x: f32, t: f32, petals: u8) -> [u8; 4] {
     use Tile::*;
     let a = x.abs();
     let speckle = 0.03 * (x * 175. + t * 245.).sin() * (x * 271. - t * 96.).cos();
@@ -176,9 +191,19 @@ fn texel(tile: Tile, x: f32, t: f32) -> [u8; 4] {
     let r = x.hypot(y);
     match tile {
         Frond | PaleFrond => fern(tile, x, t, speckle),
-        Blade | Straw | Plume | Culm | Stem => {
+        Plume => {
+            // A tapered triangle carries several grains off a fine central axis.
+            let row = (t * 5. + 0.23 * x.signum() - 0.38 * a).fract();
+            let grain = (row * PI).sin().max(0.);
+            let w = 0.18 + 0.81 * grain * (t * 5.2).clamp(0., 1.);
+            tint(
+                [206., 192., 119.],
+                tone + 0.19 * grain + rib,
+                inside && a < w,
+            )
+        }
+        Blade | Straw | Culm | Stem => {
             let c = match tile {
-                Plume => [207., 194., 121.],
                 Straw => [163., 129., 64.],
                 Culm | Stem => [106., 134., 54.],
                 _ => [115., 153., 59.],
@@ -239,7 +264,7 @@ fn texel(tile: Tile, x: f32, t: f32) -> [u8; 4] {
         Bud => tint([134., 133., 67.], tone + parallel * 3., x * x + y * y < 1.),
         BlueHead | YellowHead => {
             let blue = tile == BlueHead;
-            let k = if blue { 4. } else { 14. };
+            let k = f32::from(petals);
             let petal = ((y.atan2(x) * k / TAU + 0.5).rem_euclid(1.) - 0.5) * 2.;
             let c = if r < 0.24 {
                 [249., 214., 97.]
@@ -299,4 +324,39 @@ fn fern(tile: Tile, x: f32, t: f32, grain: f32) -> [u8; 4] {
         },
         inside,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sashiko_vegetation::{build_herb_asset, grow_herb};
+
+    #[test]
+    fn middle_distance_keeps_the_edited_petals_of_each_flower() {
+        let flower = |kind: HerbKind, petals| {
+            let mut d = kind.design().unwrap();
+            d.petals = petals;
+            build_herb_asset(&grow_herb(&d).unwrap()).unwrap()
+        };
+        let blue = flower(HerbKind::BlueFlower, 5);
+        let yellow = flower(HerbKind::YellowFlower, 10);
+        let atlas = paint(&[&yellow, &blue]);
+        // Count disconnected lobes along a ring outside the disk.
+        for (tile, count) in [(Tile::BlueHead, 5), (Tile::YellowHead, 10)] {
+            let [x, y, _, _] = tile.rect();
+            let alpha = |angle: f32| {
+                let (s, c) = angle.sin_cos();
+                let sample =
+                    |cell: usize, v| ((cell as f32 + 0.5 + 0.36 * v) * (SIDE / 4) as f32) as usize;
+                atlas.pixels[sample(y, s) * SIDE + sample(x, c)][3] != 0
+            };
+            let samples = (0..=720).map(|i| alpha(i as f32 * TAU / 720.));
+            let rays = samples
+                .clone()
+                .zip(samples.skip(1))
+                .filter(|&(a, b)| !a && b)
+                .count();
+            assert_eq!(rays, count);
+        }
+    }
 }

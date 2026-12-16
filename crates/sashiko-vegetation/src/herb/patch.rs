@@ -57,7 +57,7 @@ pub(super) fn build(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
             pose.append(src, dst);
         }
     }
-    finish(d.herb, levels, None, Some([tuft, projection]))
+    finish(d, levels, None, Some([tuft, projection]))
 }
 
 // Understory groups keep the main rosette and add smaller satellite plants.
@@ -75,7 +75,7 @@ fn cluster(d: &HerbDesign, clump: &HerbAsset) -> Result<HerbAsset, Error> {
         }
     }
     finish(
-        d.herb,
+        d,
         levels,
         shadow,
         Some([clump.projection(false), clump.projection(true)]),

@@ -1,13 +1,17 @@
 樹形スタジオ   |   Sashiko Vegetation
 
 Windows x64 用です。書き込み可能なフォルダーに ZIP 全体を展開してください。
-vegetation.exe を開くと D3D12 で起動します。樹種を選び、シードや樹齢を変えてください。
+vegetation.exe を開くと D3D12 で起動します。「樹木」または「草花」を選びます。
 数値はクリックして入力し Enter で確定、Esc で取り消します。曲線の点は上下に動かせます。
+
+「草花」にはイネ科、シダ、ササ、黄花、青花があります。単株と群落を切り替え、
+草丈や葉の反り、成熟度、花弁の数などを調整してください。「風揺れ」で動きを止め、
+「ワイヤ」で形を確認できます。シダとササは「影形状」も選べます。
 
 左ドラッグで回転、右ドラッグで移動、ホイールでズーム、F で全景に戻ります。
 N で次の個体、1～3 で LOD 0～2、Ctrl+Z と Ctrl+Y で取り消しとやり直しができます。
 A で比較元を記録し、Space でカメラを保ったまま A と編集側 B を切り替えます。
-「全体」「法線」では、葉群の法線を「面」「枝」「樹冠」「混合」から選べます。
+樹木の「全体」「法線」では、葉群の法線を「面」「枝」「樹冠」「混合」から選べます。
 「法線」の水色の線は、葉群の頂点で光を受ける向きを表します。
 L で標準・順光・側光・逆光を切り替えます。生育環境の日照は変わりません。
 
@@ -24,7 +28,16 @@ PowerShell からの実行例
 .\vegetation.exe generate --preset akamatsu --seed 31 --out .\pine
 .\vegetation.exe batch --preset sugi --seed 1 --count 8 --out .\forest
 .\vegetation.exe compare --preset keyaki --habitat edge --count 20 --out .\study
+.\vegetation.exe edit --preset fern --patch --out .\fern
+.\vegetation.exe generate --preset blue-flower --petals 5 --out .\blue
+.\vegetation.exe compare --preset grass --seed 42 --patch --out .\meadow
 .\vegetation.exe --help
+
+谷の作業用コピーに反映する場合は、ゲームを閉じて次のように実行します。
+保存した設計を種類ごとに1件ずつ --herb-design で渡します。未指定の種類は既定値になります。
+谷ではシード42～45で、野花は単株、イネ科・シダ・ササは群落として生成します。
+
+.\vegetation.exe valley --herb-design .\fern\design.json --out ..\game
 
 --study は 4 種の照明で全景 3 LOD と樹冠・枝先の拡大、法線表示の計 21 枚を保存して終了します。
 同じ出力先の同名画像は上書きします。glTF の標準両面材質では裏面と透過光の見え方が変わります。
