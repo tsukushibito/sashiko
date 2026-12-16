@@ -724,7 +724,7 @@ Studio の Balanced（同じ素材、最適化、開発用検証なし、各 1 �
 
 **格子単位の積分と起動数**
 
-`sashiko-j1zv.6`。積分パスは縮小深度のビューを参照し、XY の列ごとに奥行きの全層を処理する。[公開 API の小規模シーン](../../crates/sashiko-renderer/tests/froxel.rs)を Forward+、1920×1080、半径 200 m、消散 0.18/m、発光 (0.02, 0.01, 0.03) にして、VFX なしの release で計測した。Windows、RTX 3060 12 GiB（610.88）。`b38e2c8f` → `d80b69c4` → `d80b69c4` → `b38e2c8f` の順に実行。各 API・各画質で毎回 35 フレーム準備して 100 フレーム分の GPU タイムスタンプを読み、版ごとに 200 枚を集計した。
+`sashiko-j1zv.6`。積分パスは縮小深度のビューを参照し、XY の列ごとに奥行きの全層を処理する。[公開 API の小規模シーン](../../crates/sashiko-renderer/tests/froxel.rs)を Forward+、1920×1080、半径 200 m、消散 0.18/m、発光 (0.02, 0.01, 0.03) にして、`--release --features vulkan,d3d12` で計測した。VFX と `development-validation` は無効。両 API のネイティブ検証要求は既定の `Disabled` で、外部からのレイヤー注入の有無は未確認。Windows、RTX 3060 12 GiB（610.88）。`b38e2c8f` → `d80b69c4` → `d80b69c4` → `b38e2c8f` の順に実行。各 API・各画質で毎回 35 フレーム準備して 100 フレーム分の GPU タイムスタンプを読み、版ごとに 200 枚を集計した。
 
 | API | 画質 | 起動グループ数 | 積分 中央値 / p95（µs） | 霧の全区間 中央値（µs） | Graph 全体 中央値 / p95（ms） |
 |---|---|---:|---:|---:|---:|

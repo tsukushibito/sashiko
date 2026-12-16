@@ -253,7 +253,8 @@ GPU の結果をゲームの判定やセーブには使わない。従来の `Ef
 | 変更の対象 | 実装箇所 |
 |---|---|
 | 容量、ID、再生パラメーター | `config.rs`。制御側と音声側をつなぐ指示と通知は `command.rs`、共有する計測値は `status.rs` |
-| 素材の登録と読み出し | `asset.rs` で索引と読み込み方式を扱い、`asset/` 内で FLAC の復号、ストリームの先読み、世代管理を分離。PCM と WAV の編集は `clip.rs` |
+| 素材の登録と読み出し | `asset.rs` で索引と読み込み方式を扱い、`asset/` 内で FLAC の復号とストリームの先読みを分離。PCM と WAV の編集は `clip.rs` |
+| クリップの公開と回収 | `control/publication.rs` で公開名、世代の交代、回収待ちを管理 |
 | 発音の選択と合成 | `render/priority.rs` で実発音と HRTF の枠を配分し、`render/voice.rs` で個々の再生位置と信号を更新。速度と音程の処理は `stretch.rs` |
 | ミックス | `mix.rs` に設定とスナップショット、`mix/` に経路の構築と処理、エフェクト、フェード |
 | 空間と音楽 | `spatial.rs` と `spatial/` に定位、HRTF、残響ゾーン。`scene.rs` にゲームの時刻と発音条件、`music.rs` に拍と小節の計算 |
