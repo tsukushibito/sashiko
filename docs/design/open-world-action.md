@@ -426,7 +426,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 この往復例では[カプセルの接触処理](physics.md#acceptance)を、区画の読み込みと区別して測る。通常の到達判定と旧入力列での[歩数、足元の位置とヒープ操作の比較](../verification/current.md#open-world)を参照する。
 
-- [CapsuleMotor](../../crates/sashiko-physics/src/backend/character.rs) はカプセル底の座標と、重力を含む 1 tick 分の要求変位を受け取る。`Character::advance` の並進を一度渡し、返された実移動量だけをゲームへ適用する。接地は解決後の支持面を使う。衝突メッシュは登録時に頂点・三角形を検査し、剛体の撤去後は古い ID を拒否する。登録や撤去の後、時間を進めずに問い合わせる前に `synchronize` を呼ぶ。
+- [CapsuleMotor](../../crates/sashiko-physics/src/world/query/character.rs) はカプセル底の座標と、重力を含む 1 tick 分の要求変位を受け取る。`Character::advance` の並進を一度渡し、返された実移動量だけをゲームへ適用する。接地は解決後の支持面を使う。衝突メッシュは登録時に頂点・三角形を検査し、剛体の撤去後は古い ID を拒否する。登録や撤去の後、時間を進めずに問い合わせる前に `synchronize` を呼ぶ。
 - [ThirdPerson](../../crates/sashiko/src/space/third_person.rs) は、固定更新でカメラ相対入力、注視、重力、跳躍、回避、支持面の移動を一度のカプセル移動にまとめる。`MotionSettings` の更新周波数を物理に合わせる。移動先の床が未準備なら水平移動を止め、重力を継続する。回避はクリップから準備した `RollStep` の列を受け取り、各 tick の移動とヨー角を順に適用する。解決後の変位から支持面の変位を除き、移動アニメーションに使う。転送や落下復帰時は `reset` で支持面・速度・入力の猶予を破棄する。
 - [OrbitCamera](../../crates/sashiko/src/space/orbit.rs) は注視点から球を掃引する。障害物が近づいたときは即座に縮め、離れたときは指定の割合で距離を戻す。`physics` だけで視点を計算でき、`rendering` を加えると透視投影の `CameraView` を作れる。
 - [NavMesh](../../crates/sashiko/src/space/navigation.rs) は歩行可能と指定された三角形の共有辺を準備時に接続する。同じ XZ 上の面は高さで区別し、有効な区画だけを幅優先で探索する。出力は通過する辺の中点列と終点。体幅の余白は入力に含め、区画の公開状態が変わったら再探索する。通路の自動抽出や動的障害物への対応は今後の対象。
