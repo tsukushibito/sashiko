@@ -328,4 +328,4 @@ CPUだけの試験はnative dispatch対応やnative allocationゼロの証拠に
 不変のCompiledGraphへdraw列を後から差し込む機能の実装とは区別します。
 利用側のBistro例は、cook済みのgeometry/materialとPBR shaderを同じGraphへ接続します。
 [実行手順](../guides/development.md#bistro-pbr)と[現在の検証](../verification/current.md#bistro-pbr)で範囲を確認できます。
-複数queueと物理aliasingを評価する条件は[Bistro計画](implementation-policy.md#bistro-roadmap)を参照してください。
+複数 queue と物理 aliasing を評価する条件は [Bistro の受入範囲と拡張条件](implementation-policy.md#bistro-roadmap)を参照してください。

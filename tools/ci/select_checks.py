@@ -33,7 +33,9 @@ CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
 
 def is_prose(p):
     """These paths are documentation only, never Cargo inputs or fixtures."""
-    return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md", "docs/verification/current.md"}
+    return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md",
+                             ".beads/README.md", ".beads/PRIME.md"}
+            or (p.suffix == ".md" and p.parts[:-1] == ("docs", "verification"))
             or (len(p.parts) == 4 and p.parts[:2] == (".agents", "skills") and p.name == "SKILL.md")
             or (p.suffix == ".md" and p.parts[:2] in {("docs", "design"), ("docs", "guides")}))
 

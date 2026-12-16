@@ -1,7 +1,7 @@
 # Vulkanバックエンドの設計
 
 現在のVulkan基盤とGraph実行で有効な契約と、その判断理由をまとめる。
-全体の構成と実装順序は[実装方針](implementation-policy.md)、
+全体の構成と判断基準は[実装方針](implementation-policy.md)、
 実行コマンドは[開発手順](../guides/development.md)、
 確認済みの環境・結果・制限は[最新の検証状況](../verification/current.md)を参照する。
 

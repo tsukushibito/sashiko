@@ -8,6 +8,16 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 検索・章ナビゲーション付きの HTML 版は [mdBook の生成手順](guides/html-docs.md)に従って作成します。
 生成先は `build/docs/index.html`、配布用ZIPは `build/rendergraph-html.zip`、CI の配布物は `rendergraph-html` です。
 
+## 開発するときの入口
+
+| 目的 | 参照先 |
+|---|---|
+| 作業範囲・公開権限や並列作業を確認する | [リポジトリの作業規約](../AGENTS.md)・[Beads の操作と同期](../.beads/README.md) |
+| クレートの責務やテストの置き場所を決める | [クレート境界](guides/development.md#crate-boundaries)・[テスト方針](guides/development.md#testing-policy) |
+| 変更に必要な検証を選ぶ | [変更別の確認範囲](guides/development.md#verification-scope)・[CI の所要時間を比較する条件](guides/development.md#ci-performance) |
+| 描画経路の保証を確認する | [検証の配置](guides/validation-policy.md)・[通常フレームのメモリ規約](design/implementation-policy.md#steady-state-memory)・[Vulkan の設計](design/vulkan.md) |
+| 実機で確認した範囲と制限を調べる | [分野別の検証結果](verification/current.md)・[測定資料を残す基準](guides/development.md#verification-retention) |
+
 ## 最初に読む
 
 | 読みたいこと | 入口 |
@@ -56,7 +66,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 型や処理の関係を図で追いたい | [設計図集](design/rendergraph-diagrams.md)：型の関係、owned命令、compile、producer/hazard、範囲、投入・完了、import、容量 |
 | APIの正確な動作を確認したい | [RenderGraphの契約](design/rendergraph.md)：宣言、初期化、不要パス除去、owned Raster/Computeと画像copy、所有と容量 |
 | 準備容量と不足時の対処を知りたい | [容量不足の回復](guides/development.md#runtime-capacity)：Graph／両Runtimeの上限、型付き理由、poll・結果消費・owner返却と再準備の違い |
-| 公開APIの方針と変更順序を知りたい | [汎用Graph・標準パス・標準グラフ](design/implementation-policy.md#public-api-layers)と[移行計画](design/implementation-policy.md#public-api-migration)：標準利用、部分交換、独自構成 |
+| 公開 API の使い分けを知りたい | [汎用 Graph・標準パス・標準グラフ](design/implementation-policy.md#public-api-layers)と[移行と受入](design/implementation-policy.md#public-api-migration) |
 | 共通Runtimeでフレームを処理したい | [準備容量と不足時の回復](guides/development.md#runtime-capacity)と[共通Runtimeと標準HDR出力の検証](verification/current.md#shared-runtime-and-standard-output) |
 | GPU上の実行を知りたい | [Vulkanの設計](design/vulkan.md)と[D3D12の設計](design/implementation-policy.md#d3d12-runtime)：同期、実行枠、資源管理、投入・完了 |
 | 二APIのWindows表示を使いたい | [表示の共通契約](design/rendergraph.md#windows-presentation)と[操作・受入・計測](guides/development.md#windows-presentation)：自由camera、resize、VSync、pending終了 |
@@ -69,7 +79,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 現行Graph構築のhotspotと改善を確認したい | [通常releaseの独立前後比較](verification/current.md#rendergraph-hotspot-optimization)：小writer判定、read索引、Vulkan prepareの分解と交換条件 |
 | Graphの予約量や容量不足を扱いたい | [容量の数え方](design/rendergraph.md#capacity-planning)：各上限の単位、compileの消費、poolの変更と所有者の返却 |
 | RenderGraphレビュー修正の結果を確認したい | [保証再利用・画像slot・出力APIの修正受入](verification/current.md#rendergraph-review-fixes)：CPU、実GPU、通常frameメモリと全Bistro反復の確認範囲 |
-| 対応済みと計画を見分けたい | [現在の検証状況](verification/current.md)と[今後の計画](design/implementation-policy.md#bistro-roadmap) |
+| Bistro の到達点を確認したい | [設計と受入条件](design/implementation-policy.md#bistro-roadmap)・[二 API の統合受入](verification/current.md#bistro-b5-acceptance) |
 
 ## 文書一覧
 
@@ -87,7 +97,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 実装規約 | [製品版と開発用の検証方針](guides/validation-policy.md) | 保証を置く境界、製品から外す検証、実行状態・失敗処理、ビルド構成と受入 |
 | 実装指針 | [Vulkanベストプラクティス](guides/vulkan-best-practices.md) | 一次資料に基づく能力照会、同期・寿命、メモリ、描画・Compute、WSI、検証・性能 |
 | 実装指針 | [RenderGraphベストプラクティス](guides/rendergraph-best-practices.md) | 公開設計の比較、依存・内容・寿命、コンパイル、同期、資源配置、並列化、検証 |
-| 設計 | [実装方針](design/implementation-policy.md) | [通常フレームのメモリ規約](design/implementation-policy.md#steady-state-memory)、Bistro確定要件と素材検証、[三層の公開API方針](design/implementation-policy.md#public-api-layers)・[移行計画](design/implementation-policy.md#public-api-migration)、[公開API比較と第一案](design/implementation-policy.md#public-api-comparison)、[基盤比較と採用・移行範囲](design/implementation-policy.md#foundation-selection)、B0〜B5計画、現行D3D12の契約 |
+| 設計 | [実装方針](design/implementation-policy.md) | [通常フレームのメモリ規約](design/implementation-policy.md#steady-state-memory)、[三層の公開 API 方針](design/implementation-policy.md#public-api-layers)・[移行と受入](design/implementation-policy.md#public-api-migration)、[公開 API の比較](design/implementation-policy.md#public-api-comparison)、[基盤比較と採用・移行範囲](design/implementation-policy.md#foundation-selection)、Bistro の受入条件、現行 D3D12 の契約 |
 | 設計 | [RenderGraph](design/rendergraph.md) | 共通宣言・依存解析、二APIのbuffer・画像・trusted Rasterとblend／depth、sRGB・2D mip chain、import/export・履歴、登録資源を保持する再準備、二APIの表示契約、エンジン入力と拡張 |
 | 設計の導入 | [図で読むRenderGraph](design/rendergraph-overview.md) | 全体像、具体例、producerとhazard、GPU実行・CPU結果の寿命、現在の対応範囲 |
 | 設計図 | [型・依存・寿命の設計図集](design/rendergraph-diagrams.md) | Mermaid定義を正本にした構造図・型関係図・フロー・シーケンス・状態遷移 |
@@ -110,11 +120,11 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 ## 更新方針
 
 - コマンドや導入方法は`guides/`、仕様・制約・設計の理由は`design/`へ反映します。
-- 最新の検証結果は `verification/current.md` を更新し、未実行の確認はその旨を記します。資料の追加・置き換え・削除には[検証資料を Git に残す基準](guides/development.md#verification-retention)を使います。
+- 実行結果と未確認範囲は[検証索引](verification/current.md)から辿れる該当分野の文書にまとめます。資料の追加・置き換え・削除には[検証資料を Git に残す基準](guides/development.md#verification-retention)を使います。
 - 段階別のbaselineや日付順のADRファイルは増やさず、現在の文書へ内容を統合します。
   置き換える前の内容はコミットへ残します。
 - 新しい文書が必要な場合も、まず既存の文書にまとめられるかを確認します。
-  追加・移動時はこの一覧と参照リンクを更新します。
+  追加・移動時はこの一覧、[HTML 版の目次](SUMMARY.md)、参照リンクと該当する索引を更新します。
 - 課題と今後の作業はBeadsで管理します。
 
 過去の状態は、例えば`git log --all -- docs`や`git show <commit>:<path>`で参照できます。

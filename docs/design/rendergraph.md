@@ -15,14 +15,13 @@ Graphの宣言・解析と、各backendが実行できる操作の範囲は区�
 検証処理の配置・製品構成からの除去には[製品版と開発用の検証方針](../guides/validation-policy.md)を適用する。
 以下は現在のAPI・動作の契約である。backend選択、追加検証、診断保持は独立に選ぶ。
 
-次の開発は[実装方針のBistro計画](implementation-policy.md#bistro-roadmap)に従う。
-B0で実シーンの要求・公開API利用例と[基盤の採用・移行範囲](implementation-policy.md#foundation-selection)を設計した。
-B1で構築時owned命令とbinding/attachment由来アクセスを一般化し、nativeの低レベル所有を再利用して二APIへ接続した。
-B2の利用側cook・PBRもこの経路で[実GPU受入と測定](../verification/current.md#bistro-pbr)を行った。
-[公開APIの採用方針](implementation-policy.md#public-api-layers)は、汎用Graph API・公開標準パス・それらで構成する標準グラフの三層とする。
-Engineの固定構成からの移行順序は[公開API変更計画](implementation-policy.md#public-api-migration)に従い、以下の現行契約と区別する。
-現行の固定操作、内部表現、構築順による意味論、runtimeの再利用は維持義務ではない。
-以下の現行契約は、変更を実装・検証するまで有効であり、計画だけで対応済みとは扱わない。
+[公開 API](implementation-policy.md#public-api-layers) は、汎用 Graph API・公開標準パス・それらで構成する標準グラフの三層とする。
+Engine の固定構成からの[移行と受入](implementation-policy.md#public-api-migration)では、
+[採用した基盤](implementation-policy.md#foundation-selection)の所有規則を使い、構築時の owned 命令と
+binding・attachment 由来のアクセスを二 API へ接続した。
+Bistro では[実行用 cook と PBR](../verification/current.md#bistro-pbr)から
+[外部 Bloom を含む統合受入](../verification/current.md#bistro-b5-acceptance)までを確認した。
+以下の契約は変更を実装・検証するまで有効であり、将来の内部表現や基盤の選択を固定しない。
 
 ## 実行時のレイトレーシング用加速構造
 

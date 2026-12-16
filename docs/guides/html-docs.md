@@ -2,8 +2,8 @@
 
 RenderGraph の HTML 版は **mdBook 0.5.4** と **mdbook-mermaid 0.17.1** で生成する。
 [最初の解説](../design/rendergraph-overview.md)から読み始め、詳細な契約、backend、検証結果へ進める構成である。
-本文の正本は `docs/design/` と `docs/guides/` の Markdown、検証結果の正本は
-`docs/verification/current.md` とする。HTML だけを手で修正しない。
+本文は `docs/design/` と `docs/guides/`、検証結果は [検証索引](../verification/current.md)
+から辿れる `docs/verification/` 直下の分野別 Markdown を更新する。HTML だけを手で修正しない。
 
 ## 選定前に比較したもの
 
@@ -144,6 +144,9 @@ mdbook-mermaid の `install` が同梱する別版の JS で vendor ファイル
 | [check_html.py](../../tools/docs/check_html.py) | 全 HTML のローカルリンク・fragment・画像・script・CSS の実在を検査 |
 | [check_mermaid.mjs](../../tools/docs/check_mermaid.mjs) | 生成物の実描画と拡大・テーマ・モバイル・印刷を検査 |
 | [CI](../../.github/workflows/ci.yml) | 固定CLIの取得・ハッシュ照合、bundle一致、生成、リンク・実描画検査、`rendergraph-html` artifact の保存 |
+
+リポジトリ内の文書へ変換した GitHub リンクは、元ファイルの存在までを確認する。
+見出しを変更したら、`AGENTS.md` など本の外の文書との相互参照も更新する。
 
 `docs/` 内の章と検証画像・JSON は生成物内に残る。
 ソースや素材など `docs/` 外のリンクは配布物の外を相対参照せず、ビルド時点の Git コミットへ向ける。

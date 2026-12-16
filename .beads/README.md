@@ -24,21 +24,32 @@ Windows の標準インストール先は `%LOCALAPPDATA%\Programs\bd` です。
 bd version
 ```
 
-## この環境で使う
+## 課題を進める
 
-ローカル DB と Git hooks は初期化済みです。
+変更と公開の権限は [AGENTS.md](../AGENTS.md#scope-and-completion) に従います。
+読み取りだけの質問やレビューでは、必要に応じて既存の課題を参照できます。
+課題の作成や担当の変更は不要です。
+
+課題を扱うセッションの開始時は `bd prime` で [短い案内](PRIME.md) と保存済みのメモを確認します。
+作業が決まっていれば `bd show <id>`、候補を探すときは `bd ready` を使います。
+依頼に合う課題がなければ `bd create "課題のタイトル" -t task -p 2 -d "目的と完了条件"` で作成します。
+
+以下は一つの課題を担当し、進捗を記録して完了するまでの例です。
 
 ```powershell
-bd prime
-bd ready
-bd create "課題のタイトル" -t task -p 2 -d "目的と完了条件"
 bd show sashiko-xxxxx
 bd update sashiko-xxxxx --claim
-bd close sashiko-xxxxx
+bd update sashiko-xxxxx --append-notes "判断の根拠、確認結果、残る制約"
+bd close sashiko-xxxxx --reason "完了した範囲と確認結果"
 ```
 
 `sashiko-xxxxx` は実際に作成された課題 ID に置き換えてください。
 依存関係は `bd dep add <依存する課題ID> <先に完了すべき課題ID>` で記録します。
+
+並列作業では、同じ clone のメインチェックアウトで `bd` を実行すると、
+各 worktree から同じ DB を参照できます。メインのパスは通常、
+`git rev-parse --path-format=absolute --git-common-dir` が返す共有 `.git` の親です。
+worktree ごとの DB 初期化は不要です。統合担当者が完了確認、課題の終了と同期を行います。
 
 ## 同期と別の clone のセットアップ
 
