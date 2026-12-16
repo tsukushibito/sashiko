@@ -3,7 +3,9 @@
 use super::super::geometry;
 use super::{ManagedImage, Materials, Meshes, RenderObject, Result, WindowRenderer, upload};
 use crate::studio::Preview;
-use sashiko::forest::{Canopy, Cards, Detail, History, Instance, Model, Prototype, View};
+use sashiko::forest::{
+    Canopy, Cards, Detail, History, Instance, Model, Prototype, View, ViewLayout,
+};
 use sashiko_renderer::material::{MaterialHandle, PbrParams};
 use sashiko_vegetation::Vec3;
 use sashiko_vegetation::{cooked, tree::TRIANGLE_BUDGETS};
@@ -184,11 +186,12 @@ impl Plant {
         }
         if let Some((relief, atlas, prototype)) = distant {
             let levels = self.levels.map(|pair| pair.into_iter().flatten().collect());
+            let layout = ViewLayout::for_size(prototype.size);
             let model = self
                 .cards
                 .as_ref()
                 .unwrap()
-                .model(levels, relief, atlas, None);
+                .model(layout, levels, relief, atlas, None);
             self.tree = Some((model, prototype));
         }
         self.loaded = Some(preview.clone());

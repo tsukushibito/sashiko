@@ -134,7 +134,7 @@ class PackageTests(unittest.TestCase):
             self.assertFalse(prepare.trees_ready(out))
             for name in prepare.CANOPIES:
                 with (out / name).open("wb") as file:
-                    file.write(b"SCN1")
+                    file.write(b"SCN2")
                     file.truncate(prepare.CANOPY_BYTES)
             self.assertTrue(prepare.trees_ready(out))
             (out / name).write_bytes(b"SCN0")

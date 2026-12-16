@@ -71,7 +71,7 @@ fn wind_envelope_contains_off_center_scaled_meshes_and_cards() {
 
 #[test]
 fn standalone_tree_identity_covers_its_full_cooked_source() {
-    let source = Canopy::impostor(0);
+    let source = ViewLayout::Square.impostor(0);
     let mut tree = cook_tree(TreeSource::Static(vec![(
         source.into(),
         Surface::solid([45, 85, 15, 255]),
@@ -106,10 +106,11 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
     })?;
     let cards = Cards::register(&mut meshes)?;
     let material = Materials::default().create_pbr(PbrParams::default())?;
-    let mesh = meshes.create(Canopy::impostor(0).render_mesh()?)?;
+    let mesh = meshes.create(ViewLayout::Square.impostor(0).render_mesh()?)?;
     let part = RenderObject::new(mesh, material);
     let model = || {
         let mut m = cards.model(
+            ViewLayout::Square,
             std::array::from_fn(|_| vec![part; 2]),
             mesh,
             material,

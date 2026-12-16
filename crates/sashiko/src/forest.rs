@@ -14,7 +14,9 @@ pub use atlas::Atlas;
 pub use draw::{Detail, Draw, Level, Model, Placement, Visibility};
 pub use register::{Cards, Registered, decode_tree};
 pub use sashiko_asset::forest::{Archive, Domain, Instance, Prototype};
-pub use sashiko_vegetation::cook::{Canopy, CookedTree, Part, Surface, TreeSource, cook_tree};
+pub use sashiko_vegetation::cook::{
+    Canopy, CookedTree, Part, Surface, TreeSource, ViewLayout, cook_tree,
+};
 
 use crate::{
     capacity::Capacity,

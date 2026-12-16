@@ -1,7 +1,8 @@
 //! Prepare the shared direction meshes once per mesh registry. All tree
 //! instances, including imported primitives, then use ordinary PBR objects.
 use super::{
-    Archive, Budget, Canopy, CookedTree, Draw, Forest, Model, Prototype, View, Visibility,
+    Archive, Budget, Canopy, CookedTree, Draw, Forest, Model, Prototype, View, ViewLayout,
+    Visibility,
 };
 use sashiko_renderer::{
     PipelineResult as Result,
@@ -124,18 +125,20 @@ impl Registered {
     }
 }
 
-pub struct Cards {
+pub struct Cards([CardSet; 2]);
+
+struct CardSet {
     views: [MeshHandle; 9],
     stands: [MeshHandle; Canopy::STAND_VIEWS],
 }
 
 impl Cards {
-    pub const MESHES: usize = 9 + Canopy::STAND_VIEWS;
+    pub const MESHES: usize = 2 * (9 + Canopy::STAND_VIEWS);
 
     pub fn register(meshes: &mut Meshes) -> Result<Self> {
         fn set<const N: usize>(
             meshes: &mut Meshes,
-            mesh: fn(usize) -> Mesh,
+            mesh: impl Fn(usize) -> Mesh,
         ) -> Result<[MeshHandle; N]> {
             Ok((0..N)
                 .map(|i| Ok(meshes.create(mesh(i).render_mesh()?)?))
@@ -143,26 +146,34 @@ impl Cards {
                 .try_into()
                 .map_err(|_| "tree view count")?)
         }
-        Ok(Self {
-            views: set(meshes, Canopy::impostor)?,
-            stands: set(meshes, Canopy::stand)?,
-        })
+        let mut register = |layout: ViewLayout| -> Result<CardSet> {
+            Ok(CardSet {
+                views: set(meshes, |i| layout.impostor(i))?,
+                stands: set(meshes, |i| layout.stand(i))?,
+            })
+        };
+        Ok(Self([
+            register(ViewLayout::Square)?,
+            register(ViewLayout::Tall)?,
+        ]))
     }
 
     /// Attach a custom material recipe or existing mesh library to the same
     /// representation set used by [Self::register_tree].
     pub fn model(
         &self,
+        layout: ViewLayout,
         levels: [Vec<RenderObject>; 3],
         relief: MeshHandle,
         atlas: MaterialHandle,
         shadow: Option<(RenderObject, usize)>,
     ) -> Model {
+        let set = &self.0[layout as usize];
         Model {
             levels,
             relief: RenderObject::new(relief, atlas),
-            views: self.views.map(|m| RenderObject::new(m, atlas)),
-            stands: self.stands.map(|m| RenderObject::new(m, atlas)),
+            views: set.views.map(|m| RenderObject::new(m, atlas)),
+            stands: set.stands.map(|m| RenderObject::new(m, atlas)),
             tile: Default::default(),
             shadow,
         }
@@ -215,6 +226,12 @@ impl Cards {
             upload(normal, &tree.canopy.normal_depth)?,
         ]))?;
         let relief = meshes.create(tree.canopy.relief.render_mesh()?)?;
-        Ok(self.model(levels, relief, atlas, None))
+        Ok(self.model(
+            ViewLayout::for_size(tree.canopy.size),
+            levels,
+            relief,
+            atlas,
+            None,
+        ))
     }
 }

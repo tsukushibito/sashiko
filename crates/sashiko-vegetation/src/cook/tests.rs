@@ -43,7 +43,7 @@ fn static_chain_preserves_material_and_roundtrips_deterministically() {
     assert_eq!(Canopy::view(-Vec3::X), 6);
     assert_eq!(Canopy::view(Vec3::Z), 0);
     for view in 0..VIEW_COUNT {
-        assert_eq!(Canopy::impostor(view).indices.len(), 6);
+        assert_eq!(ViewLayout::Square.impostor(view).indices.len(), 6);
         for (width, members, count) in [
             (2., 4, 4),
             (4., 17, 16),
@@ -52,12 +52,12 @@ fn static_chain_preserves_material_and_roundtrips_deterministically() {
             (40., 7, 4),
         ] {
             let index = Canopy::stand_view(view, members, width, true);
-            let stand = Canopy::stand(index);
+            let stand = ViewLayout::Square.stand(index);
             assert_eq!(stand.indices.len(), count * if view == 8 { 36 } else { 6 });
             assert!(stand.vertices.iter().all(|v| {
                 v.position.y().abs() <= 0.5001 && v.position.x().hypot(v.position.z()) <= 0.71
             }));
-            let other = Canopy::stand(Canopy::stand_view(0, members, width, true));
+            let other = ViewLayout::Square.stand(Canopy::stand_view(0, members, width, true));
             for (i, reference) in other.vertices.as_chunks::<4>().0.iter().enumerate() {
                 let first = i * if view == 8 { 17 } else { 4 };
                 let root = stand.vertices[first + 2].position + stand.vertices[first + 3].position;
@@ -68,13 +68,66 @@ fn static_chain_preserves_material_and_roundtrips_deterministically() {
             if view == 8 {
                 assert_eq!(index, thin);
             } else {
-                let strip = Canopy::stand(thin);
+                let strip = ViewLayout::Square.stand(thin);
                 assert!(strip.indices.len() <= members as usize * 6);
                 assert!(strip.indices.len() <= 32 * 6);
                 assert!(thin < index);
             }
         }
     }
+}
+
+#[test]
+fn both_layouts_cover_each_mip_once_and_transposed_views_keep_their_roots() -> Result<(), Error> {
+    assert_eq!(ViewLayout::for_size([2., 4.]), ViewLayout::Square);
+    for layout in [ViewLayout::Tall, ViewLayout::Square] {
+        for mip in 0..Canopy::MIPS {
+            let side = Canopy::SIDE >> mip;
+            let mut written = vec![false; side * side];
+            for view in 0..VIEW_COUNT {
+                let quad = layout.impostor(view);
+                let xy = |i: usize| {
+                    quad.vertices[i]
+                        .uv
+                        .map(|u| (u * side as f32).round() as usize)
+                };
+                let [x0, y0] = xy(0);
+                let [x1, y1] = xy(3);
+                assert_eq!((x1 - x0) * (y1 - y0), side * side / VIEW_COUNT);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        assert!(!std::mem::replace(&mut written[y * side + x], true));
+                    }
+                }
+            }
+            assert!(written.into_iter().all(|b| b));
+        }
+    }
+
+    // Red crown, blue trunk. Sample the cooked texture using the quad's
+    // vertex UVs, independently of the baker's texel addressing.
+    let mut paint = Surface::solid([255; 4]);
+    paint.extent = [1, 2];
+    paint.rgba = Arc::from([255, 0, 0, 255, 0, 0, 255, 255]);
+    let canopy = cook_tree(TreeSource::Static(vec![(sheet(), paint)]))?.canopy;
+    let layout = ViewLayout::for_size(canopy.size);
+    assert_eq!(layout, ViewLayout::Tall);
+    for view in [0, 7] {
+        let quad = layout.impostor(view);
+        let [a, b, c, _] = quad.vertices.as_slice() else {
+            unreachable!()
+        };
+        let at = |v: f32| {
+            let [x, y] = std::array::from_fn(|i| {
+                let u = a.uv[i] + 0.5 * (b.uv[i] - a.uv[i]) + v * (c.uv[i] - a.uv[i]);
+                (u * Canopy::SIDE as f32) as usize
+            });
+            canopy.color.as_chunks::<4>().0[y * Canopy::SIDE + x]
+        };
+        assert_eq!(at(0.25), [255, 0, 0, 255]);
+        assert_eq!(at(0.75), [0, 0, 255, 255]);
+    }
+    Ok(())
 }
 
 #[test]
@@ -93,19 +146,27 @@ fn growth_captures_each_direction_with_alpha_normal_and_depth() -> Result<(), Er
     let mut offset = 0;
     for mip in 0..Canopy::MIPS {
         let side = Canopy::SIDE >> mip;
-        let tile = side / 3;
         for view in 0..VIEW_COUNT {
+            let quad = ViewLayout::for_size(c.size).impostor(view);
+            let xy = |i: usize| {
+                quad.vertices[i]
+                    .uv
+                    .map(|a| (a * side as f32).round() as usize)
+            };
+            let [x0, y0] = xy(0);
+            let [x1, y1] = xy(3);
             let mut filled = 0;
-            for i in 0..tile * tile {
-                let p =
-                    offset + 4 * ((view / 3 * tile + i / tile) * side + view % 3 * tile + i % tile);
-                if c.color[p + 3] > 84 {
-                    assert!(c.normal_depth[p + 2] >= 127);
-                    assert!(c.normal_depth[p + 3] > 0);
-                    filled += 1;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = offset + 4 * (y * side + x);
+                    if c.color[p + 3] > 84 {
+                        assert!(c.normal_depth[p + 2] >= 127);
+                        assert!(c.normal_depth[p + 3] > 0);
+                        filled += 1;
+                    }
                 }
             }
-            assert!(filled > 0 && filled < tile * tile);
+            assert!(filled > 0 && filled < (x1 - x0) * (y1 - y0));
         }
         offset += 4 * side * side;
     }

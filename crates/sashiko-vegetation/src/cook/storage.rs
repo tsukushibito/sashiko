@@ -6,7 +6,7 @@ use crate::{Error, Mesh, Vec3, Vertex};
 use std::sync::Arc;
 
 const INVALID: Error = Error::Invalid("cooked tree (re-cook the source)");
-const CANOPY: &[u8; 4] = b"SCN1";
+const CANOPY: &[u8; 4] = b"SCN2";
 const TREE: &[u8; 4] = b"STR1";
 const VERTEX_BYTES: usize = 14 * 4;
 

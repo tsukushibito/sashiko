@@ -6,7 +6,7 @@ mod reduce;
 mod storage;
 
 use crate::{Error, Mesh, tree::TreeAsset};
-pub use bake::{Canopy, VIEW_COUNT};
+pub use bake::{Canopy, VIEW_COUNT, ViewLayout};
 use std::sync::Arc;
 
 /// A tightly packed, straight-alpha sRGB image and the linear base colour

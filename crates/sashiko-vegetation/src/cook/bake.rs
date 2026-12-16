@@ -7,7 +7,6 @@ use crate::{Error, Mesh, Vec3, Vertex};
 pub const VIEW_COUNT: usize = 9;
 const TILE: usize = 128;
 const SAMPLES: usize = 2;
-const SIDE: usize = TILE * SAMPLES;
 const GUTTER: f32 = 1.125;
 
 #[derive(Debug, PartialEq)]
@@ -18,6 +17,70 @@ pub struct Canopy {
     pub color: Vec<u8>,
     pub normal_depth: Vec<u8>,
     pub relief: Mesh,
+}
+
+/// Keep vertical and horizontal texel density similar on narrow trees.
+/// Both layouts use exactly the same storage, including every mip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewLayout {
+    Square,
+    Tall,
+}
+
+impl ViewLayout {
+    pub fn for_size([width, height]: [f32; 2]) -> Self {
+        // Select the closer of the 1:1 and 4:1 aspect ratios in log space.
+        if height > 2. * width {
+            Self::Tall
+        } else {
+            Self::Square
+        }
+    }
+
+    fn tile(self, view: usize) -> Tile {
+        assert!(view < VIEW_COUNT);
+        let square = [TILE; 2];
+        let tall = [TILE / 2, TILE * 2];
+        // Six upright views occupy the first 256 rows. In the last
+        // 128 rows transpose two side views alongside the square top.
+        let (origin, extent, transpose) = match (self, view) {
+            (Self::Square, _) | (_, 8) => ([view % 3 * TILE, view / 3 * TILE], square, false),
+            (_, 0..6) => ([view * tall[0], 0], tall, false),
+            _ => ([0, tall[1] + (view - 6) * tall[0]], tall, true),
+        };
+        Tile {
+            view,
+            origin,
+            extent,
+            transpose,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Tile {
+    view: usize,
+    origin: [usize; 2],
+    extent: [usize; 2],
+    transpose: bool,
+}
+
+impl Tile {
+    fn uv(self, u: f32, v: f32) -> [f32; 2] {
+        let [mut x, mut y] = [u * self.extent[0] as f32, v * self.extent[1] as f32];
+        if self.transpose {
+            std::mem::swap(&mut x, &mut y);
+        }
+        [
+            (self.origin[0] as f32 + x) / Canopy::SIDE as f32,
+            (self.origin[1] as f32 + y) / Canopy::SIDE as f32,
+        ]
+    }
+
+    fn index(self, mip: usize, x: usize, y: usize) -> usize {
+        let (x, y) = if self.transpose { (y, x) } else { (x, y) };
+        ((self.origin[1] >> mip) + y) * (Canopy::SIDE >> mip) + (self.origin[0] >> mip) + x
+    }
 }
 
 fn axes(view: usize) -> [Vec3; 3] {
@@ -93,14 +156,16 @@ impl Canopy {
             .partition_point(|&n| n * n <= members as usize && relative_width >= 0.65 * n as f32);
         Self::STRIPS + class * VIEW_COUNT + view
     }
+}
 
+impl ViewLayout {
     /// One indexed draw. In deep stands, the roots occupy a jittered grid
     /// in model space. Keep XZ and height fixed across views so a change
     /// of angle rotates the individual billboards around their own roots.
-    pub fn stand(index: usize) -> Mesh {
-        assert!(index < Self::STAND_VIEWS);
+    pub fn stand(self, index: usize) -> Mesh {
+        assert!(index < Canopy::STAND_VIEWS);
         let mut mesh = Mesh::default();
-        if index < Self::STRIPS {
+        if index < Canopy::STRIPS {
             let view = index % (VIEW_COUNT - 1);
             let class = index / (VIEW_COUNT - 1);
             // A single staggered row avoids shading several overlapping
@@ -118,13 +183,20 @@ impl Canopy {
                 let x = (i as f32 / (count - 1) as f32 - 0.5) * (1. - w);
                 let z = (noise(13) - 0.5) * 0.55;
                 let center = right * x + up * ((h - 1.) * 0.5) + front * z;
-                grid(&mut mesh, view, [1, 1], center, [w, h], |_, _| 0.);
+                grid(
+                    &mut mesh,
+                    self.tile(view),
+                    [1, 1],
+                    center,
+                    [w, h],
+                    |_, _| 0.,
+                );
             }
             return mesh;
         }
-        let deep = index - Self::STRIPS;
+        let deep = index - Canopy::STRIPS;
         let view = deep % VIEW_COUNT;
-        let n = Self::SIDES[deep / VIEW_COUNT];
+        let n = Canopy::SIDES[deep / VIEW_COUNT];
         for i in 0..n * n {
             let noise = |step: usize| ((i * step + 7) % 97) as f32 / 97.;
             let height = if i == n * n / 2 {
@@ -147,18 +219,32 @@ impl Canopy {
                 // Side silhouettes anchor the canopy to the ground even
                 // at the far edge. Slope the top down into those sheets.
                 for side in [0, 2] {
-                    grid(&mut mesh, side, [1, 1], center, [width, height], |_, _| 0.);
+                    grid(
+                        &mut mesh,
+                        self.tile(side),
+                        [1, 1],
+                        center,
+                        [width, height],
+                        |_, _| 0.,
+                    );
                 }
                 grid(
                     &mut mesh,
-                    8,
+                    self.tile(8),
                     [2, 2],
                     center,
                     [0.78 * width, height],
                     |u, v| height * (0.45 - 0.46 * (u - 0.5).abs().max((v - 0.5).abs())),
                 );
             } else {
-                grid(&mut mesh, view, [1, 1], center, [width, height], |_, _| 0.);
+                grid(
+                    &mut mesh,
+                    self.tile(view),
+                    [1, 1],
+                    center,
+                    [width, height],
+                    |_, _| 0.,
+                );
             }
         }
         mesh
@@ -166,22 +252,30 @@ impl Canopy {
 
     /// Unit quad shared by all tree prototypes. Position using the centre
     /// and dimensions of the selected view, keeping the object's yaw.
-    pub fn impostor(view: usize) -> Mesh {
+    pub fn impostor(self, view: usize) -> Mesh {
         assert!(view < VIEW_COUNT);
         let mut mesh = Mesh::default();
-        grid(&mut mesh, view, [1, 1], Vec3::ZERO, [1.; 2], |_, _| 0.);
+        grid(
+            &mut mesh,
+            self.tile(view),
+            [1, 1],
+            Vec3::ZERO,
+            [1.; 2],
+            |_, _| 0.,
+        );
         mesh
     }
 }
 
 fn grid(
     mesh: &mut Mesh,
-    view: usize,
+    tile: Tile,
     [nx, ny]: [usize; 2],
     center: Vec3,
     [w, h]: [f32; 2],
     depth: impl Fn(f32, f32) -> f32,
 ) {
+    let view = tile.view;
     let [r, up, front] = axes(view);
     let height = if view == 8 { w } else { h };
     let start = mesh.vertices.len();
@@ -195,7 +289,7 @@ fn grid(
                 position,
                 normal: front,
                 tangent: [r.x(), r.y(), r.z(), -1.],
-                uv: [((view % 3) as f32 + u) / 3., ((view / 3) as f32 + v) / 3.],
+                uv: tile.uv(u, v),
                 wind: [1. - v, 0.],
             });
             if x > 0 && y > 0 {
@@ -219,13 +313,13 @@ fn encode(x: f32) -> u8 {
     (x.clamp(0., 1.) * 255.).round() as u8
 }
 
-fn filter(px: &[Pixel], side: usize) -> Vec<Pixel> {
-    let mut result = Vec::with_capacity(side * side / 4);
-    for y in (0..side).step_by(2) {
-        for x in (0..side).step_by(2) {
+fn filter(px: &[Pixel], width: usize) -> Vec<Pixel> {
+    let mut result = Vec::with_capacity(px.len() / 4);
+    for y in (0..px.len() / width).step_by(2) {
+        for x in (0..width).step_by(2) {
             let mut sum = Pixel::default();
-            for i in [0, 1, side, side + 1] {
-                let p = px[y * side + x + i];
+            for i in [0, 1, width, width + 1] {
+                let p = px[y * width + x + i];
                 for (a, b) in sum.rgb.iter_mut().zip(p.rgb) {
                     *a += p.alpha * b;
                 }
@@ -247,11 +341,11 @@ fn filter(px: &[Pixel], side: usize) -> Vec<Pixel> {
 
 // Preserve the projected cutout silhouette as mip texels merge. Select a
 // quantile of non-zero alpha independently on each tile.
-fn store(atlas: &mut Canopy, view: usize, mut pixels: Vec<Pixel>) {
+fn store(atlas: &mut Canopy, tile: Tile, mut pixels: Vec<Pixel>) {
     let mut offset = 0;
     let mut coverage = 0.;
     for mip in 0..Canopy::MIPS {
-        let side = TILE >> mip;
+        let [width, height] = tile.extent.map(|n| n >> mip);
         let mut bins = [0usize; 256];
         for pixel in &pixels {
             bins[encode(pixel.alpha) as usize] += 1;
@@ -272,9 +366,9 @@ fn store(atlas: &mut Canopy, view: usize, mut pixels: Vec<Pixel>) {
             }
         }
         for (i, pixel) in pixels.iter().enumerate() {
-            let x = i % side;
-            let y = i / side;
-            let addr = offset + 4 * ((view / 3 * side + y) * side * 3 + view % 3 * side + x);
+            let x = i % width;
+            let y = i / width;
+            let addr = offset + 4 * tile.index(mip, x, y);
             // Extend colour just outside the mask so linear filtering cannot
             // introduce black outlines. Keep a transparent outside border.
             let mut sample = *pixel;
@@ -283,14 +377,15 @@ fn store(atlas: &mut Canopy, view: usize, mut pixels: Vec<Pixel>) {
                     for dx in -1..=1 {
                         let xx = x.wrapping_add_signed(dx);
                         let yy = y.wrapping_add_signed(dy);
-                        if xx < side && yy < side && pixels[yy * side + xx].alpha > sample.alpha {
-                            sample = pixels[yy * side + xx];
+                        if xx < width && yy < height && pixels[yy * width + xx].alpha > sample.alpha
+                        {
+                            sample = pixels[yy * width + xx];
                         }
                     }
                 }
             }
             let [r, g, b] = sample.rgb.map(|c| encode(c.powf(1. / 2.2)));
-            let border = x == 0 || y == 0 || x + 1 == side || y + 1 == side;
+            let border = x == 0 || y == 0 || x + 1 == width || y + 1 == height;
             let a = if border {
                 0
             } else {
@@ -305,9 +400,9 @@ fn store(atlas: &mut Canopy, view: usize, mut pixels: Vec<Pixel>) {
             let [x, y, z] = n.to_array().map(|c| encode(c * 0.5 + 0.5));
             atlas.normal_depth[addr..addr + 4].copy_from_slice(&[x, y, z, encode(sample.depth)]);
         }
-        offset += side * side * 9 * 4;
+        offset += (Canopy::SIDE >> mip).pow(2) * 4;
         if mip + 1 < Canopy::MIPS {
-            pixels = filter(&pixels, side);
+            pixels = filter(&pixels, width);
         }
     }
 }
@@ -328,15 +423,17 @@ fn color(surface: &Surface, u: f32, v: f32) -> Option<[f32; 3]> {
     }))
 }
 
-fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pixel> {
+fn render(parts: &[Part], tile: Tile, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pixel> {
+    let view = tile.view;
+    let [width, height] = tile.extent.map(|n| n * SAMPLES);
     let [r, up, front] = axes(view);
     let (h, d) = if view == 8 { (w, h) } else { (h, w) };
-    let mut pixels = vec![Pixel::default(); SIDE * SIDE];
+    let mut pixels = vec![Pixel::default(); width * height];
     let project = |p: Vec3| {
         let q = p - center;
         Vec3::new(
-            (q.dot(r) / w + 0.5) * SIDE as f32 - 0.5,
-            (0.5 - q.dot(up) / h) * SIDE as f32 - 0.5,
+            (q.dot(r) / w + 0.5) * width as f32 - 0.5,
+            (0.5 - q.dot(up) / h) * height as f32 - 0.5,
             q.dot(front) / d + 0.5,
         )
     };
@@ -351,12 +448,12 @@ fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pi
             if det.abs() < 1e-8 {
                 continue;
             }
-            let range = |x: f32, y: f32, z: f32| {
-                x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(SIDE - 1)
+            let range = |x: f32, y: f32, z: f32, limit: usize| {
+                x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(limit - 1)
             };
             let [v0, v1, v2] = ids.map(|id| &mesh.vertices[id as usize]);
-            for y in range(a.y(), b.y(), c.y()) {
-                for x in range(a.x(), b.x(), c.x()) {
+            for y in range(a.y(), b.y(), c.y(), height) {
+                for x in range(a.x(), b.x(), c.x(), width) {
                     let dx = x as f32 - a.x();
                     let dy = y as f32 - a.y();
                     let j = (dx * f.y() - dy * f.x()) / det;
@@ -366,7 +463,7 @@ fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pi
                         continue;
                     }
                     let depth = a.z() + e.z() * j + f.z() * k;
-                    let dst = &mut pixels[y * SIDE + x];
+                    let dst = &mut pixels[y * width + x];
                     if dst.depth >= depth {
                         continue;
                     }
@@ -387,7 +484,7 @@ fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pi
             }
         }
     }
-    filter(&pixels, SIDE)
+    filter(&pixels, width)
 }
 
 // A horizontal sheet through the centre of a narrow crown is visible as a
@@ -440,14 +537,16 @@ pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
         normal_depth: vec![0; Canopy::map_bytes()],
         relief: Mesh::default(),
     };
+    let layout = ViewLayout::for_size(size);
     for view in 0..VIEW_COUNT {
-        let image = render(parts, view, center, size);
+        let tile = layout.tile(view);
+        let image = render(parts, tile, center, size);
         // Fit the two crossing crown sheets and top cap to the filtered front
         // surface. Keep depth shallow so the two sheets still meet at the bole.
         if matches!(view, 0 | 2 | 8) {
             let mut depth = image.clone();
             for i in 0..4 {
-                depth = filter(&depth, TILE >> i);
+                depth = filter(&depth, tile.extent[0] >> i);
             }
             let cells = if view == 8 { [8, 8] } else { [4, 8] };
             // Leave the skyline to the side projections. The top sheet
@@ -457,8 +556,11 @@ pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
             } else {
                 size
             };
-            grid(&mut result.relief, view, cells, center, extent, |u, v| {
-                let p = depth[(v * 7.).round() as usize * 8 + (u * 7.).round() as usize];
+            let [width, height] = tile.extent.map(|n| n >> 4);
+            grid(&mut result.relief, tile, cells, center, extent, |u, v| {
+                let x = (u * (width - 1) as f32).round() as usize;
+                let y = (v * (height - 1) as f32).round() as usize;
+                let p = depth[y * width + x];
                 if view == 8 {
                     (crown_depth(&depth, u, v) - 0.5) * size[1]
                 } else if p.alpha > 0. {
@@ -468,7 +570,7 @@ pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
                 }
             });
         }
-        store(&mut result, view, image);
+        store(&mut result, tile, image);
     }
     if !result.color.as_chunks::<4>().0.iter().any(|p| p[3] >= 85) {
         return Err(Error::Invalid("empty tree silhouette"));

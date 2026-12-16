@@ -216,7 +216,7 @@ def check(reader, expected):
     for file in CANOPIES:
         path = "valley/" + file
         with reader.open(path) as stream:
-            if stream.read(4) != b"SCN1" or reader.getinfo(path).file_size != CANOPY_BYTES:
+            if stream.read(4) != b"SCN2" or reader.getinfo(path).file_size != CANOPY_BYTES:
                 raise ValueError(f"invalid tree canopy {file}")
     check_tree_meshes(reader, trees["prototypes"])
     check_herbs(reader)

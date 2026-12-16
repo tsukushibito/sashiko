@@ -3,7 +3,7 @@
 use super::super::*;
 use super::Contribution;
 use crate::valley::world::forest as cook;
-use sashiko::forest::{Archive, Atlas, Canopy, Forest, Model, Prototype, Visibility};
+use sashiko::forest::{Archive, Atlas, Canopy, Forest, Model, Prototype, ViewLayout, Visibility};
 use sashiko_renderer::pbr::AtlasTile;
 use std::io;
 
@@ -185,12 +185,12 @@ impl Layer {
         let mat = lib.materials.create_pbr(Canopy::material(
             MAPS.map(|name| lib.maps.images[name].snapshot().clone().into()),
         ))?;
-        for (i, (index, prototype, data, tile)) in std::mem::take(&mut lib.maps.canopies)
-            .into_iter()
-            .enumerate()
-        {
+        let mut prepared_layouts = [false; 2];
+        for (index, prototype, data, tile) in std::mem::take(&mut lib.maps.canopies) {
             let near = palette.tree(index);
+            let layout = ViewLayout::for_size(prototype.size);
             let mut model = cards.model(
+                layout,
                 near.levels
                     .map(|parts| parts.map(|p| p.object(Transform::IDENTITY)).into()),
                 lib.meshes.create(data)?,
@@ -200,7 +200,8 @@ impl Layer {
             );
             model.tile = tile;
             prepared.push(model.relief);
-            if i == 0 {
+            if !prepared_layouts[layout as usize] {
+                prepared_layouts[layout as usize] = true;
                 prepared.extend(model.views);
                 prepared.extend(model.stands);
             }
