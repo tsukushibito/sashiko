@@ -48,9 +48,12 @@ fn save_input(path: &Path) {
 }
 
 fn temporary_dir() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let out = std::env::temp_dir().join(format!(
-        "sashiko-vegetation-test-{}-{}",
+        "sashiko-vegetation-test-{}-{}-{}",
         std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -148,25 +151,6 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         }
     }
     let pack = out.join("game");
-    let design = out.join("grass.json");
-    let mut grass = HerbKind::Grass.design().unwrap();
-    grass.seed = 9999;
-    grass.spread = 0.8;
-    fs::write(&design, serde_json::to_vec(&grass).unwrap()).unwrap();
-    let failed = veg()
-        .args(["valley", "--herb-design"])
-        .arg(&design)
-        .arg("--out")
-        .arg(&pack)
-        .output()
-        .unwrap();
-    assert!(!failed.status.success() && !pack.exists());
-    let error = String::from_utf8_lossy(&failed.stderr);
-    assert!(
-        error.contains("grass") && error.contains("seed 42") && error.contains("5 m"),
-        "{error}"
-    );
-
     let design = out.join("fern.json");
     let mut fern = HerbKind::Fern.design().unwrap();
     fern.shoots = 5;

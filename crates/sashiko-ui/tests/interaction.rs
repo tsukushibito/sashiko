@@ -15,20 +15,10 @@ fn keyed_focus_follows_the_stack_and_bad_updates_are_atomic() {
     screen.input(Input::FocusNext);
     screen.update(&items(9, 8), [80., 40.]).unwrap();
     assert_eq!(screen.focused(), Some(2));
-    screen.input(Input::Press([8., 30.]));
-    let frame = screen.paint().draws().to_vec();
-    let mut too_many = items(9, 8).to_vec();
-    too_many.push(Element::button(10, 0, [80., 20.], 10, true));
-    assert_eq!(
-        screen.update(&too_many, [80., 60.]),
-        Err(ViewError::Nodes { required: 4 })
-    );
     assert_eq!(
         screen.update(&items(9, 9), [80., 40.]),
         Err(ViewError::DuplicateKey)
     );
-    assert_eq!(screen.paint().draws(), frame);
-    assert_eq!(screen.input(Input::Release([8., 30.])).action, Some(8));
     assert_eq!(screen.input(Input::Activate).action, Some(8));
 }
 

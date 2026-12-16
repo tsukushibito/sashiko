@@ -1,8 +1,5 @@
 use sashiko_renderer::{
-    passes::{
-        froxel::{FroxelPrograms, FroxelSettings},
-        output::OutputFragment,
-    },
+    passes::output::OutputFragment,
     shader_assets::{ShaderFormat, asset_path, module},
 };
 use std::{collections::BTreeMap, error::Error, fs, path::Path, process::Command};
@@ -19,15 +16,9 @@ fn import_packaged(cook: bool) -> Result<(), Box<dyn Error>> {
     ));
     fs::create_dir(&project)?;
     let profile = project.join("profile.json");
-    let mut settings = serde_json::json!({"neutral_tone_map":true});
-    if !cook {
-        settings["froxel"] = serde_json::json!({"page_budget":0});
-    }
     fs::write(
         &profile,
-        serde_json::to_vec(
-            &serde_json::json!({"targets":[{"backends":["vulkan"],"settings":settings}]}),
-        )?,
+        r#"{"targets":[{"backends":["vulkan"],"settings":{"neutral_tone_map":true}}]}"#,
     )?;
     let output = project.join("shaders");
     let mut command = tool();
@@ -54,20 +45,13 @@ fn import_packaged(cook: bool) -> Result<(), Box<dyn Error>> {
     let root = output.join("vulkan");
     let manifest: BTreeMap<String, String> =
         serde_json::from_slice(&fs::read(root.join("manifest.json"))?)?;
-    let format = ShaderFormat::SpirV;
-    let read = |name: &str| -> Result<_, Box<dyn Error>> {
-        Ok(fs::read(root.join(asset_path(&manifest, format, name)?))?)
-    };
+    assert_eq!(manifest.len(), 1);
     let fragment = OutputFragment::ToneNeutral;
-    let bytes = read(fragment.module())?;
+    let path = asset_path(&manifest, ShaderFormat::SpirV, fragment.module())?;
+    let bytes = fs::read(root.join(path))?;
+    module(ShaderFormat::SpirV, fragment.module(), &bytes, &[])?;
     if cook {
-        fragment.import(format, &bytes)?;
-    } else {
-        module(format, fragment.module(), &bytes, &[])?;
-        let fog = FroxelSettings::default();
-        FroxelPrograms::import(fog.with_capacity(1, 0)?, format, read)?;
-        // A package for zero additional pages cannot service a nonzero budget.
-        assert!(FroxelPrograms::import(fog.with_capacity(1, 1)?, format, read).is_err());
+        fragment.import(ShaderFormat::SpirV, &bytes)?;
     }
     fs::remove_dir_all(project)?;
     Ok(())

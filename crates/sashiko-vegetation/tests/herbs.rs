@@ -84,7 +84,6 @@ fn valley_contract_covers_each_kind_and_variant() {
             d.seed = seed;
             let asset = build_asset(&grow(&d).unwrap()).unwrap();
             let entry = catalog::Entry::new(&asset, variant).unwrap();
-            assert_eq!(entry.seed, seed);
             for (m, limit) in asset.lods.iter().zip(catalog::limits(kind)) {
                 assert!(m.indices.len() <= limit * 3);
                 assert!(

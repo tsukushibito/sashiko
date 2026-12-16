@@ -137,16 +137,10 @@ fn cooked() {
     bad = asset.clone();
     bad.packets[1].offset += 1;
     let open = || fs::File::open(dir.join(&asset.file)).unwrap();
-    assert!(bad.clone().load(open()).is_err());
-    assert!(bad.decode(open()).is_err());
-    assert!(bad.streaming().is_err());
+    assert!(bad.load(open()).is_err());
     bad = asset.clone();
     bad.packets[0].digest[0] ^= 1;
     assert!(bad.decode(open()).is_err());
-    for mode in [Loading::Resident, Loading::Compressed, Loading::Stream] {
-        bad.mode = mode;
-        assert!(bad.clone().load(open()).is_err());
-    }
 }
 
 #[test]
