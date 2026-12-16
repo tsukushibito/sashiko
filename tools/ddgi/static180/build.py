@@ -5,7 +5,6 @@ import re
 import shutil
 import subprocess
 import sys
-import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -27,6 +26,34 @@ def compile_shader(folder, source, name, *flags, target="vulkan1.2"):
         check=True,
     )
     subprocess.run(["spirv-val", "--target-env", target, name], cwd=folder, check=True)
+
+
+def stage_driver(src):
+    # Build the driver and both consumers against the same instrumented renderer.
+    driver = src / "capture"
+    (driver / "src").mkdir(parents=True, exist_ok=True)
+    crates = (src / "crates").as_posix()
+    (driver / "Cargo.toml").write_text(
+        f"""[workspace]
+[package]
+name = "ddgi-capture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+sashiko-renderer = {{ path = "{crates}/sashiko-renderer", features = ["vulkan"] }}
+sashiko-lighting = {{ path = "{crates}/sashiko-lighting", features = ["vulkan"] }}
+sashiko-asset = {{ path = "{crates}/sashiko-asset", features = ["renderer"] }}
+
+[features]
+diagnostics = ["sashiko-renderer/development-validation"]
+memory = ["sashiko-renderer/memory-profiling"]
+counters = ["sashiko-renderer/vulkan-diagnostics"]
+""",
+        encoding="utf-8",
+    )
+    shutil.copyfile(ROOT / "Cargo.lock", driver / "Cargo.lock")
+    return driver
 
 
 def main():
@@ -78,7 +105,10 @@ def main():
     elif mode not in ([], ["--sleep"]):
         raise SystemExit("usage: build.py [--sleep|--flicker|--history|--frame-history|--initial-alpha|--curves|--natural-curves|--sun-allocation|--sun-receiver|--sun-hybrid|--sun-hybrid-unclamped|--adaptive-history|--ea-history|--ea-direction-history|--ea-hold|--ea-ratio|--ea-short|--ea-short-relaxed|--ea-persistent|--ea-persistent-audit|--ea-normalization|--ea-history-cause|--ea-spatial-mild|--ea-spatial-strong|--ea-spatial-screen|--ea-spatial-feedback|--local-curves|--decay]")
     src = out / "src"
-    packages = ("sashiko-renderer", "sashiko-lighting")
+    packages = ("sashiko-renderer", "sashiko-lighting", "sashiko-asset")
+    (src / "tools/shaders").mkdir(parents=True, exist_ok=True)
+    inventory = "tools/shaders/ddgi-reviewed.json"
+    shutil.copyfile(ROOT / inventory, src / inventory)
     workspace = (
         (ROOT / "Cargo.toml")
         .read_text()
@@ -91,12 +121,10 @@ def main():
         manifest = dest / "Cargo.toml"
 
         def dependency(match):
-            dep = match[1].split("/")[-1]
-            return (
-                'path = "'
-                + ((src if dep in packages else ROOT) / "crates" / dep).as_posix()
-                + '"'
-            )
+            path = (ROOT / "crates" / name / match[1]).resolve()
+            if path.parent == ROOT / "crates" and path.name in packages:
+                return match[0]
+            return f'path = "{path.as_posix()}"'
 
         text = re.sub(r'path = "(\.\./[^"]+)"', dependency, manifest.read_text())
         manifest.write_text(
@@ -198,18 +226,7 @@ def main():
         ("metrics-paper-walk", ["-DDDGI_METRICS=1"]),
     ):
         compile_shader(shaders, "paper-walk.comp", name + ".spv", *flags)
-    driver = src / "capture"
-    with zipfile.ZipFile(EVIDENCE / "ddgi-adaptive-sampling-evidence.zip") as archive:
-        for name in archive.namelist():
-            if name.startswith("capture/"):
-                archive.extract(name, src)
-    for manifest in (driver / "Cargo.toml", driver / "asset/Cargo.toml"):
-        text = re.sub(
-            r'path\s*=\s*"[^"]*/crates/(sashiko-[^"]+)"',
-            lambda m: 'path = "' + (src / "crates" / m[1]).as_posix() + '"',
-            manifest.read_text(),
-        )
-        manifest.write_text(text)
+    driver = stage_driver(src)
     for name in ("pixels", "totals"):
         shutil.copyfile(HERE / (name + ".comp"), driver / "src" / (name + ".comp"))
         extended_counts = name == "totals" and mode in (["--frame-history"], ["--decay"])
@@ -231,7 +248,7 @@ def main():
             *flags,
             target="vulkan1.1",
         )
-    for name in ("main.rs", "reduce.rs", "decision_test.rs", "flicker.rs", "decay.rs"):
+    for name in ("main.rs", "camera.rs", "reduce.rs", "decision_test.rs", "flicker.rs", "decay.rs"):
         shutil.copyfile(HERE / name, driver / "src" / name)
     if mode == ["--frame-history"]:
         replace(

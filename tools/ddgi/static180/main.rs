@@ -1,3 +1,4 @@
+mod camera;
 mod decay;
 mod decision_test;
 mod flicker;
@@ -10,12 +11,10 @@ use sashiko_renderer::{
     core::{
         capacity::{GraphRequirements, WorkingSet},
         graph::ImageDesc,
-        runtime::{Runtime, VulkanConfig},
+        runtime::{Runtime, RuntimeConfig},
     },
-    passes::pbr::PbrShaderAssets,
     pbr::DdgiView,
     pipeline::*,
-    techniques::{GeometryPrograms, Technique},
 };
 const VIEW: [u32; 2] = [576, 444];
 const LIGHTING_MODEL: &[u8] = b"scene-sun-and-local-lights";
@@ -24,8 +23,7 @@ fn main() -> Result<()> {
         DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPlacement, DdgiTracking, DdgiVolume,
         PreparedDdgi,
     };
-    use sashiko_asset::scene::DisplayScene;
-    use sashiko_renderer::core::{runtime::RuntimeConfig, vulkan::ValidationMode};
+    use sashiko_asset::scene::SceneLoad;
     use std::{
         fs,
         path::Path,
@@ -134,33 +132,10 @@ fn main() -> Result<()> {
     )?
     .with_max_ray_distance(35.)?;
     let tracking = DdgiTracking::new(grid, 11968, None, true)?.with_adaptive_sampling();
-    let mut display = DisplayScene::open(&out.join("scene"), pose, VIEW, None)?;
-    let view = display.camera;
-    let mut cfg = RuntimeConfig::Vulkan(VulkanConfig {
-        validation: if std::env::var_os("STATIC180_VALIDATE").is_some() {
-            ValidationMode::Required
-        } else {
-            ValidationMode::Disabled
-        },
-        ..Default::default()
-    });
-    let format = cfg.shader_format();
-    let dir = Path::new("crates/sashiko-renderer/standard-shaders").to_path_buf();
-
-    let prog = GeometryPrograms::import(Technique::Forward, format, true, |m| {
-        Ok(fs::read(
-            dir.join(format.asset_directory())
-                .join(format!("{m}.{}", format.extension())),
-        )?)
-    })?;
-
-    let config = display
-        .config()
-        .with_shader_assets(PbrShaderAssets::from_directory(format, dir));
-    let group = CameraGroup::standard(view, prog, config);
-    let mut setup = RendererSetup::new(group);
-    setup.frames_in_flight = 6.try_into()?;
-    let mut plan = setup.prepare(display.assets())?;
+    let mut load = SceneLoad::open(&out.join("scene"), pose, VIEW)?;
+    let view = load.camera();
+    let (mut cfg, setup) = camera::setup(&load)?;
+    let mut plan = setup.prepare(load.assets())?;
     use core::graph::{Binding, BindingResource, BufferDesc as Desc};
     use reduce::{HISTORY, MASK, PARTIAL, ROWS, buf};
     let placement = DdgiPlacement::tracked(tracking, &triangles)?;
@@ -256,7 +231,7 @@ fn main() -> Result<()> {
                 .register_buffer("experiment", Desc { size })
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    display.upload_materials(&mut renderer)?;
+    let mut display = load.upload(&mut renderer, SceneRenderer::load_surface_lighting)?;
     renderer.prepare_assets(display.assets())?;
     let mut init: Vec<Vec<u8>> = sizes.iter().map(|&n| vec![0; n as usize]).collect();
     init[0] = world;

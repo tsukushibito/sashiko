@@ -65,15 +65,15 @@ def configure_history(renderer, driver, trace, blend, *, ea_bins=0, hold_define=
     replace(
         main,
         "ddgi.update_camera(",
-        """let mut lighting_input = display.input();
-            lighting_input.sun = input.sun;
+        """let mut sun = input.sun;
+            let mut lights = input.lights.as_slice();
             if flags & 512 != 0 {
-                lighting_input.sun = display.input().sun;
-                if flags & 1 == 0 { lighting_input.lights = &spot; }
+                sun = display.input().sun;
+                if flags & 1 == 0 { lights = &spot; }
             }
             ddgi.update_camera(""",
     )
-    replace(main, "[0.; 3], input),", "[0.; 3], lighting_input),")
+    replace(main, "[0.; 3], input.sun, input.lights.as_slice()),", "[0.; 3], sun, lights),")
     for shader in (trace, blend):
         replace(
             shader,
