@@ -14,13 +14,12 @@ import encode
 from inputs import HERE, HUMAN, PRIMARY, digest, model, source, verify
 from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
 from scene import Rig
-from stride import mirror_blend, settle_roll, shape_stride
+from stride import fit_stride, mirror_blend, settle_feet, stride_phases
 
 
-def resample(rotations, offsets, frames, looping):
-    # Loops have a synthetic end boundary. One-shots retain the end pose.
+def resample(rotations, offsets, after):
+    """Interpolate the pose at normalized times including either endpoint."""
     before = np.linspace(0, 1, len(rotations))
-    after = np.linspace(0, 1, frames, endpoint=not looping)
     if np.array_equal(before, after):
         return rotations, offsets
     world = np.stack(
@@ -33,7 +32,7 @@ def resample(rotations, offsets, frames, looping):
     values = np.stack(
         [np.interp(after, before, a) for a in offsets.reshape(len(before), -1).T], axis=1
     )
-    return world, values.reshape(frames, -1, 3)
+    return world, values.reshape(len(after), -1, 3)
 
 
 def annotate(tracks, item, frames, endpoints=None):
@@ -146,8 +145,16 @@ def footbase_contacts(positions, world, bind, profile, feet, markers):
 
 def native_pose(motion, target, pivot):
     """Transfer the original skin rotations and hip path, including the fingers."""
-    if target.names != motion.rig.names[pivot:]:
+    source = motion.rig
+    if target.names != source.names[pivot:]:
         raise ValueError("native action has different joints")
+    # A shared armature may live in another file. Check its actual bind
+    # hierarchy before reusing rotations, including unanimated end joints.
+    parents = [p + pivot if p is not None else None for p in target.parents[1:]]
+    if parents != source.parents[pivot + 1:] or not np.allclose(
+        target.bind, source.bind[pivot:], atol=1e-5, rtol=0
+    ):
+        raise ValueError("native action has a different bind skeleton")
     world = motion.rotations[:, pivot:].copy()
     offsets = np.tile(target.offsets, (len(world), 1, 1))
     offsets[:, 0] = motion.positions[:, pivot]
@@ -201,7 +208,8 @@ def convert(motion, target, src, dst, item, posture=None, *, match_torso=False, 
         offsets[:, mapping.hip, 1] += item.get("ground_offset", 0.0) - np.percentile(y, 8)
     if loop:
         seamless(world, offsets)
-    world, offsets = resample(world, offsets, frames, loop)
+    # Loops have a synthetic end boundary. One-shots retain the end pose.
+    world, offsets = resample(world, offsets, np.linspace(0, 1, frames, endpoint=not loop))
     if "phase" in item:
         if not loop:
             raise ValueError("phase shift requires a loop")
@@ -219,14 +227,19 @@ def convert(motion, target, src, dst, item, posture=None, *, match_torso=False, 
             feet = list(mapping.dst.contacts.values())
             y = target.fk(world, offsets)[:, feet, 1] - target.bind[feet, 1]
             offsets[:, mapping.hip, 1] -= y.mean()
-    if "stride_pitch" in item:
-        if not loop or not item.get("steps") or native:
-            raise ValueError("stride pitch requires retargeted walking or running steps")
-        shape_stride(world, mapping.dst, item["stride_pitch"])
-    if "flat_pitch" in item:
-        if not loop or "footbase" not in item or native:
-            raise ValueError("flat pitch requires a retargeted footbase loop")
-        settle_roll(target, world, offsets, mapping.dst, item["footbase"], item["flat_pitch"])
+    if "stride" in item:
+        if not loop or not item.get("steps") or frames % 2:
+            raise ValueError("stride edits require a loop with two equal steps")
+        stride = item["stride"]
+        if "fit" in stride:
+            fit_stride(target, world, offsets, mapping.dst, **stride["fit"])
+        if "timing" in stride:
+            # Restore the excluded loop boundary for interpolation across the seam.
+            times = stride_phases(frames, **stride["timing"])
+            world, offsets = resample(
+                np.concatenate([world, world[:1]]), np.concatenate([offsets, offsets[:1]]), times
+            )
+        settle_feet(world, mapping.dst, stride["support"], stride.get("heel", 0))
     if not native:
         mapping.pose_unmapped(world, posture)
     if "height" in item:
@@ -294,7 +307,7 @@ def geometry(inputs, folder, cache, hashes, name, item):
     spec = {
         k: v
         for k, v in item.items()
-        if k not in ("clips", "profile", "postures", "sockets", "base", "overrides")
+        if k not in ("clips", "profile", "postures", "sockets", "base", "overrides", "shared_rig")
     }
     if spec["model"] == "primary":
         sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
@@ -443,7 +456,9 @@ def cook(args):
         selection = {}
         for clip in clips:
             spec = clip_spec(recipe, item, clip)
-            native = "motion_root" in item and spec["file"] == item["model"]
+            native = "motion_root" in item and (
+                spec["file"] == item["model"] or spec["file"] in item.get("shared_rig", ())
+            )
             src = profiles[spec["profile"]]
             posture = item.get("postures", {}).get(spec.get("posture"))
             data_hash = hashes[spec["file"]]

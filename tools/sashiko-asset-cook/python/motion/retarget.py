@@ -242,27 +242,36 @@ class RetargetMap:
                     - (self.source.bind[s] - self.source.bind[src[0]]) * (reach / source_reach)
                 )
             goal -= p[:, end] - p[:, c]
-            u, v = p[:, b] - p[:, a], p[:, c] - p[:, b]
-            axis = normalize(goal - p[:, a])
-            upper, lower = np.linalg.norm(u, axis=1), np.linalg.norm(v, axis=1)
-            length = np.clip(
-                np.linalg.norm(goal - p[:, a], axis=1),
-                abs(upper - lower) + 1e-6,
-                upper + lower - 1e-6,
-            )
-            along = (upper**2 - lower**2 + length**2) / (2 * length)
-            side = u - (u * axis).sum(axis=1, keepdims=True) * axis
-            side = np.where(
-                np.linalg.norm(side, axis=1, keepdims=True) < 1.0e-7,
-                np.cross(axis, [1.0, 0.0, 0.0]),
-                side,
-            )
-            knee = (
-                axis * along[:, None]
-                + normalize(side) * np.sqrt(np.maximum(upper**2 - along**2, 0))[:, None]
-            )
-            r[:, a] = rotation_between(u, knee) @ r[:, a]
-            r[:, b] = rotation_between(v, axis * length[:, None] - knee) @ r[:, b]
+            solve_limb(p, r, (a, b, c), goal)
+
+
+def solve_limb(p, r, chain, goal, hinge=None):
+    """Rotate two rigid segments toward a reachable endpoint, keeping the end orientation."""
+    a, b, c = chain
+    u, v = p[:, b] - p[:, a], p[:, c] - p[:, b]
+    axis = normalize(goal - p[:, a])
+    upper, lower = np.linalg.norm(u, axis=1), np.linalg.norm(v, axis=1)
+    length = np.clip(
+        np.linalg.norm(goal - p[:, a], axis=1),
+        abs(upper - lower) + 1e-6,
+        upper + lower - 1e-6,
+    )
+    along = (upper**2 - lower**2 + length**2) / (2 * length)
+    if hinge is None:
+        side = u - (u * axis).sum(axis=1, keepdims=True) * axis
+    else:
+        side = np.cross(axis, hinge)
+    side = np.where(
+        np.linalg.norm(side, axis=1, keepdims=True) < 1.0e-7,
+        np.cross(axis, [1.0, 0.0, 0.0]),
+        side,
+    )
+    knee = (
+        axis * along[:, None]
+        + normalize(side) * np.sqrt(np.maximum(upper**2 - along**2, 0))[:, None]
+    )
+    r[:, a] = rotation_between(u, knee) @ r[:, a]
+    r[:, b] = rotation_between(v, axis * length[:, None] - knee) @ r[:, b]
 
 
 def extract_turn(motion, hip, left, right):

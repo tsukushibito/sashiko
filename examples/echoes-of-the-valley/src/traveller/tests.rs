@@ -240,6 +240,54 @@ fn walk_keeps_its_vertical_arc_across_foot_changes_and_the_loop_seam() -> Result
 }
 
 #[test]
+fn flat_ground_ik_preserves_the_authored_heel_roll() -> Result<()> {
+    let (world, mut driver) = level_ground()?;
+    let mut actor = Traveller::new(0.);
+    let mut position = Vec3::ZERO;
+    let set = Traveller::motions();
+    let stroll = set.clip("stroll")?;
+    let mut sampled = PoseWorkspace::all(set.rig().skeleton());
+    let mut raised = [0; 2];
+    for tick in 0..220 {
+        let input = MotionInput {
+            axes: [0., WALK / 3.3],
+            ..Default::default()
+        };
+        let delta = driver.step(&world, &mut position, input, None, |_| true);
+        actor.advance(&world, position, &driver, delta, false)?;
+        if tick < 60 {
+            continue;
+        }
+        // Compare the same fractional phase. The stride clock follows
+        // resolved travel and advances by slightly more than one sample.
+        let phase = actor.actor.locomotion().sample().0;
+        stroll.sample_phase(phase)?.evaluate(&mut sampled)?;
+        for (leg, stance) in actor.stance.iter().enumerate() {
+            if !stance.heel.contains(phase) || stance.forefoot.contains(phase) {
+                continue;
+            }
+            let heel = assets().legs[leg];
+            let pitch_height = |pose: &PoseWorkspace| {
+                let sole = |joint, height| {
+                    let m = pose.joint(joint).unwrap();
+                    m[3][1] - height * m[1][1]
+                };
+                sole(stance.shoe.toe(), stance.shoe.toe_height()) - sole(heel.tip, heel.clearance)
+            };
+            let before = pitch_height(&sampled);
+            let after = pitch_height(actor.pose());
+            raised[leg] += usize::from(before > 0.01);
+            assert!(
+                after >= before - 0.002,
+                "early forefoot at {phase}, leg {leg}: {before} -> {after}"
+            );
+        }
+    }
+    assert!(raised.iter().all(|&n| n > 0));
+    Ok(())
+}
+
+#[test]
 fn walking_rolls_onto_both_forefeet_without_snapping_to_the_slope() -> Result<()> {
     for slope in [-0.095, 0., 0.095] {
         let (world, mut driver) = ground(slope)?;
