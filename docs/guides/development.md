@@ -1827,7 +1827,10 @@ callbackから呼ばれるsubscriberはVulkan APIへ再入してはいけませ�
 
 同じ clone の全 worktree は、メインチェックアウト直下の `task-runs/<Beads ID>/` を共有する。通常の clone では、どの worktree からでも `git rev-parse --path-format=absolute --git-common-dir` が返す共有 `.git` の親を基準にする。`.worktrees/` と `task-runs/` の内容は Git 管理対象外とする。
 
-ベイクや長時間検証の完了通知には `$sashiko-job-wakeup` を使う。現行の通知ツールは、ツールがあるチェックアウトの `build/tasks/<Beads ID>/<run>/` に実行記録を保存する。起動と通知には同じ実行ディレクトリを指定し、ベイクや撮影の出力先には共有の `task-runs/<Beads ID>/` を指定する。[起動と通知の手順](../../.agents/skills/sashiko-job-wakeup/SKILL.md)
+CI・ベイク・長時間検証で完了を待つときは、現在のセッションで `clock.sleep` が使えれば、同じターンで状態確認の合間に待機する。
+使えない場合だけ [`$sashiko-job-wakeup`](../../.agents/skills/sashiko-job-wakeup/SKILL.md) で完了通知を登録する。
+通知ツールの起動と通知には、そのチェックアウトの同じ `build/tasks/<Beads ID>/<run>/` を指定する。
+どちらの方法でもベイクや撮影の出力先は共有の `task-runs/<Beads ID>/` とする。
 
 | 置き場所 | 用途 | 削除できる時期 |
 |---|---|---|

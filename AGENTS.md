@@ -43,13 +43,21 @@ This repository uses **Beads (`bd`)** for issue tracking. Read
 - After integration and push are confirmed, remove task-owned worktrees and
   branches only when they contain no uncommitted or unmerged work to preserve.
 
-# CI execution time
+# Waiting for CI and long-running jobs
 
-- When CI is still running and its result is needed, use the
+- Check the existing job first. For GitHub Actions, match the repository,
+  workflow, commit and run ID. Do not start a second copy.
+- When `clock.sleep` is available in the current session, keep the turn open
+  and use it between status checks once independent work is done. Choose the
+  interval based on expected time remaining. Handle new user input on early
+  wakeup. Skip `sashiko-job-wakeup`, its wrapper and thread notifications.
+- Only when `clock.sleep` is unavailable, use the
   [sashiko-job-wakeup skill](.agents/skills/sashiko-job-wakeup/SKILL.md)
-  to watch the specific Actions run and notify the originating thread once.
-  End the turn when only the wait remains. On wakeup, verify the conclusion
-  and continue the task, including any required failure investigation.
+  to notify the originating thread once. End the turn when only that wait remains.
+- In either case, verify the actual result and continue the task, including
+  any required failure investigation.
+
+# CI execution time
 
 - Aim for **at least 90%** of full CI runs on `main` with warm caches to
   finish within **7 minutes**.
