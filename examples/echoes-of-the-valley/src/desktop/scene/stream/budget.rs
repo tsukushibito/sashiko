@@ -53,9 +53,8 @@ impl Admission {
         // even after the transfer queue empties.
         let mut budget = StreamBudget::new(LIMITS);
         let used = resident + (IO_SLOTS - available) + usize::from(uploading) + retiring.max(1);
-        if !budget.admit(TILE, used as u64) {
-            return Err("resident terrain exceeds configured budget".into());
-        }
+        // The first debit on a fresh budget either fits or exceeds its limit.
+        let _ = budget.admit(TILE, used as u64, Importance::Required)?;
         Ok(Self {
             budget,
             needs_current,
@@ -63,20 +62,25 @@ impl Admission {
         })
     }
 
-    pub(super) fn request(&mut self, current: bool) -> bool {
+    pub(super) fn request(&mut self, current: bool) -> Result<bool> {
         if !current && (self.needs_current || !self.prefetch) {
-            return false;
+            return Ok(false);
         }
         let cost = StreamCost {
             io_bytes: IO,
             cpu_micros: if current { 350 } else { 650 },
             ..TILE
         };
-        if !self.budget.admit(cost, 1) {
-            return false;
+        let importance = if current {
+            Importance::Required
+        } else {
+            Importance::Deferrable
+        };
+        if self.budget.admit(cost, 1, importance)? != Outcome::Accepted {
+            return Ok(false);
         }
         self.needs_current &= !current;
-        true
+        Ok(true)
     }
 
     pub(super) fn into_upload_budget(self) -> UploadBudget {
@@ -123,8 +127,8 @@ impl Turn {
         });
         self.blocked
     }
-    pub(super) fn retry(self) -> Option<Self> {
-        self.blocked.then(|| Self::new(self.work, self.budget))
+    pub(super) fn take_blocked(&mut self) -> bool {
+        std::mem::take(&mut self.blocked)
     }
 }
 
@@ -148,17 +152,33 @@ mod tests {
     #[test]
     fn current_cell_has_priority_and_pressure_throttles_only_prefetch() {
         let mut slow = Admission::new(0, 2, false, 0, true, 11).unwrap();
-        assert!(!slow.request(false));
-        assert!(slow.request(true));
-        assert!(!slow.request(false));
+        assert!(!slow.request(false).unwrap());
+        assert!(slow.request(true).unwrap());
+        assert!(!slow.request(false).unwrap());
         let mut periodic = Admission::new(0, 2, false, 0, true, 8).unwrap();
-        assert!(!periodic.request(false));
-        assert!(periodic.request(true));
-        assert!(periodic.request(false));
-        assert!(!periodic.request(false));
+        assert!(!periodic.request(false).unwrap());
+        assert!(periodic.request(true).unwrap());
+        assert!(periodic.request(false).unwrap());
+        assert!(!periodic.request(false).unwrap());
         let mut ahead = Admission::new(1, 2, false, 0, false, 0).unwrap();
-        assert!(ahead.request(false));
-        assert!(!ahead.request(false)); // two speculative requests exceed 1.2 ms
+        assert!(ahead.request(false).unwrap());
+        assert!(!ahead.request(false).unwrap()); // two speculative requests exceed 1.2 ms
+    }
+
+    #[test]
+    fn current_patch_overruns_time_but_leaves_no_time_for_prefetch() {
+        let mut admission = Admission::new(0, 2, false, 0, true, 0).unwrap();
+        let spent = StreamCost {
+            cpu_micros: 1000,
+            ..Default::default()
+        };
+        assert_eq!(
+            admission.budget.admit(spent, 1, Importance::Required),
+            Ok(Outcome::Accepted)
+        );
+        assert!(admission.request(true).unwrap());
+        assert_eq!(admission.budget.remaining().cpu_micros, 0);
+        assert!(!admission.request(false).unwrap());
     }
 
     fn capacity(recovery: CapacityRecovery) -> AssetPrepareError {
@@ -178,20 +198,28 @@ mod tests {
             bytes: 4096,
             submissions: 1,
         };
-        let mut turn = Turn::new(Work::Terrain, budget);
+        let mut slot = Pending::new(Importance::Deferrable);
+        slot.replace(Turn::new(Work::Terrain, budget));
         for _ in 0..3 {
-            assert!(turn.defer(&capacity(CapacityRecovery::Poll)));
-            turn = turn.retry().unwrap();
+            let outcome = slot.poll::<()>(|turn| {
+                assert!(turn.defer(&capacity(CapacityRecovery::Poll)));
+                Ok(!turn.take_blocked())
+            });
+            assert_eq!(outcome, Ok(Some(Outcome::Deferred)));
+        }
+        let outcome = slot.poll::<()>(|turn| {
             assert_eq!(turn.work, Work::Terrain);
             assert_eq!(turn.budget.bytes, 4096);
             assert_eq!(turn.budget.submissions, 1);
-        }
-        turn.texture_sent(3072);
-        assert_eq!(turn.budget.bytes, 1024);
-        assert_eq!(turn.budget.submissions, 0);
-        assert!(turn.retry().is_none());
+            turn.texture_sent(3072);
+            assert_eq!(turn.budget.bytes, 1024);
+            assert_eq!(turn.budget.submissions, 0);
+            Ok(!turn.take_blocked())
+        });
+        assert_eq!(outcome, Ok(Some(Outcome::Accepted)));
+        assert_eq!(slot.poll::<()>(|_| panic!("duplicate upload")), Ok(None));
         let mut failed = Turn::new(Work::Terrain, budget);
         assert!(!failed.defer(&capacity(CapacityRecovery::Reconfigure)));
-        assert!(failed.retry().is_none());
+        assert!(!failed.take_blocked());
     }
 }

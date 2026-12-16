@@ -55,8 +55,11 @@ Apply the relevant sections for each affected area, including during review.
   [validation policy](docs/guides/validation-policy.md) and its [acceptance criteria](docs/guides/validation-policy.md#verification).
   Preserve safe Rust and native guarantees. Keep repeated checks of guaranteed
   inputs and development diagnostics out of shipping draw and submit paths.
-- **Frame processing** — design for [zero steady-state allocations and native resource churn](docs/design/implementation-policy.md#steady-state-memory)
-  within prepared capacity. Distinguish measured results from goals.
+- **Memory** — follow [per-operation guarantees and change budgets](docs/design/memory.md).
+  Require zero heap operations within prepared steady-state capacity through
+  reclamation, plus [zero renderer resource churn](docs/design/implementation-policy.md#steady-state-memory).
+  Bound live replacements and retries. Only required changes may overrun
+  time targets. Separate measured results from goals.
 
 ## Documents and outputs
 

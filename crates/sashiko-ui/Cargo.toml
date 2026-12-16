@@ -8,6 +8,9 @@ publish = false
 [features]
 development-validation = []
 
+[dev-dependencies]
+sashiko-heap.workspace = true
+
 [lints]
 workspace = true
 

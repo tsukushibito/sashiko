@@ -117,7 +117,10 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
     let center = at([-100., 100.]);
     // Original empty loads may still be in flight when the new layout arrives.
     valley.prefetch(center);
+    let initial = valley.physics.config().capacity;
     valley.set_layout(layout.clone()).unwrap();
+    let grown = valley.physics.config().capacity;
+    assert!(grown.bodies > initial.bodies);
     let deadline = Instant::now() + Duration::from_secs(15);
     while valley.published < 9 {
         valley.update(center, 0);
@@ -161,7 +164,9 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
     // All old and new leases must fit. No stale collider may survive retirement.
     valley.set_layout(Layout::default()).unwrap();
     assert!(!hits_trunk(&valley));
+    assert_eq!(valley.physics.config().capacity, grown);
     valley.set_layout(layout).unwrap();
+    assert_eq!(valley.physics.config().capacity, grown);
     assert!(hits_trunk(&valley));
     Ok(())
 }

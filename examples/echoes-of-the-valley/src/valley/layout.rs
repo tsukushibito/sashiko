@@ -367,6 +367,20 @@ mod tests {
         use crate::streaming::{COLLISION, Kind};
         use sashiko::regions::StreamMemory;
         let usage = valley.streams().usage();
+        let old = valley.physics.config().capacity.bodies;
+        let constrained = Capacity {
+            initial: old + 1,
+            limit: old + 1,
+            peak_limit: 2 * old,
+        };
+        assert!(matches!(
+            valley.apply_layout(next.clone(), constrained),
+            Err(LayoutError::Physics(ChangeError::Peak { .. }))
+        ));
+        assert_eq!(valley.streams().usage().reserved, usage.reserved);
+        assert_eq!(valley.physics.config().capacity.bodies, old);
+        assert!(Arc::ptr_eq(&before, valley.surface(a).unwrap()));
+        check(&valley, 2.);
         let leave_one = usage.limit.cpu_bytes - usage.reserved.cpu_bytes - COLLISION.cpu_bytes;
         let pressure = valley
             .streams()

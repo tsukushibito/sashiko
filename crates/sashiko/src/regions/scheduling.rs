@@ -1,6 +1,7 @@
 //! Frame-local admission. Outstanding work (including cancelled transfers
 //! and retiring resources) must be charged before speculative loads.
-use super::{RegionId, Vec3};
+use super::{RegionId, StreamReserveError, Vec3};
+use crate::capacity::{Importance, Outcome};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamCost {
@@ -13,33 +14,51 @@ pub struct StreamCost {
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamBudget {
+    limit: StreamCost,
     remaining: StreamCost,
 }
 impl StreamBudget {
     pub fn new(available: StreamCost) -> Self {
         Self {
+            limit: available,
             remaining: available,
         }
     }
     pub fn remaining(self) -> StreamCost {
         self.remaining
     }
-    /// All dimensions are debited together, including for multiplicities that
-    /// overflow u64. A failed admission leaves the previous balance unchanged.
-    pub fn admit(&mut self, cost: StreamCost, count: u64) -> bool {
-        let mut reserve = || {
-            let r = self.remaining;
+    /// Debit all dimensions or none. A required change can exhaust the time
+    /// allowance, never the byte limits. An impossible batch must be resized
+    /// or reconfigured, even after the next refill.
+    pub fn admit(
+        &mut self,
+        cost: StreamCost,
+        count: u64,
+        importance: Importance,
+    ) -> Result<Outcome, StreamReserveError> {
+        let reserve = |r: StreamCost| {
             let debit = |a: u64, b: u64| a.checked_sub(b.checked_mul(count)?);
-            self.remaining = StreamCost {
+            Some(StreamCost {
                 cpu_bytes: debit(r.cpu_bytes, cost.cpu_bytes)?,
                 gpu_bytes: debit(r.gpu_bytes, cost.gpu_bytes)?,
                 io_bytes: debit(r.io_bytes, cost.io_bytes)?,
                 upload_bytes: debit(r.upload_bytes, cost.upload_bytes)?,
-                cpu_micros: debit(r.cpu_micros, cost.cpu_micros)?,
-            };
-            Some(())
+                cpu_micros: if importance == Importance::Required {
+                    r.cpu_micros
+                        .saturating_sub(cost.cpu_micros.saturating_mul(count))
+                } else {
+                    debit(r.cpu_micros, cost.cpu_micros)?
+                },
+            })
         };
-        reserve().is_some()
+        if let Some(left) = reserve(self.remaining) {
+            self.remaining = left;
+            Ok(Outcome::Accepted)
+        } else if reserve(self.limit).is_none() {
+            Err(StreamReserveError::ExceedsLimit)
+        } else {
+            Ok(importance.unavailable())
+        }
     }
 }
 
@@ -114,11 +133,20 @@ mod tests {
             upload_bytes: 4,
             cpu_micros: 15,
         };
-        assert!(!budget.admit(item, u64::MAX));
+        assert_eq!(
+            budget.admit(item, u64::MAX, Importance::Required),
+            Err(StreamReserveError::ExceedsLimit)
+        );
         assert_eq!(budget.remaining(), cap);
-        assert!(budget.admit(item, 2));
+        assert_eq!(
+            budget.admit(item, 2, Importance::Deferrable),
+            Ok(Outcome::Accepted)
+        );
         let left = budget.remaining();
-        assert!(!budget.admit(item, 1));
+        assert_eq!(
+            budget.admit(item, 1, Importance::Optional),
+            Ok(Outcome::Skipped)
+        );
         assert_eq!(left, budget.remaining());
         for c in [
             StreamCost {
@@ -142,9 +170,62 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            assert!(!budget.admit(c, 1));
+            assert_eq!(
+                budget.admit(c, 1, Importance::Deferrable),
+                Ok(Outcome::Deferred)
+            );
+            if c.cpu_micros == 0 {
+                assert_eq!(
+                    budget.admit(c, 1, Importance::Required),
+                    Ok(Outcome::Blocked)
+                );
+            }
             assert_eq!(budget.remaining(), left);
         }
+    }
+    #[test]
+    fn only_required_changes_can_exhaust_the_time_allowance() {
+        let cap = StreamCost {
+            io_bytes: 3,
+            cpu_micros: 1200,
+            ..Default::default()
+        };
+        let mut budget = StreamBudget::new(cap);
+        let floor = StreamCost {
+            io_bytes: 1,
+            cpu_micros: 350,
+            ..Default::default()
+        };
+        assert_eq!(
+            budget.admit(
+                StreamCost {
+                    cpu_micros: 1000,
+                    ..floor
+                },
+                1,
+                Importance::Deferrable
+            ),
+            Ok(Outcome::Accepted)
+        );
+        assert_eq!(budget.remaining().cpu_micros, 200);
+        assert_eq!(
+            budget.admit(floor, 1, Importance::Required),
+            Ok(Outcome::Accepted)
+        );
+        let left = StreamCost {
+            io_bytes: 1,
+            ..Default::default()
+        };
+        assert_eq!(budget.remaining(), left);
+        assert_eq!(
+            budget.admit(floor, 1, Importance::Deferrable),
+            Ok(Outcome::Deferred)
+        );
+        assert_eq!(
+            budget.admit(floor, 4, Importance::Required),
+            Err(StreamReserveError::ExceedsLimit)
+        );
+        assert_eq!(budget.remaining(), left);
     }
     #[test]
     fn forward_and_velocity_reorder_neighbors_without_displacing_the_floor() {

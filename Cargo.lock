@@ -2512,6 +2512,7 @@ dependencies = [
  "sashiko-animation-motion-matching",
  "sashiko-asset",
  "sashiko-audio",
+ "sashiko-heap",
  "sashiko-input",
  "sashiko-inspect",
  "sashiko-jobs",
@@ -2779,6 +2780,7 @@ name = "sashiko-ui"
 version = "0.1.0"
 dependencies = [
  "cosmic-text",
+ "sashiko-heap",
  "taffy",
  "unicode-segmentation",
 ]

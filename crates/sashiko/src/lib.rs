@@ -1,5 +1,6 @@
 //! Game runtime and authoring interfaces shared by Sashiko applications.
 pub mod app;
+pub mod capacity;
 #[cfg(feature = "rendering")]
 pub mod capture;
 #[cfg(feature = "cli")]

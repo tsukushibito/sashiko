@@ -188,9 +188,19 @@ impl Editor {
     fn apply(&mut self, g: &mut Game) -> bool {
         let ground = |l: &Layout| l.height(g.player.x(), g.player.z());
         let dy = ground(self.history.current()) - ground(g.world.layout());
-        if g.world.set_layout(self.history.current().clone()).is_err() {
-            self.status = "地形の読み込みを待っています";
-            return false;
+        match g.world.set_layout(self.history.current().clone()) {
+            Ok(()) => {}
+            Err(LayoutError::Busy) => {
+                self.status = "地形の読み込みを待っています";
+                return false;
+            }
+            Err(LayoutError::Physics(_)) => {
+                self.history.amend(g.world.layout().clone());
+                self.dirty = self.history.current() != &self.saved;
+                self.pending = false;
+                self.status = "衝突判定用の領域を確保できないため編集を取り消しました";
+                return true;
+            }
         }
         if dy.abs() > 0.001 {
             g.player += Vec3::Y * dy;

@@ -7,6 +7,7 @@
 # 現在の設計
 
 - [Sashiko ゲームエンジン設計](design/game-engine.md)
+- [処理ごとのメモリ規約と容量管理](design/memory.md)
 - [Sashiko 独自の 3D 物理エンジンの設計方針](design/physics.md)
 - [Sashiko UI の設計と制作ツールへの適用](design/gui-framework.md)
 - [ライブインスペクタの設計](design/live-inspector.md)

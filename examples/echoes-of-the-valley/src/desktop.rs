@@ -7,6 +7,7 @@ use crate::{
 };
 use sashiko::{
     App,
+    capacity::{Importance, Outcome, Pending},
     save::{SaveSlot, user_directory},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
@@ -38,6 +39,53 @@ mod shadows;
 mod stream_check;
 const VERTICAL_FOV: f32 = 58.;
 use controls::{Command, Controls};
+
+// Held axes follow the latest sample. Preserve edges and accumulated mouse travel.
+fn merge_input(input: &mut crate::Input, previous: crate::Input) {
+    input.look[0] += previous.look[0];
+    input.look[1] += previous.look[1];
+    input.jump |= previous.jump;
+    input.dodge |= previous.dodge;
+    input.echo |= previous.echo;
+    input.use_item |= previous.use_item;
+    input.lock |= previous.lock;
+}
+
+#[test]
+fn held_tick_consumes_edges_and_mouse_travel_once() {
+    use crate::Input;
+    let mut slot = Pending::new(Importance::Required);
+    for i in 0..3 {
+        slot.coalesce(
+            Input {
+                walk: [i as f32, 0.],
+                look: [1., -1.],
+                jump: i == 0,
+                ..Default::default()
+            },
+            merge_input,
+        );
+        let result = slot.poll::<()>(|input| {
+            assert!(input.jump);
+            assert_eq!(input.walk[0], i as f32);
+            assert_eq!(input.look, [(i + 1) as f32, -(i + 1) as f32]);
+            Ok(i == 2)
+        });
+        assert_eq!(
+            result,
+            Ok(Some(if i < 2 {
+                Outcome::Blocked
+            } else {
+                Outcome::Accepted
+            }))
+        );
+    }
+    slot.coalesce(Input::default(), merge_input);
+    assert_eq!(
+        slot.poll::<()>(|input| Ok(*input == Input::default())),
+        Ok(Some(Outcome::Accepted))
+    );
+}
 
 #[cfg(feature = "memory-profiling")]
 use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
@@ -115,7 +163,7 @@ struct Session {
     media: Option<inspection::Stream>,
     sound: Option<audio::Music>,
     pilot: Option<Tour>,
-    deferred: Option<crate::Input>,
+    pending_input: Pending<crate::Input>,
     stride: u32,
     #[cfg(feature = "memory-profiling")]
     baseline: Option<Snapshot>,
@@ -158,7 +206,7 @@ impl Session {
         if let Some(editor) = &mut self.menu.editor {
             editor.active = false;
         }
-        self.deferred = None;
+        self.pending_input.cancel();
         self.view.reset_effects(&game)?;
         self.app = App::new(game, hz());
         self.renderer.cut_camera(
@@ -190,7 +238,7 @@ impl Session {
         }
         match effect {
             Effect::Stay => {
-                self.deferred = None;
+                self.pending_input.cancel();
                 return Ok(());
             }
             Effect::Start(new) => return self.start(new),
@@ -212,7 +260,7 @@ impl Session {
         if let Some(e) = &mut m.editor {
             let prior = e.active;
             if e.tick(g, &c) {
-                self.deferred = None;
+                self.pending_input.cancel();
                 if e.active != prior {
                     self.renderer.cut_camera(
                         g.view
@@ -224,22 +272,14 @@ impl Session {
             }
         }
         let before = g.progress;
-        let mut input = c.input;
-        if let Some(previous) = self.deferred.take() {
-            // Held axes follow the latest sample. Keep edges and relative
-            // mouse travel until the terrain publication tick can advance.
-            input.look[0] += previous.look[0];
-            input.look[1] += previous.look[1];
-            input.jump |= previous.jump;
-            input.dodge |= previous.dodge;
-            input.echo |= previous.echo;
-            input.use_item |= previous.use_item;
-            input.lock |= previous.lock;
-        }
-        if !advance(g, input)? {
-            if self.pilot.is_none() {
-                self.deferred = Some(input);
-            }
+        let accepted = if self.pilot.is_some() {
+            // The tour regenerates the command from the unadvanced tick.
+            advance(g, c.input)?
+        } else {
+            self.pending_input.coalesce(c.input, merge_input);
+            self.pending_input.poll(|input| advance(g, *input))? == Some(Outcome::Accepted)
+        };
+        if !accepted {
             return Ok(());
         }
         self.view.tick_effects(g, before)?;
@@ -365,7 +405,7 @@ impl WindowGame<Controls> for Session {
         }
         let focus = inputs.devices.focused();
         if !focus && self.menu.page == Page::Play && self.pilot.is_none() {
-            self.deferred = None;
+            self.pending_input.cancel();
             self.menu.show(Page::Pause);
         }
         self.menu.pad = inputs.devices.using_gamepad();
@@ -955,7 +995,7 @@ fn play(
             .max(1),
         quit: false,
         pilot,
-        deferred: None,
+        pending_input: Pending::new(Importance::Required),
         stride,
         frames: 0,
         timings: Vec::with_capacity(36000),

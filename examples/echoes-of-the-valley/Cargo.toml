@@ -17,6 +17,7 @@ audio-review = ["sashiko/audio", "dep:hound"]
 desktop = ["sashiko-vegetation/renderer", "dep:windows-sys", "sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
 editor = ["desktop"]
+capacity-diagnostics = ["sashiko/capacity-diagnostics"]
 memory-profiling = ["sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 

@@ -1,6 +1,7 @@
 //! World-space metres. The dry river cuts across the eastern shrine.
 use crate::streaming::{CELLS, Lease, Stage, Streams};
 use sashiko::{
+    capacity::{Capacity, ChangeError},
     math::{Pose3, Vec3},
     physics::{
         BodyId, BodyKind, ColliderId, HeightGrid, PhysicsCapacity, PhysicsConfig, PhysicsError,
@@ -268,10 +269,25 @@ fn collision_capacity(generated: usize) -> PhysicsCapacity {
     PhysicsCapacity::queries(2 + 2 * (CELLS + landmark_count() + MAX_PLACEMENTS + generated))
 }
 
+// Census charges at least one prop and handle for each generated collider.
+// PhysicsWorld::reserve keeps the entire old query world alive during the copy.
+fn collision_budget() -> Capacity {
+    let per_cell = crate::streaming::SCENERY_BYTES / (size_of::<Scenery>() + size_of::<BodyId>());
+    let limit = collision_capacity(CELLS * per_cell).bodies;
+    Capacity {
+        initial: collision_capacity(0).bodies,
+        limit,
+        peak_limit: 2 * limit,
+    }
+}
+
+#[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+const CHANGE_TARGET: std::time::Duration = std::time::Duration::from_micros(1200);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutError {
     Busy,
-    Physics(PhysicsError),
+    Physics(ChangeError<PhysicsError>),
 }
 
 impl std::fmt::Display for LayoutError {
@@ -358,6 +374,10 @@ impl Tile {
 /// All installs happen between simulation ticks. Stale replies cannot place bodies.
 pub struct Valley {
     pub physics: PhysicsWorld,
+    #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+    layout_changes: sashiko::capacity::ChangeMonitor,
+    #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+    publications: sashiko::capacity::ChangeMonitor,
     regions: Regions<Tile>,
     layout: Arc<Layout>,
     streams: Streams,
@@ -398,7 +418,7 @@ impl Valley {
         // authored placements, and overlapping old/new tiles during edits.
         let mut physics = PhysicsWorld::prepare(PhysicsConfig {
             gravity: Vec3::ZERO,
-            capacity: collision_capacity(0),
+            capacity: PhysicsCapacity::queries(collision_budget().initial),
             ..Default::default()
         })
         .expect("valley collision storage");
@@ -420,6 +440,10 @@ impl Valley {
         physics.synchronize();
         Self {
             physics,
+            #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+            layout_changes: Default::default(),
+            #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+            publications: Default::default(),
             streams,
             regions: Regions::new(CELLS),
             layout: Arc::default(),
@@ -445,6 +469,12 @@ impl Valley {
     /// Reserve every replacement before touching the live world. A busy pool
     /// leaves both the old floor and the editable layout intact.
     pub fn set_layout(&mut self, layout: Layout) -> Result<(), LayoutError> {
+        self.apply_layout(layout, collision_budget())
+    }
+
+    fn apply_layout(&mut self, layout: Layout, budget: Capacity) -> Result<(), LayoutError> {
+        #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+        let start = std::time::Instant::now();
         let mut replacements: [Option<Lease>; CELLS] = std::array::from_fn(|_| None);
         for ((r, _), slot) in self.regions.resident().zip(&mut replacements) {
             if self.layout.changed(&layout, r.region()) {
@@ -453,14 +483,17 @@ impl Valley {
         }
         // No live floor or body has been changed. A failed grow releases the
         // tentative leases, and reserve preserves all previous physics handles.
-        if let Some(scene) = &layout.landscape {
-            let required = collision_capacity(scene.census.colliders);
-            if required.bodies > self.physics.config().capacity.bodies {
-                self.physics
-                    .reserve(required)
-                    .map_err(LayoutError::Physics)?;
-            }
-        }
+        let old = self.physics.config().capacity.bodies;
+        let generated = layout
+            .landscape
+            .as_ref()
+            .map_or(0, |scene| scene.census.colliders);
+        let required = collision_capacity(generated).bodies;
+        budget
+            .prepare(old, required, |n| {
+                self.physics.reserve(PhysicsCapacity::queries(n))
+            })
+            .map_err(LayoutError::Physics)?;
         let layout = Arc::new(layout);
         for ((r, tile), replacement) in self.regions.resident_mut().zip(replacements) {
             if let Some(lease) = replacement {
@@ -477,6 +510,16 @@ impl Valley {
         }
         self.physics.synchronize();
         self.layout = layout;
+        #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+        if self.published != 0 {
+            let new = self.physics.config().capacity.bodies;
+            self.layout_changes.observe(
+                "valley.layout.bodies",
+                Some((old, required, new)),
+                start.elapsed(),
+                CHANGE_TARGET,
+            );
+        }
         Ok(())
     }
     pub(crate) fn waypoint(&mut self, start: Vec3, end: Vec3) -> Option<Vec3> {
@@ -592,12 +635,21 @@ impl Valley {
             return self.center.is_some() || self.ready(p);
         }
         if let Some((ticket, terrain)) = self.loader.try_finish().expect("terrain worker") {
+            #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+            let start = std::time::Instant::now();
             let result = self.regions.publish(ticket, tick, || {
                 Tile::install(&mut self.physics, ticket.region(), terrain, &self.layout)
             });
             match result {
                 Ok(()) => {
                     self.physics.synchronize();
+                    #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
+                    self.publications.observe(
+                        "valley.collision.publish",
+                        None,
+                        start.elapsed(),
+                        CHANGE_TARGET,
+                    );
                     self.published += 1;
                     return true;
                 }
@@ -646,6 +698,44 @@ mod tests {
         let events = Snapshot::now().since(start);
         assert!(!events.overflowed);
         assert!(events.rust.iter().all(|v| v.calls == 0));
+        // Measure a world replacement separately from the per-cell payloads.
+        let budget = collision_budget();
+        let mut world = PhysicsWorld::prepare(PhysicsConfig {
+            gravity: Vec3::ZERO,
+            capacity: PhysicsCapacity::queries(budget.initial),
+            ..Default::default()
+        })
+        .unwrap();
+        let required = collision_capacity(
+            layout
+                .landscape
+                .as_ref()
+                .map_or(1, |v| v.census.colliders.max(1)),
+        )
+        .bodies;
+        let start = Snapshot::now();
+        let clock = std::time::Instant::now();
+        let grown = budget
+            .prepare(budget.initial, required, |n| {
+                world.reserve(PhysicsCapacity::queries(n))
+            })
+            .unwrap();
+        let elapsed = clock.elapsed();
+        let growth = Snapshot::now().since(start);
+        assert!(!growth.overflowed);
+        let start = Snapshot::now();
+        for n in [budget.initial, required, budget.initial] {
+            budget
+                .prepare(grown, n, |n| world.reserve(PhysicsCapacity::queries(n)))
+                .unwrap();
+        }
+        let reuse = Snapshot::now().since(start);
+        assert!(!reuse.overflowed && reuse.rust.iter().all(|v| v.calls == 0));
+        eprintln!(
+            "collision bodies {} -> {grown} in {elapsed:?}, growth {:?}",
+            budget.initial, growth.rust
+        );
+        drop(world);
         for i in 0..25 {
             let r = cell(i);
             let mut physics = PhysicsWorld::prepare(PhysicsConfig {

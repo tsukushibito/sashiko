@@ -781,6 +781,26 @@ feature統合後の実構成を確認し、
 実GPUの正しさ受入はCore＋SyncVal等を維持し、GPU-AV／GBVによる追加診断と製品相当の性能測定を分けます。
 変更に応じた確認範囲は[検証方針の受入基準](validation-policy.md#verification)を参照してください。
 
+<a id="operation-memory"></a>
+
+## 処理ごとのメモリと実機性能を判定する
+
+[共通規約](../design/memory.md)に従い、処理の開始・終了、準備量、上限、更新する入力、結果を返す時点を先に決めます。次の検査を変更範囲に合わせて選びます。
+
+1. 専用のテスト実行ファイルで `CountingAllocator` の 4 種類の呼び出し回数を測ります。ワーカーや遅延回収が終わるまでを対象にし、準備済みの反復処理で一つでも増えれば不合格です。描画では[ネイティブ操作](#frame-memory)も照合します。空の区間、カウンターのあふれ、未観測の項目は未確認とします。
+2. 上限ちょうど、単独でも収まらない要求、新旧の同時保持、失敗時の旧状態、拡張後の再利用を確認します。枯渇、回収、取消、再試行を起こし、入力と転送の二重実行、古い返信の採用、予約の残留を検査します。時刻に依存する判定には指定した残量や経過時間を渡します。通常の CI に実行時間の一律の合格値を置きません。
+3. 初期化、構成変更、反復更新を別々に測り、プレイ中の変更はフレーム全体にも含めます。ヒープへの累積要求バイト、論理予約とそのピーク、プロセスの常駐量、GPU 使用量を別に報告します。
+4. 実機ではゲームごとに場面、機材、ビルド、入力、予熱、計測窓を固定します。変更前に複数回走らせ、目標と許容幅を決めてから実行順を入れ替えて比較します。静止、区画移動、急反転、枯渇と回復を分け、提示間隔の p95・p99・最大値、しきい値超過件数と終了時の予約残量を照合します。単発の超過は記録して再測定し、許容幅を超える悪化が再現すれば受け入れを保留して調査します。
+
+```sh
+cargo test --locked --release -p sashiko --test capacity
+cargo test --locked --release -p sashiko --features capacity-diagnostics --lib
+cargo test --locked --release -p sashiko-ui --test heap -- --nocapture
+cargo test --locked --release -p sashiko-vfx --lib
+```
+
+Windows では[谷の配信試験](examples.md#echoes-of-the-valley)で `capture,editor,memory-profiling` に `capacity-diagnostics` を加えると開発用の警告を確認できます。製品側の比較では警告を外します。`development-validation` で有効になる検証は[別に確認](validation-policy.md#verification)します。警告の有無で進行や変更の採否が変わってはいけません。[今回の条件と結果](../verification/world.md#capacity-policy)
+
 <a id="runtime-capacity"></a>
 
 ## 準備容量と不足時の回復

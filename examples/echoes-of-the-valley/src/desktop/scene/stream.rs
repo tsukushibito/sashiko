@@ -5,6 +5,7 @@ use super::*;
 use crate::streaming::{
     CELLS, DRAW_IO as IO_SLOTS, FLOOR, Kind, Lease, Loaded, Stage, Streams, tile_bytes,
 };
+use sashiko::capacity::{Importance, Outcome, Pending};
 use sashiko::regions::{
     RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
 };
@@ -314,7 +315,7 @@ pub(super) struct Cover {
     transfer: Option<Transfer>,
     paints: [MaterialHandle; 2],
     retiring: Retirements,
-    retry: Option<Turn>,
+    retry: Pending<Turn>,
     pressure: u8,
     #[cfg(feature = "capture")]
     admitted: u64,
@@ -352,7 +353,7 @@ impl Cover {
             cells: Regions::new(CELLS),
             paints,
             retiring: Retirements::new(),
-            retry: None,
+            retry: Pending::new(Importance::Deferrable),
             pressure: 0,
             #[cfg(feature = "capture")]
             admitted: 0,
@@ -478,7 +479,7 @@ impl Cover {
             } else {
                 budget::PREFETCH_MARGIN
             };
-            let lease = if admission.request(current) {
+            let lease = if admission.request(current)? {
                 g.world
                     .streams()
                     .request(Kind::Patch, budget::PATCH, IO, margin)?
@@ -568,7 +569,7 @@ impl Cover {
         lib: &mut Library,
         renderer: &mut WindowRenderer,
     ) -> Result<()> {
-        self.retry = None;
+        self.retry.cancel();
         let here = id(focus);
         let transfer_ready = self.retiring.collect(lib, renderer)?;
         if let Some(old) = self.obsolete(g, here) {
@@ -578,7 +579,8 @@ impl Cover {
         if transfer_ready
             && let Some(work) = self.schedule(g.world.streams(), focus, lib, renderer)?
         {
-            self.transfer_once(Turn::new(work, budget), g, lib, renderer)?;
+            self.retry.replace(Turn::new(work, budget));
+            self.retry_transfer(g, lib, renderer)?;
         }
         Ok(())
     }
@@ -589,40 +591,29 @@ impl Cover {
         lib: &mut Library,
         renderer: &mut WindowRenderer,
     ) -> Result<()> {
-        if let Some(turn) = self.retry.take() {
-            self.transfer_once(turn, g, lib, renderer)?;
-        }
-        Ok(())
-    }
-
-    fn transfer_once(
-        &mut self,
-        mut turn: Turn,
-        g: &Game,
-        lib: &mut Library,
-        renderer: &mut WindowRenderer,
-    ) -> Result<()> {
-        #[cfg(feature = "capture")]
-        let before = turn.budget.bytes;
-        match turn.work {
-            Work::Terrain => self.advance_terrain(&mut turn, g, lib, renderer)?,
-            Work::Flowers(r) => self.models.advance(r, lib, renderer, &mut turn)?,
-        }
-        #[cfg(feature = "capture")]
-        let stats = (
+        // The attempt mutates the scene as well as its remaining allowance.
+        let mut retry = std::mem::replace(&mut self.retry, Pending::new(Importance::Deferrable));
+        let result = retry.poll(|turn| -> Result<bool> {
+            #[cfg(feature = "capture")]
+            let before = turn.budget.bytes;
             match turn.work {
-                Work::Terrain => Kind::Patch,
-                Work::Flowers(_) => Kind::Flowers,
-            },
-            before - turn.budget.bytes,
-        );
-        self.retry = turn.retry();
-        #[cfg(feature = "capture")]
-        g.world
-            .streams()
-            .diagnostics
-            .transfer(stats.0, stats.1, self.retry.is_some());
-        Ok(())
+                Work::Terrain => self.advance_terrain(turn, g, lib, renderer)?,
+                Work::Flowers(r) => self.models.advance(r, lib, renderer, turn)?,
+            }
+            let blocked = turn.take_blocked();
+            #[cfg(feature = "capture")]
+            g.world.streams().diagnostics.transfer(
+                match turn.work {
+                    Work::Terrain => Kind::Patch,
+                    Work::Flowers(_) => Kind::Flowers,
+                },
+                before - turn.budget.bytes,
+                blocked,
+            );
+            Ok(!blocked)
+        });
+        self.retry = retry;
+        result.map(|_| ())
     }
 
     fn advance_terrain(
@@ -796,6 +787,7 @@ impl Cover {
     #[cfg(feature = "capture")]
     pub(super) fn report(&self) {
         self.models.report();
+        println!("transfer retries {:?}", self.retry.stats());
         println!(
             "terrain requests {} bytes, deferred {} times, payload per cell CPU {} GPU {}",
             self.admitted, self.deferred, TILE.cpu_bytes, TILE.gpu_bytes

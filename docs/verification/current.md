@@ -2,6 +2,7 @@
 
 ## 確認済みの範囲と制限
 
+- **処理別の容量管理**　[「残響の谷」と UI の計測](world.md#capacity-policy)で準備済みの反復更新と構成変更を分けた。Vulkan・D3D12 の通しプレイは変更前後とも完走し、配信予約の残量は 0 B。区画移動中の確保と一般 UI の再配置費用は残る。[規約と保証範囲](../design/memory.md)
 - **クレート再配置**　[統合試験](runtime.md#crate-integration)で最適化した CPU 試験と Vulkan・D3D12 の実機試験を通常・開発検証の両構成で実施した。WebGPU は Chrome で Runtime と DDGI の距離場経路を確認した。
 - **描画と表示**　[Bistro の統合受入](bistro.md#bistro-b5-acceptance)では Vulkan と D3D12 の画像を比較し、実ウィンドウで操作の再生、リサイズ、終了を確認した。
 - **提示間隔**　[「残響の谷」の提示間隔](world.md#valley-pacing)はアプリが提示要求の受理を確認した時刻から求めた。モニターの表示時刻は未計測。[Vulkan の表示試験](backends.md#windows-display)で一度起きた長時間停止の原因は未特定（`sashiko-1ji`）。

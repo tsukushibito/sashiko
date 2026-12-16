@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Progress, Sound};
-use sashiko::vfx::{PlayError, VfxCapacity, VfxHandle, VfxLayer, VfxLibrary, VfxWorld};
+use sashiko::vfx::{VfxCapacity, VfxHandle, VfxLayer, VfxLibrary, VfxWorld};
 
 pub(super) struct Effects {
     pub layer: VfxLayer,
@@ -76,17 +76,8 @@ impl View {
         let w = &mut fx.layer.world;
         let seed = g.clock as u32;
         // A full pool drops an optional cue without interrupting the game.
-        let play = |w: &mut VfxWorld,
-                    name: &str,
-                    owner: u64,
-                    pos: [f32; 3]|
-         -> Result<Option<VfxHandle>> {
-            match w.play(name, owner, pos, seed) {
-                Ok(h) => Ok(Some(h)),
-                Err(PlayError::Full) => Ok(None),
-                Err(e) => Err(e.into()),
-            }
-        };
+        let play =
+            |w: &mut VfxWorld, name: &str, owner, pos| w.play_optional(name, owner, pos, seed);
         let p = g.player;
         let waist = xyz(p + Vec3::Y * 0.68);
         w.set_transform(fx.air, xyz(p + Vec3::Y * 2.));

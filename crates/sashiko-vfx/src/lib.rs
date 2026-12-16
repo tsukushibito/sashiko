@@ -259,6 +259,8 @@ pub enum PlayError {
     UnknownEffect,
     InvalidPosition,
     Full,
+    /// No fresh handle can be issued, even after a slot is released.
+    Exhausted,
 }
 impl fmt::Display for PlayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -373,6 +375,22 @@ impl VfxWorld {
     pub fn capacity(&self) -> VfxCapacity {
         self.capacity
     }
+    /// Drop a time-sensitive cue if all slots are in use. Rejections are
+    /// counted by the world and the cue is never replayed on a later tick.
+    pub fn play_optional(
+        &mut self,
+        name: &str,
+        owner: u64,
+        position: Point,
+        seed: u32,
+    ) -> Result<Option<VfxHandle>, PlayError> {
+        match self.play(name, owner, position, seed) {
+            Ok(handle) => Ok(Some(handle)),
+            Err(PlayError::Full) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn play(
         &mut self,
         name: &str,
@@ -389,11 +407,12 @@ impl VfxWorld {
         if !position.iter().all(|v| v.is_finite()) {
             return Err(PlayError::InvalidPosition);
         }
+        let serial = self.serial.checked_add(1).ok_or(PlayError::Exhausted)?;
         let Some(slot) = self.slots.iter().position(Option::is_none) else {
             self.stats.rejected += 1;
             return Err(PlayError::Full);
         };
-        self.serial = self.serial.checked_add(1).ok_or(PlayError::Full)?;
+        self.serial = serial;
         self.slots[slot] = Some(Playing {
             owner,
             serial: self.serial,
@@ -655,6 +674,25 @@ mod tests {
         assert!(lib.validate_atlas("sheet", [3, 1]).is_ok());
         assert!(lib.validate_atlas("sheet", [2, 1]).is_err());
         assert!(lib.validate_atlas("missing", [8, 1]).is_err());
+    }
+    #[test]
+    fn optional_cues_only_skip_transient_pressure() {
+        let mut w = world(basic(), 1);
+        assert!(w.play_optional("play", 1, [0.; 3], 0).unwrap().is_some());
+        assert_eq!(w.play_optional("play", 2, [0.; 3], 0), Ok(None));
+        assert_eq!(w.stats().rejected, 1);
+        assert_eq!(
+            w.play_optional("absent", 3, [0.; 3], 0),
+            Err(PlayError::UnknownEffect)
+        );
+        w.clear();
+        w.tick();
+        assert_eq!(w.stats().playing, 0);
+        w.serial = u64::MAX;
+        assert_eq!(
+            w.play_optional("play", 2, [0.; 3], 0),
+            Err(PlayError::Exhausted)
+        );
     }
     #[test]
     fn limited_delayed_emission_stops_and_reuses_slot() {

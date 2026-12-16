@@ -710,7 +710,7 @@ python -B tools/echoes/measure.py --capture $game "$run/game" "$run/west-vulkan"
 
 `game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/world.md#stream-memory)も参照してください。
 
-地形ワーカーの費用は次の隔離試験で測ります。固定容量の物理ワールドを準備してから、25 区画の生成と登録を別々に集計します。プロセス全体の確保カウンターを使うため、同じテスト実行ファイル内では他の試験を並行させません。
+地形ワーカーの費用は次の隔離試験で測ります。物理ワールドの明示的な拡張と拡張後の再利用を測り、別に固定容量のワールドで 25 区画の生成と登録を集計します。通常は生成物 1 個分を追加し、`review-cli` も指定すると密林の配置数で測ります。プロセス全体の確保カウンターを使うため、同じテスト実行ファイル内では他の試験を並行させません。
 
 ```powershell
 cargo test --locked --release -p echoes-of-the-valley --features desktop,memory-profiling --lib profile_collision_loads -- --ignored --nocapture --test-threads=1
