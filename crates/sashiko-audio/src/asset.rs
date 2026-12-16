@@ -1,12 +1,10 @@
 //! Cooked audio metadata, validation and loading policy. No file access on the mix thread.
 mod flac;
-mod library;
 mod stream;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::AudioClip;
 use crate::RATE;
-pub use library::AudioLibrary;
 use serde::{Deserialize, Serialize};
 use std::io;
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,6 +49,16 @@ fn invalid() -> io::Error {
 }
 impl Asset {
     pub fn validate(&self) -> io::Result<()> {
+        self.validate_index().map(|_| ())
+    }
+
+    fn valid_format(&self) -> bool {
+        (1..=2).contains(&self.channels) && matches!(self.bits, 16 | 24)
+    }
+
+    // Validate once per public entry point. Compute the file end and largest
+    // packet during the same scan for native loading and stream preparation.
+    fn validate_index(&self) -> io::Result<(u64, usize)> {
         if self.version != 1
             || self.rate != RATE
             || self.id.is_empty()
@@ -58,8 +66,7 @@ impl Asset {
             || self.sha256.len() != 64
             || !self.sha256.bytes().all(|v| v.is_ascii_hexdigit())
             || self.file.strip_suffix(".flac") != Some(self.sha256.as_str())
-            || !(1..=2).contains(&self.channels)
-            || !matches!(self.bits, 16 | 24)
+            || !self.valid_format()
             || self.packets.is_empty()
             || self.frames == 0
             || self.frames >= (1 << 36)
@@ -70,6 +77,7 @@ impl Asset {
         }
         let n = self.packets[0].count;
         let mut end = self.packets[0].offset;
+        let mut max_packet = 0;
         let mut frames = 0;
         for (i, p) in self.packets.iter().enumerate() {
             if p.offset != end
@@ -83,34 +91,44 @@ impl Asset {
                 return Err(invalid());
             }
             end = end.checked_add(p.size as u64).ok_or_else(invalid)?;
+            max_packet = max_packet.max(p.size);
             frames += u64::from(p.count);
         }
         if frames != self.frames {
             return Err(invalid());
         }
-        Ok(())
+        Ok((end, max_packet))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn load(self, mut source: impl Read + Seek + Send + 'static) -> io::Result<AudioClip> {
-        self.validate()?;
-        let end = self.packets.last().unwrap();
-        if source.seek(SeekFrom::End(0))? != end.offset + end.size as u64 {
+    pub fn load(self, source: impl Read + Seek + Send + 'static) -> io::Result<AudioClip> {
+        self.load_with(|_| Ok(source))
+    }
+
+    /// Open the indexed FLAC only after validating its digest filename and packet table.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_with<R: Read + Seek + Send + 'static>(
+        self,
+        open: impl FnOnce(&str) -> io::Result<R>,
+    ) -> io::Result<AudioClip> {
+        let (end, max_packet) = self.validate_index()?;
+        let mut source = open(&self.file)?;
+        if source.seek(SeekFrom::End(0))? != end {
             return Err(invalid());
         }
         if self.mode == Loading::Resident {
-            return self.decode(source);
+            return self.decode_validated(source);
         }
         if self.mode == Loading::Compressed {
             source.rewind()?;
             let mut bytes = Vec::new();
             source.read_to_end(&mut bytes)?;
             let n = bytes.capacity();
-            let mut clip = self.spawn(Cursor::new(bytes))?;
+            let mut clip = self.spawn_validated(Cursor::new(bytes), max_packet)?;
             clip.extra += n;
             Ok(clip)
         } else {
-            self.spawn(source)
+            self.spawn_validated(source, max_packet)
         }
     }
 }

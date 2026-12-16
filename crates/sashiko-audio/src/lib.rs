@@ -31,7 +31,7 @@ mod spatial;
 mod status;
 mod stretch;
 
-pub use asset::{Asset, AudioLibrary, Loading, Packet, StreamPump};
+pub use asset::{Asset, Loading, Packet, StreamPump};
 pub use clip::{AudioClip, WaveEdit};
 pub use command::{AudioEvent, End, StartNotice};
 pub use config::{AudioConfig, BusId, ClipId, Play, VoiceId};

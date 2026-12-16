@@ -15,9 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let open = |name: &str| -> std::io::Result<AudioClip> {
         let a: Asset = serde_json::from_reader(File::open(path.join(name))?)?;
-        a.validate()?;
-        let f = File::open(path.join(&a.file))?;
-        a.load(f)
+        a.load_with(|file| File::open(path.join(file)))
     };
     let (mut scene, r) = Scene::new([
         open("tone.json")?,

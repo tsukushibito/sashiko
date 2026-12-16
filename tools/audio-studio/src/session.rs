@@ -3,16 +3,13 @@ use crate::{
     Result, offline,
     protocol::{PREVIEW, Request, Source},
 };
-use sashiko_audio::{
-    AudioController, AudioLibrary, AudioOutput, Level, MixGraph, MixSnapshot, VoiceId,
-};
+use sashiko_audio::{AudioController, AudioOutput, Level, MixGraph, MixSnapshot, VoiceId};
 use serde_json::{Value, json};
 
 pub struct Studio {
     controller: AudioController,
     output: AudioOutput,
     voice: Option<VoiceId>,
-    library: AudioLibrary,
     levels: MixSnapshot,
     graph: MixGraph,
     generation: u64,
@@ -25,21 +22,22 @@ impl Studio {
             controller,
             output: AudioOutput::new(renderer),
             voice: None,
-            library: Default::default(),
             levels: MixSnapshot(vec![Level::default(); graph.0.len()]),
             graph,
             generation: 0,
         })
     }
 
-    fn collect(&mut self) {
+    fn collect(&mut self) -> Result<()> {
         while let Some(e) = self.controller.poll() {
             if self.voice == Some(e.id) {
-                self.voice = None
+                self.voice = None;
+                self.controller.unpublish("preview");
             }
         }
         while self.controller.poll_start().is_some() {}
-        self.library.collect(&mut self.controller);
+        self.controller.collect_retired()?;
+        Ok(())
     }
 
     fn preview(&mut self, source: Source, device: Option<&str>, looping: bool) -> Result<()> {
@@ -49,22 +47,23 @@ impl Studio {
             self.output.connect(device)?;
         }
         self.generation += 1;
-        let id = self.library.publish(
-            &mut self.controller,
-            "preview".into(),
-            self.generation,
-            String::new(),
-            clip,
-        )?;
-        self.voice = Some(match self.voice {
-            Some(old) => self.controller.crossfade(old, id, play, play.fade_in)?,
-            None => self.controller.play(id, play)?,
-        });
+        let id = self
+            .controller
+            .publish("preview".into(), self.generation, String::new(), clip)?;
+        let started = match self.voice {
+            Some(old) => self.controller.crossfade(old, id, play, play.fade_in),
+            None => self.controller.play(id, play),
+        };
+        if started.is_err() {
+            self.controller.unpublish("preview");
+            self.controller.collect_retired()?;
+        }
+        self.voice = Some(started?);
         Ok(())
     }
 
     pub fn request(&mut self, request: Request) -> Result<Value> {
-        self.collect();
+        self.collect()?;
         match request {
             Request::Audio => return Ok(self.controller.report()),
             Request::Graph => return Ok(json!(self.graph)),
@@ -77,6 +76,7 @@ impl Studio {
             Request::Stop { fade } => {
                 self.controller.stop_owner(PREVIEW, fade.unwrap_or(128))?;
                 self.voice = None;
+                self.controller.unpublish("preview");
             }
             Request::Pause { paused } => {
                 self.controller.pause(self.voice.ok_or("idle")?, paused)?

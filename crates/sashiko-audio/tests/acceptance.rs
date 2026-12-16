@@ -22,8 +22,8 @@ fn soak() {
             let file = ["tone.json", "pulse.json", "pad.json", "bass.json"][i];
             let asset: Asset =
                 serde_json::from_reader(File::open(root.join(file)).unwrap()).unwrap();
-            let source = File::open(root.join(&asset.file)).unwrap();
-            c.register(asset.load(source).unwrap()).unwrap()
+            c.register(asset.load_with(|file| File::open(root.join(file))).unwrap())
+                .unwrap()
         } else {
             bed
         };
