@@ -317,7 +317,46 @@ mod tests {
         let tree = sashiko_vegetation::cook::CookedTree::decode(&bytes)?;
         assert_eq!(tree.parts[0].levels[0].indices.len(), 6);
         assert!(tree.parts[0].surface.rgba.len() > 4);
+        assert_eq!(tree.parts[0].surface.cutoff, Some(0.5));
         assert_eq!(tree.encode(), bytes);
+
+        // The same scene packed into one GLB must produce the same tree.
+        let mut scene: serde_json::Value = serde_json::from_slice(&fs::read(&source)?)?;
+        let folder = source.parent().unwrap();
+        let mut bin = fs::read(folder.join("comparison.bin"))?;
+        for i in 0..scene["images"].as_array().unwrap().len() {
+            let image = fs::read(folder.join(scene["images"][i]["uri"].as_str().unwrap()))?;
+            bin.resize(bin.len().next_multiple_of(4), 0);
+            let views = scene["bufferViews"].as_array_mut().unwrap();
+            let index = views.len();
+            views.push(serde_json::json!({
+                "buffer": 0, "byteOffset": bin.len(), "byteLength": image.len()
+            }));
+            scene["images"][i] = serde_json::json!({"bufferView": index, "mimeType": "image/png"});
+            bin.extend(image);
+        }
+        scene["buffers"][0] = serde_json::json!({"byteLength": bin.len()});
+        let glb = tmp.0.join("embedded.glb");
+        let write = |doc: &serde_json::Value| -> Result<(), Error> {
+            let data = ::gltf::binary::Glb {
+                header: ::gltf::binary::Header {
+                    magic: *b"glTF",
+                    version: 2,
+                    length: 0,
+                },
+                json: serde_json::to_vec(doc)?.into(),
+                bin: Some(bin.as_slice().into()),
+            };
+            fs::write(&glb, data.to_vec()?)?;
+            Ok(())
+        };
+        write(&scene)?;
+        gltf::tree::run(&glb, &output)?;
+        assert_eq!(fs::read(&output)?, bytes);
+        scene["materials"][0]["alphaMode"] = "BLEND".into();
+        write(&scene)?;
+        assert!(gltf::tree::run(&glb, &output).is_err());
+        assert_eq!(fs::read(output)?, bytes);
         Ok(())
     }
 

@@ -36,6 +36,141 @@ fn camera(x: f32) -> View {
 }
 
 #[test]
+fn standalone_tree_identity_covers_its_full_cooked_source() {
+    let source = Canopy::impostor(0);
+    let mut tree = cook_tree(TreeSource::Static(vec![(
+        source.into(),
+        Surface::solid([45, 85, 15, 255]),
+    )]))
+    .unwrap();
+    let bytes = tree.encode();
+    let (prototype, model) = decode_tree(&bytes).unwrap();
+    assert_eq!(model, tree);
+    assert_eq!(prototype.center, tree.canopy.center.to_array());
+    assert_eq!(prototype.size, tree.canopy.size);
+    assert_eq!(prototype.digest, Digest::of(&bytes));
+    assert!(decode_tree(&bytes[..bytes.len() - 1]).is_err());
+    tree.parts[0].surface.factor[0] = 0.5;
+    assert_ne!(
+        prototype.digest,
+        decode_tree(&tree.encode()).unwrap().0.digest
+    );
+}
+
+#[test]
+fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
+-> sashiko_renderer::PipelineResult<()> {
+    use sashiko_renderer::{
+        material::{Materials, PbrParams},
+        mesh::{MeshCapacity, Meshes},
+        pbr::AtlasTile,
+        scene::RenderObject,
+    };
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: Cards::MESHES + 1,
+        retired_mesh_versions: 1,
+    })?;
+    let cards = Cards::register(&mut meshes)?;
+    let material = Materials::default().create_pbr(PbrParams::default())?;
+    let mesh = meshes.create(Canopy::impostor(0).render_mesh()?)?;
+    let part = RenderObject::new(mesh, material);
+    let model = || {
+        let mut m = cards.model(
+            std::array::from_fn(|_| vec![part; 2]),
+            mesh,
+            material,
+            Some((part, 0)),
+        );
+        m.tile = AtlasTile::new(4, 2, 3).unwrap();
+        m
+    };
+    let bytes = data(8);
+    let scene = || archive(bytes.clone());
+    let p = scene().prototypes()[0];
+    let stale = Prototype {
+        digest: Digest::of(b"wrong"),
+        ..p
+    };
+    assert!(Registered::new(scene(), vec![(stale, model())], camera(0.)).is_err());
+    let mut registered = Registered::new(scene(), vec![(p, model())], camera(0.))?;
+    let limit = registered.object_capacity();
+    let mut objects = Vec::with_capacity(limit);
+    for x in [0., 8., 18., 50., 5000.] {
+        objects.clear();
+        if x == 0. {
+            registered.render(camera(x), &mut objects);
+            assert!(objects.iter().all(|o| o.motion.is_none()));
+        } else {
+            registered.render_with_wind(camera(x), &mut objects, |_| 0.8);
+            if x == 8. {
+                assert!(objects.iter().any(|o| o.motion.is_some()));
+            }
+        }
+        assert_eq!(objects.iter().filter(|o| o.casts_shadow).count(), 64);
+        assert!(objects.len() <= limit);
+        assert_eq!(objects.capacity(), limit);
+    }
+    let model = model();
+    let mut f = Forest::prepare(scene())?;
+    let mut seen = [false; 6];
+    let mut blended = false;
+    for x in 0..200 {
+        let v = camera(x as f32);
+        f.update(v);
+        objects.clear();
+        f.draw(
+            v,
+            |_| Visibility::Caster,
+            |d| {
+                seen[d.level.index()] = true;
+                model.emit(d.with_wind(0.8), &mut objects);
+            },
+        );
+        let moving = objects.iter().filter_map(|o| o.motion).collect::<Vec<_>>();
+        assert_eq!(
+            moving
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            moving.len()
+        );
+        assert_eq!(
+            objects
+                .iter()
+                .filter(|o| !o.camera_visible && o.casts_shadow)
+                .count(),
+            64
+        );
+        assert!(objects.iter().all(|o| o.camera_visible != o.casts_shadow));
+        assert!(objects.iter().filter(|o| o.casts_shadow).all(|o| {
+            o.mesh == mesh
+                && matches!(
+                    o.indirect_shadow_source,
+                    sashiko_renderer::scene::IndirectShadowSource::Disabled
+                )
+        }));
+        blended |= objects.len() > 64 * 3;
+    }
+    assert!(blended && seen[1..=4].iter().all(|v| *v));
+    let mut far = Forest::prepare(archive(data(16)))?;
+    let v = camera(5000.);
+    far.update(v);
+    objects.clear();
+    far.draw(
+        v,
+        |_| Visibility::Caster,
+        |draw| model.emit(draw, &mut objects),
+    );
+    assert!(!objects.is_empty());
+    assert!(
+        objects
+            .iter()
+            .all(|o| o.camera_visible && o.casts_shadow && o.mesh != mesh)
+    );
+    Ok(())
+}
+
+#[test]
 fn single_tree_inspection_uses_the_runtime_projection_and_one_shadow_per_angle() {
     let tree = Instance {
         scale: [1.; 3],
@@ -79,7 +214,13 @@ fn single_tree_inspection_uses_the_runtime_projection_and_one_shadow_per_angle()
         show(Vec3::Y * 100., 1080, Detail::Auto),
         [Level::Impostor(8)]
     );
+    // A cut to a mesh in the middle of an angle fade retires both old views.
+    assert_eq!(show(Vec3::X * 100., 1080, Detail::Auto).len(), 2);
     assert_eq!(show(Vec3::Z * 43., 2160, Detail::Auto), [Level::Mesh(2)]);
+    assert_eq!(
+        show(Vec3::Z * 100., 1080, Detail::Auto),
+        [Level::Impostor(0)]
+    );
     assert_eq!(show(Vec3::X, 1080, Detail::Impostor), [Level::Impostor(2)]);
     assert_eq!(show(Vec3::Z * 200., 1080, Detail::Relief), [Level::Relief]);
 }
@@ -175,6 +316,107 @@ fn over_budget_root_is_rejected_and_impossible_detail_holds_the_parent() {
 }
 
 #[test]
+fn a_shared_pool_accounts_for_replacement_and_returns_slots_after_retirement() {
+    let bytes = data(8);
+    let one = Forest::prepare(archive(bytes.clone())).unwrap().memory();
+    let limit = StreamMemory::new(2 * one.cpu_bytes, 2 * one.gpu_bytes);
+    let pool = StreamPool::new(limit);
+    let load = || {
+        Forest::with_budget(
+            archive(bytes.clone()),
+            Budget {
+                pool: pool.clone(),
+                ..Budget::default()
+            },
+        )
+    };
+    let old = load().unwrap();
+    let mut next = load().unwrap();
+    assert_eq!(pool.usage().reserved, limit);
+    assert!(load().is_err());
+    check(&mut next, camera(2.));
+    drop(old);
+    assert_eq!(pool.usage().reserved, one);
+    drop(load().unwrap());
+    drop(next);
+    assert_eq!(pool.usage().peak, limit);
+    assert_eq!(pool.usage().reserved, StreamMemory::ZERO);
+}
+
+#[test]
+fn blocked_read_and_transient_failure_recover_without_a_partial_sibling_set() {
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    use std::sync::mpsc;
+
+    struct Gate {
+        data: Cursor<Vec<u8>>,
+        owner: std::thread::ThreadId,
+        release: Option<mpsc::Receiver<()>>,
+        blocked: mpsc::Sender<()>,
+    }
+    impl Seek for Gate {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.data.seek(pos)
+        }
+    }
+    impl Read for Gate {
+        fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+            if std::thread::current().id() != self.owner
+                && let Some(release) = self.release.take()
+            {
+                self.blocked.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(5)).unwrap();
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.data.read(dst)
+        }
+    }
+
+    let (release, wait) = mpsc::channel();
+    let (blocked, signal) = mpsc::channel();
+    let reader = Gate {
+        data: Cursor::new(data(32)),
+        owner: std::thread::current().id(),
+        release: Some(wait),
+        blocked,
+    };
+    let mut b = Budget::default();
+    b.pages.limit = 5;
+    let archive = Archive::read(reader, Digest::of(b"v")).unwrap();
+    let mut f = Forest::with_budget(archive, b).unwrap();
+    let root = f.nodes.len() - 1;
+    check(&mut f, camera(1.));
+    signal.recv_timeout(Duration::from_secs(5)).unwrap();
+    let initial = f.stats.bytes_read;
+    assert_eq!(initial, (f.nodes[root].count() * STRIDE) as u64);
+    let requested = f.stats.bytes_requested;
+    assert!(requested > initial);
+    for _ in 0..32 {
+        check(&mut f, camera(1.));
+        assert_eq!((f.stats.pending, f.stats.visible_pages), (4, 1));
+        assert_eq!(f.active[0].index, root);
+    }
+    release.send(()).unwrap();
+    let mut fades = 0;
+    let until = Instant::now() + Duration::from_secs(5);
+    while f.states[root].phase < STEPS {
+        check(&mut f, camera(1.));
+        if f.stats.transitions > 0 {
+            assert_eq!(f.stats.resident, 5);
+            assert_eq!(f.stats.visible_pages, 5);
+            fades += 1;
+        }
+        assert!(Instant::now() < until);
+        std::thread::yield_now();
+    }
+    assert_eq!(fades, STEPS - 1);
+    assert_eq!((f.stats.requests, f.stats.failures), (5, 1));
+    assert_eq!(f.stats.bytes_read, requested);
+    assert!(f.stats.bytes_requested > requested);
+    assert_eq!(f.stats.visible_pages, 4);
+}
+
+#[test]
 fn corrupt_optional_page_stops_retrying_without_exposing_a_partial_set() {
     let mut bytes = data(16);
     let start = 40 + u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
@@ -194,6 +436,39 @@ fn corrupt_optional_page_stops_retrying_without_exposing_a_partial_set() {
     let mut bad = data(16);
     *bad.last_mut().unwrap() ^= 1;
     assert!(Forest::prepare(archive(bad)).is_err());
+}
+
+#[test]
+fn review_resolves_every_pick_at_a_distance_independently_of_the_previous_camera() {
+    let mut f = Forest::prepare(archive(data(16))).unwrap();
+    for x in [0., 5000., 5., -5000.] {
+        let v = camera(x);
+        f.snapshot(v);
+        let mut ids = [false; 256];
+        f.draw(
+            v,
+            |_| Visibility::Caster,
+            |d| {
+                assert_eq!(d.instance.members, 1);
+                if d.casts_shadow {
+                    assert!(!std::mem::replace(&mut ids[d.instance.id as usize], true));
+                }
+            },
+        );
+        assert!(ids.into_iter().all(|b| b));
+    }
+}
+
+#[test]
+fn an_unknown_initial_camera_warms_whole_coarse_levels_when_there_is_room() {
+    let mut budget = Budget::default();
+    budget.pages.limit = 64;
+    let mut f = Forest::with_budget(archive(data(64)), budget).unwrap();
+    assert_eq!(f.stats.resident, 1 + 4 + 16);
+    assert_eq!(f.stats.requests, 0);
+    check(&mut f, camera(1.));
+    assert!(f.stats.visible_pages > 1);
+    assert_eq!(f.stats.transitions, 0);
 }
 
 #[test]

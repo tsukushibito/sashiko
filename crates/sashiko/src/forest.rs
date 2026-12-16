@@ -5,14 +5,16 @@
 //! Pages contain transforms only. No page owns a GPU handle or a descriptor:
 //! draws copy transforms into the renderer's normal frame-retired instance
 //! storage and may outlive the CPU slot that supplied them.
+mod atlas;
 mod draw;
 mod register;
 mod stream;
 
+pub use atlas::Atlas;
 pub use draw::{Detail, Draw, Level, Model, Placement, Visibility};
-pub use register::{Cards, Registered};
+pub use register::{Cards, Registered, decode_tree};
 pub use sashiko_asset::forest::{Archive, Domain, Instance, Prototype};
-pub use sashiko_vegetation::cook::{Canopy, CookedTree, TreeSource, cook_tree};
+pub use sashiko_vegetation::cook::{Canopy, CookedTree, Part, Surface, TreeSource, cook_tree};
 
 use crate::{
     capacity::Capacity,
@@ -88,7 +90,11 @@ pub struct Stats {
     pub pending: usize,
     pub visible_pages: usize,
     pub transitions: usize,
+    /// Asynchronous requests, including retries.
     pub requests: u64,
+    /// Page payloads requested, including startup, cancelled and pending I/O.
+    pub bytes_requested: u64,
+    /// Verified page payloads received, including unused replies.
     pub bytes_read: u64,
     pub failures: u64,
     pub cancelled: u64,
@@ -181,8 +187,8 @@ impl Forest {
     }
 
     /// Supply the first camera at a loading boundary to synchronously warm
-    /// its chosen frontier. Without a camera, large worlds start at the
-    /// root and refine asynchronously. Small worlds always load in full.
+    /// its chosen frontier. Without a camera, warm complete coarse levels
+    /// within one third of the slots. Small worlds always load in full.
     pub fn prepare_at(
         mut archive: Archive,
         budget: Budget,
@@ -271,10 +277,32 @@ impl Forest {
             result.plan(first);
         } else {
             result.order.push(root);
+            // A camera cut into a root spanning kilometres should start
+            // with multiple stands across the view. Only prepare whole
+            // levels, leaving room for new work and retiring parents.
+            let mut start = 0;
+            while start < result.order.len() {
+                let end = result.order.len();
+                let next = result.order[start..end]
+                    .iter()
+                    .map(|&i| result.nodes[i].children.iter().flatten().count())
+                    .sum::<usize>();
+                if end + next > slots / 3 {
+                    break;
+                }
+                for k in start..end {
+                    let children = result.nodes[result.order[k]].children;
+                    result
+                        .order
+                        .extend(children.into_iter().flatten().map(|i| i as usize));
+                }
+                start = end;
+            }
         }
         let mut bytes = Vec::with_capacity(records * STRIDE);
         for &id in &result.order {
             let mut page = result.free.pop().unwrap();
+            result.stats.bytes_requested += (result.nodes[id].count() * STRIDE) as u64;
             if let Err(err) = page.load(&mut archive, id, &mut bytes) {
                 if id == root {
                     return Err(err);
@@ -481,6 +509,36 @@ impl Forest {
         self.stats.visible_pages = self.active.len();
         self.previous = Some(view.eye);
         self.reclaim();
+    }
+
+    /// Independent, pickable still for authoring. Do not carry hysteresis,
+    /// a view-angle blend or predicted motion over from another camera.
+    /// Resolve all individual IDs in a fully resident world. A streaming
+    /// world keeps the ordinary complete-parent fallback for missing pages.
+    pub fn snapshot(&mut self, view: View) {
+        self.previous = None;
+        for &i in &self.resident {
+            let state = &mut self.states[i];
+            state.phase = 0;
+            state
+                .page
+                .as_mut()
+                .unwrap()
+                .history
+                .fill(History::default());
+        }
+        self.update(view);
+        if self.worker.is_none() {
+            for a in self.active.drain(..) {
+                self.states[a.index].visible = false;
+            }
+            for i in 0..self.nodes.len() {
+                if self.nodes[i].is_leaf() {
+                    self.show(i, None);
+                }
+            }
+            self.stats.visible_pages = self.active.len();
+        }
     }
 }
 

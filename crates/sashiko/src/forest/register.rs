@@ -1,6 +1,8 @@
 //! Prepare the shared direction meshes once per mesh registry. All tree
 //! instances, including imported primitives, then use ordinary PBR objects.
-use super::{Archive, Budget, Canopy, CookedTree, Forest, Model, Prototype, View, Visibility};
+use super::{
+    Archive, Budget, Canopy, CookedTree, Draw, Forest, Model, Prototype, View, Visibility,
+};
 use sashiko_renderer::{
     PipelineResult as Result,
     core::graph::ImageDesc,
@@ -9,6 +11,18 @@ use sashiko_renderer::{
     scene::RenderObject,
 };
 use sashiko_vegetation::Mesh;
+
+/// Decode a standalone `.tree` and derive the same identity for both
+/// [super::Domain::cook] and [Registered::new] from its complete contents.
+pub fn decode_tree(bytes: &[u8]) -> std::io::Result<(Prototype, CookedTree)> {
+    let tree = CookedTree::decode(bytes).map_err(std::io::Error::other)?;
+    let prototype = Prototype {
+        center: tree.canopy.center.into(),
+        size: tree.canopy.size,
+        digest: sashiko_asset::Digest::of(bytes),
+    };
+    Ok((prototype, tree))
+}
 
 /// The common path for applications with one camera and an ordered model
 /// table. Register the assets once, prepare the renderer for [Self::templates]
@@ -57,12 +71,34 @@ impl Registered {
     /// camera and shadow objects independently. Use [Forest::draw] instead
     /// for custom light tests or per-placement picking.
     pub fn render(&mut self, view: View, out: &mut Vec<RenderObject>) {
+        self.render_with(view, out, |draw| draw);
+    }
+
+    /// Sample the same gust at the tree's root for both LOD layers.
+    /// See [Draw::with_wind] for the range and direction.
+    pub fn render_with_wind(
+        &mut self,
+        view: View,
+        out: &mut Vec<RenderObject>,
+        gust: impl Fn([f32; 3]) -> f32,
+    ) {
+        self.render_with(view, out, |d| d.with_wind(gust(d.instance.root)));
+    }
+
+    fn render_with(
+        &mut self,
+        view: View,
+        out: &mut Vec<RenderObject>,
+        adjust: impl Fn(Draw) -> Draw,
+    ) {
         self.forest.update(view);
         self.forest.draw(
             view,
             |_| Visibility::Caster,
             |d| {
-                self.models[d.instance.prototype as usize].1.emit(d, out);
+                self.models[d.instance.prototype as usize]
+                    .1
+                    .emit(adjust(d), out);
             },
         );
     }
@@ -70,23 +106,26 @@ impl Registered {
 
 pub struct Cards {
     views: [MeshHandle; 9],
-    stands: [MeshHandle; 9],
+    stands: [MeshHandle; Canopy::STAND_VIEWS],
 }
 
 impl Cards {
-    pub const MESHES: usize = 18;
+    pub const MESHES: usize = 9 + Canopy::STAND_VIEWS;
 
     pub fn register(meshes: &mut Meshes) -> Result<Self> {
-        let mut set = |mesh: fn(usize) -> Mesh| -> Result<[MeshHandle; 9]> {
-            Ok((0..9)
+        fn set<const N: usize>(
+            meshes: &mut Meshes,
+            mesh: fn(usize) -> Mesh,
+        ) -> Result<[MeshHandle; N]> {
+            Ok((0..N)
                 .map(|i| Ok(meshes.create(mesh(i).render_mesh()?)?))
                 .collect::<Result<Vec<_>>>()?
                 .try_into()
                 .map_err(|_| "tree view count")?)
-        };
+        }
         Ok(Self {
-            views: set(Canopy::impostor)?,
-            stands: set(Canopy::stand)?,
+            views: set(meshes, Canopy::impostor)?,
+            stands: set(meshes, Canopy::stand)?,
         })
     }
 
@@ -104,6 +143,7 @@ impl Cards {
             relief: RenderObject::new(relief, atlas),
             views: self.views.map(|m| RenderObject::new(m, atlas)),
             stands: self.stands.map(|m| RenderObject::new(m, atlas)),
+            tile: Default::default(),
             shadow,
         }
     }

@@ -68,25 +68,49 @@ impl Canopy {
         (angle / std::f32::consts::FRAC_PI_4).round() as i32 as usize & 7
     }
 
-    /// Compact crown group for a broad proxy. Keep the tallest crown and
-    /// the lowest root, fill the sides with smaller crowns, and leave
-    /// neighbouring exposures at different depths to avoid coplanar ties.
-    pub fn stand(view: usize) -> Mesh {
-        assert!(view < VIEW_COUNT);
+    /// Four density classes, each with the same nine angles as a single tree.
+    pub const STAND_VIEWS: usize = VIEW_COUNT * 4;
+
+    /// Choose a shared stand by comparing its fitted aspect ratio to the
+    /// original crown. One tree stretched across a hillside looks like a wall.
+    pub fn stand_view(view: usize, relative_width: f32) -> usize {
+        let class = [3.6, 7.2, 14.4].partition_point(|&w| relative_width >= w);
+        class * VIEW_COUNT + view
+    }
+
+    /// Overlapping crowns and trunks at different depths. The number of
+    /// crowns increases with width, keeping their individual aspect ratios
+    /// close to the original. Each cluster remains one indexed draw.
+    pub fn stand(index: usize) -> Mesh {
+        assert!(index < Self::STAND_VIEWS);
         let mut mesh = Mesh::default();
+        let view = index % VIEW_COUNT;
+        let count = 4usize << (index / VIEW_COUNT);
         let [right, up, front] = axes(view);
-        for (x, y, size, height, depth) in [
-            (-0.31, -0.26, 0.38, 0.92, -0.08),
-            (0.02, 0.28, 0.44, 0.83, 0.04),
-            (0.30, -0.23, 0.40, 0.96, -0.02),
-            (-0.09, -0.05, 0.46, 1., 0.09),
-        ] {
-            let offset = if view == 8 {
-                right * x + up * y
+        for i in 0..count {
+            // Scramble depth and height independently of left-to-right order.
+            let noise = |step: usize| ((i * step + 7) % 31) as f32 / 31.;
+            let height = if i == count / 2 {
+                1.
             } else {
-                right * x + up * ((height - 1.) * 0.5) + front * depth
+                0.74 + 0.24 * noise(17)
             };
-            grid(&mut mesh, view, [1, 1], offset, [size, height], |_, _| 0.);
+            let (offset, width) = if view == 8 {
+                let cols = (count as f32).sqrt().ceil() as usize;
+                let rows = count.div_ceil(cols);
+                let x = ((i % cols) as f32 + 0.5) / cols as f32 - 0.5;
+                let z = ((i / cols) as f32 + 0.5) / rows as f32 - 0.5;
+                (
+                    right * x + up * z + front * (height - 1.) * 0.5,
+                    1. / cols as f32,
+                )
+            } else {
+                let width = (1.48 + 0.34 * noise(23)) / count as f32;
+                let x = (i as f32 / (count - 1) as f32 - 0.5) * (1. - width);
+                let z = (noise(13) - 0.5) * 0.55;
+                (right * x + up * ((height - 1.) * 0.5) + front * z, width)
+            };
+            grid(&mut mesh, view, [1, 1], offset, [width, height], |_, _| 0.);
         }
         mesh
     }

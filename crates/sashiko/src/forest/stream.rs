@@ -88,7 +88,10 @@ impl Forest {
                 state.failures += 1;
                 self.stats.failures += 1;
                 self.free.push(job.page);
-            } else if !state.wanted {
+                continue;
+            }
+            self.stats.bytes_read += (self.nodes[job.index].count() * STRIDE) as u64;
+            if !state.wanted {
                 self.stats.cancelled += 1;
                 self.free.push(job.page);
             } else {
@@ -133,7 +136,7 @@ impl Forest {
                     state.pending = true;
                     self.stats.requests += 1;
                     self.stats.pending += 1;
-                    self.stats.bytes_read += cost.io_bytes;
+                    self.stats.bytes_requested += cost.io_bytes;
                 }
                 Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => {
                     self.free.push(job.page);

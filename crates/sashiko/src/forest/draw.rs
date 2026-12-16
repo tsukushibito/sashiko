@@ -1,11 +1,11 @@
 use super::{Canopy, Forest, History, Instance, Prototype, STEPS, Vec3, View};
 use sashiko_renderer::{
     model::LodSelection,
-    pbr::Transform,
-    scene::{IndirectShadowSource, RenderObject},
+    pbr::{AtlasTile, Transform},
+    scene::{IndirectShadowSource, MotionId, RenderObject},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Level {
     Mesh(usize),
     Relief,
@@ -41,6 +41,51 @@ pub struct Draw {
     pub casts_shadow: bool,
     pub camera_visible: bool,
     base: Transform,
+    wind: f32,
+    moving: bool,
+}
+
+impl Draw {
+    /// A normalised gust in world X. All parts, shadow proxies and both
+    /// dither layers bend about the same root. Fade sub-pixel sway before
+    /// handing the silhouette to a stand. Invoke once per emitted layer.
+    #[must_use]
+    pub fn with_wind(mut self, gust: f32) -> Self {
+        if self.wind > 0. {
+            let slope = self.wind * gust.clamp(-1., 1.);
+            let pivot = self.instance.root[1];
+            if let (Ok(t), Ok(base)) = (
+                self.transform.shear_x(pivot, slope),
+                self.base.shear_x(pivot, slope),
+            ) {
+                self.transform = t;
+                self.base = base;
+                self.moving = true;
+            }
+        }
+        self
+    }
+
+    fn motion(self, part: usize) -> MotionId {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let t = self.instance;
+        let mut key = DefaultHasher::new();
+        (
+            t.authored,
+            t.id,
+            t.prototype,
+            t.root.map(f32::to_bits),
+            t.scale.map(f32::to_bits),
+            t.yaw.to_bits(),
+            self.level,
+            part,
+        )
+            .hash(&mut key);
+        MotionId {
+            instance: key.finish(),
+            generation: 0x8000_0000,
+        }
+    }
 }
 
 /// Immutable template handles. All nine views can share the same nine
@@ -49,7 +94,9 @@ pub struct Model {
     pub levels: [Vec<RenderObject>; 3],
     pub relief: RenderObject,
     pub views: [RenderObject; 9],
-    pub stands: [RenderObject; 9],
+    pub stands: [RenderObject; Canopy::STAND_VIEWS],
+    /// When multiple trees share one material, this selects its atlas cell.
+    pub tile: AtlasTile,
     /// Optional shadow-only shape, and the first LOD for which to use it.
     pub shadow: Option<(RenderObject, usize)>,
 }
@@ -69,21 +116,30 @@ impl Model {
     /// Copy only the selected templates into the standard scene. The shadow
     /// shape has stable, undithered transforms even while the camera blends.
     pub fn emit(&self, draw: Draw, out: &mut Vec<RenderObject>) {
-        let shadow = self
-            .shadow
-            .filter(|(_, first)| draw.casts_shadow && draw.level.index() >= *first);
+        // A trunk proxy is fitted to one tree. Expanding it across a whole
+        // stand would cast a solid shadow in the gaps between the crowns.
+        let shadow = self.shadow.filter(|(_, first)| {
+            draw.casts_shadow && draw.instance.members == 1 && draw.level.index() >= *first
+        });
         let parts = match draw.level {
             Level::Mesh(i) => self.levels[i].as_slice(),
             Level::Relief => std::slice::from_ref(&self.relief),
             Level::Impostor(i) => std::slice::from_ref(&self.views[i]),
             Level::Stand(i) => std::slice::from_ref(&self.stands[i]),
         };
-        for part in parts {
+        for (index, part) in parts.iter().enumerate() {
             if !draw.camera_visible && (shadow.is_some() || !draw.casts_shadow) {
                 continue;
             }
-            let mut object = part.with_transform(draw.transform);
+            let transform = match draw.level {
+                Level::Mesh(_) => draw.transform,
+                _ => draw.transform.with_atlas_tile(self.tile),
+            };
+            let mut object = part.with_transform(transform);
             object.camera_visible = draw.camera_visible;
+            if draw.camera_visible && draw.moving {
+                object.motion = Some(draw.motion(index));
+            }
             object.casts_shadow = draw.casts_shadow && shadow.is_none();
             out.push(object);
         }
@@ -215,7 +271,7 @@ impl Sample<'_> {
         let Placement {
             instance: tree,
             center,
-            size: [w, h],
+            size: [_, h],
             base,
             card: billboard,
             rotation: (s, c),
@@ -229,11 +285,18 @@ impl Sample<'_> {
             ))
         };
         let card = |i| {
-            if tree.members >= 4 && w > 0.6 * h {
-                Level::Stand(i)
+            let relative_width = tree.scale[0] / tree.scale[1];
+            if tree.members >= 2 && relative_width > 1.6 {
+                Level::Stand(Canopy::stand_view(i, relative_width))
             } else {
                 Level::Impostor(i)
             }
+        };
+        let wind = if proxy {
+            0.
+        } else {
+            let pixels = h * view.focal_pixels / (center - view.eye).length().max(0.01);
+            ((pixels - 300.) / 240.).clamp(0., 1.) * 0.0035
         };
         let mut output = |level, transform, owns: bool| {
             if visibility == Visibility::ShadowOnly && !owns {
@@ -241,6 +304,8 @@ impl Sample<'_> {
             }
             emit(Draw {
                 instance: tree,
+                wind,
+                moving: false,
                 level,
                 base,
                 transform,
@@ -289,6 +354,7 @@ impl Sample<'_> {
                 coarse == (threshold < 128),
             );
             state.angle = None;
+            state.blend = 0;
             return;
         }
         if !proxy {
@@ -296,6 +362,7 @@ impl Sample<'_> {
             let first = layers.next().unwrap();
             if first.level != 4 {
                 state.angle = None;
+                state.blend = 0;
                 for layer in std::iter::once(first).chain(layers) {
                     let (level, transform) = match layer.level {
                         0..=2 => (Level::Mesh(layer.level), base),

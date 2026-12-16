@@ -68,6 +68,32 @@ fn hierarchy_is_a_partition_and_local_edits_only_rebuild_ancestors() -> io::Resu
 }
 
 #[test]
+fn isolated_ridge_trees_stay_separate_above_the_grove() -> io::Result<()> {
+    let r = Digest::of(b"ridge");
+    let mut input = trees()[..8].to_vec();
+    for (i, t) in input.iter_mut().enumerate() {
+        t.root = [i as f32 + 2., i as f32, 2.];
+    }
+    for (i, x) in [-120., -100., -75.].into_iter().enumerate() {
+        input.push(Instance {
+            id: 8 + i as u64,
+            root: [x, 70., -100.],
+            ..input[0]
+        });
+    }
+    let mut archive = Archive::from_bytes(DOMAIN.cook(r, &[prototype()], &input, None)?.bytes, r)?;
+    let mut page = vec![];
+    archive.load(archive.root(), &mut vec![], &mut page)?;
+    assert_eq!(page.len(), 4);
+    assert!(input[8..].iter().all(|tree| page.contains(tree)));
+    let stand = page.iter().find(|t| t.members == 8).unwrap();
+    let (center, [_, h]) = stand.crown(prototype());
+    assert_eq!(center[1] + h / 2., 17.);
+    assert_eq!(center[1] - h / 2., 0.);
+    Ok(())
+}
+
+#[test]
 fn corrupted_child_is_lazy_and_repaired_by_the_next_cook() -> io::Result<()> {
     let r = Digest::of(b"forest");
     let input = trees();

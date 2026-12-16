@@ -108,9 +108,10 @@ impl Domain {
 
 // A fitted group uses the highest crown's prototype, preserves the skyline
 // and the lowest root, and spans the union of the contributing crowns. Empty
-// bins stay empty. Singletons retain their exact transforms and identity.
+// bins stay empty. Sparse bins retain individual trunks and identities.
 struct Group {
     exemplar: Instance,
+    sparse: [Instance; 3],
     top: f32,
     min: [f32; 3],
     max: [f32; 3],
@@ -121,6 +122,7 @@ impl Group {
     fn new(t: Instance) -> Self {
         Self {
             exemplar: t,
+            sparse: [t; 3],
             top: f32::NEG_INFINITY,
             min: [f32::INFINITY; 3],
             max: [f32::NEG_INFINITY; 3],
@@ -128,6 +130,9 @@ impl Group {
         }
     }
     fn include(&mut self, t: Instance, p: Prototype) {
+        if let Some(slot) = self.sparse.get_mut(self.count as usize) {
+            *slot = t;
+        }
         let (c, [w, h]) = t.crown(p);
         let radius = [w * 0.5, h * 0.5, w * 0.5];
         for i in 0..3 {
@@ -142,9 +147,6 @@ impl Group {
     }
 
     fn fit(self, prototypes: &[Prototype]) -> Instance {
-        if self.count == 1 {
-            return self.exemplar;
-        }
         let mut t = self.exemplar;
         let p = prototypes[t.prototype as usize];
         let [x, y, z] = std::array::from_fn(|i| self.max[i] - self.min[i]);
@@ -164,7 +166,7 @@ impl Compiler<'_> {
         let mut fingerprint = Sha256::new();
         fingerprint.update(MAGIC);
         // Invalidate old fit recipes independently from the wire format.
-        fingerprint.update(b"groups-4x4-v2");
+        fingerprint.update(b"groups-4x4-v3");
         for n in domain.origin.into_iter().chain([domain.side]) {
             fingerprint.update(n.to_le_bytes());
         }
@@ -244,11 +246,17 @@ impl Compiler<'_> {
         }
         let mut error = 0.;
         for (_, group) in groups {
+            // The smallest stand has four silhouettes. Combining a distant
+            // pair would plant extra trees across a bare stretch of ridge.
+            if group.count as usize <= group.sparse.len() {
+                for t in &group.sparse[..group.count as usize] {
+                    t.encode(&mut page);
+                }
+                continue;
+            }
             let t = group.fit(&self.directory.prototypes);
             t.validate(self.directory.prototypes.len())?;
-            if t.members > 1 {
-                error = bin * 0.055;
-            }
+            error = bin * 0.055;
             t.encode(&mut page);
         }
         let (center, radius) = bounds.map_or(([0.; 3], 0.), |b| {
