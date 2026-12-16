@@ -337,9 +337,10 @@ impl WindowGame<Controls3d> for Viewer {
         self.game.world.update(self.game.player, self.game.clock);
         let camera = camera(self.pose)?;
         let view = camera.camera;
-        if std::mem::take(&mut self.camera_cut) {
-            // A restored view or version must not inherit the previous
-            // viewpoint's vegetation LOD history, even for resident blocks.
+        // A restored view must not inherit the previous vegetation LOD.
+        // Start each requested still at the same sampling phase regardless
+        // of how many frames were spent waiting for terrain and assets.
+        if std::mem::take(&mut self.camera_cut) || (self.requested && self.ready == 0) {
             self.renderer.cut_camera(view)?;
         } else {
             self.renderer.set_camera(view);

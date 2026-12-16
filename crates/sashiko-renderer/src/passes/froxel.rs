@@ -78,7 +78,7 @@ pub struct FroxelSettings {
 impl Default for FroxelSettings {
     fn default() -> Self {
         Self {
-            quality: FroxelQuality::Balanced,
+            quality: FroxelQuality::default(),
             distance: 100.,
             anisotropy: 0.83,
             history: true,
