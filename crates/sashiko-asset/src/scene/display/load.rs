@@ -1,7 +1,7 @@
 //! Read a cooked scene once, then transfer its data to the application's device.
 use super::{DisplayScene, PlacementLod, reflections, streaming};
 use crate::{
-    BlobRef, MaterialSlot, ObjectStore,
+    BlobRef, MaterialSlot, MeshBlob, ObjectStore,
     scene::{
         Environment, EnvironmentImage, FilmCamera, FilmProjection, InfiniteSky, SceneBake,
         ScenePackage, SceneReflections, SceneSettings, spatial,
@@ -11,7 +11,7 @@ use glam::{Mat4, Vec3};
 use sashiko_renderer::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{MaterialHandle, Materials, PbrParams},
-    mesh::{MeshCapacity, Meshes},
+    mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, ReflectionProbes, SurfaceLightmaps},
     pipeline::{
         AssetPreparation, CameraView, EnvironmentMaps, PipelineResult, RenderObject,
@@ -184,28 +184,11 @@ impl SceneLoad {
                 std::collections::hash_map::Entry::Vacant(e) => {
                     let bytes = store.load(&reference)?;
                     let blob = bytes.mesh()?;
-                    let mut data = blob.mesh_data()?;
-                    if let Some(uv) = scene
+                    let lightmap_uvs = scene
                         .baked
                         .as_ref()
-                        .and_then(|b| b.mesh_uvs.get(&reference.hash))
-                    {
-                        let bytes = store.load(uv)?;
-                        let (pairs, remainder) = bytes.as_chunks::<8>();
-                        if !remainder.is_empty() || pairs.len() != blob.vertices.len() {
-                            return Err("invalid baked mesh UV stream length".into());
-                        }
-                        let uvs: Vec<_> = pairs
-                            .iter()
-                            .map(|p| {
-                                [
-                                    f32::from_le_bytes(p[..4].try_into().unwrap()),
-                                    f32::from_le_bytes(p[4..].try_into().unwrap()),
-                                ]
-                            })
-                            .collect();
-                        data = data.with_lightmap_uvs(&uvs)?;
-                    }
+                        .and_then(|b| b.mesh_uvs.get(&reference.hash));
+                    let data = mesh_data(&store, blob, lightmap_uvs)?;
                     *e.insert((meshes.create(data)?, blob.local_bounds()?))
                 }
             })
@@ -453,6 +436,34 @@ impl SceneLoad {
         }
         Ok(scene)
     }
+}
+
+/// Both resident and streamed meshes use one little-endian UV pair per vertex.
+pub(super) fn mesh_data(
+    store: &ObjectStore,
+    blob: &MeshBlob,
+    lightmap_uvs: Option<&BlobRef>,
+) -> PipelineResult<MeshData> {
+    let mesh = blob.mesh_data()?;
+    let Some(reference) = lightmap_uvs else {
+        return Ok(mesh);
+    };
+    let bytes = store.load(reference)?;
+    let (pairs, tail) = bytes.as_chunks::<8>();
+    if !tail.is_empty() || pairs.len() != blob.vertices.len() {
+        return Err("invalid lightmap UV stream length".into());
+    }
+    let uvs: Vec<_> = pairs
+        .iter()
+        .map(|pair| {
+            let components = pair.as_chunks::<4>().0;
+            [
+                f32::from_le_bytes(components[0]),
+                f32::from_le_bytes(components[1]),
+            ]
+        })
+        .collect();
+    Ok(mesh.with_lightmap_uvs(&uvs)?)
 }
 
 impl SceneBake {
