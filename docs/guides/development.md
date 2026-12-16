@@ -631,12 +631,14 @@ cargo test --locked --workspace --no-default-features --features vulkan
 |---|---|
 | ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、`.beads/README.md`・`.beads/PRIME.md`、ガイド・設計と `docs/verification/` 直下の Markdown、文書索引、設計 PDF | 文書ジョブで mdBook の HTML、ローカルリンク・画像、Mermaid と Chromium の描画を検査します。テスト用の固定入力や検証用アセットは別途判定します。 |
 | 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
-| 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows・Wasm と macOS での再生比較を選びます。 |
+| 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows と Wasm で再生を比較します。macOS での照合は手動実行に含めます。 |
 | ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
 
 全構成ではワークスペースの単体・統合テスト一式を Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。
 
-全構成を再検証するには Actions の Rust → Run workflow で `main` を選びます。
+push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
+macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
+macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。
 その時点の先頭を測る場合は SHA 欄を空にし、特定のコミットを測る場合は SHA を指定します。
 各ジョブは同じ検証対象を使います。SHA 指定時に Cargo の検証ジョブでワークフロー側から追加取得するのは `tools/ci/` だけです。
 これにより、検証対象の Cargo 依存キャッシュのキーに別の `rust-toolchain.toml` が混ざるのを防ぎます。
@@ -658,7 +660,7 @@ CI ワークフローやそこから実行するスクリプトを変更する�
 
 ### ビルドの並列化とキャッシュ
 
-全構成では変更判定の直後から macOS 26（Arm64）の音声・物理再生と Windows の長いビルドを開始できるようにしています。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
+全構成では変更判定の直後に Windows の長いビルドを開始します。手動実行では macOS の検証も同時に開始できます。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
 
 Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組にし、残りのワークスペースと並行して実行します。各組で `cargo test --release --tests` を1回実行し、単体・統合テストとテスト対象のサンプルやベンチを Cargo に選ばせます。新しいクレートは原則として後者に入ります。分割時にはクレートごとの有効な feature を `cargo tree` で元の一括ビルドと照合します。特に、クッカー経由で有効だった `shader-planning` はレンダラー側で明示します。
 
@@ -679,7 +681,7 @@ Linux の CPU・Vulkan では [`ci/linux-test.toml`](../../ci/linux-test.toml) �
 LinuxのVulkanとWindowsの二API表示では、標準ビューアーと PBR Forward をパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
-[物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。macOS の音声ジョブでは同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
+[物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。手動実行の `macos-audio` では同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
 共有ワーカーのジョブでは `sashiko-jobs` の標準構成の単体・統合テストを Windows Release に任せ、文書テスト、ネイティブの実行例、実験用 Rayon 構成、ブラウザ試験を実行します。
 
 Windows の Cargo 依存キャッシュは容量を抑えるため、表示なしの単一 API は両 API 併用、D3D12 の表示ありは Vulkan の表示あり、Tracy は両 API 併用の開発構成から復元します。各グループで保存するのは復元元のジョブだけです。共有するのは依存キャッシュで、各ジョブの機能選択とテストは独立しています。差分検証で保存元が選ばれない場合も、不足する依存は Cargo がその場でビルドします。

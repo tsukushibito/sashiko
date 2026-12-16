@@ -253,7 +253,8 @@ jobs:
 
   macos-audio:
     needs: changes
-    if: needs.changes.outputs.workers == 'true'
+    # Hosted Arm64 capacity can exhaust the queue timeout on routine pushes and PRs.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -275,7 +276,7 @@ jobs:
           cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --test replay
 
   dependencies:
-    # Leave space in the first wave for macOS and long builds. A failed
+    # Leave space in the first wave for long builds. A failed
     # format check must not suppress dependency advisories.
     needs: [changes, format]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.dependencies == 'true' }}
