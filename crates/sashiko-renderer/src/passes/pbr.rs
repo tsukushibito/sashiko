@@ -9,7 +9,7 @@ mod pbr_programs;
 
 #[allow(unsafe_code)]
 mod assets;
-pub use assets::{PbrShaderAssets, raster_modules};
+pub use assets::PbrShaderAssets;
 
 #[allow(unsafe_code)]
 mod transform_programs;

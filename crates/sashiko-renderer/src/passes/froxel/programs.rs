@@ -21,6 +21,26 @@ pub struct FroxelPrograms {
 }
 
 impl FroxelPrograms {
+    fn kernels(settings: FroxelSettings) -> ([Kernel; 4], Option<[Kernel; 2]>) {
+        (
+            [
+                Kernel::Depth,
+                Kernel::Inject,
+                Kernel::Integrate,
+                Kernel::Composite,
+            ],
+            (settings.page_budget > 0).then_some([Kernel::Demand, Kernel::Budget]),
+        )
+    }
+
+    #[cfg(feature = "shader-planning")]
+    pub(crate) fn modules(settings: FroxelSettings) -> impl Iterator<Item = &'static str> {
+        let (base, pages) = Self::kernels(settings);
+        base.into_iter()
+            .chain(pages.into_iter().flatten())
+            .map(Kernel::module)
+    }
+
     /// Load the standard volume kernels. A zero extra page budget skips the
     /// two VSM kernels and still permits sampling surface-requested pages.
     pub fn import<E: From<ShaderImportError>>(
@@ -28,18 +48,18 @@ impl FroxelPrograms {
         format: ShaderFormat,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
+        let ([depth, inject, integrate, composite], pages) = Self::kernels(settings);
         let mut load =
             |k: Kernel| -> Result<ManagedProgram, E> { Ok(k.import(format, &read(k.module())?)?) };
         Ok(Self {
             settings,
-            depth: load(Kernel::Depth)?,
-            inject: load(Kernel::Inject)?,
-            integrate: load(Kernel::Integrate)?,
-            composite: load(Kernel::Composite)?,
-            pages: if settings.page_budget > 0 {
-                Some([load(Kernel::Demand)?, load(Kernel::Budget)?])
-            } else {
-                None
+            depth: load(depth)?,
+            inject: load(inject)?,
+            integrate: load(integrate)?,
+            composite: load(composite)?,
+            pages: match pages {
+                Some([demand, budget]) => Some([load(demand)?, load(budget)?]),
+                None => None,
             },
         })
     }

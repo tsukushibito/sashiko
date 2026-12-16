@@ -9,6 +9,11 @@ use super::programs::Kernel;
 
 /// Choose the quarter-resolution Bloom blur kernel, or bypass Bloom.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(
+    feature = "shader-planning",
+    derive(serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
 pub enum Bloom {
     #[default]
     Off,
@@ -37,10 +42,8 @@ impl BloomPrograms {
         format: crate::shader_assets::ShaderFormat,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
-        let blur = match mode {
-            Bloom::Off => return Ok(Self::default()),
-            Bloom::Tent => Kernel::Tent,
-            Bloom::Box => Kernel::Box,
+        let Some([extract, downsample, blur, combine]) = mode.kernels() else {
+            return Ok(Self::default());
         };
         let mut load = |kernel: Kernel| -> Result<_, E> {
             let bytes = read(kernel.module())?;
@@ -48,10 +51,10 @@ impl BloomPrograms {
         };
         Ok(Self {
             kernels: Some([
-                load(Kernel::Extract)?,
-                load(Kernel::Downsample)?,
+                load(extract)?,
+                load(downsample)?,
                 load(blur)?,
-                load(Kernel::Combine)?,
+                load(combine)?,
             ]),
         })
     }
@@ -79,17 +82,24 @@ impl Bloom {
         (self != Self::Off).then(|| scratch_images(input))
     }
 
-    /// Describe the passes for a CPU-only graph without loading GPU programs.
-    pub fn metadata(self) -> BloomPrograms {
+    fn kernels(self) -> Option<[Kernel; 4]> {
         let blur = match self {
-            Self::Off => return BloomPrograms::default(),
+            Self::Off => return None,
             Self::Tent => Kernel::Tent,
             Self::Box => Kernel::Box,
         };
+        Some([Kernel::Extract, Kernel::Downsample, blur, Kernel::Combine])
+    }
+
+    #[cfg(feature = "shader-planning")]
+    pub(crate) fn modules(self) -> impl Iterator<Item = &'static str> {
+        self.kernels().into_iter().flatten().map(Kernel::module)
+    }
+
+    /// Describe the passes for a CPU-only graph without loading GPU programs.
+    pub fn metadata(self) -> BloomPrograms {
         BloomPrograms {
-            kernels: Some(
-                [Kernel::Extract, Kernel::Downsample, blur, Kernel::Combine].map(Kernel::metadata),
-            ),
+            kernels: self.kernels().map(|kernels| kernels.map(Kernel::metadata)),
         }
     }
 }

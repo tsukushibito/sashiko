@@ -218,23 +218,31 @@ impl DeferredPrograms {
         }
     }
 
+    pub(crate) fn surface_modules(
+        point_lights: bool,
+        extra: usize,
+    ) -> impl Iterator<Item = String> {
+        let lighting = if extra == 0 {
+            &[]
+        } else {
+            &Self::modules(point_lights)[2..]
+        };
+        lighting
+            .iter()
+            .map(move |name| crate::passes::pbr::PbrShaderAssets::fragment_name(name, extra, false))
+    }
+
     pub(crate) fn with_surfaces(
         mut self,
         assets: &crate::passes::pbr::PbrShaderAssets,
     ) -> Result<Self, sashiko_renderer_core::graph::GraphError> {
         use sashiko_renderer_core::graph::GraphError;
         let extra = assets.surfaces;
-        if extra == 0 {
-            return Ok(self);
-        }
-        for (program, name) in std::iter::once((&mut self.lighting, "deferred_lighting.frag"))
-            .chain(
-                self.local
-                    .iter_mut()
-                    .map(|p| (p, "deferred_local_lights.frag")),
-            )
+        let names = Self::surface_modules(self.local.is_some(), extra);
+        for (program, name) in std::iter::once(&mut self.lighting)
+            .chain(self.local.iter_mut())
+            .zip(names)
         {
-            let name = format!("{}_{}", if extra == 2 { "ao" } else { "reflect" }, name);
             let (format, bytes) = assets.lighting_stage(&name)?;
             let fragment = crate::shader_assets::module(format, &name, &bytes, &[(1, 4)])
                 .map_err(|e| GraphError::invalid_input(e.to_string()))?;

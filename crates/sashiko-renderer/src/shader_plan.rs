@@ -1,16 +1,26 @@
 //! Offline resolution of application-selected standard shader variants.
 use crate::{
+    canvas::CanvasFragment,
     core::graph::{GraphError, SampleCount},
+    mesh::ComputeSkinProgram,
     passes::{
+        bloom::Bloom,
+        froxel::{FroxelPrograms, FroxelSettings, MAX_FOG_VOLUMES},
         output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
-        pbr::raster_modules,
+        pbr::{ForwardPass, PbrShaderAssets},
+        post::{PostProcessProfile, PostProcessSettings, PostProcessVolume},
+        temporal::{self, TemporalPrograms},
         virtual_shadow::VirtualShadowPrograms,
+        visibility::VisibilityProgram,
+        vt::FeedbackProgram,
     },
     pbr::{CameraStorage, Config, SceneLimits, ShadowSettings},
     pbr_deferred::passes::DeferredPrograms,
     pbr_forward_plus::TileCulling,
+    picking::PickPrograms,
     pipeline::{GeometryPipeline, GeometryPrograms, Technique},
-    shader_assets::{ShaderFormat, reviewed_digest},
+    shader_assets::{FROXEL_VFX_MODULES, ShaderFormat, VFX_MODULES, reviewed_digest},
+    world::WorldPrograms,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,31 +53,45 @@ fn default_depth_prepass() -> bool {
 }
 
 impl GeometrySettings {
-    fn collect(&self, modules: &mut BTreeSet<&'static str>) -> Result<(), GraphError> {
+    fn collect(&self, modules: &mut Modules, variants: &PbrShaderAssets) -> Result<(), GraphError> {
         if self.techniques.is_empty() {
             return Err(GraphError::invalid_input(
                 "geometry requires at least one technique",
             ));
         }
+        if self.characters {
+            variants.check_character_support()?;
+        }
+        let limits = SceneLimits {
+            frames_in_flight: std::num::NonZeroUsize::MIN,
+            max_draws: 1,
+            max_materials: 1,
+            max_shadow_casters: 1,
+            max_shadowed_rect_lights: 0,
+            // A representative page selects the same shader tier without reserving scene-sized storage.
+            max_transforms: crate::pbr::instances::InstanceTier::for_limit(
+                self.max_transforms as usize,
+            )?
+            .map_or(0, |tier| tier.records()),
+            max_local_lights: usize::from(self.local_lights),
+            max_indirect_shadow_capsules: usize::from(self.indirect_shadows),
+            max_lightmapped_draws: usize::from(self.lightmaps),
+            max_character_draws: usize::from(self.characters),
+        };
         for &technique in &self.techniques {
-            let limits = SceneLimits {
-                frames_in_flight: std::num::NonZeroUsize::MIN,
-                max_draws: 1,
-                max_materials: 1,
-                max_shadow_casters: 1,
-                max_shadowed_rect_lights: 0,
-                // A representative page selects the same shader tier without reserving scene-sized storage.
-                max_transforms: crate::pbr::instances::InstanceTier::for_limit(
-                    self.max_transforms as usize,
-                )?
-                .map_or(0, |tier| tier.records()),
-                max_local_lights: usize::from(self.local_lights),
-                max_indirect_shadow_capsules: usize::from(self.indirect_shadows),
-                max_lightmapped_draws: usize::from(self.lightmaps),
-                max_character_draws: usize::from(self.characters),
-            };
+            let programs = GeometryPrograms::metadata(technique, self.local_lights);
+            match &programs {
+                GeometryPrograms::Deferred(shaders) => {
+                    // Initial import precedes the optional lighting replacement at preparation.
+                    let local = shaders.local_lighting().is_some();
+                    modules.add(DeferredPrograms::modules(local).iter().copied());
+                    modules.add(DeferredPrograms::surface_modules(local, variants.surfaces));
+                }
+                GeometryPrograms::ForwardPlus(Some(_)) => modules.add([TileCulling::MODULE]),
+                _ => {}
+            }
             let pipeline = GeometryPipeline::new(
-                GeometryPrograms::metadata(technique, self.local_lights),
+                programs,
                 Config {
                     shader_assets: Default::default(),
                     extent: [16, 16],
@@ -80,72 +104,221 @@ impl GeometrySettings {
                 },
                 limits,
             )?;
-            modules.extend(raster_modules(pipeline.preparation()));
-            match technique {
-                Technique::Deferred => modules.extend(DeferredPrograms::modules(self.local_lights)),
-                Technique::ForwardPlus if self.local_lights => {
-                    modules.insert(TileCulling::MODULE);
-                }
-                _ => {}
-            }
+            modules.add(variants.raster_modules(pipeline.preparation()));
         }
         Ok(())
     }
 }
 
-/// All settings the application can select. Each FXAA list enumerates its allowed states.
+/// Only capacity changes that affect kernel selection belong in an offline profile.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FroxelProfile {
+    pub page_budget: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VfxProfile {
+    /// World effects need both fog blend modes when the view uses Froxel.
+    pub world: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorldProfile {
+    pub motion: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemporalMode {
+    #[default]
+    AtmosphereOnly,
+    Resolve,
+    Supersampled,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TemporalProfile {
+    pub mode: TemporalMode,
+    pub object_motion: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PostProfile {
+    pub base: PostProcessSettings,
+    pub volumes: Vec<PostProcessVolume>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CanvasProfile {
+    pub image: bool,
+    pub fill: bool,
+    /// Scene transfers before UI composition, independent of the final SDR output.
+    pub surface_fxaa: Vec<bool>,
+}
+
+/// A target describes one combination of frame effects. Use multiple targets for
+/// different combinations, e.g. the same geometry with and without fog.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShaderSettings {
     pub geometry: Vec<GeometrySettings>,
+    /// Standalone ForwardPass imports, independent of the scene recipe.
+    pub forward_passes: Vec<ForwardPass>,
     pub neutral_tone_map: bool,
     pub display_fxaa: Vec<bool>,
     pub capture_fxaa: Vec<bool>,
     pub film: bool,
     pub display_curves: Vec<ToneCurve>,
     pub virtual_shadows: bool,
+    pub virtual_shadow_meshlets: bool,
+    pub virtual_shadow_inspect: bool,
     pub virtual_textures: bool,
+    pub froxel: Option<FroxelProfile>,
+    pub vfx: Option<VfxProfile>,
+    pub temporal: Option<TemporalProfile>,
+    pub post: Option<PostProfile>,
+    pub world: Option<WorldProfile>,
+    pub canvas: CanvasProfile,
+    pub bloom: Bloom,
+    pub picking: bool,
+    pub compute_skin: bool,
+    pub frustum_visibility: bool,
+}
+
+#[derive(Default)]
+struct Modules(BTreeSet<String>);
+
+impl Modules {
+    fn add(&mut self, names: impl IntoIterator<Item = impl Into<String>>) {
+        self.0.extend(names.into_iter().map(Into::into));
+    }
+}
+
+impl ShaderSettings {
+    fn collect(&self, format: ShaderFormat, modules: &mut Modules) -> Result<(), GraphError> {
+        let mut variants = PbrShaderAssets::default();
+        if let Some(profile) = &self.froxel {
+            let mut settings = FroxelSettings::default();
+            if let Some(budget) = profile.page_budget {
+                settings = settings.with_capacity(MAX_FOG_VOLUMES, budget)?;
+            }
+            modules.add(FroxelPrograms::modules(settings));
+            variants.fog = true;
+        }
+        if let Some(post) = &self.post {
+            let profile = PostProcessProfile::new(post.base, post.volumes.clone())?;
+            let (surfaces, names) = profile.modules();
+            variants.set_surfaces(surfaces);
+            modules.add(names);
+        }
+        for geometry in &self.geometry {
+            geometry.collect(modules, &variants)?;
+        }
+        for pass in &self.forward_passes {
+            let (vertex, fragment) = pass.modules();
+            modules.add([vertex, fragment]);
+        }
+        if self.virtual_shadows {
+            modules.add(VirtualShadowPrograms::modules(
+                format,
+                self.virtual_shadow_inspect,
+                self.virtual_shadow_meshlets,
+            ));
+        } else if self.virtual_shadow_meshlets || self.virtual_shadow_inspect {
+            return Err(GraphError::invalid_input(
+                "shadow meshlets and visibility inspection require virtual_shadows",
+            ));
+        }
+        if self.virtual_textures {
+            modules.add(FeedbackProgram::MODULES);
+        }
+        if let Some(vfx) = &self.vfx {
+            modules.add(VFX_MODULES);
+            if vfx.world && variants.fog {
+                modules.add(FROXEL_VFX_MODULES);
+            }
+        }
+        if let Some(world) = &self.world {
+            modules.add(WorldPrograms::MODULES);
+            if world.motion {
+                let (vertex, fragment) = WorldPrograms::MOTION_MODULES;
+                modules.add([vertex, fragment]);
+            }
+        }
+        if let Some(temporal) = &self.temporal {
+            modules.add([temporal::MOTION_MODULE]);
+            match temporal.mode {
+                TemporalMode::AtmosphereOnly => {}
+                TemporalMode::Resolve => modules.add([temporal::MODULE]),
+                TemporalMode::Supersampled => {
+                    modules.add([temporal::MODULE, temporal::DOWNSAMPLE_MODULE])
+                }
+            }
+            if temporal.object_motion {
+                let (vertex, fragment) = TemporalPrograms::OBJECT_MOTION_MODULES;
+                modules.add([vertex, fragment]);
+            }
+        }
+        if self.picking {
+            modules.add([PickPrograms::VERTEX, PickPrograms::FRAGMENT]);
+        }
+        if self.compute_skin {
+            modules.add([ComputeSkinProgram::MODULE]);
+        }
+        if self.frustum_visibility {
+            modules.add([VisibilityProgram::MODULE]);
+        }
+        self.collect_output(modules);
+        Ok(())
+    }
+
+    fn collect_output(&self, modules: &mut Modules) {
+        modules.add(self.bloom.modules());
+        if self.canvas.image {
+            modules.add([CanvasFragment::Image.module()]);
+        }
+        if self.canvas.fill {
+            modules.add([CanvasFragment::Fill.module()]);
+        }
+        if !self.canvas.surface_fxaa.is_empty() {
+            modules.add([CanvasFragment::Surface.module()]);
+        }
+        if self.neutral_tone_map {
+            modules.add([OutputFragment::ToneNeutral.module()]);
+        }
+        let outputs = self
+            .display_fxaa
+            .iter()
+            .chain(&self.canvas.surface_fxaa)
+            .copied()
+            .map(SdrOutput::display)
+            .chain(self.capture_fxaa.iter().copied().map(SdrOutput::capture));
+        modules.add(outputs.map(|output| OutputFragment::Sdr(output).module()));
+        if self.film {
+            modules.add([FilmProgram::MODULE]);
+        }
+        for &curve in &self.display_curves {
+            modules.add(DisplayPrograms::modules(curve));
+        }
+    }
 }
 
 /// Resolve the union of the supplied configurations into a deterministic backend manifest.
 pub fn resolve<'a>(
     format: ShaderFormat,
     settings: impl IntoIterator<Item = &'a ShaderSettings>,
-) -> Result<BTreeMap<&'static str, String>, GraphError> {
-    let mut modules = BTreeSet::new();
+) -> Result<BTreeMap<String, String>, GraphError> {
+    let mut modules = Modules::default();
     for settings in settings {
-        for geometry in &settings.geometry {
-            geometry.collect(&mut modules)?;
-        }
-        if settings.neutral_tone_map {
-            modules.insert(OutputFragment::ToneNeutral.module());
-        }
-        let outputs = settings
-            .display_fxaa
-            .iter()
-            .copied()
-            .map(SdrOutput::display)
-            .chain(
-                settings
-                    .capture_fxaa
-                    .iter()
-                    .copied()
-                    .map(SdrOutput::capture),
-            );
-        modules.extend(outputs.map(|output| OutputFragment::Sdr(output).module()));
-        if settings.film {
-            modules.insert(FilmProgram::MODULE);
-        }
-        for &curve in &settings.display_curves {
-            modules.extend(DisplayPrograms::modules(curve));
-        }
-        if settings.virtual_shadows {
-            modules.extend(VirtualShadowPrograms::modules(format, false, false));
-        }
-        if settings.virtual_textures {
-            modules.extend(crate::passes::vt::FeedbackProgram::MODULES);
-        }
+        settings.collect(format, &mut modules)?;
     }
+    let Modules(modules) = modules;
     if modules.is_empty() {
         return Err(GraphError::invalid_input(
             "shader profile selected no modules",
@@ -154,13 +327,14 @@ pub fn resolve<'a>(
     modules
         .into_iter()
         .map(|name| {
-            if reviewed_digest(format, name).is_none() {
+            if reviewed_digest(format, &name).is_none() {
                 return Err(GraphError::invalid_input(format!(
                     "no reviewed {} shader for {name}",
                     format.asset_directory()
                 )));
             }
-            Ok((name, format!("{name}.{}", format.extension())))
+            let path = format!("{name}.{}", format.extension());
+            Ok((name, path))
         })
         .collect()
 }

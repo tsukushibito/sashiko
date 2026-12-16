@@ -77,19 +77,49 @@ impl PbrShaderAssets {
             std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
         })
     }
-}
 
-/// Distinct application raster modules reachable in a metadata-only recipe's working set.
-pub fn raster_modules(plan: &Preparation) -> BTreeSet<&'static str> {
-    plan.working_set()
-        .raster
-        .iter()
-        .filter_map(|request| request.program.descriptor().shaders.raster_assets())
-        .flat_map(|assets| [assets.vertex, assets.fragment])
-        .collect()
-}
+    /// Select raster modules for a metadata-only recipe. Opaque and BLEND templates
+    /// can share a base fragment, so choose variants before deduplication.
+    pub fn raster_modules(&self, plan: &Preparation) -> BTreeSet<String> {
+        let mut modules = BTreeSet::new();
+        for request in plan.working_set().raster {
+            let template = request.program.descriptor();
+            if let Some(assets) = template.shaders.raster_assets() {
+                let (extra, fog) = self.variant(&template, assets.fragment);
+                modules.insert(assets.vertex.to_owned());
+                modules.insert(Self::fragment_name(assets.fragment, extra, fog));
+            }
+        }
+        modules
+    }
 
-impl PbrShaderAssets {
+    fn variant(&self, template: &RasterProgramDescriptor<'_>, fragment: &str) -> (usize, bool) {
+        // The prepassed opaque program still emits the same auxiliary
+        // surfaces even though its color pass no longer writes depth.
+        let extra = if template.blend == sashiko_renderer_core::program::BlendState::Replace
+            && fragment.contains("pbr")
+            && !fragment.starts_with("receiver_")
+            && template.color_outputs.len() == 1
+        {
+            self.surfaces
+        } else {
+            0
+        };
+        let fog = self.fog
+            && template.blend == sashiko_renderer_core::program::BlendState::Alpha
+            && fragment.starts_with("pbr");
+        (extra, fog)
+    }
+
+    pub(super) fn fragment_name(fragment: &str, extra: usize, fog: bool) -> String {
+        match extra {
+            2 => format!("ao_{fragment}"),
+            3 => format!("reflect_{fragment}"),
+            _ if fog => format!("froxel_{fragment}"),
+            _ => fragment.to_owned(),
+        }
+    }
+
     pub(crate) fn tile_culling(&self) -> Result<super::forward_plus::TileCulling, GraphError> {
         use super::forward_plus::TileCulling;
         if self.library.is_none() {
@@ -125,20 +155,7 @@ impl PbrShaderAssets {
         let Some(assets) = template.shaders.raster_assets() else {
             return Ok(program);
         };
-        // The prepassed opaque program still emits the same auxiliary
-        // surfaces even though its color pass no longer writes depth.
-        let extra = if template.blend == sashiko_renderer_core::program::BlendState::Replace
-            && assets.fragment.contains("pbr")
-            && !assets.fragment.starts_with("receiver_")
-            && template.color_outputs.len() == 1
-        {
-            self.surfaces
-        } else {
-            0
-        };
-        let fog = self.fog
-            && template.blend == sashiko_renderer_core::program::BlendState::Alpha
-            && assets.fragment.starts_with("pbr");
+        let (extra, fog) = self.variant(template, assets.fragment);
         let key = (std::ptr::from_ref(template).addr(), extra, fog);
         let cache = || {
             library
@@ -163,12 +180,7 @@ impl PbrShaderAssets {
                 .clone())
         };
         let vertex = load(assets.vertex)?;
-        let name = match extra {
-            2 => format!("ao_{}", assets.fragment),
-            3 => format!("reflect_{}", assets.fragment),
-            _ if fog => format!("froxel_{}", assets.fragment),
-            _ => assets.fragment.to_owned(),
-        };
+        let name = Self::fragment_name(assets.fragment, extra, fog);
         let fragment = load(&name)?;
         let shaders = shader_assets::raster(
             library.format,

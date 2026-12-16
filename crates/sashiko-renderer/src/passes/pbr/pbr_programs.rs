@@ -253,7 +253,12 @@ pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
     ..SHADOW_LAYOUT
 };
 /// Reviewed standard passes used by a direct forward material bundle.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    feature = "shader-planning",
+    derive(serde::Deserialize),
+    serde(rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum ForwardPass {
     Opaque,
     Blend,

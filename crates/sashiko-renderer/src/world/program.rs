@@ -16,6 +16,8 @@ const fn slot(binding: u32, kind: BindingType, size: u64, stages: ShaderStages) 
     }
 }
 impl WorldPrograms {
+    pub const MOTION_MODULES: (&str, &str) = ("world_motion.vert", "world_motion.frag");
+
     pub const MODULES: [&'static str; 9] = [
         "world_init.comp",
         "world_patch.comp",
@@ -147,7 +149,7 @@ impl WorldPrograms {
         use BindingType::*;
         use ShaderStages as S;
         let names = if motion {
-            ("world_motion.vert", "world_motion.frag")
+            Self::MOTION_MODULES
         } else {
             (Self::MODULES[7], Self::MODULES[8])
         };

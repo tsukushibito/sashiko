@@ -208,10 +208,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
 #[test]
 fn native_character_programs_follow_scene_capacity_and_lighting() {
     use sashiko_renderer::{
-        passes::{
-            pbr::{PbrShaderAssets, raster_modules},
-            virtual_shadow::VirtualShadowPrograms,
-        },
+        passes::{pbr::PbrShaderAssets, virtual_shadow::VirtualShadowPrograms},
         pipeline::Technique,
         shader_assets::ShaderFormat,
     };
@@ -250,12 +247,13 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
             )
             .unwrap();
             assert!(
-                !raster_modules(standard.preparation())
+                !PbrShaderAssets::default()
+                    .raster_modules(standard.preparation())
                     .iter()
                     .any(|s| s.starts_with("character"))
             );
             let actors = StandardPipeline::new(programs, config.clone(), limits, &[]).unwrap();
-            let modules = raster_modules(actors.preparation());
+            let modules = PbrShaderAssets::default().raster_modules(actors.preparation());
             assert!(modules.contains("character_small.vert"));
             assert!(modules.contains(if lights { local } else { "character.frag" }));
         }
