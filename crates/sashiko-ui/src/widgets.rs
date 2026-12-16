@@ -257,12 +257,12 @@ impl<A: Copy> Screen<A> {
             let had_modal = self.modal.is_some();
             self.modal = mapped(self.modal);
             self.return_focus = mapped(self.return_focus);
+            if had_modal && self.modal.is_none() {
+                self.reset_modal_focus();
+                return Ok(());
+            }
             self.focus = mapped(self.focus);
             self.pressed = mapped(self.pressed);
-            if had_modal && self.modal.is_none() {
-                self.focus = self.return_focus.take();
-                self.pressed = None;
-            }
         }
         let active = |&i: &usize| self.nodes[i].button().is_some();
         self.focus = self.focus.filter(active);
