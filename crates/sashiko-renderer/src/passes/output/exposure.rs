@@ -1,9 +1,8 @@
 //! Camera display processing. Scene-linear film measurements bypass these passes.
 use super::*;
-use crate::pipeline::{PipelineResult, PreparedSetup, SceneRenderer};
 use sashiko_renderer_core::{
-    graph::ImportImage,
-    runtime::{FrameSubmission, ManagedImage, Runtime},
+    graph::{GraphPool, ImportImage},
+    runtime::{ExecutionError, FrameSubmission, ManagedImage, Runtime, TextureUploadError},
 };
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown", feature = "webgpu")))]
 use std::time::Instant;
@@ -49,6 +48,10 @@ impl CameraDisplay {
         }
         Ok(())
     }
+
+    fn lut(self) -> Option<(&'static str, ImageDesc)> {
+        (self.curve == ToneCurve::AgX).then_some((LUT, ImageDesc::rgba16_float(57 * 57, 57)))
+    }
 }
 
 const METER: &str = "exposure histogram";
@@ -64,25 +67,22 @@ const LUT: &str = "AgX Base sRGB";
 fn scalar() -> ImageDesc {
     ImageDesc::rgba16_float(1, 1)
 }
-fn lut_desc() -> ImageDesc {
-    ImageDesc::rgba16_float(57 * 57, 57)
-}
 
+/// Reserve the display passes and report the persistent texture for the caller's upload budget.
 pub(crate) fn prepare(
-    plan: &mut PreparedSetup<'_>,
+    p: &mut Preparation,
     settings: CameraDisplay,
     programs: &DisplayPrograms,
-) -> PipelineResult<()> {
+) -> Result<Option<(&'static str, ImageDesc)>, GraphError> {
     settings.validate()?;
     if settings.curve != programs.tone_curve {
-        return Err("camera display curve differs from the imported program".into());
+        return Err(GraphError::invalid_input(
+            "camera display curve differs from the imported program",
+        ));
     }
-    if settings.curve == ToneCurve::AgX {
-        plan.reserve_texture(LUT, lut_desc())?;
-    }
-    let p = plan.preparation_mut();
-    if settings.curve == ToneCurve::AgX {
-        p.add_graph_requirements(GraphRequirements::imports(LUT, 1, 1)?)?;
+    let lut = settings.lut();
+    if let Some((name, _)) = lut {
+        p.add_graph_requirements(GraphRequirements::imports(name, 1, 1)?)?;
     }
     // Reserve both modes so changing camera policy never allocates during play.
     p.reserve_transient_image(METER, scalar())?;
@@ -99,7 +99,7 @@ pub(crate) fn prepare(
         pass.attachment()?;
         pass.draws(&programs.curve, 1)
     })?;
-    Ok(())
+    Ok(lut)
 }
 
 pub(crate) struct Eye {
@@ -122,21 +122,24 @@ pub(crate) struct Update {
 }
 impl Eye {
     pub fn new(
-        scene: &mut SceneRenderer,
+        pool: &mut GraphPool,
+        rt: &mut Runtime,
         settings: CameraDisplay,
         agx_lut: Option<&[u8]>,
         programs: &DisplayPrograms,
-    ) -> PipelineResult<Self> {
-        let lut = if settings.curve == ToneCurve::AgX {
-            let bytes = agx_lut.ok_or("AgX requires the cooked Blender 4.5 Base sRGB LUT")?;
+    ) -> Result<Self, TextureUploadError> {
+        let lut = if let Some((name, desc)) = settings.lut() {
             use sha2::{Digest, Sha256};
+            let invalid = |message| TextureUploadError::Graph(GraphError::invalid_input(message));
+            let bytes = agx_lut
+                .ok_or_else(|| invalid("AgX requires the cooked Blender 4.5 Base sRGB LUT"))?;
             if Sha256::digest(bytes)[..] != AGX_DIGEST {
-                return Err("AgX LUT does not match Blender 4.5 Base sRGB".into());
+                return Err(invalid("AgX LUT does not match Blender 4.5 Base sRGB"));
             }
-            let (_, pool, rt) = scene.parts_mut();
-            let (id, image) = rt.upload_texture(pool, LUT, lut_desc(), bytes)?;
+            let (id, image) = rt.upload_texture(pool, name, desc, bytes)?;
             while rt
-                .wait_for_frame(id, std::time::Duration::from_secs(1))?
+                .wait_for_frame(id, std::time::Duration::from_secs(1))
+                .map_err(TextureUploadError::Execution)?
                 .is_none()
             {}
             Some(image)
@@ -184,7 +187,7 @@ impl Eye {
             .exp2()
     }
 
-    pub fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
+    pub fn close(&mut self, rt: &mut Runtime) -> Result<(), ExecutionError> {
         for entry in &mut self.images {
             if let Some(image) = entry {
                 rt.delete(image.key())?;
@@ -194,7 +197,11 @@ impl Eye {
         self.lut.take();
         Ok(())
     }
-    pub fn accept(&mut self, submission: &FrameSubmission, update: Update) -> PipelineResult<()> {
+    pub fn accept(
+        &mut self,
+        submission: &FrameSubmission,
+        update: Update,
+    ) -> Result<(), ExecutionError> {
         self.images[update.slot] = Some(submission.export_image(update.image)?);
         self.last = update.slot;
         self.clock = Some(update.now);

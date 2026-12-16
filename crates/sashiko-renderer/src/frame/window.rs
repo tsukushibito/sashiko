@@ -246,17 +246,7 @@ impl WindowRenderer {
         )?;
         let working_set = Renderer::base_working_set(&plan)?;
         let mut drawing = plan.begin_with_runtime(runtime)?.wait()?;
-        let eye = config
-            .display
-            .map(|s| {
-                crate::passes::output::exposure::Eye::new(
-                    &mut drawing,
-                    s,
-                    agx_lut,
-                    frame_programs.display()?,
-                )
-            })
-            .transpose()?;
+        let eye = frame_programs.create_eye(&mut drawing, config.display, agx_lut)?;
         Ok(Self {
             presenter,
             renderer: Renderer {
@@ -339,7 +329,7 @@ impl WindowRenderer {
     }
     /// Change to a prepared scale between frames, keeping the same window
     /// and the display-resolution temporal history.
-    pub fn set_render_scale(&mut self, scale: super::RenderScale) -> PipelineResult<()> {
+    pub fn set_render_scale(&mut self, scale: crate::RenderScale) -> PipelineResult<()> {
         self.renderer.set_render_scale(scale)
     }
     /// Set the 3D resolution independently of the window and its HUD.

@@ -1,9 +1,10 @@
 //! Scene-derived preparation at an explicit engine startup or change boundary.
 use super::*;
 use crate::{
+    RenderScale,
     material::{MaterialCheckpoint, MaterialHandle, MaterialInstance, Materials},
     mesh::{MeshCheckpoint, MeshHandle, Meshes},
-    passes::output::OutputPrograms,
+    passes::output::{DisplayPrograms, FilmProgram, OutputPrograms},
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -24,6 +25,24 @@ pub(crate) use candidate::AssetTarget;
 pub(super) use candidate::Transfers;
 pub use candidate::{AssetCandidate, AssetPreparation, RetireAssets, UploadBudget};
 
+/// Programs and scale choices collected during setup for standard frame composition.
+#[derive(Clone, Default)]
+pub(crate) struct FramePrograms {
+    pub(crate) render_scale: RenderScale,
+    pub(crate) scale_options: Vec<RenderScale>,
+    #[cfg(feature = "vfx")]
+    pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
+    pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
+    pub(crate) world: Option<crate::world::WorldPrograms>,
+    pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
+    pub(crate) froxel: Option<crate::passes::froxel::FroxelPrograms>,
+    pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
+    pub(crate) canvas: crate::canvas::FrameCanvas,
+    pub(crate) film: Option<FilmProgram>,
+    pub(crate) display: Option<DisplayPrograms>,
+    pub(crate) output: Option<OutputPrograms>,
+}
+
 /// Registries remain engine-owned and are borrowed exclusively only during setup.
 pub struct SceneAssets<'a> {
     pub(crate) meshes: &'a mut Meshes,
@@ -38,7 +57,7 @@ pub struct SceneAssets<'a> {
     pub(crate) lights: &'a [LocalLight],
     /// Packed Blender 4.5 AgX Base sRGB, supplied when that display curve is selected.
     pub agx_lut: Option<&'a [u8]>,
-    pub(crate) frame_programs: crate::frame::FramePrograms,
+    pub(crate) frame_programs: FramePrograms,
 }
 impl<'a> SceneAssets<'a> {
     pub fn new(
@@ -132,14 +151,14 @@ impl<'a> SceneAssets<'a> {
     /// Set the 3D raster scale for Frame rendering and future output resizes.
     /// Temporal resolve reconstructs at display size when present. Spatial
     /// scaling uses the Canvas image program.
-    pub fn with_render_scale(mut self, scale: crate::RenderScale) -> Self {
+    pub fn with_render_scale(mut self, scale: RenderScale) -> Self {
         self.frame_programs.render_scale = scale;
         self
     }
     /// Also prepare these internal resolutions. Select any of them, or
     /// the initial scale, between frames with [crate::Renderer::set_render_scale].
     /// Each distinct raster size requires its own transient image classes.
-    pub fn with_render_scale_options(mut self, options: &[crate::RenderScale]) -> Self {
+    pub fn with_render_scale_options(mut self, options: &[RenderScale]) -> Self {
         self.frame_programs.scale_options = options.to_vec();
         self
     }
@@ -170,10 +189,7 @@ impl<'a> SceneAssets<'a> {
         self
     }
     /// Supply metering, adaptation and the selected camera display curve.
-    pub fn with_display_programs(
-        mut self,
-        programs: crate::passes::output::DisplayPrograms,
-    ) -> Self {
+    pub fn with_display_programs(mut self, programs: DisplayPrograms) -> Self {
         self.frame_programs.display = Some(programs);
         self
     }
@@ -190,7 +206,7 @@ impl<'a> SceneAssets<'a> {
     }
 
     /// Supply the composite used when drawing a sky or a physical film.
-    pub fn with_film_program(mut self, program: crate::passes::output::FilmProgram) -> Self {
+    pub fn with_film_program(mut self, program: FilmProgram) -> Self {
         self.frame_programs.film = Some(program);
         self
     }

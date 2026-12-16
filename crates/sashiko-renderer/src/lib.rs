@@ -79,6 +79,8 @@ pub mod pbr_forward;
 pub mod pbr_forward_plus;
 pub mod picking;
 pub mod pipeline;
+mod render_scale;
+pub use render_scale::RenderScale;
 pub mod scene;
 pub mod shader_assets;
 mod shader_binaries;

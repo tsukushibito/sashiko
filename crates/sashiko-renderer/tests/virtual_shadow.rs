@@ -553,7 +553,7 @@ fn check_casters(
             first_index: 0,
             index_count: 6,
         };
-        let projection = virtual_shadow::camera_matrix(&mut graph, camera).unwrap();
+        let projection = sashiko_renderer::passes::camera_matrix(&mut graph, camera).unwrap();
         let receiver_factors = MaterialUniform::upload(
             &mut graph,
             "receiver surface",

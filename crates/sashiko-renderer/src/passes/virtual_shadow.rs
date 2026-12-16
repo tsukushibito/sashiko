@@ -5,7 +5,6 @@ pub use atlas::ATLAS_DESC;
 mod caster;
 pub use caster::CasterBatch;
 mod camera_depth;
-pub use camera_depth::camera_matrix;
 
 use crate::pbr::{Bounds, ShadowSettings, Sun, ViewInput};
 use sashiko_renderer_core::{
