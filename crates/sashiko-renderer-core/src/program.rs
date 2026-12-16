@@ -963,85 +963,62 @@ static INDEXED_INDIRECT_ENCODER: ComputeProgramDescriptor = ComputeProgramDescri
     ),
 };
 
-static SAMPLED_READBACK: ComputeProgramDescriptor = ComputeProgramDescriptor {
-    entry: "main",
-    workgroup_size: [1, 1, 1],
-    dispatch: DispatchContract {
-        workgroups: DispatchWorkgroups::Fixed([1, 1, 1]),
-        bytes: &[0, 0, 16],
-    },
-    bindings: &[
-        BindingLayout {
-            group: 0,
-            binding: 0,
-            kind: BindingType::SampledImage,
-            stages: ShaderStages::COMPUTE,
-            min_size: 0,
+// Both probes use the same slots and dispatch. The output footprint must
+// also be the minimum size of the destination binding.
+const fn sampled_readback<const BYTES: u64>(
+    shaders: ShaderBinaries<&'static [u8]>,
+) -> ComputeProgramDescriptor<'static> {
+    ComputeProgramDescriptor {
+        entry: "main",
+        workgroup_size: [1, 1, 1],
+        dispatch: DispatchContract {
+            workgroups: DispatchWorkgroups::Fixed([1, 1, 1]),
+            bytes: &[0, 0, BYTES],
         },
-        BindingLayout {
-            group: 0,
-            binding: 1,
-            kind: BindingType::Sampler,
-            stages: ShaderStages::COMPUTE,
-            min_size: 0,
-        },
-        BindingLayout {
-            group: 1,
-            binding: 0,
-            kind: BindingType::StorageWrite,
-            stages: ShaderStages::COMPUTE,
-            min_size: 16,
-        },
-    ],
-    shaders: with_wgsl!(
-        embedded_shader_binaries!(
-            include_bytes!("../shaders/compute/generated/vulkan/sampled.comp.spv"),
-            include_bytes!("../shaders/compute/generated/d3d12/sampled.comp.dxil"),
-        ),
-        include_bytes!("../shaders/compute/generated/webgpu/sampled.comp.wgsl"),
-        &[]
-    ),
-};
+        bindings: &[
+            BindingLayout {
+                group: 0,
+                binding: 0,
+                kind: BindingType::SampledImage,
+                stages: ShaderStages::COMPUTE,
+                min_size: 0,
+            },
+            BindingLayout {
+                group: 0,
+                binding: 1,
+                kind: BindingType::Sampler,
+                stages: ShaderStages::COMPUTE,
+                min_size: 0,
+            },
+            BindingLayout {
+                group: 1,
+                binding: 0,
+                kind: BindingType::StorageWrite,
+                stages: ShaderStages::COMPUTE,
+                min_size: BYTES,
+            },
+        ],
+        shaders,
+    }
+}
 
-static SAMPLED_FLOAT_READBACK: ComputeProgramDescriptor = ComputeProgramDescriptor {
-    entry: "main",
-    workgroup_size: [1, 1, 1],
-    dispatch: DispatchContract {
-        workgroups: DispatchWorkgroups::Fixed([1, 1, 1]),
-        bytes: &[0, 0, 64],
-    },
-    bindings: &[
-        BindingLayout {
-            group: 0,
-            binding: 0,
-            kind: BindingType::SampledImage,
-            stages: ShaderStages::COMPUTE,
-            min_size: 0,
-        },
-        BindingLayout {
-            group: 0,
-            binding: 1,
-            kind: BindingType::Sampler,
-            stages: ShaderStages::COMPUTE,
-            min_size: 0,
-        },
-        BindingLayout {
-            group: 1,
-            binding: 0,
-            kind: BindingType::StorageWrite,
-            stages: ShaderStages::COMPUTE,
-            min_size: 64,
-        },
-    ],
-    shaders: with_wgsl!(
-        embedded_shader_binaries!(
-            include_bytes!("../shaders/compute/generated/vulkan/sampled_float.comp.spv"),
-            include_bytes!("../shaders/compute/generated/d3d12/sampled_float.comp.dxil"),
-        ),
-        include_bytes!("../shaders/compute/generated/webgpu/sampled_float.comp.wgsl"),
-        &[]
+static SAMPLED_READBACK: ComputeProgramDescriptor = sampled_readback::<16>(with_wgsl!(
+    embedded_shader_binaries!(
+        include_bytes!("../shaders/compute/generated/vulkan/sampled.comp.spv"),
+        include_bytes!("../shaders/compute/generated/d3d12/sampled.comp.dxil"),
     ),
-};
+    include_bytes!("../shaders/compute/generated/webgpu/sampled.comp.wgsl"),
+    &[]
+));
+
+static SAMPLED_FLOAT_READBACK: ComputeProgramDescriptor = sampled_readback::<64>(with_wgsl!(
+    embedded_shader_binaries!(
+        include_bytes!("../shaders/compute/generated/vulkan/sampled_float.comp.spv"),
+        include_bytes!("../shaders/compute/generated/d3d12/sampled_float.comp.dxil"),
+    ),
+    include_bytes!("../shaders/compute/generated/webgpu/sampled_float.comp.wgsl"),
+    &[]
+));
 
 impl ManagedProgram {
     /// Import a statically owned, trusted compute asset without adding a

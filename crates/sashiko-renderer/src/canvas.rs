@@ -8,10 +8,9 @@ use sashiko_renderer_core::{
         RasterAttachments, RasterConstants, RasterRect, StoreOp,
     },
     program::{
-        BindingLayout, BindingType, BlendState, D3D12InlineConstantBinding, DepthState,
-        ManagedRasterProgram, RasterParameterLayout, RasterProgramDescriptor,
-        SampledImageSamplerPair, SamplerDescriptor, ShaderBinaries, ShaderImportError,
-        ShaderStages, fullscreen_triangle_shaders,
+        BlendState, D3D12InlineConstantBinding, ManagedRasterProgram, RasterParameterLayout,
+        RasterProgramDescriptor, SamplerDescriptor, ShaderImportError, ShaderStages,
+        fullscreen_triangle_shaders,
     },
 };
 pub use surface::{SurfaceProgram, Tile};
@@ -123,41 +122,12 @@ const fn descriptor(
     fragment: CanvasFragment,
 ) -> Option<&'static RasterProgramDescriptor<'static>> {
     static DESCRIPTOR: RasterProgramDescriptor = RasterProgramDescriptor {
-        entry: "main",
-        vertex_stride: 0,
-        secondary_vertex_stride: 0,
-        vertex_attributes: &[],
         parameters: RasterParameterLayout {
             size: 16,
             stages: ShaderStages::FRAGMENT,
         },
-        color_outputs: &[ImageFormat::Rgba8Unorm],
-        bindings: &[
-            BindingLayout {
-                group: 0,
-                binding: 0,
-                kind: BindingType::SampledImage,
-                min_size: 0,
-                stages: ShaderStages::FRAGMENT,
-            },
-            BindingLayout {
-                group: 0,
-                binding: 1,
-                kind: BindingType::Sampler,
-                min_size: 0,
-                stages: ShaderStages::FRAGMENT,
-            },
-        ],
-        binding_bytes: &[0, 0],
-        sampling_pairs: &[SampledImageSamplerPair {
-            image_group: 0,
-            image_binding: 0,
-            sampler_group: 0,
-            sampler_binding: 1,
-        }],
         blend: BlendState::PremultipliedAlpha,
-        depth: DepthState::Disabled,
-        shaders: ShaderBinaries::metadata_only(),
+        ..crate::shader_binaries::SAMPLED_FULLSCREEN
     };
     static FLOAT: RasterProgramDescriptor = RasterProgramDescriptor {
         color_outputs: &[ImageFormat::Rgba16Float],

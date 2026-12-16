@@ -1,11 +1,11 @@
 //! Trusted fragment programs for the standard tone mapping and SDR presets.
 
 use super::{SdrEncoding, SdrOutput};
+use crate::shader_binaries::{SAMPLED_FULLSCREEN, sampled};
 use sashiko_renderer_core::ImageFormat;
 use sashiko_renderer_core::program::{
-    BindingLayout, BindingType, BlendState, DepthState, ManagedRasterProgram,
-    RasterParameterLayout, RasterProgramDescriptor, SampledImageSamplerPair, ShaderStages,
-    fullscreen_triangle_shaders,
+    BindingLayout, BindingType, ManagedRasterProgram, RasterParameterLayout,
+    RasterProgramDescriptor, SampledImageSamplerPair, ShaderStages, fullscreen_triangle_shaders,
 };
 
 /// Standard fullscreen fragment selected by an application's output configuration.
@@ -44,7 +44,7 @@ impl OutputFragment {
                     space: 0,
                 }),
             ),
-            Self::Sdr(_) => (&SDR_LAYOUT, None),
+            Self::Sdr(_) => (&SAMPLED_FULLSCREEN, None),
         };
         let descriptor = RasterProgramDescriptor {
             shaders: fullscreen_triangle_shaders(fragments, inline),
@@ -57,7 +57,7 @@ impl OutputFragment {
 
     pub(super) const fn metadata(self) -> ManagedRasterProgram {
         static NEUTRAL: RasterProgramDescriptor = TONE_LAYOUT;
-        static SDR: RasterProgramDescriptor = SDR_LAYOUT;
+        static SDR: RasterProgramDescriptor = SAMPLED_FULLSCREEN;
         let template = match self {
             Self::ToneNeutral => &NEUTRAL,
             Self::Sdr(_) => &SDR,
@@ -95,50 +95,13 @@ impl FilmProgram {
     }
 }
 
-const SDR_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    entry: "main",
-    vertex_stride: 0,
-    secondary_vertex_stride: 0,
-    vertex_attributes: &[],
-    parameters: RasterParameterLayout {
-        size: 0,
-        stages: ShaderStages::EMPTY,
-    },
-    color_outputs: &[ImageFormat::Rgba8Unorm],
-    bindings: &[
-        BindingLayout {
-            group: 0,
-            binding: 0,
-            kind: BindingType::SampledImage,
-            min_size: 0,
-            stages: ShaderStages::FRAGMENT,
-        },
-        BindingLayout {
-            group: 0,
-            binding: 1,
-            kind: BindingType::Sampler,
-            min_size: 0,
-            stages: ShaderStages::FRAGMENT,
-        },
-    ],
-    binding_bytes: &[0, 0],
-    sampling_pairs: &[SampledImageSamplerPair {
-        image_group: 0,
-        image_binding: 0,
-        sampler_group: 0,
-        sampler_binding: 1,
-    }],
-    blend: BlendState::Replace,
-    depth: DepthState::Disabled,
-    shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
-};
 const TONE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
         size: 4,
         stages: ShaderStages::FRAGMENT,
     },
     color_outputs: &[ImageFormat::Rgba16Float],
-    ..SDR_LAYOUT
+    ..SAMPLED_FULLSCREEN
 };
 static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
     parameters: RasterParameterLayout {
@@ -146,20 +109,8 @@ static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
         stages: ShaderStages::FRAGMENT,
     },
     bindings: &[
-        BindingLayout {
-            group: 0,
-            binding: 0,
-            kind: BindingType::SampledImage,
-            min_size: 0,
-            stages: ShaderStages::FRAGMENT,
-        },
-        BindingLayout {
-            group: 0,
-            binding: 1,
-            kind: BindingType::SampledImage,
-            min_size: 0,
-            stages: ShaderStages::FRAGMENT,
-        },
+        sampled(0),
+        sampled(1),
         BindingLayout {
             group: 0,
             binding: 2,
@@ -177,15 +128,6 @@ static FILM_COMPOSITE: RasterProgramDescriptor = RasterProgramDescriptor {
     }],
     ..TONE_LAYOUT
 };
-const fn sampled(binding: u32) -> BindingLayout {
-    BindingLayout {
-        group: 0,
-        binding,
-        kind: BindingType::SampledImage,
-        min_size: 0,
-        stages: ShaderStages::FRAGMENT,
-    }
-}
 use sashiko_renderer_core::program::{
     ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups, ManagedProgram,
     ShaderImportError,
