@@ -1,0 +1,15 @@
+{
+  "herb": "blue-flower",
+  "seed": 42,
+  "patch": false,
+  "height": 0.263,
+  "spread": 0.137,
+  "width": 0.011,
+  "shoots": 5,
+  "petals": 4,
+  "arch": 0.33,
+  "maturity": 0.87,
+  "senescence": 0.09,
+  "bloom": 0.84,
+  "twist": 0.35
+}

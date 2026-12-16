@@ -2,29 +2,31 @@
 mod compare;
 #[cfg(all(feature = "desktop", windows))]
 mod desktop;
+mod document;
 mod export;
+mod herbs;
+mod raster;
 #[cfg(all(feature = "desktop", windows))]
 mod studio;
 mod texture;
 use clap::{Arg, Command, value_parser};
-use sashiko_vegetation::{Design, Habitat, LeafNormals, build_asset, grow};
-use std::{
-    fs,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use document::Document;
+#[cfg(all(feature = "desktop", windows))]
+use document::read_file;
+use sashiko_vegetation::{LeafNormals, build_asset, grow};
+use std::{fs, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 fn command() -> Command {
     let common = |name: &'static str, help: &'static str| {
-        Command::new(name)
+        let mut cmd = Command::new(name)
             .about(help)
             .arg(
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -32,6 +34,7 @@ fn command() -> Command {
                     .long("seed")
                     .value_parser(value_parser!(u64)),
             )
+            .arg(Arg::new("patch").long("patch").action(clap::ArgAction::SetTrue).help("Group multiple plants into a patch"))
             .arg(Arg::new("age").long("age").value_parser(value_parser!(u16)))
             .arg(
                 Arg::new("leaf-normals")
@@ -43,7 +46,16 @@ fn command() -> Command {
                 Arg::new("habitat")
                     .long("habitat")
                     .value_parser(["open", "edge", "forest"]),
-            )
+            );
+        for field in sashiko_vegetation::herb::Parameter::ALL {
+            cmd = cmd.arg(
+                Arg::new(field.name())
+                    .long(field.name())
+                    .value_parser(value_parser!(f32))
+                    .help_heading("Ground cover"),
+            );
+        }
+        cmd
     };
     let output = || {
         Arg::new("out")
@@ -60,10 +72,10 @@ fn command() -> Command {
     let command = Command::new("vegetation");
     #[cfg(all(feature = "desktop", windows))]
     let command = command.subcommand(desktop::command(
-        common("edit", "Open the 3D tree editor").arg(output()),
+        common("edit", "Open the 3D vegetation editor").arg(output()),
     ));
     command
-        .about("Offline tree studio • built-in presets: sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
+        .about("Vegetation studio • grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
         .arg(
             Arg::new("materials")
@@ -74,7 +86,7 @@ fn command() -> Command {
         )
         .subcommand(common(
             "validate",
-            "Check a document without growing a tree",
+            "Check a document without growing a plant",
         ))
         .subcommand(
             common(
@@ -92,33 +104,18 @@ fn command() -> Command {
             .arg(output()),
         )
         .subcommand(
-            common("compare", "Compare four growth stages at fixed seeds")
+            common("compare", "Compare tree growth stages or ground-cover LODs at fixed seeds")
                 .arg(count())
                 .arg(output()),
         )
         .subcommand(
             Command::new("valley")
                 .about("Cook all shared valley prototypes")
+                .arg(Arg::new("herb-design").long("herb-design")
+                    .action(clap::ArgAction::Append).value_parser(value_parser!(PathBuf))
+                    .help("Override one species per JSON file. Valley uses seeds 42–45 and its own patch layout."))
                 .arg(output()),
         )
-}
-
-fn read_design(preset: &str) -> Result<Design> {
-    match Design::preset(preset) {
-        Err(sashiko_vegetation::Error::UnknownPreset) => read_file(Path::new(preset)),
-        result => Ok(result?),
-    }
-}
-
-fn read_file(path: &Path) -> Result<Design> {
-    const LIMIT: u64 = 1024 * 1024;
-    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err("preset larger than 1 MiB".into());
-    }
-    Ok(serde_json::from_slice(&bytes)?)
 }
 
 /// Packaged copies resolve all inputs next to the executable. A missing
@@ -161,31 +158,18 @@ fn run() -> Result<()> {
                 .join("materials")
         });
     if name == "valley" {
-        return export::valley(&materials, args.get_one::<PathBuf>("out").unwrap());
-    }
-    let preset = args.get_one::<String>("preset").unwrap();
-    let mut d = read_design(preset)?;
-    if let Some(seed) = args.get_one::<u64>("seed") {
-        d.growth.seed = *seed;
-    }
-    if let Some(age) = args.get_one::<u16>("age") {
-        d.growth.age = *age;
-    }
-    if let Some(n) = args.get_one::<String>("leaf-normals") {
-        d.species.leaf_normals = LeafNormals::ALL
+        let paths = args
+            .get_many::<PathBuf>("herb-design")
             .into_iter()
-            .find(|x| x.name() == n)
-            .unwrap();
+            .flatten();
+        let herbs = herbs::Valley::prepare(paths.map(|p| p.as_path()))?;
+        let out = args.get_one::<PathBuf>("out").unwrap();
+        export::valley(&materials, out)?;
+        return herbs.write(out);
     }
-    if let Some(h) = args.get_one::<String>("habitat") {
-        d.environment.habitat = Habitat::ALL.into_iter().find(|x| x.name() == h).unwrap();
-    }
-    d.validate()?;
+    let d = Document::from_args(args)?;
     if name == "validate" {
-        println!(
-            "{} • {} years • seed {} • valid",
-            d.species.name, d.growth.age, d.growth.seed
-        );
+        println!("{} • seed {} • valid", d.name(), d.seed());
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
@@ -193,37 +177,49 @@ fn run() -> Result<()> {
     if name == "edit" {
         return desktop::run(d, materials, out, args).map_err(|e| e.to_string().into());
     }
-    let count = if name == "generate" {
-        1
-    } else {
-        *args.get_one::<u32>("count").unwrap()
+    let count = match name {
+        "batch" | "compare" => *args.get_one::<u32>("count").unwrap(),
+        _ => 1,
     };
-    d.growth
-        .seed
+    let first = d.seed();
+    let last = first
         .checked_add(u64::from(count - 1))
         .ok_or("seed range overflows")?;
-    let maps = texture::Maps::load(&materials, &d.species.material)?;
-    if name == "compare" {
-        return compare::run(d, count, &maps, out);
-    }
-    let first = d.growth.seed;
-    for i in 0..count {
-        d.growth.seed = first + u64::from(i);
-        let path = if name == "batch" {
-            out.join(format!("tree-{}", d.growth.seed))
+    fs::create_dir_all(out)?;
+    let destination = |prefix: &str, seed| {
+        if name == "batch" {
+            out.join(format!("{prefix}-{seed}"))
         } else {
             out.clone()
-        };
-        let tree = grow(&d)?;
-        let asset = build_asset(&tree)?;
-        export::gltf(&path, &d, &asset, &maps)?;
-        println!(
-            "{}: {} segments, {:.2} m, {:?} triangles",
-            path.display(),
-            tree.segments().len(),
-            asset.height,
-            asset.lods.each_ref().map(|l| l.triangles())
-        );
+        }
+    };
+    match d {
+        Document::Herb(mut h) => {
+            for seed in first..=last {
+                h.seed = seed;
+                herbs::generate(&h, &destination(h.herb.name(), seed), name == "compare")?;
+            }
+        }
+        Document::Tree(mut t) => {
+            let maps = texture::Maps::load(&materials, &t.species.material)?;
+            if name == "compare" {
+                return compare::run(*t, count, &maps, out);
+            }
+            for seed in first..=last {
+                t.growth.seed = seed;
+                let tree = grow(&t)?;
+                let asset = build_asset(&tree)?;
+                let path = destination("tree", seed);
+                export::gltf(&path, &t, &asset, &maps)?;
+                println!(
+                    "{}: {} segments, {:.2} m, {:?} triangles",
+                    path.display(),
+                    tree.segments().len(),
+                    asset.height,
+                    asset.lods.each_ref().map(|l| l.triangles())
+                );
+            }
+        }
     }
     Ok(())
 }

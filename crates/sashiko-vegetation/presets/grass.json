@@ -1,0 +1,15 @@
+{
+  "herb": "grass",
+  "seed": 42,
+  "patch": false,
+  "height": 0.34,
+  "spread": 0.303,
+  "width": 0.014,
+  "shoots": 18,
+  "petals": 0,
+  "arch": 0.66,
+  "maturity": 0.87,
+  "senescence": 0.09,
+  "bloom": 0.84,
+  "twist": 0.35
+}

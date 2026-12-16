@@ -1,5 +1,6 @@
 //! Sliders, editable numbers and curve handles share the same quantization.
-use sashiko_vegetation::{Design, Vec3, limits};
+use crate::Document;
+use sashiko_vegetation::{HerbDesign, HerbKind, Vec3, herb::Parameter, limits};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -71,39 +72,54 @@ macro_rules! fields {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Field {
             $($id,)*
-            Azimuth, Elevation, Extension(usize), Control(usize),
+            Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),
         }
         impl Field {
             pub fn range(self) -> Range {
                 match self {
                     $( Self::$id => Range::new($label, limits::$limits, $precision), )*
+                    Self::Herb(f,k)=>herb_range(f,k),
                     Self::Azimuth => Range::new("太陽の方位角  °", [-180., 180.], 1),
                     Self::Elevation => Range::new("太陽の仰角  °", [0.1, 90.], 1),
                     Self::Extension(_) => Range::new("年伸長量  m", limits::EXTENSION_M, 2),
                     Self::Control(_) => Range::new("頂芽優勢", limits::APICAL_CONTROL, 2),
                 }
             }
-            pub fn read(self, d: &Design) -> f32 {
+            pub fn read(self, doc: &Document) -> f32 {
+                let d=match (self,doc){
+                    (Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
+                    (_,Document::Tree(t))=>t,
+                    _=>return 0.,
+                };
                 let sun = d.environment.sun;
                 match self {
                     $( Self::$id => d.$parent.$key as f32, )*
+                    Self::Herb(..)=>0.,
                     Self::Extension(i) => d.species.extension_m.0[i],
                     Self::Control(i) => d.species.apical_control.0[i],
                     Self::Elevation => sun.y().atan2(sun.x().hypot(sun.z())).to_degrees(),
                     Self::Azimuth => sun.z().atan2(sun.x()).to_degrees(),
                 }
             }
-            pub fn set(self, d: &mut Design, v: f32) -> crate::Result<()> {
+            pub fn set(self, doc: &mut Document, v: f32) -> crate::Result<()> {
                 let range = self.range();
                 if !(range.min..=range.max).contains(&v) || range.precision == 0 && v.fract() != 0. {
                     return Err(format!("{}  {} ～ {}", range.label, range.min, range.max).into());
                 }
+                let mismatch="選択した項目は別の植物用です";
+                let d=match (self,&mut *doc){
+                    (Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
+                    (_,Document::Tree(d))=>d,
+                    _=>return Err(mismatch.into())
+                };
                 match self {
+                    Self::Herb(..)=>return Err(mismatch.into()),
                     $( Self::$id => d.$parent.$key = v as _, )*
                     Self::Extension(i) => d.species.extension_m.0[i] = v,
                     Self::Control(i) => d.species.apical_control.0[i] = v,
                     Self::Elevation | Self::Azimuth => {
-                        let angle = |f| if self == f { v } else { Self::read(f, d) };
+                        let sun=d.environment.sun;
+                        let angle=|f|if self==f{v}else if f==Self::Azimuth{sun.z().atan2(sun.x()).to_degrees()}else{sun.y().atan2(sun.x().hypot(sun.z())).to_degrees()};
                         let (sa, ca) = angle(Self::Azimuth).to_radians().sin_cos();
                         let (se, ce) = angle(Self::Elevation).to_radians().sin_cos();
                         d.environment.sun = Vec3::new(ce.abs() * ca, se, ce.abs() * sa) * d.environment.sun.length();
@@ -135,4 +151,28 @@ fields! {
     Distance, environment.neighbour_distance_m, "隣木との距離  m", NEIGHBOUR_DISTANCE_M, 1;
     Light, species.phototropism, "屈光性", PHOTOTROPISM, 2;
     Voxel, growth.voxel_m, "空間セル幅  m", VOXEL_M, 2;
+}
+
+pub fn herb_fields(d: &HerbDesign) -> impl Iterator<Item = Field> + '_ {
+    Parameter::ALL
+        .iter()
+        .copied()
+        .filter(|p| p.applies(d.herb))
+        .map(|p| Field::Herb(p, d.herb))
+}
+fn herb_range(field: Parameter, kind: HerbKind) -> Range {
+    use Parameter::*;
+    let label = match field {
+        Height => "草丈  m",
+        Spread => "広がり  m",
+        Width => "葉幅  m",
+        Shoots => "株あたりの軸数",
+        Petals => "花弁数",
+        Arch => "葉の反り",
+        Maturity => "成熟度",
+        Senescence => "枯れ葉の割合",
+        Bloom => "開花度",
+        Twist => "ねじれ",
+    };
+    Range::new(label, field.range(kind), field.precision())
 }

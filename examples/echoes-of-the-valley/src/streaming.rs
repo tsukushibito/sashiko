@@ -159,8 +159,8 @@ impl Streams {
     /// Reproduce backpressure below the cost of a full nine-cell scene.
     /// The six-cell camp and its shared models can still finish.
     #[cfg(feature = "capture")]
-    pub fn constrained() -> Self {
-        Self::with_limit(StreamMemory::new(100 * MIB, 62 * MIB))
+    pub fn constrained(gpu_bytes: u64) -> Self {
+        Self::with_limit(StreamMemory::new(100 * MIB, gpu_bytes))
     }
 
     fn with_limit(limit: StreamMemory) -> Self {

@@ -1,6 +1,6 @@
 [package]
 name = "sashiko-vegetation"
-description = "Deterministic offline tree growth and mesh generation"
+description = "Deterministic offline vegetation growth and mesh generation"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

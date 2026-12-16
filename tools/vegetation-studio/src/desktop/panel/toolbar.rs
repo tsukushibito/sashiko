@@ -4,6 +4,7 @@ use crate::desktop::{
     editor::{Lighting, Mode},
     geometry::EXPOSURE,
 };
+use crate::studio::Preview;
 
 impl Panel {
     pub(super) fn toolbar(&mut self, e: &Editor) -> Result<()> {
@@ -18,7 +19,7 @@ impl Panel {
         ] {
             self.line(from, to, 2.4, GREEN);
         }
-        self.label(rect(66., 4., 235., 30.), "樹形スタジオ", 19., LIGHT, false)?;
+        self.label(rect(66., 4., 235., 30.), "植生スタジオ", 19., LIGHT, false)?;
         self.label(
             rect(67., 31., 242., 20.),
             "S A S H I K O    /    V E G E T A T I O N",
@@ -63,17 +64,34 @@ impl Panel {
             true,
         )?;
         self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
-        for (i, (mode, name)) in [
-            Mode::Tree,
-            Mode::Bare,
-            Mode::Skeleton,
-            Mode::Exposure,
-            Mode::Normals,
-        ]
-        .into_iter()
-        .zip(["全体", "枝幹", "骨格", "受光量", "法線"])
-        .enumerate()
-        {
+        let shown = e.shown().as_ref();
+        let views = match shown {
+            Preview::Tree(_) => [
+                (Mode::Tree, "全体"),
+                (Mode::Bare, "枝幹"),
+                (Mode::Skeleton, "骨格"),
+                (Mode::Exposure, "受光量"),
+                (Mode::Normals, "法線"),
+            ],
+            Preview::Herb(_) => [
+                (Mode::Tree, "全体"),
+                (Mode::Wire, "ワイヤ"),
+                (Mode::Skeleton, "骨格"),
+                (Mode::Normals, "法線"),
+                (Mode::Proxy, "影形状"),
+            ],
+        };
+        for (i, (mode, name)) in views.into_iter().enumerate() {
+            if !mode.available(shown) {
+                self.label(
+                    rect(WIDTH + 23. + 73. * i as f32, 84., 69., 32.),
+                    "影なし",
+                    13.,
+                    MUTED,
+                    true,
+                )?;
+                continue;
+            }
             self.button(
                 rect(WIDTH + 23. + 73. * i as f32, 84., 69., 32.),
                 name,
@@ -109,7 +127,23 @@ impl Panel {
                 e.lighting == light,
             )?;
         }
-        if matches!(e.mode, Mode::Tree | Mode::Normals) {
+        if let Preview::Herb(h) = shown {
+            self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
+            self.button(
+                rect(WIDTH + 23., 133., 95., 32.),
+                "風揺れ",
+                Action::Wind,
+                e.wind,
+            )?;
+            let text = if h.plant.design().patch {
+                format!("群落   /   {} 株", h.asset.kind.clumps())
+            } else {
+                "単株".into()
+            };
+            self.label(rect(WIDTH + 123., 133., 256., 32.), &text, 14., GREEN, true)?;
+        } else if let Preview::Tree(t) = shown
+            && matches!(e.mode, Mode::Tree | Mode::Normals)
+        {
             self.fill(rect(WIDTH + 18., 129., 372., 40.), DARK, 9.);
             self.label(
                 rect(WIDTH + 25., 133., 67., 32.),
@@ -127,7 +161,7 @@ impl Panel {
                     rect(WIDTH + 96. + 73. * i as f32, 133., 69., 32.),
                     label,
                     Action::Transfer(n),
-                    e.shown().design.species.leaf_normals == n,
+                    t.design.species.leaf_normals == n,
                 )?;
             }
         }
@@ -144,12 +178,34 @@ impl Panel {
                 )?;
             }
         }
-        let shown = e.shown();
-        let stats = &shown.asset.lods[e.lod];
-        let n = match e.mode {
-            Mode::Tree | Mode::Normals => stats.triangles(),
-            Mode::Bare => stats.wood.indices.len() / 3,
-            _ => shown.tree.segments().len() * 8,
+        let (title, stats) = match shown {
+            Preview::Tree(t) => {
+                let stats = &t.asset.lods[e.lod];
+                let n = match e.mode {
+                    Mode::Tree | Mode::Normals | Mode::Wire => stats.triangles(),
+                    Mode::Bare => stats.wood.indices.len() / 3,
+                    _ => t.tree.segments().len() * 8,
+                };
+                (
+                    format!(
+                        "{}    {} 年    {:.2} m",
+                        t.design.species.name, t.design.growth.age, t.asset.height
+                    ),
+                    format!("{} 節    /    {} 三角形", t.tree.segments().len(), n),
+                )
+            }
+            Preview::Herb(h) => {
+                let a = &h.asset;
+                let shadow = a.shadow.as_ref().map_or(0, |m| m.indices.len() / 3);
+                (
+                    format!("{}    {:.2} m", a.kind.name(), a.height),
+                    format!(
+                        "{} 三角形    /    影 {} 三角形",
+                        a.lods[e.lod].indices.len() / 3,
+                        shadow
+                    ),
+                )
+            }
         };
         self.fill(rect(WIDTH, h - 76., w - WIDTH, 76.), DARK, 0.);
         let x = WIDTH + 19.;
@@ -165,24 +221,8 @@ impl Panel {
             DARK,
             true,
         )?;
-        let d = &shown.design;
-        self.label(
-            rect(x + 49., h - 66., 238., 26.),
-            &format!(
-                "{}    {} 年    {:.2} m",
-                d.species.name, d.growth.age, shown.asset.height
-            ),
-            16.,
-            LIGHT,
-            false,
-        )?;
-        self.label(
-            rect(x + 49., h - 39., 256., 27.),
-            &format!("{} 節    /    {} 三角形", shown.tree.segments().len(), n),
-            13.,
-            MUTED,
-            false,
-        )?;
+        self.label(rect(x + 49., h - 66., 238., 26.), &title, 16., LIGHT, false)?;
+        self.label(rect(x + 49., h - 39., 256., 27.), &stats, 13., MUTED, false)?;
         let status = if e.studio.busy {
             "生成中…"
         } else if e.status.is_empty() {

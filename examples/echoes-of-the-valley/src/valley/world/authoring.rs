@@ -130,7 +130,7 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
         let props = &valley.surface(r).unwrap().props;
         let expected = layout
             .generated(r)
-            .filter(|(_, rule)| Prop::from_asset(&rule.asset).is_some())
+            .filter(|(_, rule)| !rule.ground_cover)
             .count();
         assert_eq!(props.len(), expected);
         trunks += props
@@ -171,9 +171,20 @@ fn check_forest(land: &world::Landscape) {
 
     let mut bands = [0; SugiStand::ALL.len()];
     let (mut young, mut ferns) = (0, 0);
+    let mut cover = [[0usize; sashiko_vegetation::HerbKind::ALL.len()]; 2];
     for item in (0..25).flat_map(|i| land.map.generated([i % 5, i / 5])) {
         let rule = &land.map.rules()[item.rule as usize];
         let tree = land.trees.tree(item.id);
+        if let Some(site) = land.trees.ground_cover(&land.map, item) {
+            assert!(site.far <= world::HERB_RANGE && site.scale > 0.);
+            let sample = land.map.sample(item.xz).unwrap();
+            if let Some(i) = ["forest", "grassland"]
+                .iter()
+                .position(|&id| sample.dominant().id == id)
+            {
+                cover[i][site.kind as usize] += 1;
+            }
+        }
         match rule.asset.as_str() {
             "sugi" => bands[tree.unwrap().prototype.stand().unwrap() as usize] += 1,
             "sapling" => {
@@ -191,6 +202,8 @@ fn check_forest(land: &world::Landscape) {
     }
     assert!(bands.iter().all(|n| *n > 0), "{bands:?}");
     assert!(young > 0 && ferns > young);
+    eprintln!("ground cover by dominant biome (forest, grassland) {cover:?}");
+    assert!(cover.iter().flatten().all(|&n| n > 0), "{cover:?}");
 }
 
 #[test]

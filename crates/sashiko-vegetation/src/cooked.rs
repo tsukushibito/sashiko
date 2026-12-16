@@ -1,4 +1,4 @@
-//! Compact static tree vertices shared by offline cook and asset import.
+//! Compact static vegetation vertices shared by offline cook and asset import.
 //! Position and UV stay float32. Store each unit direction with ten signed
 //! bits per axis and keep the tangent sign in the high bit. The renderer
 //! expands once during mesh creation, never during drawing.
@@ -25,6 +25,34 @@ impl TreeMap {
         Self::Twigs,
         Self::TwigDetail,
     ];
+
+    /// Tree sprays and herb atlases share the same two image classes.
+    pub const FOLIAGE: [Self; 2] = [Self::Twigs, Self::TwigDetail];
+
+    pub const fn side(self) -> usize {
+        match self {
+            Self::Twigs => 1024,
+            _ => 512,
+        }
+    }
+
+    pub const fn mip_bytes(self) -> usize {
+        // Complete square RGBA8 chain down to one texel.
+        4 * ((4 * self.side() * self.side() - 1) / 3)
+    }
+
+    #[cfg(feature = "renderer")]
+    pub fn description(self) -> sashiko_renderer::core::graph::ImageDesc {
+        use sashiko_renderer::core::graph::ImageDesc;
+        let w = self.side() as u32;
+        let mut d = if self.is_srgb() {
+            ImageDesc::rgba8_srgb(w, w)
+        } else {
+            ImageDesc::rgba8(w, w)
+        };
+        d.mip_levels = w.ilog2() + 1;
+        d
+    }
 
     pub fn suffix(self) -> &'static str {
         match self {
@@ -58,12 +86,17 @@ pub fn materials(
     bark.textures.orm = Some(texture(TreeMap::BarkOrm));
     bark.factors.roughness = 1.;
     bark.factors.normal_scale = BARK_NORMAL_SCALE as f32;
-    let leaves = PbrParams::leaf_cluster(
-        texture(TreeMap::Twigs),
-        texture(TreeMap::TwigDetail),
-        ALPHA_CUTOFF as f32,
-    );
+    let leaves = foliage_material(TreeMap::FOLIAGE.map(texture));
     [bark, leaves]
+}
+
+/// A masked two-sided leaf cluster. Vertex normals describe the whole
+/// cluster while individual leaves keep their baked relief and transmission.
+#[cfg(feature = "renderer")]
+pub fn foliage_material(
+    [base, detail]: [sashiko_renderer::material::MaterialTexture; 2],
+) -> sashiko_renderer::material::PbrParams {
+    sashiko_renderer::material::PbrParams::leaf_cluster(base, detail, ALPHA_CUTOFF as f32)
 }
 
 pub const STRIDE: usize = 28;

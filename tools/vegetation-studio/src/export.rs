@@ -3,6 +3,20 @@ use sashiko_vegetation::*;
 use serde_json::json;
 use std::{fs, path::Path};
 
+const WIND_FORMAT: &str = "float32x2-le, primitive order";
+
+fn foliage(name: &str, first: usize) -> serde_json::Value {
+    json!({
+        "name":name, "doubleSided":true, "normalTexture":{"index":first+1},
+        "occlusionTexture":{"index":first+2}, "alphaMode":"MASK",
+        "alphaCutoff":cooked::ALPHA_CUTOFF,
+        "pbrMetallicRoughness":{
+            "baseColorTexture":{"index":first}, "metallicRoughnessTexture":{"index":first+2},
+            "metallicFactor":0.0, "roughnessFactor":0.84
+        }
+    })
+}
+
 fn floats(bytes: &mut Vec<u8>, values: impl IntoIterator<Item = f32>) {
     bytes.extend(values.into_iter().flat_map(f32::to_le_bytes));
 }
@@ -38,85 +52,168 @@ pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Res
     ]) {
         image.save_png(&out.join(name))?;
     }
-    let mut levels = Vec::new();
-    for (lod, level) in asset.lods.iter().enumerate() {
-        let basename = format!("tree-{lod}");
-        let mut buffer = Vec::new();
-        let mut wind = Vec::new();
-        let mut primitives = Vec::new();
-        let mut views = Vec::new();
-        let mut accessors = Vec::new();
-        let mut counts = Vec::new();
-        for (material, m) in [&level.wood, &level.foliage].into_iter().enumerate() {
-            if m.indices.is_empty() {
-                continue;
-            }
-            counts.push(m.vertices.len());
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
-            for vertex in &m.vertices {
-                for i in 0..3 {
-                    lo[i] = lo[i].min(vertex.position[i]);
-                    hi[i] = hi[i].max(vertex.position[i]);
-                }
-                floats(&mut wind, vertex.wind);
-            }
-            let vertex_start = buffer.len();
-            for vertex in &m.vertices {
-                floats(&mut buffer, vertex.position.to_array());
-                floats(&mut buffer, vertex.normal.to_array());
-                floats(&mut buffer, vertex.uv);
-                floats(&mut buffer, vertex.tangent);
-            }
-            let view = views.len();
-            views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":48,"target":34962}));
-            let index_start = buffer.len();
-            for index in &m.indices {
-                buffer.extend(index.to_le_bytes());
-            }
-            views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":buffer.len()-index_start,"target":34963}));
-            let attr = accessors.len();
-            for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2"), (32, "VEC4")] {
-                let mut a = json!({"bufferView":view,"byteOffset":offset,"componentType":5126,"count":m.vertices.len(),"type":format});
-                if offset == 0 {
-                    a["min"] = json!(lo);
-                    a["max"] = json!(hi);
-                }
-                accessors.push(a);
-            }
-            accessors.push(json!({"bufferView":view+1,"componentType":5125,"count":m.indices.len(),"type":"SCALAR"}));
-            primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2,"TANGENT":attr+3},"indices":attr+4,"material":material,"mode":4}));
-        }
-        let file = format!("{basename}.gltf");
-        let data = format!("{basename}.bin");
-        let weights = format!("{basename}.wind");
-        let doc = json!({
-            "asset":{"version":"2.0","generator":"Sashiko Vegetation"},
-            "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
-            "meshes":[{"primitives":primitives}],
-            "buffers":[{"uri":data,"byteLength":buffer.len()}],
-            "bufferViews":views,"accessors":accessors,
-            "materials":[
-              {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":cooked::BARK_NORMAL_SCALE}},
-              {"name":"Twigs","doubleSided":true,"normalTexture":{"index":4},"occlusionTexture":{"index":5},"alphaMode":"MASK","alphaCutoff":crate::texture::TWIG_CUTOFF,"pbrMetallicRoughness":{"baseColorTexture":{"index":3},"metallicRoughnessTexture":{"index":5},"metallicFactor":0.0,"roughnessFactor":0.84}}
-            ],
-            "textures":(0..textures.len()).map(|i|json!({"source":i})).collect::<Vec<_>>(),
-            "images":textures.map(|uri|json!({"uri":uri}))
-        });
-        fs::write(out.join(&data), buffer)?;
-        fs::write(out.join(&weights), wind)?;
-        json_file(&out.join(&file), &doc)?;
-        levels.push(json!({"file":file,"weights":weights,"vertices":counts}));
-    }
+    let materials = json!([
+      {"name":"Bark","pbrMetallicRoughness":{"baseColorTexture":{"index":0},"metallicFactor":0.0,"metallicRoughnessTexture":{"index":2}},"normalTexture":{"index":1,"scale":cooked::BARK_NORMAL_SCALE}},
+      foliage("Twigs",3)
+    ]);
+    let levels = write_levels(
+        out,
+        "tree",
+        asset
+            .lods
+            .each_ref()
+            .map(|l| [l.wood.as_ref(), l.foliage.as_ref()]),
+        &textures,
+        &materials,
+    )?;
     json_file(&out.join("preset.json"), d)?;
     json_file(
         &out.join("tree.json"),
         &json!({"generator":GENERATOR_VERSION,"height_m":asset.height,
-        "collider":asset.collider,"wind_format":"float32x2-le, primitive order","levels":levels}),
+        "collider":asset.collider,"wind_format":WIND_FORMAT,"levels":levels}),
     )
 }
 
-fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
+fn write_levels<const N: usize>(
+    out: &Path,
+    name: &str,
+    lods: [[&Mesh; N]; 3],
+    textures: &[&str],
+    materials: &serde_json::Value,
+) -> Result<Vec<serde_json::Value>> {
+    lods.into_iter()
+        .enumerate()
+        .map(|(i, parts)| write_level(out, &format!("{name}-{i}"), &parts, textures, materials))
+        .collect()
+}
+
+fn write_level(
+    out: &Path,
+    basename: &str,
+    level: &[&Mesh],
+    textures: &[&str],
+    materials: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let mut buffer = Vec::new();
+    let mut wind = Vec::new();
+    let mut primitives = Vec::new();
+    let mut views = Vec::new();
+    let mut accessors = Vec::new();
+    let mut counts = Vec::new();
+    for (material, m) in level.iter().copied().enumerate() {
+        if m.indices.is_empty() {
+            continue;
+        }
+        counts.push(m.vertices.len());
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for vertex in &m.vertices {
+            for i in 0..3 {
+                lo[i] = lo[i].min(vertex.position[i]);
+                hi[i] = hi[i].max(vertex.position[i]);
+            }
+            floats(&mut wind, vertex.wind);
+        }
+        let vertex_start = buffer.len();
+        for vertex in &m.vertices {
+            floats(&mut buffer, vertex.position.to_array());
+            floats(&mut buffer, vertex.normal.to_array());
+            floats(&mut buffer, vertex.uv);
+            floats(&mut buffer, vertex.tangent);
+        }
+        let view = views.len();
+        views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":48,"target":34962}));
+        let index_start = buffer.len();
+        for index in &m.indices {
+            buffer.extend(index.to_le_bytes());
+        }
+        views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":buffer.len()-index_start,"target":34963}));
+        let attr = accessors.len();
+        for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2"), (32, "VEC4")] {
+            let mut a = json!({"bufferView":view,"byteOffset":offset,"componentType":5126,"count":m.vertices.len(),"type":format});
+            if offset == 0 {
+                a["min"] = json!(lo);
+                a["max"] = json!(hi);
+            }
+            accessors.push(a);
+        }
+        accessors.push(json!({"bufferView":view+1,"componentType":5125,"count":m.indices.len(),"type":"SCALAR"}));
+        primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2,"TANGENT":attr+3},"indices":attr+4,"material":material,"mode":4}));
+    }
+    let file = format!("{basename}.gltf");
+    let data = format!("{basename}.bin");
+    let weights = format!("{basename}.wind");
+    let mut doc = json!({
+        "asset":{"version":"2.0","generator":"Sashiko Vegetation"},
+        "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":primitives}],
+        "buffers":[{"uri":data,"byteLength":buffer.len()}],
+        "bufferViews":views,"accessors":accessors,
+        "materials":materials,
+    });
+    if !textures.is_empty() {
+        doc["textures"] = json!(
+            (0..textures.len())
+                .map(|i| json!({"source":i}))
+                .collect::<Vec<_>>()
+        );
+        doc["images"] = json!(
+            textures
+                .iter()
+                .map(|uri| json!({"uri":uri}))
+                .collect::<Vec<_>>()
+        );
+    }
+    fs::write(out.join(&data), buffer)?;
+    fs::write(out.join(&weights), wind)?;
+    json_file(&out.join(&file), &doc)?;
+    Ok(json!({"file":file,"weights":weights,"vertices":counts}))
+}
+
+pub fn herb_gltf(
+    out: &Path,
+    d: &HerbDesign,
+    asset: &HerbAsset,
+    maps: &crate::texture::herb::HerbMaps,
+) -> Result<()> {
+    fs::create_dir_all(out)?;
+    let textures = ["herb.png", "herb-normal.png", "herb-orm.png"];
+    maps.color.save_png(&out.join(textures[0]))?;
+    maps.detail.leaf_normal().save_png(&out.join(textures[1]))?;
+    maps.detail.leaf_orm().save_png(&out.join(textures[2]))?;
+    let materials = json!([foliage(d.herb.name(), 0)]);
+    let levels = write_levels(
+        out,
+        "herb",
+        asset.lods.each_ref().map(|m| [m.as_ref()]),
+        &textures,
+        &materials,
+    )?;
+    json_file(&out.join("preset.json"), d)?;
+    let shadow = asset
+        .shadow
+        .as_deref()
+        .map(|mesh| {
+            write_level(
+                out,
+                "herb-shadow",
+                &[mesh],
+                &[],
+                &json!([{"name":"Shadow","doubleSided":true,"alphaMode":"OPAQUE"}]),
+            )
+        })
+        .transpose()?;
+    json_file(
+        &out.join("herb.json"),
+        &json!({
+            "generator": herb::catalog::VERSION,
+            "height_m":asset.height,"radius_m":asset.radius,"levels":levels,
+            "shadow":shadow,"wind_format":WIND_FORMAT,"sway":d.herb.sway()
+        }),
+    )
+}
+
+pub(crate) fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
     let mut bytes =
         Vec::with_capacity(8 + mesh.vertices.len() * cooked::STRIDE + mesh.indices.len() * 4);
     bytes.extend((mesh.vertices.len() as u32).to_le_bytes());
@@ -177,5 +274,6 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
         prototypes,
     };
     catalog.radii()?;
-    json_file(&out.join("trees.json"), &catalog)
+    json_file(&out.join("trees.json"), &catalog)?;
+    Ok(())
 }

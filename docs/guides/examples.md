@@ -146,16 +146,16 @@ python -B tools/echoes/package.py $run --with-editor
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
 
-以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 6 版の樹木原型、深度用を含む標準シェーダー、追加の草のシェーダーを揃えます。素材の原本があれば `--offline` を使えます。
+以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 6 版の樹木原型、第 3 版の草花原型、標準・比較用シェーダーとワールドを一緒に更新します。素材の原本があれば `--offline` を使えます。
 
-谷で `--world` が切り替える対象は[追加の草のカード](../../examples/echoes-of-the-valley/src/desktop/scene/grove.rs)です。[生成した木](../design/open-world-action.md#vegetation)の幹と葉は標準の PBR 描画を使い、どのモードでも表示されます。`hiz` を指定しても木の遮蔽判定は切り替わりません。
+標準では[草花 5 種](tooling.md#ground-cover)と[樹木](../design/open-world-action.md#vegetation)に共通の PBR 描画を使います。`--world` の比較モードでは各区画で先頭の最大 51 か所のイネ科だけを[比較用の草](../../examples/echoes-of-the-valley/src/desktop/scene/grove.rs)に置き換え、同じ位置での二重描画を防ぎます。形と密度も変わります。`hiz` はこの比較用の草だけに効きます。
 
-| 引数 | 追加の草の扱い |
+| 引数 | イネ科の描画 |
 |---|---|
-| `--world gpu`（標準） | GPU で表示範囲、LOD、密度を判定し、材質と LOD ごとにまとめて間接描画します。 |
+| `--world off`（標準） | すべての草花に生成した株と群落を使います。 |
+| `--world gpu` | GPU で表示範囲、LOD、密度を判定し、材質と LOD ごとにまとめて間接描画します。 |
 | `--world cpu` | 同じ草と描画方式で表示判定を CPU に移します。 |
 | `--world hiz` | GPU 判定に現在の深度による遮蔽を追加します。 |
-| `--world off` | 追加の植生レイヤーを省きます。既存の草、花、岩、樹木は残ります。 |
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.3"
@@ -223,6 +223,31 @@ $shots = foreach ($p in $poses) {
 1 視点につき 1 フレームを計測します。全体のみを測る場合は `--gpu-profile` に替えます。
 どちらも提示ごとに完了を待つため、通常の FPS 測定とは分けます。
 [両 API での測定値と読み方](../verification/current.md#sugi-gpu)
+
+[草花の比較](../verification/current.md#ground-cover)では、上の `$poses` を次に置き換え、`$shots` 以降を実行します。`$path` は林床が `floor`、草原が `meadow` です。比較ごとに `output` を分けてください。
+
+```powershell
+$path = "floor"
+$poses = foreach ($i in 0..239) {
+    $t = $i / 239.0
+    if ($path -eq "floor") {
+        $x = -164.2 - 3*$t
+        $z = 124 + 6*$t
+        $yaw = -2.55 + 1.3*$t
+        $pitch = -0.41 + 0.13*[math]::Sin(5*$t)
+        $height = 1.27 - 0.45*$t
+    } else {
+        $x = -35 - 8*$t
+        $z = 110 + 2*$t
+        $yaw = 2.4 + $t
+        $pitch = -0.29 - 0.19*[math]::Sin(4*$t)
+        $height = 1.28 - 0.8*$t
+    }
+    $y = 3.6*[math]::Sin(0.041*$x)*[math]::Cos(0.035*$z) + 0.75*[math]::Cos(0.09*$x+0.04*$z) + $height
+    $coords = @($x,$y,$z,$yaw,$pitch) | ForEach-Object { [math]::Round([double]$_,5) }
+    ,($coords + (240 + [int][math]::Floor(600*$t)))
+}
+```
 
 提示の滑らかさは `--gpu-passes` を `--review-timing` に替えて測ります。
 2 視点以上が必要です。各フレームの完了待ちを省き、最初の提示から最後の提示までの間隔を集計します。
@@ -614,7 +639,7 @@ Windows の `memory-profiling` ビルドでは `--memory-start 370 --frames 450`
 
 Windows の `capture` ビルドでは `--stream-report ファイル名` で、予約のピークと終了時残量、資産別の要求・公開・取消・退役、推定ファイル量、受理済みの転送量、待ち時間、提示間隔を JSON に保存できます。検証時は専用の `--user` を指定してください。環境音の検証には使用可能な出力デバイスが必要です。`--mute` はミキサーと環境音の読み込みを省きます。
 
-次の例は既に用意した `$run/game` の素材を使います。`--stream-stress` はタイトルからキャンプ、対岸、花畑の間で再開を 8 回繰り返し、旅の保存データには書き込みません。最後の再開は 432 フレーム目です。障害を入れる例では各ファイルワーカーの仕事を 200 ms 遅らせ、描画区画、花、環境音で最初の要求を 1 回ずつ中断します。遅延は 0〜1,000 ms で指定できます。`--stream-tight` は再開試験中の共通上限を CPU 100 MiB、GPU 62 MiB に絞り、予算で受付を延期できたか確認します。通常の[見積もりと上限](../design/open-world-action.md#stream-memory)は別に設定しています。
+次の例は既に用意した `$run/game` の素材を使います。`--stream-stress` はタイトルからキャンプ、対岸、花畑の間で再開を 8 回繰り返し、旅の保存データには書き込みません。最後の再開は 432 フレーム目です。障害を入れる例では各ファイルワーカーの仕事を 200 ms 遅らせ、描画区画、花、環境音で最初の要求を 1 回ずつ中断します。遅延は 0〜1,000 ms で指定できます。`--stream-tight` は再開試験中の共通上限を CPU 100 MiB、GPU は描画 8 区画と野花 1 組の合計（14,467,144 B）に絞り、予算で受付を延期できたか確認します。通常の[見積もりと上限](../design/open-world-action.md#stream-memory)は別に設定しています。
 
 ```powershell
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor,memory-profiling

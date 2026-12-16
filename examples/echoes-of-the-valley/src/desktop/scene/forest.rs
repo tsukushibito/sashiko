@@ -54,6 +54,11 @@ impl Visibility {
         })
     }
 
+    pub(super) fn intersects(&self, root: Vec3, radius: f32) -> bool {
+        let offset = root - self.eye;
+        self.sides.iter().all(|(n, _)| n.dot(offset) >= -radius)
+    }
+
     pub(super) fn test(&self, root: Vec3, radius: f32) -> Contribution {
         // Every potential receiver lies along root - t * light, t >= 0,
         // expanded by the prototype sphere. t = 0 includes the camera pass.

@@ -4,8 +4,13 @@ use sashiko_vegetation::{
     cooked::{self, PrototypeId, TreeMap},
 };
 
+const TRAIL: usize = 225;
+const SITES: [Site; 6] = [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]];
+const FLOWERS_PER_SITE: usize = 80;
+pub(super) const LANDMARKS: usize = 2 * TRAIL + SITES.len() * FLOWERS_PER_SITE;
+
 pub(super) fn instances(peak: world::Population) -> Result<usize> {
-    let bytes = peak.props * size_of::<lod::Instance>();
+    let bytes = peak.props * size_of::<lod::Instance>() + herbs::storage(peak);
     if bytes > stream::PLACEMENT_BYTES {
         return Err(format!(
             "scenery patch needs {bytes} bytes, available {}",
@@ -13,34 +18,8 @@ pub(super) fn instances(peak: world::Population) -> Result<usize> {
         )
         .into());
     }
-    // The 450 trail and 480 landmark flowers are split across the world.
-    Ok(peak.prop_draws + 930)
+    Ok(peak.prop_draws + LANDMARKS * 2)
 }
-pub(super) struct Flower {
-    pub pos: Vec3,
-    index: usize,
-    transform: Transform,
-    far: f32,
-}
-impl Flower {
-    pub(super) fn draw(
-        &self,
-        view: &LodView<'_>,
-        models: [Piece; 2],
-        visible: &mut Vec<RenderObject>,
-    ) {
-        let coverage = fade((self.pos - view.focus).length(), self.far * view.scale);
-        view.sway(
-            self.pos,
-            self.transform,
-            coverage,
-            std::slice::from_ref(&models[self.index]),
-            false,
-            visible,
-        );
-    }
-}
-
 pub(super) struct Palette {
     pub(super) ridge: Piece,
     pub(super) soil: MaterialHandle,
@@ -49,7 +28,7 @@ pub(super) struct Palette {
     forest: [Option<Prototype>; cooked::COUNT],
     pub(super) rock: Piece,
     pub(super) bushes: [Piece; 3],
-    pub(super) fern: Piece,
+    pub(super) herbs: herbs::Set,
 }
 impl Palette {
     pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
@@ -65,7 +44,8 @@ impl Palette {
                     .flatten()
                     .chain(p.shadow.map(|s| s.piece))
             }))
-            .chain([self.rock, self.ridge, self.fern])
+            .chain([self.rock, self.ridge])
+            .chain(self.herbs.pieces())
         {
             v.push(piece.object(Transform::IDENTITY))
         }
@@ -97,13 +77,13 @@ impl Palette {
             }
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
-            Prop::Fern => std::slice::from_ref(&self.fern),
+            Prop::Fern => return self.herbs.placed_fern(t, v),
         };
         v.extend(parts.iter().map(|piece| piece.object(t)));
     }
 }
 
-pub(super) fn flowers(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<Flower> {
+pub(super) fn landmarks(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<herbs::Plant> {
     let mut seed = 6318u32;
     let mut random = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -116,25 +96,20 @@ pub(super) fn flowers(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<F
     let mut flower = |index: usize, [x, z]: Site, scale: f32, yaw: f32, far: f32| {
         if id(Vec3::new(x, 0., z)) == r {
             let pos = Vec3::new(x, surface.layout.height(x, z), z);
-            flowers.push(Flower {
-                index,
-                pos,
-                transform: pose(pos, Vec3::ONE * scale, yaw),
-                far,
-            })
+            flowers.push(herbs::Plant::landmark(index, pos, scale, yaw, far));
         }
     };
     // Golden flowers mark both outward trails. The blue flowers grow beside seals.
     for sign in [-1., 1.] {
-        for k in 0..225 {
-            let t = k as f32 / 225.;
+        for k in 0..TRAIL {
+            let t = k as f32 / TRAIL as f32;
             let x = sign * (2. + 158. * t + random() * 2.);
             let z = 194. - 154. * t + random() * 4. - 2.;
             flower(0, [x, z], 1.4 + random(), random() * 6., 39.);
         }
     }
-    for site in [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]] {
-        for i in 0..80 {
+    for site in SITES {
+        for i in 0..FLOWERS_PER_SITE {
             let a = random() * std::f32::consts::TAU;
             let d = random() * 11. + 1.;
             let xz = [site[0] + a.cos() * d, site[1] + a.sin() * d];
@@ -298,7 +273,7 @@ pub(super) fn generate(
     lib: &mut Library,
     folder: &Path,
     layout: &Layout,
-    trees: &TreeSet,
+    plan: &WorldAssets<'_>,
     options: super::super::shadows::ShadowOptions,
 ) -> Result<(Vec<Placement>, Palette)> {
     let sand = if let Some(scene) = &layout.landscape {
@@ -330,11 +305,8 @@ pub(super) fn generate(
     let quiver = Prototype::load(lib, folder, "quiver", parts, |path, name, _| {
         quiver_model(path, name)
     })?;
-    let forest = trees.load(lib, folder, options)?;
-    // The editor always keeps the cedar atlas resident. The ground layer
-    // can share its cutout, lighting and mip coverage at no texture cost.
-    let cedar = forest[trees::AUTHORED_FIR.index()].as_ref().unwrap();
-    let fern = lib.shape(fern_clump()?, cedar.levels[0][1].mat)?;
+    let forest = plan.trees.load(lib, folder, options)?;
+    let herbs = herbs::Set::understory(lib, folder, &plan.herbs)?;
     let mut world = Vec::new();
     let mut place = |piece: Piece, pos: Vec3, transform: Transform, far: f32| {
         world.push(Placement {
@@ -478,7 +450,7 @@ pub(super) fn generate(
             forest,
             rock: near_rock,
             bushes,
-            fern,
+            herbs,
         },
     ))
 }
@@ -505,7 +477,8 @@ mod tests {
 
     #[test]
     fn comparison_reserves_the_larger_patch_without_dropping_parts() {
-        let limit = stream::PLACEMENT_BYTES / size_of::<lod::Instance>();
+        let limit = (stream::PLACEMENT_BYTES - herbs::storage(Default::default()))
+            / size_of::<lod::Instance>();
         let patch = |props| world::Population {
             props,
             prop_draws: 4 * props,

@@ -3,25 +3,13 @@
 use super::*;
 use crate::streaming::{AMBIENT, DRAW, FLOOR, MIB};
 // Bounds for the owned tile payloads (not estimates of process RAM or VRAM).
-// Images, generated geometry and a material are all charged before I/O.
+// Height, lighting and virtual surface page. Foliage meshes are shared.
 const WEIGHTS: usize = PAGE_SIDE as usize * PAGE_SIDE as usize * 8;
-pub(super) const IO: u64 = (8 * 2 + ALBEDO + 4 + DIFFUSE + SPECULAR + WEIGHTS) as u64;
-// Admission remains conservative for every valid world. The actual device
-// reservation is specialized once to the loaded pair of world revisions.
-const PLANTS: [[usize; 2]; 3] = plant_sizes(world::Population {
-    props: 0,
-    prop_draws: 0, // only grass and flower meshes use the tile pool
-    grass: world::TUFTS,
-    flowers: world::CLUSTERS,
-});
+pub(super) const IO: u64 = (8 + DIFFUSE + SPECULAR + WEIGHTS) as u64;
 const _: () = assert!(SHADOW_GRID_SIZE[0] <= 2601 * 2 && SHADOW_GRID_SIZE[1] <= 15000 * 2);
-const GPU: u64 = ((2601 * 2 + PLANTS[0][0] + PLANTS[1][0] + PLANTS[2][0]) * VERTEX_BYTES
-    + (15000 * 2 + PLANTS[0][1] + PLANTS[1][1] + PLANTS[2][1]) * 4
-    + MATERIAL_BYTES * 2
-    + WEIGHTS
-    + ALBEDO
-    + DIFFUSE
-    + SPECULAR) as u64;
+const GPU: u64 =
+    (2601 * 2 * VERTEX_BYTES + 15000 * 2 * 4 + MATERIAL_BYTES + WEIGHTS + DIFFUSE + SPECULAR)
+        as u64;
 // The existing 2 MiB host allowance covers the persistent prop list
 // and another MiB of patch assembly scratch and landmark flowers.
 pub(in crate::desktop::scene) const PLACEMENT_BYTES: usize = MIB as usize;
@@ -153,7 +141,8 @@ mod tests {
         assert_eq!(budget.cpu_bytes, LIMITS.cpu_bytes - 10 * TILE.cpu_bytes);
         assert_eq!(budget.gpu_bytes, LIMITS.gpu_bytes - 10 * TILE.gpu_bytes);
         assert_eq!(budget.upload_bytes, LIMITS.upload_bytes);
-        assert!(Admission::new(4, 0, true, 9, false, 0).is_err());
+        let max_tiles = (LIMITS.cpu_bytes / TILE.cpu_bytes).min(LIMITS.gpu_bytes / TILE.gpu_bytes);
+        assert!(Admission::new(1, IO_SLOTS, false, max_tiles as usize, false, 0).is_err());
     }
 
     #[test]

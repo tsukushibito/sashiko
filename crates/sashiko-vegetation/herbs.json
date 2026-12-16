@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "seeds": [42, 43, 44, 45],
+  "stride": 28,
+  "maps": ["understory", "understory-detail", "wildflowers", "wildflowers-detail"],
+  "species": [
+    ["grass", [3360, 168, 24, 0]],
+    ["fern", [960, 192, 24, 72]],
+    ["sasa", [1000, 240, 40, 80]],
+    ["yellow-flower", [320, 60, 6, 0]],
+    ["blue-flower", [400, 80, 8, 0]]
+  ]
+}

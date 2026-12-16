@@ -12,7 +12,7 @@ import tempfile
 
 from prepare import (
     GAME, ROOT, TARGET, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
-    prepare, valid_catalog,
+    HERBS, HERB_MESHES, prepare, valid_catalog, valid_herbs,
 )
 import desktop_package
 import package_game
@@ -21,18 +21,17 @@ import sound
 
 # Reusing a prepared game directory must not pick up private or obsolete files.
 WORLD_TEXTURES = [
-    "daisy", "blue", "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
+    "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
     "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx", "mannequin",
-    *TREE_TEXTURES,
+    *TREE_TEXTURES, *HERBS["maps"],
 ]
 WORLD_MESHES = [
-    "daisy", "blue", "bush", "leaves", "tips", "boulder", "ridge",
+    "bush", "leaves", "tips", "boulder", "ridge",
     *quiver.MESHES,
-    *TREE_MESHES,
+    *TREE_MESHES, *HERB_MESHES,
 ]
 
 REGION_TILES = {
-    "material": (b"VMT1", 349536),
     "light": (b"VLI1", 365576),
     "ambient": (b"VAM1", 96008),
 }
@@ -88,6 +87,30 @@ def generation(read):
         if list(hashes):
             raise ValueError("unexpected virtual surface page")
     return revision, files
+
+
+def check_herbs(reader):
+    doc = json.loads(reader.read("valley/herbs.json"))
+    if not valid_herbs(doc):
+        raise ValueError("unexpected ground cover catalog")
+    for row in doc["prototypes"]:
+        for level, (vertices, indices) in enumerate(row["sizes"]):
+            if not vertices:
+                continue
+            name = f"valley/{row['key']}-{level}.mesh"
+            with reader.open(name) as mesh:
+                header = mesh.read(8)
+            if (header != struct.pack("<II", vertices, indices)
+                    or reader.getinfo(name).file_size != 8 + vertices * HERBS["stride"] + indices * 4):
+                raise ValueError(f"invalid ground cover mesh {name}")
+    for key in HERBS["maps"]:
+        name = f"valley/{key}.rgba"
+        side = 512 if key.endswith("-detail") else 1024
+        with reader.open(name) as image:
+            header = image.read(12)
+        if (header != struct.pack("<III", side, side, side.bit_length())
+                or reader.getinfo(name).file_size != 12 + 4 * (4 * side * side - 1) // 3):
+            raise ValueError(f"invalid ground cover texture {name}")
 
 
 def tree_triangles(reader, name, stride):
@@ -147,6 +170,7 @@ def check(reader, expected):
                 f"valley/{name}.{suffix}" for name in names}:
             raise ValueError(f"unexpected set of world {suffix} files")
     check_tree_meshes(reader, trees["prototypes"])
+    check_herbs(reader)
     for i in range(25):
         for kind, (magic, size) in REGION_TILES.items():
             name = f"valley/{kind}-{i:02}.tile"
@@ -189,7 +213,7 @@ def build(folder, offline, with_editor=False):
     _, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["trees.json", *sound.files(lambda name: (assets / name).read_bytes()),
+        "files": ["trees.json", "herbs.json", *sound.files(lambda name: (assets / name).read_bytes()),
                   *[f"{name}.mesh" for name in WORLD_MESHES],
                   *[f"{name}.rgba" for name in WORLD_TEXTURES],
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",

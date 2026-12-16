@@ -1,8 +1,14 @@
 //! The document may advance while a slow preview is being built. Only the
 //! newest request can replace the last successful (and exportable) snapshot.
-use super::{Result, texture::Maps};
+use super::{
+    Document, Result,
+    texture::{Maps, herb::HerbMaps},
+};
 use sashiko::authoring::EditHistory;
-use sashiko_vegetation::{Design, TreeBuilder, TreeSkeleton, VegetationAsset};
+use sashiko_vegetation::{
+    Design, HerbAsset, HerbSkeleton, TreeBuilder, TreeSkeleton, VegetationAsset, build_herb_asset,
+    grow_herb,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -14,11 +20,43 @@ use std::{
     thread,
 };
 
-pub struct Preview {
+pub enum Preview {
+    Tree(Box<TreePreview>),
+    Herb(Box<HerbPreview>),
+}
+
+pub struct TreePreview {
     pub design: Design,
     pub tree: TreeSkeleton,
     pub asset: VegetationAsset,
     pub maps: Arc<Maps>,
+}
+pub struct HerbPreview {
+    pub plant: HerbSkeleton,
+    pub asset: HerbAsset,
+    pub maps: HerbMaps,
+}
+impl Preview {
+    pub fn matches(&self, doc: &Document) -> bool {
+        match (self, doc) {
+            (Self::Tree(t), Document::Tree(d)) => &t.design == d.as_ref(),
+            (Self::Herb(h), Document::Herb(d)) => h.plant.design() == d,
+            _ => false,
+        }
+    }
+    pub fn height(&self) -> f32 {
+        match self {
+            Self::Tree(t) => t.asset.height,
+            Self::Herb(h) => h.asset.height,
+        }
+    }
+    pub fn tree(&self) -> Option<&TreePreview> {
+        if let Self::Tree(t) = self {
+            Some(t)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Default)]
@@ -30,10 +68,22 @@ struct PreviewCache {
 impl PreviewCache {
     fn prepare(
         &mut self,
-        design: Design,
+        design: Document,
         materials: &Path,
         cancelled: impl Fn() -> bool,
     ) -> Result<Preview> {
+        let design = match design {
+            Document::Herb(d) => {
+                let plant = grow_herb(&d)?;
+                let asset = build_herb_asset(&plant)?;
+                if cancelled() {
+                    return Err(sashiko_vegetation::Error::Cancelled.into());
+                }
+                let maps = HerbMaps::bake(&[&asset]);
+                return Ok(Preview::Herb(Box::new(HerbPreview { plant, asset, maps })));
+            }
+            Document::Tree(d) => *d,
+        };
         let (tree, asset) = self.builder.build(&design, &cancelled)?;
         if cancelled() {
             return Err(sashiko_vegetation::Error::Cancelled.into());
@@ -47,12 +97,12 @@ impl PreviewCache {
                 maps
             }
         };
-        Ok(Preview {
+        Ok(Preview::Tree(Box::new(TreePreview {
             design,
             tree,
             asset,
             maps,
-        })
+        })))
     }
 }
 
@@ -60,7 +110,7 @@ type Completed = (u64, std::result::Result<Arc<Preview>, String>);
 
 struct Worker {
     generation: Arc<AtomicU64>,
-    requests: Option<mpsc::Sender<(u64, Design)>>,
+    requests: Option<mpsc::Sender<(u64, Document)>>,
     results: mpsc::Receiver<Completed>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -95,7 +145,7 @@ impl Worker {
         })
     }
 
-    fn submit(&self, d: Design) -> Result<()> {
+    fn submit(&self, d: Document) -> Result<()> {
         let id = self
             .generation
             .fetch_add(1, Ordering::Relaxed)
@@ -122,16 +172,16 @@ pub struct Studio {
     pub preview: Arc<Preview>,
     pub reference: Arc<Preview>,
     pub busy: bool,
-    history: EditHistory<Design>,
+    history: EditHistory<Document>,
     worker: Worker,
 }
 
 impl Studio {
-    pub fn new(document: Design, materials: PathBuf) -> Result<Self> {
+    pub fn new(document: Document, materials: PathBuf) -> Result<Self> {
         Self::start(document, materials, PreviewCache::default())
     }
 
-    fn start(document: Design, materials: PathBuf, mut cache: PreviewCache) -> Result<Self> {
+    fn start(document: Document, materials: PathBuf, mut cache: PreviewCache) -> Result<Self> {
         let preview = Arc::new(cache.prepare(document.clone(), &materials, || false)?);
         let worker = Worker::new(materials, cache)?;
         Ok(Self {
@@ -144,11 +194,11 @@ impl Studio {
         })
     }
 
-    pub fn document(&self) -> &Design {
+    pub fn document(&self) -> &Document {
         self.history.current()
     }
 
-    pub fn change(&mut self, next: Design, continue_gesture: bool) -> Result<bool> {
+    pub fn change(&mut self, next: Document, continue_gesture: bool) -> Result<bool> {
         next.validate()?;
         if self.document() == &next {
             return Ok(false);
@@ -206,7 +256,8 @@ impl Studio {
     /// Save only an editable, successfully generated design. Rename within the
     /// same directory so a failed write keeps the previous document intact.
     pub fn save(&self, folder: &Path) -> Result<()> {
-        let design = &self.current()?.design;
+        self.current()?;
+        let design = self.document();
         let bytes = serde_json::to_vec_pretty(design)?;
         fs::create_dir_all(folder)?;
         let temp = folder.join(format!("design-{}.json.tmp", std::process::id()));
@@ -217,11 +268,15 @@ impl Studio {
 
     pub fn export(&self, folder: &Path) -> Result<()> {
         let p = self.current()?;
-        crate::export::gltf(&folder.join("gltf"), &p.design, &p.asset, &p.maps)
+        let out = folder.join("gltf");
+        match p.as_ref() {
+            Preview::Tree(t) => crate::export::gltf(&out, &t.design, &t.asset, &t.maps),
+            Preview::Herb(h) => crate::export::herb_gltf(&out, h.plant.design(), &h.asset, &h.maps),
+        }
     }
 
     pub fn current(&self) -> Result<&Arc<Preview>> {
-        if self.busy || self.document() != &self.preview.design {
+        if self.busy || !self.preview.matches(self.document()) {
             return Err("最新の生成結果がありません".into());
         }
         Ok(&self.preview)
@@ -242,9 +297,12 @@ pub(crate) mod tests {
             normal: image(),
             orm: image(),
         });
-        let initial = crate::read_design("sugi")?;
+        let initial = crate::Document::Tree(Box::new(sashiko_vegetation::Design::preset("sugi")?));
+        let Document::Tree(t) = &initial else {
+            unreachable!()
+        };
         let cache = PreviewCache {
-            maps: Some((initial.species.material.clone(), maps)),
+            maps: Some((t.species.material.clone(), maps)),
             ..Default::default()
         };
         Studio::start(initial, PathBuf::new(), cache)
@@ -265,11 +323,14 @@ pub(crate) mod tests {
     fn lighting_edit_reuses_the_initial_workers_geometry_and_maps() -> Result<()> {
         let mut s = fixture()?;
         let original = s.reference.clone();
-        let mut d = s.document().clone();
+        let original = original.tree().unwrap();
+        let Document::Tree(mut d) = s.document().clone() else {
+            unreachable!()
+        };
         d.species.leaf_normals = sashiko_vegetation::LeafNormals::Face;
-        assert!(s.change(d.clone(), false)?);
+        assert!(s.change(Document::Tree(d.clone()), false)?);
         settle(&mut s)?;
-        let next = s.current()?;
+        let next = s.current()?.tree().unwrap();
         assert_eq!(next.tree.species(), &d.species);
         assert!(std::ptr::eq(original.tree.segments(), next.tree.segments()));
         assert!(Arc::ptr_eq(
@@ -280,7 +341,7 @@ pub(crate) mod tests {
         assert_ne!(original.asset.lods[0].foliage, next.asset.lods[0].foliage);
         s.step(false)?;
         settle(&mut s)?;
-        assert_eq!(s.current()?.asset, original.asset);
+        assert_eq!(s.current()?.tree().unwrap().asset, original.asset);
         Ok(())
     }
 
@@ -289,25 +350,30 @@ pub(crate) mod tests {
         let mut s = fixture()?;
         let initial = s.document().clone();
         for age in 4..16 {
-            let mut d = initial.clone();
+            let Document::Tree(mut d) = initial.clone() else {
+                unreachable!()
+            };
             d.growth.age = age;
-            s.change(d, age > 4)?;
+            s.change(Document::Tree(d), age > 4)?;
         }
         assert!(s.current().is_err());
         settle(&mut s)?;
-        assert_eq!(s.current()?.tree.config().age, 15);
+        assert_eq!(s.current()?.tree().unwrap().tree.config().age, 15);
         s.step(false)?;
         assert_eq!(s.document(), &initial);
         s.step(true)?;
         settle(&mut s)?;
         let last = s.current()?.clone();
         let mut broken = s.document().clone();
-        broken.growth.max_segments = 1;
+        let Document::Tree(t) = &mut broken else {
+            unreachable!()
+        };
+        t.growth.max_segments = 1;
         s.change(broken, false)?;
         assert!(settle(&mut s).is_err());
         assert!(s.current().is_err());
         assert!(Arc::ptr_eq(&last, &s.preview));
-        assert_eq!(s.reference.design, initial);
+        assert!(s.reference.matches(&initial));
         Ok(())
     }
 }
