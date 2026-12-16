@@ -2,8 +2,8 @@
 use super::{Bounds, Environment, LocalLight, Sun};
 use crate::{
     material::Materials,
-    mesh::{MeshHandle, Meshes},
-    scene::RenderObject,
+    mesh::{MeshStreams, Meshes},
+    scene::{RenderObject, SceneGeometry},
 };
 use sashiko_renderer_core::graph::{Graph, GraphError};
 
@@ -272,32 +272,16 @@ impl<'a> SceneInput<'a> {
         });
         self
     }
-    /// Resolve this frame's posed vertices and the object's selected index range.
-    /// All camera and shadow passes reference the same uploaded pose revision.
-    pub fn import_mesh(
-        &self,
-        graph: &mut Graph,
-        object: &RenderObject,
-    ) -> Result<super::Mesh, GraphError> {
-        let Some(id) = object.pose else {
-            return object.import_mesh(graph, self.meshes);
-        };
-        let posed = self.pose_stream(graph, id, object.mesh)?;
-        object.select_range(
-            self.meshes
-                .import_geometry(graph, object.mesh, Some(posed))?,
-        )
-    }
-    pub(crate) fn pose_stream(
-        &self,
-        graph: &mut Graph,
-        id: crate::mesh::SkinPoseId,
-        mesh: MeshHandle,
-    ) -> Result<crate::mesh::PosedStream, GraphError> {
-        self.poses
-            .ok_or_else(|| GraphError::invalid_input("record the scene's poses before drawing"))?
-            .borrow_mut()
-            .record(graph, self.meshes, id, mesh)
+    /// Borrow only the geometry inputs, including the active frame's pose cache.
+    pub fn geometry(&self) -> SceneGeometry<'a> {
+        SceneGeometry {
+            streams: MeshStreams {
+                meshes: self.meshes,
+                poses: self.poses,
+            },
+            materials: self.materials,
+            objects: self.objects,
+        }
     }
     #[must_use]
     pub fn with_sun(mut self, sun: Sun) -> Self {

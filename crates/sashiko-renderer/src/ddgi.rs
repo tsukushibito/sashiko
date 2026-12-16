@@ -48,18 +48,19 @@ pub struct DdgiLighting<'a> {
     pub panels: &'a [DdgiPanel],
 }
 impl<'a> DdgiLighting<'a> {
-    pub fn from_scene(
+    pub fn from_lights(
         frame: u32,
         seed: u32,
         sky: [f32; 3],
-        scene: crate::pipeline::SceneInput<'a>,
+        sun: crate::pbr::Sun,
+        lights: &'a [crate::pbr::LocalLight],
     ) -> Self {
         Self {
             frame,
             seed,
             sky,
-            sun: scene.sun,
-            lights: scene.lights,
+            sun,
+            lights,
             panels: &[],
         }
     }

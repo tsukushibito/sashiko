@@ -13,8 +13,7 @@ use crate::{
         graph::{Graph, GraphCapacityKind, GraphError},
         runtime::{ExecutionError, FrameCompletion, FrameId, FrameSubmission, Runtime},
     },
-    mesh::{FramePoses, Mesh, MeshHandle, Meshes, SkinPoseId},
-    pipeline::SceneInput,
+    mesh::{FramePoses, Mesh, MeshHandle, MeshStreams, Meshes, SkinPoseId},
 };
 pub use core_as::{
     CompactionClass, GeometryClass, PoolConfig, RayTracingSceneView, TriangleLayout,
@@ -156,28 +155,10 @@ impl AccelerationStructureManager {
         self.staged.fill_with(|| None);
         self.cancel_consumers();
     }
-    /// Use within ViewFrame::with_geometry to share the posed streams.
-    pub fn record_view(
-        &mut self,
-        g: &mut Graph,
-        input: SceneInput<'_>,
-        eye: [f32; 3],
-    ) -> Result<Option<RayTracingSceneView>, GraphError> {
-        self.record_inner(g, input.meshes, Some(input), eye)
-    }
-    /// Host graphs without a raster view can supply just the mesh registry.
-    pub fn record(
-        &mut self,
-        g: &mut Graph,
-        meshes: &Meshes,
-        eye: [f32; 3],
-    ) -> Result<Option<RayTracingSceneView>, GraphError> {
-        self.record_inner(g, meshes, None, eye)
-    }
     pub(crate) fn surface_mesh(
         &mut self,
         g: &mut Graph,
-        input: SceneInput<'_>,
+        input: MeshStreams<'_>,
         p: Placement,
     ) -> Result<Mesh, GraphError> {
         let i = p.blas.index;
@@ -194,29 +175,29 @@ impl AccelerationStructureManager {
                     .record_sample(g, input.meshes, id, mesh, entry.snapshot.as_ref())?;
             return input.meshes.import_geometry(g, mesh, Some(stream));
         }
-        self.geometry(g, input.meshes, input.poses.map(|_| input), entry.geometry)
+        self.geometry(g, input, entry.geometry)
     }
     fn geometry(
         &mut self,
         g: &mut Graph,
-        meshes: &Meshes,
-        input: Option<SceneInput<'_>>,
+        input: MeshStreams<'_>,
         key: Geometry,
     ) -> Result<Mesh, GraphError> {
         let stream = match key.pose {
-            Some(id) => Some(match input {
-                Some(view) => view.pose_stream(g, id, key.mesh)?,
-                None => self.poses.record(g, meshes, id, key.mesh)?,
+            Some(id) => Some(match input.poses {
+                Some(poses) => poses.borrow_mut().record(g, input.meshes, id, key.mesh)?,
+                None => self.poses.record(g, input.meshes, id, key.mesh)?,
             }),
             None => None,
         };
-        meshes.import_geometry(g, key.mesh, stream)
+        input.meshes.import_geometry(g, key.mesh, stream)
     }
-    fn record_inner(
+    /// Record using [`Meshes::streams`] on a standalone graph or the streams
+    /// supplied to the view's geometry callback to reuse posed vertices.
+    pub fn record(
         &mut self,
         g: &mut Graph,
-        meshes: &Meshes,
-        input: Option<SceneInput<'_>>,
+        input: MeshStreams<'_>,
         eye: [f32; 3],
     ) -> Result<Option<RayTracingSceneView>, GraphError> {
         if self.pending.is_some() {
@@ -236,13 +217,13 @@ impl AccelerationStructureManager {
         let mut target = self.requested.merge(self.scene.version);
         self.schedule.plan(
             &self.scene,
-            meshes,
+            input.meshes,
             &mut self.cache,
             eye,
             self.budget,
             &mut stats,
         )?;
-        let result = self.record_builds(g, meshes, input, &mut stats, &mut target);
+        let result = self.record_builds(g, input, &mut stats, &mut target);
         let view = match result {
             Ok(view) => view,
             Err(e) => {
@@ -264,8 +245,7 @@ impl AccelerationStructureManager {
     fn build_geometry(
         &mut self,
         g: &mut Graph,
-        meshes: &Meshes,
-        input: Option<SceneInput<'_>>,
+        input: MeshStreams<'_>,
         stats: &mut AccelerationStructureStats,
         change: schedule::Change,
     ) -> Result<(), GraphError> {
@@ -276,7 +256,7 @@ impl AccelerationStructureManager {
             ..
         } = change;
         let key = self.scene.active(i).unwrap().geometry;
-        let mesh = self.geometry(g, meshes, input, key)?;
+        let mesh = self.geometry(g, input, key)?;
         let source = self.cache[i]
             .as_ref()
             .filter(|v| v.version.resident == version.resident && layout.deformable)
@@ -297,7 +277,7 @@ impl AccelerationStructureManager {
         }
         let held = stats.deferred != 0 && key.pose.is_some();
         if held {
-            self.scene.capture_pose(i, meshes);
+            self.scene.capture_pose(i, input.meshes);
         }
         self.staged[i] = Some(Cached {
             version,
@@ -313,13 +293,12 @@ impl AccelerationStructureManager {
     fn record_builds(
         &mut self,
         g: &mut Graph,
-        meshes: &Meshes,
-        input: Option<SceneInput<'_>>,
+        input: MeshStreams<'_>,
         stats: &mut AccelerationStructureStats,
         target: &mut SceneVersion,
     ) -> Result<Option<RayTracingSceneView>, GraphError> {
         for k in 0..self.schedule.selected {
-            self.build_geometry(g, meshes, input, stats, self.schedule.changes[k])?;
+            self.build_geometry(g, input, stats, self.schedule.changes[k])?;
         }
         if stats.blas_builds > 0 {
             target.reset()

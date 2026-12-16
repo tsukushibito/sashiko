@@ -409,7 +409,7 @@ impl<'a> ViewFrame<'a> {
     pub fn with_geometry<T>(
         &mut self,
         scene: SceneInput<'_>,
-        record: impl FnOnce(&mut Graph, SceneInput<'_>) -> Result<T, GraphError>,
+        record: impl FnOnce(&mut Graph, crate::scene::SceneGeometry<'_>) -> Result<T, GraphError>,
     ) -> Result<T, GraphError> {
         let graph = self.graph.as_mut().expect("building frame");
         if self.failed || graph.graph_id() != self.id {
@@ -419,10 +419,8 @@ impl<'a> ViewFrame<'a> {
         }
         self.failed = true;
         // Reborrow the caller's scene for this recording's shorter lifetime.
-        let input = SceneInput {
-            poses: Some(&self.renderer.poses),
-            ..scene
-        };
+        let mut input = scene.geometry();
+        input.streams.poses = Some(&self.renderer.poses);
         let output = record(graph, input)?;
         self.failed = false;
         Ok(output)

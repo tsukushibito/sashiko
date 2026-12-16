@@ -306,11 +306,12 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
                 // Isolate GI-only shading for the glossy material test.
                 DdgiLighting::from_panels(tick, 0, [0.; 3], &panels)
             } else {
-                DdgiLighting::from_scene(
+                DdgiLighting::from_lights(
                     tick,
                     0,
                     [0.; 3],
-                    SceneInput::new(&meshes, &materials, &objects).with_lights(&lights),
+                    sashiko_renderer::pbr::Sun::OFF,
+                    &lights,
                 )
             };
             if tracked {

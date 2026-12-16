@@ -250,7 +250,13 @@ impl<'a> Frame<'a> {
                     images
                         .depth
                         .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                    (source, Some(scene)),
+                    (
+                        source,
+                        Some(crate::passes::temporal::MotionSources {
+                            geometry: scene,
+                            world: input.world,
+                        }),
+                    ),
                 )
             })?;
             (hdr, Some(mv))

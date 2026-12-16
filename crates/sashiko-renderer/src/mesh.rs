@@ -27,6 +27,32 @@ pub use upload::MeshUploadProgress;
 const VERTEX_BUFFER: &str = "mesh vertices";
 const INDEX_BUFFER: &str = "mesh indices";
 
+/// Registry and pose streams used to record geometry in a single graph.
+/// A view supplies its shared pose cache. A standalone AS build uses its own.
+#[derive(Clone, Copy)]
+pub struct MeshStreams<'a> {
+    pub(crate) meshes: &'a Meshes,
+    pub(crate) poses: Option<&'a std::cell::RefCell<FramePoses>>,
+}
+
+impl<'a> MeshStreams<'a> {
+    pub fn meshes(self) -> &'a Meshes {
+        self.meshes
+    }
+
+    pub(crate) fn pose_stream(
+        &self,
+        graph: &mut Graph,
+        id: SkinPoseId,
+        mesh: MeshHandle,
+    ) -> Result<PosedStream, GraphError> {
+        self.poses
+            .ok_or_else(|| GraphError::invalid_input("record the scene's poses before drawing"))?
+            .borrow_mut()
+            .record(graph, self.meshes, id, mesh)
+    }
+}
+
 /// A graph-local indexed mesh range. Vertex records must match the material's program.
 #[derive(Clone, Copy, Debug)]
 pub struct Mesh {
@@ -255,6 +281,14 @@ pub struct Meshes {
     batch: UploadBatch,
 }
 impl Meshes {
+    /// Use the mesh registry without a raster view's pose cache.
+    pub fn streams(&self) -> MeshStreams<'_> {
+        MeshStreams {
+            meshes: self,
+            poses: None,
+        }
+    }
+
     #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
     pub fn ray_layout(
         &self,

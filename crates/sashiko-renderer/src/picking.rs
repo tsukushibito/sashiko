@@ -179,7 +179,7 @@ impl PickPass {
                 .zip(ids)
                 .filter(|(object, _)| object.camera_visible)
             {
-                let program = match scene.meshes.position_stride(object.mesh)? {
+                let program = match scene.streams.meshes.position_stride(object.mesh)? {
                     stride if stride == crate::passes::pbr::VERTEX_BYTES as u32 => 0,
                     28 => 1,
                     _ => {
@@ -188,7 +188,7 @@ impl PickPass {
                         ));
                     }
                 };
-                let mesh = scene.import_mesh(graph, object)?;
+                let mesh = object.import_mesh(graph, scene.streams)?;
                 let model = object.transform.columns();
                 for row in 0..3 {
                     for col in 0..4 {

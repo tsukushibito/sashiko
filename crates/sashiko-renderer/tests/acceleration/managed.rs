@@ -9,12 +9,15 @@ impl Fixture {
             &mut self.gi,
             &self.rt.refresh_buffer(self.key)?,
             &self.surface,
-            SceneInput::new(&self.meshes, &self.materials, &[]),
+            self.meshes.streams(),
         )
     }
     fn record(&mut self) -> Result<Graph> {
         let mut g = self.pool.begin()?;
-        let view = self.manager.record(&mut g, &self.meshes, [0.; 3])?.unwrap();
+        let view = self
+            .manager
+            .record(&mut g, self.meshes.streams(), [0.; 3])?
+            .unwrap();
         self.query.set_ray_query_scene(&view.binding())?;
         Ok(g)
     }
@@ -44,7 +47,10 @@ impl Fixture {
         // Keep an explicit lease to distinguish a live user from the discarded plan.
         let pin = {
             let mut g = self.pool.begin()?;
-            let view = self.manager.record(&mut g, &self.meshes, [0.; 3])?.unwrap();
+            let view = self
+                .manager
+                .record(&mut g, self.meshes.streams(), [0.; 3])?
+                .unwrap();
             let bound = self.bind(&mut g)?;
             assert!(!bound.refreshed && !bound.resets_history());
             drop(bound);
@@ -55,7 +61,7 @@ impl Fixture {
             let mut g = self.pool.begin()?;
             let error = self
                 .manager
-                .record(&mut g, &self.meshes, [0.; 3])
+                .record(&mut g, self.meshes.streams(), [0.; 3])
                 .err()
                 .unwrap();
             let limit = error.capacity().unwrap();
@@ -77,7 +83,8 @@ impl Fixture {
         self.submit(g)?; // The AS advanced while DDGI was off.
         {
             let mut g = self.pool.begin()?;
-            self.manager.record(&mut g, &self.meshes, [0.; 3])?;
+            self.manager
+                .record(&mut g, self.meshes.streams(), [0.; 3])?;
             let bound = self.bind(&mut g)?;
             assert!(bound.refreshed && bound.resets_history());
             drop(bound);

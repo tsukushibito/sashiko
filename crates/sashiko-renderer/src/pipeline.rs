@@ -635,6 +635,8 @@ impl StandardPipeline {
                 && let Some(id) = input.objects[index].pose
             {
                 mesh.vertices = input
+                    .geometry()
+                    .streams
                     .pose_stream(graph, id, input.objects[index].mesh)?
                     .vertices;
             }

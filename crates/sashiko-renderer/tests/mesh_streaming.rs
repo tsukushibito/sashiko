@@ -62,7 +62,7 @@ fn first_coordinate(
     object: RenderObject,
 ) -> Result<f32> {
     let mut graph = pool.begin()?;
-    let selected = object.import_mesh(&mut graph, meshes)?;
+    let selected = object.import_mesh(&mut graph, meshes.streams())?;
     assert_eq!((selected.first_index, selected.index_count), (3, 3));
     assert!(
         graph

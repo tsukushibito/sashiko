@@ -9,10 +9,8 @@ use sashiko_renderer::{
         runtime::*,
     },
     ddgi::*,
-    material::Materials,
     mesh::{ComputeSkinProgram, JointWeights, MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Transform},
-    pipeline::SceneInput,
 };
 use std::{
     num::NonZeroUsize,
@@ -131,7 +129,6 @@ struct Fixture {
     surfaces: DdgiSurfaces,
     key: ResourceKey,
     surface: Vec<[u8; 32]>,
-    materials: Materials,
     sizes: [u64; 9],
     placement: ResourceKey,
     atlas: ResourceKey,
@@ -277,7 +274,7 @@ impl Fixture {
         let p = Placement::new(high, 0);
         let id = s.add(p)?;
         let mut g = pool.begin()?;
-        let first = manager.record(&mut g, &meshes, [0.; 3])?.unwrap();
+        let first = manager.record(&mut g, meshes.streams(), [0.; 3])?.unwrap();
         let query = intersection(&first)?;
         // A view that has not reached the queue is local to the producing graph.
         assert!(trace(&mut pool.begin()?, &query).is_err());
@@ -296,7 +293,6 @@ impl Fixture {
         }
         rt.prepare_working_set(prep.working_set())?;
         let key = surfaces.register(&mut rt, &mut manager)?;
-        let materials = Materials::default();
         let mut surface = vec![[0; 32]; records as usize];
         for row in &mut surface {
             for (i, v) in [0f32, 0., 1., 0., 0.6, 0.4, 0.2, 0.]
@@ -313,7 +309,7 @@ impl Fixture {
             &mut gi,
             &world,
             &surface,
-            SceneInput::new(&meshes, &materials, &[]),
+            meshes.streams(),
         )?;
         assert!(bound.resets_history() && bound.refreshed);
         let table = bound.world();
@@ -368,7 +364,6 @@ impl Fixture {
             surfaces,
             key,
             surface,
-            materials,
             sizes,
             placement,
             atlas,
@@ -428,7 +423,6 @@ impl Fixture {
             surfaces,
             gi,
             surface,
-            materials,
             ..
         } = self;
         let (high, low, skinned, id, animated, key) = (
@@ -491,23 +485,17 @@ impl Fixture {
             }
             if step == 1 {
                 let mut abandoned = pool.begin()?;
-                manager.record(&mut abandoned, meshes, [0.; 3])?;
+                manager.record(&mut abandoned, meshes.streams(), [0.; 3])?;
                 manager.cancel();
             }
             let mut g = pool.begin()?;
-            let view = manager.record(&mut g, meshes, [0.; 3])?.unwrap();
+            let view = manager.record(&mut g, meshes.streams(), [0.; 3])?.unwrap();
             sample.record = start.elapsed();
             query.set_ray_query_scene(&view.binding())?;
             let check_material = if step == 9 {
                 let world = rt.refresh_buffer(key)?;
-                let bound = surfaces.bind(
-                    &mut g,
-                    manager,
-                    gi,
-                    &world,
-                    surface,
-                    SceneInput::new(meshes, materials, &[]),
-                )?;
+                let bound =
+                    surfaces.bind(&mut g, manager, gi, &world, surface, meshes.streams())?;
                 assert!(bound.resets_history() && bound.refreshed);
                 let table = bound.world();
                 Some(g.readback_buffer("refreshed material", table, 4097 * 32, 32)?)
@@ -581,7 +569,9 @@ impl Fixture {
             p.transform[2][3] = z;
             manager.scene.update(id, p)?;
             let mut graph = pool.begin()?;
-            let view = manager.record(&mut graph, meshes, [0.; 3])?.unwrap();
+            let view = manager
+                .record(&mut graph, meshes.streams(), [0.; 3])?
+                .unwrap();
             query.set_ray_query_scene(&view.binding())?;
             let hit = trace(&mut graph, query)?;
             let receipt = rt.submit(&graph.compile()?)?;
@@ -601,7 +591,9 @@ impl Fixture {
             assert_eq!(f32::from_le_bytes(result[..4].try_into()?), expected);
         }
         let mut graph = pool.begin()?;
-        let view = manager.record(&mut graph, meshes, [0.; 3])?.unwrap();
+        let view = manager
+            .record(&mut graph, meshes.streams(), [0.; 3])?
+            .unwrap();
         query.set_ray_query_scene(&view.binding())?;
         let miss = trace(&mut graph, query)?;
         let receipt = rt.submit(&graph.compile()?)?;

@@ -12,7 +12,7 @@ use crate::{
         },
         runtime::Runtime,
     },
-    pipeline::SceneInput,
+    mesh::MeshStreams,
 };
 
 /// Borrow a managed DDGI plan only while adding passes. Graph dispatches
@@ -177,7 +177,7 @@ impl DdgiSurfaces {
     ) -> PipelineResult<()> {
         manager.release_consumer(rt, key)
     }
-    /// Bind after record[_view] with the same geometry. Use the returned
+    /// Bind with the same streams as [`AccelerationStructureManager::record`]. Use the returned
     /// frame for this graph's update and samples. The manager accepts or
     /// cancels the table's new content version with the AS generation.
     /// Call scene.invalidate() for material edits before recording the graph.
@@ -189,7 +189,7 @@ impl DdgiSurfaces {
         ddgi: &'a mut PreparedDdgi,
         snapshot: &crate::core::graph::ImportBuffer,
         materials: &[[u8; 32]],
-        scene: SceneInput<'_>,
+        streams: MeshStreams<'_>,
     ) -> PipelineResult<DdgiFrame<'a>> {
         let selected = as_manager.select(g, snapshot.key())?;
         let binding = selected.view.binding();
@@ -205,13 +205,13 @@ impl DdgiSurfaces {
                 let Some((key, p)) = as_manager.surface(i) else {
                     continue;
                 };
-                let layout = scene.meshes.ray_layout(key.mesh, key.pose.is_some())?;
+                let layout = streams.meshes.ray_layout(key.mesh, key.pose.is_some())?;
                 let index = self
                     .layouts
                     .iter()
                     .position(|&l| l == layout)
                     .ok_or("unprepared DDGI geometry")?;
-                let mesh = as_manager.surface_mesh(g, scene, p)?;
+                let mesh = as_manager.surface_mesh(g, streams, p)?;
                 let mut data = [[0; 4]; 16];
                 for (dst, v) in data.iter_mut().zip(p.transform.into_iter().flatten()) {
                     *dst = v.to_le_bytes()

@@ -1,12 +1,11 @@
 //! Depth-equal object velocities override camera reprojection at visible samples.
 //! Store the actual posed stream, independently of application animation timing.
 use super::*;
-use crate::scene::MotionId;
 use crate::{
     PipelineResult,
     mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
     pbr::{AlphaMode, Transform},
-    pipeline::SceneInput,
+    scene::{MotionId, SceneGeometry},
 };
 use sashiko_renderer_core::{
     ImageFormat,
@@ -306,7 +305,7 @@ impl GeometryHistory {
         &mut self,
         g: &mut Graph,
         p: &GeometryProgram,
-        scene: SceneInput<'_>,
+        scene: SceneGeometry<'_>,
         views: (ViewInput, Option<ViewInput>),
         depth: ImageHandle,
         velocity: ImageHandle,
@@ -349,7 +348,7 @@ impl GeometryHistory {
                     Some(p.limit + 1),
                 ));
             }
-            let mesh = scene.import_mesh(g, o)?;
+            let mesh = o.import_mesh(g, scene.streams)?;
             if mesh.vertex_stride != 48 {
                 return Err(GraphError::invalid_input(
                     "object motion requires PBR vertices",
@@ -357,7 +356,7 @@ impl GeometryHistory {
             }
             let sample = Sample {
                 mesh: o.mesh,
-                revision: scene.meshes.resident_revision(o.mesh),
+                revision: scene.streams.meshes.resident_revision(o.mesh),
                 range: o.index_range,
                 pose: o.pose,
                 model: o.transform,
@@ -366,7 +365,12 @@ impl GeometryHistory {
                 return Err(GraphError::invalid_input("duplicate motion id"));
             }
             let previous = match o.pose {
-                Some(key) => self.pose(g, key, mesh.vertices, scene.meshes.cpu_pose_bytes(key))?,
+                Some(key) => self.pose(
+                    g,
+                    key,
+                    mesh.vertices,
+                    scene.streams.meshes.cpu_pose_bytes(key),
+                )?,
                 None => Some(mesh.vertices),
             };
             let prior = self

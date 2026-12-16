@@ -200,7 +200,7 @@ impl ViewHistory {
         view: ViewInput,
         sun: Sun,
         depth: ImageHandle,
-        images: (ImageHandle, Option<SceneInput<'_>>),
+        images: (ImageHandle, Option<temporal::MotionSources<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
         let sky = self.fog.is_none().then(|| self.sky_constants(view, sun));
         let result = self

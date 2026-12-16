@@ -227,7 +227,7 @@ fn main() -> Result<()> {
                 g,
                 b,
                 camera,
-                DdgiLighting::from_scene(index, seed, [0.; 3], input),
+                DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights),
             )?;
         }
         for i in [1, 3, 4] {

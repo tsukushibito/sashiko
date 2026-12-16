@@ -1,7 +1,7 @@
 //! Geometry, material selection and stable motion identity for extracted objects.
 use crate::{
     material::MaterialHandle,
-    mesh::{Mesh, MeshHandle, MeshIndexRange, Meshes, SkinPoseId},
+    mesh::{Mesh, MeshHandle, MeshIndexRange, MeshStreams, SkinPoseId},
     pbr::Transform,
 };
 use sashiko_renderer_core::graph::{Graph, GraphError};
@@ -106,14 +106,18 @@ impl RenderObject {
         Ok(self)
     }
 
-    /// Import the drawable mesh revision and select this object's index range.
-    pub fn import_mesh(&self, graph: &mut Graph, meshes: &Meshes) -> Result<Mesh, GraphError> {
-        if self.pose.is_some() {
-            return Err(GraphError::invalid_input(
-                "import a posed object through its recorded scene input",
-            ));
-        }
-        self.select_range(meshes.import(graph, self.mesh)?)
+    /// Select the object's index range from the current mesh revision.
+    /// A posed object needs the streams borrowed from the current view's geometry.
+    pub fn import_mesh(
+        &self,
+        graph: &mut Graph,
+        streams: MeshStreams<'_>,
+    ) -> Result<Mesh, GraphError> {
+        let posed = self
+            .pose
+            .map(|id| streams.pose_stream(graph, id, self.mesh))
+            .transpose()?;
+        self.select_range(streams.meshes().import_geometry(graph, self.mesh, posed)?)
     }
 
     pub(crate) fn select_range(&self, mut mesh: Mesh) -> Result<Mesh, GraphError> {

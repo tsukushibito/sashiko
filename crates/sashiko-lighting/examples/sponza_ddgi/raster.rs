@@ -320,7 +320,8 @@ pub(super) fn measure(
                 previous: timeline[index.saturating_sub(1)][..3].try_into()?,
                 current: pos,
             };
-            let lighting = DdgiLighting::from_scene(index as u32, 0, [0.; 3], input);
+            let lighting =
+                DdgiLighting::from_lights(index as u32, 0, [0.; 3], input.sun, input.lights);
             if let Some(convergence) = state {
                 ddgi.update_observed_camera(
                     g,
