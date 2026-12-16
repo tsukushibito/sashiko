@@ -87,9 +87,15 @@ impl<A: Copy> Screen<A> {
             self.return_focus = self.focus;
         }
         self.modal = root;
+        self.reset_modal_focus();
+        Ok(())
+    }
+
+    // Explicit transitions and removal during update use the same focus policy.
+    pub(super) fn reset_modal_focus(&mut self) {
         self.paint_dirty = true;
         self.pressed = None;
-        self.focus = if root.is_none() {
+        self.focus = if self.modal.is_none() {
             self.return_focus.take()
         } else {
             None
@@ -105,7 +111,6 @@ impl<A: Copy> Screen<A> {
                 .find(|(i, n)| self.in_modal(*i) && n.button().is_some())
                 .map(|(i, _)| i);
         }
-        Ok(())
     }
 
     fn in_modal(&self, mut index: usize) -> bool {
