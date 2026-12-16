@@ -1,14 +1,12 @@
-use sashiko_asset::scene::DisplayScene;
+use sashiko_asset::scene::SceneLoad;
 use sashiko_renderer::{
-    core::{
-        runtime::{RuntimeConfig, VulkanConfig},
-        vulkan::ValidationMode,
-    },
-    pipeline::PipelineResult,
+    core::runtime::RuntimeConfig,
+    pipeline::{PipelineResult, Technique},
 };
+use setup::Display;
 use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
-#[cfg(windows)]
+#[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
 #[path = "scene_viewer/window.rs"]
 mod window;
 
@@ -25,112 +23,22 @@ mod tracing;
 #[path = "scene_viewer/meter.rs"]
 mod meter;
 
-fn capture_programs(
-    package: &std::path::Path,
-    technique: sashiko_renderer::pipeline::Technique,
-    backend: sashiko_renderer::core::runtime::RuntimeConfig,
-) -> Result<sashiko_renderer::pipeline::GeometryPrograms, Box<dyn std::error::Error>> {
-    let format = backend.shader_format();
-    // DisplayScene supplies sunlight and baked lighting with no runtime local lights.
-    if technique != sashiko_renderer::pipeline::Technique::Deferred {
-        return Ok(sashiko_renderer::pipeline::GeometryPrograms::metadata(
-            technique, false,
-        ));
-    }
-    let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| package.join("shaders"));
-    let library = sashiko_asset::scene::SceneShaders::open(&root, format)?;
-    sashiko_renderer::pipeline::GeometryPrograms::import(technique, format, false, |name| {
-        library.read(name)
-    })
-}
+#[path = "shared/backend.rs"]
+mod backend;
 
-static BACKEND: std::sync::OnceLock<RuntimeConfig> = std::sync::OnceLock::new();
-
-fn backend() -> RuntimeConfig {
-    *BACKEND.get().expect("viewer backend selected at startup")
-}
-
-fn select_backend(name: &std::ffi::OsStr) -> PipelineResult<RuntimeConfig> {
-    if name == "vulkan" {
-        return Ok(RuntimeConfig::Vulkan(VulkanConfig {
-            validation: if cfg!(feature = "development-validation") {
-                ValidationMode::Required
-            } else {
-                ValidationMode::Disabled
-            },
-            ..Default::default()
-        }));
-    }
-    #[cfg(all(windows, feature = "d3d12"))]
-    if name == "d3d12" {
-        return Ok(RuntimeConfig::D3D12(Default::default()));
-    }
-    Err(format!("unavailable scene-viewer API: {name:?}").into())
-}
-
-fn finish(
-    scene: DisplayScene,
-    mut runtime: sashiko_renderer::core::runtime::Runtime,
-) -> PipelineResult<()> {
-    scene.release(&mut runtime)?;
-    #[cfg(all(windows, feature = "d3d12"))]
-    if let Some(native) = runtime.as_d3d12() {
-        let monitor = native.validation_monitor();
-        drop(runtime);
-        let report = monitor.snapshot();
-        let strict = cfg!(feature = "development-validation");
-        if !report.is_clean()
-            || (strict
-                && !(report.debug_layer_enabled
-                    && report.gpu_based_validation_enabled
-                    && report.teardown_checked))
-        {
-            return Err(format!("D3D12 validation: {report:?}").into());
-        }
-        return Ok(());
-    }
-    let monitor = runtime
-        .as_vulkan()
-        .ok_or("expected Vulkan")?
-        .validation_monitor();
-    drop(runtime);
-    let report = monitor.report();
-    if !report.is_clean()
-        || (cfg!(feature = "development-validation")
-            && (report.core_validation != Some(true)
-                || report.synchronization_validation != Some(true)))
-    {
-        return Err(format!("{report:?}").into());
-    }
-    Ok(())
-}
-
-enum StillDisplay<'a> {
-    Reference,
-    Game(Option<&'a Path>),
-}
+#[path = "scene_viewer/setup.rs"]
+mod setup;
 
 fn capture(
+    api: RuntimeConfig,
     package: &Path,
     view: &str,
     extent: [u32; 2],
     output: &Path,
-    display: StillDisplay<'_>,
+    display: Display<'_>,
 ) -> PipelineResult<()> {
-    let (mut scene, mut renderer) = if let StillDisplay::Game(recipe) = display {
-        DisplayScene::headless_display(
-            package,
-            view,
-            extent,
-            backend(),
-            Default::default(),
-            recipe,
-        )?
-    } else {
-        DisplayScene::headless(package, view, extent, backend())?
-    };
+    let load = SceneLoad::open(package, view, extent)?;
+    let (mut scene, mut renderer) = setup::headless(api, package, load, display, None)?;
     let mut surface_bytes = 0_u64;
     let mut bc6h_pages = 0;
     for image in scene.surface_lightmap_images() {
@@ -139,7 +47,7 @@ fn capture(
             usize::from(image.format == sashiko_renderer::core::ImageFormat::Bc6hRgbUfloat);
     }
     eprintln!("Surface lightmap images: {surface_bytes} bytes, {bc6h_pages} BC6H pages");
-    let pose = scene.settings.views[view];
+    let pose = scene.named_view();
     let start = std::time::Instant::now();
     loop {
         scene.advance_streaming(&mut renderer, &pose, extent, false)?;
@@ -153,7 +61,7 @@ fn capture(
     }
     scene.select_lods(&pose, extent[1]);
     let mut frame = renderer.begin_frame()?;
-    scene.draw(&mut frame)?;
+    setup::draw(&scene, &mut frame)?;
     let ticket = frame.capture_with_exposure()?;
     let mut rgba = vec![0; extent[0] as usize * extent[1] as usize * 4];
     if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
@@ -162,7 +70,7 @@ fn capture(
     if let Some(exposure) = renderer.last_capture_exposure() {
         write_display_settings(output, exposure)?;
     }
-    finish(scene, renderer.into_runtime()?)?;
+    setup::finish(scene, renderer.into_runtime()?)?;
     write_capture(File::create(output)?, extent, &rgba)
 }
 
@@ -199,26 +107,15 @@ fn visibility(package: &Path, name: &str) -> PipelineResult<()> {
         ObjectStore,
         scene::{ScenePackage, SceneSpatialIndex},
     };
-    use sashiko_renderer::pbr::{ShadowSettings, Sun};
     let scene = ScenePackage::open(package)?;
     let index = SceneSpatialIndex::new(&scene, &ObjectStore::new(package), 8.)?;
     let pose = scene.view(name)?.camera([3840, 2160], [0.02, 1500.])?;
     let s = &scene.settings;
-    let sun = Sun::from_lux(s.sun_direction, s.sun_color, s.sun_lux)?;
     // Count directional candidates even for an IBL-only authoring recipe, so
     // switching the sun on can be compared with exactly the same spatial bins.
-    let view = pose.camera.culling(
-        index.bounds(),
-        sun,
-        Some(ShadowSettings {
-            resolution: s.shadow_resolution,
-            distance: s.shadow_distance,
-            split_lambda: s
-                .shadow_split_lambda
-                .unwrap_or(ShadowSettings::default().split_lambda),
-            ..Default::default()
-        }),
-    )?;
+    let view = pose
+        .camera
+        .culling(index.bounds(), s.sun()?, Some(s.shadow_settings()))?;
     let mut camera = [0u64; 2];
     let mut cascades = [[0u64; 2]; 4];
     let mut offscreen_casters = 0;
@@ -260,13 +157,21 @@ fn film_rect(arg: &std::ffi::OsStr) -> PipelineResult<[u32; 4]> {
         .map_err(|_| "expected x,y,width,height".into())
 }
 
+fn parse_technique(arg: &std::ffi::OsStr) -> PipelineResult<Technique> {
+    match arg.to_str() {
+        Some("forward") => Ok(Technique::Forward),
+        Some("deferred") => Ok(Technique::Deferred),
+        _ => Err("expected forward or deferred".into()),
+    }
+}
+
 fn main() -> PipelineResult<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (api, positional) = match args.as_slice() {
         [flag, api, rest @ ..] if flag == "--api" => (api.as_os_str(), rest),
-        rest => (std::ffi::OsStr::new("vulkan"), rest),
+        rest => (std::ffi::OsStr::new(backend::DEFAULT), rest),
     };
-    BACKEND.set(select_backend(api)?).expect("single startup");
+    let api = backend::select(api)?;
     let mut args = positional.to_vec();
     let _package = if let Some(path) = args.first() {
         let package = if path == "--package-from-env" {
@@ -293,6 +198,7 @@ fn main() -> PipelineResult<()> {
         && flag == "--meter"
     {
         return meter::capture(
+            api,
             Path::new(package),
             view.to_str().ok_or("invalid view")?,
             [
@@ -300,7 +206,7 @@ fn main() -> PipelineResult<()> {
                 height.to_str().ok_or("invalid height")?.parse()?,
             ],
             Path::new(output),
-            technique.to_str().ok_or("invalid technique")?,
+            parse_technique(technique)?,
             rest,
         );
     }
@@ -310,7 +216,7 @@ fn main() -> PipelineResult<()> {
         }
         #[cfg(feature = "scene-film")]
         [package, view, flag, samples, rect, png] if flag == "--coverage" => {
-            tracing::capture(Path::new(package),view.to_str().ok_or("invalid view name")?,
+            tracing::capture(api, Path::new(package),view.to_str().ok_or("invalid view name")?,
                 samples.to_str().ok_or("invalid sample count")?.parse()?,
                 film_rect(rect)?, tracing::Output::Coverage(Path::new(png)))
         },
@@ -323,27 +229,27 @@ fn main() -> PipelineResult<()> {
                 Some("--unshadowed") => FilmLighting::Unshadowed,
                 _ => FilmLighting::Combined,
             };
-            tracing::capture(Path::new(package),view.to_str().ok_or("invalid view name")?,
+            tracing::capture(api, Path::new(package),view.to_str().ok_or("invalid view name")?,
                 samples.to_str().ok_or("invalid sample count")?.parse()?,
                 film_rect(rect)?, tracing::Output::Radiance {lighting, exr: Path::new(exr), png: Path::new(png)})
         },
         [package, view, flag, samples, rect, exr, png] if flag == "--film-crop" => {
-            film::capture(Path::new(package),view.to_str().ok_or("invalid view name")?,
+            film::capture(api, Path::new(package),view.to_str().ok_or("invalid view name")?,
                 samples.to_str().ok_or("invalid film sample count")?.parse()?,
                 Some(film_rect(rect)?),
                 Path::new(exr),Path::new(png))
         },
         [package, view, flag] if flag == "--visibility" => visibility(Path::new(package), view.to_str().ok_or("invalid view name")?),
         [package, view, flag, samples, exr, png] if flag == "--film" => film::capture(
-            Path::new(package), view.to_str().ok_or("invalid view name")?,
+            api, Path::new(package), view.to_str().ok_or("invalid view name")?,
             samples.to_str().ok_or("invalid film sample count")?.parse()?, None,
             Path::new(exr), Path::new(png),
         ),
         [package, view, flag, exr, png] if flag == "--sky" => film::sky(Path::new(package),view.to_str().ok_or("invalid view name")?,Path::new(exr),Path::new(png)),
         [package, view, flag, png] if flag == "--capture" || flag == "--capture-1080p" => {
             let extent = if flag == "--capture" { [3840,2160] } else { [1920,1080] };
-            capture(Path::new(package), view.to_str().ok_or("invalid view name")?, extent,
-                Path::new(png), StillDisplay::Reference)
+            capture(api, Path::new(package), view.to_str().ok_or("invalid view name")?, extent,
+                Path::new(png), Display::Reference)
         }
         [package, view, flag, tail @ ..] if flag == "--display-capture" => {
             let (recipe, png) = match tail {
@@ -351,34 +257,37 @@ fn main() -> PipelineResult<()> {
                 [recipe, png] => (Some(Path::new(recipe)), png),
                 _ => return Err("expected --display-capture [recipe.json] output.png".into()),
             };
-            capture(Path::new(package), view.to_str().ok_or("invalid view name")?, [1920,1080],
-                Path::new(png), StillDisplay::Game(recipe))
+            capture(api, Path::new(package), view.to_str().ok_or("invalid view name")?, [1920,1080],
+                Path::new(png), Display::Game(recipe))
         }
         [package, view, flag, path, fps] if flag == "--route-rgba" || flag == "--display-route-rgba" => {
             let output = if flag == "--display-route-rgba" { route::Output::Display } else { route::Output::Reference };
-            route::record(Path::new(package), view.to_str().ok_or("invalid view name")?,
+            route::record(api, Path::new(package), view.to_str().ok_or("invalid view name")?,
                 Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
         }
         [package, view, flag, path, fps, technique, recipe, report]
             if flag == "--display-route" || flag == "--timing-route" => {
             let output = route::Output::Profile {
-                technique: technique.to_str().ok_or("invalid technique")?,
+                technique: parse_technique(technique)?,
                 recipe: Path::new(recipe),
                 report: Path::new(report),
                 exposure: flag == "--display-route",
             };
-            route::record(Path::new(package), view.to_str().ok_or("invalid view name")?,
+            route::record(api, Path::new(package), view.to_str().ok_or("invalid view name")?,
                 Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
         }
-        #[cfg(windows)]
+        #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, route_path] if flag == "--walk-route" => window::walk(
+            api,
             package.into(), view.to_str().ok_or("invalid view name")?.to_owned(), route::Route::load(Path::new(route_path))?),
-        #[cfg(windows)]
+        #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, route_path, report] if flag == "--benchmark-route" => window::benchmark(
+            api,
             package.into(),view.to_str().ok_or("invalid view name")?.to_owned(),
             route::Route::load(Path::new(route_path))?,report.into()),
-        #[cfg(windows)]
+        #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, n] if flag == "--present-frames" => window::run(
+            api,
             package.into(),
             view.to_str().ok_or("invalid view name")?.to_owned(),
             Some(
@@ -388,8 +297,9 @@ fn main() -> PipelineResult<()> {
                     .get(),
             ),
         ),
-        #[cfg(windows)]
+        #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view] => window::run(
+            api,
             package.into(),
             view.to_str().ok_or("invalid view name")?.to_owned(),
             None,

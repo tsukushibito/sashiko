@@ -2,21 +2,54 @@ use super::ScenePackage;
 use crate::ObjectStore;
 use glam::Vec3;
 use sashiko_renderer::{
-    pbr::{Bounds, Transform, ViewCulling},
+    pbr::{Bounds, Sun, Transform, ViewCulling},
     pipeline::PipelineResult,
 };
 use std::collections::HashMap;
 
 impl super::SceneSettings {
-    pub fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings> {
+    /// Convert the package's directional illuminance to the renderer's convention.
+    pub fn sun(&self) -> PipelineResult<Sun> {
+        Ok(Sun::from_lux(
+            self.sun_direction,
+            self.sun_color,
+            self.sun_lux,
+        )?)
+    }
+
+    /// Authored shadow settings, including those for a currently disabled sun.
+    pub fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings {
         let defaults = sashiko_renderer::pbr::ShadowSettings::default();
-        (self.sun_lux > 0.).then_some(sashiko_renderer::pbr::ShadowSettings {
+        sashiko_renderer::pbr::ShadowSettings {
             resolution: self.shadow_resolution,
             distance: self.shadow_distance,
             virtual_lod_bias: self.virtual_shadow_lod_bias,
             split_lambda: self.shadow_split_lambda.unwrap_or(defaults.split_lambda),
             ..defaults
-        })
+        }
+    }
+
+    pub fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings> {
+        (self.sun_lux > 0.).then(|| self.shadow_settings())
+    }
+}
+
+impl super::Placement {
+    pub(super) fn transform(&self) -> PipelineResult<Transform> {
+        Ok(Transform::new(std::array::from_fn(|r| {
+            self.transform.map(|col| col[r])
+        }))?)
+    }
+}
+
+impl super::StreamDetail {
+    /// Spatial selection and drawing must cull both revisions with the same envelope.
+    pub(super) fn bounds_for(&self, fallback: Bounds) -> PipelineResult<Bounds> {
+        let [lo, hi] = self.bounds;
+        if (0..3).any(|i| lo[i] > fallback.min()[i] || hi[i] < fallback.max()[i]) {
+            return Err("stream bounds exclude fallback geometry".into());
+        }
+        Ok(Bounds::new(lo, hi)?)
     }
 }
 
@@ -24,15 +57,13 @@ pub(super) fn select(
     scene: &mut ScenePackage,
     store: &ObjectStore,
     cameras: &[sashiko_renderer::pipeline::CameraView],
+    sun: Sun,
 ) -> PipelineResult<Bounds> {
     let index = SceneSpatialIndex::new(scene, store, 8.)?;
-    let s = &scene.settings;
-    let sun = sashiko_renderer::pbr::Sun::from_lux(s.sun_direction, s.sun_color, s.sun_lux)?;
+    let shadows = scene.settings.direct_shadows();
     let mut selected = vec![false; scene.placements.len()];
     for sample in cameras {
-        let view = sample
-            .camera
-            .culling(index.bounds, sun, s.direct_shadows())?;
+        let view = sample.camera.culling(index.bounds, sun, shadows)?;
         index.visit(&view, |v| selected[v.placement] = true);
     }
     let mut selected = selected.into_iter();
@@ -122,6 +153,12 @@ impl SceneSpatialIndex {
             return Err("spatial cell width must be positive and finite".into());
         }
         let mut meshes = HashMap::new();
+        let details: HashMap<_, _> = scene
+            .streaming
+            .iter()
+            .flat_map(|s| &s.details)
+            .map(|d| (d.primitive, d))
+            .collect();
         let mut parts = Vec::with_capacity(scene.primitives.len());
         let mut unique_triangles = 0;
         for (index, part) in scene.primitives.iter().enumerate() {
@@ -135,18 +172,8 @@ impl SceneSpatialIndex {
                     *e.insert((mesh.local_bounds()?, triangles))
                 }
             };
-            if let Some(detail) = scene
-                .streaming
-                .as_ref()
-                .and_then(|s| s.details.iter().find(|d| d.primitive == index))
-            {
-                if (0..3).any(|axis| {
-                    detail.bounds[0][axis] > mesh.0.min()[axis]
-                        || detail.bounds[1][axis] < mesh.0.max()[axis]
-                }) {
-                    return Err("stream bounds exclude fallback geometry".into());
-                }
-                mesh.0 = Bounds::new(detail.bounds[0], detail.bounds[1])?;
+            if let Some(detail) = details.get(&index) {
+                mesh.0 = detail.bounds_for(mesh.0)?;
             }
             parts.push(mesh);
         }
@@ -155,8 +182,8 @@ impl SceneSpatialIndex {
         let mut placed_triangles = 0;
         for (index, p) in scene.placements.iter().enumerate() {
             let &(local, triangles) = parts.get(p.primitive).ok_or("unknown spatial primitive")?;
-            let transform = Transform::new(std::array::from_fn(|r| p.transform.map(|col| col[r])))?;
-            let bounds = transform
+            let bounds = p
+                .transform()?
                 .bounds(local)
                 .ok_or("unrepresentable static placement bounds")?;
             let centre = bounds.center();

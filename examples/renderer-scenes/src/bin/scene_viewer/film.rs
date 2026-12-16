@@ -1,6 +1,10 @@
+use super::{
+    RuntimeConfig,
+    setup::{self, Display},
+};
 use sashiko_asset::{
     ObjectStore,
-    scene::{DisplayScene, FilmProjection, ScenePackage, SkyRadiance},
+    scene::{FilmProjection, SceneLoad, ScenePackage, SkyRadiance},
 };
 use sashiko_renderer::pipeline::PipelineResult;
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path, time::Duration};
@@ -18,6 +22,7 @@ pub(super) fn radical_inverse(mut n: u32, base: u32) -> f32 {
 
 /// Offline accumulation of actual renderer frames in linear film space.
 pub(super) fn capture(
+    api: RuntimeConfig,
     package: &Path,
     name: &str,
     samples: NonZeroU32,
@@ -60,11 +65,12 @@ pub(super) fn capture(
         views.push(sample_view(index)?);
     }
     let extent = views[0].extent;
-    let (scene, mut renderer) = if crop.is_some() {
-        DisplayScene::headless_views(package, name, &views, super::backend())?
+    let load = if crop.is_some() {
+        SceneLoad::for_views(package, name, &views)?
     } else {
-        DisplayScene::headless(package, name, extent, super::backend())?
+        SceneLoad::open(package, name, extent)?
     };
+    let (scene, mut renderer) = setup::headless(api, package, load, Display::Reference, None)?;
     let pixels = (extent[0] as usize)
         .checked_mul(extent[1] as usize)
         .ok_or("film size overflow")?;
@@ -73,7 +79,7 @@ pub(super) fn capture(
     for view in views {
         renderer.set_camera(view.camera);
         let mut frame = renderer.begin_linear_frame()?;
-        scene.draw(&mut frame)?;
+        setup::draw(&scene, &mut frame)?;
         let ticket = frame.capture_linear()?;
         if !renderer.read_capture(&ticket, &mut rgba, Duration::from_secs(120))? {
             return Err("linear film capture timed out".into());
@@ -84,7 +90,7 @@ pub(super) fn capture(
             }
         }
     }
-    super::finish(scene, renderer.into_runtime()?)?;
+    setup::finish(scene, renderer.into_runtime()?)?;
     let linear: Vec<_> = sum
         .into_iter()
         .map(|p| p.map(|v| (v / f64::from(samples.get())) as f32))

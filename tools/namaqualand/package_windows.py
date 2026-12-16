@@ -20,8 +20,9 @@ def digest(path):
 
 
 def notices(archive, repo):
-    features = "scene-viewer,d3d12"
-    common = ["--locked", "--offline", "--features", features, "--manifest-path",
+    # Record both backends exposed by Launcher.cs, independent of Cargo defaults.
+    features = "scene-viewer,vulkan,d3d12"
+    common = ["--locked", "--offline", "--no-default-features", "--features", features, "--manifest-path",
               str(repo / "examples/renderer-scenes/Cargo.toml")]
     target = "x86_64-pc-windows-msvc"
     names = subprocess.check_output(

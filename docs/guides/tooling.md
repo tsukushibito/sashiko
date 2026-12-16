@@ -1264,6 +1264,9 @@ python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewe
 python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --instrumentation tracy --output .tools/tracy/builds/instrumented
 ```
 
+`build.py` は Cargo の既定 feature を無効にし、ビューアには `scene-viewer` を加える。
+`--features` を指定するときは描画 API も含める。Windows で D3D12 だけを測る場合は両方のビルドで `--features d3d12` を使う。
+
 `--instrumentation tracy`がfeatureを追加し、manifestの`artifact_class`を`tracy-instrumented`として、
 実際にビルドしたclient/sysの版・featureも記録する。通常artifactと同じsource・profileを使っても
 別のEXE/PDB/hashとして保存する。通常build、WPR capture、通常release計測driverはTracy混入を拒否する。

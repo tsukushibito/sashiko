@@ -1,4 +1,4 @@
-use super::{PerspectiveView, upload};
+use super::{PerspectiveView, load::upload};
 use crate::{
     ObjectBytes, ObjectStore,
     scene::{ReflectionCapture, ReflectionCatalog},
