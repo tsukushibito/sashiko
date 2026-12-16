@@ -3,7 +3,7 @@
 use super::{MotionSet, RATE, Result, Travel, smooth, transitions::Kind};
 use sashiko::{
     animation::{
-        FootPlacement, FootTarget, PoseWorkspace,
+        FootPlacement, FootTarget, LegChain, PoseWorkspace,
         balance::{MassDistribution, RootOffset, Segment},
         footing::Footbase,
     },
@@ -11,9 +11,8 @@ use sashiko::{
     physics::ColliderId,
 };
 
-/// Approximate segment proportions following de Leva. Resolve the landmarks
-/// independently on the simulation and playable rigs. The simulation head
-/// has no top joint, so its head joint is the distal reference there.
+/// Approximate segment proportions following de Leva. Use the base of
+/// the middle finger as a hand landmark on both rigs.
 pub(super) fn distribution(set: &MotionSet) -> Result<MassDistribution> {
     let rig = set.rig();
     let neck = set.endpoint("neck")?;
@@ -31,9 +30,7 @@ pub(super) fn distribution(set: &MotionSet) -> Result<MassDistribution> {
         let arm = set.chain(&format!("arm_{side}"))?;
         let leg = set.chain(&format!("leg_{side}"))?;
         let ball = set.endpoint(&format!("toe_{side}"))?;
-        let hand = rig
-            .joint(&format!("middle_01_{side}"))
-            .unwrap_or(set.endpoint(&format!("arm_{side}"))?);
+        let hand = set.endpoint(&format!("hand_{side}"))?;
         let (&[shoulder, elbow, wrist], &[hip, knee, ankle]) = (arm, leg) else {
             return Err("expected two-bone traveller limbs".into());
         };
@@ -50,6 +47,34 @@ pub(super) fn distribution(set: &MotionSet) -> Result<MassDistribution> {
 
 fn flat(v: Vec3) -> Vec3 {
     Vec3::new(v.x(), 0., v.z())
+}
+
+/// The relaxed pose can put almost all the weight on one leg. Capture
+/// that stance once, in model space, before any terrain corrections.
+pub(super) struct RestPose {
+    pub(super) feet: [Vec3; 2],
+    pub(super) yaw: [f32; 2],
+    bias: Vec3,
+}
+
+impl RestPose {
+    pub(super) fn sample(
+        pose: &PoseWorkspace,
+        legs: &[LegChain; 2],
+        mass: &MassDistribution,
+    ) -> Result<Self> {
+        let mut feet = [Vec3::ZERO; 2];
+        let mut yaw = [0.; 2];
+        for (i, leg) in legs.iter().enumerate() {
+            let ankle = pose.joint(leg.tip).ok_or("missing idle ankle")?;
+            feet[i] = Vec3::new(ankle[3][0], 0., ankle[3][2]);
+            // Cooked rigs use unrotated model axes in bind.
+            yaw[i] = ankle[2][0].atan2(ankle[2][2]);
+        }
+        let centre = flat(mass.centre(pose).ok_or("missing idle mass landmarks")?);
+        let bias = centre - (feet[0] + feet[1]) * 0.5;
+        Ok(Self { feet, yaw, bias })
+    }
 }
 
 fn bound(v: Vec3, radius: f32) -> Vec3 {
@@ -201,6 +226,13 @@ impl Balance {
             let drift = last_sole - flat(sole + foot.stride);
             foot.stride += bound(drift, 0.10) * load;
         }
+        // A turn and its outgoing stride may load the same shoe. Retain
+        // the existing anchor across small dips during the crossfade,
+        // easing out normally once the load transfers to the other foot.
+        if (turn.is_some() || self.turning) && previous.weight == 1. {
+            let retain = smooth((foot.weight - 0.8) / 0.1);
+            foot.weight += retain * (1. - foot.weight);
+        }
         let swing = smooth((step.length() - 0.035) / 0.10);
         foot.clearance += 0.016 * swing * (1. - foot.weight) * (1. - foot.lower) * amount;
     }
@@ -217,8 +249,15 @@ impl Balance {
         let pair = [boots.next().unwrap(), boots.next().unwrap()];
         let forward = frame.transform_vector(Vec3::Z);
         if stopped == 0 {
-            let difference = pair[0].sole - pair[1].sole;
-            self.rear = usize::from(difference.dot(forward) > 0.);
+            // With a staggered idle, the last moving leg can be the
+            // opposite of the leg that will settle on the lower tread.
+            let [left, right] = super::assets().rest.feet;
+            let stagger = left.z() - right.z();
+            self.rear = if stagger.abs() > 0.05 {
+                usize::from(stagger > 0.)
+            } else {
+                usize::from((pair[0].sole - pair[1].sole).dot(forward) > 0.)
+            };
         }
         for (last, boot) in self.soles.iter_mut().zip(pair) {
             let relative = flat(boot.sole - frame.translation);
@@ -253,10 +292,8 @@ impl Balance {
         } else {
             None
         };
-        let centre = super::assets()
-            .mass
-            .centre(pose)
-            .expect("complete mass landmarks");
+        let assets = super::assets();
+        let centre = assets.mass.centre(pose).expect("complete mass landmarks");
         let com = flat(frame.transform_vector(centre));
         let relative = self.previous.replace(com).map_or(Vec3::ZERO, |p| com - p);
         self.drift += (relative * RATE.get() as f32 - self.drift) * 0.2;
@@ -278,8 +315,21 @@ impl Balance {
         let moving = bound(error * 0.10, 0.034) + uphill * 0.095 + effort;
         // A settled character must be able to maintain a split stance. Only
         // feed back the full error once both feet can oppose the root shift.
-        let balanced = self.root.metres() + bound(error, 0.06);
-        let target = moving + (balanced - moving) * (static_weight * double);
+        let settled = static_weight * double;
+        let target = if settled > 0. {
+            // Preserve the authored weight shift only over matching
+            // footprints. A riser can leave even two level boots centred
+            // under the capsule instead of offset as they were in idle.
+            let rest = &assets.rest;
+            let offset = frame.transform_vector((rest.feet[0] + rest.feet[1]) * 0.5);
+            let displaced = flat(mid - forward * 0.025) - offset;
+            let level = 1. - smooth(uphill.length().max(displaced.length()) / 0.10);
+            let bias = frame.transform_vector(rest.bias) - forward * 0.025;
+            let balanced = self.root.metres() + bound(error + bias * level, 0.06);
+            moving + (balanced - moving) * settled
+        } else {
+            moving
+        };
         self.correction = bound(target, 0.11);
     }
 }

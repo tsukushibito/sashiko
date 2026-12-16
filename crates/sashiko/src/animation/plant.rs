@@ -75,6 +75,9 @@ pub struct FootContact<K> {
     pub support: FootSupport<K>,
     /// Keep the interpolated sole above the support plane during release.
     pub bounds: Option<SoleBounds>,
+    /// Radians about model up from the bind heading before tilting to the
+    /// ground. A full lock captures this heading relative to the collider.
+    pub yaw: f32,
     pub weight: f32,
     /// Preferred downward pelvis offset in metres, before reach correction.
     pub compression: f32,
@@ -226,6 +229,7 @@ struct SampledLeg {
 
 struct Contact<K> {
     surface: FootSupport<K>,
+    yaw: f32,
     // None for a rigid plant. A rolling plant can blend in and flex the knee.
     blend: Option<(f32, f32)>,
 }
@@ -595,6 +599,7 @@ impl<K: Copy + Eq> Leg<K> {
             FootTarget::Plant(surface) => {
                 return Some(Contact {
                     surface,
+                    yaw: 0.,
                     blend: None,
                 });
             }
@@ -620,7 +625,7 @@ impl<K: Copy + Eq> Leg<K> {
         // Even in flight the free roll above can lift a swinging shoe. A
         // separate surface is only needed for attaching a weighted contact.
         let c = contact?;
-        if !c.weight.is_finite() || !c.compression.is_finite() {
+        if !c.weight.is_finite() || !c.compression.is_finite() || !c.yaw.is_finite() {
             return None;
         }
         if let Some(bounds) = c.bounds
@@ -630,6 +635,7 @@ impl<K: Copy + Eq> Leg<K> {
         }
         Some(Contact {
             surface: c.support,
+            yaw: c.yaw,
             blend: Some((c.weight.clamp(0., 1.), c.compression.max(0.))),
         })
     }
@@ -645,6 +651,7 @@ impl<K: Copy + Eq> Leg<K> {
         let end = self.sampled.ankle;
         let sole = actor.point(self.sampled.sole);
         let blend = contact.as_ref().and_then(|h| h.blend);
+        let yaw = contact.as_ref().map_or(0., |h| h.yaw);
         let support = contact.map(|h| h.surface);
         self.result.target = None;
         self.result.limited = false;
@@ -661,11 +668,15 @@ impl<K: Copy + Eq> Leg<K> {
             let local_normal = actor.r.conjugate() * n;
             let weight = blend.map_or(1., |(weight, _)| weight);
             self.compression = blend.map(|(_, compression)| compression);
-            let rest =
-                (Quat::from_rotation_arc(V::Y, local_normal) * self.rest_rotation).normalize();
+            let current = end.to_scale_rotation_translation().1.normalize();
+            let level = if yaw == 0. {
+                self.rest_rotation
+            } else {
+                Quat::from_rotation_y(yaw) * self.rest_rotation
+            };
+            let rest = (Quat::from_rotation_arc(V::Y, local_normal) * level).normalize();
             let mut point = v(hit.point);
             let mut flat = rest;
-            let current = end.to_scale_rotation_translation().1.normalize();
             if blend.is_some()
                 && weight > 0.
                 && self.anchor.is_none()

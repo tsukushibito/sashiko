@@ -1,8 +1,7 @@
-//! Check the actual soles after IK, independently of the solver's lock state.
+//! Check the deformed skin after IK, independently of the solver's lock state.
 use super::{
     MotionInput, Pose3, PoseWorkspace, Result, Rotation3, Traveller, Vec3, WALK, level_ground,
 };
-use std::path::PathBuf;
 
 struct Point {
     side: usize,
@@ -10,17 +9,14 @@ struct Point {
     last: Vec3,
 }
 
-fn boots() -> Result<Vec<Point>> {
-    let folder =
-        PathBuf::from(std::env::var_os("SASHIKO_TEST_TRAVELLER").ok_or("missing local model")?);
-    let mesh = Traveller::motions().load_mesh(|name| std::fs::read(folder.join(name)))?;
+fn skin_below(height: f32) -> Result<Vec<Point>> {
+    let mesh = Traveller::mesh()?;
     let skin = mesh.skin();
-    // Erika stands with feet apart in the bind pose. Keep the full lower
-    // 20 cm, including the toe and heel edges that can roll onto the floor.
+    // Both models stand with feet apart in the bind pose.
     let mut points = Vec::new();
     for v in &skin.vertices {
         let [x, y, z] = v.surface.position;
-        if y < 0.20 {
+        if y < height {
             points.push(Point {
                 side: usize::from(x < 0.),
                 bind: std::array::from_fn(|i| {
@@ -117,9 +113,8 @@ fn turn(points: &mut [Point], speed: f32, cut: usize, angle: f32) -> Result<(f32
 }
 
 #[test]
-#[ignore = "requires SASHIKO_TEST_TRAVELLER pointing to the local Erika conversion"]
 fn turns_keep_boot_travel_below_the_two_pivot_baseline() -> Result<()> {
-    let mut points = boots()?;
+    let mut points = skin_below(0.20)?;
     // Keep a substantial margin to the old 19.9 / 20.5 / 25.6 mm per tick.
     // Also limit lost ground contact so lifting the feet cannot win the test.
     for (speed, period, limit, contact) in [
@@ -154,5 +149,101 @@ fn turns_keep_boot_travel_below_the_two_pivot_baseline() -> Result<()> {
             "{speed} m/s, loaded boot slid {peak} mm in a tick"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn walking_a_flight_of_steps_keeps_a_support_through_the_descent() -> Result<()> {
+    let (mut world, mut driver) = level_ground()?;
+    let heights = [0.16, 0.32, 0.48, 0.32, 0.16];
+    let depth = 0.54;
+    for (i, height) in heights.into_iter().enumerate() {
+        world.add_box(
+            Pose3::from_translation(Vec3::new(
+                0.,
+                height * 0.5 - 0.01,
+                -4. - depth * (i as f32 + 0.5),
+            )),
+            Vec3::new(2., height * 0.5 + 0.01, depth * 0.5),
+            sashiko::physics::BodyKind::Fixed,
+        )?;
+    }
+    let points = skin_below(0.20)?;
+    let mut actor = Traveller::new(0.);
+    let mut position = Vec3::Y * 0.005;
+    let mut highest = 0_f32;
+    let mut worst = 0_f32;
+    // Walk for 370 ticks, then let the capsule roll off the last edge
+    // and settle on the bottom landing.
+    for tick in 0..471 {
+        let input = MotionInput {
+            axes: [
+                0.,
+                if (36..406).contains(&tick) {
+                    WALK / 3.3
+                } else {
+                    0.
+                },
+            ],
+            ..Default::default()
+        };
+        let input = actor.balance(&world, position, &driver, input);
+        let delta = driver.step(&world, &mut position, input, None, |_| true);
+        actor.advance(&world, position, &driver, delta, false)?;
+        highest = highest.max(position.y());
+        let frame = Pose3::new(
+            position,
+            Rotation3::from_axis_angle(Vec3::Y, std::f32::consts::PI - actor.heading())?,
+        );
+        let mut gap = f32::INFINITY;
+        for point in &points {
+            let p = frame.transform_point(point.skinned(actor.pose()));
+            let distance = -p.z() - 4.;
+            let floor = if distance >= 0. && p.x().abs() <= 2. {
+                heights
+                    .get((distance / depth) as usize)
+                    .copied()
+                    .unwrap_or(0.)
+            } else {
+                0.
+            };
+            gap = gap.min(p.y() - floor);
+        }
+        assert!(gap > -0.008, "step penetration {gap} at tick {tick}");
+        worst = worst.max(gap);
+    }
+    assert!(
+        highest > 0.47 && position.z() < -6.8 && position.y() < 0.02,
+        "highest {highest} m, final position {position:?}"
+    );
+    assert!(worst < 0.035, "both feet lifted by {worst} m");
+    Ok(())
+}
+
+#[test]
+fn sliding_clears_the_floor_with_the_fingers_and_elbow_too() -> Result<()> {
+    let (world, mut driver) = level_ground()?;
+    let mut actor = Traveller::new(0.);
+    let mut position = Vec3::Y * 0.005;
+    let points = skin_below(f32::INFINITY)?;
+    let mut frames = 0;
+    for tick in 0..110 {
+        let input = MotionInput {
+            axes: [0., if tick < 50 { 0. } else { WALK / 3.3 }],
+            dodge: tick == 50,
+            ..Default::default()
+        };
+        let input = actor.balance(&world, position, &driver, input);
+        let delta = driver.step(&world, &mut position, input, None, |_| true);
+        actor.advance(&world, position, &driver, delta, false)?;
+        if driver.roll_tick().is_some() {
+            frames += 1;
+            for point in &points {
+                let y = position.y() + point.skinned(actor.pose()).y();
+                assert!(y > -0.008, "slide penetration {y} at tick {tick}");
+            }
+        }
+    }
+    assert_eq!(frames, 46);
     Ok(())
 }

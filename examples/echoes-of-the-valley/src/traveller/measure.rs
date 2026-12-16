@@ -68,7 +68,7 @@ fn loading() -> Result<()> {
         for elapsed in &mut samples {
             let before = HeapSnapshot::now();
             let start = Instant::now();
-            let data = assets::Assets::playable(folder)?;
+            let data = assets::Assets::local(folder)?;
             *elapsed = start.elapsed().as_nanos();
             requested = HeapSnapshot::now().since(before).events[..3]
                 .iter()

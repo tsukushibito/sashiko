@@ -189,6 +189,7 @@ fn an_unreachable_rolling_lock_releases_until_the_next_stance() -> Result<()> {
                 translation: Vec3::Y * 0.02,
                 contact: Some(FootContact {
                     bounds: None,
+                    yaw: 0.,
                     support: FootSupport {
                         id,
                         pose: Pose3::from_translation(Vec3::Y * travel),
@@ -240,6 +241,7 @@ fn a_releasing_boot_follows_the_new_height_and_keeps_the_authored_roll() -> Resu
                 translation: Vec3::Y * rise,
                 contact: Some(FootContact {
                     bounds: None,
+                    yaw: 0.,
                     support: FootSupport {
                         id,
                         pose: Pose3::IDENTITY,
@@ -275,7 +277,10 @@ fn turning_pivots_a_loaded_shoe_in_place_only_after_the_angle_limit() -> Result<
     let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
     let (_, id) = world.add_box(Pose3::IDENTITY, Vec3::new(1., 0.1, 1.), BodyKind::Fixed)?;
     let mut centre = None;
-    let mut initial = None;
+    // A relaxed foot points outwards before the body starts turning.
+    let toe_out = 0.38;
+    let [x, y, z, _] = set.rig().bind_matrix(ankle).unwrap()[0];
+    let initial = Rotation3::from_axis_angle(Vec3::Y, toe_out)?.rotate_vector(Vec3::new(x, y, z));
     // Unwinding a small angle should keep the new pin, with no spring back.
     for (yaw, expected) in [(0., 0.), (0.3, 0.), (0.85, 0.3), (1.25, 0.7), (1., 0.7)] {
         set.clip("walk")?.sample_phase(0.45)?.evaluate(&mut pose)?;
@@ -290,6 +295,7 @@ fn turning_pivots_a_loaded_shoe_in_place_only_after_the_angle_limit() -> Result<
                 translation: Vec3::ZERO,
                 contact: Some(FootContact {
                     bounds: None,
+                    yaw: toe_out,
                     support: FootSupport {
                         id,
                         pose: Pose3::IDENTITY,
@@ -306,8 +312,7 @@ fn turning_pivots_a_loaded_shoe_in_place_only_after_the_angle_limit() -> Result<
         assert!((shoe.sole - centre.unwrap()).length() < 1e-5);
         let [x, y, z, _] = pose.joint(ankle).unwrap()[0];
         let axis = frame.transform_vector(Vec3::new(x, y, z));
-        let start = *initial.get_or_insert(axis);
-        let turned = Rotation3::from_axis_angle(Vec3::Y, expected)?.rotate_vector(start);
+        let turned = Rotation3::from_axis_angle(Vec3::Y, expected)?.rotate_vector(initial);
         assert!((axis - turned).length() < 1e-4);
     }
     Ok(())
@@ -334,6 +339,7 @@ fn toe_off_releases_the_pinned_world_heading_over_time() -> Result<()> {
                 translation: Vec3::ZERO,
                 contact: Some(FootContact {
                     bounds: None,
+                    yaw: 0.,
                     support: FootSupport {
                         id,
                         pose: Pose3::IDENTITY,

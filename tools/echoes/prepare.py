@@ -342,6 +342,9 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
     effects(out)
     region_air(out)
     sound.prepare(GAME / "sound/banks", out)
+    # The bundled model uses a flat palette. Mip filtering would mix unrelated swatches.
+    with Image.open(ROOT / "examples/characters/valley.png") as image:
+        texture(out, "mannequin", image.convert("RGBA"), mips=False)
     if mixamo_fbx is not None:
         subprocess.run([
             sys.executable, str(MOTION / "prepare_traveller.py"), "--assets", str(out),
@@ -365,16 +368,13 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--ui-only", action="store_true", help="reuse existing cooked models and lighting")
     parser.add_argument("--run", action="store_true")
-    parser.add_argument("--mixamo-fbx", type=Path, help="local Erika Archer FBX for desktop play")
+    parser.add_argument("--mixamo-fbx", type=Path, help="optional local Erika Archer comparison")
     args = parser.parse_args()
-    if args.run and args.mixamo_fbx is None and not (
-        args.folder / "game/traveller/traveller.json"
-    ).is_file():
-        parser.error("pass --mixamo-fbx for the first desktop run")
     out = prepare(args.folder.resolve(), args.offline, args.ui_only, args.mixamo_fbx)
     if args.run:
         subprocess.run(["cargo", "run", "--locked", "--release", "-p", "echoes-of-the-valley",
-                        "--features", "desktop", "--", "--assets", str(out)], cwd=ROOT, check=True)
+                        "--features", "desktop", "--", "--assets", str(out),
+                        *(["--local-traveller"] if args.mixamo_fbx else [])], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

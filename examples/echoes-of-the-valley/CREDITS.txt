@@ -48,25 +48,21 @@ examples/echoes-of-the-valley/sound/recordings.json and the adjacent scores.
 
 Traveller and movement
 
-The playable model is prepared locally from an Adobe Mixamo Erika Archer FBX
-supplied by the player. This package contains no Mixamo model or motion data.
-https://www.mixamo.com/
-
-The embedded simulation rig is derived from Quaternius Universal Base
-Characters, Standard (CC0 1.0 Universal).
-https://quaternius.com/packs/universalbasecharacters.html
-
-Universal Animation Library, Standard by Quaternius, with contributions
-by Gonzalo Furnier, CC0 1.0 Universal.
-https://quaternius.com/packs/universalanimationlibrary.html
-Walk, Sprint, Jump, Roll and Interact actions retargeted, resampled and retimed.
+Universal Animation Library 2 Standard by Quaternius (CC0 1.0 Universal).
+https://quaternius.com/packs/universalanimationlibrary2.html
 https://creativecommons.org/publicdomain/zero/1.0/
+We used the male mannequin, rig and colors in UAL2_Standard.glb.
+We combined Idle_No_Loop with the neck and head of Idle_Lantern_Loop,
+blended a mirrored stance and sampled the actions at 60 Hz. We joined
+Slide_Start and Slide_Exit, adjusted height and travel, and retimed
+NinjaJump_Start, NinjaJump_Land and Chest_Open.
 
 The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 https://creativecommons.org/licenses/by/4.0/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
-Neutral (ID, FW, FR, BW, SW, BR, SR, TR1) BVH clips trimmed,
+Neutral (FW, FR, BW, SW, BR, SR, TR1) BVH clips trimmed,
 centered, mirrored where applicable, retargeted and annotated with foot contacts.
 We prepared loops and separate starting, braking and turning actions.
-We added relaxed finger poses and extracted locomotion trajectories.
+We matched the fingers to the mannequin, adjusted the walk and sprint
+cycles, shaped the arm and leg swing and extracted locomotion trajectories.

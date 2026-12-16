@@ -3,7 +3,7 @@ use super::{DODGE, EASY_RUN, RATE, RESONATE, Result, Stance, WALK, embedded, tur
 use sashiko::{
     animation::{
         AnimationLibrary, FootPlacement, JointMask, LegChain, MotionManifest, MotionSet,
-        PlantSettings,
+        PlantSettings, PoseWorkspace,
         character::{
             Action, ActionClip, ActionSet, AirClips, DirectionalSet, Gaits, Interrupt, Locomotion,
             Slot,
@@ -16,9 +16,12 @@ use sashiko::{
 use std::sync::{Arc, OnceLock};
 
 pub(super) struct Assets {
+    #[cfg(any(test, all(windows, feature = "desktop")))]
+    local: Option<std::path::PathBuf>,
     pub(super) motion: MotionSet,
     pub(super) steering: Steering,
     pub(super) mass: sashiko::animation::balance::MassDistribution,
+    pub(super) rest: super::balance::RestPose,
     pub(super) gait: Locomotion,
     pub(super) field: Arc<DirectionalSet>,
     pub(super) layers: Arc<ActionSet>,
@@ -28,7 +31,7 @@ pub(super) struct Assets {
 }
 
 static SET: OnceLock<Assets> = OnceLock::new();
-// 1,827 frames on the 67-joint local rig. Bound decoded samples at import.
+// Up to 1,737 samples per joint on the 64-joint and 67-joint rigs.
 pub(super) const SAMPLE_LIMIT: usize = 140_000;
 
 pub(super) fn assets() -> &'static Assets {
@@ -36,11 +39,11 @@ pub(super) fn assets() -> &'static Assets {
         // Opt into the same local model in isolated test and profiling processes.
         #[cfg(test)]
         if let Some(folder) = std::env::var_os("SASHIKO_TEST_TRAVELLER") {
-            return Assets::playable(std::path::Path::new(&folder)).expect("prepared Mixamo model");
+            return Assets::local(std::path::Path::new(&folder)).expect("prepared Mixamo model");
         }
-        Assets::simulation()
-            .and_then(Assets::load)
-            .expect("validated simulation clips")
+        Assets::bundled()
+            .and_then(|motion| Assets::load(motion, super::feet::Shoe::MANNEQUIN))
+            .expect("validated UAL2 mannequin clips")
     })
 }
 
@@ -49,12 +52,12 @@ impl Assets {
         MotionManifest::parse(include_bytes!(concat!(env!("OUT_DIR"), "/traveller.json")))
     }
 
-    fn simulation() -> Result<MotionSet> {
+    pub(super) fn bundled() -> Result<MotionSet> {
         AnimationLibrary::new(SAMPLE_LIMIT).prepare(&Self::reference()?, &[], embedded)
     }
 
     #[cfg(any(test, all(windows, feature = "desktop")))]
-    pub(super) fn playable(folder: &std::path::Path) -> Result<Self> {
+    pub(super) fn local(folder: &std::path::Path) -> Result<Self> {
         let reference = Self::reference()?;
         let names = reference.names().collect::<Vec<_>>();
         let motion =
@@ -62,8 +65,7 @@ impl Assets {
         if motion.rig().joint("mixamorig:Hips") != Some(0) {
             return Err("expected a locally prepared Mixamo traveller".into());
         }
-        // Validate the gameplay clock once, before publishing the set. Retargeting
-        // can change limb lengths and root travel, never dodge distance or events.
+        // Keep timing, dodge displacement and action markers identical across models.
         for name in names {
             let expected = reference.timeline(name, embedded)?;
             let actual = motion.clip(name)?.timeline();
@@ -80,10 +82,12 @@ impl Assets {
                 return Err(format!("incompatible traveller timeline: {name}").into());
             }
         }
-        Self::load(motion)
+        let mut assets = Self::load(motion, super::feet::Shoe::ARCHER)?;
+        assets.local = Some(folder.to_owned());
+        Ok(assets)
     }
 
-    fn load(motion: MotionSet) -> Result<Self> {
+    fn load(motion: MotionSet, shoe: super::feet::Shoe) -> Result<Self> {
         let settings = MotionSettings::default();
         let rig = motion.rig();
         let skeleton = rig.skeleton();
@@ -187,8 +191,8 @@ impl Assets {
         if motion.chain("body")?.first() != Some(&0) || legs[0].tip == legs[1].tip {
             return Err("invalid pelvis or foot bindings".into());
         }
-        let left = Stance::load(&motion, legs[0].tip, "toe_l")?;
-        let right = Stance::load(&motion, legs[1].tip, "toe_r")?;
+        let left = Stance::load(&motion, legs[0].tip, "toe_l", shoe)?;
+        let right = Stance::load(&motion, legs[1].tip, "toe_r", shoe)?;
         let gait = Locomotion::new(gaits).with_stride(&[
             (0., 0.32),
             (WALK, 1.40),
@@ -196,9 +200,19 @@ impl Assets {
             (settings.walk, 2.38),
             (settings.run, 4.0),
         ])?;
+        let mass = super::balance::distribution(&motion)?;
+        let mut idle = PoseWorkspace::all(skeleton);
+        motion
+            .clip("idle")?
+            .sample_at(0, RATE)
+            .evaluate(&mut idle)?;
+        let rest = super::balance::RestPose::sample(&idle, &legs, &mass)?;
         let prepared = Self {
+            #[cfg(any(test, all(windows, feature = "desktop")))]
+            local: None,
             steering: Steering::load(&motion, &gait)?,
-            mass: super::balance::distribution(&motion)?,
+            mass,
+            rest,
             motion,
             gait,
             field,
@@ -223,7 +237,9 @@ impl Assets {
                 // Keep the authored spine angle when the support foot changes.
                 max_tilt: 0.,
                 max_lock_distance: 0.43,
-                max_lock_angle: 0.55,
+                // Pivot about the support before the long forefoot sweeps
+                // sideways during the hand-off to the next step.
+                max_lock_angle: 0.20,
                 release_ticks: 4,
             },
             &self.legs,
@@ -232,11 +248,29 @@ impl Assets {
 }
 
 impl super::Traveller {
+    #[cfg(any(test, all(windows, feature = "desktop")))]
+    pub(crate) fn mesh() -> Result<sashiko::animation::MeshBinding> {
+        let set = assets();
+        if let Some(folder) = &set.local {
+            set.motion.load_mesh(|key| std::fs::read(folder.join(key)))
+        } else {
+            set.motion.load_mesh(embedded)
+        }
+    }
+
     #[cfg(all(windows, feature = "desktop"))]
-    pub(crate) fn prepare(root: &std::path::Path) -> Result<()> {
+    pub(crate) fn local_folder() -> Option<&'static std::path::Path> {
+        assets().local.as_deref()
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(crate) fn prepare_local(root: &std::path::Path) -> Result<()> {
         let folder = root.join("traveller");
-        let assets = Assets::playable(&folder).map_err(|error| {
-            format!("Erika Archer is required. Run prepare_traveller.py --mixamo-fbx <FBX> --assets \"{}\".\n{error}", root.display())
+        let assets = Assets::local(&folder).map_err(|error| {
+            format!(
+                "Cannot load --local-traveller at {}.\n{error}",
+                folder.display()
+            )
         })?;
         SET.set(assets)
             .map_err(|_| "traveller already initialized".into())

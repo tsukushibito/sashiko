@@ -5,11 +5,28 @@ from pathlib import Path
 import sys
 import tempfile
 
-from cook import convert, load_recipe, target_spec
+import numpy as np
+
+from cook import clip_spec, convert, load_recipe, target_spec
 import encode
 from inputs import HERE, digest, source, verify
 import mixamo
 from retarget import SkeletonProfile
+
+
+def clear_slide_floor(rig, parts, world, offsets):
+    """Fit the low slide to this mesh, including fingertips, boots and clothing."""
+    positions = rig.fk(world, offsets)
+    lift = np.zeros(len(world))
+    for part in parts:
+        ids = part.joints
+        relative = part.points[:, None] - rig.bind[ids]
+        for frame, (rotation, position) in enumerate(zip(world, positions)):
+            y = np.sum(rotation[ids, 1] * relative, axis=2) + position[ids, 1]
+            lift[frame] = max(lift[frame], -np.sum(y * part.weights, axis=1).min())
+    # Smooth the approach to a contact without lowering the supported pose.
+    smooth = np.convolve(np.pad(lift, 1, mode="edge"), [0.25, 0.5, 0.25], mode="valid")
+    offsets[:, 0, 1] += np.maximum(lift, smooth)
 
 
 def prepare(fbx, assets, inputs, fetch):
@@ -18,14 +35,14 @@ def prepare(fbx, assets, inputs, fetch):
     recipe = load_recipe(HERE / "recipes.json")
     profiles = recipe["profiles"]
     target = target_spec(recipe, "valley")
-    clips = {name: recipe["clips"][name] for name in target["clips"]}
+    clips = {name: clip_spec(recipe, target, name) for name in target["clips"]}
     hashes = verify(inputs, {clip["file"] for clip in clips.values()}, fetch)
     bridge = inputs / "motion-cache" / digest(HERE / "fbx.py")
 
     rig, parts, (color, normal) = mixamo.load(fbx)
     dst = profiles[target["profile"]]
     chains = SkeletonProfile.resolve(rig, dst, target["sockets"]).chains
-    postures = target["postures"]
+    postures = target_spec(recipe, "primary")["postures"]
     print(
         f"Imported {len(rig.names)} joints, {len(parts)} parts, "
         f"{sum(len(p.triangles) for p in parts)} triangles"
@@ -50,6 +67,8 @@ def prepare(fbx, assets, inputs, fetch):
             data = convert(
                 motion, rig, profiles[spec["profile"]], dst, spec, pose, match_torso=name == "idle"
             )
+            if name == "evade":
+                clear_slide_floor(rig, parts, data[0], data[1])
             selection[name] = encode.animation(stage, key, rig, *data)
             print(f"{name}: {len(data[0])} frames")
 
