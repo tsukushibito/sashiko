@@ -45,8 +45,10 @@ impl Domain {
             pr.validate()?;
         }
         let mut ids = BTreeSet::new();
+        let mut required = vec![false; prototypes.len()];
         for &tree in trees {
             tree.validate(prototypes.len())?;
+            required[tree.prototype as usize] = true;
             if tree.members != 1
                 || !ids.insert((tree.authored, tree.id))
                 || [tree.root[0], tree.root[2]]
@@ -75,6 +77,7 @@ impl Domain {
             directory: Directory {
                 revision,
                 prototypes: prototypes.to_vec(),
+                required,
                 nodes: Vec::new(),
             },
             payload: Vec::new(),
@@ -160,6 +163,8 @@ impl Compiler<'_> {
         let mut children = [None; 4];
         let mut fingerprint = Sha256::new();
         fingerprint.update(MAGIC);
+        // Invalidate old fit recipes independently from the wire format.
+        fingerprint.update(b"groups-4x4-v2");
         for n in domain.origin.into_iter().chain([domain.side]) {
             fingerprint.update(n.to_le_bytes());
         }
@@ -218,7 +223,7 @@ impl Compiler<'_> {
         // Failed cache reads must not contaminate a rebuilt leaf.
         page.clear();
         let mut bounds = trees.first().copied().map(Group::new);
-        let bin = domain.side / 8.;
+        let bin = domain.side / 4.;
         let mut groups = BTreeMap::new();
         for &t in trees.iter() {
             let p = self.directory.prototypes[t.prototype as usize];
@@ -226,8 +231,8 @@ impl Compiler<'_> {
             if leaf {
                 t.encode(&mut page);
             } else {
-                let x = ((t.root[0] - domain.origin[0]) / bin).min(7.) as u8;
-                let z = ((t.root[2] - domain.origin[1]) / bin).min(7.) as u8;
+                let x = ((t.root[0] - domain.origin[0]) / bin).min(3.) as u8;
+                let z = ((t.root[2] - domain.origin[1]) / bin).min(3.) as u8;
                 // Separate strata on cliffs so elevated and valley-floor
                 // crowns don't turn into a single vertical wall.
                 let key = (x, z, (t.root[1] / bin.max(5.)).floor() as i32);
@@ -261,7 +266,7 @@ impl Compiler<'_> {
                 trees
                     .iter()
                     .map(|t| {
-                        self.directory.prototypes[t.prototype as usize].size[1] * t.scale[1] * 0.025
+                        self.directory.prototypes[t.prototype as usize].size[1] * t.scale[1] * 0.012
                     })
                     .fold(0., f32::max),
             );

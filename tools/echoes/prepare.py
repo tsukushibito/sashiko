@@ -28,8 +28,8 @@ TREE_GROUPS = [
 ] + TREES["stands"]
 TREE_KEYS = [f"{name}-{i}" for name in TREE_GROUPS for i in range(len(TREES["seeds"]))]
 CANOPIES = [f"{key}.canopy" for key in [*TREE_KEYS, "quiver"]]
-# SCN1 stores two RGBA8 mip chains and 169 unpacked vertices.
-CANOPY_BYTES = 24 + 8 * sum((384 >> mip)**2 for mip in range(5)) + 8 + 169*56 + 256*12
+# SCN1 stores two RGBA8 mip chains and 171 unpacked vertices.
+CANOPY_BYTES = 24 + 8 * sum((384 >> mip)**2 for mip in range(5)) + 8 + 171*56 + 256*12
 
 
 def valid_canopy(path):

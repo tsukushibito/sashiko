@@ -6,9 +6,11 @@
 //! draws copy transforms into the renderer's normal frame-retired instance
 //! storage and may outlive the CPU slot that supplied them.
 mod draw;
+mod register;
 mod stream;
 
-pub use draw::{Draw, Level, Model, Visibility};
+pub use draw::{Detail, Draw, Level, Model, Placement, Visibility};
+pub use register::{Cards, Registered};
 pub use sashiko_asset::forest::{Archive, Domain, Instance, Prototype};
 pub use sashiko_vegetation::cook::{Canopy, CookedTree, TreeSource, cook_tree};
 
@@ -51,6 +53,10 @@ pub struct Budget {
     pub pages: Capacity,
     pub pool: StreamPool,
     pub per_frame: StreamCost,
+    /// Two adjacent levels plus a possible shadow-only object.
+    pub max_parts: usize,
+    /// Live copies in the renderer, including the next submission.
+    pub frame_copies: usize,
 }
 
 impl Default for Budget {
@@ -58,9 +64,11 @@ impl Default for Budget {
         Self {
             pages: Capacity {
                 initial: 1,
-                limit: 192,
-                peak_limit: 384,
+                limit: 256,
+                peak_limit: 512,
             },
+            max_parts: 2,
+            frame_copies: 3,
             pool: StreamPool::new(StreamMemory::new(64 << 20, 32 << 20)),
             per_frame: StreamCost {
                 cpu_bytes: 512 << 10,
@@ -88,7 +96,7 @@ pub struct Stats {
 }
 
 #[derive(Default, Clone)]
-struct History {
+pub struct History {
     lod: [ScreenLod; 4],
     angle: Option<u8>,
     previous: u8,
@@ -97,13 +105,27 @@ struct History {
 
 struct Page {
     trees: Vec<Instance>,
+    prepared: Vec<Placement>,
     history: Vec<History>,
 }
 
 impl Page {
+    fn load(&mut self, archive: &mut Archive, id: usize, bytes: &mut Vec<u8>) -> io::Result<()> {
+        archive.load(id, bytes, &mut self.trees)?;
+        self.prepared.clear();
+        for &tree in &self.trees {
+            self.prepared.push(Placement::new(
+                tree,
+                archive.prototypes()[tree.prototype as usize],
+            )?);
+        }
+        self.history.fill(History::default());
+        Ok(())
+    }
     fn new(n: usize) -> Self {
         Self {
             trees: Vec::with_capacity(n),
+            prepared: Vec::with_capacity(n),
             history: vec![History::default(); n],
         }
     }
@@ -131,12 +153,15 @@ pub struct Forest {
     worker: Option<Worker>,
     nodes: Vec<Node>,
     prototypes: Vec<Prototype>,
+    required: Vec<bool>,
     states: Vec<State>,
     free: Vec<Page>,
+    resident: Vec<usize>,
     priority: BinaryHeap<(u32, usize)>,
     order: Vec<usize>,
     active: Vec<Active>,
     per_frame: StreamCost,
+    draw_limit: usize,
     stats: Stats,
     _memory: StreamReservation,
     previous: Option<Vec3>,
@@ -151,23 +176,46 @@ impl Forest {
         Self::with_budget(archive, Budget::default())
     }
 
-    pub fn with_budget(mut archive: Archive, budget: Budget) -> io::Result<Self> {
+    pub fn with_budget(archive: Archive, budget: Budget) -> io::Result<Self> {
+        Self::prepare_at(archive, budget, None)
+    }
+
+    /// Supply the first camera at a loading boundary to synchronously warm
+    /// its chosen frontier. Without a camera, large worlds start at the
+    /// root and refine asynchronously. Small worlds always load in full.
+    pub fn prepare_at(
+        mut archive: Archive,
+        budget: Budget,
+        first: Option<View>,
+    ) -> io::Result<Self> {
         let root = archive.root();
         let n = root + 1;
         let records = archive.max_count();
         let mut slots = n.min(budget.pages.limit).min(budget.pages.peak_limit);
         // The directory is shared by the control thread and the reader.
         // GPU bytes are the logical 96-byte transform stream, including
-        // two parts at both adjacent levels plus one optional shadow owner.
+        // all parts at adjacent levels and one optional shadow owner per
+        // in-flight frame. An importer may have many more than two parts.
+        if budget.max_parts == 0 || budget.frame_copies == 0 {
+            return Err(invalid("empty forest draw budget"));
+        }
+        let draw_limit = budget
+            .max_parts
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| invalid("forest draw limit"))?;
         let fixed = n * (2 * size_of::<Node>() + size_of::<State>())
-            + 2 * size_of_val(archive.prototypes())
+            + 2 * (size_of_val(archive.prototypes()) + size_of_val(archive.required()))
             + records * STRIDE;
-        let cpu = records * (size_of::<Instance>() + size_of::<History>())
+        let cpu = records * (size_of::<Instance>() + size_of::<Placement>() + size_of::<History>())
             + size_of::<Page>()
             + size_of::<Active>()
-            + size_of::<usize>()
+            + 2 * size_of::<usize>()
             + size_of::<(u32, usize)>();
-        let gpu = records * 96 * 5;
+        let gpu = (records * 96)
+            .checked_mul(draw_limit)
+            .and_then(|n| n.checked_mul(budget.frame_copies))
+            .ok_or_else(|| invalid("forest frame reservation"))?;
         let usage = budget.pool.usage();
         let available = usage.limit.cpu_bytes - usage.reserved.cpu_bytes;
         slots = slots.min((available.saturating_sub(fixed as u64) / cpu as u64) as usize);
@@ -196,53 +244,55 @@ impl Forest {
             Ok::<_, std::collections::TryReserveError>(())
         })
         .map_err(io::Error::other)?;
-        let mut states: Vec<_> = (0..n).map(|_| State::default()).collect();
-        let mut bytes = Vec::with_capacity(records * STRIDE);
-        let mut stats = Stats {
-            slots,
-            ..Stats::default()
-        };
-        let mut load = |id: usize| -> io::Result<()> {
-            let mut page = free.pop().unwrap();
-            if let Err(err) = archive.load(id, &mut bytes, &mut page.trees) {
-                free.push(page);
-                return Err(err);
-            }
-            stats.resident += 1;
-            stats.bytes_read += bytes.len() as u64;
-            states[id].page = Some(page);
-            Ok(())
-        };
-        load(root)?;
-        if slots == n {
-            for id in 0..root {
-                // A damaged optional page can still fall back to its parent.
-                if load(id).is_err() {
-                    stats.failures += 1;
-                }
-            }
-        }
-        let nodes = archive.nodes().to_vec();
-        let prototypes = archive.prototypes().to_vec();
-        let worker = if stats.resident == n {
-            None
-        } else {
-            Some(Worker::new(archive, bytes, slots.min(8))?)
-        };
-        Ok(Self {
-            worker,
-            nodes,
-            prototypes,
-            states,
+        let mut result = Self {
+            worker: None,
+            nodes: archive.nodes().to_vec(),
+            prototypes: archive.prototypes().to_vec(),
+            required: archive.required().to_vec(),
+            states: (0..n).map(|_| State::default()).collect(),
             free,
+            resident: Vec::with_capacity(slots),
+            stats: Stats {
+                slots,
+                ..Stats::default()
+            },
             priority: BinaryHeap::with_capacity(slots),
             order: Vec::with_capacity(slots),
             active: Vec::with_capacity(slots),
             per_frame: budget.per_frame,
-            stats,
+            draw_limit,
             _memory: memory,
             previous: None,
-        })
+        };
+        if slots == n {
+            result.order.push(root);
+            result.order.extend(0..root);
+        } else if let Some(first) = first {
+            result.plan(first);
+        } else {
+            result.order.push(root);
+        }
+        let mut bytes = Vec::with_capacity(records * STRIDE);
+        for &id in &result.order {
+            let mut page = result.free.pop().unwrap();
+            if let Err(err) = page.load(&mut archive, id, &mut bytes) {
+                if id == root {
+                    return Err(err);
+                }
+                // A damaged optional page can still fall back to its parent.
+                result.free.push(page);
+                result.stats.failures += 1;
+                continue;
+            }
+            result.resident.push(id);
+            result.stats.resident += 1;
+            result.stats.bytes_read += bytes.len() as u64;
+            result.states[id].page = Some(page);
+        }
+        if result.stats.resident != n {
+            result.worker = Some(Worker::new(archive, bytes, slots.min(8))?);
+        }
+        Ok(result)
     }
 
     pub fn stats(&self) -> Stats {
@@ -258,11 +308,66 @@ impl Forest {
         &self.prototypes
     }
 
+    /// Check the full forest, including non-resident pages, at registration
+    /// or publication. A missing or stale model must fail before the first
+    /// update can replace a parent with an undrawable child.
+    pub fn check_models<'a>(
+        &self,
+        mut get: impl FnMut(usize) -> Option<(Prototype, &'a Model)>,
+    ) -> io::Result<()> {
+        for (index, &required) in self.required.iter().enumerate() {
+            if required {
+                let (prototype, model) =
+                    get(index).ok_or_else(|| invalid("missing forest model"))?;
+                if prototype != self.prototypes[index] {
+                    return Err(invalid("stale forest prototype, re-cook the world"));
+                }
+                if model
+                    .levels
+                    .iter()
+                    .any(|p| p.is_empty() || p.len() > self.draw_limit / 2)
+                {
+                    return Err(invalid(
+                        "invalid forest model or insufficient part capacity",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Maximum number of input instances (before LOD and part expansion).
     /// Parent and child both count during a transition.
     pub fn instance_capacity(&self) -> usize {
         (self.population() * 2)
             .min(self.stats.slots * self.nodes.iter().map(Node::count).max().unwrap())
+    }
+
+    /// Upper bound for the standard Model emitter. At a hierarchy edge one
+    /// side is always a single card. Only one side may add a shadow object.
+    pub fn object_capacity(&self) -> usize {
+        self.population().min(self.instance_capacity()) * self.draw_limit
+    }
+
+    /// Inspect the active hierarchy before camera and light clipping.
+    /// Return coverage in 255ths of a tree and the population assigned
+    /// to shadow owners. This diagnostic is independent of the draw path.
+    pub fn coverage(&self) -> (u64, u64) {
+        let mut coverage = 0;
+        let mut owners = 0;
+        for entry in &self.active {
+            let n = u64::from(self.nodes[entry.index].population);
+            let amount = match entry.mix {
+                Some((fine, true)) => 255 - fine,
+                Some((fine, false)) => fine,
+                None => 255,
+            };
+            coverage += u64::from(amount) * n;
+            if amount >= 128 {
+                owners += n;
+            }
+        }
+        (coverage, owners)
     }
 
     fn consider(&mut self, i: usize, view: View, prediction: Vec3) {
@@ -274,35 +379,50 @@ impl Forest {
             return;
         }
         let offset = Vec3::from(node.center) - view.eye;
-        let depth = (offset - prediction).length() - node.radius;
+        // Project against the whole swept segment. A fast camera still
+        // needs detail at its current location as well as ahead.
+        let along = (offset.dot(prediction) / prediction.dot(prediction).max(1e-6)).clamp(0., 1.);
+        let depth = (offset - prediction * along).length() - node.radius;
         let error = node.error * view.focal_pixels / (depth.max(0.01) * view.tolerance);
         // Never let a camera inside the group's conservative bounds see
         // only its proxy when there is room for the next complete level.
         if depth <= 0. || error > if state.phase > 0 { 0.88 } else { 1.12 } {
-            let visible = offset.dot(view.forward) + node.radius > 0.;
-            let priority = error * if visible { 1. } else { 0.125 };
+            let facing = offset.dot(view.forward) / offset.length().max(0.01);
+            let priority =
+                error * (facing + 0.4).clamp(0.125, 1.) * if state.phase > 0 { 1.15 } else { 1. };
             self.priority.push((priority.to_bits(), i));
         }
     }
 
     fn plan(&mut self, view: View) {
         let movement = view.eye - self.previous.unwrap_or(view.eye);
-        let prediction = if movement.length() < 2. {
-            movement * 6.
+        // A full transition plus the worker latency. Ignore discontinuities.
+        let prediction = if movement.length() < 8. {
+            movement * (f32::from(STEPS) + 6.)
         } else {
             Vec3::ZERO
         };
-        for state in &mut self.states {
-            state.wanted = false;
-            state.split = false;
-            state.visible = false;
+        for &i in &self.order {
+            self.states[i].wanted = false;
+            self.states[i].split = false;
+        }
+        for a in &self.active {
+            self.states[a.index].visible = false;
         }
         self.order.clear();
         self.priority.clear();
         self.consider(self.nodes.len() - 1, view, prediction);
+        // Retiring pages continue occupying slots through the last dither
+        // step. Keep spare slots for arrivals rather than serialising I/O
+        // behind eviction. Small budgets still fit one whole sibling set.
+        let target = if self.stats.slots < self.nodes.len() {
+            self.stats.slots - self.stats.slots.saturating_sub(5) / 4
+        } else {
+            self.stats.slots
+        };
         while let Some((_, i)) = self.priority.pop() {
             let children = self.nodes[i].children;
-            if self.order.len() + children.iter().flatten().count() > self.stats.slots {
+            if self.order.len() + children.iter().flatten().count() > target {
                 continue;
             }
             self.states[i].split = true;

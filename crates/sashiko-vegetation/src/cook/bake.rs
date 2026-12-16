@@ -33,6 +33,10 @@ impl Canopy {
     pub const SIDE: usize = TILE * 3;
     pub const MIPS: usize = 5;
 
+    pub fn height(&self) -> f32 {
+        self.size[1] / GUTTER
+    }
+
     pub fn map_bytes() -> usize {
         (0..Self::MIPS).map(|i| (Self::SIDE >> i).pow(2) * 4).sum()
     }
@@ -62,6 +66,29 @@ impl Canopy {
         }
         let angle = direction.x().atan2(direction.z());
         (angle / std::f32::consts::FRAC_PI_4).round() as i32 as usize & 7
+    }
+
+    /// Compact crown group for a broad proxy. Keep the tallest crown and
+    /// the lowest root, fill the sides with smaller crowns, and leave
+    /// neighbouring exposures at different depths to avoid coplanar ties.
+    pub fn stand(view: usize) -> Mesh {
+        assert!(view < VIEW_COUNT);
+        let mut mesh = Mesh::default();
+        let [right, up, front] = axes(view);
+        for (x, y, size, height, depth) in [
+            (-0.31, -0.26, 0.38, 0.92, -0.08),
+            (0.02, 0.28, 0.44, 0.83, 0.04),
+            (0.30, -0.23, 0.40, 0.96, -0.02),
+            (-0.09, -0.05, 0.46, 1., 0.09),
+        ] {
+            let offset = if view == 8 {
+                right * x + up * y
+            } else {
+                right * x + up * ((height - 1.) * 0.5) + front * depth
+            };
+            grid(&mut mesh, view, [1, 1], offset, [size, height], |_, _| 0.);
+        }
+        mesh
     }
 
     /// Unit quad shared by all tree prototypes. Position using the centre
@@ -290,6 +317,26 @@ fn render(parts: &[Part], view: usize, center: Vec3, [w, h]: [f32; 2]) -> Vec<Pi
     filter(&pixels, SIDE)
 }
 
+// A horizontal sheet through the centre of a narrow crown is visible as a
+// shelf in profile. Drape the cap over the actual top silhouette instead.
+// Extrapolate depth across transparent texels from the nearest occupied
+// neighbourhood so that triangles on the rim never drop to the foot.
+fn crown_depth(depth: &[Pixel], u: f32, v: f32) -> f32 {
+    let x = u * 8. - 0.5;
+    let y = v * 8. - 0.5;
+    let distance = |i: usize| (x - (i % 8) as f32).powi(2) + (y - (i / 8) as f32).powi(2);
+    let covered = || depth.iter().enumerate().filter(|(_, p)| p.alpha > 0.);
+    let radius = covered().map(|(i, _)| distance(i)).fold(64., f32::min) + 2.;
+    let mut weight = 0.;
+    let mut value = 0.;
+    for (i, p) in covered() {
+        let w = (radius - distance(i)).max(0.) * p.alpha;
+        value += w * p.depth;
+        weight += w;
+    }
+    if weight > 0. { value / weight } else { 0.5 }
+}
+
 pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
     let points = || {
         parts
@@ -329,11 +376,18 @@ pub(super) fn bake(parts: &[Part]) -> Result<Canopy, Error> {
             for i in 0..4 {
                 depth = filter(&depth, TILE >> i);
             }
-            let cells = if view == 8 { [2, 4] } else { [6, 10] };
-            grid(&mut result.relief, view, cells, center, size, |u, v| {
+            let cells = if view == 8 { [8, 8] } else { [4, 8] };
+            // Leave the skyline to the side projections. The top sheet
+            // fills the centre for elevated views, inside their outline.
+            let extent = if view == 8 {
+                [size[0] * 0.78, size[1]]
+            } else {
+                size
+            };
+            grid(&mut result.relief, view, cells, center, extent, |u, v| {
                 let p = depth[(v * 7.).round() as usize * 8 + (u * 7.).round() as usize];
                 if view == 8 {
-                    (p.depth.max(0.5) - 0.5) * size[1] * 0.7
+                    (crown_depth(&depth, u, v) - 0.5) * size[1]
                 } else if p.alpha > 0. {
                     (p.depth - 0.5) * size[0] * 0.32
                 } else {

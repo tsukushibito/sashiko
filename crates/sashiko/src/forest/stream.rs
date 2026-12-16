@@ -29,19 +29,31 @@ impl Worker {
     pub(super) fn new(mut archive: Archive, mut bytes: Vec<u8>, limit: usize) -> io::Result<Self> {
         let (tx, inbox) = mpsc::sync_channel::<Job>(limit);
         let (send, rx) = mpsc::sync_channel(limit);
+        let started = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let ready = started.clone();
         let thread = thread::Builder::new()
             .name("forest pages".into())
             .spawn(move || {
-                while let Ok(mut job) = inbox.recv() {
-                    job.valid = archive
-                        .load(job.index, &mut bytes, &mut job.page.trees)
-                        .is_ok();
-                    job.page.history.fill(History::default());
-                    if send.send(job).is_err() {
+                ready.wait();
+                loop {
+                    // A blocking channel receive can grow its waiter list
+                    // on the first idle frame. Use the thread's own wake
+                    // token even when jobs arrive just before parking.
+                    let mut job = match inbox.try_recv() {
+                        Ok(job) => job,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            thread::park();
+                            continue;
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => break,
+                    };
+                    job.valid = job.page.load(&mut archive, job.index, &mut bytes).is_ok();
+                    if send.try_send(job).is_err() {
                         break;
                     }
                 }
             })?;
+        started.wait();
         Ok(Self {
             tx: Some(tx),
             rx,
@@ -57,6 +69,7 @@ impl Drop for Worker {
         // reply can fit even when the caller no longer drains the inbox.
         self.tx.take();
         if let Some(handle) = self.thread.take() {
+            handle.thread().unpark();
             let _ = handle.join();
         }
     }
@@ -79,6 +92,7 @@ impl Forest {
                 self.stats.cancelled += 1;
                 self.free.push(job.page);
             } else {
+                self.resident.push(job.index);
                 state.page = Some(job.page);
                 self.stats.resident += 1;
             }
@@ -95,9 +109,12 @@ impl Forest {
             }
             let n = self.nodes[index].count() as u64;
             let cost = StreamCost {
-                cpu_bytes: n * (size_of::<History>() + size_of::<super::Instance>()) as u64,
-                gpu_bytes: n * 96 * 5,
-                upload_bytes: n * 96 * 5,
+                cpu_bytes: n
+                    * (size_of::<History>()
+                        + size_of::<super::Placement>()
+                        + size_of::<super::Instance>()) as u64,
+                gpu_bytes: n * 96 * self.draw_limit as u64,
+                upload_bytes: n * 96 * self.draw_limit as u64,
                 io_bytes: n * STRIDE as u64,
                 cpu_micros: 20 + n * 2,
             };
@@ -112,6 +129,7 @@ impl Forest {
             };
             match worker.tx.as_ref().unwrap().try_send(job) {
                 Ok(()) => {
+                    worker.thread.as_ref().unwrap().thread().unpark();
                     state.pending = true;
                     self.stats.requests += 1;
                     self.stats.pending += 1;
@@ -130,7 +148,8 @@ impl Forest {
         if self.worker.is_none() {
             return;
         }
-        for state in &mut self.states {
+        self.resident.retain(|&i| {
+            let state = &mut self.states[i];
             if !state.wanted
                 && !state.visible
                 && state.phase == 0
@@ -138,7 +157,9 @@ impl Forest {
             {
                 self.free.push(page);
                 self.stats.resident -= 1;
+                return false;
             }
-        }
+            true
+        });
     }
 }

@@ -36,3 +36,41 @@ pub fn tree_materials(texture: impl Fn(TreeMap) -> MaterialTexture) -> [PbrParam
 pub fn foliage_material([base, detail]: [MaterialTexture; 2]) -> PbrParams {
     PbrParams::leaf_cluster(base, detail, ALPHA_CUTOFF as f32)
 }
+
+impl crate::cook::Canopy {
+    /// Per-view atlas mips end before neighbouring tiles could bleed.
+    pub fn descriptions() -> [ImageDesc; 2] {
+        let w = Self::SIDE as u32;
+        [ImageDesc::rgba8_srgb(w, w), ImageDesc::rgba8(w, w)].map(|mut d| {
+            d.mip_levels = Self::MIPS as u32;
+            d
+        })
+    }
+
+    pub fn material([base, normal]: [MaterialTexture; 2]) -> PbrParams {
+        let mut p = PbrParams::color([1.; 4]);
+        p.textures.base_color = Some(base);
+        p.textures.normal = Some(normal);
+        p.factors.double_sided = true;
+        p.factors.roughness = 0.84;
+        p.factors.normal_scale = 0.75;
+        p.factors.alpha_mode = sashiko_renderer::material::AlphaMode::Mask;
+        p.factors.alpha_cutoff = ALPHA_CUTOFF as f32;
+        p
+    }
+}
+
+impl crate::Mesh {
+    /// The same checked tangent frames feed the preview and runtime renderer.
+    pub fn render_mesh(
+        &self,
+    ) -> sashiko_renderer::PipelineResult<sashiko_renderer::mesh::MeshData> {
+        use sashiko_renderer::{mesh::MeshData, pbr::PbrVertex};
+        let vertices = self
+            .vertices
+            .iter()
+            .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(MeshData::pbr(&vertices, &self.indices)?)
+    }
+}

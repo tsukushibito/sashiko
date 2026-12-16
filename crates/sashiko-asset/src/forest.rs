@@ -137,11 +137,15 @@ impl Node {
 struct Directory {
     revision: Digest,
     prototypes: Vec<Prototype>,
+    required: Vec<bool>,
     nodes: Vec<Node>,
 }
 
 impl Directory {
     fn validate(&mut self, mut offset: u64, length: u64) -> io::Result<()> {
+        if self.required.len() != self.prototypes.len() {
+            return Err(invalid("forest prototype usage"));
+        }
         for p in &self.prototypes {
             p.validate()?;
         }
@@ -207,7 +211,12 @@ impl Archive {
     pub fn from_bytes(bytes: Vec<u8>, revision: Digest) -> io::Result<Self> {
         Self::read(Cursor::new(bytes), revision)
     }
-    fn read(mut input: impl Source + 'static, revision: Digest) -> io::Result<Self> {
+    /// Open an immutable, seekable stream, for example a bounded view of
+    /// an entry in a package. The forest worker owns the stream thereafter.
+    pub fn read(
+        mut input: impl Read + Seek + Send + 'static,
+        revision: Digest,
+    ) -> io::Result<Self> {
         let length = input.seek(SeekFrom::End(0))?;
         input.rewind()?;
         let mut header = [0u8; 40];
@@ -236,6 +245,10 @@ impl Archive {
     }
     pub fn prototypes(&self) -> &[Prototype] {
         &self.directory.prototypes
+    }
+    /// A true entry needs a registered model, including for pages not yet read.
+    pub fn required(&self) -> &[bool] {
+        &self.directory.required
     }
     pub fn root(&self) -> usize {
         self.nodes().len() - 1
@@ -274,6 +287,9 @@ impl Archive {
         let mut count = 0u64;
         for record in buffer.as_chunks::<STRIDE>().0 {
             let tree = Instance::decode(record, self.prototypes().len())?;
+            if !self.directory.required[tree.prototype as usize] {
+                return Err(invalid("undeclared forest prototype"));
+            }
             count += u64::from(tree.members);
             out.push(tree);
         }

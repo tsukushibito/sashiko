@@ -61,6 +61,23 @@ pub(super) fn simplify(source: &Arc<Mesh>, target: usize) -> Arc<Mesh> {
                     continue;
                 }
                 let incident = &links[index];
+                // A detached two-triangle card is a UV rectangle. Collapsing
+                // one side cuts its silhouette and texture coverage in half.
+                if count == 1 && incident.len() <= 2 && links[to as usize].len() <= 2 {
+                    let first = incident[0];
+                    let adjacent = faces[first]
+                        .iter()
+                        .flat_map(|&v| &links[v as usize])
+                        .find(|&&face| face != first);
+                    if adjacent.is_none_or(|&second| {
+                        faces[first]
+                            .iter()
+                            .chain(&faces[second])
+                            .all(|&v| links[v as usize].iter().all(|&f| f == first || f == second))
+                    }) {
+                        continue;
+                    }
+                }
                 let delta = position(to) - position(from);
                 let mut cost = delta.dot(delta) * 0.01;
                 let mut legal = true;

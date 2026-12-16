@@ -44,6 +44,14 @@ fn static_chain_preserves_material_and_roundtrips_deterministically() {
     assert_eq!(Canopy::view(Vec3::Z), 0);
     for view in 0..VIEW_COUNT {
         assert_eq!(Canopy::impostor(view).indices.len(), 6);
+        let stand = Canopy::stand(view);
+        assert_eq!(stand.indices.len(), 24);
+        assert!(
+            stand
+                .vertices
+                .iter()
+                .all(|v| v.position.y().abs() <= 0.5001)
+        );
     }
 }
 

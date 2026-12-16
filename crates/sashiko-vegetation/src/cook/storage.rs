@@ -107,7 +107,7 @@ impl Canopy {
         let color = input.take(Self::map_bytes())?.to_vec();
         let normal_depth = input.take(Self::map_bytes())?.to_vec();
         let relief = input.mesh()?;
-        if !input.0.is_empty() || relief.indices.len() != 256 * 3 || relief.vertices.len() != 169 {
+        if !input.0.is_empty() || relief.indices.len() != 256 * 3 || relief.vertices.len() != 171 {
             return Err(INVALID);
         }
         Ok(Self {

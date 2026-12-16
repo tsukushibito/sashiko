@@ -10,6 +10,7 @@ pub enum Level {
     Mesh(usize),
     Relief,
     Impostor(usize),
+    Stand(usize),
 }
 
 impl Level {
@@ -18,6 +19,7 @@ impl Level {
             Self::Mesh(i) => i,
             Self::Relief => 3,
             Self::Impostor(_) => 4,
+            Self::Stand(_) => 5,
         }
     }
 }
@@ -26,8 +28,9 @@ impl Level {
 pub enum Visibility {
     Hidden,
     Camera,
-    /// Also include casters behind the eye which can affect receivers.
     Caster,
+    /// Outside the camera frustum but contributes to visible shadows.
+    ShadowOnly,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,6 +39,7 @@ pub struct Draw {
     pub level: Level,
     pub transform: Transform,
     pub casts_shadow: bool,
+    pub camera_visible: bool,
     base: Transform,
 }
 
@@ -45,6 +49,7 @@ pub struct Model {
     pub levels: [Vec<RenderObject>; 3],
     pub relief: RenderObject,
     pub views: [RenderObject; 9],
+    pub stands: [RenderObject; 9],
     /// Optional shadow-only shape, and the first LOD for which to use it.
     pub shadow: Option<(RenderObject, usize)>,
 }
@@ -57,6 +62,7 @@ impl Model {
             .copied()
             .chain([self.relief])
             .chain(self.views)
+            .chain(self.stands)
             .chain(self.shadow.map(|(o, _)| o))
     }
 
@@ -70,9 +76,14 @@ impl Model {
             Level::Mesh(i) => self.levels[i].as_slice(),
             Level::Relief => std::slice::from_ref(&self.relief),
             Level::Impostor(i) => std::slice::from_ref(&self.views[i]),
+            Level::Stand(i) => std::slice::from_ref(&self.stands[i]),
         };
         for part in parts {
+            if !draw.camera_visible && (shadow.is_some() || !draw.casts_shadow) {
+                continue;
+            }
             let mut object = part.with_transform(draw.transform);
+            object.camera_visible = draw.camera_visible;
             object.casts_shadow = draw.casts_shadow && shadow.is_none();
             out.push(object);
         }
@@ -85,14 +96,49 @@ impl Model {
     }
 }
 
-fn pose([x, y, z]: [f32; 3], [a, b, d]: [f32; 3], yaw: f32) -> Transform {
-    let (s, c) = yaw.sin_cos();
+fn pose(
+    [x, y, z]: [f32; 3],
+    [a, b, d]: [f32; 3],
+    (s, c): (f32, f32),
+) -> std::io::Result<Transform> {
     Transform::new([
         [a * c, 0., -d * s, x],
         [0., b, 0., y],
         [a * s, 0., d * c, z],
     ])
-    .expect("validated forest transform")
+    .map_err(|_| super::invalid("invalid forest transform"))
+}
+
+/// Immutable, checked transforms are prepared once on the page reader.
+/// Visibility may use the exact world-space envelope without rotating again.
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub instance: Instance,
+    pub center: Vec3,
+    pub size: [f32; 2],
+    rotation: (f32, f32),
+    base: Transform,
+    card: Transform,
+}
+
+impl Placement {
+    pub fn new(instance: Instance, prototype: Prototype) -> std::io::Result<Self> {
+        let rotation = instance.yaw.sin_cos();
+        let (center, [w, h]) = instance.crown(prototype);
+        Ok(Self {
+            instance,
+            center: center.into(),
+            size: [w, h],
+            rotation,
+            base: pose(instance.root, instance.scale, rotation)?,
+            card: pose(center, [w, h, w], rotation)?,
+        })
+    }
+
+    pub fn radius(&self) -> f32 {
+        let [w, h] = self.size;
+        0.5 * (2. * w * w + h * h).sqrt()
+    }
 }
 
 impl View {
@@ -108,7 +154,7 @@ impl View {
         let depth = delta.dot(self.forward).max(delta.length() * 0.75);
         LodSelection::select(
             history,
-            [0.002, 0.006, 0.015, 0.037].map(|e| height * e),
+            [0.0009, 0.0022, 0.005, 0.011].map(|e| height * e),
             self.focal_pixels,
             depth,
             self.tolerance,
@@ -116,47 +162,110 @@ impl View {
     }
 }
 
-struct Sample {
-    tree: Instance,
-    prototype: Prototype,
+/// Manual inspection or the same automatic selection as a whole forest.
+#[derive(Clone, Copy, Default)]
+pub enum Detail {
+    #[default]
+    Auto,
+    Full,
+    Medium,
+    Low,
+    Relief,
+    Impostor,
+}
+
+impl History {
+    /// Inspect an isolated cooked prototype without constructing an archive.
+    /// Retain one history per tree and camera, as in a forest page.
+    pub fn single(
+        &mut self,
+        placement: &Placement,
+        view: View,
+        detail: Detail,
+        mut emit: impl FnMut(Draw),
+    ) {
+        Sample {
+            placement,
+            view,
+            proxy: false,
+            visibility: Visibility::Caster,
+            mix: None,
+        }
+        .emit(self, detail, &mut emit);
+    }
+}
+
+struct Sample<'a> {
+    placement: &'a Placement,
     view: View,
     proxy: bool,
-    caster: bool,
+    visibility: Visibility,
     mix: Option<(u8, bool)>,
 }
 
-impl Sample {
-    fn emit(self, state: &mut History, emit: &mut impl FnMut(Draw)) {
+impl Sample<'_> {
+    fn emit(self, state: &mut History, detail: Detail, emit: &mut impl FnMut(Draw)) {
         let Self {
-            tree,
-            prototype,
+            placement,
             view,
             proxy,
-            caster,
+            visibility,
             mix,
         } = self;
-        let (center, [w, h]) = tree.crown(prototype);
-        let base = pose(tree.root, tree.scale, tree.yaw);
+        let Placement {
+            instance: tree,
+            center,
+            size: [w, h],
+            base,
+            card: billboard,
+            rotation: (s, c),
+        } = *placement;
         let view_id = || {
-            let ray = view.eye - Vec3::from(center);
-            let (s, c) = tree.yaw.sin_cos();
+            let ray = view.eye - center;
             Canopy::view(Vec3::new(
                 c * ray.x() + s * ray.z(),
                 ray.y(),
                 -s * ray.x() + c * ray.z(),
             ))
         };
-        let billboard = || pose(center, [w, h, w], tree.yaw);
-        let mut output = |level, transform, owns| {
+        let card = |i| {
+            if tree.members >= 4 && w > 0.6 * h {
+                Level::Stand(i)
+            } else {
+                Level::Impostor(i)
+            }
+        };
+        let mut output = |level, transform, owns: bool| {
+            if visibility == Visibility::ShadowOnly && !owns {
+                return;
+            }
             emit(Draw {
                 instance: tree,
                 level,
                 base,
                 transform,
-                casts_shadow: caster && owns,
+                casts_shadow: visibility != Visibility::Camera && owns,
+                camera_visible: visibility != Visibility::ShadowOnly,
             })
         };
-        let selection = view.select(&mut state.lod, center.into(), h);
+        let manual = match detail {
+            Detail::Full => Some((Level::Mesh(0), base)),
+            Detail::Medium => Some((Level::Mesh(1), base)),
+            Detail::Low => Some((Level::Mesh(2), base)),
+            Detail::Relief => Some((Level::Relief, base)),
+            Detail::Impostor => Some((card(view_id()), billboard)),
+            Detail::Auto => None,
+        };
+        if let Some((level, transform)) = manual {
+            *state = History::default();
+            output(level, transform, true);
+            return;
+        }
+        let selection = if proxy {
+            LodSelection::FINEST
+        } else {
+            view.select(&mut state.lod, center, h)
+        };
         if let Some((threshold, coarse)) = mix {
             // A hierarchy edge owns the dither distribution until its fade
             // finishes. Never multiply two independent coverage thresholds.
@@ -172,7 +281,7 @@ impl Sample {
             let (level, transform) = match best {
                 0..=2 => (Level::Mesh(best), base),
                 3 => (Level::Relief, base),
-                _ => (Level::Impostor(view_id()), billboard()),
+                _ => (card(view_id()), billboard),
             };
             output(
                 level,
@@ -191,7 +300,7 @@ impl Sample {
                     let (level, transform) = match layer.level {
                         0..=2 => (Level::Mesh(layer.level), base),
                         3 => (Level::Relief, base),
-                        _ => (Level::Impostor(view_id()), billboard()),
+                        _ => (card(view_id()), billboard),
                     };
                     output(level, layer.transform(transform), layer.casts_shadow);
                 }
@@ -205,14 +314,14 @@ impl Sample {
             state.angle = Some(angle);
             state.blend = STEPS;
         }
-        let transform = billboard();
-        let level = Level::Impostor(state.angle.unwrap() as usize);
+        let transform = billboard;
+        let level = card(state.angle.unwrap() as usize);
         if state.blend > 0 {
             state.blend -= 1;
             let fine = 255 - state.blend * 17;
             if state.blend > 0 {
                 output(
-                    Level::Impostor(state.previous as usize),
+                    card(state.previous as usize),
                     transform.with_lod_coverage(fine, true),
                     fine < 128,
                 );
@@ -230,26 +339,25 @@ impl Forest {
     pub fn draw(
         &mut self,
         view: View,
-        mut visibility: impl FnMut(&Instance) -> Visibility,
+        mut visibility: impl FnMut(&Placement) -> Visibility,
         mut emit: impl FnMut(Draw),
     ) {
         for active in &self.active {
             let page = self.states[active.index].page.as_mut().unwrap();
             let proxy = !self.nodes[active.index].is_leaf();
-            for (&tree, state) in page.trees.iter().zip(&mut page.history) {
-                let contribution = visibility(&tree);
+            for (placement, state) in page.prepared.iter().zip(&mut page.history) {
+                let contribution = visibility(placement);
                 if contribution == Visibility::Hidden {
                     continue;
                 }
                 Sample {
-                    tree,
-                    prototype: self.prototypes[tree.prototype as usize],
+                    placement,
                     view,
                     proxy,
-                    caster: contribution == Visibility::Caster,
+                    visibility: contribution,
                     mix: active.mix,
                 }
-                .emit(state, &mut emit);
+                .emit(state, Detail::Auto, &mut emit);
             }
         }
     }
