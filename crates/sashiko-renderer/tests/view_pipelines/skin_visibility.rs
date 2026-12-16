@@ -1,10 +1,13 @@
 //! Standard camera and shadow consumers select resident mesh LODs independently.
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams},
     mesh::{JointWeights, MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, ShadowSettings, Sun, Transform},
     pipeline::*,
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
 };
 use sashiko_renderer_core::runtime::RuntimeConfig;
 use std::time::Duration;

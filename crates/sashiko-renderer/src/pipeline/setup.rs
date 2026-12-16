@@ -4,6 +4,7 @@ use crate::{
     material::{MaterialCheckpoint, MaterialHandle, MaterialInstance, Materials},
     mesh::{MeshCheckpoint, MeshHandle, Meshes},
     passes::output::OutputPrograms,
+    scene::IndirectShadowSource,
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -73,12 +74,24 @@ impl<'a> SceneAssets<'a> {
         self.streaming_slots = count;
     }
 
+    pub(crate) fn reserve_poses(&self, preparation: &mut Preparation) -> Result<(), GraphError> {
+        self.meshes.reserve_poses(
+            preparation,
+            self.objects
+                .iter()
+                .filter_map(|o| o.pose.map(|pose| (o.mesh, pose))),
+        )
+    }
+
     pub(crate) fn shadow_count(&self) -> Result<usize, GraphError> {
-        self.objects.iter().try_fold(0usize, |count, object| {
-            count
-                .checked_add(self.meshes.shadow_count(object)?)
-                .ok_or_else(|| GraphError::invalid_input("indirect shadow count overflow"))
-        })
+        self.objects
+            .iter()
+            .filter_map(RenderObject::shadow_source)
+            .try_fold(0usize, |count, (mesh, _)| {
+                count
+                    .checked_add(self.meshes.shadow_count(mesh)?)
+                    .ok_or_else(|| GraphError::invalid_input("indirect shadow count overflow"))
+            })
     }
     /// Include every possible LOD, reserving draws for the largest single LOD.
     pub fn add_model(&mut self, model: &crate::model::ModelInstance) {
@@ -507,9 +520,7 @@ impl RendererSetup {
         assets
             .meshes
             .reserve_selection(&mut preparation, meshes.iter().copied())?;
-        assets
-            .meshes
-            .reserve_poses(&mut preparation, &assets.objects)?;
+        assets.reserve_poses(&mut preparation)?;
         preparation.add_requirements(
             GraphRequirements {
                 resources: uniforms,

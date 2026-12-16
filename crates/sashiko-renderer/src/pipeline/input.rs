@@ -1,17 +1,7 @@
 use super::{DefaultViews, LocalLight, MaterialHandle, PreparedView, Transform};
+use crate::mesh::Mesh;
 use sashiko_renderer_core::graph::{BufferHandle, GraphError};
 
-/// A graph-local indexed mesh range. Vertex records must match the material's program.
-#[derive(Clone, Copy, Debug)]
-pub struct Mesh {
-    /// Bounds of this indexed range in the same space as its vertices.
-    pub bounds: super::Bounds,
-    pub vertex_stride: u32,
-    pub vertices: BufferHandle,
-    pub indices: BufferHandle,
-    pub first_index: u32,
-    pub index_count: u32,
-}
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
     pub character: crate::material::CharacterControls,

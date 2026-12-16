@@ -17,9 +17,9 @@ use crate::{
         },
         runtime::{ExecutionError, FrameCompletion},
     },
+    mesh::Mesh,
     passes::{pbr::SHADOW, virtual_shadow::camera_matrix},
     pbr::{Transform, ViewInput},
-    pipeline::Mesh,
     shader_assets::{self, ShaderFormat},
 };
 

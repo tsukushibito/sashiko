@@ -124,8 +124,8 @@ fn compose(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let resources = [ICON, PANEL, SCENE, DEPTH].map(|desc| ResourceClass::Image { desc, count: 1 });
     let buffers = [VERTICES, INDICES, OFFSET].map(|desc| ResourceClass::Buffer { desc, count: 1 });
-    let camera = sashiko_renderer::pipeline::CameraView {
-        id: sashiko_renderer::pipeline::ViewId(1),
+    let camera = sashiko_renderer::view::CameraView {
+        id: sashiko_renderer::view::ViewId(1),
         extent: [10, 4],
         camera: sashiko_renderer::pbr::ViewInput::new(
             sashiko_renderer::unlit_forward::IDENTITY,

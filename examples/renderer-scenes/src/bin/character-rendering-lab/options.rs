@@ -1,9 +1,10 @@
 //! Capture, replay and fixed-workload measurement options.
 use super::{Shot, Variant, capture};
 use sashiko_renderer::{
+    PipelineResult,
     core::runtime::RuntimeConfig,
     pbr::{LocalLight, PointLight},
-    pipeline::{PipelineResult, Technique},
+    pipeline::Technique,
 };
 use std::path::PathBuf;
 

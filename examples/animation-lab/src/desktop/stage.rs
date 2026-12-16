@@ -12,7 +12,8 @@ use sashiko_renderer::{
     material::{Materials, PbrParams},
     mesh::{MeshData, Meshes},
     pbr::{PbrVertex, Transform},
-    pipeline::{CameraView, RenderObject, ViewId},
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 use std::f32::consts::TAU;
 

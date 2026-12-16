@@ -24,9 +24,9 @@ use sashiko_renderer::{
         pbr::PbrShaderAssets,
     },
     pbr::{Bounds, ShadowSettings, Sun, Transform},
-    pipeline::{
-        AssetPreparation, CameraView, RenderObject, SceneAssets, SceneInput, StandardConfig, ViewId,
-    },
+    pipeline::{AssetPreparation, SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 use sashiko_ui::{ImageId, Rect};
 use sashiko_ui_renderer::{

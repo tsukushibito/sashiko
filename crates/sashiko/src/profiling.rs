@@ -1,11 +1,10 @@
 //! On-demand telemetry for presented games. Memory queries may allocate and belong at explicit observation boundaries.
 use sashiko_renderer::{
-    WindowRenderer,
+    PipelineResult, WindowRenderer,
     core::{
         profiling::{GpuTiming, SubmissionMetrics},
         runtime::Runtime,
     },
-    pipeline::PipelineResult,
 };
 use serde_json::{Value, json};
 

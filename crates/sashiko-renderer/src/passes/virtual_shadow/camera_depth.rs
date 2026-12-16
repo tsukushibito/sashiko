@@ -1,8 +1,8 @@
 use super::VirtualShadowPrograms;
 use crate::{
+    mesh::Mesh,
     passes::pbr::SHADOW,
     pbr::{AlphaMode, GraphMaterial, Transform, ViewInput},
-    pipeline::Mesh,
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation},

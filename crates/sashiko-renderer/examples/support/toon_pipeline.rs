@@ -1,12 +1,12 @@
 //! Application implementation using the public asset and Graph APIs.
 use sashiko_renderer::{
+    PipelineResult,
     material::{MaterialDefinition, MaterialInstance},
     mesh::Meshes,
     pbr::SceneLimits,
-    pipeline::{
-        CameraView, PipelineResult, PreparedScene, RenderObject, SceneInput, ViewImages,
-        ViewPipeline,
-    },
+    pipeline::{PreparedScene, SceneInput, ViewPipeline},
+    scene::RenderObject,
+    view::{CameraView, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

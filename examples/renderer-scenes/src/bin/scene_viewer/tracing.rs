@@ -1,6 +1,6 @@
 use sashiko_asset::scene::{FilmProjection, ScenePackage};
 use sashiko_lighting::{FilmLighting, FilmSampler, FilmTracer};
-use sashiko_renderer::{core::runtime::RuntimeConfig, pipeline::PipelineResult};
+use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig};
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path};
 
 pub(super) enum Output<'a> {

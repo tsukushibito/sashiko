@@ -1,10 +1,12 @@
 //! Depth-equal object velocities override camera reprojection at visible samples.
 //! Store the actual posed stream, independently of application animation timing.
 use super::*;
+use crate::scene::MotionId;
 use crate::{
-    mesh::{MeshHandle, SkinPoseId},
+    PipelineResult,
+    mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
     pbr::{AlphaMode, Transform},
-    pipeline::{MeshIndexRange, PipelineResult, SceneInput},
+    pipeline::SceneInput,
 };
 use sashiko_renderer_core::{
     ImageFormat,
@@ -25,13 +27,6 @@ use std::collections::HashMap;
 const NAME: &str = "object motion";
 const POSE: &str = "motion vertices";
 const VIEWS: &str = "motion views";
-
-/// Unique for each drawn object. Bump generation on respawn or teleport.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct MotionId {
-    pub instance: u64,
-    pub generation: u32,
-}
 
 #[derive(Clone)]
 pub(super) struct GeometryProgram {

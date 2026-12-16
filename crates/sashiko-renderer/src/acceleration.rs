@@ -13,8 +13,8 @@ use crate::{
         graph::{Graph, GraphCapacityKind, GraphError},
         runtime::{ExecutionError, FrameCompletion, FrameId, FrameSubmission, Runtime},
     },
-    mesh::{FramePoses, MeshHandle, Meshes, SkinPoseId},
-    pipeline::{Mesh, SceneInput},
+    mesh::{FramePoses, Mesh, MeshHandle, Meshes, SkinPoseId},
+    pipeline::SceneInput,
 };
 pub use core_as::{
     CompactionClass, GeometryClass, PoolConfig, RayTracingSceneView, TriangleLayout,
@@ -100,7 +100,7 @@ impl AccelerationStructureManager {
     pub fn prepare(
         rt: &Runtime,
         c: AccelerationStructureConfig<'_>,
-    ) -> crate::pipeline::PipelineResult<Option<Self>> {
+    ) -> crate::PipelineResult<Option<Self>> {
         if c.meshes == 0
             || c.budget.blas_builds == 0
             || c.pool

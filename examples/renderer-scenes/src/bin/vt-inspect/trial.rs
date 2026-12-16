@@ -9,6 +9,7 @@ use super::{
 };
 use sashiko_asset::vt::Residency;
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::{GraphRequirements, ResourceClass, WorkingSet},
         graph::ImageDesc,
@@ -19,6 +20,7 @@ use sashiko_renderer::{
         vt::{FeedbackDraw, FeedbackProgram, FeedbackRaster},
     },
     pipeline::*,
+    scene::RenderObject,
 };
 use std::{path::Path, time::Instant};
 

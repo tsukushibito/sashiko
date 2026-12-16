@@ -306,7 +306,7 @@ impl VfxLayer {
         g: &mut Graph,
         programs: &'a VfxPrograms,
         atlas: ImageView,
-        camera_view: (&crate::pipeline::CameraView, ViewInput),
+        camera_view: (&crate::view::CameraView, ViewInput),
         sun: Sun,
         air: Option<Atmosphere>,
     ) -> Result<DrawList<'a>, GraphError> {

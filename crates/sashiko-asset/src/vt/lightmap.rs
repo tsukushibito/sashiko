@@ -93,10 +93,7 @@ impl LightmapTiles {
 
     /// Repack one complete level for ordinary, whole-chart streaming.
     /// Both paths consume the same filtered radiance, mask and border pixels.
-    pub fn surface_level(
-        &self,
-        mip: u8,
-    ) -> sashiko_renderer::pipeline::PipelineResult<LightmapPage> {
+    pub fn surface_level(&self, mip: u8) -> sashiko_renderer::PipelineResult<LightmapPage> {
         let data = self
             .levels
             .get(usize::from(mip))

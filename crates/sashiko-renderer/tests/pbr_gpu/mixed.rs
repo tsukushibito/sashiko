@@ -6,11 +6,10 @@ use sashiko_renderer::{
     mesh::{MeshCapacity, MeshData, Meshes},
     model::LodSelection,
     pbr,
-    pipeline::{
-        CameraView, GeometryPrograms, RenderObject, SceneInput, StandardConfig, StandardPipeline,
-        ViewId, ViewRenderer,
-    },
+    pipeline::{GeometryPrograms, SceneInput, StandardConfig, StandardPipeline, ViewRenderer},
+    scene::RenderObject,
     unlit_forward::{self, IDENTITY},
+    view::{CameraView, ViewId},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

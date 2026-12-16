@@ -9,6 +9,7 @@ use sashiko_asset::vt::{
     Residency, Source, TextureChoice, TexturePolicy, VirtualPlan, VirtualTextures,
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
         graph::{GraphPool, ImageDesc},
@@ -16,7 +17,7 @@ use sashiko_renderer::{
     },
     material::{MaterialHandle, MaterialTexture, MaterialTextures, Materials, PbrParams},
     passes::vt::FeedbackTarget,
-    pipeline::{PipelineResult, ResidentBakedLighting, SurfaceUpload},
+    pipeline::{ResidentBakedLighting, SurfaceUpload},
 };
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 

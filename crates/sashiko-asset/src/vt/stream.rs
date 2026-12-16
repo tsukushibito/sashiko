@@ -13,6 +13,7 @@ use super::{
 };
 use crate::invalid;
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
         graph::{GraphPool, ImageDesc, ImportImage},
@@ -20,7 +21,6 @@ use sashiko_renderer::{
     },
     material::{MaterialTexture, StreamingImage},
     passes::vt::{FeedbackSample, FeedbackTarget},
-    pipeline::PipelineResult,
 };
 use std::{
     io,

@@ -90,11 +90,13 @@ fn overrides_are_typed_and_updates_are_atomic() {
 
 #[test]
 fn standard_shadow_setup_reports_unsupported_virtual_casters()
--> sashiko_renderer::pipeline::PipelineResult<()> {
+-> sashiko_renderer::PipelineResult<()> {
     use sashiko_renderer::{
         mesh::{MeshCapacity, MeshData, Meshes},
         pipeline::*,
+        scene::RenderObject,
         unlit_forward::{IDENTITY, Vertex},
+        view::{CameraView, ViewId},
     };
     let camera = CameraView {
         id: ViewId(0),

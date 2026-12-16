@@ -16,7 +16,6 @@ mod atmosphere;
 mod atmosphere_gpu;
 #[allow(unsafe_code)]
 mod geometry;
-pub use geometry::MotionId;
 mod history;
 #[allow(unsafe_code)]
 mod kernels;

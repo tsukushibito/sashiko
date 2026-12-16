@@ -324,9 +324,14 @@ impl StandardPipeline {
         {
             self.shadow_capsules.clear();
             for object in input.objects {
-                input
-                    .meshes
-                    .collect_shadows(object, &prepared, &mut self.shadow_capsules)?;
+                if let Some(source) = object.shadow_source() {
+                    input.meshes.collect_shadows(
+                        source,
+                        object.transform,
+                        &prepared,
+                        &mut self.shadow_capsules,
+                    )?;
+                }
             }
             self.recipe.set_indirect_shadows(
                 graph,

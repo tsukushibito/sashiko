@@ -8,17 +8,16 @@ mod shaders;
 mod validation;
 
 use sashiko_renderer::{
-    Renderer,
+    PipelineResult, Renderer,
     core::runtime::RuntimeConfig,
     material::{AlphaMode, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::output::SdrOutput,
     pbr::{PbrVertex, Projection, Sun, ViewInput},
-    pipeline::{
-        CameraView, GeometryPrograms, PipelineResult, RenderObject, SceneAssets, SceneInput,
-        StandardConfig, Technique, ViewId,
-    },
+    pipeline::{GeometryPrograms, SceneAssets, SceneInput, StandardConfig, Technique},
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
     world::{BLOCK_SIZE, Material, Plant, Visibility, WorldPage, WorldPrograms, WorldView},
 };
 use std::time::Duration;

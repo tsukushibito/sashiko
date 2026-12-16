@@ -1,5 +1,5 @@
 //! Backend policy shared by the package viewer and texture inspector.
-use sashiko_renderer::{core::runtime::RuntimeConfig, pipeline::PipelineResult};
+use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig};
 use std::ffi::OsStr;
 
 pub(super) const DEFAULT: &str = if cfg!(all(windows, feature = "d3d12", not(feature = "vulkan"))) {

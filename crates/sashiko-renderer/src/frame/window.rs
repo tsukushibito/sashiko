@@ -1,6 +1,6 @@
 //! Standard window rendering. The application owns its event loop.
 use super::{Frame, FrameDestination, Renderer};
-use crate::pipeline::{CameraView, PipelineResult, SceneAssets};
+use crate::{PipelineResult, pipeline::SceneAssets, view::CameraView};
 use raw_window_handle::HasWindowHandle;
 use sashiko_renderer_core::{
     PresentOutcome, PresentationConfig, PresentationMetrics, SubmissionMetrics,

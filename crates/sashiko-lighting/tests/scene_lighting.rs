@@ -3,13 +3,15 @@ use sashiko_lighting::{BakeBackend, BakeScene, Lighting, ProbeSettings, Reflecti
 #[path = "../../sashiko-renderer/examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer::{
-    Renderer,
+    PipelineResult, Renderer,
     core::runtime::RuntimeConfig,
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{BakedLighting, PbrVertex, Projection, ViewInput},
     pipeline::*,
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
 };
 use sha2::{Digest, Sha256};
 use std::time::Duration;

@@ -7,11 +7,14 @@ mod shaders;
 use sashiko_renderer::Renderer;
 use sashiko_renderer::scene::Scene;
 use sashiko_renderer::{
+    PipelineResult,
     material::{Materials, PbrParams, Value},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Projection, Transform, ViewInput},
-    pipeline::{CameraView, PipelineResult, RenderObject, SceneAssets, SceneInput, ViewId},
+    pipeline::{SceneAssets, SceneInput},
+    scene::RenderObject,
     unlit_forward::{IDENTITY, Vertex},
+    view::{CameraView, ViewId},
 };
 use sashiko_renderer_core::runtime::RuntimeConfig;
 use std::time::Duration;

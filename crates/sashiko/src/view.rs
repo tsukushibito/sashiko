@@ -5,8 +5,10 @@ use crate::{
 };
 pub use sashiko_renderer::pbr::PointLight;
 use sashiko_renderer::{
+    PipelineResult,
     pbr::{Projection, Transform, ViewInput},
-    pipeline::{CameraView, PipelineResult, RenderObject, ViewId},
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 use serde::{Deserialize, Serialize};
 

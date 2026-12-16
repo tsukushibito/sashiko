@@ -1,12 +1,13 @@
 use crate::studio::{Desk, LIVE, UI_DRAWS};
 use sashiko_renderer::{
-    AssetCapacity, AssetPrepareError, CapacityRecovery, Frame, GraphCapacityKind, WindowRenderer,
+    AssetCapacity, AssetPrepareError, CapacityRecovery, Frame, GraphCapacityKind,
+    PipelineResult as Result, WindowRenderer,
     core::{
         capacity::RuntimeCapacityKind,
         graph::ImageDesc,
         runtime::{FrameId, ManagedImage},
     },
-    pipeline::{AssetPreparation, PipelineResult as Result},
+    pipeline::AssetPreparation,
 };
 use sashiko_ui::{ImageId, Rect};
 use sashiko_ui_renderer::{

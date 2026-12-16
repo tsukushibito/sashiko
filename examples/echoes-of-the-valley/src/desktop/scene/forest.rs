@@ -96,7 +96,7 @@ impl Visibility {
 mod tests {
     use super::*;
     use sashiko::space::OrbitView;
-    use sashiko_renderer::pipeline::ViewId;
+    use sashiko_renderer::view::ViewId;
 
     fn perspective(light: [f32; 3]) -> Visibility {
         let pose = OrbitView {

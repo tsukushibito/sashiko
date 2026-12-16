@@ -1,9 +1,12 @@
 //! Publication is tested with real submissions and an injected recoverable consumer error.
 use sashiko_renderer::{
+    PipelineResult,
     material::Materials,
     mesh::{MeshCapacity, Meshes},
     pipeline::*,
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

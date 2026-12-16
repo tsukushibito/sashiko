@@ -2,10 +2,7 @@
 //! with projected editable geometry. Keep the terrain depth separately so that
 //! a human can explicitly select a slope behind a tree. No per-frame ID pass.
 use glam::{DMat4, DVec4, Mat4, Vec3, Vec4};
-use sashiko_renderer::{
-    mesh::Meshes,
-    pipeline::{CameraView, PipelineResult, RenderObject},
-};
+use sashiko_renderer::{PipelineResult, mesh::Meshes, scene::RenderObject, view::CameraView};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 

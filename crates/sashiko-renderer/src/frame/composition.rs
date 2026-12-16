@@ -1,7 +1,7 @@
 //! Scene composition. Opaque history precedes lens effects and particles.
 //! The final display transform and overlays use the stable output grid.
 use super::*;
-use crate::{passes::post::PostProcessFrame, pbr::Sun, pipeline::ViewImages};
+use crate::{passes::post::PostProcessFrame, pbr::Sun, view::ViewImages};
 
 type Film<'a> = (output::FilmOutput<'a>, &'a output::FilmProgram);
 

@@ -4,8 +4,12 @@ pub use crate::pbr::{
     SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
 };
 use crate::{
+    PipelineResult,
     material::{MaterialDefinition, MaterialHandle, MaterialInstance, Materials},
+    mesh::Mesh,
     pbr::{self, AlphaMode, DefaultViews},
+    scene::RenderObject,
+    view::{CameraView, ViewId, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
@@ -30,7 +34,7 @@ mod virtual_history;
 pub use geometry::{GeometryPipeline, GeometryPrograms, Technique};
 mod input;
 mod view;
-pub use input::{Draw, GeometryDrawInput, Mesh};
+pub use input::{Draw, GeometryDrawInput};
 pub use view::{StandardViewOutput, StandardViewState, StandardViewTimings};
 
 #[derive(Clone, Copy)]
@@ -45,8 +49,8 @@ impl StandardJobPolicy {
 }
 mod scene;
 pub use scene::{
-    BakedLightingInput, EnvironmentMaps, IndirectShadowSource, MeshIndexRange, ProbeLighting,
-    ReflectionProbeInput, RenderObject, ResidentBakedLighting, SceneInput,
+    BakedLightingInput, EnvironmentMaps, ProbeLighting, ReflectionProbeInput,
+    ResidentBakedLighting, SceneInput,
 };
 mod surface_upload;
 pub use surface_upload::SurfaceUpload;

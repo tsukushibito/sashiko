@@ -1,12 +1,13 @@
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::Preparation,
         graph::{BufferDesc, GraphCapacity, GraphPool},
         runtime::{Runtime, RuntimeConfig},
     },
+    mesh::Mesh,
     passes::vt::{FeedbackDraw, FeedbackProgram, FeedbackRaster, FeedbackTarget},
     pbr::{Bounds, PbrVertex, Projection, Transform, ViewInput},
-    pipeline::{Mesh, PipelineResult},
     unlit_forward::IDENTITY,
 };
 use std::{num::NonZeroUsize, path::Path, time::Duration};

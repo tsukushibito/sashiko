@@ -1,14 +1,13 @@
 //! Registered, indexed mesh primitives for the view pipeline.
 use crate::{
     pbr::{Bounds, PbrVertex},
-    pipeline::Mesh,
     unlit_forward,
 };
 pub use sashiko_renderer_core::geometry::{MeshCapacity, MeshHandle};
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
     geometry::{GeometryData, MeshError, MeshRegistry},
-    graph::{BufferDesc, Graph, GraphError, ImportBuffer, ResourceKey},
+    graph::{BufferDesc, BufferHandle, Graph, GraphError, ImportBuffer, ResourceKey},
     program::{ManagedRasterProgram, VertexAttribute},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -27,6 +26,45 @@ pub use upload::MeshUploadProgress;
 
 const VERTEX_BUFFER: &str = "mesh vertices";
 const INDEX_BUFFER: &str = "mesh indices";
+
+/// A graph-local indexed mesh range. Vertex records must match the material's program.
+#[derive(Clone, Copy, Debug)]
+pub struct Mesh {
+    /// Bounds of this indexed range in the same space as its vertices.
+    pub bounds: Bounds,
+    pub vertex_stride: u32,
+    pub vertices: BufferHandle,
+    pub indices: BufferHandle,
+    pub first_index: u32,
+    pub index_count: u32,
+}
+
+/// A nonempty triangle-list range starting at an index in the registered mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MeshIndexRange {
+    first: u32,
+    count: u32,
+}
+
+impl MeshIndexRange {
+    pub fn new(range: std::ops::Range<u32>) -> Result<Self, GraphError> {
+        let count = range
+            .end
+            .checked_sub(range.start)
+            .filter(|count| *count > 0 && count.is_multiple_of(3))
+            .ok_or_else(|| {
+                GraphError::invalid_input("submesh must select one or more complete triangles")
+            })?;
+        Ok(Self {
+            first: range.start,
+            count,
+        })
+    }
+
+    pub fn indices(self) -> std::ops::Range<u32> {
+        self.first..self.first + self.count
+    }
+}
 
 /// One indexed primitive and the vertex interpretation established at import.
 pub struct MeshData {

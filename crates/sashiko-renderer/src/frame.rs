@@ -1,11 +1,13 @@
 //! Standard scene and Canvas composition into a single output.
 use crate::{
+    PipelineResult,
     canvas::{self, FrameCanvas, Layer},
     passes::output::{self, SdrOutput},
     pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, PreparedSetup, RendererSetup,
-        SceneAssets, SceneFrame, SceneInput, SceneRenderer, StandardConfig,
+        CameraGroup, GeometryPrograms, PreparedSetup, RendererSetup, SceneAssets, SceneFrame,
+        SceneInput, SceneRenderer, StandardConfig,
     },
+    view::CameraView,
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -747,7 +749,7 @@ impl Renderer {
         assets
             .meshes
             .reserve_selection(&mut active, meshes.into_iter())?;
-        assets.meshes.reserve_poses(&mut active, &assets.objects)?;
+        assets.reserve_poses(&mut active)?;
         active.reserve_buffer(crate::pbr::MaterialUniform::DESC, uniforms)?;
         assets.meshes.collect_gpu(self.drawing.runtime())?;
         assets.materials.collect_gpu(self.drawing.runtime())?;

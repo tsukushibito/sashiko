@@ -13,7 +13,7 @@ pub(super) fn capture(
     output: &Path,
     technique: Technique,
     rest: &[OsString],
-) -> sashiko_renderer::pipeline::PipelineResult<()> {
+) -> sashiko_renderer::PipelineResult<()> {
     if rest.len() > 2 {
         return Err("expected optional frame count and display recipe".into());
     }

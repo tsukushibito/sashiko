@@ -16,12 +16,12 @@ use sashiko_asset::vt::{
     AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy, VirtualPlan, VirtualTextures,
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::Preparation,
         graph::{GraphCapacity, GraphPool},
         runtime::{Runtime, RuntimeConfig},
     },
-    pipeline::PipelineResult,
 };
 use std::{
     io,

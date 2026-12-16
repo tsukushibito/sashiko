@@ -2,6 +2,7 @@
 //! the TLAS advance together on the same queue.
 use super::*;
 use crate::{
+    PipelineResult,
     acceleration::{AccelerationStructureManager, TriangleLayout},
     core::{
         graph::{Binding, BindingResource, BufferDesc, ResourceKey},
@@ -11,7 +12,7 @@ use crate::{
         },
         runtime::Runtime,
     },
-    pipeline::{PipelineResult, SceneInput},
+    pipeline::SceneInput,
 };
 
 /// Borrow a managed DDGI plan only while adding passes. Graph dispatches

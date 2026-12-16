@@ -8,16 +8,16 @@ mod frame_canvas;
 #[path = "../examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer::{
-    Renderer,
+    PipelineResult, Renderer,
     canvas::{Layer, Paint},
     core::{graph::RasterRect, runtime::RuntimeConfig},
     material::{Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Projection, ViewInput},
-    pipeline::{
-        CameraView, PipelineResult, RenderObject, SceneAssets, SceneInput, StandardConfig, ViewId,
-    },
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
 };
 use std::time::Duration;
 #[path = "../examples/support/validation.rs"]
@@ -276,10 +276,12 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
             let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
             objects.push(
-                RenderObject::new(mesh, mats.create_pbr(params)?).with_motion(temporal::MotionId {
-                    instance: id,
-                    generation: 0,
-                }),
+                RenderObject::new(mesh, mats.create_pbr(params)?).with_motion(
+                    sashiko_renderer::scene::MotionId {
+                        instance: id,
+                        generation: 0,
+                    },
+                ),
             );
         }
         let mut config = StandardConfig::new(extent);

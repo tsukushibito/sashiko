@@ -1,6 +1,9 @@
 //! Camera display processing. Scene-linear film measurements bypass these passes.
 use super::*;
-use crate::pipeline::{PipelineResult, PreparedSetup, SceneRenderer};
+use crate::{
+    PipelineResult,
+    pipeline::{PreparedSetup, SceneRenderer},
+};
 use sashiko_renderer_core::{
     graph::ImportImage,
     runtime::{FrameSubmission, ManagedImage, Runtime},

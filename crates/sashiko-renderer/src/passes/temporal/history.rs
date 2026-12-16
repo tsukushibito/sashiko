@@ -1,7 +1,7 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
 use crate::passes::post::CameraMotion;
-use crate::{inverse::Inverse, pbr::Transform, pipeline::PipelineResult};
+use crate::{PipelineResult, inverse::Inverse, pbr::Transform};
 use sashiko_renderer_core::{
     graph::ImportImage,
     runtime::{FrameSubmission, Runtime},

@@ -12,6 +12,8 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
     pipeline::*,
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 const VIEW: [u32; 2] = [576, 444];
 pub(super) fn camera(pos: [f32; 3], index: usize) -> Result<CameraView> {

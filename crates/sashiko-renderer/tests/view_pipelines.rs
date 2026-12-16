@@ -9,7 +9,7 @@ mod views;
 static ALLOCATOR: sashiko_renderer_core::measurement::CountingAllocator<std::alloc::System> =
     sashiko_renderer_core::measurement::CountingAllocator::new(std::alloc::System);
 
-use sashiko_renderer::pipeline::PipelineResult;
+use sashiko_renderer::PipelineResult;
 use sashiko_renderer_core::runtime::RuntimeConfig;
 
 #[path = "view_pipelines/shared.rs"]

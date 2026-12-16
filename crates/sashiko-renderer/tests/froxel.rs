@@ -9,16 +9,15 @@ mod output_assets;
 mod validation;
 
 use sashiko_renderer::{
-    RenderScale, Renderer,
+    PipelineResult, RenderScale, Renderer,
     core::runtime::RuntimeConfig,
     material::{AlphaMode, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{froxel::*, output::SdrOutput},
     pbr::{LocalLight, PbrVertex, PointLight, Projection, SpotLight, Transform, ViewInput},
-    pipeline::{
-        CameraView, GeometryPrograms, PipelineResult, RenderObject, SceneAssets, SceneInput,
-        StandardConfig, Technique, ViewId,
-    },
+    pipeline::{GeometryPrograms, SceneAssets, SceneInput, StandardConfig, Technique},
+    scene::RenderObject,
+    view::{CameraView, ViewId},
 };
 use std::time::Duration;
 

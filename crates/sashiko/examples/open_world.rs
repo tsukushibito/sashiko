@@ -19,7 +19,7 @@ use sashiko::{
 };
 use sashiko_renderer::{
     passes::temporal::{SurfacePoint, TemporalJitter},
-    pipeline::ViewId,
+    view::ViewId,
 };
 use serde::{Deserialize, Serialize};
 use std::{

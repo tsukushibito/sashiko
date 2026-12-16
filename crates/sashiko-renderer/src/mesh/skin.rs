@@ -2,7 +2,7 @@
 use super::*;
 mod bounds;
 mod compute;
-use crate::{pbr::Transform, pipeline::RenderObject};
+use crate::pbr::Transform;
 use bounds::JointBounds;
 pub use compute::{ComputeSkinProgram, PreparedComputeSkin};
 use sashiko_renderer_core::graph::{BufferHandle, GraphCapacityKind};
@@ -270,10 +270,7 @@ impl Meshes {
         }
     }
 
-    pub(crate) fn shadow_count(&self, object: &RenderObject) -> Result<usize, GraphError> {
-        let Some((mesh, _)) = object.shadow_source() else {
-            return Ok(0);
-        };
+    pub(crate) fn shadow_count(&self, mesh: MeshHandle) -> Result<usize, GraphError> {
         let asset = self
             .assets
             .get(&mesh)
@@ -287,13 +284,12 @@ impl Meshes {
 
     pub(crate) fn collect_shadows(
         &self,
-        object: &RenderObject,
+        source: (MeshHandle, Option<SkinPoseId>),
+        transform: Transform,
         view: &crate::pbr::PreparedView,
         out: &mut Vec<crate::pbr::ShadowCapsule>,
     ) -> Result<(), GraphError> {
-        let Some((mesh, id)) = object.shadow_source() else {
-            return Ok(());
-        };
+        let (mesh, id) = source;
         let layout = self
             .assets
             .get(&mesh)
@@ -311,7 +307,7 @@ impl Meshes {
             ));
         }
         let envelope = pose.map_or(layout.shadow_envelope, |pose| pose.shadow_envelope);
-        if envelope.is_some_and(|bounds| !bounds.may_affect(view, object.transform)) {
+        if envelope.is_some_and(|bounds| !bounds.may_affect(view, transform)) {
             return Ok(());
         }
         if layout.shadow_proxies.len() > out.capacity() - out.len() {
@@ -325,11 +321,11 @@ impl Meshes {
             && !pose.posed_capsules.is_empty()
         {
             for capsule in &pose.posed_capsules {
-                out.push(capsule.transformed(object.transform)?);
+                out.push(capsule.transformed(transform)?);
             }
         } else {
             for proxy in layout.shadow_proxies.iter() {
-                out.push(proxy.capsule.transformed(object.transform)?);
+                out.push(proxy.capsule.transformed(transform)?);
             }
         }
         Ok(())
@@ -351,42 +347,40 @@ impl Meshes {
     pub(crate) fn reserve_poses(
         &self,
         prep: &mut Preparation,
-        objects: &[RenderObject],
+        poses: impl IntoIterator<Item = (MeshHandle, SkinPoseId)>,
     ) -> Result<(), GraphError> {
         let mut seen = HashSet::new();
-        for object in objects {
-            if let Some(id) = object.pose {
-                let asset = self
-                    .assets
-                    .get(&object.mesh)
-                    .ok_or_else(|| GraphError::invalid_input("unknown skin mesh"))?;
-                let pose = self.pose(id, object.mesh, &asset.layout)?;
-                if !seen.insert(id) {
-                    continue;
-                }
-                if let Some((prepared, _)) = &pose.skin.compute {
-                    prepared.reserve_pose(prep)?;
-                    prep.add_graph_requirements(GraphRequirements {
-                        resources: 1,
-                        name_bytes: "skin bind".len(),
-                        ..Default::default()
-                    })?;
-                } else if let PoseData::Cpu { bytes, .. } = &pose.data {
-                    prep.reserve_buffer(
-                        BufferDesc {
-                            size: bytes.len() as u64,
-                        },
-                        1,
-                    )?;
-                    prep.add_graph_requirements(GraphRequirements {
-                        resources: 1,
-                        passes: 1,
-                        accesses: 1,
-                        name_bytes: STREAM.len() + UPLOAD.len(),
-                        upload_bytes: bytes.len(),
-                        ..Default::default()
-                    })?;
-                }
+        for (mesh, id) in poses {
+            let asset = self
+                .assets
+                .get(&mesh)
+                .ok_or_else(|| GraphError::invalid_input("unknown skin mesh"))?;
+            let pose = self.pose(id, mesh, &asset.layout)?;
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some((prepared, _)) = &pose.skin.compute {
+                prepared.reserve_pose(prep)?;
+                prep.add_graph_requirements(GraphRequirements {
+                    resources: 1,
+                    name_bytes: "skin bind".len(),
+                    ..Default::default()
+                })?;
+            } else if let PoseData::Cpu { bytes, .. } = &pose.data {
+                prep.reserve_buffer(
+                    BufferDesc {
+                        size: bytes.len() as u64,
+                    },
+                    1,
+                )?;
+                prep.add_graph_requirements(GraphRequirements {
+                    resources: 1,
+                    passes: 1,
+                    accesses: 1,
+                    name_bytes: STREAM.len() + UPLOAD.len(),
+                    upload_bytes: bytes.len(),
+                    ..Default::default()
+                })?;
             }
         }
         Ok(())

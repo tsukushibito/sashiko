@@ -13,11 +13,12 @@ use sashiko_renderer::{
     passes::bloom::Bloom,
     pbr::{Bounds, PbrVertex, Projection, SceneLimits, Sun, Transform, ViewInput},
     pipeline::{
-        AssetPreparation, CameraGroup, CameraView, GeometryPrograms, PreparedSetup, RenderObject,
-        RendererSetup, SceneAssets, SceneInput, StandardConfig, StandardPipeline, ViewId,
-        ViewPipeline,
+        AssetPreparation, CameraGroup, GeometryPrograms, PreparedSetup, RendererSetup, SceneAssets,
+        SceneInput, StandardConfig, StandardPipeline, ViewPipeline,
     },
+    scene::RenderObject,
     unlit_forward::{IDENTITY, Vertex},
+    view::{CameraView, ViewId},
 };
 use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
 use std::{error::Error, time::Duration};

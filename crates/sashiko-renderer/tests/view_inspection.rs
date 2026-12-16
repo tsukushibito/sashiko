@@ -1,9 +1,12 @@
 //! Inspect a heterogeneous frame without creating a GPU Runtime.
 use sashiko_renderer::{
+    PipelineResult,
     material::Materials,
     mesh::{MeshCapacity, Meshes},
     pipeline::*,
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId, ViewImages},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

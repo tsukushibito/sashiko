@@ -6,16 +6,15 @@ use sashiko_asset::{
     scene::{FilmProjection, SceneLoad, ScenePackage, SceneSpatialIndex},
 };
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::ImageDesc,
         runtime::{RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
     picking::{PickPass, PickPrograms},
-    pipeline::{
-        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RendererSetup, SceneRenderer,
-        StandardConfig,
-    },
+    pipeline::{CameraGroup, GeometryPrograms, RendererSetup, SceneRenderer, StandardConfig},
+    view::CameraView,
 };
 use std::time::Duration;
 

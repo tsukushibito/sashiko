@@ -1,11 +1,11 @@
 //! Standard renderer conversions for cooked equipment.
 use crate::{ImageBlob, MaterialSlot, MeshBlob, invalid};
 use sashiko_renderer::{
+    PipelineResult,
     core::{graph::ImageDesc, program::SamplerDescriptor},
     material::{MaterialTextures, PbrParams},
     mesh::MeshData,
     pbr::{MaterialFactors, PbrVertex},
-    pipeline::PipelineResult,
 };
 use serde::{Deserialize, Serialize};
 use std::io;

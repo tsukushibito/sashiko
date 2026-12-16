@@ -6,7 +6,7 @@ mod validation;
 use sashiko_renderer::{
     material::{Materials, UnlitParams},
     mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
-    pipeline::RenderObject,
+    scene::RenderObject,
     unlit_forward::Vertex,
 };
 use sashiko_renderer_core::{

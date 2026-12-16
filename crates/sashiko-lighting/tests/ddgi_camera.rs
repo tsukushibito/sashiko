@@ -1,5 +1,6 @@
 #![cfg(feature = "vulkan")]
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         capacity::{GraphRequirements, WorkingSet},
         graph::{BufferDesc, ImageDesc},
@@ -15,7 +16,9 @@ use sashiko_renderer::{
     passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, RectLight},
     pipeline::*,
+    scene::RenderObject,
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
 };
 use std::{path::Path, time::Duration};
 const VIEW: [u32; 2] = [24, 16];

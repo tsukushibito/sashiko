@@ -1,8 +1,10 @@
 //! Depth-tested, two-sided selection geometry. The host supplies an opaque ID
 //! per part and retains its mapping to live objects until it consumes the result.
 use crate::{
-    pipeline::{CameraView, PipelineResult, PreparedSetup, SceneInput, ViewFrame},
+    PipelineResult,
+    pipeline::{PreparedSetup, SceneInput, ViewFrame},
     shader_assets::{self, ShaderFormat},
+    view::CameraView,
 };
 use sashiko_renderer_core::{
     ImageFormat,

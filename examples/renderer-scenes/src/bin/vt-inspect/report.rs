@@ -4,8 +4,8 @@
 use super::{Args, FEEDBACK, FEEDBACK_BYTES, SCREEN, residency::Bindings, workload::Workload};
 use sashiko_asset::vt::{Coverage, DebugView, Residency};
 use sashiko_renderer::{
+    PipelineResult,
     passes::vt::{FeedbackRaster, FeedbackSample},
-    pipeline::PipelineResult,
 };
 use serde::Serialize;
 use serde_json::{Value, json};

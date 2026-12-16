@@ -3,7 +3,7 @@ use sashiko_renderer::{
     material::{Materials, PbrParams, UnlitParams},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::Transform,
-    pipeline::RenderObject,
+    scene::RenderObject,
     unlit_forward::Vertex,
 };
 

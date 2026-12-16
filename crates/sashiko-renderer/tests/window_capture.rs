@@ -15,15 +15,13 @@ mod frame_canvas;
 #[path = "../examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer::{
-    CapturePlane, WindowRenderer, WindowRendererConfig,
+    CapturePlane, PipelineResult, WindowRenderer, WindowRendererConfig,
     canvas::{Layer, Paint},
     material::Materials,
     mesh::{MeshCapacity, Meshes},
-    pipeline::{
-        CameraView, PipelineResult, Projection, SceneAssets, SceneInput, StandardConfig, ViewId,
-        ViewInput,
-    },
+    pipeline::{Projection, SceneAssets, SceneInput, StandardConfig, ViewInput},
     unlit_forward::IDENTITY,
+    view::{CameraView, ViewId},
 };
 use sashiko_renderer_core::{
     PresentOutcome,

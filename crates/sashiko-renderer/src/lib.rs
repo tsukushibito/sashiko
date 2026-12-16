@@ -87,7 +87,11 @@ pub mod shader_plan;
 pub mod unlit_forward;
 #[cfg(feature = "vfx")]
 pub mod vfx;
+pub mod view;
 pub mod world;
+
+/// Result shared by asset preparation, rendering and host integration.
+pub type PipelineResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Recovery actions for capacity failures during asset preparation.
 pub use sashiko_renderer_core::capacity::{CapacityRecovery, RuntimeCapacityError};

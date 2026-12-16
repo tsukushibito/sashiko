@@ -5,6 +5,7 @@ use crate::{
 };
 use glam::Vec3;
 use sashiko_renderer::{
+    PipelineResult,
     core::{
         graph::{BufferDesc, ImageDesc},
         program::SamplerDescriptor,
@@ -13,10 +14,8 @@ use sashiko_renderer::{
     material::{MaterialHandle, MaterialTextures, PbrParams},
     mesh::{MeshData, MeshHandle},
     pbr::Bounds,
-    pipeline::{
-        AssetCandidate, AssetPreparation, PipelineResult, RenderObject, RetireAssets, SceneAssets,
-        UploadBudget,
-    },
+    pipeline::{AssetCandidate, AssetPreparation, RetireAssets, SceneAssets, UploadBudget},
+    scene::RenderObject,
 };
 use std::{
     collections::HashMap,

@@ -6,7 +6,7 @@ pub use palette_batch::{PaletteBatch, PaletteRequest};
 use sashiko_animation::{
     Clip as PoseClip, LocalPose, Playback, PoseBatch, PoseWorkspace, Skeleton,
 };
-use sashiko_renderer::pipeline::PipelineResult;
+use sashiko_renderer::PipelineResult;
 use std::{num::NonZeroU32, sync::Arc};
 
 pub(super) struct Rig {

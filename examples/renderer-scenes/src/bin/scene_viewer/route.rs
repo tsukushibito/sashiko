@@ -3,7 +3,7 @@ use super::{
     setup::{self, Display},
 };
 use sashiko_asset::scene::{PerspectiveView, SceneLoad};
-use sashiko_renderer::pipeline::PipelineResult;
+use sashiko_renderer::PipelineResult;
 use std::{
     fs,
     io::{self, Write},

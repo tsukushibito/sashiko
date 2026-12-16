@@ -823,7 +823,7 @@ GPU 常駐の PBR 係数とテクスチャを使う場合は `PbrMaterial::resid
 ```rust,ignore
 use sashiko_renderer::{
     material::{CharacterControls, EyeParams, SkinParams},
-    pipeline::RenderObject,
+    scene::RenderObject,
 };
 
 let skin = materials.create_skin(SkinParams {
