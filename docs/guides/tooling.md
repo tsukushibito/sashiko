@@ -12,7 +12,7 @@
 | 用途 | 入口（`tools/` からの相対パス） |
 |---|---|
 | 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
-| 樹木の生成、比較、編集と glTF 出力 | [樹形スタジオ](#vegetation)の `vegetation-studio/` |
+| 樹木と草花の生成、比較、編集と glTF 出力 | [樹形スタジオ](#vegetation)の `vegetation-studio/` |
 | 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/`、`audio-studio/`、`editor/audio/` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
@@ -22,9 +22,9 @@
 
 <a id="vegetation"></a>
 
-## 樹木を生成して編集する
+## 樹木と草花を生成して編集する
 
-[樹形スタジオ](../../tools/vegetation-studio/)は 1 本の木を設計し、同じ条件で複数の個体を作るツールです。[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
+[樹形スタジオ](../../tools/vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
 
 ![樹形スタジオで開放地のケヤキを表示](../verification/gameplay/vegetation-studio-preview.png)
 
@@ -38,7 +38,7 @@ git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/rendere
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 
-標準は D3D12 です。Vulkan で開く場合は `--vulkan` を追加します。最初の表示は `--view tree|bare|skeleton|light|normals` と `--lod 0|1|2` で指定できます。
+標準は D3D12 です。Vulkan で開く場合は `--vulkan` を追加します。最初の表示は `--view tree|bare|skeleton|light|normals|wire|proxy` と `--lod 0|1|2` で指定できます。`bare` と `light` は樹木、`proxy` はシダとササで使えます。
 
 | 試すこと | 操作 |
 |---|---|
@@ -53,7 +53,35 @@ cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- 
 | 編集を戻す | Ctrl+Z と Ctrl+Y。連続ドラッグは 1 操作として最大 64 件保持する |
 | 保存して再編集 | Ctrl+S で出力先の `design.json` に保存、Ctrl+O で再読込。別の JSON はドロップで開く。Ctrl+E で `gltf/` に書き出す |
 
-保存と書き出しは B の生成が成功した後に行います。新しい設定で生成できない場合は前の木を表示し、エラーを知らせます。設定を戻すか、上限を見直してください。自動保存はありません。別の案を残すには出力先を分けます。
+保存と書き出しは B の生成が成功した後に行います。新しい設定で生成できない場合は前のモデルを表示し、エラーを知らせます。設定を戻すか、上限を見直してください。自動保存はありません。別の案を残すには出力先を分けます。
+
+<a id="ground-cover"></a>
+
+### 草花を単株から群落まで作る
+
+「草花」でイネ科、シダ、ササ、黄花、青花を選びます。最初は「単株」で葉の付き方を調べ、「群落」で重なりを確認します。草の密度を変えるには株の広がりとワールドでの配置間隔を調整します。株の中の葉や茎の数は `shoots` で変えられます。「風揺れ」を止めると、同じ姿勢で「骨格」「ワイヤ」「法線」と LOD を見比べられます。シダとササでは「影形状」も選べます。
+
+```powershell
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-1gao"
+cargo build --release --locked -p sashiko-vegetation-studio --features capture
+$veg = "target/release/vegetation.exe"
+& $veg edit --preset fern --height 0.65 --patch --out "$run/design"
+# Ctrl+S で保存して終了
+& $veg validate --preset "$run/design/design.json"
+& $veg generate --preset "$run/design/design.json" --out "$run/rebuilt"
+& $veg batch --preset blue-flower --petals 5 --seed 42 --count 4 --out "$run/flowers"
+foreach ($kind in "grass", "fern", "sasa", "yellow-flower", "blue-flower") {
+    & $veg compare --preset $kind --seed 42 --out "$run/study"
+    & $veg edit --preset $kind --seed 42 --study --out "$run/study/$kind" --vulkan
+}
+```
+
+- [設計 JSON](../../crates/sashiko-vegetation/presets/fern.json) と同名の CLI 引数で上書きできます。`height`、`spread`、`width` は m 単位の形状パラメーターです。実際の高さは成熟度や反りでも変わります。`arch`、`twist`、`maturity`、`senescence` は 0～1、開花度 `bloom` と花弁数 `petals` は野花だけに使います。[種ごとの範囲](../../crates/sashiko-vegetation/src/herb/parameter.rs)は編集画面と共通です。
+- `compare` は GPU を使わず、シードごとの `<種類>-<シード>.png` に低い視点と斜め上から見た 3 段階の形を並べます。最終的な陰影と透過光は `edit --study` で確認します。
+- `generate` は `preset.json`、高さと各ファイルを示す `herb.json`、`herb-0.gltf`～`herb-2.gltf`、バッファ、色・法線・ORM の PNG、シダとササだけに `herb-shadow.gltf` も出力します。各 `.wind` は glTF の頂点順に、正規化した高さを h として h² と h をリトルエンディアンの float32 で記録します。
+- 谷に反映するには [素材の準備](examples.md#echoes-of-the-valley)を済ませてゲームを閉じ、`& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。谷はシード 42～45 と草・シダ・ササの群落、野花の単株を使います。設定ファイルは別に保管し、`prepare.py` を再実行したら上書きを再適用してください。
+
+[谷の配置と描画](../design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](../verification/current.md#ground-cover)
 
 ### 同じ枝先で光と法線を比べる
 
@@ -109,9 +137,21 @@ let tree = grow(&d)?;
 let model = build_asset(&tree)?;
 ```
 
-骨格だけが必要なら `tree.axes()` で始点と節を親から順に列挙します。対話操作では `grow_with_cancel` にキャンセル判定を渡せます。[成長モデル、制限とゲームへの取り込み](../design/open-world-action.md#vegetation)
+草花では成長後の器官を `grow_herb`、メッシュと影を `build_herb_asset` で生成します。
 
-配布用 ZIP は Windows x64 の Python 3.11 以降で、空の出力先を指定して `python -B tools/vegetation-studio/package.py "$run/studio-dist"` で作ります。依存クレートを取得済みなら `--offline` を追加できます。スクリプトは展開用フォルダーでケヤキを生成し、原画、両 API のシェーダー、フォント、ライセンスを含む ZIP の全ファイルを照合します。
+```rust
+use sashiko_vegetation::{HerbDesign, build_herb_asset, grow_herb};
+
+let mut d = HerbDesign::preset("sasa")?;
+d.patch = true;
+d.seed = 103;
+let plant = grow_herb(&d)?;
+let patch = build_herb_asset(&plant)?;
+```
+
+樹木で骨格だけが必要なら `tree.axes()` で始点と節を親から順に列挙します。対話操作では `grow_with_cancel` にキャンセル判定を渡せます。[成長モデル、制限とゲームへの取り込み](../design/open-world-action.md#vegetation)
+
+配布用 ZIP は Windows x64 の Python 3.11 以降で、空の出力先を指定して `python -B tools/vegetation-studio/package.py "$run/studio-dist"` で作ります。依存クレートを取得済みなら `--offline` を追加できます。スクリプトは展開用フォルダーでケヤキとシダを生成し、原画、両 API のシェーダー、フォント、ライセンスを含む ZIP の全ファイルを照合します。
 
 <a id="game-audio"></a>
 
