@@ -49,8 +49,8 @@ pub(super) fn write(
     for (name, relative) in selected {
         let path = source.join(relative);
         let data = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        verify(format, name, &data).map_err(|e| format!("{name}: {e}"))?;
-        digests.insert(relative, format!("{:x}", Sha256::digest(&data)));
+        let digest = verify(format, name, &data).map_err(|e| format!("{name}: {e}"))?;
+        digests.insert(relative, sashiko_asset::Digest::from_sha256(digest));
         modules.push((relative, data));
     }
 
