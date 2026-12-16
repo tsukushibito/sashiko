@@ -816,7 +816,7 @@ Graphの共通解析・backendへ、opaqueやBloom等の効果選択を追加す
 
 `geometry::MeshRegistry` はメッシュの版を管理し、描画定数とともに不変な入力をcaptureする。Unlitの入力形式・tintは上位のレシピが扱う。runtimeは資源の常駐、同期、投入、GPU完了と退役を担う。
 入力のGraph接続自体が標準opaqueを追加する設計にはしない。
-`sashiko_renderer::unlit_forward::snapshot`は、Engineの入力接続とunlit Forwardを組み合わせた便利APIを提供する。
+`sashiko_renderer::techniques::unlit::snapshot`は、Engineの入力接続とunlit Forwardを組み合わせた便利APIを提供する。
 利用側は同じ資源接続・実行経路で独自のGraphを構築できる。
 snapshotを使わないCompute-only、複数View、必要な数の画像・buffer出力も基本APIの設計対象とし、
 単一RGBA8画像やView寸法をすべてのGraphへ強制しない。nativeの対応範囲とPresentation固有の形式条件は別に維持する。
@@ -846,7 +846,7 @@ Graph内の出力handleを返すことと、Graph外へ保持するexportは区�
 一つの処理を複数ノードのmoduleへ置き換えられる一方、ForwardからDeferredへの変更等では、
 公開標準パスと独自パスを使って利用側がGraphを構築する。
 完成Graphのnode名・番号を検索して差し替える方式や、あらゆる構造変更を受け持つhook群を標準契約の前提にしない。
-`unlit_forward::snapshot`の拡張点はopaque後の同寸RGBA8を扱う。7.4節の標準HDR挿入点はHDR構成側の契約である。
+`techniques::unlit::snapshot`の拡張点はopaque後の同寸RGBA8を扱う。7.4節の標準HDR挿入点はHDR構成側の契約である。
 
 #### 定義の再利用と毎フレームの入力
 
@@ -1217,7 +1217,7 @@ Forward系の4×はカラーを単一サンプルHDRへリゾルブする。シ�
 通常フレームは準備したビュー数・作業容量の範囲で記録・投入・結果返却に追加確保を要しない設計とする。標準Deferredは照明に先立ってG-bufferを参照できる。
 標準の局所光源上限は `SceneLimits::max_local_lights` でビューごとに準備する。ForwardとDeferredでは全光源を評価し、
 Forward+では16×16画素のタイルごとに候補を絞る。空の光源リストではデータ転送とタイル判定を省く。
-標準の3方式は `pipeline::GeometryPipeline` から選択する。`SceneLimits::max_transforms` を指定すると、
+標準の3方式は `techniques::GeometryPipeline` から選択する。`SceneLimits::max_transforms` を指定すると、
 不透明・マスク・半透明と影の直接描画、または不透明の間接グループにモデル変換を共有できる。
 変換の登録時に逆転置と向きの符号を求め、鏡映時の表裏と接線フレームへ反映する。
 変換数は構成時に予約する。64件以内の小テーブルまたは1,024件単位のページを使い、GPUが参照するページまでを初期化する。

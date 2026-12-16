@@ -111,7 +111,7 @@ Graph ごとに物理画像を一度だけ取り込み、受理後にその版�
 
 [標準カメラの描画順と適用範囲](rendergraph.md#standard-depth)に従う。カメラと影では残すサンプルが異なる。[深度専用の頂点シェーダー](../../crates/sashiko-renderer/shaders/shadow/shadow_transformed.vert.hlsl)は同じソースから用途別に生成する。カメラの行列と可視命令列を使い、モデル空間ではインスタンス先頭、ページ、地形の補間、反転の符号、LOD の相補ディザーを色と一致させる。肌と眼の UV は地形の高さに解釈しない。アルファマスクでは色と同じ係数、UV 勾配、サンプラー、閾値で棄却する。両面の葉にも通常の深度テストを行う。[複数段の LOD 選択](../../crates/sashiko-renderer/src/model/lod.rs)を使う場合、CPU 側で距離フェード後の被覆を隣り合う 2 段に分け、既存のインスタンスの閾値と反転フラグに格納する。影を落とす段は個体ごとに 1 つに絞ってから、各カスケードで通常の可視判定を行う。
 
-- [準備時](../../crates/sashiko-renderer/src/techniques/scene.rs)に追加分の命令、材質とページの組、定数、パイプラインを予約する。影の命令を Graph に記録し終えてから CPU の作業領域をカメラ深度に再利用する。変換転送、カメラ、材質、D32 は色と共有する。GPU が使用中のバッファを書き換えない。
+- [準備時](../../crates/sashiko-renderer/src/techniques/scene/prepare.rs)に追加分の命令、材質とページの組、定数、パイプラインを予約する。影の命令を Graph に記録し終えてから CPU の作業領域をカメラ深度に再利用する。変換転送、カメラ、材質、D32 は色と共有する。GPU が使用中のバッファを書き換えない。
 - [深度の保存とロード](../../crates/sashiko-renderer/src/techniques/raster.rs)を Graph に宣言する。色で深度書き込みを省いた面にもテストが必要で、カスタム材質などが混在し得る。Graph の attachment の読み書きと既存の同期を保つ。早期テストの実行やタイル内保持を仮定しない。
 - 重なりの大きい林での効果を[通常描画、プリパスなし、ソートなしの比較](../verification/current.md#forest-density)で確認する。描画量が少ない場面やタイルベース GPU では、再描画と外部メモリへの深度退避が節約を上回り得る。測定対象外の機器に結果を一般化しない。
 
@@ -689,7 +689,7 @@ D32 readbackはDEPTH aspectとTRANSFER_SRC_OPTIMALを使う。画像copyは同ex
 三経路の混合構成ではRaster／Compute双方のProgram、画像class、vertex/indexとprovenanceを明示準備し、
 Graph由来のattachment→sampled／storage→copy依存、実Fence完了とCPU結果返却までの所有を維持する。
 実GPUのstrict／shippingと全frameメモリの実行範囲は[検証記録](../verification/current.md#公開三経路のconsumer移行と混合compute受入)に記す。
-`sashiko_renderer::unlit_forward::snapshot`の便利経路はVulkanEngineの公開入力接続・出力選択とunlit Forwardを組み合わせる。
+`sashiko_renderer::techniques::unlit::snapshot`の便利経路はVulkanEngineの公開入力接続・出力選択とunlit Forwardを組み合わせる。
 両crateで同じGraphの同期と実行資源の寿命管理を使う。
 prepassedのshader深度writeを止めてもGraphのattachment accessは保守的read/writeのままとし、
 通常のEARLY/LATE_FRAGMENT_TESTS依存とrendering scope外のbarrierを維持する。
@@ -1038,7 +1038,7 @@ pool所有者は通常処理中保持し、pool先終了後の最後のbacking�
 
 標準 Renderer はシーン準備時に、常駐メッシュの頂点・インデックス・任意の追加ストリームの初期化区間を Graph に予約する。常駐 PBR 材質は係数バッファと最大 4 枚のテクスチャの import 枠も見込む。この予約は Vulkan・D3D12 に共通の CPU 側メタデータで、シーン読み込み後の各フレームにバッファを追加作成する処理はない。[Bistro の全景での検証](../verification/current.md#standard-daylight)
 
-常駐側は `sashiko_renderer_core::geometry::MeshSnapshot` のメッシュ版と描画定数を保持する。Unlitのビュー、色、行列は上位の `sashiko_renderer::unlit_forward` が解釈する。
+常駐側は `sashiko_renderer_core::geometry::MeshSnapshot` のメッシュ版と描画定数を保持する。Unlitのビュー、色、行列は上位の `sashiko_renderer::techniques::unlit` が解釈する。
 常駐入力の利用側Graphは`VulkanEngine::begin_graph`から始め、必要なsnapshotだけを`connect_snapshot`する。
 既存の準備済みframe scratchがmesh handleとrevisionごとの登録pinを保持し、Graphと一緒にcompile・cancel・submitへ進む。
 接続はRasterや出力を追加せず、出力の形式・寸法・個数をViewへ固定しない。

@@ -1076,6 +1076,22 @@ depth-only／color-only、HDR、MRT／mip等の契約を検討するもので、
 
 ## 公開標準パスと標準グラフ
 
+標準描画では、フレームからパイプライン、描画方式、Graph パスの順で必要な機能を呼ぶ。
+複数の方式やパスが使う入力は、生成時に保証を確立できる場所に置く。[クレートとモジュールの判断基準](../guides/development.md#crate-boundaries)も参照されたい。
+
+| 責務 | 主な入口 |
+|---|---|
+| フレームの進行 | `Renderer` と `Frame` がビューの履歴、合成、投入と結果の回収を扱う。 |
+| シーンの準備と描画 | [`pipeline`](../../crates/sashiko-renderer/src/pipeline.rs) が登録資源、容量、カメラごとの描画順と材質の解決を担当する。`FramePrograms` はここで準備し、フレームに渡す。 |
+| 描画方式 | [`techniques`](../../crates/sashiko-renderer/src/techniques.rs) が各方式の準備、描画リスト、パスの組み合わせを扱う。`GeometryPipeline`、`GeometryPrograms`、`Technique` で方式を選ぶ。 |
+| 描画パス | [`passes`](../../crates/sashiko-renderer/src/passes.rs) は Graph の入出力を受ける。例えば `passes::pbr` が Forward 用のプログラム、影と G-buffer の記録を、`passes::camera_matrix` がカメラ深度と仮想テクスチャの投影行列の転送を提供する。 |
+| 共有する入力 | `material` に描画用の係数と束縛、`mesh` に静的・スキン頂点、`scene` に配置・動体識別子と形状の参照、`view` にカメラとビューの入出力、`pbr` に照明、変換と描画データを置く。 |
+| 実行基盤 | `sashiko-renderer-core` が Graph のコンパイル、同期、ネイティブ資源の寿命と実行を管理する。 |
+
+`ViewFrame::with_geometry` は Graph と同じフレームのポーズを含む `scene::SceneGeometry` を渡す。
+選択処理では `PreparedSetup::prepare_picking` で読み戻し枠を確保し、[`passes::picking::PickPass::record`](../../crates/sashiko-renderer/src/passes/picking.rs) に対象の形状と ID を渡す。
+頂点色の形式は `mesh::unlit`、標準材質の形式は `pbr::PbrVertex` を使う。各プログラムも同じ属性定義とストライドを参照する。
+
 `sashiko_renderer::passes`は公開Graph操作を使う構築関数を提供する。
 Unlit Forward、PBR Forward、Forward+、Deferredは公開パスを組み合わせるレシピである。
 レシピはGraphを借用してパスを追加する。unlit Forwardの入口は`RasterPass::draw`と同じowned／borrowed `RasterDraw`のiteratorを受け取り、
@@ -1086,14 +1102,22 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 |---|---|
 | `passes::opaque` | callerのcolor attachmentと任意depthへ頂点色×tintを描く。RGBA8／RGBA16Fから公開mesh Programを選び、Clear／Load／Storeを引き継ぐ |
 | `passes::depth_prepass` | callerのD32 attachmentへ同じ頂点変換の深度だけを描く。colorを確保しない |
-| `unlit_forward::forward` | 指定したcolorと必要ならD32を作り、clearとopaqueを追加する。`ForwardConfig`はframeをまたいで再利用できる |
-| `unlit_forward::PreparedForward` | `ForwardConfig`と最大draw数に応じた要求を`Preparation`へ登録し、フレームごとに`SceneColor`を構築する |
-| `pbr_forward`／`pbr_forward_plus` | 材質、太陽光、IBLを使う1×／4×レシピを準備する。RGBA16FのHDR、任意の4カスケードの影とSDR出力を構築する。Forward+は点光源をタイルごとに選別する |
-| `pbr_deferred` | 1×のG-bufferと照明パス、後段のForward半透明描画を構築する |
-| `pbr_deferred::passes` | `reserve`でG-bufferと照明パスの要求を追加し、`append`で利用側のGraphへ宣言する。出力先は同寸で1×、各1 mip・1 layerのRGBA16FとD32を渡す |
+| `techniques::unlit::forward` | 指定したcolorと必要ならD32を作り、clearとopaqueを追加する。`ForwardConfig`はframeをまたいで再利用できる |
+| `techniques::unlit::PreparedForward` | `ForwardConfig`と最大draw数に応じた要求を`Preparation`へ登録し、フレームごとに`SceneColor`を構築する |
+| `techniques::forward`／`techniques::forward_plus` | 材質、太陽光、IBLを使う1×／4×レシピを準備する。RGBA16FのHDR、任意の4カスケードの影とSDR出力を構築する。Forward+は点光源をタイルごとに選別する |
+| `techniques::deferred` | 1×のG-bufferと照明パス、後段のForward半透明描画を構築する |
+| `passes::pbr::deferred` | `reserve`でG-bufferと照明パスの要求を追加し、`append`で利用側のGraphへ宣言する。出力先は同寸で1×、各1 mip・1 layerのRGBA16FとD32を渡す |
 | `OutputPrograms::tone_map` | scene-linear RGBA16Fに露出倍率とKhronos Neutralを適用し、同寸のdisplay-linear RGBA16Fへ書く |
 | `OutputPrograms::write_sdr` | 指定したcolor viewから同寸のRGBA8_UNORMへ書く。`SdrOutput`でFXAAの有無と出力encodingを選ぶ |
 | `passes::output::PreparedOutput` | 寸法と`SdrOutput`に応じた要求を登録し、HDR入力にトーンマッピングとSDR変換を追加する。トーンマッピング後の線形画像とSDR画像を返す |
+
+`pbr::LocalLights` は借用したスライスと、影を落とす矩形光源の数を一緒に保持する。
+`with_lights` または `LocalLights::new` で一覧を設定したときに数え、シーンを共有する各ビューの容量判定と矩形影の履歴に再利用する。
+一覧の変更には新しい値が必要になる。光源の投影と履歴の対応、描画リストとアトラスの容量は入力ごとに確認する。
+
+[描画リストの検査](../../crates/sashiko-renderer/src/techniques/scene/inputs.rs)では、直前に検査した影用リストと先頭・長さが同一のときに結果を再利用する。
+有効範囲は一つのビューの構築中に限り、同じ材質、変換表、直接描画の条件と容量を使うカスケードおよび矩形影が対象になる。
+描画先の形式と書き込みの競合は個別に検査する。別のスライス、通常の不透明・半透明パス、次のビューには結果を引き継がない。
 
 準備済みレシピは一時資源とProgram、Graph宣言数を`sashiko_renderer_core::capacity::Preparation`へ登録する。
 独自パスの要求も同じ準備に加えられる。
@@ -1133,7 +1157,7 @@ Loadは初期化済み内容を保持し、Clearは0 drawでも初期化する�
 2. `batch_instances` は可視判定後に隣り合う単一のモデル描画で、頂点・インデックスバッファ、範囲、PBR 材質が同じものをまとめる。カメラと太陽の各カスケードは別々に処理する。変換列が連続なら元の範囲を使い、飛びがあれば予約済み変換表の空きに順番どおり写す。空きが足りなければ個別の命令を残す。ページ境界で分割し、統合前の命令数を超えない。世界座標の頂点、個別のライトマップ、半透明、専用の光学パラメーターを使う肌と眼の色描画はまとめない。
 3. `depth_prepass` は Forward と Forward+ の不透明面とマスク面を対象にする。通常の PBR、ライトマップ付き PBR、肌、眼、組み込みの頂点カラー材質を含む。カメラから見える対象があるときだけ `scene_depth` で D32 を 1 にクリアし、LESS で書いて保存する。`scene_opaque` は同じ D32 をロードし、対象面は LESS_OR_EQUAL でテストして書き込みを省く。無効時は色のパスでクリア、テスト、書き込みを行う。1×、4× とも深度画像は 1 枚で、サンプル数は色と一致させる。間接影用の半解像度受影面は独立の深度を持つ。
 
-独自の頂点変形や切り抜きを持ち得るカスタム材質、追加の草のレイヤー、半透明面には自動で深度プリパスを付けない。Deferred は G-buffer の書き込みを使う。低水準の `pbr::Config::display` では `depth_prepass` を明示的に選ぶ。直接構築するカスタムプログラムと Deferred では指定を拒否する。シェーダープロファイルの `geometry[].depth_prepass` は標準パイプラインと同じ既定値で、低水準の利用側が省くときは `false` を指定できる。
+独自の頂点変形や切り抜きを持ち得るカスタム材質、追加の草のレイヤー、半透明面には自動で深度プリパスを付けない。Deferred は G-buffer の書き込みを使う。低水準の `techniques::PbrConfig::display` では `depth_prepass` を明示的に選ぶ。直接構築するカスタムプログラムと Deferred では指定を拒否する。シェーダープロファイルの `geometry[].depth_prepass` は標準パイプラインと同じ既定値で、低水準の利用側が省くときは `false` を指定できる。
 
 画面上の重なりが大きいワールドでは、隠れた部分で重い材質や照明を評価する量を減らせる。頂点処理、マスクのサンプル、深度の保存とロードが増えるため、見通しのよい場面も比較する。[深度の一致条件](vulkan.md#camera-depth)・[密度別の計測](../verification/current.md#forest-density)
 
@@ -1152,14 +1176,14 @@ PBR Forwardは不透明・マスク描画の後にalpha blendを行い、透明�
 
 ```rust,ignore
 use sashiko_renderer_core::graph::ImageDesc;
-use sashiko_renderer::unlit_forward;
+use sashiko_renderer::techniques::unlit;
 
-let config = unlit_forward::ForwardConfig {
+let config = unlit::ForwardConfig {
     color: ImageDesc::rgba8(1280, 720),
     clear_color: [0.0, 0.0, 0.0, 1.0],
     depth: true,
 };
-let scene = unlit_forward::forward(&mut graph, "forward", inputs.draws(), config)?;
+let scene = unlit::forward(&mut graph, "forward", inputs.draws(), config)?;
 let output = if let Some(effect) = effect {
     effect.append(&mut graph, scene.color)?
 } else {
@@ -1187,7 +1211,7 @@ callbackは保持せず、完成命令は入力を所有する。準備済み容
 ## エンジン入力と標準描画
 
 **現行実装:** 利用側がGraphから構築を始め、必要なsnapshotだけを接続できる。
-`sashiko_renderer::unlit_forward::snapshot`は標準opaque、単一出力と任意のreadbackを構築する便利経路を提供する。
+`sashiko_renderer::techniques::unlit::snapshot`は標準opaque、単一出力と任意のreadbackを構築する便利経路を提供する。
 そのRGBA8・View寸法の契約は標準描画の便利経路で適用する。入力接続は利用側の任意の構成で使える。
 [公開標準パスと標準グラフ](#公開標準パスと標準グラフ)を同じ入力接続から選択できる。
 
@@ -1201,7 +1225,7 @@ RendererはModel構造を持たず、mesh/materialと描画入力を扱う。
 Modelを含めない責務境界と理由は[実装方針](implementation-policy.md#21-ゲームエンジンへ提供するもの)を参照する。
 
 `SnapshotPool::new(draw_capacity, slots)`を準備し、
-`unlit_forward::FrameSnapshot::capture(&meshes, &pool, &view, &draws)`で可変の`View`・`Draw`をcaptureする。
+`techniques::unlit::FrameSnapshot::capture(&meshes, &pool, &view, &draws)`で可変の`View`・`Draw`をcaptureする。
 `FrameSnapshot`はmeshの版とtint・行列を所有し、
 後続のCPU更新・削除や一時借用に依存しない。`Matrix4`はcolumn-major、column vectorとし、
 `clip_from_world * world_from_model`を合成する。clip depthは0〜W、viewport高さは正、通常Zである。
@@ -1251,7 +1275,7 @@ GPU完了後までのnative保持は通常のRuntimeの仕事であり、frame m
 
 ### 現行の標準描画便利経路
 
-`sashiko_renderer::unlit_forward::snapshot::build_graph(&snapshot, &mut graph_pool, readback, extension)`は
+`sashiko_renderer::techniques::unlit::snapshot::build_graph(&snapshot, &mut graph_pool, readback, extension)`は
 GPU・windowなしで標準Graphを構築できる。
 この単独経路はmeshをGraph内でuploadするため、小さい入力やCPU解析用とする。
 mesh解決はsnapshot slotの予約済み配列とsort/index検索で行い、frameごとの一時BTreeMapを作らない。
@@ -1306,7 +1330,7 @@ frame・execution・readbackのleaseを従来どおり返すが、旧assetを最
 内容の版ごとに元のimmutableな入力を共有し、chunkごとのCPUコピーを永続的な鏡像として保持しない。
 同じqueueの後続描画はCPU完了待ちを要求しない。通常の準備・poll・build・submitに暗黙waitを入れず、
 明示的な待機には`wait_uploads(timeout)`を使う。uploadの回収が別の描画frameの結果を消費しないよう、
-所有するsubmissionを分ける。`sashiko_renderer::unlit_forward::snapshot::build_vulkan`は準備済み常駐を使う。
+所有するsubmissionを分ける。`sashiko_renderer::techniques::unlit::snapshot::build_vulkan`は準備済み常駐を使う。
 同モジュールの`render_vulkan`は構築・compile・submitまで扱い、uploadと待機は明示した準備経路で行う。
 Fence完了後の結果・計測取得だけが失敗した場合も、退役済みuploadを回収して元のエラーを返す。
 完了不明のFenceエラーやtimeoutは同じ回収扱いにせず、所有を維持する。

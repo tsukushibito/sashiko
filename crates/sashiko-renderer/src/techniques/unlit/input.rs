@@ -1,5 +1,5 @@
 //! Immutable inputs for the vertex-color Forward recipe.
-use crate::view::Matrix4;
+use crate::view::{Matrix4, multiply};
 use sashiko_renderer_core::geometry::{
     MeshError, MeshHandle, MeshRegistry, MeshSnapshot, SnapshotPool,
 };
@@ -90,16 +90,6 @@ impl FrameSnapshot {
 fn finite_matrix(matrix: Matrix4) -> bool {
     matrix.iter().flatten().all(|x| x.is_finite())
 }
-fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
-    let mut output = [[0.0; 4]; 4];
-    for (column, result) in output.iter_mut().enumerate() {
-        for (row, value) in result.iter_mut().enumerate() {
-            *value = (0..4).map(|k| a[k][row] * b[column][k]).sum();
-        }
-    }
-    output
-}
-
 impl std::ops::Deref for FrameSnapshot {
     type Target = MeshSnapshot;
     fn deref(&self) -> &MeshSnapshot {

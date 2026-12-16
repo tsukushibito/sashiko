@@ -65,7 +65,7 @@ impl ForwardDraws {
         self.pbr_blends = 0;
     }
 
-    pub(crate) fn draw_unlit_depth(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+    pub(super) fn draw_unlit_depth(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
         let depth = ManagedRasterProgram::depth_only();
         let shaded = ManagedRasterProgram::mesh_hdr_prepassed();
         // Same index ranges and clip matrices. Custom vertex shaders can
@@ -77,30 +77,30 @@ impl ForwardDraws {
         }
         Ok(())
     }
-    pub(crate) fn has_blend(&self) -> bool {
+    pub(super) fn has_blend(&self) -> bool {
         !self.blend.is_empty()
     }
-    pub(crate) fn has_opaque(&self) -> bool {
+    pub(super) fn has_opaque(&self) -> bool {
         !self.opaque.is_empty() || !self.characters.is_empty()
     }
-    pub(crate) fn draw_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+    pub(super) fn draw_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
         ForwardCommand::record_runs(&self.opaque, pass)
     }
-    pub(crate) fn draw_rect_shadow(
+    pub(super) fn draw_rect_shadow(
         &self,
         pass: &mut RasterPass<'_, '_>,
         face: usize,
     ) -> Result<(), GraphError> {
         ForwardCommand::record_runs(&self.rect_shadow[face], pass)
     }
-    pub(crate) fn draw_shadow(
+    pub(super) fn draw_shadow(
         &self,
         pass: &mut RasterPass<'_, '_>,
         cascade: usize,
     ) -> Result<(), GraphError> {
         ForwardCommand::record_runs(&self.shadow[cascade], pass)
     }
-    pub(crate) fn draw_color(
+    pub(super) fn draw_color(
         &self,
         pass: &mut RasterPass<'_, '_>,
         mut pbr: impl FnMut(&mut RasterPass<'_, '_>, Range<usize>) -> Result<(), GraphError>,

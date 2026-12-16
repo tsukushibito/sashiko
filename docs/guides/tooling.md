@@ -446,6 +446,7 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 
 | `settings` の指定 | 実行時の選択 |
 | --- | --- |
+| `geometry` | `max_transforms` は準備する変換数に合わせ、0、1～64、65 以上の各範囲で別のプログラムを選ぶ。複数の範囲を使う場合は範囲ごとに行を用意する。矩形光源の影を使う場合は太陽の影がなくても `local_lights` と `shadows` を両方 `true` にする。 |
 | `forward_passes` | `ForwardPass::import` を直接使う場合に指定する。たとえば `["instanced"]` は配置データをインラインで渡す単独のパスで、通常のシーンのインスタンス描画は `geometry` の `max_transforms` に従う。 |
 | `froxel` | 省略で無効。`{}` は `FroxelSettings::default()` に従う。`page_budget` が 0 のときだけ追加のページ要求と予算配分を省く。 |
 | `virtual_shadows` | `true` の場合、`virtual_shadow_meshlets` でメッシュレット、`virtual_shadow_inspect` で可視性の確認を追加できる。Froxel・仮想シャドウ・人物材質は Vulkan と D3D12 向け。 |
@@ -862,7 +863,7 @@ left.character = CharacterControls::default().with_eye(0.5, local_eye_rotation_x
 モデル空間のメッシュ1個は `Draw::model(geometry, transform_index)` で指定し、変換はフレームの表に登録する。
 ワールド空間に変換済みの頂点には `WorldSpaceIndexed` または `WorldSpaceIndirect` を使う。
 材質係数をフレーム間で共有するときは `ResidentMaterialUniform::import` で係数を接続し、
-当該Graphのテクスチャ・サンプラーと合わせて `pbr::GraphMaterial` を組み立てる。
+当該Graphのテクスチャ・サンプラーと合わせて `material::GraphMaterial` を組み立てる。
 
 `GeometryPipeline::new(programs, config, scene_limits)` に選択した描画方式の `GeometryPrograms` を渡す。
 Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_limits.max_local_lights > 0, read)`
@@ -870,7 +871,7 @@ Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_lim
 描画寸法・出力条件と、同時フレーム・材質・描画・各カスケードのキャスターの上限を渡す。
 `Technique` で使用できるサンプル数、深度、G-bufferの有無を確認できる。
 標準3方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
-フレームの光源は `pbr::PbrDrawInput::with_lights(&lights)` で渡す。上限0では局所光源の資源を予約せず、空の入力では転送やタイル判定を省く。
+フレームの光源は `techniques::PbrDrawInput::with_lights(&lights)` で渡す。複数のビューで共有する場合は `pbr::LocalLights::new(&lights)` を一度作って `frame.lights` に代入できる。上限0では局所光源の資源を予約せず、空の入力では転送やタイル判定を省く。
 
 <a id="photometric-units"></a>
 
@@ -927,7 +928,7 @@ bake_scene.set_rect_lights(panels.to_vec());
 `RendererSetup::additional_shadowed_rect_lights` は初期登録後に増やしたい影付きの灯数。灯数とアトラスの両方を予約する。
 初期化時は使用する光源を `SceneAssets::with_lights` に渡す。起動後に灯数や影付き灯数が増えるときも、同じ指定で `Renderer::prepare_scene` を呼べる。準備済みの範囲内での移動・調光・影の切り替えは、フレームの `SceneInput::with_lights` だけでよい。準備を超えた場合は `GraphError::capacity()` で `SceneLimits::LOCAL_LIGHTS` または `SHADOWED_RECT_LIGHTS` と必要数を判別できる。
 標準パイプラインは画面外の `RenderObject::casts_shadow` も含めて、変換・スキン姿勢・メッシュ・材質・アルファマスクを追跡し、変更が重なる投影面を更新する。
-低水準の `PbrDrawInput::new` は可視リストと別に共通のキャスター列を受け取る。太陽だけを個別にカリングする場合は `SunShadows::Cascades` を指定できる。矩形影をフレーム間で保持する場合は `GeometryPipeline::rect_shadow_history` で用意した履歴の `begin` に面ごとのキャスター版を渡し、`use_rect_shadow_history` で結び、`export` した更新を投入成功後に `accept` する。
+低水準の `PbrDrawInput::new` は可視リストと別に共通のキャスター列を受け取る。太陽だけを個別にカリングする場合は `SunShadows::Cascades` を指定できる。矩形影をフレーム間で保持する場合は `GeometryPipeline::rect_shadow_history` で用意した履歴の `begin` に `frame.lights` と面ごとのキャスター版を渡し、`use_rect_shadow_history` で結び、`export` した更新を投入成功後に `accept` する。
 ベイクでは静的な遮蔽物から矩形の発光面への可視性を評価する。
 ベイクした拡散プローブ・ライトマップ・反射プローブには、矩形光が他の面で反射した寄与が入る。
 矩形を変えた場合はそのデータを再ベイクする。ベイク中のシナリオ間で矩形光源のリストは共通となる。
@@ -937,13 +938,13 @@ bake_scene.set_rect_lights(panels.to_vec());
 
 ```rust
 use sashiko_renderer_core::capacity::Preparation;
-use sashiko_renderer::{pbr::Defaults, pipeline::{GeometryPipeline, GeometryPrograms}};
+use sashiko_renderer::techniques::{GeometryPipeline, GeometryPrograms};
 
 let mut preparation = Preparation::new(scene_limits.frames_in_flight);
+let defaults = config.defaults().prepare(&mut preparation)?;
 let recipe = GeometryPipeline::new(GeometryPrograms::Forward, config, scene_limits)?;
 let requests = recipe.preparation();
 preparation.add_requirements(requests.graph_requirements(), requests.working_set())?;
-let defaults = Defaults::for_recipe(config).prepare(&mut preparation)?;
 ```
 
 Runtime作成後に`defaults.initialize`を一度呼び、アプリのフレーム枠を使い切る構成では返された初期化IDを最初の描画前に回収する。
@@ -952,13 +953,13 @@ Runtime作成後に`defaults.initialize`を一度呼び、アプリのフレー�
 
 `PbrVertex`をエンコードし、`MaterialUniform::upload`で`MaterialFactors`をアップロードする。
 `GraphMaterial::new`へ係数と、`MaterialTextures`の名前付きベースカラー・法線・ORM・発光ビューを渡す。
-省略したマップは`DefaultViews::material_textures`で補え、`environment`でIBLの寄与を無効にできる。
+`MaterialTextures<Option<ImageView>>` で省略したマップは `textures.resolve(defaults.material_textures())?` で補える。`DefaultViews::environment` で IBL の寄与を無効にできる。
 標準材質では、ベースカラー・法線・ORM・発光の各マップに独立したサンプラーを指定できる。各マップの既定は `LinearRepeat`。登録材質には `PbrParams::samplers`、Graph へ直接渡す材質には `GraphMaterial::with_samplers` を使う。全マップを同じ設定にする場合は `MaterialSamplers::uniform` でまとめて指定する。
 マスク材質の影もベースカラーと同じサンプラーと mip 範囲でアルファを読む。部分常駐する登録画像は `MaterialTexture::new(snapshot, mips)` で初期化済みの連続範囲を指定し、昇格時に材質を更新する。
 高水準のセットアップは選択した材質のサンプラーを準備する。ホストが Runtime を管理する場合は、登録材質なら `Materials::prepare_samplers`、Graph へ直接渡す設定なら `Preparation::reserve_sampler` をロード時や変更時に使う。
 同じ係数から得たアルファ分類に従い、Opaque／Maskは不透明・影リストへ、Blendは奥から手前に並べた半透明リストへ入れる。
 毎フレーム、アプリ側でカメラを更新し、最終的なビュー投影行列と視点・投影情報を`pbr::ViewInput`で渡す。
-`prepare_view`でその入力と太陽光・シーンの範囲・環境照明を組み合わせ、`pbr::PbrDrawInput::new`に
+`prepare_view`でその入力と太陽光・シーンの範囲・環境照明を組み合わせ、`techniques::PbrDrawInput::new`に
 Graph内の材質、不透明・半透明・影を落とす描画の各スライス、既定画像のビューを渡す。
 フレームは準備済みビューの設定に従ってカスケードまたは共有の影なし深度を選ぶ。
 カメラバッファは準備時に`CameraStorage`で選ぶ。
@@ -1064,7 +1065,7 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 - Forwardは各画素で局所光源を順に評価する。Forward+は16×16画素のタイルごとに候補を絞る。
   タイル数の上限は65,536で、タイルごとのマスク容量は準備した局所光源数に応じて増える。
   DeferredはG-buffer照明と後段の半透明合成で局所光源を評価する。独自Programを渡す `prepare_with_programs` のForward ABIでは `max_local_lights` を0にする。
-- `pbr_deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AO、RGBA8の拡散モデル／拡散粗さとD32深度を保持する。
+- `techniques::deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AO、RGBA8の拡散モデル／拡散粗さとD32深度を保持する。
   照明後に、アプリが並べた半透明描画をHDRに合成する。
 - 標準の3方式では、`SceneLimits::max_transforms`を正の値にするとモデル空間の`Draw::Instanced`と
   `Draw::TransformedIndirect`を利用できる。通常のIndexedとIndirectはワールド空間のまま使える。

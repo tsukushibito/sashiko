@@ -13,6 +13,12 @@ pub const IDENTITY: Matrix4 = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+pub(crate) fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
+    std::array::from_fn(|col| {
+        std::array::from_fn(|row| (0..4).map(|k| a[k][row] * b[col][k]).sum())
+    })
+}
+
 /// Stable application identity. Register at camera creation and remove at destruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ViewId(pub u64);
