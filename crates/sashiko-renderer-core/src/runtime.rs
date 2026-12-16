@@ -80,7 +80,7 @@ pub struct Runtime {
 )]
 pub(crate) enum RuntimeInner {
     #[cfg(sashiko_webgpu)]
-    WebGpu(crate::webgpu::engine::Engine),
+    WebGpu(crate::backends::webgpu::engine::Engine),
     #[cfg(feature = "vulkan")]
     Vulkan(crate::vulkan::VulkanRuntime),
     #[cfg(all(feature = "d3d12", windows))]

@@ -366,7 +366,7 @@ impl Runtime {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let engine = crate::webgpu::engine::Engine::new(
+        let engine = crate::backends::webgpu::engine::Engine::new(
             device.clone(),
             queue.clone(),
             limits,

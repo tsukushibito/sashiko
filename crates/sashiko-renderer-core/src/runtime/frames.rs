@@ -14,7 +14,7 @@ pub struct FrameSubmission {
 
 enum SubmissionInner {
     #[cfg(sashiko_webgpu)]
-    WebGpu(crate::webgpu::engine::Submission),
+    WebGpu(crate::backends::webgpu::engine::Submission),
     #[cfg(feature = "vulkan")]
     Vulkan(crate::vulkan::FrameSubmission),
     #[cfg(all(feature = "d3d12", windows))]
@@ -120,7 +120,7 @@ pub struct FrameCompletion(CompletionInner);
 #[allow(clippy::large_enum_variant)] // Keep both native result leases inline.
 enum CompletionInner {
     #[cfg(sashiko_webgpu)]
-    WebGpu(crate::webgpu::engine::Completion),
+    WebGpu(crate::backends::webgpu::engine::Completion),
     #[cfg(feature = "vulkan")]
     Vulkan(crate::vulkan::FrameCompletion),
     #[cfg(all(feature = "d3d12", windows))]
@@ -212,8 +212,8 @@ impl From<crate::backends::d3d12::QueuedFrameCompletion> for FrameCompletion {
 }
 
 #[cfg(sashiko_webgpu)]
-impl From<crate::webgpu::engine::Submission> for FrameSubmission {
-    fn from(value: crate::webgpu::engine::Submission) -> Self {
+impl From<crate::backends::webgpu::engine::Submission> for FrameSubmission {
+    fn from(value: crate::backends::webgpu::engine::Submission) -> Self {
         Self {
             inner: SubmissionInner::WebGpu(value),
             frame_image: None,
@@ -222,8 +222,8 @@ impl From<crate::webgpu::engine::Submission> for FrameSubmission {
 }
 
 #[cfg(sashiko_webgpu)]
-impl From<crate::webgpu::engine::Completion> for FrameCompletion {
-    fn from(value: crate::webgpu::engine::Completion) -> Self {
+impl From<crate::backends::webgpu::engine::Completion> for FrameCompletion {
+    fn from(value: crate::backends::webgpu::engine::Completion) -> Self {
         Self(CompletionInner::WebGpu(value))
     }
 }

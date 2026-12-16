@@ -30,9 +30,6 @@ pub use profiling::{GpuTiming, PresentationMetrics, SubmissionMetrics};
 pub mod program;
 pub mod runtime;
 
-#[cfg(all(feature = "webgpu", target_arch = "wasm32", target_os = "unknown"))]
-pub mod webgpu;
-
 #[cfg(feature = "presentation")]
 pub mod presentation;
 
@@ -46,7 +43,7 @@ pub mod measurement;
 static TEST_ALLOCATOR: measurement::CountingAllocator<std::alloc::System> =
     measurement::CountingAllocator::new(std::alloc::System);
 
-#[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+#[cfg(sashiko_gpu_backend)]
 mod backends;
 
 #[cfg(feature = "vulkan")]
@@ -54,6 +51,9 @@ pub mod vulkan;
 
 #[cfg(all(feature = "d3d12", windows))]
 pub mod d3d12;
+
+#[cfg(sashiko_webgpu)]
+pub mod webgpu;
 
 #[cfg(feature = "presentation")]
 pub use presentation::{PresentOutcome, PresentationConfig};

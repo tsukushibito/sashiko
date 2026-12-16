@@ -33,6 +33,10 @@
 
 ### ブラウザに埋め込む Renderer
 
+Vulkan、D3D12 と同じく、[公開モジュール](../../crates/sashiko-renderer-core/src/webgpu.rs)からホストとの接続に必要な `CanvasTarget` と `wgpu` を公開する。
+[実装](../../crates/sashiko-renderer-core/src/backends/webgpu.rs)は `backends/webgpu` に置き、Runtime は内部の Engine を使う。
+WebGPU を組み込むのは `wasm32-unknown-unknown` で `webgpu` を有効にしたときだけである。
+
 Bistro と Sponza の標準 Forward 描画では、ホストが所有する HTML Canvas を表示先とする。ホストは入力、画面サイズ、フレームの開始を管理する。Renderer は WebGPU の Device・Queue、Graph の実行と結果の所有、Canvas への提示を担当する。対応するシェーダー、機能、画像形式、容量を初期化時に照合する。実機の受け入れ対象は Windows の Chrome と Edge とする。
 
 WebAssembly の `webgpu` 構成には `wgpu` のブラウザバックエンドを選ぶ。これにより Rust の Graph と資源所有型をブラウザのコマンド記録にも使える。JavaScript でシーンを描き直す方法には、材質、影、GI の実装と画像検証を二系統で維持する負担がある。B0 で評価した Vulkan・D3D12 のネイティブ実装には各 API の資源管理を使う。[wgpu](https://wgpu.rs/)・[WebGPU の仕様](https://www.w3.org/TR/webgpu/)

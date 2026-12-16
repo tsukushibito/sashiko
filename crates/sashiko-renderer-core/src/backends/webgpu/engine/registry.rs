@@ -65,7 +65,7 @@ struct Usage {
 }
 
 /// Graph-local operands bound to prepared physical slots for this submission.
-pub(in crate::webgpu) struct Resources<'a> {
+pub(in crate::backends::webgpu) struct Resources<'a> {
     entries: &'a [Entry],
     uses: &'a [Usage],
     samplers: &'a HashMap<SamplerDescriptor, wgpu::Sampler>,
@@ -80,21 +80,27 @@ impl Resources<'_> {
             .ok_or_else(|| Error::invalid("unbound WebGPU Graph resource"))
     }
 
-    pub(in crate::webgpu) fn buffer(&self, index: usize) -> Result<&wgpu::Buffer, Error> {
+    pub(in crate::backends::webgpu) fn buffer(&self, index: usize) -> Result<&wgpu::Buffer, Error> {
         match &self.entry(index)?.physical {
             Physical::Buffer(buffer) => Ok(buffer),
             _ => Err(Error::invalid("WebGPU operand requires a buffer")),
         }
     }
 
-    pub(in crate::webgpu) fn texture(&self, index: usize) -> Result<&wgpu::Texture, Error> {
+    pub(in crate::backends::webgpu) fn texture(
+        &self,
+        index: usize,
+    ) -> Result<&wgpu::Texture, Error> {
         match &self.entry(index)?.physical {
             Physical::Image { texture, .. } => Ok(texture),
             _ => Err(Error::invalid("WebGPU operand requires a texture")),
         }
     }
 
-    pub(in crate::webgpu) fn view(&self, view: ImageView) -> Result<&wgpu::TextureView, Error> {
+    pub(in crate::backends::webgpu) fn view(
+        &self,
+        view: ImageView,
+    ) -> Result<&wgpu::TextureView, Error> {
         let entry = self.entry(view.image().index)?;
         let (ResourceDesc::Image(desc), Physical::Image { views, .. }) =
             (entry.class, &entry.physical)
@@ -113,7 +119,7 @@ impl Resources<'_> {
             .ok_or_else(|| Error::invalid("WebGPU view exceeds prepared texture"))
     }
 
-    pub(in crate::webgpu) fn sampler(
+    pub(in crate::backends::webgpu) fn sampler(
         &self,
         descriptor: SamplerDescriptor,
     ) -> Result<&wgpu::Sampler, Error> {

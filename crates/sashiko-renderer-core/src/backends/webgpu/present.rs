@@ -15,7 +15,7 @@ impl DisplayPass {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Sashiko canvas display"),
             source: wgpu::ShaderSource::Wgsl(
-                include_str!("../../shaders/presentation/present.wgsl").into(),
+                include_str!("../../../shaders/presentation/present.wgsl").into(),
             ),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
