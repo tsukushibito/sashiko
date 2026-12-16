@@ -363,7 +363,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: ci-controller
-          sparse-checkout: tools/ci
+          # Cone mode also checks out the controller's root rust-toolchain.toml,
+          # which changes the dependency cache key for the revision under test.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /tools/ci/
           lfs: false
       - uses: actions/setup-python@v5
         if: matrix.backend == 'cpu'

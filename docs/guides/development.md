@@ -634,7 +634,12 @@ cargo test --locked --workspace --no-default-features --features vulkan
 | 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows・Wasm と macOS での再生比較を選びます。 |
 | ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
 
-全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
+全構成ではワークスペースの単体・統合テスト一式を Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。
+
+全構成を再検証するには Actions の Rust → Run workflow で `main` を選びます。
+その時点の先頭を測る場合は SHA 欄を空にし、特定のコミットを測る場合は SHA を指定します。
+各ジョブは同じ検証対象を使います。SHA 指定時に Cargo の検証ジョブでワークフロー側から追加取得するのは `tools/ci/` だけです。
+これにより、検証対象の Cargo 依存キャッシュのキーに別の `rust-toolchain.toml` が混ざるのを防ぎます。
 
 同じ PR に追加の変更を送ると、PR 全体の差分を調べる新しい実行を残して以前の実行を取り消します。push は直前の差分だけを検査するため、それぞれの検証を残します。手動実行も独立です。再計測の際は、先に同じ構成の実行が進んでいないかを確認します。
 
