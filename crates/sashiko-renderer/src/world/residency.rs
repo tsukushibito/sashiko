@@ -54,15 +54,19 @@ impl State {
         self.history.cut();
         self.wind = None;
     }
-    pub(crate) fn accept(&mut self, s: &FrameSubmission) -> PipelineResult<()> {
+    pub(crate) fn accept(&mut self, s: &FrameSubmission, display: bool) -> PipelineResult<()> {
         if let Some(p) = self.pending.take().filter(|_| self.recorded) {
             let resident = s.export_buffer(p.data)?;
             self.history
                 .accept(s, p.options.visibility, p.gpu_history)?;
             self.resident = Some(resident);
             self.versions = p.versions;
-            self.wind = Some(p.options.wind_phase);
-        } else {
+            // Residency and LOD follow the submitted buffers. Wind must match
+            // the previous display projection even across film measurements.
+            if display {
+                self.wind = Some(p.options.wind_phase);
+            }
+        } else if display {
             self.cut();
         }
         Ok(())

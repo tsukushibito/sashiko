@@ -733,16 +733,7 @@ impl WindowRenderer {
             };
             let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
-            let submission = frame.recording.submit()?;
-            if let Some(w) = frame.world {
-                w.accept(&submission)?;
-            }
-            if let Some(h) = frame.history {
-                h.accept(&submission)?;
-            }
-            if let (Some(eye), Some(update)) = (frame.eye, frame.update) {
-                eye.accept(&submission, update)?;
-            }
+            let submission = frame.submit()?;
             #[cfg(feature = "window-capture")]
             if let Some((pixels, tag_id, size, depth)) = readback {
                 let buffer = self.capture.as_mut().expect("capture prepared");

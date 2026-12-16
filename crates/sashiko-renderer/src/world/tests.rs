@@ -182,7 +182,7 @@ mod gpu {
             let counts = g.readback_buffer("counts", list, 0, 16)?;
             let pixels = g.readback_image("pixels", c)?;
             let submitted = runtime.submit(&g.compile()?)?;
-            state.accept(&submitted)?;
+            state.accept(&submitted, true)?;
             let mut done = runtime
                 .wait_for_frame(submitted.id(), Duration::from_secs(15))?
                 .ok_or("cover timeout")?;
@@ -282,7 +282,7 @@ mod gpu {
             let counts = g.readback_buffer("counts", list, 0, 16)?;
             let read = g.readback_image("pixels", c)?;
             let submitted = runtime.submit(&g.compile()?)?;
-            state.accept(&submitted)?;
+            state.accept(&submitted, true)?;
             let mut done = runtime
                 .wait_for_frame(submitted.id(), Duration::from_secs(15))?
                 .ok_or("sweep timeout")?;
@@ -339,7 +339,7 @@ mod gpu {
                 let list = draw.list;
                 let read = g.readback_buffer("counts", list, 0, LIST)?;
                 let submitted = runtime.submit(&g.compile()?)?;
-                state.accept(&submitted)?;
+                state.accept(&submitted, true)?;
                 let mut done = runtime
                     .wait_for_frame(submitted.id(), Duration::from_secs(15))?
                     .ok_or("dense transition timeout")?;
@@ -453,7 +453,7 @@ mod gpu {
             let shaded = g.readback_image("pixels", color)?;
             let motion = g.readback_image("wind", velocity)?;
             let submission = runtime.submit(&g.compile()?)?;
-            state.accept(&submission)?;
+            state.accept(&submission, true)?;
             let mut done = runtime
                 .wait_for_frame(submission.id(), Duration::from_secs(15))?
                 .ok_or("wind timeout")?;

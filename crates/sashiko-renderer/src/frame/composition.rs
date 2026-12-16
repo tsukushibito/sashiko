@@ -394,7 +394,6 @@ impl<'a> Frame<'a> {
                 let [w, h] = resolved;
                 let image = g.image(output::exposure::FILM, ImageDesc::rgba16_float(w, h))?;
                 output::film_composite(g, TONE_MAP, view, image, film, program)?;
-                self.raw_film = Some(image);
                 image
             } else {
                 hdr
@@ -415,7 +414,7 @@ impl<'a> Frame<'a> {
             if self.film_capture {
                 self.raw_film = Some(target);
             }
-        } else if physical {
+        } else if physical || self.film_capture {
             // Linear camera output without display mapping. Give overlays
             // a separate image even if the result is exported as history.
             self.graph().copy_image(TONE_MAP, hdr, target)?;

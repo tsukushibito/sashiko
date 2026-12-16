@@ -766,6 +766,7 @@ impl Renderer {
     /// Record a physical RGBA16F measurement with unity storage gain, including
     /// when a display recipe is active. A display gain could clip physical values
     /// before readback, so select the film output before drawing geometry.
+    /// The measurement leaves display exposure and motion history unchanged.
     pub fn begin_linear_frame(&mut self) -> PipelineResult<Frame<'_>> {
         if self.programs.film.is_none() || !matches!(self.destination, FrameDestination::Capture(_))
         {
@@ -803,7 +804,8 @@ impl Renderer {
             standard_radiance,
             world: self.world.as_deref_mut().map(crate::world::State::begin),
             history: self.history.as_mut().map(ViewHistory::begin),
-            eye: self.eye.as_mut(),
+            // A physical measurement neither meters the display nor feeds it back.
+            eye: self.eye.as_mut().filter(|_| !film_capture),
             update: None,
             delta: None,
             scene_scale: None,
@@ -1048,7 +1050,14 @@ impl Frame<'_> {
         &mut self,
         transforms: &[crate::pbr::Transform],
     ) -> Result<(), GraphError> {
-        if let Some(h) = self.history.as_mut().and_then(|h| h.temporal.as_mut()) {
+        if !self.film_capture
+            && let Some(h) = self.history.as_mut().and_then(|h| h.temporal.as_mut())
+        {
+            if self.scene_scale.is_some() {
+                return Err(GraphError::invalid_input(
+                    "set motion volumes before drawing the main view",
+                ));
+            }
             h.set_pose(transforms)?;
         }
         Ok(())
@@ -1353,10 +1362,11 @@ impl Frame<'_> {
         texel_bytes: usize,
         exposure: Option<ExposureReadback>,
     ) -> PipelineResult<Capture> {
-        let slot = self
-            .captures
-            .iter()
-            .position(|slot| slot.frame.is_none())
+        let captures = std::mem::take(&mut self.captures);
+        let (slot, pending) = captures
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.frame.is_none())
             .ok_or("outstanding captures exhaust the prepared frame count")?;
         let report_exposure = exposure.is_some();
         let feedback = if exposure.is_none() && self.update.is_some() {
@@ -1365,21 +1375,12 @@ impl Frame<'_> {
             exposure
         };
         let pixels = self.graph().readback_image(READBACK, image)?;
-        let accepted: FrameSubmission = self.recording.submit()?;
-        if let Some(w) = self.world {
-            w.accept(&accepted)?;
-        }
-        if let Some(h) = self.history {
-            h.accept(&accepted)?;
-        }
-        if let (Some(eye), Some(update)) = (self.eye, self.update) {
-            eye.accept(&accepted, update)?;
-        }
-        self.captures[slot].frame = Some(accepted.id());
-        self.captures[slot].feedback = feedback;
+        let accepted = self.submit()?;
+        pending.frame = Some(accepted.id());
+        pending.feedback = feedback;
         Ok(Capture {
             report_exposure,
-            abandoned: Arc::clone(&self.captures[slot].abandoned),
+            abandoned: Arc::clone(&pending.abandoned),
             consumed: AtomicBool::new(false),
             slot,
             frame: accepted.id(),
@@ -1387,5 +1388,19 @@ impl Frame<'_> {
             extent,
             texel_bytes,
         })
+    }
+
+    fn submit(self) -> PipelineResult<FrameSubmission> {
+        let submission = self.recording.submit()?;
+        if let Some(world) = self.world {
+            world.accept(&submission, !self.film_capture)?;
+        }
+        if let Some(history) = self.history {
+            history.accept(&submission)?;
+        }
+        if let (Some(eye), Some(update)) = (self.eye, self.update) {
+            eye.accept(&submission, update)?;
+        }
+        Ok(submission)
     }
 }
