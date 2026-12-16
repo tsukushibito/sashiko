@@ -225,6 +225,8 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 参照アプリの制作入力、カメラ・照明条件、出典は `examples/renderer-scenes/assets/<シーン名>/` で管理する。標準プログラムの HLSL は Renderer の `shaders/` に、検証済みのバックエンド別バイナリは同クレートの `standard-shaders/` に置く。アプリのプロファイルは使用するプログラムを選び、クッカーが配布パッケージへ収録する。
 
+標準シェーダーを読み込むときは、[形式とモジュール名に対応する SHA-256](../../crates/sashiko-renderer/src/shader_assets.rs) をバイト列と照合する。クッカーは照合で得た値を配布目録に使う。PBR のステージは形式ごとの[キャッシュ](../../crates/sashiko-renderer/src/shader_assets/cache.rs)が照合済みの不変なバイト列を保持する。並行して同じステージを読み込んだ場合も、読み込んだ各バイト列を公開前に一度ずつ照合する。照合に失敗した入力は登録せず、再試行時には読み直す。入力元を切り替えるときはキャッシュを持つシェーダー資産を作り直す。
+
 テスト用のスキン形式の正本は `sashiko-asset`、キャラクターカタログとポーズは `sashiko`、描画用フィクスチャは `sashiko-renderer` が所有する。再現用アーカイブは [検証の目的別](../verification/current.md#verification-layout) に配置し、大容量の証跡は Git LFS で管理する。個別の cook・撮影・配布作業の出力はメインチェックアウトの共有ディレクトリ `task-runs/<Beads ID>/` に置く。
 
 <a id="worktree-storage"></a>
