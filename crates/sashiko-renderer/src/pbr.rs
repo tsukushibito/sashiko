@@ -7,7 +7,8 @@ pub(crate) mod indirect_shadow;
 pub use indirect_shadow::ShadowTileStats;
 pub use indirect_shadow::{IndirectShadowMode, ShadowCapsule, ShadowProxy};
 mod lights;
-pub use lights::{LocalLight, PointLight, RectLight, SpotLight, photometric_rgb};
+pub use crate::color::photometric_rgb;
+pub use lights::{LocalLight, PointLight, RectLight, SpotLight};
 mod defaults;
 pub(crate) mod draw;
 mod history;
@@ -25,7 +26,6 @@ pub use reflections::{
     LocalReflections, ReflectionProbeDesc, ReflectionProbeView, ReflectionProbes,
 };
 pub(crate) mod instances;
-mod material;
 pub(crate) mod raster;
 pub(crate) mod rect_shadows;
 pub(crate) mod scene;
@@ -33,21 +33,14 @@ mod unshadowed;
 mod vertex;
 mod view;
 
-pub use crate::material::AlphaMode;
 pub use crate::pipeline::Technique;
 pub use culling::{CascadeClip, Frustum, ViewCulling};
-pub use defaults::DefaultResourceError;
 pub use defaults::{DefaultResources, DefaultViews, Defaults, PreparedDefaults};
-pub use draw::{
-    Draw, DrawLightmap, GraphMaterial, IndexedDraw, MaterialSamplers, MaterialTextures,
-};
+pub use draw::{Draw, DrawLightmap, IndexedDraw};
 pub use history::ShadowHistoryError;
 pub(crate) use history::{MapFrame, MapHistory, MapUpdates};
 pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
 pub use instances::Transform;
-pub use material::{
-    DiffuseModel, MaterialFactors, MaterialUniform, NormalEncoding, ResidentMaterialUniform,
-};
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
 pub use vertex::PbrVertex;
@@ -59,7 +52,8 @@ use std::num::NonZeroUsize;
 
 use sashiko_renderer_core::graph::{BufferHandle, GraphError, ImageHandle, ImageView, SampleCount};
 
-use crate::passes::{output::OutputPrograms, pbr::CAMERA_BYTES};
+use crate::material::GraphMaterial;
+use crate::passes::output::OutputPrograms;
 
 pub use crate::pbr_deferred::GBuffer;
 
@@ -67,7 +61,7 @@ pub const CASCADE_COUNT: usize = 4;
 
 /// Size in bytes of the standard view and lighting uniform. An external
 /// camera buffer must provide this many writable bytes starting at zero.
-pub const VIEW_BYTES: usize = CAMERA_BYTES;
+pub const VIEW_BYTES: usize = 464;
 
 /// Source of the buffer into which a recipe uploads the prepared view.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -194,7 +188,7 @@ pub struct PreparedView {
     pub(crate) sun_direction: [f64; 3],
     pub(crate) sort_origin: [f32; 3],
     culling: Option<ViewCulling>,
-    uniform: [u8; CAMERA_BYTES],
+    uniform: [u8; VIEW_BYTES],
     pub(crate) pre_exposure: f32,
     pub(crate) clear_override: Option<[f32; 4]>,
     environment: Environment,
@@ -321,7 +315,7 @@ impl PreparedView {
         }))
     }
 
-    pub fn uniform_bytes(&self) -> &[u8; CAMERA_BYTES] {
+    pub fn uniform_bytes(&self) -> &[u8; VIEW_BYTES] {
         &self.uniform
     }
 }

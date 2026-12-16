@@ -1,6 +1,7 @@
 //! Depth-tested, two-sided selection geometry. The host supplies an opaque ID
 //! per part and retains its mapping to live objects until it consumes the result.
 use crate::{
+    pbr::PbrVertex,
     pipeline::{CameraView, PipelineResult, PreparedSetup, SceneInput, ViewFrame},
     shader_assets::{self, ShaderFormat},
 };
@@ -12,7 +13,7 @@ use sashiko_renderer_core::{
     },
     program::{
         BlendState, CompareOp, DepthState, ManagedRasterProgram, RasterParameterLayout,
-        RasterProgramDescriptor, ShaderStages, VertexAttribute, VertexFormat,
+        RasterProgramDescriptor, ShaderStages,
     },
     runtime::{ExecutionError, FrameCompletion},
 };
@@ -28,14 +29,9 @@ const SINGLE: ImageDesc = ImageDesc::rgba8(1, 1);
 
 const PICK_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
-    vertex_stride: crate::passes::pbr::VERTEX_BYTES as u32,
+    vertex_stride: PbrVertex::STRIDE,
     secondary_vertex_stride: 0,
-    vertex_attributes: &[VertexAttribute {
-        stream: 0,
-        location: 0,
-        offset: 0,
-        format: VertexFormat::Float32x3,
-    }],
+    vertex_attributes: &[PbrVertex::ATTRIBUTES[0]],
     parameters: RasterParameterLayout {
         size: 116,
         stages: ShaderStages::VERTEX,
@@ -91,7 +87,10 @@ impl PickPrograms {
             }
         };
         Ok(Self {
-            by_layout: [load(crate::passes::pbr::VERTEX_BYTES as u32)?, load(28)?],
+            by_layout: [
+                load(PbrVertex::STRIDE)?,
+                load(ManagedRasterProgram::MESH_VERTEX_STRIDE)?,
+            ],
         })
     }
 }
@@ -178,8 +177,8 @@ impl PickPass {
                 .filter(|(object, _)| object.camera_visible)
             {
                 let program = match scene.meshes.position_stride(object.mesh)? {
-                    stride if stride == crate::passes::pbr::VERTEX_BYTES as u32 => 0,
-                    28 => 1,
+                    PbrVertex::STRIDE => 0,
+                    ManagedRasterProgram::MESH_VERTEX_STRIDE => 1,
                     _ => {
                         return Err(GraphError::invalid_input(
                             "picking supports PBR and vertex-color geometry streams",

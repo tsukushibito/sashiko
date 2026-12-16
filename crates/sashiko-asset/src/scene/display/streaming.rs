@@ -169,7 +169,7 @@ fn decode(
         let mut buffers = vec![
             BufferDesc {
                 size: blob.vertices.len() as u64
-                    * sashiko_renderer::passes::pbr::VERTEX_BYTES as u64,
+                    * u64::from(sashiko_renderer::pbr::PbrVertex::STRIDE),
             },
             BufferDesc {
                 size: blob.indices.len() as u64 * 4,
@@ -647,11 +647,11 @@ impl Stream {
                         buffers.extend_from_slice(&r.buffers);
 
                         buffers.push(BufferDesc {
-                            size: sashiko_renderer::passes::pbr::MATERIAL_BYTES as u64,
+                            size: sashiko_renderer::material::MATERIAL_BYTES as u64,
                         });
                     }
                     buffers.push(BufferDesc {
-                        size: sashiko_renderer::passes::pbr::MATERIAL_BYTES as u64,
+                        size: sashiko_renderer::material::MATERIAL_BYTES as u64,
                     });
                     images.extend(
                         self.textures

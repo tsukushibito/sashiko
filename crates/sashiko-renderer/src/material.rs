@@ -1,12 +1,13 @@
 //! Persistent surface materials shared by mesh draws. Create and edit them
 //! outside graph construction. Cloning a snapshot retains that exact revision.
+mod bindings;
 mod character;
 mod definition;
 mod residency;
 mod streaming;
 mod terrain;
-use crate::pbr::{self, DefaultViews, MaterialUniform};
-pub use crate::pbr::{MaterialFactors, MaterialSamplers, MaterialTextures};
+mod uniform;
+pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::MaterialCheckpoint;
@@ -21,6 +22,10 @@ use std::{
 };
 pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
+pub use uniform::{
+    DiffuseModel, MATERIAL_BYTES, MaterialFactors, MaterialUniform, NormalEncoding,
+    ResidentMaterialUniform,
+};
 
 /// Alpha interpretation used for scene classification and shadow rendering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -130,7 +135,7 @@ impl PbrParams {
                 alpha_mode: AlphaMode::Mask,
                 double_sided: true,
                 leaf_cluster: true,
-                normal_encoding: pbr::NormalEncoding::Xy,
+                normal_encoding: NormalEncoding::Xy,
                 roughness: 0.84,
                 alpha_cutoff: cutoff,
                 ..Default::default()
@@ -177,7 +182,7 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 enum PbrSource {
-    Inline([u8; crate::passes::pbr::MATERIAL_BYTES]),
+    Inline([u8; MATERIAL_BYTES]),
     Imported {
         buffer: Arc<sashiko_renderer_core::graph::ImportBuffer>,
         uploaded_by: Option<sashiko_renderer_core::runtime::FrameId>,
@@ -204,14 +209,14 @@ impl PbrMaterial {
     fn new(mut params: PbrParams) -> Result<Self, GraphError> {
         // A BC5 atlas carries just XY. Match the glTF cooker's default
         // reconstruction while preserving explicit DirectX orientation.
-        if params.factors.normal_encoding == pbr::NormalEncoding::Xyz
+        if params.factors.normal_encoding == NormalEncoding::Xyz
             && params
                 .textures
                 .normal
                 .as_ref()
                 .is_some_and(MaterialTexture::is_virtual_bc5)
         {
-            params.factors.normal_encoding = pbr::NormalEncoding::Xy;
+            params.factors.normal_encoding = NormalEncoding::Xy;
         }
         let encoded = params.factors.encode()?;
         Self::from_source(
@@ -273,7 +278,7 @@ impl PbrMaterial {
     /// The asset owner retains their runtime registrations while building future frames.
     /// For leaf clusters the normal binding carries detail, and ORM and emission are unused.
     pub fn resident(
-        uniform: &pbr::ResidentMaterialUniform,
+        uniform: &ResidentMaterialUniform,
         textures: MaterialTextures<impl Into<MaterialTexture>>,
         samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
@@ -298,8 +303,8 @@ impl PbrMaterial {
         &self,
         graph: &mut Graph,
         name: &str,
-        defaults: Option<DefaultViews>,
-    ) -> Result<pbr::GraphMaterial, GraphError> {
+        defaults: Option<MaterialTextures>,
+    ) -> Result<GraphMaterial, GraphError> {
         let uniform = match &self.source {
             PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
             PbrSource::Imported { buffer, .. } => {
@@ -313,24 +318,9 @@ impl PbrMaterial {
             normal: import(&self.textures.normal)?,
             orm: import(&self.textures.orm)?,
             emissive: import(&self.textures.emissive)?,
-        };
-        let textures = match textures {
-            MaterialTextures {
-                base_color: Some(base_color),
-                normal: Some(normal),
-                orm: Some(orm),
-                emissive: Some(emissive),
-            } => MaterialTextures {
-                base_color,
-                normal,
-                orm,
-                emissive,
-            },
-            other => defaults
-                .ok_or_else(|| GraphError::invalid_input("missing material texture defaults"))?
-                .material_textures(other)?,
-        };
-        Ok(pbr::GraphMaterial::new(uniform, textures).with_samplers(self.samplers))
+        }
+        .resolve(defaults)?;
+        Ok(GraphMaterial::new(uniform, textures).with_samplers(self.samplers))
     }
 }
 pub(crate) fn texture_view(
@@ -391,7 +381,7 @@ pub struct Materials {
     dirty: std::collections::BTreeSet<MaterialHandle>,
     owned_uniforms: Vec<(
         std::sync::Weak<sashiko_renderer_core::graph::ImportBuffer>,
-        pbr::ResidentMaterialUniform,
+        ResidentMaterialUniform,
     )>,
 }
 impl Materials {

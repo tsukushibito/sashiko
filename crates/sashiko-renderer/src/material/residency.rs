@@ -13,7 +13,7 @@ impl MaterialCheckpoint {
         materials: &Materials,
         selected: &BTreeSet<MaterialHandle>,
         runtime: &mut Runtime,
-    ) -> Result<Self, pbr::DefaultResourceError> {
+    ) -> Result<Self, crate::AssetPrepareError> {
         materials.prepare_samplers(runtime, selected.iter().copied())?;
         let mut original = Vec::new();
         for &handle in selected {
@@ -58,7 +58,7 @@ impl MaterialCheckpoint {
         &self,
         materials: &mut Materials,
         runtime: &mut Runtime,
-    ) -> Result<Option<sashiko_renderer_core::runtime::FrameId>, pbr::DefaultResourceError> {
+    ) -> Result<Option<sashiko_renderer_core::runtime::FrameId>, crate::AssetPrepareError> {
         let count = self.original.len();
         if count == 0 {
             return Ok(None);
@@ -82,7 +82,7 @@ impl MaterialCheckpoint {
                 dependencies: 0,
                 initial_ranges: 0,
                 name_bytes: size(2 * "material factors".len())?,
-                upload_bytes: size(crate::passes::pbr::MATERIAL_BYTES)?,
+                upload_bytes: size(super::MATERIAL_BYTES)?,
                 edges: size(2)?,
                 segments: size(2)?,
                 readers: count,
@@ -129,7 +129,7 @@ impl Materials {
         &self,
         runtime: &mut Runtime,
         selected: impl IntoIterator<Item = MaterialHandle>,
-    ) -> Result<(), pbr::DefaultResourceError> {
+    ) -> Result<(), crate::AssetPrepareError> {
         let mut seen = [false; SamplerDescriptor::COUNT];
         let mut samplers = [SamplerDescriptor::LinearRepeat; SamplerDescriptor::COUNT];
         let mut count = 0;
@@ -152,7 +152,7 @@ impl Materials {
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
         pool: &mut sashiko_renderer_core::graph::GraphPool,
-    ) -> Result<Option<sashiko_renderer_core::runtime::FrameId>, pbr::DefaultResourceError> {
+    ) -> Result<Option<sashiko_renderer_core::runtime::FrameId>, crate::AssetPrepareError> {
         if self.dirty.is_empty() {
             return Ok(None);
         }

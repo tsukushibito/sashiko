@@ -1,7 +1,6 @@
 use super::{
-    BindingLayout, CAMERA, CAMERA_BYTES, ImageFormat, MATERIAL, MATERIAL_BYTES,
-    ManagedRasterProgram, NO_PARAMETERS, RasterProgramDescriptor, ShaderStages, image, pair,
-    sampler,
+    BindingLayout, CAMERA, ImageFormat, MATERIAL, MATERIAL_BYTES, ManagedRasterProgram,
+    NO_PARAMETERS, RasterProgramDescriptor, ShaderStages, VIEW_BYTES, image, pair, sampler,
 };
 use sashiko_renderer_core::program::{BindingType, fullscreen_triangle_shaders};
 
@@ -29,7 +28,7 @@ pub(in crate::passes::pbr) static GBUFFER_LAYOUT: RasterProgramDescriptor =
             image(2, 0),
         ],
         binding_bytes: &[
-            CAMERA_BYTES as u64,
+            VIEW_BYTES as u64,
             MATERIAL_BYTES as u64,
             0,
             0,
@@ -85,7 +84,7 @@ const LIGHTING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
         image(1, 5),
     ],
     binding_bytes: &[
-        CAMERA_BYTES as u64,
+        VIEW_BYTES as u64,
         DEFERRED_RECONSTRUCTION_BYTES as u64,
         0,
         0,
@@ -140,7 +139,7 @@ const LOCAL_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     binding_bytes: &{
         let mut bytes = [0; 21];
         bytes[17] = super::REFLECTION_METADATA.min_size;
-        bytes[0] = CAMERA_BYTES as u64;
+        bytes[0] = VIEW_BYTES as u64;
         bytes[1] = DEFERRED_RECONSTRUCTION_BYTES as u64;
         bytes
     },

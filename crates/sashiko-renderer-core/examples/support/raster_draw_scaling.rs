@@ -603,7 +603,11 @@ impl Scene {
                     .collect()
             };
             (
-                GeometryData::new(28, vertices.as_flattened().as_flattened(), &[0, 1, 2])?,
+                GeometryData::new(
+                    ManagedRasterProgram::MESH_VERTEX_STRIDE,
+                    vertices.as_flattened().as_flattened(),
+                    &[0, 1, 2],
+                )?,
                 ManagedRasterProgram::mesh(),
                 Some([constants(0)?, constants(1)?]),
             )

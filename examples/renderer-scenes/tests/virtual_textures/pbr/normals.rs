@@ -1,7 +1,7 @@
 //! Two-channel normals must reconstruct Z, including when a game uses the
 //! default PBR parameters. Explicit DirectX maps still flip Y.
 use super::*;
-use sashiko_renderer::{material::MaterialTexture, pbr::NormalEncoding};
+use sashiko_renderer::material::{MaterialTexture, NormalEncoding};
 
 struct Normals(PageLayout);
 impl PageProducer for Normals {

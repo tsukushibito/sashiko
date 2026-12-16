@@ -116,7 +116,7 @@ pub fn render_configured(
         if settings.blockers.iter().any(|b| b.cutout) {
             prep.reserve_sampler(sashiko_renderer_core::program::SamplerDescriptor::NearestClamp);
             prep.reserve_image(sashiko_renderer_core::graph::ImageDesc::rgba8(3, 1), 1)?;
-            prep.reserve_buffer(sashiko_renderer::pbr::MaterialUniform::DESC, 1)?;
+            prep.reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
         }
         prep
     };

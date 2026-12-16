@@ -1,6 +1,7 @@
 use super::{CasterBatch, VirtualSun};
 use crate::{
-    pbr::{Bounds, GraphMaterial, ShadowSettings, Sun, Transform, ViewInput},
+    material::GraphMaterial,
+    pbr::{Bounds, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::Mesh,
 };
 use sashiko_renderer_core::{

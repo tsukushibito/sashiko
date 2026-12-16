@@ -433,8 +433,9 @@ fn check_casters(
     sun: Sun,
     bounds: Bounds,
 ) {
-    use sashiko_renderer::pbr::{
-        AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform, Transform,
+    use sashiko_renderer::{
+        material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
+        pbr::Transform,
     };
     use sashiko_renderer_core::graph::BufferDesc;
     // An opaque square or an alpha-tested leaf covers the receiver. Reversing

@@ -748,11 +748,11 @@ impl Renderer {
             .meshes
             .reserve_selection(&mut active, meshes.into_iter())?;
         assets.meshes.reserve_poses(&mut active, &assets.objects)?;
-        active.reserve_buffer(crate::pbr::MaterialUniform::DESC, uniforms)?;
+        active.reserve_buffer(crate::material::MaterialUniform::DESC, uniforms)?;
         assets.meshes.collect_gpu(self.drawing.runtime())?;
         assets.materials.collect_gpu(self.drawing.runtime())?;
         let material_bytes = uniforms
-            .checked_mul(crate::passes::pbr::MATERIAL_BYTES)
+            .checked_mul(crate::material::MATERIAL_BYTES)
             .ok_or("material upload overflow")?;
         let transfer = upload.max(material_bytes as u64);
         active.add_graph_requirements(sashiko_renderer_core::capacity::GraphRequirements {

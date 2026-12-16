@@ -4,8 +4,11 @@ pub use crate::pbr::{
     SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
 };
 use crate::{
-    material::{MaterialDefinition, MaterialHandle, MaterialInstance, Materials},
-    pbr::{self, AlphaMode, DefaultViews},
+    material::{
+        AlphaMode, GraphMaterial, MaterialDefinition, MaterialHandle, MaterialInstance,
+        MaterialUniform, Materials,
+    },
+    pbr::{self, DefaultViews},
 };
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
@@ -221,7 +224,7 @@ pub struct StandardPipeline {
     definitions: HashSet<MaterialDefinition>,
     unlit: ManagedRasterProgram,
     cache: HashMap<MaterialHandle, Resolved>,
-    materials: Vec<pbr::GraphMaterial>,
+    materials: Vec<GraphMaterial>,
     opaque: Vec<pbr::Draw>,
     transparent: Vec<pbr::Draw>,
     rect_casters: Vec<pbr::Draw>,
@@ -393,7 +396,7 @@ impl StandardPipeline {
         // Distinct static meshes and pages can require two more imports per
         // placement. Shared imports are deduplicated by the graph.
         let surface_imports = count(limits.max_lightmapped_draws, 2)?;
-        preparation.reserve_buffer(pbr::MaterialUniform::DESC, mats)?;
+        preparation.reserve_buffer(MaterialUniform::DESC, mats)?;
         preparation.add_requirements(
             GraphRequirements {
                 resources: resources
@@ -406,7 +409,7 @@ impl StandardPipeline {
                     .ok_or_else(overflow)?,
                 bindings: count(mats, 2 * bindings)?,
                 raster_constant_words: count(draws, 32)?,
-                upload_bytes: count(mats, crate::passes::pbr::MATERIAL_BYTES)?,
+                upload_bytes: count(mats, crate::material::MATERIAL_BYTES)?,
                 name_bytes: count(resources, 40)?
                     .checked_add(count(max, 25)?)
                     .and_then(|n| {
@@ -861,7 +864,7 @@ impl StandardPipeline {
         rect_target: Option<pbr::rect_shadows::Targets<'_>>,
     ) -> Result<(), GraphError> {
         let expected = match instance {
-            MaterialInstance::Pbr(_) => crate::passes::pbr::VERTEX_BYTES as u32,
+            MaterialInstance::Pbr(_) => pbr::PbrVertex::STRIDE,
             MaterialInstance::Unlit(_) => self.unlit.vertex_stride(),
             MaterialInstance::Custom(m) => m.definition().forward().vertex_stride(),
         };
@@ -1097,7 +1100,7 @@ impl StandardPipeline {
                         self.materials.push(p.resolve(
                             graph,
                             "material factors",
-                            Some(defaults),
+                            defaults.material_textures(),
                         )?);
                     }
                     MaterialInstance::Custom(p) => {

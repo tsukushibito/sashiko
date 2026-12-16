@@ -4,11 +4,11 @@ use super::image_transform::{self, Transform};
 use sashiko_renderer::unlit_forward::{Draw, IDENTITY, Vertex, View, mesh_data};
 
 use sashiko_renderer_core::{
-    geometry::{GeometryData, MeshError, MeshHandle},
+    geometry::{GeometryData, MeshHandle},
     graph::{Graph, GraphError, ImageHandle},
 };
 
-pub fn triangle(color: [f32; 4]) -> Result<GeometryData, MeshError> {
+pub fn triangle(color: [f32; 4]) -> Result<GeometryData, GraphError> {
     mesh_data(
         &[
             Vertex {

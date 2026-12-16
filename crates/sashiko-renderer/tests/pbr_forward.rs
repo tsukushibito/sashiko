@@ -1,12 +1,14 @@
 use sashiko_renderer::pipeline;
 use std::num::NonZeroUsize;
 
+use sashiko_renderer::material::{
+    AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform,
+};
 use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
 use sashiko_renderer::pbr::{
-    self, AlphaMode, Bounds, CASCADE_COUNT, CameraStorage, Defaults, Draw, Environment,
-    GraphMaterial, IndexedDraw, MaterialFactors, MaterialTextures, MaterialUniform, PbrDrawInput,
-    PreparedView, Projection, SceneLimits, ShadowHistory, ShadowKey, ShadowSettings, ShadowSource,
-    Sun, SunShadows, Transform, VIEW_BYTES, ViewInput,
+    self, Bounds, CASCADE_COUNT, CameraStorage, Defaults, Draw, Environment, IndexedDraw,
+    PbrDrawInput, PreparedView, Projection, SceneLimits, ShadowHistory, ShadowKey, ShadowSettings,
+    ShadowSource, Sun, SunShadows, Transform, VIEW_BYTES, ViewInput,
 };
 use sashiko_renderer::pbr_forward::{
     Config, Prepared, Programs, add_shadow_pass, prepare, prepare_with_programs,
@@ -317,11 +319,12 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         .unwrap();
         let mut graph = pool.begin().unwrap();
         let (view, material, draw) = inputs(&recipe(), &mut graph);
-        let materials = [
-            material.with_samplers(sashiko_renderer::pbr::MaterialSamplers::uniform(
-                SamplerDescriptor::NearestClamp,
-            )),
-        ];
+        let materials =
+            [
+                material.with_samplers(sashiko_renderer::material::MaterialSamplers::uniform(
+                    SamplerDescriptor::NearestClamp,
+                )),
+            ];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let defaults = Defaults::Materials.upload(&mut graph).unwrap();
         let frame = || PbrDrawInput::new(&view, &materials, &draws, &[], &draws, defaults).unwrap();
