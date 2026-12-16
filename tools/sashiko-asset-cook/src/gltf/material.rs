@@ -1,7 +1,7 @@
 use super::{ImageRole, Result};
 use crate::texture::{Codec, ImageRecipe, TexturePolicy};
 use sashiko_asset::{MaterialBlob, MaterialSlot, Sampler};
-use sashiko_renderer::{material::AlphaMode, pbr::MaterialFactors};
+use sashiko_renderer::material::{AlphaMode, MaterialFactors};
 
 pub(super) struct SourceMaterial {
     factors: MaterialFactors,
@@ -93,7 +93,7 @@ impl SourceMaterial {
                 });
                 let recipe = policy.select(model, texture.source(), slot, role)?;
                 if recipe.codec == Codec::Bc5 {
-                    factors.normal_encoding = sashiko_renderer::pbr::NormalEncoding::Xy;
+                    factors.normal_encoding = sashiko_renderer::material::NormalEncoding::Xy;
                 }
                 images[slot.index()] = Some((texture.source().index(), recipe));
             }

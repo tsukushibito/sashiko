@@ -210,11 +210,12 @@ impl Meshes {
             PoseData::Cpu { bytes, scratch } => {
                 let mut low = [f32::INFINITY; 3];
                 let mut high = [f32::NEG_INFINITY; 3];
-                for ((vertex, influence), dst) in pose.skin.vertices.iter().zip(
-                    scratch
-                        .as_chunks_mut::<{ crate::passes::pbr::VERTEX_BYTES }>()
-                        .0,
-                ) {
+                for ((vertex, influence), dst) in pose
+                    .skin
+                    .vertices
+                    .iter()
+                    .zip(scratch.as_chunks_mut::<{ PbrVertex::STRIDE as usize }>().0)
+                {
                     let joints = influence
                         .joints
                         .into_iter()
@@ -640,10 +641,7 @@ mod tests {
         let PoseData::Cpu { bytes, .. } = &held.data else {
             unreachable!()
         };
-        assert_eq!(
-            &bytes[..crate::passes::pbr::VERTEX_BYTES],
-            &vertices[0].encode()
-        );
+        assert_eq!(&bytes[..PbrVertex::STRIDE as usize], &vertices[0].encode());
     }
 
     #[test]

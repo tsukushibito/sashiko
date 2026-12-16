@@ -1,5 +1,4 @@
 use super::*;
-use crate::passes::pbr::VERTEX_BYTES;
 use crate::shader_assets::ShaderFormat;
 use sashiko_renderer_core::graph::{Binding, BindingResource};
 use sashiko_renderer_core::program::{
@@ -10,7 +9,9 @@ use sashiko_renderer_core::program::{
 const THREADS: usize = 64;
 const MAX_GROUPS: u32 = 65_535;
 const MAX_JOINTS: usize = 128;
-const INPUT_BYTES: usize = VERTEX_BYTES + 8 + 16;
+const VERTEX_BYTES: usize = PbrVertex::STRIDE as usize;
+const WEIGHTS_OFFSET: usize = VERTEX_BYTES + 8;
+const INPUT_BYTES: usize = WEIGHTS_OFFSET + 16;
 pub(super) const PALETTE_BYTES: usize = MAX_JOINTS * 96;
 const PALETTE: &str = "skin palette";
 const UPLOAD_PALETTE: &str = "upload skin palette";
@@ -78,8 +79,10 @@ impl MeshData {
             .zip(&skin.vertices)
         {
             record[..VERTEX_BYTES].copy_from_slice(&vertex.encode());
-            record[48..56].copy_from_slice(influence.joints.map(u16::to_le_bytes).as_flattened());
-            record[56..].copy_from_slice(influence.weights.map(f32::to_le_bytes).as_flattened());
+            record[VERTEX_BYTES..WEIGHTS_OFFSET]
+                .copy_from_slice(influence.joints.map(u16::to_le_bytes).as_flattened());
+            record[WEIGHTS_OFFSET..]
+                .copy_from_slice(influence.weights.map(f32::to_le_bytes).as_flattened());
         }
         Ok(PreparedComputeSkin {
             program: program.clone(),

@@ -59,6 +59,7 @@ pub use sashiko_renderer_core as core;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 pub mod acceleration;
 pub mod canvas;
+mod color;
 #[cfg(any(
     feature = "vulkan",
     feature = "webgpu",
@@ -132,6 +133,11 @@ pub struct AssetPrepareError(Box<dyn std::error::Error>);
 impl From<Box<dyn std::error::Error>> for AssetPrepareError {
     fn from(error: Box<dyn std::error::Error>) -> Self {
         Self(error)
+    }
+}
+impl From<core::graph::GraphError> for AssetPrepareError {
+    fn from(error: core::graph::GraphError) -> Self {
+        Self(Box::new(error))
     }
 }
 impl From<core::runtime::ExecutionError> for AssetPrepareError {

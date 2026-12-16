@@ -1,22 +1,20 @@
 //! Typed uploads for the standard PBR material ABI.
 
 use sashiko_renderer_core::{
-    graph::ResourceKey,
-    runtime::{ExecutionError, FrameSubmission, Runtime},
-};
-use sashiko_renderer_core::{
     graph::{
         Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError, ImportBuffer,
-        PassHandle, RasterBindings,
+        PassHandle, RasterBindings, ResourceKey,
     },
     program::{BindingType, MAX_RASTER_BINDINGS, ManagedRasterProgram},
+    runtime::{ExecutionError, FrameSubmission, Runtime},
 };
 
-use crate::passes::pbr::MATERIAL_BYTES;
+use super::{AlphaMode, MaterialMode};
+
+/// Byte size of the standard material uniform shared with PBR shaders.
+pub const MATERIAL_BYTES: usize = 64;
 
 const SIZE: u64 = MATERIAL_BYTES as u64;
-
-use crate::material::{AlphaMode, MaterialMode};
 
 /// Tangent-space normal channels delivered by the sampled view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,7 +95,7 @@ impl MaterialFactors {
 
     /// Set the emitted luminance of a white emissive texel (linear Rec.709 tint).
     pub fn with_emission_nits(mut self, tint: [f32; 3], nits: f32) -> Result<Self, GraphError> {
-        self.emissive_nits = super::photometric_rgb(tint, nits)?;
+        self.emissive_nits = crate::color::photometric_rgb(tint, nits)?;
         Ok(self)
     }
 
@@ -314,7 +312,7 @@ impl MaterialUniform {
         program: &ManagedRasterProgram,
         other: &[Binding],
     ) -> Result<RasterBindings, GraphError> {
-        self.check_graph(graph)?;
+        let uniform = self.binding(graph)?;
         let factors = program
             .bindings()
             .iter()
@@ -328,14 +326,15 @@ impl MaterialUniform {
                 "PBR material requires a 64-byte uniform at group 0, slot 1",
             ));
         }
-        let mut bindings = [self.binding(); MAX_RASTER_BINDINGS];
+        let mut bindings = [uniform; MAX_RASTER_BINDINGS];
         let count = 1 + other.len();
         bindings[1..count].copy_from_slice(other);
         graph.raster_bindings(program, &bindings[..count])
     }
 
-    pub(super) fn binding(self) -> Binding {
-        Binding {
+    pub(crate) fn binding(self, graph: &Graph) -> Result<Binding, GraphError> {
+        self.check_graph(graph)?;
+        Ok(Binding {
             group: 0,
             binding: 1,
             resource: BindingResource::Buffer {
@@ -343,10 +342,10 @@ impl MaterialUniform {
                 offset: 0,
                 size: SIZE,
             },
-        }
+        })
     }
 
-    pub(super) fn check_graph(self, graph: &Graph) -> Result<(), GraphError> {
+    fn check_graph(self, graph: &Graph) -> Result<(), GraphError> {
         if self.graph == graph.graph_id() {
             Ok(())
         } else {

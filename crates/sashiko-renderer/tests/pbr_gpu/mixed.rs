@@ -1,7 +1,7 @@
 use sashiko_renderer::{
     material::{
-        AlphaMode, MaterialDefinition, MaterialFactors, Materials, Parameter, PbrParams,
-        UnlitParams, Value,
+        AlphaMode, MaterialDefinition, MaterialFactors, MaterialUniform, Materials, Parameter,
+        PbrParams, UnlitParams, Value,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
     model::LodSelection,
@@ -760,7 +760,7 @@ fn residency(config: RuntimeConfig) -> Result<()> {
     for i in 0..100 {
         handles.push(materials.create_pbr(PbrParams::color([i as f32 / 100., 0., 0., 1.]))?);
     }
-    let desc = pbr::MaterialUniform::DESC;
+    let desc = MaterialUniform::DESC;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     prep.reserve_buffer(desc, 101)?;
     let mut runtime = Runtime::new(

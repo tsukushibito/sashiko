@@ -1,6 +1,7 @@
-use sashiko_renderer_core::graph::GraphError;
-
-use crate::passes::pbr::VERTEX_BYTES;
+use sashiko_renderer_core::{
+    graph::GraphError,
+    program::{VertexAttribute, VertexFormat},
+};
 
 /// A finite vertex in the PBR shader's 48-byte position, normal, tangent and UV
 /// layout. Supply world-space attributes for ordinary draws, or model-space
@@ -14,6 +15,36 @@ pub struct PbrVertex {
 }
 
 impl PbrVertex {
+    /// Byte stride of one encoded position, normal, tangent and UV record.
+    pub const STRIDE: u32 = 48;
+
+    pub(crate) const ATTRIBUTES: &'static [VertexAttribute] = &[
+        VertexAttribute {
+            stream: 0,
+            location: 0,
+            offset: 0,
+            format: VertexFormat::Float32x3,
+        },
+        VertexAttribute {
+            stream: 0,
+            location: 1,
+            offset: 12,
+            format: VertexFormat::Float32x3,
+        },
+        VertexAttribute {
+            stream: 0,
+            location: 2,
+            offset: 24,
+            format: VertexFormat::Float32x4,
+        },
+        VertexAttribute {
+            stream: 0,
+            location: 3,
+            offset: 40,
+            format: VertexFormat::Float32x2,
+        },
+    ];
+
     /// Validate attributes while preparing geometry. The tangent's fourth
     /// component is its handedness.
     pub fn new(
@@ -95,8 +126,8 @@ impl PbrVertex {
     }
 
     /// Encode one little-endian record for [`sashiko_renderer_core::geometry::GeometryData`].
-    pub fn encode(self) -> [u8; VERTEX_BYTES] {
-        let mut bytes = [0; VERTEX_BYTES];
+    pub fn encode(self) -> [u8; Self::STRIDE as usize] {
+        let mut bytes = [0; Self::STRIDE as usize];
         for (word, attribute) in bytes
             .as_chunks_mut::<4>()
             .0
@@ -149,7 +180,7 @@ mod tests {
             .map(|offset| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
         assert_eq!([position, normal, tangent, texcoord], [1.0, 4.0, 7.0, 0.25]);
         let mesh = sashiko_renderer_core::geometry::GeometryData::new(
-            VERTEX_BYTES as u32,
+            PbrVertex::STRIDE,
             &bytes,
             &[0, 0, 0],
         )

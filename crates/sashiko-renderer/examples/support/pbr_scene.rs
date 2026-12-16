@@ -1,18 +1,17 @@
-use sashiko_renderer::material::{MaterialHandle, MaterialInstance, Materials, PbrParams};
+use sashiko_renderer::material::{
+    GraphMaterial, MATERIAL_BYTES, MaterialFactors, MaterialHandle, MaterialInstance, Materials,
+    PbrParams,
+};
 use std::num::NonZeroUsize;
 
 #[cfg(test)]
-use sashiko_renderer::pbr::{AlphaMode, Transform};
+use sashiko_renderer::{material::AlphaMode, pbr::Transform};
 use sashiko_renderer::{
-    passes::{
-        bloom::{BloomPrograms, PreparedBloom},
-        pbr::{MATERIAL_BYTES, VERTEX_BYTES},
-    },
+    passes::bloom::{BloomPrograms, PreparedBloom},
     pbr::{
         Bounds, CASCADE_COUNT, CameraStorage, Config, DefaultResources, DefaultViews, Defaults,
-        Draw, GraphMaterial, IndexedDraw, LocalLight, MaterialFactors, PbrDrawInput, PbrVertex,
-        PreparedDefaults, Projection, SceneLimits, ShadowHistory, ShadowSettings, ShadowUpdates,
-        Sun, SunShadows, ViewInput,
+        Draw, IndexedDraw, LocalLight, PbrDrawInput, PbrVertex, PreparedDefaults, Projection,
+        SceneLimits, ShadowHistory, ShadowSettings, ShadowUpdates, Sun, SunShadows, ViewInput,
     },
 };
 use sashiko_renderer_core::{
@@ -69,7 +68,7 @@ impl Triangle {
             ([0.8, -0.7, 0.0], [1.0, 1.0]),
             ([0.0, 0.7, 0.0], [0.5, 0.0]),
         ];
-        let mut vertices = [0; 3 * VERTEX_BYTES];
+        let mut vertices = [0; 3 * PbrVertex::STRIDE as usize];
         for ((position, uv), bytes) in positions.into_iter().zip(vertices.as_chunks_mut().0) {
             #[cfg(test)]
             let uv = match placement {
@@ -133,7 +132,7 @@ impl Triangle {
         })?;
         Ok(Self {
             materials,
-            geometry: GeometryData::new(VERTEX_BYTES as u32, &vertices, &indices)?,
+            geometry: GeometryData::new(PbrVertex::STRIDE, &vertices, &indices)?,
             material,
             view,
         })
@@ -183,7 +182,11 @@ impl Triangle {
                 index_count: self.geometry.index_count(),
                 material: 0,
             },
-            [material.resolve(graph, "triangle material factors", Some(*defaults))?],
+            [material.resolve(
+                graph,
+                "triangle material factors",
+                defaults.material_textures(),
+            )?],
         ))
     }
 }
@@ -196,7 +199,7 @@ fn hdr_desc() -> ImageDesc {
 pub enum Placement {
     Single,
     #[cfg(test)]
-    Diffuse(sashiko_renderer::pbr::DiffuseModel),
+    Diffuse(sashiko_renderer::material::DiffuseModel),
     #[cfg(test)]
     SampleMaps {
         base: sashiko_renderer_core::program::SamplerDescriptor,
@@ -513,7 +516,7 @@ pub fn build_graph(
         textures.emissive = textures.base_color;
         [
             GraphMaterial::new(materials[0].factors(), textures).with_samplers(
-                sashiko_renderer::pbr::MaterialSamplers {
+                sashiko_renderer::material::MaterialSamplers {
                     base_color: base,
                     emissive: emission,
                     ..Default::default()
@@ -550,7 +553,7 @@ pub fn build_graph(
         .transpose()?;
     let (opaque, transparent) = if matches!(
         materials[0].alpha_mode(),
-        sashiko_renderer::pbr::AlphaMode::Blend
+        sashiko_renderer::material::AlphaMode::Blend
     ) {
         (&[][..], draws)
     } else {
@@ -571,7 +574,7 @@ pub fn build_graph(
                     texture,
                     &[255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 255],
                 )?;
-                let factors = sashiko_renderer::pbr::MaterialUniform::upload(
+                let factors = sashiko_renderer::material::MaterialUniform::upload(
                     &mut graph,
                     "masked caster",
                     MaterialFactors {
@@ -584,7 +587,7 @@ pub fn build_graph(
                 cutout_materials = [
                     materials[0],
                     GraphMaterial::new(factors, maps).with_samplers(
-                        sashiko_renderer::pbr::MaterialSamplers::uniform(
+                        sashiko_renderer::material::MaterialSamplers::uniform(
                             sashiko_renderer_core::program::SamplerDescriptor::NearestClamp,
                         ),
                     ),

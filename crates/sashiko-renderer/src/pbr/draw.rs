@@ -7,76 +7,11 @@ use sashiko_renderer_core::program::{
     MAX_RASTER_BINDINGS, ManagedRasterProgram, SamplerDescriptor,
 };
 
-use crate::passes::pbr::CAMERA_BYTES;
+use super::VIEW_BYTES;
 
 use super::instances::{InstanceBuffer, PAGE_RECORDS, TRANSFORM_BINDING};
-use super::{AlphaMode, MaterialUniform};
+use crate::material::GraphMaterial;
 use std::collections::HashMap;
-
-/// The standard material maps. Base color and emissive use sRGB views for
-/// sRGB-encoded assets. Normal and ORM use linear views. ORM stores occlusion,
-/// roughness and metallic in the red, green and blue channels.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MaterialTextures<T = ImageView> {
-    pub base_color: T,
-    pub normal: T,
-    pub orm: T,
-    pub emissive: T,
-}
-
-/// Sampling state for each material map. Masked shadows use the base-color sampler.
-pub type MaterialSamplers = MaterialTextures<SamplerDescriptor>;
-
-impl<T: Copy> MaterialTextures<T> {
-    pub const fn uniform(value: T) -> Self {
-        Self {
-            base_color: value,
-            normal: value,
-            orm: value,
-            emissive: value,
-        }
-    }
-}
-
-/// Graph-local factors and texture views. The alpha mode comes from the same
-/// upload that supplies the shader factors.
-#[derive(Clone, Copy, Debug)]
-pub struct GraphMaterial {
-    factors: MaterialUniform,
-    textures: MaterialTextures,
-    samplers: MaterialSamplers,
-}
-
-impl GraphMaterial {
-    /// Use linear filtering and repeat addressing on all material maps.
-    pub const fn new(factors: MaterialUniform, textures: MaterialTextures) -> Self {
-        Self {
-            factors,
-            textures,
-            samplers: MaterialSamplers::uniform(SamplerDescriptor::LinearRepeat),
-        }
-    }
-
-    #[must_use]
-    pub const fn with_samplers(mut self, samplers: MaterialSamplers) -> Self {
-        self.samplers = samplers;
-        self
-    }
-
-    pub const fn alpha_mode(self) -> AlphaMode {
-        self.factors.alpha_mode()
-    }
-
-    pub const fn factors(self) -> MaterialUniform {
-        self.factors
-    }
-    pub const fn samplers(self) -> MaterialSamplers {
-        self.samplers
-    }
-    pub const fn textures(self) -> MaterialTextures {
-        self.textures
-    }
-}
 
 /// An indexed triangle list in the standard 48-byte vertex format.
 /// Indices are u32 and `material` indexes the current frame's material slice.
@@ -782,12 +717,12 @@ impl<'a> Bindings<'a> {
             | Self::Shadow { camera, .. }
             | Self::CameraDepth { camera } => camera,
         };
-        let camera = buffer_binding(0, camera, 0, CAMERA_BYTES as u64);
-        material.factors.check_graph(graph)?;
-        let factors = material.factors.binding();
-        let textures = material.textures;
+        let camera = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
+        let factors = material.factors().binding(graph)?;
+        let textures = material.textures();
+        let samplers = material.samplers();
         let base = image_binding(1, 0, textures.base_color);
-        let sampler = sampler_binding(1, 4, material.samplers.base_color);
+        let sampler = sampler_binding(1, 4, samplers.base_color);
         let mut bindings = [camera; MAX_RASTER_BINDINGS];
         let mut count = match self {
             Self::Scene { lighting, .. } => {
@@ -799,9 +734,9 @@ impl<'a> Bindings<'a> {
                     image_binding(1, 2, textures.orm),
                     image_binding(1, 3, textures.emissive),
                     sampler,
-                    sampler_binding(1, 5, material.samplers.normal),
-                    sampler_binding(1, 6, material.samplers.orm),
-                    sampler_binding(1, 7, material.samplers.emissive),
+                    sampler_binding(1, 5, samplers.normal),
+                    sampler_binding(1, 6, samplers.orm),
+                    sampler_binding(1, 7, samplers.emissive),
                 ]);
                 let count = 10 + lighting.len();
                 bindings[10..count].copy_from_slice(lighting);

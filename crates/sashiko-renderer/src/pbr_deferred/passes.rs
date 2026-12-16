@@ -1,6 +1,6 @@
 //! Shared single-sample G-buffer and deferred lighting pass composition.
 
-use super::{CAMERA_BYTES, DEFERRED_RECONSTRUCTION_BYTES};
+use super::{DEFERRED_RECONSTRUCTION_BYTES, VIEW_BYTES};
 use crate::inverse::Inverse;
 pub use crate::passes::pbr::deferred::DeferredPrograms;
 use sashiko_renderer_core::{
@@ -213,7 +213,7 @@ pub(super) fn append_with_post(
     graph.upload_buffer(UPDATE_PASS, reconstruction, 0, &reconstruction_bytes)?;
     let inverse = uniform(1, reconstruction, DEFERRED_RECONSTRUCTION_BYTES);
     let gbuffer = [
-        uniform(0, scene.camera, CAMERA_BYTES),
+        uniform(0, scene.camera, VIEW_BYTES),
         inverse,
         sample(0, views[0]),
         sample(1, views[1]),

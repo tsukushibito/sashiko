@@ -5,7 +5,7 @@ use crate::{
 };
 use sashiko_asset::scene::{Scattering, Surface};
 use sashiko_asset::{BlobRef, MaterialBlob, Sampler};
-use sashiko_renderer::{material::AlphaMode, pbr::MaterialFactors};
+use sashiko_renderer::material::{AlphaMode, MaterialFactors};
 use std::{
     collections::HashMap,
     fs,

@@ -344,7 +344,7 @@ mod tests {
             .iter()
             .find(|u| u["set"] == 0 && u["binding"] == 1)
             .unwrap();
-        assert_eq!(uniform["block_size"], crate::passes::pbr::MATERIAL_BYTES);
+        assert_eq!(uniform["block_size"], crate::material::MATERIAL_BYTES);
         let fields = &fs["types"][uniform["type"].as_str().unwrap()]["members"];
         assert_eq!(fields[3]["offset"], 48);
         assert_eq!(fields[3]["type"], "uvec4");

@@ -1,6 +1,6 @@
 //! Explicit, resumable uploads into prepared device storage.
 use super::{Asset, Meshes, Resident};
-use crate::pbr::DefaultResourceError;
+use crate::AssetPrepareError;
 use sashiko_renderer_core::{
     geometry::{GeometryData, GeometryStream, MeshError, MeshHandle, MeshRegistry},
     graph::{BufferDesc, BufferHandle, Graph, GraphError, GraphPool},
@@ -32,7 +32,7 @@ impl MeshCheckpoint {
         meshes: &mut Meshes,
         selected: &[MeshHandle],
         runtime: &Runtime,
-    ) -> Result<Self, DefaultResourceError> {
+    ) -> Result<Self, AssetPrepareError> {
         meshes.check_runtime(selected, runtime)?;
         let mut saved = Vec::new();
         for mesh in selected {
@@ -199,7 +199,7 @@ impl Meshes {
         &mut self,
         runtime: &mut Runtime,
         pool: &mut GraphPool,
-    ) -> Result<Option<FrameId>, DefaultResourceError> {
+    ) -> Result<Option<FrameId>, AssetPrepareError> {
         let progress = self.batch.select(
             &self.registry,
             &mut self.assets,
@@ -221,7 +221,7 @@ impl Meshes {
         pool: &mut GraphPool,
         selection: &[MeshHandle],
         byte_budget: u64,
-    ) -> Result<MeshUploadProgress, DefaultResourceError> {
+    ) -> Result<MeshUploadProgress, AssetPrepareError> {
         let progress = self.batch.select(
             &self.registry,
             &mut self.assets,
@@ -236,7 +236,7 @@ impl Meshes {
         runtime: &mut Runtime,
         pool: &mut GraphPool,
         mut progress: MeshUploadProgress,
-    ) -> Result<MeshUploadProgress, DefaultResourceError> {
+    ) -> Result<MeshUploadProgress, AssetPrepareError> {
         if self.batch.transfers.is_empty() {
             return Ok(progress);
         }
@@ -322,7 +322,7 @@ impl super::Upload {
         runtime: &mut Runtime,
         geometry: &GeometryData,
         end: u64,
-    ) -> Result<Option<[Option<BufferHandle>; 4]>, DefaultResourceError> {
+    ) -> Result<Option<[Option<BufferHandle>; 4]>, AssetPrepareError> {
         let sizes = [
             geometry.vertex_byte_len(),
             geometry.index_byte_len(),

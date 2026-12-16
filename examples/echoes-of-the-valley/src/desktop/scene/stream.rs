@@ -11,9 +11,12 @@ use sashiko::regions::{
 use sashiko_renderer::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
-    passes::pbr::{MATERIAL_BYTES, VERTEX_BYTES},
+    material::MATERIAL_BYTES,
+    pbr::PbrVertex,
     pipeline::{AssetCandidate, RetireAssets, UploadBudget},
 };
+
+const VERTEX_BYTES: usize = PbrVertex::STRIDE as usize;
 
 mod budget;
 mod flowers;

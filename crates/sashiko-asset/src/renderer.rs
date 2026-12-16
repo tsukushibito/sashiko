@@ -3,9 +3,9 @@ use crate::{ImageBlob, MaterialSlot, MeshBlob, invalid};
 use sashiko_renderer::{
     PipelineResult,
     core::{graph::ImageDesc, program::SamplerDescriptor},
-    material::{MaterialTextures, PbrParams},
+    material::{MaterialFactors, MaterialTextures, PbrParams},
     mesh::MeshData,
-    pbr::{MaterialFactors, PbrVertex},
+    pbr::PbrVertex,
 };
 use serde::{Deserialize, Serialize};
 use std::io;

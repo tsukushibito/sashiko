@@ -207,7 +207,7 @@ mod candidate_gpu {
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
         plan.reserve_mesh_replacement(old.mesh)?;
         plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::pbr::MaterialUniform::DESC, 1)?;
+            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
         let mut renderer = plan.build(backend)?;
         let group = renderer.parts_mut().0.pipeline_for_view(ViewId(9))?;
         let new = RenderObject::new(
@@ -345,7 +345,7 @@ mod candidate_gpu {
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &initial))?;
         plan.reserve_mesh_replacement(old.mesh)?;
         plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::pbr::MaterialUniform::DESC, 1)?;
+            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
         plan.fit_backend(&mut backend)?;
         let limits = plan.runtime_limits(RuntimeLimits {
             frames: 1,

@@ -1,8 +1,9 @@
 use super::{CasterBatch, PageRequests, VirtualSun};
 use crate::{
+    material::GraphMaterial,
     mesh::Mesh,
     passes::camera_matrix,
-    pbr::{Bounds, GraphMaterial, ShadowSettings, Sun, Transform, ViewInput},
+    pbr::{Bounds, ShadowSettings, Sun, Transform, ViewInput},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,

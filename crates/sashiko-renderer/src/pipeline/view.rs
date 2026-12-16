@@ -189,7 +189,7 @@ impl StandardPipeline {
     pub fn initialize(
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
-    ) -> Result<sashiko_renderer_core::runtime::FrameId, pbr::DefaultResourceError> {
+    ) -> Result<sashiko_renderer_core::runtime::FrameId, crate::AssetPrepareError> {
         if self.resources.is_some() {
             return Err(GraphError::invalid_input("render pipeline already initialized").into());
         }
@@ -202,7 +202,7 @@ impl StandardPipeline {
     pub fn clear(
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
-    ) -> Result<(), pbr::DefaultResourceError> {
+    ) -> Result<(), crate::AssetPrepareError> {
         if let Some(resources) = &mut self.resources {
             resources.clear(runtime)?;
         }

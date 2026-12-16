@@ -3,7 +3,7 @@
 mod input;
 mod shadow;
 
-use crate::passes::pbr::CAMERA_BYTES;
+use super::VIEW_BYTES;
 use sashiko_renderer_core::graph::GraphError;
 
 pub use input::{Projection, ViewInput};
@@ -135,8 +135,8 @@ impl ViewData {
         self.shadow.as_ref().map(|shadow| &shadow.matrices)
     }
 
-    pub(super) fn uniform_bytes(&self) -> [u8; CAMERA_BYTES] {
-        let mut bytes = [0; CAMERA_BYTES];
+    pub(super) fn uniform_bytes(&self) -> [u8; VIEW_BYTES] {
+        let mut bytes = [0; VIEW_BYTES];
         let words = self
             .matrix()
             .as_flattened()

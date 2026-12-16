@@ -3,8 +3,9 @@
 use super::*;
 use crate::{
     PipelineResult,
+    material::AlphaMode,
     mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
-    pbr::{AlphaMode, Transform},
+    pbr::{PbrVertex, Transform},
     scene::{MotionId, SceneGeometry},
 };
 use sashiko_renderer_core::{
@@ -17,7 +18,7 @@ use sashiko_renderer_core::{
     program::{
         BindingLayout, BindingType, BlendState, CompareOp, D3D12InlineConstantBinding, DepthState,
         ManagedRasterProgram, RasterParameterLayout, RasterProgramDescriptor, ShaderStages,
-        VertexAttribute, VertexFormat,
+        VertexAttribute,
     },
     runtime::{FrameSubmission, Runtime},
 };
@@ -59,20 +60,14 @@ impl GeometryProgram {
         let program = unsafe {
             ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                 entry: "main",
-                vertex_stride: 48,
-                secondary_vertex_stride: 48,
+                vertex_stride: PbrVertex::STRIDE,
+                secondary_vertex_stride: PbrVertex::STRIDE,
                 vertex_attributes: &[
-                    VertexAttribute {
-                        location: 0,
-                        stream: 0,
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
-                    },
+                    PbrVertex::ATTRIBUTES[0],
                     VertexAttribute {
                         location: 1,
                         stream: 1,
-                        format: VertexFormat::Float32x3,
-                        offset: 0,
+                        ..PbrVertex::ATTRIBUTES[0]
                     },
                 ],
                 parameters: RasterParameterLayout {
@@ -130,7 +125,7 @@ impl GeometryProgram {
         for &count in &self.poses {
             p.reserve_buffer(
                 BufferDesc {
-                    size: u64::from(count) * 48,
+                    size: u64::from(count) * u64::from(PbrVertex::STRIDE),
                 },
                 2,
             )?;
@@ -138,7 +133,7 @@ impl GeometryProgram {
             p.reserve_copy(POSE)?;
             p.add_graph_requirements(GraphRequirements {
                 upload_bytes: (count as usize)
-                    .checked_mul(48)
+                    .checked_mul(PbrVertex::STRIDE as usize)
                     .ok_or_else(|| GraphError::invalid_input("motion upload too large"))?,
                 ..Default::default()
             })?;
@@ -196,8 +191,8 @@ impl GeometryHistory {
                 .poses
                 .iter()
                 .map(|&n| PoseSlot {
-                    size: u64::from(n) * 48,
-                    cpu: std::array::from_fn(|_| vec![0; n as usize * 48]),
+                    size: u64::from(n) * u64::from(PbrVertex::STRIDE),
+                    cpu: std::array::from_fn(|_| vec![0; n as usize * PbrVertex::STRIDE as usize]),
                     ..Default::default()
                 })
                 .collect(),
@@ -349,7 +344,7 @@ impl GeometryHistory {
                 ));
             }
             let mesh = o.import_mesh(g, scene.streams)?;
-            if mesh.vertex_stride != 48 {
+            if mesh.vertex_stride != PbrVertex::STRIDE {
                 return Err(GraphError::invalid_input(
                     "object motion requires PBR vertices",
                 ));

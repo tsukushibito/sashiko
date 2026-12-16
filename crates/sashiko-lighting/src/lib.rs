@@ -97,7 +97,7 @@ impl fmt::Display for BakeError {
 impl std::error::Error for BakeError {}
 
 use sashiko_renderer::core::program::{AddressMode, FilterMode, SamplerDescriptor};
-use sashiko_renderer::pbr::MaterialTextures;
+use sashiko_renderer::material::MaterialTextures;
 
 /// Linear RGBA base level for offline transport, with a top-left origin.
 /// All material lookups evaluate mip zero at the specified magnification filter.

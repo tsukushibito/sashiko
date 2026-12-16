@@ -14,14 +14,14 @@ use crate::{
     passes::{
         output::OutputImages,
         pbr::{
-            CAMERA_BYTES, TransformTechnique, blend_program,
+            TransformTechnique, blend_program,
             deferred::{DEFERRED_RECONSTRUCTION_BYTES, DeferredPrograms},
             shadow_program,
         },
     },
     pbr::{
         Bounds, Environment, FrameImages, PbrDrawInput, PreparedView, SceneImages, SceneLimits,
-        Sun, ViewInput,
+        Sun, VIEW_BYTES, ViewInput,
         scene::{DrawMode, PreparedScene, Programs},
     },
 };

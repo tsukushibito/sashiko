@@ -1,8 +1,5 @@
 //! Registered, indexed mesh primitives for the view pipeline.
-use crate::{
-    pbr::{Bounds, PbrVertex},
-    unlit_forward,
-};
+use crate::pbr::{Bounds, PbrVertex};
 pub use sashiko_renderer_core::geometry::{MeshCapacity, MeshHandle};
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -14,6 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 use upload::UploadBatch;
 mod meshlets;
 mod skin;
+pub(crate) mod unlit;
 pub(crate) use meshlets::ShadowMeshlet;
 pub use meshlets::ShadowPartition;
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
@@ -103,13 +101,12 @@ pub struct MeshData {
 }
 impl MeshData {
     pub fn pbr(vertices: &[PbrVertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let program = crate::passes::pbr::ForwardPass::Opaque.metadata();
         let bytes: Vec<_> = vertices.iter().flat_map(|v| v.encode()).collect();
-        let geometry = GeometryData::new(program.vertex_stride(), &bytes, indices)?;
+        let geometry = GeometryData::new(PbrVertex::STRIDE, &bytes, indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position())?,
-            program.descriptor().vertex_attributes,
+            PbrVertex::ATTRIBUTES,
         ))
     }
     pub fn with_lightmap_uvs(mut self, uvs: &[[f32; 2]]) -> Result<Self, GraphError> {
@@ -127,15 +124,12 @@ impl MeshData {
         self.geometry = self.geometry.with_secondary_vertices(8, bytes)?;
         Ok(self)
     }
-    pub fn unlit(vertices: &[unlit_forward::Vertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let geometry = unlit_forward::mesh_data(vertices, indices)
-            .map_err(|e| GraphError::invalid_input(e.to_string()))?;
+    pub fn unlit(vertices: &[unlit::Vertex], indices: &[u32]) -> Result<Self, GraphError> {
+        let geometry = unlit::mesh_data(vertices, indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position)?,
-            ManagedRasterProgram::mesh_hdr()
-                .descriptor()
-                .vertex_attributes,
+            ManagedRasterProgram::MESH_VERTEX_ATTRIBUTES,
         ))
     }
     pub fn custom(geometry: GeometryData, bounds: Bounds, attributes: &[VertexAttribute]) -> Self {

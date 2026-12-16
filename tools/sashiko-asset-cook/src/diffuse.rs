@@ -1,5 +1,5 @@
 use crate::Error;
-use sashiko_renderer::pbr::{DiffuseModel, MaterialFactors};
+use sashiko_renderer::material::{DiffuseModel, MaterialFactors};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path};
 

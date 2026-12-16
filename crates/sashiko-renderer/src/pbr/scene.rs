@@ -10,16 +10,17 @@ use sashiko_renderer_core::program::{
 };
 
 use super::indirect_shadow::{IndirectShadowMode, ShadowStage};
+use crate::material::AlphaMode;
 use crate::passes::{
     output::{Exposure, OutputImages, PreparedOutput},
-    pbr::{CAMERA_BYTES, TransformTechnique, transformed_programs},
+    pbr::{TransformTechnique, transformed_programs},
 };
 use crate::pbr_forward_plus::TileCulling;
 
 use super::{
-    AlphaMode, Bounds, CASCADE_COUNT, CameraStorage, Config, Draw, Environment, PbrDrawInput,
+    Bounds, CASCADE_COUNT, CameraStorage, Config, Draw, Environment, PbrDrawInput,
     PreparedInstances, PreparedView, SceneImages, SceneLimits, ShadowSettings, ShadowSource, Sun,
-    SunShadows, ViewInput,
+    SunShadows, VIEW_BYTES, ViewInput,
     draw::{Batch, Bindings, image_binding, sampler_binding},
     instances::{InstanceBuffer, InstanceTier},
     raster::{SHADOW_IMAGES, add_shadow_pass},
@@ -599,7 +600,7 @@ impl PreparedScene {
                 )?,
                 attachments: cascades + 4 + usize::from(msaa),
                 name_bytes: 256,
-                upload_bytes: if upload_camera { CAMERA_BYTES } else { 0 },
+                upload_bytes: if upload_camera { VIEW_BYTES } else { 0 },
                 ..Default::default()
             },
             WorkingSet {
@@ -619,7 +620,7 @@ impl PreparedScene {
                     attachments: rect_faces * 2,
                     bindings: checked(draws.checked_mul(shadow_accesses))?,
                     name_bytes: checked(rect_faces.checked_mul(108))?,
-                    upload_bytes: checked(rect_faces.checked_mul(CAMERA_BYTES))?,
+                    upload_bytes: checked(rect_faces.checked_mul(VIEW_BYTES))?,
                     ..Default::default()
                 },
                 WorkingSet::default(),
@@ -1041,7 +1042,7 @@ impl PreparedScene {
         match (self.config.camera_storage, frame.camera_target) {
             (CameraStorage::Transient, None) => {}
             (CameraStorage::External | CameraStorage::PreUploaded, Some(camera))
-                if graph.buffer_desc(camera)?.size >= CAMERA_BYTES as u64 => {}
+                if graph.buffer_desc(camera)?.size >= VIEW_BYTES as u64 => {}
             _ => {
                 return Err(GraphError::invalid_input(
                     "PBR camera target does not match the prepared storage mode",
@@ -1189,7 +1190,7 @@ impl PreparedScene {
                     graph.clear_depth_rect("reset rectangle face", atlas, tile(desc, index))?;
                 }
                 let projection = matrix(light, face);
-                let mut bytes = [0; CAMERA_BYTES];
+                let mut bytes = [0; VIEW_BYTES];
                 for (to, v) in bytes[128..192]
                     .as_chunks_mut::<4>()
                     .0
@@ -1612,7 +1613,7 @@ fn shadow_desc(settings: ShadowSettings) -> ImageDesc {
 
 const fn camera_desc() -> BufferDesc {
     BufferDesc {
-        size: CAMERA_BYTES as u64,
+        size: VIEW_BYTES as u64,
     }
 }
 

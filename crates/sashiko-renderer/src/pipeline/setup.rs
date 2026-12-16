@@ -546,7 +546,7 @@ impl RendererSetup {
                 passes: uniforms,
                 accesses: uniforms,
                 upload_bytes: uniforms
-                    .checked_mul(crate::passes::pbr::MATERIAL_BYTES)
+                    .checked_mul(crate::material::MATERIAL_BYTES)
                     .ok_or("material upload overflow")?,
                 name_bytes: uniforms
                     .checked_mul(2 * "material factors".len())
@@ -555,7 +555,7 @@ impl RendererSetup {
             },
             WorkingSet {
                 resources: &[ResourceClass::Buffer {
-                    desc: pbr::MaterialUniform::DESC,
+                    desc: crate::material::MaterialUniform::DESC,
                     count: uniforms,
                 }],
                 ..Default::default()

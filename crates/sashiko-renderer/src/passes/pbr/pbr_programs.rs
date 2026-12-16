@@ -19,12 +19,10 @@ use sashiko_renderer_core::program::{
     VertexAttribute, VertexFormat,
 };
 
-/// Position, normal, tangent and UV stride in bytes.
-pub const VERTEX_BYTES: usize = 48;
-/// Size of the camera, lighting and cascade uniform block.
-pub const CAMERA_BYTES: usize = 464;
-/// Size of the material factors and flags uniform block.
-pub const MATERIAL_BYTES: usize = 64;
+use crate::{
+    material::MATERIAL_BYTES,
+    pbr::{PbrVertex, VIEW_BYTES},
+};
 
 pub(super) const REFLECTION_METADATA: BindingLayout = BindingLayout {
     group: 2,
@@ -37,7 +35,7 @@ pub(super) const CAMERA: BindingLayout = BindingLayout {
     group: 0,
     binding: 0,
     kind: BindingType::Uniform,
-    min_size: CAMERA_BYTES as u64,
+    min_size: VIEW_BYTES as u64,
     stages: ShaderStages::VERTEX.union(ShaderStages::FRAGMENT),
 };
 pub(super) const MATERIAL: BindingLayout = BindingLayout {
@@ -77,37 +75,11 @@ pub(super) const NO_PARAMETERS: RasterParameterLayout = RasterParameterLayout {
     size: 0,
     stages: ShaderStages::EMPTY,
 };
-const PBR_ATTRIBUTES: &[VertexAttribute] = &[
-    VertexAttribute {
-        stream: 0,
-        location: 0,
-        offset: 0,
-        format: VertexFormat::Float32x3,
-    },
-    VertexAttribute {
-        stream: 0,
-        location: 1,
-        offset: 12,
-        format: VertexFormat::Float32x3,
-    },
-    VertexAttribute {
-        stream: 0,
-        location: 2,
-        offset: 24,
-        format: VertexFormat::Float32x4,
-    },
-    VertexAttribute {
-        stream: 0,
-        location: 3,
-        offset: 40,
-        format: VertexFormat::Float32x2,
-    },
-];
 const OPAQUE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
-    vertex_stride: VERTEX_BYTES as u32,
+    vertex_stride: PbrVertex::STRIDE,
     secondary_vertex_stride: 0,
-    vertex_attributes: PBR_ATTRIBUTES,
+    vertex_attributes: PbrVertex::ATTRIBUTES,
     parameters: NO_PARAMETERS,
     color_outputs: &[ImageFormat::Rgba16Float],
     bindings: &[
@@ -140,7 +112,7 @@ const OPAQUE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
         REFLECTION_METADATA,
     ],
     binding_bytes: &[
-        CAMERA_BYTES as u64,
+        VIEW_BYTES as u64,
         MATERIAL_BYTES as u64,
         0,
         0,
@@ -204,22 +176,9 @@ pub(super) static BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
 };
 const SHADOW_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     entry: "main",
-    vertex_stride: VERTEX_BYTES as u32,
+    vertex_stride: PbrVertex::STRIDE,
     secondary_vertex_stride: 0,
-    vertex_attributes: &[
-        VertexAttribute {
-            stream: 0,
-            location: 0,
-            offset: 0,
-            format: VertexFormat::Float32x3,
-        },
-        VertexAttribute {
-            stream: 0,
-            location: 3,
-            offset: 40,
-            format: VertexFormat::Float32x2,
-        },
-    ],
+    vertex_attributes: &[PbrVertex::ATTRIBUTES[0], PbrVertex::ATTRIBUTES[3]],
     parameters: RasterParameterLayout {
         size: 4,
         stages: ShaderStages::VERTEX,
@@ -234,7 +193,7 @@ const SHADOW_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
         image(1, 0),
         sampler(1, 4),
     ],
-    binding_bytes: &[CAMERA_BYTES as u64, MATERIAL_BYTES as u64, 0, 0],
+    binding_bytes: &[VIEW_BYTES as u64, MATERIAL_BYTES as u64, 0, 0],
     sampling_pairs: &[pair(1, 0, 4)],
     blend: BlendState::Replace,
     depth: DepthState::Required {
@@ -427,10 +386,10 @@ type SurfaceVariants = [[[Option<OpaqueVariants>; 2]; 4]; 2];
 fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, SurfaceVariants)] {
     const fn attributes(packed: bool) -> [VertexAttribute; 5] {
         [
-            PBR_ATTRIBUTES[0],
-            PBR_ATTRIBUTES[1],
-            PBR_ATTRIBUTES[2],
-            PBR_ATTRIBUTES[3],
+            PbrVertex::ATTRIBUTES[0],
+            PbrVertex::ATTRIBUTES[1],
+            PbrVertex::ATTRIBUTES[2],
+            PbrVertex::ATTRIBUTES[3],
             VertexAttribute {
                 location: 4,
                 stream: 1,
@@ -987,7 +946,7 @@ mod tests {
                             .collect();
                         assert_eq!(
                             offsets,
-                            if size == CAMERA_BYTES as u64 {
+                            if size == VIEW_BYTES as u64 {
                                 vec![0, 64, 80, 96, 112, 128, 384, 400, 416, 432, 448]
                             } else if size == crate::pbr::ReflectionProbes::METADATA_BYTES as u64 {
                                 vec![0, 12, 16, 28, 32, 288]
@@ -1079,7 +1038,7 @@ mod tests {
             "../../../tests/fixtures/reflection/shadow.frag.spirv-reflection.json"
         ))
         .unwrap();
-        assert_eq!(vertex["ubos"][0]["block_size"], CAMERA_BYTES);
+        assert_eq!(vertex["ubos"][0]["block_size"], VIEW_BYTES);
         let push = &vertex["push_constants"][0];
         let members = vertex["types"][push["type"].as_str().unwrap()]["members"]
             .as_array()
