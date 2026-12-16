@@ -171,6 +171,10 @@ struct Session {
     last_presented: Snapshot,
     #[cfg(feature = "memory-profiling")]
     memory_start: u64,
+    #[cfg(feature = "memory-profiling")]
+    upload_bytes: u64,
+    #[cfg(feature = "memory-profiling")]
+    peak_upload_bytes: usize,
     timings: Vec<f64>,
     #[cfg(feature = "capture")]
     cpu: [Duration; 3],
@@ -467,9 +471,18 @@ impl WindowGame<Controls> for Session {
         let start = Instant::now();
         #[cfg(feature = "capture")]
         self.collect()?;
+        #[cfg(feature = "memory-profiling")]
+        let mut bytes = 0;
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| {
             self.view
-                .draw(frame, Some(&mut self.hud), &self.app.game, &self.menu)
+                .draw(frame, Some(&mut self.hud), &self.app.game, &self.menu)?;
+            #[cfg(feature = "memory-profiling")]
+            {
+                // Scene and overlays, across all subsystems. External
+                // transfers and native row alignment are outside this arena.
+                bytes = frame.graph().inline_upload_bytes();
+            }
+            Ok(())
         };
         #[cfg(feature = "capture")]
         let wants_capture = self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames);
@@ -518,7 +531,14 @@ impl WindowGame<Controls> for Session {
             self.cpu[2] += start.elapsed();
         }
         Ok(match outcome {
-            PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
+            PresentOutcome::Presented { .. } => {
+                #[cfg(feature = "memory-profiling")]
+                {
+                    self.upload_bytes += bytes as u64;
+                    self.peak_upload_bytes = self.peak_upload_bytes.max(bytes);
+                }
+                Presentation::Presented(Instant::now())
+            }
             PresentOutcome::RecreateRequired => Presentation::Resize,
             _ => {
                 self.view
@@ -1019,6 +1039,10 @@ fn play(
         #[cfg(feature = "memory-profiling")]
         last_presented: Snapshot::default(),
         #[cfg(feature = "memory-profiling")]
+        upload_bytes: 0,
+        #[cfg(feature = "memory-profiling")]
+        peak_upload_bytes: 0,
+        #[cfg(feature = "memory-profiling")]
         memory_start: arg("--memory-start")
             .map(|v| v.to_string_lossy().parse::<u64>())
             .transpose()?
@@ -1092,6 +1116,10 @@ fn play(
         println!(
             "event loop exit {:?}",
             Snapshot::now().since(session.last_presented)
+        );
+        println!(
+            "scene inline upload bytes {} total, {} peak over {} presented frames",
+            session.upload_bytes, session.peak_upload_bytes, session.frames
         );
         // Native heap counters may allocate. Sample once, after the last
         // frame observation and before streaming or scene teardown.
