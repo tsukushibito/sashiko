@@ -605,6 +605,32 @@ mod studio {
             .unwrap();
     }
     #[test]
+    fn live_motion_keeps_history_until_a_shot_is_restored() {
+        let (_tmp, r) = fixture();
+        let mut d = open(&r);
+        act(&mut d, Action::Display(View::Live));
+        let shot = d.scene().pose;
+        assert!(d.take_camera_cut());
+
+        d.event(Event::Move(d.canvas().point([48, 32]))).unwrap();
+        d.event(Event::Wheel(1.)).unwrap();
+        assert_ne!(d.scene().pose.fov_y, shot.fov_y);
+        assert!(!d.take_camera_cut());
+        d.event(Event::Key(Key::W, true, Default::default()))
+            .unwrap();
+        d.tick(std::time::Duration::from_millis(50)).unwrap();
+        d.event(Event::Key(Key::W, false, Default::default()))
+            .unwrap();
+        assert_ne!(d.scene().pose.eye, shot.eye);
+        assert!(!d.take_camera_cut());
+
+        act(&mut d, Action::Home);
+        assert_eq!(d.scene().pose, shot);
+        assert!(d.take_camera_cut());
+        assert!(!d.take_camera_cut());
+    }
+
+    #[test]
     fn map_selection_correction_layers_and_jump_preserve_the_instruction() {
         let (_tmp, r) = biome_project();
         let mut d = open(&r);
@@ -637,7 +663,9 @@ mod studio {
         let location = saved.target.landscape.as_ref().unwrap();
         assert!(location.environment.contains_key("trail"));
         let xz = location.xz;
+        assert!(d.take_camera_cut());
         act(&mut d, Action::Jump);
+        assert!(d.take_camera_cut());
         assert_eq!(d.view(), View::Live);
         let pose = d.scene().pose;
         assert!(!pose.overhead && (pose.eye[0] - xz[0]).abs() < 0.01);

@@ -122,13 +122,15 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
     let mut h = temporal::History::prepared(&motion);
     h.fog = Some(History::prepared(&programs, SIZE)?);
     let view = perspective()?;
-    let mut render = |s: Sample<'_>| -> Result<[f32; 3]> {
+    let mut render = |s: Sample<'_>| -> Result<[f32; 4]> {
         let mut view = view;
         view.pre_exposure = s.exposure.unwrap_or(1.);
         let mut g = pool.begin()?;
         let hdr = g.image("fixture", color)?;
         let z = g.image("surface", depth)?;
-        let depth = 100. / 99. * (1. - s.surface_z.unwrap_or(10.).recip());
+        // Project after multiplying so the far plane is exactly a depth clear.
+        let distance = s.surface_z.unwrap_or(10.);
+        let depth = 100. * (distance - 1.) / (99. * distance);
         clear(&mut g, hdr, z, s.background, depth)?;
         let shadow = g.image("sun map", ImageDesc::depth32(1, 1))?;
         let black = g.image("black", ImageDesc::rgba16_float(1, 1))?;
@@ -256,6 +258,17 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         })?[1],
         2.,
     );
+    // Film adds the environment through the uncovered fraction. Local
+    // absorption must reduce that fraction even when no surface was hit.
+    let sky = render(Sample {
+        media: &[absorb],
+        surface_z: Some(100.),
+        snapshot: true,
+        ..Default::default()
+    })?;
+    check(sky[0], 0.);
+    check(1. - sky[3], (-1f32).exp());
+
     // A horizontal ray through a near-constant exponential layer must
     // attenuate exactly once, including beyond the 10 m grid boundary.
     let air = temporal::Atmosphere::new(0.1, 10_000., [0.; 3])?;
@@ -275,6 +288,14 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         cut: true,
         ..Default::default()
     })?;
+    // An occluder arriving between two samples of the same view should
+    // average visibility. A cut to the same view must drop the lit sample.
+    let transition = render(Sample {
+        media: &[medium],
+        sun: true,
+        blocked: true,
+        ..Default::default()
+    })?;
     let shaded = render(Sample {
         media: &[medium],
         sun: true,
@@ -284,6 +305,12 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
     })?;
     check(lit[0] - shaded[0], 1. - (-1f32).exp());
     assert!(shaded[0] > 0.); // diffuse daylight remains in the shadow
+    let expected = if history {
+        0.5 * (lit[0] + shaded[0])
+    } else {
+        shaded[0]
+    };
+    check(transition[0], expected);
     let baked = render(Sample {
         media: &[medium],
         probe: true,

@@ -12,6 +12,10 @@ valley フォルダーを実行ファイルの隣に置いてください。
 --small で 1280×720、--4k で 3840×2160 のウィンドウを開きます。
 --vulkan で Vulkan、--fxaa で空間フィルターによる描画、--mute で無音になります。
 --clear-sky を付けると、空の色と遠景の霞を保ったまま体積雲だけを省けます。
+スギ林で木漏れ日の筋を見るには、展開先で次のように起動してください。
+  .\echoes-of-the-valley.exe --froxel balanced
+--froxel は起動時に選びます。performance は軽量、balanced は標準品質、high は高品質です。
+省略時は off で、従来の高さに応じた霧を表示します。
 --post-quality low は軽量、balanced は標準、high は反射と動体ブラーを含む高品質です。
 F7 で効果を比較できます。valley/postprocess.json の数値を編集した後は F6 で再読込します。
 新しい効果を有効にする場合は再起動してください。--no-post では追加効果を読み込みません。
