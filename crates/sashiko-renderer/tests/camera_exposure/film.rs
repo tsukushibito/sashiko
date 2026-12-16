@@ -5,7 +5,7 @@ use sashiko_renderer::{
     core::graph::ImageDesc,
     passes::{
         output::{CameraDisplay, ExposureMode, FilmOutput, FilmProgram, SdrOutput},
-        temporal::{MODULE, MOTION_MODULE, TemporalPrograms},
+        temporal::{CLOUD_MODULE, MODULE, MOTION_MODULE, TemporalPrograms},
     },
     pipeline::AssetPreparation,
 };
@@ -58,6 +58,7 @@ fn check(backend: RuntimeConfig) -> PipelineResult<()> {
             .with_temporal_programs(TemporalPrograms::import(
                 format,
                 &read(MOTION_MODULE)?,
+                &read(CLOUD_MODULE)?,
                 &read(MODULE)?,
             )?)
             .with_render_scale(RenderScale::percent(50)?);

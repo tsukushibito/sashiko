@@ -27,6 +27,12 @@ use std::collections::HashMap;
 const NAME: &str = "object motion";
 const POSE: &str = "motion vertices";
 const VIEWS: &str = "motion views";
+const MODELS: &str = "motion transforms";
+// A uniform page fits in 16 KiB and starts at a multiple of 256 bytes.
+// The previous model and correspondence bit travel with each instance.
+const PAGE: usize = 64;
+const MODEL_BYTES: usize = 7 * 16;
+const PAGE_BYTES: usize = PAGE * MODEL_BYTES;
 
 #[derive(Clone)]
 pub(super) struct GeometryProgram {
@@ -55,7 +61,8 @@ impl GeometryProgram {
             &[],
         )?;
         // SAFETY: Reviewed digests only. Both inputs fetch the first float3 of a
-        // 48-byte PBR vertex. Two matrices and 28 inline words use fixed indices.
+        // 48-byte PBR vertex. Camera matrices use fixed indices. The shader
+        // clamps the inline base plus instance ID to one initialized 64-record page.
         // The depth-equal fragment only writes the single motion attachment.
         let program = unsafe {
             ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
@@ -71,18 +78,27 @@ impl GeometryProgram {
                     },
                 ],
                 parameters: RasterParameterLayout {
-                    size: 112,
+                    size: 16,
                     stages: ShaderStages::VERTEX,
                 },
                 color_outputs: &[ImageFormat::Rgba16Float],
-                bindings: &[BindingLayout {
-                    group: 0,
-                    binding: 0,
-                    kind: BindingType::Uniform,
-                    stages: ShaderStages::VERTEX,
-                    min_size: 128,
-                }],
-                binding_bytes: &[128],
+                bindings: &[
+                    BindingLayout {
+                        group: 0,
+                        binding: 0,
+                        kind: BindingType::Uniform,
+                        stages: ShaderStages::VERTEX,
+                        min_size: 128,
+                    },
+                    BindingLayout {
+                        group: 0,
+                        binding: 1,
+                        kind: BindingType::Uniform,
+                        stages: ShaderStages::VERTEX,
+                        min_size: PAGE_BYTES as u64,
+                    },
+                ],
+                binding_bytes: &[128, PAGE_BYTES as u64],
                 sampling_pairs: &[],
                 blend: BlendState::Replace,
                 depth: DepthState::Required {
@@ -103,6 +119,19 @@ impl GeometryProgram {
         if self.limit == 0 || self.poses.contains(&0) || self.poses.len() > self.limit {
             return Err(GraphError::invalid_input("invalid object motion capacity"));
         }
+        let pages = self.limit.div_ceil(PAGE);
+        let bytes = pages
+            .checked_mul(PAGE_BYTES)
+            .ok_or_else(|| GraphError::invalid_input("motion transform capacity overflow"))?;
+        p.reserve_buffer(BufferDesc { size: bytes as u64 }, 1)?;
+        p.add_graph_requirements(GraphRequirements {
+            resources: 1,
+            passes: 1,
+            accesses: 1,
+            upload_bytes: bytes,
+            name_bytes: 2 * MODELS.len(),
+            ..Default::default()
+        })?;
         p.reserve_buffer(BufferDesc { size: 128 }, 1)?;
         p.add_graph_requirements(GraphRequirements {
             resources: 1,
@@ -120,7 +149,7 @@ impl GeometryProgram {
         p.reserve_raster_pass(NAME, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.attachment()?;
-            pass.draws_sharing_bindings(&self.program, self.limit, 1)
+            pass.draws_sharing_bindings(&self.program, self.limit, pages)
         })?;
         for &count in &self.poses {
             p.reserve_buffer(
@@ -176,6 +205,7 @@ struct PoseSlot {
 #[derive(Default)]
 pub(super) struct GeometryHistory {
     draws: Vec<RasterDraw>,
+    models: Vec<[[u8; 4]; 28]>,
     previous: HashMap<MotionId, Sample>,
     current: HashMap<MotionId, Sample>,
     slots: Vec<PoseSlot>,
@@ -185,6 +215,7 @@ impl GeometryHistory {
     pub(super) fn new(p: &GeometryProgram) -> Self {
         Self {
             draws: Vec::with_capacity(p.limit),
+            models: Vec::with_capacity(p.limit.next_multiple_of(PAGE)),
             previous: HashMap::with_capacity(p.limit),
             current: HashMap::with_capacity(p.limit),
             slots: p
@@ -201,6 +232,7 @@ impl GeometryHistory {
 
     pub(super) fn begin(&mut self) {
         self.draws.clear();
+        self.models.clear();
         self.current.clear();
         for s in &mut self.slots {
             s.pending = None;
@@ -306,6 +338,15 @@ impl GeometryHistory {
         velocity: ImageHandle,
     ) -> Result<(), GraphError> {
         let (view, last) = views;
+        let mut objects = scene
+            .objects
+            .iter()
+            .filter(|o| o.camera_visible)
+            .filter_map(|o| o.motion.map(|id| (o, id)))
+            .peekable();
+        if objects.peek().is_none() {
+            return Ok(());
+        }
         let desc = g.image_desc(velocity)?;
         let camera = g.buffer(VIEWS, BufferDesc { size: 128 })?;
         let matrices = [
@@ -319,20 +360,14 @@ impl GeometryHistory {
             0,
             bytes.as_flattened().as_flattened().as_flattened(),
         )?;
-        let bindings = g.raster_bindings(
-            &p.program,
-            &[Binding {
-                group: 0,
-                binding: 0,
-                resource: BindingResource::Buffer {
-                    buffer: camera,
-                    offset: 0,
-                    size: 128,
-                },
-            }],
+        let models = g.buffer(
+            MODELS,
+            BufferDesc {
+                size: (p.limit.div_ceil(PAGE) * PAGE_BYTES) as u64,
+            },
         )?;
-        for o in scene.objects.iter().filter(|o| o.camera_visible) {
-            let Some(id) = o.motion else { continue };
+        let mut bindings = None;
+        for (o, id) in objects {
             if scene.materials.get(o.material)?.alpha_mode() == AlphaMode::Blend {
                 continue;
             }
@@ -385,18 +420,50 @@ impl GeometryHistory {
                 ]
                 .map(f32::to_bits),
             );
-            self.draws.push(RasterDraw {
+            let index = self.models.len();
+            let first = index % PAGE;
+            if first == 0 {
+                bindings = Some(g.raster_bindings(
+                    &p.program,
+                    &[
+                        Binding {
+                            group: 0,
+                            binding: 0,
+                            resource: BindingResource::Buffer {
+                                buffer: camera,
+                                offset: 0,
+                                size: 128,
+                            },
+                        },
+                        Binding {
+                            group: 0,
+                            binding: 1,
+                            resource: BindingResource::Buffer {
+                                buffer: models,
+                                offset: (index * MODEL_BYTES) as u64,
+                                size: PAGE_BYTES as u64,
+                            },
+                        },
+                    ],
+                )?);
+            }
+            self.models.push(words.map(u32::to_le_bytes));
+            let draw = RasterDraw {
                 vertices: mesh.vertices,
                 indices: mesh.indices,
                 first_index: mesh.first_index,
                 index_count: mesh.index_count,
                 instance_count: 1,
                 secondary_vertices: Some(previous.unwrap_or(mesh.vertices)),
-                bindings: Some(bindings),
-                parameters: RasterConstants::new(&words)?,
-            });
+                bindings,
+                parameters: RasterConstants::new(&[first as u32, 0, 0, 0])?,
+            };
+            append_draw(&mut self.draws, draw);
         }
         if !self.draws.is_empty() {
+            self.models
+                .resize(self.models.len().next_multiple_of(PAGE), [[0; 4]; 28]);
+            g.upload_buffer(MODELS, models, 0, self.models.as_flattened().as_flattened())?;
             g.raster(
                 NAME,
                 RasterAttachments {
@@ -416,5 +483,79 @@ impl GeometryHistory {
             )?;
         }
         Ok(())
+    }
+}
+
+// Keep depth-equal draw order. Never merge across a page, submesh or
+// previous pose stream, even if the current vertex data is shared.
+fn append_draw(draws: &mut Vec<RasterDraw>, draw: RasterDraw) {
+    if let Some(last) = draws.last_mut()
+        && last.bindings == draw.bindings
+        && last.vertices == draw.vertices
+        && last.indices == draw.indices
+        && last.first_index == draw.first_index
+        && last.index_count == draw.index_count
+        && last.secondary_vertices == draw.secondary_vertices
+    {
+        last.instance_count += 1;
+    } else {
+        draws.push(draw);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sashiko_renderer_core::graph::GraphPool;
+
+    #[test]
+    fn batches_only_adjacent_matching_pose_streams_and_index_ranges() {
+        let mut pool = GraphPool::new(Default::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let mut buffer = || graph.buffer("stream", BufferDesc { size: 144 }).unwrap();
+        let vertices = buffer();
+        let indices = buffer();
+        let previous = buffer();
+        let first = RasterDraw {
+            vertices,
+            indices,
+            first_index: 0,
+            index_count: 3,
+            instance_count: 1,
+            secondary_vertices: Some(vertices),
+            bindings: None,
+            parameters: RasterConstants::new(&[0; 4]).unwrap(),
+        };
+        let mut draws = Vec::with_capacity(4);
+        for (offset, draw) in [
+            first,
+            first,
+            RasterDraw {
+                secondary_vertices: Some(previous),
+                ..first
+            },
+            RasterDraw {
+                first_index: 3,
+                ..first
+            },
+            first,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            append_draw(
+                &mut draws,
+                RasterDraw {
+                    parameters: RasterConstants::new(&[offset as u32, 0, 0, 0]).unwrap(),
+                    ..draw
+                },
+            );
+        }
+        assert_eq!(draws.len(), 4);
+        assert_eq!(draws[0].instance_count, 2);
+        assert_eq!(draws[0].parameters.words()[0], 0);
+        assert_eq!(draws[1].parameters.words()[0], 2);
+        assert_eq!(draws[2].first_index, 3);
+        assert_eq!(draws[3].instance_count, 1);
     }
 }

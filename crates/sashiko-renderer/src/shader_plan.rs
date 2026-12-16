@@ -252,7 +252,7 @@ impl ShaderSettings {
             }
         }
         if let Some(temporal) = &self.temporal {
-            modules.add([temporal::MOTION_MODULE]);
+            modules.add([temporal::MOTION_MODULE, temporal::CLOUD_MODULE]);
             match temporal.mode {
                 TemporalMode::AtmosphereOnly => {}
                 TemporalMode::Resolve => modules.add([temporal::MODULE]),
@@ -371,6 +371,23 @@ mod tests {
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
         assert!(combined.contains_key("deferred_local_lights.frag"));
+    }
+
+    #[test]
+    fn atmosphere_includes_both_kernels_even_without_temporal_resolve() {
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil, ShaderFormat::Wgsl] {
+            let mut settings = ShaderSettings {
+                neutral_tone_map: true,
+                ..Default::default()
+            };
+            let off = resolve(format, [&settings]).unwrap();
+            assert!(!off.contains_key(temporal::CLOUD_MODULE));
+            settings.temporal = Some(TemporalProfile::default());
+            let atmosphere = resolve(format, [&settings]).unwrap();
+            assert!(atmosphere.contains_key(temporal::MOTION_MODULE));
+            assert!(atmosphere.contains_key(temporal::CLOUD_MODULE));
+            assert!(!atmosphere.contains_key(temporal::MODULE));
+        }
     }
 
     #[test]

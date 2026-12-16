@@ -1,6 +1,6 @@
 {
-  "input_sha256": "cef5bf3926c23df8ddb2a128a0c9f652bfffbd555ddd92bedb05ade9cd9c36d0",
-  "wgsl_sha256": "598251845d955be78a1290e9678e3c2f044b1d8cbfbc63774f45f46683eae509",
+  "input_sha256": "4a9bad2b2b165b77204f8bc672904dbb16ff85440af2dc597eba2bd24ad32968",
+  "wgsl_sha256": "b27169a59b8dfae47cd221144d3534bfe3555dee04b47423235a5ccd154808bf",
   "standard_modules": {
     "ao_compact_half_pbr_indirect_shadow.frag": "35e412c2ed2dacb272a605437547e64e7239ee2d6d0c0fc2f445f7a3a1570eea",
     "ao_compact_half_pbr_transformed_indirect_shadow.frag": "3a824468a42d4292958bfa636e8958e354229d76cc0654ff69129336d5b50e77",
@@ -91,7 +91,7 @@
     "half_pbr_indirect_shadow.frag": "5f510915b094e015b96d767f5e3d128587d6d7fbd28938637c1d54336780dee7",
     "half_pbr_transformed_indirect_shadow.frag": "e6ec7e8a58376321b63f779d89eb60d48f2a630e6aa6d63248e6db3aa656acb2",
     "object_motion.frag": "872dcaf8281588d49476b276d7fef7a83e47cbd54536d6f78bc140ae4b66be0a",
-    "object_motion.vert": "9a3eb97082d05dbac8de6b72bea580186431e042038c0162357e7f1905df26dc",
+    "object_motion.vert": "2e087abdbf78f9a6ab7fb0574b591da00b9c577d826ae6cbc1a5302fe9f88d65",
     "output/sdr.frag": "fd81202e53ed0ee44afad158d9d0212cfb4ecb51c04cbe3a1161bf5374847b42",
     "output/sdr_fxaa.frag": "922456cae2587bf957945a28bdc97a931ba989168824acaa2e6877fc2103809e",
     "output/sdr_fxaa_linear.frag": "9c53b37d8166c889567dc7a6059b1bd0464156d61cb3c17f348c447de6f9c9ef",
@@ -178,7 +178,8 @@
     "skin.comp": "5a229efda505f8d671c2dad80da9a36c67592e740be9503841f28f48809d9e83",
     "skin_compare.vert": "2c45a65ec50c52aefb06313f0322d56af8e20e72858b2d77a7ed77c7f6be45d4",
     "skin_compare_vertex.vert": "4d5a6dbe489298ea81958ed3f5c30037a8cb968f32d28e7c3c75bdecd91d9cd3",
-    "temporal_motion.comp": "8df7e6d7d83143e468f5e07c3e29c1b0d10f7fcdedfc1df6eafb31ec708e2778",
+    "temporal_clouds.comp": "5b12c685a2c64133943f254f6d2c23f2ed055ebe806a14532e59e3c15aa5caf1",
+    "temporal_motion.comp": "dccc4be3b065062913e0d854b3d82e35397b08b03611633c6ea00320173d81a8",
     "temporal_resolve.comp": "bd4fce06cf5b833b59fe078dbf34319d70397608c369ca237587b933fc2d8ad7",
     "toon.frag": "ae7a6415f7c454adbb8e35e540e86a53825dbbc41e1ec9c0435e492c025e8f03",
     "ui.frag": "e2c7336a436c2bec22483b9675763f742ced7eaa545de3d09b83618d4420758c",

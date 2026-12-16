@@ -1,19 +1,6 @@
 // Reconstruct from the actual jittered clip transform. Each rigid skin segment
 // supplies its current inverse affine map and its previous world placement.
-cbuffer View : register(b0, space0) {
-    float4 inverse_clip[4];
-    float4 old_clip[4];
-    float4 aerosol; // single-scattering albedo, extinction at the eye (1/m)
-    float4 options; // history, region count, aerosol scale height (0 disables air), molecular density
-    float4 regions[224]; // 32 * (bounding sphere + 3 current inverse + 3 previous rows)
-    float4 slab; // base, top, coverage, extinction
-    float4 sun_wind_x;
-    float4 light_wind_z;
-    float4 eye;
-    float4 incident; // upper-atmosphere sunlight / pi
-    float4 diffuse;  // diffuse daylight / pi
-};
-Texture2D<float> depth_map : register(t1, space0);
+#include "temporal_view.hlsli"
 Texture2D<float4> scene : register(t2, space0);
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
@@ -27,7 +14,42 @@ RWTexture2D<float4> velocity : register(u0, space1);
 RWTexture2D<float4> atmosphere : register(u1, space1);
 
 #include "aerial.hlsli"
-#include "clouds.hlsli"
+// Cloud RGB is already weighted by opacity. Filter it and transmission
+// together, rejecting samples across depth discontinuities. The full-size
+// depth test also protects thin silhouettes missed by the coarse grid.
+Texture2D<float4> cloud_map : register(t3, space0);
+
+float3 composite_cloud(float3 color, uint2 p, float d, float distance_m, float rise,
+                       uint2 depth_size) {
+    if (slab.w<=0 || slab.z<=0) return color;
+    float end_y = eye.y + rise * distance_m;
+    if (max(end_y,eye.y)<=slab.x || min(end_y,eye.y)>=slab.y) return color;
+    uint cw,ch,levels;
+    cloud_map.GetDimensions(0,cw,ch,levels);
+    // Symmetric 3-tap reconstruction per axis. The weights are mirrored
+    // for the other pixel in the footprint, so all four phases have the
+    // same variance and no phase reproduces a single noisy march sample.
+    float2 phase = float2(p & 1u) * 2. - 1.;
+    float4 sum = 0;
+    float weight = 0;
+    // Device depth is affine in reciprocal view distance. Treat very distant
+    // geometry as sky for this filter; geometry before the slab already exited.
+    float scale = rcp(max(1.-d,0.0001));
+    [unroll]
+    for (int i=0;i<9;i++) {
+        int2 tap = int2(i%3,i/3)-1;
+        uint2 q = uint2(clamp(int2(p/2)+tap,int2(0,0),int2(cw,ch)-1));
+        float2 w = 0.5 - 0.25*abs(float2(tap)) + 0.125*float2(tap)*phase;
+        float other = depth_map.Load(int3(min(2*q,depth_size-1),0));
+        float diff = (d-other)*scale;
+        float k = w.x*w.y / (1.+64.*diff*diff);
+        sum += k * cloud_map.Load(int3(q,0));
+        weight += k;
+    }
+    // A missing guide must not project background clouds onto a foreground edge.
+    float4 layer = sum / max(weight,0.02);
+    return color*(1.-layer.a)+layer.rgb;
+}
 
 [numthreads(8,8,1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -86,8 +108,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             color = incident.rgb*(32.*smoothstep(0.999978,0.999996,mu));
         }
         color = aerial(air,color,dir.y,distance_m,sky);
-        float cloud_transmission;
-        color = clouds(color,air,dir,distance_m,mu,float2(p),cloud_transmission);
+        color = composite_cloud(color,p,d,distance_m,dir.y,uint2(dw,dh));
     }
     atmosphere[p]=float4(min(color,65504.),options.x>0 ? options.x : 1.);
 }

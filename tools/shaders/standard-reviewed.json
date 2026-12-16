@@ -62,7 +62,7 @@
     "post/froxel/froxel_shadow.hlsli": "a44125b1d634d3adf82243e2ca7b504e78bf71d90a76d799e681a12d35a5cc04",
     "post/froxel/froxel_transfer.hlsli": "f6424b742f929ca47c0f98efadef753a46eeaac8bda4e69ebddfb2a1577483a1",
     "post/object_motion.frag.hlsl": "99e1e5b65d60f4d662b0d6a8628466b03f490dd1b198b65f95745a1ba6577563",
-    "post/object_motion.vert.hlsl": "e8137c56305a80a933ca62dbd83c25c35072a83084fe04f9952e32e8956c775d",
+    "post/object_motion.vert.hlsl": "836c2e54ffe871f31340acce790f529a9bac9c60b31102d94600eef696c3a94e",
     "post/output/display_curve.frag.hlsl": "10c136a33b2436557fdb9c72cabfd68271c46c099d06b858bd41ba27ef53aa86",
     "post/output/film_composite.frag.hlsl": "2beb25dd0d8aad8708ee81a735f87014b505b017690d77eca2a04aa85f1ddea5",
     "post/output/pbr_neutral.hlsli": "d1fe44d2eb9ebf56778d7f15f241038a51f9bd29144931ce43597f4f83f73f2c",
@@ -70,8 +70,10 @@
     "post/output/sdr_fxaa.frag.hlsl": "5d73aacfbbae5d6d608d163ed7584f5f4a98f86a5f398cf56e8a222334002cc6",
     "post/output/tone_neutral.frag.hlsl": "0496d7c6ed4dd71ea040c7d5df3c2b51dc91321cdb227dc128044af8476f5588",
     "post/post.comp.hlsl": "9769a3fcf44f6c4cef32a4e308985e833488ad53e21fa3113169bdbfa96ba7b8",
-    "post/temporal_motion.comp.hlsl": "a010d90c524775c988abf2fcf1d648aeb9f601001ce4f2f2134c153f97340455",
+    "post/temporal_clouds.comp.hlsl": "94bc00fbdef1442ae577b211fa10a7c36e1d3d6556a768d04eb5af9f20726f03",
+    "post/temporal_motion.comp.hlsl": "de95d4664eb35809f8cc514f14706fd8f8ea41dd639f05a725baa9210555e7ae",
     "post/temporal_resolve.comp.hlsl": "b45326203fa3b93751dbddb09d1de1e1de7eb23ebfe63a073308d9622a285d0b",
+    "post/temporal_view.hlsli": "a4c163035fa32f83d3a2507c2627517b95d36ec51f99fa5df990d8b94efa1e09",
     "shadow/rect_shadow.hlsli": "9d4cc8f1c9914626b883b9a948851a3ff3a89357b7a32c851884cf92a35e553f",
     "shadow/shadow.frag.hlsl": "0d70130adbebec1bdb7728d653c4b4e4b57640777143e903231b3a0b6feddd62",
     "shadow/shadow.vert.hlsl": "8efd44f2471f0c23e9dcc84eae3684d9edb6abe4c22b0d09961c26044aff1328",
@@ -376,11 +378,17 @@
       "reflection.txt": "c96ca7abc60dfca55dc5f1ef5c1a63186c6ff7f7d4a9e4d0af3e5db76ed81296",
       "spirv-reflection.json": "149c3666f99221f729ad6dc3ca286e4df23fa69fd9bc8aa951aab9920ac0e0e7"
     },
+    "temporal_clouds.comp": {
+      "spv": "280591861a7a27bb00b8baa040582f0b34293819119ffac70d2c7857303531a2",
+      "dxil": "1292a6a3d00eae45b9f55a78af3f94987a6a5e188ebccb2ecd2588829d067bed",
+      "reflection.txt": "2a11a6e6c27965ba8e4824bef65d3f46f8b465257ba682a20f1bc859fe5be108",
+      "spirv-reflection.json": "6e1d1144375773fd9f762febcac7198e2307ff9288305cd4addaf9593fc8f950"
+    },
     "temporal_motion.comp": {
-      "spv": "9b9e355de45479ba3fe33c86e205339d673e5d16e0613a3c1966ee025e1d0c3b",
-      "dxil": "27ceb00f24f23c24b1dc3af3835d698eff34528b300260e0504be06f29ea875e",
-      "reflection.txt": "30c77b32865e5fcc25e32b4873c3c39983c69d6b098b39de2e6ce228e457befb",
-      "spirv-reflection.json": "2bd68a33fb94bde32358fff9a3833e10910cb221b7a58892d0f66bcd0798bcfc"
+      "spv": "31be04db4e9873e04e28d983754e912f41273514854317e803a5b066cb94ca05",
+      "dxil": "2946a999c16f6e26b197153c62b403b927e0ab7fe343d0d72070aadea94617ca",
+      "reflection.txt": "8fa912f899b1b07f036b4fdd6c88896c52e83b7008fd026077943238261a8de3",
+      "spirv-reflection.json": "84def1721f37b4f54bf069e8fd39eebd8ec5dd008f701d7e5e55545a28af8490"
     },
     "temporal_resolve.comp": {
       "spv": "37fccd03ba8e80cc558dc57e42593db5e79185d812b13dbd524354d4fa35ae08",
@@ -1205,10 +1213,10 @@
       "spirv-reflection.json": "a6c7201d1a5ef27fa399742f5b7ba037565f95776160c8abbff2fffd9440e619"
     },
     "object_motion.vert": {
-      "spv": "9e602da94fbd3feb786836f60fce0f2f26710afb9d50e0762d0e5256c62de3f1",
-      "dxil": "5d115ea95b8bcf55dddced98e984407ac0d502e616f9bc4f602a6d4a307c75a5",
-      "reflection.txt": "bd8a1ed8c8fb6a2a7bc1b9da600aef460c3634bd99c5c6f92757b6cc6c3086b5",
-      "spirv-reflection.json": "eee2db56f729cfdaaa2d3e89520837b052ab10bf8eeb9fd0df1e1a880dd89f1a"
+      "spv": "d2d2a5035c8f42eaadf59807f5f66d8a1fd2491c2cb5c01801348b6765a96543",
+      "dxil": "7ea31ba15c1a7bd7b4bd84552ec1d109f073de5b401ba61d79a25a761eb77587",
+      "reflection.txt": "13ff05c70fb079d3ecd20047c4993331ab249c3211495eb92fdcb9b523c2ed3a",
+      "spirv-reflection.json": "52246555ff43a01943c21654d630b86769cb91e5bbc4eef9259a7233e06cfa4d"
     },
     "object_motion.frag": {
       "spv": "cacd09cc56f0cd15a17b3d34f26824f758d09f12baac9eb6bc0539c998833507",
@@ -1535,5 +1543,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "f47d3171c5e406b940919980f4c26ac4ae68045807fd6e7629326df5ef263d57"
+  "programs_sha256": "4d35b1d6402486c6870af08c9e745c7f173ec8b0c7ea660659eb2cadcf25b253"
 }

@@ -31,7 +31,11 @@ fn modules(
     let read = reader(config);
     Ok((
         FroxelPrograms::import(settings, format, &read)?,
-        temporal::TemporalPrograms::atmosphere_only(format, &read(temporal::MOTION_MODULE)?)?,
+        temporal::TemporalPrograms::atmosphere_only(
+            format,
+            &read(temporal::MOTION_MODULE)?,
+            &read(temporal::CLOUD_MODULE)?,
+        )?,
     ))
 }
 

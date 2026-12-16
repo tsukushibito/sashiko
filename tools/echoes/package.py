@@ -231,7 +231,7 @@ def check(reader, expected):
     for api, suffix in [("d3d12", "dxil"), ("vulkan", "spv")]:
         for shader in ("output/tone_neutral.frag", "output/sdr.frag", "output/sdr_fxaa.frag",
                        *desktop_package.CAMERA_DEPTH_SHADERS,
-                       "canvas.frag", "temporal_motion.comp", "temporal_resolve.comp",
+                       "canvas.frag", "temporal_clouds.comp", "temporal_motion.comp", "temporal_resolve.comp",
                        "froxel_depth.comp", "froxel_inject.comp", "froxel_integrate.comp",
                        "froxel_composite.comp", "froxel_demand.comp", "froxel_budget.comp",
                        "froxel_pbr.frag", "froxel_pbr_transformed.frag",

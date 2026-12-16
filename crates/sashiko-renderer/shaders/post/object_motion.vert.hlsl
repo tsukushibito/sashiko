@@ -1,9 +1,11 @@
 #include "raster_vertex.hlsli"
 struct Models { float4 current[3]; float4 previous[3]; float4 frame; };
+cbuffer Page : register(b1,space0) { Models transforms[64]; };
+struct Range { uint4 start; };
 #ifdef __spirv__
 [[vk::push_constant]]
 #endif
-ConstantBuffer<Models> models : register(b7,space0);
+ConstantBuffer<Range> batch : register(b7,space0);
 cbuffer Views : register(b0,space0) {
     row_major float4x4 now;
     row_major float4x4 before;
@@ -27,7 +29,9 @@ float3 world(float4 a,float4 b,float4 c,float3 p) {
     precise float3 w=((x+y)+z)+float3(a.w,b.w,c.w);
     return w;
 }
-Output main(Vertex v){
+Output main(Vertex v, uint instance : SV_InstanceID){
+    // Keep arbitrary instance IDs and inline arguments within the bound page.
+    Models models = transforms[min(batch.start.x + instance, 63u)];
     Output o;
     o.clip=project_vertex(now,world(models.current[0],models.current[1],models.current[2],v.pos));
     o.current=o.clip;

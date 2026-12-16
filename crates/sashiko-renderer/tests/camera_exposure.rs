@@ -283,6 +283,30 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 ),
             );
         }
+        if !upscale {
+            // The two visible objects end different batches. Fill the first
+            // page with one mesh and continue that mesh onto the second page.
+            // An incorrect instance ID, page binding or history row leaves a
+            // sharp edge where motion blur should have appeared.
+            let (dark, bright) = (objects[0], objects[1]);
+            objects.clear();
+            for id in 2..65 {
+                objects.push(dark.with_motion(sashiko_renderer::scene::MotionId {
+                    instance: id,
+                    generation: 0,
+                }));
+            }
+            objects.push(dark);
+            objects.push(dark.with_motion(sashiko_renderer::scene::MotionId {
+                instance: 65,
+                generation: 0,
+            }));
+            objects.push(bright.with_motion(sashiko_renderer::scene::MotionId {
+                instance: 66,
+                generation: 0,
+            }));
+            objects.push(bright);
+        }
         let mut config = StandardConfig::new(extent);
         config.display = Some(Default::default());
         let format = backend.shader_format();
@@ -296,6 +320,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         let programs =
             sashiko_renderer::techniques::GeometryPrograms::import(technique, format, false, read)?;
         let motion = read(temporal::MOTION_MODULE)?;
+        let cloud = read(temporal::CLOUD_MODULE)?;
         let temporal = if upscale {
             use temporal::TemporalQuality;
             let quality = match technique {
@@ -303,22 +328,26 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 Technique::ForwardPlus => TemporalQuality::Balanced,
                 Technique::Deferred => TemporalQuality::Performance,
             };
-            let programs =
-                temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
-                    .with_quality(quality);
+            let programs = temporal::TemporalPrograms::import(
+                format,
+                &motion,
+                &cloud,
+                &read(temporal::MODULE)?,
+            )?
+            .with_quality(quality);
             if technique == Technique::Forward {
                 programs.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
             } else {
                 programs
             }
         } else {
-            temporal::TemporalPrograms::atmosphere_only(format, &motion)?
+            temporal::TemporalPrograms::atmosphere_only(format, &motion, &cloud)?
         }
         .with_object_motion(
             format,
             &read("object_motion.vert")?,
             &read("object_motion.frag")?,
-            2,
+            objects.len(),
             &[],
         )?;
         let profile = PostProcessProfile::new(
@@ -392,6 +421,11 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                     renderer.cut_camera(camera.camera)?;
                 }
                 for o in &mut objects {
+                    let dx = if o.motion.unwrap().instance < 2 {
+                        dx
+                    } else {
+                        100.
+                    };
                     o.transform =
                         Transform::new([[1., 0., 0., dx], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
                     o.motion.as_mut().unwrap().generation = generation;

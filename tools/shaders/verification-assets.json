@@ -43,6 +43,7 @@
   "froxel_composite.comp": "crates/sashiko-renderer/standard-shaders",
   "froxel_demand.comp": "crates/sashiko-renderer/standard-shaders",
   "froxel_budget.comp": "crates/sashiko-renderer/standard-shaders",
+  "temporal_clouds.comp": "crates/sashiko-renderer/standard-shaders",
   "temporal_motion.comp": "crates/sashiko-renderer/standard-shaders",
   "temporal_resolve.comp": "crates/sashiko-renderer/standard-shaders",
   "gbuffer.vert": "crates/sashiko-renderer/standard-shaders",

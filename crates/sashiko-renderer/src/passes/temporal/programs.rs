@@ -3,14 +3,22 @@ use super::{history::SIZE, *};
 use sashiko_renderer_core::capacity::{ResourceClass, WorkingSet};
 
 pub const DOWNSAMPLE_MODULE: &str = crate::passes::bloom::Downsample.module();
+pub const CLOUD_MODULE: &str = "temporal_clouds.comp";
 pub const MOTION_MODULE: &str = "temporal_motion.comp";
 
+pub(super) fn cloud_desc(w: u32, h: u32) -> ImageDesc {
+    ImageDesc::rgba16_float(w.div_ceil(2), h.div_ceil(2))
+}
+
 /// Optional perspective, single-sample reconstruction before camera display.
-/// The default atmosphere is transparent.
+/// The default atmosphere is transparent. Both constructors take
+/// [`MOTION_MODULE`] and [`CLOUD_MODULE`] so that clouds can be enabled per
+/// frame. Frames with no contributing cloud layer skip its dispatch.
 #[derive(Clone)]
 pub struct TemporalPrograms {
     pub(super) geometry: Option<geometry::GeometryProgram>,
     pub(super) motion: ManagedProgram,
+    pub(super) clouds: ManagedProgram,
     pub(super) reduce: Option<ManagedProgram>,
     pub(super) resolve: Option<TemporalResolve>,
 }
@@ -20,22 +28,29 @@ impl TemporalPrograms {
     pub fn import(
         format: ShaderFormat,
         motion: &[u8],
+        clouds: &[u8],
         resolve: &[u8],
     ) -> Result<Self, ShaderImportError> {
         Ok(Self {
             geometry: None,
             reduce: None,
             motion: kernels::motion(format, motion)?,
+            clouds: kernels::clouds(format, clouds)?,
             resolve: Some(TemporalResolve::import(format, resolve)?),
         })
     }
     /// Run the depth-based atmospheric pass without jitter, history images or
     /// temporal resolve. Suitable for spatial anti-aliasing such as FXAA.
-    pub fn atmosphere_only(format: ShaderFormat, motion: &[u8]) -> Result<Self, ShaderImportError> {
+    pub fn atmosphere_only(
+        format: ShaderFormat,
+        motion: &[u8],
+        clouds: &[u8],
+    ) -> Result<Self, ShaderImportError> {
         Ok(Self {
             geometry: None,
             reduce: None,
             motion: kernels::motion(format, motion)?,
+            clouds: kernels::clouds(format, clouds)?,
             resolve: None,
         })
     }
@@ -139,6 +154,8 @@ impl TemporalPrograms {
         for name in [MOTION, HAZE] {
             p.reserve_transient_image(name, desc)?;
         }
+        p.reserve_transient_image(CLOUD_LAYER, cloud_desc(w, h))?;
+        p.reserve_dispatch(CLOUD_LAYER, &self.clouds)?;
         p.reserve_dispatch(MOTION, &self.motion)?;
         let Some(resolve) = &self.resolve else {
             return Ok(());

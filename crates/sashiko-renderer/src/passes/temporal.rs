@@ -32,10 +32,11 @@ pub(crate) struct MotionSources<'a> {
 }
 
 pub use history::MAX_MOTION_VOLUMES;
-pub use programs::{DOWNSAMPLE_MODULE, MOTION_MODULE, TemporalPrograms};
+pub use programs::{CLOUD_MODULE, DOWNSAMPLE_MODULE, MOTION_MODULE, TemporalPrograms};
 pub use sampling::TemporalJitter;
 
 const CAMERA: &str = "temporal projection";
+const CLOUD_LAYER: &str = "temporal clouds";
 const MOTION: &str = "temporal motion";
 const HAZE: &str = "aerial perspective";
 const HISTORY: &str = "temporal history";

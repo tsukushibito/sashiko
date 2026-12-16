@@ -16,7 +16,9 @@ fn check(config: RuntimeConfig) -> Result<()> {
         .join("standard-shaders")
         .join(format.asset_directory())
         .join(format!("{MOTION_MODULE}.{}", format.extension()));
-    let programs = TemporalPrograms::atmosphere_only(format, &std::fs::read(file)?)?;
+    let cloud = file.with_file_name(format!("{CLOUD_MODULE}.{}", format.extension()));
+    let programs =
+        TemporalPrograms::atmosphere_only(format, &std::fs::read(file)?, &std::fs::read(cloud)?)?;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     programs.reserve(&mut prep, [9, 9], [9, 9])?;
     let hdr = ImageDesc::rgba16_float(9, 9);
@@ -70,7 +72,15 @@ fn check(config: RuntimeConfig) -> Result<()> {
             .record(&programs, &mut graph, view, sun, z, (scene, None))?
             .0;
         let read = graph.readback_image("atmosphere", output)?;
-        let submit = rt.submit(&graph.compile()?)?;
+        let compiled = graph.compile()?;
+        assert_eq!(
+            compiled
+                .ordered_pass_names()
+                .filter(|&n| n == CLOUD_LAYER)
+                .count(),
+            usize::from(clouds)
+        );
+        let submit = rt.submit(&compiled)?;
         let mut result = rt
             .wait_for_frame(submit.id(), Duration::from_secs(20))?
             .ok_or("atmosphere timed out")?;
@@ -89,6 +99,10 @@ fn check(config: RuntimeConfig) -> Result<()> {
     assert!(sky[4][2] > sky[4][0]);
     let overcast = render(None, Some(air), true)?;
     assert_ne!(sky[4], overcast[4]);
+    // Odd dimensions retain the corner sample, while the bottom row looks
+    // away from the layer. No cloud contribution can leak below the horizon.
+    assert_ne!(sky[8], overcast[8]);
+    assert_eq!(sky[72..], overcast[72..]);
     let near = render(Some(10.), Some(air), false)?;
     assert_eq!(near, render(Some(10.), Some(air), true)?);
     // The previous artist fade removed all fog by 620 m. A horizontal

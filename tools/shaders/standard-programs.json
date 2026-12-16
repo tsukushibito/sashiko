@@ -298,6 +298,11 @@
       "group": "standard",
       "native_only": true
     },
+    "temporal_clouds.comp": {
+      "source": "post/temporal_clouds.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "temporal_motion.comp": {
       "source": "post/temporal_motion.comp.hlsl",
       "defines": [],
@@ -1813,6 +1818,7 @@
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",
         "post/clouds.hlsli",
+        "post/temporal_view.hlsli",
         "shadow/virtual/grid.hlsli",
         "post/froxel/froxel_grid.hlsli",
         "post/froxel/froxel_lighting.hlsli",

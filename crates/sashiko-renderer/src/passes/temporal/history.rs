@@ -243,30 +243,46 @@ impl History {
         g.upload_buffer(CAMERA, buffer, 0, bytes.as_flattened().as_flattened())?;
         let velocity = g.image(MOTION, desc)?;
         let scene = g.image(HAZE, desc)?;
-        let image = |group, binding, handle| -> Result<Binding, GraphError> {
+        let camera = Binding {
+            group: 0,
+            binding: 0,
+            resource: BindingResource::Buffer {
+                buffer,
+                offset: 0,
+                size: SIZE,
+            },
+        };
+        let image = |g: &Graph, group, binding, handle| -> Result<Binding, GraphError> {
             Ok(Binding {
                 group,
                 binding,
                 resource: BindingResource::ImageView(g.image_view(handle, 0, 0)?),
             })
         };
+        let depth_input = image(g, 0, 1, depth)?;
+        let clouds = if rows[CLOUDS][2] > 0. && rows[CLOUDS][3] > 0. {
+            let layer = g.image(CLOUD_LAYER, programs::cloud_desc(desc.width, desc.height))?;
+            g.dispatch(
+                CLOUD_LAYER,
+                &programs.clouds,
+                &[camera, depth_input, image(g, 1, 0, layer)?],
+            )?;
+            layer
+        } else {
+            // The disabled branch never samples this binding. Reuse an
+            // initialized input without creating a pass or a dummy texture.
+            hdr
+        };
         g.dispatch(
             MOTION,
             &programs.motion,
             &[
-                Binding {
-                    group: 0,
-                    binding: 0,
-                    resource: BindingResource::Buffer {
-                        buffer,
-                        offset: 0,
-                        size: SIZE,
-                    },
-                },
-                image(0, 1, depth)?,
-                image(0, 2, hdr)?,
-                image(1, 0, velocity)?,
-                image(1, 1, scene)?,
+                camera,
+                depth_input,
+                image(g, 0, 2, hdr)?,
+                image(g, 0, 3, clouds)?,
+                image(g, 1, 0, velocity)?,
+                image(g, 1, 1, scene)?,
             ],
         )?;
         if let (Some(prog), Some(input)) = (&programs.geometry, sources) {

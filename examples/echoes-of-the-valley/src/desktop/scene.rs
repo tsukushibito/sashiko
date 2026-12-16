@@ -609,10 +609,16 @@ impl View {
         let needs_motion = !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required());
         if needs_motion || reconstruction.froxel.is_none() {
             let motion = read(temporal::MOTION_MODULE)?;
+            let cloud = read(temporal::CLOUD_MODULE)?;
             let temporal = if fxaa {
-                temporal::TemporalPrograms::atmosphere_only(format, &motion)?
+                temporal::TemporalPrograms::atmosphere_only(format, &motion, &cloud)?
             } else {
-                temporal::TemporalPrograms::import(format, &motion, &read(temporal::MODULE)?)?
+                temporal::TemporalPrograms::import(
+                    format,
+                    &motion,
+                    &cloud,
+                    &read(temporal::MODULE)?,
+                )?
             };
             let temporal = if needs_motion {
                 temporal.with_object_motion(

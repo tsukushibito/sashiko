@@ -514,9 +514,13 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 #### 組み込み
 
-`SceneAssets::with_temporal_programs` に [TemporalPrograms](../../crates/sashiko-renderer/src/passes/temporal/programs.rs) を渡す。`with_quality` で品質を選ぶ。倍密度履歴には追加で `DOWNSAMPLE_MODULE` が必要。`Frame::set_temporal_reactivity` はそのフレーム限り有効で、描画寸法の RGBA8 UNORM の赤成分を使い履歴を弱める。1 で現在色だけを使う。速度を持たない半透明や発光の変化をアプリが指定できる。
+`SceneAssets::with_temporal_programs` に [TemporalPrograms](../../crates/sashiko-renderer/src/passes/temporal/programs.rs) を渡す。速度と大気には `MOTION_MODULE` と `CLOUD_MODULE` を渡す。`with_quality` で品質を選ぶ。倍密度履歴には追加で `DOWNSAMPLE_MODULE` が必要。`Frame::set_temporal_reactivity` はそのフレーム限り有効で、描画寸法の RGBA8 UNORM の赤成分を使い履歴を弱める。1 で現在色だけを使う。速度を持たない半透明や発光の変化をアプリが指定できる。
 
 `TemporalPrograms::with_object_motion` は `RenderObject::with_motion(MotionId { instance, generation })` を持つ不透明・マスク物体に三角形ごとの移動を与える。ID は同一ビューの同時描画で一意にし、再利用や瞬間移動時には世代を進める。メッシュ、リビジョン、インデックス範囲、スキンの対応が変わった画素では履歴を使わない。スキンは同時に使うポーズごとに頂点数を予約する。`Frame::set_motion_volumes` は最大 32 個の楕円体による近似。霧だけを使うなど、速度パスを準備しない構成では入力を無視する。割り当てを変更するときは `cut_camera` を呼ぶ。谷では旅人や各部品の速度に加え、`WorldPrograms::with_motion` で草木の風とカメラ向きの変化を追う。雲そのものの変形と半透明の個別速度は扱わない。
+
+物体の移動を描くときは、現在と前回の変換、画面寸法、対応の有無を 1 件 112 バイトで並べる。
+1 ページは 64 件で、最後のページの余りはゼロで埋める。ページと現在・前回の頂点バッファ、
+インデックスバッファと範囲が一致する連続した描画をまとめる。深度が等しい面の描画順と個別の履歴を維持する。
 
 独自 Graph では `TemporalResolve::reserve` を呼び、`record` に `TemporalInput` を渡す。`jitter` には投影に使った `TemporalJitter` を指定し、寸法変更時やフレーム番号が飛んだ場合は `with_previous` に前回の標本を渡す。外部の標本位置は `from_offset` で作れる。等倍で投影をずらさない場合に限り `None` も使える。現在色と移動量は RGBA16F。現在色のアルファは前回に対する事前露出の比。`TemporalHistory` は RGBA16F の RGB と線形奥行き、および RGBA8 UNORM の統計の組。別の書き込み先を用意し、受理したフレームだけを `previous` とする。高品質モードの追加画像は `TemporalArchive::new` にジッターなしの 3 時点のカメラと露出比を渡す。
 
@@ -560,6 +564,16 @@ Phase 7 の演出を `sashiko-m4n1` で共通化した。[残響の谷の発生�
 ### 体積雲
 
 `CloudLayer::new` は雲底と雲頂、被覆率、消散係数を受け取る。`Frame::set_clouds` で水平変位を m 単位でそのフレームに渡す。谷では標高 64〜110 m、風速は X 方向 1.3 m/s、Z 方向 0.42 m/s。不透明面より手前の雲層だけを最大 12 歩で積算する。密度は 5 段の 3 次元ノイズから取り、太陽方向の遮蔽は低周波 3 段の 2 点で近似する。各点の不透明度に手前の透過率を掛けた重みで代表距離を求め、その距離までの大気を雲の放射輝度に一度適用する。背景にも同じ大気を適用してから雲の透過率で合成する。
+
+`TemporalPrograms::import` と `TemporalPrograms::atmosphere_only` には、
+`MOTION_MODULE` の次に `CLOUD_MODULE` を渡す。シェーダーのクックで `temporal` を選ぶと両方が含まれる。
+標準の大気では、[雲の積算](../../crates/sashiko-renderer/shaders/post/temporal_clouds.comp.hlsl)を
+縦横それぞれ半分の解像度で行い、端数は切り上げる。2×2 画素の中央から光線を出し、左上の深度で打ち切る。
+不透明度を掛けた放射輝度と不透明度を RGBA16F に保持する。
+[合成](../../crates/sashiko-renderer/shaders/post/temporal_motion.comp.hlsl)では
+元の解像度で雲層との交差を判定し、周辺 3×3 点の重みを深度差に応じて下げる。
+速度は元の解像度を保つ。雲の指定がない場合、被覆率か消散係数がゼロの場合は積算パスを省く。
+Froxel の合成では霧の格子を参照するため、従来どおりその場で雲を積算する。
 
 標準設定では時間的 AA で標本位置のばらつきをならす。`TemporalPrograms::atmosphere_only` を使う FXAA では各区間の中点を使い、投影ジッターと履歴の予約・合成を省く。雲自身の動きベクトルと地面に落ちる雲の影は含めていない。[実機での負荷と遮蔽の確認](../verification/world.md#echoes)
 

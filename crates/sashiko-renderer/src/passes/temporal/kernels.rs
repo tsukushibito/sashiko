@@ -93,6 +93,7 @@ pub(super) fn motion(
                 },
                 slot(0, 1, BindingType::SampledDepth),
                 slot(0, 2, BindingType::SampledImage),
+                slot(0, 3, BindingType::SampledImage),
                 slot(
                     1,
                     0,
@@ -109,7 +110,43 @@ pub(super) fn motion(
                     group: 1,
                     binding: 0,
                 },
-                bytes: &[SIZE, 0, 0, 0, 0],
+                bytes: &[SIZE, 0, 0, 0, 0, 0],
+            },
+            shaders,
+        })
+    }
+}
+
+pub(super) fn clouds(
+    format: crate::shader_assets::ShaderFormat,
+    bytes: &[u8],
+) -> Result<ManagedProgram, ShaderImportError> {
+    const SIZE: u64 = super::history::SIZE;
+    let shaders = crate::shader_assets::module(format, super::CLOUD_MODULE, bytes, &[])?;
+    // SAFETY: The reviewed kernel reads fixed View rows, clamps every depth
+    // fetch and writes only its own in-bounds RGBA16F output texel.
+    unsafe {
+        ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+            entry: "main",
+            workgroup_size: [8, 8, 1],
+            bindings: &[
+                BindingLayout {
+                    min_size: SIZE,
+                    ..slot(0, 0, BindingType::Uniform)
+                },
+                slot(0, 1, BindingType::SampledDepth),
+                slot(
+                    1,
+                    0,
+                    BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+                ),
+            ],
+            dispatch: DispatchContract {
+                workgroups: DispatchWorkgroups::Image2d {
+                    group: 1,
+                    binding: 0,
+                },
+                bytes: &[SIZE, 0, 0],
             },
             shaders,
         })
