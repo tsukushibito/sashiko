@@ -1,4 +1,6 @@
-//! Device-independent paint commands in logical UI coordinates.
+//! Device-independent widgets, layout and paint commands in logical coordinates.
+//! Use [`widgets::Screen`] for retained controls and [`studio::Studio`] for authoring tools.
+//! The application passes the resulting [`DisplayList`] to `sashiko-ui-renderer`.
 
 pub mod editor;
 pub mod studio;
@@ -8,7 +10,6 @@ pub mod tween;
 pub mod virtual_view;
 pub mod widgets;
 pub mod workspace;
-pub use taffy;
 
 /// Half-open rectangle measured from the top left.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,8 +34,8 @@ impl Rect {
     }
     pub fn center(self) -> [f32; 2] {
         [
-            (self.max[0] + self.min[0]) * 0.5,
-            (self.max[1] + self.min[1]) * 0.5,
+            self.min[0].midpoint(self.max[0]),
+            self.min[1].midpoint(self.max[1]),
         ]
     }
     pub fn inset(self, amount: f32) -> Self {
