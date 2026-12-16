@@ -24,6 +24,25 @@ fn sheet() -> Arc<Mesh> {
 }
 
 #[test]
+fn invalid_part_counts_are_rejected_before_processing_meshes() {
+    let repeated = vec![(sheet(), Surface::solid([255; 4])); 257];
+    for source in [TreeSource::Static(repeated), TreeSource::Levels(Vec::new())] {
+        assert!(matches!(
+            cook_tree(source),
+            Err(Error::Invalid("tree part count"))
+        ));
+    }
+}
+
+#[test]
+fn imported_parts_share_the_triangle_budget_even_on_32_bit_hosts() {
+    assert_eq!(triangle_targets(1_000_000, 1_250_000), [3840, 1280]);
+    assert_eq!(triangle_targets(250_000, 1_250_000), [960, 320]);
+    assert_eq!(triangle_targets(500, 2_500), [240, 80]);
+    assert_eq!(triangle_targets(1, 1_250_000), [1, 1]);
+}
+
+#[test]
 fn static_chain_preserves_material_and_roundtrips_deterministically() {
     let surface = Surface::solid([53, 182, 70, 255]);
     let build = || cook_tree(TreeSource::Static(vec![(sheet(), surface.clone())])).unwrap();

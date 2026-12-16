@@ -249,13 +249,16 @@ impl Forest {
             .and_then(|n| n.checked_mul(budget.frame_copies))
             .ok_or_else(|| invalid("forest frame reservation"))?;
         let usage = budget.pool.usage();
-        let available = usage.limit.cpu_bytes - usage.reserved.cpu_bytes;
+        // A shared pool may describe more memory than a 32-bit host can
+        // address. Bound the page arrays and draw counts before narrowing.
+        let available = (usage.limit.cpu_bytes - usage.reserved.cpu_bytes).min(usize::MAX as u64);
         slots = slots.min((available.saturating_sub(fixed as u64) / cpu as u64) as usize);
         // Parent pages and their descendants cannot all be drawn together.
         // The per-tree limit already covers both sides of one transition.
         // Reserve the object_capacity() bound across all in-flight frames.
         let population = archive.nodes()[root].population as usize;
-        let trees = (usage.limit.gpu_bytes - usage.reserved.gpu_bytes) / gpu as u64;
+        let trees = ((usage.limit.gpu_bytes - usage.reserved.gpu_bytes) / gpu as u64)
+            .min((usize::MAX / draw_limit) as u64);
         if trees < population as u64 {
             slots = slots.min(trees as usize / records);
         }
@@ -403,7 +406,8 @@ impl Forest {
     /// Maximum number of input instances (before LOD and part expansion).
     /// Parent and child both count during a transition.
     pub fn instance_capacity(&self) -> usize {
-        (self.population() * 2)
+        self.population()
+            .saturating_mul(2)
             .min(self.stats.slots * self.nodes.iter().map(Node::count).max().unwrap())
     }
 
