@@ -111,7 +111,7 @@ class SelectionTests(unittest.TestCase):
         for path in ("crates/sashiko-physics/shaders/rays.comp.hlsl",
                      "crates/sashiko-physics/shaders/independent.comp.dxil",
                      "crates/sashiko-physics/shaders/rays.comp.spv",
-                     "crates/sashiko-physics/src/backend/batch/gpu/transfer.rs"):
+                     "crates/sashiko-physics/src/batch/gpu/transfer.rs"):
             with self.subTest(path=path):
                 result = select(impact(path))
                 self.assertTrue(result["rust"] and result["linux_release"])

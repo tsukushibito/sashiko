@@ -61,8 +61,10 @@ def impact(path):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
     if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
         return {"asset"}
-    if path.startswith(("crates/sashiko-physics/shaders/",
-                        "crates/sashiko-physics/src/backend/batch/gpu/")):
+    if path == "crates/sashiko-physics/src/batch/gpu.rs" or path.startswith((
+        "crates/sashiko-physics/shaders/",
+        "crates/sashiko-physics/src/batch/gpu/",
+    )):
         return {"rust", "vulkan", "d3d12"}
     if path.startswith(("crates/sashiko-physics/examples/", "crates/sashiko-physics/fixtures/")):
         return {"rust", "webgpu", "workers"}
