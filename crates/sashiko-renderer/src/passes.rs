@@ -4,6 +4,7 @@ pub mod bloom;
 pub mod froxel;
 pub mod output;
 pub mod pbr;
+pub mod picking;
 pub mod post;
 mod projection;
 pub use projection::camera_matrix;

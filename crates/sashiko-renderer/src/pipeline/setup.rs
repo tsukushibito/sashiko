@@ -4,7 +4,10 @@ use crate::{
     RenderScale,
     material::{MaterialCheckpoint, MaterialHandle, MaterialInstance, Materials},
     mesh::{MeshCheckpoint, MeshHandle, Meshes},
-    passes::output::{DisplayPrograms, FilmProgram, OutputPrograms},
+    passes::{
+        output::{DisplayPrograms, FilmProgram, OutputPrograms},
+        picking::{PickPass, PickPrograms},
+    },
     scene::IndirectShadowSource,
 };
 use sashiko_renderer_core::{
@@ -628,6 +631,29 @@ impl<'a> PreparedSetup<'a> {
         self.transfer = self.transfer.max(footprint);
         Ok(())
     }
+    /// Prepare a depth-tested selection pass, including enough readback slots
+    /// for the maximum number of single-pixel queries in one frame.
+    pub fn prepare_picking(
+        &mut self,
+        extent: [u32; 2],
+        max_parts: usize,
+        pixel_queries: usize,
+        programs: PickPrograms,
+    ) -> PipelineResult<PickPass> {
+        let pass = PickPass::prepare(
+            &mut self.preparation,
+            extent,
+            max_parts,
+            pixel_queries,
+            programs,
+        )?;
+        let (name, desc) = PickPass::PIXEL_READBACK;
+        for _ in 0..pixel_queries {
+            self.reserve_readback(name, desc)?;
+        }
+        Ok(pass)
+    }
+
     /// One full-image readback per frame. Call once per simultaneously read image.
     pub fn reserve_readback(&mut self, name: &str, desc: ImageDesc) -> PipelineResult<()> {
         if desc.mip_levels != 1 || desc.array_layers != 1 {

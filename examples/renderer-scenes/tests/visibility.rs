@@ -12,7 +12,7 @@ use sashiko_renderer::{
         runtime::{RuntimeConfig, VulkanConfig},
         vulkan::ValidationMode,
     },
-    picking::{PickPass, PickPrograms},
+    passes::picking::PickPrograms,
     pipeline::{CameraGroup, GeometryPrograms, RendererSetup, SceneRenderer, StandardConfig},
     view::CameraView,
 };
@@ -51,7 +51,7 @@ fn read_planes(
         &read(PickPrograms::VERTEX)?,
         &read(PickPrograms::FRAGMENT)?,
     )?;
-    let mut pick = PickPass::prepare(&mut plan, camera.extent, max, 0, programs)?;
+    let mut pick = plan.prepare_picking(camera.extent, max, 0, programs)?;
     const NAMES: [&str; 6] = [
         "placement IDs",
         "camera depth",
@@ -80,8 +80,10 @@ fn read_planes(
     let mut frame = renderer.begin_frame()?;
     frame.draw_scene(&camera, scene.input())?;
     let images = frame.standard_output(camera.id).unwrap().scene;
-    let ids = pick
-        .record(&mut frame, &camera, scene.input(), ids)?
+    let ids = frame
+        .with_geometry(scene.input(), |graph, geometry| {
+            pick.record(graph, &camera, geometry, ids)
+        })?
         .image();
     let [a, b, c, d] = images
         .shadows
