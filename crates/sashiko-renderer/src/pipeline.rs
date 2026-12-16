@@ -504,6 +504,11 @@ impl StandardPipeline {
         environment: Environment,
     ) -> Result<PreparedView, GraphError> {
         let bounds = bounds.into();
+        let input = if self.virtual_shadows.is_some() {
+            input.with_inverse()?
+        } else {
+            input
+        };
         let mut prepared = self.recipe.prepare_view(input, sun, bounds, environment)?;
         if self.virtual_shadows.is_some() {
             prepared.virtual_input = bounds

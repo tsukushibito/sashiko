@@ -1,6 +1,7 @@
 //! Shared single-sample G-buffer and deferred lighting pass composition.
 
 use super::{CAMERA_BYTES, DEFERRED_RECONSTRUCTION_BYTES};
+use crate::inverse::Inverse;
 pub use crate::passes::pbr::deferred::DeferredPrograms;
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -153,13 +154,15 @@ pub fn append(
     shaders: &DeferredPrograms,
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
 ) -> Result<GBuffer, GraphError> {
-    append_with_post(graph, scene, shaders, None, draws).map(|(gb, _)| gb)
+    let inverse = Inverse::new(scene.view_projection)?;
+    append_with_post(graph, scene, shaders, inverse, None, draws).map(|(gb, _)| gb)
 }
 
 pub(super) fn append_with_post(
     graph: &mut Graph,
     scene: Inputs,
     shaders: &DeferredPrograms,
+    inverse: Inverse,
     post: Option<crate::passes::post::PostProcessFrame<'_>>,
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
 ) -> Result<(GBuffer, ImageHandle), GraphError> {
@@ -175,7 +178,7 @@ pub(super) fn append_with_post(
             "Deferred depth requires a 1× single-mip, single-layer D32 image matching the HDR extent",
         ));
     }
-    let reconstruction_bytes = inverse_bytes(scene.view_projection)?;
+    let reconstruction_bytes = inverse.to_le_bytes();
     let formats = plane_descriptors(desc.width, desc.height);
     let base = graph.image(PLANES[0], formats[0])?;
     let normals = graph.image(PLANES[1], formats[1])?;
@@ -289,91 +292,5 @@ fn sample(binding: u32, view: ImageView) -> Binding {
         group: 1,
         binding,
         resource: BindingResource::ImageView(view),
-    }
-}
-
-pub(crate) fn inverse_bytes(
-    matrix: [[f32; 4]; 4],
-) -> Result<[u8; DEFERRED_RECONSTRUCTION_BYTES], GraphError> {
-    // Row operations use f64 and partial pivoting. Serialize the inverse in the
-    // original column-major convention shared by the two shader binaries.
-    let mut rows = std::array::from_fn::<_, 4, _>(|row| {
-        let mut values = [0.0; 8];
-        for (column, values_column) in matrix.iter().enumerate() {
-            values[column] = f64::from(values_column[row]);
-        }
-        values[4 + row] = 1.0;
-        values
-    });
-    for column in 0..4 {
-        let pivot = (column..4)
-            .max_by(|&a, &b| rows[a][column].abs().total_cmp(&rows[b][column].abs()))
-            .unwrap();
-        rows.swap(column, pivot);
-        let diagonal = rows[column][column];
-        if !diagonal.is_finite() || diagonal == 0.0 {
-            return Err(GraphError::invalid_input(
-                "deferred reconstruction needs an invertible view projection",
-            ));
-        }
-        for value in &mut rows[column] {
-            *value /= diagonal;
-        }
-        let normalized = rows[column];
-        for (row_index, row) in rows.iter_mut().enumerate() {
-            if row_index != column {
-                let factor = row[column];
-                for (value, reference) in row.iter_mut().zip(normalized) {
-                    *value -= factor * reference;
-                }
-            }
-        }
-    }
-    let mut bytes = [0; 64];
-    for (word, output) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let value = rows[word % 4][4 + word / 4] as f32;
-        if !value.is_finite() {
-            return Err(GraphError::invalid_input(
-                "deferred inverse view projection is not finite",
-            ));
-        }
-        *output = value.to_le_bytes();
-    }
-    Ok(bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inverse_view_projection_reconstructs_a_world_position() {
-        let matrix = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 2.0, 0.0, 0.0],
-            [0.0, 0.0, -1.001, -1.0],
-            [0.25, -0.5, -0.1, 0.0],
-        ];
-        let bytes = inverse_bytes(matrix).unwrap();
-        let words = bytes.as_chunks::<4>().0;
-        let inverse = std::array::from_fn(|column| {
-            std::array::from_fn(|row| f32::from_le_bytes(words[column * 4 + row]))
-        });
-        let multiply = |matrix: [[f32; 4]; 4], vector: [f32; 4]| {
-            std::array::from_fn(|row| {
-                matrix
-                    .iter()
-                    .zip(vector)
-                    .map(|(col, scale)| col[row] * scale)
-                    .sum::<f32>()
-            })
-        };
-        let world = [0.5, -0.75, 0.25, 1.0];
-        let clip = multiply(matrix, world);
-        let restored = multiply(inverse, clip);
-        for (actual, expected) in restored.into_iter().zip(world) {
-            assert!((actual - expected).abs() <= 1e-4);
-        }
-        assert!(inverse_bytes([[0.0; 4]; 4]).is_err());
     }
 }

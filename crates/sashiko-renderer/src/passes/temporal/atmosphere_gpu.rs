@@ -41,7 +41,7 @@ fn check(config: RuntimeConfig) -> Result<()> {
     let sun = Sun::from_rgb_lux([0., 1., 0.], [1000.; 3])?;
     let air = Atmosphere::new(0.003, 52., [1.; 3])?;
     let layer = CloudLayer::new([50., 100.], 1., 0.2)?;
-    let mut history = History::default();
+    let mut history = crate::frame::ViewHistory::prepared(Some(&programs), None, [9; 2])?;
     let mut render = |distance: Option<f32>, weather, clouds| -> Result<[[f32; 3]; 81]> {
         let mut graph = pool.begin()?;
         let scene = graph.image("black", hdr)?;

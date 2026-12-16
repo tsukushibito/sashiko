@@ -34,7 +34,7 @@ pub enum Projection {
 pub struct ViewInput {
     pub(crate) pre_exposure: f32,
     pub indirect_shadows: crate::pbr::IndirectShadowMode,
-    pub(super) matrix: [[f32; 4]; 4],
+    pub(super) matrix: super::ClipMatrix,
     pub(super) eye: [f32; 3],
     pub(super) forward: [f64; 3],
     pub(super) near_far: [f32; 2],
@@ -52,7 +52,16 @@ pub(super) enum Shape {
 impl ViewInput {
     /// Column-major clip-from-world transform supplied by the application.
     pub fn clip_from_world(&self) -> [[f32; 4]; 4] {
-        self.matrix
+        self.matrix.columns
+    }
+
+    pub(crate) fn with_inverse(mut self) -> Result<Self, GraphError> {
+        self.matrix.inverse = Some(self.matrix.inverse()?);
+        Ok(self)
+    }
+
+    pub(crate) fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
+        self.matrix.inverse()
     }
 
     pub fn eye(self) -> [f32; 3] {
@@ -76,15 +85,17 @@ impl ViewInput {
                 "temporal reconstruction requires perspective",
             ));
         }
-        let normal = std::array::from_fn(|i| f64::from(self.matrix[i][3]));
+        let normal = std::array::from_fn(|i| f64::from(self.matrix.columns[i][3]));
         let scale = dot(normal, self.forward);
         if (scale - 1.).abs() > f64::from(f32::EPSILON) {
-            for value in self.matrix.as_flattened_mut() {
+            let mut matrix = self.clip_from_world();
+            for value in matrix.as_flattened_mut() {
                 *value = (f64::from(*value) / scale) as f32;
                 if !value.is_finite() {
                     return Err(invalid_view());
                 }
             }
+            self.matrix = super::ClipMatrix::new(matrix);
         }
         Ok(self)
     }
@@ -97,7 +108,8 @@ impl ViewInput {
         offset: [f32; 2],
         extent: [u32; 2],
     ) -> Result<Self, GraphError> {
-        for column in &mut self.matrix {
+        let mut matrix = self.clip_from_world();
+        for column in &mut matrix {
             for i in 0..2 {
                 column[i] += column[3] * 2. * offset[i] / extent[i] as f32;
                 if !column[i].is_finite() {
@@ -105,6 +117,7 @@ impl ViewInput {
                 }
             }
         }
+        self.matrix = super::ClipMatrix::new(matrix);
         if let Projection::SymmetricPerspective { .. } = self.projection {
             self.projection = Projection::Perspective;
         }
@@ -228,7 +241,7 @@ impl ViewInput {
         Ok(Self {
             pre_exposure: 1.0,
             indirect_shadows: Default::default(),
-            matrix: clip_from_world,
+            matrix: super::ClipMatrix::new(clip_from_world),
             eye,
             forward,
             near_far: [near, far],
@@ -381,7 +394,23 @@ mod tests {
                 Projection::Perspective,
             )
             .unwrap();
-            assert_eq!(input.unit_clip_depth().unwrap().clip_from_world(), matrix);
+            let normalized = input.with_inverse().unwrap().unit_clip_depth().unwrap();
+            assert_eq!(normalized.clip_from_world(), matrix);
+            let raster = normalized
+                .with_inverse()
+                .unwrap()
+                .jittered([0.25, -0.5], [4, 8])
+                .unwrap();
+            let clip = raster.clip_from_world()[2];
+            let inverse = raster.inverse().unwrap().columns();
+            for row in 0..4 {
+                let restored = inverse
+                    .iter()
+                    .zip(clip)
+                    .map(|(c, w)| c[row] * w)
+                    .sum::<f32>();
+                assert!((restored - f32::from(row == 2)).abs() < 1e-6);
+            }
         }
     }
 

@@ -124,6 +124,10 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     // An abandoned recording must not become the history source.
     {
         let mut frame = renderer.begin_frame()?;
+        // A fog-only display has no velocity consumer or motion volume limit.
+        frame.set_motion_volumes(
+            &[Transform::IDENTITY; sashiko_renderer::passes::temporal::MAX_MOTION_VOLUMES + 1],
+        )?;
         assert!(frame.set_fog_volumes(&[medium; 2]).is_err());
         frame.set_fog_volumes(&[medium])?;
         frame.draw_scene(input(&objects), 1.)?;

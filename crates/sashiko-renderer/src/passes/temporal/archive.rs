@@ -1,6 +1,6 @@
 //! A sparse, older color frame for recovering recently occluded static detail.
 //! Camera matrices refer to fixed output centres, independently of raster size.
-use super::{Graph, GraphError, ImageHandle, ViewInput, history::inverse};
+use super::{Graph, GraphError, ImageHandle, ViewInput};
 use sashiko_renderer_core::graph::ImportImage;
 
 /// An optional older observation for the high-quality reconstruction mode.
@@ -45,7 +45,7 @@ impl TemporalArchive {
         archived: ViewInput,
         exposure: f32,
     ) -> Result<Self, GraphError> {
-        let inv = inverse(current.clip_from_world())?;
+        let inv = current.inverse()?.columns();
         if inv[2][3] == 0. {
             return Err(GraphError::invalid_input("archive needs perspective depth"));
         }

@@ -412,9 +412,7 @@ impl VirtualShadowPrograms {
             ));
         }
         let mut camera = [0u8; CAMERA_BYTES];
-        camera[..64].copy_from_slice(&crate::pbr_deferred::passes::inverse_bytes(
-            view.clip_from_world(),
-        )?);
+        camera[..64].copy_from_slice(&view.inverse()?.to_le_bytes());
         let [x, y, z] = sun.light_basis()?;
         let [ex, ey, ez] = view.eye();
         let lod_distance_scale = 2.0_f32.powi(i32::from(settings.virtual_lod_bias));

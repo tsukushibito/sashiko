@@ -1,11 +1,7 @@
 //! Per-view reprojection and history. Only an accepted submission commits a pose.
 use super::*;
 use crate::passes::post::CameraMotion;
-use crate::{
-    pbr::{Sun, Transform},
-    pbr_deferred::passes::inverse_bytes,
-    pipeline::PipelineResult,
-};
+use crate::{inverse::Inverse, pbr::Transform, pipeline::PipelineResult};
 use sashiko_renderer_core::{
     graph::ImportImage,
     runtime::{FrameSubmission, Runtime},
@@ -15,20 +11,6 @@ pub const MAX_MOTION_VOLUMES: usize = 32;
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
 const ROWS: usize = CLOUDS + 6;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
-
-impl History {
-    pub(crate) fn set_clouds(
-        &mut self,
-        layer: CloudLayer,
-        offset: [f32; 2],
-    ) -> Result<(), GraphError> {
-        if !offset.iter().all(|v| v.is_finite()) {
-            return Err(GraphError::invalid_input("invalid cloud displacement"));
-        }
-        self.clouds = Some((layer, offset));
-        Ok(())
-    }
-}
 
 #[derive(Clone, Copy)]
 struct Pose {
@@ -46,21 +28,17 @@ impl Default for Pose {
 
 #[derive(Default)]
 pub(crate) struct History {
-    pub(crate) fog: Option<Box<crate::passes::froxel::History>>,
-    pub(crate) atmosphere: Option<Atmosphere>,
     pub(crate) reactive: Option<ImageHandle>,
-    clouds: Option<(CloudLayer, [f32; 2])>,
     archive: Option<archive::Retained>,
     images: [Option<ImportImage>; 2],
     statistics: [Option<ImportImage>; 2],
-    view: Option<ViewInput>,
+    continuous: bool,
     jitter: Option<TemporalJitter>,
     previous_jitter: Option<TemporalJitter>,
-    index: u64,
     last: usize,
     prior: Pose,
     current: Pose,
-    pending: Option<(Option<TemporalHistory>, ViewInput)>,
+    pending: Option<TemporalHistory>,
     geometry: geometry::GeometryHistory,
 }
 impl History {
@@ -77,13 +55,8 @@ impl History {
     }
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.geometry.begin();
-        if let Some(f) = &mut self.fog {
-            f.begin();
-        }
         self.jitter = None;
-        self.atmosphere = None;
         self.reactive = None;
-        self.clouds = None;
         self.pending = None;
         self.current.len = 0;
         self
@@ -92,16 +65,12 @@ impl History {
         if let Some(archive) = &mut self.archive {
             archive.cut();
         }
-        self.view = None;
+        self.continuous = false;
         self.previous_jitter = None;
-        self.index = 0;
     }
     pub(crate) fn close(&mut self, rt: &mut Runtime) -> PipelineResult<()> {
         self.cut();
         self.geometry.close(rt)?;
-        if let Some(f) = &mut self.fog {
-            f.close(rt)?;
-        }
         for slot in self
             .images
             .iter_mut()
@@ -115,35 +84,39 @@ impl History {
         }
         Ok(())
     }
-    pub(crate) fn accept(&mut self, submission: &FrameSubmission) -> PipelineResult<()> {
-        if let Some(f) = &mut self.fog {
-            f.accept(submission, self.pending.is_some())?;
-        }
-        if let Some((image, view)) = self.pending.take() {
-            self.geometry.accept(submission)?;
-            if let Some(image) = image {
-                let slot = 1 - self.last;
-                let color = submission.export_image(image.color)?;
-                let stats = submission.export_image(image.statistics)?;
-                if let Some(archive) = &mut self.archive {
-                    archive.accept(&mut self.images[self.last], self.index);
-                }
-                self.images[slot] = Some(color);
-                self.statistics[slot] = Some(stats);
-                self.last = slot;
+    pub(crate) fn accept(
+        &mut self,
+        submission: &FrameSubmission,
+        index: u64,
+    ) -> PipelineResult<()> {
+        self.geometry.accept(submission)?;
+        if let Some(image) = self.pending.take() {
+            let slot = 1 - self.last;
+            let color = submission.export_image(image.color)?;
+            let stats = submission.export_image(image.statistics)?;
+            if let Some(archive) = &mut self.archive {
+                archive.accept(&mut self.images[self.last], index);
             }
-            self.previous_jitter = self.jitter;
-            self.view = Some(view);
-            self.index = self.index.wrapping_add(1);
-            self.prior = self.current;
+            self.images[slot] = Some(color);
+            self.statistics[slot] = Some(stats);
+            self.last = slot;
         }
+        self.previous_jitter = self.jitter;
+        self.continuous = true;
+        let len = self.current.len;
+        self.prior.transforms[..len].copy_from_slice(&self.current.transforms[..len]);
+        self.prior.len = len;
         Ok(())
     }
+    pub(crate) fn jittered(&self) -> bool {
+        self.jitter.is_some()
+    }
+
     /// A rank rotation independent of the power-of-two projection cycle.
     /// The two rates are low discrepancy over short frame intervals.
-    pub(crate) fn coverage_phase(&self) -> f32 {
+    pub(crate) fn coverage_phase(&self, index: u64) -> f32 {
         if self.jitter.is_some() {
-            ((self.index % 17) * 7 % 17) as f32 / 17.
+            ((index % 17) * 7 % 17) as f32 / 17.
         } else {
             0.
         }
@@ -153,16 +126,17 @@ impl History {
         self.jitter.map(TemporalJitter::offset).unwrap_or_default()
     }
 
-    pub(crate) fn motion_context(&self) -> CameraMotion {
-        let delta = if self.view.is_some() {
+    pub(crate) fn motion_context(&self, previous: Option<ViewInput>, index: u64) -> CameraMotion {
+        let previous = previous.filter(|_| self.continuous);
+        let delta = if previous.is_some() {
             self.jitter.map(|j| j.delta).unwrap_or_default()
         } else {
             [0.; 2]
         };
         CameraMotion {
-            previous: self.view,
+            previous,
             jitter_delta: delta,
-            frame_index: self.index,
+            frame_index: index,
             raster_shift: self.raster_shift(),
         }
     }
@@ -172,10 +146,10 @@ impl History {
         extent: [u32; 2],
         output: [u32; 2],
         programs: &TemporalPrograms,
+        index: u64,
     ) -> Result<ViewInput, GraphError> {
         if programs.resolve.is_some() {
-            let mut jitter =
-                TemporalJitter::new(extent, programs.history_extent(output)?, self.index)?;
+            let mut jitter = TemporalJitter::new(extent, programs.history_extent(output)?, index)?;
             if let Some(previous) = self.previous_jitter {
                 jitter = jitter.with_previous(previous);
             }
@@ -199,63 +173,17 @@ impl History {
         self.current.len = pose.len();
         Ok(())
     }
-    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 8] {
-        let mut data = [[0.; 4]; 8];
-        let [ex, ey, ez] = view.eye();
-        if let Some(air) = self.atmosphere {
-            let (aerosols, profile) = air.coefficients(ey);
-            data[0] = aerosols;
-            data[1][2..].copy_from_slice(&profile);
-        }
-        if self.atmosphere.is_some() || self.clouds.is_some() || self.fog.is_some() {
-            // Share the scene's calibrated sunlight. Phase functions in the
-            // shader include a factor of pi to match this Lambertian scale.
-            let scale = view.pre_exposure / std::f32::consts::PI;
-            let [r, g, b] = sun.rgb_lux().map(|v| (v * scale).min(65504.));
-            let [sx, sy, sz] = sun.direction();
-            data[3] = [sx, sy, sz, 0.];
-            data[4] = [r, g, b, 0.];
-            let illumination = Atmosphere::daylight(data[1][3], sy, [r, g, b]);
-            data[6..].copy_from_slice(&illumination);
-        }
-        data[5] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
-        if let Some((layer, [x, z])) = self.clouds {
-            data[2] = layer.0;
-            data[3][3] = x;
-            data[4][3] = z;
-        }
-        data
-    }
-
-    pub(crate) fn start_fog<'a>(
-        &mut self,
-        programs: &'a crate::passes::froxel::FroxelPrograms,
-        g: &mut Graph,
-        snapshot: bool,
+    fn constants(
+        &self,
         view: ViewInput,
-        sun: Sun,
-        has_lights: bool,
-    ) -> Result<crate::passes::froxel::FogFrame<'a>, GraphError> {
-        let params = crate::passes::froxel::FogView {
-            inverse_clip: inverse(view.clip_from_world())?,
-            sky: self.sky_constants(view, sun),
-            previous: self.view,
-            exposure: view.pre_exposure,
-            has_lights,
-            temporal_aa: self.jitter.is_some(),
-            snapshot,
-        };
-        self.fog
-            .as_mut()
-            .ok_or_else(|| GraphError::invalid_input("missing froxel view"))?
-            .start(g, programs, params)
-    }
-
-    fn constants(&self, view: ViewInput, sun: Sun) -> Result<[[f32; 4]; ROWS], GraphError> {
+        previous: Option<ViewInput>,
+        sky: Option<[[f32; 4]; 8]>,
+    ) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
-        data[..4].copy_from_slice(&inverse(view.clip_from_world())?);
-        if let Some(last) = self.view.filter(|v| {
-            self.prior.len == self.current.len
+        data[..4].copy_from_slice(&view.inverse()?.columns());
+        if let Some(last) = previous.filter(|v| {
+            self.continuous
+                && self.prior.len == self.current.len
                 && (0.0625..=16.).contains(&(view.pre_exposure / v.pre_exposure))
         }) {
             data[4..8].copy_from_slice(&last.clip_from_world());
@@ -272,7 +200,7 @@ impl History {
             {
                 let now = self.current.transforms[i].columns();
                 let prev = self.prior.transforms[i].columns();
-                let local = inverse(now)?;
+                let local = Inverse::new(now)?.columns();
                 // Squared Frobenius norm bounds the deformed unit sphere.
                 let r2: f32 = now[..3].iter().flatten().map(|v| v * v).sum();
                 region[0] = [now[3][0], now[3][1], now[3][2], r2 * 1.35];
@@ -282,8 +210,7 @@ impl History {
                 }
             }
         }
-        if self.fog.is_none() {
-            let sky = self.sky_constants(view, sun);
+        if let Some(sky) = sky {
             data[8] = sky[0];
             data[9][2..].copy_from_slice(&sky[1][2..]);
             data[CLOUDS..].copy_from_slice(&sky[2..]);
@@ -294,23 +221,19 @@ impl History {
         }
         Ok(data)
     }
-    /// Advance only the view when the frame did not require motion vectors.
-    pub(crate) fn record_view(&mut self, view: ViewInput) {
-        self.pending = Some((None, view));
-    }
-
     pub(crate) fn record(
         &mut self,
         programs: &TemporalPrograms,
         g: &mut Graph,
-        view: ViewInput,
-        sun: Sun,
+        views: (ViewInput, Option<ViewInput>),
+        sky: Option<[[f32; 4]; 8]>,
         depth: ImageHandle,
         images: (ImageHandle, Option<crate::pipeline::SceneInput<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
+        let (view, previous) = views;
         let (hdr, geometry) = images;
         let desc = g.image_desc(hdr)?;
-        let mut rows = self.constants(view, sun)?;
+        let mut rows = self.constants(view, previous, sky)?;
         if programs.resolve.is_none() {
             // A spatial filter cannot accumulate jittered cloud samples.
             rows[CLOUDS + 3][3] = -1.;
@@ -351,18 +274,17 @@ impl History {
                 g,
                 prog,
                 input,
-                (view, self.view.filter(|_| rows[9][0] > 0.)),
+                (view, previous.filter(|_| rows[9][0] > 0.)),
                 depth,
                 velocity,
             )?;
         }
         if let Some(world) = geometry.and_then(|input| input.world)
-            && let Some(previous) = self.view.filter(|_| rows[9][0] > 0.)
+            && let Some(previous) = previous.filter(|_| rows[9][0] > 0.)
         {
             world.motion(g, previous, depth, velocity)?;
         }
         let Some(resolve) = &programs.resolve else {
-            self.record_view(view);
             return Ok((scene, velocity));
         };
         let sample = self
@@ -408,7 +330,7 @@ impl History {
         )?;
         g.export_image(next.color)?;
         g.export_image(next.statistics)?;
-        self.pending = Some((Some(next), view));
+        self.pending = Some(next);
         let resolved = if let Some(reduce) = &programs.reduce {
             crate::passes::bloom::filter(
                 g,
@@ -422,13 +344,6 @@ impl History {
         };
         Ok((resolved, velocity))
     }
-}
-
-pub(super) fn inverse(matrix: [[f32; 4]; 4]) -> Result<[[f32; 4]; 4], GraphError> {
-    let bytes = inverse_bytes(matrix)?;
-    Ok(std::array::from_fn(|i| {
-        std::array::from_fn(|j| f32::from_le_bytes(bytes.as_chunks::<4>().0[4 * i + j]))
-    }))
 }
 
 #[cfg(test)]
@@ -452,53 +367,31 @@ mod tests {
     }
 
     #[test]
-    fn clouds_validate_and_expose_only_for_the_requested_frame() {
-        let mut view = perspective();
-        view.pre_exposure = 0.5;
-        let mut h = History::default();
-        let cloud = |base| CloudLayer::new([base, 120.], 0.52, 0.06);
-        assert!(cloud(121.).is_err() && cloud(f32::NAN).is_err());
-        assert!(h.set_clouds(cloud(55.).unwrap(), [f32::NAN, 0.]).is_err());
-        h.set_clouds(cloud(55.).unwrap(), [5., 8.]).unwrap();
-        let sun = Sun::from_rgb_lux([0., 1., 0.], [7000.; 3]).unwrap();
-        h.atmosphere = Some(Atmosphere::new(0.003, 80., [1.; 3]).unwrap());
-        let sky = h.constants(view, sun).unwrap();
-        assert_eq!(sky[8], [1., 1., 1., 0.003]);
-        assert_eq!(sky[9][2..], [80., 1.]);
-        assert_eq!(sky[CLOUDS], [55., 120., 0.52, 0.06]);
-        assert_eq!(sky[CLOUDS + 1], [0., 1., 0., 5.]);
-        let lit = 7000. * (view.pre_exposure / std::f32::consts::PI);
-        assert_eq!(sky[CLOUDS + 2], [lit, lit, lit, 8.]);
-        let reset = h.begin().constants(view, sun).unwrap();
-        assert_eq!(reset[CLOUDS], [0.; 4]);
-        assert_eq!(reset[9][2], 0.);
-    }
-
-    #[test]
     fn pose_correspondence_is_invalidated_at_camera_and_exposure_cuts() {
         let mut view = perspective();
         let mut h = History::default();
+        let previous = Some(view);
         assert!(
             h.set_pose(&[Transform::IDENTITY; MAX_MOTION_VOLUMES + 1])
                 .is_err()
         );
         h.set_pose(&[Transform::IDENTITY]).unwrap();
-        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
-        h.view = Some(view);
+        assert_eq!(h.constants(view, previous, None).unwrap()[9][0], 0.);
+        h.continuous = true;
         h.prior = h.current;
         let moved = Transform::new([[2., 0., 0., 9.], [0., 1., 0., 2.], [0., 0., 1., 0.]]).unwrap();
         h.begin().set_pose(&[moved]).unwrap();
-        let data = h.constants(view, Sun::OFF).unwrap();
+        let data = h.constants(view, previous, None).unwrap();
         assert_eq!(data[9], [1., 1., 0., 0.]);
         assert_eq!(data[11], [0.5, 0., 0., -4.5]);
         assert_eq!(data[14], [1., 0., 0., 0.]);
         view.pre_exposure *= 2.;
-        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 2.);
+        assert_eq!(h.constants(view, previous, None).unwrap()[9][0], 2.);
         view.pre_exposure *= 32.;
-        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
+        assert_eq!(h.constants(view, previous, None).unwrap()[9][0], 0.);
         view.pre_exposure /= 32.;
         view.pre_exposure *= 0.5;
         h.cut();
-        assert_eq!(h.constants(view, Sun::OFF).unwrap()[9][0], 0.);
+        assert_eq!(h.constants(view, previous, None).unwrap()[9][0], 0.);
     }
 }

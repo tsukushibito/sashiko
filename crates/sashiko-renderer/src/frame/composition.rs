@@ -39,9 +39,18 @@ impl<'a> Frame<'a> {
                 "draw the main scene before its overlays",
             ));
         }
-        let projection = self.project_scene(scale, input.sun)?;
+        #[cfg(feature = "vfx")]
+        let effects = effects.and_then(|(layer, atlas)| {
+            layer.reset_recording();
+            (layer.world.stats().particles > 0).then_some((layer, atlas))
+        });
+        #[cfg(feature = "vfx")]
+        let world_vfx = effects.is_some();
+        #[cfg(not(feature = "vfx"))]
+        let world_vfx = false;
+        let projection = self.project_scene(scale, input.sun, world_vfx)?;
         let mut input = input;
-        if let (Some(h), Some(programs)) = (self.temporal.as_mut(), self.programs.froxel.as_ref()) {
+        if let (Some(h), Some(programs)) = (self.history.as_mut(), self.programs.froxel.as_ref()) {
             input.fog = Some(h.start_fog(
                 programs,
                 self.recording.graph(),
@@ -106,7 +115,12 @@ impl<'a> Frame<'a> {
         Ok(())
     }
 
-    fn project_scene(&mut self, scale: f32, sun: Sun) -> Result<Projection, GraphError> {
+    fn project_scene(
+        &mut self,
+        scale: f32,
+        sun: Sun,
+        world_vfx: bool,
+    ) -> Result<Projection, GraphError> {
         let mut camera = self.camera;
         let resolved = if self.film_capture {
             camera.extent
@@ -122,15 +136,29 @@ impl<'a> Frame<'a> {
             scale.clamp(2.0_f32.powi(-24), 2.0_f32.powi(24))
         };
         camera.camera.pre_exposure = gain;
-        if (!self.film_capture && self.temporal.is_some()) || self.programs.froxel.is_some() {
+        let reconstruct =
+            (!self.film_capture && self.history.is_some()) || self.programs.froxel.is_some();
+        if reconstruct {
             camera.camera = camera.camera.unit_clip_depth()?;
         }
         #[cfg(feature = "vfx")]
         let stable = camera.camera;
         if !self.film_capture
-            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
+            && let (Some(h), Some(progs)) = (self.history.as_mut(), &self.programs.temporal)
         {
             camera.camera = h.project(camera.camera, camera.extent, resolved, progs)?;
+        }
+        // All depth consumers use this final, possibly jittered projection.
+        if reconstruct
+            || world_vfx
+            || self
+                .programs
+                .post
+                .as_ref()
+                .zip(self.post)
+                .is_some_and(|(p, profile)| p.needs_inverse(profile))
+        {
+            camera.camera = camera.camera.with_inverse()?;
         }
         Ok(Projection {
             camera,
@@ -152,7 +180,7 @@ impl<'a> Frame<'a> {
             .map(|(p, settings)| {
                 let g = self.recording.graph();
                 let motion = self
-                    .temporal
+                    .history
                     .as_deref()
                     .map(|h| h.motion_context())
                     .unwrap_or_else(|| crate::passes::post::CameraMotion {
@@ -181,7 +209,7 @@ impl<'a> Frame<'a> {
                 camera.camera,
                 input.sun,
                 camera.extent,
-                self.temporal.as_deref().map_or(0., |h| h.coverage_phase()),
+                self.history.as_deref().map_or(0., |h| h.coverage_phase()),
             )?;
         }
         let images = self.recording.draw_scene(&camera, input)?;
@@ -194,19 +222,19 @@ impl<'a> Frame<'a> {
         // reconstruction subsequently reuse alpha for exposure and depth.
 
         if !self.film_capture
-            && !self.programs.needs_motion_pass()
-            && let Some(h) = self.temporal.as_mut()
+            && let Some(h) = self.history.as_mut()
+            && h.temporal.is_none()
         {
             h.record_view(camera.camera);
             return Ok((images, images.color, None));
         }
         let (hdr, velocity) = if !self.film_capture
-            && let (Some(h), Some(progs)) = (self.temporal.as_mut(), &self.programs.temporal)
+            && let (Some(h), Some(progs)) = (self.history.as_mut(), &self.programs.temporal)
         {
             let (hdr, mv) = self.recording.with_geometry(input, |g, scene| {
                 let source = if let Some((mut film, program)) = film.take() {
                     film.light_scale *= gain;
-                    film.shift_rays(h.raster_shift());
+                    film.shift_rays(h.motion_context().raster_shift);
                     let image = g.image(output::exposure::FILM, g.image_desc(images.color)?)?;
                     let view = g.image_view(images.color, 0, 0)?;
                     output::film_composite(g, TONE_MAP, view, image, film, program)?;
@@ -248,10 +276,7 @@ impl<'a> Frame<'a> {
             resolved,
             stable,
         } = projection;
-        let vfx = if let Some((layer, atlas)) = effects.and_then(|(layer, atlas)| {
-            layer.reset_recording();
-            (layer.world.stats().particles > 0).then_some((layer, atlas))
-        }) {
+        let vfx = if let Some((layer, atlas)) = effects {
             if self.film_capture {
                 return Err(GraphError::invalid_input(
                     "world VFX requires a display frame",
@@ -263,7 +288,7 @@ impl<'a> Frame<'a> {
                 .as_ref()
                 .ok_or_else(|| GraphError::invalid_input("VFX not prepared"))?;
             let air = self
-                .temporal
+                .history
                 .as_ref()
                 .and_then(|h| h.atmosphere)
                 .filter(|_| fog.is_none());

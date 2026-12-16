@@ -21,7 +21,7 @@ impl ViewInput {
             .map(|s| shadow::calculate(self, sun.direction, bounds, s))
             .transpose()?;
         Ok(super::ViewCulling::new(
-            self.matrix,
+            self.matrix.columns,
             cascades.as_ref().map(|s| &s.matrices),
             bounds,
         ))
@@ -96,9 +96,31 @@ pub(super) fn normalize(vector: [f32; 3], message: &'static str) -> Result<[f32;
     Ok(vector.map(|value| value / length))
 }
 
+/// Keep reconstruction paired with the exact raster matrix. Normalization
+/// and subpixel offsets create a fresh matrix, without a stale inverse.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ClipMatrix {
+    columns: [[f32; 4]; 4],
+    inverse: Option<crate::inverse::Inverse>,
+}
+
+impl ClipMatrix {
+    fn new(columns: [[f32; 4]; 4]) -> Self {
+        Self {
+            columns,
+            inverse: None,
+        }
+    }
+
+    pub(super) fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
+        self.inverse
+            .map_or_else(|| crate::inverse::Inverse::new(self.columns), Ok)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ViewData {
-    matrix: [[f32; 4]; 4],
+    pub(super) matrix: ClipMatrix,
     camera_words: [f32; 16],
     shadow: Option<shadow::ShadowData>,
     unshadowed_forward: [f32; 3],
@@ -106,7 +128,7 @@ pub(super) struct ViewData {
 
 impl ViewData {
     pub(super) fn matrix(&self) -> &[[f32; 4]; 4] {
-        &self.matrix
+        &self.matrix.columns
     }
 
     pub(super) fn shadow_matrices(&self) -> Option<&[[[f32; 4]; 4]; 4]> {
@@ -116,7 +138,7 @@ impl ViewData {
     pub(super) fn uniform_bytes(&self) -> [u8; CAMERA_BYTES] {
         let mut bytes = [0; CAMERA_BYTES];
         let words = self
-            .matrix
+            .matrix()
             .as_flattened()
             .iter()
             .chain(&self.camera_words)

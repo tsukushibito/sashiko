@@ -297,6 +297,9 @@ impl PostProcessPrograms {
         g.dispatch(name, self.kernel(k)?, &bs[..src.len() + 2])?;
         Ok(dst)
     }
+    pub(crate) fn needs_inverse(&self, camera: CameraEffects) -> bool {
+        self.surface_count() > 0 || camera.0.max_coc_pixels > 0. || camera.0.blur()
+    }
     pub fn begin(
         &self,
         g: &mut Graph,
@@ -361,16 +364,9 @@ impl PostProcessPrograms {
                 0.
             },
         ];
-        if self.surface_count() > 0 || s.max_coc_pixels > 0. || s.blur() {
+        if self.needs_inverse(camera) {
             let m = view.clip_from_world();
-            let inverse = crate::pbr_deferred::passes::inverse_bytes(m)?;
-            for (target, bytes) in rows[7..11]
-                .iter_mut()
-                .flatten()
-                .zip(inverse.as_chunks::<4>().0)
-            {
-                *target = f32::from_le_bytes(*bytes);
-            }
+            rows[7..11].copy_from_slice(&view.inverse()?.columns());
             rows[11..15].copy_from_slice(&m);
             rows[15][..3].copy_from_slice(&view.eye());
             rows[15][3] = 0.5 * (m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]).sqrt();

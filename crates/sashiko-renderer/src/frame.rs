@@ -22,6 +22,8 @@ use std::{
 };
 
 mod composition;
+mod history;
+pub(crate) use history::ViewHistory;
 mod resolution;
 pub use resolution::RenderScale;
 
@@ -193,19 +195,12 @@ pub(crate) struct FramePrograms {
 }
 
 impl FramePrograms {
-    fn history(
-        &self,
-        display: [u32; 2],
-    ) -> Result<Option<Box<crate::passes::temporal::History>>, GraphError> {
-        let mut h = match &self.temporal {
-            Some(programs) => crate::passes::temporal::History::prepared(programs),
-            None if self.froxel.is_some() => Box::default(),
-            None => return Ok(None),
-        };
-        if let Some(fog) = &self.froxel {
-            h.fog = Some(crate::passes::froxel::History::prepared(fog, display)?);
+    fn history(&self, display: [u32; 2]) -> Result<Option<ViewHistory>, GraphError> {
+        let motion = self.temporal.as_ref().filter(|_| self.needs_motion_pass());
+        if motion.is_none() && self.froxel.is_none() {
+            return Ok(None);
         }
-        Ok(Some(h))
+        ViewHistory::prepared(motion, self.froxel.as_ref(), display).map(Some)
     }
 
     // Fog already composed the atmosphere. Only a consumer of velocities
@@ -232,7 +227,7 @@ impl FramePrograms {
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
     world: Option<Box<crate::world::State>>,
-    temporal: Option<Box<crate::passes::temporal::History>>,
+    history: Option<ViewHistory>,
     config: StandardConfig,
     programs: FramePrograms,
     drawing: SceneRenderer,
@@ -532,7 +527,7 @@ impl Renderer {
                 .as_ref()
                 .map(|_| crate::world::State::new())
                 .transpose()?,
-            temporal: frame_programs.history(camera.extent)?,
+            history: frame_programs.history(camera.extent)?,
             programs: frame_programs,
             eye,
             drawing,
@@ -609,7 +604,7 @@ impl Renderer {
             w.cut();
         }
         self.drawing.camera_cut(self.camera.id)?;
-        if let Some(h) = self.temporal.as_mut() {
+        if let Some(h) = self.history.as_mut() {
             h.cut();
         }
         if let Some(eye) = &mut self.eye {
@@ -811,10 +806,7 @@ impl Renderer {
             post: None,
             standard_radiance,
             world: self.world.as_deref_mut().map(crate::world::State::begin),
-            temporal: self
-                .temporal
-                .as_deref_mut()
-                .map(crate::passes::temporal::History::begin),
+            history: self.history.as_mut().map(ViewHistory::begin),
             eye: self.eye.as_mut(),
             update: None,
             delta: None,
@@ -831,7 +823,7 @@ impl Renderer {
         if let Some(eye) = &mut self.eye {
             eye.close(self.drawing.runtime())?;
         }
-        if let Some(h) = self.temporal.as_mut() {
+        if let Some(h) = self.history.as_mut() {
             h.close(self.drawing.runtime())?;
         }
         self.drawing.into_runtime()
@@ -967,7 +959,7 @@ pub struct Frame<'a> {
     world: Option<&'a mut crate::world::State>,
     #[cfg(feature = "vfx")]
     vfx_overlays: usize,
-    temporal: Option<&'a mut crate::passes::temporal::History>,
+    history: Option<&'a mut ViewHistory>,
     programs: &'a FramePrograms,
     eye: Option<&'a mut output::exposure::Eye>,
     update: Option<output::exposure::Update>,
@@ -995,7 +987,7 @@ impl Frame<'_> {
         layer: crate::passes::temporal::CloudLayer,
         displacement: [f32; 2],
     ) -> Result<(), GraphError> {
-        if let Some(h) = self.temporal.as_mut() {
+        if let Some(h) = self.history.as_mut() {
             h.set_clouds(layer, displacement)?;
         }
         Ok(())
@@ -1004,7 +996,7 @@ impl Frame<'_> {
     /// Use daylight scattering on depth-clear pixels, surfaces and clouds for this frame.
     /// Ignored unless temporal or froxel programs are enabled.
     pub fn set_atmosphere(&mut self, atmosphere: crate::passes::temporal::Atmosphere) {
-        if let Some(h) = self.temporal.as_mut() {
+        if let Some(h) = self.history.as_mut() {
             h.atmosphere = Some(atmosphere);
         }
     }
@@ -1020,7 +1012,7 @@ impl Frame<'_> {
                 "set fog before drawing the main view",
             ));
         }
-        self.temporal
+        self.history
             .as_mut()
             .and_then(|h| h.fog.as_mut())
             .ok_or_else(|| GraphError::invalid_input("froxel programs are not enabled"))?
@@ -1045,8 +1037,9 @@ impl Frame<'_> {
             ));
         }
         let history = self
-            .temporal
+            .history
             .as_mut()
+            .and_then(|h| h.temporal.as_mut())
             .ok_or_else(|| GraphError::invalid_input("missing temporal state"))?;
         history.reactive = Some(mask);
         Ok(())
@@ -1054,12 +1047,12 @@ impl Frame<'_> {
 
     /// Supply up to 32 deformed unit spheres in stable order before drawing.
     /// Skin segments use these approximate motion volumes for reprojection.
-    /// Cut the camera when reassigning indices. Ignored without temporal programs.
+    /// Cut the camera when reassigning indices. Ignored when no motion pass is active.
     pub fn set_motion_volumes(
         &mut self,
         transforms: &[crate::pbr::Transform],
     ) -> Result<(), GraphError> {
-        if let Some(h) = self.temporal.as_mut() {
+        if let Some(h) = self.history.as_mut().and_then(|h| h.temporal.as_mut()) {
             h.set_pose(transforms)?;
         }
         Ok(())
@@ -1380,7 +1373,7 @@ impl Frame<'_> {
         if let Some(w) = self.world {
             w.accept(&accepted)?;
         }
-        if let Some(h) = self.temporal {
+        if let Some(h) = self.history {
             h.accept(&accepted)?;
         }
         if let (Some(eye), Some(update)) = (self.eye, self.update) {
