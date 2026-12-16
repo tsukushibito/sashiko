@@ -1,6 +1,7 @@
 //! Cooked asset formats shared by authoring tools and game loaders.
 mod blob;
 mod catalog;
+pub mod forest;
 #[cfg(feature = "image-cook")]
 pub mod mip;
 pub mod motion;
