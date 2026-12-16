@@ -13,8 +13,8 @@ use sashiko_renderer::{
         },
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPlacement, DdgiTracking,
-        DdgiVolume, PROBE_TEXELS, PreparedDdgi, SdfWorld,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPlacement, DdgiSky,
+        DdgiTracking, DdgiVolume, PROBE_TEXELS, PreparedDdgi, SdfWorld,
     },
     ddgi_sdf::Triangle,
 };
@@ -139,7 +139,7 @@ impl Fixture {
             let mut light = DdgiLighting::from_panels(
                 frame,
                 73,
-                if frame < 2 { [0.; 3] } else { [0.25; 3] },
+                DdgiSky::Ambient(if frame < 2 { [0.; 3] } else { [0.25; 3] }),
                 &[],
             );
             if frame >= 2
@@ -228,8 +228,9 @@ fn measure(run: &Run, mut read: impl FnMut(PassHandle, &mut [u8])) -> Vec<u8> {
 // metadata, padding or a large depth moment hide a lighting error.
 fn compare_tiles(reference: &[u8], candidate: &[u8], probes: u32) {
     assert_eq!(candidate.len(), reference.len());
-    let stride = 16 + PROBE_TEXELS as usize * (probes as usize / 2);
-    let radiance_start = (2 * stride).div_ceil(2048) * 2048;
+    let light = (32 + probes as usize).div_ceil(2048);
+    let depth = light + 8 * (probes as usize).div_ceil(256);
+    let radiance = depth + 16 * (probes as usize).div_ceil(128);
     let mut energy = [0f64; 3];
     let mut error = [0f64; 3];
     for (i, (a, b)) in reference
@@ -239,16 +240,15 @@ fn compare_tiles(reference: &[u8], candidate: &[u8], probes: u32) {
         .zip(candidate.as_chunks::<8>().0)
         .enumerate()
     {
-        let component = if i >= radiance_start {
+        let row = i / 2048;
+        let component = if row >= radiance {
             2
-        } else if i >= 2 * stride || i % stride < 16 {
-            continue;
+        } else if row >= depth {
+            1
+        } else if row >= light {
+            0
         } else {
-            match (i % stride - 16) % PROBE_TEXELS as usize {
-                0..64 => 0,
-                64..320 => 1,
-                _ => continue,
-            }
+            continue;
         };
         let count = if component == 1 { 2 } else { 3 };
         for (x, y) in a

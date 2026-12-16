@@ -69,6 +69,13 @@ impl Palette {
             .expect("tree in prepared world")
     }
 
+    // Use the coarsest foliage cards for the static DDGI hull, independent
+    // of the level selected for rasterization.
+    pub(super) fn canopy_mesh(&self, id: Option<PrototypeId>) -> MeshHandle {
+        let tree = id.map_or(&self.quiver, |id| self.prototype(id));
+        tree.levels[2][1].mesh
+    }
+
     pub(super) fn draw(&self, layout: &Layout, item: Placed, v: &mut Vec<RenderObject>) {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {

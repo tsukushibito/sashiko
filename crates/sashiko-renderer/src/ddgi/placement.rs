@@ -20,8 +20,25 @@ impl DdgiPlacement {
         Self::build(volume, None, triangles)
     }
 
+    /// Prepare camera-tracked relocation with all triangles as receiving surfaces.
     pub fn tracked(config: DdgiTracking, triangles: &[Triangle]) -> Result<Self, GraphError> {
         Self::build(config.near, Some(config), triangles)
+    }
+
+    /// Use only `receivers` to choose probe relocation targets. Supply both
+    /// slices, in order, to the tracing backend and material buffer. Clearance,
+    /// visibility and lighting rays still interact with every triangle.
+    pub fn tracked_with_occluders(
+        config: DdgiTracking,
+        receivers: &[Triangle],
+        occluders: &[Triangle],
+    ) -> Result<Self, GraphError> {
+        if occluders.iter().flatten().flatten().any(|v| !v.is_finite()) {
+            return Err(GraphError::invalid_input("invalid DDGI surface"));
+        }
+        let mut placement = Self::tracked(config, receivers)?;
+        placement.triangles += occluders.len();
+        Ok(placement)
     }
 
     /// Upload to the persistent placement buffer once, alongside the cleared atlas.
@@ -286,6 +303,22 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn occluders_keep_the_complete_scene_count_without_adding_relocation_targets() {
+        let volume = DdgiVolume::new([-1.; 3], [1.; 3], [4; 3]).unwrap();
+        let config = DdgiTracking::new(volume, 8, Some((2, 4)), true).unwrap();
+        let floor = [[-1., 0., -1.], [0., 0., 1.], [1., 0., -1.]];
+        let wall = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let ground = DdgiPlacement::tracked(config, &[floor]).unwrap();
+        let full = DdgiPlacement::tracked(config, &[floor, wall]).unwrap();
+        let selected = DdgiPlacement::tracked_with_occluders(config, &[floor], &[wall]).unwrap();
+        assert_eq!(selected.triangles, full.triangles);
+        assert_eq!(selected.initial_data(), ground.initial_data());
+        assert!(selected.initial_data().len() < full.initial_data().len());
+        let invalid = [[f32::NAN; 3]; 3];
+        assert!(DdgiPlacement::tracked_with_occluders(config, &[floor], &[invalid]).is_err());
+    }
+
     #[test]
     fn clipping_preserves_area_sidedness_and_boundary_receivers() {
         let volume = DdgiVolume::new([-1.; 3], [1.; 3], [4; 3]).unwrap();

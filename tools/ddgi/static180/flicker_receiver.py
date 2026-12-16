@@ -65,15 +65,17 @@ def build(base=BASE, *, geometry=False):
             shader,
             "    float norm = 0;",
             """    float norm = 0;
-    uint code = (uint)probe_load(16u,dims).w;
+    uint code = 0u;
     float4 selected = 0;""",
         )
         replace(
             shader,
             "        norm+=w;",
-            """        norm+=w;
+            """        // Inactive tiles are empty. Read the private channel from
+        // the first contributing irradiance tile of this receiver.
+        if (norm == 0.) code = (uint)irradiance_image.Load(int3(lightTile,0)).w;
+        norm+=w;
         if (i == (code % 8u)) {
-            uint id = (start - header - 16u) / 321u;
             if(code / 8u == 0u) selected=float4(id % 256u, id / 256u, w, visibility);
             else if(code / 8u == 1u) selected=float4(m,dist,1);
             else if(code / 8u == 2u) selected=float4(pow(max(light,0),2.5),1);
@@ -86,12 +88,12 @@ def build(base=BASE, *, geometry=False):
             "    if(code/8u==0u) selected.z/=max(norm,1e-20);\n    return selected;",
         )
         if geometry:
-            replace(shader, "    float4 selected = 0;", """    float4 selected = 0;
-    if(code>=32u && code<=35u) {
-        float3 endpoint=(code%2u==0u)?p:(biased+origin);
-        float3 cell32=floor(endpoint*32.);
-        return float4(code<34u ? cell32/32. : (endpoint*32.-cell32)/32.,1);
-    }""")
+            replace(shader, "        norm+=w;", """        if(code>=32u && code<=35u) {
+            float3 endpoint=(code%2u==0u)?p:(biased+origin);
+            float3 cell32=floor(endpoint*32.);
+            return float4(code<34u ? cell32/32. : (endpoint*32.-cell32)/32.,1);
+        }
+        norm+=w;""")
             replace(shader, "else selected=float4(n,1);",
                     "else if(code/8u==5u) selected=float4(probeLocal+origin,1); else selected=float4(n,1);")
         frag = stage / "pbr.frag.hlsl"
@@ -100,9 +102,20 @@ def build(base=BASE, *, geometry=False):
             "    BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);",
             """    uint2 dims; irradiance_image.GetDimensions(dims.x,dims.y);
     uint3 grid=(uint3)clamp(probe_load(0u,dims).xyz,2,256);
-    float edge;
-    if (camera.shadow_bias.w == 16.0)
-        return ddgi_level(input.world_position,surface.normal,surface.geometric_normal,dims,0u,grid,edge);
+    if (camera.shadow_bias.w == 16.0) {
+        // This experiment publishes a single, fixed level, without radiance.
+        uint3 rows = ddgi_rows(grid.x * grid.y * grid.z, 16u);
+        rows.z = 0u;
+        float edge;
+        float4 radiance;
+        float4 tap = ddgi_level(input.world_position,surface.normal,surface.geometric_normal,
+            dims,0u,grid,environment_sampler,float2(0,0),rows,16u,0u,edge,radiance);
+#ifdef POST_SURFACE
+        return shaded_pixel(tap, surface);
+#else
+        return tap;
+#endif
+    }
     BrdfInputs brdf = make_brdf_inputs(input.world_position, surface);""",
         )
 

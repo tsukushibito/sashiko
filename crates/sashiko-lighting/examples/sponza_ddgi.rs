@@ -8,7 +8,7 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement, DdgiSky,
         DdgiTraceMode, DdgiTracking, DdgiVolume, PreparedDdgi, SdfGrid, SdfWorld,
     },
 };
@@ -266,7 +266,7 @@ fn main() -> Result<()> {
             lights: &[],
             frame,
             seed: 0,
-            sky: [0.; 3],
+            sky: DdgiSky::Ambient([0.; 3]),
             panels: &panels,
         };
         if config.convergence_bytes() > 0 {

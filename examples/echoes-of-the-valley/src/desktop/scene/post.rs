@@ -73,7 +73,7 @@ impl View {
         if toggle {
             p.active = !p.active;
             if !p.active {
-                renderer.set_exposure_mode(ExposureMode::Fixed(-13.))?;
+                renderer.set_exposure_mode(ExposureMode::Fixed(FIXED_EV))?;
                 renderer.set_exposure_compensation(0.)?;
             }
         }

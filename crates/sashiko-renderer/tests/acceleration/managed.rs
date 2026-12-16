@@ -126,7 +126,7 @@ impl Fixture {
             g,
             buffers,
             CAMERA,
-            DdgiLighting::from_panels(frame, 123, [1.; 3], &[]),
+            DdgiLighting::from_panels(frame, 123, DdgiSky::Ambient([1.; 3]), &[]),
             None,
         )?;
         g.export_buffer(atlas)?;

@@ -23,16 +23,15 @@ float2 ddgi_uv(float3 n) {
     float2 uv = n.z < 0 ? (1-abs(n.yx))*float2(n.x<0 ? -1:1,n.y<0 ? -1:1) : n.xy;
     return uv*0.5+0.5;
 }
-void ddgi_oct(float3 n, uint size, out uint4 ids, out float4 weights) {
-    float2 pixel = ddgi_uv(n)*size+0.5;
-    uint2 cell = (uint2)pixel;
-    float2 f = frac(pixel);
-    uint stride = size+2u;
-    ids = cell.x + stride*cell.y + uint4(0,1,stride,stride+1u);
-    weights = float4((1-f.x)*(1-f.y),f.x*(1-f.y),(1-f.x)*f.y,f.x*f.y);
+// Row starts for irradiance, visibility and (if present) directional radiance.
+// All three have a folded texel border, including at the poles.
+uint3 ddgi_rows(uint count, uint headers) {
+    uint light = (headers + count + 2047u) / 2048u;
+    uint depth = light + 8u * ((count + 255u) / 256u);
+    return uint3(light, depth, depth + 16u * ((count + 127u) / 128u));
 }
 float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,uint3 counts,
-                  SamplerState linearSampler, float2 tileUV, uint firstRow, uint firstProbe,
+                  SamplerState linearSampler, float2 tileUV, uint3 rows, uint metadata, uint firstProbe,
                   out float edge, out float4 radiance) {
     edge=0;
     radiance=0;
@@ -50,45 +49,40 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
     float3 cell = clamp(biased / max(step_m,1e-20),0,float3(counts-1u));
     uint3 base = min((uint3)cell,counts-2u);
     float3 f = cell - base;
-    uint4 li;
-    float4 lw;
-    ddgi_oct(n,6u,li,lw);
+    float2 lightUV = 1.0 + 6.0*ddgi_uv(n);
+    float2 invDims = 1.0 / float2(dims);
     float3 sum = 0;
     float norm = 0;
     [loop] for(uint i=0;i<8u;++i) {
         uint3 offset = uint3(i&1u,(i>>1u)&1u,i>>2u), ijk=base+offset;
         uint probe = ijk.x+counts.x*(ijk.y+counts.y*ijk.z);
-        uint start = header+16u+321u*probe;
-        float4 data = probe_load(start+320u,dims);
+        uint id = firstProbe + probe;
+        float4 data = probe_load(metadata+id,dims);
         if(data.w<=0.) continue;
         float3 probeLocal = (float3(ijk)+data.xyz)*step_m;
         float3 delta = biased-probeLocal;
         float dist=length(delta);
         float3 dir=delta/max(dist,1e-7);
-        uint4 vi;
-        float4 vw;
-        ddgi_oct(dir,14u,vi,vw);
-        float2 m=0;
-        float3 light=0;
-        [unroll] for(uint j=0;j<4u;++j) {
-            m+=vw[j]*probe_load(start+64u+vi[j],dims).xy;
-            light+=lw[j]*probe_load(start+li[j],dims).rgb;
-        }
+        uint2 lightTile = uint2(id%256u,id/256u)*8u + uint2(0u,rows.x);
+        uint2 depthTile = uint2(id%128u,id/128u)*16u + uint2(0u,rows.y);
+        float2 depthUV = 1.0 + 14.0*ddgi_uv(dir);
+        float2 m = irradiance_image.SampleLevel(linearSampler,(depthTile+depthUV)*invDims,0).xy;
+        float3 light = irradiance_image.SampleLevel(linearSampler,(lightTile+lightUV)*invDims,0).rgb;
         m*=2*float2(limit,limit*limit);
         float variance=abs(m.y-m.x*m.x), beyond=max(0,dist-m.x);
-        float visibility=beyond==0 ? 1 : pow(variance/(variance+beyond*beyond),3);
+        float ratio = beyond==0 ? 1 : variance/(variance+beyond*beyond);
+        float visibility=ratio*ratio*ratio;
         float3 trilinear=max(0.001,lerp(1-f,f,float3(offset)));
         float3 toProbe=probeLocal-local;
         float wrap=0.5+0.5*dot(toProbe/max(length(toProbe),1e-8),n);
         float w=max(1e-6,(wrap*wrap+0.2)*max(0.05,visibility));
         if(w<0.2) w*=w*w*25;
         w*=trilinear.x*trilinear.y*trilinear.z;
-        sum+=w*pow(max(light,0),2.5);
-        [branch] if (firstRow != 0u) {
-            uint columns = max(dims.x/10u,1u);
-            uint id = firstProbe + probe;
-            uint2 tile = uint2(id%columns,id/columns)*10u + uint2(0u,firstRow);
-            radiance += w*irradiance_image.SampleLevel(linearSampler,(tile+tileUV)/dims,0);
+        light=max(light,0);
+        sum+=w*light*light*sqrt(light);
+        [branch] if (rows.z != 0u) {
+            uint2 tile = uint2(id%204u,id/204u)*10u + uint2(0u,rows.z);
+            radiance += w*irradiance_image.SampleLevel(linearSampler,(tile+tileUV)*invDims,0);
         }
         norm+=w;
     }
@@ -97,7 +91,7 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
     return norm>0 ? float4(2*mean*mean,1) : 0;
 }
 float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampler,
-                     float3 reflected,float roughness,out float3 sceneReflection) {
+                     float3 reflected,float roughness,out float4 sceneReflection) {
     uint2 dims;
     irradiance_image.GetDimensions(dims.x,dims.y);
     // Even the smallest DDGI grid spans a full row. Keep this width
@@ -110,33 +104,49 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
     dims.x = width;
     float4 desc=probe_load(0,dims);
     uint3 counts=(uint3)clamp(desc.xyz,2,256);
-    bool directional = desc.w>=5 && desc.w<=8;
-    float tag = directional ? desc.w-4 : desc.w;
+    bool hemisphere = desc.w > 8;
+    float tag = hemisphere ? desc.w - 8 : desc.w;
+    bool directional = tag >= 5 && tag <= 8;
+    if (directional) tag -= 4;
     bool two = tag==2 || tag==4;
     uint count=counts.x*counts.y*counts.z;
-    uint stride=16u+321u*count;
-    uint row = directional && roughness>0.25 && roughness<1.0
-        ? ((two ? 2u : 1u)*stride+dims.x-1u)/dims.x : 0u;
+    uint levels=two ? 2u : 1u;
+    uint headers=levels*16u;
+    uint3 rows=ddgi_rows(levels*count,headers);
+    if (!directional || roughness<=0.25 || roughness>=1.0) rows.z=0u;
     float2 tileUV=1.0+8.0*ddgi_uv(reflected);
     float edge;
     float4 radiance;
-    float4 light=ddgi_level(p,n,geometric,dims,0u,counts,linearSampler,tileUV,row,0u,edge,radiance);
+    float4 light=ddgi_level(p,n,geometric,dims,0u,counts,linearSampler,tileUV,rows,headers,0u,edge,radiance);
+    float coverage=edge*light.w;
     if(two && (light.w<=0 || edge<1)) {
-        float unused;
+        float farEdge;
         float4 farRadiance;
-        float4 farLight=ddgi_level(p,n,geometric,dims,stride,counts,linearSampler,tileUV,row,count,unused,farRadiance);
+        float4 farLight=ddgi_level(p,n,geometric,dims,16u,counts,linearSampler,tileUV,rows,headers,count,farEdge,farRadiance);
         if(farLight.w>0) {
-            float t=edge*light.w;
+            float t=coverage;
+            coverage=lerp(farEdge,1.0,t);
             light.rgb=lerp(farLight.rgb,light.rgb,t);
             radiance=lerp(farRadiance,radiance,t);
         }
     }
     // The directional estimate replaces the old approximation. Empty
     // directions retain it, and the broadest lobes converge to E/pi.
-    float3 fallback=light.rgb*smoothstep(0.25,0.80,roughness);
+    float diffuseWeight=smoothstep(0.25,0.80,roughness)*(1.0-radiance.a);
     float broad=smoothstep(0.45,1.0,roughness);
-    float3 glossy=radiance.rgb*smoothstep(0.25,0.45,roughness);
-    sceneReflection=fallback*(1.0-radiance.a)+lerp(glossy,light.rgb*radiance.a,broad);
+    float directionalWeight=smoothstep(0.25,0.45,roughness)*(1.0-broad);
+    diffuseWeight+=radiance.a*broad;
+    sceneReflection=float4(light.rgb*diffuseWeight+radiance.rgb*directionalWeight,0);
+    // Sky in the field replaces the corresponding fraction of the prefiltered
+    // map. Preserve the map for sharp lobes and fade to open sky at the bounds.
+    if (hemisphere && camera.shadow_bias.w == 16.0) {
+        sceneReflection*=coverage;
+        sceneReflection.a=coverage*saturate(diffuseWeight+radiance.a*directionalWeight);
+        if (coverage < 1.0) {
+            float3 sky=probe_load(9u,dims).rgb;
+            light.rgb=lerp(sky*saturate(0.5+0.5*n.y),light.rgb,coverage);
+        }
+    }
     return light.rgb;
 }
 uint probe_index(float value, uint maximum) {

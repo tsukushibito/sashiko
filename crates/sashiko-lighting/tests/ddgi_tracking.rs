@@ -1,6 +1,8 @@
 #![cfg(feature = "vulkan")]
 #[path = "ddgi_tracking/coverage.rs"]
 mod coverage;
+#[path = "ddgi_tracking/sky.rs"]
+mod sky;
 use sashiko_renderer::{
     core::{
         GpuTiming,
@@ -8,8 +10,8 @@ use sashiko_renderer::{
         vulkan::{FrameCapacity, ValidationMode},
     },
     ddgi::{
-        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiTracking, DdgiVolume,
-        PreparedDdgi,
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiPanel, DdgiPlacement, DdgiSky, DdgiTracking,
+        DdgiVolume, PreparedDdgi,
     },
 };
 use std::{error::Error, time::Duration};
@@ -184,7 +186,7 @@ fn run(
                 lights: &[],
                 frame: update,
                 seed: 0,
-                sky: [0.; 3],
+                sky: DdgiSky::Ambient([0.; 3]),
                 panels: &[panel],
             },
         )?;

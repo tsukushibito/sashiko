@@ -5,6 +5,23 @@ use sashiko::regions::StreamMemory;
 use sashiko::save::SaveData;
 use serde_json::{Value, json};
 
+/// A repeatable eye-level pass through the shaded cedar stand. Hold the
+/// first pose while the terrain streams and lighting histories converge.
+pub(super) fn forest_view(game: &mut Game, frame: u64) {
+    use sashiko::math::Vec3;
+    let t = frame.saturating_sub(120).min(359) as f32 / 359.;
+    let x = -176.5 + 4. * t;
+    let z = 190.5 - 8. * t;
+    let eye = Vec3::new(x, game.world.layout().height(x, z) + 1.62, z);
+    let (s, c) = (0.2 + 0.56 * t).sin_cos();
+    let (up, horizontal) = (-0.135 + 0.22 * (t * std::f32::consts::TAU).sin()).sin_cos();
+    game.view.eye = eye;
+    game.view.forward = Vec3::new(s * horizontal, up, -c * horizontal);
+    game.player = eye;
+    game.clock = frame * 2;
+    game.world.update(eye, game.clock);
+}
+
 #[derive(Default)]
 pub(super) struct Reversals(usize);
 

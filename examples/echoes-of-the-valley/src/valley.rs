@@ -144,6 +144,8 @@ pub fn monuments(mut add: impl FnMut(Vec3, Vec3)) {
         }
     }
 }
+pub(crate) const DEFAULT_TRUNK_RADIUS: f32 = 0.11;
+
 fn prop_bounds(
     kind: Prop,
     p: Vec3,
@@ -155,9 +157,9 @@ fn prop_bounds(
         Prop::Tree | Prop::Fir => Some((
             p + Vec3::Y * s.y(),
             Vec3::new(
-                tree_radius.unwrap_or(0.11) * s.x(),
+                tree_radius.unwrap_or(DEFAULT_TRUNK_RADIUS) * s.x(),
                 s.y(),
-                tree_radius.unwrap_or(0.11) * s.z(),
+                tree_radius.unwrap_or(DEFAULT_TRUNK_RADIUS) * s.z(),
             ),
         )),
         Prop::Boulder => {
@@ -181,6 +183,28 @@ pub struct Scenery {
     pub size: Vec3,
     pub yaw: f32,
 }
+impl Layout {
+    // Share terrain anchoring and the stand-specific orientation with DDGI.
+    pub(crate) fn scenery(&self, r: RegionId) -> impl Iterator<Item = Scenery> + '_ {
+        self.generated(r).filter_map(|(item, rule)| {
+            if rule.ground_cover {
+                return None;
+            }
+            let kind = Prop::from_asset(&rule.asset)?;
+            let [x, z] = item.xz;
+            let tree = self.landscape.as_ref()?.trees.tree(item.id);
+            Some(Scenery {
+                tree,
+                id: item.id,
+                kind,
+                position: Vec3::new(x, self.height(x, z), z),
+                size: Vec3::ONE * item.scale,
+                yaw: tree.map_or(item.yaw, |t| t.yaw),
+            })
+        })
+    }
+}
+
 pub struct Surface {
     pub grid: HeightGrid,
     pub layout: Arc<Layout>,
@@ -190,22 +214,7 @@ pub struct Surface {
 impl Surface {
     fn build(r: RegionId, layout: Arc<Layout>, lease: Lease) -> Self {
         let mut props = Vec::with_capacity(layout.population(r).props);
-        props.extend(layout.generated(r).filter_map(|(item, rule)| {
-            if rule.ground_cover {
-                return None;
-            }
-            let kind = Prop::from_asset(&rule.asset)?;
-            let [x, z] = item.xz;
-            let tree = layout.landscape.as_ref()?.trees.tree(item.id);
-            Some(Scenery {
-                tree,
-                id: item.id,
-                kind,
-                position: Vec3::new(x, layout.height(x, z), z),
-                size: Vec3::ONE * item.scale,
-                yaw: tree.map_or(item.yaw, |t| t.yaw),
-            })
-        }));
+        props.extend(layout.scenery(r));
         Self {
             lease,
             grid: grid(r, &layout),

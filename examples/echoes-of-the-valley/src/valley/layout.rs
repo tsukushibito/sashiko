@@ -150,6 +150,12 @@ impl Layout {
         }
         Ok(())
     }
+    pub(crate) fn trunk_radius(&self, prop: Prop) -> Option<f32> {
+        self.landscape
+            .as_ref()
+            .filter(|_| prop == Prop::Fir)
+            .map(|l| l.trees.authored_radius)
+    }
     pub fn position(&self, item: Placed) -> Vec3 {
         let (x, z) = (item.x.into(), item.z.into());
         Vec3::new(x, self.height(x, z), z)
@@ -242,10 +248,7 @@ impl Layout {
                     p,
                     item.size(),
                     item.yaw(),
-                    self.landscape
-                        .as_ref()
-                        .filter(|_| item.prop == Prop::Fir)
-                        .map(|l| l.trees.authored_radius),
+                    self.trunk_radius(item.prop),
                 )
             {
                 bodies.push(

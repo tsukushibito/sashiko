@@ -124,7 +124,26 @@ python -B tools/echoes/package.py $run --with-editor
 | `--ddgi-approx` | DDGI の広域履歴。粗い面の鏡面反射を照度 / π で近似 |
 | `--ddgi` | 同じ広域履歴で[反射方向の放射輝度](../design/ddgi.md)も利用。対応 GPU での既定 |
 
-DDGI を明示するとレイクエリ非対応時には起動エラーになります。太陽の直接光、影、環境マップによる鏡面反射は共通です。プローブが捉えるのは地形、岩、遺構やキャンプなどの静的な遮蔽物です。植生や主人公も光を受けますが、プローブの光線はこれらを通り抜けます。鋭い鏡像や霧の間接光は対象外です。
+DDGI を明示するとレイクエリ非対応時には起動エラーになります。地形、岩や遺構に加え、生成した木と手で置いた木も光を遮ります。幹と樹冠は木ごとに計 24 枚の三角形にまとめます。地面はプローブを通して、樹冠の隙間からの天空光と、日に照らされた物体からの反射光を受けます。細かい枝葉の透過、風による変形、シダや主人公による間接光の遮蔽は扱いません。鋭い反射には環境マップを使い、粗い反射は DDGI で観測した分だけ置き換えます。
+
+太陽光は光線に垂直な面で 90,000 lx です。プレイ中の太陽高度は約 40.17° なので、開けた水平面の直射は約 58,052 lx です。天空光の水平面照度には、太陽高度が近い[環境省の晴天設定（表4-3、夏至8時）](https://www.env.go.jp/policy/etv/pdf/list/h26/110-1402b.pdf#page=14)の 13,326 lx を使います。両者の合計約 71,378 lx は遮蔽と反射を計算する前の基準です。空の色は同梱の `sky-light.hdr16` の天頂方向の照度から取り、DDGI では上半球の一様な放射輝度に換算します。
+
+`capture` 構成で `--forest-tour --frames 480 --mute` を指定すると、杉林の中を目の高さで移動します。最初の 120 フレームは静止し、その後は 1 フレーム当たり 2 tick で同じ経路をたどります。人物・HUD・演出は表示しません。計時には `--gpu-profile`、パス別の内訳には `--gpu-passes` を追加します。どちらも計測のためフレームごとに GPU の完了を待ちます。通常の描画間隔を測るときはこの2つと撮影の指定を外し、`--no-vsync` で垂直同期を解除します。画質確認は別に実行します。
+
+```powershell
+cargo build --release --locked -p echoes-of-the-valley --features qa,capture
+$target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+$game = Join-Path $target "release/echoes-of-the-valley.exe"
+$out = Join-Path $run "forest"
+New-Item -ItemType Directory -Path $out -Force | Out-Null
+$forest = @("--assets", "$run/game", "--forest-tour", "--frames", "480", "--mute", "--at", "392")
+& $game @forest --user "$out/play" --shot "$out/forest.png"
+foreach ($light in "direct", "indirect", "shaded") {
+    & $game @forest --user "$out/$light" --ddgi-view $light --shot "$out/forest-$light.png"
+}
+```
+
+`--ddgi-view` は森林撮影専用です。直射、プローブからの間接光、合成結果を同じ露出（−10.5 EV）で比較するため、空気散乱と雲、露出の自動調整を含むポスト処理を外します。通常のプレイでは全画質設定で露出（倍率の2を底とする対数）を −15.75～−10 EV の範囲で自動調整し、標準の補正は −0.15 EV とします。`--no-post` では −14.25 EV に固定します。
 
 <a id="temporal-upscaling"></a>
 

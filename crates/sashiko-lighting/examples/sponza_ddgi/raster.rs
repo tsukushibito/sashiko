@@ -324,7 +324,7 @@ pub(super) fn measure(
             let lighting = DdgiLighting::from_lights(
                 index as u32,
                 0,
-                [0.; 3],
+                DdgiSky::Ambient([0.; 3]),
                 input.sun,
                 input.lights.as_slice(),
             );

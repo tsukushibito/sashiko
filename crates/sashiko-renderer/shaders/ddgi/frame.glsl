@@ -54,6 +54,11 @@ layout(std140, binding = DDGI_FRAME_BINDING) uniform Frame {
     uint plan[];
 #endif
 };
+vec3 hitAmbient() { return sky.w == 0. ? sky.rgb : vec3(0); }
+// Analytic panels can also report no triangle. Only a full-length miss sees sky.
+vec3 skyMiss(vec3 d, float t, float limit) {
+    return sky.w > 0. && d.y > 0. && t == limit ? sky.rgb : vec3(0);
+}
 uvec3 gridSize() { return clamp(counts.xyz, uvec3(2), uvec3(256)); }
 uint panelCount() { return min(counts.w, DDGI_MAX_PANELS); }
 uint levelSize() {

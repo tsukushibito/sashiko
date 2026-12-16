@@ -240,7 +240,7 @@ fn receiver_coverage_and_local_invalidation() -> Result<()> {
                 lights: &[],
                 frame,
                 seed: 73,
-                sky: [0.; 3],
+                sky: DdgiSky::Ambient([0.; 3]),
                 panels: &[panel],
             },
         )?;

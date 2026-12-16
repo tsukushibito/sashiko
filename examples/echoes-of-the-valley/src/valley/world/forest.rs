@@ -66,23 +66,16 @@ pub(crate) fn bake(
     previous: Option<&mut Archive>,
 ) -> io::Result<Cook> {
     let mut forest = Vec::new();
-    if let Some(scene) = &layout.landscape {
-        for i in 0..25 {
-            for (item, rule) in layout.generated(cell(i)) {
-                if rule.ground_cover
-                    || !matches!(Prop::from_asset(&rule.asset), Some(Prop::Fir | Prop::Tree))
-                {
-                    continue;
-                }
-                let [x, z] = item.xz;
-                let tree = scene.trees.tree(item.id);
+    for i in 0..25 {
+        for prop in layout.scenery(cell(i)) {
+            if matches!(prop.kind, Prop::Fir | Prop::Tree) {
                 forest.push(Instance {
-                    id: item.id,
+                    id: prop.id,
                     authored: false,
-                    prototype: tree.map_or(SCAN, |t| t.prototype.index()) as u32,
-                    root: [x, layout.height(x, z), z],
-                    scale: [item.scale; 3],
-                    yaw: tree.map_or(item.yaw, |t| t.yaw),
+                    prototype: prop.tree.map_or(SCAN, |t| t.prototype.index()) as u32,
+                    root: prop.position.into(),
+                    scale: prop.size.into(),
+                    yaw: prop.yaw,
                     members: 1,
                 });
             }

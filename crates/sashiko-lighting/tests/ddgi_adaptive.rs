@@ -7,7 +7,7 @@ use sashiko_renderer::{
     },
     ddgi::{
         DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPass, DdgiPlacement,
-        DdgiTracking, DdgiVolume, PreparedDdgi,
+        DdgiSky, DdgiTracking, DdgiVolume, PreparedDdgi,
     },
     view::IDENTITY,
 };
@@ -61,11 +61,12 @@ fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<
     let placement = DdgiPlacement::tracked(tracking, &triangles)?;
     let ddgi = PreparedDdgi::new(scene.scene, &placement, 1)?;
     let [w, h] = tracking.image_extent();
-    assert_eq!([w, h], [2048, 12]);
+    assert_eq!([w, h], [2048, 35]);
     let expected = ImageDesc::rgba16_float(w, h);
     let images = [expected, ImageDesc::rgba16_float(73, 17)];
     let cap = GraphCapacity {
-        upload_bytes: 512 * 1024,
+        upload_bytes: (expected.byte_len().unwrap() + tracking.atlas_bytes() + FRAME_BYTES)
+            as usize,
         ..Default::default()
     };
     rt.prepare_working_set(
@@ -133,20 +134,19 @@ fn rough_publication_initializes_inactive_tiles_and_padding() -> Result<(), Box<
         }
         let pixel = |i: usize| &bytes[8 * i..8 * i + 8];
         let one = [0, 0x3c, 0, 0x3c, 0, 0x3c, 0, 0x3c];
-        for p in 0..8 {
-            let start = 16 + p * stride;
-            for i in start..start + stride - 1 {
-                assert_eq!(pixel(i), if p < 2 { [0; 8] } else { one });
-            }
+        assert_eq!(&pixel(16)[6..], &[0, 0xbc]);
+        assert_eq!(&pixel(17)[6..], &[0, 0]);
+        for i in 18..24 {
+            assert_eq!(pixel(i), one);
         }
-        assert_eq!(&pixel(16 + stride - 1)[6..], &[0, 0xbc]);
-        assert_eq!(&pixel(16 + 2 * stride - 1)[6..], &[0, 0]);
-        for i in 16 + 8 * stride..2 * w as usize {
+        for i in 24..w as usize {
             assert_eq!(pixel(i), [0; 8]);
         }
-        for i in 2 * w as usize..(w * h) as usize {
-            let active = (20..80).contains(&(i % w as usize));
-            assert_eq!(pixel(i), if active { one } else { [0; 8] });
+        for (y, side) in [(1, 8), (9, 16), (25, 10)] {
+            for i in y * w as usize..(y + side) * w as usize {
+                let active = (2..8).contains(&(i % w as usize / side));
+                assert_eq!(pixel(i), if active { one } else { [0; 8] });
+            }
         }
     }
     drop(rt);
@@ -442,7 +442,7 @@ fn check_regional_grants(broad: bool, cold_near: u32) -> Result<(), Box<dyn Erro
             previous: [0.; 3],
             current: [0.; 3],
         },
-        DdgiLighting::from_panels(n * 2, 0, [0.; 3], &[]),
+        DdgiLighting::from_panels(n * 2, 0, DdgiSky::Ambient([0.; 3]), &[]),
         DdgiObservation {
             view_projection: IDENTITY,
             delta_seconds: 1. / 60.,
@@ -637,7 +637,7 @@ fn check_cascades(
         let lighting = DdgiLighting {
             frame,
             seed: 0,
-            sky: [0.; 3],
+            sky: DdgiSky::Ambient([0.; 3]),
             sun: if lit && scene_lights { sun } else { Sun::OFF },
             lights: if lit && scene_lights { &local } else { &[] },
             panels: if lit && !scene_lights { &panels } else { &[] },
@@ -878,7 +878,7 @@ fn one_sided_wall_guides_rays_away_and_stores_visibility_towards_the_wall()
                 lights: &[],
                 frame,
                 seed: 73,
-                sky: [if frame == 55 { 1. } else { 0.2 }; 3],
+                sky: DdgiSky::Ambient([if frame == 55 { 1. } else { 0.2 }; 3]),
                 panels: &[],
             },
             DdgiObservation {

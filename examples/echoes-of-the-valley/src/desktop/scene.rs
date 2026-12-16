@@ -35,6 +35,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Clear daylight. Sun is illuminance normal to the beam. The first row
+// of the shipped sky-light.hdr16 stores upward diffuse irradiance.
+const SUN_LUX: f32 = 90_000.;
+const SKY_LUX: f32 = 13_326.;
+const SKY_UP: [f32; 3] = [0.178_064_35, 0.310_916_9, 0.751_068_1];
+const SKY_SCALE: f32 = SKY_LUX / (0.2126 * SKY_UP[0] + 0.7152 * SKY_UP[1] + 0.0722 * SKY_UP[2]);
+pub(super) const FIXED_EV: f32 = -14.25;
+// Lift deep shade above 8-bit quantization without adapting independently
+// to the isolated direct, indirect and composite captures.
+const FOREST_EV: f32 = -10.5;
+
 mod forest;
 mod herbs;
 mod lod;
@@ -275,7 +286,7 @@ impl Maps {
             irradiance: images["sky-light"].snapshot().clone(),
             reflection: images["reflection"].snapshot().clone(),
             brdf_lut: images["brdf"].snapshot().clone(),
-            nits_per_unit: 5800.,
+            nits_per_unit: SKY_SCALE,
             yaw_radians: 0.,
             max_prefilter_lod: 4,
         };
@@ -420,6 +431,7 @@ pub struct View {
     sun: Sun,
     title_sun: Sun,
     indirect: Option<indirect::Probes>,
+    ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
     bounds: Bounds,
 }
 #[cfg(feature = "review")]
@@ -524,7 +536,11 @@ impl View {
         config.fxaa = output_fxaa;
         config.display = Some(CameraDisplay {
             curve: ToneCurve::AgX,
-            mode: ExposureMode::Fixed(-13.),
+            mode: ExposureMode::Fixed(if reconstruction.ddgi_view.is_some() {
+                FOREST_EV
+            } else {
+                FIXED_EV
+            }),
             compensation_ev: 0.,
         });
         let mut shadow_settings = shadows();
@@ -588,6 +604,7 @@ impl View {
         let playable = comparison.is_none();
         #[cfg(not(feature = "review"))]
         let playable = true;
+        let playable = playable && !reconstruction.forest_tour;
         let traveller = playable.then(crate::Traveller::mesh).transpose()?;
         let needs_motion = !fxaa || post.programs.as_ref().is_some_and(|p| p.motion_required());
         if needs_motion || reconstruction.froxel.is_none() {
@@ -755,16 +772,17 @@ impl View {
             opened: Instant::now(),
             clouds: (!clear_sky).then_some(temporal::CloudLayer::new([64., 110.], 0.52, 0.059)?),
             air: [
-                temporal::Atmosphere::new(0.0018, 23., [0.92, 0.97, 1.])?,
+                temporal::Atmosphere::new(0.0005, 23., [0.92, 0.97, 1.])?,
                 temporal::Atmosphere::new(0.0043, 29., [1., 0.79, 0.48])?,
                 temporal::Atmosphere::new(0.0055, 22., [0.9, 0.97, 1.])?,
             ],
             actors,
             prepared,
             visible,
-            sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], 43500.)?,
+            sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], SUN_LUX)?,
             indirect: None,
-            title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], 41000.)?,
+            ddgi_view: reconstruction.ddgi_view,
+            title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], SUN_LUX)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
         #[cfg(feature = "capture")]
@@ -983,7 +1001,7 @@ impl View {
         if let Some(probes) = &mut self.indirect {
             scene = scene.with_ddgi(
                 probes.update(frame, sun, game.clock)?,
-                sashiko_renderer::pbr::DdgiView::Shaded,
+                self.ddgi_view.unwrap_or_default(),
             );
         }
         // Use the same world-space mixture as the surface under the camera.
@@ -1010,32 +1028,35 @@ impl View {
             };
             frame.set_post_process(lens)?;
         }
-        let (dust, mist) = game
-            .world
-            .layout()
-            .landscape
-            .as_ref()
-            .and_then(|scene| scene.map.sample([eye.x(), eye.z()]))
-            .map(|sample| {
-                (
-                    sample.property("dust").clamp(0., 1.),
-                    sample.property("mist").clamp(0., 1.),
-                )
-            })
-            .unwrap_or((0., 0.));
-        let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
-        frame.set_atmosphere(
-            self.air[0]
-                .blend(self.air[1], dust * drift)
-                .blend(self.air[2], mist * drift),
-        );
-        if let Some(layer) = self.clouds {
-            let t = if menu.page == super::Page::Title {
-                self.opened.elapsed().as_secs_f32()
-            } else {
-                game.clock as f32 / 60.
-            };
-            frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
+        // Isolate the surface light transport in diagnostic captures.
+        if self.ddgi_view.is_none() {
+            let (dust, mist) = game
+                .world
+                .layout()
+                .landscape
+                .as_ref()
+                .and_then(|scene| scene.map.sample([eye.x(), eye.z()]))
+                .map(|sample| {
+                    (
+                        sample.property("dust").clamp(0., 1.),
+                        sample.property("mist").clamp(0., 1.),
+                    )
+                })
+                .unwrap_or((0., 0.));
+            let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
+            frame.set_atmosphere(
+                self.air[0]
+                    .blend(self.air[1], dust * drift)
+                    .blend(self.air[2], mist * drift),
+            );
+            if let Some(layer) = self.clouds {
+                let t = if menu.page == super::Page::Title {
+                    self.opened.elapsed().as_secs_f32()
+                } else {
+                    game.clock as f32 / 60.
+                };
+                frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
+            }
         }
         #[cfg(feature = "review")]
         let show_grove = !self.review.as_ref().is_some_and(|s| s.terrain_only);
