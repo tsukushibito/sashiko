@@ -400,7 +400,7 @@ impl Traveller {
                     rest.yaw = assets().rest.yaw[leg];
                 }
             }
-            foot.clearance -= self.stance[leg].pad;
+            foot.clearance += self.stance[leg].sole_clearance(foot.weight);
             let target = foot.target(
                 p,
                 world,

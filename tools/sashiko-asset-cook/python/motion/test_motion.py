@@ -22,7 +22,7 @@ from formats import bvh
 from prepare_traveller import clear_slide_floor
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
 from scene import Motion, Rig, normalize, relative, yaw
-from stride import mirror_blend, shape_stride
+from stride import fit_stride, mirror_blend, settle_feet, stride_phases
 
 
 def ribbon(n):
@@ -112,21 +112,31 @@ class MotionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     load_recipe(path)
 
-    def test_valley_uses_its_own_rig_and_limits_motion_capture_to_locomotion(self):
+    def test_valley_uses_ual1_basics_and_ual2_actions_on_the_same_mannequin(self):
         recipe = load_recipe(Path(__file__).with_name("recipes.json"))
         valley = target_spec(recipe, "valley")
         primary = recipe["targets"]["primary"]
         self.assertEqual(valley["model"], "quaternius/UAL2_Standard.glb")
-        actions = {"idle", "evade", "rise", "descend", "impact", "resonate"}
-        self.assertTrue(actions.issubset(valley["clips"]))
+        basic = {
+            "idle": "Idle_Loop", "stroll": "Walk_Loop", "run": "Jog_Fwd_Loop",
+            "sprint": "Sprint_Loop", "rise": "Jump_Start", "descend": "Jump_Start",
+            "impact": "Jump_Land",
+        }
+        actions = {"evade": "Slide_Start", "resonate": "Chest_Open"}
+        self.assertTrue((basic.keys() | actions.keys()).issubset(valley["clips"]))
+        self.assertEqual(valley["shared_rig"], ["quaternius/UAL1_Standard.glb"])
         for slot in valley["clips"]:
             take = clip_spec(recipe, valley, slot)
-            if slot in actions:
+            if slot in basic:
+                self.assertEqual(take["file"], valley["shared_rig"][0])
+                self.assertEqual(take["action"], basic[slot])
+            elif slot in actions:
                 self.assertEqual(take["file"], valley["model"])
+                self.assertEqual(take["action"], actions[slot])
             else:
                 self.assertEqual(take["profile"], "100style")
         self.assertIn("footbase", clip_spec(recipe, valley, "stroll"))
-        self.assertIn("stride_pitch", clip_spec(recipe, valley, "sprint"))
+        self.assertEqual(clip_spec(recipe, valley, "evade")["then"], "Slide_Exit")
         self.assertEqual(clip_spec(recipe, primary, "idle")["file"], "Neutral_ID.bvh")
         self.assertNotIn("evade", primary["clips"])
         self.assertIn("evade", valley["clips"])
@@ -152,6 +162,17 @@ class MotionTests(unittest.TestCase):
         points[1, 2, 1] += 0.02
         with self.assertRaisesRegex(ValueError, "bind skeleton"):
             native_pose(take, target, 1)
+
+    def test_shared_armature_checks_the_bind_even_when_the_pose_matches(self):
+        target = ribbon(3)
+        world = np.tile(np.eye(3), (2, 3, 1, 1))
+        points = target.fk(world)
+        for rig in (
+            Rig(target.names, [None, 0, 0], target.bind),
+            Rig(target.names, target.parents, target.bind * 1.1),
+        ):
+            with self.assertRaisesRegex(ValueError, "bind skeleton"):
+                native_pose(Motion(rig, points, world, 60), target, 0)
 
     def test_same_rig_layer_uses_local_neck_and_splices_only_matching_boundaries(self):
         rig = Rig(
@@ -180,7 +201,7 @@ class MotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "shared boundary"):
             glb_take(data, dict(item, then="broken"))
 
-    def test_mirrored_stride_preserves_alternation_and_requires_a_closed_pitch_curve(self):
+    def test_mirrored_stride_preserves_alternation(self):
         rig = Rig(
             ["hip", "ankle_l", "ankle_r"], [None, 0, 0],
             np.array([[0., 1., 0.], [0.1, 0., 0.], [-0.1, 0., 0.]]),
@@ -195,8 +216,52 @@ class MotionTests(unittest.TestCase):
         self.assertAlmostEqual(roots[3, 0, 0], -0.05)
         with self.assertRaisesRegex(ValueError, "two equal steps"):
             mirror_blend(rig, world[:-1], offsets[:-1], 0.5, True)
+
+    def test_shortened_stride_keeps_ankle_clearance_and_bends_both_knees_forward(self):
+        rig = Rig(
+            ["hip", "thigh_l", "knee_l", "foot_l", "thigh_r", "knee_r", "foot_r"],
+            [None, 0, 1, 2, 0, 4, 5],
+            np.array([
+                [0., 1., 0.],
+                [0.1, 1., 0.], [0.1, 0.6, -0.25], [0.1, 0.2, -0.6],
+                [-0.1, 1., 0.], [-0.1, 0.6, -0.25], [-0.1, 0.2, -0.6],
+            ]),
+        )
+        profile = SimpleNamespace(chains={"body": [0], "leg_l": [1, 2, 3], "leg_r": [4, 5, 6]})
+        world = np.tile(np.eye(3), (2, 7, 1, 1))
+        offsets = np.tile(rig.offsets, (2, 1, 1))
+        offsets[1, 0, 1] += 0.2
+        fit_stride(rig, world, offsets, profile, reach=0.5, height=0.85, bounce=0.4)
+        p = rig.fk(world, offsets)
+        np.testing.assert_allclose(p[:, 0, 1], [0.85, 0.93])
+        for ankle in (3, 6):
+            np.testing.assert_allclose(p[:, ankle, 1:], [[0.2, -0.3], [0.4, -0.3]])
+            self.assertTrue(np.all(p[:, ankle - 1, 2] > p[:, 0, 2]))
+
+    def test_stride_retiming_advances_through_the_seam_and_preserves_opposite_steps(self):
+        phase = stride_phases(48, center=0.125, slowdown=0.6)
+        np.testing.assert_allclose((phase[24:] - phase[:24]) % 1, 0.5)
+        delta = (np.roll(phase, -1) - phase) % 1
+        self.assertAlmostEqual(delta.sum(), 1.)
+        self.assertTrue(np.all(delta > 0))
+        self.assertLess(delta[6], delta[18])
         with self.assertRaises(ValueError):
-            shape_stride(world, None, [[0] * 7, [3] * 7, [6] * 7])
+            stride_phases(48, center=0.1, slowdown=1.1)
+
+    def test_heel_roll_keeps_toes_raised_before_loading_both_joints_together(self):
+        profile = SimpleNamespace(chains={
+            "leg_l": [0], "toe_l": [1], "leg_r": [2], "toe_r": [3],
+        })
+        pose = Rotation.from_euler("x", [-20, -30, -20, -30], degrees=True).as_matrix()
+        world = np.tile(pose, (40, 1, 1, 1))
+        settle_feet(world, profile, [-0.1, 0.1, 0.3, 0.45], heel=0.5)
+        for first, ankle in ((0, 0), (20, 2)):
+            self.assertGreater(world[first, ankle, 1, 2], 0.)
+            for j in (ankle, ankle + 1):
+                np.testing.assert_allclose(world[first + 5, j], np.eye(3), atol=1e-10)
+                np.testing.assert_allclose(world[first + 19, j], pose[j])
+        with self.assertRaises(ValueError):
+            settle_feet(world, profile, [-0.1, 0.25, 0.2, 0.4])
 
     def test_slide_fits_the_lowest_skinned_part_without_changing_travel(self):
         rig = Rig(["root", "wrist"], [None, 0], np.array([[0., 0., 0.], [0., 0.10, 0.]]))

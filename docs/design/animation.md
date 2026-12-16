@@ -55,11 +55,17 @@ Survivor のプレイヤーは実移動速度 2〜4 m/s で walk と jog の重�
 
 ゲームが `DirectionalPose` などから作ったベース姿勢には `Character::apply_layers` を一度適用する。`ActionClip::Additive` はマスク内で先頭姿勢との差分を加え、`Posed` は指定の姿勢へ補間する。姿勢と足の接地結果は描画の再試行でも再利用する。転送時はキャラクター、方向遷移、足の支持情報をまとめてリセットする。
 
-[残響の谷](open-world-action.md)の標準モデルは [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキン。[GLB の取り込み](../../tools/sashiko-asset-cook/python/motion/inputs.py)では `motion_root` が指定された場合、スキンの重みがなく、子が腰だけの最上位関節を外す。腰を先頭にした 64 関節にメッシュの参照を付け替える。同じ GLB の動作は指を含めて元の関節回転と腰の軌道を読み、基準姿勢の親子間隔で元の関節位置を復元できることを検査する。
+[残響の谷](open-world-action.md)の標準モデルは [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキン。[GLB の取り込み](../../tools/sashiko-asset-cook/python/motion/inputs.py)では `motion_root` が指定された場合、スキンの重みがなく、子が腰だけの最上位関節を外す。腰を先頭にした 64 関節にメッシュの参照を付け替える。
 
-[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `valley.overrides` で動作ごとに素材を選ぶ。`subtree` は同じ時間軸の別動作から指定した関節以下を親に対する局所姿勢で移す。待機には `Idle_No_Loop` の胴体と手足、`Idle_Lantern_Loop` の首から先を使う。首を繰り返し左右に振る動作を避け、腕には物を持たせない。左右反転した姿勢を 36% 混ぜて前後の開きを抑え、足の平均高で腰を一度合わせる。`then` は境界の全関節の位置と回転が一致するときだけ終端を共有して動作を連結する。スライドでは `Slide_Start` から `Slide_Exit` へつなぐ。
+[レシピ](../../tools/sashiko-asset-cook/python/motion/recipes.json)の `overrides` でモデルごとに素材を選ぶ。モデル自身の GLB と `shared_rig` に指定した GLB では、使用する関節の名前・順序・親・基準位置を照合する。指を含めた関節の回転と腰の軌道を原本から直接読み、順運動学で各フレームの関節位置を復元できることを確かめる。宣言と違う骨格は変換エラーにする。100STYLE や比較用の別骨格には関節の役割を使うリターゲットを適用する。
 
-素手の移動には 100STYLE の Neutral を用いる。[歩幅と姿勢の加工](../../tools/sashiko-asset-cook/python/motion/stride.py)では、前進の歩行とダッシュに左右反転した半周期先の姿勢を混ぜる。脚と腕の角度差は周期的な三次スプラインで指定する。歩行の足裏が平らになる付近だけ残った傾きを整えてから、左右それぞれのかかとと前足部の接地区間を抽出する。指の役割を持たない原本にはマネキンの待機時の指の姿勢を補う。これらの加工は変換時に完了する。
+基本動作は [UAL1 Standard](https://quaternius.com/packs/universalanimationlibrary.html) から取る。待機の `Idle_Loop` には左右反転した姿勢を 36% 混ぜ、両足の前後差を抑えて腰の高さを足の平均高に合わせる。スライドと共鳴は同じマネキンの UAL2 を使う。`then` では境界の全関節の位置と回転が一致するときだけ終端を共有し、`Slide_Start` と `Slide_Exit` をつなぐ。横移動、後退、発進、停止、旋回は 100STYLE の Neutral を加工し、収録されていない指の姿勢を補う。
+
+[前進の加工](../../tools/sashiko-asset-cook/python/motion/stride.py)は変換時に完了する。半周期先の左右反転姿勢を混ぜて歩幅をそろえ、次の順で調整する。
+
+1. ジョグの `fit` は腰から足首への前後距離を縮め、腰の上下動を抑える。足首の元の高さを目標に両脚を解き直す。目標が元の膝を横切っても曲がる向きが反転しないよう、大腿の左右軸を使う。
+2. ジョグとダッシュの `timing` は一周期に二度、支持中に再生を遅くし、振り出しで速くする。腕と胴も同じ時刻を参照する。ループ境界をまたぐ補間を含め、時刻は常に前進する。
+3. `support` は片脚のかかと接地を 0 とした一周期の比率で、補正開始、足裏が水平になる時点、解放開始、補正終了を指定する。足首と足指の付け根を一緒に水平に近づける。歩行では `heel` の割合だけ接地時のつま先の上がりを残す。最後に加工済みの動作からかかとと前足部の接地区間を抽出する。
 
 比較用の[ローカル FBX 変換](../../tools/sashiko-asset-cook/python/motion/mixamo.py)ではスキンのバインド姿勢、UV 境界ごとの頂点、埋め込みの色と法線を取り出す。付属アニメーションは取り込まない。部品名順にメッシュを結合し、色は線形空間で透明度を考慮して縮小する。法線は UV の上下反転を反映し、縮小後に正規化する。衣装の暗部だけを変換時に持ち上げる。素材の差し替えは再変換と再起動で反映する。
 

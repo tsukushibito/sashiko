@@ -1,11 +1,9 @@
 """Offline gait edits on the target skeleton, before contact windows are measured."""
 
 import numpy as np
-from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation
 
-from retarget import mirror, mix
-from scene import normalize
+from retarget import mirror, mix, solve_limb
 
 
 def mirror_blend(rig, world, offsets, weight, alternating):
@@ -20,53 +18,57 @@ def mirror_blend(rig, world, offsets, weight, alternating):
     )
 
 
-def shape_stride(world, profile, keys):
-    """Add paired, periodic sagittal offsets to the recorded model-space rotations.
-
-    Positive leg angles swing forward. Positive foot angles point down, and
-    the arm on the same side goes back. The opposite side follows half a
-    period later. The original twist, sway and heading remain in the take.
-    """
-    table = np.asarray(keys, dtype=float)
-    if (
-        table.ndim != 2 or table.shape[1] != 7 or len(table) < 3
-        or table[0, 0] != 0 or table[-1, 0] != len(world) or len(world) % 2
-    ):
-        raise ValueError("expected tick and six angles spanning an even stride")
-    pitch = CubicSpline(table[:, 0], table[:, 1:], bc_type="periodic")
-    for i, side in enumerate(("l", "r")):
-        hip, knee, ankle = profile.chains["leg_" + side]
-        toe, = profile.chains["toe_" + side]
-        shoulder, elbow, wrist = profile.chains["arm_" + side]
-        times = (np.arange(len(world)) - i * (len(world) // 2)) % len(world)
-        thigh, shin, foot, ball, upper, lower = pitch(times).T
-        for joint, angle in (
-            (hip, -thigh), (knee, -shin), (ankle, foot), (toe, ball),
-            (shoulder, upper), (elbow, lower), (wrist, lower),
-        ):
-            swing = Rotation.from_euler("x", angle, degrees=True).as_matrix()
-            world[:, joint] = swing @ world[:, joint]
-
-
-def settle_roll(rig, world, offsets, profile, feet, limits):
-    """Remove residual ankle pitch near flat support without flattening heel strike."""
-    flat, free = limits
-    if not 0 <= flat < free < 90 or len(feet) != 2 or len(world) % 2:
-        raise ValueError("expected two foot rolls and increasing pitch limits in degrees")
+def fit_stride(rig, world, offsets, profile, reach, height, bounce):
+    """Fit a long in-place run to a shorter gait without scaling the skeleton."""
+    if not (0 < reach <= 1 and 0 < height <= 1 and 0 < bounce <= 1):
+        raise ValueError("stride fit expects positive fractions up to one")
+    hip = profile.chains["body"][0]
+    # Hip height is relative to the target bind pose. Keep the vertical path
+    # of each ankle, including its original clearance on the return swing.
+    original = rig.fk(world, offsets)
+    y = original[:, hip, 1]
+    offsets[:, hip, 1] += height * rig.bind[hip, 1] + bounce * (y - y.min()) - y
     positions = rig.fk(world, offsets)
+    for leg in ("leg_l", "leg_r"):
+        thigh, knee, ankle = profile.chains[leg]
+        goal = original[:, ankle].copy()
+        forward = original[:, hip, 2]
+        goal[:, 2] = forward + reach * (goal[:, 2] - forward)
+        # Shortening the stride can move the new hip-to-ankle line across
+        # the old knee. Use the thigh's lateral axis to keep it bending forward.
+        solve_limb(positions, world, (thigh, knee, ankle), goal, hinge=world[:, thigh, :, 0])
 
-    def sole(j):
-        return positions[:, j] - world[:, j, :, 1] * rig.bind[j, 1]
 
-    for i, (leg, toe) in enumerate(feet):
-        ankle = profile.contacts[leg]
-        ball = profile.chains[toe][-1]
-        direction = sole(ball) - sole(ankle)
-        angle = np.arctan2(direction[:, 1], np.hypot(direction[:, 0], direction[:, 2]))
-        u = ((np.degrees(abs(angle)) - flat) / (free - flat)).clip(0, 1)
-        phase = (np.arange(len(world)) / len(world) - 0.5 * i) % 1
-        weight = (1 - u * u * (3 - 2 * u)) * ((0.5 - phase) / 0.1).clip(0, 1)
-        axis = normalize(np.cross([0.0, 1.0, 0.0], direction))
-        rotation = Rotation.from_rotvec(axis * (angle * weight)[:, None]).as_matrix()
-        world[:, ankle] = rotation @ world[:, ankle]
-        world[:, ball] = rotation @ world[:, ball]
+def stride_phases(frames, center, slowdown):
+    """Slow each loaded step and return the time during swing, once per half-cycle."""
+    if not (0 <= center < 0.5 and 0 <= slowdown < 1):
+        raise ValueError("expected a mid-stance phase and a positive minimum playback rate")
+    phase = np.arange(frames) / frames
+    # The derivative stays positive even at maximum support. Both steps
+    # share one time map so the torso and arms remain in sync with the legs.
+    return (phase - slowdown * np.sin(4 * np.pi * (phase - center)) / (4 * np.pi)) % 1
+
+
+def settle_feet(world, profile, support, heel=0):
+    """Ease the ankle and ball together toward flat support, then restore toe-off."""
+    start, flat, release, lift = support
+    if not (-0.5 < start < 0 < flat < release < lift <= 0.5 and 0 <= heel <= 1):
+        raise ValueError("expected ordered foot support phases and a heel pitch weight")
+
+    def ease(u):
+        u = u.clip(0, 1)
+        return u * u * (3 - 2 * u)
+
+    for i, side in enumerate(("l", "r")):
+        t = (np.arange(len(world)) / len(world) - 0.5 * i + 0.5) % 1 - 0.5
+        end = 0 if heel else flat
+        weight = ease((t - start) / (end - start)) * ease((lift - t) / (lift - release))
+        # Preserve part of the walking heel pitch until the ball comes down.
+        # Leaving a bent toe on a levelled ankle would curl the toe up in IK.
+        pitch = weight * (1 - heel * ease((flat - t) / flat))
+        for role in ("leg_", "toe_"):
+            j = profile.chains[role + side][-1]
+            angles = Rotation.from_matrix(world[:, j]).as_rotvec()
+            angles[:, 0] *= 1 - pitch
+            angles[:, 1:] *= 1 - weight[:, None]
+            world[:, j] = Rotation.from_rotvec(angles).as_matrix()
