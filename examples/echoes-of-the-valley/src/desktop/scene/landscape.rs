@@ -133,6 +133,15 @@ pub(super) struct TreeShadow {
 }
 
 impl Prototype {
+    fn center(lib: &Library, index: usize) -> Result<Vec3> {
+        lib.maps
+            .canopies
+            .iter()
+            .find(|p| p.0 == index)
+            .map(|p| p.1.center.into())
+            .ok_or_else(|| "missing tree canopy".into())
+    }
+
     fn load(
         lib: &mut Library,
         folder: &Path,
@@ -239,17 +248,23 @@ impl TreeSet {
                 };
                 let parts = [(catalog::PARTS[0], trunk), (catalog::PARTS[1], foliage)];
                 let key = id.key();
+                let center = Prototype::center(lib, id.index())?;
                 let mut tree = Prototype::load(lib, folder, &key, parts, |path, name, lod| {
                     tree_model(
                         path,
                         name,
+                        center,
                         options.tree_meshlets()
                             && options.tree_proxy_from.is_none_or(|first| lod < first),
                     )
                 })?;
                 if let Some((mat, first_lod)) = caster {
-                    let (mesh, reach) =
-                        tree_model(folder, &format!("{key}-shadow"), options.tree_meshlets())?;
+                    let (mesh, reach) = tree_model(
+                        folder,
+                        &format!("{key}-shadow"),
+                        center,
+                        options.tree_meshlets(),
+                    )?;
                     tree.radius = tree.radius.max(reach);
                     tree.shadow = Some(TreeShadow {
                         piece: lib.shape(mesh, mat)?,
@@ -303,8 +318,9 @@ pub(super) fn generate(
         ("trunk", lib.paint("trunk", [1.; 3], 0.)?),
         ("crown", lib.paint("crown", [1.; 3], 0.)?),
     ];
+    let center = Prototype::center(lib, world::forest::SCAN)?;
     let quiver = Prototype::load(lib, folder, "quiver", parts, |path, name, _| {
-        quiver_model(path, name)
+        quiver_model(path, name, center)
     })?;
     let forest = plan.trees.load(lib, folder, options)?;
     let herbs = herbs::Set::understory(lib, folder, &plan.herbs)?;
@@ -465,8 +481,9 @@ mod tests {
     fn texture_and_mesh_reservations_follow_the_same_union() {
         let empty = TreeSet::new(std::iter::empty());
         // Six near parts and a relief per model + the procedural
-        // shadow. Every model shares nine singles and nine stands.
-        let shared = 2 * sashiko_vegetation::cook::VIEW_COUNT;
+        // shadow. Nine single-tree views, four widths of three-dimensional
+        // stands, and one thin strip per width for the eight side views.
+        let shared = 5 * sashiko_vegetation::cook::VIEW_COUNT + 4 * 8;
         assert_eq!(empty.mesh_count(), 2 * 7 + 1 + shared);
         assert_eq!(empty.textures().count(), 5);
         let edge = PrototypeId::new(Preset::Keyaki, Habitat::Edge, 1);

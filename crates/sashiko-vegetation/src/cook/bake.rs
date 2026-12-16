@@ -68,49 +68,98 @@ impl Canopy {
         (angle / std::f32::consts::FRAC_PI_4).round() as i32 as usize & 7
     }
 
-    /// Four density classes, each with the same nine angles as a single tree.
-    pub const STAND_VIEWS: usize = VIEW_COUNT * 4;
-
-    /// Choose a shared stand by comparing its fitted aspect ratio to the
-    /// original crown. One tree stretched across a hillside looks like a wall.
-    pub fn stand_view(view: usize, relative_width: f32) -> usize {
-        let class = [3.6, 7.2, 14.4].partition_point(|&w| relative_width >= w);
-        class * VIEW_COUNT + view
+    /// Unit normal of a directional plane in model space, before wind.
+    pub fn view_normal(view: usize) -> Vec3 {
+        assert!(view < VIEW_COUNT);
+        axes(view)[2]
     }
 
-    /// Overlapping crowns and trunks at different depths. The number of
-    /// crowns increases with width, keeping their individual aspect ratios
-    /// close to the original. Each cluster remains one indexed draw.
+    const SIDES: [usize; 4] = [2, 4, 6, 9];
+
+    const STRIPS: usize = (VIEW_COUNT - 1) * Self::SIDES.len();
+    /// A deep stand for each angle and a thin strip for distant side views.
+    pub const STAND_VIEWS: usize = Self::STRIPS + VIEW_COUNT * Self::SIDES.len();
+
+    /// Fit the available crowns to the width of the cluster. Use a strip
+    /// on the horizon and a deep stand for large and overhead projections.
+    pub fn stand_view(view: usize, members: u32, relative_width: f32, deep: bool) -> usize {
+        assert!(view < VIEW_COUNT);
+        if !deep && view != 8 {
+            let class = [3.6, 7.2, 14.4].partition_point(|&w| relative_width >= w);
+            let count = [8, 16, 32].partition_point(|&n| members >= n);
+            return class.min(count) * (VIEW_COUNT - 1) + view;
+        }
+        let class = Self::SIDES[1..]
+            .partition_point(|&n| n * n <= members as usize && relative_width >= 0.65 * n as f32);
+        Self::STRIPS + class * VIEW_COUNT + view
+    }
+
+    /// One indexed draw. In deep stands, the roots occupy a jittered grid
+    /// in model space. Keep XZ and height fixed across views so a change
+    /// of angle rotates the individual billboards around their own roots.
     pub fn stand(index: usize) -> Mesh {
         assert!(index < Self::STAND_VIEWS);
         let mut mesh = Mesh::default();
-        let view = index % VIEW_COUNT;
-        let count = 4usize << (index / VIEW_COUNT);
-        let [right, up, front] = axes(view);
-        for i in 0..count {
-            // Scramble depth and height independently of left-to-right order.
-            let noise = |step: usize| ((i * step + 7) % 31) as f32 / 31.;
-            let height = if i == count / 2 {
+        if index < Self::STRIPS {
+            let view = index % (VIEW_COUNT - 1);
+            let class = index / (VIEW_COUNT - 1);
+            // A single staggered row avoids shading several overlapping
+            // layers of masked foliage for small silhouettes on the horizon.
+            let count = 4usize << class;
+            let [right, up, front] = axes(view);
+            for i in 0..count {
+                let noise = |step: usize| ((i * step + 7) % 31) as f32 / 31.;
+                let h = if i == count / 2 {
+                    1.
+                } else {
+                    0.74 + 0.24 * noise(17)
+                };
+                let w = (1.48 + 0.34 * noise(23)) / count as f32;
+                let x = (i as f32 / (count - 1) as f32 - 0.5) * (1. - w);
+                let z = (noise(13) - 0.5) * 0.55;
+                let center = right * x + up * ((h - 1.) * 0.5) + front * z;
+                grid(&mut mesh, view, [1, 1], center, [w, h], |_, _| 0.);
+            }
+            return mesh;
+        }
+        let deep = index - Self::STRIPS;
+        let view = deep % VIEW_COUNT;
+        let n = Self::SIDES[deep / VIEW_COUNT];
+        for i in 0..n * n {
+            let noise = |step: usize| ((i * step + 7) % 97) as f32 / 97.;
+            let height = if i == n * n / 2 {
                 1.
             } else {
-                0.74 + 0.24 * noise(17)
+                0.72 + 0.27 * noise(59)
             };
-            let (offset, width) = if view == 8 {
-                let cols = (count as f32).sqrt().ceil() as usize;
-                let rows = count.div_ceil(cols);
-                let x = ((i % cols) as f32 + 0.5) / cols as f32 - 0.5;
-                let z = ((i / cols) as f32 + 0.5) / rows as f32 - 0.5;
-                (
-                    right * x + up * z + front * (height - 1.) * 0.5,
-                    1. / cols as f32,
-                )
+            let width = (0.96 + 0.26 * noise(43)) / n as f32;
+            let offset = |cell: usize, jitter: f32| {
+                let t = (cell as f32 + 0.48 * (jitter - 0.5)) / (n - 1) as f32;
+                (t.clamp(0., 1.) - 0.5) * (1. - width)
+            };
+            let center = Vec3::new(
+                offset(i % n, noise(37)),
+                (height - 1.) * 0.5,
+                offset(i / n, noise(71)),
+            );
+            if view == 8 {
+                // From above a close stand can span the entire view.
+                // Side silhouettes anchor the canopy to the ground even
+                // at the far edge. Slope the top down into those sheets.
+                for side in [0, 2] {
+                    grid(&mut mesh, side, [1, 1], center, [width, height], |_, _| 0.);
+                }
+                grid(
+                    &mut mesh,
+                    8,
+                    [2, 2],
+                    center,
+                    [0.78 * width, height],
+                    |u, v| height * (0.45 - 0.46 * (u - 0.5).abs().max((v - 0.5).abs())),
+                );
             } else {
-                let width = (1.48 + 0.34 * noise(23)) / count as f32;
-                let x = (i as f32 / (count - 1) as f32 - 0.5) * (1. - width);
-                let z = (noise(13) - 0.5) * 0.55;
-                (right * x + up * ((height - 1.) * 0.5) + front * z, width)
-            };
-            grid(&mut mesh, view, [1, 1], offset, [width, height], |_, _| 0.);
+                grid(&mut mesh, view, [1, 1], center, [width, height], |_, _| 0.);
+            }
         }
         mesh
     }

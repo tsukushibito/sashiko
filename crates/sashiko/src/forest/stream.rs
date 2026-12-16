@@ -100,7 +100,7 @@ impl Forest {
                 self.stats.resident += 1;
             }
         }
-        let mut frame = StreamBudget::new(self.per_frame);
+        let mut frame = StreamBudget::new(self.budget.per_frame);
         for &index in &self.order {
             let state = &mut self.states[index];
             if state.pending || state.page.is_some() || state.failures >= 3 {

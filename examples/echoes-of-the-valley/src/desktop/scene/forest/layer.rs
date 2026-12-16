@@ -62,9 +62,8 @@ impl Revision {
         // from a previous placement generation.
         let data = cook::bake(layout, self.revision, self.forest.prototypes(), None)?;
         let archive = Archive::from_bytes(data.bytes, self.revision)?;
-        let next = Forest::prepare(archive)?;
-        check(&next, models)?;
-        self.forest = next;
+        self.forest
+            .replace(archive, None, |next| check(next, models))?;
         self.layout = layout.clone();
         Ok(())
     }
@@ -205,10 +204,7 @@ impl Layer {
                 prepared.extend(model.views);
                 prepared.extend(model.stands);
             }
-            let radius = near.radius.max(
-                Vec3::from(prototype.center).length()
-                    + prototype.size[0].hypot(prototype.size[1]) * 0.5,
-            );
+            let radius = sashiko::forest::Placement::model_radius(prototype, near.radius);
             self.models[index] = Some(Registered {
                 model,
                 prototype,
@@ -257,15 +253,12 @@ impl Layer {
             v,
             |placed| {
                 let tree = &placed.instance;
-                let radius = models[tree.prototype as usize].as_ref().unwrap().radius;
-                let (position, radius) = if tree.members > 1 {
-                    (placed.center, placed.radius())
+                let position = placed.center;
+                let radius = if tree.members > 1 {
+                    placed.radius()
                 } else {
-                    (
-                        tree.root.into(),
-                        // Include the maximum displacement of the wind shear.
-                        radius * tree.scale.into_iter().fold(0., f32::max) * 1.004,
-                    )
+                    let radius = models[tree.prototype as usize].as_ref().unwrap().radius;
+                    radius * tree.scale.into_iter().fold(0., f32::max)
                 };
                 match &view.forest {
                     Some(clip) => match clip.test(position, radius) {

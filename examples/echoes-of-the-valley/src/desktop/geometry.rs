@@ -287,32 +287,38 @@ fn plant_vertex(v: sashiko_vegetation::cooked::SurfaceVertex) -> Result<PbrVerte
     )?)
 }
 
-pub fn tree_model(folder: &Path, name: &str, meshlets: bool) -> Result<(MeshData, f32)> {
-    measured_model(folder, name, meshlets, |bytes| {
+pub fn tree_model(
+    folder: &Path,
+    name: &str,
+    center: Vec3,
+    meshlets: bool,
+) -> Result<(MeshData, f32)> {
+    measured_model(folder, name, center, meshlets, |bytes| {
         plant_vertex(sashiko_vegetation::cooked::decode(bytes)?)
     })
 }
 
-pub fn quiver_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
-    measured_model(folder, name, false, generic_vertex)
+pub fn quiver_model(folder: &Path, name: &str, center: Vec3) -> Result<(MeshData, f32)> {
+    measured_model(folder, name, center, false, generic_vertex)
 }
 
 fn measured_model<const STRIDE: usize>(
     folder: &Path,
     name: &str,
+    center: Vec3,
     meshlets: bool,
     decode: impl Fn(&[u8; STRIDE]) -> Result<PbrVertex>,
 ) -> Result<(MeshData, f32)> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
-    // Bound all levels about the root, including the full extent of the
-    // leaf cards. Rotation about the trunk does not change this radius.
+    // Measure about the same centre used by each placement. A sphere
+    // around the root would extend a whole tree height below the ground.
     let mut squared = 0f32;
     let mesh = decode_mesh(
         &raw,
         None,
         |bytes| {
             let vertex = decode(bytes)?;
-            let p = Vec3::from_array(vertex.position());
+            let p = Vec3::from_array(vertex.position()) - center;
             squared = squared.max(p.dot(p));
             Ok(vertex)
         },

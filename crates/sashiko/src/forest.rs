@@ -166,7 +166,7 @@ pub struct Forest {
     priority: BinaryHeap<(u32, usize)>,
     order: Vec<usize>,
     active: Vec<Active>,
-    per_frame: StreamCost,
+    budget: Budget,
     draw_limit: usize,
     stats: Stats,
     _memory: StreamReservation,
@@ -189,15 +189,39 @@ impl Forest {
     /// Supply the first camera at a loading boundary to synchronously warm
     /// its chosen frontier. Without a camera, warm complete coarse levels
     /// within one third of the slots. Small worlds always load in full.
-    pub fn prepare_at(
+    pub fn prepare_at(archive: Archive, budget: Budget, first: Option<View>) -> io::Result<Self> {
+        Self::prepare_table(archive, budget, first, None)
+    }
+
+    /// Stage an edited archive at a loading boundary. Keep the previous
+    /// table, including all in-flight requests, charged until the new one
+    /// passes the caller's model and capacity checks. Failure leaves the
+    /// old frontier, worker, and history untouched.
+    pub fn replace(
+        &mut self,
+        archive: Archive,
+        first: Option<View>,
+        check: impl FnOnce(&Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let next = Self::prepare_table(archive, self.budget.clone(), first, Some(self))?;
+        check(&next)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn prepare_table(
         mut archive: Archive,
         budget: Budget,
         first: Option<View>,
+        live: Option<&Self>,
     ) -> io::Result<Self> {
         let root = archive.root();
         let n = root + 1;
         let records = archive.max_count();
-        let mut slots = n.min(budget.pages.limit).min(budget.pages.peak_limit);
+        // Tables own distinct slots even when both have equal capacity.
+        let live_slots = live.map_or(0, |old| old.stats.slots);
+        let available_slots = budget.pages.peak_limit.saturating_sub(live_slots);
+        let mut slots = n.min(budget.pages.limit).min(available_slots);
         // The directory is shared by the control thread and the reader.
         // GPU bytes are the logical 96-byte transform stream, including
         // all parts at adjacent levels and one optional shadow owner per
@@ -218,30 +242,40 @@ impl Forest {
             + size_of::<Active>()
             + 2 * size_of::<usize>()
             + size_of::<(u32, usize)>();
-        let gpu = (records * 96)
+        let gpu = 96usize
             .checked_mul(draw_limit)
             .and_then(|n| n.checked_mul(budget.frame_copies))
             .ok_or_else(|| invalid("forest frame reservation"))?;
         let usage = budget.pool.usage();
         let available = usage.limit.cpu_bytes - usage.reserved.cpu_bytes;
         slots = slots.min((available.saturating_sub(fixed as u64) / cpu as u64) as usize);
-        if gpu > 0 {
-            slots = slots
-                .min(((usage.limit.gpu_bytes - usage.reserved.gpu_bytes) / gpu as u64) as usize);
+        // Parent pages and their descendants cannot all be drawn together.
+        // The per-tree limit already covers both sides of one transition.
+        // Reserve the object_capacity() bound across all in-flight frames.
+        let population = archive.nodes()[root].population as usize;
+        let trees = (usage.limit.gpu_bytes - usage.reserved.gpu_bytes) / gpu as u64;
+        if trees < population as u64 {
+            slots = slots.min(trees as usize / records);
         }
         if slots == 0 || slots < budget.pages.initial.min(n) {
             return Err(invalid("forest budget cannot hold the root"));
         }
+        // A smaller edit leaves the renderer's prepared capacity intact.
+        // Retain its high-water mark even after the old CPU pages retire:
+        // accepted frames can still reference their copied transforms.
+        let high_water = live.map_or(0, |old| old.memory().gpu_bytes);
+        let transforms = population.min(slots * records) as u64 * gpu as u64;
         let memory = budget
             .pool
             .try_reserve(StreamMemory::new(
                 (fixed + slots * cpu) as u64,
-                (slots * gpu) as u64,
+                transforms.max(high_water),
             ))
             .map_err(io::Error::other)?;
         let mut free = Vec::new();
         Capacity {
             initial: slots,
+            peak_limit: available_slots,
             ..budget.pages
         }
         .prepare(0, slots, |k| {
@@ -265,7 +299,7 @@ impl Forest {
             priority: BinaryHeap::with_capacity(slots),
             order: Vec::with_capacity(slots),
             active: Vec::with_capacity(slots),
-            per_frame: budget.per_frame,
+            budget,
             draw_limit,
             _memory: memory,
             previous: None,

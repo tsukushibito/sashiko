@@ -44,14 +44,35 @@ fn static_chain_preserves_material_and_roundtrips_deterministically() {
     assert_eq!(Canopy::view(Vec3::Z), 0);
     for view in 0..VIEW_COUNT {
         assert_eq!(Canopy::impostor(view).indices.len(), 6);
-        for (width, count) in [(2., 4), (4., 8), (9., 16), (40., 32)] {
-            let index = Canopy::stand_view(view, width);
-            assert_eq!(index % VIEW_COUNT, view);
+        for (width, members, count) in [
+            (2., 4, 4),
+            (4., 17, 16),
+            (5., 50, 36),
+            (10., 100, 81),
+            (40., 7, 4),
+        ] {
+            let index = Canopy::stand_view(view, members, width, true);
             let stand = Canopy::stand(index);
-            assert_eq!(stand.indices.len(), count * 6);
+            assert_eq!(stand.indices.len(), count * if view == 8 { 36 } else { 6 });
             assert!(stand.vertices.iter().all(|v| {
                 v.position.y().abs() <= 0.5001 && v.position.x().hypot(v.position.z()) <= 0.71
             }));
+            let other = Canopy::stand(Canopy::stand_view(0, members, width, true));
+            for (i, reference) in other.vertices.as_chunks::<4>().0.iter().enumerate() {
+                let first = i * if view == 8 { 17 } else { 4 };
+                let root = stand.vertices[first + 2].position + stand.vertices[first + 3].position;
+                assert!((root - reference[2].position - reference[3].position).length() < 1e-6);
+                assert!((root.y() + 1.).abs() < 1e-6);
+            }
+            let thin = Canopy::stand_view(view, members, width, false);
+            if view == 8 {
+                assert_eq!(index, thin);
+            } else {
+                let strip = Canopy::stand(thin);
+                assert!(strip.indices.len() <= members as usize * 6);
+                assert!(strip.indices.len() <= 32 * 6);
+                assert!(thin < index);
+            }
         }
     }
 }

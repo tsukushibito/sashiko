@@ -30,6 +30,7 @@ pub fn decode_tree(bytes: &[u8]) -> std::io::Result<(Prototype, CookedTree)> {
 pub struct Registered {
     forest: Forest,
     models: Vec<(Prototype, Model)>,
+    capacity: usize,
 }
 
 impl Registered {
@@ -52,7 +53,11 @@ impl Registered {
             Some(first),
         )?;
         forest.check_models(|i| models.get(i).map(|(p, m)| (*p, m)))?;
-        Ok(Self { forest, models })
+        Ok(Self {
+            capacity: forest.object_capacity(),
+            forest,
+            models,
+        })
     }
 
     pub fn templates(&self) -> impl Iterator<Item = RenderObject> + '_ {
@@ -60,11 +65,26 @@ impl Registered {
     }
 
     pub fn object_capacity(&self) -> usize {
-        self.forest.object_capacity()
+        self.capacity
     }
 
     pub fn forest(&self) -> &Forest {
         &self.forest
+    }
+
+    /// Replace placements while keeping the registered models and the
+    /// renderer's prepared object capacity. A larger population may need a
+    /// fresh registration and scene preparation.
+    pub fn replace(&mut self, archive: Archive, first: View) -> std::io::Result<()> {
+        let limit = self.object_capacity();
+        self.forest.replace(archive, Some(first), |next| {
+            if next.object_capacity() > limit {
+                return Err(super::invalid(
+                    "replacement exceeds prepared scene capacity",
+                ));
+            }
+            next.check_models(|i| self.models.get(i).map(|(p, m)| (*p, m)))
+        })
     }
 
     /// Append to an already reserved scene. The standard renderer clips

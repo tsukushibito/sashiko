@@ -36,6 +36,40 @@ fn camera(x: f32) -> View {
 }
 
 #[test]
+fn wind_envelope_contains_off_center_scaled_meshes_and_cards() {
+    let prototype = Prototype {
+        center: [0.6, 5., -0.7],
+        size: [4., 11.],
+        digest: Digest::of(b"shifted"),
+    };
+    let tree = Instance {
+        root: [25., 11., -6.],
+        scale: [1.1, 1.7, 2.],
+        yaw: 0.8,
+        members: 1,
+        ..Default::default()
+    };
+    let placement = Placement::new(tree, prototype).unwrap();
+    let radius = Placement::model_radius(prototype, 7.) * 2.;
+    assert!(radius < 15.);
+    assert!(radius >= placement.radius());
+    let eye = placement.center + Vec3::Z * 3.;
+    let camera = View::new(eye, -Vec3::Z, 1080, 1.);
+    for gust in [-1., 1.] {
+        for (detail, point) in [
+            (Detail::Full, [0.6, 5., 6.3]),
+            (Detail::Relief, [2.6, 10.5, 1.3]),
+            (Detail::Impostor, [0.5, 0.5, 0.5]),
+        ] {
+            History::default().single(&placement, camera, detail, |d| {
+                let bent = d.with_wind(gust).transform.transform_point(point);
+                assert!((Vec3::from(bent) - placement.center).length() <= radius);
+            });
+        }
+    }
+}
+
+#[test]
 fn standalone_tree_identity_covers_its_full_cooked_source() {
     let source = Canopy::impostor(0);
     let mut tree = cook_tree(TreeSource::Static(vec![(
@@ -94,6 +128,12 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
     assert!(Registered::new(scene(), vec![(stale, model())], camera(0.)).is_err());
     let mut registered = Registered::new(scene(), vec![(p, model())], camera(0.))?;
     let limit = registered.object_capacity();
+    registered.replace(archive(data(4)), camera(0.))?;
+    assert_eq!(registered.forest().population(), 16);
+    assert!(registered.replace(archive(data(16)), camera(0.)).is_err());
+    assert_eq!(registered.forest().population(), 16);
+    assert_eq!(registered.object_capacity(), limit);
+    registered.replace(scene(), camera(0.))?;
     let mut objects = Vec::with_capacity(limit);
     for x in [0., 8., 18., 50., 5000.] {
         objects.clear();
@@ -204,18 +244,40 @@ fn single_tree_inspection_uses_the_runtime_projection_and_one_shadow_per_angle()
         assert_eq!(levels.len(), 1);
         assert_eq!(levels[0].index(), i);
     }
+    // A continuous orbit crosses the top-view threshold at 45 degrees.
+    let high = Vec3::new(0., 105., 100.);
     for _ in 1..STEPS {
         assert_eq!(
-            show(Vec3::Y * 100., 1080, Detail::Auto),
+            show(high, 1080, Detail::Auto),
             [Level::Impostor(0), Level::Impostor(8)]
         );
     }
+    assert_eq!(show(high, 1080, Detail::Auto), [Level::Impostor(8)]);
+    // Camera cuts must never blend from an edge-on or back-facing sheet.
+    assert_eq!(
+        show(Vec3::X * 100., 1080, Detail::Auto),
+        [Level::Impostor(2)]
+    );
+    assert_eq!(
+        show(Vec3::Z * 100., 1080, Detail::Auto),
+        [Level::Impostor(0)]
+    );
+    assert_eq!(
+        show(-Vec3::Z * 100., 1080, Detail::Auto),
+        [Level::Impostor(4)]
+    );
     assert_eq!(
         show(Vec3::Y * 100., 1080, Detail::Auto),
         [Level::Impostor(8)]
     );
+    assert_eq!(show(Vec3::new(0., 95., 100.), 1080, Detail::Auto).len(), 2);
+    // Interrupt the blend. One of its two sheets is nearly invisible.
+    assert_eq!(
+        show(Vec3::X * 100., 1080, Detail::Auto),
+        [Level::Impostor(2)]
+    );
     // A cut to a mesh in the middle of an angle fade retires both old views.
-    assert_eq!(show(Vec3::X * 100., 1080, Detail::Auto).len(), 2);
+    assert_eq!(show(Vec3::new(100., 0., 100.), 1080, Detail::Auto).len(), 2);
     assert_eq!(show(Vec3::Z * 43., 2160, Detail::Auto), [Level::Mesh(2)]);
     assert_eq!(
         show(Vec3::Z * 100., 1080, Detail::Auto),
@@ -300,6 +362,61 @@ fn all_children_are_required_and_a_late_page_still_fades_for_fifteen_updates() {
 }
 
 #[test]
+fn a_stand_switches_depth_with_hysteresis_and_one_shadow_owner() {
+    let mut budget = Budget::default();
+    budget.pages.limit = 1;
+    let mut forest = Forest::with_budget(archive(data(64)), budget).unwrap();
+    let placed = forest
+        .states
+        .last()
+        .unwrap()
+        .page
+        .as_ref()
+        .unwrap()
+        .prepared[0];
+    let tree = placed.instance;
+    let stand = |deep| {
+        Level::Stand(Canopy::stand_view(
+            0,
+            tree.members,
+            tree.scale[0] / tree.scale[1],
+            deep,
+        ))
+    };
+    let (thin, deep) = (stand(false), stand(true));
+    assert_ne!(thin, deep);
+    let mut render = |distance| {
+        let v = View::new(placed.center + Vec3::Z * distance, -Vec3::Z, 1080, 1.);
+        forest.update(v);
+        let mut levels = Vec::new();
+        let mut owners = 0;
+        forest.draw(
+            v,
+            |p| {
+                if p.instance.id == tree.id {
+                    Visibility::Caster
+                } else {
+                    Visibility::Hidden
+                }
+            },
+            |d| {
+                levels.push(d.level);
+                owners += usize::from(d.casts_shadow);
+            },
+        );
+        assert_eq!(owners, 1);
+        levels
+    };
+    assert_eq!(render(100.), [thin]);
+    for _ in 1..STEPS {
+        assert_eq!(render(65.), [thin, deep]);
+    }
+    assert_eq!(render(65.), [deep]);
+    assert_eq!(render(100.), [deep]);
+    assert_eq!(render(155.), [deep, thin]);
+}
+
+#[test]
 fn over_budget_root_is_rejected_and_impossible_detail_holds_the_parent() {
     let mut b = Budget::default();
     b.pages.limit = 0;
@@ -313,6 +430,49 @@ fn over_budget_root_is_rejected_and_impossible_detail_holds_the_parent() {
     assert!(f.stats.deferred > 0);
     assert_eq!(f.stats.requests, 0);
     assert_eq!(f.stats.visible_pages, 1);
+}
+
+#[test]
+fn staged_edits_charge_live_slots_and_keep_the_last_good_frontier_on_error() {
+    let bytes = data(16);
+    let open = || archive(bytes.clone());
+    let mut budget = Budget {
+        pages: Capacity {
+            initial: 5,
+            limit: 5,
+            peak_limit: 9,
+        },
+        ..Budget::default()
+    };
+    let mut limited = Forest::with_budget(open(), budget.clone()).unwrap();
+    check(&mut limited, camera(1.));
+    let coverage = limited.coverage();
+    assert!(limited.replace(open(), None, |_| Ok(())).is_err());
+    assert_eq!(limited.coverage(), coverage);
+    drop(limited);
+
+    budget.pages.peak_limit = 10;
+    let pool = budget.pool.clone();
+    let mut forest = Forest::with_budget(open(), budget).unwrap();
+    check(&mut forest, camera(1.));
+    let one = forest.memory();
+    assert_eq!(one.gpu_bytes, forest.object_capacity() as u64 * 96 * 3);
+    let rejected = forest.replace(open(), None, |next| {
+        assert_eq!(next.stats().resident, 5);
+        assert_eq!(pool.usage().reserved.gpu_bytes, 2 * one.gpu_bytes);
+        Err(invalid("failed model check"))
+    });
+    assert_eq!(rejected.unwrap_err().to_string(), "failed model check");
+    assert_eq!(forest.coverage(), coverage);
+    assert_eq!(pool.usage().reserved, one);
+    forest.replace(archive(data(8)), None, |_| Ok(())).unwrap();
+    check(&mut forest, camera(1.));
+    assert_eq!(forest.population(), 64);
+    assert_eq!(pool.usage().reserved, forest.memory());
+    assert_eq!(pool.usage().reserved.gpu_bytes, one.gpu_bytes);
+    assert!(pool.usage().reserved.cpu_bytes < one.cpu_bytes);
+    drop(forest);
+    assert_eq!(pool.usage().reserved, StreamMemory::ZERO);
 }
 
 #[test]

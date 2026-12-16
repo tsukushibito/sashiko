@@ -4,6 +4,7 @@ use sashiko_renderer::{
     pbr::{AtlasTile, Transform},
     scene::{IndirectShadowSource, MotionId, RenderObject},
 };
+use sashiko_vegetation::cook::VIEW_COUNT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Level {
@@ -32,6 +33,8 @@ pub enum Visibility {
     /// Outside the camera frustum but contributes to visible shadows.
     ShadowOnly,
 }
+
+const WIND_SLOPE: f32 = 0.0035;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Draw {
@@ -195,6 +198,16 @@ impl Placement {
         let [w, h] = self.size;
         0.5 * (2. * w * w + h * h).sqrt()
     }
+
+    /// Conservative radius about the placed centre for all representations
+    /// of a single tree. Compute once per prototype and scale by the largest
+    /// component of the instance scale. The mesh radius is measured around
+    /// `prototype.center` across all levels, including any shadow proxy.
+    pub fn model_radius(prototype: Prototype, mesh_radius: f32) -> f32 {
+        let [w, h] = prototype.size;
+        let radius = mesh_radius.max(0.5 * (2. * w * w + h * h).sqrt());
+        radius + WIND_SLOPE * (prototype.center[1].abs() + radius)
+    }
 }
 
 impl View {
@@ -276,18 +289,40 @@ impl Sample<'_> {
             card: billboard,
             rotation: (s, c),
         } = *placement;
-        let view_id = || {
+        let local_ray = || {
             let ray = view.eye - center;
-            Canopy::view(Vec3::new(
+            Vec3::new(
                 c * ray.x() + s * ray.z(),
                 ray.y(),
                 -s * ray.x() + c * ray.z(),
-            ))
+            )
         };
+        let relative_width = tree.scale[0] / tree.scale[1];
+        let stand = tree.members >= 4 && relative_width > 1.6;
+        let pixels = h * view.focal_pixels / (center - view.eye).length().max(0.01);
+        // Route changes of stand depth through the same single transition
+        // as changes of direction. A stand taller than one capture tile
+        // on screen benefits from depth, especially on a cold camera cut.
+        let deep = state.angle.is_some_and(|id| id as usize >= VIEW_COUNT);
+        let threshold =
+            (Canopy::SIDE / 3) as f32 * 0.5 * view.tolerance * if deep { 0.88 } else { 1.12 };
+        let direction = |ray| {
+            let i = Canopy::view(ray);
+            if stand && (i == 8 || pixels > threshold) {
+                i + VIEW_COUNT
+            } else {
+                i
+            }
+        };
+        let view_id = || direction(local_ray());
         let card = |i| {
-            let relative_width = tree.scale[0] / tree.scale[1];
-            if tree.members >= 2 && relative_width > 1.6 {
-                Level::Stand(Canopy::stand_view(i, relative_width))
+            if stand {
+                Level::Stand(Canopy::stand_view(
+                    i % VIEW_COUNT,
+                    tree.members,
+                    relative_width,
+                    i >= VIEW_COUNT,
+                ))
             } else {
                 Level::Impostor(i)
             }
@@ -295,8 +330,7 @@ impl Sample<'_> {
         let wind = if proxy {
             0.
         } else {
-            let pixels = h * view.focal_pixels / (center - view.eye).length().max(0.01);
-            ((pixels - 300.) / 240.).clamp(0., 1.) * 0.0035
+            ((pixels - 300.) / 240.).clamp(0., 1.) * WIND_SLOPE
         };
         let mut output = |level, transform, owns: bool| {
             if visibility == Visibility::ShadowOnly && !owns {
@@ -374,12 +408,26 @@ impl Sample<'_> {
                 return;
             }
         }
-        let angle = view_id() as u8;
+        let ray = local_ray();
+        let angle = direction(ray) as u8;
         let current = *state.angle.get_or_insert(angle);
-        if current != angle && state.blend == 0 {
-            state.previous = current;
-            state.angle = Some(angle);
-            state.blend = STEPS;
+        if current != angle || state.blend > 0 {
+            // After a camera cut or a long absence from the frustum an
+            // old plane can be edge-on. Blending from it would start a
+            // healthy tree at nearly zero coverage. Keep both planes only
+            // while they project at least a third of their face-on area.
+            let usable = |id: u8| {
+                let projection = Canopy::view_normal(id as usize % VIEW_COUNT).dot(ray);
+                projection > 0. && 9. * projection * projection >= ray.dot(ray)
+            };
+            if !usable(current) || (state.blend > 0 && !usable(state.previous)) {
+                state.angle = Some(angle);
+                state.blend = 0;
+            } else if state.blend == 0 {
+                state.previous = current;
+                state.angle = Some(angle);
+                state.blend = STEPS;
+            }
         }
         let transform = billboard;
         let level = card(state.angle.unwrap() as usize);
