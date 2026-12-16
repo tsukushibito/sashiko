@@ -2520,6 +2520,7 @@ dependencies = [
  "sashiko-math",
  "sashiko-physics",
  "sashiko-renderer",
+ "sashiko-vegetation",
  "sashiko-vfx",
  "serde",
  "serde_json",

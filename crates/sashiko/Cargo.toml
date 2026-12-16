@@ -9,6 +9,7 @@ publish = false
 [features]
 vfx = ["dep:sashiko-vfx", "sashiko-renderer?/vfx"]
 default = ["animation", "audio", "rendering"]
+forest = ["asset", "rendering", "dep:sashiko-vegetation", "sashiko-vegetation/renderer"]
 asset = ["dep:sashiko-asset"]
 world-cook = ["asset", "sashiko-asset/world-cook"]
 world-review = ["rendering"]
@@ -35,6 +36,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Input_X
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [dependencies]
+sashiko-vegetation = { path = "../sashiko-vegetation", version = "0.1.0", optional = true }
 sashiko-input = { version = "0.1.0", path = "../sashiko-input" }
 sashiko-vfx = { path = "../sashiko-vfx", version = "0.1.0", optional = true }
 sashiko-jobs = { version = "0.1.0", path = "../sashiko-jobs", optional = true }

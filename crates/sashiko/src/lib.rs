@@ -7,6 +7,8 @@ pub mod capture;
 pub mod cli;
 mod config;
 pub use config::EngineConfig;
+#[cfg(feature = "forest")]
+pub mod forest;
 pub mod gameplay;
 pub use sashiko_input as input;
 pub mod regions;
