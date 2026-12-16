@@ -1,22 +1,26 @@
 //! Shared document boundary for the CLI and the interactive editor.
 use crate::Result;
-use sashiko_vegetation::{Design, Habitat, LeafNormals, herb::Parameter};
+use sashiko_vegetation::{
+    Error,
+    herb::{HerbDesign, Parameter},
+    tree::{Design, Habitat, LeafNormals},
+};
 use std::{fs, io::Read, path::Path};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Document {
-    Herb(sashiko_vegetation::HerbDesign),
+    Herb(HerbDesign),
     Tree(Box<Design>),
 }
 fn read_design(preset: &str) -> Result<Document> {
-    match sashiko_vegetation::HerbDesign::preset(preset) {
-        Err(sashiko_vegetation::Error::UnknownPreset) => {}
+    match HerbDesign::preset(preset) {
+        Err(Error::UnknownPreset) => {}
         result => return Ok(Document::Herb(result?)),
     }
 
     match Design::preset(preset) {
-        Err(sashiko_vegetation::Error::UnknownPreset) => read_file(Path::new(preset)),
+        Err(Error::UnknownPreset) => read_file(Path::new(preset)),
         result => Ok(Document::Tree(Box::new(result?))),
     }
 }

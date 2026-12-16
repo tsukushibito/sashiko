@@ -1,6 +1,7 @@
 {
   "version": 3,
   "seeds": [42, 43, 44, 45],
+  "radius_m": [0.01, 5.0],
   "stride": 28,
   "maps": ["understory", "understory-detail", "wildflowers", "wildflowers-detail"],
   "species": [

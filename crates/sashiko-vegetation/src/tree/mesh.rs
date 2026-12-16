@@ -2,43 +2,23 @@
 //! Coarser levels collapse descendants onto their closest surviving ancestor.
 mod bole;
 mod builder;
-pub use builder::TreeBuilder;
 mod canopy;
 mod cards;
 mod reduction;
 mod shadow;
-use crate::{growth::radial, *};
+
+pub use builder::TreeBuilder;
+pub use shadow::{SHADOW_TRIANGLES, build_asset_with_shadow};
+
+use super::{Segment, SpeciesPreset, TreeSkeleton};
+use crate::{
+    Error, Mesh, Vec3, Vertex,
+    geometry::{radial, tangent_frame},
+};
 use canopy::Canopy;
 use reduction::{Plan, Topology};
-pub use shadow::{SHADOW_TRIANGLES, build_asset_with_shadow};
+use serde::Serialize;
 use std::{f32::consts::TAU, sync::Arc};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Vertex {
-    pub position: Vec3,
-    pub normal: Vec3,
-    pub uv: [f32; 2],
-    /// Increasing U projected onto the shading plane, and bitangent sign.
-    pub tangent: [f32; 4],
-    /// Height-weighted trunk sway and higher-frequency branch motion.
-    pub wind: [f32; 2],
-}
-
-pub(crate) fn tangent_frame(n: Vec3, du: Vec3, sign: f32) -> [f32; 4] {
-    let t = du - n * n.dot(du);
-    let t = if t.dot(t) < 1e-8 {
-        radial(n, 0.)
-    } else {
-        t.normalize_or_zero()
-    };
-    [t.x(), t.y(), t.z(), sign]
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub struct Mesh {
-    pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
-}
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Level {
@@ -54,12 +34,15 @@ pub struct TrunkCollider {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct VegetationAsset {
+pub struct TreeAsset {
     pub material: String,
     pub lods: [Level; 3],
     pub collider: TrunkCollider,
     pub height: f32,
 }
+
+/// The stem crosses the centre of a spray at this V coordinate inside its cell.
+pub const STEM_V: f32 = 0.95;
 
 /// Combined wood and foliage triangle limits for near, middle and far meshes.
 pub const TRIANGLE_BUDGETS: [usize; 3] = [10_000, 4_800, 1_600];
@@ -70,7 +53,7 @@ impl Level {
     }
 }
 
-pub fn build_asset(tree: &TreeSkeleton) -> Result<VegetationAsset, Error> {
+pub fn build_asset(tree: &TreeSkeleton) -> Result<TreeAsset, Error> {
     Geometry::prepare(tree)?.asset(&tree.species)
 }
 
@@ -117,7 +100,7 @@ impl Geometry {
         })
     }
 
-    fn asset(&self, species: &SpeciesPreset) -> Result<VegetationAsset, Error> {
+    fn asset(&self, species: &SpeciesPreset) -> Result<TreeAsset, Error> {
         let level = |lod: usize| -> Result<Level, Error> {
             let source = &self.lods[lod];
             let mut foliage = Mesh::default();
@@ -143,7 +126,7 @@ impl Geometry {
             }
             Ok(result)
         };
-        Ok(VegetationAsset {
+        Ok(TreeAsset {
             material: species.material.clone(),
             height: self.height,
             collider: self.collider,

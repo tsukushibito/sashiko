@@ -2,12 +2,13 @@ use super::{
     Error, HerbDesign, HerbKind, HerbSkeleton, Tile, Vec3,
     growth::{Organ, Shape},
 };
-use crate::{Mesh, Vertex, mesh::tangent_frame};
+use crate::{Mesh, Vertex, geometry::tangent_frame};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HerbAsset {
-    pub kind: HerbKind,
+    kind: HerbKind,
+    seed: u64,
     /// Ray count for the middle-distance corolla in the shared atlas.
     pub petals: u8,
     pub lods: [Arc<Mesh>; 3],
@@ -15,16 +16,31 @@ pub struct HerbAsset {
     pub height: f32,
     /// Bounds about the planting point, including wind displacement.
     pub radius: f32,
-    pub(super) patch: Option<[Projection; 2]>,
+    patch: Option<[Projection; 2]>,
 }
 
+/// Source mesh and framing used to bake a distant view into the atlas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Projection {
     pub mesh: Arc<Mesh>,
     pub half: f32,
     pub height: f32,
 }
+
 impl HerbAsset {
+    pub fn kind(&self) -> HerbKind {
+        self.kind
+    }
+
+    /// The seed used to grow the organs and place the clumps.
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn is_patch(&self) -> bool {
+        self.patch.is_some()
+    }
+
     pub fn projection(&self, side: bool) -> Projection {
         if let Some(patch) = &self.patch {
             return patch[side as usize].clone();
@@ -37,7 +53,7 @@ impl HerbAsset {
     }
 }
 
-pub fn build_herb_asset(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
+pub fn build_asset(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
     if plant.design.patch {
         return super::patch::build(plant);
     }
@@ -185,6 +201,7 @@ pub(super) fn finish(
     }
     Ok(HerbAsset {
         kind,
+        seed: design.seed,
         petals: design.petals,
         patch,
         lods: levels.map(Arc::new),

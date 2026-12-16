@@ -1,5 +1,6 @@
 //! One opaque, two-sided caster per tree, independent of camera LOD.
-use super::{Error, Geometry, Mesh, TreeSkeleton, VegetationAsset, reduction, sides, sweep_level};
+use super::{Geometry, TreeAsset, reduction, sides, sweep_level};
+use crate::{Error, Mesh, tree::TreeSkeleton};
 
 pub const SHADOW_TRIANGLES: usize = 512;
 const FAR: usize = 2;
@@ -10,7 +11,7 @@ const FAR: usize = 2;
 pub fn build_asset_with_shadow(
     tree: &TreeSkeleton,
     coverage: [f32; 4],
-) -> Result<(VegetationAsset, Mesh), Error> {
+) -> Result<(TreeAsset, Mesh), Error> {
     if !coverage.iter().all(|c| (0.0..=1.).contains(c)) {
         return Err(Error::Invalid("shadow coverage"));
     }
@@ -76,7 +77,7 @@ fn wood(tree: &TreeSkeleton, height: f32, sprays: usize) -> Result<Mesh, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Design, build_asset, grow};
+    use crate::tree::{Design, build_asset, grow};
 
     #[test]
     fn alpha_coverage_controls_only_the_shadow_sprays() {

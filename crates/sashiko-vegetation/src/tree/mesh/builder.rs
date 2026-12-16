@@ -1,6 +1,8 @@
 //! Incremental, single-document tree editing. Keep exactly one prepared tree.
-use super::{
-    Design, Error, Geometry, GrowthEnvironment, TreeSkeleton, VegetationAsset, grow_with_cancel,
+use super::{Geometry, TreeAsset};
+use crate::{
+    Error,
+    tree::{Design, GrowthEnvironment, TreeSkeleton, grow_with_cancel},
 };
 
 #[derive(Default)]
@@ -12,7 +14,7 @@ struct Prepared {
     environment: GrowthEnvironment,
     tree: TreeSkeleton,
     geometry: Geometry,
-    asset: VegetationAsset,
+    asset: TreeAsset,
 }
 
 enum Reuse {
@@ -49,7 +51,7 @@ impl TreeBuilder {
         &mut self,
         design: &Design,
         cancelled: impl Fn() -> bool,
-    ) -> Result<(TreeSkeleton, VegetationAsset), Error> {
+    ) -> Result<(TreeSkeleton, TreeAsset), Error> {
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -96,7 +98,7 @@ impl TreeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Habitat, LeafNormals, build_asset, grow};
+    use crate::tree::{Habitat, LeafNormals, build_asset, grow};
     use std::sync::Arc;
 
     #[test]

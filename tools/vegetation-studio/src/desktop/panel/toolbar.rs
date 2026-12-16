@@ -135,8 +135,8 @@ impl Panel {
                 Action::Wind,
                 e.wind,
             )?;
-            let text = if h.plant.design().patch {
-                format!("群落   /   {} 株", h.asset.kind.clumps())
+            let text = if h.asset.is_patch() {
+                format!("群落   /   {} 株", h.asset.kind().clumps())
             } else {
                 "単株".into()
             };
@@ -152,7 +152,7 @@ impl Panel {
                 MUTED,
                 true,
             )?;
-            for (i, (n, label)) in sashiko_vegetation::LeafNormals::ALL
+            for (i, (n, label)) in sashiko_vegetation::tree::LeafNormals::ALL
                 .into_iter()
                 .zip(["面", "枝", "樹冠", "混合"])
                 .enumerate()
@@ -198,7 +198,7 @@ impl Panel {
                 let a = &h.asset;
                 let shadow = a.shadow.as_ref().map_or(0, |m| m.indices.len() / 3);
                 (
-                    format!("{}    {:.2} m", a.kind.name(), a.height),
+                    format!("{}    {:.2} m", a.kind().name(), a.height),
                     format!(
                         "{} 三角形    /    影 {} 三角形",
                         a.lods[e.lod].indices.len() / 3,

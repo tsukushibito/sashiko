@@ -62,7 +62,7 @@ fn direction(a: f32) -> Vec3 {
     Vec3::new(a.cos(), 0., a.sin())
 }
 
-pub fn grow_herb(d: &HerbDesign) -> Result<HerbSkeleton, Error> {
+pub fn grow(d: &HerbDesign) -> Result<HerbSkeleton, Error> {
     d.validate()?;
     let mut organs = Vec::new();
     let phase = unit(d.seed, 0) * std::f32::consts::TAU;

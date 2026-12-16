@@ -1,7 +1,8 @@
 //! Build a connected drawing skeleton without changing growth, collision or shoot IDs.
-use super::{
-    Bud, Canopy, Error, Segment, TRIANGLE_BUDGETS, TreeSkeleton, bole, cards::Cluster, collar,
-    sides,
+use super::{Canopy, TRIANGLE_BUDGETS, bole, cards::Cluster, collar, sides};
+use crate::{
+    Error,
+    tree::{Bud, Segment, TreeSkeleton},
 };
 
 pub(super) struct Topology {

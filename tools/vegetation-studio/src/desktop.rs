@@ -21,7 +21,11 @@ use sashiko_renderer::{
         runtime::{Runtime, RuntimeConfig},
     },
 };
-use sashiko_vegetation::Preset;
+use sashiko_vegetation::{
+    Vec3,
+    herb::HerbKind,
+    tree::{Bud, LeafNormals, Preset},
+};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -157,27 +161,27 @@ impl Session {
             32 => Action::Mode(Mode::Tree),
             35 => Action::Undo,
             38 => Action::Redo,
-            40 => Action::Transfer(sashiko_vegetation::LeafNormals::Branch),
+            40 => Action::Transfer(LeafNormals::Branch),
             41 => Action::Lod(1),
-            43 => Action::Transfer(sashiko_vegetation::LeafNormals::Hybrid),
+            43 => Action::Transfer(LeafNormals::Hybrid),
             44 => Action::Lod(0),
             46 => Action::Mode(Mode::Normals),
             47 => Action::Reset,
             48 => Action::Light(Lighting::Back),
             49 => Action::Mode(Mode::Tree),
             50 => Action::Light(Lighting::Day),
-            52 => Action::Herb(sashiko_vegetation::HerbKind::Grass),
+            52 => Action::Herb(HerbKind::Grass),
             54 => Action::Patch(true),
             56 => Action::Wind,
             58 => Action::Mode(Mode::Wire),
-            60 => Action::Herb(sashiko_vegetation::HerbKind::Fern),
+            60 => Action::Herb(HerbKind::Fern),
             62 => Action::Mode(Mode::Proxy),
             64 => Action::Lod(1),
             66 => Action::Mode(Mode::Normals),
-            68 => Action::Herb(sashiko_vegetation::HerbKind::Sasa),
+            68 => Action::Herb(HerbKind::Sasa),
             70 => Action::Mode(Mode::Skeleton),
-            72 => Action::Herb(sashiko_vegetation::HerbKind::YellowFlower),
-            74 => Action::Herb(sashiko_vegetation::HerbKind::BlueFlower),
+            72 => Action::Herb(HerbKind::YellowFlower),
+            74 => Action::Herb(HerbKind::BlueFlower),
             76 => Action::Lod(2),
             78 => Action::Undo,
             80 => Action::Redo,
@@ -322,10 +326,10 @@ fn frame_plant(e: &mut Editor, frame: &str) {
                     .tree
                     .segments()
                     .iter()
-                    .filter(|s| s.bud != sashiko_vegetation::Bud::Dead && s.tip.y() > h * 0.25)
+                    .filter(|s| s.bud != Bud::Dead && s.tip.y() > h * 0.25)
                     .map(|s| s.tip)
                     .max_by(|a, b| a.dot(right).total_cmp(&b.dot(right)))
-                    .unwrap_or(sashiko_vegetation::Vec3::Y * h);
+                    .unwrap_or(Vec3::Y * h);
                 (tip, p.design.species.leaf_span_m * 2.65)
             }
             crate::studio::Preview::Herb(h) => {
@@ -335,17 +339,19 @@ fn frame_plant(e: &mut Editor, frame: &str) {
                     .map(|a| a[2])
                     .max_by(|a, b| a.y().total_cmp(&b.y()))
                     .unwrap_or_default();
-                (
-                    tip,
-                    h.asset.height * if h.asset.kind.is_flower() { 0.58 } else { 0.92 },
-                )
+                let scale = if h.asset.kind().is_flower() {
+                    0.58
+                } else {
+                    0.92
+                };
+                (tip, h.asset.height * scale)
             }
         };
         let meters = e.orbit.meters;
         e.orbit.zoom = (meters / span).clamp(1.2, 6.5);
         e.orbit.pan = [
             tip.dot(right) / meters,
-            0.5 + (tip / meters - sashiko_vegetation::Vec3::Y * 0.5).dot(up),
+            0.5 + (tip / meters - Vec3::Y * 0.5).dot(up),
         ];
     } else if frame != "whole" {
         e.orbit.zoom = if frame == "detail" { 3.75 } else { 1.56 };

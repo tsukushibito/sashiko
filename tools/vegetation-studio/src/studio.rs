@@ -6,8 +6,8 @@ use super::{
 };
 use sashiko::authoring::EditHistory;
 use sashiko_vegetation::{
-    Design, HerbAsset, HerbSkeleton, TreeBuilder, TreeSkeleton, VegetationAsset, build_herb_asset,
-    grow_herb,
+    herb::{self, HerbAsset, HerbSkeleton},
+    tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton},
 };
 use std::{
     fs,
@@ -28,7 +28,7 @@ pub enum Preview {
 pub struct TreePreview {
     pub design: Design,
     pub tree: TreeSkeleton,
-    pub asset: VegetationAsset,
+    pub asset: TreeAsset,
     pub maps: Arc<Maps>,
 }
 pub struct HerbPreview {
@@ -74,8 +74,8 @@ impl PreviewCache {
     ) -> Result<Preview> {
         let design = match design {
             Document::Herb(d) => {
-                let plant = grow_herb(&d)?;
-                let asset = build_herb_asset(&plant)?;
+                let plant = herb::grow(&d)?;
+                let asset = herb::build_asset(&plant)?;
                 if cancelled() {
                     return Err(sashiko_vegetation::Error::Cancelled.into());
                 }
@@ -297,7 +297,7 @@ pub(crate) mod tests {
             normal: image(),
             orm: image(),
         });
-        let initial = crate::Document::Tree(Box::new(sashiko_vegetation::Design::preset("sugi")?));
+        let initial = crate::Document::Tree(Box::new(Design::preset("sugi")?));
         let Document::Tree(t) = &initial else {
             unreachable!()
         };
@@ -327,7 +327,7 @@ pub(crate) mod tests {
         let Document::Tree(mut d) = s.document().clone() else {
             unreachable!()
         };
-        d.species.leaf_normals = sashiko_vegetation::LeafNormals::Face;
+        d.species.leaf_normals = sashiko_vegetation::tree::LeafNormals::Face;
         assert!(s.change(Document::Tree(d.clone()), false)?);
         settle(&mut s)?;
         let next = s.current()?.tree().unwrap();

@@ -1,4 +1,4 @@
-use sashiko_vegetation::*;
+use sashiko_vegetation::{Vec3, cooked, tree::*};
 
 #[test]
 fn mesh_integrity_and_lod_reduction() {
@@ -125,7 +125,7 @@ fn a_dense_shoot_attaches_at_distinct_positions_and_keeps_distant_cards_flat() {
         let mesh = &level.foliage;
         let mut offsets = Vec::new();
         for [a, b] in mesh.vertices.as_chunks::<2>().0 {
-            if (a.uv[1] % 0.5 - cooked::STEM_V * 0.5).abs() > 1e-5 {
+            if (a.uv[1] % 0.5 - STEM_V * 0.5).abs() > 1e-5 {
                 continue;
             }
             let point = (a.position + b.position) * 0.5;

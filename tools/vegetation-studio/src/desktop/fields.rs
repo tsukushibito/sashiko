@@ -1,6 +1,10 @@
 //! Sliders, editable numbers and curve handles share the same quantization.
 use crate::Document;
-use sashiko_vegetation::{HerbDesign, HerbKind, Vec3, herb::Parameter, limits};
+use sashiko_vegetation::{
+    Vec3,
+    herb::{HerbDesign, HerbKind, Parameter},
+    tree::limits,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {

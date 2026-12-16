@@ -3,9 +3,11 @@ use super::*;
 use sashiko::regions::RegionId;
 use sashiko_renderer::model::ScreenLod;
 use sashiko_vegetation::{
-    HerbKind,
-    cooked::{self, TreeMap},
-    herb::catalog::{self, Catalog, Entry, FLOWER_START, VARIANTS},
+    cooked::{
+        self, TreeMap, VARIANTS,
+        herb::{self as catalog, Catalog, Entry, FLOWER_START},
+    },
+    herb::HerbKind,
 };
 
 pub(super) const FLOWER_MESHES: usize = (catalog::COUNT - FLOWER_START) * 3;
@@ -65,7 +67,7 @@ impl Set {
     pub(super) fn understory(lib: &mut Library, folder: &Path, catalog: &Catalog) -> Result<Self> {
         let entries = &catalog.prototypes[..FLOWER_START];
         let models = read(folder, entries)?;
-        let masked = cooked::foliage_material(
+        let masked = cooked::renderer::foliage_material(
             catalog::UNDERSTORY.map(|name| lib.maps.images[name].snapshot().clone().into()),
         );
         let cutout = lib.materials.create_pbr(masked)?;

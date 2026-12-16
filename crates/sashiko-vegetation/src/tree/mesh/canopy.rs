@@ -1,6 +1,10 @@
 //! Fit one shared envelope from live, unsimplified shoots. All transfers are
 //! offline. A card never searches a neighbouring limb for its nearest surface.
-use crate::{Bud, LeafNormals, TreeSkeleton, Vec3, growth::radial};
+use crate::{
+    Vec3,
+    geometry::radial,
+    tree::{Bud, LeafNormals, TreeSkeleton},
+};
 
 #[derive(Default)]
 struct Bounds {

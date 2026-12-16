@@ -1,3 +1,11 @@
+use sashiko_vegetation::{
+    cooked::{
+        self, herb as herbs,
+        tree::{Catalog, PrototypeId},
+    },
+    herb::{self, HerbDesign, HerbKind},
+    tree,
+};
 use std::{fs, path::Path, process::Command};
 
 fn veg() -> Command {
@@ -85,7 +93,7 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
     assert_eq!(read("preset.json")["growth"]["seed"], 9);
     assert_eq!(read("preset.json")["species"]["leaf_normals"], "branch");
     let doc = read("tree.json");
-    assert_eq!(doc["generator"], sashiko_vegetation::GENERATOR_VERSION);
+    assert_eq!(doc["generator"], tree::GENERATOR_VERSION);
     let levels = doc["levels"].as_array().unwrap();
     assert_eq!(levels.len(), 3);
     for level in levels {
@@ -140,8 +148,27 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         }
     }
     let pack = out.join("game");
+    let design = out.join("grass.json");
+    let mut grass = HerbKind::Grass.design().unwrap();
+    grass.seed = 9999;
+    grass.spread = 0.8;
+    fs::write(&design, serde_json::to_vec(&grass).unwrap()).unwrap();
+    let failed = veg()
+        .args(["valley", "--herb-design"])
+        .arg(&design)
+        .arg("--out")
+        .arg(&pack)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success() && !pack.exists());
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        error.contains("grass") && error.contains("seed 42") && error.contains("5 m"),
+        "{error}"
+    );
+
     let design = out.join("fern.json");
-    let mut fern = sashiko_vegetation::HerbKind::Fern.design().unwrap();
+    let mut fern = HerbKind::Fern.design().unwrap();
     fern.shoots = 5;
     fern.seed = 99;
     fs::write(&design, serde_json::to_vec(&fern).unwrap()).unwrap();
@@ -166,7 +193,6 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         .output()
         .unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    use sashiko_vegetation::cooked::{self, Catalog, PrototypeId};
     let catalog: Catalog =
         serde_json::from_slice(&fs::read(pack.join("trees.json")).unwrap()).unwrap();
     // Exercise the actual consumer: it must accept every entry and its order.
@@ -176,7 +202,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         let shadow = fs::read(pack.join(format!("{key}-shadow.mesh"))).unwrap();
         let indices = u32::from_le_bytes(shadow[4..8].try_into().unwrap()) as usize;
         assert_eq!(indices, 3 * prototype.shadow_triangles);
-        assert!(indices <= 3 * sashiko_vegetation::SHADOW_TRIANGLES);
+        assert!(indices <= 3 * tree::SHADOW_TRIANGLES);
         let mut previous = u64::MAX;
         for lod in 0..3 {
             let mut triangles = 0;
@@ -191,7 +217,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                 assert!((3..=1_500_000).contains(&indices) && indices.is_multiple_of(3));
                 assert_eq!(
                     file.metadata().unwrap().len(),
-                    8 + vertices * sashiko_vegetation::cooked::STRIDE as u64 + indices * 4
+                    8 + vertices * cooked::STRIDE as u64 + indices * 4
                 );
                 if lod == 0 && part == "wood" {
                     // Check the cooked vertex positions, not the design. A
@@ -206,7 +232,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
                         .fold(0., f32::max);
                     if id.stand().is_some() {
                         assert!(
-                            (19.0..31.0).contains(&(top * cooked::STAND_SCALE)),
+                            (19.0..31.0).contains(&(top * cooked::tree::STAND_SCALE)),
                             "{key} {top}"
                         );
                     } else {
@@ -217,7 +243,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
             }
             assert!(triangles < previous);
             assert!(
-                triangles <= sashiko_vegetation::TRIANGLE_BUDGETS[lod] as u64,
+                triangles <= tree::TRIANGLE_BUDGETS[lod] as u64,
                 "{key}, level {lod}"
             );
             assert_eq!(prototype.triangles[lod] as u64, triangles);
@@ -235,20 +261,17 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
         }
     }
     let meshes =
-        cooked::COUNT * (sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len() + 1);
+        cooked::tree::COUNT * (tree::TRIANGLE_BUDGETS.len() * cooked::tree::PARTS.len() + 1);
     let images = species.len() * cooked::TreeMap::ALL.len();
-    use sashiko_vegetation::herb::catalog as herbs;
     let ground: herbs::Catalog =
         serde_json::from_slice(&fs::read(pack.join("herbs.json")).unwrap()).unwrap();
     ground.validate().unwrap();
     // Valley retains the edited shape and supplies the patch layout and seed.
-    fern.seed = herbs::SEED;
+    fern.seed = cooked::SEEDS[0];
     fern.patch = true;
-    let model =
-        sashiko_vegetation::build_herb_asset(&sashiko_vegetation::grow_herb(&fern).unwrap())
-            .unwrap();
-    let entry = &ground.prototypes[herbs::VARIANTS * fern.herb as usize];
-    assert_eq!(entry.sizes, herbs::Entry::new(&model, 0).sizes);
+    let model = herb::build_asset(&herb::grow(&fern).unwrap()).unwrap();
+    let entry = &ground.prototypes[cooked::VARIANTS * fern.herb as usize];
+    assert_eq!(entry.sizes, herbs::Entry::new(&model, 0).unwrap().sizes);
     assert_eq!(entry.radius, model.radius);
     let mut plant_meshes = 0;
     for plant in ground.prototypes {
@@ -291,7 +314,6 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
 
 #[test]
 fn herb_options_affect_the_saved_recipe_and_only_accept_supported_organs() {
-    use sashiko_vegetation::{HerbDesign, HerbKind};
     let out = temporary_dir();
     let result = veg()
         .args([

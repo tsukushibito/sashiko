@@ -4,7 +4,7 @@ use super::super::geometry;
 use super::{ManagedImage, Materials, Meshes, RenderObject, Result, WindowRenderer, upload};
 use crate::studio::Preview;
 use sashiko_renderer::material::{MaterialHandle, PbrParams};
-use sashiko_vegetation::{TRIANGLE_BUDGETS, cooked};
+use sashiko_vegetation::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -17,7 +17,7 @@ pub(super) struct Plant {
 
 fn parameters(images: &[ManagedImage]) -> [PbrParams; 2] {
     let [mut wood, mut leaves] =
-        cooked::materials(|map| images[map as usize].snapshot().clone().into());
+        cooked::renderer::tree_materials(|map| images[map as usize].snapshot().clone().into());
     // No sky probe in the isolated preview. Add fill independently of
     // the directional transmission response.
     wood.textures.emissive = wood.textures.base_color.clone();
@@ -62,7 +62,7 @@ impl Plant {
                     {
                         images.push(upload(renderer, map.description(), &bytes)?);
                     }
-                    let mut leaf = cooked::foliage_material(std::array::from_fn(|i| {
+                    let mut leaf = cooked::renderer::foliage_material(std::array::from_fn(|i| {
                         images[i].snapshot().clone().into()
                     }));
                     leaf.factors.emissive_nits = [0.38, 0.43, 0.37];

@@ -107,7 +107,7 @@ impl Decoded {
         r: RegionId,
         surface: Arc<Surface>,
         world_page: bool,
-        radii: &[f32; sashiko_vegetation::herb::catalog::COUNT],
+        radii: &[f32; sashiko_vegetation::cooked::herb::COUNT],
         terrain_meshlets: bool,
     ) -> Result<Self> {
         let i = (r.z * 5 + r.x) as usize;

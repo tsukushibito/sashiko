@@ -1,5 +1,9 @@
-use super::light::{Canopy, Light};
-use super::*;
+use super::{
+    Bud, Design, GrowthConfig, Habitat, Segment, Simulation, SpeciesPreset, StemForm, TreeSkeleton,
+    light::{Canopy, Light},
+    stand,
+};
+use crate::{Error, Vec3, geometry::radial, mix, unit};
 use std::f32::consts::TAU;
 
 // Growth alone mutates the axes. Published skeletons share the frozen data.
@@ -298,18 +302,6 @@ impl Season<'_> {
         });
         Ok(())
     }
-}
-
-/// Transport a radial basis about an axis, including vertical trunks.
-pub(crate) fn radial(axis: Vec3, angle: f32) -> Vec3 {
-    let reference = if axis.x().abs() < 0.95 {
-        Vec3::X
-    } else {
-        Vec3::Z
-    };
-    let v = axis.cross(reference).normalize_or_zero();
-    let u = v.cross(axis);
-    u * angle.cos() + v * angle.sin()
 }
 
 /// Pipe area and load are accumulated basipetally. Drop unsupported dead

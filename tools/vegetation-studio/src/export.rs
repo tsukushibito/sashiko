@@ -1,5 +1,9 @@
 use crate::{Result, texture::Maps};
-use sashiko_vegetation::*;
+use sashiko_vegetation::{
+    Mesh, cooked,
+    herb::{self, HerbAsset, HerbDesign},
+    tree::{Design, GENERATOR_VERSION, Preset, TreeAsset, build_asset_with_shadow, grow},
+};
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -30,7 +34,7 @@ fn json_file(path: &Path, value: &impl serde::Serialize) -> Result<()> {
 
 /// All three files describe a single independently importable static mesh.
 /// Extra streams stay in sidecars so strict glTF importers see standard attributes.
-pub fn gltf(out: &Path, d: &Design, asset: &VegetationAsset, maps: &Maps) -> Result<()> {
+pub fn gltf(out: &Path, d: &Design, asset: &TreeAsset, maps: &Maps) -> Result<()> {
     fs::create_dir_all(out)?;
     let textures = [
         "bark.png",
@@ -206,7 +210,7 @@ pub fn herb_gltf(
     json_file(
         &out.join("herb.json"),
         &json!({
-            "generator": herb::catalog::VERSION,
+            "generator": herb::GENERATOR_VERSION,
             "height_m":asset.height,"radius_m":asset.radius,"levels":levels,
             "shadow":shadow,"wind_format":WIND_FORMAT,"sway":d.herb.sway()
         }),
@@ -231,26 +235,26 @@ pub(crate) fn valley_mesh(path: &Path, mesh: &Mesh, scale: f32) -> Result<()> {
 /// Preserve catalog order even when multiple growth forms share a material.
 pub fn valley(materials: &Path, out: &Path) -> Result<()> {
     fs::create_dir_all(out)?;
-    let mut prototypes = Vec::with_capacity(cooked::COUNT);
+    let mut prototypes = Vec::with_capacity(cooked::tree::COUNT);
     let mut coverage = [[0.; 4]; Preset::ALL.len()];
     for preset in Preset::ALL {
         let maps = Maps::load(materials, &preset.design()?.species.material)?;
         coverage[preset as usize] = maps.shadow_coverage();
         maps.valley(out, preset.name())?;
     }
-    for id in cooked::PrototypeId::all() {
-        let (a, shadow) =
-            build_asset_with_shadow(&grow(&id.design()?)?, coverage[id.species() as usize])?;
+    for id in cooked::tree::PrototypeId::all() {
+        let tree = grow(&id.design()?)?;
+        let (a, shadow) = build_asset_with_shadow(&tree, coverage[id.species() as usize])?;
         let key = id.key();
         // Isolated ornamental trees retain their authored dimensions.
         // Stand trees retain both between-seed and between-site variation.
         let scale = if id.stand().is_some() {
-            cooked::STAND_SCALE.recip()
+            cooked::tree::STAND_SCALE.recip()
         } else {
             2.85 / a.height
         };
         for (lod, l) in a.lods.iter().enumerate() {
-            for (kind, mesh) in cooked::PARTS.into_iter().zip([&l.wood, &l.foliage]) {
+            for (kind, mesh) in cooked::tree::PARTS.into_iter().zip([&l.wood, &l.foliage]) {
                 if mesh.indices.is_empty() {
                     return Err(format!("empty {kind} in {key}").into());
                 }
@@ -261,15 +265,15 @@ pub fn valley(materials: &Path, out: &Path) -> Result<()> {
         let shadow_triangles = shadow.indices.len() / 3;
         valley_mesh(&out.join(format!("{key}-shadow.mesh")), &shadow, scale)?;
         println!("{key} {triangles:?} shadow {shadow_triangles}");
-        prototypes.push(cooked::CatalogEntry {
+        prototypes.push(cooked::tree::Entry {
             key,
-            seed: id.seed(),
+            seed: tree.config().seed,
             radius: a.collider.radius * scale,
             triangles,
             shadow_triangles,
         });
     }
-    let catalog = cooked::Catalog {
+    let catalog = cooked::tree::Catalog {
         version: GENERATOR_VERSION,
         prototypes,
     };

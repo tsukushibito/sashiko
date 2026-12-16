@@ -1,9 +1,11 @@
 //! A shoot is a spray of leaves and its stem, not an individual blade.
 //! Keep the masked footprint in UV space when trimming transparent corners.
-use super::{Canopy, Sweep, tangent_frame, wind};
+use super::{Canopy, STEM_V, Sweep, wind};
 use crate::{
-    Bud, Error, LeafNormals, Mesh, Segment, SpeciesPreset, TreeSkeleton, Vec3, Vertex,
-    growth::radial, unit,
+    Error, Mesh, Vec3, Vertex,
+    geometry::{radial, tangent_frame},
+    tree::{Bud, LeafNormals, Segment, SpeciesPreset, TreeSkeleton},
+    unit,
 };
 use std::f32::consts::TAU;
 
@@ -227,7 +229,7 @@ impl Spray {
             return Ok(());
         }
         let normal = self.right.cross(self.axis).normalize_or_zero();
-        let axis = self.axis * (self.length * crate::cooked::STEM_V);
+        let axis = self.axis * (self.length * STEM_V);
         let side = self.right * (self.length * (1.04 * area / 0.8).min(0.53));
         let base = self.anchor + axis * 0.18;
         let i = mesh.vertices.len() as u32;
@@ -274,7 +276,7 @@ impl Spray {
         let card = canopy.card(mode, source, probe(anchor + axis * (0.46 * length)), face);
         // Start the surface itself on the wood, at the opaque part of the
         // stem. Backing up a curved card by its gutter leaves a visible gap.
-        let height = length * crate::cooked::STEM_V;
+        let height = length * STEM_V;
         let u = (cell % 2) as f32 * 0.5;
         let v = (cell / 2) as f32 * 0.5;
         let narrow = if cell >= 2 { 0.41 } else { 0.5 };
@@ -291,17 +293,12 @@ impl Spray {
                 let position = center + t * (x * length * 1.04);
                 let mut wind = wind(position, tree_height, order);
                 wind[1] += (1. - wind[1]) * h;
-                let stem = axis
-                    + face
-                        * (4. * curve * (1. - 2. * h) + twist * x * 1.04 / crate::cooked::STEM_V);
+                let stem = axis + face * (4. * curve * (1. - 2. * h) + twist * x * 1.04 / STEM_V);
                 let normal = card.normal(probe(position), t.cross(stem).normalize_or_zero());
                 mesh.vertices.push(Vertex {
                     position,
                     normal,
-                    uv: [
-                        u + (0.5 + x) * 0.5,
-                        v + (1. - h) * crate::cooked::STEM_V * 0.5,
-                    ],
+                    uv: [u + (0.5 + x) * 0.5, v + (1. - h) * STEM_V * 0.5],
                     tangent: tangent_frame(normal, t, if card.reversed { 1. } else { -1. }),
                     wind,
                 });

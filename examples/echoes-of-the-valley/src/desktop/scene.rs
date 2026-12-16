@@ -28,6 +28,7 @@ use sashiko_renderer::{
         SceneAssets, SceneInput, StandardConfig,
     },
 };
+use sashiko_vegetation::cooked::{TreeMap, herb as herb_catalog};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -78,7 +79,7 @@ struct WorldAssets<'a> {
     worlds: [Option<&'a world::Landscape>; 2],
     peak: world::Population,
     trees: landscape::TreeSet,
-    herbs: sashiko_vegetation::herb::catalog::Catalog,
+    herbs: herb_catalog::Catalog,
     terrain_meshlets: bool,
 }
 
@@ -86,7 +87,7 @@ impl<'a> WorldAssets<'a> {
     fn new(
         worlds: [Option<&'a world::Landscape>; 2],
         terrain_meshlets: bool,
-        herbs: sashiko_vegetation::herb::catalog::Catalog,
+        herbs: herb_catalog::Catalog,
     ) -> Self {
         let peak = worlds
             .into_iter()
@@ -140,10 +141,7 @@ impl Maps {
             }
         }
         let virtual_terrain = worlds.iter().any(Option::is_some);
-        for (name, map) in sashiko_vegetation::herb::catalog::UNDERSTORY
-            .into_iter()
-            .zip(sashiko_vegetation::cooked::TreeMap::FOLIAGE)
-        {
+        for (name, map) in herb_catalog::UNDERSTORY.into_iter().zip(TreeMap::FOLIAGE) {
             raw.push((
                 name.to_owned(),
                 map.description(),

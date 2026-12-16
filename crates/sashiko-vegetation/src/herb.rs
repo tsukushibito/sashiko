@@ -1,16 +1,19 @@
 //! Deterministic herbaceous plants. All geometry is in metres, Y up.
 //! A design grows once. The same organs drive the mesh, atlas and shadow.
-pub mod catalog;
 mod growth;
 mod mesh;
 mod parameter;
 mod patch;
-pub use growth::{HerbSkeleton, grow_herb};
-pub use mesh::{HerbAsset, build_herb_asset};
+
+pub use growth::{HerbSkeleton, grow};
+pub use mesh::{HerbAsset, Projection, build_asset};
 pub use parameter::Parameter;
 
 use crate::{Error, Vec3};
 use serde::{Deserialize, Serialize};
+
+/// Bump when the same recipe produces a different asset.
+pub const GENERATOR_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

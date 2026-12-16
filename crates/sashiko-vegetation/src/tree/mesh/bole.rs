@@ -1,6 +1,12 @@
 //! Features on the exposed portion of a mature cedar. Use only retained
 //! rings, so a branch remnant always meets the trunk even on a coarse LOD.
-use super::{Error, Mesh, Segment, StemForm, Sweep, TAU, TreeSkeleton, Vec3, unit};
+use super::Sweep;
+use crate::{
+    Error, Mesh, Vec3,
+    tree::{Segment, StemForm, TreeSkeleton},
+    unit,
+};
+use std::f32::consts::TAU;
 
 pub(super) fn flare(form: StemForm, height: f32, angle: f32) -> f32 {
     if form != StemForm::Sugi || !(0.0..1.2).contains(&height) {

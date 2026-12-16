@@ -1,4 +1,4 @@
-use sashiko_vegetation::*;
+use sashiko_vegetation::{Error, Vec3, cooked, tree::*};
 
 fn design(index: usize) -> Design {
     Preset::ALL[index].design().unwrap()
@@ -103,7 +103,7 @@ fn stand_density_shortens_live_crowns_and_thins_the_bole() {
     for variant in 0..cooked::VARIANTS {
         let mut last_base = 0.;
         for stand in SugiStand::ALL {
-            let id = cooked::PrototypeId::cedar(stand, variant);
+            let id = cooked::tree::PrototypeId::cedar(stand, variant);
             let tree = grow(&id.design().unwrap()).unwrap();
             let parent = |s: &Segment| &tree.segments()[s.parent.unwrap()];
             let base = tree

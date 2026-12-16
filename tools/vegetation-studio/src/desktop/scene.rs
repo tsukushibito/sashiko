@@ -264,7 +264,7 @@ impl Scene {
         let s = 4. / e.orbit.meters;
         let wind = match e.shown().as_ref() {
             crate::studio::Preview::Herb(h) if e.wind && e.mode != Mode::Proxy => {
-                h.asset.kind.sway() * (2.22 * seconds).sin()
+                h.asset.kind().sway() * (2.22 * seconds).sin()
             }
             _ => 0.,
         };
