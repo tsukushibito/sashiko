@@ -142,6 +142,7 @@ fn check(config: RuntimeConfig, technique: pbr::Technique) -> Result<()> {
             depth_prepass: technique != pbr::Technique::Forward,
             batch_instances: true,
             front_to_back: true,
+            shadow_front_to_back: true,
             virtual_shadows: None,
             display: None,
             fxaa: false,

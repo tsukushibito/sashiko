@@ -30,7 +30,7 @@ pub use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Bump when the same document produces a different asset.
-pub const GENERATOR_VERSION: u32 = 5;
+pub const GENERATOR_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

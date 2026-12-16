@@ -12,7 +12,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 
 | 読みたいこと | 入口 |
 |---|---|
-| スギ・ケヤキ・アカマツを生成して編集する | [樹形スタジオと Rust API](guides/tooling.md#vegetation)・[成長モデルと谷への導入](design/open-world-action.md#vegetation)・[方式と描画負荷の比較](verification/current.md#vegetation) |
+| スギ・ケヤキ・アカマツを生成して編集する | [樹形スタジオと Rust API](guides/tooling.md#vegetation)・[成長モデルと谷への導入](design/open-world-action.md#vegetation)・[方式と描画負荷の比較](verification/current.md#vegetation)・[スギ林の影と負荷](verification/current.md#tree-shadow-cost) |
 | Namaqualand の屋外区画を歩いて植生 LOD を比較する | [準備・操作](guides/examples.md#namaqualand)・[UE5との影と性能の比較](verification/current.md#vsm-walk)・[太陽光の測光](verification/current.md#namaqualand-photometry)・[空の照明と明暗差](verification/current.md#namaqualand-sky-light)・[岩と地面の接地比較](verification/current.md#namaqualand-contact)・[ストリーミング](verification/current.md#namaqualand-residency) |
 | Bistro と Sponza を標準ビューアーで歩く、撮影する | [昼光シーンの再クックと起動](guides/examples.md#standard-daylight)・[4 視点の実機画像](verification/current.md#standard-daylight) |
 | 固定常駐、Mip 配信、仮想テクスチャを使い分ける | [設定とクック](design/asset-pipeline.md#virtual-textures)・[転送と同期](design/vulkan.md#vt-streaming)・[比較手順](guides/examples.md#vt-inspect)・[実機計測](verification/current.md#vt-evaluation) |

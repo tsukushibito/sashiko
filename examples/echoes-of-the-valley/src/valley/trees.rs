@@ -211,6 +211,7 @@ pub(super) fn sample_catalog() -> Catalog {
                 seed: id.seed(),
                 radius: 0.04,
                 triangles: [2; 3],
+                shadow_triangles: 1,
             })
             .collect(),
     }

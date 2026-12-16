@@ -683,6 +683,7 @@ impl DisplayScene {
                 sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
                     format,
                     false,
+                    None,
                     |name| shaders.read(name),
                 )?,
             );

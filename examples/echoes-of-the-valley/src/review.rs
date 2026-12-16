@@ -54,7 +54,7 @@ impl cli::Display for Valley {
             request,
             crate::desktop::review::Options {
                 vulkan: backend == "vulkan",
-                virtual_lod_bias: None,
+                ..Default::default()
             },
         )
         .map_err(|e| std::io::Error::other(e.to_string()))

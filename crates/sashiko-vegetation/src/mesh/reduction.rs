@@ -118,7 +118,7 @@ fn cost(tree: &TreeSkeleton, s: &Segment, lod: usize) -> usize {
     branch_cost(lod, s.order)
 }
 
-fn branch_cost(lod: usize, order: u8) -> usize {
+pub(super) fn branch_cost(lod: usize, order: u8) -> usize {
     let n = sides(lod, order) as usize;
     let base = if collar(lod, order) { 2 * n } else { 0 };
     let cap = if order == 0 { n } else { n - 2 };
@@ -192,7 +192,7 @@ fn split(tree: &TreeSkeleton, tips: &mut [usize], count: usize, out: &mut Vec<Cl
     out.push(Cluster::from_tips(tree, tips));
 }
 
-fn simplify(source: &TreeSkeleton, keep: &[bool], clusters: Vec<Cluster>) -> Plan {
+pub(super) fn simplify(source: &TreeSkeleton, keep: &[bool], clusters: Vec<Cluster>) -> Plan {
     let segments = &source.segments;
     let mut reduced = Vec::with_capacity(keep.iter().filter(|&&v| v).count());
     let mut retained = Vec::with_capacity(segments.len());

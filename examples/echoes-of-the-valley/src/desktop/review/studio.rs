@@ -42,7 +42,7 @@ impl Workbench {
             request,
             super::Options {
                 vulkan: self.desk.backend() == "vulkan",
-                virtual_lod_bias: None,
+                ..Default::default()
             },
             self.native.clone(),
             true,

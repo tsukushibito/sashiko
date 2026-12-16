@@ -266,6 +266,42 @@ mod tests {
     }
 
     #[test]
+    fn grouped_instances_keep_independent_ranges_and_skip_padded_commands() {
+        let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let vertices = graph.buffer("vertices", BufferDesc { size: 84 }).unwrap();
+        let indices = graph.buffer("indices", BufferDesc { size: 80 }).unwrap();
+        let counts = graph.buffer("counts", BufferDesc { size: 256 }).unwrap();
+        graph.upload_buffer("counts", counts, 0, &[0; 256]).unwrap();
+        assert!(IndexedInstanceBatch::grouped(2, 0).is_err());
+        assert!(IndexedInstanceBatch::grouped(usize::MAX, 32).is_err());
+        let mut batch = IndexedInstanceBatch::grouped(2, 32).unwrap();
+        let group = [template(11, 6), template(0, 3)];
+        batch.push_group(vertices, indices, &group, 10).unwrap();
+        for ranges in [
+            &[][..],
+            &[template(0, 3); 33][..],
+            &[template(0, 3), template(u32::MAX, 3)][..],
+        ] {
+            assert!(batch.push_group(vertices, indices, ranges, 2).is_err());
+        }
+        batch
+            .push_group(vertices, indices, &[template(1, 3)], 2)
+            .unwrap();
+        assert!(batch.push(vertices, indices, template(2, 3), 4).is_err());
+        let encoded = batch.encode(&mut graph, "encode", counts).unwrap();
+        let draws = encoded
+            .commands()
+            .map(|d| (d.command_count, d.command_offset, d.max_index_end))
+            .collect::<Vec<_>>();
+        assert_eq!(draws, [(2, 0, 17), (1, 32 * INDIRECT_COMMAND_BYTES, 4)]);
+        batch.clear();
+        batch.push(vertices, indices, template(0, 3), 1).unwrap();
+        let next = batch.encode(&mut graph, "encode one", counts).unwrap();
+        assert_eq!(next.commands().next().unwrap().command_offset, 0);
+    }
+
+    #[test]
     fn tables_validate_ranges_and_pad_the_encoding_to_complete_workgroups() {
         assert!(IndexedIndirectTable::new(&[]).is_err());
         for invalid in [template(0, 0), template(0, 4), template(u32::MAX, 3)] {

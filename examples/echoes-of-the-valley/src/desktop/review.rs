@@ -16,9 +16,11 @@ use sashiko_world_review::RenderRequest as Request;
 use serde_json::json;
 use std::{fs, io::BufWriter};
 
+#[derive(Default)]
 pub(crate) struct Options {
     pub vulkan: bool,
     pub virtual_lod_bias: Option<i8>,
+    pub shadows: super::shadows::ShadowOptions,
 }
 
 impl Options {
@@ -38,6 +40,7 @@ impl Options {
         Ok(Self {
             vulkan,
             virtual_lod_bias,
+            ..Default::default()
         })
     }
 }
@@ -451,6 +454,7 @@ impl Viewer {
         let Options {
             vulkan,
             virtual_lod_bias,
+            shadows,
         } = options;
         let mut base = Version::read(&request.base, assets)?;
         let mut candidate = request
@@ -523,6 +527,7 @@ impl Viewer {
             sashiko_renderer::pipeline::StandardConfig::new(output.extent),
             &super::resolution::Settings {
                 virtual_lod_bias,
+                shadows,
                 fxaa: true,
                 ..Default::default()
             },

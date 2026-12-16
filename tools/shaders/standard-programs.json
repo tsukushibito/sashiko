@@ -639,6 +639,28 @@
       "group": "virtual_shadow",
       "inline_cb7": true
     },
+    "virtual_shadow/cull_meshlets.comp": {
+      "source": "shadow/virtual/cull_casters.comp.hlsl",
+      "defines": ["VSM_MESHLETS=1"],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/meshlet_counts.comp": {
+      "source": "shadow/virtual/caster_counts.comp.hlsl",
+      "defines": ["VSM_MESHLETS=1"],
+      "group": "virtual_shadow"
+    },
+    "virtual_shadow/meshlet.vert": {
+      "source": "shadow/virtual/caster.vert.hlsl",
+      "defines": ["VSM_MESHLETS=1"],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
+    "virtual_shadow/meshlet_clipped.vert": {
+      "source": "shadow/virtual/caster.vert.hlsl",
+      "defines": ["VSM_MESHLETS=1", "VSM_CLIP_TILE=1"],
+      "group": "virtual_shadow",
+      "inline_cb7": true
+    },
     "virtual_shadow/caster.frag": {
       "source": "shadow/virtual/caster.frag.hlsl",
       "defines": [],

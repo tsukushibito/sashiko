@@ -175,6 +175,9 @@ pub struct StandardConfig {
     pub batch_instances: bool,
     /// Order visible opaque and masked meshes in front-to-back distance bands.
     pub front_to_back: bool,
+    /// Sort standard PBR sun casters in light-space bands, independently
+    /// of the camera prepass, visible geometry and shadow history.
+    pub shadow_front_to_back: bool,
     pub samples: SampleCount,
 }
 
@@ -198,6 +201,7 @@ impl StandardConfig {
             depth_prepass: true,
             batch_instances: true,
             front_to_back: true,
+            shadow_front_to_back: false,
             samples: SampleCount::X1,
         }
     }
@@ -231,6 +235,10 @@ pub struct StandardPipeline {
     timings: Option<StandardViewTimings>,
     front_to_back: bool,
     opaque_order: Vec<batching::OpaqueKey>,
+    sort_shadows: bool,
+    meshlet_shadows: bool,
+    shadow_order: Vec<batching::ShadowKey>,
+    shadow_draws: Vec<(pbr::Draw, [bool; pbr::CASCADE_COUNT])>,
     order: Vec<(f64, usize, [bool; pbr::CASCADE_COUNT])>,
     forward: ForwardDraws,
 }
@@ -267,6 +275,9 @@ impl StandardPipeline {
         }
         let batch_instances = config.batch_instances;
         let front_to_back = config.front_to_back;
+        let sort_shadows = config.shadow_front_to_back && config.shadows.is_some();
+        let sort_cascades = sort_shadows && shadow_programs.is_none();
+        let meshlet_shadows = shadow_programs.as_ref().is_some_and(|v| v.has_meshlets());
         let config = pbr::Config {
             shader_assets: config.shader_assets,
             extent: config.extent,
@@ -444,6 +455,10 @@ impl StandardPipeline {
             timings: None,
             front_to_back,
             opaque_order: Vec::with_capacity(if front_to_back { max } else { 0 }),
+            sort_shadows,
+            meshlet_shadows,
+            shadow_order: Vec::with_capacity(if sort_shadows { max } else { 0 }),
+            shadow_draws: Vec::with_capacity(if sort_cascades { max } else { 0 }),
             order: Vec::with_capacity(max),
             forward: ForwardDraws {
                 has_unlit: false,
@@ -592,6 +607,8 @@ impl StandardPipeline {
             casters.clear();
         }
         self.transforms.clear();
+        self.shadow_draws.clear();
+        self.shadow_order.clear();
         self.transform_indices.clear();
         self.order.clear();
         self.forward.opaque.clear();
@@ -628,6 +645,19 @@ impl StandardPipeline {
                     draw,
                     mesh,
                     materials.get(draw.material)?,
+                    (i, scene.map(|s| s.objects[i].mesh)),
+                    if this.meshlet_shadows && result.caster {
+                        scene.and_then(|s| {
+                            let object = &s.objects[i];
+                            if object.pose.is_none() && object.index_range.is_none() {
+                                s.meshes.shadow_meshlets(object.mesh)
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    },
                     result.camera,
                     result.bounds,
                     cascades,
@@ -703,6 +733,18 @@ impl StandardPipeline {
             let (_, source, cascades) = self.order[index];
             record(self, graph, source, cascades)?;
         }
+        // Classify and observe history in scene order, record camera and
+        // receiver draws in camera order, then batch only the sun casters.
+        if self.sort_shadows {
+            self.shadow_order.sort_unstable();
+            if self.virtual_shadows.is_none() {
+                for i in 0..self.shadow_order.len() {
+                    let slot = self.shadow_order[i].slot;
+                    let (command, cascades) = self.shadow_draws[slot];
+                    self.push_cascades(command, cascades)?;
+                }
+            }
+        }
         if self.batch_instances {
             let limit = self.limits.max_transforms;
             batching::merge(&mut self.opaque, &mut self.transforms, limit);
@@ -729,14 +771,18 @@ impl StandardPipeline {
             let (input, sun, bounds, settings) = view
                 .virtual_input
                 .ok_or_else(|| GraphError::invalid_input("missing virtual shadow view inputs"))?;
-            frame.sun_shadows = pbr::SunShadows::Virtual(state.append(
-                graph,
-                input,
-                sun,
-                bounds,
-                settings,
-                virtual_cache,
-            )?);
+            frame.sun_shadows = pbr::SunShadows::Virtual(
+                state.append(
+                    graph,
+                    input,
+                    sun,
+                    bounds,
+                    settings,
+                    virtual_cache,
+                    self.sort_shadows
+                        .then(|| self.shadow_order.iter().map(|k| k.slot)),
+                )?,
+            );
         } else if self.config.shadows.is_some() {
             frame.sun_shadows = pbr::SunShadows::Cascades(std::array::from_fn(|i| {
                 let casters = self.casters[i].as_slice();
@@ -799,6 +845,8 @@ impl StandardPipeline {
         draw: &Draw,
         mesh: Mesh,
         instance: &MaterialInstance,
+        source: (usize, Option<crate::mesh::MeshHandle>),
+        meshlets: Option<std::sync::Arc<[crate::mesh::ShadowMeshlet]>>,
         visible: bool,
         bounds: Option<Bounds>,
         cascades: [bool; pbr::CASCADE_COUNT],
@@ -818,15 +866,6 @@ impl StandardPipeline {
         let resolved = self.resolve(graph, defaults, draw.material, instance)?;
         let blend = instance.alpha_mode() == AlphaMode::Blend;
         if let Some(material) = resolved.pbr {
-            if !blend && let Some(state) = &mut self.virtual_shadows {
-                state.surface(
-                    mesh,
-                    draw.transform.unwrap_or(Transform::IDENTITY),
-                    self.materials[material],
-                    visible,
-                    draw.casts_shadow,
-                )?;
-            }
             let geometry = pbr::IndexedDraw {
                 vertices: mesh.vertices,
                 indices: mesh.indices,
@@ -880,12 +919,35 @@ impl StandardPipeline {
                     }
                     self.rect_casters.push(command);
                 }
-                for (i, enabled) in cascades.into_iter().enumerate() {
-                    if !enabled {
-                        continue;
-                    }
-                    self.check_caster_capacity(i)?;
-                    self.casters[i].push(command);
+                let slot = if let Some(state) = &mut self.virtual_shadows {
+                    let slot = state.surface(
+                        mesh,
+                        draw.transform.unwrap_or(Transform::IDENTITY),
+                        self.materials[material],
+                        visible,
+                        draw.casts_shadow,
+                        meshlets,
+                    )?;
+                    draw.casts_shadow.then_some(slot)
+                } else if self.sort_shadows && cascades.contains(&true) {
+                    let slot = self.shadow_draws.len();
+                    self.shadow_draws.push((command, cascades));
+                    Some(slot)
+                } else {
+                    self.push_cascades(command, cascades)?;
+                    None
+                };
+                if self.sort_shadows
+                    && let Some(slot) = slot
+                {
+                    self.shadow_order.push(batching::ShadowKey::new(
+                        view,
+                        bounds,
+                        draw,
+                        instance.alpha_mode() == AlphaMode::Mask,
+                        source,
+                        slot,
+                    ));
                 }
             }
             return Ok(());
@@ -974,6 +1036,20 @@ impl StandardPipeline {
 
         Ok(())
     }
+    fn push_cascades(
+        &mut self,
+        command: pbr::Draw,
+        cascades: [bool; pbr::CASCADE_COUNT],
+    ) -> Result<(), GraphError> {
+        for (i, enabled) in cascades.into_iter().enumerate() {
+            if enabled {
+                self.check_caster_capacity(i)?;
+                self.casters[i].push(command);
+            }
+        }
+        Ok(())
+    }
+
     fn check_caster_capacity(&self, cascade: usize) -> Result<(), GraphError> {
         let required = self.casters[cascade].len() + self.forward.shadow[cascade].len() + 1;
         if required > self.limits.max_shadow_casters {

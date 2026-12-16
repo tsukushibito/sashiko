@@ -33,6 +33,7 @@ mod resolution;
 #[cfg(feature = "review")]
 pub(crate) mod review;
 mod scene;
+mod shadows;
 #[cfg(feature = "capture")]
 mod stream_check;
 const VERTICAL_FOV: f32 = 58.;
@@ -564,6 +565,17 @@ pub fn run() -> Result<()> {
     if (has("--vsm") || has("--vsm-lod-bias")) && !has("--review-session") {
         return Err("--vsm requires --review-session".into());
     }
+    if has("--no-vsync") && !has("--review-timing") {
+        return Err("--no-vsync requires --review-timing".into());
+    }
+    if has("--review-timing")
+        && (!has("--review-session") || has("--gpu-profile") || has("--gpu-passes"))
+    {
+        return Err(
+            "--review-timing requires --review-session and excludes serialized GPU profiling"
+                .into(),
+        );
+    }
     let root = arg("--assets")
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name("valley"));
@@ -575,9 +587,20 @@ pub fn run() -> Result<()> {
         let bias = has("--vsm-lod-bias")
             .then(|| arg("--vsm-lod-bias").ok_or("missing --vsm-lod-bias value"))
             .transpose()?;
-        let options = review::Options::new(has("--vulkan"), has("--vsm"), bias.as_deref())?;
-        if has("--gpu-profile") || has("--gpu-passes") {
-            return review::benchmark::run(&root, request, options, has("--gpu-passes"));
+        let mut options = review::Options::new(has("--vulkan"), has("--vsm"), bias.as_deref())?;
+        options.shadows = shadows::ShadowOptions::parse(&args)?;
+        if has("--review-timing") || has("--gpu-profile") || has("--gpu-passes") {
+            use review::benchmark::Mode;
+            let mode = if has("--review-timing") {
+                Mode::Present {
+                    vsync: !has("--no-vsync"),
+                }
+            } else {
+                Mode::Gpu {
+                    detail: has("--gpu-passes"),
+                }
+            };
+            return review::benchmark::run(&root, request, options, mode);
         }
         return review::run(&root, request, options);
     }

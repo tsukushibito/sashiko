@@ -7,7 +7,7 @@ use crate::{
 use sashiko_renderer_core::graph::{Graph, GraphError};
 
 /// A nonempty triangle-list range starting at an index in the registered mesh.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MeshIndexRange {
     first: u32,
     count: u32,

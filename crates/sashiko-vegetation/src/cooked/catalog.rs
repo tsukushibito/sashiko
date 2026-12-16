@@ -1,5 +1,8 @@
 //! Stable, dense prototype order used by the cooker and game.
-use crate::{Design, Error, GENERATOR_VERSION, Habitat, Preset, SugiStand, TRIANGLE_BUDGETS};
+use crate::{
+    Design, Error, GENERATOR_VERSION, Habitat, Preset, SHADOW_TRIANGLES, SugiStand,
+    TRIANGLE_BUDGETS,
+};
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -85,6 +88,7 @@ pub struct CatalogEntry {
     pub seed: u64,
     pub radius: f32,
     pub triangles: [usize; TRIANGLE_BUDGETS.len()],
+    pub shadow_triangles: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -104,6 +108,7 @@ impl Catalog {
             if p.key != id.key()
                 || p.seed != id.seed()
                 || !(0.001..=0.35).contains(&p.radius)
+                || !(1..=SHADOW_TRIANGLES).contains(&p.shadow_triangles)
                 || p.triangles
                     .into_iter()
                     .zip(TRIANGLE_BUDGETS)
@@ -166,6 +171,7 @@ mod tests {
                 "parts": PARTS,
                 "stride": super::super::STRIDE,
                 "triangles": TRIANGLE_BUDGETS,
+                "shadow_triangles": SHADOW_TRIANGLES,
                 "maps": TreeMap::ALL.map(TreeMap::suffix)
             })
         );

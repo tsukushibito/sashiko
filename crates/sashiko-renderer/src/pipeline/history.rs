@@ -2,7 +2,7 @@ use super::{classification::Visibility, *};
 use crate::mesh::MeshHandle;
 use sashiko_renderer_core::graph::GraphCapacityKind;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Caster {
     mesh: MeshHandle,
     geometry_revision: u64,
@@ -10,8 +10,8 @@ struct Caster {
     index_range: Option<MeshIndexRange>,
     material: MaterialHandle,
     material_revision: u64,
-    transform: Transform,
-    tint: [f32; 4],
+    transform: InstanceKey,
+    tint: [u32; 4],
     coverage: Option<(sashiko_renderer_core::graph::ResourceKey, u64)>,
     external: bool,
 }
@@ -138,8 +138,8 @@ fn observe_caster(
         index_range: object.index_range,
         material: object.material,
         material_revision: input.materials.revision(object.material)?,
-        transform: object.transform,
-        tint: object.tint,
+        transform: object.transform.instance_key(),
+        tint: object.tint.map(f32::to_bits),
     })
 }
 
@@ -201,6 +201,7 @@ pub(super) struct CasterChanges {
     accepted: Vec<(Caster, Option<Bounds>)>,
     pending: Vec<(Caster, Option<Bounds>)>,
     changed: Vec<Option<Bounds>>,
+    unmatched: HashMap<Caster, (usize, Option<Bounds>)>,
 }
 impl CasterChanges {
     pub(super) fn new(casters: usize) -> Self {
@@ -208,6 +209,7 @@ impl CasterChanges {
             accepted: Vec::with_capacity(casters),
             pending: Vec::with_capacity(casters),
             changed: Vec::with_capacity(casters * 2),
+            unmatched: HashMap::with_capacity(casters),
         }
     }
     pub(super) fn observe(
@@ -217,7 +219,6 @@ impl CasterChanges {
         results: &[Visibility],
     ) -> Result<(), GraphError> {
         self.pending.clear();
-        self.changed.clear();
         for (object, result) in input.objects.iter().zip(results) {
             if !result.caster {
                 continue;
@@ -232,28 +233,126 @@ impl CasterChanges {
             self.pending
                 .push((observe_caster(graph, input, object)?, result.bounds));
         }
-        for i in 0..self.pending.len().max(self.accepted.len()) {
-            let old = self.accepted.get(i);
-            let new = self.pending.get(i);
-            if let (Some((a, _)), Some((b, _))) = (old, new)
-                && a == b
-                && !b.external
-            {
-                continue;
-            }
-            if let Some((_, b)) = old {
-                self.changed.push(*b);
-            }
-            if let Some((_, b)) = new {
-                self.changed.push(*b);
+        self.find_changes();
+        Ok(())
+    }
+
+    // Inserting one visible object must not dirty every following caster.
+    // Match exactly, including duplicates. A caster's geometry revision and
+    // instance determine its bound. Never use a hash alone to authorize reuse.
+    fn find_changes(&mut self) {
+        self.changed.clear();
+        self.unmatched.clear();
+        let same = |a: &Caster, b: &Caster| !a.external && a == b;
+        for (i, &(old, bounds)) in self.accepted.iter().enumerate() {
+            if old.external {
+                self.changed.push(bounds);
+            } else if !self.pending.get(i).is_some_and(|(new, _)| same(&old, new)) {
+                self.unmatched.entry(old).or_insert((0, bounds)).0 += 1;
             }
         }
-        Ok(())
+        for (i, &(new, bounds)) in self.pending.iter().enumerate() {
+            if self.accepted.get(i).is_some_and(|(old, _)| same(old, &new)) {
+                continue;
+            }
+            if let Some((count, _)) = self.unmatched.get_mut(&new)
+                && *count > 0
+            {
+                *count -= 1;
+            } else {
+                self.changed.push(bounds);
+            }
+        }
+        for &(count, bounds) in self.unmatched.values() {
+            self.changed.extend(std::iter::repeat_n(bounds, count));
+        }
     }
     pub(super) fn changed(&self) -> &[Option<Bounds>] {
         &self.changed
     }
     pub(super) fn accept(&mut self) {
         std::mem::swap(&mut self.accepted, &mut self.pending);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        material::PbrParams,
+        mesh::{MeshCapacity, MeshData, Meshes},
+        pbr::PbrVertex,
+    };
+    use sashiko_renderer_core::graph::GraphPool;
+
+    #[test]
+    fn partial_shadow_history_matches_duplicates_and_only_commits_accepted_changes()
+    -> PipelineResult<()> {
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 1,
+        })?;
+        let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
+        let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+        let mut materials = Materials::default();
+        let mat = materials.create_pbr(PbrParams::default())?;
+        let mut pool = GraphPool::new(Default::default(), 1)?;
+        let mut graph = pool.begin()?;
+        let object = RenderObject::new(mesh, mat);
+        let input = SceneInput::new(&meshes, &materials, &[]);
+        let a = observe_caster(&mut graph, input, &object)?;
+        let b = Caster {
+            geometry_revision: 2,
+            ..a
+        };
+        let c = Caster {
+            material_revision: 7,
+            ..a
+        };
+        let external = Caster {
+            external: true,
+            ..a
+        };
+        let x = Some(Bounds::new([-1.; 3], [1.; 3])?);
+        let y = Some(Bounds::new([2.; 3], [4.; 3])?);
+        let mut history = CasterChanges::new(5);
+        history.pending.extend([(a, x), (b, y), (a, x)]);
+        history.find_changes();
+        assert_eq!(history.changed().len(), 3);
+        history.accept();
+        history.pending.extend([(b, y), (a, x), (a, x)]);
+        history.find_changes();
+        assert!(history.changed().is_empty());
+        history.pending.remove(1);
+        history.find_changes();
+        assert!(matches!(history.changed(), [Some(bounds)] if bounds.min() == [-1.; 3]));
+        // This observation is abandoned. Both original copies of a remain live.
+        history.pending.clear();
+        history
+            .pending
+            .extend([(a, x), (a, x), (c, None), (external, y)]);
+        history.find_changes();
+        assert_eq!(history.changed().len(), 3);
+        assert!(history.changed().iter().any(Option::is_none));
+        assert_eq!(
+            history
+                .changed()
+                .iter()
+                .flatten()
+                .filter(|b| b.min() == [2.; 3])
+                .count(),
+            2
+        );
+        history.accept();
+        history.pending.clone_from(&history.accepted);
+        history.find_changes();
+        assert_eq!(history.changed().len(), 2);
+        assert!(
+            history
+                .changed()
+                .iter()
+                .all(|b| b.is_some_and(|b| b.min() == [2.; 3]))
+        );
+        Ok(())
     }
 }

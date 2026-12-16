@@ -75,10 +75,11 @@ struct WorldAssets<'a> {
     worlds: [Option<&'a world::Landscape>; 2],
     peak: world::Population,
     trees: landscape::TreeSet,
+    terrain_meshlets: bool,
 }
 
 impl<'a> WorldAssets<'a> {
-    fn new(worlds: [Option<&'a world::Landscape>; 2]) -> Self {
+    fn new(worlds: [Option<&'a world::Landscape>; 2], terrain_meshlets: bool) -> Self {
         let peak = worlds
             .into_iter()
             .flatten()
@@ -94,6 +95,7 @@ impl<'a> WorldAssets<'a> {
             worlds,
             peak,
             trees,
+            terrain_meshlets: terrain_meshlets && worlds[0].is_some(),
         }
     }
 }
@@ -218,7 +220,7 @@ impl Maps {
         if renderer
             .replace_asset_reservations(
                 "valley maps",
-                &stream::buffers(plan.peak, virtual_terrain),
+                &stream::buffers(plan, virtual_terrain),
                 &descs,
                 &[s.base_color, s.normal, s.orm, s.emissive],
             )?
@@ -429,7 +431,10 @@ impl View {
             .filter(|v| Some(*v) != layout.landscape.as_deref());
         #[cfg(not(feature = "review"))]
         let second = None;
-        let plan = WorldAssets::new([layout.landscape.as_deref(), second]);
+        let plan = WorldAssets::new(
+            [layout.landscape.as_deref(), second],
+            reconstruction.shadows.terrain_meshlets(),
+        );
         let instances = landscape::instances(plan.peak)?;
         let shaders = folder.join("shaders");
         let read = |n: &str| {
@@ -471,11 +476,13 @@ impl View {
                 sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
                     format,
                     false,
+                    reconstruction.shadows.meshlet_options(),
                     |name| -> Result<_> { Ok(read(name)?) },
                 )?,
             );
         }
         config.shadows = Some(shadow_settings);
+        config.shadow_front_to_back = reconstruction.shadows.sort;
         config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let canvas = FrameCanvas::import(
@@ -609,7 +616,13 @@ impl View {
             maps,
         };
         let mut prepared = Vec::new();
-        let (landscape, palette) = landscape::generate(&mut lib, folder, layout, &plan.trees)?;
+        let (landscape, palette) = landscape::generate(
+            &mut lib,
+            folder,
+            layout,
+            &plan.trees,
+            reconstruction.shadows,
+        )?;
         let water = lib.river(layout)?;
         prepared.extend(water);
         #[cfg(feature = "review")]
@@ -641,7 +654,7 @@ impl View {
         } else {
             None
         };
-        let cover = stream::Cover::open(&mut lib, folder, &palette, plan.peak)?;
+        let cover = stream::Cover::open(&mut lib, folder, &palette, &plan)?;
         palette.prepare(&mut prepared);
         let actors = traveller
             .map(|mesh| actors::Cast::new(&mut lib, &mut prepared, mesh))

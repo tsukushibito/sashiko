@@ -25,6 +25,9 @@ mod compact_lightmaps;
 #[path = "pbr_gpu/mixed.rs"]
 mod mixed;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "pbr_gpu/shadow_meshlets.rs"]
+mod shadow_meshlets;
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[path = "pbr_gpu/vt_feedback.rs"]
 mod vt_feedback;
 mod cpu {

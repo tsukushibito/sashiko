@@ -20,13 +20,13 @@ pub(crate) struct Cell {
 impl Cell {
     fn add(&mut self, prop: Prop) {
         self.props += 1;
-        let (parts, levels) = match prop {
-            Prop::Tree | Prop::Fir => (2, 2),
-            Prop::Boulder => (1, 2),
-            Prop::Bush => (3, 1),
-            Prop::Fern => (1, 1),
+        self.draws += match prop {
+            // Two visible LODs with bark and leaves, plus one shadow-only mesh.
+            Prop::Tree | Prop::Fir => 2 * 2 + 1,
+            Prop::Boulder => 2,
+            Prop::Bush => 3,
+            Prop::Fern => 1,
         };
-        self.draws += parts * levels;
         self.colliders += usize::from(prop.collides());
     }
 

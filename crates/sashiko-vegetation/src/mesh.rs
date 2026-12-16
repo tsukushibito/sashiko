@@ -6,9 +6,11 @@ pub use builder::TreeBuilder;
 mod canopy;
 mod cards;
 mod reduction;
+mod shadow;
 use crate::{growth::radial, *};
 use canopy::Canopy;
 use reduction::{Plan, Topology};
+pub use shadow::{SHADOW_TRIANGLES, build_asset_with_shadow};
 use std::{f32::consts::TAU, sync::Arc};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -156,13 +158,27 @@ fn build_level(
     lod: usize,
     height: f32,
 ) -> Result<PreparedLevel, Error> {
+    let (wood, sprays) = sweep_level(source, topology.fit(source, lod)?, lod, height)?;
+    Ok(PreparedLevel {
+        sections: sprays.iter().map(cards::Spray::sections).sum(),
+        wood: Arc::new(wood),
+        sprays,
+    })
+}
+
+fn sweep_level(
+    source: &TreeSkeleton,
+    plan: Plan,
+    lod: usize,
+    height: f32,
+) -> Result<(Mesh, Vec<cards::Spray>), Error> {
     let mut wood = Mesh::default();
     let Plan {
         tree,
         retained,
         child,
         clusters,
-    } = topology.fit(source, lod)?;
+    } = plan;
     let segments = &tree.segments;
     let mut rings = vec![None; segments.len()];
     let path = Sweep {
@@ -182,11 +198,7 @@ fn build_level(
     for c in clusters {
         path.leaves(&mut wood, &mut sprays, &segments[retained[c.source]], c)?;
     }
-    Ok(PreparedLevel {
-        sections: sprays.iter().map(cards::Spray::sections).sum(),
-        wood: Arc::new(wood),
-        sprays,
-    })
+    Ok((wood, sprays))
 }
 
 fn wind(p: Vec3, height: f32, order: u8) -> [f32; 2] {

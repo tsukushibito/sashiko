@@ -1,0 +1,171 @@
+//! Exercise the grouped indirect ABI with actual shadow receivers on both backends.
+use sashiko_renderer::{
+    material::{Materials, PbrParams},
+    mesh::{MeshCapacity, MeshData, Meshes, ShadowPartition},
+    passes::{
+        pbr::PbrShaderAssets,
+        virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
+    },
+    pbr,
+    pipeline::{
+        CameraGroup, CameraView, GeometryPrograms, PipelineResult, RenderObject, RendererSetup,
+        SceneAssets, SceneInput, StandardConfig, ViewId,
+    },
+    unlit_forward::IDENTITY,
+};
+use sashiko_renderer_core::{graph::ImageDesc, runtime::RuntimeConfig};
+use std::{path::Path, time::Duration};
+
+fn check(api: RuntimeConfig) -> PipelineResult<()> {
+    let view = CameraView {
+        id: ViewId(0),
+        extent: [64, 32],
+        camera: pbr::ViewInput::new(
+            IDENTITY,
+            [0., 0., -1.],
+            [0., 0., 1.],
+            [1., 2.],
+            pbr::Projection::Orthographic,
+        )?,
+    };
+    let quad = |x0, x1, y0, y1, z| {
+        [[x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z]]
+            .map(|p| pbr::PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., -1.], [0.; 2]).unwrap())
+    };
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 3,
+        retired_mesh_versions: 0,
+    })?;
+    let face = [0, 1, 2, 0, 2, 3];
+    let receiver = meshes.create(MeshData::pbr(&quad(-1., 1., -1., 1., 0.8), &face)?)?;
+    // 32 thin strips in reverse depth order and a separate last group
+    // covering the opposite half. Different page sets catch a mismatch
+    // between draw order, instance counts and SV_VertexID.
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut labels = Vec::new();
+    for i in 0..33 {
+        vertices.extend(if i == 32 {
+            quad(-0.85, -0.3, -0.45, 0.45, 0.2)
+        } else {
+            let y = (i as f32 - 16.) * 0.05;
+            quad(0.25, 0.75, y, y + 0.05, 0.6 - 0.01 * i as f32)
+        });
+        indices.extend(face.map(|index| index + 4 * i));
+        labels.extend([i, i]);
+    }
+    let whole = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
+    let grouped = meshes.create(MeshData::pbr_with_shadow_meshlets(
+        &vertices,
+        &indices,
+        ShadowPartition::Labels(&labels),
+    )?)?;
+    let mut materials = Materials::default();
+    let mut params = PbrParams::color([1.; 4]);
+    params.factors.double_sided = true;
+    let matte = materials.create_pbr(params)?;
+    let mut objects = [receiver, whole, grouped, grouped].map(|id| RenderObject::new(id, matte));
+    objects[0].casts_shadow = false;
+    for caster in &mut objects[1..] {
+        caster.camera_visible = false;
+    }
+    // A second instance should consume no extra groups. Its left quad
+    // fills the gap in the middle, exposing any missing fallback draw.
+    objects[3].transform =
+        pbr::Transform::new([[0.25, 0., 0., 0.15], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
+    let format = api.shader_format();
+    let mut config = StandardConfig::new(view.extent)
+        .with_shader_assets(PbrShaderAssets::from_directory(format, &root));
+    config.shadows = Some(pbr::ShadowSettings {
+        distance: 2.,
+        ..Default::default()
+    });
+    config.shadow_front_to_back = true;
+    config.virtual_shadows = Some(VirtualShadowPrograms::import(
+        format,
+        false,
+        Some(MeshletOptions {
+            max_groups: 2,
+            cull: true,
+            sort: true,
+        }),
+        |name| -> PipelineResult<_> {
+            Ok(std::fs::read(
+                root.join(format.asset_directory())
+                    .join(format!("{name}.{}", format.extension())),
+            )?)
+        },
+    )?);
+    let setup = RendererSetup::new(CameraGroup::standard(
+        view,
+        GeometryPrograms::Forward,
+        config,
+    ));
+    let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
+    plan.reserve_readback("lighting", ImageDesc::rgba16_float(64, 32))?;
+    let mut renderer = plan.build(api)?;
+    let mut draw = |active: &[usize]| -> PipelineResult<_> {
+        for (i, caster) in objects.iter_mut().enumerate().skip(1) {
+            caster.casts_shadow = active.contains(&i);
+        }
+        let input = SceneInput::new(&meshes, &materials, &objects)
+            .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)
+            .with_sun(pbr::Sun::from_lux(
+                [0., 0., -1.],
+                [1.; 3],
+                std::f32::consts::PI,
+            )?);
+        let mut frame = renderer.begin_frame()?;
+        let bound = frame.bind_for_view(view.id, input)?;
+        let color = frame.draw_view(bound, &view)?.color;
+        let read = frame.graph().readback_image("lighting", color)?;
+        let id = frame.submit()?.id();
+        let mut data = vec![0; 64 * 32 * 8];
+        renderer
+            .runtime()
+            .wait_for_frame(id, Duration::from_secs(30))?
+            .ok_or("shadow readback timed out")?
+            .readback_into(read, &mut data)?;
+        Ok(data)
+    };
+    let lit = draw(&[])?;
+    let ordinary = draw(&[1])?;
+    let split = draw(&[2])?;
+    let reference = draw(&[1, 3])?;
+    let overflow = draw(&[2, 3])?;
+    let restored = draw(&[])?;
+    let pixel = |rgb: &[u8], x: usize| {
+        let i = (16 * 64 + x) * 8;
+        half::f16::from_le_bytes([rgb[i], rgb[i + 1]]).to_f32()
+    };
+    for x in [14, 48] {
+        assert!(
+            pixel(&ordinary, x) < pixel(&lit, x) * 0.5,
+            "missing shadow at {x}"
+        );
+    }
+    assert_eq!(pixel(&ordinary, 32), pixel(&lit, 32));
+    assert!(pixel(&reference, 32) < pixel(&lit, 32) * 0.5);
+    assert!(split == ordinary, "meshlet page coverage changed the image");
+    assert!(overflow == reference, "missing whole-mesh fallback");
+    assert!(restored == lit, "stale shadow after removing the caster");
+    let mut runtime = renderer.into_runtime()?;
+    meshes.release_gpu(&mut runtime)?;
+    materials.clear(&mut runtime)?;
+    super::runtime::check_validation(runtime)
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires a Vulkan GPU with multiDrawIndirect"]
+fn vulkan_shadow_meshlets() -> PipelineResult<()> {
+    check(RuntimeConfig::Vulkan(Default::default()))
+}
+
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires a D3D12 GPU"]
+fn d3d12_shadow_meshlets() -> PipelineResult<()> {
+    check(RuntimeConfig::D3D12(Default::default()))
+}

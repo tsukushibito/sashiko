@@ -59,12 +59,12 @@ impl Palette {
             .into_iter()
             .flatten()
             .chain(self.bushes)
-            .chain(
-                self.forest
-                    .iter()
+            .chain(self.forest.iter().flatten().flat_map(|p| {
+                p.levels
+                    .into_iter()
                     .flatten()
-                    .flat_map(|p| p.levels.into_iter().flatten()),
-            )
+                    .chain(p.shadow.map(|s| s.piece))
+            }))
             .chain([self.rock, self.ridge, self.fern])
         {
             v.push(piece.object(Transform::IDENTITY))
@@ -85,7 +85,16 @@ impl Palette {
         let t = pose(layout.position(item), item.size(), item.yaw());
         let parts: &[Piece] = match item.prop {
             Prop::Tree => &self.quiver.levels[0],
-            Prop::Fir => &self.prototype(trees::AUTHORED_FIR).levels[0],
+            Prop::Fir => {
+                self.prototype(trees::AUTHORED_FIR).emit(
+                    t,
+                    sashiko_renderer::model::LodSelection::FINEST,
+                    255,
+                    true,
+                    v,
+                );
+                return;
+            }
             Prop::Boulder => std::slice::from_ref(&self.rock),
             Prop::Bush => &self.bushes,
             Prop::Fern => std::slice::from_ref(&self.fern),
@@ -139,7 +148,14 @@ pub(super) fn flowers(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<F
 #[derive(Clone, Copy)]
 pub(super) struct Prototype {
     pub(super) levels: [[Piece; 2]; 3],
+    pub(super) shadow: Option<TreeShadow>,
     pub(super) radius: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TreeShadow {
+    pub(super) piece: Piece,
+    pub(super) first_lod: usize,
 }
 
 impl Prototype {
@@ -148,18 +164,22 @@ impl Prototype {
         folder: &Path,
         key: &str,
         parts: [(&str, MaterialHandle); 2],
-        read: impl Fn(&Path, &str) -> Result<(MeshData, f32)>,
+        read: impl Fn(&Path, &str, usize) -> Result<(MeshData, f32)>,
     ) -> Result<Self> {
         let mut radius = 0f32;
         let mut piece = |n: usize, (part, mat): (&str, MaterialHandle)| {
-            let (mesh, reach) = read(folder, &format!("{key}-{n}-{part}"))?;
+            let (mesh, reach) = read(folder, &format!("{key}-{n}-{part}"), n)?;
             radius = radius.max(reach);
             lib.shape(mesh, mat)
         };
         let mut level =
             |n| -> Result<[Piece; 2]> { Ok([piece(n, parts[0])?, piece(n, parts[1])?]) };
         let levels = [level(0)?, level(1)?, level(2)?];
-        Ok(Self { levels, radius })
+        Ok(Self {
+            levels,
+            radius,
+            shadow: None,
+        })
     }
 }
 
@@ -184,8 +204,9 @@ impl TreeSet {
     }
 
     pub(super) fn mesh_count(&self) -> usize {
-        // The scanned quiver tree has the same part and LOD counts.
-        (self.ids().count() + 1) * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len()
+        // Reserve a separate caster only for procedural trees.
+        let count = self.ids().count();
+        (count + 1) * sashiko_vegetation::TRIANGLE_BUDGETS.len() * cooked::PARTS.len() + count
     }
 
     fn species(&self) -> impl Iterator<Item = Preset> {
@@ -200,8 +221,20 @@ impl TreeSet {
         })
     }
 
-    fn load(&self, lib: &mut Library, folder: &Path) -> Result<[Option<Prototype>; cooked::COUNT]> {
+    fn load(
+        &self,
+        lib: &mut Library,
+        folder: &Path,
+        options: super::super::shadows::ShadowOptions,
+    ) -> Result<[Option<Prototype>; cooked::COUNT]> {
         let mut models = [None; cooked::COUNT];
+        let caster = if let Some(level) = options.tree_proxy_from {
+            let mut opaque = PbrParams::color([1.; 4]);
+            opaque.factors.double_sided = true;
+            Some((lib.materials.create_pbr(opaque)?, level))
+        } else {
+            None
+        };
         for species in self.species() {
             let [wood, leaves] = cooked::materials(|kind| {
                 lib.maps.images[&kind.name(species.name())]
@@ -229,8 +262,25 @@ impl TreeSet {
                     }
                 };
                 let parts = [(cooked::PARTS[0], trunk), (cooked::PARTS[1], foliage)];
-                models[id.index()] =
-                    Some(Prototype::load(lib, folder, &id.key(), parts, tree_model)?);
+                let key = id.key();
+                let mut tree = Prototype::load(lib, folder, &key, parts, |path, name, lod| {
+                    tree_model(
+                        path,
+                        name,
+                        options.tree_meshlets()
+                            && options.tree_proxy_from.is_none_or(|first| lod < first),
+                    )
+                })?;
+                if let Some((mat, first_lod)) = caster {
+                    let (mesh, reach) =
+                        tree_model(folder, &format!("{key}-shadow"), options.tree_meshlets())?;
+                    tree.radius = tree.radius.max(reach);
+                    tree.shadow = Some(TreeShadow {
+                        piece: lib.shape(mesh, mat)?,
+                        first_lod,
+                    });
+                }
+                models[id.index()] = Some(tree);
             }
         }
         #[cfg(feature = "capture")]
@@ -249,6 +299,7 @@ pub(super) fn generate(
     folder: &Path,
     layout: &Layout,
     trees: &TreeSet,
+    options: super::super::shadows::ShadowOptions,
 ) -> Result<(Vec<Placement>, Palette)> {
     let sand = if let Some(scene) = &layout.landscape {
         lib.terrain(scene, None)?
@@ -276,8 +327,10 @@ pub(super) fn generate(
         ("trunk", lib.paint("trunk", [1.; 3], 0.)?),
         ("crown", lib.paint("crown", [1.; 3], 0.)?),
     ];
-    let quiver = Prototype::load(lib, folder, "quiver", parts, quiver_model)?;
-    let forest = trees.load(lib, folder)?;
+    let quiver = Prototype::load(lib, folder, "quiver", parts, |path, name, _| {
+        quiver_model(path, name)
+    })?;
+    let forest = trees.load(lib, folder, options)?;
     // The editor always keeps the cedar atlas resident. The ground layer
     // can share its cutout, lighting and mip coverage at no texture cost.
     let cedar = forest[trees::AUTHORED_FIR.index()].as_ref().unwrap();
@@ -437,12 +490,12 @@ mod tests {
     #[test]
     fn texture_and_mesh_reservations_follow_the_same_union() {
         let empty = TreeSet::new(std::iter::empty());
-        assert_eq!(empty.mesh_count(), 12);
+        assert_eq!(empty.mesh_count(), 13);
         assert_eq!(empty.textures().count(), 5);
         let edge = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Edge, 1);
         let forest = PrototypeId::new(Preset::Keyaki, sashiko_vegetation::Habitat::Forest, 2);
         let set = TreeSet::new([edge, edge, forest, trees::AUTHORED_FIR].into_iter());
-        assert_eq!(set.mesh_count(), 24);
+        assert_eq!(set.mesh_count(), 27);
         let names: BTreeMap<_, _> = set.textures().collect();
         assert_eq!(names.len(), 10);
         assert!(names["sugi-twigs"] && names["keyaki-bark"]);

@@ -1,7 +1,7 @@
 use crate::valley::{self, Layout, Surface};
 use sashiko::math::Vec3;
 use sashiko_renderer::{
-    mesh::MeshData,
+    mesh::{MeshData, ShadowPartition},
     pbr::{PbrVertex, Transform},
     pipeline::PipelineResult as Result,
 };
@@ -141,7 +141,20 @@ fn parent_height(points: &[Vec3], index: usize) -> f32 {
     (points[index - d].y() + points[index + d].y()) * 0.5
 }
 
-pub fn plane(surface: &Surface) -> Result<(MeshData, Option<MeshData>)> {
+// Fixed-size region upload classes. Partition the 50 x 50 cells into
+// 8 x 8 blocks of at most 7 x 7 quads (64 vertices and 98 triangles).
+// Both streams together still fit the two ordinary soil/cliff allocations.
+const GRID_BLOCKS: usize = 8;
+pub(super) const SHADOW_GRID_SIZE: [usize; 2] = [GRID_BLOCKS * GRID_BLOCKS * 64, 15000 * 2];
+
+fn grid_label(triangle: &[u32; 3]) -> u32 {
+    let x = triangle.iter().map(|i| i % 51).min().unwrap();
+    let z = triangle.iter().map(|i| i / 51).min().unwrap();
+    let blocks = GRID_BLOCKS as u32;
+    x * blocks / 50 + (z * blocks / 50) * blocks
+}
+
+pub fn plane(surface: &Surface, terrain_meshlets: bool) -> Result<(MeshData, Option<MeshData>)> {
     let grid = &surface.grid;
     let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
@@ -151,10 +164,19 @@ pub fn plane(surface: &Surface) -> Result<(MeshData, Option<MeshData>)> {
         .map(|(i, &p)| terrain_sample(p, ground, [parent_height(grid.vertices(), i), 0.2]))
         .collect();
     if surface.layout.landscape.is_some() {
-        return Ok((
-            MeshData::pbr(&vertices, grid.triangles().as_flattened())?,
-            None,
-        ));
+        let triangles = grid.triangles();
+        let indices = triangles.as_flattened();
+        let land = if terrain_meshlets {
+            let labels: Vec<_> = triangles.iter().map(grid_label).collect();
+            MeshData::pbr_with_shadow_meshlets(
+                &vertices,
+                indices,
+                ShadowPartition::Labels(&labels),
+            )?
+        } else {
+            MeshData::pbr(&vertices, indices)?
+        };
+        return Ok((land, None));
     }
     // Partition the actual collider triangles. Both materials share positions and normals.
     let mut soil = Vec::new();
@@ -437,11 +459,11 @@ pub fn ring() -> Result<MeshData> {
 }
 pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
-    decode_mesh(&raw, None, generic_vertex)
+    decode_mesh(&raw, None, generic_vertex, false)
 }
 
-pub fn tree_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
-    measured_model(folder, name, |bytes| {
+pub fn tree_model(folder: &Path, name: &str, meshlets: bool) -> Result<(MeshData, f32)> {
+    measured_model(folder, name, meshlets, |bytes| {
         let v = sashiko_vegetation::cooked::decode(bytes)?;
         Ok(PbrVertex::new(
             v.position.into(),
@@ -453,24 +475,30 @@ pub fn tree_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
 }
 
 pub fn quiver_model(folder: &Path, name: &str) -> Result<(MeshData, f32)> {
-    measured_model(folder, name, generic_vertex)
+    measured_model(folder, name, false, generic_vertex)
 }
 
 fn measured_model<const STRIDE: usize>(
     folder: &Path,
     name: &str,
+    meshlets: bool,
     decode: impl Fn(&[u8; STRIDE]) -> Result<PbrVertex>,
 ) -> Result<(MeshData, f32)> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
     // Bound all levels about the root, including the full extent of the
     // leaf cards. Rotation about the trunk does not change this radius.
     let mut squared = 0f32;
-    let mesh = decode_mesh(&raw, None, |bytes| {
-        let vertex = decode(bytes)?;
-        let p = Vec3::from_array(vertex.position());
-        squared = squared.max(p.dot(p));
-        Ok(vertex)
-    })?;
+    let mesh = decode_mesh(
+        &raw,
+        None,
+        |bytes| {
+            let vertex = decode(bytes)?;
+            let p = Vec3::from_array(vertex.position());
+            squared = squared.max(p.dot(p));
+            Ok(vertex)
+        },
+        meshlets,
+    )?;
     Ok((mesh, squared.sqrt()))
 }
 
@@ -483,7 +511,7 @@ pub fn bounded_model(folder: &Path, name: &str, v: usize, i: usize) -> Result<Me
     }
     let mut raw = vec![0; size];
     file.read_exact(&mut raw)?;
-    decode_mesh(&raw, Some((v, i)), generic_vertex)
+    decode_mesh(&raw, Some((v, i)), generic_vertex, false)
 }
 fn generic_vertex(bytes: &[u8; 32]) -> Result<PbrVertex> {
     let words = bytes.as_chunks::<4>().0;
@@ -500,6 +528,7 @@ fn decode_mesh<const STRIDE: usize>(
     raw: &[u8],
     expected: Option<(usize, usize)>,
     decode: impl FnMut(&[u8; STRIDE]) -> Result<PbrVertex>,
+    meshlets: bool,
 ) -> Result<MeshData> {
     if raw.len() < 8 {
         return Err("mesh header".into());
@@ -528,12 +557,35 @@ fn decode_mesh<const STRIDE: usize>(
         .copied()
         .map(u32::from_le_bytes)
         .collect::<Vec<_>>();
-    Ok(MeshData::pbr(&v, &idx)?)
+    Ok(if meshlets {
+        MeshData::pbr_with_shadow_meshlets(&v, &idx, ShadowPartition::Spatial)?
+    } else {
+        MeshData::pbr(&v, &idx)?
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ground_partitions_fit_the_fixed_streaming_classes() {
+        let mut groups = std::collections::BTreeMap::<u32, std::collections::BTreeSet<u32>>::new();
+        for z in 0..50 {
+            for x in 0..50 {
+                let a = z * 51 + x;
+                let tri = [a, a + 51, a + 1];
+                let label = grid_label(&tri);
+                assert_eq!(grid_label(&[a + 51, a + 52, a + 1]), label);
+                groups
+                    .entry(label)
+                    .or_default()
+                    .extend([a, a + 1, a + 51, a + 52]);
+            }
+        }
+        assert!(groups.values().all(|g| g.len() <= 64));
+        assert_eq!(groups.len() * 64, SHADOW_GRID_SIZE[0]);
+    }
+
     #[test]
     fn morph_preserves_shared_boundary_and_matches_parent_diagonal() {
         let points: Vec<_> = (0..51 * 51)

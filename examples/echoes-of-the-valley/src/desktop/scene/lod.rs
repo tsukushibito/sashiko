@@ -62,7 +62,7 @@ impl Instance {
                     },
                     None => true,
                 };
-                self.emit(&tree.levels, lod, coverage, casts_shadow, visible);
+                tree.emit(self.transform, lod, coverage, casts_shadow, visible);
             }
             Prop::Boulder if prop.size.x() < 5. => {
                 let lod = LodSelection::select(
@@ -72,19 +72,23 @@ impl Instance {
                     depth,
                     view.tolerance,
                 );
-                self.emit(
+                emit(
+                    self.transform,
                     &[[palette.rock], [palette.ridge]],
                     lod,
                     fade(distance, 174. * view.scale),
                     true,
+                    None,
                     visible,
                 );
             }
-            Prop::Boulder => self.emit(
+            Prop::Boulder => emit(
+                self.transform,
                 &[[palette.ridge]],
                 LodSelection::FINEST,
                 fade(distance, 410. * view.scale),
                 true,
+                None,
                 visible,
             ),
             Prop::Bush | Prop::Fern => {
@@ -98,23 +102,57 @@ impl Instance {
             }
         }
     }
+}
 
-    fn emit<const PARTS: usize>(
+impl landscape::Prototype {
+    pub(super) fn emit(
         &self,
-        levels: &[[Piece; PARTS]],
+        transform: Transform,
         lod: LodSelection,
         coverage: u8,
         casts_shadow: bool,
         visible: &mut Vec<RenderObject>,
     ) {
-        for layer in lod.layers(coverage) {
-            let transform = layer.transform(self.transform);
-            for part in levels[layer.level] {
-                let mut object = part.object(transform);
-                object.casts_shadow = casts_shadow && layer.casts_shadow;
-                visible.push(object);
-            }
+        emit(
+            transform,
+            &self.levels,
+            lod,
+            coverage,
+            casts_shadow,
+            self.shadow,
+            visible,
+        );
+    }
+}
+
+fn emit<const PARTS: usize>(
+    base: Transform,
+    levels: &[[Piece; PARTS]],
+    lod: LodSelection,
+    coverage: u8,
+    casts_shadow: bool,
+    proxy: Option<landscape::TreeShadow>,
+    visible: &mut Vec<RenderObject>,
+) {
+    let mut caster = None;
+    for layer in lod.layers(coverage) {
+        let transform = layer.transform(base);
+        let owns = casts_shadow && layer.casts_shadow;
+        if owns {
+            caster = proxy.filter(|p| layer.level >= p.first_lod);
         }
+        for part in levels[layer.level] {
+            let mut object = part.object(transform);
+            object.casts_shadow = owns && caster.is_none();
+            visible.push(object);
+        }
+    }
+    if let Some(shadow) = caster {
+        // Keep camera dither and LOD switches out of the shadow cache key.
+        let mut object = shadow.piece.object(base);
+        object.camera_visible = false;
+        object.indirect_shadow_source = sashiko_renderer::pipeline::IndirectShadowSource::Disabled;
+        visible.push(object);
     }
 }
 
@@ -214,6 +252,67 @@ impl<'a> LodView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_shadow_substitution_has_one_owner_even_during_fade() -> Result<()> {
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 2,
+            retired_mesh_versions: 1,
+        })?;
+        let mat = Materials::default().create_pbr(PbrParams::default())?;
+        let part = Piece {
+            mesh: meshes.create(cube()?)?,
+            mat,
+        };
+        let proxy = Piece {
+            mesh: meshes.create(cube()?)?,
+            mat,
+        };
+        let mut tree = landscape::Prototype {
+            levels: [[part; 2]; 3],
+            shadow: Some(landscape::TreeShadow {
+                piece: proxy,
+                first_lod: 1,
+            }),
+            radius: 1.,
+        };
+        let mut draws = Vec::new();
+        let base = Transform::IDENTITY;
+        tree.emit(base, LodSelection::FINEST, 255, true, &mut draws);
+        assert_eq!(draws.len(), 2);
+        assert!(draws.iter().all(|o| o.camera_visible && o.casts_shadow));
+        draws.clear();
+        let lod = LodSelection::select(
+            &mut Default::default(),
+            tree_errors(3.7),
+            1080. / 29_f32.to_radians().tan(),
+            148.6,
+            2.,
+        );
+        tree.emit(base, lod, 13, true, &mut draws);
+        assert_eq!(draws.len(), 5);
+        assert!(
+            draws[..4]
+                .iter()
+                .all(|o| o.camera_visible && !o.casts_shadow)
+        );
+        let shadow = draws[4];
+        assert!(!shadow.camera_visible && shadow.casts_shadow);
+        assert_eq!((shadow.mesh, shadow.transform), (proxy.mesh, base));
+        assert!(matches!(
+            shadow.indirect_shadow_source,
+            sashiko_renderer::pipeline::IndirectShadowSource::Disabled
+        ));
+        draws.clear();
+        tree.emit(base, lod, 13, false, &mut draws);
+        assert!(draws.iter().all(|o| o.camera_visible && !o.casts_shadow));
+        draws.clear();
+        tree.shadow = None;
+        tree.emit(base, lod, 13, true, &mut draws);
+        assert_eq!(draws.len(), 4);
+        assert_eq!(draws.iter().filter(|o| o.casts_shadow).count(), 2);
+        Ok(())
+    }
 
     #[test]
     fn last_metre_of_a_4k_tree_fades_during_the_second_transition() {
