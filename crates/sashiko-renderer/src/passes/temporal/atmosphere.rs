@@ -72,7 +72,7 @@ impl Atmosphere {
 
 /// A horizontal cloud slab lit by the same sun as the terrain.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CloudLayer(pub(super) [f32; 4]);
+pub struct CloudLayer(pub(crate) [f32; 4]);
 
 impl CloudLayer {
     /// Base and top elevations in metres, fractional coverage and extinction per metre.

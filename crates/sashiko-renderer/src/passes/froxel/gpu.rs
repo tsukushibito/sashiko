@@ -85,6 +85,7 @@ struct Sample<'a> {
     environment: bool,
     exposure: Option<f32>,
     snapshot: bool,
+    discard_temporal: bool,
     cut: bool,
 }
 
@@ -119,10 +120,12 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
     )?;
     let mut rt = Runtime::new(config, Default::default(), prep.working_set())?;
     let mut pool = GraphPool::new(Default::default(), 1)?;
-    let mut h = temporal::History::prepared(&motion);
-    h.fog = Some(History::prepared(&programs, SIZE)?);
+    let mut h = crate::frame::ViewHistory::prepared(Some(&motion), Some(&programs), SIZE)?;
     let view = perspective()?;
     let mut render = |s: Sample<'_>| -> Result<[f32; 4]> {
+        if s.discard_temporal {
+            h.discard_temporal(&mut rt)?;
+        }
         let mut view = view;
         view.pre_exposure = s.exposure.unwrap_or(1.);
         let mut g = pool.begin()?;
@@ -289,8 +292,10 @@ fn scene(config: RuntimeConfig, history: bool) -> Result<()> {
         ..Default::default()
     })?;
     // An occluder arriving between two samples of the same view should
-    // average visibility. A cut to the same view must drop the lit sample.
+    // average visibility even when changing the scene's resolve extent
+    // discards the motion history. A camera cut must drop the lit sample.
     let transition = render(Sample {
+        discard_temporal: true,
         media: &[medium],
         sun: true,
         blocked: true,
@@ -420,8 +425,7 @@ fn virtual_sun(config: RuntimeConfig) -> Result<()> {
     )?;
     let mut rt = Runtime::new(config, Default::default(), prep.working_set())?;
     let mut pool = GraphPool::new(Default::default(), 1)?;
-    let mut h = temporal::History::prepared(&motion);
-    h.fog = Some(History::prepared(&programs, SIZE)?);
+    let mut h = crate::frame::ViewHistory::prepared(Some(&motion), Some(&programs), SIZE)?;
     let view = perspective()?;
     let sun = Sun::from_rgb_lux([0., 1., 0.], [4. * PI; 3])?;
     let bounds = Bounds::new([-110.; 3], [110.; 3])?;

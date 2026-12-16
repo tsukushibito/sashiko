@@ -248,15 +248,21 @@ impl Renderer {
             }
             let old = self.render_extent();
             let new = self.programs.render_extent(camera.extent, scene_extent);
-            // Changing between an exact size and a percentage can leave
-            // the raster unchanged. It must not reset an otherwise valid view.
-            let compatible = matches!(change, ViewChange::SceneExtent(_))
-                && self.programs.resolved_extent(old, camera.extent)
-                    == self.programs.resolved_extent(new, camera.extent);
-            if !compatible && let Some(h) = self.temporal.as_mut() {
-                h.close(self.drawing.runtime())?;
-                if let Some(fog) = &mut h.fog {
-                    fog.resize(camera.extent)?;
+            if let Some(h) = self.history.as_mut() {
+                match change {
+                    ViewChange::Reconfigure(_) => {
+                        h.close(self.drawing.runtime())?;
+                        if let Some(fog) = &mut h.fog {
+                            fog.resize(camera.extent)?;
+                        }
+                    }
+                    ViewChange::SceneExtent(_) => {
+                        if self.programs.resolved_extent(old, camera.extent)
+                            != self.programs.resolved_extent(new, camera.extent)
+                        {
+                            h.discard_temporal(self.drawing.runtime())?;
+                        }
+                    }
                 }
             }
             if let Some(w) = self.world.as_mut() {

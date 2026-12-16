@@ -109,6 +109,7 @@ impl Prepared {
         let config = self.common.config();
         let [width, height] = config.extent;
         let view_projection = *frame.view.matrix();
+        let inverse = frame.view.inverse()?;
         let mut gbuffer = None;
         let world = frame.world;
         let post = frame.post;
@@ -132,6 +133,7 @@ impl Prepared {
                     local_lights: scene.local_lights,
                 },
                 &self.shaders,
+                inverse,
                 post,
                 |pass, _| scene.draw_pbr_opaque(pass),
             )?;

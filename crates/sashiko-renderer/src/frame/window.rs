@@ -266,7 +266,7 @@ impl WindowRenderer {
                     .as_ref()
                     .map(|_| crate::world::State::new())
                     .transpose()?,
-                temporal: frame_programs.history(camera.extent)?,
+                history: frame_programs.history(camera.extent)?,
                 programs: frame_programs,
                 drawing,
                 eye,
@@ -747,7 +747,7 @@ impl WindowRenderer {
             if let Some(w) = frame.world {
                 w.accept(&submission)?;
             }
-            if let Some(h) = frame.temporal {
+            if let Some(h) = frame.history {
                 h.accept(&submission)?;
             }
             if let (Some(eye), Some(update)) = (frame.eye, frame.update) {

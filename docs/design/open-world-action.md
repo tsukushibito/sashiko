@@ -507,7 +507,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 `SceneAssets::with_temporal_programs` に [TemporalPrograms](../../crates/sashiko-renderer/src/passes/temporal/programs.rs) を渡す。`with_quality` で品質を選ぶ。倍密度履歴には追加で `DOWNSAMPLE_MODULE` が必要。`Frame::set_temporal_reactivity` はそのフレーム限り有効で、描画寸法の RGBA8 UNORM の赤成分を使い履歴を弱める。1 で現在色だけを使う。速度を持たない半透明や発光の変化をアプリが指定できる。
 
-`TemporalPrograms::with_object_motion` は `RenderObject::with_motion(MotionId { instance, generation })` を持つ不透明・マスク物体に三角形ごとの移動を与える。ID は同一ビューの同時描画で一意にし、再利用や瞬間移動時には世代を進める。メッシュ、リビジョン、インデックス範囲、スキンの対応が変わった画素では履歴を使わない。スキンは同時に使うポーズごとに頂点数を予約する。`Frame::set_motion_volumes` は最大 32 個の楕円体による近似。割り当てを変更するときは `cut_camera` を呼ぶ。谷では旅人や各部品の速度に加え、`WorldPrograms::with_motion` で草木の風とカメラ向きの変化を追う。雲そのものの変形と半透明の個別速度は扱わない。
+`TemporalPrograms::with_object_motion` は `RenderObject::with_motion(MotionId { instance, generation })` を持つ不透明・マスク物体に三角形ごとの移動を与える。ID は同一ビューの同時描画で一意にし、再利用や瞬間移動時には世代を進める。メッシュ、リビジョン、インデックス範囲、スキンの対応が変わった画素では履歴を使わない。スキンは同時に使うポーズごとに頂点数を予約する。`Frame::set_motion_volumes` は最大 32 個の楕円体による近似。霧だけを使うなど、速度パスを準備しない構成では入力を無視する。割り当てを変更するときは `cut_camera` を呼ぶ。谷では旅人や各部品の速度に加え、`WorldPrograms::with_motion` で草木の風とカメラ向きの変化を追う。雲そのものの変形と半透明の個別速度は扱わない。
 
 独自 Graph では `TemporalResolve::reserve` を呼び、`record` に `TemporalInput` を渡す。`jitter` には投影に使った `TemporalJitter` を指定し、寸法変更時やフレーム番号が飛んだ場合は `with_previous` に前回の標本を渡す。外部の標本位置は `from_offset` で作れる。等倍で投影をずらさない場合に限り `None` も使える。現在色と移動量は RGBA16F。現在色のアルファは前回に対する事前露出の比。`TemporalHistory` は RGBA16F の RGB と線形奥行き、および RGBA8 UNORM の統計の組。別の書き込み先を用意し、受理したフレームだけを `previous` とする。高品質モードの追加画像は `TemporalArchive::new` にジッターなしの 3 時点のカメラと露出比を渡す。
 

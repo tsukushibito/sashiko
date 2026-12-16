@@ -67,6 +67,7 @@ pub mod canvas;
 pub mod ddgi;
 pub mod ddgi_sdf;
 mod frame;
+mod inverse;
 pub use frame::*;
 pub mod material;
 pub mod mesh;

@@ -130,14 +130,7 @@ fn camera(
     let mut data = [[0.; 4]; 16];
     let matrix = view.clip_from_world();
     data[..4].copy_from_slice(&matrix);
-    let inv = crate::pbr_deferred::passes::inverse_bytes(matrix)?;
-    for (v, b) in data[4..8]
-        .as_flattened_mut()
-        .iter_mut()
-        .zip(inv.as_chunks::<4>().0)
-    {
-        *v = f32::from_le_bytes(*b);
-    }
+    data[4..8].copy_from_slice(&view.inverse()?.columns());
     let [x, y, z] = view.eye();
     data[8] = [
         x,

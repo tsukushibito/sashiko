@@ -285,6 +285,10 @@ impl PreparedView {
         self.environment
     }
 
+    pub(crate) fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
+        self.data.matrix.inverse()
+    }
+
     pub fn matrix(&self) -> &[[f32; 4]; 4] {
         self.data.matrix()
     }
