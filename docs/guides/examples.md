@@ -43,7 +43,7 @@ cargo run --locked --release -p physics-lab --features desktop -- --scene rain -
 
 ## 残響の谷を遊ぶ
 
-Windows 11 x64 の短編三人称アクションです。主人公は [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキンです。待機、跳躍・着地、スライド回避、共鳴に同梱の動作を使い、素手での移動とその発進・停止・旋回には 100STYLE の収録データを加工して使います。ZIP をすべて展開し、`valley` フォルダーの隣の `echoes-of-the-valley.exe` を開いてください。[通常版と配置エディター](../../examples/echoes-of-the-valley/README.txt)はどちらも初回からオフラインで起動できます。
+Windows 11 x64 の短編三人称アクションです。主人公は [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキンです。待機、前進の歩行・ジョグ・ダッシュ、跳躍と着地には [UAL1 Standard](https://quaternius.com/packs/universalanimationlibrary.html) を使います。スライド回避と共鳴は UAL2、横移動・後退・発進・停止・旋回は加工した 100STYLE の動作です。ZIP をすべて展開し、`valley` フォルダーの隣の `echoes-of-the-valley.exe` を開いてください。[通常版と配置エディター](../../examples/echoes-of-the-valley/README.txt)はどちらも初回からオフラインで起動できます。
 
 標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 
@@ -80,10 +80,10 @@ python -B tools/echoes/prepare.py $run --run
 
 #### モデルと動作を再生成する場合
 
-通常のプレイ、ヘッドレス検証と ZIP の作成は[変換済みのデータ](../../examples/characters/valley.json)を使います。原本から作り直す場合のみ次を実行します。Git LFS から[モデルと動作を収録した GLB](../../examples/characters/source/quaternius/) を取得します。変換時にこのファイルと必要な 100STYLE の BVH を [SHA-256 一覧](../../tools/sashiko-asset-cook/python/motion/sources.json)と照合します。
+通常のプレイ、ヘッドレス検証と ZIP の作成は[変換済みのデータ](../../examples/characters/valley.json)を使います。原本から作り直す場合のみ次を実行します。Git LFS から[UAL1 と UAL2 の GLB](../../examples/characters/source/quaternius/) を取得します。変換時に両方の GLB と 100STYLE の BVH 7 本 を [SHA-256 一覧](../../tools/sashiko-asset-cook/python/motion/sources.json)と照合します。
 
 ```powershell
-git lfs pull --include="examples/characters/source/quaternius/UAL2_Standard.glb" --exclude=""
+git lfs pull --include="examples/characters/source/quaternius/UAL*_Standard.glb" --exclude=""
 python -m pip install -r tools/sashiko-asset-cook/python/motion/requirements.txt
 python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/character" --targets valley --fetch
 ```
@@ -679,7 +679,7 @@ python -m pip install -r "$tool/requirements.txt"
 python -B "$tool/test_motion.py"
 python -B "$tool/cook.py" "$run/source" "$run/one" --fetch --targets primary --clips walk
 python -m pip install bpy==4.2.0
-git lfs pull --include="examples/characters/source/quaternius/UAL2_Standard.glb" --exclude=""
+git lfs pull --include="examples/characters/source/quaternius/UAL*_Standard.glb" --exclude=""
 python -B "$tool/cook.py" "$run/source" "$run/all" --fetch --bpy (Get-Command python).Source
 ```
 

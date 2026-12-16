@@ -54,7 +54,9 @@ impl Stride {
 pub(super) struct Shoe {
     pub(super) tip: f32,
     half_width: f32,
-    pad: f32,
+    // Signed adjustment from the probe plane to the skinned sole,
+    // first while rolling freely, then while levelling the foot.
+    clearance: [f32; 2],
 }
 
 impl Shoe {
@@ -63,13 +65,15 @@ impl Shoe {
         half_width: 0.066,
         // The rounded heel and tip sit above the bind plane. Account for
         // their contact surface while rolling through the flat proxy.
-        pad: 0.004,
+        clearance: [-0.006, -0.006],
     };
     #[cfg(any(test, all(windows, feature = "desktop")))]
     pub(super) const ARCHER: Self = Self {
         tip: 0.112,
         half_width: 0.065,
-        pad: 0.,
+        // The toe of the boot extends below its bind plane. Allow for
+        // that extra depth as the ankle straightens during a cut.
+        clearance: [0.003, 0.009],
     };
 }
 
@@ -77,7 +81,7 @@ impl Shoe {
 /// authored intervals once per endpoint and blend during diagonal travel.
 pub(super) struct Stance {
     pub(super) shoe: FootShape,
-    pub(super) pad: f32,
+    clearance: [f32; 2],
     pub(super) heel: ContactWindow,
     pub(super) forefoot: ContactWindow,
     walk: ContactWindow,
@@ -111,7 +115,7 @@ impl Stance {
         }
         Ok(Self {
             shoe: FootShape::new(set.rig(), toe, size.tip, size.half_width)?,
-            pad: size.pad,
+            clearance: size.clearance,
             heel,
             forefoot,
             walk: ContactWindow {
@@ -125,6 +129,11 @@ impl Stance {
             strafe: [contact("strafe_l")?, contact("strafe_r")?],
             sprint: contact("sprint")?,
         })
+    }
+
+    pub(super) fn sole_clearance(&self, weight: f32) -> f32 {
+        let [free, flat] = self.clearance;
+        free + (flat - free) * weight
     }
 
     fn blended(&self, [x, z]: [f32; 2], speed: f32, sprint: f32) -> ContactWindow {

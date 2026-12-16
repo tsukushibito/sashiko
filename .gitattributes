@@ -35,6 +35,7 @@
 /examples/echoes-of-the-valley/sound/banks/*.zip filter=lfs diff=lfs merge=lfs -text
 
 # Authoring source only. Play and CI use the cooked character assets.
+/examples/characters/source/quaternius/UAL1_Standard.glb filter=lfs diff=lfs merge=lfs -text
 /examples/characters/source/quaternius/UAL2_Standard.glb filter=lfs diff=lfs merge=lfs -text
 
 # Bistro source, verified interchange assets, and comparison image.

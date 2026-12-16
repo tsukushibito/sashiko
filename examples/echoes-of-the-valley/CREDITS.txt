@@ -48,14 +48,16 @@ examples/echoes-of-the-valley/sound/recordings.json and the adjacent scores.
 
 Traveller and movement
 
-Universal Animation Library 2 Standard by Quaternius (CC0 1.0 Universal).
+Universal Animation Library Standard (with contributions by Gonzalo Furnier)
+and Universal Animation Library 2 Standard by Quaternius, both CC0 1.0 Universal.
+https://quaternius.com/packs/universalanimationlibrary.html
 https://quaternius.com/packs/universalanimationlibrary2.html
 https://creativecommons.org/publicdomain/zero/1.0/
-We used the male mannequin, rig and colors in UAL2_Standard.glb.
-We combined Idle_No_Loop with the neck and head of Idle_Lantern_Loop,
-blended a mirrored stance and sampled the actions at 60 Hz. We joined
-Slide_Start and Slide_Exit, adjusted height and travel, and retimed
-NinjaJump_Start, NinjaJump_Land and Chest_Open.
+We used the UAL2 male mannequin, rig and colors. We joined Slide_Start
+and Slide_Exit, adjusted the height and travel, and retimed Chest_Open.
+From UAL1 we adjusted the stance of Idle_Loop, balanced the steps of
+Walk_Loop, Jog_Fwd_Loop and Sprint_Loop, fitted the jog stride, retimed
+the runs and adapted Jump_Start and Jump_Land for takeoff, descent and landing.
 
 The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
@@ -63,6 +65,6 @@ https://creativecommons.org/licenses/by/4.0/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
 Neutral (FW, FR, BW, SW, BR, SR, TR1) BVH clips trimmed,
 centered, mirrored where applicable, retargeted and annotated with foot contacts.
-We prepared loops and separate starting, braking and turning actions.
-We matched the fingers to the mannequin, adjusted the walk and sprint
-cycles, shaped the arm and leg swing and extracted locomotion trajectories.
+We prepared lateral and backward loops and separate starting, braking and
+turning actions. We matched the fingers to the mannequin and extracted
+locomotion trajectories.

@@ -51,6 +51,10 @@
     "url": "https://files.makehumancommunity.org/asset_packs/pants01/pants01_cc0.zip",
     "sha256": "e4e0ec60db34f279be291a83cfd7b342a7c5cf09bb7676682a5f39f4f6ac4ad9"
   },
+  "quaternius/UAL1_Standard.glb": {
+    "in_repo": true,
+    "sha256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997"
+  },
   "quaternius/UAL2_Standard.glb": {
     "in_repo": true,
     "sha256": "8cee20ab1bc55130092447e810e26df22dd2803eccc54f52137a7d54d7ab88a8"

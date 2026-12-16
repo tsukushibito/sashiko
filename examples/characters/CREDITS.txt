@@ -7,12 +7,13 @@ removed hidden surfaces and packed the colors into a single atlas.
 https://github.com/makehumancommunity/mpfb2/tree/v2.0.18
 https://static.makehumancommunity.org/assets/assetpacks.html
 
-Valley uses Quaternius Universal Animation Library 2 Standard (CC0 1.0 Universal).
-The original Unreal-Godot/UAL2_Standard.glb is under source/quaternius.
-We kept the library's own male mannequin, materials and joint rotations,
-combined two idle actions, adjusted the stance, and timed the slide,
-jump and interaction for the game. The motion capture takes use hand
-poses from that same mannequin, retimed steps and a reshaped sprint.
+Valley uses Universal Animation Library Standard (with contributions by
+Gonzalo Furnier) and Universal Animation Library 2 Standard by Quaternius.
+Both are CC0 1.0 Universal. The two original Unreal-Godot GLBs are under
+source/quaternius. UAL2 supplies the male mannequin, slide and interaction.
+We adapted the UAL1 idle stance, forward strides, jump and landing for
+the same rig and used its hand poses for motion capture without fingers.
+https://quaternius.com/packs/universalanimationlibrary.html
 https://quaternius.com/packs/universalanimationlibrary2.html
 
 Primary uses the reduced Quaternius Universal Base Characters Standard
