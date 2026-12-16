@@ -1,39 +1,41 @@
 [workspace]
 members = [
     "crates/sashiko",
-    "crates/sashiko-input",
-    "crates/sashiko-audio",
-    "crates/sashiko-vfx",
-    "tools/audio",
-    "tools/audio-studio",
-    "tools/world-review",
-    "tools/vegetation-studio",
-    "crates/sashiko-ui",
-    "crates/sashiko-ui-renderer",
-    "crates/sashiko-math",
-    "crates/sashiko-vegetation",
-    "crates/sashiko-physics",
-    "crates/sashiko-inspect",
-    "tools/inspector-door",
     "crates/sashiko-animation",
     "crates/sashiko-animation-character",
     "crates/sashiko-animation-motion-matching",
-    "crates/sashiko-jobs",
-    "crates/sashiko-heap",
-    "tools/jobs-web",
     "crates/sashiko-asset",
-    "crates/sashiko-renderer-core",
+    "crates/sashiko-audio",
+    "crates/sashiko-heap",
+    "crates/sashiko-input",
+    "crates/sashiko-inspect",
+    "crates/sashiko-jobs",
     "crates/sashiko-lighting",
     "crates/sashiko-lightmap-bake",
-    "tools/sashiko-asset-cook",
-    "tools/worker-budget",
-    "examples/renderer-scenes",
-    "examples/animation-lab",
-    "examples/physics-lab",
-    "examples/echoes-of-the-valley",
-    "tools/example-support",
+    "crates/sashiko-math",
+    "crates/sashiko-physics",
     "crates/sashiko-renderer",
+    "crates/sashiko-renderer-core",
+    "crates/sashiko-ui",
+    "crates/sashiko-ui-renderer",
+    "crates/sashiko-vegetation",
+    "crates/sashiko-vfx",
+
+    "examples/animation-lab",
+    "examples/echoes-of-the-valley",
+    "examples/physics-lab",
+    "examples/renderer-scenes",
+
+    "tools/audio",
+    "tools/audio-studio",
     "tools/editor",
+    "tools/example-support",
+    "tools/inspector-door",
+    "tools/jobs-web",
+    "tools/sashiko-asset-cook",
+    "tools/vegetation-studio",
+    "tools/worker-budget",
+    "tools/world-review",
 ]
 resolver = "3"
 
@@ -64,11 +66,11 @@ inherits = "release"
 debug = 2
 strip = "none"
 
-# Only the tools/worker-budget Rapier comparison uses Parry 0.31.
-# It requires rstar 0.13, which pins heapless 0.8 (RUSTSEC-2026-0575..0582).
-# Remove the adapter when Parry can select rstar 0.14 directly.
 [patch.crates-io]
 # cosmic-text 0.19 requests fontdb 0.23, which uses the unmaintained
 # ttf-parser (RUSTSEC-2026-0192). Remove when cosmic-text releases its 0.24 update.
-fontdb = { path = "crates/sashiko-ui/compat/fontdb" }
-rstar = { path = "crates/sashiko-physics/compat/rstar" }
+fontdb = { path = "compat/fontdb" }
+# Only the tools/worker-budget Rapier comparison uses Parry 0.31.
+# It requires rstar 0.13, which pins heapless 0.8 (RUSTSEC-2026-0575..0582).
+# Remove the adapter when Parry can select rstar 0.14 directly.
+rstar = { path = "compat/rstar" }

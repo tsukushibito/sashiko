@@ -61,8 +61,6 @@ def impact(path):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
     if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
         return {"asset"}
-    if path.startswith("crates/sashiko-physics/compat/"):
-        return ALL  # Local Cargo replacement for third-party geometry dependencies.
     if path.startswith(("crates/sashiko-physics/shaders/",
                         "crates/sashiko-physics/src/backend/batch/gpu/")):
         return {"rust", "vulkan", "d3d12"}
@@ -78,8 +76,8 @@ def impact(path):
     if path.startswith(("crates/sashiko-math/", "crates/sashiko-physics/",
                         "crates/sashiko-animation-character/")):
         return {"rust"}
-    # Includes shared renderer/Graph, heap/jobs, CI selectors, toolchains and
-    # evidence/fixtures that are also consumed by executable checks.
+    # Includes workspace patches under compat/, shared renderer/Graph, heap/jobs,
+    # CI selectors, toolchains and fixtures consumed by executable checks.
     return ALL
 
 
