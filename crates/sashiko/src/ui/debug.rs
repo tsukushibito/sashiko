@@ -1,4 +1,5 @@
-//! Diagnostic geometry in output pixels. Games submit tagged primitives from their own view.
+//! Inspector diagnostics drawn after the game's pixel overlay.
+//! The game supplies projected primitives. The inspector selects visible categories.
 use super::{Color, DisplayFont, Layer, Overlay, Rect};
 use crate::inspect::jobs::RenderLayers;
 

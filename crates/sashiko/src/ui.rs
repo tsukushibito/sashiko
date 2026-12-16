@@ -1,5 +1,7 @@
-//! Allocation-free layout and menu focus, plus a small bitmap face for screen overlays.
-//! Reserve the layer list when preparing the screen. Coordinates are output pixels.
+//! Pixel overlays for a game's Canvas, including a bitmap face and one-dimensional menu focus.
+//! Reserve enough layers before drawing. With `live-inspector`, `debug` appends diagnostic
+//! shapes to the same list. For retained controls, shaped text and logical coordinates, use
+//! `sashiko-ui` and `sashiko-ui-renderer` in the application.
 use sashiko_renderer::canvas::{Layer, Paint};
 pub use sashiko_renderer::core::graph::RasterRect as Rect;
 use serde::{Deserialize, Serialize};
