@@ -172,6 +172,7 @@ def valid_catalog(doc):
     if not isinstance(rows, list) or len(rows) != len(TREE_KEYS):
         return False
     seeds, limits = TREES["seeds"], TREES["triangles"]
+    minimum, maximum = TREES["radius_m"]
     for i, (key, row) in enumerate(zip(TREE_KEYS, rows)):
         if not isinstance(row, dict) or row.get("key") != key:
             return False
@@ -181,7 +182,7 @@ def valid_catalog(doc):
             return False
         if type(seed) is not int or seed != seeds[i % len(seeds)]:
             return False
-        if not isinstance(radius, (float, int)) or not 0.001 <= radius <= 0.35:
+        if type(radius) not in (int, float) or not minimum <= radius <= maximum:
             return False
         if not isinstance(counts, list) or len(counts) != len(limits):
             return False

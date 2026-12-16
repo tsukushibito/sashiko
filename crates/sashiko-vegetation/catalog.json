@@ -4,6 +4,7 @@
   "species": ["sugi", "keyaki", "akamatsu"],
   "habitats": ["open", "edge", "forest"],
   "seeds": [42, 43, 44, 45],
+  "radius_m": [0.001, 0.35],
   "parts": ["wood", "leaves"],
   "stride": 28,
   "triangles": [10000, 4800, 1600],
