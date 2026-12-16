@@ -70,7 +70,7 @@ python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
 
-素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 6 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/vegetation.md#vegetation)
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。[森林 LOD](../design/forest.md) の生成器第 7 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。同じ処理で取り込み木にも遠景を作り、ワールドの配置から `<revision>.forest` を生成します。通常プレイ中に原型の生成処理は走りません。既存のセーブと配置原本はそのまま使えます。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/vegetation.md#vegetation)
 
 [温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/vegetation.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
@@ -700,6 +700,19 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 `capture` ビルドでは `--look-up` でタイトルの視点を空に向けられます。`--gpu-profile --frames 360` を付けると、終了時に各フレームの描画グラフの GPU 時間（ns）と描画回数を出力します。計測専用に提示ごとに完了を待つため、通常のフレームレート測定や撮影とは分けてください。`capture,editor` では `--editor --sculpt-preview` で半径 12 m の隆起を 3 回試せます。自動保存はしません。
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
+
+#### 広域の森林を試す
+
+通常の準備で、ゲーム用のワールドと一緒に[森林の階層](../design/forest.md)も生成されます。木の配置を変更して公開すると、影響を受ける区画とその上位のページが更新されます。
+
+次の操作は[負荷試験](../verification/forest.md)専用です。準備済みの素材から、一辺 2 km、102,400 本の独立した `forest-trial.sfr` を作ります。配布用の配置とセーブは使いません。
+
+```powershell
+cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- "$run/game"
+cargo run --locked --release -p echoes-of-the-valley --features capture --bin echoes-of-the-valley -- --assets "$run/game" --user "$run/forest-user" --world forest --tour --stride 1 --mute --frames 960
+```
+
+`--world forest` は初期視点を準備してから出発します。`--world forest-faults` は開始視点を知らせずに上位階層から開始し、最初の非同期読み込みを 200 ms 遅らせて失敗させた後も周期的に読み込みを遅らせます。どちらも往路の終端で視点を反転します。既定で 960 フレームの 1 往復です。飛行中は風と空の時刻を進め、谷の探索と地形の配信は進めません。記録・リプレイやエディターとは別に、環境光で実行します。Vulkan では `--vulkan` を追加します。
 
 #### 区画の読み込みと解放を測る
 

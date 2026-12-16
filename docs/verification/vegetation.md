@@ -2,7 +2,7 @@
 
 樹形と LOD は [葉群カード](#leaf-cards)、森林の負荷は [GPU 時間](#sugi-gpu)、[太陽の影](#sugi-vsm)、[体積霧](#froxel)、[林床](#ground-cover)で比較した。
 [格子単位の積分](#froxel-integration-dispatch)には変更前後の起動数と画素の照合結果がある。
-移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。
+木の遠景と旧表示限界の比較は [森林 LOD](forest.md)、移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。以下の過去の測定にある木の距離フェードと表示範囲は当時の設定。
 
 <a id="vegetation"></a>
 

@@ -38,7 +38,7 @@ git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/rendere
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 
-標準は D3D12 です。Vulkan で開く場合は `--vulkan` を追加します。最初の表示は `--view tree|bare|skeleton|light|normals|wire|proxy` と `--lod 0|1|2` で指定できます。`bare` と `light` は樹木、`proxy` はシダとササで使えます。
+標準は D3D12 です。Vulkan で開く場合は `--vulkan` を追加します。最初の表示は `--view tree|bare|skeleton|light|normals|wire|proxy` と `--lod 0|1|2|3|impostor|auto` で指定できます。草花と検査用の形状は LOD 2 までです。`bare` と `light` は樹木、`proxy` はシダとササで使えます。
 
 | 試すこと | 操作 |
 |---|---|
@@ -47,6 +47,7 @@ cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- 
 | 別の個体を作る | N でシードを進める。数値欄はクリック後に直接入力し、Enter で確定、Esc で取り消す |
 | 成長の時期を変える | 「曲線」で年伸長量と頂芽優勢の制御点を上下に動かす。左端が発芽時、右端が成熟時で、その後は末尾の値を保つ |
 | 枝の構成と光を確認 | 「枝幹」「骨格」「受光量」を切り替える。「環境」で太陽の方位・仰角や隣木との距離を変える。1～3 で表示用メッシュの LOD を選ぶ |
+| 遠景と見比べる | 樹木の「全体」で 4 が 256 三角形の LOD 3、5 が方向別の遠景、6 が自動選択。「風揺れ」で根元を固定した揺れを切り替える |
 | 葉の陰影を比べる | 「葉の法線」で「面」「枝」「樹冠」「混合」を切り替える。「法線」は選択中の LOD の頂点法線を最大 1,200 本の水色の線で表示する |
 | 光の向きを変える | L または「標準」「順光」「側光」「逆光」で照明を変える。成長に使う太陽や木の形は変わらない |
 | 視点を変える | 左ドラッグで回転、右ドラッグで移動、ホイールでズーム、F で全景 |
@@ -116,13 +117,24 @@ $veg = "target/release/vegetation.exe"
 & $veg compare --preset sugi --habitat edge --seed 42 --count 20 --out "$run/study"
 ```
 
-- 幹・枝・葉を合わせた 1 本あたりの上限は、LOD 0 が 10,000、LOD 1 が 4,800、LOD 2 が 1,600 三角形です。スタジオで「1」～「3」を押すと各段階の形と三角形数を確認できます。[三角形の配分と樹皮の凹凸](../design/open-world-action.md#vegetation)・[谷のスギ林の寸法と三角形数](../verification/vegetation.md#sugi-stand)
-- `generate` は各段階の `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
+- 幹・枝・葉を合わせた 1 本あたりの上限は、LOD 0 が 10,000、LOD 1 が 4,800、LOD 2 が 1,600 三角形です。このほかに遠景用の LOD 3 と上面を含む 9 方向の画像を生成します。[三角形の配分と樹皮の凹凸](../design/open-world-action.md#vegetation)・[谷のスギ林の寸法と三角形数](../verification/vegetation.md#sugi-stand)
+- `generate` は全段階を収めた `model.tree` のほかに、 `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
 - `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
 - `valley --out <ディレクトリ>` は[「残響の谷」](examples.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `tools/echoes/prepare.py` が呼び出します。生成器第 6 版は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。旧版と混ぜずにカタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
+
+### 取り込んだ木を比較する
+
+静的な glTF または GLB から [森林用の原型](../design/forest.md) を作ります。幹と葉を同じモデルに含め、原点を根元に置きます。材質は不透明またはアルファマスクに対応しています。次は上で生成したスギの glTF を外部モデルとして読み直す例です。
+
+```powershell
+cargo run --release --locked -p sashiko-asset-cook -- tree "$run/closed/tree-0.gltf" "$run/import.tree"
+cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --tree "$run/import.tree" --lod auto --out "$run/compare"
+```
+
+編集中の画面に `.tree` をドロップしても読み込めます。取り込んだ木は比較用の A に表示されます。Space で編集可能な B に戻れます。遠景用の画像を手で作る必要はありません。
 
 ### Rust で組み込む
 

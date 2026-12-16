@@ -53,6 +53,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 固定常駐、Mip 配信、仮想テクスチャを使い分ける | [設定とクック](design/asset-pipeline.md#virtual-textures)・[転送と同期](design/vulkan.md#vt-streaming)・[比較手順](guides/examples.md#vt-inspect)・[実機計測](verification/assets.md#vt-evaluation) |
 | ゲーム独自のバイオームを作り、植生と地表材質を決める | [分布と散布、SVT と RVT](design/open-world-action.md#biome)・[検証と描画負荷](verification/world.md#biome) |
 | 広域描画の計画と仮想ジオメトリの設計を確認し、植生の表示を比較する | [Phase 6 の統合計画](design/open-world-action.md#world-drawing)・[仮想ジオメトリ](design/open-world-action.md#virtual-geometry)・[比較手順](guides/examples.md#world-drawing)・[実機での比較](verification/world.md#world-drawing) |
+| ゲームに遠景まで続く森林を配置する | [森林のクック、常駐、画面上の誤差と切り替え](design/forest.md)・[表示と実機負荷](verification/forest.md) |
 | スギ・ケヤキ・アカマツを生成して編集する | [樹形スタジオと Rust API](guides/tooling.md#vegetation)・[成長モデルと谷への導入](design/open-world-action.md#vegetation)・[方式と描画負荷の比較](verification/vegetation.md#vegetation)・[スギ林の影と負荷](verification/vegetation.md#tree-shadow-cost) |
 | 草花を設計してスギ林と草原に配置する | [草花の編集と書き出し](guides/tooling.md#ground-cover)・[群落と描画](design/open-world-action.md#ground-cover)・[写真との比較と描画負荷](verification/vegetation.md#ground-cover) |
 | 林の光の筋と高さ霧・局所霧を調整する | [標準 Renderer の Froxel](guides/tooling.md#froxel)・[残響の谷での切り替え](guides/examples.md#valley-froxel)・[散乱と照明](design/open-world-action.md#froxel)・[スギ林での検証](verification/vegetation.md#froxel) |

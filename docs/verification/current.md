@@ -16,6 +16,7 @@
 | 分野 | 主な比較・再現条件 |
 |---|---|
 | [広域描画とワールド編集](world.md) | 区画の先読み、地形の造成、提案の採否、通しプレイ、[残響の谷の DDGI](world.md#valley-ddgi)、時間的 AA |
+| [森林 LOD](forest.md) | 谷の樹木の連続性、2 km 四方の配信と実機負荷 |
 | [樹木・草花・森林](vegetation.md) | 葉群カード、深度プリパス、VSM、体積霧、林床 |
 | [シーンの表示](scenes.md) | Bistro と Sponza の昼景、WebGPU、Namaqualand の歩行、Landscape |
 | [ゲームの統合・操作・音声](gameplay.md) | 制作 API、旧 Survivor、HUD、ライブインスペクタ、音声の合成 |

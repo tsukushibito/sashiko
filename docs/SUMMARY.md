@@ -15,6 +15,7 @@
 
 - [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
+- [森林のクックと広域描画](design/forest.md)
 - [RenderGraph の詳細な契約](design/rendergraph.md)
 - [Vulkan の実行基盤](design/vulkan.md)
 - [Renderer の実装方針と受入条件](design/implementation-policy.md)
@@ -38,6 +39,7 @@
 - [現在の検証状況](verification/current.md)
   - [広域描画・区画配信とワールド編集](verification/world.md)
   - [樹木・草花・森林の影と霧](verification/vegetation.md)
+  - [森林 LOD の表示と実機負荷](verification/forest.md)
   - [シーンの表示と画質比較](verification/scenes.md)
   - [ゲームの統合・操作・音声](verification/gameplay.md)
   - [アニメーションとスキニング](verification/animation.md)
