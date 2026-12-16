@@ -1,4 +1,4 @@
-use super::{DisplayScene, PerspectiveView};
+use super::{DisplayScene, PerspectiveView, load::mesh_data};
 use crate::{
     ImageBlob, MaterialSlot, ObjectStore,
     scene::{SceneStreaming, StreamDetail},
@@ -165,7 +165,7 @@ fn decode(
         }) {
             return Err("stream mesh exceeds its registered bounds".into());
         }
-        let mut mesh = blob.mesh_data()?;
+        let mesh = mesh_data(store, blob, detail.lightmap_uvs.as_ref())?;
         let mut buffers = vec![
             BufferDesc {
                 size: blob.vertices.len() as u64
@@ -176,24 +176,8 @@ fn decode(
             },
         ];
         if let Some(uv) = &detail.lightmap_uvs {
-            let data = store.load(uv)?;
-            let (pairs, tail) = data.as_chunks::<8>();
-            if !tail.is_empty() || pairs.len() != blob.vertices.len() {
-                return Err("invalid streaming lightmap UVs".into());
-            }
-            let uvs: Vec<_> = pairs
-                .iter()
-                .map(|b| {
-                    [
-                        f32::from_le_bytes(b[..4].try_into().unwrap()),
-                        f32::from_le_bytes(b[4..].try_into().unwrap()),
-                    ]
-                })
-                .collect();
-            mesh = mesh.with_lightmap_uvs(&uvs)?;
-            buffers.push(BufferDesc {
-                size: data.len() as u64,
-            });
+            // ObjectStore::load checked the exact byte length before decoding.
+            buffers.push(BufferDesc { size: uv.size });
         }
         (Some(mesh), buffers)
     } else {
