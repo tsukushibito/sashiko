@@ -61,6 +61,12 @@ impl FroxelQuality {
             Self::High => (8, 64),
         }
     }
+
+    // Shared by grid allocation and the integration kernel's dispatch contract.
+    fn atlas_scale(self) -> [u32; 2] {
+        const COLUMNS: u32 = 8;
+        [COLUMNS, self.dimensions().1 / COLUMNS]
+    }
 }
 
 /// Immutable at run time. Changing the grid requires preparing the view again.
@@ -211,10 +217,11 @@ impl Grid {
     fn new(quality: FroxelQuality, extent: [u32; 2]) -> Result<Self, GraphError> {
         let (tile, layers) = quality.dimensions();
         let size = extent.map(|n| n.div_ceil(tile));
-        let Some(width) = size[0].checked_mul(8) else {
+        let [columns, rows] = quality.atlas_scale();
+        let Some(width) = size[0].checked_mul(columns) else {
             return Err(GraphError::invalid_input("froxel width overflow"));
         };
-        let Some(height) = size[1].checked_mul(layers / 8) else {
+        let Some(height) = size[1].checked_mul(rows) else {
             return Err(GraphError::invalid_input("froxel height overflow"));
         };
         let atlas = [width, height];

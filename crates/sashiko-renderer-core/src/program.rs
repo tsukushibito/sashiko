@@ -718,6 +718,11 @@ enum OwnedDispatchWorkgroups {
         group: u32,
         binding: u32,
     },
+    ImageGrid2d {
+        group: u32,
+        binding: u32,
+        storage_scale: [u32; 2],
+    },
     BufferGrid2d {
         group: u32,
         binding: u32,
@@ -750,6 +755,23 @@ impl OwnedDispatchWorkgroups {
             {
                 Ok(Self::Image2d { group, binding })
             }
+            DispatchWorkgroups::ImageGrid2d {
+                group,
+                binding,
+                storage_scale,
+            } if local_size[2] == 1
+                && !storage_scale.contains(&0)
+                && kind(group, binding) == Some(BindingType::SampledImage)
+                && bindings
+                    .iter()
+                    .any(|slot| matches!(slot.kind, BindingType::StorageImageWrite(_))) =>
+            {
+                Ok(Self::ImageGrid2d {
+                    group,
+                    binding,
+                    storage_scale,
+                })
+            }
             DispatchWorkgroups::BufferGrid2d {
                 group,
                 binding,
@@ -780,6 +802,15 @@ impl OwnedDispatchWorkgroups {
         match *self {
             Self::Fixed(counts) => DispatchWorkgroups::Fixed(counts),
             Self::Image2d { group, binding } => DispatchWorkgroups::Image2d { group, binding },
+            Self::ImageGrid2d {
+                group,
+                binding,
+                storage_scale,
+            } => DispatchWorkgroups::ImageGrid2d {
+                group,
+                binding,
+                storage_scale,
+            },
             Self::BufferGrid2d {
                 group,
                 binding,
@@ -817,6 +848,14 @@ pub enum DispatchWorkgroups<'a> {
     Image2d {
         group: u32,
         binding: u32,
+    },
+    /// Ceil-divide the first mip extent of this sampled View by the local size.
+    /// All storage image Views must match this grid extent multiplied by the
+    /// nonzero per-axis scale. The shader must cover every output texel.
+    ImageGrid2d {
+        group: u32,
+        binding: u32,
+        storage_scale: [u32; 2],
     },
     /// Dispatch `[x, y, 1]`, with each axis between one and its inclusive
     /// maximum. The named storage buffer slot writes a tightly packed grid with
@@ -1059,12 +1098,16 @@ impl ManagedProgram {
     /// rejected by Graph, but invocation-level race freedom remains a caller
     /// obligation. Only the typed formats supported by the backend are allowed.
     ///
-    /// `Image2d` must name a write-only storage image slot, use local Z = 1, and
-    /// safely guard rounded-up invocations. The shader must work for every
-    /// nonzero accepted image extent, with all storage images sharing that
-    /// extent. Sampled images may have different extents. `BufferGrid2d` must
-    /// name a write-only storage buffer slot and use nonzero axis maxima. Its
-    /// optional read slots must be distinct read-only storage buffer slots and
+    /// `Image2d` and `ImageGrid2d` require local Z = 1, at least one write-only
+    /// storage image and guard code for rounded-up invocations. `Image2d` names
+    /// a write-only storage image slot. `ImageGrid2d` names a `SampledImage`
+    /// slot whose first selected mip determines the grid. Both scale factors
+    /// must be nonzero. For every accepted grid and resource content the
+    /// shader must cover the entire scaled storage extent without races.
+    /// Other sampled Views may have unrelated extents.
+    ///
+    /// `BufferGrid2d` must name a write-only storage buffer slot and use nonzero
+    /// axis maxima. Its read slots must be distinct read-only storage slots and
     /// may only read the prefix computed from the same workgroup count. Each
     /// workgroup coordinates writes so that its entire entry is initialized
     /// without racing another workgroup. The shader must write exactly

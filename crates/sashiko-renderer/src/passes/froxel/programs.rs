@@ -26,7 +26,7 @@ impl FroxelPrograms {
             [
                 Kernel::Depth,
                 Kernel::Inject,
-                Kernel::Integrate,
+                Kernel::Integrate(settings.quality),
                 Kernel::Composite,
             ],
             (settings.page_budget > 0).then_some([Kernel::Demand, Kernel::Budget]),
@@ -119,7 +119,7 @@ fn reserve_upload(p: &mut Preparation, name: &'static str, size: u64) -> Result<
 enum Kernel {
     Depth,
     Inject,
-    Integrate,
+    Integrate(FroxelQuality),
     Composite,
     Demand,
     Budget,
@@ -130,7 +130,7 @@ impl Kernel {
         match self {
             Self::Depth => "froxel_depth.comp",
             Self::Inject => "froxel_inject.comp",
-            Self::Integrate => "froxel_integrate.comp",
+            Self::Integrate(_) => "froxel_integrate.comp",
             Self::Composite => "froxel_composite.comp",
             Self::Demand => "froxel_demand.comp",
             Self::Budget => "froxel_budget.comp",
@@ -178,7 +178,14 @@ impl Kernel {
                 ],
                 &[hdr, hdr, ImageFormat::Rgba8Unorm],
             ),
-            Self::Integrate => (&[params, image, image, image], &[hdr]),
+            Self::Integrate(quality) => {
+                workgroups = DispatchWorkgroups::ImageGrid2d {
+                    group: 0,
+                    binding: 4,
+                    storage_scale: quality.atlas_scale(),
+                };
+                (&[params, image, image, image, image], &[hdr])
+            }
             Self::Composite => (&[params, depth, image, image, sampler], &[hdr]),
             Self::Demand => {
                 workgroups = DispatchWorkgroups::Fixed([8, 5, 1]);
@@ -222,7 +229,9 @@ impl Kernel {
         let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
         // SAFETY: import selects the reviewed binary by digest. Image reads are
         // clamped to each view and writes cover the complete output extent.
-        // Integration partitions the atlas into disjoint columns. The page
+        // Integration uses the sampled depth View's dimensions and the checked
+        // atlas scale. Each active invocation writes one disjoint column across
+        // all layers, regardless of uniform contents. The page
         // kernels use bounded 512-word masks, atomic OR for competing marks
         // and one writer per word in the final workgroup.
         unsafe {

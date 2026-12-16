@@ -154,6 +154,8 @@ ComputeのStorageReadWriteは、atomic ORなど元の値を使う更新を表す
 
 `Graph::dispatch(name, &program, &bindings)`は不変の管理下Compute Programとbindingから実行範囲を決める。
 `Fixed`はProgramの固定workgroup数を使う。`Image2d`は出力Viewのmip extentをlocal sizeで切り上げ除算する。
+`ImageGrid2d`は指定した`SampledImage`のViewの先頭mipを同様に切り上げ、1スレッドで複数の出力画素を処理できる。
+画像を基準にする両方式でlocal sizeのZとグループ数のZは1。端数のスレッドをシェーダーで除外する。
 毎回の入力から可変な`BufferGrid2d`は`Graph::dispatch_buffer_grid(name, &program, &bindings, [x, y])`で指定する。
 `graph::Binding`はgroup/bindingと
 `BindingResource::{Buffer { buffer, offset, size }, ImageView, Sampler}`をまとめる。
@@ -185,6 +187,12 @@ shaderやdispatch条件を変える際はfootprintと初期化保証も改訂す
 `StorageImageRead(format)`と`StorageImageWrite(format)`は型付きの単一subresource Viewを使う。
 Graph構築でformatと対象extent、dispatch数を結び、全域writeのレビュー済み保証を満たす出力だけを
 初期化済みとして扱う。読みながら同じsubresourceへ書くfeedbackは別passへ分割する。
+`Image2d`の全storage画像は出力と同寸法に揃える。`ImageGrid2d`ではProgram取込時に基準スロット、
+書き込み先の存在、各軸の非ゼロの倍率を確定する。Graph構築時に基準のmip寸法と倍率の積が範囲内で、
+全storage画像の選択mipがその寸法と一致することを確認する。倍率は切り上げ前の格子に掛ける。
+この対応と起動数は命令に保存された不変のViewとProgramの版に対して有効で、別の組合せでは構築時に決め直す。
+定数やサンプルの内容が変わっても書き込み先の全域を競合なく初期化する責務は取込側が負う。
+一例は[体積霧の積算](vulkan.md#froxel)。
 新しいeffect名をGraph命令やbackendの列挙へ追加せず、利用側がProgramとbindingを配線する。
 未信頼shaderの安全性をreflectionだけから推定しない。unsafeな取込の責務は
 [Programの契約](vulkan.md#managed-uniform)を参照する。

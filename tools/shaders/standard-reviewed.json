@@ -57,7 +57,7 @@
     "post/froxel/froxel_depth.comp.hlsl": "f0dc9e21ed722c9316b77fb94cc1b405096b9ded293ad3b9e753b4bb276c2e09",
     "post/froxel/froxel_grid.hlsli": "22ee2930f90073b0c1e53d819f7c0ff4e858d06ac4997e648b519f99c49f3356",
     "post/froxel/froxel_inject.comp.hlsl": "318af72210b3e59231bb08774bf0ce8f4023257a7aa993bfbdeeb5a00154143f",
-    "post/froxel/froxel_integrate.comp.hlsl": "d69c33a9aa38860f3e017064ed311dace9d2d61398cf48325cf2dc82e004588d",
+    "post/froxel/froxel_integrate.comp.hlsl": "dfbe0cc106e04f16e97ab7632b582ec746de5b58be3eb8f5220080ad902d7cf0",
     "post/froxel/froxel_lighting.hlsli": "2720e941e905df196864a2707688877cfd19c0c58a2e1664eb177804d8e746e9",
     "post/froxel/froxel_shadow.hlsli": "a44125b1d634d3adf82243e2ca7b504e78bf71d90a76d799e681a12d35a5cc04",
     "post/froxel/froxel_transfer.hlsli": "f6424b742f929ca47c0f98efadef753a46eeaac8bda4e69ebddfb2a1577483a1",
@@ -353,10 +353,10 @@
       "spirv-reflection.json": "136b5e6b5d0e5b63b2a1b31a4e6f9f092233d03382b8993e63f84ab973563fdf"
     },
     "froxel_integrate.comp": {
-      "spv": "5b1f5ac314870fef91187e54f77ca96a6e01462c7fec3ddfac2385e4b58ce7bf",
-      "dxil": "845ef293db5dfb0c62eb5093f576871f32ce3b1626207ac7ea2da27511296eaa",
-      "reflection.txt": "6ca8281d74d7969b8b5c6db0a80489d5417891514dd5bb6f653337c216fec94a",
-      "spirv-reflection.json": "51783c98172137a153aa8c4b2650ca9cdf63418a00c80920eac26aadff988cc5"
+      "spv": "30c32f71414081980bf24eef881013c90d1408948248334e4212d5fb7b1542fe",
+      "dxil": "c1113715c1119faa0c06a673352d4d855cc63b4310bc952b8638a8f07cc36edf",
+      "reflection.txt": "28a1e21af96f56e7686501bddc7e96f57f13177fb51fd349e24577e28434b368",
+      "spirv-reflection.json": "dca1e6485a0b28796b28269327bc2aadf6ce2e9512c34ac17849410729b617a5"
     },
     "froxel_composite.comp": {
       "spv": "56bbfa562a32ab66eddbc6a81e63405a3b44f1b8d572c0ed6f675e7ee775a9b2",
