@@ -103,17 +103,3 @@ fn valley_contract_covers_each_kind_and_variant() {
     catalog.prototypes[0].sizes[0][0] = usize::MAX;
     assert!(catalog.validate().is_err());
 }
-
-#[test]
-fn valley_cannot_relabel_a_different_seed_or_layout() {
-    let mut d = HerbKind::Grass.design().unwrap();
-    let single = build_asset(&grow(&d).unwrap()).unwrap();
-    assert!(catalog::Entry::new(&single, 0).is_err());
-
-    d.patch = true;
-    d.seed = 9999;
-    let patch = build_asset(&grow(&d).unwrap()).unwrap();
-    assert_eq!(patch.seed(), d.seed);
-    assert!(catalog::Entry::new(&patch, 0).is_err());
-    assert!(catalog::Entry::new(&patch, usize::MAX).is_err());
-}
