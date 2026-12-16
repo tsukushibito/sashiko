@@ -47,7 +47,7 @@ impl Workbench {
                 ..Default::default()
             },
             self.native.clone(),
-            true,
+            ViewerMode::Studio,
         )?);
         Ok(true)
     }

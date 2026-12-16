@@ -140,8 +140,15 @@ fn check(p: Viewpoint) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewerMode {
+    Review,
+    Studio,
+    Benchmark,
+}
+
 struct Viewer {
-    studio: bool,
+    mode: ViewerMode,
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
     view: scene::View,
@@ -305,7 +312,7 @@ impl WindowGame<Controls3d> for Viewer {
         if self.receive(input)? {
             return Ok(());
         }
-        if !self.studio && !self.batch && !self.requested {
+        if self.mode == ViewerMode::Review && !self.batch && !self.requested {
             let old = self.pose;
             if std::mem::take(&mut input.reset) {
                 self.camera_cut = true;
@@ -364,7 +371,7 @@ impl WindowGame<Controls3d> for Viewer {
         if self.requested && self.changed.elapsed() > Duration::from_secs(55) {
             return Err("detailed terrain or assets did not become ready".into());
         }
-        if !self.studio {
+        if self.mode == ViewerMode::Review {
             self.title();
         }
         Ok(())
@@ -405,7 +412,7 @@ impl Viewer {
         {
             let result = self.renderer.draw_with_capture(
                 self.serial,
-                if self.studio {
+                if self.mode == ViewerMode::Studio {
                     CapturePlane::SceneColorAndDepth
                 } else {
                     CapturePlane::DisplayAndDepth
@@ -440,8 +447,9 @@ impl Viewer {
         request: Request,
         options: Options,
         native: Arc<NativeWindow>,
-        studio: bool,
+        mode: ViewerMode,
     ) -> Result<Self> {
+        let studio = mode == ViewerMode::Studio;
         let Options {
             vulkan,
             froxel,
@@ -533,9 +541,13 @@ impl Viewer {
         if studio {
             renderer.set_scene_extent(Some(pose.extent), view.assets())?;
         }
-        renderer.prepare_capture(view.assets(), true)?;
+        // Timing replays present directly. Preparing a paired capture
+        // would rebuild the view and temporarily retain both working sets.
+        if mode != ViewerMode::Benchmark {
+            renderer.prepare_capture(view.assets(), true)?;
+        }
         Ok(Viewer {
-            studio,
+            mode,
             native,
             view,
             renderer,
@@ -584,7 +596,7 @@ pub(crate) fn run(assets: &Path, request: Request, options: Options) -> Result<(
         Controls3d::default(),
         Duration::from_secs(20),
     )?;
-    let mut viewer = Viewer::open(assets, request, options, host.window(), false)?;
+    let mut viewer = Viewer::open(assets, request, options, host.window(), ViewerMode::Review)?;
     viewer.next(host.input())?;
     let result = host.run(&mut viewer, None, Duration::from_secs(60));
     let written = viewer.written;

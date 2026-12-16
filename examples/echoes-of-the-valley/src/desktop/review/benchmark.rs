@@ -122,7 +122,13 @@ pub(in crate::desktop) fn run(
         Controls3d::default(),
         Duration::from_secs(20),
     )?;
-    let mut viewer = Viewer::open(assets, request, options, host.window(), false)?;
+    let mut viewer = Viewer::open(
+        assets,
+        request,
+        options,
+        host.window(),
+        ViewerMode::Benchmark,
+    )?;
     if matches!(mode, Mode::Present { vsync: false }) {
         viewer.renderer.set_vsync(false)?;
     }
