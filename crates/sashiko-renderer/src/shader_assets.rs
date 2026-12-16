@@ -9,6 +9,9 @@ use sha2::{Digest, Sha256};
 
 pub use sashiko_renderer_core::program::ShaderFormat;
 
+mod cache;
+pub(crate) use cache::RasterStageCache;
+
 // Offline profiles can package VFX stages without linking the VFX runtime.
 #[cfg(any(feature = "shader-planning", feature = "vfx"))]
 pub(crate) const VFX_MODULES: [&str; 5] = [
@@ -26,15 +29,17 @@ pub(crate) fn reviewed_digest(format: ShaderFormat, name: &str) -> Option<[u8; 3
     include!(concat!(env!("OUT_DIR"), "/shader_digests.rs"))
 }
 
-/// Check a cooked module against the reviewed bytes for this name and backend.
-pub fn verify(format: ShaderFormat, name: &str, bytes: &[u8]) -> Result<(), ShaderImportError> {
-    if reviewed_digest(format, name) == Some(Sha256::digest(bytes).into()) {
-        Ok(())
-    } else {
-        Err(ShaderImportError::InvalidDescriptor(
+/// Check a cooked module for this name and backend and return its SHA-256 digest.
+pub fn verify(
+    format: ShaderFormat,
+    name: &str,
+    bytes: &[u8],
+) -> Result<[u8; 32], ShaderImportError> {
+    reviewed_digest(format, name)
+        .filter(|digest| Sha256::digest(bytes)[..] == digest[..])
+        .ok_or(ShaderImportError::InvalidDescriptor(
             "unrecognized standard shader bytes",
         ))
-    }
 }
 
 pub(crate) fn raster<'a>(
@@ -47,6 +52,17 @@ pub(crate) fn raster<'a>(
 ) -> Result<RasterBinaries<'a>, ShaderImportError> {
     verify(format, names.0, vertex)?;
     verify(format, names.1, fragment)?;
+    raster_binaries(format, vertex, fragment, inline_constants, samplers)
+}
+
+// Only the direct import and the private, verified stage cache can assemble these bytes.
+fn raster_binaries<'a>(
+    format: ShaderFormat,
+    vertex: &'a [u8],
+    fragment: &'a [u8],
+    inline_constants: Option<sashiko_renderer_core::program::D3D12InlineConstantBinding>,
+    samplers: &'static [(u32, u32)],
+) -> Result<RasterBinaries<'a>, ShaderImportError> {
     let stages = RasterShaderStages {
         vertex,
         fragment: Some(fragment),

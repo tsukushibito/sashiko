@@ -1,6 +1,7 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
-use crate::shader_assets::{self, ShaderFormat};
+use crate::shader_assets::{RasterStageCache, ShaderFormat};
 use sashiko_renderer_core::{
+    ImageFormat,
     capacity::Preparation,
     graph::GraphError,
     program::{ManagedRasterProgram, RasterProgramDescriptor, ShaderImportError},
@@ -21,21 +22,15 @@ pub struct PbrShaderAssets {
 }
 
 struct Library {
-    format: ShaderFormat,
     read: Box<ReadStage>,
-    cache: Mutex<Cache>,
-}
-
-#[derive(Default)]
-struct Cache {
-    bytes: HashMap<String, Arc<[u8]>>,
-    programs: HashMap<(usize, usize, bool), ManagedRasterProgram>,
+    stages: RasterStageCache,
+    programs: Mutex<HashMap<(usize, usize, bool), ManagedRasterProgram>>,
 }
 
 impl std::fmt::Debug for PbrShaderAssets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("PbrShaderAssets")
-            .field(&self.library.as_ref().map(|library| library.format))
+            .field(&self.library.as_ref().map(|library| library.stages.format()))
             .finish()
     }
 }
@@ -44,7 +39,7 @@ impl PbrShaderAssets {
         if self
             .library
             .as_ref()
-            .is_some_and(|lib| lib.format == ShaderFormat::Wgsl)
+            .is_some_and(|lib| lib.stages.format() == ShaderFormat::Wgsl)
             || self.surfaces != 0
         {
             return Err(GraphError::invalid_input(
@@ -62,9 +57,9 @@ impl PbrShaderAssets {
     ) -> Self {
         Self {
             library: Some(Arc::new(Library {
-                format,
                 read: Box::new(read),
-                cache: Default::default(),
+                stages: RasterStageCache::new(format),
+                programs: Mutex::default(),
             })),
             ..Default::default()
         }
@@ -136,7 +131,7 @@ impl PbrShaderAssets {
             .as_ref()
             .ok_or_else(|| GraphError::invalid_input("missing PBR stage library"))?;
         Ok((
-            library.format,
+            library.stages.format(),
             (library.read)(name).map_err(GraphError::invalid_input)?,
         ))
     }
@@ -159,60 +154,39 @@ impl PbrShaderAssets {
         let key = (std::ptr::from_ref(template).addr(), extra, fog);
         let cache = || {
             library
-                .cache
+                .programs
                 .lock()
                 .map_err(|_| GraphError::invalid_input("PBR shader cache poisoned"))
         };
-        if let Some(program) = cache()?.programs.get(&key) {
+        if let Some(program) = cache()?.get(&key) {
             return Ok(program.clone());
         }
-        let load = |name: &str| -> Result<Arc<[u8]>, GraphError> {
-            if let Some(bytes) = cache()?.bytes.get(name) {
-                return Ok(bytes.clone());
-            }
-            let bytes = (library.read)(name).map_err(GraphError::invalid_input)?;
-            shader_assets::verify(library.format, name, &bytes)
-                .map_err(|e| GraphError::invalid_input(format!("{name}: {e}")))?;
-            Ok(cache()?
-                .bytes
-                .entry(name.to_owned())
-                .or_insert_with(|| bytes.into())
-                .clone())
-        };
-        let vertex = load(assets.vertex)?;
         let name = Self::fragment_name(assets.fragment, extra, fog);
-        let fragment = load(&name)?;
-        let shaders = shader_assets::raster(
-            library.format,
-            (assets.vertex, &name),
-            &vertex,
-            &fragment,
-            assets.inline_constants,
-            assets.nonfiltering,
-        )
-        .map_err(|e| {
-            GraphError::invalid_input(format!("{} + {}: {e}", assets.vertex, assets.fragment))
-        })?;
-        let resolved = if fog {
-            fog_blend(RasterProgramDescriptor {
-                shaders,
-                ..*template
-            })
-        } else if extra == 0 {
-            // SAFETY: the reviewed stages match the unmodified standard template.
-            unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
-        } else {
-            // SAFETY: the AO/reflect variants only add the selected HDR outputs.
-            unsafe {
-                ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
-                    color_outputs: &[sashiko_renderer_core::ImageFormat::Rgba16Float; 4][..=extra],
-                    shaders,
-                    ..*template
-                })
-            }
-        }
-        .map_err(|e| GraphError::invalid_input(e.to_string()))?;
-        Ok(cache()?.programs.entry(key).or_insert(resolved).clone())
+        let resolved = library
+            .stages
+            .import(library.read.as_ref(), assets, &name, |shaders| {
+                if fog {
+                    fog_blend(RasterProgramDescriptor {
+                        shaders,
+                        ..*template
+                    })
+                } else if extra == 0 {
+                    // SAFETY: the reviewed stages match the unmodified standard template.
+                    unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
+                } else {
+                    // SAFETY: the AO/reflect variants only add the selected HDR outputs.
+                    unsafe {
+                        ManagedRasterProgram::from_trusted_owned_descriptor(
+                            RasterProgramDescriptor {
+                                color_outputs: &[ImageFormat::Rgba16Float; 4][..=extra],
+                                shaders,
+                                ..*template
+                            },
+                        )
+                    }
+                }
+            })?;
+        Ok(cache()?.entry(key).or_insert(resolved).clone())
     }
 }
 
