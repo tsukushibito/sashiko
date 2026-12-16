@@ -219,8 +219,10 @@ impl Session {
 impl WindowGame<Input> for Session {
     type Error = Box<dyn std::error::Error>;
     fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
+        // Windows can repeat a size notification long after startup. Keep
+        // pending edits and DPI changes, but don't rebuild an unchanged UI.
+        self.editor.dirty |= self.size != size || self.panel.size != input::logical(&self.window);
         self.size = size;
-        self.editor.dirty = true;
         self.renderer.resize(size, self.scene.assets())?;
         Ok(())
     }
@@ -619,6 +621,11 @@ mod tests {
                 }
                 if let Some(size) = host.take_resize() {
                     session.resize(size, false)?;
+                }
+                if mode == "idle" && frame == 12 {
+                    // A late, redundant notification must leave this update
+                    // inside the prepared steady-state allocation budget.
+                    session.resize(session.size, false)?;
                 }
                 let before = Snapshot::now();
                 if mode == "orbit" {
