@@ -114,7 +114,7 @@ impl AssetCandidate {
             &assets.objects,
             &assets.extra_meshes,
             &assets.extra_materials,
-            assets.lights,
+            assets.lights.as_slice(),
             true,
         )
     }

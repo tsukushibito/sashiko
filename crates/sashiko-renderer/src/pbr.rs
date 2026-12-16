@@ -8,7 +8,7 @@ pub use indirect_shadow::ShadowTileStats;
 pub use indirect_shadow::{IndirectShadowMode, ShadowCapsule, ShadowProxy};
 mod lights;
 pub use crate::color::photometric_rgb;
-pub use lights::{LocalLight, PointLight, RectLight, SpotLight};
+pub use lights::{LocalLight, LocalLights, PointLight, RectLight, SpotLight};
 mod defaults;
 mod draw;
 mod history;
@@ -87,13 +87,17 @@ impl SceneLimits {
     /// The shadowed rectangles exceed the prepared atlas slots.
     pub const SHADOWED_RECT_LIGHTS: sashiko_renderer_core::graph::GraphCapacityKind =
         sashiko_renderer_core::graph::GraphCapacityKind::InputRecords("shadowed rectangle lights");
-    pub(crate) fn check_lights(&self, lights: &[LocalLight]) -> Result<(), GraphError> {
+    pub(crate) fn check_lights(&self, lights: LocalLights<'_>) -> Result<(), GraphError> {
         for (kind, limit, required) in [
-            (Self::LOCAL_LIGHTS, self.max_local_lights, lights.len()),
+            (
+                Self::LOCAL_LIGHTS,
+                self.max_local_lights,
+                lights.as_slice().len(),
+            ),
             (
                 Self::SHADOWED_RECT_LIGHTS,
                 self.max_shadowed_rect_lights,
-                lights.iter().filter_map(LocalLight::shadow_emitter).count(),
+                lights.shadowed_rect_count(),
             ),
         ] {
             if required > limit {

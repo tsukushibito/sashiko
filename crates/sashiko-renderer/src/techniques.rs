@@ -21,8 +21,8 @@ use crate::{
     material::GraphMaterial,
     passes::{output::OutputPrograms, pbr::deferred::GBuffer},
     pbr::{
-        CASCADE_COUNT, DefaultViews, Defaults, Draw, LocalLight, PreparedView, RectShadowFrame,
-        ShadowSettings, ShadowSource, Transform, UnshadowedView, rect_shadows,
+        CASCADE_COUNT, DefaultViews, Defaults, Draw, LocalLight, LocalLights, PreparedView,
+        RectShadowFrame, ShadowSettings, ShadowSource, Transform, UnshadowedView, rect_shadows,
     },
 };
 use sashiko_renderer_core::graph::{BufferHandle, GraphError, ImageHandle, SampleCount};
@@ -97,7 +97,7 @@ pub struct PbrDrawInput<'a> {
     pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
     pub(crate) forward_draws: Option<&'a ForwardDraws>,
     pub view: &'a PreparedView,
-    pub lights: &'a [LocalLight],
+    pub lights: LocalLights<'a>,
     /// Geometry eligible to cast local light shadows, including offscreen objects.
     pub(crate) casters: &'a [Draw],
     pub(crate) rect_target: Option<rect_shadows::Targets<'a>>,
@@ -122,7 +122,7 @@ impl<'a> PbrDrawInput<'a> {
     /// Supply the same local lights to any of the standard PBR techniques.
     #[must_use]
     pub fn with_lights(mut self, lights: &'a [LocalLight]) -> Self {
-        self.lights = lights;
+        self.lights = LocalLights::new(lights);
         self
     }
 
@@ -196,7 +196,7 @@ impl<'a> PbrDrawInput<'a> {
             transparent,
             sun_shadows,
             camera_target: None,
-            lights: &[],
+            lights: LocalLights::default(),
             casters,
             rect_target: None,
             transforms: &[],

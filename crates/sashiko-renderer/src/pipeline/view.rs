@@ -445,7 +445,7 @@ impl StandardPipeline {
         } else {
             None
         };
-        let rect_frame = if input.lights.iter().any(|l| l.shadow_emitter().is_some()) {
+        let rect_frame = if input.lights.shadowed_rect_count() != 0 {
             let history = view.rect_history.as_mut().ok_or_else(|| {
                 GraphError::capacity_error(pbr::SceneLimits::SHADOWED_RECT_LIGHTS, 0, Some(1))
             })?;

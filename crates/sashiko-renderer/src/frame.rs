@@ -727,13 +727,8 @@ impl Renderer {
             || materials.len() > limits.max_materials
             || transforms.min(assets.draws) > limits.max_transforms
             || casters.min(assets.draws) > limits.max_shadow_casters
-            || assets.lights.len() > limits.max_local_lights
-            || assets
-                .lights
-                .iter()
-                .filter_map(crate::pbr::LocalLight::shadow_emitter)
-                .count()
-                > limits.max_shadowed_rect_lights
+            || assets.lights.as_slice().len() > limits.max_local_lights
+            || assets.lights.shadowed_rect_count() > limits.max_shadowed_rect_lights
         {
             return self.reconfigure(self.camera, assets);
         }

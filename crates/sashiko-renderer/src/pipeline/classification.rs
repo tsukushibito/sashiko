@@ -16,7 +16,7 @@ pub(super) struct Visibility {
 struct Classify<'a> {
     view: &'a PreparedView,
     materials: &'a Materials,
-    lights: &'a [LocalLight],
+    lights: LocalLights<'a>,
     cascades: bool,
 }
 
@@ -36,8 +36,7 @@ impl Classify<'_> {
         let rectangle = caster
             && self
                 .lights
-                .iter()
-                .filter_map(LocalLight::shadow_emitter)
+                .shadow_emitters()
                 .any(|light| bounds.is_none_or(|b| pbr::rect_shadows::affects(light, b)));
         let sort_depth = (camera && blend)
             .then(|| draw.view_depth(self.view))
@@ -86,7 +85,7 @@ impl Classification {
         materials: &Materials,
         view: &PreparedView,
         cascades: bool,
-        lights: &[LocalLight],
+        lights: LocalLights<'_>,
         allow_jobs: bool,
     ) -> Result<(), GraphError> {
         #[cfg(feature = "tracy")]
@@ -103,11 +102,7 @@ impl Classification {
         let classify = Classify {
             view,
             materials,
-            lights: if lights.iter().any(|light| light.shadow_emitter().is_some()) {
-                lights
-            } else {
-                &[]
-            },
+            lights,
             cascades,
         };
         if allow_jobs
@@ -239,7 +234,14 @@ mod tests {
             SharedJobs::new(JobSystem::new(4.try_into().unwrap()).unwrap()),
             NonZeroUsize::MIN,
         ));
-        reference.run(&draws, &materials, &view, true, &[], true)?;
+        reference.run(
+            &draws,
+            &materials,
+            &view,
+            true,
+            LocalLights::default(),
+            true,
+        )?;
         assert!(reference.results[0].sort_depth.is_some());
         assert!(!reference.results[0].caster);
         assert!(!reference.results[3].camera);
@@ -250,14 +252,28 @@ mod tests {
         materials.remove(draws[63].material)?;
         assert_eq!(
             candidate
-                .run(&draws, &materials, &view, true, &[], true)
+                .run(
+                    &draws,
+                    &materials,
+                    &view,
+                    true,
+                    LocalLights::default(),
+                    true
+                )
                 .unwrap_err()
                 .message,
             "nonfinite transparent sort center"
         );
         draws[0].sort_center = base.sort_center;
         draws[63] = base;
-        candidate.run(&draws, &materials, &view, true, &[], true)?;
+        candidate.run(
+            &draws,
+            &materials,
+            &view,
+            true,
+            LocalLights::default(),
+            true,
+        )?;
         for (expected, actual) in reference.results.iter().zip(candidate.results.iter()) {
             assert_eq!(expected.camera, actual.camera);
             assert_eq!(expected.cascades, actual.cascades);

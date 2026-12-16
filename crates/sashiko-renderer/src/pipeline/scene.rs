@@ -1,5 +1,5 @@
 //! Inputs borrowed from the application.
-use super::{Bounds, Environment, LocalLight, Sun};
+use super::{Bounds, Environment, LocalLight, LocalLights, Sun};
 use crate::{
     material::Materials,
     mesh::{MeshStreams, Meshes},
@@ -216,7 +216,7 @@ pub struct SceneInput<'a> {
     pub meshes: &'a Meshes,
     pub materials: &'a Materials,
     pub objects: &'a [RenderObject],
-    pub lights: &'a [LocalLight],
+    pub lights: LocalLights<'a>,
     /// Directional light for standard shading. Defaults to zero radiance.
     pub sun: Sun,
     /// World bounds for conservative culling and fitting directional shadows.
@@ -242,7 +242,7 @@ impl<'a> SceneInput<'a> {
             meshes,
             materials,
             objects,
-            lights: &[],
+            lights: LocalLights::default(),
             sun: Sun::OFF,
             bounds: None,
             environment: None,
@@ -297,7 +297,7 @@ impl<'a> SceneInput<'a> {
 
     #[must_use]
     pub fn with_lights(mut self, lights: &'a [LocalLight]) -> Self {
-        self.lights = lights;
+        self.lights = LocalLights::new(lights);
         self
     }
 }

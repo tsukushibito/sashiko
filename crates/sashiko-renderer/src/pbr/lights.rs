@@ -194,6 +194,42 @@ impl LocalLight {
     }
 }
 
+/// A borrowed list and the rectangle-shadow capacity it requires.
+///
+/// The borrow keeps the count valid across cameras, classification, history and
+/// recording. Replace the whole value when the application changes the list.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalLights<'a> {
+    values: &'a [LocalLight],
+    shadowed_rects: usize,
+}
+
+impl<'a> LocalLights<'a> {
+    pub fn new(values: &'a [LocalLight]) -> Self {
+        Self {
+            values,
+            shadowed_rects: values.iter().filter_map(LocalLight::shadow_emitter).count(),
+        }
+    }
+
+    pub fn as_slice(self) -> &'a [LocalLight] {
+        self.values
+    }
+
+    pub fn shadowed_rect_count(self) -> usize {
+        self.shadowed_rects
+    }
+
+    pub(crate) fn shadow_emitters(self) -> impl Iterator<Item = RectLight> + 'a {
+        let lights = if self.shadowed_rects == 0 {
+            &[]
+        } else {
+            self.values
+        };
+        lights.iter().filter_map(LocalLight::shadow_emitter)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

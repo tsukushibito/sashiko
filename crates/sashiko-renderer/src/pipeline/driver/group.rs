@@ -63,7 +63,10 @@ impl PreparedGroup<StandardPipeline> {
         );
         self.pipeline.auto_jobs = Some(policy);
     }
-    pub(super) fn check_lights(&self, lights: &[crate::pbr::LocalLight]) -> Result<(), GraphError> {
+    pub(super) fn check_lights(
+        &self,
+        lights: crate::pbr::LocalLights<'_>,
+    ) -> Result<(), GraphError> {
         self.pipeline.limits.check_lights(lights)
     }
 }

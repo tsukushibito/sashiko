@@ -724,18 +724,19 @@ impl PreparedScene {
     ) -> Result<SceneImages, GraphError> {
         self.limits.check_lights(frame.lights)?;
         if let Some(target) = frame.rect_target {
-            target.check(frame.lights)?;
+            target.check(frame.lights.as_slice())?;
         }
-        if !frame.lights.is_empty() {
+        if !frame.lights.as_slice().is_empty() {
             let state = self
                 .local_lights
                 .as_mut()
                 .ok_or_else(|| GraphError::invalid_input("local lights were not reserved"))?;
-            state
-                .layout
-                .encode_slots(self.config.extent, frame.lights, &mut state.bytes, |i| {
-                    frame.rect_target.map_or(i, |t| t.slot(i))
-                })?;
+            state.layout.encode_slots(
+                self.config.extent,
+                frame.lights.as_slice(),
+                &mut state.bytes,
+                |i| frame.rect_target.map_or(i, |t| t.slot(i)),
+            )?;
             if frame.fog.is_some() {
                 state
                     .layout
@@ -816,7 +817,7 @@ impl PreparedScene {
         let mut fog_mask = None;
         let mut point_lights = None;
         let mut tiled_light_source = None;
-        if !frame.lights.is_empty() {
+        if !frame.lights.as_slice().is_empty() {
             let state = self.local_lights.as_ref().expect("checked at entry");
             let view = state.layout.upload(graph, &state.bytes)?;
             let mask = if let Some((desc, program)) = &state.mask {
@@ -1127,8 +1128,7 @@ impl PreparedScene {
                 ));
             }
         }
-        if frame.lights.iter().any(|l| l.shadow_emitter().is_some())
-            && !frame.rect_target.is_some_and(|t| t.reused())
+        if frame.lights.shadowed_rect_count() != 0 && !frame.rect_target.is_some_and(|t| t.reused())
         {
             let (end, commands, _) = validate_draws(
                 frame.casters,
@@ -1155,12 +1155,7 @@ impl PreparedScene {
     ) -> Result<Option<ImageView>, GraphError> {
         use crate::pbr::rect_shadows::{FACES, atlas_desc, matrix, tile};
         use sashiko_renderer_core::graph::{Attachment, LoadOp, RasterAttachments, StoreOp};
-        let mut lights = frame
-            .lights
-            .iter()
-            .filter_map(crate::pbr::LocalLight::shadow_emitter)
-            .peekable();
-        if lights.peek().is_none() {
+        if frame.lights.shadowed_rect_count() == 0 {
             return Ok(None);
         }
         let desc = atlas_desc(self.limits.max_shadowed_rect_lights)?;
@@ -1179,7 +1174,7 @@ impl PreparedScene {
         let model = self.programs.model.as_ref().map(|p| &p.shadow);
         let initialize = frame.rect_target.is_none_or(|t| t.initialize);
         let mut clear_atlas = initialize;
-        for (ordinal, light) in lights.enumerate() {
+        for (ordinal, light) in frame.lights.shadow_emitters().enumerate() {
             let slot = frame.rect_target.map_or(ordinal, |t| t.slot(ordinal));
             for face in 0..FACES {
                 if frame.rect_target.is_some_and(|t| !t.dirty(ordinal, face)) {

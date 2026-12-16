@@ -8,8 +8,8 @@ use crate::{
     mesh::Mesh,
     passes::pbr::deferred::GBuffer,
     pbr::{
-        self, Bounds, DefaultViews, Environment, LocalLight, PreparedView, SceneLimits,
-        ShadowSettings, Sun, Transform, ViewInput,
+        self, Bounds, DefaultViews, Environment, LocalLight, LocalLights, PreparedView,
+        SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
     },
     scene::RenderObject,
     techniques::{
@@ -495,13 +495,13 @@ impl StandardPipeline {
                 && shadow_history.is_none_or(|history| !history.is_reused(i))
         });
         let rect_lights = if rect_target.is_some_and(|t| t.reused()) {
-            &[]
+            LocalLights::default()
         } else {
             lights
         };
         self.limits.check_lights(lights)?;
         if let Some(t) = rect_target {
-            t.check(lights)?;
+            t.check(lights.as_slice())?;
         }
         self.rect_casters.clear();
         if let Some(state) = &mut self.virtual_shadows {
@@ -565,7 +565,11 @@ impl StandardPipeline {
                     result.camera,
                     result.bounds,
                     cascades,
-                    if result.rectangle { rect_lights } else { &[] },
+                    if result.rectangle {
+                        rect_lights
+                    } else {
+                        LocalLights::default()
+                    },
                     rect_target,
                 )
             };
@@ -573,7 +577,7 @@ impl StandardPipeline {
         for (i, draw) in draws.iter().enumerate() {
             let result = self.classification.results[i];
             let cascades = std::array::from_fn(|i| result.cascades[i] && render_shadow[i]);
-            let rect = result.rectangle && !rect_lights.is_empty();
+            let rect = result.rectangle && rect_lights.shadowed_rect_count() != 0;
             if !result.camera
                 && !cascades.contains(&true)
                 && !rect
@@ -710,7 +714,8 @@ impl StandardPipeline {
         frame.forward_draws = Some(&self.forward);
         frame.transforms = &self.transforms;
         frame.camera_target = camera;
-        append(&mut self.recipe, graph, frame.with_lights(lights))
+        frame.lights = lights;
+        append(&mut self.recipe, graph, frame)
     }
     fn transform_index(&mut self, transform: Transform) -> Result<u32, GraphError> {
         let key = transform.instance_key();
@@ -761,7 +766,7 @@ impl StandardPipeline {
         visible: bool,
         bounds: Option<Bounds>,
         cascades: [bool; pbr::CASCADE_COUNT],
-        rect_lights: &[LocalLight],
+        rect_lights: LocalLights<'_>,
         rect_target: Option<pbr::rect_shadows::Targets<'_>>,
     ) -> Result<(), GraphError> {
         let expected = match instance {
@@ -822,7 +827,7 @@ impl StandardPipeline {
                 if visible && !character {
                     self.opaque.push(command);
                 }
-                if !rect_lights.is_empty() {
+                if rect_lights.shadowed_rect_count() != 0 {
                     if self.rect_casters.len() == self.limits.max_shadow_casters {
                         return Err(GraphError::invalid_input(
                             "rectangle caster capacity exceeded",
@@ -910,11 +915,7 @@ impl StandardPipeline {
             }
         }
         if let Some(program) = shadow {
-            for (slot, light) in rect_lights
-                .iter()
-                .filter_map(LocalLight::shadow_emitter)
-                .enumerate()
-            {
+            for (slot, light) in rect_lights.shadow_emitters().enumerate() {
                 if bounds.is_some_and(|b| !pbr::rect_shadows::affects(light, b)) {
                     continue;
                 }

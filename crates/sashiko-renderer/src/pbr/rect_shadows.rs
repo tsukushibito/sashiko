@@ -1,6 +1,6 @@
 //! Five 90-degree projections cover a rectangle's emitting hemisphere.
 use super::history::{MapFrame, MapHistory, MapUpdates, ShadowKey};
-use super::{Bounds, Frustum, LocalLight, RectLight, ShadowHistoryError};
+use super::{Bounds, Frustum, LocalLight, LocalLights, RectLight, ShadowHistoryError};
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageDesc, ImageHandle, RasterRect};
 use sashiko_renderer_core::runtime::{FrameSubmission, Runtime};
 
@@ -210,12 +210,11 @@ impl RectShadowHistory {
     pub fn begin<'a>(
         &'a mut self,
         graph: &mut Graph,
-        lights: &'a [LocalLight],
+        lights: LocalLights<'a>,
         mut revision: impl FnMut(RectShadowFace, Option<u64>) -> u64,
     ) -> Result<Option<RectShadowFrame<'a>>, GraphError> {
         self.maps.require_idle()?;
-        let emitters = || lights.iter().filter_map(LocalLight::shadow_emitter);
-        let count = emitters().count();
+        let count = lights.shadowed_rect_count();
         if count == 0 {
             return Ok(None);
         }
@@ -235,7 +234,7 @@ impl RectShadowHistory {
                 self.next[i] = self.available.insert(key, i);
             }
         }
-        for light in emitters() {
+        for light in lights.shadow_emitters() {
             let projection = Projection::from(light);
             let slot = self.available.remove(&projection);
             if let Some(i) = slot {
@@ -252,7 +251,7 @@ impl RectShadowHistory {
         }
         let mut faces = 0;
         let mut vacant = 0;
-        for (assignment, light) in self.lights.iter_mut().zip(emitters()) {
+        for (assignment, light) in self.lights.iter_mut().zip(lights.shadow_emitters()) {
             let matched = assignment.slot != usize::MAX;
             if !matched {
                 while self.pending[vacant].projection.is_some() {
@@ -293,7 +292,7 @@ impl RectShadowHistory {
             targets: Targets {
                 image: map.target(0),
                 lights: &self.lights,
-                input: lights,
+                input: lights.as_slice(),
                 initialize,
                 faces,
             },

@@ -58,7 +58,7 @@ pub struct SceneAssets<'a> {
     instances: usize,
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
-    pub(crate) lights: &'a [LocalLight],
+    pub(crate) lights: LocalLights<'a>,
     /// Packed Blender 4.5 AgX Base sRGB, supplied when that display curve is selected.
     pub agx_lut: Option<&'a [u8]>,
     pub(crate) frame_programs: FramePrograms,
@@ -79,7 +79,7 @@ impl<'a> SceneAssets<'a> {
             instances: 0,
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
-            lights: &[],
+            lights: LocalLights::default(),
             agx_lut: None,
             frame_programs: Default::default(),
         }
@@ -139,7 +139,7 @@ impl<'a> SceneAssets<'a> {
         self.extra_materials.to_mut().push(material);
     }
     pub fn with_lights(mut self, lights: &'a [LocalLight]) -> Self {
-        self.lights = lights;
+        self.lights = LocalLights::new(lights);
         self
     }
 
@@ -244,7 +244,9 @@ impl<'a> SceneAssets<'a> {
         }
     }
     fn input(&self) -> SceneInput<'_> {
-        SceneInput::new(self.meshes, self.materials, &self.objects).with_lights(self.lights)
+        let mut input = SceneInput::new(self.meshes, self.materials, &self.objects);
+        input.lights = self.lights;
+        input
     }
 }
 
@@ -476,13 +478,12 @@ impl RendererSetup {
             max_shadow_casters: instances(casters.min(assets.draws))?,
             max_shadowed_rect_lights: assets
                 .lights
-                .iter()
-                .filter_map(LocalLight::shadow_emitter)
-                .count()
+                .shadowed_rect_count()
                 .checked_add(self.additional_shadowed_rect_lights)
                 .ok_or("shadow light capacity overflow")?,
             max_local_lights: assets
                 .lights
+                .as_slice()
                 .len()
                 .checked_add(self.additional_lights)
                 .and_then(|n| n.checked_add(self.additional_shadowed_rect_lights))

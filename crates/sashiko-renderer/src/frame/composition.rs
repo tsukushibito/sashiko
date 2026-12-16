@@ -57,7 +57,7 @@ impl<'a> Frame<'a> {
                 self.film_capture,
                 projection.camera.camera,
                 input.sun,
-                !input.lights.is_empty(),
+                !input.lights.as_slice().is_empty(),
             )?);
         }
         let Projection {

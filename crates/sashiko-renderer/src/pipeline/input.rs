@@ -1,4 +1,4 @@
-use super::{DefaultViews, LocalLight, MaterialHandle, PreparedView, Transform};
+use super::{DefaultViews, LocalLights, MaterialHandle, PreparedView, Transform};
 use crate::mesh::Mesh;
 use sashiko_renderer_core::graph::{BufferHandle, GraphError};
 
@@ -73,7 +73,7 @@ pub struct GeometryDrawInput<'a> {
     pub defaults: DefaultViews,
     pub draws: &'a [Draw],
     pub(super) scene: Option<super::SceneInput<'a>>,
-    pub lights: &'a [LocalLight],
+    pub lights: LocalLights<'a>,
     pub camera: Option<BufferHandle>,
     pub(crate) rect_target: Option<crate::pbr::rect_shadows::Targets<'a>>,
     /// Cascade decisions from the history transaction for this view.
@@ -92,7 +92,7 @@ impl<'a> GeometryDrawInput<'a> {
             defaults,
             draws,
             scene: None,
-            lights: &[],
+            lights: LocalLights::default(),
             camera: None,
             shadow_history: None,
             rect_target: None,

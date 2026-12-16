@@ -425,7 +425,8 @@ fn main() -> Result<()> {
         if off {
             input.sun = pbr::Sun::OFF;
         }
-        let lighting = DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights);
+        let lighting =
+            DdgiLighting::from_lights(index, seed, [0.; 3], input.sun, input.lights.as_slice());
         let policy_bindings = [
             buf(0, ids[3], sizes[3]),
             buf(1, ids[5], sizes[5]),
