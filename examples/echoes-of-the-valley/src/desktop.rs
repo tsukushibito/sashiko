@@ -725,6 +725,10 @@ fn play(
     // Keep two Graph slots for streaming. Pace Vulkan FIFO at the presenter
     // so the next draw can be recorded while the previous present retires.
     let mut window_config = WindowRendererConfig::new(2usize.try_into()?);
+    #[cfg(feature = "capture")]
+    if inspection || arg("--shot").is_some() {
+        window_config.capture = Some(sashiko_renderer::CapturePlane::DisplayColor);
+    }
     let backend = if has("--vulkan") {
         window_config.presentation.max_frames = 1;
         RuntimeConfig::Vulkan(Default::default())
@@ -977,12 +981,6 @@ fn play(
             )
         }),
     };
-    #[cfg(feature = "capture")]
-    if inspection || session.shot.is_some() {
-        session
-            .renderer
-            .prepare_capture(session.view.assets(), false)?;
-    }
     if session.budget.is_some() {
         session.renderer.set_graph_profiling(true)?;
     }

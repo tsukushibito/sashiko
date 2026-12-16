@@ -223,9 +223,6 @@ impl Renderer {
             ViewChange::Reconfigure(camera) => (*camera, self.scene_extent),
             ViewChange::SceneExtent(extent) => (self.camera, extent),
         };
-        if scene_extent.is_some_and(|extent| extent.contains(&0)) {
-            return Err("3D render extent must be nonzero".into());
-        }
         let mut plan = Self::prepare(
             camera,
             self.config.clone(),

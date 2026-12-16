@@ -495,7 +495,9 @@ impl Viewer {
             }
         }
         let count = request.shots.len();
-        if !studio {
+        // A benchmark can replay the exact same request for multiple
+        // presets. Only the still capture path owns an output directory.
+        if mode == ViewerMode::Review {
             fs::create_dir(&request.output)?;
         }
         let mut game = Game::new(Progress::default());
@@ -504,6 +506,14 @@ impl Viewer {
             native.set_resizable(false);
         }
         let mut config = WindowRendererConfig::new(2usize.try_into()?);
+        // Both the scene size and readback requirements are known before
+        // loading the world. Reconfiguring either later duplicates its working set.
+        config.scene_extent = studio.then_some(pose.extent);
+        config.capture = match mode {
+            ViewerMode::Benchmark => None,
+            ViewerMode::Review => Some(CapturePlane::DisplayAndDepth),
+            ViewerMode::Studio => Some(CapturePlane::SceneColorAndDepth),
+        };
         let backend = if vulkan {
             config.presentation.max_frames = 1;
             RuntimeConfig::Vulkan(Default::default())
@@ -516,11 +526,11 @@ impl Viewer {
         if studio {
             output.extent = native.inner_size().into();
         }
-        let (mut view, mut renderer) = scene::View::open(
+        let (view, renderer) = scene::View::open(
             assets,
             &base.layout,
             Some(&comparison.layout),
-            studio.then_some(pose.extent),
+            config.scene_extent,
             native.clone(),
             backend,
             config,
@@ -538,14 +548,6 @@ impl Viewer {
             false,
             None,
         )?;
-        if studio {
-            renderer.set_scene_extent(Some(pose.extent), view.assets())?;
-        }
-        // Timing replays present directly. Preparing a paired capture
-        // would rebuild the view and temporarily retain both working sets.
-        if mode != ViewerMode::Benchmark {
-            renderer.prepare_capture(view.assets(), true)?;
-        }
         Ok(Viewer {
             mode,
             native,

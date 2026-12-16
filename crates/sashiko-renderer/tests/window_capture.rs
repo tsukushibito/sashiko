@@ -172,10 +172,13 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
         #[cfg(feature = "d3d12")]
         RuntimeConfig::D3D12(Default::default()),
     ] {
-        for (samples, plane) in [
-            (SampleCount::X4, CapturePlane::DisplayColor),
-            (SampleCount::X1, CapturePlane::SceneDepth),
-            (SampleCount::X1, CapturePlane::DisplayAndDepth),
+        for (samples, plane, initial_capture) in [
+            (SampleCount::X4, CapturePlane::DisplayColor, true),
+            (SampleCount::X4, CapturePlane::DisplayColor, false),
+            (SampleCount::X1, CapturePlane::SceneDepth, false),
+            (SampleCount::X1, CapturePlane::SceneDepth, true),
+            (SampleCount::X1, CapturePlane::DisplayAndDepth, true),
+            (SampleCount::X1, CapturePlane::DisplayAndDepth, false),
         ] {
             let mut host = Host::default();
             let deadline = Instant::now() + WAIT;
@@ -204,6 +207,11 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
             let mut config = StandardConfig::new(extent);
             config.samples = samples;
             let mut window_config = WindowRendererConfig::new(NonZeroUsize::MIN);
+            window_config.capture = initial_capture.then_some(plane);
+            if initial_capture && plane == CapturePlane::SceneDepth {
+                // The depth readback can be larger than the presented frame.
+                window_config.scene_extent = Some([extent[0] + 3, extent[1] + 1]);
+            }
             if samples == SampleCount::X1 {
                 window_config.frames_in_flight = 2.try_into()?;
                 window_config.presentation.max_frames = 1;
@@ -232,13 +240,21 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                 window_config,
                 |_| Ok(()),
             )?;
-            r.prepare_capture(
-                SceneAssets::new(&mut meshes, &mut materials, &[]),
-                plane == CapturePlane::DisplayAndDepth,
-            )?;
-            assert_eq!(r.render_extent(), initial.extent(extent));
-            r.set_render_scale(full)?;
-            assert_eq!(r.render_extent(), extent);
+            assert_eq!(r.capture_available(), initial_capture);
+            if !initial_capture {
+                r.prepare_capture(
+                    SceneAssets::new(&mut meshes, &mut materials, &[]),
+                    plane == CapturePlane::DisplayAndDepth,
+                )?;
+            }
+            if let Some(size) = window_config.scene_extent {
+                assert_eq!(r.render_extent(), size);
+                assert!(r.set_render_scale(full).is_err());
+            } else {
+                assert_eq!(r.render_extent(), initial.extent(extent));
+                r.set_render_scale(full)?;
+                assert_eq!(r.render_extent(), extent);
+            }
             assert_eq!(
                 r.runtime_info().limits().frames,
                 window_config.frames_in_flight.get()
@@ -264,7 +280,8 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     r.resize(size, SceneAssets::new(&mut meshes, &mut materials, &[]))?;
                     // Old pixels remain readable at their original dimensions after resize.
                     let image = r.take_capture()?.expect("first capture");
-                    assert_eq!((image.tag, image.extent), (0, extent));
+                    let first_extent = window_config.scene_extent.unwrap_or(extent);
+                    assert_eq!((image.tag, image.extent), (0, first_extent));
                     assert_eq!(image.plane, plane);
                     if plane == CapturePlane::DisplayAndDepth {
                         let (size, depth) = image.scene_depth.expect("same-frame D32");
@@ -283,7 +300,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     if plane == CapturePlane::SceneDepth {
                         assert_eq!(
                             image.bytes.len(),
-                            extent[0] as usize * extent[1] as usize * 4
+                            first_extent[0] as usize * first_extent[1] as usize * 4
                         );
                         assert!(
                             image
@@ -296,6 +313,14 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     } else {
                         assert_eq!(&image.bytes[..4], &[64, 0, 0, 255]);
                         assert_eq!(&image.bytes[image.bytes.len() - 4..], &[0, 0, 255, 255]);
+                    }
+                    if let Some(exact) = window_config.scene_extent {
+                        assert_eq!(r.render_extent(), exact);
+                        r.set_scene_extent(
+                            None,
+                            SceneAssets::new(&mut meshes, &mut materials, &[]),
+                        )?;
+                        assert_eq!(r.render_extent(), size);
                     }
                 }
                 let mut draws = 0;

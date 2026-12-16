@@ -20,6 +20,13 @@ use std::{
 pub struct WindowRendererConfig {
     pub frames_in_flight: NonZeroUsize,
     pub presentation: PresentationConfig,
+    /// Optional initial 3D extent, independent of the window and HUD.
+    /// As with [WindowRenderer::set_scene_extent], this overrides render scale.
+    pub scene_extent: Option<[u32; 2]>,
+    /// Reserve readback capacity with the initial view. A paired plane
+    /// also allows single-plane captures. None keeps presentation only.
+    #[cfg(feature = "window-capture")]
+    pub capture: Option<super::CapturePlane>,
 }
 
 impl WindowRendererConfig {
@@ -27,6 +34,9 @@ impl WindowRendererConfig {
         Self {
             frames_in_flight,
             presentation: PresentationConfig::default(),
+            scene_extent: None,
+            #[cfg(feature = "window-capture")]
+            capture: None,
         }
     }
 }
@@ -64,7 +74,41 @@ struct PendingCapture {
 }
 
 #[cfg(feature = "window-capture")]
+impl super::CapturePlane {
+    fn paired(self) -> bool {
+        matches!(self, Self::DisplayAndDepth | Self::SceneColorAndDepth)
+    }
+
+    fn check_samples(
+        self,
+        samples: sashiko_renderer_core::graph::SampleCount,
+    ) -> PipelineResult<()> {
+        if self != Self::DisplayColor && samples != sashiko_renderer_core::graph::SampleCount::X1 {
+            return Err("multisampled view has no single-sample scene depth".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "window-capture")]
 impl CaptureBuffer {
+    fn new(paired: bool, extent: [u32; 2], scene: Option<[u32; 2]>) -> PipelineResult<Self> {
+        let mut buffer = Self {
+            plane: super::CapturePlane::DisplayColor,
+            exposure: None,
+            bytes: Vec::new(),
+            depth: paired.then(Vec::new),
+            depth_ready: None,
+            pending: None,
+            ready: None,
+        };
+        buffer.reserve(extent)?;
+        if let Some(extent) = scene {
+            buffer.reserve(extent)?;
+        }
+        Ok(buffer)
+    }
+
     fn reserve(&mut self, extent: [u32; 2]) -> PipelineResult<()> {
         let size = usize::try_from(u64::from(extent[0]) * u64::from(extent[1]))?
             .checked_mul(4)
@@ -166,12 +210,22 @@ impl WindowRenderer {
         let WindowRendererConfig {
             frames_in_flight,
             presentation,
+            scene_extent,
+            #[cfg(feature = "window-capture")]
+            capture,
         } = window_config;
         let destination = FrameDestination::Window(presentation);
+        #[cfg(feature = "window-capture")]
+        let destination = if let Some(plane) = capture {
+            plane.check_samples(config.samples)?;
+            FrameDestination::CaptureWindow(presentation, plane.paired())
+        } else {
+            destination
+        };
         let mut plan = Renderer::prepare(
             camera,
             config.clone(),
-            None,
+            scene_extent,
             assets,
             destination.clone(),
             frames_in_flight,
@@ -179,6 +233,10 @@ impl WindowRenderer {
         )?;
         let host = Renderer::prepare_host(&mut plan, configure)?;
         plan.fit_backend(&mut backend)?;
+        #[cfg(feature = "window-capture")]
+        let capture = capture
+            .map(|plane| CaptureBuffer::new(plane.paired(), camera.extent, scene_extent))
+            .transpose()?;
         let (runtime, presenter) = Runtime::for_window(
             backend,
             plan.owned_runtime_limits()?,
@@ -216,7 +274,7 @@ impl WindowRenderer {
                 capture_exposure: None,
                 captures: Default::default(),
                 camera,
-                scene_extent: None,
+                scene_extent,
                 working_set,
                 destination,
                 host,
@@ -227,7 +285,7 @@ impl WindowRenderer {
             timing_presentation: false,
             defer_for_asset_change: false,
             #[cfg(feature = "window-capture")]
-            capture: None,
+            capture,
         })
     }
 
@@ -531,10 +589,12 @@ impl WindowRenderer {
 
     /// Prepare one capture slot at an explicit idle/change boundary. Only
     /// paired captures need a second concurrent D32 readback reservation.
+    /// Set [WindowRendererConfig::capture] for known startup requirements to
+    /// avoid rebuilding the scene just to enable readback.
     #[cfg(feature = "window-capture")]
     pub fn prepare_capture(&mut self, assets: SceneAssets<'_>, paired: bool) -> PipelineResult<()> {
-        if paired && self.renderer.config.samples != sashiko_renderer_core::graph::SampleCount::X1 {
-            return Err("paired capture needs single-sample scene depth".into());
+        if paired {
+            super::CapturePlane::DisplayAndDepth.check_samples(self.renderer.config.samples)?;
         }
         if let Some(buffer) = &self.capture {
             if paired && buffer.depth.is_none() {
@@ -543,19 +603,11 @@ impl WindowRenderer {
             return Ok(());
         }
         self.ready_for_change()?;
-        let mut buffer = CaptureBuffer {
-            plane: super::CapturePlane::DisplayColor,
-            exposure: None,
-            bytes: Vec::new(),
-            depth: paired.then(Vec::new),
-            depth_ready: None,
-            pending: None,
-            ready: None,
-        };
-        buffer.reserve(self.renderer.camera.extent)?;
-        if let Some(extent) = self.renderer.scene_extent {
-            buffer.reserve(extent)?;
-        }
+        let buffer = CaptureBuffer::new(
+            paired,
+            self.renderer.camera.extent,
+            self.renderer.scene_extent,
+        )?;
         let FrameDestination::Window(config) = self.renderer.destination else {
             return Err("expected a window presentation target".into());
         };
@@ -588,18 +640,10 @@ impl WindowRenderer {
         if !self.capture_available() {
             return Err("window capture slot unavailable".into());
         }
-        if matches!(
-            plane,
-            super::CapturePlane::DisplayAndDepth | super::CapturePlane::SceneColorAndDepth
-        ) && self.capture.as_ref().is_none_or(|b| b.depth.is_none())
-        {
+        if plane.paired() && self.capture.as_ref().is_none_or(|b| b.depth.is_none()) {
             return Err("paired capture was not prepared".into());
         }
-        if plane != super::CapturePlane::DisplayColor
-            && self.renderer.config.samples != sashiko_renderer_core::graph::SampleCount::X1
-        {
-            return Err("multisampled view has no single-sample scene depth".into());
-        }
+        plane.check_samples(self.renderer.config.samples)?;
         self.draw_inner(Some((tag, plane)), draw)
     }
 
@@ -679,10 +723,7 @@ impl WindowRenderer {
                         frame.camera.extent,
                     ),
                 };
-                let depth = if matches!(
-                    plane,
-                    super::CapturePlane::DisplayAndDepth | super::CapturePlane::SceneColorAndDepth
-                ) {
+                let depth = if plane.paired() {
                     let source = frame.depth.ok_or("frame has no scene depth")?;
                     Some((
                         frame.graph().readback_image(super::PAIRED_DEPTH, source)?,

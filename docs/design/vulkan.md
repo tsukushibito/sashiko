@@ -1073,11 +1073,21 @@ readback と表示へ渡す。Graph の転送・host read の依存、既存の 
 
 <a id="world-review-readback"></a>
 
-ワールドレビューでは `prepare_capture(assets, true)` で単一サンプルのシーン深度も
-受け取れるようにする。ウィンドウと独立したシーンの両方に必要な寸法を準備する。
-`DisplayAndDepth` は合成済みの表示色と D32、`SceneColorAndDepth` は UI 合成前の
-シーン色と同じ視点・寸法の D32 を使う。`DisplayColor` は操作画面全体の撮影に使う。
-色のみの場合は準備の `paired` に `false` を指定できる。
+起動時に撮影の用途が決まっている場合は、[WindowRendererConfig](../../crates/sashiko-renderer/src/frame/window.rs)
+の `capture` に必要な `CapturePlane` を指定し、最初の準備に読み戻しを含める。
+「残響の谷」の起動オプション `--shot` は `DisplayColor`、レビュー撮影は合成済みの
+表示色と D32 の `DisplayAndDepth`、Studio は UI 合成前のシーン色と同じ視点・寸法の
+D32 の `SceneColorAndDepth` を予約する。対で予約すると片方の採取にも使える。
+Studio は既知のシーン寸法も `scene_extent` で初回から指定し、表示領域を切り替えるたびに
+シーン全体の準備を繰り返す費用を抑える。内部寸法が 0 の設定は初回と再構成に共通の
+`Renderer::prepare` で拒否する。どちらの設定も既定値は `None`。谷の GPU と提示間隔の計測では撮影の容量を要求しない。
+
+稼働中のウィンドウで初めて撮影が必要になった場合は、変更境界で
+`prepare_capture(assets, paired)` を呼ぶ。対が必要なら初回から `paired` を
+`true` にする。動的な有効化やウィンドウの寸法変更では、準備の失敗時に元の表示に戻せるよう、新旧の作業領域が
+一時的に重なる。初回の予約で解消できるのは起動直後の追加準備に限られる。[スギ林でのピークの比較](../verification/current.md#froxel)も参照。
+初期・途中のどちらでも深度を含む採取には単一サンプルのシーンが必要で、
+ウィンドウと独立したシーンの両方に必要な寸法を準備する。
 
 [制作ツールの UI](gui-framework.md#studio) はネイティブ解像度のシーンを指定する。
 シーンの FXAA とトーンマッピングを先に済ませる。`Frame::compose_surface` は同じ

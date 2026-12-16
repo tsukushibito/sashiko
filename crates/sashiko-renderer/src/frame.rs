@@ -271,6 +271,9 @@ impl Renderer {
         frames_in_flight: NonZeroUsize,
         programs: &FramePrograms,
     ) -> PipelineResult<PreparedSetup<'a>> {
+        if scene_extent.is_some_and(|extent| extent.contains(&0)) {
+            return Err("3D render extent must be nonzero".into());
+        }
         let canvas = &programs.canvas;
         let extents = programs.render_sizes(camera.extent, scene_extent);
         let scene = CameraView {

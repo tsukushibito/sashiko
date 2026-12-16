@@ -204,7 +204,8 @@ foreach ($slots in 2,1) {
 `review` ビルドでは `--review-session` と組み合わせて、画像を読み戻さずに
 [スギ林のカメラ経路](../verification/scenes/valley-sugi-poses.json)を再生できます。
 PowerShell 7 でリポジトリのルートから実行します。`$run/game` は生成済みのゲーム資産を指します。
-`output` には未作成のフォルダーを指定し、再実行時には名前を変えます。
+計測では `output` に書き込まないため、同じ経路ファイルをそのまま再利用できます。
+静止画を保存するときは `output` に未作成のフォルダーを指定し、撮影ごとに名前を変えます。
 
 ```powershell
 cargo build --release --locked -p echoes-of-the-valley --features review --bin echoes-of-the-valley
@@ -244,13 +245,31 @@ Windows 版の「残響の谷」は通常プレイと `--review-session` で同�
 
 ```powershell
 ./target/release/echoes-of-the-valley.exe --assets "$run/game" --froxel balanced
-./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/route.json" --froxel balanced --vulkan --gpu-passes
+foreach ($quality in 'off', 'performance', 'balanced', 'high') {
+    ./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session "$run/route.json" --froxel $quality --vulkan --gpu-passes
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 ```
 
 - ワールドレビューの GUI では `valley-review gui` にも `--froxel balanced` など、上表の品質または `off` を指定できます。静止画の撮影では、霧の履歴を使うときに地形の安定後 16 フレーム待ちます。
 - ゲームと `--review-session` では、品質に `--froxel-no-history` を加えると格子内の標本位置が固定されます。画面全体の時間的 AA の選択とは独立です。
 - `--vsm` と併用した場合、霧による追加の粗いページは既定で最大 120 枚です。`--froxel-pages 0` は表面が要求したページだけを共有します。指定範囲は 0～961 枚です。CSM ではページを使いません。
-- 撮影するには `--gpu-passes` を外します。例えばスギ林の `eye=[-192,4.912526,112]`、`yaw=0.914`、`pitch=0.48`、`fov_y=58`、`tick=240` で樹冠を通る光の筋を確認できます。出力先は実行ごとに変更してください。
+
+スギ林の同じ場所で樹冠を通る光の筋を比べるには、次の例で 2 枚の静止画を撮影します。
+画像は `$pair/off/0000/color.png` と `$pair/balanced/0000/color.png` です。
+計測用のオプションを外すと、色と同じ視点の選択用データも保存されます。
+
+```powershell
+$pair = New-Item -ItemType Directory -Path (Join-Path $run ("canopy-" + (New-Guid)))
+$view = @{eye=@(-192,4.912526109248857,112); yaw=0.914; pitch=0.48; tick=240; fov_y=58; extent=@(1920,1080); terrain_only=$false}
+foreach ($quality in 'off', 'balanced') {
+    $path = Join-Path $pair.FullName "$quality.json"
+    @{base="$run/game/world"; output=(Join-Path $pair.FullName $quality); viewpoint=$view; shots=@(@{viewpoint=$view; after=$false})} |
+        ConvertTo-Json -Depth 8 -Compress | Set-Content $path -Encoding utf8NoBOM
+    ./target/release/echoes-of-the-valley.exe --assets "$run/game" --review-session $path --froxel $quality --vulkan
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
 
 [標準 Renderer への組み込み](tooling.md#froxel)・[格子と照明の設計](../design/open-world-action.md#froxel)・[GPU 時間と画質の比較](../verification/current.md#froxel)
 
