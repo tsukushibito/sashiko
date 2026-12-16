@@ -27,6 +27,7 @@ pub enum Mode {
 impl Mode {
     pub fn available(self, preview: &Preview) -> bool {
         match self {
+            Self::Skeleton => !matches!(preview, Preview::Imported(_)),
             Self::Bare | Self::Exposure => matches!(preview, Preview::Tree(_)),
             Self::Proxy => matches!(preview,Preview::Herb(h) if h.asset.shadow.is_some()),
             _ => true,
@@ -120,6 +121,7 @@ impl Orbit {
                 });
                 size + t.design.species.leaf_span_m * 0.7
             }
+            Preview::Imported(t) => t.canopy.size[0].max(t.canopy.size[1]),
             Preview::Herb(h) => h.asset.lods[0]
                 .vertices
                 .iter()
@@ -130,7 +132,7 @@ impl Orbit {
         .max(0.1);
         self.zoom = 1.;
         self.pitch = match preview {
-            Preview::Tree(_) => 0.10,
+            Preview::Tree(_) | Preview::Imported(_) => 0.10,
             Preview::Herb(h) if h.asset.kind().is_flower() => 0.65,
             Preview::Herb(h) if h.asset.kind() == HerbKind::Fern => 0.54,
             Preview::Herb(_) => 0.32,
@@ -199,6 +201,14 @@ impl Editor {
         }
     }
 
+    pub fn display_lod(&self) -> usize {
+        if self.mode == Mode::Tree && self.shown().canopy().is_some() {
+            self.lod
+        } else {
+            self.lod.min(2)
+        }
+    }
+
     pub fn poll(&mut self) -> Result<()> {
         if self.studio.poll()? {
             if self.fit_next {
@@ -218,6 +228,20 @@ impl Editor {
     }
 
     pub fn open(&mut self, path: PathBuf) -> Result<()> {
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("tree"))
+        {
+            self.studio.reference_tree(&path)?;
+            self.comparing = true;
+            self.mode = Mode::Tree;
+            self.orbit.fit(&self.studio.reference);
+            self.drag = None;
+            self.entry = None;
+            self.dirty = true;
+            self.status = "取り込み木を A に表示中   /   Space で編集側 B に戻る".into();
+            return Ok(());
+        }
         self.change(read_file(&path)?, false, true)?;
         self.drag = None;
         self.entry = None;
@@ -267,7 +291,12 @@ impl Editor {
                 }
             }
             Light(light) => self.lighting = light,
-            Lod(n) => self.lod = n,
+            Lod(n) => {
+                if n > 2 {
+                    self.mode = self::Mode::Tree;
+                }
+                self.lod = n;
+            }
             Reset => {
                 let shown = self.shown().clone();
                 self.orbit.fit(&shown);
@@ -279,12 +308,13 @@ impl Editor {
             }
             Compare => {
                 let framing = |p: &Preview| match p {
-                    Preview::Tree(_) => None,
+                    Preview::Tree(_) | Preview::Imported(_) => None,
                     Preview::Herb(h) => Some((h.asset.kind(), h.asset.is_patch())),
                 };
+                let imported = matches!(self.studio.reference.as_ref(), Preview::Imported(_));
                 let before = framing(self.shown());
                 self.comparing = !self.comparing;
-                if before != framing(self.shown()) {
+                if imported || before != framing(self.shown()) {
                     let p = self.shown().clone();
                     self.orbit.fit(&p);
                     self.mode = Default::default();
@@ -297,7 +327,12 @@ impl Editor {
             Load => self.open(self.output.join("design.json"))?,
             Export => {
                 self.studio.export(&self.output)?;
-                self.status = "gltf フォルダに 3 LOD を出力しました".into();
+                self.status = if self.studio.preview.canopy().is_some() {
+                    "glTF 3 段階と model.tree を出力しました"
+                } else {
+                    "glTF 3 段階を出力しました"
+                }
+                .into();
             }
             Wind => self.wind = !self.wind,
             Patch(patch) => {
@@ -424,6 +459,9 @@ impl Editor {
             (false, Digit1) => Lod(0),
             (false, Digit2) => Lod(1),
             (false, Digit3) => Lod(2),
+            (false, Digit4) if self.shown().canopy().is_some() => Lod(3),
+            (false, Digit5) if self.shown().canopy().is_some() => Lod(4),
+            (false, Digit6) if self.shown().canopy().is_some() => Lod(5),
             _ => return Ok(()),
         };
         self.activate(action, Rect::UNIT, MouseButton::Left)
@@ -438,6 +476,39 @@ mod tests {
 
     fn press(e: &mut Editor, a: Action) -> Result<()> {
         e.activate(a, Rect::UNIT, MouseButton::Left)
+    }
+
+    #[test]
+    fn imported_snapshot_and_extended_lods_leave_the_editable_document_untouched() -> Result<()> {
+        let mut e = Editor::new(fixture()?, PathBuf::new());
+        let path =
+            std::env::temp_dir().join(format!("forest-reference-{}.tree", std::process::id()));
+        let original = e.studio.preview.clone();
+        let t = original.tree().unwrap();
+        use sashiko_vegetation::cook::{TreeSource, cook_tree};
+        let cooked = cook_tree(TreeSource::Generated(&t.asset, t.maps.surfaces()))?;
+        fs::write(&path, cooked.encode())?;
+        e.open(path.clone())?;
+        assert!(matches!(e.shown().as_ref(), Preview::Imported(t) if **t == cooked));
+        assert!(press(&mut e, Action::Save).is_err());
+        for (i, key) in [KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6]
+            .into_iter()
+            .enumerate()
+        {
+            e.key(key, false, "")?;
+            assert_eq!(e.display_lod(), i + 3);
+        }
+        press(&mut e, Action::Mode(Mode::Wire))?;
+        assert_eq!(e.display_lod(), 2);
+        let imported = e.shown().clone();
+        fs::write(&path, b"bad snapshot")?;
+        assert!(e.open(path.clone()).is_err());
+        assert!(Arc::ptr_eq(&imported, e.shown()));
+        fs::remove_file(path)?;
+        press(&mut e, Action::Compare)?;
+        assert!(Arc::ptr_eq(&original, e.shown()));
+        assert!(e.studio.current()?.matches(e.studio.document()));
+        Ok(())
     }
 
     #[test]

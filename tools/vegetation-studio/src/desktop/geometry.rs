@@ -130,6 +130,11 @@ impl Inspection {
                 Ok(())
             };
             match p {
+                Preview::Imported(tree) => {
+                    for part in &tree.parts {
+                        inspect(&part.levels[lod])?;
+                    }
+                }
                 Preview::Herb(h) => inspect(&h.asset.lods[lod])?,
                 Preview::Tree(t) => {
                     let level = &t.asset.lods[lod];

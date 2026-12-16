@@ -95,9 +95,15 @@ pub fn command(base: Command) -> Command {
                 .default_value("whole"),
         )
         .arg(
+            Arg::new("tree")
+                .long("tree")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Open a cooked .tree as reference A, keeping the editable preset as B"),
+        )
+        .arg(
             Arg::new("lod")
                 .long("lod")
-                .value_parser(clap::value_parser!(u8).range(0..=2))
+                .value_parser(["0", "1", "2", "3", "impostor", "auto"])
                 .default_value("0"),
         );
     #[cfg(feature = "capture")]
@@ -147,7 +153,12 @@ impl Session {
 
     fn exercise(&mut self) -> Result<()> {
         let action = match self.frames {
+            0 if self.editor.comparing => Action::Compare,
             0 => Action::Pin,
+            1 => Action::Lod(3),
+            3 => Action::Lod(4),
+            4 => Action::Lod(5),
+            6 => Action::Lod(0),
             2 => Action::Species(Preset::Keyaki),
             5 => Action::Tab(fields::Tab::Curves),
             8 => Action::Mode(Mode::Exposure),
@@ -230,8 +241,8 @@ impl WindowGame<Input> for Session {
         }
         self.scene.set_lighting(e)?;
         let logical = input::logical(&self.window);
-        self.renderer
-            .set_camera(scene::camera(e, self.size, logical)?.camera);
+        let camera = scene::camera(e, self.size, logical)?;
+        self.renderer.set_camera(camera.camera);
         if e.dirty {
             self.panel.prepare(e, logical)?;
             self.scene.prepare(&mut self.renderer, &self.panel, e)?;
@@ -239,8 +250,8 @@ impl WindowGame<Input> for Session {
         }
         if e.wind {
             self.elapsed += dt;
-            self.scene.pose(e, self.elapsed.as_secs_f32())?;
         }
+        self.scene.pose(e, camera, self.elapsed.as_secs_f32())?;
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
@@ -319,6 +330,7 @@ fn frame_plant(e: &mut Editor, frame: &str) {
     if frame == "tip" {
         let (_, right, up) = e.orbit.axes();
         let (tip, span) = match p.as_ref() {
+            crate::studio::Preview::Imported(_) => (Vec3::Y * p.height(), p.height() * 0.25),
             crate::studio::Preview::Tree(p) => {
                 // Follow the outermost live shoot, independent of card placement and LOD.
                 let h = p.asset.height;
@@ -370,13 +382,13 @@ struct Shot {
 
 #[cfg(feature = "capture")]
 impl Shot {
-    fn series(out: &Path) -> Vec<Self> {
+    fn series(out: &Path, tree: bool) -> Vec<Self> {
         let mut shots = Vec::new();
         for (light, name) in Lighting::ALL
             .into_iter()
             .zip(["day", "front", "side", "back"])
         {
-            for lod in 0..3 {
+            for lod in 0..if tree { 6 } else { 3 } {
                 shots.push(Self {
                     path: out.join(format!("{name}-{lod}.png")),
                     light,
@@ -421,7 +433,20 @@ fn open(
 ) -> Result<(WindowHost<Input>, Session, Option<usize>)> {
     let studio = Studio::new(d, materials).map_err(|e| e.to_string())?;
     let mut editor = Editor::new(studio, out.to_owned());
-    editor.lod = *args.get_one::<u8>("lod").unwrap() as usize;
+    if let Some(path) = args.get_one::<PathBuf>("tree") {
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("tree"))
+        {
+            return Err("--tree requires a .tree file".into());
+        }
+        editor.open(path.clone()).map_err(|e| e.to_string())?;
+    }
+    editor.lod = match args.get_one::<String>("lod").unwrap().as_str() {
+        "impostor" => 4,
+        "auto" => 5,
+        n => n.parse()?,
+    };
     editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
         "normals" => Mode::Normals,
         "bare" => Mode::Bare,
@@ -431,6 +456,9 @@ fn open(
         "light" => Mode::Exposure,
         _ => Mode::Tree,
     };
+    if editor.display_lod() != editor.lod {
+        return Err("extended LODs require a tree in the whole model view".into());
+    }
     if !editor.mode.available(editor.shown()) {
         return Err("selected view is unavailable for this plant".into());
     }
@@ -448,7 +476,7 @@ fn open(
     #[cfg(feature = "capture")]
     let study = if args.get_flag("study") {
         std::fs::create_dir_all(out)?;
-        Shot::series(out)
+        Shot::series(out, editor.shown().canopy().is_some())
     } else {
         Vec::new()
     };
@@ -579,7 +607,7 @@ mod tests {
         // pointer can't change a control or rebuild the UI during the sample.
         let mut input = Input::default();
         let dt = Duration::from_secs_f32(1. / 60.);
-        let herb = session.editor.shown().tree().is_none();
+        let herb = session.editor.shown().canopy().is_none();
         session.editor.wind = herb;
         let modes = ["idle", "orbit", "lod"];
         let mut totals = [Snapshot::default(); 3];
@@ -600,8 +628,11 @@ mod tests {
                 if mode == "lod" {
                     // Exercise the prepared selection separately from HUD
                     // re-layout, glyph upload and preview regeneration.
-                    session.editor.lod = frame % 3;
-                    session.editor.mode = if herb || frame % 2 == 0 {
+                    session.editor.lod = frame % if herb { 3 } else { 6 };
+                    session.editor.mode = if session.editor.shown().tree().is_none()
+                        || session.editor.lod > 2
+                        || frame % 2 == 0
+                    {
                         Mode::Tree
                     } else {
                         Mode::Bare
@@ -611,6 +642,12 @@ mod tests {
                         &session.panel,
                         &session.editor,
                     )?;
+                    let camera = scene::camera(
+                        &session.editor,
+                        session.size,
+                        input::logical(&session.window),
+                    )?;
+                    session.scene.pose(&session.editor, camera, 0.)?;
                 }
                 let start = Instant::now();
                 loop {

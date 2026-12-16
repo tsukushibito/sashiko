@@ -1,15 +1,21 @@
-//! Prepare the three display levels once per document. Selection only
+//! Prepare all display levels once per document. Selection only
 //! changes the short list of active draws, never the renderer registries.
 use super::super::geometry;
 use super::{ManagedImage, Materials, Meshes, RenderObject, Result, WindowRenderer, upload};
 use crate::studio::Preview;
+use sashiko::forest::{Canopy, Cards, Detail, History, Instance, Model, Prototype, View};
 use sashiko_renderer::material::{MaterialHandle, PbrParams};
+use sashiko_vegetation::Vec3;
 use sashiko_vegetation::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Plant {
     loaded: Option<Arc<Preview>>,
+    cards: Option<Cards>,
+    tree: Option<(Model, Prototype)>,
+    history: History,
+    atlas: Vec<ManagedImage>,
     images: Vec<ManagedImage>,
     materials: [Option<MaterialHandle>; 2],
     levels: [[Option<RenderObject>; 2]; TRIANGLE_BUDGETS.len()],
@@ -41,6 +47,64 @@ impl Plant {
         meshes: &mut Meshes,
         materials: &mut Materials,
     ) -> Result<()> {
+        if let Some((old, _)) = self.tree.take() {
+            meshes.remove(old.relief.mesh)?;
+            materials.remove(old.relief.material)?;
+            if matches!(self.loaded.as_deref(), Some(Preview::Imported(_))) {
+                for part in &old.levels[0] {
+                    materials.remove(part.material)?;
+                }
+                for part in old.levels.iter().flatten() {
+                    meshes.remove(part.mesh)?;
+                }
+            }
+        }
+        self.atlas.clear();
+        self.history = History::default();
+        let bounds = |c: &Canopy| Prototype {
+            center: c.center.into(),
+            size: c.size,
+            digest: sashiko_asset::Digest::of(&c.color),
+        };
+        if self.cards.is_none() && preview.canopy().is_some() {
+            self.cards = Some(Cards::register(meshes)?);
+        }
+        let mut texture = |desc, bytes: &[u8]| {
+            let image = upload(renderer, desc, bytes)?;
+            let texture = image.snapshot().clone().into();
+            self.atlas.push(image);
+            Ok(texture)
+        };
+        if let Preview::Imported(tree) = preview.as_ref() {
+            let model = self.cards.as_ref().unwrap().register_with(
+                tree,
+                meshes,
+                &mut texture,
+                |mut p| {
+                    p.textures.emissive = p.textures.base_color.clone();
+                    p.factors.emissive_nits = [0.36, 0.40, 0.37];
+                    Ok(materials.create_pbr(p)?)
+                },
+            )?;
+            self.tree = Some((model, bounds(&tree.canopy)));
+            self.loaded = Some(preview.clone());
+            return Ok(());
+        }
+        let distant = if let Preview::Tree(t) = preview.as_ref() {
+            let c = &t.canopy;
+            let [color, normal] = Canopy::descriptions();
+            let mut params =
+                Canopy::material([texture(color, &c.color)?, texture(normal, &c.normal_depth)?]);
+            params.textures.emissive = params.textures.base_color.clone();
+            params.factors.emissive_nits = [0.36, 0.40, 0.37];
+            Some((
+                meshes.create(c.relief.render_mesh()?)?,
+                materials.create_pbr(params)?,
+                bounds(c),
+            ))
+        } else {
+            None
+        };
         let old = self.loaded.as_deref().and_then(Preview::tree);
         let reuse = old
             .zip(preview.tree())
@@ -49,6 +113,7 @@ impl Plant {
             use cooked::TreeMap;
             let mut images = Vec::new();
             let params = match preview.as_ref() {
+                Preview::Imported(_) => unreachable!(),
                 Preview::Tree(t) => {
                     for (map, layer) in TreeMap::ALL.into_iter().zip(t.maps.layers()) {
                         images.push(upload(renderer, map.description(), &layer.mips())?);
@@ -84,6 +149,7 @@ impl Plant {
         }
         for (i, slots) in self.levels.iter_mut().enumerate() {
             let parts = match preview.as_ref() {
+                Preview::Imported(_) => unreachable!(),
                 Preview::Tree(t) => {
                     let l = &t.asset.lods[i];
                     [Some(&l.wood), Some(&l.foliage)]
@@ -114,19 +180,65 @@ impl Plant {
                 }
             }
         }
+        if let Some((relief, atlas, prototype)) = distant {
+            let levels = self.levels.map(|pair| pair.into_iter().flatten().collect());
+            let model = self
+                .cards
+                .as_ref()
+                .unwrap()
+                .model(levels, relief, atlas, None);
+            self.tree = Some((model, prototype));
+        }
         self.loaded = Some(preview.clone());
         Ok(())
     }
 
-    pub(super) fn parts(&self) -> impl Iterator<Item = &RenderObject> {
-        self.levels.iter().flatten().flatten()
+    pub(super) fn parts(&self) -> impl Iterator<Item = RenderObject> + '_ {
+        self.levels
+            .iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .filter(|_| self.tree.is_none())
+            .chain(self.tree.iter().flat_map(|(model, _)| model.parts()))
     }
 
-    pub(super) fn select(&self, lod: usize, foliage: bool, draws: &mut Vec<RenderObject>) {
-        let [wood, leaves] = self.levels[lod];
-        draws.extend(wood);
-        if foliage {
-            draws.extend(leaves);
+    pub(super) fn select(
+        &mut self,
+        lod: usize,
+        foliage: bool,
+        scale: f32,
+        root: Vec3,
+        view: View,
+        draws: &mut Vec<RenderObject>,
+    ) -> Result<()> {
+        if let Some((model, prototype)) = &self.tree
+            && foliage
+        {
+            let level = [
+                Detail::Full,
+                Detail::Medium,
+                Detail::Low,
+                Detail::Relief,
+                Detail::Impostor,
+                Detail::Auto,
+            ][lod];
+            let tree = Instance {
+                root: root.into(),
+                scale: [scale; 3],
+                members: 1,
+                ..Instance::default()
+            };
+            let placement = sashiko::forest::Placement::new(tree, *prototype)?;
+            self.history
+                .single(&placement, view, level, |d| model.emit(d, draws));
+        } else {
+            let [wood, leaves] = self.levels[lod];
+            draws.extend(wood);
+            if foliage {
+                draws.extend(leaves);
+            }
         }
+        Ok(())
     }
 }

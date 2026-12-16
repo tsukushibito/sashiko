@@ -116,6 +116,62 @@ impl Panel {
         let h = self.size[1];
         let d = e.studio.document();
         self.fill(rect(0., 60., WIDTH, h - 60.), PANEL, 0.);
+        if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
+            self.label(
+                rect(20., 76., 280., 32.),
+                "取り込み木   /   参照 A",
+                18.,
+                LIGHT,
+                false,
+            )?;
+            self.label(
+                rect(20., 120., 284., 32.),
+                "クック済みの形状を表示しています",
+                14.,
+                MUTED,
+                false,
+            )?;
+            for (i, label) in ["LOD 0", "LOD 1", "LOD 2", "LOD 3", "Impostor"]
+                .iter()
+                .enumerate()
+            {
+                let y = 186. + i as f32 * 39.;
+                let triangles = match i {
+                    3 => t.canopy.relief.indices.len() / 3,
+                    4 => 2,
+                    _ => t.parts.iter().map(|p| p.levels[i].indices.len() / 3).sum(),
+                };
+                self.label(rect(20., y, 110., 30.), label, 15., GREEN, false)?;
+                self.label(
+                    rect(145., y, 150., 30.),
+                    &format!("{triangles} 三角形"),
+                    15.,
+                    LIGHT,
+                    false,
+                )?;
+            }
+            self.label(
+                rect(20., 410., 290., 31.),
+                "水平方向 8 面 ＋ 上面",
+                14.,
+                MUTED,
+                false,
+            )?;
+            self.label(
+                rect(20., 444., 290., 31.),
+                "色・透過率・法線・深度",
+                14.,
+                MUTED,
+                false,
+            )?;
+            self.button(
+                rect(20., 524., 285., 40.),
+                "編集側 B に戻る",
+                Action::Compare,
+                true,
+            )?;
+            return Ok(());
+        }
         self.label(rect(20., 72., 124., 26.), "プリセット", 14., MUTED, false)?;
         self.button(
             rect(158., 70., 72., 29.),

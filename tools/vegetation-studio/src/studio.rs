@@ -6,6 +6,7 @@ use super::{
 };
 use sashiko::authoring::EditHistory;
 use sashiko_vegetation::{
+    cook::{Canopy, CookedTree, TreeSource, cook_tree},
     herb::{self, HerbAsset, HerbSkeleton},
     tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton},
 };
@@ -23,12 +24,14 @@ use std::{
 pub enum Preview {
     Tree(Box<TreePreview>),
     Herb(Box<HerbPreview>),
+    Imported(Box<CookedTree>),
 }
 
 pub struct TreePreview {
     pub design: Design,
     pub tree: TreeSkeleton,
     pub asset: TreeAsset,
+    pub canopy: Canopy,
     pub maps: Arc<Maps>,
 }
 pub struct HerbPreview {
@@ -48,8 +51,17 @@ impl Preview {
         match self {
             Self::Tree(t) => t.asset.height,
             Self::Herb(h) => h.asset.height,
+            Self::Imported(t) => t.canopy.height(),
         }
     }
+    pub fn canopy(&self) -> Option<&Canopy> {
+        match self {
+            Self::Tree(p) => Some(&p.canopy),
+            Self::Imported(p) => Some(&p.canopy),
+            Self::Herb(_) => None,
+        }
+    }
+
     pub fn tree(&self) -> Option<&TreePreview> {
         if let Self::Tree(t) = self {
             Some(t)
@@ -97,7 +109,9 @@ impl PreviewCache {
                 maps
             }
         };
+        let canopy = cook_tree(TreeSource::Generated(&asset, maps.surfaces()))?.canopy;
         Ok(Preview::Tree(Box::new(TreePreview {
+            canopy,
             design,
             tree,
             asset,
@@ -194,6 +208,17 @@ impl Studio {
         })
     }
 
+    /// A is a read-only snapshot. Loading or dropping another .tree never
+    /// changes the editable B document or the undo stack.
+    pub fn reference_tree(&mut self, path: &Path) -> Result<()> {
+        if fs::metadata(path)?.len() > 512 << 20 {
+            return Err("tree file exceeds 512 MiB".into());
+        }
+        let model = CookedTree::decode(&fs::read(path)?)?;
+        self.reference = Arc::new(Preview::Imported(Box::new(model)));
+        Ok(())
+    }
+
     pub fn document(&self) -> &Document {
         self.history.current()
     }
@@ -270,6 +295,7 @@ impl Studio {
         let p = self.current()?;
         let out = folder.join("gltf");
         match p.as_ref() {
+            Preview::Imported(_) => Err("imported reference is read only".into()),
             Preview::Tree(t) => crate::export::gltf(&out, &t.design, &t.asset, &t.maps),
             Preview::Herb(h) => crate::export::herb_gltf(&out, h.plant.design(), &h.asset, &h.maps),
         }

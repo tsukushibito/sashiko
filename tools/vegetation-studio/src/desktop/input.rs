@@ -114,7 +114,7 @@ impl Input {
                 }
                 Event::Wheel(v) => {
                     if e.hover == Some(Action::Canvas) {
-                        e.orbit.zoom = (e.orbit.zoom * 1.12f32.powf(v)).clamp(0.22, 24.);
+                        e.orbit.zoom = (e.orbit.zoom * 1.12f32.powf(v)).clamp(0.06, 24.);
                     }
                     Ok(())
                 }

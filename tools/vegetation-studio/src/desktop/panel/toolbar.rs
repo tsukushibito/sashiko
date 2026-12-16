@@ -65,15 +65,20 @@ impl Panel {
         )?;
         self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
         let shown = e.shown().as_ref();
-        let views = match shown {
-            Preview::Tree(_) => [
+        let views: &[(Mode, &str)] = match shown {
+            Preview::Imported(_) => &[
+                (Mode::Tree, "全体"),
+                (Mode::Wire, "ワイヤ"),
+                (Mode::Normals, "法線"),
+            ],
+            Preview::Tree(_) => &[
                 (Mode::Tree, "全体"),
                 (Mode::Bare, "枝幹"),
                 (Mode::Skeleton, "骨格"),
                 (Mode::Exposure, "受光量"),
                 (Mode::Normals, "法線"),
             ],
-            Preview::Herb(_) => [
+            Preview::Herb(_) => &[
                 (Mode::Tree, "全体"),
                 (Mode::Wire, "ワイヤ"),
                 (Mode::Skeleton, "骨格"),
@@ -81,7 +86,7 @@ impl Panel {
                 (Mode::Proxy, "影形状"),
             ],
         };
-        for (i, (mode, name)) in views.into_iter().enumerate() {
+        for (i, (mode, name)) in views.iter().copied().enumerate() {
             if !mode.available(shown) {
                 self.label(
                     rect(WIDTH + 23. + 73. * i as f32, 84., 69., 32.),
@@ -99,13 +104,23 @@ impl Panel {
                 e.mode == mode,
             )?;
         }
-        self.fill(rect(w - 334., 79., 316., 42.), DARK, 9.);
-        for i in 0..3 {
+        let tree = shown.canopy().is_some();
+        let (left, width, labels): (_, _, &[&str]) = if tree {
+            (
+                w - 423.,
+                51.,
+                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"],
+            )
+        } else {
+            (w - 334., 72., &["LOD 0", "LOD 1", "LOD 2"])
+        };
+        self.fill(rect(left, 79., w - left - 18., 42.), DARK, 9.);
+        for (i, label) in labels.iter().enumerate() {
             self.button(
-                rect(w - 329. + 72. * i as f32, 84., 68., 32.),
-                &format!("LOD {i}"),
+                rect(left + 5. + width * i as f32, 84., width - 3., 32.),
+                label,
                 Action::Lod(i),
-                e.lod == i,
+                e.display_lod() == i,
             )?;
         }
         self.button(
@@ -178,9 +193,21 @@ impl Panel {
                 )?;
             }
         }
+        let lod = e.display_lod();
         let (title, stats) = match shown {
+            Preview::Imported(t) => {
+                let n: usize = t
+                    .parts
+                    .iter()
+                    .map(|part| part.levels[lod.min(2)].indices.len() / 3)
+                    .sum();
+                (
+                    format!("取り込み木    {:.2} m", shown.height()),
+                    format!("{} パーツ    /    {} 三角形", t.parts.len(), n),
+                )
+            }
             Preview::Tree(t) => {
-                let stats = &t.asset.lods[e.lod];
+                let stats = &t.asset.lods[lod.min(2)];
                 let n = match e.mode {
                     Mode::Tree | Mode::Normals | Mode::Wire => stats.triangles(),
                     Mode::Bare => stats.wood.indices.len() / 3,
@@ -201,11 +228,17 @@ impl Panel {
                     format!("{}    {:.2} m", a.kind().name(), a.height),
                     format!(
                         "{} 三角形    /    影 {} 三角形",
-                        a.lods[e.lod].indices.len() / 3,
+                        a.lods[lod.min(2)].indices.len() / 3,
                         shadow
                     ),
                 )
             }
+        };
+        let stats = match (lod, shown.canopy()) {
+            (3, Some(c)) => format!("LOD 3    /    {} 三角形", c.relief.indices.len() / 3),
+            (4, Some(_)) => "Impostor    /    9 方向".into(),
+            (5, Some(_)) => "自動    /    投影誤差 2 px".into(),
+            _ => stats,
         };
         self.fill(rect(WIDTH, h - 76., w - WIDTH, 76.), DARK, 0.);
         let x = WIDTH + 19.;
@@ -239,7 +272,7 @@ impl Panel {
         )?;
         self.label(
             rect(x + 292., h - 38., w - x - 306., 26.),
-            "Space  A / B 切替      N  次のシード      L  照明切替      JSON ドロップで読込",
+            "Space  A / B 切替      N  次のシード      L  照明切替      JSON / .tree をドロップ",
             13.,
             MUTED,
             false,

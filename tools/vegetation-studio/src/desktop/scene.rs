@@ -54,7 +54,7 @@ pub fn camera(e: &Editor, extent: [u32; 2], size: [f32; 2]) -> Result<CameraView
         eye: center - forward * distance,
         forward,
     }
-    .view(ViewId(0), extent, 28., [0.024, 120.])
+    .view(ViewId(0), extent, 28., [0.024, 480.])
 }
 
 fn upload(r: &mut WindowRenderer, d: ImageDesc, bytes: &[u8]) -> Result<ManagedImage> {
@@ -76,6 +76,7 @@ pub struct Scene {
     objects: Vec<RenderObject>,
     floor: RenderObject,
     plant: Plant,
+    imported: Option<Vec<ImageDesc>>,
     inspection: Option<Inspection>,
     lines: Vec<RenderObject>,
     surface: SurfaceRenderer,
@@ -117,9 +118,10 @@ impl Scene {
             ..Default::default()
         });
         let mut meshes = Meshes::new(MeshCapacity {
-            // Floor, three pairs of meshes and up to four exposure groups.
-            meshes: 1 + 3 * 2 + 4,
-            retired_mesh_versions: 3 * 2 + 4,
+            // The .tree format admits 256 material parts. Also keep the
+            // editable tree, shared cameras and up to four diagnostic groups.
+            meshes: 1 + 3 * (256 + 2) + 1 + sashiko::forest::Cards::MESHES + 4,
+            retired_mesh_versions: 3 * (256 + 2) + 1 + 4,
         })?;
         let mut materials = Materials::default();
         let output = SdrOutput::display(false);
@@ -151,7 +153,7 @@ impl Scene {
             );
         let mut cfg = WindowRendererConfig::new(2_usize.try_into()?);
         cfg.presentation.max_frames = 1;
-        let mut renderer = WindowRenderer::new_configured(
+        let renderer = WindowRenderer::new_configured(
             window,
             backend,
             camera,
@@ -160,21 +162,6 @@ impl Scene {
             cfg,
             |_| Ok(()),
         )?;
-        // Both ground-cover textures use the leaf pair already reserved for trees.
-        let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
-        desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
-        let s = PbrParams::default().samplers;
-        if renderer
-            .replace_asset_reservations(
-                "vegetation",
-                &[],
-                &desc,
-                &[s.base_color, s.normal, s.orm, s.emissive],
-            )?
-            .is_pending()
-        {
-            return Err("unexpected pending reservation".into());
-        }
         let mut floor = PbrParams::color([0.21, 0.26, 0.23, 1.]);
         floor.factors.emissive_nits = [0.42, 0.46, 0.43];
         let ground = RenderObject::new(
@@ -185,9 +172,10 @@ impl Scene {
             Self {
                 meshes,
                 materials,
-                objects: Vec::with_capacity(5),
+                objects: Vec::with_capacity(1 + 2 * 256 + 4),
                 floor: ground,
                 plant: Plant::default(),
+                imported: None,
                 inspection: None,
                 lines: Vec::with_capacity(4),
                 surface: SurfaceRenderer::new(panel::LIMIT),
@@ -205,16 +193,54 @@ impl Scene {
             &mut self.materials,
             std::slice::from_ref(&self.floor),
         );
-        for &object in self.plant.parts().chain(&self.lines) {
+        for object in self.plant.parts().chain(self.lines.iter().copied()) {
             assets.add_object(object);
         }
         assets
     }
 
+    // Replacement runs only at the idle document boundary. Reserve both
+    // generations, including arbitrary dimensions of imported primitives.
+    fn reserve(&mut self, renderer: &mut WindowRenderer, e: &Editor) -> Result<()> {
+        let images: Vec<_> = if let crate::studio::Preview::Imported(tree) = e.shown().as_ref() {
+            tree.parts
+                .iter()
+                .map(|part| {
+                    let [w, h] = part.surface.extent;
+                    ImageDesc::rgba8_srgb(w, h)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if self.imported.as_ref() == Some(&images) {
+            return Ok(());
+        }
+        let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
+        desc.extend(sashiko::forest::Canopy::descriptions().repeat(2));
+        desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
+        desc.extend(self.imported.iter().flatten().copied());
+        desc.extend(images.repeat(2));
+        let s = PbrParams::default().samplers;
+        if renderer
+            .replace_asset_reservations(
+                "vegetation",
+                &[],
+                &desc,
+                &[s.base_color, s.normal, s.orm, s.emissive],
+            )?
+            .is_pending()
+        {
+            return Err("unexpected pending reservation after preview retirement".into());
+        }
+        self.imported = Some(images);
+        Ok(())
+    }
+
     pub fn prepare(&mut self, r: &mut WindowRenderer, panel: &Panel, e: &Editor) -> Result<()> {
         let p = e.shown();
         let changed = !self.plant.matches(p);
-        let inspect = Inspection::for_view(e.mode, e.lod);
+        let inspect = Inspection::for_view(e.mode, e.display_lod());
         let geometry = changed || (inspect.is_some() && self.inspection != inspect);
         let glyphs = self
             .page
@@ -222,6 +248,9 @@ impl Scene {
             .is_none_or(|(a, _)| !a.covers(&panel.list));
         if (geometry || glyphs) && !r.wait_idle(Duration::from_secs(20))? {
             return Err("asset change timed out".into());
+        }
+        if changed {
+            self.reserve(r, e)?;
         }
         if glyphs {
             let atlas =
@@ -249,27 +278,54 @@ impl Scene {
             self.inspection = inspect;
             r.prepare_scene(self.assets())?;
         }
+        Ok(())
+    }
+
+    pub fn pose(&mut self, e: &Editor, camera: CameraView, seconds: f32) -> Result<()> {
         self.objects.clear();
         self.objects.push(self.floor);
+        let s = 4. / e.orbit.meters;
+        let root = if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
+            (Vec3::Y * (e.shown().height() * 0.5) - t.canopy.center) * s
+        } else {
+            Vec3::ZERO
+        };
         if matches!(e.mode, Mode::Tree | Mode::Bare | Mode::Normals) {
-            self.plant
-                .select(e.lod, e.mode != Mode::Bare, &mut self.objects);
+            let view = sashiko::forest::View::new(
+                camera.camera.eye().into(),
+                e.orbit.axes().0,
+                camera.extent[1],
+                28f32.to_radians(),
+            );
+            self.plant.select(
+                e.display_lod(),
+                e.mode != Mode::Bare,
+                s,
+                root,
+                view,
+                &mut self.objects,
+            )?;
         }
-        if inspect.is_some() {
+        let first = if e.shown().canopy().is_some() && e.mode != Mode::Bare {
+            self.objects.len()
+        } else {
+            1
+        };
+        if Inspection::for_view(e.mode, e.display_lod()).is_some() {
             self.objects.extend_from_slice(&self.lines);
         }
-        self.pose(e, 0.)
-    }
-    pub fn pose(&mut self, e: &Editor, seconds: f32) -> Result<()> {
-        let s = 4. / e.orbit.meters;
         let wind = match e.shown().as_ref() {
             crate::studio::Preview::Herb(h) if e.wind && e.mode != Mode::Proxy => {
                 h.asset.kind().sway() * (2.22 * seconds).sin()
             }
             _ => 0.,
         };
-        let transform = Transform::new([[s, s * wind, 0., 0.], [0., s, 0., 0.], [0., 0., s, 0.]])?;
-        for o in &mut self.objects[1..] {
+        let transform = Transform::new([
+            [s, s * wind, 0., root.x()],
+            [0., s, 0., root.y()],
+            [0., 0., s, root.z()],
+        ])?;
+        for o in &mut self.objects[first..] {
             o.transform = transform;
         }
         Ok(())
