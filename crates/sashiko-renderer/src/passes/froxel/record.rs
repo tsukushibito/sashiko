@@ -167,7 +167,10 @@ impl Lighting<'_> {
         g.dispatch(
             INTEGRATE,
             &p.integrate,
-            &bindings(4, [params, fields[0], fields[1], fields[2], integrated]),
+            &bindings(
+                5,
+                [params, fields[0], fields[1], fields[2], reduced, integrated],
+            ),
         )?;
         let scene = g.image(COMPOSITE, g.image_desc(hdr)?)?;
         g.dispatch(

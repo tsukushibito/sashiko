@@ -2,6 +2,7 @@
 Texture2D<float4> medium : register(t1,space0);
 Texture2D<float4> source : register(t2,space0);
 Texture2D<float4> sunlight : register(t3,space0);
+Texture2D<float4> reduced_depth : register(t4,space0);
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
 [[vk::ext_decorate(25)]]
@@ -10,18 +11,13 @@ RWTexture2D<float4> integrated : register(u0,space1);
 
 [numthreads(8,8,1)]
 void main(uint2 xy : SV_DispatchThreadID) {
-    uint2 size, ms, ls, ss;
-    integrated.GetDimensions(size.x,size.y);
-    if (any(xy>=size)) return;
-    // A malformed dispatch must still initialize each output exactly once.
-    uint2 grid = uint2(fog_grid.xy);
-    uint layers = uint(fog_grid.z);
-    if ((layers!=32u && layers!=48u && layers!=64u) ||
-        any(grid>size) || any(grid*uint2(8u,layers/8u)!=size)) {
-        integrated[xy] = float4(0,0,0,1);
-        return;
-    }
+    uint2 grid, size, ms, ls, ss;
+    reduced_depth.GetDimensions(grid.x,grid.y);
     if (any(xy>=grid)) return;
+    // The graph guarantees eight slices per atlas row. Neither addresses
+    // nor the number of writes may depend on the contents of FroxelView.
+    integrated.GetDimensions(size.x,size.y);
+    uint layers = 8u * (size.y / grid.y);
     medium.GetDimensions(ms.x,ms.y);
     source.GetDimensions(ls.x,ls.y);
     sunlight.GetDimensions(ss.x,ss.y);

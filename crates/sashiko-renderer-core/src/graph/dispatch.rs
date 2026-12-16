@@ -234,9 +234,9 @@ impl Graph {
 
     /// Own a managed Compute dispatch and derive its accesses and workgroup
     /// counts from the reviewed Program and bindings. Image-domain Programs
-    /// ceil-divide the output View's mip extent by their local size. The shader
-    /// must guard fringe invocations. Use [`Self::dispatch_buffer_grid`] for
-    /// Programs with a caller-selected buffer grid.
+    /// ceil-divide the selected View's first mip extent by their local size.
+    /// The shader must guard fringe invocations. Use [`Self::dispatch_buffer_grid`]
+    /// for Programs with a caller-selected buffer grid.
     pub fn dispatch(
         &mut self,
         name: &str,
@@ -285,7 +285,9 @@ impl Graph {
             graph.validate_dispatch_image_layouts(program.bindings(), owned.clone())?;
             let workgroups = match active_grid {
                 Some([x, y]) => [x, y, 1],
-                None => graph.derive_dispatch_workgroups(program, owned.clone())?,
+                None => {
+                    graph.derive_dispatch_workgroups(program, contract.workgroups, owned.clone())?
+                }
             };
             let accesses = first_access..graph.data().accesses.len();
             if let Some(left) = graph.conflicting_pass_access(accesses.clone())? {
@@ -368,59 +370,66 @@ impl Graph {
     fn derive_dispatch_workgroups(
         &self,
         program: &ManagedProgram,
+        domain: DispatchWorkgroups<'_>,
         owned: std::ops::Range<usize>,
     ) -> Result<[u32; 3], GraphError> {
-        match program.dispatch_contract().workgroups {
-            DispatchWorkgroups::Fixed(workgroups) => Ok(workgroups),
+        let (group, binding, scale) = match domain {
+            DispatchWorkgroups::Fixed(workgroups) => return Ok(workgroups),
             DispatchWorkgroups::BufferGrid2d { .. } => {
                 unreachable!("buffer-grid workgroups were validated before capturing bindings")
             }
-            DispatchWorkgroups::Image2d { group, binding } => {
-                // The trusted descriptor identifies one unique write-only image
-                // and a nonzero local size. Resolve already canonical operands,
-                // rather than searching the caller's binding list again.
-                let target = program
-                    .bindings()
-                    .iter()
-                    .position(|slot| slot.group == group && slot.binding == binding)
-                    .expect("trusted image dispatch target is a declared slot");
-                let BindingOperands::ImageView(view) = self.data().bindings[owned.start + target]
-                else {
-                    unreachable!("trusted image dispatch target is a storage image");
+            DispatchWorkgroups::Image2d { group, binding } => (group, binding, [1, 1]),
+            DispatchWorkgroups::ImageGrid2d {
+                group,
+                binding,
+                storage_scale,
+            } => (group, binding, storage_scale),
+        };
+        // The trusted descriptor selects a unique image slot. Resolve the
+        // canonical View, including its base mip, without consulting caller data.
+        let layout = program.bindings();
+        let operands = &self.data().bindings[owned];
+        let target = layout
+            .iter()
+            .position(|slot| slot.group == group && slot.binding == binding)
+            .expect("trusted image dispatch target is a declared slot");
+        let BindingOperands::ImageView(view) = operands[target] else {
+            unreachable!("trusted image dispatch target is an image");
+        };
+        let [width, height] = self
+            .image_desc_at(view.image.index)?
+            .mip_extent(view.mip)
+            .expect("immutable View has a valid mip extent");
+        let (Some(w), Some(h)) = (width.checked_mul(scale[0]), height.checked_mul(scale[1])) else {
+            return Err(self
+                .resource_error(
+                    GraphErrorKind::InvalidInput,
+                    "dispatch storage extent overflow",
+                    view.image.index,
+                )
+                .with_binding(group, binding));
+        };
+        for (slot, operand) in layout.iter().zip(operands) {
+            if matches!(
+                slot.kind,
+                BindingType::StorageImageRead(_) | BindingType::StorageImageWrite(_)
+            ) {
+                let BindingOperands::ImageView(other) = *operand else {
+                    unreachable!("canonical storage image operand");
                 };
-                let extent = self
-                    .image_desc_at(view.image.index)?
-                    .mip_extent(view.mip)
-                    .expect("immutable View has a valid mip extent");
-                for (slot, operand) in program.bindings().iter().zip(&self.data().bindings[owned]) {
-                    if matches!(
-                        slot.kind,
-                        BindingType::StorageImageRead(_) | BindingType::StorageImageWrite(_)
-                    ) {
-                        let BindingOperands::ImageView(other) = *operand else {
-                            unreachable!("canonical storage image operand");
-                        };
-                        let other_extent =
-                            self.image_desc_at(other.image.index)?.mip_extent(other.mip);
-                        if other_extent != Some(extent) {
-                            return Err(self
-                                .resource_error(
-                                    GraphErrorKind::InvalidInput,
-                                    "storage image extents differ from the dispatch domain",
-                                    other.image.index,
-                                )
-                                .with_binding(slot.group, slot.binding));
-                        }
-                    }
+                if self.image_desc_at(other.image.index)?.mip_extent(other.mip) != Some([w, h]) {
+                    return Err(self
+                        .resource_error(
+                            GraphErrorKind::InvalidInput,
+                            "storage image extents differ from the dispatch domain",
+                            other.image.index,
+                        )
+                        .with_binding(slot.group, slot.binding));
                 }
-                let local = program.workgroup_size();
-                Ok([
-                    extent[0].div_ceil(local[0]),
-                    extent[1].div_ceil(local[1]),
-                    1,
-                ])
             }
         }
+        let local = program.workgroup_size();
+        Ok([width.div_ceil(local[0]), height.div_ceil(local[1]), 1])
     }
 
     /// Append canonical owned descriptors and shader-derived accesses using only
