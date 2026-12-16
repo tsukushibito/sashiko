@@ -13,12 +13,14 @@ import numpy as np
 from PIL import Image
 
 from formats import Glb, bvh
-from scene import Motion, Part, Rig
+from scene import Motion, Part, Rig, apply, transpose
 
 HERE = Path(__file__).resolve().parent
 SOURCES = json.loads((HERE / "sources.json").read_text("utf8"))
 HUMAN = {k for k in SOURCES if k.endswith(".zip")}
-PRIMARY = (HERE / "../../../..").resolve() / "crates/sashiko/tests/fixtures/characters/primary"
+ROOT = (HERE / "../../../..").resolve()
+PRIMARY = ROOT / "crates/sashiko/tests/fixtures/characters/primary"
+ORIGINALS = ROOT / "examples/characters/source"
 
 
 def digest(path):
@@ -30,6 +32,15 @@ def verify(directory, names, fetch):
     def check(name):
         dest = directory / name
         expected = SOURCES.get(name)
+        if not dest.exists() and expected and expected.get("in_repo"):
+            # A checkout without LFS has a small pointer instead of the GLB.
+            # Never publish a pointer or an unverified file to the cache.
+            original = ORIGINALS / name
+            if original.is_file() and digest(original) == expected["sha256"]:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(original, dest)
+            else:
+                raise ValueError(f"check Git LFS or supply the pinned original: {name}")
         if not dest.exists() and fetch and expected:
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_suffix(".part")
@@ -106,7 +117,19 @@ def model(directory, item):
     source = Glb(
         (directory / item["model"]).read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0)
     )
-    return source.rig, list(source.parts())
+    rig, parts = source.rig, list(source.parts())
+    if "motion_root" in item:
+        # In-place game poses start at the hips. A separate exporter root
+        # may only be discarded if it has no skin weights and one child.
+        if (rig.names[0] != item["motion_root"] or rig.parents.count(None) != 1
+                or rig.parents.count(0) != 1 or rig.parents[1] != 0):
+            raise ValueError("expected a single motion root above the hips")
+        for part in parts:
+            if np.any(part.weights[part.joints == 0]):
+                raise ValueError("motion root has skin weights")
+            part.joints = np.maximum(0, part.joints - 1)
+        rig = Rig(rig.names[1:], [None] + [p - 1 for p in rig.parents[2:]], rig.bind[1:])
+    return rig, parts
 
 
 def fbx(path, action, cache, bpy, actions):
@@ -130,13 +153,45 @@ def fbx(path, action, cache, bpy, actions):
         return Motion(rig, data["pos"], data["rot"], int(data["hz"]))
 
 
+def glb_take(data, item):
+    """Compose only actions from this GLB, in the original rig's space."""
+    motion = data.animation(item.get("action"))
+    rig = motion.rig
+    if "subtree" in item:
+        # Bring across local motion below the attachment, leaving its
+        # parent (and any props held by other limbs) in the base pose.
+        branch, action = item["subtree"]
+        other = data.animation(action)
+        joint = rig.names.index(branch)
+        parent = rig.parents[joint]
+        if parent is None or len(other.positions) != len(motion.positions):
+            raise ValueError("expected a non-root subtree on the same clock")
+        basis = motion.rotations[:, parent] @ transpose(other.rotations[:, parent])
+        selected = {joint}
+        for i, p in enumerate(rig.parents):
+            if i == joint or p in selected:
+                selected.add(i)
+                motion.rotations[:, i] = basis @ other.rotations[:, i]
+                motion.positions[:, i] = motion.positions[:, p] + apply(
+                    basis, other.positions[:, i] - other.positions[:, p]
+                )
+    if "then" in item:
+        other = data.animation(item["then"])
+        for attr in ("positions", "rotations"):
+            a, b = getattr(motion, attr), getattr(other, attr)
+            if not np.allclose(a[-1], b[0], atol=1e-5):
+                raise ValueError("action splice requires a shared boundary pose")
+            setattr(motion, attr, np.concatenate((a, b[1:])))
+    return motion
+
+
 def source(path, item, cache, bpy, selected):
     ext = path.suffix.lower()
     if ext == ".bvh":
         return bvh(path.read_text("utf8"), item.get("scale", 0.01), item.get("range"))
     if ext == ".glb":
         data = Glb(path.read_bytes(), item.get("scale", 1.0), item.get("yaw", 0.0))
-        motion = data.animation(item.get("action"))
+        motion = glb_take(data, item)
     elif ext == ".fbx":
         actions = {take["action"] for take in selected if take["file"] == item["file"]}
         motion = fbx(path, item["action"], cache, bpy, actions)

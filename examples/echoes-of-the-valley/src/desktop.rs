@@ -607,7 +607,9 @@ pub fn run() -> Result<()> {
     if has("--review-session") {
         return Err("build with --features review for a world review session".into());
     }
-    crate::Traveller::prepare(&root)?;
+    if has("--local-traveller") {
+        crate::Traveller::prepare_local(&root)?;
+    }
     play(root, resolution::Settings::parse(&args)?, has, arg)
 }
 

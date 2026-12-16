@@ -14,6 +14,7 @@ import encode
 from inputs import HERE, HUMAN, PRIMARY, digest, model, source, verify
 from retarget import RetargetMap, SkeletonProfile, center_stride, extract_turn, mirror, seamless
 from scene import Rig
+from stride import mirror_blend, settle_roll, shape_stride
 
 
 def resample(rotations, offsets, frames, looping):
@@ -143,7 +144,19 @@ def footbase_contacts(positions, world, bind, profile, feet, markers):
     return [result[j] for j in sorted(result)]
 
 
-def convert(motion, target, src, dst, item, posture=None, *, match_torso=False):
+def native_pose(motion, target, pivot):
+    """Transfer the original skin rotations and hip path, including the fingers."""
+    if target.names != motion.rig.names[pivot:]:
+        raise ValueError("native action has different joints")
+    world = motion.rotations[:, pivot:].copy()
+    offsets = np.tile(target.offsets, (len(world), 1, 1))
+    offsets[:, 0] = motion.positions[:, pivot]
+    if not np.allclose(target.fk(world, offsets), motion.positions[:, pivot:], atol=1e-5):
+        raise ValueError("native action does not follow its bind skeleton")
+    return world, offsets
+
+
+def convert(motion, target, src, dst, item, posture=None, *, match_torso=False, native=False):
     mapping = RetargetMap(motion.rig, target, src, dst)
     tracks = {}
     loop = item.get("loop", False)
@@ -174,9 +187,12 @@ def convert(motion, target, src, dst, item, posture=None, *, match_torso=False):
             tracks["root_translation"] = (
                 np.linspace([0.0] * 3, travel, frames + 1).round(7).tolist()
             )
-    world, offsets = mapping.convert(motion, match_torso=match_torso)
-    if item.get("pin", True):
-        mapping.pin(motion, world, offsets)
+    if native:
+        world, offsets = native_pose(motion, target, mapping.pivot)
+    else:
+        world, offsets = mapping.convert(motion, match_torso=match_torso)
+        if item.get("pin", True):
+            mapping.pin(motion, world, offsets)
     if item.get("ground"):
         # Calibrate the floor without changing the vertical arc. A negative
         # offset leaves the knees room to extend during runtime foot roll.
@@ -192,9 +208,29 @@ def convert(motion, target, src, dst, item, posture=None, *, match_torso=False):
         world, offsets = (np.roll(a, -item["phase"], axis=0) for a in (world, offsets))
     if item.get("mirror"):
         world, offsets = mirror(target, world, offsets)
-    mapping.pose_unmapped(world, posture)
+    if "mirror_blend" in item:
+        if not loop:
+            raise ValueError("expected a looping stance or stride")
+        alternating = item.get("steps", False)
+        world, offsets = mirror_blend(target, world, offsets, item["mirror_blend"], alternating)
+        if not alternating:
+            # Resting in a narrower stagger straightens the knees slightly.
+            # Shift the whole loop once, preserving the original breathing.
+            feet = list(mapping.dst.contacts.values())
+            y = target.fk(world, offsets)[:, feet, 1] - target.bind[feet, 1]
+            offsets[:, mapping.hip, 1] -= y.mean()
+    if "stride_pitch" in item:
+        if not loop or not item.get("steps") or native:
+            raise ValueError("stride pitch requires retargeted walking or running steps")
+        shape_stride(world, mapping.dst, item["stride_pitch"])
+    if "flat_pitch" in item:
+        if not loop or "footbase" not in item or native:
+            raise ValueError("flat pitch requires a retargeted footbase loop")
+        settle_roll(target, world, offsets, mapping.dst, item["footbase"], item["flat_pitch"])
+    if not native:
+        mapping.pose_unmapped(world, posture)
     if "height" in item:
-        # The body rolls over its shoulder. Set vertical clearance relative
+        # For low actions set vertical clearance relative
         # to rest hip height without adding horizontal travel to the skin.
         height = curve(item["height"], frames - 1)
         offsets[:, mapping.hip, 1] += (
@@ -258,7 +294,7 @@ def geometry(inputs, folder, cache, hashes, name, item):
     spec = {
         k: v
         for k, v in item.items()
-        if k not in ("clips", "profile", "postures", "sockets", "base")
+        if k not in ("clips", "profile", "postures", "sockets", "base", "overrides")
     }
     if spec["model"] == "primary":
         sources = [digest(PRIMARY.with_suffix(ext)) for ext in (".skin", ".rgba")]
@@ -367,6 +403,11 @@ def target_spec(recipe, name):
     return {**recipe["targets"][base], **item}
 
 
+def clip_spec(recipe, target, name):
+    """Keep public slot names stable when a different character needs a different take."""
+    return recipe["clips"][target.get("overrides", {}).get(name, name)]
+
+
 def cook(args):
     recipe = load_recipe(args.recipe)
     profiles = recipe["profiles"]
@@ -379,7 +420,7 @@ def cook(args):
         if not clips:
             continue
         targets[name] = item, clips
-        files.update(recipe["clips"][n]["file"] for n in clips)
+        files.update(clip_spec(recipe, item, n)["file"] for n in clips)
         if item["model"] == "makehuman":
             files.update(HUMAN)
         elif item["model"] != "primary":
@@ -395,18 +436,19 @@ def cook(args):
     bridge = digest(HERE / "fbx.py")
     cache = args.inputs / "motion-cache" / build_id
     cache.mkdir(parents=True, exist_ok=True)
-    selected = [recipe["clips"][k] for _, clips in targets.values() for k in clips]
+    selected = [clip_spec(recipe, item, k) for item, clips in targets.values() for k in clips]
     for name, (item, clips) in targets.items():
         rig, key, mesh = geometry(args.inputs, folder, cache, hashes, item.get("base", name), item)
         dst = profiles[item["profile"]]
         selection = {}
         for clip in clips:
-            spec = recipe["clips"][clip]
+            spec = clip_spec(recipe, item, clip)
+            native = "motion_root" in item and spec["file"] == item["model"]
             src = profiles[spec["profile"]]
             posture = item.get("postures", {}).get(spec.get("posture"))
             data_hash = hashes[spec["file"]]
             token = hashlib.sha256(
-                encode.compact([build_id, data_hash, spec, src, dst, key, posture])
+                encode.compact([build_id, data_hash, spec, src, dst, key, posture, native])
             ).hexdigest()
             index = cache / (token + ".json")
             content = read_index(index).get("clip")
@@ -421,7 +463,7 @@ def cook(args):
                 args.bpy,
                 selected,
             )
-            data = convert(motion, rig, src, dst, spec, posture)
+            data = convert(motion, rig, src, dst, spec, posture, native=native)
             content = encode.animation(folder, key, rig, *data)
             selection[clip] = content
             index.write_bytes(encode.compact({"clip": content}))

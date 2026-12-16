@@ -80,6 +80,9 @@ def animation(folder, key, rig, world, offsets, looping, tracks, hz=60):
 
 
 def atlas(parts, path, tile=512):
+    if all(max(part.color.size) <= 8 and part.color.getcolors(1) for part in parts):
+        # Solid GLB materials only need their swatch and a filtering border.
+        tile = 16
     n = int(np.ceil(np.sqrt(len(parts))))
     image = Image.new("RGBA", (n * tile, n * tile))
     result = []

@@ -43,9 +43,7 @@ cargo run --locked --release -p physics-lab --features desktop -- --scene rain -
 
 ## 残響の谷を遊ぶ
 
-Windows 11 x64 の短編三人称アクションです。プレイ用の主人公には、手元の [Mixamo](https://www.mixamo.com/) の **Erika Archer** を使います。Characters からスキンとテクスチャを含む FBX Binary を取得してください。T ポーズでも動作付きでも、変換にはバインド姿勢を使います。ファイル名は任意です。
-
-ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echoes-of-the-valley/README.txt)に従って初回に `traveller-tools/prepare_traveller.py` を実行します。生成先は実行ファイルの隣の `valley/traveller` です。通常版と配置エディターで共用します。準備後は `echoes-of-the-valley.exe` を開くだけで遊べます。プレイ中に Python やネット接続は不要です。歩行の接地区間に加え、発進・停止・急旋回用の左右の動作が必要です。旧版の `traveller` を使っていた場合は、同じ FBX と新しい変換ツールで再生成してください。
+Windows 11 x64 の短編三人称アクションです。主人公は [Quaternius Universal Animation Library 2 Standard](https://quaternius.com/packs/universalanimationlibrary2.html) の男性マネキンです。待機、跳躍・着地、スライド回避、共鳴に同梱の動作を使い、素手での移動とその発進・停止・旋回には 100STYLE の収録データを加工して使います。ZIP をすべて展開し、`valley` フォルダーの隣の `echoes-of-the-valley.exe` を開いてください。[通常版と配置エディター](../../examples/echoes-of-the-valley/README.txt)はどちらも初回からオフラインで起動できます。
 
 標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 
@@ -64,13 +62,12 @@ ZIP で遊ぶ場合はすべて展開し、[同梱の手順](../../examples/echo
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11 x64（bpy 4.2.0 用）を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.9"
-$fbx = "$HOME\Downloads\Erika Archer.fbx"  # 実際に取得した名前に変更
-python -m pip install -r tools/echoes/requirements.txt -r tools/sashiko-asset-cook/python/motion/requirements.txt bpy==4.2.0
-python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
+python -m pip install -r tools/echoes/requirements.txt
+python -B tools/echoes/prepare.py $run --run
 ```
 
 素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。生成器第 6 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。ゲームのプレイ中に生成処理は走りません。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/current.md#vegetation)
@@ -79,19 +76,31 @@ python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx --run
 
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](#world-review)の変更を反映するには `--ui-only` を指定します。
 
-`--mixamo-fbx` は[変換ツール](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)を呼び、必要な [100STYLE と Quaternius の動作原本](../../tools/sashiko-asset-cook/python/motion/sources.json)を `$run/source` で照合します。生成した骨格、スキン、色・法線テクスチャ、51 動作は `$run/game/traveller` に置きます。モデルと動作を変えたときは `--ui-only --mixamo-fbx $fbx` で再生成できます。起動時に準備不足や古いタイムラインを検出した場合も同じ手順です。直接起動するには `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` を使います。
+準備したゲームは `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` で再起動できます。旧版の `traveller` ディレクトリが残っていても標準モデルを使います。古いデータに`mannequin.rgba` がない場合は `python -B tools/echoes/prepare.py $run --offline --ui-only` で追加します。
 
-旧版で生成した Erika の待機はタイムラインが同じため、ゲームの起動時には更新を検出できません。[待機時の後傾の修正](../verification/current.md#valley-idle)を反映するには、原本の揃った環境で次を実行し、ゲームを再起動してください。
+#### モデルと動作を再生成する場合
 
-```powershell
-python -B tools/sashiko-asset-cook/python/motion/prepare_traveller.py --mixamo-fbx $fbx --assets "$run/game" --inputs "$run/source" --offline
-```
-
-地形だけを準備する場合は `--mixamo-fbx` と `--run` を省けます。ワールドレビュー、ヘッドレス検証と配布用 ZIP の作成には Mixamo も bpy も不要です。ヘッドレス検証では[検証用骨格と動作](../../examples/characters/valley.json)を使います。動作のフレーム数、イベントや回避距離を変更したときは、次の例で検証用データを新しい出力先へ生成し、対応する `valley.json` とその参照先を `examples/characters` に反映して再ビルドします。
+通常のプレイ、ヘッドレス検証と ZIP の作成は[変換済みのデータ](../../examples/characters/valley.json)を使います。原本から作り直す場合のみ次を実行します。Git LFS から[モデルと動作を収録した GLB](../../examples/characters/source/quaternius/) を取得します。変換時にこのファイルと必要な 100STYLE の BVH を [SHA-256 一覧](../../tools/sashiko-asset-cook/python/motion/sources.json)と照合します。
 
 ```powershell
-python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/simulation" --targets valley --fetch --bpy (Get-Command python).Source
+git lfs pull --include="examples/characters/source/quaternius/UAL2_Standard.glb" --exclude=""
+python -m pip install -r tools/sashiko-asset-cook/python/motion/requirements.txt
+python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/character" --targets valley --fetch
 ```
+
+`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `prepare.py` も再実行します。[動作の作り方](../design/animation.md)と[待機・停止の検証](../verification/current.md#valley-ual2)を参照してください。
+
+#### 手元の Erika Archer と比較する場合
+
+[Mixamo](https://www.mixamo.com/) で取得したスキンとテクスチャ入りの Erika Archer の FBX Binary を指定します。上記の Python 環境で、[ローカル変換](../../tools/sashiko-asset-cook/python/motion/prepare_traveller.py)と起動をまとめて行えます。
+
+```powershell
+python -m pip install bpy==4.2.0
+$fbx = "$HOME\Downloads\Erika Archer.fbx"  # 実際に取得した名前に変更
+python -B tools/echoes/prepare.py $run --ui-only --mixamo-fbx $fbx --run
+```
+
+生成先は `$run/game/traveller` です。再起動時は `--assets "$run/game"` に `--local-traveller` を追加してください。標準の 51 動作と周期やイベントの異なる旧データを使うと起動時にエラーになります。上記の手順で再生成してください。[変換時の体格差の扱い](../design/animation.md)も参照してください。
 
 作曲用の録音はゲームの実行に不要です。新しい worktree で音源がポインターのままなら、`git lfs pull --include="examples/echoes-of-the-valley/sound/banks/*.zip" --exclude=""` で取得します。ローカルに取得済みなら `git lfs checkout "examples/echoes-of-the-valley/sound/banks/*.zip"` も使えます。既存のゲームへ反映するには `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。[音楽制作室、楽譜、通し録音](tooling.md#audio-production)・[場面ごとの音の変化](../design/open-world-action.md#valley-audio)
 
@@ -101,7 +110,7 @@ python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/sim
 python -B tools/echoes/package.py $run --with-editor
 ```
 
-このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。ZIP はローカル変換用のコードとレシピを収録します。取得した FBX と `traveller` の生成物は個人の作業場所に保管し、ZIP や Git に含めないでください。
+このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。ZIP は標準モデル、動作、パレットを含みます。取得した FBX とローカルの  `traveller` の生成物は個人の作業場所に保管し、ZIP や Git に含めないでください。
 
 <a id="temporal-upscaling"></a>
 
@@ -150,7 +159,7 @@ python -B tools/echoes/package.py $run --with-editor
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.3"
-python -B tools/echoes/prepare.py $run --mixamo-fbx $fbx
+python -B tools/echoes/prepare.py $run
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor
 foreach ($mode in "cpu","gpu","hiz","off") {
     ./target/release/echoes-of-the-valley.exe --assets "$run/game" --user "$run/player" --mute --tour --stride 2 --frames 360 --gpu-profile --world $mode
@@ -694,10 +703,11 @@ python -m pip install -r "$tool/requirements.txt"
 python -B "$tool/test_motion.py"
 python -B "$tool/cook.py" "$run/source" "$run/one" --fetch --targets primary --clips walk
 python -m pip install bpy==4.2.0
+git lfs pull --include="examples/characters/source/quaternius/UAL2_Standard.glb" --exclude=""
 python -B "$tool/cook.py" "$run/source" "$run/all" --fetch --bpy (Get-Command python).Source
 ```
 
-[recipes.json](../../tools/sashiko-asset-cook/python/motion/recipes.json) の `profiles` で骨格の系統、関節列と別名、接地点、基準方向を定義します。`clips` で原本の区間、同期点、イベントとルート移動を設定し、`targets` でメッシュと必要な動作を選びます。装備や指先の役割は `sockets`、未対応の関節に与える姿勢は `postures` で指定します。後者はローカル軸と角度を表す回転ベクトルで、長さの単位は度です。`base` で既存の対象のメッシュや姿勢を引き継げます。`valley` は `primary` を使ったシミュレーション用の選択です。別の設定ファイルは `--recipe` で指定します。
+[recipes.json](../../tools/sashiko-asset-cook/python/motion/recipes.json) の `profiles` で骨格の系統、関節列と別名、接地点、基準方向を定義します。`clips` で原本の区間、同期点、イベントとルート移動を設定し、`targets` でメッシュと必要な動作を選びます。装備や指先の役割は `sockets`、未対応の関節に与える姿勢は `postures` で指定します。後者はローカル軸と角度を表す回転ベクトルで、長さの単位は度です。`base` で既存の対象のメッシュや姿勢を引き継げます。`valley` の `overrides` はゲーム側の名前を保ったまま、待機や移動などの素材を差し替えます。モデルと同じ GLB に収録されている動作は関節回転を直接読み取ります。別の設定ファイルは `--recipe` で指定します。
 
 接地する脚は `profiles` の `contacts` に末端の関節名を登録します。各クリップの `stance` は変換後の周期を 1 とした「開始位置、長さ」の組です。例えば `"hind_l": [0.76, 0.32]` は左の後ろ脚が周期の 76% から次の周期の 8% まで接地する指定です。姿勢の鏡映や開始位相の調整後に適用されます。ループしない動作で終端を超える設定や、同じ関節に複数の区間を指定することはできません。
 

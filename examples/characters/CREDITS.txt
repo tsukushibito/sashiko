@@ -7,9 +7,17 @@ removed hidden surfaces and packed the colors into a single atlas.
 https://github.com/makehumancommunity/mpfb2/tree/v2.0.18
 https://static.makehumancommunity.org/assets/assetpacks.html
 
+Valley uses Quaternius Universal Animation Library 2 Standard (CC0 1.0 Universal).
+The original Unreal-Godot/UAL2_Standard.glb is under source/quaternius.
+We kept the library's own male mannequin, materials and joint rotations,
+combined two idle actions, adjusted the stance, and timed the slide,
+jump and interaction for the game. The motion capture takes use hand
+poses from that same mannequin, retimed steps and a reshaped sprint.
+https://quaternius.com/packs/universalanimationlibrary2.html
+
 Primary uses the reduced Quaternius Universal Base Characters Standard
-fixture. Valley uses this rig for simulation only. The human motion sets
-include walk, sprint, jump, roll and reach actions retimed and retargeted
+fixture. Other Motion Lab actions include jumping, rolling and reaching,
+retimed and retargeted
 from Universal Animation Library Standard by Quaternius, with contributions
 by Gonzalo Furnier. Both packs are CC0 1.0 Universal.
 https://quaternius.com/packs/universalbasecharacters.html
@@ -19,7 +27,7 @@ The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
 https://www.ianxmason.com/100style/
 Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
 Neutral ID, FW, FR, BW, SW, BR, SR and TR1 recordings were
-trimmed, centered, mirrored where applicable, retargeted to the two human rigs, looped where appropriate
+trimmed, centered, mirrored where applicable, retargeted to the human rigs, looped where appropriate
 and annotated. We added relaxed finger poses and extracted root motion.
 
 Fox from Khronos glTF Sample Assets

@@ -46,13 +46,14 @@ impl Play {
             };
             let [path] = motion.predict([ticks - 1]);
             let forward = dir(heading + angle);
-            let width = if leg == 0 { 0.11 } else { -0.11 };
-            let lead = if selection.take.kind == Kind::Stop {
-                0.035
+            let offset = if selection.take.kind == Kind::Stop {
+                // Match the incoming plant to the idle that will take over.
+                // An asymmetric stance can put both ankles on the same side.
+                super::assets().rest.feet[leg]
             } else {
-                0.
+                Vec3::X * if leg == 0 { 0.11 } else { -0.11 }
             };
-            path + Vec3::Y.cross(forward) * width + forward * lead
+            path + Vec3::Y.cross(forward) * offset.x() + forward * offset.z()
         } else {
             Vec3::ZERO
         };
@@ -161,7 +162,16 @@ impl Play {
             6.
         };
         let w = smooth(f32::from(p.tick) / 3.) * smooth(f32::from(p.length - p.tick) / fade);
-        let hold = smooth(1. + from / 3.) * smooth(1. + to / 4.);
+        let landed = smooth(1. + from / 3.);
+        let hold = landed * smooth(1. + to / 4.);
+        // At running speed the heel and toe can touch either side of full
+        // support. Follow the floor for one more tick at each edge without
+        // extending the pin or changing the walking heel strike.
+        let contact = if take.kind == Kind::Turn && take.running() {
+            smooth((from + 4.) / 3.) * smooth((to + 5.) / 4.)
+        } else {
+            hold
+        };
         let blend = |x: f32, y: f32| x + (y - x) * w;
         foot.weight = blend(foot.weight, hold);
         if take.kind == Kind::Stop && leg == take.leg {
@@ -173,12 +183,12 @@ impl Play {
             foot.weight = foot.weight * release + settle;
         }
         foot.grip = blend(foot.grip, hold * 0.92);
-        foot.lower = blend(foot.lower, hold);
-        foot.align = blend(foot.align, hold);
+        foot.lower = blend(foot.lower, contact);
+        foot.align = blend(foot.align, contact);
         foot.stride = foot.stride * (1. - w);
         foot.flex = foot.flex.max(0.040 * w);
         let swing = smooth(f32::from(p.tick) / 8.) * smooth(f32::from(p.length - p.tick) / 7.);
-        foot.clearance = blend(foot.clearance, 0.032 * (1. - hold) * swing);
+        foot.clearance = blend(foot.clearance, 0.032 * (1. - contact) * swing);
         if take.kind != Kind::Start && leg != take.leg {
             let error = p.landing - sole;
             let d = Vec3::new(error.x(), 0., error.z());
@@ -202,10 +212,15 @@ impl Play {
         if take.kind == Kind::Turn {
             let lift = smooth((1. - to) / 4.) * smooth((to + 9.) / 5.);
             foot.clearance += 0.052 * lift * w;
+            if take.running() {
+                // Keep the toe on the surface through the loaded part of
+                // the cut. Reserve extra swing clearance for flight.
+                let support = smooth((from + 6.) / 3.) * smooth((to + 8.) / 4.);
+                foot.clearance *= 1. - support * w;
+            }
             if leg != take.leg && take.running() {
                 // The incoming leg rolls through the forefoot once the
                 // flat window ends. Let it push off into the running loop.
-                let landed = smooth((from + 1.) / 3.);
                 let roll =
                     landed * smooth((to + 8.) / 4.) * smooth(f32::from(p.length - p.tick) / 4.);
                 foot.clearance *= 1. - landed;

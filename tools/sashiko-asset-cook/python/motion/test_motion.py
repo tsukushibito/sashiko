@@ -11,12 +11,18 @@ import numpy as np
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
-from cook import annotate, convert, cook, curve, footbase_contacts, load_recipe, target_spec
+from cook import (
+    annotate, clip_spec, convert, cook, curve, footbase_contacts, load_recipe,
+    native_pose, target_spec,
+)
+from inputs import glb_take
 from mixamo import canonical, write_texture
 from encode import channel
 from formats import bvh
+from prepare_traveller import clear_slide_floor
 from retarget import RetargetMap, SkeletonProfile, apply, extract_turn, mirror
 from scene import Motion, Rig, normalize, relative, yaw
+from stride import mirror_blend, shape_stride
 
 
 def ribbon(n):
@@ -106,18 +112,107 @@ class MotionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     load_recipe(path)
 
-    def test_valley_selection_reuses_only_the_primary_rest_model_and_hands(self):
+    def test_valley_uses_its_own_rig_and_limits_motion_capture_to_locomotion(self):
         recipe = load_recipe(Path(__file__).with_name("recipes.json"))
         valley = target_spec(recipe, "valley")
         primary = recipe["targets"]["primary"]
-        self.assertEqual(valley["model"], primary["model"])
-        self.assertEqual(valley["postures"], primary["postures"])
+        self.assertEqual(valley["model"], "quaternius/UAL2_Standard.glb")
+        actions = {"idle", "evade", "rise", "descend", "impact", "resonate"}
+        self.assertTrue(actions.issubset(valley["clips"]))
+        for slot in valley["clips"]:
+            take = clip_spec(recipe, valley, slot)
+            if slot in actions:
+                self.assertEqual(take["file"], valley["model"])
+            else:
+                self.assertEqual(take["profile"], "100style")
+        self.assertIn("footbase", clip_spec(recipe, valley, "stroll"))
+        self.assertIn("stride_pitch", clip_spec(recipe, valley, "sprint"))
+        self.assertEqual(clip_spec(recipe, primary, "idle")["file"], "Neutral_ID.bvh")
         self.assertNotIn("evade", primary["clips"])
         self.assertIn("evade", valley["clips"])
         self.assertIn("touch_l", valley["sockets"])
         self.assertEqual(canonical("mixamorig:Hips"), "mixamorig:Hips")
         self.assertEqual(canonical("mixamorig:LeftHandMiddle3"), valley["sockets"]["touch_l"])
         self.assertIn(canonical("RightHandPinky1"), valley["postures"]["relaxed"])
+
+    def test_native_pose_preserves_hip_motion_and_unmapped_joint_rotations(self):
+        target = ribbon(3)
+        source = Rig(
+            ["root", *target.names], [None, 0, 1, 2],
+            np.vstack([[0., 0., 0.], target.bind]),
+        )
+        world = np.tile(np.eye(3), (3, 4, 1, 1))
+        world[1, -1] = yaw(0.6)
+        points = source.fk(world)
+        points[1, 1:, 0] += 0.07
+        take = Motion(source, points, world, 60)
+        rotations, offsets = native_pose(take, target, 1)
+        np.testing.assert_allclose(rotations[1, -1], yaw(0.6))
+        np.testing.assert_allclose(target.fk(rotations, offsets), points[:, 1:])
+        points[1, 2, 1] += 0.02
+        with self.assertRaisesRegex(ValueError, "bind skeleton"):
+            native_pose(take, target, 1)
+
+    def test_same_rig_layer_uses_local_neck_and_splices_only_matching_boundaries(self):
+        rig = Rig(
+            ["hip", "neck", "head", "hand"], [None, 0, 1, 0],
+            np.array([[0., 1., 0.], [0., 2., 0.], [0., 2.2, 0.1], [1., 1., 0.]]),
+        )
+
+        def take(action):
+            world = np.tile(np.eye(3), (3, 4, 1, 1))
+            if action == "breathing":
+                world[1] = yaw(0.4)
+            if action == "prop":
+                world[1, 1:3] = yaw(0.2)
+                world[1, 3] = yaw(-0.8)
+            if action == "broken":
+                world[0, -1] = yaw(0.9)
+            return Motion(rig, rig.fk(world), world, 60)
+
+        data = SimpleNamespace(rig=rig, animation=take)
+        item = dict(action="breathing", subtree=["neck", "prop"], then="breathing")
+        joined = glb_take(data, item)
+        self.assertEqual(len(joined.positions), 5)
+        np.testing.assert_allclose(joined.rotations[1, 2], yaw(0.6), atol=1e-12)
+        np.testing.assert_allclose(joined.rotations[1, 3], yaw(0.4))
+        np.testing.assert_allclose(joined.positions, rig.fk(joined.rotations))
+        with self.assertRaisesRegex(ValueError, "shared boundary"):
+            glb_take(data, dict(item, then="broken"))
+
+    def test_mirrored_stride_preserves_alternation_and_requires_a_closed_pitch_curve(self):
+        rig = Rig(
+            ["hip", "ankle_l", "ankle_r"], [None, 0, 0],
+            np.array([[0., 1., 0.], [0.1, 0., 0.], [-0.1, 0., 0.]]),
+        )
+        world = np.tile(np.eye(3), (6, 3, 1, 1))
+        world[0, 1] = yaw(0.6)
+        offsets = np.tile(rig.offsets, (6, 1, 1))
+        offsets[0, 0, 0] = 0.1
+        paired, roots = mirror_blend(rig, world, offsets, 0.5, True)
+        np.testing.assert_allclose(paired[0, 1], yaw(0.3))
+        np.testing.assert_allclose(paired[3, 2], yaw(-0.3))
+        self.assertAlmostEqual(roots[3, 0, 0], -0.05)
+        with self.assertRaisesRegex(ValueError, "two equal steps"):
+            mirror_blend(rig, world[:-1], offsets[:-1], 0.5, True)
+        with self.assertRaises(ValueError):
+            shape_stride(world, None, [[0] * 7, [3] * 7, [6] * 7])
+
+    def test_slide_fits_the_lowest_skinned_part_without_changing_travel(self):
+        rig = Rig(["root", "wrist"], [None, 0], np.array([[0., 0., 0.], [0., 0.10, 0.]]))
+        turns = np.tile(np.eye(3), (5, 2, 1, 1))
+        offsets = np.tile(rig.offsets, (5, 1, 1))
+        # Only the second mesh crosses the floor as the joint rotates.
+        turns[2, 1] = Rotation.from_euler("z", np.pi).as_matrix()
+        offsets[:, 0, 2] = np.arange(5)
+        parts = [
+            SimpleNamespace(points=np.array([[0., y, 0.]]),
+                            joints=np.array([[0, 1]]), weights=np.array([[0.25, 0.75]]))
+            for y in (0.1, 0.38)
+        ]
+        clear_slide_floor(rig, parts, turns, offsets)
+        np.testing.assert_allclose(offsets[:, 0, 1], [0., 0.01, 0.04, 0.01, 0.])
+        np.testing.assert_allclose(offsets[:, 0, 2], np.arange(5))
 
     def test_roll_curve_uses_tick_boundaries_and_holds_recovery(self):
         distance = curve([[0, 0], [4, 1], [7, 2], [10, 2]], 10)

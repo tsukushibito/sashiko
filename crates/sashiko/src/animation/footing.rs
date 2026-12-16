@@ -126,6 +126,8 @@ pub struct Rest {
     pub elapsed: u8,
     /// True for the rear foot at the beginning of this stance.
     pub trailing: bool,
+    /// Flat-foot heading in radians relative to the bind pose.
+    pub yaw: f32,
 }
 
 /// Current shoe in world space plus contact parameters. Weights are in
@@ -615,6 +617,7 @@ impl Footbase {
             translation: stride + Vec3::Y * dy,
             contact: self.supported.then_some(FootContact {
                 support: ground,
+                yaw: self.rest.map_or(0., |rest| rest.yaw),
                 bounds: Some(super::SoleBounds {
                     heel,
                     toe: self.tip,
