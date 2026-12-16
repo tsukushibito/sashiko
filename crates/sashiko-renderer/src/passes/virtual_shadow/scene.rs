@@ -1,11 +1,12 @@
-use super::{CasterBatch, VirtualSun};
+use super::{CasterBatch, PageRequests, VirtualSun};
 use crate::{
     mesh::Mesh,
+    passes::camera_matrix,
     pbr::{Bounds, GraphMaterial, ShadowSettings, Sun, Transform, ViewInput},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
-    graph::{Graph, GraphCapacityKind, GraphError, RasterDraw},
+    graph::{Graph, GraphCapacityKind, GraphError, ImageView, RasterDraw},
 };
 
 struct Surface {
@@ -126,10 +127,10 @@ impl SceneShadows {
         bounds: Bounds,
         settings: ShadowSettings,
         cache: Option<CacheTargets<'_>>,
-        fog: Option<crate::passes::froxel::FogFrame<'_>>,
         order: Option<impl Iterator<Item = usize>>,
+        extend_requests: impl FnOnce(&mut Graph, ImageView, PageRequests) -> Result<(), GraphError>,
     ) -> Result<VirtualSun, GraphError> {
-        let camera = super::camera_matrix(graph, view)?;
+        let camera = camera_matrix(graph, view)?;
         for s in &self.surfaces {
             if s.visible
                 && let Some(draw) = self
@@ -145,9 +146,8 @@ impl SceneShadows {
         let requests = self
             .programs
             .request_pages(graph, depth, view, sun, bounds, settings)?;
-        if let Some(fog) = fog {
-            fog.request_pages(graph, depth, requests)?;
-        }
+        // Other receivers may add demand to the surface mask before physical pages are assigned.
+        extend_requests(graph, depth, requests)?;
         let previous = cache.filter(|c| c.reuse).map(|c| c.owners);
         let pages = self.programs.assign_pages(graph, requests, previous)?;
         let atlas = if let Some(cache) = cache {

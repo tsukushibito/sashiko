@@ -5,6 +5,8 @@ pub mod froxel;
 pub mod output;
 pub mod pbr;
 pub mod post;
+mod projection;
+pub use projection::camera_matrix;
 pub mod temporal;
 pub mod virtual_shadow;
 pub mod visibility;

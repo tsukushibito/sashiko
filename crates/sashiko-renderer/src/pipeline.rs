@@ -791,9 +791,14 @@ impl StandardPipeline {
                     bounds,
                     settings,
                     virtual_cache,
-                    frame.fog,
                     self.sort_shadows
                         .then(|| self.shadow_order.iter().map(|k| k.slot)),
+                    |graph, depth, requests| {
+                        if let Some(fog) = frame.fog {
+                            fog.request_pages(graph, depth, requests)?;
+                        }
+                        Ok(())
+                    },
                 )?,
             );
         } else if self.config.shadows.is_some() {
