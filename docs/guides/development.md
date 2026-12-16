@@ -1,9 +1,26 @@
 # 開発・検証手順
 
-以下のコマンドはリポジトリのルートで実行します。
-実装範囲と設計上の契約は[Vulkan基盤の設計](../design/vulkan.md)、
-今後の方針は[実装方針](../design/implementation-policy.md)を参照してください。
-現在の実行結果と未確認範囲は[最新の検証結果](../verification/current.md)にまとめます。
+コマンドはリポジトリのルートで実行します。`$taskRun` を使う例では、先に
+[課題ごとの作業ディレクトリ](#task-outputs)を設定します。
+設計上の契約と実装方針は[目的別の索引](../README.md)から、
+実行結果と未確認範囲は[検証状況](../verification/current.md)から参照できます。
+
+<a id="verification-scope"></a>
+
+## 変更に応じて検証を選ぶ
+
+変更した振る舞いと影響を受ける利用側から、必要な確認を選びます。
+同じ入力・構成を [CI](#ci-coverage) が検査する場合は、ローカルでは変更箇所の再現と CI が扱わない条件に集中できます。
+各機能の受入条件は維持します。特に、CPU 試験やソフトウェア描画の成功だけでは実機の受入を判定できません。
+
+| 変更対象 | 重点を置く確認 |
+|---|---|
+| 文書・操作例 | 変更したリンクの到達先、例と実際の操作の一致。章の移動や図の変更には [HTML の生成と検査](html-docs.md)を使います。`AGENTS.md` など文書外へのリンクは GitHub の URL に変換されるため、該当の見出しも直接確かめます。 |
+| Rust の実装 | [対象パッケージのテストと Clippy](#rust-checks)。公開 API や feature の変更では、[依存する側](#crate-boundaries)の利用例・統合テストと該当構成も確認します。 |
+| Graph・同期・資源寿命 | [容量・保証再利用・出力 API](#graph-review-gates)の該当条件と、影響を受ける [Vulkan](#vulkan-tests)・[D3D12](#d3d12-tests)・[WebGPU](#webgpu-tests) の実機試験。 |
+| 製品版と開発用の検証経路 | [検証方針の受入条件](validation-policy.md#verification)に沿って[有効・無効の構成](#validation-settings)を最適化時も確認します。GPU 実行に影響する場合は、厳格な検証と製品経路の内容照合を実機で分けて行います。 |
+| 性能・メモリ | 変更前後で入力、機材、構成、計測区間をそろえます。[通常フレームのメモリ計測](#frame-memory)では CPU ヒープとネイティブ資源を別々に確認します。 |
+| CI ワークフローや実行スクリプト | [検証範囲と所要時間の比較](#ci-performance)。 |
 
 <a id="crate-boundaries"></a>
 ## クレートとモジュールの分け方
@@ -24,7 +41,8 @@
 ### 変更時の判断
 
 - 一つの階層では同じ基準で分ける。例えば機能ごとに分けた後で生成、保存、GPU 連携のように責務を分ける。
-  短い実装は一つのファイルでよい。子を切り出す場合は `foo.rs` と `foo/bar.rs` の形にする。
+  短い実装は一つのファイルでよい。親は `foo.rs`、子は `foo/bar.rs` に置く。
+  テストを含めて `mod.rs` は使わず、[ワークスペース](../../Cargo.toml)の `clippy::mod_module_files` を `deny` に保つ。
 - 実装と一緒に変わる型はその実装に置く。上位の設定一式を下位に渡したくなったら、
   下位が本当に読む入力と返す結果を特定する。複数の利用者が必要とする最小限の契約だけを共有する。
   単独で済む計算をゲーム用の統合層へ持ち込まない。
@@ -39,6 +57,16 @@
   `cargo tree --locked -e features -i <依存先>` を使い、意図しない機能の有効化や
   試験用依存の混入がないかを確認する。ファイルの移動時は利用側、文書リンク、生成ツール、
   CI の対象選定も合わせて確認する。
+
+<a id="testing-policy"></a>
+
+### テストの置き方と選び方
+
+- 単体テストは実装ファイル末尾の `#[cfg(test)] mod tests` に置く。読みやすくなる場合にテストや共有ヘルパーを切り出す。モジュールごとに対応するテストディレクトリを作る必要はない。
+- 公開 API を使う統合テストは各クレートの `tests/` に置く。テストのためだけに内部 API を公開しない。
+- 振る舞い、契約、不具合の再発を対象にする。件数・行数・カバレッジの一律の目標は置かず、実装の形や依存ライブラリ単体をなぞるテストは避ける。
+- 同期、寿命、破棄、失敗からの回復を優先する。まれな異常系は起こり方と影響、準備や保守の費用から判断する。フェイクやモックは必要な外部境界に絞り、Vulkan API 全体の模倣に広げない。
+- [実 Vulkan 試験](#vulkan-tests)は CPU 試験と分ける。[検証メッセージの判定](#validation-messages)はリソースの破棄後まで含める。
 
 ## Survivor の不具合を記録・再現・比較する
 
@@ -182,10 +210,12 @@ foreach ($features in @('vulkan,d3d12,memory-profiling', 'vulkan,d3d12,memory-pr
 ```
 
 これらは共有descriptorの容量／取消／再利用、attachmentだけのRTV/DSV、一般prefixの容量拒否と
-管理下meshへの回復を確認する。描画内容・寿命の全体には既存の[owned Raster受入](#bistro-pbr)と
-[B3受入](#bistro-b3)、通常frameの確保／再確保／解放には既存の`frame_memory`を併用する。
+管理下meshへの回復を確認する。描画内容・寿命の全体には既存の[owned Raster受入](#owned-raster-acceptance)と
+[B3受入](#bistro-b3)、通常frameの確保／再確保／解放には[フレームメモリ試験](#frame-memory)を併用する。
 build/cookを終えてからGPU受入を実行し、ログ・binary hash・source commit・featureと未実行範囲を保存する。
 構造上の走査回数削減やCPU小負荷の比較を、通常Bistroの速度改善やGPU/FPSの結果へ読み替えない。
+
+<a id="webgpu-tests"></a>
 
 ## WebGPU のブラウザ実機試験
 
@@ -324,7 +354,7 @@ Windowsジョブはrunner付属のMSVCを使います。
 このoffline検証はPython 3.11、NumPy 1.26.4、Pillow 11.1.0、Node 24、Blender 4.5.16 LTSを使う。
 公式原本ZIP、検証済み屋外glTF一式と環境HDRは`examples/renderer-scenes/assets/bistro/`、比較PNGは`docs/verification/`でGit LFS管理する。
 [素材manifest](../../examples/renderer-scenes/assets/bistro/manifest.json)の412ファイルは合計1,775,343,744 byteである。
-作業用の展開・portable tool・全量reportはGit管理外の`.tools/bistro/`へ置く。通常のRustビルドはこれらへ依存しない。
+作業用の素材とレポートは[課題ごとの `$taskRun`](#task-outputs)、Blender など外部ツールのインストール先は `.tools/bistro/` とする。通常の Rust ビルドはこれらへ依存しない。
 CIの`asset-tools`は小fixtureとLFSポインタを検査し、Bistro実体やBlenderをダウンロードしない。
 
 Git LFSを導入済みのcloneで、次を一度実行する。共用hooksはBeadsの処理とLFSの送信処理を保持し、
@@ -348,12 +378,12 @@ python -B tools/bistro/verify_lfs_assets.py
 [Blender公式4.5配布](https://download.blender.org/release/Blender4.5/)の
 `blender-4.5.16-windows-x64.zip`は`e258e90a1ebc14798ad65b3426bc5f11f5e0e013541c61cc7c3ee9bbf4ca0ce6`。
 素材は共有済みの`examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip`を使える。公式から取得する場合も同じSHA-256を要求する。
-素材とBlenderはSHA-256を照合してから、それぞれ`.tools/bistro/source/`と`.tools/bistro/tools/`へ初回展開する。
+素材と Blender は SHA-256 を照合してから、それぞれ `$taskRun/bistro/source/` と `.tools/bistro/tools/` へ初回展開する。
 原本ZIPは`Bistro_v5_2/`を含むため、素材の初回展開は次で行う。既存の展開物を`-Force`で上書きしない。
 
 ```powershell
-New-Item -ItemType Directory -Force .tools/bistro/source | Out-Null
-Expand-Archive -LiteralPath examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip -DestinationPath .tools/bistro/source
+New-Item -ItemType Directory -Force "$taskRun/bistro/source" | Out-Null
+Expand-Archive -LiteralPath examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip -DestinationPath "$taskRun/bistro/source"
 ```
 入力の変更は別配布物として再監査し、既存入力を上書きしない。同梱licenseとクレジットを保持する。
 
@@ -364,21 +394,21 @@ python -m venv .tools/bistro/venv
 $bistroPython = '.tools/bistro/venv/Scripts/python.exe'
 & $bistroPython -m pip install -r tools/bistro/requirements.txt
 npm.cmd ci --ignore-scripts --prefix tools/bistro-validator
-$bistroSource = '.tools/bistro/source/Bistro_v5_2'
+$bistroSource = "$taskRun/bistro/source/Bistro_v5_2"
 $bistroBlender = '.tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe'
 $bistroFbxModule = '.tools/bistro/tools/blender-4.5.16-windows-x64/4.5/scripts/addons_core/io_scene_fbx'
-$bistroAudit = '.tools/bistro/logs/source-inventory.json'
-$bistroTextures = '.tools/bistro/logs/textures.json'
-$bistroPng = '.tools/bistro/prepared-textures'
-$bistroOutput = '.tools/bistro/output/verified'
-$env:BLENDER_USER_RESOURCES = Join-Path $PWD '.tools/bistro/blender-user'
+$bistroAudit = "$taskRun/bistro/logs/source-inventory.json"
+$bistroTextures = "$taskRun/bistro/logs/textures.json"
+$bistroPng = "$taskRun/bistro/prepared-textures"
+$bistroOutput = "$taskRun/bistro/output/verified"
+$env:BLENDER_USER_RESOURCES = "$taskRun/bistro/blender-user"
 & $bistroPython -B tools/bistro/source_inventory.py --source "$bistroSource/BistroExterior.fbx" --blender-fbx-module $bistroFbxModule --asset-root $bistroSource --output $bistroAudit
 & $bistroPython -B tools/bistro/prepare_textures.py $bistroSource $bistroAudit $bistroPng $bistroTextures
 & $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/convert_blender.py -- $bistroSource $bistroAudit $bistroTextures $bistroPng $bistroOutput
-& $bistroPython -B tools/bistro/compare_source_bindings.py --source "$bistroSource/BistroExterior.fbx" --audit $bistroAudit --baseline "$bistroOutput/baseline.json" --blender-fbx-module $bistroFbxModule --output .tools/bistro/logs/source-bindings.json
-& $bistroPython -B tools/bistro/compare_geometry.py "$bistroOutput/baseline.json" "$bistroOutput/BistroExterior.gltf" --output .tools/bistro/logs/geometry.json
-& $bistroPython -B tools/bistro/compare_materials.py "$bistroOutput/baseline.json" $bistroTextures $bistroPng "$bistroOutput/BistroExterior.gltf" --output .tools/bistro/logs/materials.json
-node tools/bistro-validator/validate.mjs "$bistroOutput/BistroExterior.gltf" .tools/bistro/logs/validator.json
+& $bistroPython -B tools/bistro/compare_source_bindings.py --source "$bistroSource/BistroExterior.fbx" --audit $bistroAudit --baseline "$bistroOutput/baseline.json" --blender-fbx-module $bistroFbxModule --output "$taskRun/bistro/logs/source-bindings.json"
+& $bistroPython -B tools/bistro/compare_geometry.py "$bistroOutput/baseline.json" "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/geometry.json"
+& $bistroPython -B tools/bistro/compare_materials.py "$bistroOutput/baseline.json" $bistroTextures $bistroPng "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/materials.json"
+node tools/bistro-validator/validate.mjs "$bistroOutput/BistroExterior.gltf" "$taskRun/bistro/logs/validator.json"
 ```
 
 各コマンドの非ゼロ終了を確認して停止し、失敗reportを成功へ置き換えない。
@@ -411,9 +441,9 @@ DDS base mipと既存PNGの全RGBA、manifestの全payloadを照合する。上�
 prepared PNGがない場合は`--prepared`だけを省ける。原本DDSと現行PNGの照合は省かない。
 
 ```powershell
-python -B tools/bistro/inspect_alpha.py --source .tools/bistro/source/Bistro_v5_2 --audit .tools/bistro/logs/source-inventory.json --gltf examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf --output .tools/bistro-alpha/alpha-evidence.json
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_alpha_comparison.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/alpha-views.json .tools/bistro-alpha/renders --samples 32
-python -B tools/bistro/compare_alpha.py .tools/bistro-alpha/renders .tools/bistro-alpha/preview.png .tools/bistro-alpha/comparison.json
+python -B tools/bistro/inspect_alpha.py --source $bistroSource --audit $bistroAudit --gltf examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf --output "$taskRun/bistro-alpha/alpha-evidence.json"
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_alpha_comparison.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/alpha-views.json "$taskRun/bistro-alpha/renders" --samples 32
+python -B tools/bistro/compare_alpha.py "$taskRun/bistro-alpha/renders" "$taskRun/bistro-alpha/preview.png" "$taskRun/bistro-alpha/comparison.json"
 ```
 
 追跡済みviewsは窓と瓶の近景で、瓶には確認しやすい固定area fill lightを追加する。
@@ -439,9 +469,9 @@ CPU比較と採用理由をまとめる。Falcorコードの実行結果とは�
 入力検査は準備境界で一度行い、変更時に再実行する。Rendererのdraw/submitへscanや診断payloadを加えない。
 
 ```powershell
-python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output .tools/bistro-conditions/route-frames.json
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json .tools/bistro-conditions/renders --asset-root .
-python -B tools/bistro/compare_conditions.py .tools/bistro-conditions/renders docs/verification/scenes/bistro-conditions-preview.png .tools/bistro-conditions/comparison.json --config examples/renderer-scenes/assets/bistro/conditions.json
+python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output "$taskRun/bistro-conditions/route-frames.json"
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json "$taskRun/bistro-conditions/renders" --asset-root .
+python -B tools/bistro/compare_conditions.py "$taskRun/bistro-conditions/renders" "$taskRun/bistro-conditions/bistro-conditions-preview.png" "$taskRun/bistro-conditions/comparison.json" --config examples/renderer-scenes/assets/bistro/conditions.json
 ```
 
 最初のコマンドはZIP/glTF/bin/HDRのsize/SHAとcamera/光/経路の有限値・範囲・参照・補間時の視線を検証する。
@@ -487,14 +517,15 @@ Renderer追加検証・専用診断をコンパイル除外しnative検証を無
 [GBVはshader・commandを計装する](https://learn.microsoft.com/en-us/windows/win32/direct3d12/using-d3d12-debug-layer-gpu-based-validation)ため、
 その実行時間を通常性能として扱わない。既存の警告/エラーゼロと破棄後までの確認を維持する。
 画像閾値は既知の誤りを検出できる条件から受入前に固定し、性能予算は同条件の実測から決める。
-記録先は[現在の検証状況](../verification/current.md)、実GPUの未完了追跡はB2/B3/B4/B5の各実装課題を使う。
+[B5 の統合受入](../verification/current.md#bistro-b5-acceptance)までの検証は完了している。
+再検証の結果は[該当分野の検証記録](../verification/current.md)に反映し、未確認範囲は変更を扱う Beads 課題に残す。
 
 <a id="bistro-pbr"></a>
 
 ## Bistroのruntime cook・Forward PBR・計測
 
-`sashiko-7ft.3.1`／`.3.2`は、利用側で素材をcookして読み込み、同じ公開Graphとtrusted Rasterを
-Vulkan/D3D12へ接続する。Renderer本体へModelの読込やPBR固有のeffect列挙を追加しない。
+旧 Bistro サンプルでは、利用側で素材を cook して読み込み、同じ公開 Graph と trusted Raster を
+Vulkan/D3D12 へ接続した（`sashiko-7ft.3.1`／`.3.2`）。Renderer 本体に Model の読込や PBR 固有の effect 列挙を追加しない。
 [形式・保証・対応範囲](../design/implementation-policy.md#bistro-runtime-cook)、
 [実行済みの検証と計測](../verification/current.md#bistro-pbr)も参照する。
 
@@ -507,13 +538,13 @@ WindowsでClangがPATHにない場合は`--compiler`で実行ファイルを明�
 
 ```powershell
 python -m pip install -r tools/bistro/requirements.txt
-python -B tools/bistro/mikk.py .tools/bistro-pbr/mikk
-python -B tools/bistro/cook.py examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf .tools/bistro-pbr/cooked --mikk-library .tools/bistro-pbr/mikk/bistro_mikk.dll --source-zip examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip
+python -B tools/bistro/mikk.py "$taskRun/bistro-pbr/mikk"
+python -B tools/bistro/cook.py examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf "$taskRun/bistro-pbr/cooked" --mikk-library "$taskRun/bistro-pbr/mikk/bistro_mikk.dll" --source-zip examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip
 ```
 
 Linuxのhelper名は`libbistro_mikk.so`である。出力先は新規または空directoryを指定する。
 失敗したcookの部分出力を成功として再利用せず、原本・検証済みglTF/PNGを上書きしない。
-生成物は`manifest.json`、`vertices.bin`、`indices.bin`と画像ごとのpacked mip streamで、`.tools/`に保持する。
+生成物は`manifest.json`、`vertices.bin`、`indices.bin`と画像ごとのpacked mip streamで、[課題の出力先](#task-outputs)に保持する。
 manifestはsource、変換recipe、Mikk source、全mesh/node/primitive/material/texture対応、transform、
 各streamの長さ/hashと接線fallback等の件数を記録する。
 
@@ -555,15 +586,22 @@ world transformを反映したposition/normal/tangent、handednessと反射時�
 
 旧 Bistro サンプルの手順は[廃止時の記録](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/development.md)を参照。現在の表示と撮影は[標準ビューアー](examples.md#standard-daylight)を使う。
 
+<a id="rust-checks"></a>
+
 ## ビルド・品質確認
 
 Vulkanの同期・寿命・資源更新・機能導入のレビューには
 [ベストプラクティス](vulkan-best-practices.md)を参照します。
 仕様要件、対象GPUで測る最適化候補、現行実装の契約を区別しています。
 
-Rustのモジュール配置とテスト方針は[AGENTS.md](../../AGENTS.md)に従います。
-`mod.rs`は禁止し、`foo.rs`と`foo/bar.rs`の形式を使います。
-workspaceの`clippy::mod_module_files`を`deny`に設定しています。
+単一クレート内の修正は対象を `-p` で選べます。例えば数学クレートでは次を使います。
+
+```sh
+cargo test --locked -p sashiko-math
+cargo clippy --locked -p sashiko-math --all-targets -- -D warnings
+```
+
+ワークスペース全体を確認する場合の例を以下に示します。
 
 CPU経路の確認にはVulkan SDK、ローダー、GPU、ウィンドウシステムは不要です。
 テスト・全target確認には前述のCコンパイラーが必要です。
@@ -583,23 +621,37 @@ cargo clippy --locked --workspace --all-targets --no-default-features --features
 cargo test --locked --workspace --no-default-features --features vulkan
 ```
 
-[CI](../../.github/workflows/ci.yml)はWindows／LinuxとCPU／Vulkan featureを確認し、
-別jobで[cargo-deny](tooling.md#cargo-deny)の依存検査を実行します。
-ワークスペースの doctest は Linux の CPU 構成（Debug、既定 feature 無効）で 1 回実行します。`FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることや、[物理の利用例](../../crates/sashiko-physics/src/lib.rs)が実行できることを確認します。
-push・PRでは `changes` のログが変更パスごとの選択理由を示します。[変更判定](../../tools/ci/select_checks.py)は追加・削除を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI・共通描画基盤・Cargo設定の変更は全構成で検証します。
+<a id="ci-coverage"></a>
+
+## CI が選ぶ検証範囲
+
+[ワークフロー](../../.github/workflows/ci.yml)の `changes` ジョブは、push・PR の[変更判定](../../tools/ci/select_checks.py)を実行し、パスごとの選択理由を記録します。追加・削除の双方を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI ワークフロー・共通描画基盤・Cargo 設定の変更は全構成で検証します。
 
 | 変更の例 | 実行する検証 |
 |---|---|
-| ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、ガイド・設計のMarkdown、文書索引、設計PDF | HTML生成、リンク・画像検査、MermaidとChromiumの描画検証。テストfixture・検証用アセットは別途判定します。 |
+| ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、`.beads/README.md`・`.beads/PRIME.md`、ガイド・設計と `docs/verification/` 直下の Markdown、文書索引、設計 PDF | 文書ジョブで mdBook の HTML、ローカルリンク・画像、Mermaid と Chromium の描画を検査します。テスト用の固定入力や検証用アセットは別途判定します。 |
 | 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
 | 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows・Wasm と macOS での再生比較を選びます。 |
 | ネイティブAPI、表示、シェーダー、WebGPU、ワーカー、クッカー | 代表Rust検証と、その入力を使うバックエンド、ブラウザーまたはアセット検査を選択します。例えば、D3D12の実装は単独、Vulkanとの共存、表示と該当診断の各構成を通します。 |
 
 全構成ではワークスペースの単体・統合テスト一式をLinux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。任意のコミットを再検証するときは、Actions の Rust → Run workflow で `main` を選び、対象SHAを入力します。各ジョブは解決済みの同じSHAをチェックアウトします。
 
-キャッシュが温まった状態で、文書は2分、通常のRust変更は3分を目安にします。`main` の全構成検証は **90% 以上を7分以内** に完了することが目標です。ワークフロー開始から最後の必須ジョブの完了までを計測し、ランナー待ちを含めます。目標内でも遅くなった場合は、先行ジョブの完了まで、ジョブ作成から実行開始まで、実行自体の時間に分けて比較します。
-
 同じ PR に追加の変更を送ると、PR 全体の差分を調べる新しい実行を残して以前の実行を取り消します。push は直前の差分だけを検査するため、それぞれの検証を残します。手動実行も独立です。再計測の際は、先に同じ構成の実行が進んでいないかを確認します。
+
+<a id="ci-performance"></a>
+
+### CI を変更するときの時間比較
+
+CI ワークフローやそこから実行するスクリプトを変更するときに適用します。
+キャッシュが温まった状態で、文書は 2 分、通常の Rust 変更は 3 分が目安です。`main` の全構成検証は **90% 以上を 7 分以内** に完了することが目標です。ワークフロー開始から最後の必須ジョブ完了までの実時間を測り、ランナー待ちも含めます。
+
+- **変更前**に、最近の同等の実行で全体の完了時刻を決めるジョブとその依存関係を調べます。必要なプラットフォーム・feature・試験の範囲を保ち、既存ビルドと固定版ツールを再利用します。ジョブの分割やマトリクスの追加では、空きランナー数と待ち時間も考慮します。
+- **変更後**は同じ範囲を検証する GitHub Actions の実行同士で比較し、各実行へのリンク、全体時間、完了時刻を決めたジョブを Beads に記録します。キャッシュキーやセットアップを変えた場合は初回とウォーム時を分けます。
+- **遅くなった場合**は目標内でも、先行ジョブの完了まで、ジョブ作成から実行開始まで、実行自体に分けて原因を調べます。検証範囲の維持に必要な増分は、その時間と理由を記録します。
+
+ビルドの再利用を比較するときは、成果物の転送時間、Cargo が再ビルドしたパッケージ、リンクを含むビルド時間、テスト実行時間も記録します。初回、同一 SHA の再実行、異なる通常コードの push を区別し、最後の条件ではウォーム 3 件の中央値と最長値を報告します。
+
+### ビルドの並列化とキャッシュ
 
 全構成では変更判定の直後から macOS 26（Arm64）の音声・物理再生と Windows の長いビルドを開始できるようにしています。依存監査と Windows の追加検査は書式ジョブの終了後に投入します。書式検査が失敗してもこれらの検証は実行します。
 
@@ -607,16 +659,19 @@ Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組に�
 
 それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。[変更判定](../../tools/ci/select_checks.py)の `is_prose` で明示した文書はビルド入力に使わず、キーと時刻の正規化から除外します。文書をコンパイルや試験の入力に変えるときは、先にこの対象から外してください。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
-再計測では成果物の転送時間、Cargoが再ビルドしたパッケージ、リンクを含むビルド時間とテスト実行時間、最後のジョブと全体時間を記録します。初回・同一SHAの再実行と、異なる通常コードpushを区別し、後者はウォーム3件の中央値と最長値を報告します。
-
 Windows では、Vulkan、D3D12、両 API 併用の表示なし3構成と、単一 API の表示あり2構成で、各構成の Clippy と同じランナー上で shipping と開発検証ありの最適化テストを順に実行します。これによりチェックアウトと Release の依存物を共有します。両 API 併用の表示あり構成では Windows Release のレンダラー側で両モードを実行し、リンク済みの成果物を再利用します。
 
 Linux の CPU・Vulkan では [`ci/linux-test.toml`](../../ci/linux-test.toml) でクッカー、ベイク、物理と一部の依存を最適化します。物理の再生試験は同じ入力を複数の並列度で繰り返すため、macOS の再生試験と移植可能な Rust の変更時に行う物理単体の検査でも `--config profile.test.package.sashiko-physics.opt-level=1` を指定します。いずれも test プロファイルのアサーションと整数のオーバーフロー検査は有効です。
 
+### 構成別に確認する契約
+
+依存関係は [cargo-deny](tooling.md#cargo-deny) の専用ジョブで検査します。
+ワークスペースの doctest は Linux の CPU 構成（Debug、既定 feature 無効）で 1 回実行します。`FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることや、[物理の利用例](../../crates/sashiko-physics/src/lib.rs)が実行できることを確認します。
+
 [独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
 
 通常の各バックエンド構成ではワークスペース全体の全ターゲットをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
-LinuxのVulkanとWindowsの二API表示では、BistroとPBRをパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
+LinuxのVulkanとWindowsの二API表示では、標準ビューアーと PBR Forward をパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
 [物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。macOS の音声ジョブでは同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。
@@ -762,11 +817,13 @@ Graphの`GraphError::capacity()`は不足した項目と`limit`／`required`を�
 必要な内容を消費してからownerを返し、同じ要求が上限を超える場合は明確なエラーとして扱います。
 D3D12のbuffer／transfer byte上限はRuntime作成時の設定なので、画像working setだけの再準備では変わりません。
 
+<a id="d3d12-tests"></a>
+
 ## M4のD3D12準備と実GPU受入経路
 
 M4の実GPU受入は、現在利用できるWindows x64機（Core i5-14600KF、RTX 3060）で
 VulkanとD3D12を逐次実行するローカル手順を採用します。
-機材・実行の担当はリポジトリ管理者の`tsukushibito`で、Codexは許可されたCLI操作を実行します。
+機材・実行の担当はリポジトリ管理者の `tsukushibito` です。
 各実行では選択adapterとdriverを記録し、二APIが同じhardwareを使うことをLUIDで確認します。
 現在のGitHub Actionsはbuild・Clippy・CPU試験を担当し、実GPU runnerは用意していません。
 外部runnerの契約や常設サービスの導入は必要ありません。
@@ -801,13 +858,11 @@ CPU試験・build CIの成功は実GPUの内容・同期確認と分けて扱い
 64-bitのWindows PowerShell 5.1またはpwshで、リポジトリのルートから呼び出します。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-preparation.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Runs 3
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-preparation.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Runs 3 -OutputDirectory "$taskRun/m4-preparation"
 ```
 
-出力は共有checkout直下のGit対象外の`.tools/m4/preparation/<実行ID>/`へ保存します。
-worktreeから呼んだ場合も、この既定の保存先は共有checkout側です。
-`-OutputDirectory .tools/m4/preparation/my-run`で新しい保存先を明示することもできます。
-既存ディレクトリへの上書きは拒否します。
+出力先は[課題の `$taskRun`](#task-outputs) 配下で、新しいディレクトリを明示します。
+`-OutputDirectory` を省くと従来の `.tools/m4/preparation/<実行ID>/` が使われます。既存ディレクトリへの上書きは拒否します。
 `summary.json`にcommit・worktree差分の有無・OS／CPU・Rust／Cargo・実行者・tool引数・
 Cargo.lockとshader生成物のSHA-256・関連するValidation環境変数を記録します。
 `shader-verification.log`、`probe-inventory.log`、各回の`probe-NN.log`と`probe-NN.json`を保持し、
@@ -869,11 +924,11 @@ strictとshippingのどちらも最適化された通常のprepare／submit／wa
 既定3回、strictとshippingを逐次実行します。buffer copyにはshader生成がないためSDKの引数は不要です。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-buffer.ps1 -Runs 3
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-buffer.ps1 -Runs 3 -OutputDirectory "$taskRun/m4-buffer"
 ```
 
-出力先は既定で共有checkoutの`.tools/m4/buffer/<実行ID>/`です。
-`-OutputDirectory`で新しい保存先を指定でき、既存の証拠への上書きは拒否します。
+[課題の `$taskRun`](#task-outputs) 配下で新しい保存先を指定します。
+`-OutputDirectory` を省くと従来の `.tools/m4/buffer/<実行ID>/` が使われます。既存の証拠への上書きは拒否します。
 `summary.json`、ignored試験のinventory・featureログ、各回の`strict-NN.json`／`.log`と
 `shipping-NN.json`／`.log`に、source・差分状態・環境、実adapterと検証設定、全byte照合と終了後の診断を保存します。
 単独実行時は`RENDERER_M4_BUFFER_REPORT`に新しいJSON出力先を指定できます。
@@ -1050,9 +1105,12 @@ cargo bench --locked -p sashiko-renderer-core --no-default-features --features d
 `FRAME_MEMORY_REPORT`を保存する。確保回数とbyte、native作成/破棄・descriptor確保解放とresetを区別する。
 時間計測の拡張、import/export、表示、Bistro/Bloomアルゴリズムをこの受入へ含めない。
 
+<a id="vulkan-tests"></a>
+
 ## 実Vulkan試験
 
-実Vulkan試験は`#[ignore]`で分離し、明示実行します。
+実 Vulkan 試験は `#[ignore]` で分離し、明示実行します。
+実行時の前提が不足しているときは失敗させます。実機を使えず試験を実行できなかった場合は、その理由と未確認の範囲を記録します。
 `--features vulkan`はビルド対象を増やす指定で、GPU試験の実行指定とは別です。
 正しさ試験をまとめて実行する場合は、関数名の`::vulkan_`で絞ります。
 後述の性能試験はこのfilterに含まれません。
@@ -1082,7 +1140,7 @@ producer・不要パス除去・Attachment・import/exportの契約は
 Vulkan環境では、ウィンドウなしで次の例を実行できます。
 
 ```powershell
-cargo run --locked -p sashiko-renderer-core --features vulkan,development-validation,graph-diagnostics --example headless -- .tools/m2.ppm
+cargo run --locked -p sashiko-renderer-core --features vulkan,development-validation,graph-diagnostics --example headless -- "$taskRun/m2.ppm"
 ```
 
 出力先の親ディレクトリは事前に用意します。
@@ -1194,7 +1252,7 @@ cargo test --locked --release -p sashiko-renderer-core --test engine_graph --no-
 完了済みreadbackを一件遅らせて消費し、3件まで未回収frameを保持します。
 
 ```powershell
-cargo run --locked -p sashiko-renderer-core --no-default-features --features vulkan,development-validation --example frame_loop -- --verify .tools/frame-verify.json --churn --ppm .tools/frame.ppm
+cargo run --locked -p sashiko-renderer-core --no-default-features --features vulkan,development-validation --example frame_loop -- --verify "$taskRun/frame-verify.json" --churn --ppm "$taskRun/frame.ppm"
 ```
 
 JSONには終了後のValidation件数とCore／SyncValの実効設定を含めます。
@@ -1407,7 +1465,7 @@ headless測定は補助として維持し、upload／readback込みの小fixture
 ### 再現可能なフレーム基準測定
 
 ```powershell
-cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark .tools/frame-baseline.json
+cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark "$taskRun/frame-baseline.json"
 ```
 
 既定は128×96、3 in-flight、warm-up 32 frame、測定128 frameを3 runです。
@@ -1437,8 +1495,8 @@ startup uploadは測定loopの前に完了させ、そのbyte数とCPU・待機�
 各画像は決定的な全RGBA期待値と照合し、検証modeはnative所有者の破棄後までCore／SyncValを要求します。
 
 ```powershell
-cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan,development-validation --example engine_workloads -- --verify .tools/engine-workloads-verify.json
-cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example engine_workloads -- --benchmark .tools/engine-workloads-benchmark.json
+cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan,development-validation --example engine_workloads -- --verify "$taskRun/engine-workloads-verify.json"
+cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example engine_workloads -- --benchmark "$taskRun/engine-workloads-benchmark.json"
 cargo test --locked -p sashiko-renderer-core --no-default-features --features vulkan,development-validation --test engine_workloads vulkan_ -- --ignored --nocapture --test-threads=1
 ```
 
@@ -1462,8 +1520,8 @@ import出力の解放権限、少ない物理枠での常駐入れ替えは内�
 
 ```powershell
 cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12 --example raster_draw_scaling
-target/release/examples/raster_draw_scaling.exe --api vulkan --draws 50000 --words 0 --report .tools/raster-50000-vulkan.json
-target/release/examples/raster_draw_scaling.exe --api d3d12 --draws 50000 --words 20 --report .tools/raster-50000-d3d12.json
+target/release/examples/raster_draw_scaling.exe --api vulkan --draws 50000 --words 0 --report "$taskRun/raster-50000-vulkan.json"
+target/release/examples/raster_draw_scaling.exe --api d3d12 --draws 50000 --words 20 --report "$taskRun/raster-50000-d3d12.json"
 ```
 
 `active_ns`は枠が空いた後のGraph構築開始からsubmit復帰までを直接測る。`interval_ns`は回収を含むframe開始間隔で、
@@ -1480,7 +1538,7 @@ PコアとHighQoSを読戻した独立processを変更前後交互に起動す�
 以下は全5万 draw で、単一パス、独立4パス、明示依存付き4パス、1パス×4バッチ、4パス×4バッチを測る例。出力には未使用のディレクトリ名を渡す。ランナーはプロセス単位で予熱し、反復ごとに参加人数の実行順を入れ替える。`summary.json` に最終回収までの完了フレーム/秒、フレーム開始間隔の p95・p99、各 CPU 区間と別走の GPU 計時を残す。
 
 ```powershell
-python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output .tools/raster-jobs --draws 50000 --words 0 --workers 0 1 4 --warmup 120 --frames 600 --repeats 3 --profile both
+python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/raster-jobs" --draws 50000 --words 0 --workers 0 1 4 --warmup 120 --frames 600 --repeats 3 --profile both
 ```
 
 `--conditions in-pass` でパス内4バッチに絞れる。`--profile off` は完了フレーム/秒を測る通常走、`--profile on` はネイティブ記録・GPU 時間を取得する診断走に使う。`build_excluding_packet_p50_ms` は各フレームの `build_ns` から命令の別配列への生成・合流にかかった `packet_prepare_ns` を差し引いて集計した値である。直接登録の値にはインラインの命令生成も含まれる。[5万描画の比較結果](../verification/current.md#raster-jobs)
@@ -1488,7 +1546,7 @@ python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/exampl
 ネイティブ記録を比較する場合は `--workers 0` で入力生成を固定し、`--native-workers 0 1 4` を変える。0 は元の直接記録、1 は同じ二次バッファ／バンドルを1人で記録、4 は呼び出し元を含む4人で記録する。一つの実行ファイルを使い、画像照合、通常の FPS、`--profile on` の記録・GPU 計時は別プロセスで測る。`memory-profiling` 付き実行ファイルでは `memory` に計測ループの Rust 確保・ゼロ初期化確保・再確保・解放、VMA host callback、native event の各累積差分も出る。配列の順序は `measurement::{RustEvent, HostEvent, NativeEvent}` に対応する。[ネイティブ記録の比較結果](../verification/current.md#native-raster-jobs)
 
 ```powershell
-python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output .tools/native-record --workers 0 --native-workers 0 1 4 --conditions in-pass independent mixed --draws 50000 --words 0 20 --warmup 80 --frames 360 --repeats 3 --profile both
+python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/native-record" --workers 0 --native-workers 0 1 4 --conditions in-pass independent mixed --draws 50000 --words 0 20 --warmup 80 --frames 360 --repeats 3 --profile both
 ```
 
 <a id="standard-renderer-jobs"></a>
@@ -1497,9 +1555,9 @@ python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/exampl
 
 ```powershell
 cargo build --release --locked -p sashiko-renderer --features vulkan,d3d12,presentation --example standard_scene_scaling --example packed_visibility_scaling
-python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output .tools/standard-jobs --objects 50000 --visible 10 50 100 --stages serial graph scene both native scene-graph-native auto --warmup 120 --frames 600 --repeats 3
-python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output .tools/standard-present --present --extent 1920x1080 --objects 50000 --visible 50 --stages serial auto
-python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release/examples/packed_visibility_scaling.exe --output .tools/packed-jobs --objects 50000 --visible 10 50 100 --moving 0 500 --groups 1 --variants cpu cpu-all4 ranges4 direct-all gpu
+python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-jobs" --objects 50000 --visible 10 50 100 --stages serial graph scene both native scene-graph-native auto --warmup 120 --frames 600 --repeats 3
+python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-present" --present --extent 1920x1080 --objects 50000 --visible 50 --stages serial auto
+python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release/examples/packed_visibility_scaling.exe --output "$taskRun/packed-jobs" --objects 50000 --visible 10 50 100 --moving 0 500 --groups 1 --variants cpu cpu-all4 ranges4 direct-all gpu
 ```
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。
@@ -1509,7 +1567,7 @@ D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を�
 
 ```powershell
 cargo build --locked --release -p sashiko-renderer --features d3d12,memory-profiling --example standard_scene_scaling
-target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report <出力先>/full.json
+target/release/examples/standard_scene_scaling.exe --api d3d12 --objects 50000 --visible 100 --workload shadow-dynamic --all-casters --warmup 3 --frames 4 --capture --report "$taskRun/shadow-dynamic-all-casters.json"
 ```
 
 `memory.d3d12_slots` は回収後、画像照合前の各実行枠の予約数・直近の使用数とSRVキャッシュ配列の容量を示す。
@@ -1532,8 +1590,8 @@ distinctはasset churnと併用できません。meshは開始時に登録し、
 history/customなしの1024 distinct drawでは、物理entry容量は2057です。
 
 ```powershell
-cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark .tools/draw-scaling.json --draws 512 --layout grid --extent 512x512 --no-history --no-custom --rgba .tools/draw-scaling.rgba
-cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark .tools/distinct-scaling.json --draws 512 --layout grid --extent 512x512 --mesh-layout distinct --no-history --no-custom --rgba .tools/distinct-scaling.rgba
+cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark "$taskRun/draw-scaling.json" --draws 512 --layout grid --extent 512x512 --no-history --no-custom --rgba "$taskRun/draw-scaling.rgba"
+cargo run --release --locked -p sashiko-renderer-core --no-default-features --features vulkan --example frame_loop -- --benchmark "$taskRun/distinct-scaling.json" --draws 512 --layout grid --extent 512x512 --mesh-layout distinct --no-history --no-custom --rgba "$taskRun/distinct-scaling.rgba"
 ```
 
 比較するdraw数は0、1、8、32、128、512、1024、管理負担用はoverlap・64×64、
@@ -1586,6 +1644,8 @@ image試験にはRGBA8_UNORMのoptimal 2D imageのtransfer source／destination�
 必要条件の不足は理由を報告して失敗し、黙ってskipしません。
 CPU型のソフトウェア実装は通常の候補になれますが、実GPU受入の成功には数えません。
 
+<a id="validation-messages"></a>
+
 ### Validationの判定条件
 
 `development-validation`構成の正しさ受入は`ValidationMode::Required`で、`VK_LAYER_KHRONOS_validation`と
@@ -1614,7 +1674,7 @@ Python 3.11以降と固定Rust toolchainを使い、GPUなしで候補の取得�
 ビルド完了後に測定を始めるscriptで、測定中は他のビルド・性能試験を止めてください。
 
 ```powershell
-python -B tools/measure_resource_reuse.py --baseline 483e304 --runs 3 --output .tools/resource-reuse/comparison.json
+python -B tools/measure_resource_reuse.py --baseline 483e304 --runs 3 --output "$taskRun/resource-reuse/comparison.json"
 ```
 
 Vulkanは指定commitのprivate cacheをGitから取得し、現在と同じharnessを`rustc -O`でcompileします。
@@ -1821,16 +1881,23 @@ callbackから呼ばれるsubscriberはVulkan APIへ再入してはいけませ�
 `target/` と外部ツールのローカル配置先 `.tools/` は Git 管理対象外です。
 現在の設定・結果は対応する文書を更新し、過去版の記録はGit履歴から参照します。
 
+<a id="task-outputs"></a>
+
 ### 課題別の生成物の保管と削除
 
-通常はメインチェックアウトの `main` で作業する。並列編集用の Git worktree はその直下の `.worktrees/<作業名>/` に作成し、`codex/<task>` ブランチを使う。統合・push 後、未コミット・未統合の変更がないことを確認して、その worktree を削除する。
+同じ clone の全 worktree は、メインチェックアウト直下の `task-runs/<Beads ID>/` を共有します。
+通常の clone では、どの worktree からでも共有 `.git` の親が基準になります。`.worktrees/` と `task-runs/` は Git の管理対象外です。
+PowerShell の例では、`sashiko-xxxxx` を実際の課題 ID に置き換えます。同じ課題内で並列に実行する場合は、出力が重ならないようにサブディレクトリを分けます。
 
-同じ clone の全 worktree は、メインチェックアウト直下の `task-runs/<Beads ID>/` を共有する。通常の clone では、どの worktree からでも `git rev-parse --path-format=absolute --git-common-dir` が返す共有 `.git` の親を基準にする。`.worktrees/` と `task-runs/` の内容は Git 管理対象外とする。
+```powershell
+$mainCheckout = Split-Path -Parent (git rev-parse --path-format=absolute --git-common-dir)
+$taskRun = Join-Path $mainCheckout 'task-runs/sashiko-xxxxx'
+New-Item -ItemType Directory -Force -Path $taskRun | Out-Null
+```
 
-CI・ベイク・長時間検証で完了を待つときは、現在のセッションで `clock.sleep` が使えれば、同じターンで状態確認の合間に待機する。
-使えない場合だけ [`$sashiko-job-wakeup`](../../.agents/skills/sashiko-job-wakeup/SKILL.md) で完了通知を登録する。
-通知ツールの起動と通知には、そのチェックアウトの同じ `build/tasks/<Beads ID>/<run>/` を指定する。
-どちらの方法でもベイクや撮影の出力先は共有の `task-runs/<Beads ID>/` とする。
+[長時間ジョブの待機](../../AGENTS.md#waiting-for-ci-and-long-running-jobs)で通知ツールを使う場合だけ、
+ツールのあるチェックアウトの `build/tasks/<Beads ID>/<run>/` を実行記録と通知の両方に指定します。
+ベイクや撮影の出力先は共有の `$taskRun` です。
 
 | 置き場所 | 用途 | 削除できる時期 |
 |---|---|---|
@@ -1841,8 +1908,7 @@ CI・ベイク・長時間検証で完了を待つときは、現在のセッシ
 
 外部ツールで採取するキャプチャやログ、その場限りの検証スクリプトも
 共有の `task-runs/<Beads ID>/` に置きます。繰り返し使う自作スクリプトは
-`tools/` で Git 管理します。過去の手順にある `.tools/` 配下の検証出力例は、
-新しい課題ではその課題の出力先に読み替えます。
+`tools/` で Git 管理します。Cargo のビルドには既存の `target/` を再利用します。
 
 動画用に生成した HDR 連番は一時ファイルです。動画ができるたびに、最後まで復号でき、フレーム数が予定どおりであることを確認します。
 確認が済み、その連番を使うエンコード・比較・集計がすべて終わった時点で、課題の進行中でも元の連番を削除します。
@@ -1856,7 +1922,7 @@ CI・ベイク・長時間検証で完了を待つときは、現在のセッシ
 同じ clone の別 worktree からも共有先を直接参照できます。参照先が変わったときや
 参照が不要になったときは、その記録を更新します。
 
-完了時は検証結果を既存の文書にまとめます。元のトレースなども必要なら、
+課題を閉じる前に、必要な検証結果を既存の分野別文書にまとめます。元のトレースなども必要なら、
 長期保管先に移し、Beads と参照元の文書からその保管先にリンクします。
 一時フォルダを実測記録の唯一の参照先にしません。
 容量を整理するときは、未完了課題の Beads 記録と実行中のジョブを確認し、
@@ -1872,12 +1938,12 @@ CI・ベイク・長時間検証で完了を待つときは、現在のセッシ
 
 | 資料 | 残す基準 |
 |---|---|
-| 結論・数値 | `current.md` の既存の節に、検証対象、基準コミット、測定条件、結果、再現手順またはそのリンクを記します。小さな表で判定できれば、その表で完結します。再集計や自動比較に使う値は、必要な項目を JSON などで保存します。 |
+| 結論・数値 | [検証状況](../verification/current.md)からたどれる分野別文書の該当節に、検証対象、基準コミット、測定条件、結果、再現手順またはそのリンクを記します。小さな表で判定できれば、その表で完結します。再集計や自動比較に使う値は、必要な項目を JSON などで保存します。 |
 | 画像・動画 | 画質差の判定に使った代表比較図や、ちらつき・復帰時間を判定できる長さの動画を選びます。現在の表示を再撮影するだけで足りる場合は撮影手順を残します。全視点・全フレームや途中のキャプチャは課題の出力先に置きます。 |
 | ログ・HDR・トレース・ZIP | 現行の比較ツールが読む参照画像・マスクや、特定 GPU で一度だけ採れた障害トレースなど、原本が必要な場合に該当部分を保存します。大きな原本を別の長期保管先に置く場合は、用途、取得先、ハッシュを関連文書と Beads に記します。 |
 | 再現コード・固定入力 | 繰り返し使うスクリプトは `tools/`、自動テスト専用の固定入力は該当テストの fixture に置きます。既存のコードや素材で再現できる場合は、コミットと実行コマンドを参照します。 |
 
-**追加時**には、誰が、またはどのツールが、何の判定に使うかを `current.md` の該当節か Beads に一文で記します。同じ判定を扱う表や比較図があれば、その資料を更新します。
+**追加時**には、誰が、またはどのツールが、何の判定に使うかを分野別文書の該当節か Beads に一文で記します。同じ判定を扱う表や比較図があれば、その資料を更新します。
 
 **基準の更新・方式の廃止時**には、同じ変更で旧資料の利用先を確認します。文書のリンクに加え、テスト、集計スクリプト、マニフェスト、再現手順が ZIP 内の入力を使っていないかも確認します。たとえば旧ベイカー専用の比較図は、利用が終わった時点で参照とともに `main` から削除し、過去の検証は削除前のコミットでたどります。旧 DDGI の ZIP 内に現行ツールが使うマスクがあれば、必要な入力を引き継ぎ、そのツールで比較できることを確認してから ZIP を削除します。
 
