@@ -598,7 +598,10 @@ impl Review {
     }
     pub fn prompt(&self, exe: &Path) -> String {
         format!(
-            "「{}」のワールドレビューを確認してください（コピー時 r{}）。\n& '{}' show '{}'\n最新の指示・元画像・注釈・対象と再修正理由を照合し、waiting と rework に propose で案を作り、compare で比較して影響範囲と結果を報告してください。地形・手置きのほか、バイオームがある作品では base_source の定義を使い、個体は安定 ID、草花や環境値は grid_spans で指定してください。道や川は paths の座標を順番に読み、survey と profile で地形・保護範囲を調べてから put_route を提案し、check と断面で勾配・水深・土量を確認してください。操作は docs/guides/examples.md のワールドレビューを参照してください。他の案を保持し、採否と一括確定は私が明示したときに行ってください。",
+            "「{}」のワールドレビュー（コピー時 r{}）の最新版を確認してください。\n\
+             & '{}' show '{}'\n\
+             docs/guides/examples.md#review-proposals を参照し、waiting と rework の指示にだけ修正案を作り、\
+             比較結果と影響範囲を報告してください。他の案は残し、採否と一括確定は私が明示したときに行ってください。",
             self.data.title,
             self.data.revision,
             exe.display().to_string().replace('\'', "''"),
