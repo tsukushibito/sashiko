@@ -30,6 +30,8 @@
 | OS のサンプルとソース行 | [Windows CPU 計測](#cpu-profiling) |
 
 `cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
+制御した CPU での比較は、対象プロセスのアフィニティと HighQoS の両方を読み戻せた場合に限る。
+Windows Server 2022 などで読み戻しに失敗した場合は、子プロセスを再開せずに計測を中止する。
 旧 Bistro の B3・B5、Sponza の旧ビューアー用比較は当時の実行形式に依存する。
 DDGI の `static180` と `paper_adgi` は[研究結果](../verification/adgi.md)を再現するための専用実験である。
 新しい検証では共通の記録と解析を使い、シーン固有の入力や独立した参照計算を分ける。

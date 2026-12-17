@@ -4,6 +4,7 @@ import struct
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import host_policy as host
 
@@ -39,11 +40,33 @@ class CpuPolicyTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows child-process CPU policy")
     def test_native_policy_is_applied_and_observed_only_on_owned_child(self):
-        policy = host.plan("performance-cores")
+        native = host.WindowsCpuPolicy()
+        policy = native.describe()
+        # Server 2022 can accept the setter but reject the information class
+        # on readback. Probe our own process independently of the child.
+        try:
+            native.power_throttling(native.kernel.GetCurrentProcess())
+        except OSError as error:
+            if error.winerror != 87:  # ERROR_INVALID_PARAMETER
+                raise
+            can_read = False
+        else:
+            can_read = True
         with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"],
                               creationflags=subprocess.CREATE_NO_WINDOW | 4) as process:
             try:
-                result = host.apply(process.pid, policy)
+                if not can_read:
+                    with (
+                        patch.object(native, "power_throttling", wraps=native.power_throttling) as read,
+                        patch.object(native, "resume_initial_thread") as resume,
+                    ):
+                        with self.assertRaises(OSError) as failed:
+                            native.apply(process.pid, policy)
+                        self.assertEqual(failed.exception.winerror, 87)
+                        read.assert_called_once()
+                        resume.assert_not_called()
+                    return
+                result = native.apply(process.pid, policy)
                 self.assertEqual(result["observed_affinity_mask"], policy["affinity_mask"])
                 self.assertEqual(result["power_throttling"][1] & 1, 1)
                 self.assertEqual(result["power_throttling"][2] & 1, 0)

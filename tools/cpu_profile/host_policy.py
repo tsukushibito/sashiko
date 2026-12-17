@@ -89,6 +89,11 @@ class WindowsCpuPolicy:
         selected.update(controller_affinity_mask=allowed, system_affinity_mask=system)
         return selected
 
+    def power_throttling(self, process):
+        observed = (wintypes.ULONG * 3)(1, 0, 0)
+        self.check(self.kernel.GetProcessInformation(process, 4, observed, ctypes.sizeof(observed)))
+        return list(observed)
+
     def apply(self, pid, policy):
         # PROCESS_QUERY_INFORMATION | PROCESS_SET_INFORMATION on our own child.
         process = self.kernel.OpenProcess(0x600, False, pid)
@@ -103,14 +108,13 @@ class WindowsCpuPolicy:
             # speed (mask 0x1); state 0 explicitly requests HighQoS.
             state = (wintypes.ULONG * 3)(1, 1, 0)
             self.check(self.kernel.SetProcessInformation(process, 4, state, ctypes.sizeof(state)))
-            observed = (wintypes.ULONG * 3)(1, 0, 0)
-            self.check(self.kernel.GetProcessInformation(process, 4, observed, ctypes.sizeof(observed)))
+            observed = self.power_throttling(process)
             after, _ = self.affinity(process)
             if after != mask or not observed[1] & 1 or observed[2] & 1:
                 raise ValueError("Target CPU policy differs from the requested affinity/HighQoS")
             resumed = self.resume_initial_thread(pid)
             return {"mode": policy["mode"], "inherited_affinity_mask": before, "system_affinity_mask": system,
-                    "observed_affinity_mask": after, "power_throttling": list(observed),
+                    "observed_affinity_mask": after, "power_throttling": observed,
                     "applied_before_warmup": True, **resumed}
         finally:
             self.check(self.kernel.CloseHandle(process))
