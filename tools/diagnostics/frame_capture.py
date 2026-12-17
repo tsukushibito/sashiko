@@ -206,6 +206,23 @@ def trace(command, folder, policy, frames, timeout):
     return result["cpu_policy"]
 
 
+def cpu_policies(cpu):
+    """Keep the process-wide benchmark control separate from game thread settings."""
+    return ("performance-cores", "system") if cpu == "performance-cores" else ("system", cpu)
+
+
+def frame_thread_status(cpu, requested):
+    status = cpu.get("frame_thread")
+    if not isinstance(status, dict) or status.get("requested") != requested:
+        raise ValueError("Missing or mismatched frame thread setting. Check the game executable")
+    active = status.get("applied")
+    if active not in ("system", requested) or bool(status.get("fallback")) != (active != requested):
+        raise ValueError("Inconsistent frame thread setting")
+    if (active == "cpu-sets") != bool(status.get("cores")):
+        raise ValueError("Inconsistent frame thread CPU Sets")
+    return status
+
+
 def launch(args):
     import frame_data
 
@@ -234,7 +251,8 @@ def launch(args):
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=False)
     assets = args.assets.resolve()
-    policy = plan(args.cpu)
+    process_policy, thread_policy = cpu_policies(args.cpu)
+    policy = plan(process_policy)
     if args.mode == "tracy":
         verify_tools()
     exe = args.exe.resolve() if args.exe else build(args.mode, folder / "build", args.memory)
@@ -277,6 +295,8 @@ def launch(args):
             "--mute",
             "--frames",
             str(args.frames),
+            "--frame-thread",
+            thread_policy,
             "--cpu-times",
             str(run / "cpu.json"),
             "--profile-warmup",
@@ -312,7 +332,7 @@ def launch(args):
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     startupinfo=startup,
-                    creationflags=subprocess.CREATE_NO_WINDOW | (4 if args.cpu != "system" else 0),
+                    creationflags=subprocess.CREATE_NO_WINDOW | (4 if process_policy != "system" else 0),
                 )
                 try:
                     meta["applied"] = apply(child.pid, policy)
@@ -332,7 +352,8 @@ def launch(args):
             if len(snapshots) != 1:
                 raise ValueError("Missing steady memory counters. Check memory-profiling feature")
             meta["memory_snapshot"] = snapshots[0]
-        meta["cpu_time"] = cpu
+        meta["frame_thread"] = frame_thread_status(cpu, thread_policy)
+        meta["cpu_time"] = {k: v for k, v in cpu.items() if k != "frame_thread"}
         frame_data.index(run, meta)
         runs.append(frame_data.summary(run))
     return runs[0] if len(runs) == 1 else {"runs": runs}

@@ -126,6 +126,7 @@ CI の WebGPU ジョブは SwiftShader が実際に表示した 320×180 の fix
 { "jobs": { "parallelism": 8 } }
 ```
 
+Windows の主スレッドに設定する [`windows.frame_thread`](../design/game-engine.md#frame-thread) は、この参加人数と独立している。
 [共通ジョブの契約](../design/game-engine.md#共通-cpu-ジョブ)と[物理の再生・ヒープ検査](../design/physics.md#acceptance)も参照する。
 
 ネイティブのスコープ契約と定常時ヒープ、軽い加算の起床コスト、PoseBatch の連続実行・16 ms 休止後の p50 / p95 を確認する。PoseBatch は 16 / 64 関節、8 / 256 姿勢で最大並列度 1・2・4・8 を比較する。先頭 1/4 のみブレンドする条件も測る。カウンタ計測は別に実行する。

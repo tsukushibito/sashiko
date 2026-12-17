@@ -48,6 +48,13 @@ Windows 11 x64 の短編三人称アクションです。主人公は [Quaterniu
 
 標準は D3D12、1920×1080、[等倍の時間的 AA](#temporal-upscaling)です。初期サイズは `--small`（1280×720）か `--4k`（3840×2160）で変更できます。`--vulkan`、`--fxaa`、`--mute` も指定できます。
 
+タイトルや休息画面の「設定」→「CPU 設定」で、主スレッドの実行方針を切り替えられます。
+既定の「OS 自動」で時々引っかかるときは「CPU Sets」（高速なコア群を選択）か「HighQoS」（高速動作を要求）を試してください。
+設定はすぐに反映され、`options` に自動保存されます。以前の設定にこの項目がなければ「OS 自動」を使います。
+希望した方式を適用できない場合は画面に表示し、OS の設定を保ちます。
+[`capture` での自動走行](tooling.md#frame-profiling)では `--tour --frame-thread cpu-sets` のように指定できます。
+[各方式の対象と制約](../design/game-engine.md#frame-thread)も参照してください。
+
 左スティックを浅く倒すと歩き、深く倒すとジョグ、押し込むとダッシュになります。WASD はジョグ、Shift 併用でダッシュです。キャンプから花道をたどり、どちらの遺跡からでも調べてみてください。道しるべで次の目的地の方角と距離を確認できます。操作方法はタイトルと休息画面からも見られます。
 
 | 操作 | キーボード・マウス | Xbox 互換パッド（XInput 0 番） |
@@ -67,6 +74,7 @@ Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント�
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```

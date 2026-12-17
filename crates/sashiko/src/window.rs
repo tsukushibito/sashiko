@@ -22,7 +22,9 @@ use winit::{
 mod child;
 pub use child::HostChild;
 mod controls;
+mod frame_thread;
 pub use controls::WindowInput;
+pub use frame_thread::{FrameThread, FrameThreadStatus, PerformanceCores};
 mod gamepad;
 pub use gamepad::poll_gamepad;
 
@@ -295,6 +297,17 @@ impl<A: WindowControls, G: WindowGame<A>> ApplicationHandler for PlayLoop<'_, A,
     }
 }
 
+#[cfg(feature = "frame-profiling")]
+fn sample_processor(key: &'static str) {
+    use windows_sys::Win32::System::{
+        Kernel::PROCESSOR_NUMBER, Threading::GetCurrentProcessorNumberEx,
+    };
+    let mut cpu = PROCESSOR_NUMBER::default();
+    // SAFETY: the API writes one processor number to this live local.
+    unsafe { GetCurrentProcessorNumberEx(&mut cpu) };
+    trace::count(key, u64::from(cpu.Group) * 64 + u64::from(cpu.Number));
+}
+
 impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
     fn step(&mut self, events: &ActiveEventLoop) -> Result<(), G::Error> {
         #[cfg(feature = "frame-profiling")]
@@ -324,6 +337,12 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                 self.frame_span = tracy_client::Client::running()
                     .map(|c| c.span(tracy_client::span_location!("sashiko.frame"), 0));
             }
+            #[cfg(feature = "frame-profiling")]
+            if trace::is_recording() {
+                sample_processor("cpu.update");
+                let window = self.state.window.as_ref().expect("opened window");
+                trace::count("window.focused", u64::from(window.has_focus()));
+            }
             let start = Instant::now();
             #[cfg(feature = "frame-profiling")]
             let _update = trace::zone("update");
@@ -345,7 +364,12 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                 #[cfg(feature = "tracy")]
                 drop(self.frame_span.take());
                 #[cfg(feature = "frame-profiling")]
-                trace::presented(now, now.duration_since(self.previous_present));
+                {
+                    if trace::is_recording() {
+                        sample_processor("cpu.presented");
+                    }
+                    trace::presented(now, now.duration_since(self.previous_present));
+                }
                 self.game
                     .presented(now.duration_since(self.previous_present));
                 self.previous_present = now;

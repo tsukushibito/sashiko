@@ -6,7 +6,7 @@ pub mod capture;
 #[cfg(feature = "cli")]
 pub mod cli;
 mod config;
-pub use config::EngineConfig;
+pub use config::{EngineConfig, FrameThreadPolicy};
 #[cfg(feature = "forest")]
 pub mod forest;
 pub mod gameplay;

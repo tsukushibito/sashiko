@@ -3,14 +3,30 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{io, num::NonZeroUsize, path::Path};
 
+/// Windows frame thread preference. Loading a setting has no side effects.
+/// A Windows host applies it on the thread running the game loop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FrameThreadPolicy {
+    /// Inherit the operating system and caller's settings.
+    #[default]
+    System,
+    /// Request high execution speed without selecting processors.
+    HighQos,
+    /// Request the fastest class of CPU Sets on a suitable hybrid processor.
+    CpuSets,
+}
+
 /// Startup configuration. Hosts may deserialize JSON provided in memory.
 #[derive(Debug, Default, Deserialize)]
 #[serde(try_from = "Map<String, Value>")]
 pub struct EngineConfig {
     parallelism: Option<NonZeroUsize>,
+    /// The host can override this default with a player's saved preference.
+    pub frame_thread: FrameThreadPolicy,
 }
 
-// Both sections currently have one optional setting. Reject misspelled keys at startup.
+// Each section currently has one optional setting. Reject misspelled keys at startup.
 fn optional_field(mut object: Map<String, Value>, name: &str) -> Result<Option<Value>, String> {
     let value = object.remove(name);
     if let Some(key) = object.keys().next() {
@@ -22,27 +38,33 @@ fn optional_field(mut object: Map<String, Value>, name: &str) -> Result<Option<V
 impl TryFrom<Map<String, Value>> for EngineConfig {
     type Error = String;
 
-    fn try_from(root: Map<String, Value>) -> Result<Self, Self::Error> {
-        let Some(jobs) = optional_field(root, "jobs")? else {
-            return Ok(Self::default());
-        };
-        let Value::Object(settings) = jobs else {
-            return Err("jobs must be an object".into());
-        };
-        let Some(value) = optional_field(settings, "parallelism")? else {
-            return Ok(Self::default());
-        };
-        if value.as_str() == Some("auto") {
-            return Ok(Self::default());
+    fn try_from(mut root: Map<String, Value>) -> Result<Self, Self::Error> {
+        let mut config = Self::default();
+        if let Some(windows) = root.remove("windows") {
+            let Value::Object(settings) = windows else {
+                return Err("windows must be an object".into());
+            };
+            if let Some(value) = optional_field(settings, "frame_thread")? {
+                config.frame_thread = serde_json::from_value(value)
+                    .map_err(|err| format!("windows.frame_thread: {err}"))?;
+            }
         }
-        let n = value
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .and_then(NonZeroUsize::new)
-            .ok_or("jobs.parallelism must be \"auto\" or a positive integer")?;
-        Ok(Self {
-            parallelism: Some(n),
-        })
+        if let Some(jobs) = optional_field(root, "jobs")? {
+            let Value::Object(settings) = jobs else {
+                return Err("jobs must be an object".into());
+            };
+            if let Some(value) = optional_field(settings, "parallelism")?
+                && value.as_str() != Some("auto")
+            {
+                let n = value
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .and_then(NonZeroUsize::new)
+                    .ok_or("jobs.parallelism must be \"auto\" or a positive integer")?;
+                config.parallelism = Some(n);
+            }
+        }
+        Ok(config)
     }
 }
 
@@ -111,6 +133,44 @@ mod tests {
                 not(target_arch = "wasm32")
             ))]
             assert_eq!(config.create_jobs().unwrap().parallelism().get(), n);
+        }
+    }
+
+    #[test]
+    fn frame_thread_is_an_independent_opt_in() {
+        use super::FrameThreadPolicy::*;
+        for (name, policy) in [
+            ("system", System),
+            ("high-qos", HighQos),
+            ("cpu-sets", CpuSets),
+        ] {
+            let config: EngineConfig = serde_json::from_value(serde_json::json!({
+                "jobs": {"parallelism": 3}, "windows": {"frame_thread": name}
+            }))
+            .unwrap();
+            assert_eq!(config.frame_thread, policy);
+            assert_eq!(serde_json::to_value(policy).unwrap(), name);
+            assert_eq!(config.host_parallelism().get(), 3);
+        }
+        for json in [
+            "{}",
+            r#"{"windows":{}}"#,
+            r#"{"jobs":{"parallelism":"auto"}}"#,
+        ] {
+            assert_eq!(
+                serde_json::from_str::<EngineConfig>(json)
+                    .unwrap()
+                    .frame_thread,
+                System
+            );
+        }
+        for json in [
+            r#"{"windows":null}"#,
+            r#"{"windows":{"frame_thread":"auto"}}"#,
+            r#"{"windows":{"frame_thread":null}}"#,
+            r#"{"windows":{"thread":"system"}}"#,
+        ] {
+            assert!(serde_json::from_str::<EngineConfig>(json).is_err());
         }
     }
 

@@ -1300,6 +1300,7 @@ Windows で通常権限のまま、[残響の谷の起動用データ](examples.
 デスクトップセッションでゲームが自動走行・終了する。ホストでの GUI 操作や ETW 収集は不要。
 Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォント（メイリオなど）を使う。
 `doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `tools/echoes/prepare.py` の出力先の下の `game`。
+`prepare.py` は配布と同じ入力一覧を `game/package.json` に出力する。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B tools/echoes/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
 CLI は新しい出力先をメインチェックアウトの `task-runs/<ID>/` に作り、標準出力に JSON を返す。
 
 ```powershell
@@ -1318,7 +1319,8 @@ $env:SASHIKO_ISSUE = $id
 }
 ```
 
-- `--preset valley-tour` は通常の谷、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。測定条件を変える場合は両方に `--no-vsync` や `--cpu performance-cores` を指定する。既定の `--cpu system` は OS の設定を継承する。
+- `--preset valley-tour` は通常の谷、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。VSync を切るときは両方に `--no-vsync` を指定する。
+- `--cpu system`（既定）、`--cpu high-qos`、`--cpu cpu-sets` は[ゲームの主スレッド設定](../design/game-engine.md#frame-thread)。ゲームの `--tour --frame-thread 値` へ渡す。従来の `--cpu performance-cores` はプロセス全体を高速コアに固定して HighQoS を指定する比較実験。ゲーム内の CPU Sets とは範囲が違う。
 - `--frames 960 --warmup 120` なら 1 始まりの 121～960 枚を集計する。`--repeat 3` は個別の出力先を `runs` に返す。`--output` は新規ディレクトリを指定する。`--exe` を省くとモードに応じて release ビルドを作成する。指定した EXE は SHA-256 を記録するが、収録時の Git リビジョンだけではビルド元を保証できない。
 - `baseline` は `capture` で提示間隔と CPU 使用時間だけを採る比較用。既定の `frame` は `capture,frame-profiling`、Tracy 収録は `capture,frame-profiling,tracy` を使う。Windows のゲーム起動と収録は CLI が明示的に選択する。`--memory` は割り当てを調べる別収録に使い、正の warmup を指定する。定常区間は manifest の `memory_snapshot` で確認できる。`--stall-at 65` は 65 枚目の更新に 40 ms の試験遅延を入れるテスト専用。
 - `manifest.json` に起動コマンド、入力ハッシュ、アダプター、CPU 設定、時計の対応点を残す。`frames.ndjson` はヘッダーと提示成功ごとの原記録、`frames.sqlite` はフレーム検索用。`summary.json` は全区間の統計。比較前に `conditions_changed` を確認する。収録と画像生成は別プロセスで、同じ収録を繰り返し調べられる。
@@ -1342,6 +1344,11 @@ python -B $tool compare $before $run --output "$run/compare.png"
 `over_budget` は 1/60 秒を厳密に超えた枚数。VSync の微小な揺れでも増えるため p95・p99・25 ms 超の枚数も見る。
 `cpu_time_ms_per_frame` は計測区間の両端で得た Windows のカーネル時間とユーザー時間の差を枚数で割った値。スケジューラの計数粒度があるので長い区間を複数回比較する。
 `thread` はウィンドウを動かすスレッド、`process` は他スレッドも含む。
+`frame_thread` の `requested` と `applied`、`fallback`（見送った理由）、`cores`（CPU Sets の選択内容）を確認する。
+manifest 直下の `applied` は起動元が変更したプロセスの設定。新規収録はゲームからの設定報告が必要で、未対応の `--exe` はエラーになる。旧収録の設定報告は不明として読める。
+`processor_samples` は更新開始と提示成功直後の論理 CPU ごとの回数、`window_focus` は更新時のフォーカス有無の枚数。
+各フレームでは `cpu.update`、`cpu.presented`（グループ番号 × 64 ＋ グループ内番号）、`window.focused`（0 または 1）を見る。
+両端の番号が同じでも途中の移動や中断は分からない。番号から性能クラスや周波数を決めつけない。
 `cpu_ms` は待ちや中断を含む経過時間。親子を足さない。内訳は各区間が現れたフレームを母数にする。
 再試行の薄い帯は最初から最後までの範囲で、区間の合計と回数は `frame --full` で確認する。
 `unclassified_ms` は入力・更新・描画と提示・実行権譲渡で説明できなかった提示間隔。

@@ -74,7 +74,7 @@ impl<H: Host> World for Playback<H> {
     fn schemas(&self) -> &'static [Schema] {
         const PLAYER: &[Schema] = &[Schema {
             id: "Player",
-            version: 3,
+            version: 4,
             description: "Traveler and current controls",
             fields: &[
                 field("page", Kind::Text, "Active menu or play"),
@@ -84,6 +84,8 @@ impl<H: Host> World for Playback<H> {
                 field("volume", Kind::Number, "Volume setting"),
                 field("sensitivity", Kind::Number, "Camera sensitivity"),
                 field("high", Kind::Bool, "High quality setting"),
+                field("cpu", Kind::Text, "Frame thread preference"),
+                field("cpu_applied", Kind::Text, "Active frame thread setting"),
                 field("clock", Kind::Number, "Simulation ticks since spawn"),
                 field("terrain_samples", Kind::Number, "Edited height samples"),
                 field("placements", Kind::Number, "Manually placed scenery"),
@@ -173,6 +175,8 @@ impl<H: Host> World for Playback<H> {
             "volume" => Number(m.settings.volume.into()),
             "sensitivity" => Number(m.settings.sensitivity.into()),
             "high" => Bool(m.settings.high),
+            "cpu" => Text(crate::menu::cpu_label(m.settings.frame_thread)),
+            "cpu_applied" => Text(crate::menu::cpu_label(m.applied_cpu)),
             "clock" => Number(g.clock as f64),
             "terrain_samples" => Number(g.world.layout().terrain_samples() as f64),
             "placements" => Number(g.world.layout().items().len() as f64),
@@ -321,6 +325,7 @@ fn headless_host(game: Game) -> Headless {
             row: 0,
             pad: false,
             settings: Settings::default(),
+            applied_cpu: Default::default(),
             has_save: false,
         },
     }

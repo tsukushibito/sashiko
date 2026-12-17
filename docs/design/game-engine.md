@@ -92,6 +92,49 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 | 独自機能の編集 | Unreal Engine のネイティブ機能と Blueprint の関係を参考に、ゲームの Rust 型も制作者が編集できる形に登録する。効果の寿命と取消は共通の機能にし、ダメージ・勝敗・報酬の定義はゲームが所有する。[Unreal の Gameplay Abilities](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-gameplay-abilities-in-unreal-engine) |
 | 更新順と再現性 | Bevy のシステム登録は Rust からの合成に適するが、相対順に意味がある処理は順序を指定する必要がある。入力を固定ステップで確定し、ゲームが結果を決めた後で表示や音に渡す。表示の再試行で同じ操作を二度適用しない。[Bevy の System ordering](https://docs.rs/bevy/latest/bevy/ecs/system/index.html#system-ordering) |
 
+<a id="frame-thread"></a>
+
+## Windows のゲームスレッド
+
+プレイヤーがフレームの安定性と電力消費を比べられるよう、ゲームは主スレッドの実行方針を選べる。
+既定は OS 自動。Sashiko の設定は `FrameThreadPolicy` として保存できる。
+`EngineConfig` の `windows.frame_thread` は起動時の候補で、読み込んだだけでは実行環境を変えない。
+アプリが保存値や起動オプションとの優先順を決める。例えば次の設定では CPU Sets を希望する。
+
+```json
+{ "windows": { "frame_thread": "cpu-sets" }, "jobs": { "parallelism": "auto" } }
+```
+
+| 設定値 | ゲームループを実行するスレッドへの要求 |
+|---|---|
+| `system` | Sashiko が加えた指定を解除し、Windows と呼び出し元の設定を使う |
+| `high-qos` | [SetThreadInformation](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadinformation) で実行速度の抑制を明示的にオフにする。コアは選ばない |
+| `cpu-sets` | [CPU Sets](https://learn.microsoft.com/en-us/windows/win32/procthread/cpu-sets) で最も高速なクラスのコア群を選ぶ。QoS は変えない |
+
+Windows の `presentation` を使うホストは、同じスレッドで `sashiko::window::FrameThread` を一つ保持し、
+ゲーム開始時と設定変更時に `set` を呼ぶ。フレームごとの問い合わせは不要。
+`status()` には要求と適用値、選択時の物理コア数・論理 CPU マスク、適用できない場合の理由が残る。
+終了時に `set(FrameThreadPolicy::System)` で解除エラーも確認できる。途中終了時は Drop でも解除を試みる。
+
+```rust,ignore
+use sashiko::{EngineConfig, FrameThreadPolicy, window::FrameThread};
+
+let config = EngineConfig::load(path)?;
+let mut thread = FrameThread::default();
+let status = thread.set(config.frame_thread)?;
+host.run(&mut game, None, timeout)?;
+thread.set(FrameThreadPolicy::System)?;
+```
+
+CPU Sets は単一プロセッサグループで、[EfficiencyClass](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_cpu_set_information) が複数あり、
+最高クラスに使える物理コアが 3 個以上あるときに限る。SMT のペアは 1 コアと数える。
+[Microsoft のゲーム向け指針](https://learn.microsoft.com/en-us/gaming/gdk/docs/gdk-dev/pc-dev/overviews/game-performance-hybrid-cpu-environments?view=gdk-2610)に沿い、
+複数コア間の選択を Windows に残す。設定時に休止・予約・リアルタイム用途の CPU を除き、既存のアフィニティ制限や CPU Sets があれば新たに選択しない。
+HighQoS はプロセスやスレッドで実行速度の制御が指定済みなら見送る。
+いずれも利用できなければ OS 自動で続行する。優先度、プロセス全体のアフィニティ、電源プラン、ワーカーの設定は変えない。
+高負荷時の競合、熱や電力制約による変化があり、一定の周波数や FPS は保証されない。
+[計測方法](../guides/tooling.md#frame-profiling)と[実機の結果](../verification/runtime.md#frame-thread)を参照。
+
 ## 共通 CPU ジョブ
 
 ホストが所有する `JobSystem` に、参加スレッドの総数を指定する。1 ならホストだけで実行する。`scope` から戻ると、投入したすべての仕事とその子孫が完了し、結果の領域を再び借用できる。

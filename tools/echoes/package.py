@@ -1,7 +1,6 @@
 """Build and verify the playable Windows x64 sample. Never uploads it."""
 import argparse
 from hashlib import sha256
-import re
 import json
 from pathlib import Path
 import shutil
@@ -11,82 +10,13 @@ import sys
 import tempfile
 
 from prepare import (
-    GAME, ROOT, TARGET, CANOPIES, CANOPY_BYTES, TREES, TREE_KEYS, TREE_MESHES, TREE_TEXTURES,
-    HERBS, HERB_MESHES, prepare, valid_catalog, valid_herbs,
+    GAME, ROOT, TARGET, CANOPIES, CANOPY_BYTES, TREES, TREE_KEYS, HERBS,
+    WORLD_MESHES, WORLD_TEXTURES, REGION_TILES, generation, prepare, valid_catalog, valid_herbs,
 )
 import desktop_package
 import package_game
 import quiver
 import sound
-
-# Reusing a prepared game directory must not pick up private or obsolete files.
-WORLD_TEXTURES = [
-    "bush", "trunk", "crown", "boulder", "cliff_side", "cliff_side-normal",
-    "gravelly_sand", "gravelly_sand-normal", "ground", "ground-normal", "glyphs", "valley-fx", "mannequin",
-    *TREE_TEXTURES, *HERBS["maps"],
-]
-WORLD_MESHES = [
-    "bush", "leaves", "tips", "boulder", "ridge",
-    *quiver.MESHES,
-    *TREE_MESHES, *HERB_MESHES,
-]
-
-REGION_TILES = {
-    "light": (b"VLI1", 365576),
-    "ambient": (b"VAM1", 96008),
-}
-
-
-def generation(read):
-    """Validate and list only the active files in a directory or package."""
-    revision = read("current").decode("ascii").strip()
-    if not re.fullmatch("[a-f0-9]{64}", revision):
-        raise ValueError("invalid world revision")
-    index = revision + "/index.json"
-    raw = read(index)
-    if sha256(raw).hexdigest() != revision:
-        raise ValueError("damaged world index")
-    manifest = json.loads(raw)
-    if manifest["version"] != 2:
-        raise ValueError("unsupported world version")
-    files = ["current", index]
-    for chunk in manifest["chunks"]:
-        x, z = chunk["cell"]
-        layer = chunk["layer"]
-        if (layer not in ("terrain", "placements", "biomes", "scatter")
-                or not all(type(v) is int and 0 <= v <= 65535 for v in (x, z))):
-            raise ValueError("invalid chunk address")
-        name = f"{revision}/{x}-{z}-{layer}.bin"
-        data = read(name)
-        if (name in files or not data or len(data) != chunk["bytes"]
-                or sha256(data).hexdigest() != chunk["hash"]):
-            raise ValueError(f"invalid world chunk {name}")
-        files.append(name)
-    if manifest.get("pages"):
-        prefix = revision + "/surface/"
-        directory = prefix + "pages.json"
-        raw = read(directory)
-        if sha256(raw).hexdigest() != manifest["pages"]:
-            raise ValueError("damaged virtual surface directory")
-        files.append(directory)
-        pages = json.loads(raw)
-        if (pages["version"], pages["tiles"], pages["side"], pages["gutter"], pages["planes"]) != (
-                1, manifest["grid"]["dimensions"], 128, 2, 2):
-            raise ValueError("illegal virtual surface layout")
-        width, height = pages["tiles"]
-        hashes = iter(pages["hashes"])
-        for mip in range((max(width, height) - 1).bit_length() + 1):
-            for z in range(height):
-                for x in range(width):
-                    name = f"{prefix}{mip}-{x}-{z}.page"
-                    data = read(name)
-                    if len(data) != 128 * 128 * 8 or sha256(data).hexdigest() != next(hashes, None):
-                        raise ValueError(f"invalid virtual surface page {name}")
-                    files.append(name)
-            width, height = (width + 1) // 2, (height + 1) // 2
-        if list(hashes):
-            raise ValueError("unexpected virtual surface page")
-    return revision, files
 
 
 def check_herbs(reader):
@@ -265,17 +195,6 @@ def build(folder, offline, with_editor=False):
         cmd.append("--offline")
     subprocess.run(cmd, check=True, cwd=ROOT)
     recipe = assets / "package.json"
-    revision, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
-    recipe.write_text(json.dumps({
-        "version": 1, "mount": "valley",
-        "files": ["trees.json", "herbs.json", f"{revision}.forest", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
-                  *[f"{name}.mesh" for name in WORLD_MESHES],
-                  *[f"{name}.rgba" for name in WORLD_TEXTURES],
-                  "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
-                  *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
-                  "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
-                  *desktop_package.SHADERS, *["world/" + name for name in world_files]]
-    }), encoding="utf-8")
     with tempfile.TemporaryDirectory(dir=folder) as temporary:
         stage = Path(temporary) / "windows"
         exe = TARGET / "release/echoes-of-the-valley.exe"

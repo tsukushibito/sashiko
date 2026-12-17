@@ -114,6 +114,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 
 | 読みたいこと | 入口 |
 |---|---|
+| Windows のゲームで OS 自動・HighQoS・CPU Sets を切り替えたい | [主スレッドの設定](design/game-engine.md#frame-thread)・[谷と森林飛行での比較](verification/runtime.md#frame-thread) |
 | 遅いフレームを CLI で調べて CPU と GPU の時間軸を画像にしたい | [収録と画像化](guides/tooling.md#frame-profiling)・[実機検証](verification/runtime.md#frame-profiling) |
 | 非管理者でCPU処理の内訳を調べたい | [Tracyの手動zone](guides/tooling.md#tracy-profiling)：既定offの計装、Bistroの測定窓、[実トレースと費用・hotspot](verification/bistro.md#bistro-tracy) |
 | 大量オブジェクトの可視判定、Graph構築、コマンド記録を並列化したい | [標準RendererとGraphの仕組み](design/rendergraph.md#raster-recording)、[専用ベンチの実行手順](guides/development.md#standard-renderer-jobs)、[Vulkan・D3D12の実測](verification/runtime.md#standard-renderer-jobs) |

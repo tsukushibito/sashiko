@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import frame_capture as capture
 import frame_data as data
 
 
@@ -67,6 +68,41 @@ class FrameTests(unittest.TestCase):
             "\n".join(map(json.dumps, [header, *rows])), encoding="utf8"
         )
         data.index(self.path, self.meta)
+
+    def test_processor_samples_include_zero_and_exclude_warmup_and_retries(self):
+        rows = [record(i) for i in (1, 2, 3)]
+        for r, n in zip(rows, [5, 0, 65]):
+            r["counters"].update({"cpu.update": n, "cpu.presented": 0, "window.focused": int(n == 0)})
+        self.write(rows)
+        summary = data.summary(self.path)
+        self.assertEqual(summary["processor_samples"], {"update": {"0": 1, "65": 1}, "presented": {"0": 2}})
+        self.assertEqual(summary["window_focus"], {"focused": 1, "unfocused": 1})
+
+    def test_game_thread_policy_is_independent_of_process_control(self):
+        for mode in ("system", "high-qos", "cpu-sets"):
+            self.assertEqual(capture.cpu_policies(mode), ("system", mode))
+        self.assertEqual(capture.cpu_policies("performance-cores"), ("performance-cores", "system"))
+
+    def test_thread_fallback_appears_in_comparisons_and_cannot_hide_missing_data(self):
+        status = dict(requested="cpu-sets", applied="system", fallback="existing-policy", cores=None)
+        self.meta.update(
+            cpu="cpu-sets",
+            frame_thread=capture.frame_thread_status({"frame_thread": status}, "cpu-sets"),
+        )
+        self.write([record(i) for i in (1, 2, 3)])
+        self.assertEqual(data.summary(self.path)["frame_thread"], status)
+        after = self.path / "applied"
+        after.mkdir()
+        active = dict(status, applied="cpu-sets", fallback=None, cores={"logical_mask": 7})
+        (after / "manifest.json").write_text(json.dumps(dict(self.meta, frame_thread=active)))
+        (after / "summary.json").write_bytes((self.path / "summary.json").read_bytes())
+        self.assertEqual(
+            data.compare(self.path, after)["conditions_changed"], {"frame_thread": [status, active]}
+        )
+        for bad in (None, {}, dict(status, requested="system"), dict(status, fallback=None),
+                    dict(active, cores=None), dict(active, applied="high-qos")):
+            with self.assertRaises(ValueError):
+                capture.frame_thread_status({"frame_thread": bad}, "cpu-sets")
 
     def test_counter_wrap_and_missing_calibration(self):
         graph = dict(gpu(12), bits=16)

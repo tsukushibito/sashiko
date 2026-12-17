@@ -30,7 +30,10 @@ def main():
     run.add_argument("--preset", choices=["valley-tour", "forest-flight"], required=True)
     run.add_argument("--mode", choices=list(capture.FEATURE), default="frame")
     run.add_argument("--api", choices=["d3d12", "vulkan"], default="d3d12")
-    run.add_argument("--cpu", choices=["system", "performance-cores"], default="system")
+    run.add_argument(
+        "--cpu", choices=["system", "high-qos", "cpu-sets", "performance-cores"], default="system",
+        help="game thread setting, or performance-cores for the process-wide affinity + HighQoS control",
+    )
     run.add_argument("--no-vsync", action="store_true")
     run.add_argument("--frames", type=int, default=960, help="total including warmup")
     run.add_argument("--warmup", type=int, default=120)
