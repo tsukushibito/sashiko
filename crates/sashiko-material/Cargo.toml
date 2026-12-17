@@ -1,0 +1,17 @@
+[package]
+name = "sashiko-material"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Typed surface graphs and target-independent material evaluation"
+
+[dependencies]
+glam = "0.30"
+half = "2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10.9"
+
+[lints]
+workspace = true

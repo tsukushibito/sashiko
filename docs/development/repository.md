@@ -15,6 +15,7 @@
 | 描画品質の検査 | `inspect` がゲームとの通信、`qa` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](../guides/visual-qa.md) |
 | ワールド編集 | `world-review` はレビュー・履歴・公開と調査データを扱う。`tools/sashiko-world-review` が CLI とウィンドウを実装し、プロジェクトが操作対象を渡す。 |
 | アセットと描画 | `asset` は保存形式、読込と転送、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
+| 材質 | `material` は[型付きの表面グラフ](../design/materials.md)、共通の中間表現と CPU 参照評価を所有する。画像の取得と GPU への転送は利用側が行う。 |
 | 照明 | `lighting` が光輸送計算と照明データを扱い、`lightmap-bake` がライトマップ生成を組み立てる。 |
 | 統合と観測 | `sashiko` はゲーム向けの入口と複数機能の連携を担当する。`inspect` は外部操作と観測の契約を持つ。起動オプション、素材の選択、バックエンドの選択は使うアプリに置く。 |
 

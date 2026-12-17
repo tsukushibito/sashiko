@@ -2472,6 +2472,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-material"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "half",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "sashiko-math"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,184 @@
+//! CPU reference for a single shading point and light direction.
+use super::*;
+use glam::Vec3;
+use std::f32::consts::PI;
+
+mod diffuse;
+mod eon;
+mod optics;
+
+/// Directions are in a common tangent frame, pointing away from the interface.
+#[derive(Clone, Copy, Debug)]
+pub struct Directions {
+    pub view: Rgb,
+    pub light: Rgb,
+}
+impl Default for Directions {
+    fn default() -> Self {
+        Self {
+            view: [0., 0., 1.],
+            light: [0., 0., 1.],
+        }
+    }
+}
+
+/// The direct term includes the incident cosine, but not the incident radiance.
+/// AO modulates indirect diffuse only. The other fields can feed a single-lobe
+/// approximate offline receiver, without evaluating an environment here.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Response {
+    pub direct: Rgb,
+    pub diffuse: Rgb,
+    pub f0: Rgb,
+    pub roughness: f32,
+    pub normal: Rgb,
+    pub emission_nits: Rgb,
+    pub ao: f32,
+    pub alpha: f32,
+}
+
+/// Reference scratch sized once for one material template.
+pub struct Reference {
+    template: MaterialTemplate,
+    texels: Vec<[f32; 4]>,
+    samples: Vec<optics::Sample>,
+}
+
+impl MaterialTemplate {
+    pub fn reference(&self) -> Reference {
+        Reference {
+            template: self.clone(),
+            texels: vec![[0.; 4]; self.maps().len()],
+            samples: vec![Default::default(); self.operations().len()],
+        }
+    }
+}
+
+struct Reader<'a> {
+    texels: &'a [[f32; 4]],
+    values: &'a [f32],
+}
+impl Reader<'_> {
+    fn number(&self, x: ValueRef) -> f32 {
+        match x {
+            ValueRef::Literal([v, ..]) => v,
+            ValueRef::Uniform(i) => self.values[i],
+        }
+    }
+    fn scalar(&self, x: Value) -> f32 {
+        self.number(x.factor) * x.sample.map_or(1., |(i, c)| self.texels[i][c as usize])
+    }
+    fn color(&self, x: Value) -> Vec3 {
+        let rgb = match x.factor {
+            ValueRef::Literal(v) => Vec3::from(v),
+            ValueRef::Uniform(i) => Vec3::from_slice(&self.values[i..]),
+        };
+        x.sample
+            .map_or(rgb, |(i, _)| rgb * Vec3::from_slice(&self.texels[i]))
+    }
+    fn normal(&self, n: Option<Normal>) -> Vec3 {
+        let Some(n) = n else { return Vec3::Z };
+        let mut v = Vec3::from_slice(&self.texels[n.map]) * 2. - Vec3::ONE;
+        if n.encoding != NormalEncoding::Xyz {
+            if n.encoding == NormalEncoding::XyDirectX {
+                v.y = -v.y;
+            }
+            v.z = (1. - v.x * v.x - v.y * v.y).max(0.).sqrt();
+        }
+        let scale = self.number(n.scale);
+        Vec3::new(v.x * scale, v.y * scale, v.z).normalize_or(Vec3::Z)
+    }
+}
+
+impl Reference {
+    /// The callback supplies decoded linear RGBA texels. Implementations
+    /// choose their own mip level and filtering for the requested binding.
+    pub fn evaluate(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        directions: Directions,
+        mut sample: impl FnMut(&MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<Response>> {
+        if !self.template.same_program(instance.template()) {
+            return reject("reference evaluator belongs to another template");
+        }
+        let coverage = self.template.coverage();
+        let mut read = |texels: &mut [[f32; 4]], start: usize, end: usize| -> Result<()> {
+            for (dst, binding) in texels[start..end]
+                .iter_mut()
+                .zip(&self.template.maps()[start..end])
+            {
+                let transform = binding.texture.uv;
+                let coords = transform.apply(uv[usize::from(transform.set)]);
+                if !coords.into_iter().all(f32::is_finite) {
+                    return reject("nonfinite UV");
+                }
+                *dst = sample(binding, coords);
+                if !dst.iter().copied().all(f32::is_finite) {
+                    return reject("nonfinite texel");
+                }
+            }
+            Ok(())
+        };
+        read(&mut self.texels, 0, coverage.maps)?;
+        let input = Reader {
+            texels: &self.texels,
+            values: instance.values(),
+        };
+        let opacity = input.scalar(coverage.opacity).clamp(0., 1.);
+        if (coverage.mode == AlphaMode::Mask && opacity < input.scalar(coverage.cutoff))
+            || (coverage.mode == AlphaMode::Blend && opacity <= 0.)
+        {
+            return Ok(None);
+        }
+        read(&mut self.texels, coverage.maps, self.template.maps().len())?;
+        let p = Reader {
+            texels: &self.texels,
+            values: instance.values(),
+        };
+        let light = optics::Light::new(directions)?;
+        for (i, op) in self.template.operations().iter().enumerate() {
+            self.samples[i] = match op {
+                Operation::Surface(base) => optics::Sample::base(&p, base, &light),
+                Operation::Blend { a, b, weight } => {
+                    self.samples[*a].blend(self.samples[*b], p.scalar(*weight), &light)
+                }
+                Operation::Mix { a, b, weight } => {
+                    self.samples[*a].mix(self.samples[*b], p.scalar(*weight))
+                }
+                Operation::Coat {
+                    base,
+                    weight,
+                    roughness,
+                    normal,
+                } => self.samples[*base].coat(
+                    p.scalar(*weight),
+                    p.scalar(*roughness),
+                    p.normal(*normal),
+                    &light,
+                ),
+                Operation::Sheen {
+                    base,
+                    color,
+                    roughness,
+                } => self.samples[*base].sheen(p.color(*color), p.scalar(*roughness), &light),
+            };
+        }
+        let s = self.samples.last().expect("compiled root");
+        Ok(Some(Response {
+            direct: s.direct.to_array(),
+            diffuse: s.diffuse.to_array(),
+            f0: s.f0.to_array(),
+            normal: s.normal.to_array(),
+            roughness: s.roughness,
+            ao: s.ao,
+            emission_nits: s.emission.to_array(),
+            alpha: if coverage.mode == AlphaMode::Blend {
+                opacity
+            } else {
+                1.
+            },
+        }))
+    }
+}

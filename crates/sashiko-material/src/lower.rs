@@ -1,0 +1,258 @@
+//! Canonical, topologically sorted program. All references are produced here,
+//! including those used by the native compiler. Never deserialize executable IR.
+mod builder;
+mod plan;
+use crate::*;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+
+use builder::Builder;
+pub(crate) use builder::validate_inputs;
+
+/// Bitwise identity of the code and uniform ABI, independent of material data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ShaderKey(pub [u8; 32]);
+impl std::fmt::Display for ShaderKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for b in self.0 {
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum SampleKind {
+    Linear,
+    Srgb,
+    Normal,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapBinding {
+    pub texture: Texture,
+    pub kind: SampleKind,
+    /// First of two affine rows, each three consecutive floats.
+    pub transform: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parameter {
+    pub name: String,
+    pub scope: Scope,
+    pub offset: usize,
+    pub width: usize,
+    bounds: [f32; 2],
+}
+impl Parameter {
+    fn accepts(&self, values: &[f32]) -> bool {
+        values.len() == self.width
+            && values
+                .iter()
+                .all(|v| v.is_finite() && (self.bounds[0]..=self.bounds[1]).contains(v))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum ValueRef {
+    Literal(Rgb),
+    /// Float offset in the packed uniform, independent of native alignment.
+    Uniform(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Value {
+    pub factor: ValueRef,
+    pub sample: Option<(usize, Channel)>,
+}
+impl Value {
+    pub const ONE: Self = Self {
+        factor: ValueRef::Literal([1.; 3]),
+        sample: None,
+    };
+    pub const ZERO: Self = Self {
+        factor: ValueRef::Literal([0.; 3]),
+        sample: None,
+    };
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Normal {
+    pub map: usize,
+    pub scale: ValueRef,
+    pub encoding: NormalEncoding,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Substrate {
+    pub base_color: Value,
+    pub metallic: Value,
+    pub roughness: Value,
+    pub normal: Option<Normal>,
+    pub detail_color: Option<Value>,
+    pub detail_normal: Option<Normal>,
+    pub detail_weight: Value,
+    pub ior: Value,
+    pub specular: Value,
+    pub specular_color: Value,
+    pub ao: Value,
+    pub ao_strength: Value,
+    pub emission_nits: Value,
+    pub diffuse_model: DiffuseModel,
+    pub diffuse_roughness: Option<Value>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Operation {
+    Surface(Box<Substrate>),
+    Mix {
+        a: usize,
+        b: usize,
+        weight: Value,
+    },
+    Blend {
+        a: usize,
+        b: usize,
+        weight: Value,
+    },
+    Coat {
+        base: usize,
+        weight: Value,
+        roughness: Value,
+        normal: Option<Normal>,
+    },
+    Sheen {
+        base: usize,
+        color: Value,
+        roughness: Value,
+    },
+}
+
+/// Output coverage is evaluated before any shading-only sample. Its image and
+/// value ranges are prefixes and can be bound alone by depth/velocity/shadow.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CoverageProgram {
+    pub mode: AlphaMode,
+    pub double_sided: bool,
+    pub opacity: Value,
+    pub cutoff: Value,
+    pub maps: usize,
+    pub floats: usize,
+}
+
+#[derive(Debug)]
+struct Program {
+    key: ShaderKey,
+    coverage_key: ShaderKey,
+    coverage: CoverageProgram,
+    ops: Vec<Operation>,
+    maps: Vec<MapBinding>,
+    parameters: Vec<Parameter>,
+    defaults: Vec<f32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MaterialTemplate(Arc<Program>);
+impl MaterialTemplate {
+    pub(crate) fn lower(graph: &MaterialGraph) -> Result<Self> {
+        let mut b = Builder::default();
+        let coverage = b.coverage(&graph.coverage)?;
+        let mut ops = Vec::new();
+        let plan = plan::Plan::new(graph);
+        let mut indices = vec![0; graph.nodes.len()];
+        for index in plan.order {
+            let node = &graph.nodes[index];
+            let input = |id: SurfaceId| indices[plan.alias[id.0]];
+            let op = b.op(node, input)?;
+            let entry = if let Some(i) = ops.iter().position(|o| *o == op) {
+                i
+            } else {
+                let i = ops.len();
+                ops.push(op);
+                i
+            };
+            indices[index] = entry;
+        }
+        // The output can only equal an earlier common expression when that
+        // expression is itself the only remaining root.
+        debug_assert_eq!(indices[plan.alias[graph.output.0]] + 1, ops.len());
+        let maps: Vec<_> = b
+            .maps
+            .iter()
+            .map(|m| (m.kind, m.texture.uv.set, m.transform))
+            .collect();
+        let bytes = serde_json::to_vec(&(1u32, coverage, &ops, &maps, b.values.len()))?;
+        let visibility = serde_json::to_vec(&(1u32, coverage, &maps[..coverage.maps]))?;
+        Ok(Self(Arc::new(Program {
+            key: ShaderKey(Sha256::digest(bytes).into()),
+            coverage_key: ShaderKey(Sha256::digest(visibility).into()),
+            ops,
+            coverage,
+            maps: b.maps,
+            parameters: b.parameters,
+            defaults: b.values,
+        })))
+    }
+
+    pub fn shader_key(&self) -> ShaderKey {
+        self.0.key
+    }
+    /// Independent of shading-only operations, arguments, and map bindings.
+    pub fn coverage_key(&self) -> ShaderKey {
+        self.0.coverage_key
+    }
+    pub(crate) fn same_program(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+    pub fn coverage(&self) -> CoverageProgram {
+        self.0.coverage
+    }
+    pub fn operations(&self) -> &[Operation] {
+        &self.0.ops
+    }
+    pub fn maps(&self) -> &[MapBinding] {
+        &self.0.maps
+    }
+    pub fn parameters(&self) -> &[Parameter] {
+        &self.0.parameters
+    }
+    pub fn defaults(&self) -> &[f32] {
+        &self.0.defaults
+    }
+    pub fn uses_uv1(&self) -> bool {
+        self.maps().iter().any(|m| m.texture.uv.set == 1)
+    }
+    pub fn instantiate(&self) -> MaterialInstance {
+        MaterialInstance {
+            template: self.clone(),
+            values: self.0.defaults.clone(),
+        }
+    }
+}
+
+/// Prepared parameter values. Successful writes never resize or recompile.
+#[derive(Clone, Debug)]
+pub struct MaterialInstance {
+    template: MaterialTemplate,
+    values: Vec<f32>,
+}
+impl MaterialInstance {
+    pub fn template(&self) -> &MaterialTemplate {
+        &self.template
+    }
+    pub fn values(&self) -> &[f32] {
+        &self.values
+    }
+    pub fn set(&mut self, scope: Scope, name: &str, values: &[f32]) -> Result<()> {
+        let Some(p) = self
+            .template
+            .parameters()
+            .iter()
+            .find(|p| p.scope == scope && p.name == name)
+        else {
+            return reject(format!("no {scope:?} parameter {name}"));
+        };
+        if !p.accepts(values) {
+            return reject(format!("invalid value for {name}"));
+        }
+        self.values[p.offset..p.offset + p.width].copy_from_slice(values);
+        Ok(())
+    }
+}

@@ -12,6 +12,7 @@ members = [
     "crates/sashiko-jobs",
     "crates/sashiko-lighting",
     "crates/sashiko-lightmap-bake",
+    "crates/sashiko-material",
     "crates/sashiko-math",
     "crates/sashiko-physics",
     "crates/sashiko-qa",
@@ -50,6 +51,7 @@ edition = "2024"
 rust-version = "1.99"
 
 [workspace.dependencies]
+sashiko-material = { path = "crates/sashiko-material", version = "0.1.0" }
 sashiko-heap = { path = "crates/sashiko-heap", version = "0.1.0" }
 ash = { version = "0.38", default-features = false, features = ["std", "loaded", "debug"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
