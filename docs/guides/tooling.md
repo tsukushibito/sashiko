@@ -26,7 +26,7 @@
 |---|---|
 | 通常実行の提示間隔、CPU と GPU の内訳 | [frames.py](#frame-profiling)。自作ゲームの FrameReport は `index` で読み込む |
 | ゲーム進行、入力と状態の一致 | [入力インスペクタ](development.md#input-inspector) |
-| PNG の許容差を超えたら失敗にする回帰試験 | [visual_diff.py](development.md#image-regression) |
+| PNG の許容差を超えたら失敗にする回帰試験 | [visual_diff.py](development.md#png-diff) |
 | OS のサンプルとソース行 | [Windows CPU 計測](#cpu-profiling) |
 
 `cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
