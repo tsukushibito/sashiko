@@ -60,11 +60,10 @@ NVIDIA SDK のレイ数はボリューム記述子 `probeNumRays` で構成で�
 
 リポジトリのルートから次を実行する。Rust、Ray Query 対応 Vulkan デバイス、Blender 4.2 の `bpy`、NumPy、Pillow が必要。通常の Python からも既設の `.tools/namaqualand-blender` を利用できる。シェーダーは生成済みの SPIR-V を同梱する。
 
-この章の作業先は[担当中の課題](../development/workflow.md#task-outputs)に合わせる。以下は PowerShell の例。
+この章では[担当課題の作業先](../development/workflow.md#task-outputs)を `$taskRun` に設定する。以下は PowerShell の例。
 
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$task = Join-Path $main "task-runs/sashiko-xxxxx"
+$task = $taskRun
 python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy"
 python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-validation" --validation
 ```
@@ -142,8 +141,7 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
 
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$run = Join-Path $main "task-runs/sashiko-xxxxx/sponza-route"
+$run = Join-Path $taskRun "sponza-route"
 $fixture = "$run/fixture"
 & .tools/namaqualand-blender/Scripts/python.exe -B verification/references/ddgi/sponza_fixture.py $gltf $fixture
 foreach ($mode in "full","adgi") {

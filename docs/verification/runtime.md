@@ -54,7 +54,7 @@ PowerShell 7 から `cargo sashiko qa open step`（プロジェクトと出力�
 
 ### 入力と再現条件
 
-[谷の素材](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を `python -B examples/echoes-of-the-valley/pipeline/prepare.py $taskRun` で生成した。Python 3.11.9 と `examples/echoes-of-the-valley/pipeline/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
+[谷の素材](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)は [`cargo sashiko` の素材変換](../guides/assets.md#残響の谷)で再生成できる。Python 3.11.9 と `examples/echoes-of-the-valley/pipeline/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
 
 | 統合後の固定入力 | SHA-256 |
 |---|---|

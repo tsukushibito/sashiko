@@ -479,7 +479,7 @@ Khronosの2シーンを同じ視点・白色平行光でクックし、2 API × 
 | Chan | 421 | 297 | 425 | 311 |
 | EON | 416 | 297 | 421 | 313 |
 
-MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）。CompareNormalはEric Chadwick / DGG（2024、CC0、glTFロゴはKhronos Group）。上の比較画像はSashikoで照明・撮影したもの。CompareNormalのJPEG法線画像は復号した画素をPNGに格納してクックした。[MetalRoughSpheres配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres)・[CompareNormal配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CompareNormal)
+MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）。CompareNormalはEric Chadwick / DGG（2024、CC0、glTFロゴはKhronos Group）。比較には Sashiko で照明・撮影した画像を使った。CompareNormalのJPEG法線画像は復号した画素をPNGに格納してクックした。[MetalRoughSpheres配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/MetalRoughSpheres)・[CompareNormal配布元](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CompareNormal)
 
 ### MERLの実測BRDFとの一致度（100材質はEON補正前の比較）
 

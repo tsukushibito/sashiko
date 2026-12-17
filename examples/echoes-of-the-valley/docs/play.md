@@ -32,10 +32,10 @@ Windows 11 x64 の短編三人称アクションです。主人公は [Quaterniu
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../../tools/sashiko-vegetation-studio/materials/)、[ゲーム用の音源](../sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../../tools/sashiko-vegetation-studio/materials/)、[ゲーム用の音源](../sound/banks/)を取得しておきます。以下の PowerShell の例は [素材ガイド](../../../docs/guides/assets.md#残響の谷)と同じ `$taskRun/valley` を使います。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "valley"
 git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
 python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
 
@@ -47,7 +47,7 @@ cargo sashiko --project $project run --assets "$run/game"
 
 素材準備時に [樹形スタジオ](../../../docs/development/production-tools.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。[森林 LOD](../../../docs/design/forest.md) の生成器第 7 版に更新するには、既存の素材にも `cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。同じ処理で取り込み木にも遠景を作り、ワールドの配置から `<revision>.forest` を生成します。通常プレイ中に原型の生成処理は走りません。既存のセーブと配置原本はそのまま使えます。[樹木の選び方](../../../docs/design/open-world-action.md#vegetation)・[実機比較](../../../docs/verification/vegetation.md#vegetation)
 
-[温帯針葉樹林](../../../docs/design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../../../docs/verification/vegetation.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
+[温帯針葉樹林](../../../docs/design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../../../docs/verification/vegetation.md#sugi-stand)に同じ構図の座標を載せています。`cook` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
 [素材表](../sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](review.md#world-review)の変更を反映するには `--ui-only` を指定します。
 
@@ -63,7 +63,7 @@ python -m pip install -r tools/sashiko-asset-cook/python/motion/requirements.txt
 python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/character" --targets valley --fetch
 ```
 
-`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `prepare.py` も再実行します。[動作の作り方](../../../docs/design/animation.md)と[待機・停止の検証](../../../docs/verification/animation.md#valley-ual2)を参照してください。
+`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `cargo sashiko --project examples/echoes-of-the-valley cook --output $run` も再実行します。[動作の作り方](../../../docs/design/animation.md)と[待機・停止の検証](../../../docs/verification/animation.md#valley-ual2)を参照してください。
 
 #### 手元の Erika Archer と比較する場合
 
@@ -150,4 +150,4 @@ foreach ($light in "direct", "indirect", "shaded") {
 
 自動切替では 50、67、83% のうち指定した上限未満の段階と、上限自体を準備します。例の上限 83% なら 50、67、83% の 3 段階です。上限から開始し、初期の 16 件を除いて 8 件ずつの GPU 計測の中央値で判定します。目標を 4% 超えると 1 段階下げます。上位段階の画素数で見積もっても 6% 以上の余裕が 3 区間続くと 1 段階上げます。変更直後の 8 件は使いません。計測不能な区間では変更しません。CPU 負荷、提示待ち、下限での処理時間によっては目標に届きません。固定倍率より多くの画像を確保します。
 
-`--post-quality low` は通常 FXAA を選びますが、`--temporal-quality` または `--supersampled-history` を指定すると時間的 AA が優先されます。別の版から更新するときは、実行ファイルと一緒に `prepare.py` でシェーダーも更新してください。[設計](../../../docs/design/open-world-action.md#時間的-aa)・[実機の画質と処理時間](../../../docs/verification/world.md#taa-stability)
+`--post-quality low` は通常 FXAA を選びますが、`--temporal-quality` または `--supersampled-history` を指定すると時間的 AA が優先されます。シェーダーを更新したときは実行ファイルを再ビルドし、`cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` で素材に反映します。[設計](../../../docs/design/open-world-action.md#時間的-aa)・[実機の画質と処理時間](../../../docs/verification/world.md#taa-stability)

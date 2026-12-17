@@ -39,12 +39,14 @@ LLVMは`C:/Program Files/LLVM/bin/llvm-symbolizer.exe`を使う。
 WPRの`-help advanced`／`-help tracing`、WPA exporterとLLVMのhelpで、
 使用版のinstance指定、marker、CSVとJSON形式を確認する。
 
+[課題の出力先](workflow.md#task-outputs)で `$mainCheckout` と `$taskRun` を設定します。
+
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$profileRun = Join-Path $main "task-runs/sashiko-xxxxx"
+$issue = Split-Path -Leaf $taskRun
+$profileRun = $taskRun
 $previousTarget = $env:CARGO_TARGET_DIR
 try {
-    $env:CARGO_TARGET_DIR = Join-Path $main "target/isolated/sashiko-xxxxx"
+    $env:CARGO_TARGET_DIR = Join-Path $mainCheckout "target/isolated/$issue"
     python -B tools/sashiko-profile/cpu_profile/build.py --profile profiling --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-profiling"
     python -B tools/sashiko-profile/cpu_profile/build.py --profile release --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-release"
 } finally {

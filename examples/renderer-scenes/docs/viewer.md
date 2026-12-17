@@ -96,8 +96,7 @@ Lucy、Bistro、Sponza、Namaqualand は同じ自動配置を使う。既定の�
 同じ画像を繰り返す例です。この 2 つは外部データ不要です。Windows での実行例です。
 
 ```powershell
-$root = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$out = Join-Path $root "task-runs/sashiko-xxxxx"
+$out = $taskRun
 cargo build --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,memory-profiling --bin vt-inspect
 $vt = "target/release/vt-inspect.exe"
 & $vt --scene terrain --backend vulkan --frames 300 --repeats 3 --output "$out/terrain-vk"

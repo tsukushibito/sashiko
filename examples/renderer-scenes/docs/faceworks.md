@@ -16,11 +16,10 @@ Windows x64、Git、Rust、Python 3.11 と Tk、ネイティブ GPU を使う。
 
 Infinite, 3D Head Scan by Lee Perry-Smith（[原配布のクレジット](https://github.com/NVIDIAGameWorks/FaceWorks/blob/1624b67e26b984d393f053fbf2761e5c6207b44e/samples/media/LPSHead/Infinite-Scan_License.txt)、[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）。Morgan McGuire と Guedis Cardenas による配布版を FaceWorks 経由で取得し、単位・UV の変換、曲率と材質マップの生成、再描画を行う。
 
-リポジトリ直下で PowerShell を使う。`$work` は課題の生成物フォルダー。別の課題で再実行するときは ID を置き換える。`export` には新しい出力先を使う。既存の `assets` を使うときは `prepare.py` を省略できる。
+リポジトリ直下で PowerShell を使う。`$work` は FaceWorks 専用の作業先。`export` には新しい出力先を使う。既存の `assets` を使うときは `prepare.py` を省略できる。
 
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$work = Join-Path $main "task-runs/sashiko-xxxxx"
+$work = Join-Path $taskRun "faceworks"
 $tools = "examples/renderer-scenes/pipeline/faceworks"
 $buildDir = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
 $lab = Join-Path $buildDir "release/character-rendering-lab.exe"

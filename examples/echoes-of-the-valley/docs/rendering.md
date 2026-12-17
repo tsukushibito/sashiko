@@ -8,7 +8,7 @@
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
 
-以前の素材ディレクトリを使う場合も `prepare.py` を実行して、第 6 版の樹木原型、第 3 版の草花原型、標準・比較用シェーダーとワールドを一緒に更新します。素材の原本があれば `--offline` を使えます。
+`cook` は[樹木](../../../crates/sashiko-vegetation/catalog.json)・[草花](../../../crates/sashiko-vegetation/herbs.json)の原型、標準・比較用シェーダーとワールドを一緒に更新します。取得済みの原本を使う場合は `cook --output $run -- --offline` を指定します。
 
 標準では[草花 5 種](../../../docs/development/production-tools.md#ground-cover)と[樹木](../../../docs/design/open-world-action.md#vegetation)に共通の PBR 描画を使います。`--world` の比較モードでは各区画で先頭の最大 51 か所のイネ科だけを[比較用の草](../src/desktop/scene/grove.rs)に置き換え、同じ位置での二重描画を防ぎます。形と密度も変わります。`hiz` はこの比較用の草だけに効きます。
 
@@ -20,7 +20,7 @@
 | `--world hiz` | GPU 判定に現在の深度による遮蔽を追加します。 |
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "valley"
 cargo sashiko --project examples/echoes-of-the-valley cook --output $run
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor
 foreach ($mode in "cpu","gpu","hiz","off") {
@@ -264,7 +264,7 @@ cargo xtask test --release -p echoes-of-the-valley --features desktop,memory-pro
 
 「残響の谷」のデスクトップ版は標準で VFX を表示します。歩くと砂埃と足跡が残り、回避中は残光が伸びます。紋章の近くで共鳴すると光が広がり、取得すると HUD にも光が走ります。同じ入力で比較するには起動時に `--no-vfx` を付けます。従来の共鳴範囲と操作案内はどちらでも表示します。
 
-色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../vfx.json)に保存してください。古い素材を使っている場合は `cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../pipeline/prepare.py)が手続き的に生成します。
+色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../vfx.json)に保存してください。定義を変更した場合は `cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../pipeline/prepare.py)が手続き的に生成します。
 
 [検証シーン](../../renderer-scenes/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
 

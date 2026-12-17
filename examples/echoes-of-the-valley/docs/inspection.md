@@ -11,7 +11,7 @@
 [QA クライアント](../inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
 
 ```powershell
-$qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$qa = Join-Path $taskRun "inspection"
 $game = "./target/release/echoes-of-the-valley.exe"
 cargo build --locked --release -p echoes-of-the-valley --features qa
 python -B examples/echoes-of-the-valley/inspect/valley.py $game "$qa/cpu"
@@ -120,7 +120,7 @@ cargo xtask test --release -p echoes-of-the-valley
 
 Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley --features capture -- --assets "$run/game" --tour` で開始します。逆順なら `--east-first` を付けます。`--tour` の代わりに `--replay "$run/route.json"` も使えます。自動操作では旅の記録を上書きしません。`--stride 16` は 1 描画につき 16 tick 進む短縮試験です。`--skip 10800 --frames 1920` は指定区間を測り、`--at 80 --shot "$run/frame.png"` は画面を保存します。撮影と性能測定は分けてください。[構成と制約](../../../docs/design/open-world-action.md#echoes)・[実機の結果](../../../docs/verification/world.md#echoes)
 
-標準設定と `--fxaa` の両方で、空、遠景の霞、風で動く雲に[共通の大気モデル](../../../docs/design/open-world-action.md#大気散乱)を使います。軽くしたいときは `--clear-sky` で体積雲だけをオフにできます。以前の素材から更新する場合は `prepare.py` を再実行して新しいシェーダーを用意してください。
+標準設定と `--fxaa` の両方で、空、遠景の霞、風で動く雲に[共通の大気モデル](../../../docs/design/open-world-action.md#大気散乱)を使います。軽くしたいときは `--clear-sky` で体積雲だけをオフにできます。シェーダーを変更した場合は [素材の変換](play.md#ソースから起動する)を再実行します。
 
 `capture` ビルドでは `--look-up` でタイトルの視点を空に向けられます。`--gpu-profile --frames 360` を付けると、終了時に各フレームの描画グラフの GPU 時間（ns）と描画回数を出力します。計測専用に提示ごとに完了を待つため、通常のフレームレート測定や撮影とは分けてください。`capture,editor` では `--editor --sculpt-preview` で半径 12 m の隆起を 3 回試せます。自動保存はしません。
 

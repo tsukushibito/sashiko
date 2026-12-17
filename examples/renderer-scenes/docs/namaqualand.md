@@ -54,7 +54,35 @@ $viewer = "target/release/scene-viewer.exe"
 & $python examples/renderer-scenes/pipeline/namaqualand/compare.py "$task/evidence"
 ```
 
-NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証と成果物](../../../docs/verification/scenes.md#namaqualand)
+NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証の結果](../../../docs/verification/scenes.md#namaqualand)
+
+<a id="display-route"></a>
+
+### 歩行中の自動露出を測る
+
+上で生成した `$task/package` と、D3D12 と Vulkan を有効にした `scene-viewer` を使います。[固定経路](../assets/namaqualand/walk.json)を 30 秒間、毎秒 30 フレームで進め、同じフレームの露出を比較します。表示変換は Neutral、補正は 0 EV です。
+
+```powershell
+$viewer = "target/release/scene-viewer.exe"
+$route = "examples/renderer-scenes/assets/namaqualand/walk.json"
+$recipe = "$task/neutral-auto.json"
+$exposures = @{}
+'{"curve":"neutral","compensation_ev":0}' | Set-Content -Encoding utf8NoBOM $recipe
+foreach ($api in "vulkan","d3d12") {
+    $report = "$task/exposure-$api.json"
+    & $viewer --api $api "$task/package" rock --display-route $route 30 forward $recipe $report
+    if ($LASTEXITCODE) { throw "Exposure capture failed ($api)" }
+    $frames = Get-Content -Raw $report | ConvertFrom-Json
+    if ($frames.Count -ne 900 -or $null -in $frames.base_ev) { throw "Incomplete exposure data" }
+    $exposures[$api] = $frames.base_ev
+    $frames | Measure-Object -Property base_ev -Minimum -Maximum
+}
+0..899 | ForEach-Object {
+    [Math]::Abs($exposures.vulkan[$_] - $exposures.d3d12[$_])
+} | Measure-Object -Maximum
+```
+
+JSON には `frame`、露出の `base_ev`、Graph の GPU 時間 `graph_gpu_ms` が入ります。露出の読み戻しを省いた時間を測る場合は [測光と撮影の設定](../../../docs/development/renderer-examples.md#camera-display)の `--timing-route` を使い、出力先を分けます。[実機での測定値](../../../docs/verification/renderer.md#camera-display)
 
 ### Windows 配布版
 

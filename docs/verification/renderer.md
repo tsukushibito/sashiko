@@ -227,7 +227,7 @@ Namaqualand の視点 A（1920×1080）では自動露出が +2.4297 EV、線形
 
 Vulkan と D3D12 の実機テストは一様な発光面を使い、18% グレー、明暗両方向の速度、固定と解除、補正、カメラカット、暗転の履歴保持、上下限、HUD の色を確認した。Chrome WebGPU（NVIDIA Ampere）では同じ WGSL の測光・順応・表示パスを実行した。7 色×7 段の HDR 入力に対する AgX の出力を Blender 4.5 設定の OpenColorIO 2.4.2 と照合し、8-bit sRGB の最大誤差は 0.086 階調だった。
 
-30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[30 秒の歩行動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/camera-auto-walk.mp4)・[時系列・49 色の OCIO 照合値・再検証スクリプト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/camera-display-evidence.zip)
+30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[歩行経路から露出レポートを生成する手順](../../examples/renderer-scenes/docs/namaqualand.md#display-route)
 
 RTX 3060（610.88）で、Neutral と撮影経路を共通にして測光の有無だけを切り替えた。表は歩行経路の 90 姿勢（3 Hz）、先頭 5 サンプルを除いた Graph 全体の GPU 時間（中央値 / p95、ms）。両条件とも画面コピーを含み、露出値の読み戻しは無効。各条件 1 周のため、中央値の小差には周回間のばらつきが含まれる。
 

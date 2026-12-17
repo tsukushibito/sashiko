@@ -83,9 +83,11 @@ cargo run --locked -p sashiko-renderer-core --no-default-features --features d3d
 `windowed`をVulkan専用、D3D12専用、両対応でビルドする例です。
 `--target-dir`で各構成の出力を個別に保持します。
 
+[課題の出力先](workflow.md#task-outputs)で `$mainCheckout` と `$taskRun` を設定します。
+
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$isolated = Join-Path $main "target/isolated/sashiko-xxxxx"
+$issue = Split-Path -Leaf $taskRun
+$isolated = Join-Path $mainCheckout "target/isolated/$issue"
 cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,presentation --example windowed --target-dir "$isolated/dist-vulkan"
 cargo build --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,presentation --example windowed --target-dir "$isolated/dist-d3d12"
 cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation --example windowed --target-dir "$isolated/dist-dual"

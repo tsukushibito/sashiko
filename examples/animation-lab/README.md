@@ -28,7 +28,7 @@ cargo sashiko --project examples/animation-lab run -- --warp --clip 1
 `--clip 1` から `--clip 3` で動作を指定します。`--frame 97` は先頭を 0 とする 97 tick 目で停止します。撮影するときは `desktop` に代えて `capture` を有効にします。次の例は接触時の PNG 1 枚と、四足型の 1 周分を別々に保存します。連番は描画速度にかかわらず毎秒 60 枚分です。既存ファイルや既存の連番ディレクトリは上書きしません。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "animation-lab"
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 cargo run --locked --release -p animation-lab --features capture -- --warp --frame 97 --shot "$run/contact.png"
 cargo run --locked --release -p animation-lab --features capture -- --clip 2 --sequence "$run/walk"

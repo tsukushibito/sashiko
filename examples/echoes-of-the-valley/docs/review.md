@@ -37,10 +37,10 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 #### Windows で開く
 
-[ソースから起動する](play.md#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../pipeline/install-review.ps1) から実行してください。
+[ソースから起動する](play.md#ソースから起動する)と同じ環境で、地表のアトラスと仮想ページを含むゲーム素材を作ります。素材が準備済みなら [インストール](../pipeline/install-review.ps1) から実行してください。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "valley"
 python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
 cargo sashiko --project examples/echoes-of-the-valley cook --output $run
 & ./examples/echoes-of-the-valley/pipeline/install-review.ps1 $run

@@ -1,6 +1,6 @@
 # 制作ツールの個別操作
 
-プロジェクトの素材作成と起動は [cargo sashiko](../guides/projects.md) にまとめています。以下は個別の素材を編集・検査する操作と、ゲームへの組み込み方です。
+プロジェクトの素材作成と起動は [cargo sashiko](../guides/projects.md) にまとめています。以下は個別の素材を編集・検査する操作と、ゲームへの組み込み方です。先に [作業場所](workflow.md#task-outputs)の `$taskRun` を設定してください。
 
 <a id="vegetation"></a>
 
@@ -13,7 +13,7 @@
 配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC と Git LFS を準備し、次の例をリポジトリ直下で実行します。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "valley"
 git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/canvas-shaders/**"
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
@@ -43,7 +43,7 @@ cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- 
 「草花」でイネ科、シダ、ササ、黄花、青花を選びます。最初は「単株」で葉の付き方を調べ、「群落」で重なりを確認します。草の密度を変えるには株の広がりとワールドでの配置間隔を調整します。株の中の葉や茎の数は `shoots` で変えられます。「風揺れ」を止めると、同じ姿勢で「骨格」「ワイヤ」「法線」と LOD を見比べられます。シダとササでは「影形状」も選べます。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
+$run = Join-Path $taskRun "valley"
 cargo build --release --locked -p sashiko-vegetation-studio --features capture
 $veg = "target/release/vegetation.exe"
 & $veg edit --preset fern --height 0.65 --patch --out "$run/design"
@@ -101,7 +101,7 @@ $veg = "target/release/vegetation.exe"
 - `generate` は全段階を収めた `model.tree` のほかに、 `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
 - `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
-- `valley --out <ディレクトリ>` は[「残響の谷」](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。生成器第 6 版は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。旧版と混ぜずにカタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
+- `valley --out <ディレクトリ>` は[「残響の谷」](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。[生成器](../../crates/sashiko-vegetation/src/tree.rs)は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。カタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
 
@@ -153,11 +153,10 @@ let patch = build_asset(&plant)?;
 [機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/gameplay.md#game-audio)
 
 Python 3.11 と `tools/sashiko-audio-studio/requirements.txt` で指定した PyAV のバイナリを制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
-次の PowerShell 例はリポジトリ直下で実行し、`<Beads ID>` を作業中の課題番号に置き換える。
+リポジトリ直下から PowerShell で実行する。出力先には [課題の作業ディレクトリ](workflow.md#task-outputs)を使う。
 
 ```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$work = Join-Path $main 'task-runs/<Beads ID>'
+$work = $taskRun
 python -m pip install -r tools/sashiko-audio-studio/requirements.txt
 $demo = cargo sashiko --project examples/audio-demo cook --output "$work/audio-demo" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Audio preparation failed" }
@@ -179,7 +178,7 @@ Python 3.11 の仮想環境をメインチェックアウトの `.tools` に作�
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$work = Join-Path $main 'task-runs/<Beads ID>'
+$work = $taskRun
 $envDir = Join-Path $main '.tools/audio-production'
 py -3.11 -m venv $envDir
 $py = Join-Path $envDir 'Scripts/python.exe'
@@ -212,14 +211,14 @@ $py = Join-Path $envDir 'Scripts/python.exe'
 
 ### 「残響の谷」に反映して通しで聴く
 
-採用する音源だけを `sound/banks` にコピーして Git LFS で管理する。次の例では全曲を更新する。`prepare.py` の `--ui-only` は[ゲームの素材準備](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を済ませた `$run` に対して使う。初回は `--offline --ui-only` を省く。音声だけの録音に主人公の FBX、描画、出力デバイスは不要。
+採用する音源だけを `sound/banks` にコピーして Git LFS で管理する。次の例では全曲を更新する。`cook` で渡す `--ui-only` は[ゲームの素材準備](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を済ませた `$run` に対して使う。初回は `-- --offline --ui-only` を省く。音声だけの録音に主人公の FBX、描画、出力デバイスは不要。
 
 ```powershell
 $banks = 'examples/echoes-of-the-valley/sound/banks'
 Copy-Item "$work/audio/banks/*.zip" -Destination $banks
 & $py -B tools/sashiko-audio-studio/produce.py --work $work verify --banks $banks
-$run = $work
-python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only
+$run = Join-Path $taskRun "valley"
+cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/west.wav" --record "$work/route.json"
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/east.wav" --east-first
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/repeat.wav" --replay "$work/route.json"
@@ -251,9 +250,17 @@ cargo run --locked --release -p sashiko-asset-cook -- export --project examples/
 
 ### Tk と CLI
 
+最初に [検証用シーン](../../verification/hosts/scene-editor/fixture.json)を使い、エディタからシーンを読み出せることを確かめる。次の例は Windows 用。
+
 ```powershell
-cargo build --locked --release -p sashiko-audio-studio
-python -B tools/sashiko-editor/scene.py scene.json --inspector <ゲームの検査実行ファイル> gui --game <ゲームの実行ファイル>
+cargo build --locked --release -p sashiko-audio-studio -p scene-editor-fixture
+python -B tools/sashiko-editor/scene.py verification/hosts/scene-editor/fixture.json --inspector target/release/scene-editor-fixture.exe inspect
+```
+
+GUI を使うときは、自分のゲームのシーン JSON のパスを `$sceneFile`、そのシーンを編集できる検査用実行ファイルのパスを `$inspectorExe`、`--arena` で読み込めるゲーム本体のパスを `$gameExe` に設定する。
+
+```powershell
+python -B tools/sashiko-editor/scene.py $sceneFile --inspector $inspectorExe gui --game $gameExe
 ```
 
 既存のシーンエディタで **Audio** を押し、変換先のフォルダーを選ぶ。**Import** で素材を追加し、名前で検索する。
