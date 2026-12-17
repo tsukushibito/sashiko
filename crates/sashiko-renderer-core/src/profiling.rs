@@ -59,7 +59,12 @@ pub struct SubmissionMetrics {
 /// callers should separately measure all API attempts and their outcomes.
 #[derive(Clone, Copy, Debug)]
 pub struct PresentationMetrics {
-    #[cfg(all(feature = "frame-profiling", feature = "presentation", windows))]
+    #[cfg(all(
+        feature = "frame-profiling",
+        feature = "presentation",
+        windows,
+        sashiko_gpu_backend
+    ))]
     pub(crate) trace: Option<(usize, u64)>,
     pub cpu_acquire: Duration,
     /// Source planning and slot reservation, excluding native acquire.

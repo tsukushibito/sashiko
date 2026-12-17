@@ -19,7 +19,7 @@ TOOLS = MAIN / ".tools" / "tracy-0.14.1"
 ARCHIVE = "windows-0.14.1.zip"
 DIGEST = "f7499d74914aa3ba94a2c1ce72f36477d7b61d9d0f7c9790e05274c258c97fb5"
 EXES = ("tracy-capture.exe", "tracy-csvexport.exe")
-FEATURE = {"baseline": "capture", "frame": "frame-profiling", "tracy": "tracy"}
+FEATURE = {"baseline": "capture", "frame": "capture,frame-profiling", "tracy": "capture,tracy"}
 
 
 sys.path.insert(0, str(ROOT / "tools"))

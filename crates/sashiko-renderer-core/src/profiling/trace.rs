@@ -213,7 +213,7 @@ pub fn outcome(status: &'static str) {
 
 // A unique graph identity prevents late completions from a cancelled run
 // from matching a reused index in the next session.
-#[cfg(all(windows, feature = "presentation"))]
+#[cfg(all(windows, feature = "presentation", sashiko_gpu_backend))]
 pub(crate) fn tag() -> Option<(usize, u64)> {
     ACTIVE.with_borrow(|state| {
         let t = state.as_ref()?;
@@ -221,7 +221,7 @@ pub(crate) fn tag() -> Option<(usize, u64)> {
         t.presenting.then_some((index, t.draws[index].graph))
     })
 }
-#[cfg(all(windows, feature = "presentation"))]
+#[cfg(all(windows, feature = "presentation", sashiko_gpu_backend))]
 pub(crate) fn delivered(sample: PresentationMetrics) -> bool {
     let Some((index, id)) = sample.trace else {
         return false;

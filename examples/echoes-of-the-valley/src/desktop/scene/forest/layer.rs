@@ -258,7 +258,7 @@ impl Layer {
         drop(update);
         #[cfg(feature = "frame-profiling")]
         let _lod = sashiko::profiling::zone("forest_lod");
-        #[cfg(feature = "frame-profiling")]
+        #[cfg(all(feature = "frame-profiling", feature = "capture"))]
         let levels = self.survey.levels;
         version.forest.draw(
             v,
