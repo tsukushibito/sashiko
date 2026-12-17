@@ -628,21 +628,12 @@ impl D3D12Runtime {
         let index = if let Some(index) = inner.retry {
             index
         } else {
-            if inner.profiling
-                && inner.samples.len() + inner.slots.iter().filter(|s| s.pending).count()
-                    >= inner.config.max_frames
-            {
-                return Err(Error::capacity_with(
-                    "consume completed presentation timing samples",
-                    RuntimeCapacityError::new(
-                        RuntimeCapacityKind::TimingSamples,
-                        CapacityRecovery::ReleaseResults,
-                        None,
-                        None,
-                    ),
-                ));
-            }
-            let Some(index) = inner.slots.iter().position(|slot| !slot.pending) else {
+            let unread = if inner.profiling {
+                inner.samples.len()
+            } else {
+                0
+            };
+            let Some(index) = slots::recording_slot(&inner.slots, unread)? else {
                 #[cfg(feature = "frame-profiling")]
                 crate::profiling::trace::count("retry.present_slot", 1);
                 return Ok(PresentOutcome::NotReady);

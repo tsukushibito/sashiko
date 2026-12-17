@@ -441,6 +441,15 @@ fn d3d12_windowed_resize_cancel_pending_shutdown_and_frame_memory() {
         pump(&mut events, &mut host, &mut account);
         assert!(start.elapsed() < WAIT);
     }
+    // Before polling, a one-slot queue with this real submission is busy
+    // even if its GPU fence has already signaled. Nothing is readable yet.
+    let inner = presenter.inner.as_ref().unwrap();
+    let pending = inner.slots.iter().find(|slot| slot.pending).unwrap();
+    assert_eq!(
+        slots::recording_slot(std::slice::from_ref(pending), 0).unwrap(),
+        None
+    );
+    assert!(presenter.take_profile().is_none());
     presenter.set_profiling(false).unwrap();
     finish(&mut runtime, &mut presenter, profiled, extent, &mut pixels);
     let sample = presenter
@@ -448,6 +457,46 @@ fn d3d12_windowed_resize_cancel_pending_shutdown_and_frame_memory() {
         .expect("accepted sample survives disabling");
     assert!(matches!(sample.gpu, GpuTiming::Available { .. }));
     assert!(presenter.take_profile().is_none());
+
+    // Completed manual results still own their budget. Refuse a new recording
+    // before submission, then allow the very same image after consuming one.
+    presenter.set_profiling(true).unwrap();
+    let mut source = build(&mut runtime, &mut pool, extent, 1);
+    let limit = presenter.inner.as_ref().unwrap().slots.len();
+    let sequence = presenter.inner.as_ref().unwrap().sequence;
+    for completed in 0..=limit {
+        if completed == limit {
+            let error = runtime.present(&mut presenter, &source.image).unwrap_err();
+            let capacity = error.capacity().unwrap();
+            assert_eq!(capacity.resource, RuntimeCapacityKind::TimingSamples);
+            assert_eq!(capacity.recovery, CapacityRecovery::ReleaseResults);
+            assert_eq!(
+                presenter.inner.as_ref().unwrap().sequence,
+                sequence + limit as u64
+            );
+            assert!(presenter.take_profile().is_some());
+        }
+        let start = Instant::now();
+        while source.presented == completed {
+            present(&mut runtime, &mut presenter, &mut source);
+            pump(&mut events, &mut host, &mut account);
+            assert!(start.elapsed() < WAIT);
+        }
+        assert!(presenter.wait_idle(WAIT).unwrap());
+    }
+    finish(&mut runtime, &mut presenter, source, extent, &mut pixels);
+    assert_eq!(
+        presenter.inner.as_ref().unwrap().sequence,
+        sequence + limit as u64 + 1
+    );
+    for _ in 0..limit {
+        assert!(matches!(
+            presenter.take_profile().unwrap().gpu,
+            GpuTiming::Available { .. }
+        ));
+    }
+    assert!(presenter.take_profile().is_none());
+    presenter.set_profiling(false).unwrap();
 
     #[cfg(feature = "memory-profiling")]
     let shutdown_started = crate::measurement::Snapshot::now();

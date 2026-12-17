@@ -20,6 +20,29 @@ pub(super) struct Slot {
     timestamps: Option<TimestampQueries>,
     metrics: Option<(Instant, PresentationMetrics)>,
 }
+
+// A busy slot is released by polling, not by consuming samples. Only an
+// unread result can exhaust the shared timing budget while a slot is free.
+pub(super) fn recording_slot(slots: &[Slot], unread: usize) -> Result<Option<usize>, Error> {
+    let Some(index) = slots.iter().position(|slot| !slot.pending) else {
+        return Ok(None);
+    };
+    if unread != 0
+        && unread + slots.iter().filter(|slot| slot.metrics.is_some()).count() >= slots.len()
+    {
+        return Err(Error::capacity_with(
+            "consume completed presentation timing samples",
+            RuntimeCapacityError::new(
+                RuntimeCapacityKind::TimingSamples,
+                CapacityRecovery::ReleaseResults,
+                None,
+                None,
+            ),
+        ));
+    }
+    Ok(Some(index))
+}
+
 impl Slot {
     pub(super) fn new(owner: &DeviceOwner) -> Result<Self, Error> {
         let allocator: NativeObject<ID3D12CommandAllocator> =

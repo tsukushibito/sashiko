@@ -2349,7 +2349,10 @@ VulkanのTOP_OF_PIPE／BOTTOM_OF_PIPEとはnativeのmarker意味が異なるた�
 Graph結果の`metrics()`はprepare／record／submit／退役のCPU時間とGraph GPU区間を返す。
 Presenterは独立した`set_profiling`と`take_profile`を持ち、表示用GPU区間と
 acquire／source準備／record／submit／present／退役のCPU区間を返す。
-pending＋未消費sampleは`max_frames`内に制限し、満杯ならacquire前に容量不足を返す。
+全提示枠が使用中なら、計測の有無によらず `NotReady` を返し、poll 後に同じ画像で再試行する。
+空き枠があるときも、計測中の送信と未消費の完了結果の合計を `max_frames` 以内に保つ。
+未消費の結果で次の計測枠を確保できない場合だけ、acquire 前に `TimingSamples / ReleaseResults` を返す。
+`take_profile` で結果を返却してから再試行する。計測を切り替えても送信済みの枠とその計測の寿命は変わらない。
 GPU submit済みのsampleは表示要求が拒否されても回収し、sample数を表示成功数と同一視しない。
 失敗pollの反復費用と明示waitのblock時間はsampleの退役時間へ含めず、利用側のpoll全体・待機時間として測る。
 一度も有効にしなければ専用queryを作らずphase timerも呼ばない。
