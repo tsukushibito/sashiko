@@ -408,6 +408,33 @@ impl Batch {
         }
     }
 
+    /// Replace the direct instance counts after resolving the exact material
+    /// variant, page, inline constants and any lightmap vertex stream.
+    pub(super) fn use_indirect(
+        &mut self,
+        args: &[IndexedIndirectArgs],
+        world: &ManagedRasterProgram,
+        model: Option<&ManagedRasterProgram>,
+    ) {
+        debug_assert_eq!(self.commands.len(), args.len());
+        for (command, &args) in self.commands.iter_mut().zip(args) {
+            let (draw, program) = match command {
+                Command::Indexed(draw) => (*draw, world.clone()),
+                Command::Instanced(draw) => (*draw, model.expect("model program").clone()),
+                Command::Surface { draw, program } => (*draw, program.clone()),
+                _ => unreachable!("camera visibility applies to direct inputs"),
+            };
+            *command = Command::SurfaceIndirect {
+                args: draw
+                    .secondary_vertices
+                    .map_or(args, |v| args.with_secondary_vertices(v)),
+                bindings: draw.bindings.expect("PBR camera bindings"),
+                program,
+                params: draw.parameters,
+            };
+        }
+    }
+
     pub(super) fn draw(
         &self,
         pass: &mut RasterPass<'_, '_>,

@@ -108,6 +108,12 @@ impl<'a> SceneAssets<'a> {
         self.streaming_slots = count;
     }
 
+    pub(crate) fn instance_count(&self, count: usize) -> PipelineResult<usize> {
+        count
+            .checked_add(self.instances)
+            .ok_or_else(|| "instance count overflow".into())
+    }
+
     pub(crate) fn reserve_poses(&self, preparation: &mut Preparation) -> Result<(), GraphError> {
         self.meshes.reserve_poses(
             preparation,
@@ -465,13 +471,8 @@ impl RendererSetup {
                 .checked_add(self.additional_objects)
                 .ok_or("scene capacity overflow")
         };
-        let instances = |count: usize| {
-            room(
-                count
-                    .checked_add(assets.instances)
-                    .ok_or("instance count overflow")?,
-            )
-        };
+        let instances =
+            |count: usize| -> PipelineResult<usize> { Ok(room(assets.instance_count(count)?)?) };
         let max_transforms = instances(pbr_objects.min(assets.draws))?;
         let max_visibility_groups = if assets.repeated {
             // Count the original draws (including independent charts and
@@ -691,9 +692,12 @@ impl<'a> PreparedSetup<'a> {
         if desc.mip_levels != 1 || desc.array_layers != 1 {
             return Err("image readback requires one mip and one layer".into());
         }
+        self.reserve_readback_bytes(name, transfer_footprint(desc)?)
+    }
+    pub(crate) fn reserve_readback_bytes(&mut self, name: &str, bytes: u64) -> PipelineResult<()> {
         let total = self
             .readback
-            .checked_add(transfer_footprint(desc)?)
+            .checked_add(bytes)
             .ok_or("readback size overflow")?;
         self.preparation.add_graph_requirements(GraphRequirements {
             accesses: 1,

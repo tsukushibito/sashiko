@@ -46,6 +46,7 @@ $run = $live.run
 ```
 
 - `profile run valley-tour` は通常の谷、`valley-visibility` は同じ経路の [Visibility Buffer](../design/materials.md#visibility-buffer)、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。VSync を切るときは両方に `--no-vsync` を指定する。
+- Forward+ の[二段階 Hi-Z 判定](../design/rendergraph.md#two-pass-occlusion)だけを止めるには、通常の谷では `valley-no-occlusion`、森林では `forest-no-occlusion` を使う。比較結果ではプリセットと起動引数の差を確認する。深度プリパスはどちらでも有効。GPU 時間には `occlusion_*` と `scene_depth_recovered` の費用も含める。
 - `--cpu system`（既定）、`--cpu high-qos`、`--cpu cpu-sets` は[ゲームの主スレッド設定](../design/game-engine.md#frame-thread)。ゲームの `--tour --frame-thread 値` へ渡す。`--cpu performance-cores` はプロセス全体を高速コアに固定して HighQoS を指定する比較実験。ゲーム内の CPU Sets とは範囲が違う。
 - 谷の描画準備は `--render-threads auto` または主スレッドを含む正の整数で比較できる。`render_threads` に要求値と適用したチームの上限人数を保存し、指定時にゲームからの報告がなければ収録を失敗にする。自動設定では入力が 4,096 個未満のビューを主スレッドで判定する。`scene_objects` と `jobs.published_total` の増分で実行状況を確認できる。`render_preparation_ms` は warmup 後、同じフレームの `scene`、`graph_build`、`compile` がそろった分だけを合計してから集計する。主スレッドの合流待ちを含み、内部のジョブ時間は重ねて足さない。`cpu_time_ms_per_frame.process` はプロセス全体で消費した CPU 時間である。
 - `--frames 960 --warmup 120` なら 1 始まりの 121～960 枚を集計する。`--repeat 3` は個別の出力先を `runs` に返す。`--output` は新規ディレクトリを指定する。`--exe` を省くとモードに応じて release ビルドを作成する。指定した EXE は SHA-256 を記録するが、収録時の Git リビジョンだけではビルド元を保証できない。

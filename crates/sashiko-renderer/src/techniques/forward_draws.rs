@@ -20,6 +20,7 @@ impl ForwardCommand {
 }
 
 /// Prepared graph operands, borrowed only during recipe declaration.
+#[derive(Clone, Copy)]
 pub(crate) struct CharacterDraw {
     pub(crate) geometry: pbr::IndexedDraw,
     pub(crate) transform: u32,

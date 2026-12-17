@@ -3,11 +3,13 @@
 use super::{Frame, ImageDesc, PipelineResult};
 use crate::{
     pipeline::PreparedSetup,
-    quality::{QualityCapture, TemporalPlanes},
+    quality::{OcclusionCounts, QualityCapture, TemporalPlanes},
 };
 use sashiko_renderer_core::{graph::PassHandle, runtime::FrameCompletion};
 
 const COUNT: usize = 13;
+const VISIBILITY: &str = "QA camera visibility";
+const RESULT: usize = crate::passes::pbr::occlusion::RESULT;
 const NAMES: [&str; COUNT] = [
     "QA scene",
     "QA motion",
@@ -48,6 +50,7 @@ fn layout([w, h]: [u32; 2], [ow, oh]: [u32; 2], resolution: u32) -> [ImageDesc; 
 
 pub(in crate::frame) fn reserve(
     plan: &mut PreparedSetup<'_>,
+    occlusion: bool,
     scene: [u32; 2],
     display: [u32; 2],
     resolution: u32,
@@ -56,17 +59,23 @@ pub(in crate::frame) fn reserve(
     for (name, image) in NAMES.into_iter().zip(layout(scene, max, resolution)) {
         plan.reserve_readback(name, image)?;
     }
+    if occlusion {
+        let bytes = (plan.scene_limits().max_draws * RESULT) as u64;
+        plan.reserve_readback_bytes(VISIBILITY, bytes.next_multiple_of(512))?;
+    }
     Ok(())
 }
 
 #[derive(Clone, Copy)]
 struct Metadata {
+    occlusion: Option<OcclusionCounts>,
     temporal: TemporalPlanes,
     reused: [bool; 4],
     resolution: u32,
 }
 
 pub(super) struct Pending {
+    visibility: Option<PassHandle>,
     passes: [Option<PassHandle>; COUNT],
     meta: Metadata,
 }
@@ -86,6 +95,7 @@ impl Pending {
         let [identity, sun] = output.scene.quality.ok_or("missing QA color attachments")?;
         let [a, b, c, d] = output.scene.shadows.ok_or("missing cascades")?;
         let reused = output.reused_shadows().unwrap_or_default();
+        let visibility = output.occlusion_capture;
         let g = frame.graph();
         let resolution = g.image_desc(a)?.width;
         let mut passes = [None; COUNT];
@@ -111,7 +121,11 @@ impl Pending {
         }
         Ok(Self {
             passes,
+            visibility: visibility
+                .map(|(buffer, n)| g.readback_buffer(VISIBILITY, buffer, 0, (n * RESULT) as u64))
+                .transpose()?,
             meta: Metadata {
+                occlusion: None,
                 temporal,
                 reused,
                 resolution,
@@ -134,6 +148,16 @@ impl Buffers {
             ready: None,
             resolution,
         }
+    }
+    // Use the same scratch for counts and then the scene-plane readback.
+    pub(super) fn reserve_visibility(&mut self, draws: usize) -> PipelineResult<()> {
+        let bytes = draws.checked_mul(RESULT).ok_or("QA visibility overflow")?;
+        let buf = &mut self.data[0];
+        if bytes > buf.len() {
+            buf.try_reserve_exact(bytes - buf.len())?;
+            buf.resize(bytes, 0);
+        }
+        Ok(())
     }
     pub(super) fn reserve(&mut self, size: [u32; 2]) -> PipelineResult<()> {
         for (i, (buf, d)) in self
@@ -160,9 +184,26 @@ impl Buffers {
     }
     pub(super) fn retire(
         &mut self,
-        pending: Pending,
+        mut pending: Pending,
         result: &mut FrameCompletion,
     ) -> PipelineResult<()> {
+        if let Some(pass) = pending.visibility {
+            let n = result.readback_len(pass)?;
+            let data = self.data[0]
+                .get_mut(..n)
+                .ok_or("QA visibility exceeds preparation")?;
+            result.readback_into(pass, data)?;
+            let mut counts = OcclusionCounts::default();
+            for record in data.as_chunks::<RESULT>().0 {
+                match record[0] {
+                    0 => counts.hidden += 1,
+                    1 => counts.early += 1,
+                    2 => counts.recovered += 1,
+                    _ => return Err("unknown camera visibility decision".into()),
+                }
+            }
+            pending.meta.occlusion = Some(counts);
+        }
         for ((slot, used), pass) in self.data.iter_mut().zip(&mut self.used).zip(pending.passes) {
             *used = 0;
             if let Some(handle) = pass {
@@ -179,12 +220,14 @@ impl Buffers {
     }
     pub(super) fn take(&mut self) -> Option<QualityCapture<'_>> {
         let Metadata {
+            occlusion,
             temporal: t,
             reused,
             resolution,
         } = self.ready.take()?;
         let bytes = |i: usize| &self.data[i][..self.used[i]];
         Some(QualityCapture {
+            occlusion,
             view_projection: t.view.clip_from_world(),
             eye: t.view.eye(),
             pre_exposure: t.view.pre_exposure,

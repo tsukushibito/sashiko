@@ -208,6 +208,9 @@ pub struct Run {
     /// View override for hosts with cooked material LODs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material_lod: Option<String>,
+    /// Camera occlusion override for hosts supporting a two-pass prepass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occlusion: Option<String>,
     pub machine: Value,
 }
 

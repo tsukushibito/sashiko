@@ -1,6 +1,7 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
 pub(super) mod compiled;
 pub(super) mod coverage;
+pub(crate) mod occlusion;
 pub(crate) mod visibility;
 use crate::shader_assets::{RasterStageCache, ShaderFormat};
 use sashiko_renderer_core::{
@@ -26,6 +27,7 @@ pub struct PbrShaderAssets {
     pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
     pub(crate) world: bool,
+    pub(crate) two_pass_occlusion: bool,
 }
 
 struct Library {

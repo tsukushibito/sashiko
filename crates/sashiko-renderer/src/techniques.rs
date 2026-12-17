@@ -91,6 +91,7 @@ pub enum SunShadows<'a> {
 }
 
 pub struct PbrDrawInput<'a> {
+    pub(crate) occlusion: Option<crate::pipeline::occlusion::Frame<'a>>,
     pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
@@ -201,6 +202,7 @@ impl<'a> PbrDrawInput<'a> {
             casters,
             rect_target: None,
             transforms: &[],
+            occlusion: None,
             forward_draws: None,
             fog: None,
             world: None,

@@ -20,6 +20,7 @@ quick = "qa/quick.toml"
 tape = "qa/tape.toml"
 
 [qa.scenarios]
+occlusion = "qa/occlusion.toml"
 play = "qa/play.toml"
 step = "qa/step.toml"
 
@@ -33,9 +34,11 @@ tracy = ["capture", "frame-profiling", "tracy"]
 
 [profile.presets]
 valley-tour = "profile/valley-tour.toml"
+valley-no-occlusion = "profile/valley-no-occlusion.toml"
 valley-visibility = "profile/valley-visibility.toml"
 valley-visibility-full = "profile/valley-visibility-full.toml"
 forest-flight = "profile/forest-flight.toml"
+forest-no-occlusion = "profile/forest-no-occlusion.toml"
 
 [package]
 script = "pipeline/package.py"

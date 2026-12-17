@@ -120,6 +120,9 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
                 exposure: a.pre_exposure,
                 reused: a.reused,
                 state: json!({
+                    "occlusion": a.occlusion.map(|c| json!({
+                        "early":c.early,"recovered":c.recovered,"hidden":c.hidden,
+                    })),
                     "published":s.view.published_ready(game,&s.menu),"high":s.menu.settings.high,
                     "player":[game.player.x(),game.player.y(),game.player.z()],"retries":retries,
                     "forward":[game.view.forward.x(),game.view.forward.y(),game.view.forward.z()],
@@ -250,6 +253,15 @@ impl Driver {
         }
         Ok(technique)
     }
+    pub(super) fn occlusion(&self) -> Result<bool> {
+        let forward_plus = self.technique()? == super::Technique::ForwardPlus;
+        match self.run.occlusion.as_deref() {
+            None => Ok(forward_plus),
+            Some("two-pass") if forward_plus => Ok(true),
+            Some("off") => Ok(false),
+            _ => Err("two-pass occlusion requires Forward+".into()),
+        }
+    }
     pub(super) fn material_lod(&self) -> Result<sashiko_renderer::model::MaterialLodMode> {
         Ok(self
             .run
@@ -308,6 +320,7 @@ impl Driver {
         run.machine["settings"] = json!({
             "post": "balanced", "cascades": 4, "fov": VERTICAL_FOV,
             "technique": self.technique()?.as_str(),
+            "occlusion": if self.occlusion()? { "two-pass" } else { "off" },
             "material_lod": self.material_lod()?.as_str(),
             "tick_hz": 60, "display_clock": "tick"
         });

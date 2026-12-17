@@ -276,6 +276,13 @@ impl Renderer {
     ) -> PipelineResult<()> {
         self.drawing.prepare_scene_jobs(jobs, min_objects)
     }
+    // Small scenes commonly load their first models after showing the UI.
+    // Reserve instance operands here; geometry sizes are known at model load.
+    fn additional_objects(assets: &SceneAssets<'_>) -> usize {
+        16usize
+            .saturating_sub(assets.draws)
+            .max(assets.streaming_slots)
+    }
     fn prepare<'a>(
         camera: CameraView,
         mut config: StandardConfig,
@@ -331,11 +338,7 @@ impl Renderer {
         group.output = None;
         let mut setup = RendererSetup::new(group);
         setup.frames_in_flight = frames_in_flight;
-        // Small scenes commonly load the first models after showing their UI.
-        // Reserve instance operands here; geometry sizes are known at model load.
-        setup.additional_objects = 16usize
-            .saturating_sub(assets.draws)
-            .max(assets.streaming_slots);
+        setup.additional_objects = Self::additional_objects(&assets);
         let mut plan = setup.prepare(assets)?;
         let [w, h] = camera.extent;
         let target = ImageDesc::rgba8(w, h);
@@ -469,6 +472,7 @@ impl Renderer {
                 if config.shader_assets.quality_capture {
                     window::quality::reserve(
                         &mut plan,
+                        config.two_pass_occlusion,
                         [depth.width, depth.height],
                         camera.extent,
                         config

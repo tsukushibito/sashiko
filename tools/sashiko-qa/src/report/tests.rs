@@ -9,9 +9,13 @@ impl Drop for Temp {
 }
 
 fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
-    fixture_lod(None, mutator)
+    fixture_options(None, None, mutator)
 }
-fn fixture_lod(material_lod: Option<String>, mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
+fn fixture_options(
+    material_lod: Option<String>,
+    occlusion: Option<String>,
+    mutator: impl FnOnce(&mut [Vec<u8>]),
+) -> Result<Temp> {
     let path = std::env::temp_dir().join(format!("qa-report-{}", pipe::id()?));
     fs::create_dir(&path)?;
     let dir = Temp(path);
@@ -19,6 +23,7 @@ fn fixture_lod(material_lod: Option<String>, mutator: impl FnOnce(&mut [Vec<u8>]
         api: "test".into(),
         technique: None,
         material_lod,
+        occlusion,
         session: "test".into(),
         build: "build".into(),
         machine: Value::Null,
@@ -127,12 +132,24 @@ fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<(
 #[test]
 fn replay_with_different_material_selection_is_not_a_like_for_like_pass() -> Result<()> {
     let a = fixture(|_| {})?;
-    let b = fixture_lod(Some("full".into()), |_| {})?;
+    let b = fixture_options(Some("full".into()), None, |_| {})?;
     let report = compare(&a.0, &b.0, None)?;
     assert_eq!(report["changed_evidence"], 0);
     assert_eq!(report["same_material_lod"], false);
     assert_eq!(report["verdict"], "REVIEW");
     assert_eq!(compare(&b.0, &b.0, None)?["same_material_lod"], true);
+    Ok(())
+}
+
+#[test]
+fn identical_pixels_with_different_occlusion_modes_require_review() -> Result<()> {
+    let a = fixture_options(None, Some("off".into()), |_| {})?;
+    let b = fixture_options(None, Some("two-pass".into()), |_| {})?;
+    let report = compare(&a.0, &b.0, None)?;
+    assert_eq!(report["changed_evidence"], 0);
+    assert_eq!(report["same_occlusion"], false);
+    assert_eq!(report["verdict"], "REVIEW");
+    assert_eq!(compare(&b.0, &b.0, None)?["same_occlusion"], true);
     Ok(())
 }
 

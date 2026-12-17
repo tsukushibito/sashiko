@@ -19,6 +19,7 @@ use std::{fs, io::BufWriter};
 #[derive(Default)]
 pub(crate) struct Options {
     pub technique: sashiko_renderer::techniques::Technique,
+    pub no_occlusion: bool,
     pub vulkan: bool,
     pub froxel: Option<sashiko_renderer::passes::froxel::FroxelSettings>,
     pub clear_sky: bool,
@@ -453,6 +454,7 @@ impl Viewer {
         let studio = mode == ViewerMode::Studio;
         let Options {
             technique,
+            no_occlusion,
             vulkan,
             froxel,
             clear_sky,
@@ -540,6 +542,7 @@ impl Viewer {
             output,
             sashiko_renderer::pipeline::StandardConfig {
                 technique,
+                two_pass_occlusion: technique == Technique::ForwardPlus && !no_occlusion,
                 ..sashiko_renderer::pipeline::StandardConfig::new(output.extent)
             },
             &super::resolution::Settings {

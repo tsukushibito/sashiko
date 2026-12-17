@@ -140,6 +140,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             technique,
             shader_assets: shaders.clone(),
             depth_prepass: technique != Technique::Forward,
+            two_pass_occlusion: technique == Technique::ForwardPlus,
             batch_instances: true,
             front_to_back: true,
             shadow_front_to_back: true,

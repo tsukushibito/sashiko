@@ -25,6 +25,7 @@ pub fn add_scene_passes(
         has_transparency,
         None,
         true,
+        None,
         None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         opaque_draws,
         transparent_draws,
@@ -49,6 +50,7 @@ pub(super) fn add_forward_passes(
     has_transparency: bool,
     visibility: Option<super::visibility::Frame<'_>>,
     has_overlays: bool,
+    primed_depth: Option<ImageHandle>,
     prepass: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
@@ -62,10 +64,13 @@ pub(super) fn add_forward_passes(
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
     let color_desc = ImageDesc::rgba16_float(width, height);
     let hdr = graph.image("hdr", color_desc)?;
-    let depth = graph.image(
-        "depth",
-        ImageDesc::depth32(width, height).with_sample_count(samples),
-    )?;
+    let depth = match primed_depth {
+        Some(depth) => depth,
+        None => graph.image(
+            "depth",
+            ImageDesc::depth32(width, height).with_sample_count(samples),
+        )?,
+    };
     let depth_view = graph.image_view(depth, 0, 0)?;
     let hdr_view = graph.image_view(hdr, 0, 0)?;
     let (color_view, resolve) = if samples == SampleCount::X4 {
@@ -82,7 +87,15 @@ pub(super) fn add_forward_passes(
     let opaque_depth = Attachment {
         view: depth_view,
         load: if let Some(draw) = prepass {
-            crate::passes::pbr::add_depth_pass(graph, "scene_depth", depth_view, draw)?;
+            crate::passes::pbr::add_depth_pass(
+                graph,
+                "scene_depth",
+                depth_view,
+                LoadOp::Clear(1.),
+                draw,
+            )?;
+            LoadOp::Load
+        } else if primed_depth.is_some() {
             LoadOp::Load
         } else {
             LoadOp::Clear(1.)

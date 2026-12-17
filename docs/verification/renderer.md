@@ -3,6 +3,177 @@
 標準描画の拡張では [材質テンプレート](#material-shader-verification)、[実行時のシェーダー読込](#runtime-shader-verification)、[肌と眼球](#character-rendering-lab)を検証した。
 表示結果は [ポスト処理](#camera-post)、[VFX](#game-vfx)、[自動露出と AgX](#camera-display)を参照。
 
+<a id="two-pass-occlusion"></a>
+
+## 「残響の谷」の Forward+ と二段階 Hi-Z
+
+`sashiko-oe0c`。Windows、GeForce RTX 3060、610.88、1×、D3D12 と Vulkan。
+[標準カメラの判定](../design/rendergraph.md#two-pass-occlusion)を通常の深度プリパスと比較した。
+比較用の草への置き換えは使っていない。
+大岩の手前で対象の 52 %、通常の往復で約 4 % のインスタンスを省いた。
+通常ツアーでは GPU 時間が両 API で 1 % 未満増え、森林飛行では API により増減が分かれた。
+今回の測定では経路を通じて安定した高速化は確認できなかった。
+
+### 視錐台内の判定と画素差
+
+[谷の短縮検査](../../examples/echoes-of-the-valley/qa/quick.toml)の往復を各 100 フレーム再生した。
+初回は履歴を作るため、表は 2～100 枚目の延べインスタンス数。
+保留分の内訳は同じフレームに復帰した列と、最終的に除外した列の和になる。
+判定対象数は解像度による LOD の違いも含む。
+
+| 解像度 | API | 対象 | 先に描画 | 復帰 | 除外 | 除外率 |
+|---|---|---:|---:|---:|---:|---:|
+| 640×360 | 両 API それぞれ | 90,632 | 86,601 | 544 | 3,487 | 3.85 % |
+| 1920×1080 | D3D12 | 170,567 | 163,660 | 614 | 6,293 | 3.69 % |
+| 1920×1080 | Vulkan | 170,567 | 163,659 | 614 | 6,294 | 3.69 % |
+
+各組で同じ実行ファイル、アセット、シェーダー、操作列を使った。固定した 1 本の QA ホストで
+640×360 は全 100 枚、1920×1080 は帰路の 80～100 枚目を全画素比較した。欠測は 0。
+深度、物体 ID、動き、太陽光と影の各面は一致した。640×360 は全記録面が一致した。
+1080p の D3D12 は最終色が一致し、中間 HDR に延べ 3 画素、現在と前回の色履歴に各 2 画素の差があった。
+Vulkan の最終色は 92、93 枚目で計 26 / 43,545,600 画素が異なり、最大差は 8 bit の 1 段。
+別の同条件の組では計 3 画素、最大 1 段だった。固定ホストの比較で中間 HDR の差が出たのは
+D3D12 の 3 画素と Vulkan の 8 画素で、すべて `terrain/2/4` 上の FP16 の 1 段以内だった。
+無効同士の対照でも両 API で同じ区画の中間色に各 1 画素の差があり、履歴にも差が出た。
+この対照の最終色は一致した。有効・無効間の最終色の差の原因は特定していない。
+
+自動検査の失敗は 0。再投影の確認候補は 640×360 で 19 件、1080p で 7 件あり、
+各組の有効・無効で同じだった。[QA](../guides/visual-qa.md#camera-occlusion) で
+`quick --technique forward-plus --occlusion two-pass` から、同じ実行ファイルを
+`--exe` で固定し、`replay` に `--from 1 --frames 100` または
+`--from 80 --frames 21 --extent 1920,1080`、`--limit-mib 6144` を指定する。
+`--occlusion off` と `--occlusion two-pass` を別の出力先に再生して `compare` する。
+件数は両解像度とも `samples.ndjson` の `info.state.occlusion` を合計した。
+
+### 大岩の裏から横へ移動する場面
+
+[大岩の経路](../../examples/echoes-of-the-valley/qa/occlusion.toml)を 640×360 で再生した。
+両 API の 30、31 枚目の件数は一致した。30 枚目は大岩が視界の大半を占めている。
+31 枚目はカメラの履歴を保って左へ 3.5 m 移動し、新たに見える物体をそのフレームで描いた。
+
+| フレーム | 対象 | 先に描画 | 復帰 | 除外 | 除外率 |
+|---|---:|---:|---:|---:|---:|
+| 30 | 550 | 263 | 1 | 286 | 52.00 % |
+| 31 | 568 | 281 | 248 | 39 | 6.87 % |
+
+20、36 枚目のカメラカットで判定を休み、次のフレームで再開した。
+同じ API の有効・無効で、保存した 19～40 枚目の 22 枚は全記録面が一致した。
+40 枚の自動検査の失敗は 0、確認候補はそれぞれ同じ 11 件だった。
+[再現手順](../guides/visual-qa.md#camera-occlusion)
+
+### 通常の描画時間
+
+1920×1080、release、フレーム計測、垂直同期待ちなし。通常ツアーは `valley-no-occlusion` と
+`valley-tour`、広域の森林は `forest-no-occlusion` と `forest-flight` を使った。
+各 API 内で実行ファイルと入力のハッシュを照合し、`profile compare` でプリセット名と
+`--no-occlusion` だけが異なることを確認した。どちらも先頭 120 枚を除いた。
+単位は ms。各回の中央値と 95 パーセンタイルを設定ごとに算術平均した。
+CPU は描画準備の `render_preparation_ms`、GPU は提示を含まない `gpu_ms`。
+
+| 経路 | API | GPU 中央値 無効 → 有効 | GPU 差 | GPU p95 無効 → 有効 | CPU 中央値 無効 → 有効 |
+|---|---|---:|---:|---:|---:|
+| 通常ツアー | D3D12 | 11.951 → 12.043 | +0.092 | 12.317 → 12.400 | 3.137 → 3.448 |
+| 通常ツアー | Vulkan | 13.244 → 13.291 | +0.047 | 17.181 → 17.271 | 3.258 → 3.591 |
+| 森林飛行 | D3D12 | 6.742 → 6.863 | +0.121 | 7.580 → 7.683 | 1.827 → 1.975 |
+| 森林飛行 | Vulkan | 7.931 → 7.808 | −0.123 | 9.314 → 9.244 | 1.911 → 2.159 |
+
+通常ツアーで `occlusion_*` の合計と `scene_depth_recovered` は D3D12 で
+0.087、0.013 ms、Vulkan で 0.081、0.015 ms だった。判定対象を 64 件単位で分けて
+深度補完の間接命令も用意するので、結果が 0 インスタンスの命令も含めると、
+フレームの `draws` の中央値は両 API で 1,767.5 から 2,144 へ増えた。
+境界箱と間接命令の入力も加わり、`upload_bytes` の中央値は 1,366 から 1,488 KiB になった。
+各回で GPU、CPU とも対象全フレームの時間を集計でき、計測区間中のウィンドウは常にフォーカスを維持した。
+
+再現には [谷のゲーム資産](../guides/assets.md#残響の谷)を生成し、[森林負荷試験](../../examples/echoes-of-the-valley/docs/rendering.md#forest-trial)用の
+10 万 2,400 本の配置を `valley-forest` で追加する。以下の通常ツアーの例で API ごとに
+無効、有効、有効、無効の順を 2 巡する。森林飛行は上記のプリセットに置き換え、
+`--frames 960` で 1 巡する。出力先は毎回変える。
+
+```powershell
+$project = "examples/echoes-of-the-valley"
+cargo sashiko --project $project --json profile run valley-no-occlusion --assets $game --api d3d12 --mode frame --no-vsync --frames 480 --warmup 120 --output "$taskRun/off"
+cargo sashiko --project $project --json profile run valley-tour --assets $game --api d3d12 --mode frame --no-vsync --frames 480 --warmup 120 --output "$taskRun/on"
+cargo sashiko --project $project --json profile compare "$taskRun/off" "$taskRun/on"
+```
+
+別の収録で `valley-tour` と `forest-flight` の両方に `--memory --frames 480 --warmup 120`
+を指定した。両 API の各 360 枚、計 1,440 枚で、Rust ヒープ操作、VMA ホスト操作、
+描画資源・メモリ・記述子の作成と解放は各 0 件。既存のプール等のリセットは
+経路ごとに D3D12 で 1,440 回、Vulkan で 2,520 回。ドライバー内部は計測対象外。
+
+### 提示ごとに完了を待つ GPU 計測
+
+大岩付近の時間は[レビューの GPU 計測](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で調べる。
+画面を読み戻さず、画角 58°、1920×1080、`--froxel balanced` のまま、無効、有効、有効、無効の順に計測する。
+大岩の手前と左へ移動した位置を 240 枚ずつ維持し、それぞれの先頭 30 枚を除く。
+ゲームの QA とは解像度や近面の距離が異なるため、上の除外率をこの計測には当てはめない。
+
+表は各設定 2 回の中央値の平均、単位は ms。Hi-Z 列は `occlusion_*` の合計で、
+各フレーム内で縮約、判定、変換表の整列、描画引数の生成を足してから集計した。
+別々に求めた中央値を足しても全体の中央値にはならない。
+
+| 視点 | API | GPU 全体 無効 → 有効 | `scene_depth` 無効 → 有効 | `scene_opaque` 無効 → 有効 | Hi-Z | 深度補完 |
+|---|---|---:|---:|---:|---:|---:|
+| 大岩の手前 | D3D12 | 5.140 → 5.145 | 0.897 → 0.845 | 2.083 → 1.984 | 0.177 | 0.010 |
+| 大岩の手前 | Vulkan | 4.751 → 4.769 | 0.828 → 0.791 | 1.868 → 1.790 | 0.156 | 0.013 |
+| 左へ移動後 | D3D12 | 6.193 → 6.233 | 0.741 → 0.716 | 2.476 → 2.423 | 0.153 | 0.009 |
+| 左へ移動後 | Vulkan | 5.732 → 5.754 | 0.740 → 0.715 | 2.250 → 2.190 | 0.129 | 0.011 |
+
+大岩の手前でも深度と不透明色を描く時間の短縮を、判定と深度補完の費用が相殺した。
+無効にするときは以下に `--no-occlusion`、Vulkan は `--vulkan` を追加する。
+
+```powershell
+$shots = foreach ($i in 0..479) {
+    $x = if ($i -lt 240) {26.5} else {23.0}
+    $view = @{eye=@($x,2.65,152.6); yaw=0; pitch=[math]::Atan(-0.11); tick=(30+$i); fov_y=58; extent=@(1920,1080); terrain_only=$false}
+    @{viewpoint=$view; after=$false}
+}
+@{base="$game/world"; output="$taskRun/replay-view"; viewpoint=$shots[0].viewpoint; shots=$shots} |
+    ConvertTo-Json -Depth 8 -Compress | Set-Content "$taskRun/route.json" -Encoding utf8NoBOM
+cargo build --release --locked -p echoes-of-the-valley --features review --bin echoes-of-the-valley
+./target/release/echoes-of-the-valley.exe --assets $game --review-session "$taskRun/route.json" --froxel balanced --gpu-passes
+```
+
+林床は `--forest-tour --mute --frames 480 --no-vsync --gpu-passes` に、API に応じて
+`--vulkan` を追加した。無効、有効、有効、無効の順で、最初の 120 枚を除いた各 360 枚の
+GPU 中央値は D3D12 で 10.087、10.654、10.216、10.081 ms、Vulkan で
+10.389、10.511、10.501、10.370 ms だった。通常の提示間隔とは区別する。
+
+### 遮蔽物が動くときの実機試験
+
+[専用の GPU 試験](../../crates/sashiko-renderer/src/pipeline/occlusion/tests/gpu.rs)は
+同じ Graph 内で互いに向かい合う 2 ビューを記録し、129×93 の深度上でアルファマスクの
+遮蔽物を移動する。各ビューの 1,032 件の判定結果を照合し、
+64 件の処理単位と 1,024 件の変換ページをまたいで、隠れていた面の深度と色が移動したフレームで
+復帰することを確認した。反対側のカメラでは一貫して全数を残し、片方だけをカットしても
+他方の履歴を維持した。未投入の記録と空シーンも含む。
+D3D12 と Vulkan の通常・開発時検証付きの両構成で通過した。
+
+```powershell
+cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --lib pipeline::occlusion -- --ignored --test-threads=1
+```
+
+### 実ゲームと周辺の描画
+
+`capture,development-validation` の release で両 API とも次の 108 枚を完走した。
+24 枚目と 72 枚目でウィンドウを 960×540、1280×720 に変更し、内部解像度も
+D3D12 で 2 回、Vulkan で 3 回変化した。D3D12 のデバッグレイヤー、GPU 検証、終了時確認、
+Vulkan のコア検証と同期検証で警告・エラーは 0 件。検証中の時間は上の速度比較には含めていない。
+
+```powershell
+cargo build --locked --release -p echoes-of-the-valley --bin echoes-of-the-valley --features capture,development-validation
+./target/release/echoes-of-the-valley.exe --assets $game --user "$taskRun/resize-d3d12" --tour --mute --stride 2 --frames 108 --no-vsync --check-resize --target-gpu-ms 8 --render-scale 83
+```
+
+Vulkan では `--vulkan` を追加し、`--user` の出力先を変える。通常構成でも
+`--tour --mute --stride 1 --frames 40 --no-vsync --gpu-passes` に
+`--no-depth-prepass` を付けて遮蔽判定が省かれること、別の実行で `--world hiz` を
+付けて草の処理とカメラの二段階判定が共存することを確認した。
+
+両 API の通常・開発時検証付き構成で、合成材質とモーション、キャラクター、圧縮ライトマップ、
+マップのサンプリング、材質の常駐と混在描画の実機試験も通過した。ライトマップの圧縮・展開の比較で
+Forward+ の線形 HDR の最大差は両 API とも 0 だった。
+
 ## 合成材質の評価
 
 `sashiko-xs7n.4`。RTX 3060、610.88、64×32、RGBA16F、D32、1×。

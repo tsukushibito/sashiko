@@ -1,0 +1,40 @@
+# Move in behind a boulder, then step sideways without resetting history.
+game = "valley"
+route = "play"
+extent = [640, 360]
+warmup = 8
+frames = 32
+save = [[19, 40]]
+around = 0
+save_events = false
+limit_mib = 1536
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = true }
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = false }
+
+[[actions]]
+kind = "camera"
+tick = 20
+pose = { eye = [26.5, 2.65, 154.5], forward = [0.0, -0.11, -1.0], cut = true }
+
+[[actions]]
+kind = "camera"
+tick = 24
+pose = { eye = [26.5, 2.65, 152.6], forward = [0.0, -0.11, -1.0], cut = false }
+
+[[actions]]
+kind = "camera"
+tick = 31
+pose = { eye = [23.0, 2.65, 152.6], forward = [0.0, -0.11, -1.0], cut = false }
+
+[[actions]]
+kind = "camera"
+tick = 36
+pose = { eye = [26.5, 2.65, 152.6], forward = [0.0, -0.11, -1.0], cut = true }

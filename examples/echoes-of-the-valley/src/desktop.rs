@@ -791,6 +791,7 @@ pub fn run() -> Result<()> {
         )?)?;
         let options = review::Options {
             technique,
+            no_occlusion: has("--no-occlusion"),
             vulkan: has("--vulkan"),
             virtual_lod_bias: resolution::virtual_lod_bias(&args)?,
             shadows: shadows::ShadowOptions::parse(&args)?,
@@ -1179,13 +1180,21 @@ fn play(
     let camera = game
         .view
         .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
+    let two_pass_occlusion = technique == Technique::ForwardPlus && !has("--no-occlusion");
+    #[cfg(feature = "visual-qa")]
+    let two_pass_occlusion = match &driver {
+        Some(driver) => driver.occlusion()?,
+        None => two_pass_occlusion,
+    };
     let config = sashiko_renderer::pipeline::StandardConfig {
         technique,
+        two_pass_occlusion,
         ..sashiko_renderer::pipeline::StandardConfig::new(camera.extent)
     };
     #[cfg(feature = "capture")]
     let config = sashiko_renderer::pipeline::StandardConfig {
         depth_prepass: config.depth_prepass && !has("--no-depth-prepass"),
+        two_pass_occlusion: config.two_pass_occlusion && !has("--no-depth-prepass"),
         front_to_back: config.front_to_back && !has("--no-z-sort"),
         batch_instances: config.batch_instances && !has("--no-instance-batching"),
         ..config

@@ -90,6 +90,26 @@
       "group": "standard",
       "native_only": true
     },
+    "occlusion_early.comp": {
+      "source": "visibility/occlusion.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "occlusion_retest.comp": {
+      "source": "visibility/occlusion.comp.hlsl",
+      "defines": [
+        "RETEST=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "occlusion_pack.comp": {
+      "source": "visibility/occlusion_pack.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
     "visibility_prefix.comp": {
       "source": "visibility/prefix.comp.hlsl",
       "defines": [],

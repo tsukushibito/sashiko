@@ -11,6 +11,7 @@ mod reference;
 mod rendering;
 mod residency;
 mod visibility;
+pub(crate) use visibility::levels as depth_levels;
 
 use crate::core::program::{ManagedProgram, ManagedRasterProgram};
 pub use layout::{BLOCK_SIZE, CAPACITY};

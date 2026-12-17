@@ -7,7 +7,7 @@ mod shadows;
 use sashiko_renderer_core::capacity::Preparation;
 use sashiko_renderer_core::graph::{
     Binding, BufferDesc, BufferHandle, Graph, GraphError, ImageDesc, ImageHandle, ImageView,
-    RasterDraw, RasterPass, SampleCount,
+    LoadOp, RasterDraw, RasterPass, SampleCount,
 };
 use sashiko_renderer_core::program::{ManagedRasterProgram, SamplerDescriptor};
 
@@ -28,6 +28,7 @@ use crate::pbr::{
     ShadowSettings, ShadowSource, Sun, VIEW_BYTES, ViewInput,
     instances::{InstanceBuffer, PreparedInstances},
 };
+use crate::pipeline::occlusion::Geometry;
 
 pub(super) struct ScenePrograms {
     character: Option<ManagedRasterProgram>,
@@ -145,7 +146,7 @@ impl PreparedScene {
     pub(super) fn add_scene_using(
         &mut self,
         graph: &mut Graph,
-        frame: PbrDrawInput<'_>,
+        mut frame: PbrDrawInput<'_>,
         append_scene: impl FnOnce(
             &mut Graph,
             RasterScene<'_>,
@@ -208,35 +209,82 @@ impl PreparedScene {
             _ => unreachable!("shadow inputs were checked before graph mutation"),
         };
         let atlas = self.add_rect_shadows(graph, &frame, transforms)?;
-        // The camera list was already culled. Preserve its opaque and MASK
-        // order and split the very same transform ranges in both passes.
+        // Keep the source table for shadows, transparent draws and receivers.
+        // Only the camera prepass and opaque color use compacted tables.
+        let mut occlusion = frame.occlusion.take();
+        let direct = Geometry {
+            draws: frame.opaque,
+            actors: frame.character_draws(),
+            transforms,
+            args: &[],
+            recovered: &[],
+        };
         let unlit = frame.forward_draws.filter(|draws| draws.has_unlit);
-        let actors = frame.character_draws();
-        let prepass = if let Some(depth) = &self.prepass
-            && (!frame.opaque.is_empty() || !actors.is_empty() || unlit.is_some())
-        {
-            self.shadow.reset_bindings(frame.materials.len());
-            self.shadow.record(
+        let (primed_depth, visible, prepass) = if let Some(test) = &mut occlusion {
+            let programs = self.prepass.as_ref().expect("Forward+ camera depth");
+            let [w, h] = self.config.extent;
+            let depth = graph.image("depth", ImageDesc::depth32(w, h))?;
+            let target = graph.image_view(depth, 0, 0)?;
+            let (early, deferred) = test.early(graph, direct, transform_end)?;
+            let batch = programs.record(
                 graph,
-                &depth.world,
-                Bindings::CameraDepth { camera },
+                &mut self.shadow,
+                camera,
                 frame.materials,
-                // Skin and eyes use the ordinary model projection, face parity
-                // and LOD coverage. Their optical controls only affect color.
-                frame
-                    .opaque
-                    .iter()
-                    .copied()
-                    .chain(actors.iter().map(|d| Draw::model(d.geometry, d.transform))),
-                depth.model.as_ref().zip(transforms),
-            )?;
-            Some(DepthBatch {
-                commands: &self.shadow,
-                programs: depth,
+                early,
                 unlit,
-            })
+            )?;
+            crate::passes::pbr::add_depth_pass(
+                graph,
+                "scene_depth",
+                target,
+                LoadOp::Clear(1.),
+                |pass| batch.draw(pass),
+            )?;
+            let visible = test.resolve(graph, depth, direct, deferred)?;
+            if !visible.recovered.is_empty() {
+                // Complete depth before shading. Alpha-tested materials retain
+                // the normal read-only depth test even on disocclusion frames.
+                let repair = Geometry {
+                    args: visible.recovered,
+                    ..visible
+                };
+                let batch = programs.record(
+                    graph,
+                    &mut self.shadow,
+                    camera,
+                    frame.materials,
+                    repair,
+                    None,
+                )?;
+                crate::passes::pbr::add_depth_pass(
+                    graph,
+                    "scene_depth_recovered",
+                    target,
+                    LoadOp::Load,
+                    |pass| batch.draw(pass),
+                )?;
+            }
+            (Some(depth), visible, None)
         } else {
-            None
+            let prepass = self
+                .prepass
+                .as_ref()
+                .filter(|_| {
+                    !direct.draws.is_empty() || !direct.actors.is_empty() || unlit.is_some()
+                })
+                .map(|programs| {
+                    programs.record(
+                        graph,
+                        &mut self.shadow,
+                        camera,
+                        frame.materials,
+                        direct,
+                        unlit,
+                    )
+                })
+                .transpose()?;
+            (None, direct, prepass)
         };
         let lighting = lighting_bindings(frame.view.environment(), shadow_views);
         let mut extended = [lighting[0]; sashiko_renderer_core::program::MAX_RASTER_BINDINGS - 7];
@@ -403,16 +451,23 @@ impl PreparedScene {
             &programs.world.opaque,
             opaque_bindings,
             frame.materials,
-            frame
-                .opaque
+            visible
+                .draws
                 .iter()
                 .filter(|d| {
                     (!separate || !compiled(d))
                         && (self.visibility.is_none() || !super::visibility::reconstructible(d))
                 })
                 .copied(),
-            opaque_model.zip(transforms),
+            opaque_model.zip(visible.transforms),
         )?;
+        if !visible.args.is_empty() {
+            self.opaque.use_indirect(
+                &visible.args[..visible.draws.len()],
+                &programs.world.opaque,
+                opaque_model,
+            );
+        }
         self.transparent.record(
             graph,
             &programs.world.blend,
@@ -427,7 +482,7 @@ impl PreparedScene {
             &frame,
             forward_bindings,
             programs.character.as_ref(),
-            transforms,
+            visible,
         )?;
         let (hdr, depth) = append_scene(
             graph,
@@ -443,6 +498,7 @@ impl PreparedScene {
                         draws: frame.opaque,
                     }),
                 prepass,
+                primed_depth,
                 characters,
                 camera,
                 lighting,
@@ -511,6 +567,7 @@ impl PbrDrawInput<'_> {
 struct CharacterBatch<'a> {
     program: &'a ManagedRasterProgram,
     draws: &'a [RasterDraw],
+    args: &'a [sashiko_renderer_core::graph::IndexedIndirectArgs],
 }
 
 impl<'a> CharacterBatch<'a> {
@@ -520,16 +577,18 @@ impl<'a> CharacterBatch<'a> {
         frame: &PbrDrawInput<'_>,
         bindings: Bindings<'_>,
         program: Option<&'a ManagedRasterProgram>,
-        transforms: Option<InstanceBuffer>,
+        visible: Geometry<'a>,
     ) -> Result<Option<Self>, GraphError> {
-        let draws = frame.character_draws();
+        let draws = visible.actors;
         if draws.is_empty() {
             return Ok(None);
         }
         // StandardPipeline bounds this private queue by max_character_draws
         // and assigns a transform even for identity instances.
         let program = program.expect("character capacity was prepared");
-        let table = transforms.expect("character draws have model transforms");
+        let table = visible
+            .transforms
+            .expect("character draws have model transforms");
         scratch.clear();
         for draw in draws {
             scratch.push(bindings.character(
@@ -543,11 +602,55 @@ impl<'a> CharacterBatch<'a> {
         Ok(Some(Self {
             program,
             draws: scratch,
+            args: visible.args.get(visible.draws.len()..).unwrap_or_default(),
         }))
     }
 
     fn draw(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if !self.args.is_empty() {
+            for (draw, &args) in self.draws.iter().zip(self.args) {
+                pass.draw_indirect(self.program, args, draw.bindings, draw.parameters)?;
+            }
+            return Ok(());
+        }
         pass.draw_generated(self.program, self.draws.len(), |i| &self.draws[i])
+    }
+}
+
+impl DepthPrograms {
+    fn record<'a>(
+        &'a self,
+        graph: &mut Graph,
+        commands: &'a mut Batch,
+        camera: BufferHandle,
+        materials: &[crate::material::GraphMaterial],
+        geometry: Geometry<'_>,
+        unlit: Option<&'a super::ForwardDraws>,
+    ) -> Result<DepthBatch<'a>, GraphError> {
+        commands.reset_bindings(materials.len());
+        commands.record(
+            graph,
+            &self.world,
+            Bindings::CameraDepth { camera },
+            materials,
+            // Skin and eyes use the ordinary model projection, face parity
+            // and LOD coverage. Their optical controls only affect color.
+            geometry.draws.iter().copied().chain(
+                geometry
+                    .actors
+                    .iter()
+                    .map(|d| Draw::model(d.geometry, d.transform)),
+            ),
+            self.model.as_ref().zip(geometry.transforms),
+        )?;
+        if !geometry.args.is_empty() {
+            commands.use_indirect(geometry.args, &self.world, self.model.as_ref());
+        }
+        Ok(DepthBatch {
+            commands,
+            programs: self,
+            unlit,
+        })
     }
 }
 
@@ -574,6 +677,7 @@ pub(super) struct RasterScene<'a> {
     pub(super) visibility: Option<super::visibility::Frame<'a>>,
     pub(super) fog: Option<crate::passes::froxel::Lighting<'a>>,
     pub(super) prepass: Option<DepthBatch<'a>>,
+    pub(super) primed_depth: Option<ImageHandle>,
     characters: Option<CharacterBatch<'a>>,
     pub(super) camera: BufferHandle,
     pub(super) lighting: [Binding; 11],

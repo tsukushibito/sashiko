@@ -5,7 +5,7 @@ use sashiko_renderer_core::graph::{
 
 // The full shader reads one bounded page per draw.
 pub(crate) const PAGE_RECORDS: u32 = 1_024;
-const TRANSFORM_BYTES: usize = 96;
+pub(crate) const TRANSFORM_BYTES: usize = 96;
 pub(crate) const TRANSFORM_BINDING: u32 = 4;
 const SMALL_TABLE: usize = 64;
 

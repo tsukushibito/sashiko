@@ -41,10 +41,23 @@ pub(crate) struct TemporalPlanes {
     pub previous_jitter: [f32; 2],
 }
 
+/// Individual camera candidates after CPU visibility and before batching.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OcclusionCounts {
+    /// Kept by the previous-frame test.
+    pub early: usize,
+    /// Deferred, then found visible in the current frame.
+    pub recovered: usize,
+    /// Hidden by current, fully covered depth tiles.
+    pub hidden: usize,
+}
+
 /// Top-down tightly packed data, borrowed until the next renderer operation.
 /// The scene grid matches WindowCapture::scene_depth. History uses the
 /// reconstruction grid. Cascades are D32 in near-to-far order.
 pub struct QualityCapture<'a> {
+    /// Absent on a cold frame or without two-pass camera culling.
+    pub occlusion: Option<OcclusionCounts>,
     pub view_projection: [[f32; 4]; 4],
     pub eye: [f32; 3],
     pub pre_exposure: f32,

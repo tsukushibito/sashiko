@@ -43,6 +43,24 @@ QA の物体 ID と日照の出力面を持たないため選べません。指�
 そのフレームの配置表から物体名を引いて、シーン上で見える物体が変わった画素だけを数えられます。
 背景との入れ替わりも含みます。配置表で解決できない番号があるときは `null` です。
 
+<a id="camera-occlusion"></a>
+
+「残響の谷」の Forward+ を同じ経路で比較する場合は、`quick --technique forward-plus --occlusion two-pass` で収録し、同じ範囲を `replay` の `--occlusion off` と `--occlusion two-pass` で保存します。指定を省いた再生は元の指定を引き継ぎます。`compare` は指定が異なると `same_occlusion: false` と `REVIEW` を返します。`changed_color`、`changed_evidence`、比較できたフレーム数と各面の差を確認してください。
+
+`samples.ndjson` の `info.state.occlusion` には、先に残した件数 `early`、今回の深度で描画に戻した件数 `recovered`、最終的に省いた件数 `hidden` が入ります。合計が判定対象のインスタンス数です。履歴がないフレーム、対象のないフレーム、判定を無効にした場合は `null` です。読み戻しを含むため、速度は別途[プロファイル](profiling.md)で比較します。
+
+大岩の裏から横へ移動した瞬間の描画漏れを調べるには、[専用の経路](../../examples/echoes-of-the-valley/qa/occlusion.toml)を使います。
+同じ実行ファイルと素材で 19～40 枚目を記録します。Vulkan は両方の起動で `--api vulkan` を指定します。
+
+```powershell
+& $qa run occlusion --api d3d12 --technique forward-plus --occlusion off --output "$taskRun/rock-off"
+& $qa run occlusion --api d3d12 --technique forward-plus --occlusion two-pass --output "$taskRun/rock-on"
+& $qa compare "$taskRun/rock-off" "$taskRun/rock-on"
+```
+
+30 枚目の大岩の手前から 31 枚目で左へ移動します。カメラの履歴を維持するので、前回の岩に隠れた物体がその場で復帰するかを確認できます。
+20、36 枚目はカメラを切り替えるため、判定を休んで深度を作り直します。[実機での判定数と画素差](../verification/renderer.md#two-pass-occlusion)も参照してください。
+
 対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
 
 ```powershell

@@ -297,6 +297,9 @@ impl WindowRenderer {
                             .resolution,
                     ));
                     qa.reserve(camera.extent)?;
+                    if config.two_pass_occlusion {
+                        qa.reserve_visibility(plan.scene_limits().max_draws)?;
+                    }
                     if let Some(s) = scene_extent {
                         qa.reserve(s)?
                     }
@@ -382,12 +385,29 @@ impl WindowRenderer {
         self.renderer.load_probe_lighting(assets)
     }
 
+    #[cfg(feature = "quality-capture")]
+    fn reserve_visibility(&mut self, assets: &SceneAssets<'_>) -> PipelineResult<()> {
+        if self.renderer.config.two_pass_occlusion
+            && let Some(qa) = self.capture.as_mut().and_then(|c| c.quality.as_mut())
+        {
+            let draws = assets
+                .instance_count(assets.draws)?
+                .checked_add(Renderer::additional_objects(assets))
+                .ok_or("QA draw capacity overflow")?;
+            qa.reserve_visibility(draws)?;
+        }
+        Ok(())
+    }
+
     /// Prepare the active geometry, materials and local lights at a scene change.
     pub fn prepare_scene(
         &mut self,
         assets: SceneAssets<'_>,
     ) -> Result<(), crate::AssetPrepareError> {
         self.ready_for_change()
+            .map_err(crate::AssetPrepareError::from)?;
+        #[cfg(feature = "quality-capture")]
+        self.reserve_visibility(&assets)
             .map_err(crate::AssetPrepareError::from)?;
         self.renderer.prepare_scene(assets)
     }
@@ -402,6 +422,8 @@ impl WindowRenderer {
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
     ) -> PipelineResult<()> {
         self.ready_for_change()?;
+        #[cfg(feature = "quality-capture")]
+        self.reserve_visibility(&assets)?;
         self.renderer.add_scene_passes(assets, configure)
     }
 
@@ -466,6 +488,8 @@ impl WindowRenderer {
         assets: SceneAssets<'_>,
     ) -> PipelineResult<()> {
         self.ready_for_change()?;
+        #[cfg(feature = "quality-capture")]
+        self.reserve_visibility(&assets)?;
         #[cfg(feature = "window-capture")]
         if let (Some(buffer), Some(size)) = (&mut self.capture, extent) {
             buffer.reserve(size)?;
@@ -706,6 +730,8 @@ impl WindowRenderer {
         self.presenter.discard_frame();
         if !extent.contains(&0) && self.renderer.camera.extent != extent {
             self.wait_for_change()?;
+            #[cfg(feature = "quality-capture")]
+            self.reserve_visibility(&assets)?;
             let camera = CameraView {
                 extent,
                 ..self.renderer.camera

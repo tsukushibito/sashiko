@@ -9,6 +9,7 @@ use std::{
 };
 /// Standard pipeline storage associated with one registered camera.
 pub struct StandardViewState {
+    occlusion: Option<Box<occlusion::History>>,
     virtual_history: Option<super::virtual_history::History>,
     parallel_next_view: bool,
     history: Option<History>,
@@ -22,6 +23,7 @@ impl StandardViewState {
         virtual_capacity: Option<usize>,
     ) -> Self {
         Self {
+            occlusion: None,
             virtual_history: virtual_capacity.map(super::virtual_history::History::new),
             parallel_next_view: false,
             history: shadow_capacity.map(History::new),
@@ -33,6 +35,9 @@ impl StandardViewState {
         &mut self,
         runtime: &mut sashiko_renderer_core::runtime::Runtime,
     ) -> Result<(), pbr::ShadowHistoryError> {
+        if let Some(history) = &mut self.occlusion {
+            history.clear(runtime)?;
+        }
         if let Some(history) = &mut self.virtual_history {
             history.clear(runtime)?;
         }
@@ -71,6 +76,12 @@ pub struct StandardViewTimings {
 /// Graph-local outputs. Publish shadow history immediately after a successful submission.
 #[must_use]
 pub struct StandardViewOutput {
+    #[cfg(all(
+        any(test, all(windows, feature = "quality-capture")),
+        any(feature = "vulkan", all(windows, feature = "d3d12"))
+    ))]
+    pub(crate) occlusion_capture: Option<(sashiko_renderer_core::graph::BufferHandle, usize)>,
+    occlusion: Option<occlusion::Updates>,
     virtual_updates: Option<super::virtual_history::Updates>,
     pub scene: SceneImages,
     timings: Option<StandardViewTimings>,
@@ -97,6 +108,12 @@ impl StandardViewOutput {
         view: &StandardViewState,
         graph_id: u64,
     ) -> Result<(), pbr::ShadowHistoryError> {
+        if let Some(update) = &self.occlusion {
+            view.occlusion
+                .as_ref()
+                .ok_or(pbr::ShadowHistoryError::ForeignUpdates)?
+                .check(graph_id, update)?;
+        }
         if let Some(update) = &self.virtual_updates {
             view.virtual_history
                 .as_ref()
@@ -125,6 +142,13 @@ impl StandardViewOutput {
         view: &mut StandardViewState,
         receipt: &sashiko_renderer_core::runtime::FrameSubmission,
     ) -> Result<(), pbr::ShadowHistoryError> {
+        if let Some(update) = &mut self.occlusion {
+            view.occlusion
+                .as_mut()
+                .ok_or(pbr::ShadowHistoryError::ForeignUpdates)?
+                .accept(receipt, update)?;
+            self.occlusion = None;
+        }
         if let Some(update) = &mut self.virtual_updates {
             view.virtual_history
                 .as_mut()
@@ -251,6 +275,9 @@ impl StandardPipeline {
         // Only transient targets and view Graph declarations repeat per camera.
         for _ in 1..count.get() {
             aggregate.add_graph_requirements(imports)?;
+            if let Some(work) = &self.occlusion {
+                aggregate.add_working_set(work.preparation.working_set())?;
+            }
             aggregate.add_requirements(
                 self.preparation().graph_requirements(),
                 self.recipe.preparation().working_set(),
@@ -494,8 +521,24 @@ impl StandardPipeline {
         if let Some(timings) = &mut self.timings {
             timings.shadow_history = next_phase();
         }
+        let occlusion = self
+            .occlusion
+            .as_ref()
+            .zip(view.occlusion.as_ref())
+            .map(|(work, history)| {
+                history.begin(
+                    graph,
+                    work.levels,
+                    occlusion::Projection {
+                        matrix: *prepared.matrix(),
+                        extent: self.config.extent,
+                    },
+                )
+            })
+            .transpose()?;
         let connected = std::mem::take(&mut self.connected);
         let mut frame = GeometryDrawInput::new(&prepared, defaults, &connected);
+        frame.occlusion = occlusion.as_ref().map(|o| o.targets);
         frame.ordered = ordered;
         frame.rect_target = rect_frame.as_ref().map(|f| f.targets);
         frame.shadow_history = shadow.as_ref();
@@ -520,6 +563,12 @@ impl StandardPipeline {
         }
         Ok(StandardViewOutput {
             scene: scene?,
+            #[cfg(all(
+                any(test, all(windows, feature = "quality-capture")),
+                any(feature = "vulkan", all(windows, feature = "d3d12"))
+            ))]
+            occlusion_capture: self.occlusion.as_ref().and_then(|w| w.capture),
+            occlusion: occlusion.map(|o| o.export(graph)).transpose()?,
             virtual_updates: virtual_frame.map(|f| f.export(graph)).transpose()?,
             timings: self.timings,
             rect_updates: rect_frame.map(|f| f.export(graph)).transpose()?,
@@ -552,7 +601,7 @@ impl ViewPipeline for StandardPipeline {
         StandardPipeline::check_object(self, scene, object)
     }
     fn create_view(&self, _: &CameraView) -> PipelineResult<StandardViewState> {
-        Ok(StandardViewState::new(
+        let mut state = StandardViewState::new(
             self.config
                 .shadows
                 .filter(|_| self.virtual_shadows.is_none())
@@ -560,7 +609,9 @@ impl ViewPipeline for StandardPipeline {
             self.limits.max_shadowed_rect_lights,
             self.limits.max_shadow_casters,
             self.virtual_shadows.as_ref().map(|_| self.limits.max_draws),
-        ))
+        );
+        state.occlusion = self.occlusion.as_ref().map(|_| Box::default());
+        Ok(state)
     }
     fn record(
         &mut self,
@@ -602,6 +653,9 @@ impl ViewPipeline for StandardPipeline {
     }
     fn camera_cut(&mut self, view: &mut StandardViewState) -> PipelineResult<()> {
         view.parallel_next_view = false;
+        if let Some(history) = &mut view.occlusion {
+            history.invalidate()?;
+        }
         if let Some(history) = &mut view.virtual_history {
             history.maps.invalidate()?;
         }

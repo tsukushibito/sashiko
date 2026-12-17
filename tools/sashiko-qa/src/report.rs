@@ -66,6 +66,7 @@ pub fn summary(root: &Path) -> Result<Value> {
     v["api"] = json!(run.api);
     v["technique"] = json!(run.technique);
     v["material_lod"] = json!(run.material_lod);
+    v["occlusion"] = json!(run.occlusion);
     v["build"] = json!(run.build);
     v["scenario"] = json!({"game":run.scenario.game,"route":run.scenario.route,"warmup":run.scenario.warmup,
         "checks":run.scenario.checks,"extent":run.scenario.extent});
@@ -120,7 +121,7 @@ pub fn timeline(
         }
         let mut row = json!({"frame":frame,"warmup":frame<=warmup,"verdict":s.verdict,
             "saved":saved.contains(&frame),"missing":missing.contains(&frame),
-            "published":s.info.state["published"],"tracked":s.tracked});
+            "published":s.info.state["published"],"occlusion":s.info.state["occlusion"],"tracked":s.tracked});
         if peak.is_some() {
             row["value"] = json!(score);
         } else {
@@ -431,10 +432,11 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
     let mut response = json!({"before":before,"after":after,"compared":compared,"changed_color":changed,
         "same_executable":a.executable_sha256==b.executable_sha256,"same_backend":a.api==b.api,"same_technique":a.technique==b.technique,
         "same_material_lod":a.material_lod==b.material_lod,"same_route":same_route,
+        "same_occlusion":a.occlusion==b.occlusion,
         "same_assets":same_assets,"same_shaders":same_shaders,"same_actions":same_actions,"skipped":skipped,
         "changed_evidence":changed_evidence,"changed_placements":changed_placements,
         "before_verdict":sa.verdict,"after_verdict":sb.verdict,
-        "verdict":if compared==0{Verdict::Unverified}else if changed_evidence!=0||!skipped.is_empty()||!same_assets||!same_shaders||!same_actions||a.api!=b.api||a.technique!=b.technique||a.material_lod!=b.material_lod{Verdict::Review}else{Verdict::Pass},
+        "verdict":if compared==0{Verdict::Unverified}else if changed_evidence!=0||!skipped.is_empty()||!same_assets||!same_shaders||!same_actions||a.api!=b.api||a.technique!=b.technique||a.material_lod!=b.material_lod||a.occlusion!=b.occlusion{Verdict::Review}else{Verdict::Pass},
         "report":path,"frames":rows});
     write_json(&path, &response)?;
     response["frames"].as_array_mut().unwrap().truncate(8);

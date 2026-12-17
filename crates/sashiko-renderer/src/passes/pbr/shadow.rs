@@ -17,13 +17,14 @@ pub fn add_shadow_pass(
     let name = SHADOW_PASSES
         .get(cascade)
         .ok_or_else(|| GraphError::invalid_input("PBR shadow cascade index must be below four"))?;
-    add_depth_pass(graph, name, depth, draws)
+    add_depth_pass(graph, name, depth, LoadOp::Clear(1.), draws)
 }
 
 pub(crate) fn add_depth_pass(
     graph: &mut Graph,
     name: &'static str,
     depth: ImageView,
+    load: LoadOp<f32>,
     draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
 ) -> Result<(), GraphError> {
     graph.raster(
@@ -33,7 +34,7 @@ pub(crate) fn add_depth_pass(
             colors: &[],
             depth: Some(Attachment {
                 view: depth,
-                load: LoadOp::Clear(1.0),
+                load,
                 store: StoreOp::Store,
             }),
         },

@@ -198,6 +198,7 @@ impl Host {
             api: api.into(),
             technique,
             material_lod,
+            occlusion: c.occlusion.clone().or_else(|| previous?.occlusion.clone()),
             session: pipe::id()?,
             build: rev,
             assets_sha256: fingerprint(&self.assets, Some("shaders"), self.require_files)?,
@@ -218,7 +219,7 @@ pub fn doctor(c: &Config, path: &Path) -> Result<Value> {
     let host = Host::resolve(c)?;
     let run = host.spec(spec, c, None)?;
     Ok(
-        json!({"game":run.scenario.game,"route":run.scenario.route,"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,"technique":run.technique,"material_lod":run.material_lod,
+        json!({"game":run.scenario.game,"route":run.scenario.route,"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,"technique":run.technique,"material_lod":run.material_lod,"occlusion":run.occlusion,
         "executable_sha256":run.executable_sha256,"assets_sha256":run.assets_sha256,
         "shaders_sha256":run.shaders_sha256,"machine":run.machine,"interactive":cfg!(windows)}),
     )
@@ -311,6 +312,7 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
     if let Some(p) = previous {
         answer["same_technique"] = json!(p.technique == run.technique);
         answer["same_material_lod"] = json!(p.material_lod == run.material_lod);
+        answer["same_occlusion"] = json!(p.occlusion == run.occlusion);
         answer["same_extent"] = json!(p.scenario.extent == run.scenario.extent);
         answer["same_build"] = json!(p.executable_sha256 == run.executable_sha256);
         answer["same_data"] =

@@ -174,6 +174,7 @@ def check(reader, expected):
                        "post_horizon.comp", "post_occlude.comp", "post_sharpen.comp", "post_lens.comp",
                        "post_extract.comp", "post_down.comp", "post_up.comp", "post_finish.comp", "post_grade.comp",
                        "exposure_meter.comp", "exposure_adapt.frag", "display_agx.frag",
+                       "occlusion_early.comp", "occlusion_retest.comp", "occlusion_pack.comp",
                        "world_init.comp", "world_patch.comp", "world_reset.comp", "world_cull.comp",
                        "world_occlusion.comp", "world_z.comp", "world_reduce.comp", "world.vert", "world.frag",
                        "world_motion.vert", "world_motion.frag",

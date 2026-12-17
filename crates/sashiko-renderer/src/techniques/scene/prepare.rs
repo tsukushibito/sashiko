@@ -219,29 +219,47 @@ fn prepare_depth(
     // Count bindings for each world material and each model material/page pair.
     let slots = model.as_ref().unwrap_or(&world).bindings().len();
     let draws = limits.max_draws;
-    let pages = tier.map_or(0, |t| limits.max_transforms.div_ceil(t.records()));
+    let pages = camera_pages(config, limits, tier);
     let pairs = limits.max_materials.saturating_mul(1 + pages).min(draws);
     let raster = std::iter::once(&world)
         .chain(&model)
         .map(|p| pipeline(p.clone(), config.samples))
         .collect::<Vec<_>>();
+    let requirements = GraphRequirements {
+        passes: 1,
+        attachments: 1,
+        draws,
+        accesses: checked(draws.checked_mul(slots + 3).and_then(|n| n.checked_add(1)))?,
+        bindings: checked(pairs.checked_mul(slots))?,
+        raster_constant_words: if model.is_some() { draws } else { 0 },
+        name_bytes: "scene_depth".len(),
+        ..Default::default()
+    };
+    if config.shader_assets.two_pass_occlusion {
+        preparation.add_graph_requirements(GraphRequirements {
+            name_bytes: "scene_depth_recovered".len(),
+            ..requirements
+        })?;
+    }
     preparation.add_requirements(
-        GraphRequirements {
-            passes: 1,
-            attachments: 1,
-            draws,
-            accesses: checked(draws.checked_mul(slots + 3).and_then(|n| n.checked_add(1)))?,
-            bindings: checked(pairs.checked_mul(slots))?,
-            raster_constant_words: if model.is_some() { draws } else { 0 },
-            name_bytes: "scene_depth".len(),
-            ..Default::default()
-        },
+        requirements,
         WorkingSet {
             raster: &raster,
             ..Default::default()
         },
     )?;
     Ok(Some(DepthPrograms { world, model }))
+}
+
+fn camera_pages(config: &PbrConfig, limits: SceneLimits, tier: Option<InstanceTier>) -> usize {
+    // Multiple surfaces can share an input transform. Compacted camera tables
+    // address one record per object, independent of the original sharing.
+    let records = if config.shader_assets.two_pass_occlusion {
+        limits.max_draws.max(limits.max_transforms)
+    } else {
+        limits.max_transforms
+    };
+    tier.map_or(0, |t| records.div_ceil(t.records()))
 }
 
 impl PreparedScene {
@@ -408,7 +426,7 @@ impl PreparedScene {
             0
         };
         let transforms = tier.is_some();
-        let pages = tier.map_or(0, |tier| limits.max_transforms.div_ceil(tier.records()));
+        let pages = camera_pages(&config, limits, tier);
         let instances = tier
             .map(|tier| PreparedInstances::reserve(&mut preparation, tier, limits.max_transforms))
             .transpose()?;

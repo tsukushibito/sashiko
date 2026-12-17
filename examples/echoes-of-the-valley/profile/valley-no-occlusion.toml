@@ -1,0 +1,3 @@
+label = "残響の谷・通常ツアー（カメラ遮蔽判定なし）"
+assets = "package"
+args = ["--tour", "--stride", "1", "--mute", "--no-occlusion"]

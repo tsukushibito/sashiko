@@ -198,6 +198,7 @@ fn render(
             .ok_or("set SASHIKO_MATERIAL_FIXTURE to the material cook output")?,
     );
     let mut cfg = StandardConfig::new(view.extent).with_shader_assets(library(format, directory)?);
+    cfg.two_pass_occlusion = technique == Technique::ForwardPlus;
     cfg.shadows = Some(pbr::ShadowSettings {
         resolution: 64,
         distance: 2.,

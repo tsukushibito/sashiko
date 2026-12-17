@@ -184,6 +184,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         technique: Default::default(),
         shader_assets: Default::default(),
         depth_prepass: false,
+        two_pass_occlusion: false,
         batch_instances: false,
         front_to_back: false,
         shadow_front_to_back: false,

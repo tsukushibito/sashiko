@@ -39,6 +39,7 @@ impl Fixture {
             api: "test".into(),
             technique: None,
             material_lod: None,
+            occlusion: None,
             machine: json!({}),
         };
         write_json(&temp.join("run.json"), &run).unwrap();

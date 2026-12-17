@@ -40,6 +40,14 @@ foreach ($preset in "valley-visibility-full", "valley-visibility") {
 `boulder_full_draws` と `boulder_distant_draws` はカメラと影の可視判定前の描画数です。
 遷移中は両方に数える場合があります。[実機での切り替え頻度と所要時間](../../../docs/verification/renderer.md#material-lod-measurements)
 
+<a id="camera-occlusion"></a>
+
+### Forward+ で遮蔽物の奥の描画を省く
+
+通常の Forward+ は地形、建物、岩、樹木、草花、キャラクターなど、視錐台に残ったシーン全体の不透明面とアルファマスク面に[二段階の Hi-Z 判定](../../../docs/design/rendergraph.md#two-pass-occlusion)を使います。前回の深度で隠れた候補をいったん保留し、今回の深度で再判定します。物陰から現れた面はそのフレームで描画します。半透明面、影を落とす物体、追加の草のレイヤーはそれぞれの可視条件を使います。
+
+同じカメラと深度プリパスで比較するには `--no-occlusion` を使います。[プロファイル](../../../docs/guides/profiling.md)の `valley-tour` と `valley-no-occlusion` もこの一項目だけを切り替えます。画質と除外した件数は [QA の再生](../../../docs/guides/visual-qa.md#camera-occlusion)で確認できます。[実機での測定結果](../../../docs/verification/renderer.md#two-pass-occlusion)
+
 <a id="world-drawing"></a>
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
@@ -82,7 +90,8 @@ foreach ($slots in 2,1) {
 
 | 引数 | 変わる処理 |
 | --- | --- |
-| `--no-depth-prepass` | 標準の不透明面とアルファマスク面の深度を色と一緒に書き込みます。深度テストは継続します。 |
+| `--no-occlusion` | Forward+ の二段階判定を止め、通常の深度プリパスを残します。`--world hiz` の草の設定は独立です。 |
+| `--no-depth-prepass` | 二段階判定も止め、標準の不透明面とアルファマスク面の深度を色と一緒に書き込みます。深度テストは継続します。 |
 | `--no-z-sort` | 不透明面の距離帯ごとの並べ替えを省きます。半透明の順序は変わりません。 |
 | `--no-instance-batching` | 可視判定後に隣り合う同形状・同材質のモデルをまとめる処理を省きます。 |
 

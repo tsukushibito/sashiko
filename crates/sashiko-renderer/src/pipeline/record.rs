@@ -84,6 +84,7 @@ impl StandardPipeline {
         ) -> Result<SceneImages, GraphError>,
     ) -> Result<SceneImages, GraphError> {
         let GeometryDrawInput {
+            occlusion,
             ordered,
             virtual_cache,
             view,
@@ -116,6 +117,9 @@ impl StandardPipeline {
         self.cache.clear();
         self.materials.clear();
         self.opaque.clear();
+        if let Some(work) = &mut self.occlusion {
+            work.clear_bounds();
+        }
         self.transparent.clear();
         for casters in &mut self.casters {
             casters.clear();
@@ -320,6 +324,11 @@ impl StandardPipeline {
         frame.rect_target = rect_target;
         frame.forward_draws = Some(&self.forward);
         frame.transforms = &self.transforms;
+        frame.occlusion = self
+            .occlusion
+            .as_deref_mut()
+            .zip(occlusion)
+            .map(|(work, targets)| occlusion::Frame { work, targets });
         frame.camera_target = camera;
         frame.lights = lights;
         append(&mut self.recipe, graph, frame)
@@ -437,6 +446,9 @@ impl StandardPipeline {
                         transform: index,
                         controls: draw.character,
                     })?;
+                    if let Some(work) = &mut self.occlusion {
+                        work.character_bounds.push(bounds);
+                    }
                 }
                 pbr::Draw::model(geometry, index)
             } else {
@@ -448,6 +460,9 @@ impl StandardPipeline {
                 }
             } else {
                 if visible && !character {
+                    if let Some(work) = &mut self.occlusion {
+                        work.bounds.push(bounds);
+                    }
                     self.opaque.push(command);
                 }
                 if rect_lights.shadowed_rect_count() != 0 {

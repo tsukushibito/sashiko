@@ -31,6 +31,7 @@ mod contract;
 mod driver;
 mod history;
 mod input;
+pub(crate) mod occlusion;
 mod record;
 mod scene;
 mod scene_pairs;
@@ -89,6 +90,9 @@ pub struct StandardConfig {
     /// Prime camera depth for standard opaque and alpha-tested surfaces,
     /// including unlit, lightmapped, skin and eye materials in Forward/Forward+.
     pub depth_prepass: bool,
+    /// Cull individual opaque and masked PBR instances against previous
+    /// and current camera depth. Requires the native 1x Forward+ prepass.
+    pub two_pass_occlusion: bool,
     /// Merge adjacent visible meshes with matching indexed geometry and material.
     /// Uses at most the prepared transform table, with separate runs per cascade.
     pub batch_instances: bool,
@@ -119,6 +123,7 @@ impl StandardConfig {
             clear_color: [0., 0., 0., 1.],
             shadows: None,
             depth_prepass: true,
+            two_pass_occlusion: false,
             batch_instances: true,
             front_to_back: true,
             shadow_front_to_back: false,
@@ -129,6 +134,7 @@ impl StandardConfig {
 
 /// Prepared drawing techniques and bounded per-view scratch.
 pub struct StandardPipeline {
+    occlusion: Option<Box<occlusion::Workspace>>,
     batch_instances: bool,
     virtual_shadows: Option<crate::passes::virtual_shadow::SceneShadows>,
     resources: Option<pbr::DefaultResources>,
@@ -204,8 +210,19 @@ impl StandardPipeline {
         let sort_shadows = config.shadow_front_to_back && config.shadows.is_some();
         let sort_cascades = sort_shadows && shadow_programs.is_none();
         let meshlet_shadows = shadow_programs.as_ref().is_some_and(|v| v.has_meshlets());
+        let mut shader_assets = config.shader_assets;
+        if config.two_pass_occlusion
+            && (!matches!(programs, GeometryPrograms::ForwardPlus(_))
+                || !config.depth_prepass
+                || config.samples != SampleCount::X1)
+        {
+            return Err(GraphError::invalid_input(
+                "two-pass occlusion requires Forward+ with a single-sample depth prepass",
+            ));
+        }
+        shader_assets.two_pass_occlusion = config.two_pass_occlusion;
         let config = PbrConfig {
-            shader_assets: config.shader_assets,
+            shader_assets,
             extent: config.extent,
             clear_color: config.clear_color,
             shadows: config.shadows,
@@ -237,6 +254,19 @@ impl StandardPipeline {
             .chain(alternatives.iter().map(|(_, r)| r.preparation()))
             .collect::<Vec<_>>();
         preparation.add_alternatives(&choices)?;
+        let occlusion = if config.shader_assets.two_pass_occlusion {
+            let extent = extra
+                .iter()
+                .fold(config.extent, |[w, h], &[x, y]| [w.max(x), h.max(y)]);
+            let work = occlusion::Workspace::new(&config.shader_assets, limits, extent)?;
+            preparation.add_requirements(
+                work.preparation.graph_requirements(),
+                work.preparation.working_set(),
+            )?;
+            Some(Box::new(work))
+        } else {
+            None
+        };
         let virtual_shadows = shadow_programs
             .map(|programs| {
                 crate::passes::virtual_shadow::SceneShadows::prepare(
@@ -354,6 +384,7 @@ impl StandardPipeline {
             },
         )?;
         Ok(Self {
+            occlusion,
             batch_instances,
             virtual_shadows,
             resources: None,

@@ -1,0 +1,4 @@
+label = "広域森林・高速飛行（カメラ遮蔽判定なし）"
+assets = "package"
+args = ["--tour", "--stride", "1", "--mute", "--world", "forest", "--no-occlusion"]
+inputs = ["forest-trial.sfr"]

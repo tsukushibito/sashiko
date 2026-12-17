@@ -624,6 +624,21 @@
     "7ea31ba15c1a7bd7b4bd84552ec1d109f073de5b401ba61d79a25a761eb77587",
     "2e087abdbf78f9a6ab7fb0574b591da00b9c577d826ae6cbc1a5302fe9f88d65"
   ],
+  "occlusion_early.comp": [
+    "a9d4a3255bc9df6dc3672c3627a291af722a2db11fbe9d3a9a4bbfa71bda2120",
+    "66ef7a7dbd4c9fd5bea54dae192350d828213b22b6c00585b5450fa9db87961e",
+    null
+  ],
+  "occlusion_pack.comp": [
+    "3a725e549ba263d3b2d261558e254277b8a05e703cc5688dae015bf1c7ce0c79",
+    "94c36e596cd2265ef3c7451536a2ccc9ef9d4f911a97bab3fe884628454c816f",
+    null
+  ],
+  "occlusion_retest.comp": [
+    "ce490b3342b99525d8b3c4486dffbbd6a133160628b50a9340a79db8d2196913",
+    "3710c6eb717c728a09ec1ca9a201080f66691daa15a388b55f279d9e3d5c6ced",
+    null
+  ],
   "output/sdr.frag": [
     "8dc9c5d0905ceeca5e4cedada4be51406175d22fe97afee9075c0bb5b658cba3",
     "8a848254cf289a7927cdad7a11bed889926a0378053be80096e482904366dc2e",

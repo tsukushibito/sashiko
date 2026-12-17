@@ -133,7 +133,10 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let group = CameraGroup::standard(
         camera,
         programs,
-        StandardConfig::new(VIEW).with_shader_assets(shaders),
+        StandardConfig {
+            two_pass_occlusion: technique == Technique::ForwardPlus,
+            ..StandardConfig::new(VIEW).with_shader_assets(shaders)
+        },
     );
     let mut plan = RendererSetup::new(group).prepare(SceneAssets::new(
         &mut meshes,
@@ -263,6 +266,7 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
 fn vulkan_compact_lightmaps() -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
+        Technique::ForwardPlus,
         Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
@@ -277,6 +281,7 @@ fn vulkan_compact_lightmaps() -> PipelineResult<()> {
 fn d3d12_compact_lightmaps() -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
+        Technique::ForwardPlus,
         Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {

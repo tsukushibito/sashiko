@@ -179,6 +179,7 @@ impl Prepared {
                     scene.has_transparency,
                     scene.visibility.take(),
                     scene.has_overlays(count),
+                    scene.primed_depth,
                     scene.prepass.as_ref().map(|batch| {
                         move |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
                             batch.draw(pass)

@@ -4,7 +4,7 @@ use crate::{
     core::graph::*,
     pbr::{Sun, ViewInput},
 };
-pub(super) fn levels([w, h]: [u32; 2]) -> [ImageDesc; 2] {
+pub(crate) fn levels([w, h]: [u32; 2]) -> [ImageDesc; 2] {
     [4, 16].map(|s| ImageDesc::rgba16_float(w.div_ceil(s), h.div_ceil(s)))
 }
 

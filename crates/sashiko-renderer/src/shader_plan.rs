@@ -41,6 +41,9 @@ pub struct GeometrySettings {
     /// Match standard Forward preparation unless the application explicitly opts out.
     #[serde(default = "default_depth_prepass")]
     pub depth_prepass: bool,
+    /// Native Forward+ camera Hi-Z, independent of the optional world layer.
+    #[serde(default)]
+    pub two_pass_occlusion: bool,
     #[serde(default)]
     pub lightmaps: bool,
     /// Prepare native skin and eye surfaces for this transform tier.
@@ -231,6 +234,17 @@ impl ShaderSettings {
                     "Visibility Buffer requires native Vulkan or D3D12",
                 ));
             }
+            if geometry.two_pass_occlusion {
+                if format == ShaderFormat::Wgsl
+                    || !geometry.depth_prepass
+                    || !geometry.techniques.contains(&Technique::ForwardPlus)
+                {
+                    return Err(GraphError::invalid_input(
+                        "two-pass occlusion requires a native Forward+ depth prepass",
+                    ));
+                }
+                modules.add(crate::passes::pbr::occlusion::MODULES);
+            }
             geometry.collect(modules, &variants)?;
         }
         for pass in &self.forward_passes {
@@ -372,6 +386,7 @@ mod tests {
             max_transforms,
             shadows: true,
             depth_prepass: false,
+            two_pass_occlusion: false,
             indirect_shadows: false,
             lightmaps: false,
             characters: false,
@@ -483,6 +498,27 @@ mod tests {
         settings.geometry[0].depth_prepass = true;
         let deferred = resolve(ShaderFormat::Dxil, [&settings]).unwrap();
         assert!(!deferred.contains_key("depth.vert"));
+    }
+
+    #[test]
+    fn camera_hi_z_requires_native_forward_plus_and_only_includes_its_kernels() {
+        let mut settings: ShaderSettings = serde_json::from_str(
+            r#"{"geometry":[{"techniques":["forward_plus"],"two_pass_occlusion":true}]}"#,
+        )
+        .unwrap();
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+            let plan = resolve(format, [&settings]).unwrap();
+            for module in crate::passes::pbr::occlusion::MODULES {
+                assert!(plan.contains_key(module), "{module}");
+            }
+            assert!(!plan.contains_key("world_occlusion.comp"));
+        }
+        assert!(resolve(ShaderFormat::Wgsl, [&settings]).is_err());
+        settings.geometry[0].depth_prepass = false;
+        assert!(resolve(ShaderFormat::SpirV, [&settings]).is_err());
+        settings.geometry[0].depth_prepass = true;
+        settings.geometry[0].techniques = vec![Technique::Forward];
+        assert!(resolve(ShaderFormat::Dxil, [&settings]).is_err());
     }
 
     #[test]
