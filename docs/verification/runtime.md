@@ -8,23 +8,93 @@ Survivor を使った測定はサンプル撤去前の記録。
 
 ## 「残響の谷」の画素と時間履歴の検査
 
-`sashiko-0uyo` では `6235c87d` を基準に、Windows x64、GeForce RTX 3060、Vulkan と D3D12 の release ビルドで確認した。[収録と調査の手順](../guides/visual-qa.md)と [検査の定義](../design/live-inspector.md#visual-qa)を参照。通常のプレイ用データに `visual-qa` を有効にした実行ファイルを組み合わせた。ゲームの時計は 60 Hz。撮影や検査を含む処理時間をプレイ時のフレーム時間としては使えない。
+`sashiko-0uyo` の基準は `6235c87d`。Windows x64、GeForce RTX 3060 12 GiB（610.88）、Rust 1.99.0 で `9108c03a` の検証ホストを使い、Vulkan と D3D12 の release ビルドを確認した。LOD の絞り込みと差分座標の確認には `318d45a6` の CLI を使った。[収録と調査の手順](../guides/visual-qa.md)と [検査の定義](../design/live-inspector.md#visual-qa)を参照。通常のプレイ用データに `visual-qa` を有効にした実行ファイルを組み合わせた。入力と表示の刻みは 1/60 秒。森林のワールド時刻は既存の経路に合わせて 1 枚で 2 tick 進む。撮影や検査を含む処理時間をプレイ時のフレーム時間としては使えない。
 
 ### 撮影条件
 
-[素材の準備](../guides/examples.md#echoes-of-the-valley)に従って `python -B tools/echoes/prepare.py $taskRun` を実行する。実測時の `doctor` の素材 SHA-256 は `ab45cf9146ca71695a30205890dd6d36b19332ba1f2474536674eaf81892f023`。ワールドのハッシュは `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775`。使用した機器と外部シェーダーは `device.json` と `run.json` で確認できる。
+[素材の準備](../guides/examples.md#echoes-of-the-valley)に従って `python -B tools/echoes/prepare.py $taskRun` を実行する。Python 3.11.9 と `tools/echoes/requirements.txt` の指定版を用意し、`sources.json` の 26 ファイルと Git LFS の原画・音源から、空の作業先にゲーム用データを生成した。露出の上下限は原本の `postprocess.json` と同じ −15.75、−10.0。各経路の素材と API 別の外部シェーダーは `doctor` と `run.json`、使用機器と時計は `device.json` で照合した。
+
+| 固定入力 | SHA-256 |
+|---|---|
+| ゲーム素材 | `90824da17a271b009a2498c027a43c1614a418673314e606533c5773417308a2` |
+| ワールド索引（`game/world/current` の内容） | `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775` |
+| Vulkan 外部シェーダー | `b7a09ae56cc9f659f29a19cd7560e9774acae322792c5a3a2582fe2d25f7900d` |
+| D3D12 外部シェーダー | `46b53a5b189357e94095819a291990e3cda70b63ffb43d9599900ed333e712c5` |
+
+通常プレイ用の `desktop`、画面収録用の `capture`、従来の検査用の `qa,capture` と `visual-qa` を `cargo tree -p echoes-of-the-valley -e normal --format '{p} {f}' --features <構成>` で比較した。`sashiko-qa` と `sashiko-renderer/quality-capture` を含んだのは `visual-qa` だけだった。
 
 通常解像度では 1920×1080、等倍 TAA、4 分割の太陽影は各 1536×1536、ポスト処理は balanced。下表の条件は `run` の引数で、両 API とも準備 120 枚を含めて先頭から検査した。指定した区間に加え、確認候補の前後各 2 枚を保存した。
 
+| 経路と引数 | 検査枚数 | 時間比較の組数 | 確認候補（準備後） | 保存枚数 |
+|---|---:|---:|---:|---:|
+| `valley --frames 12 --save 121,123 --save 130,132 --limit-mib 12288` | 132 | 131 | 2（0） | 12 |
+| `valley-walk --frames 32 --save 121,123 --save 150,152 --limit-mib 12288` | 152 | 151 | 7（5） | 18 |
+| `valley-lod --frames 121 --save 120,122 --save 179,181 --save 239,241 --limit-mib 24576` | 241 | 240 | 25（20） | 49 |
+| `valley-terrain --frames 80 --save 121,123 --save 156,158 --save 198,200 --limit-mib 24576` | 200 | 199 | 19（11） | 49 |
+| `valley-forest --frames 24 --save 120,123 --save 142,144 --limit-mib 16384` | 144 | 143 | 11（5） | 30 |
+
+表は各 API で 1 回ずつ実行した結果で、件数と候補の経路・フレーム番号・理由はすべて両 API で一致した。確認候補は同じフレームの異なる理由も別々に数え、括弧内は準備区間を除いた件数を示す。各 API で 869 枚、864 組を検査し、確認候補は 64 件（準備後 41 件）。保存対象は 158 枚で、指定区間と各候補の前後 2 枚の和集合に一致した。原寸の画像・配置表・PNG は約 26.83 GiB。技術的な違反と保存漏れはどちらも 0 件で、全経路が `REVIEW` になった。
+
+| 検出した変化 | 準備中 | 準備後 |
+|---|---:|---:|
+| 再投影先と予測の深度差 | 16 | 0 |
+| 再投影した表示色の変化 | 6 | 20 |
+| 残像候補 | 0 | 11 |
+| ちらつき候補 | 1 | 10 |
+
 ### 画素から分かったこと
 
-- 森林の Vulkan 144 枚目では 2,060,988 画素が物体を覆い、前回と同じ配置に対応した 1,894,697 画素のうち 173,881 画素で LOD が変わった。`inspect` で (595, 539) を選ぶと `forest/generated/2653979738770411452` の幹、LOD 0、太陽光の可視率 0、カスケード 0、TAA 重み 0.889 を取得できた。`texel --view shadow0 --pixel 768,768` の深度は 0.62795。
+- 静止時には両 API とも準備中の 12、13 枚目に深度の変化があった。保存した 12 枚だけを `analyze` すると、9 組を再比較し、`rescan.verdict` は `PASS` だった。準備中の 2 枚も保存されていたが、比較の基準を作るために必要な直前の時系列が足りなかった。全 132 枚の検査で出た 2 件は `issues` に残り、全体の判定は `REVIEW` を保った。
+- 歩行時は 121～125 枚目に色の変化も検出した。Vulkan の 121 枚目の (818, 864) を `inspect --crop 730,810,360,135` で調べると、`color` は白い字幕、`scene` は線形 RGB が (0.092, 0.055, 0.036) の地面だった。前後の画像でも字幕は画面に固定され、背景だけが動いていた。
+- 歩行時の 121 枚目で `objects --frame 121 --prefix forest/generated/3964258899576341653` に `--lod 2` を加えると、両 API とも面積 526 画素、代表点 (157, 170)、`--lod 3` は Vulkan 6,503 画素、D3D12 6,502 画素で代表点は (148, 181)。`inspect` ではどちらも原型 42 の同じ木で、前者はメッシュ、後者は遠景用の表現だった。後者から 2 画素下の (148, 183) は LOD 2 で、ディザの境界を画素単位で区別できた。
+- 同じフレームで太陽影を参照した画素は両 API とも手前のカスケードから順に 946,510、253,684、77,785、107,953。地面の (1160, 570) はカスケード 0 から 1 へ混合率 0.823、最終的な可視率 1 だった。
+- 森林の Vulkan 144 枚目では 2,060,988 画素に物体が映った。前回と同じ配置に対応した 1,894,697 画素のうち 173,881 画素で LOD が変わった。`inspect` で (595, 539) を選ぶと `forest/generated/2653979738770411452` の幹、LOD 0、太陽光の可視率 0、カスケード 0、TAA 重み 0.889 を取得できた。`texel --view shadow0 --pixel 768,768` の深度は 0.62795。
 - 地形の Vulkan 156 枚目の (1404, 591) は `terrain/0/4`、LOD 0。TAA は (1404, 592) の動きを使い、`depth_rejection`、`recovered`、`divergence` が立ち、実効重みは 0.720。棄却のフラグだけから最終的な採用量は決められない。
-- LOD 往復の Vulkan 153 枚目に残像候補が出た。(941, 430) では `ground/1668157636010672415` のシダが見え、動きの参照点 (941, 431) は別の配置 `ground/5121208023194972261` だった。履歴重みは 0.916。確認候補の位置と条件を絞るための結果で、意図した演出やコンテンツ全体の合否は判定していない。
+- LOD 往復の Vulkan 153 枚目に残像候補が出た。(941, 430) では `ground/1668157636010672415` のシダが見え、動きの参照点 (941, 431) は別の配置 `ground/5121208023194972261` だった。履歴重みは 0.916。
+
+確認候補の位置と条件を絞るための結果で、意図した演出やコンテンツ全体の合否は判定していない。
+
+### 停止時間と露出
+
+プレビューを開いて停止した時間が描画に与える影響を、`valley-lod --warmup 1 --frames 9 --save 1,10 --only --limit-mib 2048` で確認した。`run` で連続実行し、同じ条件の `open` では 2 枚目で `preview --view scene`、`step --ticks 1`、`preview --view color`、`status`、`step --ticks 7`、`close` を順に実行した。タイトル画面は `game = "valley"`、`route = "play"`、`extent = [640, 360]`、`warmup = 1`、`frames = 9`、`save = [[1, 10]]`、`save_events = false`、`limit_mib = 1024` の TOML を使って、入力なしで同じ操作を行った。
+
+自動露出が実時間に従っていたときは、同一 API、同一操作で LOD 経路を 2 回走らせると 3 枚目から色差が生じ、4 枚目の露出値がずれた。検証セッションで `Frame::set_display_delta` に 1/60 秒を渡し、タイトル画面の雲の時刻も固定した。修正後は、各 API で両経路とも 10 枚すべての画像、配置表、操作列が一致し、`compare` は `PASS` になった。LOD 経路の 4 枚目の事前露出は、各 API の一括実行と対話実行のいずれも 0.000296794。`issues` には両方とも 9 枚目の深度変化が 1 件残った。
+
+### 操作と再生
+
+[カメラカットの TOML](../../examples/echoes-of-the-valley/qa/step.toml) を `run --scenario` で実行した。640×360、10 枚を検査し、両 API で 7 組の時系列を比較、2～5、7～9 枚目を保存した。1、4、8 枚目は履歴がなく、カットを入れた 4 枚目は 230,400 画素すべてで `no_history`、実効重み 0。5 枚目の重みは平均 0.492 に戻った。いずれも `PASS`。
+
+両 API の 5 枚目で `list` の全 20 ビューを `inspect` と `texel` で確認した。太陽影 4 面は 1536×1536、ほかは 640×360 の格子で画像と画素値を取得できた。4 枚目では `previous` と `previous_statistics` に対する問い合わせがともにエラーを返し、存在しない履歴は表示しなかった。
+
+2 枚目に `objects --frame 2 --prefix forest/stand --limit 1` で遠景を調べると、両 API で (139, 78) を含む 1,489 画素を LOD 5 の樹群が覆っていた。`members` には元になった 18 本の配置があり、先頭は `forest/generated/293223222086407088`、樹種の原型は 47。合成後の 1 画素がどの 1 本に由来するかは区別できない。
+
+同じ API 内の再現性と、API 間の一致は区別する。Vulkan と D3D12 の上記 7 枚を `compare` すると、配置表は全件一致し、色は 7 枚とも差があった。線形 RGB 8 bit のチャンネル当たり平均絶対差はフレームごとに 0.0078～0.0191、最大差は 4 枚目の 75。比較は `REVIEW` として差を報告した。
+
+同じ TOML で `open` し、[対話例](../guides/visual-qa.md)の操作を別々の CLI 呼び出しから行った。`list --session` で機能を取得し、`status`、`preview`、`objects`、`texel`、`pick` を停止したまま実行できた。2 枚目の (350, 275) で選んだ `terrain/2/4` は 3 枚目に LOD 1、143,416 画素。仮想キーとカメラ変更後も追跡できた。`resume` と `pause` の後、同じウィンドウで `recapture --from 3 --frames 3` を実行。各 API 内で元の 3～5 枚目と再収録を `compare` すると、操作列と全画像、配置表が一致した。4 枚目はカットのため、両方とも前回履歴の 2 面を持たない。元にだけ保存した 2、7～9 枚目は `skipped` に入り、比較全体は `REVIEW` になる。
+
+保存枠を `run --scenario examples/echoes-of-the-valley/qa/step.toml --limit-mib 164` で絞ると、両 API で 10 枚を検査し、2～4 枚目を保存、5、7、8、9 枚目が不足し、終了コード 2、`UNVERIFIED` となった。`replay RUN --missing --limit-mib 1024` で不足した 4 枚だけを回収し、`replay RUN --from 2 --frames 3` で先の 3 枚を再取得した。元の 7 枚とそれぞれの共通部分を比較し、全画像、配置表、操作列が一致した。
+
+地形経路の `timeline RUN --from 121 --peak lod_changes --limit 1` では、両 API とも 189 枚目が最大だった（Vulkan 58,595 画素、D3D12 58,598 画素）。この時刻の原寸画像は初回の保存対象外だった。Vulkan で `replay RUN --from 188 --frames 3 --limit-mib 1024` とすると、先頭から 190 枚を検査して 188～190 枚目だけを保存した。これら 3 枚の `metrics` は元の記録と全項目が一致した。
+
+### 検査そのものの回帰試験
+
+検証用ビルドを含む以下の 6 パッケージで、`318d45a6` の release 試験 339 件が成功し、明示実行用の 109 件は対象外とした。[合成フレームの試験](../../crates/sashiko-qa/tests/evidence.rs)では、モーション、色、深度、影、履歴に個別の異常を与え、検査名と座標を確認した。例えば同じ場所に不正なモーションと非有限の色があれば両方を報告する。シャドウマップが偶然画面と同じ解像度でも、深度テクセルに画面上の物体 ID を付けない。静止した輪郭に 0.75 画素のジッター差を与えたときは、解決後の色差が 0 になる。
+
+```powershell
+cargo test --locked --release --no-default-features -p sashiko-asset -p sashiko-inspect -p sashiko-qa -p sashiko-qa-cli -p sashiko-renderer -p echoes-of-the-valley --features echoes-of-the-valley/visual-qa
+```
+
+Vulkan SDK 1.4.341.1 の `python -B tools/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --verify` で品質収録用の 9 種を含む 246 モジュールを再生成し、照合に成功した。`python -B tools/shaders/verify_pipeline_manifest.py` と Naga 30.0.0 を使った `python -B tools/shaders/webgpu.py --validate-packaged` でも、索引と配布用 WGSL 209 モジュールを確認した。WebGPU はこの収録機能の対象外。
 
 ### 描画への影響
 
-[ウィンドウ収録の試験](../../crates/sashiko-renderer/tests/window_capture/quality.rs)では、霧と太陽影を有効にして手前の 2 物体に相補的な LOD 被覆を指定し、背後の物体、動き、カット、リサイズ時の読み戻しを調べた。両 API で通常の色・深度と品質収録時の色・深度が全画素で一致した。開発用検証を無効にした準備後の 6 描画ずつでは、回収まで Rust のヒープ操作、VMA ホスト操作、描画リソースの作成がすべて 0。検査ホストの画像保持、解析、PNG、ファイル書き出しは測定外。
+機能を有効にしない `capture` ビルドで、変更前後の `--assets GAME --user NEW_PATH --mute --tour --frames 4 --shot FILE.png --at 1` を照合した。Vulkan では `--vulkan` を加えた。各 API 内で先頭画像の SHA-256 は一致した。
+
+`echoes-of-the-valley/visual-qa` だけの構成と、`echoes-of-the-valley/development-validation` を追加した構成で、カット試験をそれぞれ実行した。両 API とも 10 枚で `PASS`。開発用検証ありでは、終了時に Vulkan の Core と同期検証、D3D12 の Debug Layer、GPU-Based Validation と破棄の確認が有効で、警告・エラーがないことを監視結果から確認した。通常構成ではネイティブ検証を無効指定した。外部からの検証レイヤー注入の有無は未確認。
+
+両構成の保存 7 枚を `compare` すると Vulkan は全項目一致した。D3D12 では 7 枚中 6 枚で差を検出した。差は画像ごとに 1～2 画素で、比較は `REVIEW` になった。表示色では 5 枚目の (301, 60) だけに差があった。`texel` で調べると、`scene` の緑は 0.6005859375 と 0.60107421875、`color` の緑は 102 と 103 だった。9 枚目の (477, 99) は `clamped` の有無が異なり、履歴重みはどちらも 0.5。配置表、物体 ID、深度、モーション、太陽影の各面はすべて一致した。
+
+[ウィンドウ収録の試験](../../crates/sashiko-renderer/tests/window_capture/quality.rs)では、霧と太陽影を有効にして手前の 2 物体に相補的な LOD 被覆を指定し、背後の物体、動き、カット、リサイズ時の読み戻しを調べた。両 API で通常の色・深度と品質収録時の色・深度が全画素で一致した。開発用検証を無効にした準備後の 6 描画ずつでは、回収まで Rust のヒープ操作、VMA ホスト操作、描画リソースの作成がすべて 0。再利用時の `NativeEvent::Reset` は Vulkan が 30 回、D3D12 が 24 回で、通常収録と品質収録で同じ回数だった。検査ホストの画像保持、解析、PNG、ファイル書き出しは測定外。
 
 ```powershell
 cargo test --locked --release -p sashiko-renderer --features quality-capture,vulkan,d3d12,memory-profiling --test window_capture -- --ignored --test-threads=1 --nocapture
