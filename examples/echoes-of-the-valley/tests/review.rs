@@ -571,7 +571,7 @@ fn active_game_keeps_its_snapshot_across_publication() {
 #[cfg(feature = "review-studio")]
 mod studio {
     use super::*;
-    use sashiko_world_review::{
+    use sashiko_world_review_tools::{
         cli::GuiOptions,
         studio::{Action, Desk, Event, Key, Modifiers, Pointer, View},
     };

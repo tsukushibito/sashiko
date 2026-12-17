@@ -6,8 +6,9 @@
 *.wgsl text eol=lf
 
 # DXIL regeneration hashes configs and byte-compares canonical generated text.
-/tools/shaders/**/*.json text eol=lf
-/crates/sashiko-renderer/src/shader_assets/digests.json text eol=lf
+/xtask/shaders/**/*.json text eol=lf
+/tools/sashiko-asset-cook/shaders/*.json text eol=lf
+/crates/sashiko-renderer/src/shader_assets/*.json text eol=lf
 /crates/sashiko-renderer/tests/fixtures/reflection/** text eol=lf
 /crates/sashiko-renderer-core/tests/fixtures/shaders/** text eol=lf
 /crates/sashiko-renderer-core/fixtures/shaders/dxil/*.hlsl text eol=lf

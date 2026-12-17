@@ -73,7 +73,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
     throw 'M4 preparation acceptance requires 64-bit Windows PowerShell or pwsh.'
 }
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$shaderVerification = Join-Path $repository 'tools/shaders/core/regenerate-dxil.ps1'
+$shaderVerification = Join-Path $repository 'xtask/shaders/core/regenerate-dxil.ps1'
 if (-not (Test-Path -LiteralPath $shaderVerification -PathType Leaf)) {
     throw "Missing DXIL verification script: $shaderVerification"
 }

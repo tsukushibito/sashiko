@@ -74,7 +74,7 @@ Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント�
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
+git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
@@ -1604,7 +1604,7 @@ cargo test --locked --release -p renderer-scenes --no-default-features --feature
 AgX の参照は Blender 4.5 の AgX Base sRGB、追加 Look なし。AgX の原案は Troy Sobotka、Blender の構成は Zijun Eary Zhou らによる。原本 LUT はプロジェクトの素材として指定する。Blender の配布データにある `AgX_Base_sRGB.cube` を次のように変換する。パッカーが原本、レンダラーが生成物の SHA-256 を確認する。読み込みは初期化時に一度だけ行う。原本に独立した再配布ライセンスを確認できなかったため、このリポジトリはパッカーとシェーダーを配布する。[固定した Blender の設定](https://github.com/blender/blender/blob/v4.5.0/release/datafiles/colormanagement/config.ocio)・[対応する LUT](https://github.com/blender/blender/blob/v4.5.0/release/datafiles/colormanagement/luts/AgX_Base_sRGB.cube)
 
 ```powershell
-python tools/shaders/pack_agx.py AgX_Base_sRGB.cube PACKAGE/agx-base.rgba16f
+python tools/sashiko-asset-cook/shaders/pack_agx.py AgX_Base_sRGB.cube PACKAGE/agx-base.rgba16f
 scene-viewer PACKAGE a --display-capture game.png
 scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```

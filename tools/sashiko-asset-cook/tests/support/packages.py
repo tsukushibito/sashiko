@@ -46,8 +46,10 @@ def git(cwd, *args):
 
 
 def invoke(cwd, operation="run", *, text="hello", profile="cpu", command=None, output=None,
-           success=True):
+           success=True, local=False):
     args = [COOK, operation, "--project", "app/sashiko-assets.toml"]
+    if local:
+        args.append("--local")
     if operation != "gc":
         args += ["--target", "game", "--profile", profile]
     if operation in ("run", "preview"):
@@ -65,7 +67,7 @@ def invoke(cwd, operation="run", *, text="hello", profile="cpu", command=None, o
     return next(json.loads(line) for line in stderr.splitlines() if line.startswith('{"generation"'))
 
 
-def scenario(tmp):
+def scenario(tmp, local=False):
     repo, linked = tmp / "main", tmp / "linked"
     app = repo / "app"
     (app / "dialogue").mkdir(parents=True)
@@ -75,6 +77,17 @@ def scenario(tmp):
     (app / "convert.py").write_text(CONVERT)
     (app / "version.txt").write_text("1")
     (app / "sashiko-assets.toml").write_text(PROJECT)
+    if local:
+        assert invoke(repo, local=True)["step_executions"] == 2
+        assert invoke(repo, local=True)["step_executions"] == 0
+        (app / "dialogue/b").write_text("!")
+        assert invoke(repo, local=True, text="hello!")["step_executions"] == 1
+        invoke(repo, "export", local=True, output=tmp / "export")
+        assert (tmp / "export/text/dialogue.bin").read_text() == "hello!"
+        invoke(repo, "gc", local=True)
+        (app / "sashiko-assets.toml").write_text('input_root = ".."\n' + PROJECT)
+        invoke(repo, local=True, success=False)
+        return
     git(repo, "init", "-q")
     git(repo, "config", "core.hooksPath", ".unused-hooks")
     git(repo, "add", "app")
@@ -194,5 +207,7 @@ toolchain = ["{python}", "-c", "print('scene-texture-encoder=missing-device')"]"
 
 with tempfile.TemporaryDirectory() as temp:
     scenario(Path(temp))
+with tempfile.TemporaryDirectory() as temp:
+    scenario(Path(temp), local=True)
 with tempfile.TemporaryDirectory() as temp:
     scene_cache(Path(temp))

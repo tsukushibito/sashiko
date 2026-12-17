@@ -399,8 +399,7 @@ mod tests {
     use crate::style::{Scheme, Shape};
     #[test]
     fn theme_change_during_capture_preserves_action_and_sdf_mask() {
-        let font =
-            include_bytes!("../../../examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf");
+        let font = include_bytes!("../fonts/NotoSansJP-Regular.otf");
         let text = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
         let mut ui = Studio::new(text, "Noto Sans JP", 10, 24);
         let make = |ui: &mut Studio<u8>, theme: Theme| {

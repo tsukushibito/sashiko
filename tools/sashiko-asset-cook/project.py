@@ -94,6 +94,25 @@ def git(root, *args):
                                    env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
 
 
+def local_snapshot(root, patterns):
+    """Use file content, never Git or the mutable cache, for a standalone project."""
+    files = {}
+    for pattern in patterns:
+        glob = relative(pattern).as_posix()
+        if glob == "**" or glob.endswith("/**"):
+            glob += "/*"
+        for path in root.glob(glob):
+            name = path.relative_to(root)
+            if any(part.lower() in (".sashiko", ".git") for part in name.parts):
+                continue
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise ValueError(f"input escapes project: {name}")
+            if path.is_file():
+                mode = "100755" if path.stat().st_mode & 0o111 else "100644"
+                files[name.as_posix()] = ("local", digest(path), mode)
+    return files
+
+
 def snapshot(root, patterns):
     if not patterns:
         return {}
@@ -152,7 +171,7 @@ def materialize_git_blobs(root, dest, files):
                 raise subprocess.CalledProcessError(proc.returncode, proc.args)
 
 
-def materialize(root, dest, files, stats):
+def materialize(root, dest, files, stats, local):
     materialize_git_blobs(root, dest, files)
     for name, (kind, oid, mode) in files.items():
         target = dest / relative(name)
@@ -175,6 +194,8 @@ def materialize(root, dest, files, stats):
                 if source.is_file() and source.stat().st_size == size:
                     shutil.copyfile(source, target)
                     verified = target.stat().st_size == size and digest(target) == expected
+                if not verified and local:
+                    raise ValueError(f"local project requires materialized LFS input: {name}")
                 if not verified:
                     env = dict(os.environ)
                     env.pop("GIT_LFS_SKIP_SMUDGE", None)
@@ -192,7 +213,10 @@ def expand(args, variables):
     if not isinstance(args, list) or not args or not all(isinstance(v, str) for v in args):
         raise ValueError("expected a nonempty command argument array")
     pattern = r"\{(" + "|".join(variables) + r")\}"
-    return [re.sub(pattern, lambda m: str(variables[m[1]]), v) for v in args]
+    result = [re.sub(pattern, lambda m: str(variables[m[1]]), v) for v in args]
+    # Canonicalized Windows paths use the verbatim namespace. Neither the OS
+    # nor Python will then translate a recipe's forward slashes for us.
+    return [arg.replace("/", "\\") if arg.startswith("\\\\?\\") else arg for arg in result]
 
 
 def output_files(root, name):
@@ -227,7 +251,9 @@ def mount(files, prefix, tree):
 
 
 class Project:
-    def __init__(self, manifest, cook, target, profile, store, private, prefix):
+    def __init__(self, manifest, cook, target, profile, store, private, prefix, local):
+        self.local = local
+        self.snapshot = local_snapshot if local else snapshot
         self.manifest = manifest.resolve()
         self.root = self.manifest.parent
         self.shared = Path(store)
@@ -313,7 +339,7 @@ class Project:
         args = spec["command"]
         vars = {"cook": self.cook, "python": sys.executable, "profile": self.profile}
         patterns = expand(spec["inputs"], vars) if spec.get("inputs") else []
-        inputs = snapshot(self.root, patterns)
+        inputs = self.snapshot(self.root, patterns)
         self.snapshots.append((patterns, inputs))
         deps = self.files(spec.get("dependencies", {}))
         env = {k: os.environ.get(k) for k in spec.get("env", [])}
@@ -360,7 +386,7 @@ class Project:
                 for folder in ("input", "out", "deps"):
                     vars[folder] = scratch / folder
                     vars[folder].mkdir()
-                materialize(self.root, vars["input"], inputs, self.stats)
+                materialize(self.root, vars["input"], inputs, self.stats, self.local)
                 for path, pin in external.items():
                     dest = vars["input"] / relative(path)
                     if dest.exists():
@@ -397,14 +423,15 @@ class Project:
         self.config = tomllib.loads(source.decode("utf-8"))
         if self.config["version"] != 1:
             raise ValueError("unsupported asset project version")
-        checkout = Path(git(self.root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+        checkout = (self.root if self.local else
+                    Path(git(self.root, "rev-parse", "--show-toplevel").decode().strip()).resolve())
         self.root = (self.root / self.config.get("input_root", ".")).resolve()
         if not self.root.is_relative_to(checkout):
-            raise ValueError("input_root must be inside the project worktree")
+            raise ValueError("input_root must be inside the project or its selected Git worktree")
         files = self.files(self.config["targets"][self.target]["files"])
         if not files:
             raise ValueError("empty asset target")
-        if self.manifest.read_bytes() != source or any(snapshot(self.root, p) != s for p, s in self.snapshots):
+        if self.manifest.read_bytes() != source or any(self.snapshot(self.root, p) != s for p, s in self.snapshots):
             raise ValueError("asset inputs changed during preparation; retry")
         generation = key(files)
         package = self.store / "packages" / generation
@@ -480,6 +507,7 @@ def main(cook, store, private, prefix, argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=("run", "preview", "export", "gc"))
     parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--local", action="store_true", help="use project files and .sashiko without Git")
     parser.add_argument("--target")
     parser.add_argument("--profile", default="default")
     parser.add_argument("--output", type=Path)
@@ -490,7 +518,7 @@ def main(cook, store, private, prefix, argv):
         parser.error("run and preview require -- COMMAND [ARG ...]")
     if bool(args.output) != (args.operation == "export"):
         parser.error("export requires --output")
-    project = Project(args.project, cook, args.target, args.profile, store, private, prefix)
+    project = Project(args.project, cook, args.target, args.profile, store, private, prefix, args.local)
     with ExitStack() as running:
         with lock(project.store / "write.lock"), lock(project.shared / "build.lock", shared=True):
             if args.operation == "gc":

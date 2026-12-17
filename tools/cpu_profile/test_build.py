@@ -16,12 +16,12 @@ class BuildTests(unittest.TestCase):
         snapshot = source_snapshot("renderer-scenes")
         for name in ("examples/renderer-scenes/Cargo.toml",
                      "examples/renderer-scenes/src/bin/scene-viewer.rs",
-                     "tools/example-support/Cargo.toml",
+                     "verification/fixtures/example-support/Cargo.toml",
                      "examples/renderer-scenes/assets/bistro/conditions.json",
                      "tools/bistro/ibl.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
-                     "tools/shaders/webgpu-manifest.json",
-                     "tools/shaders/standard-reviewed.json",
+                     "tools/sashiko-asset-cook/shaders/webgpu-manifest.json",
+                     "tools/sashiko-asset-cook/shaders/standard-reviewed.json",
                      "crates/sashiko-renderer/src/passes/pbr/programs.rs",
                      "crates/sashiko-renderer/src/passes/visibility/program.rs"):
             with self.subTest(name=name):

@@ -44,7 +44,7 @@ def prepare(assets):
             shutil.copyfile(MODELS / path, folder / path)
     shutil.copyfile(MODELS / "CREDITS.txt", folder / "CREDITS.txt")
     for filename in ("NotoSansJP-Regular.otf", "LICENSE_OFL.txt"):
-        shutil.copyfile(ROOT / "examples/renderer-scenes/assets/gui" / filename, assets / filename)
+        shutil.copyfile(ROOT / "crates/sashiko-ui/fonts" / filename, assets / filename)
     desktop_package.shaders(assets)
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({

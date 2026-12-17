@@ -388,8 +388,8 @@ impl Viewer {
     fn render(
         &mut self,
         surface: Option<(
-            &sashiko_world_review::studio::Desk,
-            &mut sashiko_world_review::desktop::Textures,
+            &sashiko_world_review_tools::studio::Desk,
+            &mut sashiko_world_review_tools::desktop::Textures,
         )>,
         snapshot: Option<u64>,
     ) -> Result<Presentation> {

@@ -704,6 +704,7 @@ dependencies = [
  "sashiko-renderer",
  "sashiko-vegetation",
  "sashiko-world-review",
+ "sashiko-world-review-tools",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
@@ -2900,13 +2901,23 @@ dependencies = [
 name = "sashiko-world-review"
 version = "0.1.0"
 dependencies = [
+ "png",
+ "sashiko",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sashiko-world-review-tools"
+version = "0.1.0"
+dependencies = [
  "clap",
  "clipboard-win",
- "png",
  "sashiko",
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",
+ "sashiko-world-review",
  "serde",
  "serde_json",
  "winit",

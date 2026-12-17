@@ -109,8 +109,7 @@ fn vulkan_targets() -> Result<(), Box<dyn std::error::Error>> {
 fn check_atlas(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>> {
     use sashiko_ui::{ImageId, text::TextEngine};
     use sashiko_ui_renderer::atlas::GlyphAtlas;
-    let font =
-        include_bytes!("../../../examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf");
+    let font = include_bytes!("../../../crates/sashiko-ui/fonts/NotoSansJP-Regular.otf");
     let mut text = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
     let label = text
         .prepare("回復", "Noto Sans JP", 16., 24., None)

@@ -88,7 +88,7 @@ limit_mib = 1024
 
 `e8d708c1` の 6 パッケージの release 試験は 341 件成功（明示実行用 109 件を除く）。CLI と保存条件を変えた `531dbcf6` では `cargo test --locked --release -p sashiko-qa -p sashiko-qa-cli` で 30 件成功。`cargo fmt --all -- --check` と関連パッケージの Clippy、エージェント用スキルの形式検査も成功した。[合成フレームの試験](../../crates/sashiko-qa/tests/evidence.rs)では、モーション、色、深度、影、履歴に個別の異常を与え、検査名と座標を確認した。例えば同じ場所に不正なモーションと非有限の色があれば両方を報告する。シャドウマップが偶然画面と同じ解像度でも、深度テクセルに画面上の物体 ID を付けない。静止した輪郭に 0.75 画素のジッター差を与えたときは、解決後の色差が 0 になる。
 
-Vulkan SDK 1.4.341.1 の `python -B tools/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --verify` で品質収録用の 9 種を含む 246 モジュールを再生成し、照合に成功した。`python -B tools/shaders/verify_pipeline_manifest.py` と Naga 30.0.0 を使った `python -B tools/shaders/webgpu.py --validate-packaged` でも、索引と配布用 WGSL 209 モジュールを確認した。WebGPU はこの収録機能の対象外。
+Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --verify` で品質収録用の 9 種を含む 246 モジュールを再生成し、照合に成功した。`python -B xtask/shaders/verify_pipeline_manifest.py` と Naga 30.0.0 を使った `python -B xtask/shaders/webgpu.py --validate-packaged` でも、索引と配布用 WGSL 209 モジュールを確認した。WebGPU はこの収録機能の対象外。
 
 ### 描画への影響
 

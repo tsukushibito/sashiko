@@ -56,6 +56,7 @@ HERB_MESHES = [f"{key}-{level}" for key, _, limits in HERB_KEYS
 MOTION = ROOT / "tools/sashiko-asset-cook/python/motion"
 sys.path.insert(0, str(ROOT / "tools"))
 from bistro import ibl
+sys.path.insert(0, str(ROOT / "tools/sashiko-asset-cook"))
 from shaders import pack_agx
 import desktop_package
 
@@ -415,7 +416,7 @@ def letters(out):
     # Atlas of the exact dialogue and labels used by this game.
     alphabet = ''.join(sorted(set(''.join(p.read_text(encoding="utf8") for p in
                                           (GAME / "src").rglob("*.rs")) + ''.join(map(chr, range(32, 127)))) - set("\n\r\t")))
-    fontdir = ROOT / "examples/renderer-scenes/assets/gui"
+    fontdir = ROOT / "crates/sashiko-ui/fonts"
     font = ImageFont.truetype(str(fontdir / "NotoSansJP-Regular.otf"), 48)
     atlas = Image.new("RGBA", (2048, 2048))
     if len(alphabet) > 1024:

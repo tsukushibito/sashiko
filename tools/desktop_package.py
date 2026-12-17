@@ -27,7 +27,7 @@ def shaders(assets):
     for backend in ("d3d12", "vulkan"):
         dest = assets / "shaders" / backend
         shutil.copytree(renderer / "standard-shaders" / backend, dest, dirs_exist_ok=True)
-        for file in (renderer / "tests/fixtures/shaders" / backend).glob("canvas*.frag.*"):
+        for file in (renderer / "canvas-shaders" / backend).glob("canvas*.frag.*"):
             shutil.copy(file, dest)
 
 

@@ -141,7 +141,7 @@ def prepare(name, work, sponza, cook, backends, *, cache=None, timings=None, ima
     from bake_standard import bake_scene
     bake = ROOT / f"examples/renderer-scenes/assets/{name}/budget.json"
     bake_scene(package, bake, work, cook)
-    subprocess.run([sys.executable, ROOT / "tools/shaders/pack_agx.py", "--package", package], check=True)
+    subprocess.run([sys.executable, ROOT / "tools/sashiko-asset-cook/shaders/pack_agx.py", "--package", package], check=True)
     for backend in dict.fromkeys(backends):
         profile = ROOT / "examples/renderer-scenes/shader-profiles" / f"{name}.json"
         subprocess.run([cook, "shader", "package", "--profile", profile, "--backend", backend,

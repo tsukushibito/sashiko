@@ -17,6 +17,9 @@
 # Rust build output (Cargo.lock is tracked for reproducible dependency resolution)
 /target/
 
+# Standalone project cache
+.sashiko/
+
 # Shared per-task generated artifacts
 /task-runs/
 

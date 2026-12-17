@@ -1,10 +1,8 @@
 //! Real Windows window, renderer and local files. All writes, including the
 //! final publication, use a fresh temporary project under the output folder.
 use super::*;
-use sashiko_world_review::{
-    Decision, Image, Mode, Proposal, ReviewLayer, Scope, Tool,
-    studio::{Action, Event, Key, Pointer, View},
-};
+use sashiko_world_review::{Decision, Image, Mode, Proposal, ReviewLayer, Scope, Tool};
+use sashiko_world_review_tools::studio::{Action, Event, Key, Pointer, View};
 
 fn copy_tree(root: &Path, dst: &Path) -> Result<()> {
     fs::create_dir(dst)?;

@@ -57,8 +57,8 @@ impl Resources {
             let source = repo.join("crates/sashiko-renderer");
             Self {
                 shaders: source.join("standard-shaders"),
-                canvas: source.join("tests/fixtures/shaders"),
-                font: repo.join("examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf"),
+                canvas: source.join("canvas-shaders"),
+                font: repo.join("crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"),
             }
         }
     }

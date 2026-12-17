@@ -1,7 +1,8 @@
-"""Check game manifests for direct dependencies on physics and math backends."""
+"""Check the engine source boundary and game access to implementation backends."""
 
 import json
 from pathlib import Path
+import re
 import subprocess
 
 
@@ -12,21 +13,52 @@ BACKENDS = {
 }
 
 
-def main():
-    metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--no-deps", "--format-version", "1", "--offline",
-    ]))
+# Build scripts and embedded inputs can bypass Cargo's dependency graph.
+EXTERNAL = {"tools", "xtask", "examples", "verification", "ci", "hosts"}
+PATH = re.compile(r'"((?:\.\./)+(?:tools|xtask|examples|verification|ci|hosts)/[^"]*)"')
+
+
+def engine_sources(root, manifest):
+    package = manifest.parent
+    for source in [package / "build.rs", *(package / "src").rglob("*.rs")]:
+        if not source.is_file():
+            continue
+        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            for literal in PATH.findall(line):
+                base = source.parent if "#[path" in line or "include" in line else package
+                path = (base / literal).resolve()
+                if any(path.is_relative_to(root / folder) for folder in EXTERNAL):
+                    yield f"{source}:{number}: external engine input {literal}"
+
+
+def violations(metadata):
     root = Path(metadata["workspace_root"])
-    violations = []
     for package in metadata["packages"]:
         manifest = Path(package["manifest_path"])
-        # Cargo reports the original package name even for renamed dependencies.
         dependencies = {dep["name"] for dep in package["dependencies"]}
+        if manifest.is_relative_to(root / "crates"):
+            yield from engine_sources(root, manifest)
+            for dep in package["dependencies"]:
+                if dep["kind"] == "dev" or not dep.get("path"):
+                    continue
+                path = Path(dep["path"])
+                if not any(path.is_relative_to(root / folder) for folder in ("crates", "compat")):
+                    yield f"{manifest}: engine depends on {dep['name']} at {path}"
         if manifest.is_relative_to(root / "examples") or "sashiko" in dependencies:
+            # Cargo reports the original name even for renamed dependencies.
             for backend in sorted(dependencies & BACKENDS):
-                violations.append(f"{manifest}: direct dependency on {backend}")
-    if violations:
-        raise SystemExit("\n".join(violations + ["Use sashiko::math and sashiko::physics."]))
+                yield f"{manifest}: use sashiko::math or sashiko::physics instead of {backend}"
+
+
+def main():
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--no-deps", "--format-version", "1", "--offline",
+    ]))
+    problems = list(violations(metadata))
+    if problems:
+        raise SystemExit("\n".join(problems))
 
 
 if __name__ == "__main__":

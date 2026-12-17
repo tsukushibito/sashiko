@@ -50,7 +50,7 @@ DDGI の完了済み実験は[固定版の手順](../design/ddgi.md#static180-sc
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/tests/fixtures/shaders/**"
+git lfs pull --include="tools/vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/canvas-shaders/**"
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 
@@ -343,6 +343,14 @@ cargo test --locked -p sashiko-audio --release --all-features --test acceptance 
 Windows では `python -B tools/audio/verify_studio.py target/release/audio-studio.exe "$work" --device` で
 一時的な素材を作り、Tk での試聴、ループ変更、差し替え、保存と書き出しまで検査できる。`--device` を外すと機器がない環境でも CLI を検査できる。
 
+### Git を使わないプロジェクトの cook
+
+独立したプロジェクトでは、`sashiko-asset-cook export --project sashiko-assets.toml --local --target game --output dist`
+のように `--local` を選ぶ。`run`、`preview`、`gc` でも同じ指定を使う。
+素材はマニフェストのディレクトリ以下に置き、LFS の実体をあらかじめ用意する。
+ファイル内容で入力を識別し、プロジェクト内の `.sashiko/` に選択状態と生成物を保存する。
+Git 作業ツリー間で共有する場合は `--local` を省く。Git のエラーで保存方式を暗黙に切り替えない。
+
 ## cargo-deny
 
 採用版は**0.20.2**。この環境では公式Windows x64配布物を
@@ -410,11 +418,11 @@ SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view
 
 ```sh
 cargo install naga-cli --version 30.0.0 --locked
-python tools/shaders/webgpu.py
-python tools/shaders/webgpu.py --check
+python xtask/shaders/webgpu.py
+python xtask/shaders/webgpu.py --check
 ```
 
-CI の `python tools/shaders/webgpu.py --validate-packaged` は Naga だけで全 WGSL を検証し、
+CI の `python xtask/shaders/webgpu.py --validate-packaged` は Naga だけで全 WGSL を検証し、
 変換入力と生成物の SHA-256、ネイティブ版と WGSL のステージ・バインディング座標・ワークグループ寸法を照合する。
 Bloom の検証では Bistro アセットの SPIR-V から一時ディレクトリに WGSL を生成し、同じ照合を行う。
 頂点シェーダーは固定 SPIR-V から Naga で変換し、
@@ -422,7 +430,7 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
 Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
 `verification-assets.json` が指定する配下の `webgpu/` に生成物を置いてコミットする。
-ローカルに SDK がある場合も `python -B tools/shaders/webgpu.py --validate-packaged --slang no-slangc-installed`
+ローカルに SDK がある場合も `python -B xtask/shaders/webgpu.py --validate-packaged --slang no-slangc-installed`
 で、CI と同様に Slang を実行せず検証できることを確認する。
 `-matrix-layout-row-major` を明示し、カスケード配列でも CPU が連続して格納した各列を HLSL の行として読む。
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
@@ -443,7 +451,7 @@ sashiko-asset-cook shader plan --profile shader-profile.json --backend vulkan
 sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --output dist/shaders
 ```
 
-`plan` はモジュール名と相対パスの一覧を標準出力に返す。`cook` は Sashiko の HLSL と固定ツールチェーンから選択分を生成し、照合済みファイルと `dist/shaders/vulkan/manifest.json` を配置する。Python と Vulkan SDK を使い、WebGPU には固定版の Naga も必要。SDK と Naga は `--sdk` と `--naga` で指定できる。別の場所にインストールした cook ツールには、対応する Sashiko ソースツリーの `tools/shaders/cook.py` を `SASHIKO_SHADER_COOK` で指定できる。
+`plan` はモジュール名と相対パスの一覧を標準出力に返す。`cook` は Sashiko の HLSL と固定ツールチェーンから選択分を生成し、照合済みファイルと `dist/shaders/vulkan/manifest.json` を配置する。Python と Vulkan SDK を使い、WebGPU には固定版の Naga も必要。SDK と Naga は `--sdk` と `--naga` で指定できる。別の場所にインストールした cook ツールには、対応する Sashiko ソースツリーの `tools/sashiko-asset-cook/shaders/cook.py` を `SASHIKO_SHADER_COOK` で指定できる。
 
 配布時に既存の生成物から取り込む場合は `shader package --profile shader-profile.json --backend vulkan --source cooked/shaders --output dist/shaders` を使う。`--source` はバックエンド別ディレクトリを含む親を指す。この操作はコンパイラ不要で、再配置時は同じバックエンドの旧マニフェストで管理していた不要ファイルを除去する。実行時はマニフェストのパスを `shader_assets::asset_path` で解決し、対象パスの `import` に内容を渡す。
 
@@ -1120,7 +1128,7 @@ Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビル�
 出力先には新しいディレクトリを指定する。SDKの場所は`VULKAN_SDK`または`--sdk-root`で指定できる。
 
 ```powershell
-python -B tools/shaders/build_material_programs.py --manifest examples/renderer-scenes/assets/bistro/material-programs.json --output .tools/bistro-material-programs
+python -B xtask/shaders/build_material_programs.py --manifest examples/renderer-scenes/assets/bistro/material-programs.json --output .tools/bistro-material-programs
 ```
 
 `manifest.json`はテンプレート・材質型の組と、各ステージのSPIR-V／DXIL、反射情報とhashを結ぶ。
@@ -1143,21 +1151,21 @@ zlib-style licenseの所在は[provenance](../../tools/bistro/mikktspace/provena
 ClangやMikk shared libraryをRendererのruntime依存へ追加しない。
 
 標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
-[クック定義](../../tools/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../tools/shaders/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
+[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../tools/sashiko-asset-cook/shaders/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
 
 描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
 
 標準シェーダの変更後は、固定 SDK で検証用アセットを更新してから WGSL と Rust クレート用のダイジェスト索引を再生成する。
 
 ```powershell
-python -B tools/shaders/regenerate_standard.py
-python tools/shaders/webgpu.py
+python -B xtask/shaders/regenerate_standard.py
+python xtask/shaders/webgpu.py
 ```
 
 PBRなどPipeline側のHLSLのみを変更した場合は、Pipelineの生成と照合を実行する。
 
 ```powershell
-python -B tools/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --verify
+python -B xtask/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --verify
 ```
 
 <a id="bake-shaders"></a>
@@ -1166,12 +1174,12 @@ python -B tools/shaders/regenerate_standard.py --sdk C:/VulkanSDK/1.4.341.1 --ve
 ベイクを変更したときは次のコマンドで再生成して照合する。描画用とベイク用の生成スクリプトは固定版 DXC と SPIR-V 検証器を共有する。
 
 ```powershell
-& ./tools/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
-& ./tools/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+& ./xtask/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
+& ./xtask/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ```
 
 `-Verify`は一時directoryで再生成し、checkoutを書き換えずbinary・reflection・manifestを照合する。
-CIでは`python -B tools/shaders/verify_pipeline_manifest.py`を実行し、SDKなしでHLSL、出力用HLSL・ライセンス、include、バイナリ、
+CIでは`python -B xtask/shaders/verify_pipeline_manifest.py`を実行し、SDKなしでHLSL、出力用HLSL・ライセンス、include、バイナリ、
 反射情報、ツールチェーン定義とRenderer側manifestのhashを照合する。描画とベイクの各クレートで資産の欠落と未登録ファイルも検出する。
 UTF-8/BOMなし・LFへ揃えたHLSLとincludeを両ターゲットで使い、同じbyte列をhashへ使う。
 両形式のentry pointは`main`、標準のshader modelは6.0、HLSLは2021、最適化は`-O3`。
@@ -1236,13 +1244,13 @@ COM ABIが同じでも、他の`windows` crateの型とprivate生成型のRust�
 通常のRustビルドは管理下のbinaryを利用し、shader compilerやSDKを要求しない。
 
 ```powershell
-& ./tools/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
-& ./tools/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+& ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
+& ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ```
 
 `-Verify`は生成済みファイルを変更せず、不足・差分・tool不一致・変換失敗をエラーにする。
 先に`regenerate.ps1 -Verify`で対象SPIR-Vの再生成一致と`spirv-val`を確認する。
-[toolchain定義](../../tools/shaders/dxil-toolchain.json)でWindows x64 SDKの
+[toolchain定義](../../tools/sashiko-asset-cook/shaders/dxil-toolchain.json)でWindows x64 SDKの
 glslc・spirv-val・SPIRV-Cross・DXC・dxcompiler.dllのSHA-256と、変換引数を固定する。
 SPIRV-Crossは`vulkan-sdk-1.4.341.0`、DXCは`1.9.0.5180 (e35541826)`である。
 DXCの`-WX`と通常の内部validatorを使い、`-Vd`は使わない。
@@ -1250,12 +1258,12 @@ DXCの`-WX`と通常の内部validatorを使い、`-Vd`は使わない。
 [DXCのvalidator変更](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.8.2505)と
 [CLI・reflectionの公式説明](https://github.com/microsoft/DirectXShaderCompiler/wiki/Using-dxc.exe-and-dxcompiler.dll)を参照する。
 
-[core の内蔵シェーダ](../../crates/sashiko-renderer-core/shaders/)は画面提示・ラスタ・コンピュートの機能ごとにソースとバックエンド別生成物を持つ。テストが読む反射情報と中間 HLSL はテスト用 fixture に、再生成結果のハッシュは [core の照合データ](../../tools/shaders/core/reviewed.json) に置く。
+[core の内蔵シェーダ](../../crates/sashiko-renderer-core/shaders/)は画面提示・ラスタ・コンピュートの機能ごとにソースとバックエンド別生成物を持つ。テストが読む反射情報と中間 HLSL はテスト用 fixture に、再生成結果のハッシュは [core の照合データ](../../xtask/shaders/core/reviewed.json) に置く。
 shader modelは6.0、entry pointは`main`、HLSLは2021、最適化は`-O3`、debug情報・include・macroはない。
 GLSLの入力hashだけはGitの改行設定に依存しないUTF-8／LFへ正規化し、binaryは全byteを比較する。
 HLSL・reflection・manifestの改行は管理下の`.gitattributes`でLFへ固定し、reflectionの行末空白は除く。
 
-[固定ABIの契約](../../tools/shaders/core/dxil-contracts.json)には次を記録する。
+[固定ABIの契約](../../crates/sashiko-renderer-core/canvas-shaders/dxil-contracts.json)には次を記録する。
 
 - Computeは8×8×1で、RGBA8 sourceは`u0`、destinationは`u1`、modeのu32は`b0`のoffset 0、4 byte。
   読み取り専用のstorage imageも既定変換ではUAVになるため、D3D12側はRGBA8 typed UAV load/store能力を照会する。

@@ -1,11 +1,10 @@
 //! A single native surface for flythrough, authoring and version comparisons.
 //! Only the Valley streaming adapter knows about the shape of the game world.
 use super::*;
-use sashiko_world_review::{
-    Project,
+use sashiko_world_review::{Project, storage::Stage};
+use sashiko_world_review_tools::{
     cli::GuiOptions,
     desktop::{NativeInput, Textures},
-    storage::Stage,
     studio::Desk,
 };
 use std::path::PathBuf;

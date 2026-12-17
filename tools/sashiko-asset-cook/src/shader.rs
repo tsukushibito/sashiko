@@ -18,6 +18,26 @@ use std::{
 type ModuleMap = BTreeMap<String, String>;
 const USAGE: &str = "shader plan|cook|package --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
 
+// An installed tool resolves its own resources before any checkout fallback.
+fn shader_cooker() -> Result<PathBuf, Error> {
+    if let Some(path) = std::env::var_os("SASHIKO_SHADER_COOK") {
+        return Ok(path.into());
+    }
+    let exe = std::env::current_exe()?;
+    let tool = Path::new("tools/sashiko-asset-cook/shaders/cook.py");
+    if let Some(root) = exe.parent().and_then(Path::parent) {
+        let installed = root.join(tool);
+        if installed.is_file() {
+            return Ok(installed);
+        }
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders/cook.py");
+    if source.is_file() {
+        return Ok(source);
+    }
+    Err("shader cooker missing, install its resources or set SASHIKO_SHADER_COOK".into())
+}
+
 fn backend(name: &str) -> Result<ShaderFormat, String> {
     [ShaderFormat::SpirV, ShaderFormat::Dxil, ShaderFormat::Wgsl]
         .into_iter()
@@ -108,11 +128,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             let scratch = Scratch::new(&std::env::temp_dir())?;
             let plan = scratch.0.join("plan.json");
             fs::write(&plan, serde_json::to_vec(&manifest)?)?;
-            let script = std::env::var_os("SASHIKO_SHADER_COOK")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| {
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/cook.py")
-                });
+            let script = shader_cooker()?;
             let python = std::env::var_os("PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
             let status = Command::new(python)

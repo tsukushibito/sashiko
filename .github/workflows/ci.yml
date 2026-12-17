@@ -152,15 +152,15 @@ jobs:
       - run: npm test --prefix tools/bistro-validator
       - name: Check managed shader ABI contracts without an SDK
         shell: pwsh
-        run: ./tools/shaders/core/test-managed-abi.ps1
+        run: ./xtask/shaders/core/test-managed-abi.ps1
       - name: Verify rendering and lighting bake shader packages without an SDK
         run: |
-          python -B -m unittest discover -s tools/shaders -p 'test_*.py'
-          python -B tools/shaders/verify_pipeline_manifest.py
+          python -B -m unittest discover -s xtask/shaders -p 'test_*.py'
+          python -B xtask/shaders/verify_pipeline_manifest.py
       - name: Verify packaged WGSL sources, digests, and modules
         run: |
           cargo install --locked naga-cli --version 30.0.0
-          python -B tools/shaders/webgpu.py --validate-packaged
+          python -B xtask/shaders/webgpu.py --validate-packaged
 
   webgpu:
     needs: changes
@@ -323,7 +323,7 @@ jobs:
       - name: Check game physics and math dependencies
         run: python3 tools/check_game_dependencies.py
       - name: Check built-in physics shader sources and binaries
-        run: python3 -B tools/shaders/build_physics.py --check-package
+        run: python3 -B xtask/shaders/build_physics.py --check-package
       - run: cargo fmt --manifest-path tools/d3d12-bindings/Cargo.toml -- --check
       - name: Cache Linux CPU release dependencies
         if: needs.changes.outputs.cpu_release == 'true'
@@ -483,7 +483,7 @@ jobs:
         run: cargo test --locked -p sashiko-renderer-core --example windowed --no-default-features --features vulkan,d3d12,presentation
       - name: Check native World Review and vegetation studio input, composition and GPU test targets
         if: runner.os == 'Windows' && matrix.backend == 'vulkan,d3d12,presentation'
-        run: cargo clippy --locked --no-default-features --all-targets -p echoes-of-the-valley -p sashiko-world-review -p sashiko-ui-renderer -p sashiko-vegetation-studio -p sashiko-vegetation --features echoes-of-the-valley/review,echoes-of-the-valley/qa,sashiko-vegetation-studio/capture -- -D warnings
+        run: cargo clippy --locked --no-default-features --all-targets -p echoes-of-the-valley -p sashiko-world-review -p sashiko-world-review-tools -p sashiko-ui-renderer -p sashiko-vegetation-studio -p sashiko-vegetation --features echoes-of-the-valley/review,echoes-of-the-valley/qa,sashiko-vegetation-studio/capture -- -D warnings
       - name: Exercise the CPU Graph composition examples
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         shell: pwsh

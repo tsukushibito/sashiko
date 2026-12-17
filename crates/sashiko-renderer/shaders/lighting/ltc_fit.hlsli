@@ -1,4 +1,4 @@
-// GGX LTC fit, Heitz et al. (2016). See licenses/LTC.txt and tools/shaders/pack_ltc.py.
+// GGX LTC fit, Heitz et al. (2016). See licenses/LTC.txt and xtask/shaders/pack_ltc.py.
 static const uint3 LTC_FIT[1024] = {
     uint3(0x00003c00u, 0x01500000u, 0x00003c00u),
     uint3(0x00003c00u, 0x184b0000u, 0x00003c00u),

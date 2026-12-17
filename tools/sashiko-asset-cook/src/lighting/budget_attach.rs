@@ -264,7 +264,7 @@ pub(super) fn from_source(
             .args([
                 "-B",
                 "-c",
-                include_str!("../../../lightmap/denoise_budget.py"),
+                include_str!("../../python/lightmap/denoise_budget.py"),
             ])
             .arg(atlas)
             .arg(&scratch.0)

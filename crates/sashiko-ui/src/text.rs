@@ -362,8 +362,7 @@ mod tests {
     use super::*;
     #[test]
     fn sdf_is_shared_at_different_sizes_and_keeps_editor_coordinates() {
-        let font =
-            include_bytes!("../../../examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf");
+        let font = include_bytes!("../fonts/NotoSansJP-Regular.otf");
         let mut engine = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
         engine.set_rasterization(Rasterization::SignedDistance);
         let small = engine
@@ -387,8 +386,7 @@ mod tests {
 
     #[test]
     fn japanese_runs_share_raster_data_between_layouts() {
-        let font =
-            include_bytes!("../../../examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf");
+        let font = include_bytes!("../fonts/NotoSansJP-Regular.otf");
         let mut engine = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
         let label = engine
             .prepare("回復", "Noto Sans JP", 24.0, 32.0, None)

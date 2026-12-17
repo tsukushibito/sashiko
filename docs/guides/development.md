@@ -36,9 +36,16 @@
 | 個別機能 | `input`、`audio`、`physics`、`vegetation`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
 | アニメーション | `animation` は骨格と姿勢の評価、`animation-character` はキャラクター制御、`animation-motion-matching` は任意の動作検索を担当する。 |
 | 描画品質の検査 | `inspect` がゲームとの通信、`qa` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](visual-qa.md) |
+| ワールド編集 | `world-review` はレビュー・履歴・公開と調査データを扱う。`tools/sashiko-world-review` が CLI とウィンドウを実装し、プロジェクトが操作対象を渡す。 |
 | アセットと描画 | `asset` は保存形式、読込と転送、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
 | 照明 | `lighting` が光輸送計算と照明データを扱い、`lightmap-bake` がライトマップ生成を組み立てる。 |
 | 統合と観測 | `sashiko` はゲーム向けの入口と複数機能の連携を担当する。`inspect` は外部操作と観測の契約を持つ。起動オプション、素材の選択、バックエンドの選択は使うアプリに置く。 |
+
+`crates/` の通常依存・ビルド依存は外部パッケージと `crates/`・`compat/` 内で完結させる。
+`tools/`、`examples/`、`verification/`、`xtask/` をビルド時の入力にしない。
+共通テスト用のヘルパーは `dev-dependencies` に限定する。
+描画用の配布資源には `sashiko-renderer` の `standard-shaders/` と `canvas-shaders/`、
+日本語フォントには `sashiko-ui/fonts/` のフォントとライセンスを使う。
 
 ### 変更時の判断
 
@@ -264,7 +271,7 @@ Windows の D3D12 待機の回帰は `cargo test --release --locked -p sashiko-r
 
 ### DDGI を Vulkan・D3D12・WebGPU で比較する
 
-通常のビルドでは Git に登録したシェーダーを使う。再生成には Windows x64 の Vulkan SDK 1.4.341.1 の glslangValidator、spirv-val、SPIRV-Cross、DXC と naga-cli 30.0.0 を使う。`python -B tools/shaders/build_ddgi.py` で共通 GLSL から再生成し、ハッシュを照合する。PATH 外の Naga は `--naga <実行ファイル>` で指定できる。入力と出力をレビューして更新する場合に限り `--update-manifest` を指定し、`python -B tools/shaders/verify_pipeline_manifest.py` でも照合する。
+通常のビルドでは Git に登録したシェーダーを使う。再生成には Windows x64 の Vulkan SDK 1.4.341.1 の glslangValidator、spirv-val、SPIRV-Cross、DXC と naga-cli 30.0.0 を使う。`python -B xtask/shaders/build_ddgi.py` で共通 GLSL から再生成し、ハッシュを照合する。PATH 外の Naga は `--naga <実行ファイル>` で指定できる。入力と出力をレビューして更新する場合に限り `--update-manifest` を指定し、`python -B xtask/shaders/verify_pipeline_manifest.py` でも照合する。
 
 次の実機テストは2枚の三角形で作った面、2段の追従格子、広域履歴、粗い鏡面反射を使う。Windows では Vulkan と D3D12 の双方で同じ GPU を使える構成を選ぶ。DXR 非対応機で SDF だけを試す場合はテスト名に `native_sdf` を指定する。ブラウザは上の WebGPU と同じ準備が必要。実行時にはハードウェアアダプターを確認する。
 
@@ -722,8 +729,8 @@ native実行は`Graph::dispatch`と、実行前のCompute Program準備を使う
 SDKなしのABI契約回帰は次を使う。生成条件を更新した場合は[shader再生成](tooling.md)も実行する。
 
 ```powershell
-./tools/shaders/core/test-managed-abi.ps1
-./tools/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+./xtask/shaders/core/test-managed-abi.ps1
+./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ./scripts/regenerate-d3d12-bindings.ps1 -Verify
 ```
 
@@ -1649,7 +1656,7 @@ Shaderのソースと生成済みbinaryは`crates/sashiko-renderer-core/shaders/
 Windowsでは固定SDKの同じcompiler・validatorを使って再生成できます。
 
 ```powershell
-& tools/shaders/core/regenerate.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+& xtask/shaders/core/regenerate.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ```
 
 `-Verify`は一時ファイルへコンパイルし、`spirv-val --target-env vulkan1.3`の成功と

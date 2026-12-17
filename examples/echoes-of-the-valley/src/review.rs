@@ -1,5 +1,6 @@
 use crate::valley::world;
-use sashiko_world_review::{Project, Viewpoint, cli};
+use sashiko_world_review::{Project, Viewpoint};
+use sashiko_world_review_tools::cli;
 use std::path::PathBuf;
 
 /// Resolve the project from the launcher, never from the review document.

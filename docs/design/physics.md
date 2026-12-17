@@ -268,4 +268,4 @@ cargo test --locked --release -p sashiko-physics --features vulkan,d3d12,develop
 cargo test --locked --release -p sashiko-physics --features vulkan,d3d12,memory-profiling --test compute -- --ignored --test-threads=1 --nocapture
 ```
 
-[組み込みシェーダー](../../crates/sashiko-physics/shaders)の更新には固定 SDK で `python -B tools/shaders/build_physics.py --write` を使う。コードとアクセス境界をレビューし、引数なしで再生成したバイト列、SPIR-V の検証、両 API の入出力とレコード幅を照合する。`--check-package` は SDK なしでソースとバイナリの記録済みハッシュを確認する。
+[組み込みシェーダー](../../crates/sashiko-physics/shaders)の更新には固定 SDK で `python -B xtask/shaders/build_physics.py --write` を使う。コードとアクセス境界をレビューし、引数なしで再生成したバイト列、SPIR-V の検証、両 API の入出力とレコード幅を照合する。`--check-package` は SDK なしでソースとバイナリの記録済みハッシュを確認する。

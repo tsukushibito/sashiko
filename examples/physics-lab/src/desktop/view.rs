@@ -120,7 +120,7 @@ impl Stage {
     ) -> Result<(Self, WindowRenderer)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let dir = root.join("crates/sashiko-renderer/standard-shaders");
-        let canvas = root.join("crates/sashiko-renderer/tests/fixtures/shaders");
+        let canvas = root.join("crates/sashiko-renderer/canvas-shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {
@@ -212,7 +212,7 @@ impl Stage {
         )?;
 
         let (hud, (desc, pixels)) =
-            Hud::load(&root.join("examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf"))?;
+            Hud::load(&root.join("crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"))?;
         let samplers = PbrParams::default().samplers;
         renderer.check_texture_support(desc, true)?;
         if renderer

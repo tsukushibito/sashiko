@@ -252,7 +252,7 @@ impl Maps {
         stream::reserve_images(&mut descs, virtual_terrain);
         #[cfg(feature = "review")]
         if let Some(extent) = studio {
-            sashiko_world_review::desktop::Textures::reserve(&mut descs, extent);
+            sashiko_world_review_tools::desktop::Textures::reserve(&mut descs, extent);
         }
         let s = PbrParams::default().samplers;
         if renderer
@@ -573,11 +573,11 @@ impl View {
         #[cfg(feature = "review")]
         let canvas = if studio.is_some() {
             let shader = read(OutputFragment::Sdr(SdrOutput::display(fxaa)).module())?;
-            canvas.with_surface(sashiko_world_review::desktop::native_program(
+            canvas.with_surface(sashiko_world_review_tools::desktop::native_program(
                 format,
                 fxaa,
                 &shader,
-                sashiko_world_review::studio::UI_DRAWS,
+                sashiko_world_review_tools::studio::UI_DRAWS,
             )?)
         } else {
             canvas

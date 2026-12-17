@@ -143,9 +143,7 @@ impl Game {
         self.refresh();
     }
     pub fn new() -> Self {
-        let font = include_bytes!(
-            "../../../../examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf"
-        );
+        let font = include_bytes!("../../../../crates/sashiko-ui/fonts/NotoSansJP-Regular.otf");
         let mut fonts = TextEngine::new("ja-JP", [font.to_vec()]).unwrap();
         let mut label =
             |s: &str| Arc::new(fonts.prepare(s, "Noto Sans JP", 14., 20., None).unwrap());

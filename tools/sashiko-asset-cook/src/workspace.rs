@@ -1,4 +1,4 @@
-//! Git's worktree-specific administrative directory and the clone-wide store.
+//! Project selections and immutable packages, local or shared across Git worktrees.
 use crate::{Error, retention::StoreGuard};
 use sashiko_asset::Digest;
 use std::{
@@ -14,6 +14,19 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
+    fn local(directory: &Path) -> Result<Self, Error> {
+        let private = directory.join(".sashiko");
+        std::fs::create_dir_all(&private)?;
+        if private.canonicalize()? != private {
+            return Err("expected a private project cache, not a link".into());
+        }
+        Ok(Self {
+            root: private.join("renderer-assets/v1"),
+            git_dir: private,
+            prefix: String::new(),
+        })
+    }
+
     pub fn open(directory: &Path) -> Result<Self, Error> {
         let output = Command::new("git")
             .current_dir(directory)
@@ -45,7 +58,16 @@ pub(super) fn project(args: &[OsString]) -> Result<(), Error> {
         .find(|pair| pair[0] == "--project")
         .ok_or("expected --project MANIFEST")?;
     let manifest = Path::new(&path[1]).canonicalize()?;
-    let ws = Workspace::open(manifest.parent().ok_or("expected a project file")?)?;
+    let directory = manifest.parent().ok_or("expected a project file")?;
+    let local = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--local");
+    let ws = if local {
+        Workspace::local(directory)?
+    } else {
+        Workspace::open(directory)?
+    };
     let namespace = Digest::of(b"asset-project-v1");
     drop(StoreGuard::lock(&ws.root, namespace)?);
     let scratch = crate::store::Scratch::new(&std::env::temp_dir())?;

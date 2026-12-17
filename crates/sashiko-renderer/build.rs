@@ -102,7 +102,7 @@ fn shared_layout(path: &str, namespace: &str, output: &str) {
 // Embed only shipped formats for enabled backends. Every binary is reviewed
 // in ddgi-reviewed.json, and the normal build needs no shader toolchain.
 fn ddgi_shaders() {
-    let inventory = manifest("../../tools/shaders/ddgi-reviewed.json");
+    let inventory = manifest("src/shader_assets/ddgi-reviewed.json");
     let mut code = String::from("match (name, ext) {\n");
     for file in inventory.as_object().expect("DDGI inventory").keys() {
         let (name, ext) = file.rsplit_once('.').expect("DDGI file extension");

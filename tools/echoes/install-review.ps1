@@ -28,7 +28,7 @@ try {
         New-Item -Path $destination -ItemType Directory -Force | Out-Null
         Get-ChildItem -LiteralPath "crates/sashiko-renderer/standard-shaders/$api" |
             Copy-Item -Destination $destination -Recurse -Force
-        Get-ChildItem -LiteralPath "crates/sashiko-renderer/tests/fixtures/shaders/$api" -Filter "canvas*.frag.*" |
+        Get-ChildItem -LiteralPath "crates/sashiko-renderer/canvas-shaders/$api" -Filter "canvas*.frag.*" |
             Copy-Item -Destination $destination -Force
     }
     Copy-Item -LiteralPath "target/release/valley-review.exe" -Destination $run -Force

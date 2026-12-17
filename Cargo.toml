@@ -21,6 +21,7 @@ members = [
     "crates/sashiko-ui-renderer",
     "crates/sashiko-vegetation",
     "crates/sashiko-vfx",
+    "crates/sashiko-world-review",
 
     "examples/animation-lab",
     "examples/echoes-of-the-valley",
@@ -30,14 +31,14 @@ members = [
     "tools/audio",
     "tools/audio-studio",
     "tools/editor",
-    "tools/example-support",
+    "verification/fixtures/example-support",
     "tools/inspector-door",
     "tools/jobs-web",
     "tools/sashiko-asset-cook",
     "tools/sashiko-qa",
     "tools/vegetation-studio",
     "tools/worker-budget",
-    "tools/world-review",
+    "tools/sashiko-world-review",
 ]
 resolver = "3"
 

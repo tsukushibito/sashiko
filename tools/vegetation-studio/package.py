@@ -22,7 +22,7 @@ def prepare(assets):
     shutil.copytree(materials, assets / "materials")
     shutil.copytree(ROOT / "crates/sashiko-vegetation/presets", assets / "presets")
     for name in ("NotoSansJP-Regular.otf", "LICENSE_OFL.txt"):
-        shutil.copy2(ROOT / "examples/renderer-scenes/assets/gui" / name, assets)
+        shutil.copy2(ROOT / "crates/sashiko-ui/fonts" / name, assets)
     desktop_package.shaders(assets)
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({

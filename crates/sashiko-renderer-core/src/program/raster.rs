@@ -1116,7 +1116,7 @@ mod tests {
         assert!(program.bindings().is_empty());
         assert!(program.binding_bytes().is_empty());
         let contracts: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../tools/shaders/core/dxil-contracts.json"
+            "../../tests/fixtures/shaders/dxil-contracts.json"
         ))
         .unwrap();
         let mesh = &contracts["shaders"]["mesh.vert"];

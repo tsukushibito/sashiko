@@ -1,4 +1,4 @@
-//! The committed binaries are byte-checked by tools/shaders/build_physics.py.
+//! The committed binaries are byte-checked by xtask/shaders/build_physics.py.
 use sashiko_renderer_core::program::{
     BindingLayout, BindingType, ComputeProgramDescriptor, DispatchContract, DispatchWorkgroups,
     ManagedProgram, ShaderBinaries, ShaderStages,

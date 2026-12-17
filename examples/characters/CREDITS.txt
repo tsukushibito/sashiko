@@ -54,4 +54,4 @@ tools/sashiko-asset-cook/python/motion/sources.json.
 Clip selections and conversion settings are in recipes.json alongside it.
 
 Motion Lab uses Noto Sans JP Regular (SIL Open Font License 1.1).
-See examples/renderer-scenes/assets/gui/LICENSE_OFL.txt.
+See crates/sashiko-ui/fonts/LICENSE_OFL.txt.

@@ -12,9 +12,9 @@ publish = false
 frame-profiling = ["sashiko/frame-profiling"]
 tracy = ["sashiko/tracy"]
 default = []
-review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
-review-studio = ["review-cli", "sashiko-world-review/studio"]
-review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review/desktop"]
+review-cli = ["sashiko/world-cook", "dep:sashiko-world-review", "dep:sashiko-world-review-tools"]
+review-studio = ["review-cli", "sashiko-world-review-tools/studio"]
+review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review-tools/desktop"]
 qa = ["sashiko/live-inspector"]
 visual-qa = ["qa", "capture", "dep:sashiko-qa", "sashiko-renderer/quality-capture"]
 audio-review = ["sashiko/audio", "dep:hound"]
@@ -28,7 +28,8 @@ capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 [dependencies]
 hound = { version = "3.5", optional = true }
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
-sashiko-world-review = { version = "0.1.0", path = "../../tools/world-review", optional = true }
+sashiko-world-review = { version = "0.1.0", path = "../../crates/sashiko-world-review", optional = true }
+sashiko-world-review-tools = { version = "0.1.0", path = "../../tools/sashiko-world-review", optional = true }
 sashiko = { version = "0.1.0", path = "../../crates/sashiko", default-features = false, features = ["physics", "motion-matching"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

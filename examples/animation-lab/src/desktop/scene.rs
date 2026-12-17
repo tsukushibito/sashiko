@@ -129,7 +129,7 @@ impl Scene {
         camera: CameraView,
     ) -> Result<(Self, WindowRenderer)> {
         let dir = assets.path("shaders", "crates/sashiko-renderer/standard-shaders");
-        let canvas = assets.path("shaders", "crates/sashiko-renderer/tests/fixtures/shaders");
+        let canvas = assets.path("shaders", "crates/sashiko-renderer/canvas-shaders");
         let format = backend.shader_format();
         let read = |name: &str| {
             let folder = if name.starts_with("canvas") {
@@ -192,7 +192,7 @@ impl Scene {
         )?;
         let font = assets.path(
             "NotoSansJP-Regular.otf",
-            "examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf",
+            "crates/sashiko-ui/fonts/NotoSansJP-Regular.otf",
         );
         let (hud, atlas) = Hud::load(&font)?;
         let folder = assets.characters();
