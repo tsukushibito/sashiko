@@ -11,12 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
+// Cargo can reuse a binary from a sibling worktree with a shared target.
+pub fn root() -> PathBuf {
+    let dir = env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.ends_with("tools/sashiko-cli"))
+        .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+    dir.ancestors().nth(2).unwrap().to_owned()
 }
 
 fn cargo() -> OsString {
@@ -67,7 +68,7 @@ pub fn game(p: &Project, features: &[String]) -> Result<PathBuf> {
 }
 
 pub fn tool(package: &str, binary: &str, features: &[String]) -> Result<PathBuf> {
-    build(root(), package, binary, features)
+    build(&root(), package, binary, features)
 }
 
 fn build(dir: &Path, package: &str, binary: &str, features: &[String]) -> Result<PathBuf> {

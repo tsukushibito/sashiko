@@ -117,7 +117,7 @@ fn catalog(selected: Option<&project::Project>) -> Result<Value> {
     let projects = if let Some(p) = selected {
         vec![p.describe()]
     } else {
-        project::examples(process::root())?
+        project::examples(&process::root())?
     };
     Ok(json!({"version":1,"commands":commands,"projects":projects}))
 }

@@ -8,10 +8,12 @@ Survivor を使った測定はサンプル撤去前の記録。
 
 ## プロジェクトの発見・素材変換・実機操作
 
-`sashiko-k29c` の統合確認。基準は `218cf96a`、移行後は `7ecd6350` にプロジェクト設定と統合 CLI を加えた作業ツリー。Windows x64、Rust 1.99.0 MSVC、Python 3.11.9、GeForce RTX 3060、ドライバー 32.0.16.1088 を使用した。手順は[ゲームプロジェクトと CLI](../guides/projects.md)。配布 SDK を独立環境へインストールする受入は今後の作業。
+`sashiko-k29c` の統合確認。基準は `218cf96a`、移行後は `8c525d64` のプロジェクト設定と統合 CLI。Windows x64、Rust 1.99.0 MSVC、Python 3.11.9、GeForce RTX 3060、ドライバー 32.0.16.1088 を使用した。手順は[ゲームプロジェクトと CLI](../guides/projects.md)。配布 SDK を独立環境へインストールする受入は今後の作業。
 
 - `cargo sashiko list --json` でサンプル 6 件を検出。谷の `src/` からの自動選択と、別プロジェクトへの明示指定を確認した。`inspector-door` の通常実行で 69 tick 後に地下室の鍵を所持。`inspect --json` は初期停止状態を返し、同じ標準入出力接続で `hello`、`step` を送ると 2 tick へ進んだ。
 - 音声デモを `cook` して `audio/tone.json` を確認。Animation Lab の `package` は Windows 用の ZIP（34,431,961 B）を作成し、ステージングした実行形式による `--check` と内容検査に合格した。
+- 谷では固定した `source/` を出力先へ複製し、`cargo sashiko --project examples/echoes-of-the-valley package --output DIR --json -- --offline` を実行。Windows 用 ZIP（197,106,957 B）のマニフェストと各ファイルのハッシュ、全 1,317 項目の CRC を照合し、実行形式が `echoes-of-the-valley.exe` だけであることを確認した。
+- `examples/jobs-web` の `package` に `-- --experimental-rayon` を渡し、`python examples/jobs-web/verify.py DIR --experimental-rayon --channel chrome` で確認。Workers と Rayon の計算結果が一致し、並列版と単一スレッド版の最終チェックサムはいずれも `3771654336`。
 - 日本語と空白を含む作業ディレクトリに、独立した `[workspace]` を持つ小さな Cargo プロジェクトを作成。`GIT_CEILING_DIRECTORIES` を親に設定し、Git がルートを検出しないことを確認した。`CARGO_NET_OFFLINE=true` で、テキスト 1 件と `package.json` を出力する 1 ステップのグラフを使用。`cook` の実行ステップ数は初回 1、同じ入力で 0、内容変更後 1。`run` から初回のデータを、`package` が作ったディレクトリの実行形式から変更後のデータを読み出せた。ツールのビルドには Sashiko のチェックアウトを使用した。
 
 ### 描画品質の移行確認

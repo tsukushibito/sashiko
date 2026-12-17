@@ -3,7 +3,7 @@ use serde_json::json;
 use std::{
     env,
     ffi::OsString,
-    path::Path,
+    path::PathBuf,
     process::{Command, ExitCode},
 };
 
@@ -310,6 +310,15 @@ fn list(prefix: &str, machine: bool) {
     }
 }
 
+// A shared target may reuse a binary built by another worktree.
+fn checkout(manifest: Option<OsString>) -> PathBuf {
+    let dir = manifest
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.ends_with("xtask"))
+        .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+    dir.parent().unwrap().to_owned()
+}
+
 fn run(args: &[OsString]) -> Result<(), String> {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or_default();
     let second = args.get(1).and_then(|a| a.to_str()).unwrap_or_default();
@@ -349,12 +358,12 @@ fn run(args: &[OsString]) -> Result<(), String> {
     if task.steps.len() > 1 && !extra.is_empty() {
         return Err(format!("{} takes no extra arguments", task.name));
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = checkout(env::var_os("CARGO_MANIFEST_DIR"));
     for step in task.steps {
         let status = Command::new(program(step[0]))
             .args(&step[1..])
             .args(extra)
-            .current_dir(root)
+            .current_dir(&root)
             .status()
             .map_err(|e| format!("could not start {} ({e}). Try cargo xtask doctor", step[0]))?;
         if !status.success() {
@@ -371,5 +380,18 @@ fn main() -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_target_uses_the_invoking_checkout() {
+        let other = env::temp_dir().join("another Sashiko checkout");
+        assert_eq!(checkout(Some(other.join("xtask").into())), other);
+        // An unrelated Cargo process may also start the executable directly.
+        assert_eq!(checkout(Some(other.join("game").into())), checkout(None));
     }
 }

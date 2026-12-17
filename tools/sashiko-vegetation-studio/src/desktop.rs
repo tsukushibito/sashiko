@@ -50,10 +50,8 @@ impl Resources {
                 font: bundle.join("NotoSansJP-Regular.otf"),
             }
         } else {
-            let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .ancestors()
-                .nth(2)
-                .unwrap();
+            let tool = crate::source_dir();
+            let repo = tool.ancestors().nth(2).unwrap();
             let source = repo.join("crates/sashiko-renderer");
             Self {
                 shaders: source.join("standard-shaders"),
@@ -601,7 +599,7 @@ mod tests {
         let (mut host, mut session, _) = open(
             Document::from_args(parsed.subcommand_matches("edit").unwrap())
                 .map_err(|e| e.to_string())?,
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("materials"),
+            crate::source_dir().join("materials"),
             Path::new("."),
             parsed.subcommand_matches("edit").unwrap(),
         )?;

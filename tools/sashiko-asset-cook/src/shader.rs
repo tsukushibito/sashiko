@@ -31,7 +31,11 @@ fn shader_cooker() -> Result<PathBuf, Error> {
             return Ok(installed);
         }
     }
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders/cook.py");
+    let dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.ends_with("tools/sashiko-asset-cook"))
+        .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+    let source = dir.join("shaders/cook.py");
     if source.is_file() {
         return Ok(source);
     }

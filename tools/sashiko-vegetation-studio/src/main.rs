@@ -144,6 +144,13 @@ fn arguments() -> clap::ArgMatches {
     command().get_matches()
 }
 
+fn source_dir() -> PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.ends_with("tools/sashiko-vegetation-studio"))
+        .unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into())
+}
+
 fn run() -> Result<()> {
     let parsed = arguments();
     let Some((name, args)) = parsed.subcommand() else {
@@ -154,7 +161,7 @@ fn run() -> Result<()> {
         .cloned()
         .unwrap_or_else(|| {
             packaged_assets()
-                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+                .unwrap_or_else(source_dir)
                 .join("materials")
         });
     if name == "valley" {

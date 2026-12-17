@@ -21,6 +21,8 @@ cargo xtask docs browser
 
 `check` は依存境界、整形、シェーダーの整合性と CPU 構成のビルド確認をまとめた入口です。`check ci` では CI 制御と作業ディレクトリのテストを行います。文書検査には [mdBook とブラウザー用の準備](html-docs.md)が必要です。CI は最小のチェックアウトでも同じ検査を起動できるよう、`xtask/` の個別スクリプトを直接使うことがあります。
 
+複数の作業ツリーで `target/` を共有しても、`cargo xtask` と `cargo sashiko` は起動元のワークスペースを使います。別の作業ツリーでビルドされた実行ファイルを再利用する場合も、Cargo が実行時に渡す `CARGO_MANIFEST_DIR` から検査対象やサンプルの場所を決めます。各ツリーで確認するときは `cargo sashiko doctor --json` の `source` を確認できます。
+
 制作ツールは `tools/sashiko-*/`、保守や生成は `xtask/`、CI 専用の判定は `ci/` に置きます。ゲーム固有のレシピは各サンプル、クレート単体の検証はそのクレートで保守します。配布用ソースとツールの選択は [SDK 設計](../design/sdk.md)に従います。
 
 <a id="verification-scope"></a>

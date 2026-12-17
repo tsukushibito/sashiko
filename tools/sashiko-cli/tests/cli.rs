@@ -8,10 +8,10 @@ use std::{
 };
 
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
+    std::env::current_dir()
         .unwrap()
-        .parent()
+        .ancestors()
+        .nth(2)
         .unwrap()
         .to_owned()
 }
@@ -56,6 +56,24 @@ fn request(cwd: &Path, args: &[&str], success: bool) -> Value {
         assert!(result["error"].is_string(), "{result}");
     }
     result
+}
+
+#[test]
+fn shared_target_lists_examples_from_the_invoking_workspace() {
+    let f = Fixture::new("version=1\nname='fixture'");
+    let other = f.0.join("worktree");
+    let manifest = other.join("tools/sashiko-cli");
+    fs::create_dir_all(&manifest).unwrap();
+    fs::write(other.join("Cargo.toml"), "[workspace]\nmembers=[]\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sashiko"))
+        .current_dir(repo())
+        .env("CARGO_MANIFEST_DIR", manifest)
+        .args(["list", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(response["projects"], serde_json::json!([]));
 }
 
 #[test]
