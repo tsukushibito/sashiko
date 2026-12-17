@@ -542,6 +542,8 @@ impl<'a> ViewFrame<'a> {
     }
     /// Compile for inspection or submission. The plan retains its provisional histories.
     pub fn compile(mut self) -> Result<CompiledViewFrame<'a>, GraphError> {
+        #[cfg(feature = "frame-profiling")]
+        let _zone = sashiko_renderer_core::profiling::trace::zone("compile");
         let graph = self.graph.take().expect("building frame");
         if self.failed || self.id != graph.graph_id() {
             return Err(GraphError::invalid_input(
@@ -571,9 +573,12 @@ impl<'a> ViewFrame<'a> {
         ))
     }
     pub fn submit(self, runtime: &mut Runtime) -> Result<FrameSubmission, ViewSubmitError> {
-        self.compile()
-            .map_err(|e| ViewSubmitError::Rejected(e.into()))?
-            .submit(runtime)
+        let compiled = self
+            .compile()
+            .map_err(|e| ViewSubmitError::Rejected(e.into()))?;
+        #[cfg(feature = "frame-profiling")]
+        let _zone = sashiko_renderer_core::profiling::trace::zone("submit");
+        compiled.submit(runtime)
     }
 }
 impl Drop for ViewFrame<'_> {

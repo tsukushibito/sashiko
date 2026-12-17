@@ -232,9 +232,30 @@ def require_available_local_port():
 
 
 def capture(plan):
+    verify_plan(plan)
+    return _capture(plan)
+
+
+def capture_window(plan, policy):
+    """Use the same owned console and shutdown protocol for a WindowGame."""
+    for record in (plan["binary"], *plan["tools"].values()):
+        verify_file(record)
+    if plan["mode"] != "connected" or plan["command"][0] != plan["binary"]["path"]:
+        raise ValueError("Expected a connected frame capture of the verified executable")
+    return _capture(plan, policy)
+
+
+def _capture(plan, policy=None):
+    window = policy is not None
+    labels = ("SASHIKO_READY", "SASHIKO_DONE") if window else ("BISTRO_READY", "BISTRO_DONE")
+
+    def check(response, ready):
+        if not window:
+            checked_handshake(response, plan, ready=ready)
+        elif response.get("capture_id") != plan["target_environment"]["SASHIKO_CAPTURE_ID"]:
+            raise ValueError("Window capture nonce mismatch")
     if sys.platform != "win32":
         raise ValueError("Capture requires Windows; analysis and planning are portable")
-    verify_plan(plan)
     for record in plan.get("controller_scripts", {}).values():
         verify_file(record)
     output = Path(plan["output"])
@@ -276,12 +297,15 @@ def capture(plan):
             target = subprocess.Popen(plan["command"], cwd=plan["cwd"], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8", errors="replace",
                                       env=dict(os.environ, **plan["target_environment"]),
-                                      creationflags=subprocess.CREATE_NO_WINDOW)
+                                      creationflags=subprocess.CREATE_NO_WINDOW | (4 if window and policy["mode"] != "system" else 0))
+            if window:
+                import host_policy
+                result["cpu_policy"] = host_policy.apply(target.pid, policy)
             result["tokens"]["target"] = require_nonadmin(target.pid, handle=target._handle)
-            target_events = watch(target, "target", ("BISTRO_READY", "BISTRO_DONE"))
+            target_events = watch(target, "target", labels)
             if plan["mode"] == "connected":
-                ready = wait_event(target, target_events, "BISTRO_READY", guard)
-                checked_handshake(ready, plan, ready=True)
+                ready = wait_event(target, target_events, labels[0], guard)
+                check(ready, True)
                 result["events"]["ready"] = ready
                 result["listener"] = owned_listener(target.pid)
                 specification = {"command": plan["capture_command"], "cwd": plan["cwd"],
@@ -296,8 +320,8 @@ def capture(plan):
                     started_broker = wait_event(broker, broker_events, "BROKER_READY", guard)
                     result["tokens"].update({"capture": started_broker["capture"], "broker": started_broker["broker"]})
                     send(target, "GO")
-                    done = wait_event(target, target_events, "BISTRO_DONE", guard)
-                    checked_handshake(done, plan, ready=False)
+                    done = wait_event(target, target_events, labels[1], guard)
+                    check(done, False)
                     result["events"]["done"] = done
                     # Native normal shutdown is the actual transport barrier.
                     # Frame marks use the serial queue and can overtake pending
@@ -325,24 +349,25 @@ def capture(plan):
                 guard()
                 time.sleep(0.05)
             if target.wait() != 0:
-                raise RuntimeError("Bistro target failed; see retained logs")
-            report_path = output / "target/report.json"
-            report = load(report_path)
-            expected_connected = plan["mode"] == "connected"
-            tracing = report.get("tracy", {})
-            if (tracing.get("enabled") is not True
-                    or tracing.get("connected_at_measurement_start") is not expected_connected
-                    or tracing.get("connected_at_measurement_end") is not expected_connected
-                    or tracing.get("capture_handshake") is not expected_connected
-                    or tracing.get("capture_id") != plan["target_environment"]["RENDERER_TRACY_CAPTURE_ID"]):
-                raise ValueError("Target Tracy connection boundaries differ from requested mode")
-            result["tracy"] = tracing
-            result["connection_observation_scope"] = "Target observed connection state at ROI start/end; disconnected mode launches no collector. No per-frame connection polling, so boundary observations do not prove absence of an unrelated transient collector during the ROI."
-            result["runner_metrics"] = validate_report(report, {"api": plan["api"], "gpu_timing": "off"}, plan)
-            result["report"] = file_identity(report_path)
-            result["identity"] = report["identity"]
-            if plan["mode"] == "connected" and result["events"]["done"]["measurement"] != report["measurement"]:
-                raise ValueError("DONE measurement changed during post-ROI output")
+                raise RuntimeError("Tracy target failed; see retained logs")
+            if not window:
+                report_path = output / "target/report.json"
+                report = load(report_path)
+                expected_connected = plan["mode"] == "connected"
+                tracing = report.get("tracy", {})
+                if (tracing.get("enabled") is not True
+                        or tracing.get("connected_at_measurement_start") is not expected_connected
+                        or tracing.get("connected_at_measurement_end") is not expected_connected
+                        or tracing.get("capture_handshake") is not expected_connected
+                        or tracing.get("capture_id") != plan["target_environment"]["RENDERER_TRACY_CAPTURE_ID"]):
+                    raise ValueError("Target Tracy connection boundaries differ from requested mode")
+                result["tracy"] = tracing
+                result["connection_observation_scope"] = "Target observed connection state at ROI start/end; disconnected mode launches no collector. No per-frame connection polling, so boundary observations do not prove absence of an unrelated transient collector during the ROI."
+                result["runner_metrics"] = validate_report(report, {"api": plan["api"], "gpu_timing": "off"}, plan)
+                result["report"] = file_identity(report_path)
+                result["identity"] = report["identity"]
+                if plan["mode"] == "connected" and result["events"]["done"]["measurement"] != report["measurement"]:
+                    raise ValueError("DONE measurement changed during post-ROI output")
             if "panicked at" in (output / "target.stderr.txt").read_text(encoding="utf-8", errors="replace"):
                 raise ValueError("Target emitted a Rust panic")
             result.update(status="passed", capture_completed=plan["mode"] == "connected")

@@ -343,6 +343,7 @@ impl Collector {
                     elapsed,
                     timestamp_period_ns,
                     valid_bits,
+                    ..
                 } => (
                     Some(elapsed.as_nanos()),
                     "available",

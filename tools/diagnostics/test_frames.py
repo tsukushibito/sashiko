@@ -1,0 +1,128 @@
+"""Offline regression coverage for the frame capture and query contract."""
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import frame_data as data
+
+
+def anchor(n, ticks=None):
+    return dict(qpc=2**58 + n, gpu=n if ticks is None else ticks, deviation_ns=None, call_ns=5000)
+
+
+def clock(*pairs):
+    return dict(origin_qpc=2**58, frequency=10**9, origin_bound_ns=100, anchors=list(pairs))
+
+
+def gpu(start):
+    return dict(ns=1_000_000, bits=64, ticks=[start, start + 1_000_000], period=1.0)
+
+
+def record(i):
+    start = (i - 1) * 20_000_000
+    part = dict(ns=100_000, start=start, end=start + 100_000, calls=1)
+    return dict(
+        frame=i,
+        start=start,
+        end=start + 20_000_000,
+        spans=dict(draw=part, submit=part),
+        counters=dict(retries=i),
+        submissions=[
+            dict(
+                graph=i,
+                submission=i,
+                draws=120,
+                outcome="presented",
+                cpu_ns={},
+                gpu=gpu(start + 500_000),
+                present=dict(cpu_ns={}, gpu=gpu(start + 2_000_000)),
+                passes=[["depth", gpu(start + 500_000)], ["depth", gpu(start + 700_000)]],
+            )
+        ],
+    )
+
+
+class FrameTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name)
+        self.meta = dict(
+            schema=1,
+            mode="frame",
+            frames=3,
+            warmup=1,
+            api="vulkan",
+            preset="forest-flight",
+            vsync=True,
+            cpu="system",
+            cpu_time=dict(frames=2, thread_ns=30_000_000, process_ns=45_000_000),
+        )
+
+    def write(self, rows):
+        header = dict(version=1, clock=clock(anchor(0), anchor(60_000_000)))
+        (self.path / "frames.ndjson").write_text(
+            "\n".join(map(json.dumps, [header, *rows])), encoding="utf8"
+        )
+        data.index(self.path, self.meta)
+
+    def test_counter_wrap_and_missing_calibration(self):
+        graph = dict(gpu(12), bits=16)
+        calibrated = clock(anchor(0, 65520), anchor(100, 84))
+        self.assertEqual(data.alignment(calibrated, graph, 50)["start"], 28)
+        for bad in (
+            clock(),
+            clock(anchor(0)),
+            clock(anchor(0), anchor(37000)),
+            clock(anchor(0), anchor(10)),
+            clock(anchor(0), anchor(1000000, 80000)),
+        ):
+            self.assertIsNone(data.alignment(bad, graph, 20))
+        self.assertIsNone(data.alignment(calibrated, {"missing": "NotReady"}, 50))
+
+    def test_reject_uncertain_clock_or_drift(self):
+        for end in (anchor(10000000, 11000000), dict(anchor(10000000), deviation_ns=300000)):
+            self.assertIsNone(data.alignment(clock(anchor(0), end), gpu(1000), 2000))
+
+    def test_retry_counts_no_nested_double_count_and_repeated_passes(self):
+        a, b, c = map(record, [1, 2, 3])
+        b["submissions"].insert(0, dict(b["submissions"][0], outcome="discarded", present=None))
+        self.write([a, b, c])
+        info = data.summary(self.path)
+        self.assertEqual(info["aligned"], 2)
+        self.assertEqual(info["retries"], 5)
+        self.assertEqual(info["passes_ms"]["depth"], 2)
+        self.assertEqual(info["cpu_time_ms_per_frame"]["thread"], 15)
+        self.assertEqual([row["frame"] for row in data.slow(self.path)], [2, 3])
+        self.assertEqual(data.details(self.path, 2, 0)[0]["unclassified_ms"], 19.9)
+        self.assertEqual(len(data.details(self.path, 1, 1)), 2)
+        self.assertEqual(data.compare(self.path, self.path)["conditions_changed"], {})
+
+    def test_baseline_and_comparison(self):
+        self.write(map(record, [1, 2, 3]))
+        baseline = self.path / "baseline"
+        baseline.mkdir()
+        (baseline / "intervals.json").write_text("[100,10,30]", encoding="utf8")
+        data.index(baseline, dict(self.meta, mode="baseline", cpu="performance-cores"))
+        self.assertEqual(data.slow(baseline)[0]["frame"], 3)
+        info = data.compare(baseline, self.path)
+        self.assertEqual(set(info["conditions_changed"]), {"mode", "cpu"})
+        self.assertEqual(info["interval_ms"]["mean"], [20, 20])
+        self.assertEqual(info["interval_ms"]["p99"], [30, 20])
+        self.assertIsNone(data.summary(baseline)["gpu_ms"])
+
+    def test_discontinuity(self):
+        with self.assertRaisesRegex(ValueError, "Discontinuous"):
+            self.write([record(1), record(3)])
+
+    def test_incomplete(self):
+        with self.assertRaisesRegex(ValueError, "Expected 3 frames"):
+            self.write([record(1)])
+
+    def test_double_presentation(self):
+        row = record(1)
+        row["submissions"] *= 2
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.write([row])

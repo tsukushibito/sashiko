@@ -4,6 +4,17 @@
 use std::time::Duration;
 
 mod passes;
+#[cfg(feature = "frame-profiling")]
+pub mod trace;
+
+/// Paired readings. Only the queue's timestamp period applies to device ticks.
+#[cfg(all(windows, feature = "frame-profiling"))]
+#[derive(Debug, Clone, Copy)]
+pub struct Calibration {
+    pub gpu: u64,
+    pub qpc: u64,
+    pub deviation_ns: Option<u64>,
+}
 pub use passes::{PassProfiler, PassSample};
 
 /// GPU elapsed time for a recorded native command interval, not display latency
@@ -12,6 +23,7 @@ pub use passes::{PassProfiler, PassSample};
 #[non_exhaustive]
 pub enum GpuTiming {
     Available {
+        ticks: [u64; 2],
         elapsed: Duration,
         timestamp_period_ns: f64,
         valid_bits: u32,
@@ -47,6 +59,8 @@ pub struct SubmissionMetrics {
 /// callers should separately measure all API attempts and their outcomes.
 #[derive(Clone, Copy, Debug)]
 pub struct PresentationMetrics {
+    #[cfg(all(feature = "frame-profiling", feature = "presentation", windows))]
+    pub(crate) trace: Option<(usize, u64)>,
     pub cpu_acquire: Duration,
     /// Source planning and slot reservation, excluding native acquire.
     pub cpu_prepare: Duration,

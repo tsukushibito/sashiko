@@ -8,6 +8,15 @@ use sashiko_renderer::{
 };
 use serde_json::{Value, json};
 
+#[cfg(feature = "frame-profiling")]
+mod frames;
+#[cfg(feature = "frame-profiling")]
+pub use frames::{FrameProfiler, FrameReport};
+#[cfg(feature = "frame-profiling")]
+pub use sashiko_renderer::core::profiling::trace::{count, interval, zone};
+#[cfg(feature = "tracy")]
+pub use tracy_client as tracy;
+
 /// Logical capacity, native allocation and OS budget observations for the active backend.
 pub fn renderer_memory(runtime: &Runtime) -> PipelineResult<Value> {
     let limits = runtime.limits();
@@ -44,7 +53,7 @@ pub fn renderer_memory(runtime: &Runtime) -> PipelineResult<Value> {
 }
 
 /// Sample the system-wide counter used to correlate a session with Windows CPU traces.
-#[cfg(feature = "live-inspector")]
+#[cfg(any(feature = "live-inspector", feature = "frame-profiling"))]
 #[allow(unsafe_code)]
 pub fn performance_counter() -> std::io::Result<(i64, i64)> {
     use windows_sys::Win32::System::Performance::{
@@ -60,6 +69,36 @@ pub fn performance_counter() -> std::io::Result<(i64, i64)> {
         return Err(std::io::Error::last_os_error());
     }
     Ok((tick, hz))
+}
+
+/// Cumulative kernel + user CPU time for the calling thread and the process.
+/// Difference two readings over many frames. Scheduler accounting is coarse.
+pub fn cpu_times() -> std::io::Result<[u64; 2]> {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes},
+    };
+    let [mut creation, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    let ns = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) * 100;
+    let mut result = [0, 0];
+    // SAFETY: these pseudo-handles describe the current process/thread and each
+    // out pointer refers to a distinct FILETIME valid for the synchronous call.
+    for (slot, (handle, read)) in result.iter_mut().zip(unsafe {
+        [
+            (
+                GetCurrentThread(),
+                GetThreadTimes as unsafe extern "system" fn(_, _, _, _, _) -> _,
+            ),
+            (GetCurrentProcess(), GetProcessTimes),
+        ]
+    }) {
+        // SAFETY: as above. No handles or references escape this function.
+        if unsafe { read(handle, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        *slot = ns(kernel) + ns(user);
+    }
+    Ok(result)
 }
 
 /// Current and lifetime peak Windows process working set at the instant of this call.

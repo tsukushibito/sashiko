@@ -52,6 +52,10 @@ impl ProfileStorage {
     pub(super) fn push(&mut self, sample: PresentationMetrics) {
         // Every accepted profile reserved against this combined limit before
         // acquire. No mutation can increase pending+completed behind that guard.
+        #[cfg(feature = "frame-profiling")]
+        if crate::profiling::trace::delivered(sample) {
+            return;
+        }
         assert!(self.completed.len() < self.capacity);
         self.completed.push_back(sample);
     }

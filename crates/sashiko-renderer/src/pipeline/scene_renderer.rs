@@ -62,6 +62,23 @@ pub struct SceneRenderer<R: BorrowMut<Runtime> = Runtime> {
     pub(super) transfers: setup::Transfers,
 }
 impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
+    #[cfg(all(
+        windows,
+        feature = "presentation",
+        feature = "frame-profiling",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn trace_jobs(&self) {
+        if let Some(jobs) = &self.jobs {
+            let stats = jobs.with(|team| team.scheduler_counts());
+            use sashiko_renderer_core::profiling::trace::count;
+            count("jobs.published_total", stats.published as u64);
+            count("jobs.stolen_total", stats.stolen as u64);
+            #[cfg(not(target_arch = "wasm32"))]
+            count("jobs.join_wait_ns_total", stats.join_wait_ns);
+        }
+    }
+
     /// Opt into workload-dependent parallel execution at a preparation boundary.
     /// The host, standard scene, graph and native recorder share the same team.
     pub fn prepare_jobs(

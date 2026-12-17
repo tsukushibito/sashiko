@@ -54,7 +54,8 @@ def read_zones(path):
 
 class Workspace:
     """Disposable single-connection database; no journal, mmap or RAM temp store."""
-    def __init__(self, directory):
+    def __init__(self, directory, prefix="bistro"):
+        self.kinds = {prefix + "." + key: i for i, key in enumerate(("measurement", "frame", "capture_identity"), 1)}
         self.path = Path(directory) / "zones.sqlite"
         self.db = sqlite3.connect(self.path)
         for pragma in ("journal_mode=OFF", "synchronous=OFF", "temp_store=FILE", "mmap_size=0",
@@ -116,7 +117,7 @@ class Workspace:
         statement = f"INSERT INTO {table}(source_id,kind,start,duration,thread,value_id) VALUES(?,?,?,?,?,?)"
         for row in read_zones(path):
             source = self.intern((row["name"], row["src_file"], row["src_line"]))
-            kind = {"bistro.measurement": 1, "bistro.frame": 2, "bistro.capture_identity": 3}.get(row["name"], 0)
+            kind = self.kinds.get(row["name"], 0)
             batch.append((source, kind, row["ns_since_start"], row["exec_time_ns"], row["thread"],
                           self.intern(row["value"], text=True)))
             if len(batch) >= BATCH_ROWS:
@@ -290,7 +291,7 @@ def _analyze(workspace, inclusive_path, self_path, expected_frames, capture_id):
         raise ValueError("Trace does not identify the exact owned target capture nonce")
     roots = db.execute("SELECT start,duration,thread FROM zones WHERE kind=1").fetchmany(2)
     if len(roots) != 1:
-        raise ValueError("Trace must contain exactly one complete bistro.measurement ROI")
+        raise ValueError("Trace must contain exactly one complete measurement ROI")
     begin, elapsed, root_thread = roots[0]
     end = begin + elapsed
     if elapsed <= 0:

@@ -8,6 +8,8 @@ rust-version.workspace = true
 publish = false
 
 [features]
+frame-profiling = ["capture", "sashiko/frame-profiling"]
+tracy = ["frame-profiling", "sashiko/tracy"]
 default = []
 review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
 review-studio = ["review-cli", "sashiko-world-review/studio"]

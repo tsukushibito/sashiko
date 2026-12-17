@@ -2344,6 +2344,19 @@ impl ID3D12CommandQueue {
             .map(|| result__)
         }
     }
+    pub unsafe fn GetClockCalibration(
+        &self,
+        pgputimestamp: *mut u64,
+        pcputimestamp: *mut u64,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetClockCalibration)(
+                windows_core::Interface::as_raw(self),
+                pgputimestamp as _,
+                pcputimestamp as _,
+            )
+        }
+    }
     pub unsafe fn GetDesc(&self) -> D3D12_COMMAND_QUEUE_DESC {
         unsafe {
             let mut result__ = core::mem::zeroed();
@@ -2373,7 +2386,11 @@ pub struct ID3D12CommandQueue_Vtbl {
     Wait: usize,
     pub GetTimestampFrequency:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut u64) -> windows_core::HRESULT,
-    GetClockCalibration: usize,
+    pub GetClockCalibration: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut u64,
+        *mut u64,
+    ) -> windows_core::HRESULT,
     pub GetDesc: unsafe extern "system" fn(*mut core::ffi::c_void, *mut D3D12_COMMAND_QUEUE_DESC),
 }
 impl windows_core::RuntimeName for ID3D12CommandQueue {}

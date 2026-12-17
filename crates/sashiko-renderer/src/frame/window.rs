@@ -2,6 +2,8 @@
 use super::{Frame, FrameDestination, Renderer};
 use crate::{PipelineResult, pipeline::SceneAssets, view::CameraView};
 use raw_window_handle::HasWindowHandle;
+#[cfg(feature = "frame-profiling")]
+use sashiko_renderer_core::profiling::trace;
 use sashiko_renderer_core::{
     PresentOutcome, PresentationConfig, PresentationMetrics, SubmissionMetrics,
     graph::ImageDesc,
@@ -132,8 +134,12 @@ impl crate::pipeline::AssetTarget for WindowRenderer {
         // Presentation can pin Graph storage after a draw result has been
         // consumed. Let transfers see returned leases before the next draw
         // immediately takes them again, even with a stationary camera.
+        #[cfg(feature = "frame-profiling")]
+        let poll = trace::zone("poll");
         self.presenter.poll()?;
         self.retire_graph(Duration::ZERO)?;
+        #[cfg(feature = "frame-profiling")]
+        drop(poll);
         let (_, pool, runtime) = self.renderer.drawing.parts_mut();
         if pool.leased_slots() >= self.max_accepted
             || (!self.accepted.is_empty() && runtime.pending_frames() >= self.max_accepted)
@@ -440,6 +446,12 @@ impl WindowRenderer {
         Ok(())
     }
 
+    /// Current graph and presentation timestamp switches, respectively.
+    #[cfg(feature = "frame-profiling")]
+    pub fn timing_enabled(&self) -> (bool, bool) {
+        (self.profile.is_some(), self.timing_presentation)
+    }
+
     /// Configure timestamps at an idle change boundary. The graph and the
     /// fullscreen presentation commands have separate GPU intervals.
     pub fn set_profiling(&mut self, enabled: bool) -> PipelineResult<()> {
@@ -517,6 +529,8 @@ impl WindowRenderer {
             if let Some(samples) = &mut self.profile
                 && let Some(sample) = result.metrics().copied()
             {
+                #[cfg(feature = "frame-profiling")]
+                trace::retired(id, sample);
                 if samples.len() == self.max_accepted {
                     samples.pop_front();
                 }
@@ -732,16 +746,24 @@ impl WindowRenderer {
         // Leave one opportunity to change the working set after the presented
         // frame retires. A canceled request cannot suppress a subsequent draw.
         if std::mem::take(&mut self.defer_for_asset_change) {
+            #[cfg(feature = "frame-profiling")]
+            trace::count("retry.assets", 1);
             return Ok(PresentOutcome::NotReady);
         }
         // Asset transfers share the native execution slots with window frames.
         if self.accepted.len() >= self.max_accepted
             || self.renderer.drawing.runtime().pending_frames() >= self.max_accepted
         {
+            #[cfg(feature = "frame-profiling")]
+            trace::count("retry.graph_slot", 1);
             return Ok(PresentOutcome::NotReady);
         }
         match self.presenter.prepare()? {
-            WindowReadiness::Pending => return Ok(PresentOutcome::NotReady),
+            WindowReadiness::Pending => {
+                #[cfg(feature = "frame-profiling")]
+                trace::count("retry.window", 1);
+                return Ok(PresentOutcome::NotReady);
+            }
             WindowReadiness::Suspended => return Ok(PresentOutcome::Suspended),
             WindowReadiness::Ready { extent, .. }
                 if [extent.0, extent.1] != self.renderer.camera.extent =>
@@ -751,6 +773,8 @@ impl WindowRenderer {
             WindowReadiness::Ready { .. } => {}
         }
         let (mut receipt, feedback) = {
+            #[cfg(feature = "frame-profiling")]
+            let build = trace::zone("graph_build");
             let mut frame = self.renderer.begin_frame()?;
             draw(&mut frame)?;
             let image = frame.output()?;
@@ -791,6 +815,8 @@ impl WindowRenderer {
             };
             let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
+            #[cfg(feature = "frame-profiling")]
+            drop(build);
             let submission = frame.submit()?;
             #[cfg(feature = "window-capture")]
             if let Some((pixels, tag_id, size, depth)) = readback {
@@ -806,6 +832,13 @@ impl WindowRenderer {
             }
             (submission, feedback)
         };
+        #[cfg(feature = "frame-profiling")]
+        {
+            trace::submitted(receipt.id(), receipt.graph_id());
+            if trace::is_recording() {
+                self.renderer.drawing.trace_jobs();
+            }
+        }
         self.accepted.push_back((receipt.id(), feedback));
         self.presenter.queue_frame(&mut receipt)?;
         self.present_pending()
@@ -813,10 +846,18 @@ impl WindowRenderer {
 
     fn present_pending(&mut self) -> PipelineResult<PresentOutcome> {
         use sashiko_renderer_core::capacity::{CapacityRecovery, RuntimeCapacityKind};
-        match self
-            .presenter
-            .present_frame(self.renderer.drawing.runtime())
-        {
+        let mut present = || {
+            self.presenter
+                .present_frame(self.renderer.drawing.runtime())
+        };
+        #[cfg(feature = "frame-profiling")]
+        let result = {
+            let _scope = trace::zone("presentation");
+            trace::presenting(&mut present)
+        };
+        #[cfg(not(feature = "frame-profiling"))]
+        let result = present();
+        match result {
             // The Vulkan blit and asset transfers can still own native execution
             // slots after a render result is ready. Keep the queued image intact.
             Err(e)
@@ -825,9 +866,20 @@ impl WindowRenderer {
                         && c.recovery == CapacityRecovery::ReleaseOwners
                 }) =>
             {
+                #[cfg(feature = "frame-profiling")]
+                trace::count("retry.execution_slot", 1);
                 Ok(PresentOutcome::NotReady)
             }
-            result => Ok(result?),
+            result => {
+                let outcome = result?;
+                #[cfg(feature = "frame-profiling")]
+                match outcome {
+                    PresentOutcome::NotReady => (),
+                    PresentOutcome::Presented { .. } => trace::outcome("presented"),
+                    _ => trace::outcome("discarded"),
+                }
+                Ok(outcome)
+            }
         }
     }
 }

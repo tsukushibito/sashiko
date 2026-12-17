@@ -1,4 +1,6 @@
 //! Native Windows event host shared by standalone games and embedded previews.
+#[cfg(feature = "frame-profiling")]
+use sashiko_renderer::core::profiling::trace;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -168,7 +170,11 @@ impl<A: WindowControls> WindowHost<A> {
 
     pub fn pump(&mut self, timeout: Duration) {
         self.events.pump_app_events(Some(timeout), &mut self.state);
+        #[cfg(feature = "frame-profiling")]
+        let input = trace::zone("input");
         self.state.controls.poll_devices();
+        #[cfg(feature = "frame-profiling")]
+        drop(input);
     }
     pub fn input(&mut self) -> &mut A {
         &mut self.state.controls
@@ -228,6 +234,8 @@ impl<A: WindowControls> WindowHost<A> {
             extent: [size.width, size.height],
             presented: 0,
             pending: false,
+            #[cfg(feature = "tracy")]
+            frame_span: None,
             previous_present: start,
             clock: start,
             error: None,
@@ -258,6 +266,8 @@ struct PlayLoop<'a, A, G: WindowGame<A>> {
     extent: [u32; 2],
     presented: usize,
     pending: bool,
+    #[cfg(feature = "tracy")]
+    frame_span: Option<tracy_client::Span>,
     previous_present: Instant,
     clock: Instant,
     error: Option<G::Error>,
@@ -309,14 +319,33 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
         }
         events.set_control_flow(ControlFlow::Poll);
         if !self.pending {
+            #[cfg(feature = "tracy")]
+            {
+                self.frame_span = tracy_client::Client::running()
+                    .map(|c| c.span(tracy_client::span_location!("sashiko.frame"), 0));
+            }
             let start = Instant::now();
+            #[cfg(feature = "frame-profiling")]
+            let _update = trace::zone("update");
+            #[cfg(feature = "tracy")]
+            let _update_zone = tracy_client::Client::running()
+                .map(|c| c.span(tracy_client::span_location!("sashiko.update"), 0));
             self.game
                 .update(&mut self.state.controls, start.duration_since(self.clock))?;
             self.clock = start;
             self.pending = true;
         }
-        match self.game.draw()? {
+        #[cfg(feature = "frame-profiling")]
+        let draw = trace::zone("draw");
+        let outcome = self.game.draw()?;
+        #[cfg(feature = "frame-profiling")]
+        drop(draw);
+        match outcome {
             Presentation::Presented(now) => {
+                #[cfg(feature = "tracy")]
+                drop(self.frame_span.take());
+                #[cfg(feature = "frame-profiling")]
+                trace::presented(now, now.duration_since(self.previous_present));
                 self.game
                     .presented(now.duration_since(self.previous_present));
                 self.previous_present = now;
@@ -327,6 +356,8 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                 }
             }
             Presentation::Resize => {
+                #[cfg(feature = "frame-profiling")]
+                trace::count("resize", 1);
                 let size = self
                     .state
                     .window
@@ -335,7 +366,13 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                     .inner_size();
                 self.state.resized = Some([size.width, size.height]);
             }
-            Presentation::Retry => std::thread::yield_now(),
+            Presentation::Retry => {
+                #[cfg(feature = "frame-profiling")]
+                let _yield = trace::zone("yield");
+                #[cfg(feature = "frame-profiling")]
+                trace::count("retries", 1);
+                std::thread::yield_now();
+            }
         }
         if self.limit.is_some() && self.pending && self.previous_present.elapsed() > self.timeout {
             return Err(Box::<dyn std::error::Error>::from(format!(

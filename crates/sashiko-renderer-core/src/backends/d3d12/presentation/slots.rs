@@ -270,6 +270,8 @@ impl Slot {
             self.metrics = Some((
                 started,
                 PresentationMetrics {
+                    #[cfg(feature = "frame-profiling")]
+                    trace: crate::profiling::trace::tag(),
                     cpu_acquire,
                     cpu_prepare,
                     cpu_record,
@@ -318,7 +320,13 @@ impl Slot {
             metrics.cpu_retire = retire_started.unwrap().elapsed();
             // Capacity was reserved before acquiring this sample; each pending
             // sample occupies one unit in the same fixed total budget.
-            samples.push_back(metrics);
+            #[cfg(feature = "frame-profiling")]
+            let delivered = crate::profiling::trace::delivered(metrics);
+            #[cfg(not(feature = "frame-profiling"))]
+            let delivered = false;
+            if !delivered {
+                samples.push_back(metrics);
+            }
         }
         self.source = None;
         self.image = None;

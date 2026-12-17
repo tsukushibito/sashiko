@@ -212,6 +212,8 @@ impl VulkanRuntime {
         let Some((index, reservation)) =
             inner.reserve_slot(&self.execution, chain.format, source.image().view)?
         else {
+            #[cfg(feature = "frame-profiling")]
+            crate::profiling::trace::count("retry.present_slot", 1);
             return Ok(PresentOutcome::NotReady);
         };
         let slot = Arc::clone(inner.slots[index].slot());
@@ -227,6 +229,8 @@ impl VulkanRuntime {
             None
         };
         let mut metrics = profiling_started.map(|started| PresentationMetrics {
+            #[cfg(feature = "frame-profiling")]
+            trace: crate::profiling::trace::tag(),
             cpu_prepare: started.elapsed(),
             cpu_acquire: Duration::ZERO,
             cpu_record: Duration::ZERO,
@@ -235,6 +239,8 @@ impl VulkanRuntime {
             cpu_retire: Duration::ZERO,
             gpu: GpuTiming::NotReady,
         });
+        #[cfg(feature = "frame-profiling")]
+        let acquire_zone = crate::profiling::trace::zone("acquire");
         let acquire_started = profiling_started.map(|_| Instant::now());
         // SAFETY: Idle Slot has no pending acquire/signal/wait. Finite zero
         // timeout also works for minimized/occluded surfaces without progress.
@@ -245,6 +251,8 @@ impl VulkanRuntime {
         } {
             Ok(value) => value,
             Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
+                #[cfg(feature = "frame-profiling")]
+                crate::profiling::trace::count("retry.acquire", 1);
                 return Ok(PresentOutcome::NotReady);
             }
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -257,6 +265,8 @@ impl VulkanRuntime {
             }
             Err(r) => return Err(native(&self.owner, "vkAcquireNextImageKHR", r)),
         };
+        #[cfg(feature = "frame-profiling")]
+        drop(acquire_zone);
         if let (Some(metrics), Some(started)) = (&mut metrics, acquire_started) {
             metrics.cpu_acquire = started.elapsed();
         }
@@ -329,6 +339,8 @@ impl VulkanRuntime {
             .swapchains(&swapchains)
             .image_indices(&indices)
             .push_next(&mut fence_info);
+        #[cfg(feature = "frame-profiling")]
+        let _present = crate::profiling::trace::zone("present_api");
         let present_started = profiling_started.map(|_| Instant::now());
         let result = {
             let _queue = self

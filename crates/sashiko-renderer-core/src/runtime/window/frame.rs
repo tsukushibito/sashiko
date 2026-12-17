@@ -112,6 +112,8 @@ impl WindowPresenter {
                     .capacity()
                     .is_some_and(|e| e.recovery == CapacityRecovery::Poll) =>
             {
+                #[cfg(feature = "frame-profiling")]
+                crate::profiling::trace::count("retry.runtime", 1);
                 PresentOutcome::NotReady
             }
             result => result?,

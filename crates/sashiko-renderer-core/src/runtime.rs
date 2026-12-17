@@ -429,6 +429,19 @@ impl Runtime {
         }
     }
 
+    /// Pair the queue's clock with Windows QPC when the backend supports it.
+    #[cfg(all(windows, feature = "frame-profiling"))]
+    pub fn calibration(&self) -> Option<crate::profiling::Calibration> {
+        match &self.inner {
+            #[cfg(feature = "vulkan")]
+            RuntimeInner::Vulkan(runtime) => runtime.calibration(),
+            #[cfg(feature = "d3d12")]
+            RuntimeInner::D3D12(runtime) => runtime.calibration(),
+            #[cfg(any(sashiko_webgpu, not(sashiko_gpu_backend)))]
+            _ => None,
+        }
+    }
+
     /// Configure additional pass markers for profiled submissions. Set this
     /// while idle, then enable timing with [Self::set_profiling]. Passing None
     /// restores aggregate-only timing. Presentation is unaffected.

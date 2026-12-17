@@ -369,6 +369,7 @@ fn with_create_info<T>(
         queue_family_index,
         false,
         false,
+        None,
         vk::PhysicalDeviceFeatures::default(),
         false,
         create,
@@ -385,6 +386,7 @@ fn with_presentation_create_info<T>(
     queue_family_index: u32,
     presentation: bool,
     memory_budget: bool,
+    calibration: Option<&std::ffi::CStr>,
     features: vk::PhysicalDeviceFeatures,
     ray_query: bool,
     create: impl FnOnce(&vk::DeviceCreateInfo<'_>) -> T,
@@ -409,6 +411,7 @@ fn with_presentation_create_info<T>(
             ash::ext::swapchain_maintenance1::NAME,
         ]);
     }
+    extensions.extend(calibration);
     if memory_budget {
         extensions.push(ash::ext::memory_budget::NAME);
     }
@@ -455,6 +458,8 @@ pub(super) struct VulkanDevice {
     max_buffer_size: vk::DeviceSize,
     limits: vk::PhysicalDeviceLimits,
     memory_budget_enabled: bool,
+    #[cfg(all(feature = "frame-profiling", windows))]
+    pub(super) calibration: Option<vk::PFN_vkGetCalibratedTimestampsKHR>,
     owns_device: bool,
     sampler_limit: u32,
     #[cfg(all(feature = "presentation", windows))]
@@ -1001,10 +1006,28 @@ impl VulkanDevice {
             selection_rule = "discrete > integrated > virtual > other > CPU; enumeration order on ties",
             cpu_fallback = selected.info.device_type == vk::PhysicalDeviceType::CPU,
             "Selected Vulkan physical device");
+        #[cfg(all(feature = "frame-profiling", feature = "presentation", windows))]
+        let calibration = if presentation {
+            [
+                ash::khr::calibrated_timestamps::NAME,
+                ash::ext::calibrated_timestamps::NAME,
+            ]
+            .into_iter()
+            .find(|name| {
+                extensions
+                    .iter()
+                    .any(|e| e.extension_name_as_c_str() == Ok(*name))
+            })
+        } else {
+            None
+        };
+        #[cfg(not(all(feature = "frame-profiling", feature = "presentation", windows)))]
+        let calibration = None;
         let device = with_presentation_create_info(
             selected.queue_family_index,
             presentation,
             memory_budget_enabled,
+            calibration,
             selected.core_features(),
             ray_query,
             |create_info| {
@@ -1028,7 +1051,49 @@ impl VulkanDevice {
         })?;
         // Establish ownership before queue lookup or any subsequent logging can
         // unwind. A failed creation above owns no Device and drops the Instance.
+        #[cfg(all(feature = "frame-profiling", feature = "presentation", windows))]
+        let calibration = calibration.and_then(|name| {
+            // SAFETY: The extension was enumerated and enabled on this device.
+            // Domain enumeration may allocate, so it belongs to preparation.
+            let (domains, sample) = unsafe {
+                if name == ash::khr::calibrated_timestamps::NAME {
+                    let api = ash::khr::calibrated_timestamps::Instance::new(
+                        instance.entry(),
+                        instance.raw(),
+                    );
+                    (
+                        api.get_physical_device_calibrateable_time_domains(
+                            selected.physical_device,
+                        ),
+                        ash::khr::calibrated_timestamps::Device::new(instance.raw(), &device)
+                            .fp()
+                            .get_calibrated_timestamps_khr,
+                    )
+                } else {
+                    let api = ash::ext::calibrated_timestamps::Instance::new(
+                        instance.entry(),
+                        instance.raw(),
+                    );
+                    (
+                        api.get_physical_device_calibrateable_time_domains(
+                            selected.physical_device,
+                        ),
+                        ash::ext::calibrated_timestamps::Device::new(instance.raw(), &device)
+                            .fp()
+                            .get_calibrated_timestamps_ext,
+                    )
+                }
+            };
+            let domains = domains.ok()?;
+            (domains.contains(&vk::TimeDomainKHR::DEVICE)
+                && domains.contains(&vk::TimeDomainKHR::QUERY_PERFORMANCE_COUNTER))
+            .then_some(sample)
+        });
         let mut owner = Self {
+            #[cfg(all(feature = "frame-profiling", feature = "presentation", windows))]
+            calibration,
+            #[cfg(all(feature = "frame-profiling", not(feature = "presentation"), windows))]
+            calibration: None,
             _instance: instance,
             device,
             #[cfg(feature = "vulkan-diagnostics")]
@@ -1327,16 +1392,24 @@ mod tests {
         let selected = adapter
             .assess()
             .expect("optional feature does not reject Device");
-        with_presentation_create_info(7, false, false, selected.core_features(), false, |info| {
-            assert!(!info.p_enabled_features.is_null());
-            // SAFETY: The helper keeps explicitly selected core features live.
-            let features = unsafe { &*info.p_enabled_features };
-            assert_eq!(features.multi_draw_indirect, vk::TRUE);
-            assert_eq!(features.texture_compression_bc, vk::TRUE);
-            assert_eq!(features.shader_clip_distance, vk::TRUE);
-            assert_eq!(features.draw_indirect_first_instance, vk::FALSE);
-            assert_eq!(features.robust_buffer_access, vk::FALSE);
-        });
+        with_presentation_create_info(
+            7,
+            false,
+            false,
+            None,
+            selected.core_features(),
+            false,
+            |info| {
+                assert!(!info.p_enabled_features.is_null());
+                // SAFETY: The helper keeps explicitly selected core features live.
+                let features = unsafe { &*info.p_enabled_features };
+                assert_eq!(features.multi_draw_indirect, vk::TRUE);
+                assert_eq!(features.texture_compression_bc, vk::TRUE);
+                assert_eq!(features.shader_clip_distance, vk::TRUE);
+                assert_eq!(features.draw_indirect_first_instance, vk::FALSE);
+                assert_eq!(features.robust_buffer_access, vk::FALSE);
+            },
+        );
     }
 
     #[test]
@@ -1393,6 +1466,7 @@ mod tests {
                 0,
                 presentation,
                 true,
+                None,
                 vk::PhysicalDeviceFeatures::default(),
                 queries,
                 |info| {

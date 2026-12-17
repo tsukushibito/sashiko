@@ -70,3 +70,39 @@ impl Profile {
         Ok(())
     }
 }
+
+/// Observe the same two presentation boundaries with and without tracing.
+pub(super) struct CpuWindow {
+    skip: usize,
+    end: usize,
+    samples: [Option<std::io::Result<[u64; 2]>>; 2],
+}
+impl CpuWindow {
+    pub fn new(skip: usize, end: usize) -> Result<Self> {
+        if skip >= end {
+            return Err("CPU window needs at least one measured frame".into());
+        }
+        let mut window = Self {
+            skip,
+            end,
+            samples: [None, None],
+        };
+        window.observe(0);
+        Ok(window)
+    }
+    pub fn observe(&mut self, count: usize) {
+        if count == self.skip || count == self.end {
+            self.samples[usize::from(count == self.end)] = Some(sashiko::profiling::cpu_times());
+        }
+    }
+    pub fn write(self, file: std::fs::File) -> Result<()> {
+        let [a, b] = self.samples;
+        let [thread, process] = a.ok_or("missing CPU start")??;
+        let [last, total] = b.ok_or("missing CPU end")??;
+        serde_json::to_writer(
+            file,
+            &serde_json::json!({"frames":self.end-self.skip,"thread_ns":last-thread,"process_ns":total-process}),
+        )?;
+        Ok(())
+    }
+}

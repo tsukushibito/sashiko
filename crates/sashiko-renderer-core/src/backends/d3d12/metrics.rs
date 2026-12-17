@@ -13,6 +13,22 @@ use super::{
 };
 
 impl D3D12Runtime {
+    #[cfg(feature = "frame-profiling")]
+    pub(crate) fn calibration(&self) -> Option<crate::profiling::Calibration> {
+        let owner = &self.device;
+        owner.ensure_active().ok()?;
+        let (mut gpu, mut qpc) = (0, 0);
+        // SAFETY: Both outputs are live and the shared DIRECT queue remains owned.
+        unsafe { owner.queue.GetClockCalibration(&mut gpu, &mut qpc) }
+            .ok()
+            .ok()?;
+        Some(crate::profiling::Calibration {
+            gpu,
+            qpc,
+            deviation_ns: None,
+        })
+    }
+
     /// Enable optional CPU phases and DIRECT-queue GPU timestamps. The first
     /// enable reserves query/readback storage and requires idle execution slots.
     /// Disable affects future recordings; accepted samples remain valid.
@@ -166,6 +182,7 @@ fn counter_interval(start: u64, end: u64, frequency: u64, host_lifetime: Duratio
         return GpuTiming::AmbiguousCounterWrap;
     };
     GpuTiming::Available {
+        ticks: [start, end],
         elapsed,
         timestamp_period_ns: period_ns,
         valid_bits: 64,
@@ -207,6 +224,7 @@ mod tests {
         assert_eq!(
             counter_interval(10, 12, 2_000_000_000, Duration::from_secs(1)),
             GpuTiming::Available {
+                ticks: [10, 12],
                 elapsed: Duration::from_nanos(1),
                 timestamp_period_ns: 0.5,
                 valid_bits: 64
@@ -215,6 +233,7 @@ mod tests {
         assert_eq!(
             counter_interval(u64::MAX - 2, 3, 1_000_000_000, Duration::from_secs(1)),
             GpuTiming::Available {
+                ticks: [u64::MAX - 2, 3],
                 elapsed: Duration::from_nanos(6),
                 timestamp_period_ns: 1.0,
                 valid_bits: 64

@@ -129,6 +129,8 @@ impl VulkanDevice {
             max_buffer_size,
             // Optional extensions are never inferred from support on an adopted device.
             memory_budget_enabled: false,
+            #[cfg(all(feature = "frame-profiling", windows))]
+            calibration: None,
             #[cfg(all(feature = "presentation", windows))]
             presentation_enabled: host.presentation_slots != 0,
             owns_device: false,

@@ -643,12 +643,18 @@ impl D3D12Runtime {
                 ));
             }
             let Some(index) = inner.slots.iter().position(|slot| !slot.pending) else {
+                #[cfg(feature = "frame-profiling")]
+                crate::profiling::trace::count("retry.present_slot", 1);
                 return Ok(PresentOutcome::NotReady);
             };
             let acquire_started = inner.profiling.then(Instant::now);
             // SAFETY: This immutable index query does not transfer native ownership
             // or acquire a semaphore. Slot/backbuffer availability is checked below.
             let target = unsafe { chain.raw.GetCurrentBackBufferIndex() } as usize;
+            #[cfg(feature = "frame-profiling")]
+            if let Some(start) = acquire_started {
+                crate::profiling::trace::interval("acquire", start, Instant::now())
+            }
             let acquire = acquire_started.map_or(Duration::ZERO, |s| s.elapsed());
             if target >= chain.targets.len() {
                 return Err(Error::invalid("DXGI returned an invalid backbuffer index"));
@@ -658,6 +664,8 @@ impl D3D12Runtime {
                 .iter()
                 .any(|slot| slot.pending && slot.target == target)
             {
+                #[cfg(feature = "frame-profiling")]
+                crate::profiling::trace::count("retry.backbuffer", 1);
                 return Ok(PresentOutcome::NotReady);
             }
             #[cfg(test)]
@@ -706,11 +714,19 @@ impl D3D12Runtime {
         // SAFETY: Backbuffer is transitioned to PRESENT by the prior accepted
         // DIRECT submission. Flags match the windowed tearing creation contract.
         let result = unsafe { chain.raw.Present(u32::from(inner.config.vsync), flags) };
+        #[cfg(feature = "frame-profiling")]
+        if let Some(start) = present_started {
+            crate::profiling::trace::interval("present_api", start, Instant::now())
+        }
         inner.slots[index]
             .add_present_time(present_started.map_or(Duration::ZERO, |s| s.elapsed()));
         match classify_present(result) {
             PresentStatus::Accepted => {}
-            PresentStatus::NotReady => return Ok(PresentOutcome::NotReady),
+            PresentStatus::NotReady => {
+                #[cfg(feature = "frame-profiling")]
+                crate::profiling::trace::count("retry.dxgi", 1);
+                return Ok(PresentOutcome::NotReady);
+            }
             PresentStatus::RecreateRequired => {
                 inner.dirty = true;
                 inner.force_resize = true;

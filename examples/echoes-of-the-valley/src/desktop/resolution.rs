@@ -373,6 +373,7 @@ mod tests {
 
     fn ms(value: u64) -> GpuTiming {
         GpuTiming::Available {
+            ticks: [0, 0],
             elapsed: std::time::Duration::from_millis(value),
             timestamp_period_ns: 1.,
             valid_bits: 64,

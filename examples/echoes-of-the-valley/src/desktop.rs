@@ -190,6 +190,12 @@ struct Session {
     #[cfg(feature = "capture")]
     profile: Option<gpu::Profile>,
     #[cfg(feature = "capture")]
+    cpu_window: Option<gpu::CpuWindow>,
+    #[cfg(feature = "frame-profiling")]
+    trace: Option<sashiko::profiling::FrameProfiler>,
+    #[cfg(feature = "frame-profiling")]
+    stall: Option<usize>,
+    #[cfg(feature = "capture")]
     resize_check: Option<u8>,
     #[cfg(feature = "capture")]
     stress: Option<stream_check::Reversals>,
@@ -320,12 +326,22 @@ impl Session {
             camera
         };
         self.renderer.set_camera(camera.camera);
+        #[cfg(feature = "frame-profiling")]
+        let scene = sashiko::profiling::zone("scene");
+        #[cfg(feature = "tracy")]
+        let zone = sashiko::profiling::tracy::span!("valley.scene");
         self.view
             .sync(g, &mut self.menu, &mut self.renderer, camera)?;
+        #[cfg(feature = "frame-profiling")]
+        drop(scene);
+        #[cfg(feature = "tracy")]
+        drop(zone);
         #[cfg(all(feature = "qa", feature = "capture"))]
         if self.media.is_some() {
             return Ok(());
         }
+        #[cfg(feature = "frame-profiling")]
+        let _audio = sashiko::profiling::zone("audio");
         audio::Music::command(&mut self.sound, |s| {
             s.stream(self.menu.focus(g), g.world.streams())
         })?;
@@ -462,6 +478,8 @@ impl WindowGame<Controls> for Session {
         } else {
             count
         };
+        #[cfg(feature = "frame-profiling")]
+        let simulation = sashiko::profiling::zone("simulation");
         for _ in 0..count {
             let mut cmd = controls::sample(inputs, self.menu.settings.sensitivity);
             if cmd.reload_post || cmd.toggle_post {
@@ -485,6 +503,15 @@ impl WindowGame<Controls> for Session {
         }
         #[cfg(feature = "capture")]
         let simulated = Instant::now();
+        #[cfg(feature = "frame-profiling")]
+        {
+            drop(simulation);
+            sashiko::profiling::count("ticks", count as u64);
+            if self.trace.is_some() && self.stall == Some(self.frames as usize + 1) {
+                let _delay = sashiko::profiling::zone("test_stall");
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
         self.sync_view()?;
         #[cfg(feature = "capture")]
         {
@@ -502,7 +529,11 @@ impl WindowGame<Controls> for Session {
             let hud = Some(&mut self.hud);
             #[cfg(feature = "capture")]
             let hud = hud.filter(|_| !self.forest_tour);
+            #[cfg(feature = "tracy")]
+            let _drawing = sashiko::profiling::tracy::span!("valley.draw");
             self.view.draw(frame, hud, &self.app.game, &self.menu)?;
+            #[cfg(feature = "frame-profiling")]
+            sashiko::profiling::count("upload_bytes", frame.graph().inline_upload_bytes() as u64);
             #[cfg(feature = "memory-profiling")]
             {
                 // A queued image may be presented on a later retry without
@@ -549,6 +580,15 @@ impl WindowGame<Controls> for Session {
                 control.observe(&mut self.renderer, timing)?;
             }
         }
+        #[cfg(feature = "frame-profiling")]
+        if let Some(trace) = &mut self.trace
+            && let (Some(sample), Some(control)) = (
+                trace.poll(&mut self.renderer, self.frames as usize),
+                &mut self.budget,
+            )
+        {
+            control.observe(&mut self.renderer, sample)?;
+        }
         if let Some(control) = &mut self.budget {
             // Without the explicit benchmark, consume only retired GPU
             // timestamps. Streaming, present and the next draw may overlap.
@@ -564,6 +604,8 @@ impl WindowGame<Controls> for Session {
             PresentOutcome::Presented { .. } => Presentation::Presented(Instant::now()),
             PresentOutcome::RecreateRequired => Presentation::Resize,
             _ => {
+                #[cfg(feature = "frame-profiling")]
+                let _retry = sashiko::profiling::zone("retry_transfer");
                 self.view
                     .retry_transfer(&self.app.game, &mut self.renderer)?;
                 Presentation::Retry
@@ -575,6 +617,9 @@ impl WindowGame<Controls> for Session {
         self.view.pace(interval);
         #[cfg(feature = "capture")]
         {
+            if let Some(window) = &mut self.cpu_window {
+                window.observe(self.frames as usize);
+            }
             if self.frames > 120 && interval > self.worst.0 {
                 self.worst = (interval, self.frames, self.cpu);
             }
@@ -657,8 +702,28 @@ pub fn run() -> Result<()> {
     if has("--review-session") && (has("--ddgi") || has("--ddgi-approx")) {
         return Err("world comparison requires environment lighting".into());
     }
-    if has("--no-vsync") && !has("--review-timing") && !has("--forest-tour") {
-        return Err("--no-vsync requires --review-timing or --forest-tour".into());
+    if has("--frame-profile")
+        && (!cfg!(feature = "frame-profiling")
+            || !has("--frames")
+            || !has("--tour")
+            || [
+                "--gpu-profile",
+                "--gpu-passes",
+                "--shot",
+                "--review-session",
+                "--inspect-stdio",
+            ]
+            .iter()
+            .any(|s| has(s)))
+    {
+        return Err("--frame-profile requires frame-profiling, --tour and --frames without isolated capture".into());
+    }
+    if has("--no-vsync")
+        && !has("--review-timing")
+        && !has("--forest-tour")
+        && !(cfg!(feature = "capture") && has("--tour") && has("--frames"))
+    {
+        return Err("--no-vsync requires a fixed-length tour or review timing".into());
     }
     if has("--review-timing")
         && (!has("--review-session") || has("--gpu-profile") || has("--gpu-passes"))
@@ -1119,6 +1184,14 @@ fn play(
         #[cfg(feature = "capture")]
         profile: None,
         #[cfg(feature = "capture")]
+        cpu_window: None,
+        #[cfg(feature = "frame-profiling")]
+        trace: None,
+        #[cfg(feature = "frame-profiling")]
+        stall: arg("--profile-stall-at")
+            .map(|n| n.to_string_lossy().parse())
+            .transpose()?,
+        #[cfg(feature = "capture")]
         encode: None,
         #[cfg(feature = "capture")]
         shot: arg("--shot").map(|path| {
@@ -1131,7 +1204,7 @@ fn play(
         }),
     };
     #[cfg(feature = "capture")]
-    if forest_tour && has("--no-vsync") {
+    if (forest_tour || auto) && has("--no-vsync") {
         session.renderer.set_vsync(false)?;
     }
     if session.budget.is_some() {
@@ -1156,7 +1229,31 @@ fn play(
         validation(rt)?;
         return result;
     }
+    #[cfg(feature = "frame-profiling")]
+    let trace_path = arg("--frame-profile").map(PathBuf::from);
+    #[cfg(feature = "frame-profiling")]
+    if trace_path.is_some() {
+        session.trace = Some(sashiko::profiling::FrameProfiler::start(
+            &mut session.renderer,
+            limit.ok_or("missing frame count")?,
+        )?);
+    }
+    #[cfg(feature = "tracy")]
+    let capture = tracy_capture::begin()?;
+    #[cfg(feature = "capture")]
+    if has("--cpu-times") {
+        let skip = arg("--profile-warmup")
+            .map(|v| v.to_string_lossy().parse())
+            .transpose()?
+            .unwrap_or(0);
+        session.cpu_window = Some(gpu::CpuWindow::new(
+            skip,
+            limit.ok_or("CPU timing requires --frames")?,
+        )?);
+    }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
+    #[cfg(feature = "tracy")]
+    tracy_capture::end(capture)?;
     #[cfg(feature = "capture")]
     if session.worst.1 != 0 {
         let (interval, n, [update, stream, draw]) = session.worst;
@@ -1192,6 +1289,18 @@ fn play(
     }
     session.cursor(false)?;
     result?;
+    #[cfg(feature = "frame-profiling")]
+    if let (Some(trace), Some(path)) = (session.trace.take(), trace_path) {
+        trace.finish(&mut session.renderer)?.write(&path)?;
+    }
+    #[cfg(feature = "capture")]
+    if let Some(file) = arg("--frame-intervals") {
+        serde_json::to_writer(std::fs::File::create_new(file)?, &session.timings)?;
+    }
+    #[cfg(feature = "capture")]
+    if let (Some(window), Some(path)) = (session.cpu_window.take(), arg("--cpu-times")) {
+        window.write(std::fs::File::create_new(path)?)?;
+    }
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {
         println!(
@@ -1272,3 +1381,6 @@ fn play(
     }
     Ok(())
 }
+
+#[cfg(feature = "tracy")]
+mod tracy_capture;

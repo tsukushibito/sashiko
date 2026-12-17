@@ -209,6 +209,7 @@ DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
 ID3D12GraphicsCommandList::DrawInstanced
 ID3D12Device::CreateQueryHeap
 ID3D12CommandQueue::GetTimestampFrequency
+ID3D12CommandQueue::GetClockCalibration
 ID3D12GraphicsCommandList::{EndQuery,ResolveQueryData}
 D3D12_QUERY_HEAP_DESC
 D3D12_QUERY_HEAP_TYPE

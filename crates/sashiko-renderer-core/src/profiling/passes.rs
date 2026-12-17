@@ -254,6 +254,7 @@ mod native {
                 .counters()
                 .copy_from_slice(&[[1, 1], [4, 1], [6, 0], [9, 1]]);
             let ns = |n| GpuTiming::Available {
+                ticks: [0, 0],
                 elapsed: std::time::Duration::from_nanos(n),
                 timestamp_period_ns: 1.,
                 valid_bits: 64,

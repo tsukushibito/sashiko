@@ -878,7 +878,11 @@ impl View {
                 None,
             );
         }
+        #[cfg(feature = "frame-profiling")]
+        let stream = sashiko::profiling::zone("stream");
         self.cover.update(g, focus, &mut self.lib, renderer)?;
+        #[cfg(feature = "frame-profiling")]
+        drop(stream);
         if let Some(grove) = &mut self.grove {
             grove.sync(g, focus)?;
         }

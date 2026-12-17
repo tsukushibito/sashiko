@@ -225,6 +225,10 @@ impl Layer {
         out: &mut Vec<RenderObject>,
         #[cfg(feature = "review")] mut review: Option<&mut Review>,
     ) -> Result<()> {
+        #[cfg(feature = "frame-profiling")]
+        let update = sashiko::profiling::zone("forest_stream");
+        #[cfg(feature = "tracy")]
+        let _forest = sashiko::profiling::tracy::span!("valley.forest");
         let layout = view.game.world.layout_owner();
         let version = self
             .versions
@@ -250,6 +254,12 @@ impl Layer {
         let models = &self.models;
         #[cfg(feature = "capture")]
         let first = out.len();
+        #[cfg(feature = "frame-profiling")]
+        drop(update);
+        #[cfg(feature = "frame-profiling")]
+        let _lod = sashiko::profiling::zone("forest_lod");
+        #[cfg(feature = "frame-profiling")]
+        let levels = self.survey.levels;
         version.forest.draw(
             v,
             |placed| {
@@ -301,6 +311,20 @@ impl Layer {
         {
             let count = out.len() - first;
             let stats = version.forest.stats();
+            #[cfg(feature = "frame-profiling")]
+            {
+                use sashiko::profiling::count as metric;
+                for (i, name) in ["lod0", "lod1", "lod2", "lod3", "lod4", "clusters"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    metric(name, self.survey.levels[i] - levels[i]);
+                }
+                metric("forest_objects", count as u64);
+                metric("forest_pages", stats.visible_pages as u64);
+                metric("forest_pending", stats.pending as u64);
+                metric("forest_bytes_total", stats.bytes_read);
+            }
             let population = version.forest.population() as u64;
             let (coverage, owners) = version.forest.coverage();
             let survey = &mut self.survey;

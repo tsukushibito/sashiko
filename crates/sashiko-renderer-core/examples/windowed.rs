@@ -929,6 +929,7 @@ mod demo {
                 elapsed,
                 timestamp_period_ns,
                 valid_bits,
+                ..
             } => {
                 serde_json::json!({"ns":ns(elapsed),"timestamp_period_ns":timestamp_period_ns,"valid_bits":valid_bits})
             }

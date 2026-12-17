@@ -151,7 +151,7 @@ impl Graph {
 
     /// Payload copied into this frame's upload arena during construction.
     /// Includes culled operations, excludes external sources and native padding.
-    #[cfg(feature = "memory-profiling")]
+    #[cfg(any(feature = "memory-profiling", feature = "frame-profiling"))]
     pub fn inline_upload_bytes(&self) -> usize {
         self.data().uploads.len()
     }

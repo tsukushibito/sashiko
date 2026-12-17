@@ -100,6 +100,40 @@ impl MemoryStats {
 }
 
 impl VulkanRuntime {
+    #[cfg(all(feature = "frame-profiling", windows))]
+    pub(crate) fn calibration(&self) -> Option<crate::profiling::Calibration> {
+        let device = &self.owner.device;
+        device.ensure_active().ok()?;
+        let sample = device.calibration?;
+        let info = [
+            vk::TimeDomainKHR::DEVICE,
+            vk::TimeDomainKHR::QUERY_PERFORMANCE_COUNTER,
+        ]
+        .map(|domain| vk::CalibratedTimestampInfoKHR::default().time_domain(domain));
+        let mut ticks = [0; 2];
+        let mut deviation = 0;
+        // SAFETY: Both domains were checked for this device at creation. Input
+        // and output arrays have exactly two entries, and the owner is live.
+        let result = unsafe {
+            sample(
+                device.raw().handle(),
+                2,
+                info.as_ptr(),
+                ticks.as_mut_ptr(),
+                &mut deviation,
+            )
+        };
+        if result != vk::Result::SUCCESS {
+            device.observe_result(result);
+            return None;
+        }
+        Some(crate::profiling::Calibration {
+            gpu: ticks[0],
+            qpc: ticks[1],
+            deviation_ns: Some(deviation),
+        })
+    }
+
     /// Enable optional timing. Ordinary construction and submission leave it off.
     /// A bounded query pool is created once, only after timestamp support checks.
     /// Disabling affects future submits; already accepted samples remain valid.
@@ -557,6 +591,7 @@ fn counter_interval(
         return GpuTiming::AmbiguousCounterWrap;
     };
     GpuTiming::Available {
+        ticks: [start, end],
         elapsed,
         timestamp_period_ns: period_ns,
         valid_bits,
@@ -681,6 +716,7 @@ mod tests {
         assert_eq!(
             counter_interval(0xffff_fff0, 0x1000_0010, 28, 2.0, Duration::from_millis(1)),
             GpuTiming::Available {
+                ticks: [0xffff_fff0, 0x1000_0010],
                 elapsed: Duration::from_nanos(64),
                 timestamp_period_ns: 2.0,
                 valid_bits: 28,
@@ -689,6 +725,7 @@ mod tests {
         assert_eq!(
             counter_interval(u64::MAX - 2, 3, 64, 1.0, Duration::from_secs(1)),
             GpuTiming::Available {
+                ticks: [u64::MAX - 2, 3],
                 elapsed: Duration::from_nanos(6),
                 timestamp_period_ns: 1.0,
                 valid_bits: 64,
