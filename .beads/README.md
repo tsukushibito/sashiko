@@ -40,11 +40,17 @@ bd version
 bd show sashiko-xxxxx
 bd update sashiko-xxxxx --claim
 bd update sashiko-xxxxx --append-notes "判断の根拠、確認結果、残る制約"
+python -B tools/task_outputs.py sashiko-xxxxx
 bd close sashiko-xxxxx --reason "完了した範囲と確認結果"
+python -B tools/task_outputs.py sashiko-xxxxx --apply
 ```
 
 `sashiko-xxxxx` は実際に作成された課題 ID に置き換えてください。
 依存関係は `bd dep add <依存する課題ID> <先に完了すべき課題ID>` で記録します。
+親子間も含め、引き継ぐのは基準コミット、入力の取得・生成手順、条件と結果です。
+課題を閉じる前に、統合担当者が成果物の引き渡しとジョブ・利用者の終了を確認します。
+最後のコマンドは[その課題の一時出力と専用ビルドだけを削除](../docs/guides/development.md#task-outputs)します。
+使用中なら回収を保留し、理由と最終利用者を Beads に記録します。
 
 並列作業では、同じ clone のメインチェックアウトで `bd` を実行すると、
 各 worktree から同じ DB を参照できます。メインのパスは通常、

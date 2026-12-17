@@ -415,10 +415,10 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ## 小規模な往復例の試し方
 
-リポジトリ直下から次のコマンドを同じ保存先で二度実行する。実行例は GPU とウィンドウを必要としない。worktree から実行する場合は保存先をメインチェックアウトの `task-runs/sashiko-h0nu/route` に指定する。
+リポジトリ直下から次のコマンドを同じ保存先で二度実行する。実行例は GPU とウィンドウを必要としない。`sashiko-xxxxx` を担当中の課題 ID に置き換える。
 
 ```sh
-cargo run --locked --release -p sashiko --features physics --example open_world -- task-runs/sashiko-h0nu/route
+cargo run --locked --release -p sashiko --features physics --example open_world -- "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/task-runs/sashiko-xxxxx/route"
 ```
 
 [往復の実行例](../../crates/sashiko/examples/open_world.rs)は 8 m 区画のうち幅 2 m の通路を使う。拠点の坂から橋を渡り、遺跡で壁に向かって回避してから引き返す。最初の往復で `new keys 1`、同じ保存先からの再起動で `new keys 0`、どちらも `dodge markers 1` が期待値。空の保存先を使うと最初から試せる。

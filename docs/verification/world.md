@@ -920,9 +920,11 @@ cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,vfx,wi
 
 既存の管理下シェーダー生成で SPIR-V・DXIL を再生成して一致を確認し、WGSL 変換と ABI 照合も通過した。WebGPU 実行、実景の全画素の移動量、残像、GPU 単体の時間は未測定。Namaqualand の歩行経路での比較は `sashiko-h0nu.4.3` で追跡する。
 
+次の `sashiko-xxxxx` は[担当中の課題 ID](../guides/development.md#task-outputs) に置き換える。
+
 ```sh
 cargo test --locked --release -p sashiko -p sashiko-physics --features physics
-cargo run --locked --release -p sashiko --features physics,memory-profiling --example open_world -- task-runs/sashiko-h0nu/route
+cargo run --locked --release -p sashiko --features physics,memory-profiling --example open_world -- "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/task-runs/sashiko-xxxxx/route"
 cargo test --locked --release -p sashiko-renderer --lib temporal
 cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12 --test temporal -- --include-ignored
 cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test temporal -- --include-ignored

@@ -3,6 +3,7 @@
 リポジトリのルートでコマンドを実行します。RustとC/C++のセットアップは
 [必要なツール](development.md#必要なツール)、GPUの検証設定は
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
+出力先の `sashiko-xxxxx` は[担当中の課題 ID](development.md#task-outputs)に置き換えます。
 
 <a id="physics-lab"></a>
 
@@ -65,7 +66,7 @@ Windows 11 x64 の短編三人称アクションです。主人公は [Quaterniu
 Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.9"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run --run
 ```
@@ -192,7 +193,7 @@ foreach ($light in "direct", "indirect", "shaded") {
 | `--world hiz` | GPU 判定に現在の深度による遮蔽を追加します。 |
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-h0nu.6.3"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 python -B tools/echoes/prepare.py $run
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor
 foreach ($mode in "cpu","gpu","hiz","off") {
@@ -422,7 +423,7 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 [ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-2k2o"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 python -m pip install -r tools/echoes/requirements.txt
 python -B tools/echoes/prepare.py $run
 & ./tools/echoes/install-review.ps1 $run
@@ -608,7 +609,7 @@ $p.preview
 [QA クライアント](../../tools/inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
 
 ```powershell
-$qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-wxvc.4"
+$qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 $game = "./target/release/echoes-of-the-valley.exe"
 cargo build --locked --release -p echoes-of-the-valley --features qa
 python -B tools/inspect/valley.py $game "$qa/cpu"
@@ -791,7 +792,7 @@ cargo run --locked --release -p animation-lab --features desktop -- --warp --cli
 `--clip 1` から `--clip 3` で動作を指定します。`--frame 97` は先頭を 0 とする 97 tick 目で停止します。撮影するときは `desktop` に代えて `capture` を有効にします。次の例は接触時の PNG 1 枚と、四足型の 1 周分を別々に保存します。連番は描画速度にかかわらず毎秒 60 枚分です。既存ファイルや既存の連番ディレクトリは上書きしません。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-evbe"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 New-Item -ItemType Directory -Path $run -Force | Out-Null
 cargo run --locked --release -p animation-lab --features capture -- --warp --frame 97 --shot "$run/contact.png"
 cargo run --locked --release -p animation-lab --features capture -- --clip 2 --sequence "$run/walk"
@@ -931,7 +932,7 @@ PowerShell で `$env:SASHIKO_PROFILE_SURFACE_BAKE = '1'` を設定して `bake-b
 
 ```powershell
 $root = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$out = Join-Path $root "task-runs/sashiko-bb82"
+$out = Join-Path $root "task-runs/sashiko-xxxxx"
 cargo build --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,memory-profiling --bin vt-inspect
 $vt = "target/release/vt-inspect.exe"
 & $vt --scene terrain --backend vulkan --frames 300 --repeats 3 --output "$out/terrain-vk"
@@ -1375,11 +1376,11 @@ Infinite, 3D Head Scan by Lee Perry-Smith（[原配布のクレジット](https:
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$work = Join-Path $main "task-runs/sashiko-h0nu.7.1"
+$work = Join-Path $main "task-runs/sashiko-xxxxx"
 $tools = "tools/renderer-scenes/faceworks"
-$env:CARGO_TARGET_DIR = Join-Path $main target
-$lab = Join-Path $env:CARGO_TARGET_DIR "release/character-rendering-lab.exe"
-$cook = Join-Path $env:CARGO_TARGET_DIR "release/sashiko-asset-cook.exe"
+$buildDir = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+$lab = Join-Path $buildDir "release/character-rendering-lab.exe"
+$cook = Join-Path $buildDir "release/sashiko-asset-cook.exe"
 python -m pip install -r "$tools/requirements.txt"
 cargo build --locked --release -p sashiko-asset-cook
 cargo build --locked --release -p renderer-scenes --bin character-rendering-lab --no-default-features --features character-lab,d3d12,memory-profiling
@@ -1516,12 +1517,14 @@ Bistro の描画・撮影は[標準ビューアーの手順](#standard-daylight)
 `--target-dir`で各構成の出力を個別に保持します。
 
 ```powershell
-cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,presentation --example windowed --target-dir target/dist-vulkan
-cargo build --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,presentation --example windowed --target-dir target/dist-d3d12
-cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation --example windowed --target-dir target/dist-dual
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$isolated = Join-Path $main "target/isolated/sashiko-xxxxx"
+cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,presentation --example windowed --target-dir "$isolated/dist-vulkan"
+cargo build --locked --release -p sashiko-renderer-core --no-default-features --features d3d12,presentation --example windowed --target-dir "$isolated/dist-d3d12"
+cargo build --locked --release -p sashiko-renderer-core --no-default-features --features vulkan,d3d12,presentation --example windowed --target-dir "$isolated/dist-dual"
 
-& ./target/dist-dual/release/examples/windowed.exe --api vulkan
-& ./target/dist-dual/release/examples/windowed.exe --api d3d12
+& "$isolated/dist-dual/release/examples/windowed.exe" --api vulkan
+& "$isolated/dist-dual/release/examples/windowed.exe" --api d3d12
 ```
 
 単独版は対応形式のシェーダーを埋め込みます。両対応版は同じ実行ファイルで起動時にAPIを選びます。

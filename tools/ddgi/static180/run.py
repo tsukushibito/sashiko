@@ -21,7 +21,7 @@ VIEWS = ("gallery", "renderer")
 Y = np.array([0.2126, 0.7152, 0.0722])
 KINDS = ("classify", "pilot", "static", "dynamic", "reverse", "shadow", "placement")
 SHAPE = (444, 576)
-DEFAULT_FIXTURE = ROOT / "task-runs/sashiko-xc2n/sponza"
+DEFAULT_FIXTURE = OUT.parent / "sponza"
 
 
 def write_json(path, data):

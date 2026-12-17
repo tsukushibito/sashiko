@@ -8,9 +8,9 @@ import subprocess
 
 import numpy as np
 
-from run import DEFAULT_FIXTURE, ROOT, SHAPE
+from run import DEFAULT_FIXTURE, OUT, ROOT, SHAPE
 
-BASE = ROOT / "task-runs/sashiko-ygej/sun-hybrid"
+BASE = OUT.parent / "sun-hybrid"
 PROBES = 34 * 16 * 22
 FULL = np.full(PROBES, 224, dtype="u1")
 

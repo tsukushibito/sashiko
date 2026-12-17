@@ -2,7 +2,7 @@
 
 通常のビルドと試験は[開発手順](development.md)を参照する。
 以下のコマンドはリポジトリのルートで実行する。
-ローカル配布物と確認用ファイルはGit対象外の`.tools/`へ配置する。
+外部ツール本体は `.tools/` に置く。出力先の `sashiko-xxxxx` は[担当中の課題 ID](development.md#task-outputs)に置き換える。
 現在の導入状態と確認範囲は[最新の検証結果](../verification/current.md)を参照する。
 検証機能の使い分け、GPU timestamp、vendor別profilerと測定条件は
 [Vulkanベストプラクティス](vulkan-best-practices.md#measurement)を参照する。
@@ -33,7 +33,7 @@
 配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC と Git LFS を準備し、次の例をリポジトリ直下で実行します。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-tbsp"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/renderer-scenes/assets/gui/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/tests/fixtures/shaders/**"
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
@@ -63,7 +63,7 @@ cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- 
 「草花」でイネ科、シダ、ササ、黄花、青花を選びます。最初は「単株」で葉の付き方を調べ、「群落」で重なりを確認します。草の密度を変えるには株の広がりとワールドでの配置間隔を調整します。株の中の葉や茎の数は `shoots` で変えられます。「風揺れ」を止めると、同じ姿勢で「骨格」「ワイヤ」「法線」と LOD を見比べられます。シダとササでは「影形状」も選べます。
 
 ```powershell
-$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-1gao"
+$run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 cargo build --release --locked -p sashiko-vegetation-studio --features capture
 $veg = "target/release/vegetation.exe"
 & $veg edit --preset fern --height 0.65 --patch --out "$run/design"
@@ -1393,8 +1393,16 @@ portable版を`.tools/tracy-0.14.1/bin/`へ展開し、通常権限のPowerShell
 OSのUAC・ETW・kernel設定やsampling intervalは変更しない。
 
 ```powershell
-python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --output .tools/tracy/builds/normal
-python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --instrumentation tracy --output .tools/tracy/builds/instrumented
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$profileRun = Join-Path $main "task-runs/sashiko-xxxxx"
+$previousTarget = $env:CARGO_TARGET_DIR
+try {
+    $env:CARGO_TARGET_DIR = Join-Path $main "target/isolated/sashiko-xxxxx"
+    python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --output "$profileRun/tracy/builds/normal"
+    python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --instrumentation tracy --output "$profileRun/tracy/builds/instrumented"
+} finally {
+    $env:CARGO_TARGET_DIR = $previousTarget
+}
 ```
 
 `build.py` は Cargo の既定 feature を無効にし、ビューアには `scene-viewer` を加える。
@@ -1412,8 +1420,8 @@ defaultの`--instrumentation none`へ単に`--features tracy`を足す指定も�
 各出力先は新規directoryを指定する。`plan`は対象を起動せず、予定コマンドとidentityを表示する。
 
 ```powershell
-python -B tools/tracy/profile.py plan --build-manifest .tools/tracy/builds/instrumented/manifest.json --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output .tools/tracy/runs/vulkan-connected
-python -B tools/tracy/profile.py capture --build-manifest .tools/tracy/builds/instrumented/manifest.json --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output .tools/tracy/runs/vulkan-connected
+python -B tools/tracy/profile.py plan --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-connected"
+python -B tools/tracy/profile.py capture --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-connected"
 ```
 
 D3D12では`--api d3d12`と新しい出力先を指定する。両APIを同時に負荷実行しない。
@@ -1450,7 +1458,7 @@ helperのrunごとのnonceはREADY/DONE/reportと、測定窓の外に置く`bis
 切断状態の費用は同じinstrumented EXEをcollectorなしで測る。
 
 ```powershell
-python -B tools/tracy/profile.py capture --build-manifest .tools/tracy/builds/instrumented/manifest.json --mode disconnected --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output .tools/tracy/runs/vulkan-disconnected
+python -B tools/tracy/profile.py capture --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --mode disconnected --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-disconnected"
 ```
 
 disconnected runも測定開始/終了の未接続状態をreportで確認するが、traceは採取せずexport対象にはしない。
@@ -1461,8 +1469,8 @@ on-demandは切断中のzone記録を避ける設定であり、clientの起動�
 ### exportと数値の意味
 
 ```powershell
-python -B tools/tracy/profile.py export --capture .tools/tracy/runs/vulkan-connected/capture.json --output .tools/tracy/exports/vulkan-connected --max-output-mib 2048
-python -B tools/tracy/profile.py analyze --export .tools/tracy/exports/vulkan-connected/export.json --output .tools/tracy/analysis-vulkan.json
+python -B tools/tracy/profile.py export --capture "$profileRun/tracy/runs/vulkan-connected/capture.json" --output "$profileRun/tracy/exports/vulkan-connected" --max-output-mib 2048
+python -B tools/tracy/profile.py analyze --export "$profileRun/tracy/exports/vulkan-connected/export.json" --output "$profileRun/tracy/analysis-vulkan.json"
 ```
 
 `capture_completed: true`は所有processのprotocol、通常終了とtrace保存が終わったことを表す。
@@ -1526,8 +1534,16 @@ WPRの`-help advanced`／`-help tracing`、WPA exporterとLLVMのhelpで、
 使用版のinstance指定、marker、CSVとJSON形式を確認する。
 
 ```powershell
-python -B tools/cpu_profile/build.py --profile profiling --example profile_workload --features vulkan,d3d12 --output .tools/cpu-profile/builds/workload-profiling
-python -B tools/cpu_profile/build.py --profile release --example profile_workload --features vulkan,d3d12 --output .tools/cpu-profile/builds/workload-release
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$profileRun = Join-Path $main "task-runs/sashiko-xxxxx"
+$previousTarget = $env:CARGO_TARGET_DIR
+try {
+    $env:CARGO_TARGET_DIR = Join-Path $main "target/isolated/sashiko-xxxxx"
+    python -B tools/cpu_profile/build.py --profile profiling --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-profiling"
+    python -B tools/cpu_profile/build.py --profile release --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-release"
+} finally {
+    $env:CARGO_TARGET_DIR = $previousTarget
+}
 ```
 
 出力先は新規または空のディレクトリとする。`profiling`はreleaseの最適化を引き継ぎ、
@@ -1554,8 +1570,8 @@ profile/rustflags/compilerの環境・Cargo設定による上書き、
 API、seed、poll方針、warmup、durationを揃える。各runに新しい`--run-id`を使う。
 
 ```powershell
-python -B tools/cpu_profile/capture.py plan --manifest .tools/cpu-profile/builds/workload-profiling/manifest.json --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
-python -B tools/cpu_profile/capture.py capture --manifest .tools/cpu-profile/builds/workload-profiling/manifest.json --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
+python -B tools/cpu_profile/capture.py plan --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
+python -B tools/cpu_profile/capture.py capture --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
 ```
 
 実収集のコマンドだけを、CPU記録権限のあるPowerShellで実行する。
@@ -1584,7 +1600,7 @@ headless負荷のnative metrics無効を区別する。
 必要なkeyword/stackが維持されていることを確認する。独自marker providerや毎frameのspanは必須にしない。
 `--cwd`で対象の作業場所、`--output-root`で出力の親を変更できる。
 
-既定の出力は`.tools/cpu-profile/<run-id>/`にある`capture.etl`、`capture.json`、
+この例の出力は`$profileRun/cpu-profile/<run-id>/`にある`capture.etl`、`capture.json`、
 対象stdout/stderrと各WPRコマンドのログである。
 PID、起動/終了UTC、実行引数、上限、所有instance、成功したstartとcleanup結果を保持する。
 全session操作で`-instancename`を最後に置き、stop/cancelは自分のstartが成功した場合だけ実行する。
@@ -1600,8 +1616,8 @@ target・marker・status・quotaが正常でも、`capture_valid`はstack/symbol
 ### CLIでの出力と集計
 
 ```powershell
-python -B tools/cpu_profile/capture.py export --capture .tools/cpu-profile/vulkan-4-yield/capture.json
-Get-ChildItem .tools/cpu-profile/vulkan-4-yield/export -Filter *.csv
+python -B tools/cpu_profile/capture.py export --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json"
+Get-ChildItem "$profileRun/cpu-profile/vulkan-4-yield/export" -Filter *.csv
 ```
 
 exportは保存したmanifest/EXE/PDB/ETLのhashを照合し、installed AppLaunch profileのCPU定義から
@@ -1636,8 +1652,8 @@ handshakeを使った`profile_workload`では、[clock変換CLI](../../tools/cpu
 native分析コマンドは再実行しない。
 
 ```powershell
-python -B tools/cpu_profile/trace_clock.py --capture .tools/cpu-profile/vulkan-4-yield/capture.json --header .tools/cpu-profile/vulkan-4-yield/export/raw-header.stdout.txt --statistics .tools/cpu-profile/vulkan-4-yield/export/trace-statistics.stdout.txt --marks .tools/cpu-profile/vulkan-4-yield/export/markers.stdout.txt --output .tools/cpu-profile/vulkan-4-yield/clock.json
-$traceClock = Get-Content .tools/cpu-profile/vulkan-4-yield/clock.json -Raw | ConvertFrom-Json
+python -B tools/cpu_profile/trace_clock.py --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --header "$profileRun/cpu-profile/vulkan-4-yield/export/raw-header.stdout.txt" --statistics "$profileRun/cpu-profile/vulkan-4-yield/export/trace-statistics.stdout.txt" --marks "$profileRun/cpu-profile/vulkan-4-yield/export/markers.stdout.txt" --output "$profileRun/cpu-profile/vulkan-4-yield/clock.json"
+$traceClock = Get-Content "$profileRun/cpu-profile/vulkan-4-yield/clock.json" -Raw | ConvertFrom-Json
 $roiStartSeconds = $traceClock.roi.start_seconds
 $roiEndSeconds = $traceClock.roi.end_seconds
 ```
@@ -1661,7 +1677,7 @@ textのhash/Trace Nameは渡した証拠のidentityを残すもので、同じET
 起動/終了UTCや、QPC絶対tickを単に秒へ割った値からROIを推定しない。
 
 ```powershell
-python -B tools/cpu_profile/capture.py analyze --capture .tools/cpu-profile/vulkan-4-yield/capture.json --sampled $sampledCsv --precise $preciseCsv --start-s $roiStartSeconds --end-s $roiEndSeconds --output .tools/cpu-profile/vulkan-4-yield/summary.json
+python -B tools/cpu_profile/capture.py analyze --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --sampled $sampledCsv --precise $preciseCsv --start-s $roiStartSeconds --end-s $roiEndSeconds --output "$profileRun/cpu-profile/vulkan-4-yield/summary.json"
 ```
 
 analyzerはtarget PIDを抽出し、Count=1のleafイベント、明示的な単位、0x付きの実IPを要求する。
@@ -1700,7 +1716,7 @@ TID再利用はそのIDの合計として残す。
 manifestのPE preferred baseや、decoded関数の先頭アドレスで置き換えない。
 
 ```powershell
-python -B tools/cpu_profile/symbolize.py --manifest .tools/cpu-profile/builds/workload-profiling/manifest.json --image-base $capturedImageBase --summary .tools/cpu-profile/vulkan-4-yield/summary.json --top 50 --output .tools/cpu-profile/vulkan-4-yield/source.json
+python -B tools/cpu_profile/symbolize.py --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --image-base $capturedImageBase --summary "$profileRun/cpu-profile/vulkan-4-yield/summary.json" --top 50 --output "$profileRun/cpu-profile/vulkan-4-yield/source.json"
 ```
 
 matching EXE/PDBを再検証し、実sample IPから実baseを引いたRVAをLLVMへ渡す。

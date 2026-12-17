@@ -498,13 +498,13 @@ Sponza、1 m格子、シード73・131。基準は全方位32本＋輝度配分2
 
 中庭で古い赤みが90%消えるまで、自動増量版は1.47〜1.52秒、新しい赤みが90%現れるまで1.82〜1.88秒。次の比較では、離れた領域の増光・減光から広域更新を要求し、この基準と同じ画質・GPU時間の指標を使う。[通常更新](lighting/ddgi/sponza-ddgi-wake-burst-baseline.mp4)・[点灯と同時に強制活性化](lighting/ddgi/sponza-ddgi-wake-burst-forced.mp4)・[通常更新と自動増量の左右比較](lighting/ddgi/sponza-ddgi-wake-burst-comparison.mp4)
 
-基準コミットは `6e2a49f7`。Windowsで同じチェックアウトのソースと標準のSponza入力（`task-runs/sashiko-xc2n/sponza`）を使用する。[再現用アーカイブ](lighting/ddgi/sponza-ddgi-wake-burst-evidence.zip)の `recorded/wake-burst/` に4条件・追加予算制限・強制活性化・実際の検知での計測値、中庭の結果と遅い区画の時系列を収録した。保存した224本参照と通常版の照合値は、元の測定列から集計で使用する部分を抜き出したもの。次の検証を始めるときは、Git LFSの実体を取得し、リポジトリのルートから以下を実行する。復元先に既存の作業がある場合は `--directory` で新しい課題ディレクトリ名を指定できる。
+基準コミットは `6e2a49f7`。[再現用アーカイブ](lighting/ddgi/sponza-ddgi-wake-burst-evidence.zip)の `recorded/wake-burst/` に4条件・追加予算制限・強制活性化・実際の検知での計測値、中庭の結果と遅い区画の時系列を収録した。保存した224本参照と通常版の照合値は、元の測定列から集計で使用する部分を抜き出したもの。
 
-```powershell
-python tools/ddgi/static180/restore_wake_burst.py
-python task-runs/sashiko-ygej/wake-burst/build.py
-python task-runs/sashiko-ygej/wake-burst/study.py
-```
+旧手順はアーカイブのほかに当時の Sponza 入力 179 ファイルを必要とした。入力本体は ZIP に含まれず、当時の作業領域は回収済み。
+結果の参照には上記の動画と計測値を使う。再実験では[担当課題の入力](../design/ddgi.md#ddgi-task-inputs)を用意する。
+旧版の検証を調査する場合、[復元ツール](../../tools/ddgi/static180/restore_wake_burst.py)の `--fixture` に別途準備した Sponza 入力、
+`--directory` に新規の課題 ID を指定する。アーカイブは基準版のソースを必要とし、
+`restore.json` のハッシュに一致する入力を再生成できるかは未確認。
 
 <a id="lucy-ddgi"></a>
 

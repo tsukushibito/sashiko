@@ -17,6 +17,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 変更に必要な検証を選ぶ | [変更別の確認範囲](guides/development.md#verification-scope)・[CI の所要時間を比較する条件](guides/development.md#ci-performance) |
 | ゲームの処理ごとに予約量と不足時の動作を決めたい | [メモリ規約と容量管理](design/memory.md)・[検証手順](guides/development.md#operation-memory)・[谷での適用結果](verification/world.md#capacity-policy) |
 | 描画経路の保証を確認する | [検証の配置](guides/validation-policy.md)・[通常フレームのメモリ規約](design/implementation-policy.md#steady-state-memory)・[Vulkan の設計](design/vulkan.md) |
+| 課題の作業場所を決め、完了時に片付ける | [課題別の生成物の保管と削除](guides/development.md#task-outputs) |
 | 実機で確認した範囲と制限を調べる | [分野別の検証結果](verification/current.md)・[測定資料を残す基準](guides/development.md#verification-retention) |
 
 ## 最初に読む

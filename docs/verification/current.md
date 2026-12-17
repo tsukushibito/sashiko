@@ -38,7 +38,8 @@
 
 ## 検証ファイルの配置
 
-検証の出力先は原則 `task-runs/<Beads ID>/` とする。[検証資料を Git に残す基準](../guides/development.md#verification-retention)に沿って選んだ画像、動画、計測データ、再現用 ZIP を、次の表の検証対象に応じて配置する。
+現行の結論・主要な数値・再現手順を分野別に更新する。再生成できる出力は[課題完了時に回収](../guides/development.md#task-outputs)する。
+以下は既存資料の配置。新たな保存は[検証資料を Git に残す基準](../guides/development.md#verification-retention)に従う。
 
 | 場所 | 検証対象 |
 |---|---|

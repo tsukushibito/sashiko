@@ -1,6 +1,7 @@
 """Build the Windows Sponza experiment against this checkout (offline Cargo)."""
 
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -8,7 +9,14 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-OUT = ROOT / "task-runs/sashiko-ygej/short"
+ISSUE = os.environ.get("SASHIKO_ISSUE", "")
+if not re.fullmatch(r"sashiko-[a-z0-9]+(?:\.[0-9]+)*", ISSUE):
+    raise SystemExit("Set SASHIKO_ISSUE to the current Beads ID before running static180")
+MAIN = Path(subprocess.check_output(
+    ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    cwd=ROOT, encoding="utf-8",
+).strip()).parent
+OUT = MAIN / "task-runs" / ISSUE / "short"
 EVIDENCE = ROOT / "docs/verification/lighting/ddgi"
 
 

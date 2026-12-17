@@ -60,9 +60,13 @@ NVIDIA SDK のレイ数はボリューム記述子 `probeNumRays` で構成で�
 
 リポジトリのルートから次を実行する。Rust、Ray Query 対応 Vulkan デバイス、Blender 4.2 の `bpy`、NumPy、Pillow が必要。通常の Python からも既設の `.tools/namaqualand-blender` を利用できる。シェーダーは生成済みの SPIR-V を同梱する。
 
-```sh
-python tools/ddgi/evaluate_lucy.py --output task-runs/sashiko-xc2n/lucy
-python tools/ddgi/evaluate_lucy.py --output task-runs/sashiko-xc2n/lucy-validation --validation
+この章の作業先は[担当中の課題](../guides/development.md#task-outputs)に合わせる。以下は PowerShell の例。
+
+```powershell
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$task = Join-Path $main "task-runs/sashiko-xxxxx"
+python tools/ddgi/evaluate_lucy.py --output "$task/lucy"
+python tools/ddgi/evaluate_lucy.py --output "$task/lucy-validation" --validation
 ```
 
 | 条件 | 固定した値・評価方法 |
@@ -142,13 +146,22 @@ Sponza の回廊と中庭を固定し、16サンプルで180フレーム描画�
 3. 候補を見る前に、各窓・各指標の16サンプル再走差を許容幅に固定する。旧6シードに同じフレーム・同じ指標があれば、独立した3シード組間の平均差も採り、大きい方を使う。天井輝度比と青成分比は両方向、輝度差と参照誤差は悪化方向に判定する。これはスクリーニング幅で、知覚閾値や統計的な同等性限界は推定していない。
 4. 8サンプルで品質と総実レイ削減を両立できるかを調べ、必要な場合に12を試す。両視点を通った候補だけシード91・113で追試し、通過後にカウンター・画像観測を外した別バイナリで ADGI 更新から公開までの GPU 時間を測る。順番は基準、候補、候補、基準とし、各180フレームの p50・p95 を残す。
 
-Windows のリポジトリルートで以下を実行する。入力ディレクトリには同じ Sponza の `tri.bin`、`world.bin`、両視点を持つ cook 済み `scene/` を置く。ビルドには Rust の取得済み依存関係と Vulkan SDK の `glslangValidator`・`spirv-val`、集計には NumPy、OpenEXR 対応 OpenCV、Pillow を使用する。実験用のシェーダーとバイナリは `task-runs/sashiko-ygej/short/` に生成される。[計測コード](../../tools/ddgi/static180/run.py)・[実機の判定と証拠](../verification/adgi.md#ddgi-static180)
+<a id="ddgi-task-inputs"></a>
+
+Windows のリポジトリルートで以下を実行する。`static180` は PowerShell セッションで
+`$env:SASHIKO_ISSUE` に担当中の課題 ID を設定する。新しいシェルでは設定し直す。
+[固定版の Sponza](../guides/examples.md#standard-daylight) から今回の課題用に入力を準備する。
+以降のハッシュ付きの実行名は測定当時の例であり、今回生成した名前に置き換える。
+入力ディレクトリ `$task/sponza` には同じ Sponza の `tri.bin`、`world.bin`、両視点を持つ cook 済み `scene/` を置く。ビルドには Rust の取得済み依存関係と Vulkan SDK の `glslangValidator`・`spirv-val`、集計には NumPy、OpenEXR 対応 OpenCV、Pillow を使用する。実験用のシェーダーとバイナリは `$task/short/` に生成される。[計測コード](../../tools/ddgi/static180/run.py)・[実機の判定と証拠](../verification/adgi.md#ddgi-static180)
 
 [ビルド手順](../../tools/ddgi/static180/build.py) は現行の `sashiko-asset`、`sashiko-lighting`、`sashiko-renderer` と DDGI シェーダー目録を実験用に複製する。通常版と可変レイ版は [同じ Forward カメラ](../../tools/ddgi/static180/camera.rs) を使い、`SceneLoad` から描画容量を決めて GPU への転送後に `DisplayScene` を受け取る。板を局所光で照らす実験では描画と DDGI に同じ光源を渡し、適応履歴のスポット光は DDGI だけに渡す。保存済みの計測マスクは証跡 ZIP から読む。実験用の変更は複製したコードに限り、過去の実行結果は元の生成条件と合わせて扱う。
 
 ```powershell
+$env:SASHIKO_ISSUE = "sashiko-xxxxx" # 担当中の ID に置き換える
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$task = Join-Path $main "task-runs/$env:SASHIKO_ISSUE"
 python tools/ddgi/static180/build.py
-python tools/ddgi/static180/run.py --fixture task-runs/sashiko-xc2n/sponza
+python tools/ddgi/static180/run.py --fixture "$task/sponza"
 ```
 
 <a id="static180-sleep"></a>
@@ -235,7 +248,7 @@ python tools/ddgi/static180/build.py --frame-history
 python tools/ddgi/static180/frame_history.py
 ```
 
-初回撮影には既存のシード73のチェックポイントと入力ハッシュを使う。追加撮影は `--denominators` で α の逆数を指定する（0 は現行）。出力先は `task-runs/sashiko-ygej/frame-history/screen-73-*/clips/`。視点ごとに条件順を無作為化して保存する。
+初回撮影には既存のシード73のチェックポイントと入力ハッシュを使う。追加撮影は `--denominators` で α の逆数を指定する（0 は現行）。出力先は `$task/frame-history/screen-73-*/clips/`。視点ごとに条件順を無作為化して保存する。
 
 初回・追加撮影の合否を照合して選んだ境界は α = 1/128 と1/192。追試は `python tools/ddgi/static180/boundary.py` で実行する。シード73・91・113ごとに180枚の固定16履歴を共有し、回廊・中庭で各重みの600枚を撮る。起動試験はゼロ初期化から1800枚（30秒）。視点・撮影種別内でシードと重みを匿名番号に割り当て、全フレームのMP4時刻と180枚単位の実レイ数を照合する。起動動画の末尾で安定が10秒未満なら、その走行の収束時刻は未確定とする。
 
@@ -260,7 +273,7 @@ Sponzaの回廊と中庭でカメラ、露出、シード73、静的チェーン
 
 `python tools/ddgi/static180/build.py --initial-alpha` の後、`python tools/ddgi/static180/initial_alpha.py` で固定1/192、1/128、1/64、1/32、1/16を匿名化する。各MP4は変更前の60枚と変更後の60枚を60fpsで連続再生する。左は太陽の消灯、右は再点灯。通常のシェーディングで各方向のちらつきを個別に判定し、両視点・両変化で合格した最大の実測αを求める。境界の追加値は同じ履歴を使い、例えば1/48なら `--denominators 64 48 32` で両端も再撮影する。
 
-時間応答は同じ保存状態から間接光表示で別走する。変更前の点灯・消灯の各12枚の平均輝度を両端とし、天井、床、柱、青布の1秒後の到達率と90%へ初めて到達した時刻を記録する。60フレームの間に到達しなければ未到達とする。動画は `task-runs/sashiko-ygej/initial-alpha/screen-*/round-*/clips/` に置き、対応表と応答数値は親ディレクトリに保存する。
+時間応答は同じ保存状態から間接光表示で別走する。変更前の点灯・消灯の各12枚の平均輝度を両端とし、天井、床、柱、青布の1秒後の到達率と90%へ初めて到達した時刻を記録する。60フレームの間に到達しなければ未到達とする。動画は `$task/initial-alpha/screen-*/round-*/clips/` に置き、対応表と応答数値は親ディレクトリに保存する。
 
 ### 初期αと減衰曲線を同時再生で見比べる
 
@@ -268,7 +281,7 @@ Sponzaの回廊と中庭でカメラ、露出、シード73、静的チェーン
 
 `python tools/ddgi/static180/build.py --curves` の後、`python tools/ddgi/static180/curve_movies.py --histories <前節のscreenディレクトリ>` を実行する。前半は消灯、後半は消灯済みの履歴から再点灯させる。各区間は変更前1秒、変更後16秒、公開アトラスを固定して実描画する10秒で構成する。16秒は残光や照明むらを同じ時刻で比べるための実験条件で、各区画が96回に達する時刻は観測頻度によって異なる。固定直前の更新回数の分布と固定後のHDR差分フレーム数を保存する。
 
-各視点のMP4は6条件を原寸で並べ、全フレームを60fpsで同期再生する。動画は `task-runs/sashiko-ygej/curves/screen-*/clips/` に保存する。番号は両視点で共通で、親ディレクトリの `private-key.json` に番号順の［初期αの分母、上記の曲線番号1～3］を保存する。
+各視点のMP4は6条件を原寸で並べ、全フレームを60fpsで同期再生する。動画は `$task/curves/screen-*/clips/` に保存する。番号は両視点で共通で、親ディレクトリの `private-key.json` に番号順の［初期αの分母、上記の曲線番号1～3］を保存する。
 
 ### 自然に減衰する初期αの全体応答と局所応答
 
@@ -280,7 +293,7 @@ Sponzaの回廊と中庭でカメラ、露出、シード73、静的チェーン
 
 撮影位置は候補のαを比較する前に決める。色交換と実移動の両方で、固定1/192の最終参照と初期参照の表示色差 `R-(G+B)/2` が旧位置で平均3階調以上減少し、新位置で3階調以上増加する最初の配置を使う。初期配置で該当しなければ、色交換での旧位置の減少量と新位置の増加量の小さい方が最大だった配置の周辺を0.25 m、0.5 mずらして再測定する。これは色移りが見える試験配置を選ぶための条件で、αの採否は動画を見て判定する。局所撮影は `--view gallery` と `--view renderer` で独立して再開できる。
 
-実行は `python tools/ddgi/static180/build.py --natural-curves` と `python tools/ddgi/static180/natural_movies.py`、局所版は同じビルドの `--local-curves` と `python tools/ddgi/static180/local_movies.py`。MP4と各条件の数値・対応表は `task-runs/sashiko-ygej/natural-curves/sun-73/` と `task-runs/sashiko-ygej/local-response/receiver-73/` に保存する。
+実行は `python tools/ddgi/static180/build.py --natural-curves` と `python tools/ddgi/static180/natural_movies.py`、局所版は同じビルドの `--local-curves` と `python tools/ddgi/static180/local_movies.py`。MP4と各条件の数値・対応表は `$task/natural-curves/sun-73/` と `$task/local-response/receiver-73/` に保存する。
 
 <a id="sun-allocation"></a>
 
@@ -300,7 +313,7 @@ python tools/ddgi/static180/sun_allocation.py
 
 回廊天井・中庭の柱について、点灯後60枚目の公開アトラスとフレーム定数で受光面の8点補間を再実行する。正の重みで寄与した全プローブについて、各64方向の初観測フレーム（1始まり、0は未観測）と1・16・60・960・3600枚時点の累積観測数を `receiver-observations.npz` に保存する。照明履歴の96回上限に達した後も観測数を数える。領域平均、領域内の参照残差の標準偏差、12×12画素ブロック平均の参照残差の標準偏差を毎フレーム記録する。読戻しは実験用Graphのフレーム完了後に消費する。
 
-匿名動画は `task-runs/sashiko-ygej/sun-allocation/screen-*/on/clips/` に出力する。各面を等倍・60 fpsで同期し、先頭1秒は操作前、続く60秒は自然減衰。途中のまだらと末尾10秒のムラ・ちらつきを視点別に判定する。開票前に `on/ratings.json` に視点名ごとの `mp4`（動画のSHA-256）と `accepted`（合格した面番号の配列）を保存する。両視点で合格した候補は `sun_allocation.py --off <回廊の面番号>` で消灯も匿名比較する。消灯の基準面には以前合格した回廊①・中庭②の元HDRを使う。
+匿名動画は `$task/sun-allocation/screen-*/on/clips/` に出力する。各面を等倍・60 fpsで同期し、先頭1秒は操作前、続く60秒は自然減衰。途中のまだらと末尾10秒のムラ・ちらつきを視点別に判定する。開票前に `on/ratings.json` に視点名ごとの `mp4`（動画のSHA-256）と `accepted`（合格した面番号の配列）を保存する。両視点で合格した候補は `sun_allocation.py --off <回廊の面番号>` で消灯も匿名比較する。消灯の基準面には以前合格した回廊①・中庭②の元HDRを使う。
 
 <a id="sun-hybrid"></a>
 
@@ -325,7 +338,7 @@ python tools/ddgi/static180/sun_hybrid.py --seed 73 --target 654578
 
 ```powershell
 python tools/ddgi/static180/build.py --sun-hybrid-unclamped
-python tools/ddgi/static180/sun_unclamped.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
+python tools/ddgi/static180/sun_unclamped.py "$task/sun-hybrid/gallery-73-0f4f87a5c95b"
 ```
 
 #### 均等配分で履歴重みだけを可変にする
@@ -338,7 +351,7 @@ python tools/ddgi/static180/sun_unclamped.py task-runs/sashiko-ygej/sun-hybrid/g
 
 ```powershell
 python tools/ddgi/static180/build.py --adaptive-history
-python tools/ddgi/static180/adaptive_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b
+python tools/ddgi/static180/adaptive_history.py "$task/sun-hybrid/gallery-73-0f4f87a5c95b"
 ```
 
 #### EA公開の MultiscaleMeanEstimator を照度更新に使う
@@ -352,7 +365,7 @@ python tools/ddgi/static180/adaptive_history.py task-runs/sashiko-ygej/sun-hybri
 ```powershell
 python tools/ddgi/static180/build.py --ea-history
 python tools/ddgi/static180/build.py --ea-direction-history
-python tools/ddgi/static180/ea_history.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b task-runs/sashiko-ygej/adaptive-history/gallery-73-0f4f87a5c95b-cca14de2db62
+python tools/ddgi/static180/ea_history.py "$task/sun-hybrid/gallery-73-0f4f87a5c95b" "$task/adaptive-history/gallery-73-0f4f87a5c95b-cca14de2db62"
 ```
 
 #### 静止した照度テクセルを固定しても短期観測を続ける候補
@@ -365,7 +378,7 @@ python tools/ddgi/static180/ea_history.py task-runs/sashiko-ygej/sun-hybrid/gall
 
 ```powershell
 python tools/ddgi/static180/build.py --ea-hold
-python tools/ddgi/static180/ea_hold.py task-runs/sashiko-ygej/sun-hybrid/gallery-73-0f4f87a5c95b task-runs/sashiko-ygej/ea-direction-history/gallery-73-0be123a7c5e9
+python tools/ddgi/static180/ea_hold.py "$task/sun-hybrid/gallery-73-0f4f87a5c95b" "$task/ea-direction-history/gallery-73-0be123a7c5e9"
 ```
 
 #### 観測の差と分散からαを求める候補
@@ -385,7 +398,6 @@ python tools/ddgi/static180/ea_hold.py task-runs/sashiko-ygej/sun-hybrid/gallery
 次の実験は同じ暗状態から太陽消灯600、点灯600、再消灯180フレームを実行し、方式間で各プローブの実レイ数7分類を照合する。回廊では間接光を高予算参照と比較し、中庭では合成表示をEAと比較する。動画は点灯0–3秒・9–10秒、消灯0–3秒の順。HDR画像は採点直後に解放し、中間動画も比較終了時に削除する。
 
 ```powershell
-$task = "task-runs/sashiko-ygej"
 foreach ($mode in "--ea-short","--ea-short-relaxed","--ea-persistent") {
     python tools/ddgi/static180/build.py $mode
 }
@@ -478,7 +490,8 @@ Cyclesで4468と各受光点から周囲のシーンの放射輝度を撮影す�
 リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
 
 ```powershell
-$run = "task-runs/sashiko-xc2n/sponza-route"
+$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
+$run = Join-Path $main "task-runs/sashiko-xxxxx/sponza-route"
 $fixture = "$run/fixture"
 & .tools/namaqualand-blender/Scripts/python.exe -B tools/ddgi/sponza_fixture.py $gltf $fixture
 foreach ($mode in "full","adgi") {

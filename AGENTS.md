@@ -13,7 +13,8 @@
 - Track changes in [Beads](.beads/README.md). Start issue work with `bd prime`
   once per session. Inspect the relevant issue, create it if missing and claim
   it before editing. Record dependencies and progress there, then close it on
-  completion. Use `bd ready` when choosing work. Sync Dolt separately before
+  completion and [reclaim its outputs](docs/guides/development.md#task-outputs).
+  Use `bd ready` when choosing work. Sync Dolt separately before
   and after work.
 
 ## Parallel edits
@@ -66,7 +67,15 @@ Apply the relevant sections for each affected area, including during review.
 - Update the relevant [design or guide](docs/README.md). Keep current evidence
   in the [verification topic](docs/verification/current.md) and superseded
   material in Git history. Maintain the index, [book](docs/SUMMARY.md) and links.
-- Use the main checkout's `task-runs/<beads-id>/` for shared task outputs,
-  `target/` for Cargo, `.tools/` for third-party installs and `tools/` for
-  reusable scripts. Follow [output cleanup](docs/guides/development.md#task-outputs)
-  and [evidence retention](docs/guides/development.md#verification-retention).
+- Only workers on the same issue share the main checkout's temporary
+  `task-runs/<beads-id>/`. Never depend on another issue's outputs, including
+  a parent's. Recreate inputs from pinned sources and recipes on a cache miss.
+  Use `tools/` for reusable scripts and `.tools/` for third-party installs.
+- Reuse the checkout's Cargo `target/`. Isolate builds only when required
+  under `target/isolated/<beads-id>/` in the main checkout or in the task's
+  own worktree. Release large intermediates after their last use.
+- Record conclusions, key measurements and reproduction steps. Keep generated
+  evidence out of Git and LFS by default. Follow [retention exceptions](docs/guides/development.md#verification-retention).
+  Deliver requested files outside scratch before closure. The integrator
+  [removes this issue's scratch and isolated builds](docs/guides/development.md#task-outputs)
+  after jobs and readers finish. Record blocked cleanup and resume it at last use.
