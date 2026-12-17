@@ -16,7 +16,7 @@ float3 incoming(Table t, float3 o, float3 d, uint scenario, uint seed) {
         if (cosine > 0 && trace_ray(t, o, light, 3.402823e38, true, blocker))
             cosine = 0;
         val += weight * (hit.emission + hit.diffuse * (sun * cosine + local_illuminance(t,o,hit.n,seed ^ 0x9e3779b9u)) / PI);
-        weight *= hit.diffuse;
+        weight *= hit.diffuse * hit.ao;
         float u = random(seed);
         float v = random(seed);
         d = hemisphere(hit.n, u, v);

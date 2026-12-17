@@ -7,7 +7,13 @@ pub(super) fn transport_digest(triangles: &[Triangle]) -> Digest {
     let mut hash = Sha256::new();
     for t in triangles {
         hash.update((t.material as u64).to_le_bytes());
-        for v in t.positions.iter().flatten().chain(t.uv.iter().flatten()) {
+        for v in t
+            .positions
+            .iter()
+            .flatten()
+            .chain(t.uv.iter().flatten())
+            .chain(t.uv1.iter().flatten())
+        {
             hash.update(v.to_le_bytes());
         }
     }
@@ -31,7 +37,7 @@ impl Keys {
         let s = &scene.settings;
         let materials: Vec<_> = scene.primitives[..primitive_count]
             .iter()
-            .map(|p| (p.material, p.images[0], p.images[2], p.images[3]))
+            .map(|p| (p.material, &p.images))
             .collect();
         let sky = scene
             .environment

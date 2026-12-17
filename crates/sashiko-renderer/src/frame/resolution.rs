@@ -238,7 +238,7 @@ impl Renderer {
             assets,
             self.destination.clone(),
             self.host.frames_in_flight(),
-            &self.programs,
+            &mut self.programs,
         )?;
         let host = replacement.as_ref().unwrap_or(&self.host);
         plan.preparation_mut()

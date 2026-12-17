@@ -117,19 +117,25 @@ impl SharedError {
     }
 }
 
+#[cfg(feature = "renderer")]
+use sashiko_renderer::material::graph::MaterialTemplate;
+
 enum Decoded {
     Mesh(MeshBlob),
     #[cfg(feature = "renderer")]
-    Material(crate::MaterialBlob),
+    Material(MaterialTemplate),
     Image(ImageBlob),
 }
 impl Decoded {
     #[cfg(feature = "metrics")]
     fn bytes(&self) -> u64 {
         match self {
-            Self::Mesh(m) => (m.vertices.capacity() * 48 + m.indices.capacity() * 4) as u64,
+            Self::Mesh(m) => {
+                (m.vertices.capacity() * size_of::<crate::MeshVertex>()
+                    + m.indices.capacity() * size_of::<u32>()) as u64
+            }
             #[cfg(feature = "renderer")]
-            Self::Material(_) => 0, // All decoded material fields are inline.
+            Self::Material(template) => template.retained_bytes() as u64,
             Self::Image(i) => i.pixels.capacity() as u64,
         }
     }
@@ -168,14 +174,17 @@ impl ObjectBytes {
     fn decode(&self) -> io::Result<&Decoded> {
         self.decoded
             .get_or_init(|| {
-                let result = if self.starts_with(crate::blob::MESH) {
+                let result = if self.starts_with(crate::blob::MESH)
+                    || self.starts_with(crate::blob::MESH_UV1)
+                {
                     MeshBlob::decode(self).map(Decoded::Mesh)
                 } else if self.starts_with(crate::blob::IMAGE) {
                     ImageBlob::decode(self).map(Decoded::Image)
                 } else {
                     #[cfg(feature = "renderer")]
                     {
-                        crate::MaterialBlob::decode(self).map(Decoded::Material)
+                        crate::MaterialBlob::decode(self)
+                            .map(|m| Decoded::Material(m.into_template()))
                     }
                     #[cfg(not(feature = "renderer"))]
                     {
@@ -204,7 +213,7 @@ impl ObjectBytes {
         }
     }
     #[cfg(feature = "renderer")]
-    pub fn material(&self) -> io::Result<&crate::MaterialBlob> {
+    pub fn material(&self) -> io::Result<&MaterialTemplate> {
         match self.decode()? {
             Decoded::Material(m) => Ok(m),
             _ => Err(invalid("expected material object")),

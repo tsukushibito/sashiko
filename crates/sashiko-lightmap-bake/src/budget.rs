@@ -736,6 +736,7 @@ mod tests {
                 [10000., 0., -10000.],
             ],
             uv: [[0.5; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         };
         let scene = BakeScene::new(
@@ -784,6 +785,7 @@ mod tests {
             let blocker = Triangle {
                 positions: [[-1., 1., -1.], [0., 1., 1.], [1., 1., -1.]],
                 uv: [[0.5; 2]; 3],
+                uv1: [[0.; 2]; 3],
                 material: 0,
             };
             let mut scene = BakeScene::new(

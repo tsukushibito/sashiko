@@ -217,7 +217,12 @@ pub(super) fn include(
     if coverage_only {
         writeln!(
             output,
-            "void graph_coverage(UvGradient uv0, UvGradient uv1, bool front) {{\n{body}}}"
+            "void graph_coverage(UvGradient uv0, UvGradient uv1, bool front) {{\n{body}}}
+void graph_mask(float2 a, float2 b, bool front) {{
+    UvGradient primary = {{a,ddx(a),ddy(a)}};
+    UvGradient secondary = {{b,ddx(b),ddy(b)}};
+    graph_coverage(primary,secondary,front);
+}}"
         )?;
     } else {
         for (i, m) in t.maps().iter().enumerate().skip(coverage.maps) {

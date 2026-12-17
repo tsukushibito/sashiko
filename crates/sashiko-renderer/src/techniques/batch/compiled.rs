@@ -63,7 +63,7 @@ impl CompiledPrograms {
             let layout = ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
             bytes.insert(layout.bytes);
             max_maps = max_maps.max(layout.maps);
-            let transparent = AlphaMode::from(t.coverage().mode) == AlphaMode::Blend;
+            let transparent = t.coverage().mode == AlphaMode::Blend;
             for model in std::iter::once(None).chain(tier.map(Some)) {
                 let mut add = |pass, base, sample_count| {
                     let program = assets.material_program(t, base)?;

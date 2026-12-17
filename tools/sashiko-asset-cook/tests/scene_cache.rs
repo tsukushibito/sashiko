@@ -135,9 +135,10 @@ fn scene_static_assets_follow_their_inputs_and_survive_failed_recooks() -> Resul
     assert_eq!(counts["material"]["built"], 0);
     compare_clean()?;
 
-    let hash = repainted["primitives"][0]["images"][3]["hash"]
-        .as_str()
-        .unwrap();
+    // This fixture has one normal and one emissive map, in template order.
+    let maps = repainted["primitives"][0]["images"].as_array().unwrap();
+    assert_eq!(maps.len(), 2);
+    let hash = maps[1]["hash"].as_str().unwrap();
     fs::write(root.join("cache/objects").join(hash), b"broken")?;
     fs::remove_file(root.join("out/objects").join(hash))?;
     let (repaired, counts) = cached()?;

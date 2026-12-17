@@ -13,6 +13,7 @@ pub mod deferred;
 mod shadow;
 pub use assets::PbrShaderAssets;
 pub use assets::compiled::ReviewedMaterials;
+pub(crate) use assets::coverage::CoveragePrograms;
 pub use shadow::add_shadow_pass;
 pub(crate) use shadow::{SHADOW_PASSES, add_depth_pass};
 

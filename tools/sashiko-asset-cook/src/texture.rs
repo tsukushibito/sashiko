@@ -174,6 +174,37 @@ impl TexturePolicy {
         }
     }
 
+    /// Authored graphs specify normal orientation and reconstruction. Do not
+    /// silently discard Z when the author requests a full XYZ normal.
+    pub fn authored(
+        &self,
+        name: &str,
+        kind: sashiko_material::SampleKind,
+        needs_z: bool,
+    ) -> Result<ImageRecipe, Error> {
+        use sashiko_material::SampleKind;
+        let (slot, role) = match kind {
+            SampleKind::Srgb => (MaterialSlot::BaseColor, ImageRole::Color),
+            SampleKind::Linear => (MaterialSlot::Orm, ImageRole::Orm),
+            SampleKind::Normal => (MaterialSlot::Normal, ImageRole::Normal),
+        };
+        let codec = self
+            .images
+            .get(name)
+            .or_else(|| self.roles.get(&slot))
+            .copied()
+            .unwrap_or(self.default);
+        let codec = match (needs_z, codec) {
+            (true, Codec::Auto) => Codec::Rgba8,
+            (true, Codec::Bc5) => {
+                return Err(format!("XYZ normal {name} requires three channels").into());
+            }
+            _ => codec,
+        };
+        ImageRecipe::for_role(role, codec)
+            .ok_or_else(|| format!("incompatible codec for {name}").into())
+    }
+
     pub fn select(
         &self,
         model: &Path,

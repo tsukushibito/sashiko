@@ -303,7 +303,7 @@ impl History {
             self.geometry.record(
                 g,
                 prog,
-                input.geometry,
+                input,
                 (view, previous.filter(|_| rows[9][0] > 0.)),
                 depth,
                 velocity,

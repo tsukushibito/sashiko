@@ -8,7 +8,7 @@ use sashiko_renderer::{
             CameraDisplay, DisplayPrograms, ExposureMode, FilmProgram, OutputFragment,
             OutputPrograms, SdrOutput, ToneCurve,
         },
-        pbr::PbrShaderAssets,
+        pbr::{PbrShaderAssets, ReviewedMaterials},
         virtual_shadow::VirtualShadowPrograms,
     },
     pipeline::{SceneAssets, StandardConfig},
@@ -133,6 +133,7 @@ impl Programs {
                 |name| shaders.read(name),
             )?);
         }
+        let templates: Vec<_> = scene.material_templates().cloned().collect();
         let mut assets = scene.assets().with_output_programs(programs);
         if film {
             assets = assets.with_film_program(FilmProgram::import(
@@ -148,9 +149,36 @@ impl Programs {
                 |name| shaders.read(name),
             )?);
         }
+        let inventory = if templates.is_empty() {
+            None
+        } else {
+            let (key, pin) = match format {
+                ShaderFormat::SpirV => (
+                    "SASHIKO_MATERIALS_VULKAN_SHA256",
+                    option_env!("SASHIKO_MATERIALS_VULKAN_SHA256"),
+                ),
+                ShaderFormat::Dxil => (
+                    "SASHIKO_MATERIALS_D3D12_SHA256",
+                    option_env!("SASHIKO_MATERIALS_D3D12_SHA256"),
+                ),
+                ShaderFormat::Wgsl => {
+                    return Err("generated scene materials require a native backend".into());
+                }
+            };
+            let pin = pin.ok_or_else(|| {
+                format!("review the generated shader inventory and build scene-viewer with {key}")
+            })?;
+            Some((pin, shaders.material_inventory()?))
+        };
         config.shader_assets = PbrShaderAssets::new(format, move |name| {
             shaders.read(name).map_err(|e| e.to_string())
         });
+        if let Some((pin, text)) = inventory {
+            // SAFETY: The application build pins the reviewed inventory, never
+            // a digest read at runtime. Each selected binary is checked separately.
+            let approved = unsafe { ReviewedMaterials::pinned(pin, &text) }?;
+            config.shader_assets = config.shader_assets.with_materials(approved, &templates)?;
+        }
         Ok((config, assets))
     }
 }

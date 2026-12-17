@@ -70,11 +70,24 @@ impl ArgumentLayout {
         MAX_MATERIAL_MAPS as u32 + index as u32
     }
 
+    pub fn omit_parity(name: &str, double_sided: bool) -> bool {
+        double_sided
+            && (name.starts_with("shadow_transformed") || name.starts_with("virtual_shadow/"))
+    }
+
     /// Vertex programs are shared by all surfaces with this projection.
     /// Only transformed shadow casters can omit parity. Camera depth needs
     /// the complementary geometry LOD mask in the same varying.
     pub fn vertex_module(&self, name: &str, double_sided: bool) -> Option<String> {
-        let omit_parity = double_sided && name.starts_with("shadow_transformed");
+        let omit_parity = Self::omit_parity(name, double_sided);
+        // A projected motion stage always has a separate material block.
+        if name.starts_with("object_motion") {
+            return Some(format!(
+                "materials/motion-{}{}/{name}",
+                u8::from(self.uv0),
+                u8::from(self.uv1)
+            ));
+        }
         if self.uv0 && !self.uv1 && !omit_parity && !self.omit_tangent {
             return None;
         }
@@ -88,7 +101,7 @@ impl ArgumentLayout {
 }
 
 use super::{
-    AlphaMode, GraphMaterial, MaterialHandle, MaterialInstance, MaterialMode, MaterialTexture,
+    GraphMaterial, MaterialHandle, MaterialInstance, MaterialMode, MaterialTexture,
     MaterialUniform, Materials, PbrMaterial, PbrSource, TextureImage,
 };
 use sashiko_material::{self as ir, MapBinding, Scope, ShaderKey};
@@ -102,6 +115,7 @@ use std::sync::Arc;
 pub(crate) struct Resolved {
     pub key: ShaderKey,
     pub maps: SampledImages,
+    pub uv1: bool,
     coverage_maps: usize,
 }
 impl Resolved {
@@ -122,7 +136,7 @@ pub(super) struct Compiled {
     coverage_revision: u64,
 }
 
-pub(crate) fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
+pub fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
     let address = |mode| match mode {
         ir::Address::Clamp => AddressMode::ClampToEdge,
         ir::Address::Repeat => AddressMode::Repeat,
@@ -146,15 +160,6 @@ pub(crate) fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
     }
 }
 
-impl From<ir::AlphaMode> for AlphaMode {
-    fn from(mode: ir::AlphaMode) -> Self {
-        match mode {
-            ir::AlphaMode::Opaque => Self::Opaque,
-            ir::AlphaMode::Blend => Self::Blend,
-            ir::AlphaMode::Mask => Self::Mask,
-        }
-    }
-}
 impl Compiled {
     fn encode(&mut self, range: std::ops::Range<usize>) {
         let lanes = self.bytes[16..].as_chunks_mut::<4>().0;
@@ -186,6 +191,7 @@ impl Compiled {
             Resolved {
                 key: self.instance.template().shader_key(),
                 maps,
+                uv1: self.uv1,
                 coverage_maps: self.instance.template().coverage().maps,
             },
         ))
@@ -194,7 +200,11 @@ impl Compiled {
 
 impl PbrMaterial {
     pub(crate) fn uses_uv1(&self) -> bool {
-        matches!(&self.source, PbrSource::Compiled(c) if c.uv1)
+        match &self.source {
+            PbrSource::Pending(t) => t.uses_uv1(),
+            PbrSource::Compiled(c) => c.uv1,
+            _ => false,
+        }
     }
     pub(crate) fn coverage_revision(&self) -> u64 {
         match &self.source {
@@ -210,7 +220,7 @@ impl PbrMaterial {
     ) -> Result<Self, GraphError> {
         let template = instance.template();
         let layout = ArgumentLayout::for_template(template, MaterialProjection::Surface)?;
-        let mode = MaterialMode::Standard(template.coverage().mode.into());
+        let mode = MaterialMode::Standard(template.coverage().mode);
         let mut tags = [0u32; 4];
         let mut maps = Vec::with_capacity(layout.maps);
         for (i, binding) in template.maps().iter().enumerate() {

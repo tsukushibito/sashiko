@@ -8,7 +8,7 @@ import shutil
 import struct
 import tempfile
 
-from package_files import display_files, source_primitives
+from package_files import MESH_STRIDES, display_files, source_primitives
 
 
 # WalkMeshNNN in the UE reference is numbered in glTF mesh order.
@@ -48,7 +48,7 @@ def prepare(source, gltf, destination):
         mesh = cooked["mesh"]["hash"]
         with (source / "objects" / mesh).open("rb") as handle:
             magic, _, indices = struct.unpack("<8sII", handle.read(16))
-        if (material != CONTACT_MATERIALS[index] or magic != b"RMESH001"
+        if (material != CONTACT_MATERIALS[index] or magic not in MESH_STRIDES
                 or indices != model["accessors"][primitive["indices"]]["count"]):
             raise ValueError(f"Source and cooked geometry disagree for WalkMesh{index:03}")
         contact.add(mesh)

@@ -24,13 +24,18 @@ pub(crate) fn run(source: &Path, output: &Path) -> Result<()> {
     let mut primitives = Vec::with_capacity(model.len());
     for i in 0..model.len() {
         let blob = MeshBlob::decode(&model.cook_mesh(i)?)?;
+        let uv = model.parts[i].material.base_uv();
         let vertices = blob
             .vertices
             .into_iter()
             .map(|v| Vertex {
                 position: v.position.into(),
                 normal: v.normal.into(),
-                uv: v.uv,
+                uv: uv.apply(if uv.set == 1 {
+                    v.uv1.expect("material UV was checked while cooking")
+                } else {
+                    v.uv
+                }),
                 tangent: v.tangent,
                 wind: [0.; 2],
             })

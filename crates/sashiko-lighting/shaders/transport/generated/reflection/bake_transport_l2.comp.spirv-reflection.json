@@ -16,7 +16,24 @@
         }
     ],
     "types" : {
-        "_8" : {
+        "_5" : {
+            "name" : "Bounce",
+            "members" : [
+                {
+                    "name" : "diffuse",
+                    "type" : "vec3"
+                },
+                {
+                    "name" : "ao",
+                    "type" : "float"
+                },
+                {
+                    "name" : "emission",
+                    "type" : "vec3"
+                }
+            ]
+        },
+        "_9" : {
             "name" : "Receiver",
             "members" : [
                 {
@@ -31,12 +48,12 @@
                 }
             ]
         },
-        "_7" : {
+        "_8" : {
             "name" : "type.StructuredBuffer.Receiver",
             "members" : [
                 {
                     "name" : "_m0",
-                    "type" : "_8",
+                    "type" : "_9",
                     "array" : [
                         0
                     ],
@@ -48,7 +65,7 @@
                 }
             ]
         },
-        "_10" : {
+        "_11" : {
             "name" : "type.RWStructuredBuffer.v4float",
             "members" : [
                 {
@@ -76,7 +93,7 @@
     ],
     "ssbos" : [
         {
-            "type" : "_7",
+            "type" : "_8",
             "name" : "jobs",
             "readonly" : true,
             "block_size" : 0,
@@ -84,7 +101,7 @@
             "binding" : 1
         },
         {
-            "type" : "_10",
+            "type" : "_11",
             "name" : "result",
             "writeonly" : true,
             "block_size" : 0,

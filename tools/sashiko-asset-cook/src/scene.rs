@@ -161,6 +161,8 @@ pub(super) fn run(
         skies: SkyInputs,
         reduced_gltf: Option<ReducedGltf>,
         #[serde(default)]
+        material_overrides: std::collections::BTreeMap<usize, std::path::PathBuf>,
+        #[serde(default)]
         texture_policy: crate::texture::TexturePolicy,
         #[serde(default)]
         diffuse_policy: crate::diffuse::Policy,
@@ -216,7 +218,7 @@ pub(super) fn run(
         .transpose()?;
     let source = source.canonicalize()?;
     let mut scene = ScenePackage {
-        version: 1,
+        version: 2,
         profile: sashiko_asset::scene::SceneProfile::PbrRgba8Rgba16f,
         settings: recipe.settings,
         environment,
@@ -235,16 +237,26 @@ pub(super) fn run(
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pbrt"))
     {
+        if !recipe.material_overrides.is_empty() {
+            return Err("material overrides require a glTF scene".into());
+        }
         crate::pbrt::cook(&source, directory, recipe.pbrt, &mut scene)?;
     } else {
         let mut texture_policy = policy.unwrap_or(recipe.texture_policy);
         texture_policy.diffuse = recipe.diffuse_policy;
         let load_start = Instant::now();
         gltf_start = Some(load_start);
-        let src = Source::open(
+        let root = settings.parent().ok_or("missing recipe directory")?;
+        let overrides = recipe
+            .material_overrides
+            .into_iter()
+            .map(|(index, file)| (index, root.join(file)))
+            .collect();
+        let src = Source::with_materials(
             &source,
             source.parent().ok_or("missing source directory")?,
             &texture_policy,
+            &overrides,
         )?;
         let alternate = recipe
             .reduced_gltf
@@ -261,10 +273,11 @@ pub(super) fn run(
                     return Err("invalid LOD size".into());
                 }
                 Ok((
-                    Source::open(
+                    Source::with_materials(
                         &path,
                         path.parent().ok_or("missing reduced source directory")?,
                         &texture_policy,
+                        &overrides,
                     )?,
                     lod,
                 ))
@@ -355,7 +368,7 @@ fn cook_gltf(
         let index = match primitive_ids.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let images = src.images(i).map(|key| key.map(|key| textures[&key]));
+                let images = src.images(i).iter().map(|key| textures[key]).collect();
                 let index = scene.primitives.len();
                 let mesh = worker.mesh(&src, i)?;
                 if let Some((reduced, recipe)) = &alternate {

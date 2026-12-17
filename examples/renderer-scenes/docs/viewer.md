@@ -2,6 +2,30 @@
 
 リポジトリのルートから実行します。出力を作る場合は[作業ディレクトリ](../../../docs/development/workflow.md#task-outputs)の `$taskRun` を使います。専用機能のビルドや細かな設定は、各節のツールで行います。
 
+<a id="material-inventory"></a>
+
+## 合成材質を使うシーン
+
+[シーンのレシピ](../../../docs/design/asset-pipeline.md#gltf材質テクスチャのクック設定)からシーンを作成し、
+通常の `shader package` と同じプロファイルで材質をクックします。
+`$scene` はクック済みのシーンディレクトリ、`$profile` はアプリのシェーダープロファイルです。
+
+```powershell
+cargo build --locked -p sashiko-asset-cook
+$tool = "target/debug/sashiko-asset-cook.exe"
+foreach ($api in "vulkan", "d3d12") {
+    & $tool shader material-plan --profile $profile --scene $scene --backend $api
+    & $tool shader material --profile $profile --scene $scene --backend $api --output "$scene/shaders"
+}
+```
+
+[プログラムの照合](../../../docs/development/shaders.md#合成材質をコンパイルする)が済んだら、
+クックが表示した審査済み一覧の SHA-256 を小文字の 16 進数で、ビルド時の
+`SASHIKO_MATERIALS_VULKAN_SHA256` と `SASHIKO_MATERIALS_D3D12_SHA256` に設定して
+`scene-viewer` をビルドします。対象 API だけ設定できます。配布した実行ファイルはこの値と
+一致する一覧に記載されたシェーダーを個別に照合します。実行時に環境変数を変更しても許可対象は変わりません。
+専用プログラムが不要なシーンでは、この手順を省略できます。
+
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く

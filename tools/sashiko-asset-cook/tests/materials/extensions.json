@@ -1,0 +1,50 @@
+{
+  "KHR_materials_ior": {
+    "ior": 1.42
+  },
+  "KHR_materials_emissive_strength": {
+    "emissiveStrength": 3
+  },
+  "KHR_materials_specular": {
+    "specularFactor": 0.6,
+    "specularTexture": {
+      "index": 0
+    },
+    "specularColorFactor": [
+      0.75,
+      0.8,
+      0.4
+    ],
+    "specularColorTexture": {
+      "index": 1
+    }
+  },
+  "KHR_materials_sheen": {
+    "sheenColorFactor": [
+      0.2,
+      0.6,
+      0.8
+    ],
+    "sheenColorTexture": {
+      "index": 0
+    },
+    "sheenRoughnessFactor": 0.5,
+    "sheenRoughnessTexture": {
+      "index": 0
+    }
+  },
+  "KHR_materials_clearcoat": {
+    "clearcoatFactor": 0.3,
+    "clearcoatTexture": {
+      "index": 1
+    },
+    "clearcoatRoughnessFactor": 0.32,
+    "clearcoatRoughnessTexture": {
+      "index": 1
+    },
+    "clearcoatNormalTexture": {
+      "index": 2,
+      "scale": 0.45
+    }
+  }
+}

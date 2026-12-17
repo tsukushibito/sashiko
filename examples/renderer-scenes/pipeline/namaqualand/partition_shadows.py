@@ -9,15 +9,18 @@ import tempfile
 
 import numpy as np
 
+from package_files import MESH_STRIDES
+
 
 def pieces(raw, cell_size):
-    if raw[:8] != b"RMESH001" or not np.isfinite(cell_size) or cell_size <= 0:
-        raise ValueError("Expected RMESH001 geometry and a finite positive cell size")
+    if raw[:8] not in MESH_STRIDES or not np.isfinite(cell_size) or cell_size <= 0:
+        raise ValueError("Expected PBR mesh geometry and a finite positive cell size")
     vertex_count, index_count = struct.unpack_from("<II", raw, 8)
-    index_offset = 16 + 48 * vertex_count
+    stride = MESH_STRIDES[raw[:8]]
+    index_offset = 16 + stride * vertex_count
     if len(raw) != index_offset + 4 * index_count or not index_count or index_count % 3:
         raise ValueError("Invalid triangle mesh length")
-    vertices = np.frombuffer(raw, np.uint8, 48 * vertex_count, 16).reshape(-1, 48)
+    vertices = np.frombuffer(raw, np.uint8, stride * vertex_count, 16).reshape(-1, stride)
     triangles = np.frombuffer(raw, "<u4", index_count, index_offset).reshape(-1, 3)
     positions = vertices.view("<f4")[:, :3]
     centers = positions[triangles].mean(axis=1)[:, [0, 2]]
@@ -31,7 +34,7 @@ def pieces(raw, cell_size):
     boundaries = np.flatnonzero(np.diff(keys[order])) + 1
     for group in np.split(order, boundaries):
         used, remap = np.unique(triangles[group].ravel(), return_inverse=True)
-        yield (b"RMESH001" + struct.pack("<II", len(used), remap.size)
+        yield (raw[:8] + struct.pack("<II", len(used), remap.size)
                + vertices[used].tobytes() + remap.astype("<u4").tobytes())
 
 

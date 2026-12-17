@@ -5,12 +5,14 @@ mod character;
 mod compiled;
 mod definition;
 mod residency;
+mod standard;
 mod streaming;
+pub use standard::StandardProjection;
 mod terrain;
 mod uniform;
 pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
-pub(crate) use compiled::graph_sampler;
+pub use compiled::graph_sampler;
 pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::MaterialCheckpoint;
@@ -31,14 +33,7 @@ pub use uniform::{
     ResidentMaterialUniform,
 };
 
-/// Alpha interpretation used for scene classification and shadow rendering.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum AlphaMode {
-    #[default]
-    Opaque,
-    Mask,
-    Blend,
-}
+pub use sashiko_material::AlphaMode;
 
 /// Retain the texture contract through uniform uploads and resident snapshots.
 /// This is CPU metadata only. Character and terrain use their own flag words.
@@ -196,6 +191,7 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 enum PbrSource {
+    Pending(graph::MaterialTemplate),
     Inline([u8; MATERIAL_BYTES]),
     Compiled(Box<compiled::Compiled>),
     Imported {
@@ -209,7 +205,7 @@ impl PbrMaterial {
     }
     pub(crate) fn uploaded_by(&self) -> Option<sashiko_renderer_core::runtime::FrameId> {
         match self.source {
-            PbrSource::Inline(_) | PbrSource::Compiled(_) => None,
+            PbrSource::Inline(_) | PbrSource::Compiled(_) | PbrSource::Pending(_) => None,
             PbrSource::Imported { uploaded_by, .. } => uploaded_by,
         }
     }
@@ -326,6 +322,11 @@ impl PbrMaterial {
         defaults: Option<MaterialTextures>,
     ) -> Result<GraphMaterial, GraphError> {
         let uniform = match &self.source {
+            PbrSource::Pending(_) => {
+                return Err(GraphError::invalid_input(
+                    "material images have not been uploaded",
+                ));
+            }
             PbrSource::Compiled(c) => return c.resolve(graph, name, self.mode),
             PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
             PbrSource::Imported { buffer, .. } => {
@@ -369,6 +370,12 @@ impl MaterialInstance {
     pub(crate) fn visit_samplers(&self, mut visit: impl FnMut(SamplerDescriptor)) {
         match self {
             Self::Pbr(material) => {
+                if let PbrSource::Pending(template) = &material.source {
+                    for map in template.maps() {
+                        visit(graph_sampler(map.texture.sampler));
+                    }
+                    return;
+                }
                 if let PbrSource::Compiled(c) = &material.source {
                     for (_, sampler) in &c.maps {
                         visit(*sampler);

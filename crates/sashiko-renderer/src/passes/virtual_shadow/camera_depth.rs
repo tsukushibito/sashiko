@@ -2,14 +2,17 @@ use super::VirtualShadowPrograms;
 use crate::{
     material::{AlphaMode, GraphMaterial},
     mesh::Mesh,
-    passes::{pbr::SHADOW, projection},
+    passes::{
+        pbr::{CoveragePrograms, SHADOW},
+        projection,
+    },
     pbr::Transform,
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{
-        Attachment, Binding, BindingResource, BufferHandle, Graph, GraphError, ImageDesc,
-        ImageView, LoadOp, RasterAttachments, RasterConstants, RasterDraw, SampleCount, StoreOp,
+        Attachment, BufferHandle, Graph, GraphError, ImageDesc, ImageView, LoadOp,
+        RasterAttachments, RasterConstants, RasterDraw, SampleCount, StoreOp,
     },
     program::{RasterParameterLayout, RasterProgramDescriptor, ShaderStages},
 };
@@ -39,6 +42,12 @@ pub(super) fn camera_depth_layout() -> &'static RasterProgramDescriptor<'static>
     &DESC
 }
 
+/// A graph-local receiver with its prepared material projection.
+pub struct ReceiverDraw {
+    draw: RasterDraw,
+    program: sashiko_renderer_core::program::ManagedRasterProgram,
+}
+
 impl VirtualShadowPrograms {
     pub fn reserve_camera_depth(
         &self,
@@ -47,6 +56,7 @@ impl VirtualShadowPrograms {
         max_draws: usize,
     ) -> Result<(), GraphError> {
         projection::reserve(prep)?;
+        self.receivers.reserve(prep)?;
         prep.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.transient_attachment(IMAGE, ImageDesc::depth32(extent[0], extent[1]))?;
             pass.draws(&self.camera_depth, max_draws)
@@ -60,44 +70,33 @@ impl VirtualShadowPrograms {
         mesh: Mesh,
         transform: Transform,
         material: GraphMaterial,
-    ) -> Result<Option<RasterDraw>, GraphError> {
+    ) -> Result<Option<ReceiverDraw>, GraphError> {
         if material.alpha_mode() == AlphaMode::Blend {
             return Ok(None);
         }
-        if mesh.vertex_stride != SHADOW.vertex_stride {
+        if mesh.vertex_stride != material.vertex_stride() {
             return Err(GraphError::invalid_input(
                 "virtual shadow receivers require the PBR vertex stream",
             ));
         }
-        let bindings = material.factors().raster_bindings(
-            graph,
-            &self.camera_depth,
-            &[
-                projection::binding(camera),
-                Binding {
-                    group: 1,
-                    binding: 0,
-                    resource: BindingResource::ImageView(material.standard_maps()?.0.base_color),
-                },
-                Binding {
-                    group: 1,
-                    binding: 4,
-                    resource: BindingResource::Sampler(material.standard_maps()?.1.base_color),
-                },
-            ],
-        )?;
+        let program = self.receivers.select(&self.camera_depth, material)?;
+        let bindings =
+            CoveragePrograms::bind(graph, program, material, &[projection::binding(camera)])?;
         let mut words = [0; 13];
         words[..12].copy_from_slice(transform.model_key().as_flattened());
         words[12] = transform.shadow_controls();
-        Ok(Some(RasterDraw {
-            vertices: mesh.vertices,
-            indices: mesh.indices,
-            first_index: mesh.first_index,
-            index_count: mesh.index_count,
-            instance_count: 1,
-            secondary_vertices: None,
-            bindings: Some(bindings),
-            parameters: RasterConstants::new(&words)?,
+        Ok(Some(ReceiverDraw {
+            program: program.clone(),
+            draw: RasterDraw {
+                vertices: mesh.vertices,
+                indices: mesh.indices,
+                first_index: mesh.first_index,
+                index_count: mesh.index_count,
+                instance_count: 1,
+                secondary_vertices: None,
+                bindings: Some(bindings),
+                parameters: RasterConstants::new(&words)?,
+            },
         }))
     }
 }
@@ -108,7 +107,7 @@ impl VirtualShadowPrograms {
         &self,
         graph: &mut Graph,
         extent: [u32; 2],
-        draws: &[RasterDraw],
+        draws: &[ReceiverDraw],
     ) -> Result<ImageView, GraphError> {
         let image = graph.image(IMAGE, ImageDesc::depth32(extent[0], extent[1]))?;
         let view = graph.image_view(image, 0, 0)?;
@@ -124,8 +123,8 @@ impl VirtualShadowPrograms {
                 }),
             },
             |pass| {
-                if !draws.is_empty() {
-                    pass.draw(&self.camera_depth, draws.iter().copied())?;
+                for group in draws.chunk_by(|a, b| a.program.same(&b.program)) {
+                    pass.draw(&group[0].program, group.iter().map(|r| r.draw))?;
                 }
                 Ok(())
             },

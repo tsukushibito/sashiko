@@ -2,6 +2,7 @@ use crate::invalid;
 use std::io;
 
 pub(super) const MESH: &[u8] = b"RMESH001";
+pub(super) const MESH_UV1: &[u8] = b"RMESH002";
 pub(super) const IMAGE: &[u8] = b"RIMAG001";
 
 fn word(bytes: &mut &[u8]) -> io::Result<u32> {
@@ -11,13 +12,14 @@ fn word(bytes: &mut &[u8]) -> io::Result<u32> {
     Ok(u32::from_le_bytes(value.try_into().unwrap()))
 }
 
-/// Model-local vertex attributes of an RMESH001 payload.
+/// Model-local attributes. UV1 is independent of the lightmap stream.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MeshVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub tangent: [f32; 4],
     pub uv: [f32; 2],
+    pub uv1: Option<[f32; 2]>,
 }
 
 impl MeshVertex {
@@ -27,25 +29,27 @@ impl MeshVertex {
             .chain(self.normal)
             .chain(self.tangent)
             .chain(self.uv)
+            .chain(self.uv1.into_iter().flatten())
     }
 
-    fn decode(record: &[u8; 48]) -> Self {
+    fn decode(record: &[u8]) -> Self {
         let mut values = record
             .as_chunks::<4>()
             .0
             .iter()
             .map(|&v| f32::from_le_bytes(v));
-        let mut next = |_| values.next().expect("48-byte vertex record");
+        let mut next = |_| values.next().expect("checked vertex record");
         Self {
             position: std::array::from_fn(&mut next),
             normal: std::array::from_fn(&mut next),
             tangent: std::array::from_fn(&mut next),
-            uv: std::array::from_fn(next),
+            uv: std::array::from_fn(&mut next),
+            uv1: (record.len() == 56).then(|| std::array::from_fn(next)),
         }
     }
 }
 
-/// Model-local positions, normals, tangents (including sign), and first UV channel.
+/// All vertices of a mesh have the same material coordinate sets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshBlob {
     pub vertices: Vec<MeshVertex>,
@@ -64,6 +68,13 @@ impl MeshBlob {
         {
             return Err(invalid("invalid triangle mesh indices"));
         }
+        if self
+            .vertices
+            .iter()
+            .any(|v| v.uv1.is_some() != self.vertices[0].uv1.is_some())
+        {
+            return Err(invalid("inconsistent UV1 attributes"));
+        }
         if !self
             .vertices
             .iter()
@@ -77,7 +88,12 @@ impl MeshBlob {
     }
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         self.check()?;
-        let mut out = MESH.to_vec();
+        let mut out = if self.vertices[0].uv1.is_some() {
+            MESH_UV1
+        } else {
+            MESH
+        }
+        .to_vec();
         out.extend(
             u32::try_from(self.vertices.len())
                 .map_err(invalid)?
@@ -99,20 +115,25 @@ impl MeshBlob {
         Ok(out)
     }
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-        let mut payload = bytes
-            .strip_prefix(MESH)
-            .ok_or_else(|| invalid("unknown mesh format"))?;
+        let (mut payload, stride) = if let Some(data) = bytes.strip_prefix(MESH_UV1) {
+            (data, 56u64)
+        } else {
+            (
+                bytes
+                    .strip_prefix(MESH)
+                    .ok_or_else(|| invalid("unknown mesh format"))?,
+                48,
+            )
+        };
         let nv = u64::from(word(&mut payload)?);
         let ni = u64::from(word(&mut payload)?);
-        if payload.len() as u64 != nv * 48 + ni * 4 {
+        if payload.len() as u64 != nv * stride + ni * 4 {
             return Err(invalid("mesh size mismatch"));
         }
-        let (vertices, indices) = payload.split_at((nv * 48) as usize);
+        let (vertices, indices) = payload.split_at((nv * stride) as usize);
         let mesh = Self {
             vertices: vertices
-                .as_chunks::<48>()
-                .0
-                .iter()
+                .chunks_exact(stride as usize)
                 .map(MeshVertex::decode)
                 .collect(),
             indices: indices

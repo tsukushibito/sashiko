@@ -589,10 +589,10 @@ mod tests {
         let primitive = Primitive {
             mesh: shared,
             material: shared,
-            images: [Some(image), None, None, None],
+            images: vec![image],
         };
         let catalog = Catalog {
-            version: 1,
+            version: 2,
             assets: BTreeMap::from([(
                 AssetId::from_u128(1),
                 Equipment {

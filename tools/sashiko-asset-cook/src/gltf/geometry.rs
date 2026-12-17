@@ -66,6 +66,7 @@ pub(super) fn hash_inputs(
         primitive.get(&Semantic::Normals),
         primitive.get(&Semantic::Tangents),
         primitive.get(&Semantic::TexCoords(0)),
+        primitive.get(&Semantic::TexCoords(1)),
         primitive.indices(),
     ] {
         hash.update([u8::from(accessor.is_some())]);
@@ -80,6 +81,7 @@ pub(super) fn cook(
     primitive: Primitive<'_>,
     buffers: &[Vec<u8>],
     transform: Mat4,
+    material: &super::material::SourceMaterial,
 ) -> Result<Vec<u8>> {
     for (semantic, accessor) in primitive.attributes() {
         checked_accessor(&accessor, buffers)?;
@@ -88,7 +90,7 @@ pub(super) fn cook(
         let valid = match semantic {
             Semantic::Positions | Semantic::Normals => f32_type && dims == Dimensions::Vec3,
             Semantic::Tangents => f32_type && dims == Dimensions::Vec4,
-            Semantic::TexCoords(0) => {
+            Semantic::TexCoords(0 | 1) => {
                 dims == Dimensions::Vec2
                     && (f32_type
                         || (matches!(accessor.data_type(), DataType::U8 | DataType::U16)
@@ -118,28 +120,34 @@ pub(super) fn cook(
         .ok_or("missing NORMAL")?
         .map(|p| unit(Vec3::from(p), "normal"))
         .collect::<Result<_>>()?;
-    let material = primitive.material();
-    let pbr = material.pbr_metallic_roughness();
-    let uvs = match reader.read_tex_coords(0) {
-        Some(coords) => coords.into_f32().collect(),
-        None if pbr.base_color_texture().is_none()
-            && pbr.metallic_roughness_texture().is_none()
-            && material.normal_texture().is_none()
-            && material.occlusion_texture().is_none()
-            && material.emissive_texture().is_none() =>
-        {
-            vec![[0.; 2]; positions.len()]
-        }
-        None => return Err("textured primitive is missing TEXCOORD_0".into()),
+    let uvs = reader
+        .read_tex_coords(0)
+        .map(|v| v.into_f32().collect())
+        .unwrap_or_else(|| vec![[0.; 2]; positions.len()]);
+    let secondary = if material.uv1 {
+        Some(
+            reader
+                .read_tex_coords(1)
+                .ok_or("missing TEXCOORD_1")?
+                .into_f32()
+                .collect(),
+        )
+    } else {
+        None
+    };
+    let generated = if material.tangent_uv1 {
+        Tangents::GenerateGltfUv1
+    } else {
+        Tangents::GenerateGltf
     };
     let tangents = reader
         .read_tangents()
-        .map_or(Tangents::GenerateGltf, |values| {
-            Tangents::Authored(values.collect())
-        });
+        .map_or(generated, |values| Tangents::Authored(values.collect()));
     let indices: Vec<_> = match reader.read_indices() {
         Some(i) => i.into_u32().collect(),
         None => (0..u32::try_from(positions.len())?).collect(),
     };
-    crate::geometry::triangles(positions, normals, uvs, tangents, indices, transform)
+    crate::geometry::triangles(
+        positions, normals, uvs, secondary, tangents, indices, transform,
+    )
 }

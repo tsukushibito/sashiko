@@ -3,10 +3,11 @@
 use super::*;
 use crate::{
     PipelineResult,
-    material::AlphaMode,
+    material::{AlphaMode, MaterialInstance},
     mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
+    passes::pbr::{CoveragePrograms, PbrShaderAssets},
     pbr::{PbrVertex, Transform},
-    scene::{MotionId, SceneGeometry},
+    scene::MotionId,
 };
 use sashiko_renderer_core::{
     ImageFormat,
@@ -37,6 +38,7 @@ const PAGE_BYTES: usize = PAGE * MODEL_BYTES;
 #[derive(Clone)]
 pub(super) struct GeometryProgram {
     program: ManagedRasterProgram,
+    coverage: CoveragePrograms,
     limit: usize,
     poses: Vec<u32>,
 }
@@ -111,9 +113,62 @@ impl GeometryProgram {
         };
         Ok(Self {
             program,
+            coverage: Default::default(),
             limit,
             poses: poses.to_vec(),
         })
+    }
+    pub(super) fn prepare_materials(&mut self, assets: &PbrShaderAssets) -> Result<(), GraphError> {
+        // The current and previous position come from the same mesh layout.
+        // b1 is the fragment prefix here, so the transform page moves to b2.
+        static TEMPLATE: RasterProgramDescriptor = RasterProgramDescriptor {
+            entry: "main",
+            vertex_stride: PbrVertex::STRIDE,
+            secondary_vertex_stride: PbrVertex::STRIDE,
+            vertex_attributes: &[
+                PbrVertex::ATTRIBUTES[0],
+                VertexAttribute {
+                    location: 1,
+                    stream: 1,
+                    ..PbrVertex::ATTRIBUTES[0]
+                },
+                PbrVertex::ATTRIBUTES[3],
+            ],
+            parameters: RasterParameterLayout {
+                size: 16,
+                stages: ShaderStages::VERTEX,
+            },
+            color_outputs: &[ImageFormat::Rgba16Float],
+            bindings: &[
+                BindingLayout {
+                    group: 0,
+                    binding: 0,
+                    kind: BindingType::Uniform,
+                    stages: ShaderStages::VERTEX,
+                    min_size: 128,
+                },
+                crate::passes::pbr::SHADOW.bindings[1],
+                BindingLayout {
+                    group: 0,
+                    binding: 2,
+                    kind: BindingType::Uniform,
+                    stages: ShaderStages::VERTEX,
+                    min_size: PAGE_BYTES as u64,
+                },
+            ],
+            binding_bytes: &[128, 64, PAGE_BYTES as u64],
+            sampling_pairs: &[],
+            blend: BlendState::Replace,
+            depth: DepthState::Required {
+                compare: CompareOp::Equal,
+                write: false,
+                require_load: true,
+            },
+            shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
+        };
+        self.coverage =
+            CoveragePrograms::prepare(assets, &TEMPLATE, TemporalPrograms::OBJECT_MOTION_MODULES)?;
+        Ok(())
     }
     pub(super) fn reserve(&self, p: &mut Preparation) -> Result<(), GraphError> {
         if self.limit == 0 || self.poses.contains(&0) || self.poses.len() > self.limit {
@@ -146,10 +201,17 @@ impl GeometryProgram {
         for _ in 0..2 {
             p.add_graph_requirements(GraphRequirements::imports(POSE, self.limit, 1)?)?;
         }
+        self.coverage.reserve(p)?;
         p.reserve_raster_pass(NAME, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.attachment()?;
-            pass.draws_sharing_bindings(&self.program, self.limit, pages)
+            if let Some(widest) = self.coverage.widest() {
+                // Per-object opacity can require a distinct binding set.
+                pass.draws(widest, self.limit)?;
+                pass.draws_sharing_bindings(&self.program, 0, 0)
+            } else {
+                pass.draws_sharing_bindings(&self.program, self.limit, pages)
+            }
         })?;
         for &count in &self.poses {
             p.reserve_buffer(
@@ -205,6 +267,7 @@ struct PoseSlot {
 #[derive(Default)]
 pub(super) struct GeometryHistory {
     draws: Vec<RasterDraw>,
+    variants: Vec<ManagedRasterProgram>,
     models: Vec<[[u8; 4]; 28]>,
     previous: HashMap<MotionId, Sample>,
     current: HashMap<MotionId, Sample>,
@@ -215,6 +278,11 @@ impl GeometryHistory {
     pub(super) fn new(p: &GeometryProgram) -> Self {
         Self {
             draws: Vec::with_capacity(p.limit),
+            variants: Vec::with_capacity(if p.coverage.widest().is_some() {
+                p.limit
+            } else {
+                0
+            }),
             models: Vec::with_capacity(p.limit.next_multiple_of(PAGE)),
             previous: HashMap::with_capacity(p.limit),
             current: HashMap::with_capacity(p.limit),
@@ -232,6 +300,7 @@ impl GeometryHistory {
 
     pub(super) fn begin(&mut self) {
         self.draws.clear();
+        self.variants.clear();
         self.models.clear();
         self.current.clear();
         for s in &mut self.slots {
@@ -332,11 +401,12 @@ impl GeometryHistory {
         &mut self,
         g: &mut Graph,
         p: &GeometryProgram,
-        scene: SceneGeometry<'_>,
+        sources: MotionSources<'_>,
         views: (ViewInput, Option<ViewInput>),
         depth: ImageHandle,
         velocity: ImageHandle,
     ) -> Result<(), GraphError> {
+        let scene = sources.geometry;
         let (view, last) = views;
         let mut objects = scene
             .objects
@@ -368,9 +438,23 @@ impl GeometryHistory {
         )?;
         let mut bindings = None;
         for (o, id) in objects {
-            if scene.materials.get(o.material)?.alpha_mode() == AlphaMode::Blend {
+            let material = scene.materials.get(o.material)?;
+            if material.alpha_mode() == AlphaMode::Blend {
                 continue;
             }
+            let projected = if matches!(material,MaterialInstance::Pbr(m) if m.graph_instance().is_some())
+            {
+                // The camera can cull an object before resolving any of its maps.
+                let Some(m) = sources
+                    .pipeline
+                    .and_then(|p| p.resolved_material(o.material))
+                else {
+                    continue;
+                };
+                Some(m)
+            } else {
+                None
+            };
             if self.current.len() >= p.limit {
                 return Err(GraphError::capacity_error(
                     GraphCapacityKind::Draws,
@@ -379,7 +463,9 @@ impl GeometryHistory {
                 ));
             }
             let mesh = o.import_mesh(g, scene.streams)?;
-            if mesh.vertex_stride != PbrVertex::STRIDE {
+            if mesh.vertex_stride != projected.map_or(PbrVertex::STRIDE, |m| m.vertex_stride())
+                || o.pose.is_some() && mesh.vertex_stride != PbrVertex::STRIDE
+            {
                 return Err(GraphError::invalid_input(
                     "object motion requires PBR vertices",
                 ));
@@ -420,33 +506,46 @@ impl GeometryHistory {
                 ]
                 .map(f32::to_bits),
             );
+            words[27] = o.transform.shadow_controls();
             let index = self.models.len();
             let first = index % PAGE;
             if first == 0 {
-                bindings = Some(g.raster_bindings(
-                    &p.program,
-                    &[
-                        Binding {
-                            group: 0,
-                            binding: 0,
-                            resource: BindingResource::Buffer {
-                                buffer: camera,
-                                offset: 0,
-                                size: 128,
-                            },
-                        },
-                        Binding {
-                            group: 0,
-                            binding: 1,
-                            resource: BindingResource::Buffer {
-                                buffer: models,
-                                offset: (index * MODEL_BYTES) as u64,
-                                size: PAGE_BYTES as u64,
-                            },
-                        },
-                    ],
-                )?);
+                bindings = None;
             }
+            let geometry = |page| {
+                [
+                    Binding {
+                        group: 0,
+                        binding: 0,
+                        resource: BindingResource::Buffer {
+                            buffer: camera,
+                            offset: 0,
+                            size: 128,
+                        },
+                    },
+                    Binding {
+                        group: 0,
+                        binding: page,
+                        resource: BindingResource::Buffer {
+                            buffer: models,
+                            offset: ((index - first) * MODEL_BYTES) as u64,
+                            size: PAGE_BYTES as u64,
+                        },
+                    },
+                ]
+            };
+            let (program, set) = if let Some(m) = projected {
+                let program = p.coverage.select(&p.program, m)?;
+                (
+                    program,
+                    Some(CoveragePrograms::bind(g, program, m, &geometry(2))?),
+                )
+            } else {
+                if bindings.is_none() {
+                    bindings = Some(g.raster_bindings(&p.program, &geometry(1))?);
+                }
+                (&p.program, bindings)
+            };
             self.models.push(words.map(u32::to_le_bytes));
             let draw = RasterDraw {
                 vertices: mesh.vertices,
@@ -455,10 +554,13 @@ impl GeometryHistory {
                 index_count: mesh.index_count,
                 instance_count: 1,
                 secondary_vertices: Some(previous.unwrap_or(mesh.vertices)),
-                bindings,
+                bindings: set,
                 parameters: RasterConstants::new(&[first as u32, 0, 0, 0])?,
             };
             append_draw(&mut self.draws, draw);
+            if self.variants.capacity() != 0 && self.variants.len() < self.draws.len() {
+                self.variants.push(program.clone());
+            }
         }
         if !self.draws.is_empty() {
             self.models
@@ -479,7 +581,18 @@ impl GeometryHistory {
                         store: StoreOp::Store,
                     }),
                 },
-                |pass| pass.draw(&p.program, self.draws.iter().copied()),
+                |pass| {
+                    if self.variants.is_empty() {
+                        return pass.draw(&p.program, self.draws.iter().copied());
+                    }
+                    let mut start = 0;
+                    for group in self.variants.chunk_by(|a, b| a.same(b)) {
+                        let end = start + group.len();
+                        pass.draw(&group[0], self.draws[start..end].iter().copied())?;
+                        start = end;
+                    }
+                    Ok(())
+                },
             )?;
         }
         Ok(())

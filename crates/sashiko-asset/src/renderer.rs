@@ -2,15 +2,17 @@
 use crate::{ImageBlob, MaterialSlot, MeshBlob, invalid};
 use sashiko_renderer::{
     PipelineResult,
-    core::{graph::ImageDesc, program::SamplerDescriptor},
-    material::{MaterialFactors, MaterialTextures, PbrParams},
+    core::graph::ImageDesc,
+    material::{
+        ArgumentLayout, MaterialProjection, MaterialTextures,
+        graph::{MaterialGraph, MaterialTemplate},
+    },
     mesh::MeshData,
     pbr::PbrVertex,
 };
-use serde::{Deserialize, Serialize};
 use std::io;
 
-const MATERIAL: &[u8] = b"RMATL001";
+const MATERIAL: &[u8] = b"RMATL002";
 
 impl MaterialSlot {
     /// Select the renderer texture or sampler for this distribution channel.
@@ -42,7 +44,17 @@ impl MeshBlob {
             .iter()
             .map(|v| PbrVertex::new(v.position, v.normal, v.tangent, v.uv))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(MeshData::pbr(&vertices, &self.indices)?)
+        if self.vertices.iter().any(|v| v.uv1.is_some()) {
+            let uv1 = self
+                .vertices
+                .iter()
+                .map(|v| v.uv1)
+                .collect::<Option<Vec<_>>>()
+                .ok_or("incomplete UV1")?;
+            Ok(MeshData::pbr_uv1(&vertices, &uv1, &self.indices)?)
+        } else {
+            Ok(MeshData::pbr(&vertices, &self.indices)?)
+        }
     }
 }
 
@@ -65,6 +77,18 @@ impl crate::ImageBlobFormat {
 }
 
 impl ImageBlob {
+    /// The map's color interpretation is part of its compiled sampling plan.
+    pub fn map_desc(
+        &self,
+        kind: sashiko_renderer::material::graph::SampleKind,
+    ) -> io::Result<ImageDesc> {
+        use sashiko_renderer::material::graph::SampleKind;
+        self.texture_desc(match kind {
+            SampleKind::Srgb => MaterialSlot::BaseColor,
+            SampleKind::Normal => MaterialSlot::Normal,
+            SampleKind::Linear => MaterialSlot::Orm,
+        })
+    }
     /// Check the stored transfer function against the material channel at load time.
     pub fn texture_desc(&self, slot: MaterialSlot) -> io::Result<ImageDesc> {
         if self.format.is_srgb() != slot.is_srgb()
@@ -78,92 +102,43 @@ impl ImageBlob {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sampler {
-    pub wrap_s: u32,
-    pub wrap_t: u32,
-    pub mag_filter: Option<u32>,
-    pub min_filter: Option<u32>,
-}
-
-impl Sampler {
-    pub fn descriptor(&self) -> io::Result<SamplerDescriptor> {
-        SamplerDescriptor::from_gltf(
-            Some(self.wrap_s),
-            Some(self.wrap_t),
-            self.mag_filter,
-            self.min_filter,
-        )
-        .map_err(invalid)
-    }
-}
-
-// RMATL001 stores the renderer uniform bytes and glTF sampler enums as JSON.
-#[derive(Serialize, Deserialize)]
-struct MaterialRecord {
-    uniform: Vec<u8>,
-    samplers: [Option<Sampler>; 4],
-}
-
+/// Versioned authoring graph. The loader always derives operations, layouts and
+/// shader keys locally. A distribution object cannot supply executable code.
 #[derive(Clone, Debug)]
 pub struct MaterialBlob {
-    pub factors: MaterialFactors,
-    pub samplers: [Option<Sampler>; 4],
+    graph: MaterialGraph,
+    template: MaterialTemplate,
 }
 
 impl MaterialBlob {
-    fn check_samplers(&self) -> io::Result<()> {
-        for sampler in self.samplers.iter().flatten() {
-            sampler.descriptor()?;
-        }
-        Ok(())
+    pub fn new(graph: MaterialGraph) -> io::Result<Self> {
+        let template = graph.compile().map_err(invalid)?;
+        ArgumentLayout::for_template(&template, MaterialProjection::Surface).map_err(invalid)?;
+        Ok(Self { graph, template })
+    }
+
+    pub fn graph(&self) -> &MaterialGraph {
+        &self.graph
+    }
+    /// Drop the editable source graph after lowering a runtime asset.
+    pub fn into_template(self) -> MaterialTemplate {
+        self.template
+    }
+
+    pub fn template(&self) -> &MaterialTemplate {
+        &self.template
     }
 
     pub fn encode(&self) -> io::Result<Vec<u8>> {
-        self.check_samplers()?;
-        let record = MaterialRecord {
-            uniform: self.factors.encode().map_err(invalid)?.to_vec(),
-            samplers: self.samplers,
-        };
         let mut out = MATERIAL.to_vec();
-        serde_json::to_writer(&mut out, &record).map_err(invalid)?;
+        serde_json::to_writer(&mut out, &self.graph).map_err(invalid)?;
         Ok(out)
     }
 
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let data = bytes
             .strip_prefix(MATERIAL)
-            .ok_or_else(|| invalid("unknown material format"))?;
-        let record: MaterialRecord = serde_json::from_slice(data).map_err(invalid)?;
-        let uniform = record
-            .uniform
-            .as_slice()
-            .try_into()
-            .map_err(|_| invalid("invalid PBR uniform length"))?;
-        let mat = Self {
-            factors: MaterialFactors::decode(uniform).map_err(invalid)?,
-            samplers: record.samplers,
-        };
-        mat.check_samplers()?;
-        Ok(mat)
-    }
-
-    pub fn parameters(&self) -> io::Result<PbrParams> {
-        let sampler = |slot: MaterialSlot| {
-            self.samplers[slot.index()]
-                .map(|s| s.descriptor())
-                .transpose()
-                .map(|s| s.unwrap_or(SamplerDescriptor::LinearRepeat))
-        };
-        Ok(PbrParams {
-            factors: self.factors,
-            samplers: MaterialTextures {
-                base_color: sampler(MaterialSlot::BaseColor)?,
-                normal: sampler(MaterialSlot::Normal)?,
-                orm: sampler(MaterialSlot::Orm)?,
-                emissive: sampler(MaterialSlot::Emissive)?,
-            },
-            ..Default::default()
-        })
+            .ok_or_else(|| invalid("unknown material format, recook the asset"))?;
+        Self::new(serde_json::from_slice(data).map_err(invalid)?)
     }
 }

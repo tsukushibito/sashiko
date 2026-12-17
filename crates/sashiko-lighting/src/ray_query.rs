@@ -191,16 +191,9 @@ impl<const N: usize> Transport<N> {
         shader: &'static [u8],
     ) -> Result<Option<Self>> {
         let mut order: Vec<_> = (0..scene.triangles.len()).collect();
-        order.sort_by_key(|&i| {
-            scene.materials[scene.triangles[i].material]
-                .alpha_cutoff
-                .is_some()
-        });
-        let opaque = order.partition_point(|&i| {
-            scene.materials[scene.triangles[i].material]
-                .alpha_cutoff
-                .is_none()
-        });
+        order.sort_by_key(|&i| scene.materials[scene.triangles[i].material].masked());
+        let opaque =
+            order.partition_point(|&i| !scene.materials[scene.triangles[i].material].masked());
         Self::prepare_kernel(
             order.iter().map(|&i| scene.triangles[i].positions),
             opaque,

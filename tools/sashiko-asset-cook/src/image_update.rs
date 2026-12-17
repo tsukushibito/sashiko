@@ -88,8 +88,6 @@ impl Manifest {
                             .get(&binding.asset)
                             .and_then(|asset| asset.primitives.get(binding.primitive))
                             .and_then(|part| part.images.get(binding.slot))
-                            .copied()
-                            .flatten()
                             .is_none()
                         {
                             return Ok(false);
@@ -111,7 +109,7 @@ impl Manifest {
                 for binding in bindings {
                     // All destinations were checked above before applying any edits.
                     let asset = catalog.assets.get_mut(&binding.asset).unwrap();
-                    asset.primitives[binding.primitive].images[binding.slot] = Some(reference);
+                    asset.primitives[binding.primitive].images[binding.slot] = reference;
                 }
             }
         }

@@ -32,7 +32,7 @@ pub(super) trait Group: Any {
 }
 
 pub(super) struct PreparedGroup<P: ViewPipeline> {
-    pipeline: P,
+    pub(super) pipeline: P,
     extent: [u32; 2],
     limit: usize,
     initialized: bool,

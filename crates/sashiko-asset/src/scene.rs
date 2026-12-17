@@ -212,7 +212,7 @@ pub struct StreamImage {
 impl StreamReservation {
     fn fits(&self, bytes: u64, slots: usize) -> bool {
         if self.buffers.len() > slots.saturating_mul(4)
-            || self.images.len() > slots.saturating_mul(4)
+            || self.images.len() > slots.saturating_mul(12)
         {
             return false;
         }
@@ -265,7 +265,7 @@ pub struct StreamDetail {
     pub bounds: [[f32; 3]; 2],
     pub mesh: BlobRef,
     pub lightmap_uvs: Option<BlobRef>,
-    pub images: [Option<BlobRef>; 4],
+    pub images: Vec<BlobRef>,
     pub min_pixels: f32,
 }
 
@@ -384,7 +384,7 @@ impl ScenePackage {
     }
 
     pub fn validate(&self) -> io::Result<()> {
-        if self.version != 1 || self.placements.is_empty() {
+        if self.version != 2 || self.placements.is_empty() {
             return Err(invalid("unsupported or empty scene package"));
         }
         if !(-7..=7).contains(&self.settings.virtual_shadow_lod_bias) {

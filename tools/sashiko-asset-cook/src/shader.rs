@@ -17,7 +17,7 @@ use std::{
 };
 
 type ModuleMap = BTreeMap<String, String>;
-const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
+const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
 
 // An installed tool resolves its own resources before any checkout fallback.
 fn shader_cooker() -> Result<PathBuf, Error> {
@@ -96,6 +96,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let operation = operation.to_str().ok_or(USAGE)?;
     let specialize = matches!(operation, "material" | "material-plan");
     let mut materials = Vec::new();
+    let mut scenes = Vec::new();
     let mut sdk = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
@@ -106,6 +107,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         match pair[0].to_str() {
             Some("--profile") => profiles.push(value),
             Some("--material") if specialize => materials.push(value),
+            Some("--scene") if specialize => scenes.push(value),
             Some("--sdk") if operation == "material" && sdk.is_none() => sdk = Some(value),
             Some("--backend") if format.is_none() => {
                 format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
@@ -126,9 +128,9 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         return Err(USAGE.into());
     }
     let format = format.ok_or(USAGE)?;
-    if specialize && (materials.is_empty() || format == ShaderFormat::Wgsl) {
+    if specialize && ((materials.is_empty() && scenes.is_empty()) || format == ShaderFormat::Wgsl) {
         return Err(
-            "graph material cook requires --material and a native backend (vulkan or d3d12)".into(),
+            "graph material cook requires --material or --scene and a native backend (vulkan or d3d12)".into(),
         );
     }
     let mut settings = read_profiles(&profiles, format)?;
@@ -146,8 +148,15 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     }
     let manifest = resolve(format, &settings)?;
     match operation {
-        "material-plan" => material::plan(&manifest, &materials)?,
-        "material" => material::cook(&manifest, &materials, format, output.ok_or(USAGE)?, sdk)?,
+        "material-plan" => material::plan(&manifest, &materials, &scenes)?,
+        "material" => material::cook(
+            &manifest,
+            &materials,
+            &scenes,
+            format,
+            output.ok_or(USAGE)?,
+            sdk,
+        )?,
         "plan" => println!("{}", serde_json::to_string_pretty(&manifest)?),
         "package" => package::write(
             format,

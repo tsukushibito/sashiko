@@ -117,11 +117,7 @@ impl Grid {
         let mut polygon = Vec::with_capacity(10);
         let mut scratch = Vec::with_capacity(10);
         for t in &scene.triangles {
-            let mat = scene.materials[t.material];
-            if mat
-                .alpha_cutoff
-                .is_some_and(|cutoff| mat.base_texture.is_none() && mat.opacity < cutoff)
-            {
+            if scene.materials[t.material].empty_mask() {
                 continue;
             }
             let normal = t.normal();
@@ -547,6 +543,7 @@ mod tests {
                 triangles.push(Triangle {
                     positions: indices.map(|i| corners[i]),
                     uv: [[0.; 2]; 3],
+                    uv1: [[0.; 2]; 3],
                     material: 0,
                 });
             }

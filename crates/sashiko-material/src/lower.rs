@@ -191,6 +191,29 @@ impl MaterialTemplate {
         })))
     }
 
+    /// Shared payload and owned capacities. Count once per distinct program.
+    /// This excludes the allocator's metadata and Arc reference counters.
+    pub fn retained_bytes(&self) -> usize {
+        let p = &self.0;
+        size_of::<Program>()
+            + p.ops.capacity() * size_of::<Operation>()
+            + p.ops
+                .iter()
+                .filter(|op| matches!(op, Operation::Surface(_)))
+                .count()
+                * size_of::<Substrate>()
+            + p.maps.capacity() * size_of::<MapBinding>()
+            + p.maps
+                .iter()
+                .map(|m| m.texture.image.capacity())
+                .sum::<usize>()
+            + p.parameters.capacity() * size_of::<Parameter>()
+            + p.parameters
+                .iter()
+                .map(|p| p.name.capacity())
+                .sum::<usize>()
+            + p.defaults.capacity() * size_of::<f32>()
+    }
     pub fn shader_key(&self) -> ShaderKey {
         self.0.key
     }

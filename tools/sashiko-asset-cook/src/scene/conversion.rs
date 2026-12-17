@@ -168,7 +168,7 @@ pub(super) fn textures(
     timings: &mut Timings,
 ) -> Result<HashMap<Texture, BlobRef>, Error> {
     let keys: BTreeSet<_> = (0..src.len())
-        .flat_map(|i| src.images(i).into_iter().flatten())
+        .flat_map(|i| src.images(i).iter().copied())
         .collect();
     let jobs = keys
         .into_iter()

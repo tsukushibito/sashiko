@@ -28,6 +28,7 @@ pub(crate) use history::History;
 #[derive(Clone, Copy)]
 pub(crate) struct MotionSources<'a> {
     pub geometry: crate::scene::SceneGeometry<'a>,
+    pub pipeline: Option<&'a crate::pipeline::StandardPipeline>,
     pub world: Option<crate::world::Draw<'a>>,
 }
 

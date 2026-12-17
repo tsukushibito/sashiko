@@ -89,6 +89,13 @@ fn vertex(src: [MeshVertex; 3], b: [f32; 3], tr: Transform, matrix: Mat4) -> Mes
         position: tr.transform_point(weighted(src.map(|v| Vec3::from(v.position))).into()),
         normal: normal.into(),
         uv: uv.into(),
+        uv1: src[0].uv1.map(|_| {
+            src.iter()
+                .zip(b)
+                .map(|(v, w)| Vec2::from(v.uv1.unwrap()) * w)
+                .sum::<Vec2>()
+                .into()
+        }),
         tangent: tangent
             .extend(if (sign < 0.) ^ tr.mirrored() { -1. } else { 1. })
             .into(),
@@ -288,7 +295,7 @@ pub(super) fn from_source(
     let transport =
         transport_geometry(&scene, &store, &mut cache, Some(&settings.probe_primitives))?;
     let (materials, textures) = materials::materials(&scene, &store)?;
-    let visibility_world = BakeScene::new(transport.triangles, materials, textures)?;
+    let visibility_world = BakeScene::from_surfaces(transport.triangles, materials, textures)?;
     let mut uv_objects = BTreeMap::new();
     let mut mapped = HashSet::new();
     let mut placements = Vec::new();

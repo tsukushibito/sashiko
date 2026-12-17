@@ -3,7 +3,7 @@ use super::{MeshletOptions, VirtualShadowPrograms, programs::CasterPrograms};
 use crate::{
     material::{AlphaMode, GraphMaterial},
     mesh::{Mesh, ShadowMeshlet},
-    passes::pbr::SHADOW,
+    passes::pbr::{CoveragePrograms, SHADOW},
     pbr::Transform,
 };
 use sashiko_renderer_core::{
@@ -199,7 +199,7 @@ impl CasterBatch {
         if material.alpha_mode() == AlphaMode::Blend {
             return Ok(());
         }
-        if mesh.vertex_stride != SHADOW.vertex_stride {
+        if mesh.vertex_stride != material.vertex_stride() {
             return Err(GraphError::invalid_input(
                 "virtual shadows require the PBR vertex stream",
             ));
@@ -302,7 +302,9 @@ impl CasterBatch {
                 };
                 let (args, bindings) = stream.ready[index];
                 pass.draw_indirect(
-                    &shaders.caster,
+                    shaders
+                        .coverage
+                        .select(&shaders.caster, stream.draws[index].material)?,
                     args,
                     Some(bindings),
                     stream.draws[index].constants,
@@ -395,23 +397,15 @@ fn bind(
             size: size as u64,
         },
     };
-    material.factors().raster_bindings(
+    let program = programs.coverage.select(&programs.caster, material)?;
+    CoveragePrograms::bind(
         graph,
-        &programs.caster,
+        program,
+        material,
         &[
             buffer(0, requests.camera, 0, CAMERA_BYTES),
             buffer(2, pages.slots, 0, SLOT_BYTES),
             buffer(3, lists, index * programs.layout.list, programs.layout.list),
-            Binding {
-                group: 1,
-                binding: 0,
-                resource: BindingResource::ImageView(material.standard_maps()?.0.base_color),
-            },
-            Binding {
-                group: 1,
-                binding: 4,
-                resource: BindingResource::Sampler(material.standard_maps()?.1.base_color),
-            },
         ],
     )
 }

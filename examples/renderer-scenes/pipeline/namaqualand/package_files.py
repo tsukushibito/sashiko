@@ -3,6 +3,11 @@
 import json
 
 
+# Meshes with an independent material UV1 retain the leading position,
+# normal, tangent and UV0 attributes and append a float pair.
+MESH_STRIDES = {b"RMESH001": 48, b"RMESH002": 56}
+
+
 def display_files(directory):
     recipe = directory / "display.json"
     if recipe.is_file():

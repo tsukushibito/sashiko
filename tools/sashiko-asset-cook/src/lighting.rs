@@ -2,7 +2,7 @@
 pub(crate) mod budget;
 #[cfg(feature = "bake-vulkan")]
 pub(crate) mod budget_attach;
-mod materials;
+pub(crate) mod materials;
 mod probe_cache;
 pub(crate) mod probe_plan;
 mod reflections;
@@ -279,13 +279,9 @@ fn transport_geometry(
         max = max.max(hi);
         let mode = match alpha.entry(primitive.material) {
             std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-            std::collections::hash_map::Entry::Vacant(e) => *e.insert(
-                store
-                    .load(&primitive.material)?
-                    .material()?
-                    .factors
-                    .alpha_mode,
-            ),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                *e.insert(store.load(&primitive.material)?.material()?.coverage().mode)
+            }
         };
         if mode == AlphaMode::Blend {
             continue;
@@ -304,6 +300,7 @@ fn transport_geometry(
             Triangle {
                 positions: v.map(|v| t.transform_point(v.position)),
                 uv: v.map(|v| v.uv),
+                uv1: v.map(|v| v.uv1.unwrap_or_default()),
                 material: p.primitive,
             }
         }));
@@ -354,9 +351,9 @@ impl BakeInputs {
         let probe_receivers = materials
             .iter()
             .enumerate()
-            .map(|(i, m)| m.alpha_cutoff.is_some() || settings.probe_primitives.contains(&i))
+            .map(|(i, m)| m.masked() || settings.probe_primitives.contains(&i))
             .collect();
-        let mut world = BakeScene::new(triangles, materials, textures)?;
+        let mut world = BakeScene::from_surfaces(triangles, materials, textures)?;
         let light = materials::sky(scene, store, &mut world)?;
         Ok(Self {
             world,

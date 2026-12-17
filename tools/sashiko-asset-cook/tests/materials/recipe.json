@@ -1,0 +1,45 @@
+{
+  "views": {
+    "front": {
+      "position": [
+        0,
+        0.35,
+        -0.65
+      ],
+      "forward": [
+        0,
+        0,
+        1
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "vertical_fov_degrees": 60,
+      "mirror_x": false
+    }
+  },
+  "sun_direction": [
+    0,
+    0,
+    -1
+  ],
+  "sun_color": [
+    1,
+    1,
+    1
+  ],
+  "sun_lux": 24,
+  "sky_color": [
+    0.03,
+    0.055,
+    0.11
+  ],
+  "shadow_resolution": 64,
+  "shadow_distance": 5,
+  "fxaa": true,
+  "texture_policy": {
+    "default": "rgba8"
+  }
+}

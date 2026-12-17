@@ -298,6 +298,7 @@ mod tests {
         [[0, 1, 2], [0, 2, 3]].map(|indices| Triangle {
             positions: indices.map(|i| corners[i]),
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material,
         })
     }

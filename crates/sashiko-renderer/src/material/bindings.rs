@@ -97,6 +97,13 @@ impl GraphMaterial {
     pub const fn alpha_mode(self) -> AlphaMode {
         self.factors.alpha_mode()
     }
+    pub(crate) fn vertex_stride(self) -> u32 {
+        if self.compiled().is_some_and(|c| c.uv1) {
+            crate::pbr::PbrVertex::UV1_STRIDE
+        } else {
+            crate::pbr::PbrVertex::STRIDE
+        }
+    }
     pub const fn factors(self) -> MaterialUniform {
         self.factors
     }

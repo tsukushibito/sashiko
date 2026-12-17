@@ -413,6 +413,7 @@ mod tests {
                 positions: ids.map(|i| quad[i]),
                 material: 0,
                 uv: [[0.; 2]; 3],
+                uv1: [[0.; 2]; 3],
             }
         })
     }

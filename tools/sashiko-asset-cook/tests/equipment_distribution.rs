@@ -148,10 +148,10 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
     fs::remove_dir_all(project.0.join("source"))?;
     fs::remove_dir_all(project.0.join("cache"))?;
     let generation = Generation::open(&actual)?;
-    // This catalog includes the glTF-handed generated tangents and commits to every object.
+    // The v2 catalog includes the compiled map order, graph and glTF-handed tangents and commits to every object.
     assert_eq!(
         generation.id().to_string(),
-        "4664f70830c90c5de8c92f27b1c3c4c6960819a3749b200ef01c124070d5e8a9"
+        "2ae2885eee7a8865545635390a601e27908071436610a800206aa4ea5ca11339"
     );
     let catalog = Catalog::decode(
         &fs::read(actual.join("catalogs").join(generation.id().to_string()))?,
@@ -163,7 +163,7 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
         for primitive in &asset.primitives {
             for object in [&primitive.mesh, &primitive.material]
                 .into_iter()
-                .chain(primitive.images.iter().flatten())
+                .chain(primitive.images.iter())
             {
                 if expected.insert(object.hash) {
                     store.load(object)?;
@@ -181,12 +181,10 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
     let primitive = &armor.primitives[0];
     let mesh = store.load(&primitive.mesh)?;
     assert_eq!(mesh.mesh()?.indices.len(), 6);
-    let paint = primitive.images[3]
-        .as_ref()
-        .expect("armor has emissive paint");
+    let paint = primitive.images.first().expect("armor has emissive paint");
     assert_eq!(store.load(paint)?.image()?.pixels, [255, 255, 0, 255]);
     let wide = generation.equipment(&AssetId::from_u128(2))?;
-    assert_eq!(wide.primitives[0].images[3].as_ref(), Some(paint));
+    assert_eq!(wide.primitives[0].images.first(), Some(paint));
     Ok(())
 }
 
@@ -247,24 +245,22 @@ fn target_policy_selects_image_storage_and_matching_normal_encoding() -> Result 
         let formats = part
             .images
             .iter()
-            .flatten()
             .map(|r| Ok(store.load(r)?.image()?.format))
             .collect::<std::io::Result<Vec<_>>>()?;
         let opaque = &assets.equipment(&AssetId::from_u128(1))?.primitives[0];
         assert_eq!(
-            store
-                .load(opaque.images[3].as_ref().unwrap())?
-                .image()?
-                .format,
+            store.load(opaque.images.first().unwrap())?.image()?.format,
             Bc1Srgb
         );
         Ok((
             formats,
-            store
-                .load(&part.material)?
-                .material()?
-                .factors
-                .normal_encoding,
+            sashiko_renderer::material::StandardProjection::new(
+                store.load(&part.material)?.material()?,
+            )
+            .unwrap()
+            .params
+            .factors
+            .normal_encoding,
         ))
     };
     assert_eq!(

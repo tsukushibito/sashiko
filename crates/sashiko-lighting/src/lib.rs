@@ -32,6 +32,8 @@ pub use execution::{BakeExecution, BakeMethod};
 pub use probes::ProbeBake;
 
 mod bvh;
+mod surface;
+pub use surface::BakeMaterial;
 pub mod sdf;
 mod visibility;
 #[cfg(feature = "vulkan")]
@@ -200,13 +202,14 @@ impl Default for Material {
 pub struct Triangle {
     pub positions: [Vec3; 3],
     pub uv: [[f32; 2]; 3],
+    pub uv1: [[f32; 2]; 3],
     pub material: usize,
 }
 
 /// Immutable geometry shared by all lighting scenarios.
 pub struct BakeScene {
     triangles: Vec<Triangle>,
-    materials: Vec<Material>,
+    materials: Vec<BakeMaterial>,
     textures: Vec<Texture>,
     bvh: Bvh,
     rect_lights: Vec<RectLight>,
@@ -247,30 +250,37 @@ impl BakeScene {
     }
 
     pub fn new(
-        mut triangles: Vec<Triangle>,
+        triangles: Vec<Triangle>,
         materials: Vec<Material>,
         textures: Vec<Texture>,
     ) -> Result<Self, BakeError> {
-        for m in &materials {
-            if !nonnegative(m.diffuse)
-                || m.diffuse.into_iter().any(|x| x > 1.)
-                || !nonnegative(m.emissive_nits)
-                || [m.base_texture, m.orm_texture, m.emission_texture]
-                    .into_iter()
-                    .flatten()
-                    .any(|i| i >= textures.len())
-                || ![m.opacity, m.metallic, m.roughness]
-                    .iter()
-                    .all(|v| (0.0..=1.0).contains(v))
-                || m.alpha_cutoff.is_some_and(|x| !x.is_finite() || x < 0.)
-            {
-                return Err(BakeError("invalid diffuse bake material"));
-            }
+        Self::from_surfaces(
+            triangles,
+            materials.into_iter().map(BakeMaterial::from).collect(),
+            textures,
+        )
+    }
+
+    /// Project a material at a representative UV pair, e.g. an opaque DDGI triangle centroid.
+    pub fn project_surface(
+        &self,
+        material: usize,
+        uv: [[f32; 2]; 2],
+    ) -> Option<sashiko_renderer::material::graph::Response> {
+        self.materials.get(material)?.evaluate(uv, &self.textures)
+    }
+    pub fn from_surfaces(
+        mut triangles: Vec<Triangle>,
+        materials: Vec<BakeMaterial>,
+        textures: Vec<Texture>,
+    ) -> Result<Self, BakeError> {
+        for material in &materials {
+            material.validate(&textures)?;
         }
         if triangles.iter().any(|t| {
             t.material >= materials.len()
                 || t.positions.iter().any(|v| !finite(*v))
-                || !t.uv.iter().flatten().all(|x| x.is_finite())
+                || !t.uv.iter().chain(&t.uv1).flatten().all(|x| x.is_finite())
         }) {
             return Err(BakeError("invalid bake triangle"));
         }

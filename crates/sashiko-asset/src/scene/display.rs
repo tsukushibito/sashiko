@@ -47,7 +47,26 @@ impl SceneShaders {
         })
     }
 
+    /// Untrusted package contents. The host verifies the inventory against
+    /// its compiled-in review before it can authorize any generated module.
+    pub fn material_inventory(&self) -> PipelineResult<String> {
+        let path = self
+            .directory
+            .parent()
+            .ok_or("missing shader root")?
+            .join(format!(
+                "materials-{}.review",
+                self.format.asset_directory()
+            ));
+        Ok(std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+    }
+
     pub fn read(&self, module: &str) -> PipelineResult<Vec<u8>> {
+        if module.starts_with("materials/") {
+            let file = sashiko_renderer::shader_assets::module_path(self.format, module)?;
+            let path = self.directory.join(file);
+            return Ok(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?);
+        }
         let relative =
             sashiko_renderer::shader_assets::asset_path(&self.manifest, self.format, module)
                 .map_err(|e| format!("{}: {e}", self.directory.display()))?;

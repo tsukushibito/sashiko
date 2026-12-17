@@ -128,6 +128,50 @@ fn rmesh001_keeps_its_little_endian_attribute_order() -> io::Result<()> {
 }
 
 #[test]
+fn second_uv_requires_a_complete_finite_stream() -> io::Result<()> {
+    let mut bytes = b"RMESH002".to_vec();
+    bytes.extend(1u32.to_le_bytes());
+    bytes.extend(3u32.to_le_bytes());
+    bytes.extend((1..=14).flat_map(|n| (n as f32).to_le_bytes()));
+    bytes.extend([0; 12]);
+    let mut mesh = MeshBlob::decode(&bytes)?;
+    assert_eq!(mesh.vertices[0].uv1, Some([13., 14.]));
+    assert_eq!(mesh.encode()?, bytes);
+    mesh.vertices.push(mesh.vertices[0]);
+    mesh.vertices[1].uv1 = None;
+    assert!(mesh.encode().is_err());
+    bytes[64..68].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(MeshBlob::decode(&bytes).is_err());
+    Ok(())
+}
+
+#[cfg(feature = "renderer")]
+#[test]
+fn runtime_retains_one_lowered_template_and_rejects_legacy_blobs() -> io::Result<()> {
+    use sashiko_asset::MaterialBlob;
+    use sashiko_renderer::material::graph::{Material, MaterialGraph};
+    let blob = MaterialBlob::new(MaterialGraph::from(Material::metal()))?;
+    let raw = blob.encode()?;
+    assert!(raw.starts_with(b"RMATL002"));
+    assert!(MaterialBlob::decode(b"RMATL001").is_err());
+    let object = BlobRef::of(&raw);
+    let store = ObjectStore::with_reader(".", move |_, _| Ok(raw.clone()));
+    let owner = store.load(&object)?;
+    let template = owner.material()?;
+    assert_eq!(template.shader_key(), blob.template().shader_key());
+    assert!(std::ptr::eq(template, owner.material()?));
+    #[cfg(feature = "metrics")]
+    assert_eq!(
+        store.stats().live_bytes,
+        object.size + template.retained_bytes() as u64
+    );
+    drop(owner);
+    #[cfg(feature = "metrics")]
+    assert_eq!(store.stats().live_bytes, 0);
+    Ok(())
+}
+
+#[test]
 fn rejects_truncated_overflowing_and_invalid_payloads() -> io::Result<()> {
     let mut bytes = image(9).encode()?;
     bytes.pop();
@@ -164,11 +208,11 @@ fn rejected_generation_preserves_a_pinned_equipment_selection() -> io::Result<()
         primitives: vec![Primitive {
             mesh: obj,
             material: obj,
-            images: [None; 4],
+            images: vec![],
         }],
     };
     let mut catalog = Catalog {
-        version: 1,
+        version: 2,
         assets: [(id, equipment.clone())].into_iter().collect(),
     };
     let publish = |bytes: Vec<u8>| -> io::Result<Digest> {
@@ -179,13 +223,13 @@ fn rejected_generation_preserves_a_pinned_equipment_selection() -> io::Result<()
     };
     let before = publish(serde_json::to_vec(&catalog)?)?;
     let pinned = Generation::open(&root)?;
-    catalog.version = 2;
+    catalog.version = 3;
     let unknown = publish(serde_json::to_vec(&catalog)?)?;
     assert!(Generation::open(&root).is_err());
     fs::write(root.join("catalogs").join(unknown.to_string()), b"other")?;
     assert!(Generation::open(&root).is_err());
     let e = serde_json::to_string(&equipment)?;
-    publish(format!(r#"{{"version":1,"assets":{{"{id}":{e},"{id}":{e}}}}}"#).into_bytes())?;
+    publish(format!(r#"{{"version":2,"assets":{{"{id}":{e},"{id}":{e}}}}}"#).into_bytes())?;
     assert!(Generation::open(&root).is_err());
     assert_eq!(pinned.id(), &before);
     assert_eq!(pinned.equipment(&id)?, &equipment);

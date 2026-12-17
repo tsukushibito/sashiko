@@ -340,16 +340,12 @@ pub(super) fn generate(
     // textured estimator samples emissive hits on its cosine paths instead.
     let constant = scene.environment.is_none()
         && scene.settings.sun_lux == 0.
-        && materials.iter().all(|m| {
-            m.alpha_cutoff.is_none()
-                && m.base_texture.is_none()
-                && m.emission_texture.is_none()
-                && m.orm_texture.is_none()
-        });
+        && materials.iter().all(|m| m.constant().is_some());
     let mut world;
     let mut baker = if constant {
         let mut meshes: Vec<_> = materials
             .iter()
+            .map(|m| m.constant().unwrap())
             .map(|m| Mesh {
                 diffuse: m.diffuse.map(|v| v * (1. - m.metallic)),
                 emission: m.emissive_nits,
@@ -364,7 +360,7 @@ pub(super) fn generate(
         }
         SceneBaker::diffuse(&meshes, scene.settings.sky_color, recipe.samples)?
     } else {
-        world = BakeScene::new(transport.triangles, materials, textures)?;
+        world = BakeScene::from_surfaces(transport.triangles, materials, textures)?;
         let light = materials::sky(&scene, &store, &mut world)?;
         SceneBaker::new(&world, light, recipe.samples)?
     };
@@ -385,14 +381,7 @@ pub(super) fn generate(
     let modes = scene
         .primitives
         .iter()
-        .map(|p| {
-            Ok(store
-                .load(&p.material)?
-                .material()?
-                .parameters()?
-                .factors
-                .alpha_mode)
-        })
+        .map(|p| Ok(store.load(&p.material)?.material()?.coverage().mode))
         .collect::<Result<Vec<_>, Error>>()?;
     let mut pages = Vec::new();
     let mut receivers: Vec<(Receiver, Mesh)> = Vec::new();

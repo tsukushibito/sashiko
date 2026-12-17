@@ -31,6 +31,8 @@ pub struct Response {
     pub diffuse: Rgb,
     pub f0: Rgb,
     pub roughness: f32,
+    /// Substrate metal fraction for reduced metallic-roughness receivers.
+    pub metallic: f32,
     pub normal: Rgb,
     pub emission_nits: Rgb,
     pub ao: f32,
@@ -40,6 +42,12 @@ pub struct Response {
 /// Reference scratch sized once for one material template.
 pub struct Reference {
     template: MaterialTemplate,
+    scratch: ProjectionScratch,
+}
+
+/// Reusable per-worker storage for indirect transport across templates.
+#[derive(Default)]
+pub struct ProjectionScratch {
     texels: Vec<[f32; 4]>,
     samples: Vec<optics::Sample>,
 }
@@ -48,8 +56,10 @@ impl MaterialTemplate {
     pub fn reference(&self) -> Reference {
         Reference {
             template: self.clone(),
-            texels: vec![[0.; 4]; self.maps().len()],
-            samples: vec![Default::default(); self.operations().len()],
+            scratch: ProjectionScratch {
+                texels: vec![[0.; 4]; self.maps().len()],
+                samples: vec![Default::default(); self.operations().len()],
+            },
         }
     }
 }
@@ -103,18 +113,53 @@ impl Reference {
         if !self.template.same_program(instance.template()) {
             return reject("reference evaluator belongs to another template");
         }
-        let coverage = self.template.coverage();
+        self.scratch
+            .run::<true>(instance, uv, directions, |_, binding, coords| {
+                sample(binding, coords)
+            })
+    }
+}
+
+impl ProjectionScratch {
+    /// Normal-incidence projection used for diffuse transport and probe fitting.
+    /// Geometric normals belong to the ray intersection. Normal maps, the direct
+    /// BRDF and lighting directions are absent from this calculation.
+    pub fn project(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<Response>> {
+        self.run::<false>(instance, uv, Directions::default(), sample)
+    }
+
+    fn run<const DIRECT: bool>(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        directions: Directions,
+        mut sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<Response>> {
+        let template = instance.template();
+        self.texels.resize(template.maps().len(), [0.; 4]);
+        self.samples
+            .resize(template.operations().len(), Default::default());
+        let coverage = template.coverage();
         let mut read = |texels: &mut [[f32; 4]], start: usize, end: usize| -> Result<()> {
-            for (dst, binding) in texels[start..end]
+            for (i, (dst, binding)) in texels[start..end]
                 .iter_mut()
-                .zip(&self.template.maps()[start..end])
+                .zip(&template.maps()[start..end])
+                .enumerate()
             {
+                if !DIRECT && binding.kind == SampleKind::Normal {
+                    continue;
+                }
                 let transform = binding.texture.uv;
                 let coords = transform.apply(uv[usize::from(transform.set)]);
                 if !coords.into_iter().all(f32::is_finite) {
                     return reject("nonfinite UV");
                 }
-                *dst = sample(binding, coords);
+                *dst = sample(i + start, binding, coords);
                 if !dst.iter().copied().all(f32::is_finite) {
                     return reject("nonfinite texel");
                 }
@@ -132,17 +177,17 @@ impl Reference {
         {
             return Ok(None);
         }
-        read(&mut self.texels, coverage.maps, self.template.maps().len())?;
+        read(&mut self.texels, coverage.maps, template.maps().len())?;
         let p = Reader {
             texels: &self.texels,
             values: instance.values(),
         };
         let light = optics::Light::new(directions)?;
-        for (i, op) in self.template.operations().iter().enumerate() {
+        for (i, op) in template.operations().iter().enumerate() {
             self.samples[i] = match op {
-                Operation::Surface(base) => optics::Sample::base(&p, base, &light),
+                Operation::Surface(base) => optics::Sample::base::<DIRECT>(&p, base, &light),
                 Operation::Blend { a, b, weight } => {
-                    self.samples[*a].blend(self.samples[*b], p.scalar(*weight), &light)
+                    self.samples[*a].blend::<DIRECT>(self.samples[*b], p.scalar(*weight), &light)
                 }
                 Operation::Mix { a, b, weight } => {
                     self.samples[*a].mix(self.samples[*b], p.scalar(*weight))
@@ -152,17 +197,21 @@ impl Reference {
                     weight,
                     roughness,
                     normal,
-                } => self.samples[*base].coat(
+                } => self.samples[*base].coat::<DIRECT>(
                     p.scalar(*weight),
                     p.scalar(*roughness),
-                    p.normal(*normal),
+                    if DIRECT { p.normal(*normal) } else { Vec3::Z },
                     &light,
                 ),
                 Operation::Sheen {
                     base,
                     color,
                     roughness,
-                } => self.samples[*base].sheen(p.color(*color), p.scalar(*roughness), &light),
+                } => self.samples[*base].sheen::<DIRECT>(
+                    p.color(*color),
+                    p.scalar(*roughness),
+                    &light,
+                ),
             };
         }
         let s = self.samples.last().expect("compiled root");
@@ -172,6 +221,7 @@ impl Reference {
             f0: s.f0.to_array(),
             normal: s.normal.to_array(),
             roughness: s.roughness,
+            metallic: s.metallic,
             ao: s.ao,
             emission_nits: s.emission.to_array(),
             alpha: if coverage.mode == AlphaMode::Blend {

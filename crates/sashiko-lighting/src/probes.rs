@@ -634,6 +634,7 @@ mod tests {
             vec![crate::Triangle {
                 positions: [[-2., 0., -2.], [0., 0., 2.], [2., 0., -2.]],
                 uv: [[0.; 2]; 3],
+                uv1: [[0.; 2]; 3],
                 material: 0,
             }],
             vec![crate::Material::default()],
@@ -657,6 +658,7 @@ mod tests {
         let triangle = crate::Triangle {
             positions: [[-2., -2., -2.], [0., 0., 2.], [2., 2., -2.]],
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         };
         let normal = crate::unit(triangle.normal()).unwrap();
@@ -755,6 +757,7 @@ mod tests {
                 positions: [[-2., 0., -2.], [0., 0., 2.], [2., 0., -2.]],
                 material: 0,
                 uv: [[0.; 2]; 3],
+                uv1: [[0.; 2]; 3],
             }],
             vec![crate::Material {
                 diffuse: [0.; 3],

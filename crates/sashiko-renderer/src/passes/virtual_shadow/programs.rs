@@ -1,5 +1,6 @@
 //! Imported programs for paged directional shadows.
 use super::*;
+use crate::passes::pbr::{CoveragePrograms, PbrShaderAssets};
 use crate::shader_assets::{ShaderFormat, module, raster, verify};
 use sashiko_renderer_core::program::{
     D3D12InlineConstantBinding, D3D12RasterShaders, ManagedProgram, ManagedRasterProgram,
@@ -21,6 +22,7 @@ pub(super) struct CasterPrograms {
     pub cull_casters: ManagedProgram,
     pub caster_counts: ManagedProgram,
     pub caster: ManagedRasterProgram,
+    pub coverage: CoveragePrograms,
 }
 
 #[derive(Clone, Debug)]
@@ -36,6 +38,7 @@ pub struct VirtualShadowPrograms {
     pub(super) pack_table: ManagedProgram,
     pub(super) resolve: Option<ManagedProgram>,
     pub(super) camera_depth: ManagedRasterProgram,
+    pub(super) receivers: CoveragePrograms,
     pub(super) clear_tile: ManagedRasterProgram,
 }
 
@@ -58,6 +61,27 @@ fn import_kernel<E: From<ShaderImportError>>(
 }
 
 impl VirtualShadowPrograms {
+    /// Select only opacity and sidedness for depth, whole and meshlet draws.
+    pub fn with_materials(mut self, assets: &PbrShaderAssets) -> Result<Self, GraphError> {
+        self.receivers = CoveragePrograms::prepare(
+            assets,
+            camera_depth::camera_depth_layout(),
+            (Self::CAMERA, Self::MASK),
+        )?;
+        self.casters.coverage = CoveragePrograms::prepare(
+            assets,
+            caster::caster_layout::<{ cull::Layout::WHOLE.list }>(),
+            (Self::CASTER, Self::FRAGMENT),
+        )?;
+        if let Some((_, programs)) = self.meshlets.as_deref_mut() {
+            programs.coverage = CoveragePrograms::prepare(
+                assets,
+                caster::caster_layout::<{ cull::Layout::MESHLETS.list }>(),
+                (Self::MESHLET, Self::FRAGMENT),
+            )?;
+        }
+        Ok(self)
+    }
     pub(crate) fn has_meshlets(&self) -> bool {
         self.meshlets.is_some()
     }
@@ -203,6 +227,7 @@ impl VirtualShadowPrograms {
             pack_table,
             resolve,
             camera_depth,
+            receivers: Default::default(),
             clear_tile,
         })
     }
@@ -218,6 +243,7 @@ impl VirtualShadowPrograms {
                 count: ManagedProgram::from_trusted_descriptor(count_layout()),
                 assign: ManagedProgram::from_trusted_descriptor(assign_layout()),
                 casters: CasterPrograms {
+                    coverage: Default::default(),
                     layout: cull::Layout::WHOLE,
                     cull_casters: ManagedProgram::from_trusted_descriptor(cull::Layout::WHOLE.cull),
                     caster_counts: ManagedProgram::from_trusted_descriptor(
@@ -233,6 +259,7 @@ impl VirtualShadowPrograms {
                 resolve: Some(ManagedProgram::from_trusted_descriptor(
                     receiver::resolve_layout(),
                 )),
+                receivers: Default::default(),
                 camera_depth: ManagedRasterProgram::from_trusted_descriptor(
                     camera_depth::camera_depth_layout(),
                 ),
@@ -316,6 +343,7 @@ impl CasterPrograms {
             cull_casters,
             caster_counts,
             caster,
+            coverage: Default::default(),
         })
     }
 }

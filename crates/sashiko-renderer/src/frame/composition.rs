@@ -231,34 +231,39 @@ impl<'a> Frame<'a> {
         let (hdr, velocity) = if !self.film_capture
             && let (Some(h), Some(progs)) = (self.history.as_mut(), &self.programs.temporal)
         {
-            let (hdr, mv) = self.recording.with_geometry(input, |g, scene| {
-                let source = if let Some((mut film, program)) = film.take() {
-                    film.light_scale *= gain;
-                    film.shift_rays(h.motion_context().raster_shift);
-                    let image = g.image(output::exposure::FILM, g.image_desc(images.color)?)?;
-                    let view = g.image_view(images.color, 0, 0)?;
-                    output::film_composite(g, TONE_MAP, view, image, film, program)?;
-                    image
-                } else {
-                    images.color
-                };
-                h.record(
-                    progs,
-                    g,
-                    camera.camera,
-                    input.sun,
-                    images
-                        .depth
-                        .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
-                    (
-                        source,
-                        Some(crate::passes::temporal::MotionSources {
-                            geometry: scene,
-                            world: input.world,
-                        }),
-                    ),
-                )
-            })?;
+            let (hdr, mv) = self.recording.with_view_geometry(
+                Some(camera.id),
+                input,
+                |g, scene, pipeline| {
+                    let source = if let Some((mut film, program)) = film.take() {
+                        film.light_scale *= gain;
+                        film.shift_rays(h.motion_context().raster_shift);
+                        let image = g.image(output::exposure::FILM, g.image_desc(images.color)?)?;
+                        let view = g.image_view(images.color, 0, 0)?;
+                        output::film_composite(g, TONE_MAP, view, image, film, program)?;
+                        image
+                    } else {
+                        images.color
+                    };
+                    h.record(
+                        progs,
+                        g,
+                        camera.camera,
+                        input.sun,
+                        images
+                            .depth
+                            .ok_or_else(|| GraphError::invalid_input("missing temporal depth"))?,
+                        (
+                            source,
+                            Some(crate::passes::temporal::MotionSources {
+                                geometry: scene,
+                                pipeline,
+                                world: input.world,
+                            }),
+                        ),
+                    )
+                },
+            )?;
             (hdr, Some(mv))
         } else {
             (images.color, None)

@@ -597,6 +597,13 @@ impl StandardPipeline {
         Ok(())
     }
 
+    pub(crate) fn resolved_material(&self, handle: MaterialHandle) -> Option<GraphMaterial> {
+        self.cache
+            .get(&handle)?
+            .pbr
+            .map(|index| self.materials[index])
+    }
+
     fn resolve(
         &mut self,
         graph: &mut Graph,

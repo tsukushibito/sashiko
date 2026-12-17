@@ -283,7 +283,7 @@ impl Renderer {
         assets: SceneAssets<'a>,
         destination: FrameDestination,
         frames_in_flight: NonZeroUsize,
-        programs: &FramePrograms,
+        programs: &mut FramePrograms,
     ) -> PipelineResult<PreparedSetup<'a>> {
         if scene_extent.is_some_and(|extent| extent.contains(&0)) {
             return Err("3D render extent must be nonzero".into());
@@ -297,6 +297,9 @@ impl Renderer {
         config.extent = scene.extent;
         if let Some(shaders) = &programs.pbr {
             config.shader_assets = shaders.clone();
+        }
+        if let Some(temporal) = programs.temporal.as_mut() {
+            temporal.prepare_materials(&config.shader_assets)?;
         }
         if programs.froxel.is_some()
             && camera.camera.projection() == crate::pbr::Projection::Orthographic
@@ -533,7 +536,7 @@ impl Renderer {
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
-        let frame_programs = std::mem::take(&mut assets.frame_programs);
+        let mut frame_programs = std::mem::take(&mut assets.frame_programs);
         let destination = FrameDestination::Capture(programs);
         let mut plan = Self::prepare(
             camera,
@@ -542,7 +545,7 @@ impl Renderer {
             assets,
             destination.clone(),
             frames_in_flight,
-            &frame_programs,
+            &mut frame_programs,
         )?;
         let host = Self::prepare_host(&mut plan, configure)?;
         let working_set = Self::base_working_set(&plan)?;

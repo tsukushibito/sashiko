@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 
 /// Approved module list compiled into an application after offline shader review.
 #[derive(Clone, Copy)]
-pub struct ReviewedMaterials(&'static str);
-impl ReviewedMaterials {
+pub struct ReviewedMaterials<'a>(&'a str);
+impl ReviewedMaterials<'static> {
     /// # Safety
     /// Each SHA-256 must identify a module built by the matching version of
     /// the reviewed HLSL compiler for precisely the named key, projection,
@@ -24,11 +24,28 @@ impl ReviewedMaterials {
     }
 }
 
+impl<'a> ReviewedMaterials<'a> {
+    /// Check the complete inventory against an application-pinned digest.
+    ///
+    /// # Safety
+    /// The application must compile in the SHA-256 of an inventory reviewed
+    /// under the same contract as [Self::new]. A digest read from the runtime
+    /// package cannot authorize that package.
+    pub unsafe fn pinned(expected: &'static str, inventory: &'a str) -> Result<Self, GraphError> {
+        if format!("{:x}", Sha256::digest(inventory.as_bytes())) != expected {
+            return Err(GraphError::invalid_input(
+                "material inventory digest mismatch",
+            ));
+        }
+        Ok(Self(inventory))
+    }
+}
+
 type VariantKey = (ShaderKey, usize, usize, bool, bool);
 pub(super) struct Registry {
     templates: Vec<MaterialTemplate>,
     samplers: Vec<SamplerDescriptor>,
-    digests: HashMap<&'static str, [u8; 32]>,
+    digests: HashMap<Box<str>, [u8; 32]>,
     variants: Mutex<HashMap<VariantKey, ManagedRasterProgram>>,
 }
 
@@ -41,7 +58,7 @@ impl PbrShaderAssets {
     /// Multiple instances with the same code layout share all PSOs.
     pub fn with_materials(
         mut self,
-        approved: ReviewedMaterials,
+        approved: ReviewedMaterials<'_>,
         templates: &[MaterialTemplate],
     ) -> Result<Self, GraphError> {
         let library = self.library.as_ref().ok_or_else(|| {
@@ -75,7 +92,7 @@ impl PbrShaderAssets {
             for (i, byte) in digest.iter_mut().enumerate() {
                 *byte = u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
             }
-            if digests.insert(name, digest).is_some() {
+            if digests.insert(Box::<str>::from(name), digest).is_some() {
                 return Err(invalid());
             }
         }
@@ -118,8 +135,6 @@ impl PbrShaderAssets {
         t: &MaterialTemplate,
         base: ManagedRasterProgram,
     ) -> Result<ManagedRasterProgram, GraphError> {
-        let registry = self.compiled.as_ref().ok_or_else(invalid)?;
-        let library = self.library.as_ref().ok_or_else(invalid)?;
         let template = base.static_descriptor().ok_or_else(invalid)?;
         let stages = template.shaders.raster_assets().ok_or_else(invalid)?;
         let projection = if template.color_outputs.is_empty() {
@@ -129,6 +144,18 @@ impl PbrShaderAssets {
         } else {
             MaterialProjection::Surface
         };
+        self.specialize(t, template, stages, projection)
+    }
+
+    pub(super) fn specialize(
+        &self,
+        t: &MaterialTemplate,
+        template: &'static RasterProgramDescriptor<'static>,
+        stages: &sashiko_renderer_core::program::RasterStageAssets,
+        projection: MaterialProjection,
+    ) -> Result<ManagedRasterProgram, GraphError> {
+        let registry = self.compiled.as_ref().ok_or_else(invalid)?;
+        let library = self.library.as_ref().ok_or_else(invalid)?;
         let key = if projection != MaterialProjection::Surface {
             t.coverage_key()
         } else {
@@ -267,6 +294,11 @@ impl PbrShaderAssets {
         let desc = RasterProgramDescriptor {
             vertex_attributes: &attributes,
             vertex_stride: stride,
+            secondary_vertex_stride: if stages.vertex == "object_motion.vert" {
+                stride
+            } else {
+                template.secondary_vertex_stride
+            },
             bindings: &bindings,
             binding_bytes: &ranges,
             sampling_pairs: &pairs,
@@ -291,6 +323,20 @@ impl PbrShaderAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inventory_pin_covers_the_entire_review() {
+        let empty = "SASHIKO_MATERIAL_SHADERS_1\n";
+        const PIN: &str = "4ab2ac76fa39498da6e6bae1a5ab97ca01c8b5949911c99868f618c15bfc4917";
+        // SAFETY: The only approved input is an empty inventory with no modules.
+        unsafe {
+            assert!(ReviewedMaterials::pinned(PIN, empty).is_ok());
+            assert!(
+                ReviewedMaterials::pinned(PIN, &format!("{empty}vulkan materials/a forged\n"))
+                    .is_err()
+            );
+        }
+    }
+
     #[test]
     fn unsupported_target_and_corrupt_or_absent_modules_fail_closed() {
         let t = sashiko_material::MaterialGraph::from(sashiko_material::Material::metal())

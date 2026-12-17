@@ -6,10 +6,11 @@ use gltf::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashMap, HashSet},
     error::Error,
     fs,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::texture::{ImageRecipe, TexturePolicy};
@@ -25,7 +26,7 @@ struct Part {
     mesh: usize,
     primitive: usize,
     transform: Mat4,
-    material: material::SourceMaterial,
+    material: Arc<material::SourceMaterial>,
 }
 
 pub(crate) struct Source {
@@ -35,10 +36,42 @@ pub(crate) struct Source {
     parts: Vec<Part>,
 }
 
+// gltf-json's required-extension list is tied to its compiled-in features.
+// We parse additional extensions below. Keep full core validation, including
+// all checked indices, before following *any* document reference.
+fn parse(bytes: &[u8]) -> Result<gltf::Gltf> {
+    let file = gltf::Gltf::from_slice_without_validation(bytes)?;
+    let mut root = file.document.into_json();
+    for name in std::mem::take(&mut root.extensions_required) {
+        match name.as_str() {
+            "KHR_materials_emissive_strength"
+            | "KHR_materials_ior"
+            | "KHR_materials_specular"
+            | "KHR_materials_clearcoat"
+            | "KHR_materials_sheen"
+            | "KHR_texture_transform" => (),
+            _ => return Err(format!("unsupported required extension {name}").into()),
+        }
+    }
+    Ok(gltf::Gltf {
+        document: Document::from_json(root)?,
+        blob: file.blob,
+    })
+}
+
 impl Source {
     pub(crate) fn open(path: &Path, source_root: &Path, policy: &TexturePolicy) -> Result<Self> {
+        Self::with_materials(path, source_root, policy, &BTreeMap::new())
+    }
+
+    pub(crate) fn with_materials(
+        path: &Path,
+        source_root: &Path,
+        policy: &TexturePolicy,
+        overrides: &BTreeMap<usize, PathBuf>,
+    ) -> Result<Self> {
         let bytes = fs::read(path)?;
-        let gltf = gltf::Gltf::from_slice(&bytes)?;
+        let gltf = parse(&bytes)?;
         let document = gltf.document;
         let asset = &document.as_json().asset;
         if asset.version != "2.0" || asset.min_version.as_deref().is_some_and(|v| v != "2.0") {
@@ -47,12 +80,6 @@ impl Source {
                 asset.version, asset.min_version
             )
             .into());
-        }
-        if let Some(extension) = document
-            .extensions_required()
-            .find(|name| *name != "KHR_materials_emissive_strength")
-        {
-            return Err(format!("unsupported required extension {extension}").into());
         }
         if document.animations().next().is_some() || document.skins().next().is_some() {
             return Err("equipment requires a static, unskinned scene".into());
@@ -86,7 +113,29 @@ impl Source {
         }
 
         let model = path.canonicalize()?;
-        let parts = scene_parts(&document, policy, model.strip_prefix(source_root)?)?;
+        let mut authored = HashMap::new();
+        let mut loaded = HashMap::new();
+        let mut extra = Vec::new();
+        for (&index, path) in overrides {
+            if index >= document.materials().len() {
+                return Err(format!("no glTF material {index} to override").into());
+            }
+            let value = material::SourceMaterial::authored(
+                path,
+                policy,
+                document.images().len(),
+                &mut extra,
+                &mut loaded,
+            )
+            .map_err(|e| format!("material {index}, {}: {e}", path.display()))?;
+            authored.insert(Some(index), Arc::new(value));
+        }
+        let parts = scene_parts(
+            &document,
+            policy,
+            model.strip_prefix(source_root)?,
+            authored,
+        )?;
         let selected = selected_images(&parts);
         let mut images = Vec::new();
         for image in document.images() {
@@ -102,6 +151,7 @@ impl Source {
             };
             images.push(data);
         }
+        images.extend(extra);
         Ok(Self {
             document,
             buffers,
@@ -130,12 +180,18 @@ impl Source {
         for v in self.parts[i].transform.to_cols_array() {
             hash.update(v.to_le_bytes());
         }
+        hash.update(self.parts[i].material.geometry_key());
         geometry::hash_inputs(self.primitive(i), &self.buffers, &mut hash)?;
         Ok(hash.finalize().to_vec())
     }
 
     pub(crate) fn cook_mesh(&self, i: usize) -> Result<Vec<u8>> {
-        geometry::cook(self.primitive(i), &self.buffers, self.parts[i].transform)
+        geometry::cook(
+            self.primitive(i),
+            &self.buffers,
+            self.parts[i].transform,
+            &self.parts[i].material,
+        )
     }
 
     pub(crate) fn material_index(&self, i: usize) -> Option<usize> {
@@ -151,11 +207,17 @@ impl Source {
     }
 
     pub(crate) fn cook_local_mesh(&self, i: usize) -> Result<Vec<u8>> {
-        geometry::cook(self.primitive(i), &self.buffers, Mat4::IDENTITY)
+        geometry::cook(
+            self.primitive(i),
+            &self.buffers,
+            Mat4::IDENTITY,
+            &self.parts[i].material,
+        )
     }
 
     pub(crate) fn local_mesh_inputs(&self, i: usize) -> Result<Vec<u8>> {
         let mut hash = Sha256::new();
+        hash.update(self.parts[i].material.geometry_key());
         geometry::hash_inputs(self.primitive(i), &self.buffers, &mut hash)?;
         Ok(hash.finalize().to_vec())
     }
@@ -168,8 +230,8 @@ impl Source {
         self.parts[i].material.cook()
     }
 
-    pub(crate) fn images(&self, i: usize) -> [Option<(usize, ImageRecipe)>; 4] {
-        self.parts[i].material.images
+    pub(crate) fn images(&self, i: usize) -> &[(usize, ImageRecipe)] {
+        &self.parts[i].material.images
     }
 
     pub(crate) fn image_inputs(&self, i: usize) -> Result<&[u8]> {
@@ -184,7 +246,12 @@ impl Source {
     }
 }
 
-fn scene_parts(document: &Document, policy: &TexturePolicy, model: &Path) -> Result<Vec<Part>> {
+fn scene_parts(
+    document: &Document,
+    policy: &TexturePolicy,
+    model: &Path,
+    mut materials: HashMap<Option<usize>, Arc<material::SourceMaterial>>,
+) -> Result<Vec<Part>> {
     let scene = document
         .default_scene()
         .or_else(|| document.scenes().next())
@@ -217,7 +284,7 @@ fn scene_parts(document: &Document, policy: &TexturePolicy, model: &Path) -> Res
                         Semantic::Positions
                             | Semantic::Normals
                             | Semantic::Tangents
-                            | Semantic::TexCoords(0)
+                            | Semantic::TexCoords(0 | 1)
                     ) {
                         return Err(format!(
                             "mesh {} unsupported attribute {semantic:?}",
@@ -226,7 +293,20 @@ fn scene_parts(document: &Document, policy: &TexturePolicy, model: &Path) -> Res
                         .into());
                     }
                 }
-                let material = material::SourceMaterial::read(primitive.material(), policy, model)?;
+                // A named glTF material has one graph for the whole document.
+                // Vertex requirements still apply separately to each primitive.
+                let material = match materials.entry(primitive.material().index()) {
+                    std::collections::hash_map::Entry::Occupied(e) => Arc::clone(e.get()),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        Arc::clone(e.insert(Arc::new(material::SourceMaterial::read(
+                            document,
+                            primitive.material(),
+                            policy,
+                            model,
+                        )?)))
+                    }
+                };
+                material.check_uvs(&primitive)?;
                 parts.push(Part {
                     mesh: mesh.index(),
                     primitive: primitive.index(),
@@ -247,7 +327,7 @@ fn scene_parts(document: &Document, policy: &TexturePolicy, model: &Path) -> Res
 fn selected_images(parts: &[Part]) -> HashSet<usize> {
     parts
         .iter()
-        .flat_map(|p| p.material.images.iter().flatten().map(|(i, _)| *i))
+        .flat_map(|p| p.material.images.iter().map(|(i, _)| *i))
         .collect()
 }
 
@@ -268,7 +348,7 @@ pub(super) fn external_uses(
     policy: &TexturePolicy,
     model: &Path,
 ) -> Result<Vec<(PathBuf, ExternalUse)>> {
-    let document = gltf::Gltf::from_slice(bytes)?.document;
+    let document = parse(bytes)?.document;
     let mut uses = Vec::new();
     for buffer in document.buffers() {
         if let gltf::buffer::Source::Uri(uri) = buffer.source() {
@@ -276,11 +356,12 @@ pub(super) fn external_uses(
         }
     }
     let images: Vec<_> = document.images().collect();
-    for (primitive, part) in scene_parts(&document, policy, model)?.iter().enumerate() {
-        for (slot, selection) in part.material.images.iter().enumerate() {
-            if let Some((index, role)) = selection
-                && let gltf::image::Source::Uri { uri, .. } = images[*index].source()
-            {
+    for (primitive, part) in scene_parts(&document, policy, model, HashMap::new())?
+        .iter()
+        .enumerate()
+    {
+        for (slot, (index, role)) in part.material.images.iter().enumerate() {
+            if let gltf::image::Source::Uri { uri, .. } = images[*index].source() {
                 uses.push((
                     decode_uri(uri)?,
                     ExternalUse::Image {
@@ -380,8 +461,16 @@ mod tests {
         }
 
         let material = MaterialBlob::decode(&source.cook_material(0)?)?;
-        assert_eq!(source.images(0)[0], source.images(0)[3]);
-        assert_ne!(material.samplers[0], material.samplers[3]);
+        let stock =
+            sashiko_renderer::material::StandardProjection::new(material.template()).unwrap();
+        assert_eq!(
+            source.images(0)[stock.slots.base_color.unwrap()],
+            source.images(0)[stock.slots.emissive.unwrap()]
+        );
+        assert_ne!(
+            stock.params.samplers.base_color,
+            stock.params.samplers.emissive
+        );
         let initial_key = source.mesh_inputs(0)?;
         source.parts[0].transform = Mat4::from_scale(glam::vec3(-2., 3., 1.5));
         assert_ne!(source.mesh_inputs(0)?, initial_key);

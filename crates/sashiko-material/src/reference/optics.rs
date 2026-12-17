@@ -38,6 +38,7 @@ pub(super) struct Sample {
     pub f0: Vec3,
     pub normal: Vec3,
     pub roughness: f32,
+    pub metallic: f32,
     pub emission: Vec3,
     pub ao: f32,
     f90: Vec3,
@@ -60,14 +61,14 @@ fn lerp(a: f32, b: f32, w: f32) -> f32 {
 }
 
 impl Sample {
-    pub fn base(p: &Reader<'_>, b: &Substrate, l: &Light) -> Self {
+    pub fn base<const DIRECT: bool>(p: &Reader<'_>, b: &Substrate, l: &Light) -> Self {
         let mut albedo = p.color(b.base_color);
-        let mut normal = p.normal(b.normal);
+        let mut normal = if DIRECT { p.normal(b.normal) } else { Vec3::Z };
         let weight = p.scalar(b.detail_weight);
         if let Some(detail) = b.detail_color {
             albedo *= Vec3::ONE.lerp(p.color(detail), weight);
         }
-        if b.detail_normal.is_some() {
+        if DIRECT && b.detail_normal.is_some() {
             let d = Vec3::Z.lerp(p.normal(b.detail_normal), weight);
             // Whiteout blending preserves the base when detail is flat.
             normal = Vec3::new(normal.x + d.x, normal.y + d.y, normal.z * d.z).normalize_or(normal);
@@ -80,6 +81,7 @@ impl Sample {
         let roughness = p.scalar(b.roughness);
         let mut out = Self {
             diffuse: albedo * (1. - metal),
+            metallic: metal,
             f0: dielectric.lerp(albedo, metal),
             f90: Vec3::splat(lerp(spec, 1., metal)),
             roughness,
@@ -90,7 +92,9 @@ impl Sample {
             emission: p.color(b.emission_nits),
             ..Default::default()
         };
-        out.illuminate(l);
+        if DIRECT {
+            out.illuminate(l);
+        }
         out
     }
     fn illuminate(&mut self, l: &Light) {
@@ -109,6 +113,7 @@ impl Sample {
         Self {
             direct: self.direct.lerp(b.direct, w),
             diffuse: self.diffuse.lerp(b.diffuse, w),
+            metallic: lerp(self.metallic, b.metallic, w),
             f0: self.f0.lerp(b.f0, w),
             f90: self.f90.lerp(b.f90, w),
             normal: self.normal.lerp(b.normal, w).normalize_or(Vec3::Z),
@@ -119,16 +124,20 @@ impl Sample {
             ao: lerp(self.ao, b.ao, w),
         }
     }
-    pub fn blend(self, b: Self, w: f32, l: &Light) -> Self {
+    pub fn blend<const DIRECT: bool>(self, b: Self, w: f32, l: &Light) -> Self {
         let mut out = self.mix(b, w);
-        out.illuminate(l);
+        if DIRECT {
+            out.illuminate(l);
+        }
         out
     }
-    pub fn coat(mut self, w: f32, r: f32, n: Vec3, l: &Light) -> Self {
+    pub fn coat<const DIRECT: bool>(mut self, w: f32, r: f32, n: Vec3, l: &Light) -> Self {
         let [nl, nv, nh, vh] = l.geometry(n);
-        let attenuation = lerp(1., (1. - fresnel(nl)) * (1. - fresnel(nv)), w);
-        self.direct =
-            self.direct * attenuation + Vec3::splat(nl * w * fresnel(vh) * ggx(nl, nv, nh, r));
+        if DIRECT {
+            let attenuation = lerp(1., (1. - fresnel(nl)) * (1. - fresnel(nv)), w);
+            self.direct =
+                self.direct * attenuation + Vec3::splat(nl * w * fresnel(vh) * ggx(nl, nv, nh, r));
+        }
         self.emission *= 1. - w * fresnel(nv);
         // Normal-incidence energy and roughness moment for probe projection.
         let top = w * 0.04;
@@ -141,15 +150,17 @@ impl Sample {
         self.diffuse *= bottom;
         self
     }
-    pub fn sheen(mut self, color: Vec3, r: f32, l: &Light) -> Self {
-        let [nl, nv, nh, _] = l.geometry(self.normal);
-        let inv = 1. / (r * r).max(0.001);
-        let distribution = (2. + inv) * (1. - nh * nh).max(0.).powf(0.5 * inv) / (2. * PI);
-        let visibility = 0.25 / (nl + nv - nl * nv).max(1e-6);
+    pub fn sheen<const DIRECT: bool>(mut self, color: Vec3, r: f32, l: &Light) -> Self {
         let strength = color.max_element();
-        // Conservative grazing attenuation shared by both directions.
-        let attenuation = 1. - strength * (0.25 + 0.75 * (1. - nl.min(nv)).powi(2));
-        self.direct = self.direct * attenuation + color * (nl * distribution * visibility);
+        if DIRECT {
+            let [nl, nv, nh, _] = l.geometry(self.normal);
+            let inv = 1. / (r * r).max(0.001);
+            let distribution = (2. + inv) * (1. - nh * nh).max(0.).powf(0.5 * inv) / (2. * PI);
+            let visibility = 0.25 / (nl + nv - nl * nv).max(1e-6);
+            // Conservative grazing attenuation shared by both directions.
+            let attenuation = 1. - strength * (0.25 + 0.75 * (1. - nl.min(nv)).powi(2));
+            self.direct = self.direct * attenuation + color * (nl * distribution * visibility);
+        }
         self.diffuse *= 1. - 0.25 * strength;
         self.f0 = self.f0.lerp(color, 0.04 * strength);
         self.roughness = lerp(self.roughness, r, 0.25 * strength);

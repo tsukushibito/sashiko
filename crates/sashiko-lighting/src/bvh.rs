@@ -79,6 +79,7 @@ pub(crate) struct Hit {
     pub backface: bool,
     pub normal: Vec3,
     pub diffuse: Vec3,
+    pub ao: f32,
     pub emission: Vec3,
 }
 impl BakeScene {
@@ -97,21 +98,15 @@ impl BakeScene {
     }
 
     pub(crate) fn trace(&self, o: Vec3, d: Vec3, limit: f32) -> Option<Hit> {
-        self.trace_mapped(o, d, limit, |hit, _, _, _, _| hit)
+        self.trace_mapped(o, d, limit, |hit, _, _| hit)
     }
 
     pub(crate) fn trace_probe_surface(&self, o: Vec3, d: Vec3, limit: f32) -> Option<(Hit, usize)> {
-        self.trace_mapped(o, d, limit, |hit, material, _, _, _| (hit, material))
+        self.trace_mapped(o, d, limit, |hit, material, _| (hit, material))
     }
 
     pub(crate) fn trace_reflection_surface(&self, o: Vec3, d: Vec3) -> Option<(Hit, Vec3, f32)> {
-        self.trace_mapped(o, d, f32::INFINITY, |hit, _, m, tex, orm| {
-            let metallic = m.metallic * orm[2].min(1.);
-            let f0 = std::array::from_fn(|i| {
-                0.04 * (1. - metallic) + metallic * m.diffuse[i] * tex[i].min(1.)
-            });
-            (hit, f0, m.roughness * orm[1].min(1.))
-        })
+        self.trace_mapped(o, d, f32::INFINITY, |hit, _, s| (hit, s.f0, s.roughness))
     }
 
     fn trace_mapped<T>(
@@ -119,7 +114,7 @@ impl BakeScene {
         o: Vec3,
         d: Vec3,
         mut limit: f32,
-        project: impl Fn(Hit, usize, &crate::Material, [f32; 4], [f32; 4]) -> T,
+        project: impl Fn(Hit, usize, sashiko_renderer::material::graph::Response) -> T,
     ) -> Option<T> {
         let mut hit = None;
         let mut index = 0;
@@ -146,22 +141,15 @@ impl BakeScene {
                 if !(u >= 0. && v >= 0. && u + v <= 1. && dist > 0. && dist < limit) {
                     continue;
                 }
-                let m = self.materials[t.material];
-                let uv = std::array::from_fn(|i| {
-                    t.uv[0][i] * (1. - u - v) + t.uv[1][i] * u + t.uv[2][i] * v
+                let m = &self.materials[t.material];
+                let uv = [t.uv, t.uv1].map(|coords| {
+                    std::array::from_fn(|i| {
+                        coords[0][i] * (1. - u - v) + coords[1][i] * u + coords[2][i] * v
+                    })
                 });
-                let sample = |id: Option<usize>, sampler| {
-                    id.map_or([1.; 4], |i| self.textures[i].sample(uv, sampler))
-                };
-                let tex = sample(m.base_texture, m.samplers.base_color);
-                if m.alpha_cutoff
-                    .is_some_and(|cutoff| m.opacity * tex[3] < cutoff)
-                {
+                let Some(surface) = m.evaluate(uv, &self.textures) else {
                     continue;
-                }
-                let orm = sample(m.orm_texture, m.samplers.orm);
-                let dielectric = 1. - m.metallic * orm[2].min(1.);
-                let emitted = sample(m.emission_texture, m.samplers.emissive);
+                };
                 let n = t.normal();
                 let scale = det.signum() / dot(n, n).sqrt();
                 hit = Some(project(
@@ -169,15 +157,12 @@ impl BakeScene {
                         distance: dist,
                         backface: det < 0.,
                         normal: n.map(|x| x * scale),
-                        diffuse: std::array::from_fn(|i| {
-                            m.diffuse[i] * tex[i].min(1.) * dielectric
-                        }),
-                        emission: std::array::from_fn(|i| m.emissive_nits[i] * emitted[i]),
+                        diffuse: surface.diffuse,
+                        emission: surface.emission_nits,
+                        ao: surface.ao,
                     },
                     t.material,
-                    &m,
-                    tex,
-                    orm,
+                    surface,
                 ));
                 limit = dist;
             }
@@ -201,6 +186,7 @@ mod tests {
                 vec![Triangle {
                     positions,
                     uv: [[0.; 2]; 3],
+                    uv1: [[0.; 2]; 3],
                     material: 0,
                 }],
                 vec![Material::default()],

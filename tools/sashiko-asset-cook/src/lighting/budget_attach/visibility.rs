@@ -140,6 +140,7 @@ mod tests {
         let triangles = [[0, 1, 2], [0, 2, 3]].map(|tri| Triangle {
             positions: tri.map(|i| roof[i]),
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         });
         let scene = BakeScene::new(triangles.to_vec(), vec![Material::default()], vec![]).unwrap();

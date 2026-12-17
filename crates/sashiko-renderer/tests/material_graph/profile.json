@@ -6,6 +6,9 @@
         "d3d12"
       ],
       "settings": {
+        "temporal": { "object_motion": true },
+        "virtual_shadows": true,
+        "virtual_shadow_meshlets": true,
         "geometry": [
           {
             "techniques": [

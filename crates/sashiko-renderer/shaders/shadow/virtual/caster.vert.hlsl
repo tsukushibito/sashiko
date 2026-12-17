@@ -13,9 +13,16 @@ struct Placement {
 ConstantBuffer<Placement> placement : register(b7);
 
 struct Vertex {
+#ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(0) float2 uv : TEXCOORD0;
+#endif
     BISTRO_LOCATION(1) nointerpolation uint tile : TEXCOORD1;
+#ifndef SASHIKO_NO_PARITY
     BISTRO_LOCATION(2) nointerpolation uint mirrored : TEXCOORD2;
+#endif
+#ifdef SASHIKO_UV1
+    BISTRO_LOCATION(3) float2 uv1 : TEXCOORD3;
+#endif
     float4 clip : SV_Position;
 #if !defined(__spirv__) || defined(VSM_CLIP_TILE)
     float4 tile_planes : SV_ClipDistance0;
@@ -26,11 +33,24 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
 #ifdef VSM_MESHLETS
             uint vertex : SV_VertexID,
 #endif
-            BISTRO_LOCATION(3) float2 uv : TEXCOORD3, uint instance : SV_InstanceID) {
+#ifndef SASHIKO_NO_UV0
+            BISTRO_LOCATION(3) float2 uv : TEXCOORD3,
+#endif
+#ifdef SASHIKO_UV1
+            BISTRO_LOCATION(5) float2 uv1 : TEXCOORD5,
+#endif
+            uint instance : SV_InstanceID) {
     Vertex v;
+#ifndef SASHIKO_NO_UV0
     v.uv = atlas_uv(uv, placement.mirrored >> 1u);
+#endif
+#ifdef SASHIKO_UV1
+    v.uv1 = uv1;
+#endif
     v.tile = 0;
+#ifndef SASHIKO_NO_PARITY
     v.mirrored = placement.mirrored & 1u;
+#endif
 #if !defined(__spirv__) || defined(VSM_CLIP_TILE)
     v.tile_planes = -1.0;
 #endif

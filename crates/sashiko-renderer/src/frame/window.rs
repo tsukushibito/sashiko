@@ -255,7 +255,7 @@ impl WindowRenderer {
                 .ok_or("quality capture requires temporal reconstruction")?
                 .enable_capture(format)?;
         }
-        let frame_programs = std::mem::take(&mut assets.frame_programs);
+        let mut frame_programs = std::mem::take(&mut assets.frame_programs);
         config.display.get_or_insert_with(Default::default);
         let WindowRendererConfig {
             frames_in_flight,
@@ -279,7 +279,7 @@ impl WindowRenderer {
             assets,
             destination.clone(),
             frames_in_flight,
-            &frame_programs,
+            &mut frame_programs,
         )?;
         let host = Renderer::prepare_host(&mut plan, configure)?;
         plan.fit_backend(&mut backend)?;

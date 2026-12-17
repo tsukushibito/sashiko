@@ -121,13 +121,36 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 例えば、制作側は同じ画像の sRGB 用途と法線用途を区別して mip と圧縮形式を生成する。ロード側は対応形式を実機で確認して候補を選択する。必要なテクスチャ形式を扱えない場合は、宣言済みの代替か、対象 ID と理由を伴う失敗を返す。シェーダーも対象別バイナリと binding ABI を用意する。配布ハッシュはバイトの同一性を検証するために使い、プログラムのアクセス範囲などは既存の[外部シェーダー契約](implementation-policy.md#external-shader-assets)に従う。
 
-装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。標準 Renderer 向けの cooker とゲームは `renderer` feature を指定する。`MeshVertex` の位置・法線・接線・UV は既存の RMESH001 の順序で保存する。`MaterialSlot` はベースカラー、法線、ORM、発光の順序と色空間を定める。RMATL001 の読み書きは Renderer の `MaterialFactors` で統一し、ゲームには型付きの材質とサンプラーを渡す。
+装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。標準 Renderer 向けの cooker とゲームは `renderer` feature を指定する。カタログとシーンは版 2。旧形式を使うパッケージは原本から再クックする。
+
+| オブジェクト | データ |
+| --- | --- |
+| `RMESH001` | 位置、法線、接線、UV0 の順に 48 B |
+| `RMESH002` | 同じ属性に UV1 を続けた 56 B。第 2 ストリームのライトマップ座標とは独立 |
+| `RMATL002` | [型付きグラフ](materials.md)。`MaterialBlob::decode` が構造を検証し、使用するマップと演算を確定する |
+
+`Primitive.images` と高精細版の画像列は `MaterialTemplate::maps()` と同じ順序で必要な参照だけを持つ。
+同じ画像の異なる UV やサンプラーは独立した参照になる。画像の内容が同じ場合はオブジェクトストアで共有する。
+`MaterialSlot` は画像の変換方針や固定機能での用途を表す。
+通常の PBR と等価な場合は `StandardProjection` が既存の標準プログラムを選ぶ。
+それ以外は [シーンのシェーダーをクック](../development/shaders.md#合成材質をコンパイルする)する。
 
 カタログを開くときは `Catalog::decode` が SHA-256、形式版、装備 ID の一意性、装備ごとの primitive の存在を確認する。ランタイムは検査済みの世代を保持する。プレビュー用のスナップショットが不正な世代を指すときは再構築し、直前の世代への復帰時にもそのカタログを検査する。GC は保護対象のカタログをすべて検査してから参照をたどる。読み取れない保護対象が一つでもあれば成果物を削除する前に終了する。
 
-glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省略時は glTF の UV を MikkTSpace に渡し、得た各コーナーの w を反転して glTF の法線マップの +Y に合わせる。ノード変換をメッシュへ焼く場合はその後で負の行列式を反映する。実行時の従接線は `cross(N, T) * w`。既存の glTF パッケージは元データから再クックする。変換キャッシュとプレビューのキーはクッカー実行ファイルのハッシュを含む。[実形状・明示接線・鏡像UVによる検証](../verification/scenes.md#namaqualand-tangents)
+glTF の明示 `TANGENT` は xyz と w を入力どおりに解釈する。省略時は最初に使う法線マップの UV セット（なければ UV0）を MikkTSpace に渡し、得た各コーナーの w を反転して glTF の法線マップの +Y に合わせる。ノード変換をメッシュへ焼く場合はその後で負の行列式を反映する。実行時の従接線は `cross(N, T) * w`。既存の glTF パッケージは元データから再クックする。変換キャッシュとプレビューのキーはクッカー実行ファイルのハッシュを含む。[実形状・明示接線・鏡像UVによる検証](../verification/scenes.md#namaqualand-tangents)
 
 ### glTF材質テクスチャのクック設定
+
+ベースカラー、金属度・粗さ、法線、発光、オクルージョンに加え、
+`KHR_texture_transform` と `KHR_materials_emissive_strength`、`ior`、`specular`、
+`clearcoat`、`sheen` の各材質拡張を読み取る。AO は単独でも ORM の R でもよく、
+G は粗さ、B は金属度。結合の条件はグラフの画像、サンプラー、UV と変換、サンプルの解釈が一致すること。
+同じ glTF 材質を参照する配置間ではコンパイル結果を共有し、必要な頂点属性をプリミティブごとに確認する。
+
+シーンのレシピに `"material_overrides": {"0": "paint.material.json"}` を追加すると、
+glTF の材質番号 0 を[合成材質](materials.md)で置き換えられる。ファイル名はレシピからの相対パス。
+グラフ内の画像名は材質ファイルを置いたディレクトリ以下のファイルを指定する。
+[入力例とエラー条件](../../tools/sashiko-asset-cook/tests/materials.rs)も参照。
 
 PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG は不透明な RGBA に展開してから用途ごとの mip と圧縮形式を選ぶ。表面ライトマップの UV は材質 UV と独立しており、アトラス内で f32 に丸めた結果、面積を失った三角形には専用セルを割り当て直す。[Bistro と Sponza の被覆と画像](../verification/scenes.md#standard-daylight)
 

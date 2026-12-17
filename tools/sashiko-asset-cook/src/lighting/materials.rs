@@ -1,24 +1,25 @@
 use crate::Error;
 use sashiko_asset::{BlobRef, ImageBlobFormat, ObjectStore, scene::ScenePackage};
-use sashiko_lighting::{Material, Texture};
-use sashiko_renderer::material::AlphaMode;
+use sashiko_lighting::{BakeMaterial, Texture};
+use sashiko_renderer::material::graph::SampleKind;
 use std::collections::HashMap;
 
-pub(super) fn materials(
+pub(crate) fn materials(
     scene: &ScenePackage,
     store: &ObjectStore,
-) -> Result<(Vec<Material>, Vec<Texture>), Error> {
+) -> Result<(Vec<BakeMaterial>, Vec<Texture>), Error> {
     let mut decoded = HashMap::new();
     let mut textures = Vec::new();
-    let mut image = |reference: Option<BlobRef>| -> Result<Option<usize>, Error> {
-        let Some(reference) = reference else {
+    let mut image = |reference: BlobRef, kind: SampleKind| -> Result<Option<usize>, Error> {
+        if kind == SampleKind::Normal {
             return Ok(None);
-        };
-        if let Some(index) = decoded.get(&reference) {
+        }
+        if let Some(index) = decoded.get(&(reference, kind as u8)) {
             return Ok(Some(*index));
         }
         let bytes = store.load(&reference)?;
         let img = bytes.image()?;
+        img.map_desc(kind)?;
         let (mut w, mut h, mut offset) = (img.width, img.height, 0);
         for _ in 1..img.mip_levels {
             if w.max(h) <= 256 {
@@ -65,25 +66,23 @@ pub(super) fn materials(
             .collect();
         textures.push(Texture::new(w as usize, h as usize, pixels)?);
         let index = textures.len() - 1;
-        decoded.insert(reference, index);
+        decoded.insert((reference, kind as u8), index);
         Ok(Some(index))
     };
     let mut materials = Vec::with_capacity(scene.primitives.len());
     for p in &scene.primitives {
-        let mat = store.load(&p.material)?.material()?.parameters()?;
-        let f = mat.factors;
-        materials.push(Material {
-            diffuse: f.base_color[..3].try_into()?,
-            opacity: f.base_color[3],
-            metallic: f.metallic,
-            roughness: f.roughness,
-            emissive_nits: f.emissive_nits,
-            samplers: mat.samplers,
-            base_texture: image(p.images[0])?,
-            orm_texture: image(p.images[2])?,
-            emission_texture: image(p.images[3])?,
-            alpha_cutoff: (f.alpha_mode == AlphaMode::Mask).then_some(f.alpha_cutoff),
-        });
+        let bytes = store.load(&p.material)?;
+        let t = bytes.material()?;
+        if t.maps().len() != p.images.len() {
+            return Err("bake material map count differs from template".into());
+        }
+        let images = t
+            .maps()
+            .iter()
+            .zip(&p.images)
+            .map(|(map, &id)| image(id, map.kind))
+            .collect::<Result<_, _>>()?;
+        materials.push(BakeMaterial::from_template(t, images)?);
     }
     Ok((materials, textures))
 }

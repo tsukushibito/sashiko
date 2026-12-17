@@ -70,7 +70,7 @@ impl Preview {
         let generation =
             Generation::open_id(root, self.data["generation"].as_str().unwrap().parse()?)?;
         let equipment = generation.equipment(&AssetId::from_u128(1))?;
-        let paint = equipment.primitives[0].images[3].unwrap();
+        let paint = equipment.primitives[0].images[0];
         Ok(ObjectStore::new(root)
             .load(&paint)?
             .image()?
@@ -108,7 +108,7 @@ fn repair_restores_only_corrupt_bytes_while_both_generations_are_leased() -> Res
     let root = Path::new(first.data["root"].as_str().unwrap());
     let id = first.data["generation"].as_str().unwrap();
     let generation = Generation::open_id(root, id.parse()?)?;
-    let image = generation.equipment(&AssetId::from_u128(1))?.primitives[0].images[3].unwrap();
+    let image = generation.equipment(&AssetId::from_u128(1))?.primitives[0].images[0];
     let path = root.join("objects").join(image.hash.to_string());
     let mut damaged = fs::read(&path)?;
     damaged[0] ^= 1;

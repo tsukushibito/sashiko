@@ -211,6 +211,7 @@ impl<T> Input<T> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[repr(u32)]
 pub enum NormalEncoding {
     #[default]
     Xyz,

@@ -42,7 +42,7 @@ pub(super) fn products(
     if settings.reflection_probes.is_none() {
         let material_inputs: Vec<_> = scene.primitives[..input.primitive_count]
             .iter()
-            .map(|p| (p.material, p.images[0], p.images[2], p.images[3]))
+            .map(|p| (p.material, &p.images))
             .collect();
         let key = Digest::of(&serde_json::to_vec(&(
             "joint-probes-surface-coverage-v2",

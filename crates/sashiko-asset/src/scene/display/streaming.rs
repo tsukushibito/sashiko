@@ -1,6 +1,6 @@
 use super::{DisplayScene, PerspectiveView, load::mesh_data};
 use crate::{
-    ImageBlob, MaterialSlot, ObjectStore,
+    ImageBlob, ObjectStore,
     scene::{SceneStreaming, StreamDetail},
 };
 use glam::Vec3;
@@ -11,7 +11,10 @@ use sashiko_renderer::{
         program::SamplerDescriptor,
         runtime::{FrameId, ManagedImage, TextureUpload},
     },
-    material::{MaterialHandle, MaterialTextures, PbrParams},
+    material::{
+        ArgumentLayout, MaterialHandle, MaterialProjection, MaterialTexture, PbrMaterial,
+        StandardProjection, graph::MaterialTemplate,
+    },
     mesh::{MeshData, MeshHandle},
     pbr::Bounds,
     pipeline::{AssetCandidate, AssetPreparation, RetireAssets, SceneAssets, UploadBudget},
@@ -59,7 +62,8 @@ pub(super) struct Group {
     weight: f32,
     wanted: bool,
     geometry_cost: u64,
-    textures: [Option<usize>; 4],
+    textures: Vec<Option<usize>>,
+    template: MaterialTemplate,
     owns_mesh: bool,
     retry: Option<Instant>,
 }
@@ -90,14 +94,14 @@ impl Group {
 struct Resident {
     pair: Pair,
     buffers: Vec<BufferDesc>,
-    _images: [Option<Arc<ManagedImage>>; 4],
+    _images: Vec<Option<Arc<ManagedImage>>>,
 }
 struct Decoded {
     mesh: Option<MeshData>,
     buffers: Vec<BufferDesc>,
-    maps: [Option<ImageBlob>; 4],
+    maps: Vec<Option<(ImageBlob, ImageDesc)>>,
     reserved: bool,
-    uploaded: [Option<Arc<ManagedImage>>; 4],
+    uploaded: Vec<Option<Arc<ManagedImage>>>,
     pending: Option<FrameId>,
     upload: Option<TextureUpload>,
 }
@@ -113,7 +117,7 @@ struct SharedTexture {
 }
 pub(super) struct Stream {
     // Immutable fallback materials used to create streamed revisions.
-    materials: HashMap<MaterialHandle, PbrParams>,
+    materials: HashMap<MaterialHandle, Vec<MaterialTexture>>,
     textures: Vec<SharedTexture>,
     groups: Vec<Group>,
     order: Vec<usize>,
@@ -150,13 +154,17 @@ pub(super) fn retryable(err: &sashiko_renderer::AssetPrepareError) -> bool {
 fn decode(
     store: &ObjectStore,
     detail: &StreamDetail,
-    changed: [bool; 4],
+    changed: Vec<bool>,
+    template: &MaterialTemplate,
     owns_mesh: bool,
-    uploaded: [Option<Arc<ManagedImage>>; 4],
+    uploaded: Vec<Option<Arc<ManagedImage>>>,
 ) -> PipelineResult<Decoded> {
     let (mesh, buffers) = if owns_mesh {
         let src = store.load(&detail.mesh)?;
         let blob = src.mesh()?;
+        if blob.vertices[0].uv1.is_some() != template.uses_uv1() {
+            return Err("detail mesh UV layout differs from material".into());
+        }
         let actual = blob.local_bounds()?;
         if (0..3).any(|axis| {
             actual.min()[axis] < detail.bounds[0][axis]
@@ -168,7 +176,11 @@ fn decode(
         let mut buffers = vec![
             BufferDesc {
                 size: blob.vertices.len() as u64
-                    * u64::from(sashiko_renderer::pbr::PbrVertex::STRIDE),
+                    * u64::from(if template.uses_uv1() {
+                        sashiko_renderer::pbr::PbrVertex::UV1_STRIDE
+                    } else {
+                        sashiko_renderer::pbr::PbrVertex::STRIDE
+                    }),
             },
             BufferDesc {
                 size: blob.indices.len() as u64 * 4,
@@ -182,18 +194,16 @@ fn decode(
     } else {
         (None, Vec::new())
     };
-    let mut maps = std::array::from_fn(|_| None);
-    for slot in MaterialSlot::ALL {
-        let i = slot.index();
-        if uploaded[i].is_none()
-            && changed[i]
-            && let Some(reference) = detail.images[i]
-        {
+    let mut maps = Vec::with_capacity(detail.images.len());
+    for (i, &reference) in detail.images.iter().enumerate() {
+        maps.push(if uploaded[i].is_none() && changed[i] {
             let owner = store.load(&reference)?;
             let image = owner.image()?;
-            image.texture_desc(slot)?;
-            maps[i] = Some(image.clone());
-        }
+            let desc = image.map_desc(template.maps()[i].kind)?;
+            Some((image.clone(), desc))
+        } else {
+            None
+        });
     }
     Ok(Decoded {
         mesh,
@@ -210,12 +220,19 @@ impl Stream {
     pub(super) fn new(
         config: SceneStreaming,
         primitives: &[crate::Primitive],
+        store: &ObjectStore,
     ) -> PipelineResult<Self> {
         let mut groups = Vec::with_capacity(config.details.len());
         let mut texture_ids = HashMap::new();
         let mut textures = Vec::new();
         for detail in config.details {
             let base = &primitives[detail.primitive];
+            let template = store.load(&base.material)?.material()?.clone();
+            if base.images.len() != template.maps().len()
+                || detail.images.len() != base.images.len()
+            {
+                return Err("stream detail image count differs from material".into());
+            }
             let owns_mesh = base.mesh != detail.mesh;
             let geometry = if owns_mesh {
                 detail
@@ -226,29 +243,44 @@ impl Stream {
             } else {
                 0
             };
+            let args = if StandardProjection::new(&template).is_some() {
+                64
+            } else {
+                ArgumentLayout::for_template(&template, MaterialProjection::Surface)?.bytes as u64
+            };
             let geometry_cost = geometry
-                .checked_add(64)
+                .checked_add(args)
                 .ok_or("stream material size overflow")?;
-            let indices = std::array::from_fn(|slot| {
-                let image = detail.images[slot]?;
-                if Some(image) == base.images[slot] {
-                    return None;
-                }
-                Some(
-                    *texture_ids
-                        .entry((image, base.images[slot], slot))
-                        .or_insert_with(|| {
-                            textures.push(SharedTexture {
-                                owner: Weak::new(),
-                                selected: false,
-                                cost: image.size.saturating_sub(24),
-                            });
-                            textures.len() - 1
-                        }),
-                )
-            });
+            let indices = detail
+                .images
+                .iter()
+                .enumerate()
+                .map(|(slot, &image)| {
+                    if image == base.images[slot] {
+                        return None;
+                    }
+                    Some(
+                        *texture_ids
+                            .entry((
+                                image,
+                                base.images[slot],
+                                slot,
+                                template.maps()[slot].kind as u8,
+                            ))
+                            .or_insert_with(|| {
+                                textures.push(SharedTexture {
+                                    owner: Weak::new(),
+                                    selected: false,
+                                    cost: image.size.saturating_sub(24),
+                                });
+                                textures.len() - 1
+                            }),
+                    )
+                })
+                .collect();
             groups.push(Group {
                 detail,
+                template,
                 members: Vec::new(),
                 sections: Vec::new(),
                 base: None,
@@ -338,8 +370,12 @@ impl Stream {
         }
         Ok(())
     }
-    pub(super) fn register_material(&mut self, handle: MaterialHandle, params: PbrParams) {
-        self.materials.insert(handle, params);
+    pub(super) fn register_material(
+        &mut self,
+        handle: MaterialHandle,
+        images: Vec<MaterialTexture>,
+    ) {
+        self.materials.insert(handle, images);
     }
 
     pub(super) fn base_reservations(
@@ -552,17 +588,21 @@ impl Stream {
         {
             let g = &self.groups[i];
             // Stream::new classified the immutable slots against the fallback.
-            let changed = g.textures.map(|texture| texture.is_some());
+            let changed = g.textures.iter().map(Option::is_some).collect();
+            let template = g.template.clone();
             let store = scene.store.clone();
             let detail = g.detail.clone();
             let owns_mesh = g.owns_mesh;
             let shared = g
                 .textures
-                .map(|t| t.and_then(|index| self.textures[index].owner.upgrade()));
+                .iter()
+                .map(|t| t.and_then(|index| self.textures[index].owner.upgrade()))
+                .collect();
             self.change = Some(Change::Read(
                 i,
                 std::thread::Builder::new().spawn(move || {
-                    decode(&store, &detail, changed, owns_mesh, shared).map_err(|e| e.to_string())
+                    decode(&store, &detail, changed, &template, owns_mesh, shared)
+                        .map_err(|e| e.to_string())
                 })?,
             ));
         } else {
@@ -641,11 +681,7 @@ impl Stream {
                             .iter()
                             .filter_map(|t| t.owner.upgrade().map(|img| img.snapshot().desc())),
                     );
-                    for slot in MaterialSlot::ALL {
-                        if let Some(img) = &d.maps[slot.index()] {
-                            images.push(img.texture_desc(slot)?);
-                        }
-                    }
+                    images.extend(d.maps.iter().flatten().map(|(_, desc)| *desc));
                     if !covers(&self.prepared_buffers, &buffers)
                         || !covers(&self.prepared_images, &images)
                     {
@@ -665,12 +701,11 @@ impl Stream {
                     }
                     d.reserved = true;
                 }
-                for slot in MaterialSlot::ALL {
-                    let k = slot.index();
-                    if let Some(img) = &d.maps[k]
+                for (k, map) in d.maps.iter().enumerate() {
+                    if let Some((img, desc)) = map
                         && d.uploaded[k].is_none()
                     {
-                        let desc = img.texture_desc(slot)?;
+                        let desc = *desc;
                         if d.upload.is_none() {
                             renderer.check_texture_support(desc, true)?;
                         }
@@ -716,33 +751,18 @@ impl Stream {
                     }
                 }
                 let base = self.groups[i].base.unwrap();
-                let mut params = self.materials[&base.1].clone();
-                let texture = |k: usize, existing: &Option<_>| {
-                    self.groups[i].detail.images[k]?;
-                    d.uploaded[k]
-                        .as_ref()
-                        .map(|r| r.snapshot().clone().into())
-                        .or_else(|| existing.clone())
-                };
-                params.textures = MaterialTextures {
-                    base_color: texture(0, &params.textures.base_color),
-                    normal: texture(1, &params.textures.normal),
-                    orm: texture(2, &params.textures.orm),
-                    emissive: texture(3, &params.textures.emissive),
-                };
+                let mut images = self.materials[&base.1].clone();
+                for (texture, owner) in images.iter_mut().zip(&d.uploaded) {
+                    if let Some(owner) = owner {
+                        *texture = owner.snapshot().clone().into();
+                    }
+                }
+                let material = PbrMaterial::from_template(&self.groups[i].template, &images)?;
                 let mesh = match d.mesh.take() {
                     Some(data) => scene.meshes.create(data)?,
                     None => base.0,
                 };
-                let mat = match scene.materials.create_pbr(params) {
-                    Ok(mat) => mat,
-                    Err(e) => {
-                        if self.groups[i].owns_mesh {
-                            scene.meshes.remove(mesh)?;
-                        }
-                        return Err(e.into());
-                    }
-                };
+                let mat = scene.materials.create_resident_pbr(material);
                 let obj = RenderObject::new(mesh, mat);
                 let candidate = match AssetCandidate::new(&scene.meshes, &scene.materials, &[obj]) {
                     Ok(candidate) => candidate,
@@ -845,6 +865,7 @@ mod tests {
                 reservation: Default::default(),
             },
             &[],
+            &ObjectStore::new("."),
         )
         .unwrap();
         let mut view = PerspectiveView {

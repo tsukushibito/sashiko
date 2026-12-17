@@ -124,8 +124,8 @@ impl MaterialSlot {
 pub struct Primitive {
     pub mesh: BlobRef,
     pub material: BlobRef,
-    /// Base color, normal, occlusion/roughness/metallic, and emission respectively.
-    pub images: [Option<BlobRef>; 4],
+    /// Exactly one reference per reachable map in template order.
+    pub images: Vec<BlobRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +152,7 @@ impl Catalog {
             assets: BTreeMap<AssetId, Equipment>,
         }
         let Record { version, assets } = serde_json::from_slice(bytes).map_err(invalid)?;
-        if version != 1 {
+        if version != 2 {
             return Err(invalid(format!("unsupported catalog version {version}")));
         }
         for (asset, equipment) in &assets {
@@ -171,7 +171,7 @@ impl Catalog {
             .flat_map(|part| {
                 [&part.mesh, &part.material]
                     .into_iter()
-                    .chain(part.images.iter().flatten())
+                    .chain(part.images.iter())
             })
     }
 }

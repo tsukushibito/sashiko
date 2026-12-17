@@ -2,6 +2,10 @@
 //! coverage prefix, independent UV1, GGX coating and a Charlie substrate.
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 
+#[path = "material_graph/motion.rs"]
+mod motion;
+#[path = "../examples/support/output_assets.rs"]
+mod output_assets;
 #[path = "../examples/support/validation.rs"]
 mod validation;
 
@@ -111,7 +115,11 @@ fn reference(
     Ok(evaluation.direct.map(|v| v * 3.))
 }
 
-fn render(backend: RuntimeConfig, technique: Technique) -> PipelineResult<Vec<[f32; 3]>> {
+fn render(
+    backend: RuntimeConfig,
+    technique: Technique,
+    virtual_pages: bool,
+) -> PipelineResult<Vec<[f32; 3]>> {
     let view = CameraView {
         id: ViewId(0),
         extent: [W as _, H as _],
@@ -144,7 +152,7 @@ fn render(backend: RuntimeConfig, technique: Technique) -> PipelineResult<Vec<[f
     assert_eq!(t.maps().len(), 6);
     assert_eq!(
         ArgumentLayout::for_template(&t, MaterialProjection::Surface)?.bytes,
-        144
+        176
     );
     let mut materials = Materials::default();
     let lights = [LocalLight::Point(PointLight::from_candela(
@@ -171,6 +179,24 @@ fn render(backend: RuntimeConfig, technique: Technique) -> PipelineResult<Vec<[f
         distance: 2.,
         ..Default::default()
     });
+    if virtual_pages {
+        use sashiko_renderer::passes::virtual_shadow::{MeshletOptions, VirtualShadowPrograms};
+        cfg.virtual_shadows = Some(VirtualShadowPrograms::import(
+            format,
+            false,
+            Some(MeshletOptions {
+                max_groups: 2,
+                cull: true,
+                sort: true,
+            }),
+            |name| -> PipelineResult<_> {
+                Ok(std::fs::read(
+                    root.join(format.asset_directory())
+                        .join(format!("{name}.{}", format.extension())),
+                )?)
+            },
+        )?);
+    }
     let mut setup = RendererSetup::new(CameraGroup::standard(view, programs, cfg));
     setup.additional_objects = 2;
     let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[]).with_lights(&lights);
@@ -309,15 +335,32 @@ fn render(backend: RuntimeConfig, technique: Technique) -> PipelineResult<Vec<[f
 }
 
 fn suite(backend: RuntimeConfig) -> PipelineResult<()> {
-    let reference = render(backend, Technique::Forward)?;
-    for method in [Technique::ForwardPlus, Technique::Deferred] {
-        let target = render(backend, method)?;
+    let reference = render(backend, Technique::Forward, false)?;
+    for (method, virtual_pages) in [
+        (Technique::ForwardPlus, false),
+        (Technique::Deferred, false),
+        (Technique::Forward, true),
+    ] {
+        let target = render(backend, method, virtual_pages)?;
         for (&a, &b) in reference.as_flattened().iter().zip(target.as_flattened()) {
             assert!((a - b).abs() <= 0.002, "{method:?} {a} vs {b}");
         }
     }
     Ok(())
 }
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires a Vulkan GPU and the reviewed cooked material fixture"]
+fn vulkan_motion() -> PipelineResult<()> {
+    motion::run(RuntimeConfig::Vulkan(Default::default()))
+}
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires a D3D12 GPU and the reviewed cooked material fixture"]
+fn d3d12_motion() -> PipelineResult<()> {
+    motion::run(RuntimeConfig::D3D12(Default::default()))
+}
+
 #[cfg(feature = "vulkan")]
 #[test]
 #[ignore = "requires a Vulkan GPU and the reviewed cooked material fixture"]

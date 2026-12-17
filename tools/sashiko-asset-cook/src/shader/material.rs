@@ -33,18 +33,54 @@ struct Job {
     include: Option<std::sync::Arc<str>>,
 }
 
-fn jobs(
-    catalog: &Catalog,
-    modules: &ModuleMap,
+fn templates(
     files: &[&Path],
-) -> Result<BTreeMap<String, Job>, Error> {
-    let mut jobs = BTreeMap::new();
-    let receivers = modules.keys().any(|k| k.starts_with("receiver_"));
+    scenes: &[&Path],
+) -> Result<Vec<sashiko_material::MaterialTemplate>, Error> {
+    use sashiko_asset::{ObjectStore, scene::ScenePackage};
+    use sashiko_renderer::material::StandardProjection;
+    let mut graph_templates = BTreeMap::new();
+    for directory in scenes {
+        let scene = ScenePackage::open(directory)?;
+        let store = ObjectStore::new(directory);
+        let mut seen = std::collections::HashSet::new();
+        for part in scene.primitives {
+            if !seen.insert(part.material) {
+                continue;
+            }
+            let bytes = store.load(&part.material)?;
+            let t = bytes.material()?;
+            if StandardProjection::new(t).is_none() {
+                graph_templates
+                    .entry(t.shader_key())
+                    .or_insert_with(|| t.clone());
+            }
+        }
+    }
+    // Explicit source files request generated stages even for simple surfaces.
     for file in files {
         let data = fs::read(file)?;
         let t = MaterialGraph::from_json(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
             .and_then(|g| g.compile())
             .map_err(|e| format!("{}: {e}", file.display()))?;
+        graph_templates.entry(t.shader_key()).or_insert(t);
+    }
+    Ok(graph_templates.into_values().collect())
+}
+
+fn jobs(
+    catalog: &Catalog,
+    modules: &ModuleMap,
+    files: &[&Path],
+    scenes: &[&Path],
+) -> Result<BTreeMap<String, Job>, Error> {
+    let mut jobs = BTreeMap::new();
+    let receivers = modules.keys().any(|k| k.starts_with("receiver_"));
+    let templates = templates(files, scenes)?;
+    if templates.is_empty() {
+        return Ok(jobs);
+    }
+    for t in templates {
         let transparent = t.coverage().mode == AlphaMode::Blend;
         let mut projections = [None, None];
         for name in modules.keys() {
@@ -58,6 +94,11 @@ fn jobs(
                 "shadow/shadow.frag.hlsl"
                 | "shadow/shadow.vert.hlsl"
                 | "shadow/shadow_transformed.vert.hlsl"
+                | "shadow/virtual/camera_depth.vert.hlsl"
+                | "shadow/virtual/caster.vert.hlsl"
+                | "shadow/virtual/caster.frag.hlsl"
+                | "post/object_motion.vert.hlsl"
+                | "post/object_motion.frag.hlsl"
                     if !transparent =>
                 {
                     true
@@ -65,7 +106,11 @@ fn jobs(
                 _ => continue,
             };
             let vertex = name.ends_with(".vert");
-            if name.starts_with("gbuffer") || (transparent && vertex && name.contains("lightmap")) {
+            // Generated casters use the fragment tile guard on every Vulkan device.
+            if name.ends_with("_clipped.vert")
+                || name.starts_with("gbuffer")
+                || (transparent && vertex && name.contains("lightmap"))
+            {
                 continue;
             }
             // Project only stages reachable for this material's blend state.
@@ -141,8 +186,8 @@ fn catalog() -> Result<Catalog, Error> {
     let path = super::shader_cooker()?.with_file_name("standard-programs.json");
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
-pub(super) fn plan(modules: &ModuleMap, files: &[&Path]) -> Result<(), Error> {
-    let jobs = jobs(&catalog()?, modules, files)?;
+pub(super) fn plan(modules: &ModuleMap, files: &[&Path], scenes: &[&Path]) -> Result<(), Error> {
+    let jobs = jobs(&catalog()?, modules, files, scenes)?;
     let names: BTreeMap<_, _> = jobs.iter().map(|(name, job)| (name, &job.source)).collect();
     println!("{}", serde_json::to_string_pretty(&names)?);
     Ok(())
@@ -150,11 +195,12 @@ pub(super) fn plan(modules: &ModuleMap, files: &[&Path]) -> Result<(), Error> {
 pub(super) fn cook(
     modules: &ModuleMap,
     files: &[&Path],
+    scenes: &[&Path],
     format: ShaderFormat,
     output: &Path,
     sdk: Option<&Path>,
 ) -> Result<(), Error> {
     let catalog = catalog()?;
-    let jobs = jobs(&catalog, modules, files)?;
+    let jobs = jobs(&catalog, modules, files, scenes)?;
     native::compile(&catalog, jobs, format, output, sdk)
 }

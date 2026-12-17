@@ -413,6 +413,21 @@ impl<'a> ViewFrame<'a> {
         scene: SceneInput<'_>,
         record: impl FnOnce(&mut Graph, crate::scene::SceneGeometry<'_>) -> Result<T, GraphError>,
     ) -> Result<T, GraphError> {
+        self.with_view_geometry(None, scene, |g, s, _| record(g, s))
+    }
+
+    // Motion follows its camera draw immediately, so the pipeline's graph-local
+    // material cache still refers to this view and these posed streams.
+    pub(crate) fn with_view_geometry<T>(
+        &mut self,
+        view: Option<ViewId>,
+        scene: SceneInput<'_>,
+        record: impl FnOnce(
+            &mut Graph,
+            crate::scene::SceneGeometry<'_>,
+            Option<&StandardPipeline>,
+        ) -> Result<T, GraphError>,
+    ) -> Result<T, GraphError> {
         let graph = self.graph.as_mut().expect("building frame");
         if self.failed || graph.graph_id() != self.id {
             return Err(GraphError::invalid_input(
@@ -420,10 +435,19 @@ impl<'a> ViewFrame<'a> {
             ));
         }
         self.failed = true;
+        let pipeline = if let Some(view) = view {
+            let id = self.renderer.pipeline_for_view(view)?;
+            let group = self.renderer.pipeline(id)?.group.as_ref() as &dyn Any;
+            group
+                .downcast_ref::<PreparedGroup<StandardPipeline>>()
+                .map(|g| &g.pipeline)
+        } else {
+            None
+        };
         // Reborrow the caller's scene for this recording's shorter lifetime.
         let mut input = scene.geometry();
         input.streams.poses = Some(&self.renderer.poses);
-        let output = record(graph, input)?;
+        let output = record(graph, input, pipeline)?;
         self.failed = false;
         Ok(output)
     }

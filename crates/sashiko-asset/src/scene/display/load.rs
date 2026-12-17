@@ -1,7 +1,7 @@
 //! Read a cooked scene once, then transfer its data to the application's device.
 use super::{DisplayScene, PlacementLod, reflections, streaming};
 use crate::{
-    BlobRef, MaterialSlot, MeshBlob, ObjectStore,
+    BlobRef, MeshBlob, ObjectStore,
     scene::{
         Environment, EnvironmentImage, FilmCamera, FilmProjection, InfiniteSky, SceneBake,
         ScenePackage, SceneReflections, SceneSettings, spatial,
@@ -11,7 +11,10 @@ use glam::{Mat4, Vec3};
 use sashiko_renderer::{
     PipelineResult,
     core::{graph::ImageDesc, runtime::ManagedImage},
-    material::{MaterialHandle, Materials, PbrParams},
+    material::{
+        MaterialHandle, Materials, PbrMaterial, StandardProjection, graph::MaterialTemplate,
+        graph_sampler,
+    },
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, ReflectionProbes, SurfaceLightmaps},
     pipeline::{AssetPreparation, EnvironmentMaps, ResidentBakedLighting, SceneAssets},
@@ -32,7 +35,7 @@ pub struct SceneLoad {
     settings: SceneSettings,
     camera: CameraView,
     bake: Option<(SurfaceLightmaps, Option<ReflectionProbes>)>,
-    paints: Vec<(MaterialHandle, PbrParams, [Option<BlobRef>; 4])>,
+    paints: Vec<(MaterialHandle, MaterialTemplate, Vec<BlobRef>)>,
     environment: Option<Environment<BlobRef>>,
     film: Option<(FilmProjection, InfiniteSky, glam::Mat3)>,
 }
@@ -53,6 +56,15 @@ impl SceneLoad {
             return Err("fixed capture views must share an extent".into());
         }
         Self::load(directory, view, first.extent, Some(samples))
+    }
+
+    /// Generated shader programs needed by the selected scene. Built-in
+    /// standard surfaces require no additional program registration.
+    pub fn material_templates(&self) -> impl Iterator<Item = &MaterialTemplate> {
+        self.paints
+            .iter()
+            .map(|(_, t, _)| t)
+            .filter(|t| StandardProjection::new(t).is_none())
     }
 
     pub fn camera(&self) -> CameraView {
@@ -166,7 +178,7 @@ impl SceneLoad {
         let mut stream = scene
             .streaming
             .take()
-            .map(|config| streaming::Stream::new(config, &scene.primitives))
+            .map(|config| streaming::Stream::new(config, &scene.primitives, &store))
             .transpose()?;
         let spare = stream.as_ref().map_or(0, streaming::Stream::slots);
         let mut meshes = Meshes::new(MeshCapacity {
@@ -212,12 +224,15 @@ impl SceneLoad {
             if let Some(group) = groups.get(&primitive) {
                 mesh.1 = group.bounds_for(mesh.1)?;
             }
-            let material = match mat_handles.entry((part.material, part.images)) {
+            let material = match mat_handles.entry((part.material, part.images.clone())) {
                 std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    let params = store.load(&part.material)?.material()?.parameters()?;
-                    let id = materials.create_pbr(params.clone())?;
-                    paints.push((id, params, part.images));
+                    let template = store.load(&part.material)?.material()?.clone();
+                    if template.maps().len() != part.images.len() {
+                        return Err("primitive image count differs from material template".into());
+                    }
+                    let id = materials.create_resident_pbr(PbrMaterial::pending(&template)?);
+                    paints.push((id, template, part.images));
                     *e.insert(id)
                 }
             };
@@ -346,13 +361,11 @@ impl SceneLoad {
     ) -> PipelineResult<DisplayScene> {
         let mut scene = self.scene;
         let mut descriptors = HashMap::new();
-        for (_, _, references) in &self.paints {
-            for slot in MaterialSlot::ALL {
-                if let Some(reference) = references[slot.index()] {
-                    let object = scene.store.load(&reference)?;
-                    let desc = object.image()?.texture_desc(slot)?;
-                    descriptors.insert(reference, (desc, object));
-                }
+        for (_, template, references) in &self.paints {
+            for (binding, &reference) in template.maps().iter().zip(references) {
+                let object = scene.store.load(&reference)?;
+                let desc = object.image()?.map_desc(binding.kind)?;
+                descriptors.insert(reference, (desc, object));
             }
         }
         let env_desc = |image: &EnvironmentImage<BlobRef>| {
@@ -370,7 +383,8 @@ impl SceneLoad {
         let samplers: Vec<_> = self
             .paints
             .iter()
-            .flat_map(|(_, p, _)| MaterialSlot::ALL.map(|s| *s.texture(&p.samplers)))
+            .flat_map(|(_, p, _)| p.maps().iter().map(|m| graph_sampler(m.texture.sampler)))
+            .chain([Default::default()])
             .collect();
         if let Some(stream) = &scene.reflection_stream {
             descs.extend(std::iter::repeat_n(stream.desc(), stream.image_versions()));
@@ -412,19 +426,16 @@ impl SceneLoad {
                 max_prefilter_lod: env.maps[1].mip_levels - 1,
             });
         }
-        for (handle, mut params, refs) in self.paints {
-            let [color, normal, orm, emissive] =
-                refs.map(|r| r.map(|r| scene.images[&r].snapshot().clone().into()));
-            params.textures = sashiko_renderer::material::MaterialTextures {
-                base_color: color,
-                normal,
-                orm,
-                emissive,
-            };
+        for (handle, template, refs) in self.paints {
+            let images: Vec<_> = refs
+                .into_iter()
+                .map(|r| scene.images[&r].snapshot().clone().into())
+                .collect();
+            let material = PbrMaterial::from_template(&template, &images)?;
             if let Some(stream) = &mut scene.stream {
-                stream.register_material(handle, params.clone());
+                stream.register_material(handle, images);
             }
-            scene.materials.update_pbr(handle, params)?;
+            scene.materials.update_resident_pbr(handle, material)?;
         }
         if let Some((projection, sky, matrix)) = self.film {
             let map = &sky.equal_area_radiance;

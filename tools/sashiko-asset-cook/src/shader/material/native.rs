@@ -73,9 +73,10 @@ impl Compiler {
         let sources = catalog
             .modules
             .values()
-            .filter(|r| r.group == "standard")
+            .filter(|r| r.group == "standard" || r.group == "virtual_shadow")
             .map(|r| &r.source)
-            .chain(&catalog.groups["standard"].includes);
+            .chain(&catalog.groups["standard"].includes)
+            .chain(&catalog.groups["virtual_shadow"].includes);
         for name in sources {
             let filename = Path::new(name)
                 .file_name()
@@ -139,7 +140,10 @@ impl Compiler {
         if job.layout.projection == MaterialProjection::Receiver {
             cmd.args(["-D", "SASHIKO_RECEIVER=1"]);
         }
-        if job.double_sided && job.source.starts_with("shadow_transformed") {
+        if job.source.starts_with("object_motion") {
+            cmd.args(["-D", "SASHIKO_MOTION_COVERAGE=1"]);
+        }
+        if ArgumentLayout::omit_parity(&job.source, job.double_sided) {
             cmd.args(["-D", "SASHIKO_NO_PARITY=1"]);
         }
         cmd.arg(Path::new(&recipe.source).file_name().unwrap());
@@ -205,7 +209,8 @@ pub(super) fn compile(
     }
     // This inventory is a review input. It is never accepted from the running game's asset root.
     let path = output.join(format!("materials-{backend}.review"));
-    fs::write(&path, approvals)?;
+    fs::write(&path, &approvals)?;
+    println!("Review SHA-256 {}", digest(approvals.as_bytes()));
     println!(
         "{} material stages for {backend}, review {}",
         stages.len(),

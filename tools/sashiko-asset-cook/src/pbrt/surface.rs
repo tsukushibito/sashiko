@@ -4,8 +4,8 @@ use crate::{
     scene::object,
 };
 use sashiko_asset::scene::{Scattering, Surface};
-use sashiko_asset::{BlobRef, MaterialBlob, Sampler};
-use sashiko_renderer::material::{AlphaMode, MaterialFactors};
+use sashiko_asset::{BlobRef, MaterialBlob};
+use sashiko_material as ir;
 use std::{
     collections::HashMap,
     fs,
@@ -200,37 +200,37 @@ impl Materials {
         notes: &mut Vec<String>,
     ) -> Result<(BlobRef, Option<BlobRef>, Surface)> {
         let color = self.color(out, mat.color.as_deref(), alpha)?;
-        let factors = MaterialFactors {
-            base_color: [mat.rgb[0], mat.rgb[1], mat.rgb[2], 1.],
-            metallic: if mat.kind == "conductor" { 1. } else { 0. },
+        let map = ir::texture("base_color");
+        let base_color = if color.is_some() {
+            ir::Input::Map {
+                texture: map.clone(),
+                channel: ir::Channel::R,
+                factor: ir::Factor::Value(mat.rgb),
+            }
+        } else {
+            mat.rgb.into()
+        };
+        let mut graph = ir::MaterialGraph::from(ir::Material {
+            base_color,
+            metallic: f32::from(mat.kind == "conductor").into(),
             roughness: if matches!(mat.kind.as_str(), "coateddiffuse" | "conductor") {
                 mat.roughness
             } else {
                 1.
-            },
-            double_sided: true,
-            alpha_mode: if alpha.is_some() {
-                AlphaMode::Mask
-            } else {
-                AlphaMode::Opaque
-            },
-            alpha_cutoff: 0.5,
+            }
+            .into(),
             ..Default::default()
-        };
+        });
+        graph.coverage.double_sided = true;
+        if alpha.is_some() {
+            graph.coverage.mode = ir::AlphaMode::Mask;
+            graph.coverage.opacity = map.channel(ir::Channel::A);
+        }
         if mat.kind != "diffuse" || alpha.is_some() || mat.displacement.is_some() {
             notes.push(format!("{location}: interactive approximation {} -> PBR (eta {}, roughness {}, scale {}, transmission {:?}, displacement {:?}, alpha {:?} -> 0.5 cutoff)",
                 mat.kind,mat.eta,mat.roughness,mat.scale,mat.transmission,mat.displacement,alpha));
         }
-        let sampler = Sampler {
-            wrap_s: 10497,
-            wrap_t: 10497,
-            mag_filter: Some(9729),
-            min_filter: Some(9987),
-        };
-        let blob = MaterialBlob {
-            factors,
-            samplers: [color.map(|_| sampler), None, None, None],
-        };
+        let blob = MaterialBlob::new(graph)?;
         let scattering = match mat.kind.as_str() {
             "diffuse" => Scattering::Diffuse,
             "conductor" => Scattering::Conductor,

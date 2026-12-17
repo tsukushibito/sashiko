@@ -1,5 +1,6 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
 pub(super) mod compiled;
+pub(super) mod coverage;
 use crate::shader_assets::{RasterStageCache, ShaderFormat};
 use sashiko_renderer_core::{
     ImageFormat,

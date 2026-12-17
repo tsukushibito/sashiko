@@ -89,6 +89,7 @@ pub fn cook_ddgi_sdf(triangles: &[Triangle], width: f32, closed: bool) -> io::Re
         .map(|(i, &positions)| crate::Triangle {
             positions,
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: i,
         })
         .collect();

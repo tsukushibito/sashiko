@@ -136,6 +136,15 @@ impl TemporalPrograms {
         )?);
         Ok(self)
     }
+    pub(crate) fn prepare_materials(
+        &mut self,
+        assets: &crate::passes::pbr::PbrShaderAssets,
+    ) -> Result<(), GraphError> {
+        if let Some(g) = self.geometry.as_mut() {
+            g.prepare_materials(assets)?;
+        }
+        Ok(())
+    }
     pub(crate) fn reconstructs(&self) -> bool {
         self.resolve.is_some()
     }

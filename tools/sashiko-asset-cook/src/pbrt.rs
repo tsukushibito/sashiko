@@ -592,7 +592,7 @@ pub(super) fn cook(
                 scene.primitives.push(Primitive {
                     mesh,
                     material,
-                    images: [image, None, None, None],
+                    images: image.into_iter().collect(),
                 });
                 *e.insert((index, n))
             }

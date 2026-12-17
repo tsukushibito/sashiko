@@ -111,6 +111,15 @@ pub fn asset_path<'a>(
     let relative = manifest
         .get(name)
         .ok_or_else(|| format!("missing {} shader {name}", format.asset_directory()))?;
+    if relative != &module_path(format, name)? {
+        return Err(format!("invalid asset path for shader {name}"));
+    }
+    Ok(relative)
+}
+
+/// Canonical restricted path of a stage, including specialized graph stages.
+/// Approval of code and its exact layout is checked independently.
+pub fn module_path(format: ShaderFormat, name: &str) -> Result<String, String> {
     let valid_name = name.split('/').all(|part| {
         !part.is_empty()
             && part != "."
@@ -119,8 +128,8 @@ pub fn asset_path<'a>(
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
     });
-    if !valid_name || relative != &format!("{name}.{}", format.extension()) {
+    if !valid_name {
         return Err(format!("invalid asset path for shader {name}"));
     }
-    Ok(relative)
+    Ok(format!("{name}.{}", format.extension()))
 }

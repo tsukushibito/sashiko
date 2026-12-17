@@ -18,7 +18,7 @@ RWStructuredBuffer<float4> result : register(u2);
 static const float PI = 3.14159265359;
 struct Table {
     uint rect_base, rect_count, point_base, point_count;
-    uint width, last, node_base, nodes, tris, mats, tex, texels;
+    uint width, last, node_base, nodes, tris, mats, tex, texels, stride;
 };
 uint number(float v) {
     return (uint)(v >= 0.0 ? min(v, 16777215.0) : 0.0);
@@ -43,6 +43,7 @@ Table table() {
     t.last = t.width * h - 1;
     float4 counts = fetch(t, 0);
     t.nodes = number(counts.x);
+    t.stride = counts.z < 0 ? 6u : 4u;
     t.rect_base = 2 + 3 * clamp(number(fetch(t,1).y),1u,16u);
     t.rect_count = min(number(fetch(t,1).z), t.last / 4u);
     t.point_base = t.rect_base + 4 * t.rect_count;
@@ -51,12 +52,12 @@ Table table() {
 #ifdef BAKE_RAY_QUERY
     t.nodes = asuint(counts.x);
     t.tris = t.node_base;
-    t.mats = t.tris + 4 * asuint(counts.y);
+    t.mats = t.tris + t.stride * asuint(counts.y);
 #else
     t.tris = t.node_base + 3 * t.nodes;
-    t.mats = t.tris + 4 * number(counts.y);
+    t.mats = t.tris + t.stride * number(counts.y);
 #endif
-    t.tex = t.mats + 4 * number(counts.z);
+    t.tex = t.mats + 4 * number(abs(counts.z));
     t.texels = t.tex + number(counts.w);
     return t;
 }
@@ -99,21 +100,18 @@ float4 texture_color(Table t, float index, float2 uv, uint sampler_word) {
                 lerp(pixel(t, base, size.x, a.x, b.y), pixel(t, base, size.x, b.x, b.y), f.x),
                 f.y);
 }
+#include "projection.hlsli"
 struct Hit {
 #ifdef BAKE_GEOMETRIC_POSITION
     float3 position;
 #endif
-    float dist;
+    float dist, ao;
     float3 n, diffuse, emission;
 };
 #ifdef BAKE_RAY_QUERY
 // Geometry 0 is opaque, geometry 1 uses the same filtered alpha test as transport.
 uint rt_triangle(Table t, uint geometry, uint primitive) {
-    return t.tris + 4 * (primitive + (geometry == 0 ? 0 : t.nodes));
-}
-float2 rt_uv(float4 a, float4 b, float4 c, float4 m, float2 bary) {
-    float3 w = float3(1 - bary.x - bary.y, bary);
-    return float2(dot(w, float3(a.w, b.w, c.w)), dot(w, m.xyz));
+    return t.tris + t.stride * (primitive + (geometry == 0 ? 0 : t.nodes));
 }
 bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlusion, out Hit hit) {
     hit = (Hit)0;
@@ -130,8 +128,8 @@ bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlu
             uint at = rt_triangle(t, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
             float4 m = fetch(t, at + 3);
             uint mat = t.mats + 4 * number(m.w);
-            float2 uv = rt_uv(fetch(t, at), fetch(t, at + 1), fetch(t, at + 2), m, query.CandidateTriangleBarycentrics());
-            if (fetch(t, mat + 2).x * texture_color(t, fetch(t, mat).w, uv, number(fetch(t, mat + 3).x)).a >= fetch(t, mat + 1).w)
+            float4 uv = hit_uv(t,at,fetch(t,at),fetch(t,at+1),fetch(t,at+2),m,query.CandidateTriangleBarycentrics());
+            if (covered(t,mat,uv))
                 query.CommitNonOpaqueTriangleHit();
         }
     }
@@ -141,9 +139,8 @@ bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlu
         return true;
     uint at = rt_triangle(t, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
     float4 a = fetch(t, at), b = fetch(t, at + 1), c = fetch(t, at + 2), m = fetch(t, at + 3);
-    float2 uv = rt_uv(a, b, c, m, query.CommittedTriangleBarycentrics());
+    float4 uv = hit_uv(t,at,a, b, c, m, query.CommittedTriangleBarycentrics());
     uint mat = t.mats + 4 * number(m.w);
-    float4 albedo = fetch(t, mat), props = fetch(t, mat + 2), emission = fetch(t, mat + 1);
     float3 normal = cross(b.xyz - a.xyz, c.xyz - a.xyz);
     hit.n = normalize(normal) * sign(-dot(normal, direction));
     hit.dist = query.CommittedRayT();
@@ -157,9 +154,10 @@ bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlu
     precise float3 surface = a.xyz + (bary.x*edge1 + bary.y*edge2);
     hit.position = surface + hit.n * (2.3841858e-7 * extent);
 #endif
-    hit.diffuse = albedo.rgb * saturate(texture_color(t, albedo.w, uv, number(fetch(t, mat + 3).x)).rgb) *
-                  (1 - props.y * saturate(texture_color(t, props.z, uv, number(fetch(t, mat + 3).y)).b));
-    hit.emission = emission.rgb * texture_color(t, props.w, uv, number(fetch(t, mat + 3).z)).rgb;
+    Bounce surface_sample = transport_surface(t,mat,uv);
+    hit.diffuse = surface_sample.diffuse;
+    hit.emission = surface_sample.emission;
+    hit.ao = surface_sample.ao;
     return true;
 }
 #else
@@ -183,7 +181,7 @@ bool trace_ray(Table t, float3 o, float3 d, float limit, bool occlusion, out Hit
         ++i;
         uint count = min(number(b.w), 8u);
         [loop] for (uint j = 0; j < count; j++) {
-            uint tri = t.tris + 4 * (number(a.w) + j);
+            uint tri = t.tris + t.stride * (number(a.w) + j);
             float4 v0 = fetch(t, tri), v1 = fetch(t, tri + 1), v2 = fetch(t, tri + 2);
             float3 e = v1.xyz - v0.xyz, f = v2.xyz - v0.xyz;
             float3 h = cross(d, f), delta = o - v0.xyz;
@@ -200,12 +198,8 @@ bool trace_ray(Table t, float3 o, float3 d, float limit, bool occlusion, out Hit
             float4 emission = fetch(t, mat + 1);
             if (occlusion && emission.w < 0)
                 return true;
-            float4 albedo = fetch(t, mat);
-            float3 bary = float3(1.0 - u - v, u, v);
-            float2 uv = float2(dot(bary, float3(v0.w, v1.w, v2.w)), dot(bary, uvmat.xyz));
-            float4 properties = fetch(t, mat + 2);
-            float4 color = texture_color(t, albedo.w, uv, number(fetch(t, mat + 3).x));
-            if (properties.x * color.a < emission.w)
+            float4 uv = hit_uv(t,tri,v0,v1,v2,uvmat,float2(u,v));
+            if (!covered(t,mat,uv))
                 continue;
             if (occlusion)
                 return true;
@@ -213,9 +207,10 @@ bool trace_ray(Table t, float3 o, float3 d, float limit, bool occlusion, out Hit
             found = true;
             hit.dist = dist;
             hit.n = normalize(cross(e, f)) * sign(det);
-            hit.diffuse = albedo.rgb * saturate(color.rgb) *
-                          (1 - properties.y * saturate(texture_color(t, properties.z, uv, number(fetch(t, mat + 3).y)).b));
-            hit.emission = emission.rgb * texture_color(t, properties.w, uv, number(fetch(t, mat + 3).z)).rgb;
+            Bounce surface_sample = transport_surface(t,mat,uv);
+            hit.diffuse = surface_sample.diffuse;
+            hit.emission = surface_sample.emission;
+            hit.ao = surface_sample.ao;
         }
     }
     return found;

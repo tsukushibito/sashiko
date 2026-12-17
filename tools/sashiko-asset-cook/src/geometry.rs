@@ -70,6 +70,7 @@ pub(crate) fn unit(v: Vec3, name: &str) -> Result<Vec3> {
 pub(crate) enum Tangents {
     Authored(Vec<[f32; 4]>),
     GenerateGltf,
+    GenerateGltfUv1,
     GeneratePbrt,
 }
 
@@ -77,12 +78,16 @@ pub(crate) fn triangles(
     positions: Vec<[f32; 3]>,
     normals: Vec<Vec3>,
     uvs: Vec<[f32; 2]>,
+    secondary: Option<Vec<[f32; 2]>>,
     tangents: Tangents,
     indices: Vec<u32>,
     transform: Mat4,
 ) -> Result<Vec<u8>> {
     if positions.len() != normals.len()
         || positions.len() != uvs.len()
+        || secondary.as_ref().is_some_and(|coords| {
+            coords.len() != positions.len() || coords.iter().any(|v| !Vec2::from(*v).is_finite())
+        })
         || matches!(&tangents, Tangents::Authored(t) if t.len() != positions.len())
         || positions.iter().any(|v| !Vec3::from(*v).is_finite())
         || uvs.iter().any(|v| !Vec2::from(*v).is_finite())
@@ -98,9 +103,14 @@ pub(crate) fn triangles(
     let generated = !matches!(tangents, Tangents::Authored(_));
     let tangent_data = match tangents {
         Tangents::Authored(data) => data,
-        Tangents::GenerateGltf | Tangents::GeneratePbrt => {
-            let mut data = generate_tangents(&indices, &positions, &normals, &uvs)?;
-            if matches!(tangents, Tangents::GenerateGltf) {
+        Tangents::GenerateGltf | Tangents::GenerateGltfUv1 | Tangents::GeneratePbrt => {
+            let coords = if matches!(tangents, Tangents::GenerateGltfUv1) {
+                secondary.as_ref().ok_or("missing UV1 for normal map")?
+            } else {
+                &uvs
+            };
+            let mut data = generate_tangents(&indices, &positions, &normals, coords)?;
+            if !matches!(tangents, Tangents::GeneratePbrt) {
                 // With glTF's top-left UV origin, +Y in the normal map points
                 // opposite the increasing-V bitangent returned by MikkTSpace.
                 for tangent in &mut data {
@@ -148,12 +158,14 @@ pub(crate) fn triangles(
             normal: normal.to_array(),
             tangent: [t.x, t.y, t.z, sign * det.signum()],
             uv,
+            uv1: secondary.as_ref().map(|coords| coords[i]),
         };
         let key = (
             vertex.position.map(f32::to_bits),
             vertex.normal.map(f32::to_bits),
             vertex.tangent.map(f32::to_bits),
             vertex.uv.map(f32::to_bits),
+            vertex.uv1.map(|v| v.map(f32::to_bits)),
         );
         let id = match remap.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => *e.get(),
@@ -199,6 +211,7 @@ mod tests {
                         vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
                         vec![Vec3::Z; 3],
                         vec![[u0, 1.], [u1, 1.], [u0, 0.]],
+                        None,
                         tangents,
                         vec![0, 1, 2],
                         Mat4::from_scale(Vec3::new(scale_x, 1., 1.)),

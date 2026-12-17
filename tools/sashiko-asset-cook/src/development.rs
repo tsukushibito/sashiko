@@ -279,11 +279,11 @@ mod tests {
         let snapshot = root
             .join("snapshots")
             .join(Digest::of(b"request").to_string());
-        let future = br#"{"version":2,"assets":{}}"#.as_slice();
+        let future = br#"{"version":3,"assets":{}}"#.as_slice();
         let empty =
-            br#"{"version":1,"assets":{"00000000000000000000000000000001":{"primitives":[]}}}"#
+            br#"{"version":2,"assets":{"00000000000000000000000000000001":{"primitives":[]}}}"#
                 .as_slice();
-        let valid = br#"{"version":1,"assets":{}}"#.as_slice();
+        let valid = br#"{"version":2,"assets":{}}"#.as_slice();
         for (bytes, id) in [
             (future, Digest::of(future)),
             (empty, Digest::of(empty)),

@@ -231,7 +231,7 @@ impl StandardPipeline {
                     config.extent,
                     extra,
                     limits.max_draws,
-                    programs,
+                    programs.with_materials(&config.shader_assets)?,
                 )
             })
             .transpose()?;

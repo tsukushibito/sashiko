@@ -12,9 +12,17 @@ from package_files import display_files
 from package_windows import build
 from prepare_contact_reference import prepare as prepare_contact
 from prepare_stream import prepare
+from partition_shadows import pieces
 
 
 class ScenePackageTests(unittest.TestCase):
+    def test_shadow_mesh_preserves_uv_sets(self):
+        for version, width in [(b"RMESH001", 12), (b"RMESH002", 14)]:
+            vertices = b"".join(struct.pack(f"<{width}f", *range(i, i + width))
+                                for i in (0, 1, 2))
+            raw = version + struct.pack("<II", 3, 3) + vertices + struct.pack("<3I", 1, 2, 0)
+            self.assertEqual(list(pieces(raw, 2.0)), [raw])
+
     @patch("prepare_contact_reference.CONTACT_MATERIALS", {1: "rock"})
     def test_contact_uses_original_primitives_in_node_order_after_baking(self):
         with TemporaryDirectory() as directory:
@@ -63,13 +71,13 @@ class ScenePackageTests(unittest.TestCase):
                 return {"hash": key, "size": len(data)}
 
             vertices = [(x, y, 0.) + (0.,) * 9 for x, y in [(0., 0.), (1., 0.), (0., 1.)]]
-            mesh = blob(b"RMESH001" + struct.pack("<II", 3, 3)
-                        + b"".join(struct.pack("<12f", *v) for v in vertices)
+            mesh = blob(b"RMESH002" + struct.pack("<II", 3, 3)
+                        + b"".join(struct.pack("<14f", *v, 0.25, 0.75) for v in vertices)
                         + struct.pack("<3I", 0, 1, 2))
             image = blob(b"RIMAG001" + struct.pack("<4I", 8, 8, 4, 0) + bytes(340))
             transform = [[int(i == j) for j in range(4)] for i in range(4)]
             scene = {"attribution": [], "settings": {"views": {}},
-                     "primitives": [{"mesh": mesh, "images": [image, None, None, None]}],
+                     "primitives": [{"mesh": mesh, "images": [image]}],
                      "placements": [{"primitive": 0, "transform": transform}]}
             (source / "scene.json").write_text(json.dumps(scene))
             recipe = b'{"curve":"agx","fixed_ev":2}'

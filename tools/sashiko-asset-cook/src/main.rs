@@ -148,18 +148,15 @@ fn cook_equipment(
         let material = cache.convert(id, "material", "", &src.material_inputs(i)?, || {
             src.cook_material(i)
         })?;
-        let mut images = [None, None, None, None];
-        for (slot, image) in src.images(i).into_iter().enumerate() {
-            if let Some((index, role)) = image {
-                images[slot] = Some(cache.convert(
-                    id,
-                    "image",
-                    &role.key(),
-                    src.image_inputs(index)?,
-                    || src.cook_image(index, role),
-                )?);
-            }
-        }
+        let images = src
+            .images(i)
+            .iter()
+            .map(|&(index, role)| {
+                cache.convert(id, "image", &role.key(), src.image_inputs(index)?, || {
+                    src.cook_image(index, role)
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         primitives.push(Primitive {
             mesh,
             material,
@@ -205,7 +202,7 @@ fn cook_into(
             .map_err(|e| format!("cooking {id} ({}): {e}", path.display()))?;
         assets.insert(id, asset);
     }
-    publish_catalog(output, cache, Catalog { version: 1, assets })
+    publish_catalog(output, cache, Catalog { version: 2, assets })
 }
 
 fn publish_catalog(output: &Path, cache: Cache<'_>, catalog: Catalog) -> Result<Report, Error> {

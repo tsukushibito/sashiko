@@ -16,28 +16,7 @@ pub const MATERIAL_BYTES: usize = 64;
 
 const SIZE: u64 = MATERIAL_BYTES as u64;
 
-/// Tangent-space normal channels delivered by the sampled view.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u32)]
-pub enum NormalEncoding {
-    #[default]
-    Xyz = 0,
-    /// glTF tangent-space XY; reconstruct the positive Z component.
-    Xy = 1,
-    /// Authored DirectX XY; invert Y and reconstruct positive Z.
-    XyDirectX = 2,
-}
-
-/// Direct diffuse lobe. Indirect diffuse uses preintegrated irradiance.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u32)]
-pub enum DiffuseModel {
-    #[default]
-    Lambert,
-    Burley2012,
-    Chan2018,
-    Eon,
-}
+pub use sashiko_material::{DiffuseModel, NormalEncoding};
 
 /// Material constants encoded at asset creation or update. Pass them to
 /// [`super::MaterialUniform::upload`] before using the material in a recipe.

@@ -11,6 +11,7 @@ uint hash_word(uint v) {
 
 void integrate(Table t, Receiver receiver, inout uint seed, inout float3 direct, inout float3 indirect) {
     float3 normal = receiver.normal.xyz, position = receiver.p.xyz, weight = 1;
+    float ao = 1;
     float4 sky = fetch(t, 2), sun = fetch(t, 3);
     float3 solar_direction = fetch(t, 4).xyz;
     [loop] for (uint depth = 0; depth <= 8; ++depth) {
@@ -24,11 +25,12 @@ void integrate(Table t, Receiver receiver, inout uint seed, inout float3 direct,
         float3 dir = hemisphere(normal, u, v);
         Hit hit;
         bool found = trace_ray(t, origin, dir, 3.402823e38, false, hit);
-        source += found ? hit.emission : sky_radiance(t, dir, sky, sun.w);
+        source += ao * (found ? hit.emission : sky_radiance(t, dir, sky, sun.w));
         if (depth == 0) direct += source;
         else indirect += weight * source;
         if (!found) break;
-        weight *= hit.diffuse;
+        weight *= hit.diffuse * ao;
+        ao = hit.ao;
         if (!any(weight > 0)) break;
         position = hit.position;
         normal = hit.n;

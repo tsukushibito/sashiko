@@ -856,6 +856,7 @@ mod tests {
             vec![crate::Triangle {
                 positions: [[1., -2., -2.], [1., 2., -2.], [1., 0., 2.]],
                 uv: [[0.; 2]; 3],
+                uv1: [[0.; 2]; 3],
                 material: 0,
             }],
             vec![crate::Material::default()],

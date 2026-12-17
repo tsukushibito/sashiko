@@ -93,6 +93,10 @@ impl VirtualShadowPrograms {
                 + PASS.len(),
             ..Default::default()
         })?;
+        self.casters.coverage.reserve(preparation)?;
+        if let Some((_, p)) = self.meshlets.as_deref() {
+            p.coverage.reserve(preparation)?;
+        }
         preparation.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.draws(&self.clear_tile, 1)?;

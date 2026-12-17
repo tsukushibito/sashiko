@@ -120,6 +120,7 @@ fn geometry(
                 normal: floats(record, 12),
                 tangent: floats(record, 24),
                 uv: floats(record, 40),
+                uv1: None,
             },
             joints: std::array::from_fn(|i| {
                 u16::from_le_bytes([record[48 + 2 * i], record[49 + 2 * i]])

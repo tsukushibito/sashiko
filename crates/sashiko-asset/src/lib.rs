@@ -15,7 +15,7 @@ mod store;
 pub mod vt;
 pub mod world;
 #[cfg(feature = "renderer")]
-pub use renderer::{MaterialBlob, Sampler};
+pub use renderer::MaterialBlob;
 
 pub use blob::{ImageBlob, ImageBlobFormat, MeshBlob, MeshVertex};
 pub use catalog::{

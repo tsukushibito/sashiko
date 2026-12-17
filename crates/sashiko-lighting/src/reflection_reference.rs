@@ -136,6 +136,7 @@ mod tests {
         let tri = Triangle {
             positions: [[-10., 2., -10.], [10., 2., -10.], [0., 2., 10.]],
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         };
         let scene = BakeScene::new(

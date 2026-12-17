@@ -75,6 +75,12 @@ foreach ($api in "vulkan", "d3d12") {
 安全契約を満たす。[実行例](../../crates/sashiko-renderer/tests/material_graph.rs)はチェックイン済みの一覧と
 実行時に読む全モジュールの照合を初期化時に行う。
 
+クック済みのシーンでは `--material` の代わりに `--scene <ディレクトリ>` を指定できる。
+標準プログラムに収まる材質は除き、残ったテンプレートを構造ごとに列挙する。
+出力の `materials-<api>.review` を配布する場合は、審査済みのファイル全体の SHA-256 を
+アプリに組み込み、`ReviewedMaterials::pinned` で読み込み時に照合する。
+[標準ビューアーの手順](../../examples/renderer-scenes/docs/viewer.md#material-inventory)を参照。
+
 実機試験では `$env:SASHIKO_MATERIAL_FIXTURE = $out` を設定し、
 `cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph -- --ignored --test-threads=1`
 を[専有実行](testing.md#shared-gpu)する。製品構成では `development-validation` を外す。

@@ -11,7 +11,7 @@ import tempfile
 
 import numpy as np
 
-from package_files import display_files, references
+from package_files import MESH_STRIDES, display_files, references
 
 
 def object_path(store, digest):
@@ -101,9 +101,9 @@ def reserve_classes(doc, details, meshes, images, resident, slots, route_path):
             if g["lightmap_uvs"]:
                 sizes.append(g["lightmap_uvs"]["size"])
         new_images = {}
-        for slot, (hi, lo) in enumerate(zip(g["images"], base["images"])):
-            if hi and hi != lo:
-                key = (hi["hash"], lo["hash"] if lo else None, slot)
+        for slot, (hi, lo) in enumerate(zip(g["images"], base["images"], strict=True)):
+            if hi != lo:
+                key = (hi["hash"], lo["hash"], slot)
                 if key not in retained:
                     new_images[key] = images[hi["hash"]]
         cost = sum(sizes) + sum(n for _, n in new_images.values())
@@ -132,8 +132,6 @@ def cook(source, dest, resident, transfer, slots, mip_limit, route_path):
     image_classes = {}
 
     def image(ref):
-        if ref is None:
-            return None
         key = ref["hash"]
         if key not in coarse:
             raw = read_object(source, ref, b"RIMAG001")
@@ -171,10 +169,13 @@ def cook(source, dest, resident, transfer, slots, mip_limit, route_path):
             continue
         extents = []
         for ref in [mesh, lod["reduced"]] if lod else [mesh]:
-            raw = read_object(source, ref, b"RMESH001")
+            raw = read_object(source, ref, tuple(MESH_STRIDES))
+            stride = MESH_STRIDES[raw[:8]]
             count, indices = struct.unpack_from("<2I", raw, 8)
-            mesh_classes[ref["hash"]] = [48 * count, 4 * indices]
-            pos = np.frombuffer(raw, "<f4", 12 * count, 16).reshape(-1, 12)[:, :3]
+            if len(raw) != 16 + stride * count + 4 * indices:
+                raise ValueError("Invalid cooked mesh length")
+            mesh_classes[ref["hash"]] = [stride * count, 4 * indices]
+            pos = np.ndarray((count, 3), "<f4", raw, 16, strides=(stride, 4))
             extents.append((pos.min(0), pos.max(0)))
         bounds = [
             np.min([b[0] for b in extents], axis=0).tolist(),

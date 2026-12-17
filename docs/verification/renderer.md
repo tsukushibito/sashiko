@@ -5,9 +5,9 @@
 
 ## 合成材質の評価
 
-`sashiko-xs7n.3`。RTX 3060、610.88、64×32、RGBA16F、D32、1×。
+`sashiko-xs7n.4`。RTX 3060、610.88、64×32、RGBA16F、D32、1×。
 [生成と実行の手順](../development/shaders.md#合成材質をコンパイルする)に従い、
-Vulkan と D3D12 の Forward、Forward+、Deferred に同じ塗装材質を入力した。
+Vulkan と D3D12 の Forward、Forward+、Deferred、仮想影を使う Forward に同じ塗装材質を入力した。
 マスクで抜いた部分、UV1 で反転させた摩耗の境界、塗装部分を読み戻し、
 鏡面層の重みと局所光を変えた。塗装部分 (48, 16) の値を示す。
 
@@ -17,13 +17,30 @@ Vulkan と D3D12 の Forward、Forward+、Deferred に同じ塗装材質を入�
 | 1 | 無 | 11.36719 | 11.15625 | 11.03906 |
 | 1 | 有 | 11.42969 | 11.19531 | 11.05469 |
 
-厳格と製品の release 実行で各条件の観測値は 3 方式、2 API とも一致した。
-各 6 フレームの後半 3 フレーム、合計 36 フレームで値の変更から読み戻しと回収までの
+厳格と製品の release 実行で各条件の観測値は 4 条件、2 API とも一致した。
+各 6 フレームの後半 3 フレーム、合計 48 フレームで値の変更から読み戻しと回収までの
 Rust 確保・再確保・解放、VMA host イベントと native 作成・破棄は 0 件。
-影と深度のリフレクションは画像 1 組、b1 が 32 B。色パスでは画像 6 組、b1 が 144 B。
-同じプロファイルの `lightmaps` と `indirect_shadows` を有効にした追加のクックでは、
-両 API で塗装用 42 モジュールを検査した。半解像度の受け側は b1 が 32 B で、
-画像は被覆と影の表だけを参照する。この追加条件の検査対象は生成とリフレクション。
+両 API でテスト用の 2 材質から 42 モジュールを生成した。塗装面の深度、影、速度は
+マスク 1 組と b1 の先頭 48 B、色は 6 組と 176 B を参照した。
+別の 64×64 透視投影の試験では UV1 を反転してマスクに使い、時間方向の再構成を有効にした。
+塗装面を動かしても、穴の中に青い奥の面が見えることを 6 フレーム確認した。
+
+### 読み込みと光輸送
+
+[拡張材質のテスト](../../tools/sashiko-asset-cook/tests/materials.rs)の `inputs` と同じ
+glTF を作成し、`SASHIKO_TEXTURE_ENCODER=cpu` と
+[レシピ](../../tools/sashiko-asset-cook/tests/materials/recipe.json)でクックした。
+[標準ビューアー](../../examples/renderer-scenes/docs/viewer.md#material-inventory)に
+[プロファイル](../../tools/sashiko-asset-cook/tests/materials/profile.json)と審査済み一覧を設定し、
+`scene-viewer --api <api> <scene> front --capture-1080p <png>` で撮影した。
+1920×1080 の RGB は同一 API の厳格と製品で全画素一致。Vulkan と D3D12 の差は
+2 画素、最大 7/255。これは実装間の比較で、物理的な正解画像との比較は行っていない。
+
+`cargo xtask test --release -p sashiko-lighting --no-default-features --features vulkan,d3d12,memory-profiling --test gpu -- --ignored --test-threads=1`
+で CPU 参照と層のある材質のプローブ・反射を照合した。L1/L2 の許容絶対差は 0.0005、
+Vulkan ray query の反射は 0.0001。両構成で 3 件ずつ合格。
+`sashiko-lightmap-bake` の Vulkan `--lib` で `budget::tests::` の実機試験も各 3 件合格した。
+厳格構成では対象クレートの `development-validation` を加え、どちらも[専有実行](../development/testing.md#shared-gpu)した。
 
 ## 合成材質の比較条件
 

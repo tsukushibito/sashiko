@@ -4,7 +4,7 @@
     "mode": "mask",
     "opacity": {
       "texture": {
-        "image": "albedo"
+        "image": "albedo", "uv": { "set": 1, "scale": [-1, 1], "offset": [1, 0] }
       },
       "channel": "a",
       "factor": 1
@@ -17,7 +17,7 @@
       "material": {
         "base_color": {
           "texture": {
-            "image": "albedo"
+            "image": "albedo", "uv": { "set": 1, "scale": [-1, 1], "offset": [1, 0] }
           },
           "factor": [
             0.5,

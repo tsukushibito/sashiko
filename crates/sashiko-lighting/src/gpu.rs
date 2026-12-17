@@ -1,3 +1,4 @@
+mod material;
 use crate::{BakeBackend, BakeScene, Lighting, SurfaceSample};
 use sashiko_renderer::core::{
     graph::{Binding, BindingResource, BufferDesc, GraphCapacity, GraphPool, ImageDesc},
@@ -105,15 +106,24 @@ pub(super) fn pack<const N: usize>(
     {
         return Err("scene exceeds GPU transport addressing".into());
     }
+    let pixels = scene.textures.iter().map(|t| t.pixels.len()).sum::<usize>();
+    let uv1=scene.materials.iter().any(|m| matches!(&m.0, crate::surface::Source::Graph{instance,..} if instance.template().uses_uv1()));
+    let mut programs = Vec::new();
+    let materials = scene
+        .materials
+        .iter()
+        .map(|m| material::encode(m, pixels, &mut programs))
+        .collect::<Result<Vec<_>>>()?;
     let count = 2
         + 4 * scene.rect_lights.len()
         + 2 * scene.point_lights.len()
         + 3 * N
         + counts[0] * 3
-        + counts[1] * 4
+        + counts[1] * if uv1 { 6 } else { 4 }
         + counts[2] * 4
         + counts[3]
-        + scene.textures.iter().map(|t| t.pixels.len()).sum::<usize>();
+        + pixels
+        + programs.len();
     let width = count.min(4096);
     let height = count.div_ceil(width);
     if let Some((_, max_bytes)) = ray_geometry {
@@ -135,14 +145,16 @@ pub(super) fn pack<const N: usize>(
         }
     };
     let mut header = counts.map(|n| n as f32);
+    if uv1 {
+        header[2] = -header[2];
+    }
     if let Some((order, _)) = ray_geometry {
         // The structured buffer preserves the integer header bit for bit.
         header[1] = f32::from_bits(order.len() as u32);
-        header[0] = f32::from_bits(order.partition_point(|&i| {
-            scene.materials[scene.triangles[i].material]
-                .alpha_cutoff
-                .is_none()
-        }) as u32);
+        header[0] = f32::from_bits(
+            order.partition_point(|&i| !scene.materials[scene.triangles[i].material].masked())
+                as u32,
+        );
     }
     push(header);
     push([
@@ -190,34 +202,15 @@ pub(super) fn pack<const N: usize>(
             push(texel(p, uv[0]));
         }
         push(texel(t.uv.map(|uv| uv[1]), t.material as f32));
+        if uv1 {
+            push(texel(t.uv1.map(|uv| uv[0]), 0.));
+            push(texel(t.uv1.map(|uv| uv[1]), 0.));
+        }
     }
-    for m in &scene.materials {
-        push(texel(m.diffuse, m.base_texture.map_or(-1., |i| i as f32)));
-        push(texel(m.emissive_nits, m.alpha_cutoff.unwrap_or(-1.)));
-        push([
-            m.opacity,
-            m.metallic,
-            m.orm_texture.map_or(-1., |i| i as f32),
-            m.emission_texture.map_or(-1., |i| i as f32),
-        ]);
-        // One exact integer per map. The bake shader evaluates mip zero, so only
-        // the wraps and magnification filter are needed by the transport ABI.
-        let sampler_word = |s: crate::SamplerDescriptor| {
-            let axis = |mode| match mode {
-                crate::AddressMode::Repeat => 0u32,
-                crate::AddressMode::ClampToEdge => 1,
-                crate::AddressMode::MirroredRepeat => 2,
-            };
-            (axis(s.wrap_u)
-                | (axis(s.wrap_v) << 2)
-                | (u32::from(s.mag_filter == crate::FilterMode::Nearest) << 4)) as f32
-        };
-        push([
-            sampler_word(m.samplers.base_color),
-            sampler_word(m.samplers.orm),
-            sampler_word(m.samplers.emissive),
-            0.,
-        ]);
+    for rows in materials {
+        for row in rows {
+            push(row);
+        }
     }
     let mut start = 0usize;
     for t in &scene.textures {
@@ -234,6 +227,10 @@ pub(super) fn pack<const N: usize>(
             push(p);
         }
     }
+    for row in programs {
+        push(row)
+    }
+    debug_assert_eq!(bytes.len(), count * 16);
     bytes.resize(padded * 16, 0);
     Ok((ImageDesc::rgba32_float(width as u32, height as u32), bytes))
 }

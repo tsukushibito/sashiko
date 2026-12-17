@@ -7,7 +7,7 @@ use crate::{
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
-    graph::{Graph, GraphCapacityKind, GraphError, ImageView, RasterDraw},
+    graph::{Graph, GraphCapacityKind, GraphError, ImageView},
 };
 
 struct Surface {
@@ -31,7 +31,7 @@ pub(crate) struct SceneShadows {
     extent: [u32; 2],
     capacity: usize,
     surfaces: Vec<Surface>,
-    receivers: Vec<RasterDraw>,
+    receivers: Vec<super::ReceiverDraw>,
     casters: CasterBatch,
 }
 impl SceneShadows {

@@ -1,139 +1,309 @@
 use super::{ImageRole, Result};
-use crate::texture::{Codec, ImageRecipe, TexturePolicy};
-use sashiko_asset::{MaterialBlob, MaterialSlot, Sampler};
-use sashiko_renderer::material::{AlphaMode, MaterialFactors};
+use crate::texture::{ImageRecipe, TexturePolicy};
+use sashiko_asset::{MaterialBlob, MaterialSlot};
+use sashiko_material::{self as ir, Channel, Factor, Input, Layer, Texture};
+use sashiko_renderer::material::MaterialFactors;
+use serde::Deserialize;
+mod ports;
+use ports::{Info, Ports};
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Inputs {
+    pbr_metallic_roughness: Pbr,
+    normal_texture: Option<Info>,
+    occlusion_texture: Option<Info>,
+    emissive_texture: Option<Info>,
+    extensions: Extensions,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pbr {
+    base_color_texture: Option<Info>,
+    metallic_roughness_texture: Option<Info>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Extensions {
+    #[serde(rename = "KHR_materials_ior")]
+    ior: Ior,
+    #[serde(rename = "KHR_materials_specular")]
+    specular: Specular,
+    #[serde(rename = "KHR_materials_sheen")]
+    sheen: Option<Sheen>,
+    #[serde(rename = "KHR_materials_clearcoat")]
+    clearcoat: Option<Clearcoat>,
+}
+#[derive(Default, Deserialize)]
+struct Ior {
+    ior: Option<f32>,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Specular {
+    specular_factor: Option<f32>,
+    specular_color_factor: Option<[f32; 3]>,
+    specular_texture: Option<Info>,
+    specular_color_texture: Option<Info>,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Sheen {
+    sheen_color_factor: [f32; 3],
+    sheen_roughness_factor: f32,
+    sheen_color_texture: Option<Info>,
+    sheen_roughness_texture: Option<Info>,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Clearcoat {
+    clearcoat_factor: f32,
+    clearcoat_roughness_factor: f32,
+    clearcoat_texture: Option<Info>,
+    clearcoat_roughness_texture: Option<Info>,
+    clearcoat_normal_texture: Option<Info>,
+}
+
+fn port<T>(value: T, map: Option<Texture>, channel: Channel) -> Input<T> {
+    if let Some(texture) = map {
+        Input::Map {
+            texture,
+            channel,
+            factor: Factor::Value(value),
+        }
+    } else {
+        value.into()
+    }
+}
 
 pub(super) struct SourceMaterial {
-    factors: MaterialFactors,
-    samplers: [Option<Sampler>; 4],
-    pub(super) images: [Option<(usize, ImageRecipe)>; 4],
+    blob: MaterialBlob,
+    pub(super) images: Vec<(usize, ImageRecipe)>,
+    pub(super) uv1: bool,
+    pub(super) tangent_uv1: bool,
 }
 
 impl SourceMaterial {
+    pub(super) fn authored(
+        path: &std::path::Path,
+        policy: &TexturePolicy,
+        first: usize,
+        extra: &mut Vec<Option<Vec<u8>>>,
+        loaded: &mut std::collections::HashMap<std::path::PathBuf, usize>,
+    ) -> Result<Self> {
+        let path = path.canonicalize()?;
+        let root = path.parent().ok_or("missing material directory")?;
+        let data = std::fs::read(&path)?;
+        let blob = MaterialBlob::new(ir::MaterialGraph::from_json(
+            data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data),
+        )?)?;
+        let t = blob.template();
+        let mut images = Vec::with_capacity(t.maps().len());
+        for (index, binding) in t.maps().iter().enumerate() {
+            let name = &binding.texture.image;
+            let file = root
+                .join(super::decode_uri(name)?)
+                .canonicalize()
+                .map_err(|e| format!("image {name}: {e}"))?;
+            if !file.starts_with(root) {
+                return Err("material image escapes material directory".into());
+            }
+            let image = match loaded.entry(file) {
+                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let id = first + extra.len();
+                    extra.push(Some(std::fs::read(e.key())?));
+                    *e.insert(id)
+                }
+            };
+            let needs_z = t.operations().iter().any(|op| {
+                let check = |n: Option<ir::Normal>| {
+                    n.is_some_and(|n| n.map == index && n.encoding == ir::NormalEncoding::Xyz)
+                };
+                match op {
+                    ir::Operation::Surface(s) => check(s.normal) || check(s.detail_normal),
+                    ir::Operation::Coat { normal, .. } => check(*normal),
+                    _ => false,
+                }
+            });
+            images.push((image, policy.authored(name, binding.kind, needs_z)?));
+        }
+        Ok(Self::new(blob, images))
+    }
+
+    fn new(blob: MaterialBlob, images: Vec<(usize, ImageRecipe)>) -> Self {
+        let t = blob.template();
+        let uv1 = t.uses_uv1();
+        let tangent_uv1 = t
+            .maps()
+            .iter()
+            .find(|m| m.kind == ir::SampleKind::Normal)
+            .is_some_and(|m| m.texture.uv.set == 1);
+        Self {
+            blob,
+            images,
+            uv1,
+            tangent_uv1,
+        }
+    }
     pub(super) fn read(
+        document: &gltf::Document,
         source: gltf::Material<'_>,
         policy: &TexturePolicy,
         model: &std::path::Path,
     ) -> Result<Self> {
+        let raw: Inputs = if let Some(i) = source.index() {
+            serde_json::from_value(serde_json::to_value(&document.as_json().materials[i])?)?
+        } else {
+            Inputs::default()
+        };
+        let mut ports = Ports {
+            document,
+            policy,
+            model,
+            images: Vec::new(),
+        };
         let pbr = source.pbr_metallic_roughness();
-        let normal = source.normal_texture();
-        let occlusion = source.occlusion_texture();
-        let orm = pbr.metallic_roughness_texture();
-        if let Some(ao) = &occlusion
-            && orm.as_ref().is_none_or(|mr| {
-                mr.texture().index() != ao.texture().index() || mr.tex_coord() != ao.tex_coord()
-            })
+        let mut diffuse = MaterialFactors::default();
+        policy.diffuse.apply(model, source.index(), &mut diffuse);
+        let [r, g, b, a] = pbr.base_color_factor();
+        let base = ports.map(
+            raw.pbr_metallic_roughness.base_color_texture,
+            MaterialSlot::BaseColor,
+        )?;
+        let mr = ports.map(
+            raw.pbr_metallic_roughness.metallic_roughness_texture,
+            MaterialSlot::Orm,
+        )?;
+        let emission = source.emissive_factor();
+        let strength = source.emissive_strength().unwrap_or(1.);
+        if emission.iter().any(|v| !(0.0..=1.0).contains(v))
+            || !strength.is_finite()
+            || strength < 0.
         {
-            return Err(format!("material {:?}: occlusion and metallicRoughness must use a shared packed ORM texture and UV set", source.index()).into());
+            return Err("invalid emissive factor or strength".into());
         }
-        // When glTF has metallicRoughness but no occlusion input, R is unspecified.
-        let mut factors = MaterialFactors {
-            base_color: pbr.base_color_factor(),
-            emissive_nits: source.emissive_factor(),
-            normal_scale: normal.as_ref().map_or(1., |n| n.scale()),
-            metallic: pbr.metallic_factor(),
-            roughness: pbr.roughness_factor(),
-            occlusion_strength: occlusion
-                .as_ref()
-                .map_or(if orm.is_some() { 0. } else { 1. }, |o| o.strength()),
-            alpha_cutoff: source.alpha_cutoff().unwrap_or(0.5),
-            alpha_mode: match source.alpha_mode() {
-                gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
-                gltf::material::AlphaMode::Mask => AlphaMode::Mask,
-                gltf::material::AlphaMode::Blend => AlphaMode::Blend,
-            },
-            double_sided: source.double_sided(),
+        let mut m = ir::Material {
+            base_color: port([r, g, b], base.clone(), Channel::R),
+            metallic: port(pbr.metallic_factor(), mr.clone(), Channel::B),
+            roughness: port(pbr.roughness_factor(), mr, Channel::G),
+            normal: ports.normal(raw.normal_texture)?,
+            emission_nits: port(
+                emission.map(|c| c * strength),
+                ports.map(raw.emissive_texture, MaterialSlot::Emissive)?,
+                Channel::R,
+            ),
+            diffuse_model: diffuse.diffuse_model,
+            diffuse_roughness: diffuse.diffuse_roughness.map(Into::into),
             ..Default::default()
         };
-        policy.diffuse.apply(model, source.index(), &mut factors);
-        if factors
-            .emissive_nits
+        if let Some(map) = ports.map(raw.occlusion_texture, MaterialSlot::Orm)? {
+            m.ao = map.channel(Channel::R);
+            m.ao_strength = source
+                .occlusion_texture()
+                .ok_or("missing occlusion source")?
+                .strength()
+                .into();
+        }
+        if let Some(ior) = raw.extensions.ior.ior {
+            m.ior = ior.into()
+        }
+        let spec = raw.extensions.specular;
+        if spec.specular_factor.is_some() || spec.specular_texture.is_some() {
+            m.specular = port(
+                spec.specular_factor.unwrap_or(1.),
+                ports.map(spec.specular_texture, MaterialSlot::Orm)?,
+                Channel::A,
+            );
+        }
+        if spec.specular_color_factor.is_some() || spec.specular_color_texture.is_some() {
+            m.specular_color = port(
+                spec.specular_color_factor.unwrap_or([1.; 3]),
+                ports.map(spec.specular_color_texture, MaterialSlot::BaseColor)?,
+                Channel::R,
+            );
+        }
+        let mut graph = ir::MaterialGraph::from(m);
+        graph.coverage = ir::Coverage {
+            opacity: port(a, base, Channel::A),
+            mode: match source.alpha_mode() {
+                gltf::material::AlphaMode::Opaque => ir::AlphaMode::Opaque,
+                gltf::material::AlphaMode::Mask => ir::AlphaMode::Mask,
+                gltf::material::AlphaMode::Blend => ir::AlphaMode::Blend,
+            },
+            cutoff: source.alpha_cutoff().unwrap_or(0.5),
+            double_sided: source.double_sided(),
+        };
+        if let Some(s) = raw.extensions.sheen {
+            let color = ports.map(s.sheen_color_texture, MaterialSlot::BaseColor)?;
+            let rough = ports.map(s.sheen_roughness_texture, MaterialSlot::Orm)?;
+            if s.sheen_color_factor != [0.; 3] {
+                graph = graph.layer(Layer::Sheen(ir::Sheen {
+                    color: port(s.sheen_color_factor, color, Channel::R),
+                    roughness: port(s.sheen_roughness_factor, rough, Channel::A),
+                }));
+            } else if !(0.0..=1.0).contains(&s.sheen_roughness_factor) {
+                return Err("invalid sheen roughness".into());
+            }
+        }
+        if let Some(c) = raw.extensions.clearcoat {
+            let weight = ports.map(c.clearcoat_texture, MaterialSlot::Orm)?;
+            let rough = ports.map(c.clearcoat_roughness_texture, MaterialSlot::Orm)?;
+            let normal = ports.normal(c.clearcoat_normal_texture)?;
+            if c.clearcoat_factor != 0. {
+                graph = graph.layer(Layer::Coat(ir::Coat {
+                    weight: port(c.clearcoat_factor, weight, Channel::R),
+                    roughness: port(c.clearcoat_roughness_factor, rough, Channel::G),
+                    normal,
+                }));
+            } else if !(0.0..=1.0).contains(&c.clearcoat_roughness_factor) {
+                return Err("invalid clearcoat roughness".into());
+            }
+        }
+        let blob = MaterialBlob::new(graph)?;
+        let t = blob.template();
+        let images = t
+            .maps()
             .iter()
-            .any(|v| !(0.0..=1.0).contains(v))
-        {
-            return Err(format!("material {:?}: invalid emissive factor", source.index()).into());
-        }
-        if let Some(strength) = source.emissive_strength() {
-            if !strength.is_finite() || strength < 0. {
-                return Err("invalid emissive strength".into());
-            }
-            factors.emissive_nits = factors.emissive_nits.map(|v| v * strength);
-        }
-        let mut images = [None; 4];
-        let mut samplers = [None; 4];
-        for slot in MaterialSlot::ALL {
-            let info = match slot {
-                MaterialSlot::BaseColor => pbr
-                    .base_color_texture()
-                    .map(|t| (t.texture(), t.tex_coord(), ImageRole::Color)),
-                MaterialSlot::Normal => normal
-                    .as_ref()
-                    .map(|t| (t.texture(), t.tex_coord(), ImageRole::Normal)),
-                MaterialSlot::Orm => orm
-                    .as_ref()
-                    .map(|t| (t.texture(), t.tex_coord(), ImageRole::Orm)),
-                MaterialSlot::Emissive => source
-                    .emissive_texture()
-                    .map(|t| (t.texture(), t.tex_coord(), ImageRole::Color)),
-            };
-            if let Some((texture, uv, role)) = info {
-                if uv != 0 {
-                    return Err(format!(
-                        "material {:?} uses unsupported TEXCOORD_{uv}",
-                        source.index()
-                    )
-                    .into());
-                }
-                let sampler = texture.sampler();
-                samplers[slot.index()] = Some(Sampler {
-                    wrap_s: sampler.wrap_s().as_gl_enum(),
-                    wrap_t: sampler.wrap_t().as_gl_enum(),
-                    min_filter: sampler.min_filter().map(|f| f.as_gl_enum()),
-                    mag_filter: sampler.mag_filter().map(|f| f.as_gl_enum()),
-                });
-                let recipe = policy.select(model, texture.source(), slot, role)?;
-                if recipe.codec == Codec::Bc5 {
-                    factors.normal_encoding = sashiko_renderer::material::NormalEncoding::Xy;
-                }
-                images[slot.index()] = Some((texture.source().index(), recipe));
-            }
-        }
-        Ok(Self {
-            factors,
-            images,
-            samplers,
-        })
+            .map(|m| {
+                let index = m.texture.image.parse::<usize>()?;
+                Ok(ports.images[index])
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self::new(blob, images))
     }
 
+    // Imported glTF shares the base texture between RGB and coverage. The
+    // tree capture bakes these coordinates into its single-UV vertex format.
+    pub(super) fn base_uv(&self) -> ir::Uv {
+        self.blob
+            .graph()
+            .coverage
+            .opacity
+            .map()
+            .map(|texture| texture.uv)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn check_uvs(&self, primitive: &gltf::Primitive<'_>) -> Result<()> {
+        for map in self.blob.template().maps() {
+            let set = u32::from(map.texture.uv.set);
+            if primitive.get(&gltf::Semantic::TexCoords(set)).is_none() {
+                return Err(format!("textured primitive is missing TEXCOORD_{set}").into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn geometry_key(&self) -> [u8; 2] {
+        [self.uv1.into(), self.tangent_uv1.into()]
+    }
     pub(super) fn inputs(&self) -> Result<Vec<u8>> {
-        // Normalized semantic inputs exclude image identity and pixel contents.
-        // Rebinding can change the sampler or the shader normal decoding mode.
-        let f = self.factors;
-        Ok(serde_json::to_vec(&(
-            f.base_color,
-            f.emissive_nits,
-            f.normal_scale,
-            f.normal_encoding as u32,
-            f.diffuse_model as u32,
-            f.diffuse_roughness,
-            f.metallic,
-            f.roughness,
-            f.occlusion_strength,
-            f.alpha_cutoff,
-            format!("{:?}", f.alpha_mode),
-            f.double_sided,
-            self.samplers.each_ref().map(|s| {
-                s.as_ref()
-                    .map(|s| (s.wrap_s, s.wrap_t, s.mag_filter, s.min_filter))
-            }),
-        ))?)
+        // Normalized graph excludes source names and pixel bytes. Equality of
+        // texture uses, sampler, color space and UV are semantic inputs.
+        self.cook()
     }
-
     pub(super) fn cook(&self) -> Result<Vec<u8>> {
-        Ok(MaterialBlob {
-            factors: self.factors,
-            samplers: self.samplers,
-        }
-        .encode()?)
+        Ok(self.blob.encode()?)
     }
 }

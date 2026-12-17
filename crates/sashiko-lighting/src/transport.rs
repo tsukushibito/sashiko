@@ -244,7 +244,7 @@ impl BakeScene {
                 result[i] += weight[i]
                     * (hit.emission[i]
                         + hit.diffuse[i] * (light.sun.rgb_lux()[i] * cosine + local[i]) / PI);
-                weight[i] *= hit.diffuse[i];
+                weight[i] *= hit.diffuse[i] * hit.ao;
             }
             ray = hemisphere(hit.normal, random(state), random(state));
         }
@@ -396,6 +396,7 @@ mod tests {
         let plane = |y| Triangle {
             positions: [[-10., y, -10.], [10., y, -10.], [0., y, 10.]],
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         };
         let mut scene = BakeScene::new(vec![plane(0.)], vec![Material::default()], vec![]).unwrap();
@@ -419,6 +420,7 @@ mod tests {
         let tri = Triangle {
             positions: [[-100., 1., -100.], [100., 1., -100.], [0., 1., 100.]],
             uv: [[0.; 2]; 3],
+            uv1: [[0.; 2]; 3],
             material: 0,
         };
         let material = Material {
