@@ -23,9 +23,31 @@ pub fn saved_frame(root: &Path, n: u32) -> Result<Frame> {
     Frame::load(root, n)
 }
 
+// Coverage is evaluated by the CLI after the host publishes its final
+// frame index. Use the same combined verdict in all offline reports.
+fn checked_summary(root: &Path) -> Result<(Summary, Option<Value>)> {
+    let mut s = Summary::load(root)?;
+    let path = root.join("quick.json");
+    let mut quick = None;
+    if path.is_file() {
+        let details: Value = read_json(&path)?;
+        if !details["unobserved"]
+            .as_array()
+            .ok_or("invalid quick coverage")?
+            .is_empty()
+        {
+            s.verdict = s.verdict.max(Verdict::Unverified);
+            s.notes.push("incomplete_quick_coverage".into());
+        }
+        quick = Some(details);
+    }
+    Ok((s, quick))
+}
+
 pub fn summary(root: &Path) -> Result<Value> {
     let run = run_spec(root)?;
-    let mut v = serde_json::to_value(Summary::load(root)?)?;
+    let (checked, quick) = checked_summary(root)?;
+    let mut v = serde_json::to_value(checked)?;
     v["run"] = json!(root);
     v["summary"] = json!(root.join("summary.json"));
     for key in ["saved", "missing"] {
@@ -37,6 +59,9 @@ pub fn summary(root: &Path) -> Result<Value> {
     let device = root.join("device.json");
     if device.is_file() {
         v["device"] = read_json(&device)?;
+    }
+    if let Some(details) = quick {
+        v["quick"] = details;
     }
     v["api"] = json!(run.api);
     v["build"] = json!(run.build);
@@ -213,7 +238,7 @@ pub fn inspect(
 
 pub fn analyze(root: &Path) -> Result<Value> {
     let run = run_spec(root)?;
-    let summary = Summary::load(root)?;
+    let (summary, _) = checked_summary(root)?;
     let mut analyzer = Analyzer::default();
     let mut last: Option<Frame> = None;
     let mut pairs = 0;
@@ -279,7 +304,7 @@ fn plane_difference(x: &Frame, y: &Frame, plane: Plane) -> Value {
 
 pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Value> {
     let (a, b) = (run_spec(before)?, run_spec(after)?);
-    let (sa, sb) = (Summary::load(before)?, Summary::load(after)?);
+    let (sa, sb) = (checked_summary(before)?.0, checked_summary(after)?.0);
     let history_until = sa.checked.min(sb.checked);
     let inputs = |root: &Path| -> Result<Vec<sashiko_qa::Action>> {
         let s: sashiko_qa::Scenario = read_json(&root.join("replay.json"))?;

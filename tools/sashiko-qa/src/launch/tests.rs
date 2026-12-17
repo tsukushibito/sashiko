@@ -2,7 +2,7 @@ use super::*;
 use crate::{Cli, Command as Operation};
 use clap::{CommandFactory, Parser};
 #[test]
-fn presets_and_frame_intervals_use_one_absolute_clock() {
+fn scenarios_and_frame_intervals_use_one_absolute_clock() {
     Cli::command().debug_assert();
     assert!(Cli::try_parse_from(["qa", "replay", "dir", "--missing"]).is_ok());
     assert!(Cli::try_parse_from(["qa", "replay", "dir"]).is_err());
@@ -27,23 +27,46 @@ fn presets_and_frame_intervals_use_one_absolute_clock() {
     .unwrap();
     s.validate().unwrap();
     assert_eq!(s.end(), 10);
-    for (name, route) in PRESETS {
-        let cli = Cli::try_parse_from([
-            "qa", "run", name, "--warmup", "5", "--frames", "2", "--save", "6,6", "--save", "7,7",
-        ])
-        .unwrap();
-        let Operation::Run(args) = cli.command else {
-            panic!()
-        };
-        let s = scenario(args).unwrap();
-        assert_eq!(s.route, route);
-        assert_eq!(s.end(), 7);
-        assert_eq!(s.save, [[6, 6], [7, 7]]);
-        assert_eq!(s.actions[0].tick(), 1);
-        if name == "valley-walk" {
-            assert_eq!(s.actions[2].tick(), 6)
+    let cli = Cli::try_parse_from([
+        "qa", "run", "--warmup", "5", "--frames", "2", "--save", "6,6", "--save", "7,7",
+    ])
+    .unwrap();
+    let Operation::Run(args) = cli.command else {
+        panic!()
+    };
+    let s = scenario(args).unwrap();
+    assert_eq!(s.route, "play");
+    assert_eq!(s.end(), 7);
+    assert_eq!(s.save, [[6, 6], [7, 7]]);
+    assert_eq!(s.actions[0].tick(), 1);
+    assert!(Cli::try_parse_from(["qa", "quick", "--api", "vulkan"]).is_ok());
+    let quick = quick::scenario();
+    quick.validate().unwrap();
+    assert!(quick.save.is_empty() && !quick.save_events);
+    assert_eq!(quick.end(), 100);
+    assert_eq!(
+        quick.actions.iter().map(Action::tick).collect::<Vec<_>>(),
+        [1, 1, 17, 53, 57, 93]
+    );
+    let replay = Cli::try_parse_from([
+        "qa",
+        "replay",
+        "dir",
+        "--from",
+        "53",
+        "--frames",
+        "3",
+        "--extent",
+        "1920,1080",
+    ])
+    .unwrap();
+    assert!(matches!(
+        replay.command,
+        Operation::Replay {
+            extent: Some([1920, 1080]),
+            ..
         }
-    }
+    ));
     assert!(Cli::try_parse_from(["qa", "pick", "--pixel", "12,14,18"]).is_err());
     assert!(Cli::try_parse_from(["qa", "run", "valley", "--scenario", "other.toml"]).is_err());
 }
@@ -51,7 +74,8 @@ fn presets_and_frame_intervals_use_one_absolute_clock() {
 #[test]
 fn session_selection_cannot_launch_or_inspect_an_unrelated_run() {
     for cmd in [
-        vec!["run", "valley"],
+        vec!["run"],
+        vec!["quick"],
         vec!["open"],
         vec!["objects", "dir", "--frame", "3"],
         vec!["summary", "dir"],
@@ -70,7 +94,7 @@ fn run_is_never_created_inside_game_data() -> Result<()> {
     let assets = root.join("game");
     std::fs::create_dir(&root)?;
     std::fs::create_dir(&assets)?;
-    let mut cli = Cli::try_parse_from(["qa", "run", "valley"])?;
+    let mut cli = Cli::try_parse_from(["qa", "run"])?;
     cli.config.output = Some(assets.join("hidden").join("out"));
     assert!(output(&cli.config, "test", &assets).is_err());
     assert!(!assets.join("hidden").exists());

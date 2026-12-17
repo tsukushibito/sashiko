@@ -1,6 +1,6 @@
 //! Isolated fixed-tick desktop adapter. Only step after the preceding
 //! submission has retired. A paused host pumps OS events and IPC only.
-use super::{Controls, Game, Result, Session, VERTICAL_FOV, ViewId, WindowGame, WindowHost};
+use super::{Controls, Result, Session, VERTICAL_FOV, ViewId, WindowGame, WindowHost};
 use crate::qa::Playback;
 use sashiko::{
     inspect::{Session as Inspector, StdioPort, World},
@@ -14,39 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ROUTES: [&str; 4] = ["play", "forest", "lod", "terrain"];
-
-fn route(game: &mut Game, controller: &mut Controller) -> Result<()> {
-    let frame = u64::from(controller.next_frame() - 1);
-    match controller.route() {
-        "play" => (),
-        "forest" => super::stream_check::forest_view(game, frame),
-        "lod" | "terrain" => {
-            // Cross a tree transition both ways, or follow the terrain
-            // between streamed regions near the forest trail.
-            let t = frame.saturating_sub(120) as f32;
-            let (x, z, tilt) = if controller.route() == "terrain" {
-                let d = (t * 0.20).min(90.);
-                (-176.5 + d, 190.5 - d * 0.25, -0.52)
-            } else {
-                let d = 12. * (1. - (t * std::f32::consts::PI / 60.).cos());
-                (-176.5 + d * 0.2, 190.5 - d, -0.09)
-            };
-            let eye = Vec3::new(x, game.world.layout().height(x, z) + 1.62, z);
-            game.view.eye = eye;
-            game.view.forward = Vec3::new(0.2, tilt, -1.).normalize_or_zero();
-            game.player = eye;
-            game.world.update(eye, game.clock);
-        }
-        _ => return Err("unknown route".into()),
-    }
-    if let Some(pose) = controller.camera() {
-        game.view.eye = Vec3::from_array(pose.eye);
-        game.view.forward = Vec3::from_array(pose.forward).normalize_or_zero();
-    }
-    Ok(())
-}
-
 fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
     let q = s.quality.as_mut().unwrap();
     let n = q.next_frame();
@@ -54,7 +21,10 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
     // exposure. Use the accepted tick even when presenting it takes retries.
     let dt = Duration::from_secs_f64(1. / 60.);
     s.view.qa_elapsed = Some(Duration::from_secs_f64(f64::from(n - 1) / 60.));
-    route(&mut s.app.game, q)?;
+    if let Some(pose) = q.camera() {
+        s.app.game.view.eye = Vec3::from_array(pose.eye);
+        s.app.game.view.forward = Vec3::from_array(pose.forward).normalize_or_zero();
+    }
     if q.take_cut() {
         s.renderer.cut_camera(
             s.app
@@ -323,7 +293,7 @@ impl Driver {
             .map_err(|e| e.to_string())?;
         let end = run.scenario.end();
         let capabilities = sashiko_qa::HostCapabilities {
-            routes: &ROUTES,
+            routes: &["play"],
             input: true,
             camera: true,
             recapture: true,

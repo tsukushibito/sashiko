@@ -27,13 +27,13 @@ impl Default for Scenario {
             game: "valley".into(),
             route: "play".into(),
             extent: [1920, 1080],
-            warmup: 120,
+            warmup: 0,
             frames: 60,
             checks: Check::ALL.to_vec(),
             save: Vec::new(),
             around: 2,
             save_events: true,
-            limit_mib: 4096,
+            limit_mib: 1024,
             actions: Vec::new(),
         }
     }

@@ -62,6 +62,25 @@ fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
 }
 
 #[test]
+fn coverage_gaps_remain_visible_without_hiding_failures() -> Result<()> {
+    for (invalid, expected) in [(false, "UNVERIFIED"), (true, "FAIL")] {
+        let a = fixture(|d| {
+            if invalid {
+                d[Plane::Depth as usize][..4].copy_from_slice(&f32::NAN.to_le_bytes());
+            }
+        })?;
+        write_json(
+            &a.0.join("quick.json"),
+            &json!({"unobserved":["lod_changes"]}),
+        )?;
+        assert_eq!(summary(&a.0)?["verdict"], expected);
+        assert_eq!(analyze(&a.0)?["online_verdict"], expected);
+        assert_eq!(compare(&a.0, &a.0, None)?["before_verdict"], expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<()> {
     let a = fixture(|_| {})?;
     let mut s = sashiko_qa::samples(&a.0)?.next().unwrap()?;

@@ -19,35 +19,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PRESETS: [(&str, &str); 5] = [
-    ("valley", "play"),
-    ("valley-walk", "play"),
-    ("valley-forest", "forest"),
-    ("valley-lod", "lod"),
-    ("valley-terrain", "terrain"),
-];
+mod quick;
+pub use quick::quick;
 
 pub fn list() -> Value {
-    json!({"presets":PRESETS.map(|(name,route)|json!({"name":name,"route":route})),
+    json!({"quick":quick::scenario(),
         "defaults":Scenario::default(),"views":VIEWS,"actions":["input","camera","track"],
         "backends":["d3d12","vulkan"],"history_reasons":sashiko_qa::TAA_FLAGS,
         "metrics":sashiko_qa::Metrics::default(),"coordinates":"top-left scene pixel","version":1})
 }
 
 fn scenario(a: ScenarioArgs) -> Result<Scenario> {
-    let preset = a.preset.as_deref().unwrap_or("valley");
     let mut s: Scenario = if let Some(p) = &a.scenario {
         toml::from_str(&fs::read_to_string(p)?)?
     } else {
-        let route = PRESETS
-            .iter()
-            .find(|&&(name, _)| name == preset)
-            .ok_or("unknown preset")?
-            .1;
-        Scenario {
-            route: route.into(),
-            ..Scenario::default()
-        }
+        Scenario::default()
     };
     if let Some(v) = a.warmup {
         s.warmup = v
@@ -65,9 +51,6 @@ fn scenario(a: ScenarioArgs) -> Result<Scenario> {
         s.save = a.save;
     }
     s.validate()?;
-    if s.save.is_empty() && a.scenario.is_none() {
-        s.save.push([s.warmup + 1, (s.warmup + 3).min(s.end())]);
-    }
     if let Some(path) = a.tape {
         if s.route != "play" || !s.actions.is_empty() {
             return Err("use --tape with an empty play scenario".into());
@@ -82,12 +65,6 @@ fn scenario(a: ScenarioArgs) -> Result<Scenario> {
             s.actions.push(Action::Input {
                 tick: 1,
                 command: json!({"op":"input.key","key":"Enter","down":down}),
-            });
-        }
-        if preset == "valley-walk" {
-            s.actions.push(Action::Input {
-                tick: s.warmup + 1,
-                command: json!({"op":"input.key","key":"W","down":true}),
             });
         }
     }
@@ -244,6 +221,7 @@ pub fn replay(
     run: &Path,
     range: Option<(u32, u32)>,
     limit_mib: Option<u32>,
+    extent: Option<[u32; 2]>,
 ) -> Result<Value> {
     let previous = run_spec(run)?;
     let summary = sashiko_qa::Summary::load(run)?;
@@ -266,12 +244,25 @@ pub fn replay(
     if let Some(limit) = limit_mib {
         interval.limit_mib = limit;
     }
+    if let Some(size) = extent {
+        interval.extent = size;
+    }
     interval.validate()?;
     execute(c, interval, false, Some(&previous))
 }
 
 pub fn start(c: &Config, args: ScenarioArgs, live: bool) -> Result<Value> {
-    execute(c, scenario(args)?, live, None)
+    if !live && args.scenario.is_none() && args.tape.is_none() && args.save.is_empty() {
+        return Err("choose --scenario, --tape or --save, or use quick for a short check".into());
+    }
+    // An ad hoc session can remain paused or run indefinitely. Keep its
+    // history on demand. A supplied scenario retains its own event policy.
+    let manual = live && args.scenario.is_none();
+    let mut s = scenario(args)?;
+    if manual {
+        s.save_events = false;
+    }
+    execute(c, s, live, None)
 }
 
 // A host may fail during initialization, before it can send a protocol
@@ -379,6 +370,7 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
     };
     let mut answer = start().map_err(|e| launch_error(&root, e))?;
     if let Some(p) = previous {
+        answer["same_extent"] = json!(p.scenario.extent == run.scenario.extent);
         answer["same_build"] = json!(p.executable_sha256 == run.executable_sha256);
         answer["same_data"] =
             json!(p.assets_sha256 == run.assets_sha256 && p.shaders_sha256 == run.shaders_sha256);

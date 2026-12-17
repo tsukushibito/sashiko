@@ -40,21 +40,19 @@ struct Config {
 
 #[derive(Args)]
 struct ScenarioArgs {
-    /// Preset from list.
-    preset: Option<String>,
     /// TOML file with game, route, checks, save intervals and ordered actions.
-    #[arg(long, conflicts_with = "preset")]
+    #[arg(long)]
     scenario: Option<PathBuf>,
     /// Number of observed ticks after warm-up (default 60).
     #[arg(long)]
     frames: Option<u32>,
-    /// Initial ticks, also analyzed and counted (default 120).
+    /// Initial ticks, also analyzed and counted (default 0).
     #[arg(long)]
     warmup: Option<u32>,
     /// Inclusive absolute interval e.g. 121,126.
     #[arg(long,value_parser=parse::<2,u32>)]
     save: Vec<[u32; 2]>,
-    /// Budget for full frames in MiB (default 4096).
+    /// Budget for full frames in MiB (default 1024).
     #[arg(long)]
     limit_mib: Option<u32>,
     /// Check all frames but retain just the explicit intervals.
@@ -85,9 +83,11 @@ enum Command {
         #[arg(long)]
         scenario: Option<PathBuf>,
     },
-    /// Show presets and planes, or query a live host's capabilities with --session.
+    /// Show available checks and planes, or query a live host's capabilities with --session.
     List,
-    /// Run a preset or a TOML scenario, then close and publish its evidence.
+    /// Check a short Valley walk in one session. Keep metrics and small previews only.
+    Quick,
+    /// Run a TOML scenario, an input tape, or a selected --save interval.
     Run(ScenarioArgs),
     /// Start a paused session after warm-up and the first frame.
     Open(ScenarioArgs),
@@ -106,6 +106,9 @@ enum Command {
         /// Retain exactly the frames missing due to the source run's budget.
         #[arg(long)]
         missing: bool,
+        /// Rebuild the same input history at WIDTH,HEIGHT for closer inspection.
+        #[arg(long,value_parser=parse::<2,u32>)]
+        extent: Option<[u32; 2]>,
         /// Override the source run's evidence budget.
         #[arg(long)]
         limit_mib: Option<u32>,
@@ -261,7 +264,8 @@ fn perform(cli: Cli) -> Result<Value> {
     if cli.session.is_some()
         && matches!(
             cli.command,
-            Run(_)
+            Quick
+                | Run(_)
                 | Open(_)
                 | Replay { .. }
                 | Doctor { .. }
@@ -282,6 +286,7 @@ fn perform(cli: Cli) -> Result<Value> {
         List if cli.session.is_some() => Request::Capabilities,
         List => return Ok(launch::list()),
         Doctor { scenario } => return launch::doctor(c, scenario.as_deref()),
+        Quick => return launch::quick(c),
         Run(a) => return launch::start(c, a, false),
         Open(a) => return launch::start(c, a, true),
         Replay {
@@ -289,8 +294,9 @@ fn perform(cli: Cli) -> Result<Value> {
             from,
             frames,
             limit_mib,
+            extent,
             missing: _,
-        } => return launch::replay(c, &run, from.zip(frames), limit_mib),
+        } => return launch::replay(c, &run, from.zip(frames), limit_mib, extent),
         Serve { run } => return launch::serve(c, &run, token()?),
         Summary { run } => return report::summary(&run),
         Timeline {

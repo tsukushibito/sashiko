@@ -1,6 +1,6 @@
 # 画素から描画品質を調べる
 
-「残響の谷」で気になる画素を選び、配置 ID、LOD、太陽の影、TAA の履歴まで追います。人と AI エージェントは同じ Rust 製 CLI を使います。検査は全フレーム、原寸データの保存は指定区間と異常候補の前後に限ります。色調、密度、演出の良し悪しは制作者が判断します。
+「残響の谷」で気になる画素を選び、配置 ID、LOD、太陽の影、TAA の履歴まで追います。人と AI エージェントは同じ Rust 製 CLI を使います。検査は全フレームに対して行い、下見は数値と小さな画像だけ、詳細な収録は指定した時刻と必要な前後に絞ります。色調、密度、演出の良し悪しは制作者が判断します。
 
 ## 準備
 
@@ -19,6 +19,53 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 
 素材は同じ課題で固定入力から用意します。別の課題の `task-runs` に依存しないでください。課題を閉じる前に、必要な結論・数値・再現条件は [検証記録](development.md#verification-retention)に、依頼された成果物は一時領域の外に残します。
 
+## 見た目を変更する前に
+
+[検証方針](development.md#image-regression)に沿って、対象が分かっているときはその箇所から始めます。例えば木の密度を変える場合、変更前に枝が重なる位置を選び、カメラと入力を固定して記録します。移動中なら境界を挟む数枚、静止画なら 1 枚で始められます。前後の比較を終えるまで同じ課題で変更前の記録を保ちます。
+
+1. 下の例や [TOML](../../examples/echoes-of-the-valley/qa/step.toml)、[対話操作](#interactive)で変更前の区間を決めます。`--only` を付けると、指定区間だけに原寸の保存を絞れます。
+2. 変更前の実行結果 `$before` を残します。変更後に必要なデータを準備し、実行ファイルや素材が変わったときは `$qa` と `$env:SASHIKO_VALLEY_ASSETS` を更新します。
+3. 同じ区間を `replay` し、`compare` で意図した変化と予期しない差を確認します。下見と詳細収録で解像度が違う場合、詳細収録同士を比較します。
+
+## 1 回の歩行で下見する
+
+対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
+
+```powershell
+$scan = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+    & $qa quick --api d3d12
+} | ConvertFrom-Json
+$scan | Select-Object verdict,checked,failures,reviews
+$scan.quick | Select-Object elapsed_ms,outward_m,return_offset_m,lod_peak,unobserved
+$scan.quick.views | ForEach-Object { Join-Path $scan.run $_.image }
+& $qa issues $scan.run --limit 10
+& $qa timeline $scan.run --from 17 --peak lod_changes --limit 3
+```
+
+640×360 で最初の 8 枚の準備を含む 100 枚をすべて検査します。開始直後は静止し、17～52 枚目は W、57～92 枚目は S を押し、前進と後退を行います。16、36、56、76、100 枚目に表示画像、プレイヤー位置、映っている樹木と地形の配置数、それぞれ最大面積の配置と代表画素を記録します。`quick.views` の `image` は run からの相対パスです。全項目の原寸データは保存しません。
+
+`quick.unobserved` には、往復、同じ配置での LOD 変化、木と地形の同時表示のうち、確認できなかった項目が入ります。該当項目があるときは `FAIL` が優先される場合を除き `UNVERIFIED` になります。`lod_changes` にはディザーで表示が入れ替わった画素も含みます。短い往復で見える範囲に限られ、林の奥や長距離の配信、すべての LOD 段階は確認できません。
+
+### 気になるフレームを 1080p で調べる
+
+下見で往復中の `lod_changes` が最大だった 1 枚を、変更前に原寸で収録する例です。問題の発生時刻が分かっていれば、直接その番号を使います。`replay` は先頭から履歴を構築し、指定した範囲のみ書き出します。
+
+```powershell
+$n = $scan.quick.lod_peak.frame
+$before = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+    & $qa replay $scan.run --from $n --frames 1 --extent 1920,1080
+} | ConvertFrom-Json
+& $qa objects $before.run --frame $n --prefix forest/ --limit 3
+
+# ここで変更を行い、必要に応じてビルドと素材を更新する
+$after = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+    & $qa replay $before.run --from $n --frames 1
+} | ConvertFrom-Json
+& $qa compare $before.run $after.run
+```
+
+`lod_peak` が空の場合は `issues` や `timeline` で選んだ番号を使います。`--extent` を省略すると元の解像度を使います。解像度を変えたら `objects` で可視画素を選び直してください。`same_build`、`same_data`、`same_extent` と比較した範囲を確認します。変更前後の両方で差が出ることを想定した箇所は、狙いどおりか画像で判断します。
+
 ## カメラカットを 10 枚で確認する
 
 最初は [短い TOML](../../examples/echoes-of-the-valley/qa/step.toml) で、カメラを切り替えた直後に前の視点の履歴が残っていないかを確認できます。640×360 で 10 枚を検査し、カットと復帰の前後を含む 7 枚を指定しています。保存枠は 1 GiB です。
@@ -35,25 +82,9 @@ $cut.context.image
 
 4 枚目は `reasons` に `no_history` があり、`weight` は 0 になります。`context.image` は 3～5 枚目の重みを並べた PNG のパスです。重みは 0 が紺、0.5 が赤紫、1 が黄で、この例では中央の画像全体が紺になります。画面全体は `& $qa timeline $sample.run --from 4 --to 5` の `metrics.mean_history_weight` と `metrics.history_reasons` で調べます。[両 API の実測値](../verification/runtime.md#visual-qa)も参照してください。
 
-## 一括検査
+## 対象に合わせた一括検査
 
-```powershell
-& ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
-    & $qa run valley-forest --api vulkan --frames 24 --save 120,123 --save 142,144 --limit-mib 8192
-}
-```
-
-返った JSON の `run` を `$run` に控えます。既定は 1920×1080、起動後 120 フレームの準備と 60 フレームの観察です。`--warmup` と `--frames` で変更できます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。上の例では 144 フレームすべてを検査します。プリセットで区間を省くと、準備直後の最大 3 枚を指定した扱いです。上の例は指定分と確認候補の前後を合わせて実測で約 5.1 GiB を使ったので、保存枠を 8 GiB としています。
-
-| プリセット | 動き |
-|---|---|
-| `valley` | Enter で開始し、通常カメラから静止中の変化を見る |
-| `valley-walk` | 準備後に W を押して歩く |
-| `valley-forest` | 既存の森林配信テストと同じ視点を使い、ワールド時刻を 1 枚で 2 tick 進める |
-| `valley-lod` | 林内を往復し、樹木の切り替わりを追う |
-| `valley-terrain` | 地面を見下ろしながら区画を横切る |
-
-専用の移動ルートは最初の 120 フレームを起点付近で過ごします。`--warmup` はフレームの呼び方と既定の保存位置を決めます。ルートの時刻やゲームの時計は変更しません。プレイ用の入力テープは `run valley --tape FILE.json` で指定できます。
+`run --scenario FILE.toml` は指定した条件で検査します。谷の `route` は `play` です。既定は 1920×1080、準備 0 枚、観察 60 枚です。`--warmup` と `--frames` で上書きできます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。`run --tape FILE.json` で仮想入力のテープも使えます。`--scenario` と `--tape` を省いて `run --save 4,6 --frames 6 --only` などと指定すると、Enter でプレイを開始します。
 
 独自のシナリオは TOML で作成し、`run --scenario FILE.toml` と `open --scenario FILE.toml` の両方で使えます。`game`、`route`、`extent`、`warmup`、`frames`、`save`、`around`、`limit_mib`、`save_events`、`checks` と `actions` が指定できます。`list` で既定値を取得できます。TOML の `save = []` は明示区間なしを表します。入力は [仮想入力のコマンド](development.md#input-inspector)を `kind = "input"` に入れ、同じ tick 内では記載順に送ります。`kind = "camera"` の `pose` はワールド座標の eye と forward、履歴を切る cut です。pose の省略でゲームのカメラに戻します。`kind = "track"` の `object` には配置 ID を指定できます。省略すると追跡を解除します。
 
@@ -70,16 +101,18 @@ $cut.context.image
 
 CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`、`close`、`summary` が返す `saved` と `missing` はそれぞれ先頭 64 件までです。`saved_count` と `missing_count` が総数で、`summary.json` に全件を記録します。終了コードは `PASS` と `REVIEW` が 0、`FAIL` と `UNVERIFIED` が 2、起動・引数・通信・読み取りのエラーが 1 です。複数の条件が重なると表の上のものが優先されます。進行中の応答は暫定値です。ゲームと書き出しの終了を確認した `run` または `close` の結果を使います。
 
+上のカット試験の出力を調べる例です。
+
 ```powershell
+$run = $sample.run
 & $qa summary $run
 & $qa issues $run --limit 10
-& $qa timeline $run --from 121 --peak lod_changes --limit 3
-& $qa timeline $run --from 144 --to 144
-& $qa objects $run --frame 144 --prefix forest/ --limit 5
-& $qa inspect $run --frame 144 --view color --pixel 595,539 --around 2
-& $qa inspect $run --frame 144 --view sun --crop 455,385,390,300
-& $qa inspect $run --frame 144 --view weight --crop 455,385,390,300
-& $qa texel $run --frame 144 --view shadow0 --pixel 768,768
+& $qa timeline $run --from 4 --to 5
+& $qa objects $run --frame 5 --prefix forest/ --limit 5
+& $qa inspect $run --frame 5 --view color --pixel 350,275 --around 1
+& $qa inspect $run --frame 5 --view sun --crop 250,200,200,150
+& $qa inspect $run --frame 5 --view weight --crop 250,200,200,150
+& $qa texel $run --frame 5 --view shadow0 --pixel 768,768
 & $qa analyze $run
 ```
 
@@ -87,7 +120,7 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 
 `issues` は `total` に確認候補と技術的な違反の合計件数を返します。`next` があれば `--offset` で続きを読みます。収録中は一覧が確定していないため、対話中は `status --session ID` の `reviews` と `failures` を使います。`run` または `close` の完了後にフレーム、原因、代表座標を確認し、`objects` で可視面積の大きい配置から絞り込みます。`pixel` はその配置が実際に見える 1 点、`bounds` は両端を含む矩形です。`next` があれば `--offset` に渡せます。
 
-LOD が切り替わる途中では同じ配置に複数の `levels` が出ます。`objects` に `--lod N` を追加すると、その段階が実際に見える部分だけの面積と矩形、代表座標が得られます。`--prefix` と組み合わせ、`pixel` を `inspect --pixel` または停止中の `pick --pixel` に渡します。たとえば [歩行時の実測](../verification/runtime.md#visual-qa)では、同じ木を `--lod 2` と `--lod 3` で調べると、メッシュと遠景用の表現をそれぞれ選べます。
+LOD が切り替わる途中では同じ配置に複数の `levels` が出ます。`objects` に `--lod N` を追加すると、その段階が実際に見える部分だけの面積と矩形、代表座標が得られます。`--prefix` と組み合わせ、`pixel` を `inspect --pixel` または停止中の `pick --pixel` に渡します。同じ木でも境界では画素によって LOD が異なります。
 
 遠景の `forest/stand/…` は複数の木から作った樹群です。`members $run --object ID` で元の配置と姿勢を取得できます。樹群の輪郭に特定の 1 本を割り当てることはできません。
 
@@ -115,7 +148,11 @@ LOD が切り替わる途中では同じ配置に複数の `levels` が出ます
 
 `samples.ndjson` の `history_reasons` は順に `no_history`、`invalid_depth`、`offscreen`、`depth_rejection`、`reactive`、`clamped`、`recovered`、`lighting_change`、`divergence`、`partial_coverage` の画素数です。たとえば深度で一度棄却し、別の候補を回収した場合は `depth_rejection` と `recovered` が併記されます。
 
+<a id="interactive"></a>
+
 ## 同じゲームを別の CLI から操作する
+
+`open` 単独では Enter でプレイを開始して 1 枚目で止まります。指定範囲と `capture` だけを原寸で保存します。`--scenario` を渡したときはその保存条件を使います。
 
 実機は他の計測と重ねず、`open` から `close` まで一つのセッションとして扱います。`open` は準備と 1 フレームの収録を終え、停止してから返ります。次の例は `exclusive_work.ps1` の `-Work` 内で実行できます。`session` の値を別のターミナルで使うこともできます。
 
@@ -150,15 +187,15 @@ try {
 
 ## 容量、再収録、比較
 
-1 枚の原寸データ量は各格子で異なります。谷の 1080p、1536 角の 4 カスケード、履歴ありなら生データだけで約 170 MiB です。保存枠は `.bin`、`.json`、`.png` の組に対し既定 4096 MiB です。実行ログ、索引、プレビュー、派生画像は別です。既定で確認候補の前後 2 枚を含め、重なる番号は重複保存しません。指定区間の将来分を見積もって確保し、収まらなかった番号は `missing` に残します。`--only` で検査を続けたまま保存を指定区間だけにできます。
+1 枚の原寸データ量は各格子で異なります。谷の 1080p、1536 角の 4 カスケード、履歴ありなら生データだけで約 170 MiB です。保存枠は `.bin`、`.json`、`.png` の組に対し既定 1024 MiB です。`quick` の記録を再生するときの枠は 576 MiB で、谷の 1080p の目安は 3 枚です。実行ログ、索引、プレビュー、派生画像は別です。既定で確認候補の前後 2 枚を含め、重なる番号は重複保存しません。指定区間の将来分を見積もって確保し、収まらなかった番号は `missing` に残します。`--only` で検査を続けたまま保存を指定区間だけにできます。
 
 ```powershell
-& $qa replay $run --from 142 --frames 3 --limit-mib 1024
+& $qa replay $run --from 3 --frames 3 --limit-mib 512
 # 新しい run のパスを $again に設定
 & $qa compare $run $again
 ```
 
-`replay` は終了済みの run に対し入力、カメラ、追跡の履歴を先頭から再現し、指定区間だけを残します。保存枠を超えたときは `replay $run --missing --limit-mib 8192` で不足した番号だけを一度の再生で収録できます。元の `checked` を超える区間は指定できません。`compare` は同じゲーム、ルート、フレーム、tick、ゲーム時刻、カメラ行列、ジッター、格子で対応する画像を比較します。`skipped` には片方しか保存していない番号と条件が合わない番号が入ります。最初の 8 枚の結果は標準出力で、全件は `comparison.json` で確認します。最大の線形 RGB 差が出た場所は `peak_pixel` です。表示色の変化がある先頭 8 枚には sRGB の差を 8 倍に強調した PNG も付きます。
+`replay` は終了済みの run に対し入力、カメラ、追跡の履歴を先頭から再現し、指定区間だけを残します。保存枠を超えたときは `replay $run --missing --limit-mib 1024` で不足した番号だけを一度の再生で収録できます。元の `checked` を超える区間は指定できません。`compare` は同じゲーム、ルート、フレーム、tick、ゲーム時刻、カメラ行列、ジッター、格子で対応する画像を比較します。`skipped` には片方しか保存していない番号と条件が合わない番号が入ります。最初の 8 枚の結果は標準出力で、全件は `comparison.json` で確認します。最大の線形 RGB 差が出た場所は `peak_pixel` です。表示色の変化がある先頭 8 枚には sRGB の差を 8 倍に強調した PNG も付きます。
 
 `changed_planes` に差があれば、`differences` の各要素から `view` と `first` を取り、両方の収録に対して同じ `texel --view` と `--pixel` を指定します。`count` は元の画像の全チャンネルを対象に、格納値が異なる画素を 1 画素につき 1 回数えた値です。`changed_pixels` は表示色の RGB だけを比較します。片方がカメラカットで前回の履歴を持たないときは `absent` が `before` または `after` になります。`weight` では履歴の重み、判断フラグ、モーション参照点の X と Y のずれの 4 値を比較できます。
 
