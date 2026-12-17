@@ -107,11 +107,59 @@ fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
     assert_eq!(result["changed_color"], 0);
     assert_eq!(result["changed_evidence"], 1);
     assert_eq!(result["frames"][0]["changed_planes"], json!(["shadow1"]));
+    assert_eq!(
+        result["frames"][0]["differences"],
+        json!([
+            {"view":"shadow1","count":1,"first":[0,0]}
+        ])
+    );
+    assert!(result["frames"][0]["peak_pixel"].is_null());
     assert_eq!(result["verdict"], "REVIEW");
     let c = fixture(|d| d[Plane::Color as usize][0] = 255)?;
     let diff = compare(&a.0, &c.0, None)?;
     assert_eq!(diff["frames"][0]["changed_pixels"], 1);
     assert!(Path::new(diff["frames"][0]["absolute_srgb_x8"].as_str().unwrap()).is_file());
+    Ok(())
+}
+
+#[test]
+fn compare_locates_native_samples_and_the_peak_rgb_delta() -> Result<()> {
+    let a = fixture(|_| {})?;
+    let b = fixture(|d| {
+        d[Plane::Color as usize] = vec![1, 2, 0, 0, 0, 0, 3, 0];
+        d[Plane::Identity as usize][4] = 5;
+        d[Plane::Decision as usize][10] = 1;
+    })?;
+    let result = compare(&a.0, &b.0, None)?;
+    let row = &result["frames"][0];
+    assert_eq!(
+        row["differences"],
+        json!([
+            {"view":"color","count":2,"first":[0,0]},
+            {"view":"id","count":1,"first":[1,0]},
+            {"view":"weight","count":1,"first":[1,0]}
+        ])
+    );
+    assert_eq!(row["peak_pixel"], json!([1, 0]));
+    assert_eq!(row["max_linear_u8"], 3);
+    let x = Frame::load(&a.0, 1)?;
+    let mut info = x.info().clone();
+    info.has_previous = true;
+    let y = Frame::copy(info, vec![], |p| {
+        x.plane(match p {
+            Plane::Previous => Plane::History,
+            Plane::PreviousStatistics => Plane::Statistics,
+            _ => p,
+        })
+    })?;
+    assert_eq!(
+        plane_difference(&x, &y, Plane::Previous),
+        json!({"view":"previous","absent":"before"})
+    );
+    assert_eq!(
+        plane_difference(&y, &x, Plane::PreviousStatistics),
+        json!({"view":"previous_statistics","absent":"after"})
+    );
     Ok(())
 }
 

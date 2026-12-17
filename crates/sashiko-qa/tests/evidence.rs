@@ -118,7 +118,7 @@ fn mask_hole_and_foreground_tap_are_distinct() {
     });
     assert!(f.pick([0, 0]).unwrap()["object"].is_null());
     let sample = f.pick([1, 0]).unwrap();
-    let first = f.objects("tree/", 0, 1);
+    let first = f.objects("tree/", None, 0, 1);
     let obj = &first["objects"][0];
     assert_eq!(obj["area"], 7);
     assert_eq!(obj["levels"], json!([1]));
@@ -127,7 +127,7 @@ fn mask_hole_and_foreground_tap_are_distinct() {
     let pixel = serde_json::from_value(obj["pixel"].clone()).unwrap();
     assert_eq!(f.pick(pixel).unwrap()["object"], obj["object"]);
     assert_eq!(
-        f.objects("tree/2", 0, 1)["objects"][0]["pixel"],
+        f.objects("tree/2", None, 0, 1)["objects"][0]["pixel"],
         json!([2, 0])
     );
     assert_eq!(sample["object"], "tree/1");
@@ -149,6 +149,54 @@ fn mask_hole_and_foreground_tap_are_distinct() {
         assert!(f.texel(view, [u32::MAX, 0]).is_err());
         assert!(f.picture(view, Some([u32::MAX, 0, 2, 2]), None).is_err());
     }
+}
+
+#[test]
+fn lod_filter_selects_the_minor_side_of_a_dithered_placement() {
+    let source = test_frame(1, 3, |p| {
+        for i in [1, 5] {
+            p[Plane::Identity as usize][4 * i..4 * i + 4].copy_from_slice(&2u32.to_le_bytes());
+        }
+    });
+    let mut parts = source.parts().to_vec();
+    parts[1].object = parts[0].object.clone();
+    parts[0].lod = Some(2);
+    parts[1].lod = Some(3);
+    let f = Frame::copy(source.info().clone(), parts, |p| source.plane(p)).unwrap();
+    let both = f.objects("tree/", None, 0, 1);
+    assert_eq!(both["objects"][0]["levels"], json!([2, 3]));
+    assert_eq!(both["objects"][0]["area"], 9);
+    assert_eq!(f.objects("", Some(1), 0, 1)["total"], 0);
+    assert_eq!(f.objects("", Some(2), 0, 1)["objects"][0]["area"], 7);
+    let filtered = f.objects("tree/1", Some(3), 0, 1);
+    let small = &filtered["objects"][0];
+    assert_eq!(small["area"], 2);
+    assert_eq!(small["bounds"], json!([1, 0, 2, 1]));
+    let pixel = serde_json::from_value(small["pixel"].clone()).unwrap();
+    let pick = f.pick(pixel).unwrap();
+    assert_eq!(pick["object"], "tree/1");
+    assert_eq!(pick["part"]["lod"], 3);
+
+    let (tmp, run) = Fixture::new(Scenario::default());
+    let mut c = Controller::new(
+        &tmp.0,
+        run,
+        HostCapabilities {
+            routes: &["play"],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    c.command(json!({"op":"step","ticks":1})).unwrap();
+    c.begin().unwrap();
+    c.complete(f).unwrap();
+    let reply = c
+        .command(json!({
+            "op":"objects","prefix":"tree/1","lod":3,"offset":0,"limit":1
+        }))
+        .unwrap();
+    assert_eq!(reply, filtered);
+    c.finish(None).unwrap();
 }
 
 #[test]

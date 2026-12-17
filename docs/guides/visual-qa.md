@@ -19,6 +19,22 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 
 素材は同じ課題で固定入力から用意します。別の課題の `task-runs` に依存しないでください。課題を閉じる前に、必要な結論・数値・再現条件は [検証記録](development.md#verification-retention)に、依頼された成果物は一時領域の外に残します。
 
+## カメラカットを 10 枚で確認する
+
+最初は [短い TOML](../../examples/echoes-of-the-valley/qa/step.toml) で、カメラを切り替えた直後に前の視点の履歴が残っていないかを確認できます。640×360 で 10 枚を検査し、カットと復帰の前後を含む 7 枚を指定しています。保存枠は 1 GiB です。
+
+```powershell
+$sample = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+    & $qa run --scenario examples/echoes-of-the-valley/qa/step.toml --api vulkan
+} | ConvertFrom-Json
+$sample | Select-Object verdict,checked,saved_count,missing_count
+$cut = & $qa inspect $sample.run --frame 4 --pixel 350,275 --view weight --around 1 | ConvertFrom-Json
+$cut.sample.taa
+$cut.context.image
+```
+
+4 枚目は `reasons` に `no_history` があり、`weight` は 0 になります。`context.image` は 3～5 枚目の重みを並べた PNG のパスです。重みは 0 が紺、0.5 が赤紫、1 が黄で、この例では中央の画像全体が紺になります。画面全体は `& $qa timeline $sample.run --from 4 --to 5` の `metrics.mean_history_weight` と `metrics.history_reasons` で調べます。[両 API の実測値](../verification/runtime.md#visual-qa)も参照してください。
+
 ## 一括検査
 
 ```powershell
@@ -33,13 +49,13 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 |---|---|
 | `valley` | Enter で開始し、通常カメラから静止中の変化を見る |
 | `valley-walk` | 準備後に W を押して歩く |
-| `valley-forest` | 既存の森林配信テストの視点を使う |
+| `valley-forest` | 既存の森林配信テストと同じ視点を使い、ワールド時刻を 1 枚で 2 tick 進める |
 | `valley-lod` | 林内を往復し、樹木の切り替わりを追う |
 | `valley-terrain` | 地面を見下ろしながら区画を横切る |
 
 専用の移動ルートは最初の 120 フレームを起点付近で過ごします。`--warmup` はフレームの呼び方と既定の保存位置を決めます。ルートの時刻やゲームの時計は変更しません。プレイ用の入力テープは `run valley --tape FILE.json` で指定できます。
 
-設定から試す場合は [カメラカットを含む短い TOML](../../examples/echoes-of-the-valley/qa/step.toml)を使います。`run --scenario FILE.toml` と `open --scenario FILE.toml` の両方に渡せます。`game`、`route`、`extent`、`warmup`、`frames`、`save`、`around`、`limit_mib`、`save_events`、`checks` と `actions` が指定できます。`list` で既定値を取得できます。TOML の `save = []` は明示区間なしを表します。入力は [仮想入力のコマンド](development.md#input-inspector)を `kind = "input"` に入れ、同じ tick 内では記載順に送ります。`kind = "camera"` の `pose` はワールド座標の eye と forward、履歴を切る cut です。pose の省略でゲームのカメラに戻します。`kind = "track"` の `object` には配置 ID を指定できます。省略すると追跡を解除します。
+独自のシナリオは TOML で作成し、`run --scenario FILE.toml` と `open --scenario FILE.toml` の両方で使えます。`game`、`route`、`extent`、`warmup`、`frames`、`save`、`around`、`limit_mib`、`save_events`、`checks` と `actions` が指定できます。`list` で既定値を取得できます。TOML の `save = []` は明示区間なしを表します。入力は [仮想入力のコマンド](development.md#input-inspector)を `kind = "input"` に入れ、同じ tick 内では記載順に送ります。`kind = "camera"` の `pose` はワールド座標の eye と forward、履歴を切る cut です。pose の省略でゲームのカメラに戻します。`kind = "track"` の `object` には配置 ID を指定できます。省略すると追跡を解除します。
 
 `checks` は既定で `values`（色と深度）、`identity`（配置）、`motion`（動き）、`shadow`（影）、`history`（履歴）、`stability`（時系列と全面黒・白）の全項目を使います。検査を絞ると判定は指定した範囲に限られます。1 回の実行は準備も含め 30,000 tick、保存する前後の範囲 `around` は片側 8 枚が上限です。
 
@@ -69,7 +85,11 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 
 `timeline` は原寸を保存しなかったフレームを含む記録を読みます。`--from` と `--to` は両端を含む絶対番号で、省略時は検査した全区間が対象です。`--peak` で `list` の `metrics` にある数値項目を選ぶと、大きい順にフレームと値を取得できます。例えば `lod_changes` は前回と同じ配置で LOD が変わった画素数です。`--peak` を外すと時刻順に追跡結果と全指標を表示し、`next` を次の `--from` に使えます。既定は 5 件、上限は 64 件です。`saved` が false のときは `replay` で該当区間を収録します。
 
-`issues` は `total` に確認候補と技術的な違反の合計件数を返します。`next` があれば `--offset` で続きを読みます。収録中は一覧が確定していないため、対話中は `status --session ID` の `reviews` と `failures` を使います。`run` または `close` の完了後にフレーム、原因、代表座標を確認し、`objects` で可視面積の大きい配置から絞り込みます。`pixel` はその配置が実際に見える 1 点、`bounds` は両端を含む矩形です。`next` があれば `--offset` に渡せます。遠景の `forest/stand/…` は複数の木から作った樹群です。`members $run --object ID` で元の配置と姿勢を取得できます。樹群の輪郭に特定の 1 本を割り当てることはできません。
+`issues` は `total` に確認候補と技術的な違反の合計件数を返します。`next` があれば `--offset` で続きを読みます。収録中は一覧が確定していないため、対話中は `status --session ID` の `reviews` と `failures` を使います。`run` または `close` の完了後にフレーム、原因、代表座標を確認し、`objects` で可視面積の大きい配置から絞り込みます。`pixel` はその配置が実際に見える 1 点、`bounds` は両端を含む矩形です。`next` があれば `--offset` に渡せます。
+
+LOD が切り替わる途中では同じ配置に複数の `levels` が出ます。`objects` に `--lod N` を追加すると、その段階が実際に見える部分だけの面積と矩形、代表座標が得られます。`--prefix` と組み合わせ、`pixel` を `inspect --pixel` または停止中の `pick --pixel` に渡します。たとえば [歩行時の実測](../verification/runtime.md#visual-qa)では、同じ木を `--lod 2` と `--lod 3` で調べると、メッシュと遠景用の表現をそれぞれ選べます。
+
+遠景の `forest/stand/…` は複数の木から作った樹群です。`members $run --object ID` で元の配置と姿勢を取得できます。樹群の輪郭に特定の 1 本を割り当てることはできません。
 
 `inspect` は原寸 PNG と `view.json` を新しいディレクトリに作ります。`--around 2` は前後各 2 枚までを並べた縮小画像を添え、保存しなかった番号を `missing` に記します。`--crop x,y,width,height` は各画像の原寸座標です。`--pixel x,y` は常に左上原点、切り出し前のシーン座標です。UI や半透明合成の下にある不透明・マスク材質を調べます。`token` はそのフレームだけで有効で、追跡には `object` を使います。
 
@@ -84,7 +104,7 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 | `depth`、`linear_depth`、`motion` | D32、モーションの W に入る線形深度、前フレーム座標から現座標を引いた XY。Z は予測した前フレームの深度。`depth` の表示は `(1 − D32)^(1/4)` |
 | `id`、`lod` | 実際に残った断片のトークンから求める配置と LOD。色は識別用。`part` に出所、部品、被覆率、影を落とす部品かどうか、地形の変形段階を記録 |
 | `shadow0` ～ `shadow3` | 太陽の近側から遠側までの 4 枚の D32。`info.reused` は各カスケードの再利用 |
-| `sun`、`cascade`、`blend` | 影の計算後の太陽光の可視率、参照したカスケード、次との混合率。`sun.sampled` で未参照を判別 |
+| `sun`、`cascade`、`blend` | 影の計算後の太陽光の可視率、参照したカスケード、次との混合率。`sun` の白は可視、黒は影、暗紫は未参照。`sun.sampled` で参照の有無を判別 |
 | `history`、`previous` | TAA が今回書いた色と線形深度、入力した前回の色と深度。カット直後に `previous` は存在しない |
 | `statistics`、`previous_statistics` | RGBA8 の累積数、残差、ちらつき、深度幅。PNG の RGB は順にちらつき、累積数、深度幅 |
 | `weight`、`reason` | 今回の実効履歴重みと判断フラグ。複数の判断が同時に立つため、`taa.reasons` を併読 |
@@ -138,6 +158,10 @@ try {
 & $qa compare $run $again
 ```
 
-`replay` は終了済みの run に対し入力、カメラ、追跡の履歴を先頭から再現し、指定区間だけを残します。保存枠を超えたときは `replay $run --missing --limit-mib 8192` で不足した番号だけを一度の再生で収録できます。元の `checked` を超える区間は指定できません。`compare` は同じゲーム、ルート、フレーム、tick、ゲーム時刻、カメラ行列、ジッター、格子で対応する画像を比較します。`skipped` には片方しか保存していない番号と条件が合わない番号が入ります。`changed_planes`、配置表、設定、色差と 8 倍に強調した画像を `comparison.json` で確認します。API、データ、シェーダー、配信状態、診断値の違いは検討材料です。比較結果の判定は両実行の一致に関するもので、元の判定も別に残ります。
+`replay` は終了済みの run に対し入力、カメラ、追跡の履歴を先頭から再現し、指定区間だけを残します。保存枠を超えたときは `replay $run --missing --limit-mib 8192` で不足した番号だけを一度の再生で収録できます。元の `checked` を超える区間は指定できません。`compare` は同じゲーム、ルート、フレーム、tick、ゲーム時刻、カメラ行列、ジッター、格子で対応する画像を比較します。`skipped` には片方しか保存していない番号と条件が合わない番号が入ります。最初の 8 枚の結果は標準出力で、全件は `comparison.json` で確認します。最大の線形 RGB 差が出た場所は `peak_pixel` です。表示色の変化がある先頭 8 枚には sRGB の差を 8 倍に強調した PNG も付きます。
+
+`changed_planes` に差があれば、`differences` の各要素から `view` と `first` を取り、両方の収録に対して同じ `texel --view` と `--pixel` を指定します。`count` は元の画像の全チャンネルを対象に、格納値が異なる画素を 1 画素につき 1 回数えた値です。`changed_pixels` は表示色の RGB だけを比較します。片方がカメラカットで前回の履歴を持たないときは `absent` が `before` または `after` になります。`weight` では履歴の重み、判断フラグ、モーション参照点の X と Y のずれの 4 値を比較できます。
+
+API、データ、シェーダー、配信状態、診断値の違いは検討材料です。比較結果の判定は両実行の一致に関するもので、元の判定も別に残ります。
 
 `analyze` は保存した原寸データを再検査し、連続する番号だけで時間比較を行います。`rescan` に再検査の判定、検査枚数、比較した組数と検出内容を返します。直前の統計を取り直せない区間では、収録中の候補が再検査で現れないことがあります。`online_verdict` は `summary` と同じく準備区間を含む実行全体の判定です。最上位の `verdict` にはこの二つのうち優先度の高い方を残します。カメラカット、隠れ、別の物体への切り替わりは時間差の解釈に注意します。判定とファイル形式の設計は [ライブインスペクタ](../design/live-inspector.md#visual-qa)、検証した範囲は [実機の結果](../verification/runtime.md#visual-qa)を参照してください。処理時間には読み戻しと検査が入ります。速度の評価には [通常のフレーム計測](tooling.md#frame-profiling)を使います。

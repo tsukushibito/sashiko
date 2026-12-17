@@ -39,7 +39,9 @@ struct Visible<'a> {
 impl Frame {
     /// Rank stable placements, grouping visible submeshes and both members
     /// of a dithered LOD transition. An occluded draw has no visible area.
-    pub fn objects(&self, prefix: &str, offset: usize, limit: usize) -> Value {
+    /// With a level filter, count and pick only the surviving pixels of that
+    /// level, even if another part of the same placement covers more area.
+    pub fn objects(&self, prefix: &str, lod: Option<u8>, offset: usize, limit: usize) -> Value {
         let w = self.info.scene[0];
         let mut samples = HashMap::new();
         for (i, b) in self
@@ -62,7 +64,9 @@ impl Frame {
         }
         let mut grouped = BTreeMap::new();
         let mut representative = HashMap::new();
-        for part in self.parts().iter().filter(|p| p.object.starts_with(prefix)) {
+        for part in self.parts().iter().filter(|p| {
+            p.object.starts_with(prefix) && lod.is_none_or(|level| p.lod == Some(level))
+        }) {
             let Some(&(area, b)) = samples.get(&part.token) else {
                 continue;
             };

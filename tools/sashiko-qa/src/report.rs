@@ -252,6 +252,31 @@ pub fn analyze(root: &Path) -> Result<Value> {
     }))
 }
 
+// A changed plane can be invisible in an 8-bit preview. Locate a sample
+// on its native grid, including shadow maps. A cut can remove an entire
+// previous input, in which case there are no common texels to compare.
+fn plane_difference(x: &Frame, y: &Frame, plane: Plane) -> Value {
+    let view = match plane {
+        Plane::Identity => json!("id"),
+        Plane::Decision => json!("weight"),
+        _ => json!(plane),
+    };
+    let Some([width, _]) = plane.extent(x.info()) else {
+        return json!({"view":view,"absent":"before"});
+    };
+    if plane.extent(y.info()).is_none() {
+        return json!({"view":view,"absent":"after"});
+    }
+    let mut changes = x
+        .plane(plane)
+        .chunks_exact(plane.bytes())
+        .zip(y.plane(plane).chunks_exact(plane.bytes()))
+        .enumerate()
+        .filter_map(|(i, (a, b))| (a != b).then_some(i as u32));
+    let first = changes.next().map(|i| [i % width, i / width]);
+    json!({"view":view, "count":usize::from(first.is_some()) + changes.count(), "first":first})
+}
+
 pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Value> {
     let (a, b) = (run_spec(before)?, run_spec(after)?);
     let (sa, sb) = (Summary::load(before)?, Summary::load(after)?);
@@ -299,24 +324,34 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
         let mut count = 0;
         let mut sum = 0u64;
         let mut max = 0u8;
-        for (l, r) in x
+        let mut peak = None;
+        let width = x.info().display[0];
+        for (i, (l, r)) in x
             .plane(Plane::Color)
             .as_chunks::<4>()
             .0
             .iter()
             .zip(y.plane(Plane::Color).as_chunks::<4>().0)
+            .enumerate()
         {
             count += usize::from(l[..3] != r[..3]);
             for c in 0..3 {
                 let diff = l[c].abs_diff(r[c]);
                 sum += u64::from(diff);
-                max = max.max(diff);
+                if diff > max {
+                    peak = Some([i as u32 % width, i as u32 / width]);
+                    max = diff;
+                }
             }
         }
         let planes = Plane::ALL
             .into_iter()
             .filter(|&p| x.plane(p) != y.plane(p))
             .collect::<Vec<_>>();
+        let differences: Vec<_> = planes
+            .iter()
+            .map(|&p| plane_difference(&x, &y, p))
+            .collect();
         let placement_changed = x.parts() != y.parts();
         let state_changed = x.info().exposure != y.info().exposure
             || x.info().previous_jitter != y.info().previous_jitter
@@ -327,7 +362,8 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
         changed_evidence += usize::from(!planes.is_empty() || placement_changed || state_changed);
         let mut row = json!({"frame":n,"changed_pixels":count,"max_linear_u8":max,
             "mean_linear_u8":sum as f64/(3*sashiko_qa::pixels(x.info().display)?) as f64,
-            "changed_planes":planes,"placement_table_changed":placement_changed,"state_changed":state_changed});
+            "peak_pixel":peak,"changed_planes":planes,"differences":differences,
+            "placement_table_changed":placement_changed,"state_changed":state_changed});
         if count != 0 {
             if changed < 8 {
                 let file = dir.join(format!("diff-{n:06}.png"));

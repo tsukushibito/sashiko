@@ -235,11 +235,12 @@ impl QualityPort for Controller {
             }
             Request::Objects {
                 prefix,
+                lod,
                 offset,
                 limit,
             } => {
                 let f = self.recorder.current().ok_or("NO_FRAME")?;
-                response = Some(f.objects(&prefix, offset, limit));
+                response = Some(f.objects(&prefix, lod, offset, limit));
             }
             Request::Track { object } => {
                 if let Some(id) = &object

@@ -183,6 +183,9 @@ enum Command {
         frame: Option<u32>,
         #[arg(long, default_value = "")]
         prefix: String,
+        /// Count and select only pixels drawn at this LOD during a transition.
+        #[arg(long)]
+        lod: Option<u8>,
         #[arg(long, default_value_t = 0)]
         offset: usize,
         #[arg(long, default_value_t = 12)]
@@ -345,14 +348,16 @@ fn perform(cli: Cli) -> Result<Value> {
             run,
             frame,
             prefix,
+            lod,
             offset,
             limit,
         } => {
             if let (Some(run), Some(n)) = (run, frame) {
-                return Ok(report::saved_frame(&run, n)?.objects(&prefix, offset, limit));
+                return Ok(report::saved_frame(&run, n)?.objects(&prefix, lod, offset, limit));
             }
             Request::Objects {
                 prefix,
+                lod,
                 offset,
                 limit,
             }

@@ -243,6 +243,7 @@ pub enum Request {
     },
     Objects {
         prefix: String,
+        lod: Option<u8>,
         offset: usize,
         limit: usize,
     },
