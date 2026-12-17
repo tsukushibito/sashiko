@@ -13,6 +13,12 @@ pub(super) struct Visibility {
     pub sort_depth: Option<f64>,
 }
 
+impl Visibility {
+    pub(super) fn camera_or_cascade(&self) -> bool {
+        self.camera || self.cascades.contains(&true)
+    }
+}
+
 struct Classify<'a> {
     view: &'a PreparedView,
     materials: &'a Materials,
@@ -72,6 +78,11 @@ pub(super) struct Classification {
 }
 
 impl Classification {
+    pub(super) fn team(&self, count: usize) -> Option<&SharedJobs> {
+        let (team, min) = self.jobs.as_ref()?;
+        (count >= min.get() && team.parallelism().get() > 1).then_some(team)
+    }
+
     pub fn new(capacity: usize) -> Self {
         Self {
             results: vec![Visibility::default(); capacity].into_boxed_slice(),
@@ -91,6 +102,7 @@ impl Classification {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::Client::running()
             .map(|client| client.span(tracy_client::span_location!("renderer.scene.classify"), 0));
+        let team = self.team(draws.len()).filter(|_| allow_jobs).cloned();
         let capacity = self.results.len();
         let out = self.results.get_mut(..draws.len()).ok_or_else(|| {
             GraphError::capacity_error(
@@ -105,17 +117,20 @@ impl Classification {
             lights,
             cascades,
         };
-        if allow_jobs
-            && let Some((team, min)) = &self.jobs
-            && draws.len() >= min.get()
-            && team.parallelism().get() > 1
-        {
+        if let Some(team) = team {
             let first_error = Mutex::new(None::<(usize, GraphError)>);
             team.with(|jobs| {
                 let pieces = jobs.parallelism().get().saturating_mul(4);
                 let width = NonZeroUsize::new(draws.len().div_ceil(pieces)).unwrap();
                 jobs.scope(|scope| {
                     scope.for_each_chunk_mut(out, width, |start, chunk| {
+                        #[cfg(feature = "tracy")]
+                        let _span = tracy_client::Client::running().map(|client| {
+                            client.span(
+                                tracy_client::span_location!("renderer.scene.classify_chunk"),
+                                0,
+                            )
+                        });
                         for (i, output) in chunk.iter_mut().enumerate() {
                             let index = start + i;
                             match classify.object(&draws[index]) {
@@ -145,10 +160,10 @@ impl Classification {
 }
 
 impl StandardPipeline {
-    /// Classify views with a shared CPU team when the input reaches `min_objects`.
-    /// Disjoint chunks write prepared slots; graph imports and draw order belong to the host.
+    /// Prepare visibility and eligible cascaded-shadow draw order with a shared
+    /// CPU team at `min_objects`. Graph imports and recording stay on the host.
     pub fn set_scene_jobs(&mut self, jobs: SharedJobs, min_objects: NonZeroUsize) {
-        self.auto_jobs = None;
+        self.explicit_scene_jobs = true;
         self.classification.jobs = Some((jobs, min_objects));
     }
 }
@@ -222,7 +237,10 @@ mod tests {
         );
         let mut draws = [base; 64];
         draws[0].material = glass;
+        draws[2].material = glass;
         draws[3].camera_visible = false;
+        draws[5].camera_visible = false;
+        draws[5].casts_shadow = false;
         draws[9].transform = Some(Transform::new([
             [1., 0., 0., 4.],
             [0., 1., 0., 0.],
@@ -281,6 +299,41 @@ mod tests {
             assert_eq!(
                 expected.bounds.map(|b| (b.min(), b.max())),
                 actual.bounds.map(|b| (b.min(), b.max()))
+            );
+        }
+        // Speculative order must be a stable superset even for equal-depth
+        // geometry. Reuse can remove only shadow-only entries at the join.
+        let mut early = record::DrawOrder::new(draws.len(), true);
+        early.prepare(
+            &view,
+            &draws,
+            None,
+            &candidate.results,
+            Visibility::camera_or_cascade,
+        );
+        assert!(early.opaque.iter().any(|k| k.index == 3));
+        assert!(!early.opaque.iter().any(|k| k.index == 5));
+        assert_eq!(
+            early.transparent.iter().map(|p| p.1).collect::<Vec<_>>(),
+            [0, 2]
+        );
+        let mut late = record::DrawOrder::new(draws.len(), true);
+        for mask in 0..(1 << pbr::CASCADE_COUNT) {
+            let active = |r: &Visibility| {
+                r.camera
+                    || r.cascades
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &hit)| hit && mask & (1 << i) != 0)
+            };
+            late.prepare(&view, &draws, None, &reference.results, active);
+            assert_eq!(early.transparent, late.transparent);
+            assert!(
+                early
+                    .opaque
+                    .iter()
+                    .filter(|k| active(&candidate.results[k.index]))
+                    .eq(&late.opaque)
             );
         }
         Ok(())

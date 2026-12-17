@@ -267,6 +267,15 @@ impl Renderer {
     ) -> PipelineResult<()> {
         self.drawing.prepare_jobs(jobs)
     }
+
+    /// Configure CPU scene jobs independently of Graph and native recording.
+    pub fn prepare_scene_jobs(
+        &mut self,
+        jobs: impl Into<sashiko_renderer_core::jobs::SharedJobs>,
+        min_objects: NonZeroUsize,
+    ) -> PipelineResult<()> {
+        self.drawing.prepare_scene_jobs(jobs, min_objects)
+    }
     fn prepare<'a>(
         camera: CameraView,
         mut config: StandardConfig,

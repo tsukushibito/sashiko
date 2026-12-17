@@ -32,6 +32,7 @@ mod hud;
 mod inspection;
 #[cfg(feature = "visual-qa")]
 mod quality;
+mod render_jobs;
 mod resolution;
 #[cfg(feature = "review")]
 pub(crate) mod review;
@@ -848,6 +849,20 @@ fn play(
 ) -> Result<()> {
     let auto = has("--tour") || has("--replay") || has("--record");
     let forest_tour = reconstruction.forest_tour;
+    let threads = arg("--render-threads");
+    let requested = if has("--render-threads") {
+        threads
+            .as_deref()
+            .and_then(|s| s.to_str())
+            .ok_or("missing --render-threads value")?
+    } else {
+        "auto"
+    };
+    let jobs = render_jobs::prepare(requested)?;
+    #[cfg(feature = "capture")]
+    let participants = jobs
+        .as_ref()
+        .map_or(1, |jobs| jobs.team.parallelism().get());
     // The optional editor executable opens the survey camera on double-click.
     let editing = has("--editor")
         || (cfg!(all(feature = "editor", not(feature = "capture"))) && !auto && !has("--layout"));
@@ -1158,6 +1173,7 @@ fn play(
     let (view, renderer) = scene::View::open(
         &root,
         game.world.layout(),
+        jobs,
         #[cfg(feature = "review")]
         None,
         #[cfg(feature = "review")]
@@ -1395,7 +1411,12 @@ fn play(
     }
     #[cfg(feature = "capture")]
     if let (Some(window), Some(path)) = (session.cpu_window.take(), arg("--cpu-times")) {
-        window.write(std::fs::File::create_new(path)?, frame_thread)?;
+        window.write(
+            std::fs::File::create_new(path)?,
+            frame_thread,
+            requested,
+            participants,
+        )?;
     }
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {

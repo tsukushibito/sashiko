@@ -161,6 +161,10 @@ fn attach_jobs(config: &EngineConfig, world: &mut PhysicsWorld) -> std::io::Resu
 
 ハンドルをクローンしてもワーカーは増えない。`with` の呼び出しが別の処理や入れ子の呼び出しと重なると、後から入った処理は呼び出し元のスレッドで完了する。ゲームからは `sashiko::jobs`、描画ホストからは `sashiko_renderer::core::jobs` を通じて同じ型を利用できる。
 
+「残響の谷」は起動時に用意したチームを配置処理と標準レンダラーで共有する。主スレッドが森林を更新する間に、ワーカーは区画ごとに岩や草花の LOD と描画候補を求める。カメラ、光源、時刻は同じフレームの値を共有し、LOD 履歴と予約済みの出力は区画ごとに分ける。合流後は区画の走査順、森林の順で結合し、描画 ID と検査用の対応を保つ。配置の比較画面は選択対象の記録を含めて直列で処理する。
+
+`prepare_scene_jobs` で指定した件数以上のビューでは、オブジェクトごとのカメラと影の可視判定を分担する。前から順に描くカスケードシャドウのビューで矩形光源の影がなければ、主スレッドが影の再利用を調べる間に、全カスケードを候補として描画順を作る。元の添字で同順位を決め、再利用する影だけに寄与する描画を合流後に除く。Graph の資源登録、履歴の確定、送信と提示は主スレッドに残る。[設定方法](../../examples/echoes-of-the-valley/docs/play.md)と[実測](../verification/runtime.md#valley-render-jobs)
+
 ```rust,ignore
 system.scope(|s| {
     s.spawn(|| visibility.update(&scene, &mut visible));

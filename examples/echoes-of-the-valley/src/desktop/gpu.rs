@@ -99,6 +99,8 @@ impl CpuWindow {
         self,
         file: std::fs::File,
         frame_thread: sashiko::window::FrameThreadStatus,
+        requested: &str,
+        participants: usize,
     ) -> Result<()> {
         let [a, b] = self.samples;
         let [thread, process] = a.ok_or("missing CPU start")??;
@@ -110,6 +112,7 @@ impl CpuWindow {
                 "thread_ns": last - thread,
                 "process_ns": total - process,
                 "frame_thread": frame_thread,
+                "render_threads": {"requested": requested, "applied": participants},
             }),
         )?;
         Ok(())

@@ -195,6 +195,7 @@ def durations(folder, start):
 
 
 def aggregate(folder, meta):
+    preparation = []
     intervals, aligned, retries, passes, phases = [], 0, 0, defaultdict(list), defaultdict(list)
     graph_times, errors, drift = [], [], []
     present_times, present_aligned, retry_reasons = [], 0, Counter()
@@ -212,6 +213,12 @@ def aggregate(folder, meta):
         retry_reasons.update({k: v for k, v in row["counters"].items() if k.startswith("retry.")})
         for key, item in row["spans"].items():
             phases[key].append(item["ns"])
+        # Non-overlapping host phases include the join; never add nested
+        # worker time or sum separate percentiles.
+        spans = row["spans"]
+        stages = ("scene", "graph_build", "compile")
+        if all(key in spans for key in stages):
+            preparation.append(sum(spans[key]["ns"] for key in stages))
         for draw in row["submissions"]:
             if draw["outcome"] != "presented":
                 continue
@@ -242,6 +249,7 @@ def aggregate(folder, meta):
     cpu_time_ms = {k: ms(cpu[k + "_ns"] / cpu["frames"]) for k in ("thread", "process")} if cpu else None
     return dict(
         cpu_time_ms_per_frame=cpu_time_ms,
+        render_preparation_ms=stats(preparation),
         processor_samples=processors if any(processors.values()) else None,
         window_focus=focus or None,
         fps=round(len(intervals) * 1e9 / sum(intervals), 2),
@@ -287,6 +295,7 @@ def summary(folder, full=False):
         "run": str(folder),
         **{k: meta[k] for k in ("preset", "api", "cpu", "mode", "vsync", "warmup")},
         "frame_thread": meta.get("frame_thread"),
+        "render_threads": meta.get("render_threads"),
         **data,
         "slowest": slow(folder, 3),
     }
@@ -401,6 +410,7 @@ def compare(before, after):
             "vsync",
             "cpu",
             "frame_thread",
+            "render_threads",
             "assets",
             "input_sha256",
             "game_args",
@@ -425,6 +435,11 @@ def compare(before, after):
         }
         result["cpu_time_ms_change"] = {
             k: round(b - a, 5) for k, (a, b) in result["cpu_time_ms_per_frame"].items()
+        }
+    if left.get("render_preparation_ms") and right.get("render_preparation_ms"):
+        result["render_preparation_ms"] = {
+            k: [left["render_preparation_ms"][k], right["render_preparation_ms"][k]]
+            for k in ("mean", "p50", "p95", "p99")
         }
     if left["gpu_ms"] and right["gpu_ms"]:
         result["gpu_ms"] = {k: [left["gpu_ms"][k], right["gpu_ms"][k]] for k in keys}

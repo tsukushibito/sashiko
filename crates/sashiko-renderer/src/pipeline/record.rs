@@ -13,6 +13,64 @@ pub(super) struct Resolved {
     shadow: Option<RasterBindings>,
 }
 
+pub(super) struct DrawOrder {
+    pub(super) opaque: Vec<batching::OpaqueKey>,
+    pub(super) transparent: Vec<(f64, usize)>,
+    pub(super) sort_time: Option<std::time::Duration>,
+}
+
+impl DrawOrder {
+    pub(super) fn new(capacity: usize, front_to_back: bool) -> Self {
+        Self {
+            opaque: Vec::with_capacity(if front_to_back { capacity } else { 0 }),
+            transparent: Vec::with_capacity(capacity),
+            sort_time: None,
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        view: &PreparedView,
+        draws: &[Draw],
+        objects: Option<&[RenderObject]>,
+        results: &[classification::Visibility],
+        include: impl Fn(&classification::Visibility) -> bool,
+    ) {
+        #[cfg(feature = "tracy")]
+        let _order = tracy_client::Client::running().map(|client| {
+            client.span(tracy_client::span_location!("renderer.scene.draw_order"), 0)
+        });
+        self.opaque.clear();
+        self.transparent.clear();
+        for (i, (draw, result)) in draws.iter().zip(results).enumerate() {
+            if !include(result) {
+                continue;
+            }
+            if let Some(depth) = result.sort_depth {
+                self.transparent.push((depth, i));
+            } else {
+                self.opaque.push(batching::OpaqueKey::new(
+                    view,
+                    result.bounds,
+                    draw,
+                    objects.map(|list| list[i].mesh),
+                    i,
+                ));
+            }
+        }
+        #[cfg(feature = "tracy")]
+        let _span = tracy_client::Client::running().map(|client| {
+            client.span(
+                tracy_client::span_location!("renderer.scene.opaque_sort"),
+                0,
+            )
+        });
+        let start = self.sort_time.map(|_| std::time::Instant::now());
+        self.opaque.sort_unstable();
+        self.sort_time = start.map(|s| s.elapsed());
+    }
+}
+
 impl StandardPipeline {
     pub(super) fn declare_classified(
         &mut self,
@@ -26,6 +84,7 @@ impl StandardPipeline {
         ) -> Result<SceneImages, GraphError>,
     ) -> Result<SceneImages, GraphError> {
         let GeometryDrawInput {
+            ordered,
             virtual_cache,
             view,
             defaults,
@@ -65,7 +124,6 @@ impl StandardPipeline {
         self.shadow_draws.clear();
         self.shadow_order.clear();
         self.transform_indices.clear();
-        self.order.clear();
         self.forward.clear();
         // A pose replaces only the vertex stream. Keep transforms and
         // lightmap bindings in the already connected draw.
@@ -120,52 +178,49 @@ impl StandardPipeline {
                     rect_target,
                 )
             };
-        self.opaque_order.clear();
-        for (i, draw) in draws.iter().enumerate() {
-            let result = self.classification.results[i];
-            let cascades = std::array::from_fn(|i| result.cascades[i] && render_shadow[i]);
-            let rect = result.rectangle && rect_lights.shadowed_rect_count() != 0;
-            if !result.camera
-                && !cascades.contains(&true)
-                && !rect
-                && !(self.virtual_shadows.is_some() && result.caster)
-            {
-                continue;
-            }
-            if let Some(depth) = result.sort_depth {
-                self.order.push((depth, i, cascades));
-            } else if self.front_to_back {
-                self.opaque_order.push(batching::OpaqueKey::new(
-                    view,
-                    result.bounds,
-                    draw,
-                    scene.map(|s| s.objects[i].mesh),
-                    i,
-                ));
-            } else {
-                record(self, graph, i, cascades)?;
-            }
-        }
+        let cascades = |r: classification::Visibility| {
+            std::array::from_fn(|i| r.cascades[i] && render_shadow[i])
+        };
+        let virtual_shadows = self.virtual_shadows.is_some();
+        let include = |r: &classification::Visibility| {
+            r.camera
+                || cascades(*r).contains(&true)
+                || (r.rectangle && rect_lights.shadowed_rect_count() != 0)
+                || (virtual_shadows && r.caster)
+        };
         if self.front_to_back {
-            let start = self.timings.map(|_| std::time::Instant::now());
-            {
-                #[cfg(feature = "tracy")]
-                let _span = tracy_client::Client::running().map(|client| {
-                    client.span(
-                        tracy_client::span_location!("renderer.scene.opaque_sort"),
-                        0,
-                    )
-                });
-                self.opaque_order.sort_unstable();
+            if !ordered {
+                self.order.sort_time = self.timings.map(|_| std::time::Duration::ZERO);
+                self.order.prepare(
+                    view,
+                    draws,
+                    scene.map(|s| s.objects),
+                    &self.classification.results,
+                    include,
+                );
             }
-            if let (Some(timings), Some(start)) = (&mut self.timings, start) {
-                timings.opaque_sort = start.elapsed();
+            if let Some(timings) = &mut self.timings {
+                timings.opaque_sort = self.order.sort_time.unwrap_or_default();
             }
-            for pos in 0..self.opaque_order.len() {
-                let i = self.opaque_order[pos].index;
+            for pos in 0..self.order.opaque.len() {
+                let i = self.order.opaque[pos].index;
                 let result = self.classification.results[i];
-                let cascades = std::array::from_fn(|i| result.cascades[i] && render_shadow[i]);
-                record(self, graph, i, cascades)?;
+                let active = cascades(result);
+                if !ordered || result.camera || active.contains(&true) {
+                    record(self, graph, i, active)?;
+                }
+            }
+        } else {
+            self.order.transparent.clear();
+            for i in 0..draws.len() {
+                let result = self.classification.results[i];
+                if include(&result) {
+                    if let Some(depth) = result.sort_depth {
+                        self.order.transparent.push((depth, i));
+                    } else {
+                        record(self, graph, i, cascades(result))?;
+                    }
+                }
             }
         }
         {
@@ -178,14 +233,20 @@ impl StandardPipeline {
             });
             let start = self.timings.map(|_| std::time::Instant::now());
             self.order
+                .transparent
                 .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             if let (Some(timings), Some(start)) = (&mut self.timings, start) {
                 timings.transparent_sort = start.elapsed();
             }
         }
-        for index in 0..self.order.len() {
-            let (_, source, cascades) = self.order[index];
-            record(self, graph, source, cascades)?;
+        for index in 0..self.order.transparent.len() {
+            let (_, source) = self.order.transparent[index];
+            record(
+                self,
+                graph,
+                source,
+                cascades(self.classification.results[source]),
+            )?;
         }
         // Classify and observe history in scene order, record camera and
         // receiver draws in camera order, then batch only the sun casters.

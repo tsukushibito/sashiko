@@ -93,7 +93,7 @@ def recipe(path):
             raise ValueError(f"Expected a list of non-empty strings for {key}")
     # Only game-specific switches belong here. Keep collector controls, paths,
     # backend, sampling window and CPU policy bound to the recorded command.
-    reserved = {"--", "--assets", "--user", "--frames", "--frame-thread", "--cpu-times",
+    reserved = {"--", "--assets", "--user", "--frames", "--frame-thread", "--render-threads", "--cpu-times",
                 "--profile-warmup", "--vulkan", "--no-vsync", "--frame-profile", "--frame-intervals",
                 "--profile-stall-at", "--memory-start"}
     if any(arg.partition("=")[0] in reserved for arg in plan.get("args", [])):
@@ -257,6 +257,20 @@ def frame_thread_status(cpu, requested):
     return status
 
 
+def render_threads_status(cpu, requested):
+    status = cpu.get("render_threads")
+    if requested is None and status is None:
+        return None
+    if not isinstance(status, dict) or status.get("requested") != (requested or "auto"):
+        raise ValueError("Missing or mismatched render thread setting. Check the game executable")
+    applied = status.get("applied")
+    if type(applied) is not int or applied < 1 or (
+        requested not in (None, "auto") and applied > int(requested)
+    ):
+        raise ValueError("Inconsistent render thread count")
+    return status
+
+
 def launch(args):
     import frame_data
 
@@ -270,6 +284,10 @@ def launch(args):
         raise ValueError("Require 0 <= warmup < frames <= 36000 and 1..100 repeats")
     if not 0 < args.timeout <= 3600:
         raise ValueError("Timeout must be 1..3600 seconds")
+    if args.render_threads not in (None, "auto") and (
+        not args.render_threads.isascii() or not args.render_threads.isdecimal() or int(args.render_threads) < 1
+    ):
+        raise ValueError("--render-threads expects auto or a positive integer")
     if args.stall_at is not None and not (args.mode != "baseline" and 1 <= args.stall_at <= args.frames):
         raise ValueError("Stall must be within a profiled run")
     if args.memory and (args.warmup == 0 or args.mode == "tracy"):
@@ -350,6 +368,8 @@ def launch(args):
         ]
         if args.api == "vulkan":
             command.append("--vulkan")
+        if args.render_threads is not None:
+            command += ["--render-threads", args.render_threads]
         if args.no_vsync:
             command.append("--no-vsync")
         if args.mode != "baseline":
@@ -397,7 +417,8 @@ def launch(args):
                 raise ValueError("Missing steady memory counters. Check memory-profiling feature")
             meta["memory_snapshot"] = snapshots[0]
         meta["frame_thread"] = frame_thread_status(cpu, thread_policy)
-        meta["cpu_time"] = {k: v for k, v in cpu.items() if k != "frame_thread"}
+        meta["render_threads"] = render_threads_status(cpu, args.render_threads)
+        meta["cpu_time"] = {k: v for k, v in cpu.items() if k not in ("frame_thread", "render_threads")}
         frame_data.index(run, meta)
         runs.append(frame_data.summary(run))
     return runs[0] if len(runs) == 1 else {"runs": runs}

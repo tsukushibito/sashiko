@@ -68,6 +68,7 @@ impl Draw {
 }
 /// Per-view inputs. Draws may freely mix material families in submission order.
 pub struct GeometryDrawInput<'a> {
+    pub(super) ordered: bool,
     pub(super) virtual_cache: Option<crate::passes::virtual_shadow::CacheTargets<'a>>,
     pub view: &'a PreparedView,
     pub defaults: DefaultViews,
@@ -87,6 +88,7 @@ impl<'a> GeometryDrawInput<'a> {
 
     pub fn new(view: &'a PreparedView, defaults: DefaultViews, draws: &'a [Draw]) -> Self {
         Self {
+            ordered: false,
             view,
             virtual_cache: None,
             defaults,

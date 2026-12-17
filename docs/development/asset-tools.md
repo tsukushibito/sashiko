@@ -66,6 +66,8 @@ let team = JobSystem::new(NonZeroUsize::new(4).unwrap())?;
 renderer.prepare_jobs(team)?;
 ```
 
+シーンの CPU 処理に限って分担する場合は、同じ 3 種のレンダラーで `renderer.prepare_scene_jobs(team, NonZeroUsize::new(4096).unwrap())?` を呼ぶ。第 2 引数は各ビューで並列化を始める入力オブジェクト数。Graph とネイティブのコマンド記録設定は保ち、記録プールを追加しない。作業領域の再作成でも設定を引き継ぐ。後から `prepare_jobs` を呼ぶとシーンも共通の自動判定に戻る。[谷の分担と計測結果](../verification/runtime.md#valley-render-jobs)
+
 同じ方式・寸法のカメラは `CameraGroup::add_view` で登録し、フレーム内で
 `frame.bind_for_view(camera.id, scene)?` の戻り値を複数回の `draw_view` に使える。
 寸法や方式の異なるカメラは `RendererSetup::add_group` で追加する。

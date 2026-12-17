@@ -36,6 +36,7 @@ def main():
         help="game thread setting, or performance-cores for the process-wide affinity + HighQoS control",
     )
     run.add_argument("--no-vsync", action="store_true")
+    run.add_argument("--render-threads", help="scene preparation participants including the host (auto or N)")
     run.add_argument("--frames", type=int, default=960, help="total including warmup")
     run.add_argument("--warmup", type=int, default=120)
     run.add_argument("--repeat", type=int, default=1)

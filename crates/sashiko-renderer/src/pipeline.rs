@@ -148,14 +148,14 @@ pub struct StandardPipeline {
     connected: Vec<Draw>,
     classification: classification::Classification,
     auto_jobs: Option<StandardJobPolicy>,
+    explicit_scene_jobs: bool,
     timings: Option<StandardViewTimings>,
     front_to_back: bool,
-    opaque_order: Vec<batching::OpaqueKey>,
     sort_shadows: bool,
     meshlet_shadows: bool,
     shadow_order: Vec<batching::ShadowKey>,
     shadow_draws: Vec<(pbr::Draw, [bool; pbr::CASCADE_COUNT])>,
-    order: Vec<(f64, usize, [bool; pbr::CASCADE_COUNT])>,
+    order: record::DrawOrder,
     forward: ForwardDraws,
 }
 impl StandardPipeline {
@@ -368,14 +368,14 @@ impl StandardPipeline {
             connected: Vec::with_capacity(max),
             classification: classification::Classification::new(max),
             auto_jobs: None,
+            explicit_scene_jobs: false,
             timings: None,
             front_to_back,
-            opaque_order: Vec::with_capacity(if front_to_back { max } else { 0 }),
             sort_shadows,
             meshlet_shadows,
             shadow_order: Vec::with_capacity(if sort_shadows { max } else { 0 }),
             shadow_draws: Vec::with_capacity(if sort_cascades { max } else { 0 }),
-            order: Vec::with_capacity(max),
+            order: record::DrawOrder::new(max, front_to_back),
             forward: ForwardDraws::new(limits, shadow_max, rect_faces),
         })
     }

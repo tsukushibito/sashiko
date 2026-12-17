@@ -3,6 +3,7 @@ use super::*;
 use sashiko_renderer_core::{
     capacity::ResourceClass,
     graph::{GraphPool, ImageDesc},
+    jobs::SharedJobs,
     runtime::{FrameSubmission, ManagedImage, Runtime},
 };
 use std::{
@@ -49,7 +50,8 @@ impl std::error::Error for RetiredViewError {
 
 /// Prepared views, reusable graph storage and the runtime used for their submissions.
 pub struct SceneRenderer<R: BorrowMut<Runtime> = Runtime> {
-    pub(super) jobs: Option<sashiko_renderer_core::jobs::SharedJobs>,
+    pub(super) jobs: Option<SharedJobs>,
+    pub(super) scene_jobs: Option<(SharedJobs, NonZeroUsize)>,
     pub(crate) limits: SceneLimits,
     pub(crate) definitions: Vec<MaterialDefinition>,
     pub(super) driver: ViewRenderer,
@@ -69,7 +71,12 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         any(feature = "vulkan", feature = "d3d12")
     ))]
     pub(crate) fn trace_jobs(&self) {
-        if let Some(jobs) = &self.jobs {
+        if let Some(jobs) = self
+            .scene_jobs
+            .as_ref()
+            .map(|(team, _)| team)
+            .or(self.jobs.as_ref())
+        {
             let stats = jobs.with(|team| team.scheduler_counts());
             use sashiko_renderer_core::profiling::trace::count;
             count("jobs.published_total", stats.published as u64);
@@ -90,7 +97,24 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         self.runtime()
             .prepare_automatic_raster_recording(jobs.clone())?;
         self.configure_cpu_jobs(&jobs);
+        self.scene_jobs = None;
         self.jobs = Some(jobs);
+        Ok(())
+    }
+
+    /// Set a per-view threshold for CPU scene work only, without allocating
+    /// native recording pools. Leaves Graph and backend scheduling unchanged.
+    /// A subsequent `prepare_jobs` restores the automatic scene policy.
+    pub fn prepare_scene_jobs(
+        &mut self,
+        jobs: impl Into<SharedJobs>,
+        min_objects: NonZeroUsize,
+    ) -> PipelineResult<()> {
+        self.driver.check_idle()?;
+        let jobs = jobs.into();
+        self.driver
+            .set_standard_scene_jobs(&jobs, min_objects, None);
+        self.scene_jobs = Some((jobs, min_objects));
         Ok(())
     }
 
@@ -101,8 +125,11 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         let updating_shadows = self.runtime().as_vulkan().is_some();
         #[cfg(not(feature = "vulkan"))]
         let updating_shadows = false;
-        self.driver
-            .set_standard_scene_jobs(jobs, StandardJobPolicy { updating_shadows });
+        self.driver.set_standard_scene_jobs(
+            jobs,
+            NonZeroUsize::new(StandardJobPolicy::MIN_OBJECTS).unwrap(),
+            Some(StandardJobPolicy { updating_shadows }),
+        );
         self.pool
             .set_raster_jobs(jobs.clone(), NonZeroUsize::new(6_144).unwrap());
         self.pool
@@ -159,6 +186,9 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         let mut next = plan.begin_with_runtime(runtime)?.wait()?;
         if let Some(jobs) = &self.jobs {
             next.configure_cpu_jobs(jobs);
+        }
+        if let Some((jobs, min)) = &self.scene_jobs {
+            next.driver.set_standard_scene_jobs(jobs, *min, None);
         }
         self.retired = Some(std::mem::replace(
             &mut self.driver,

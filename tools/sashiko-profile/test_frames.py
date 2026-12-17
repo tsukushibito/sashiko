@@ -107,7 +107,8 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(capture.revision(root), (None, None))
         with self.assertRaises(ValueError):
             capture.capture_inputs(root, {"inputs": ["../other"]})
-        for value in ['exe = "app"', 'args = ["--frames=2"]', 'inputs = "file"', 'args = [42]']:
+        for value in ['exe = "app"', 'args = ["--frames=2"]', 'args = ["--render-threads", "8"]',
+                      'inputs = "file"', 'args = [42]']:
             path = root / "recipe.toml"
             path.write_text(value, encoding="utf8")
             with self.assertRaises(ValueError):
@@ -126,6 +127,36 @@ class FrameTests(unittest.TestCase):
         for mode in ("system", "high-qos", "cpu-sets"):
             self.assertEqual(capture.cpu_policies(mode), ("system", mode))
         self.assertEqual(capture.cpu_policies("performance-cores"), ("performance-cores", "system"))
+
+    def test_render_preparation_uses_whole_frame_sums_without_gpu_or_nested_spans(self):
+        rows = [record(i) for i in (1, 2, 3)]
+        for row, scene, graph in zip(rows, [15, 1, 4], [1, 5, 2]):
+            row["submissions"][0]["gpu"] = {"missing": "NotReady"}
+            for key, value in dict(scene=scene, graph_build=graph, compile=1, classify=1).items():
+                row["spans"][key] = dict(row["spans"]["draw"], ns=value * 1_000_000)
+        self.meta["render_threads"] = dict(requested="auto", applied=2)
+        self.write(rows)
+        summary = data.summary(self.path)
+        self.assertEqual(summary["render_preparation_ms"], data.stats([7_000_000] * 2))
+        self.assertIsNone(summary["gpu_ms"])
+        self.assertEqual(summary["render_threads"], self.meta["render_threads"])
+        after = self.path / "serial"
+        after.mkdir()
+        (after / "frames.ndjson").write_bytes((self.path / "frames.ndjson").read_bytes())
+        serial = dict(requested="1", applied=1)
+        data.index(after, dict(self.meta, render_threads=serial))
+        diff = data.compare(self.path, after)
+        self.assertEqual(diff["render_preparation_ms"]["p50"], [7, 7])
+        self.assertEqual(diff["conditions_changed"], {"render_threads": [self.meta["render_threads"], serial]})
+
+    def test_requested_render_threads_require_a_matching_report(self):
+        self.assertIsNone(capture.render_threads_status({}, None))
+        capped = dict(requested="8", applied=4)
+        self.assertEqual(capture.render_threads_status({"render_threads": capped}, "8"), capped)
+        for bad in (None, {}, capped, dict(requested="1", applied=0), dict(requested="1", applied=2),
+                    dict(requested="1", applied=True)):
+            with self.assertRaises(ValueError):
+                capture.render_threads_status({"render_threads": bad}, "1")
 
     def test_thread_fallback_appears_in_comparisons_and_cannot_hide_missing_data(self):
         status = dict(requested="cpu-sets", applied="system", fallback="existing-policy", cores=None)

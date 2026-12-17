@@ -146,6 +146,12 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
             )?)
             .with_frame_canvas(shaders::load(backend, false, true)?),
     )?;
+    // Start with a scene-only team before growing the prepared working set.
+    // The empty-start variant keeps exercising the serial default.
+    let team = sashiko_jobs::SharedJobs::new(sashiko_jobs::JobSystem::new(2.try_into()?)?);
+    if !load_after_start {
+        view.prepare_scene_jobs(team.clone(), std::num::NonZeroUsize::MIN)?;
+    }
     // A UI-only frame uses the same target, without drawing the prepared scene.
     let mut ui = view.begin_frame()?;
     ui.draw_overlay(&[sashiko_renderer::canvas::Layer {
@@ -182,6 +188,11 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         Ok(pixels)
     };
     let original = capture(scene.objects())?;
+    #[cfg(feature = "scheduler-metrics")]
+    assert_eq!(
+        team.with(|t| t.scheduler_counts().published > 0),
+        !load_after_start
+    );
     let motion = Transform::new([[1., 0., 0., 0.25], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
     scene.instance_mut(actor).unwrap().transform = motion;
     let moved = capture(scene.objects())?;

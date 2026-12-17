@@ -211,6 +211,7 @@ impl Layer {
 
     pub(in crate::desktop::scene) fn draw(
         &mut self,
+        layout: &Arc<Layout>,
         view: &LodView<'_>,
         camera: CameraView,
         out: &mut Vec<RenderObject>,
@@ -220,7 +221,6 @@ impl Layer {
         let update = sashiko::profiling::zone("forest_stream");
         #[cfg(feature = "tracy")]
         let _forest = sashiko::profiling::tracy::span!("valley.forest");
-        let layout = view.game.world.layout_owner();
         let version = self
             .versions
             .iter_mut()

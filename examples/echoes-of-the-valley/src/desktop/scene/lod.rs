@@ -35,8 +35,8 @@ impl Instance {
         }
         let pos = prop.position;
         let distance = (pos - view.focus).length();
-        let delta = pos - view.game.view.eye;
-        let depth = delta.dot(view.game.view.forward);
+        let delta = pos - view.eye;
+        let depth = delta.dot(view.forward);
         match prop.kind {
             Prop::Tree | Prop::Fir => unreachable!("trees use the independent forest hierarchy"),
             Prop::Boulder => {
@@ -81,7 +81,22 @@ impl Instance {
 pub(super) struct LodView<'a> {
     #[cfg(feature = "visual-qa")]
     pub(super) parts: Option<&'a quality::Parts>,
-    pub(super) game: &'a Game,
+    pub(super) snapshot: &'a LodSnapshot,
+}
+
+impl std::ops::Deref for LodView<'_> {
+    type Target = LodSnapshot;
+    fn deref(&self) -> &Self::Target {
+        self.snapshot
+    }
+}
+
+/// Workers need only immutable projection, lighting and animation inputs.
+/// The game and per-list QA records stay with their respective owners.
+pub(super) struct LodSnapshot {
+    eye: Vec3,
+    forward: Vec3,
+    clock: u64,
     pub(super) focus: Vec3,
     pub(super) scale: f32,
     pub(super) focal: f32,
@@ -91,9 +106,9 @@ pub(super) struct LodView<'a> {
     pub(super) forest: Option<forest::Visibility>,
 }
 
-impl<'a> LodView<'a> {
+impl LodSnapshot {
     pub(super) fn new(
-        game: &'a Game,
+        game: &Game,
         focus: Vec3,
         camera: CameraView,
         high: bool,
@@ -108,9 +123,9 @@ impl<'a> LodView<'a> {
             _ => super::super::VERTICAL_FOV,
         };
         Self {
-            game,
-            #[cfg(feature = "visual-qa")]
-            parts: None,
+            eye: game.view.eye,
+            forward: game.view.forward,
+            clock: game.clock,
             focus,
             scale: if high { 1.45 } else { 1. },
             #[cfg(feature = "review")]
@@ -121,6 +136,16 @@ impl<'a> LodView<'a> {
         }
     }
 
+    pub(super) fn view(&self) -> LodView<'_> {
+        LodView {
+            snapshot: self,
+            #[cfg(feature = "visual-qa")]
+            parts: None,
+        }
+    }
+}
+
+impl LodView<'_> {
     pub(super) fn append(&self, item: &Placement, visible: &mut Vec<RenderObject>) {
         let distance = (item.pos - self.focus).length();
         let coverage = fade(distance, item.far * self.scale);
@@ -151,12 +176,12 @@ impl<'a> LodView<'a> {
         if self.review {
             *history = Default::default();
         }
-        let delta = pos - self.game.view.eye;
-        let depth = delta.dot(self.game.view.forward).max(delta.length() * 0.75);
+        let delta = pos - self.eye;
+        let depth = delta.dot(self.forward).max(delta.length() * 0.75);
         LodSelection::select(history, errors, self.focal, depth, self.tolerance)
     }
     pub(super) fn gust(&self, pos: Vec3) -> f32 {
-        (0.037 * self.game.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3).sin()
+        (0.037 * self.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3).sin()
     }
     fn sway(&self, pos: Vec3, transform: Transform, amplitude: f32) -> Transform {
         let axis = |a: Vec3| Vec3::from_array(transform.transform_point(a.to_array())) - pos;

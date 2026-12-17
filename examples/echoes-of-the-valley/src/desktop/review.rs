@@ -529,6 +529,7 @@ impl Viewer {
         let (view, renderer) = scene::View::open(
             assets,
             &base.layout,
+            None,
             Some(&comparison.layout),
             config.scene_extent,
             native.clone(),

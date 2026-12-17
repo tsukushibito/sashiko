@@ -21,6 +21,8 @@ const VERTEX_BYTES: usize = PbrVertex::STRIDE as usize;
 
 mod budget;
 mod flowers;
+mod placements;
+pub(super) use placements::PlacementJobs;
 mod retirement;
 pub(super) use budget::PLACEMENT_BYTES;
 #[cfg(feature = "capture")]
@@ -696,18 +698,19 @@ impl Cover {
             None
         }
     }
-    fn patches(
-        cells: &mut Regions<Patch>,
-        view: &LodView<'_>,
-        mut visit: impl FnMut(RegionId, &mut Patch),
+    fn patches<'a>(
+        cells: &'a mut Regions<Patch>,
+        game: &Game,
+        _view: &LodView<'_>,
+        mut visit: impl FnMut(RegionId, &'a mut Patch),
     ) {
         #[cfg(feature = "review")]
-        if view.review {
+        if _view.review {
             // The order of resident slots depends on the camera's approach.
             let mut patches = [const { None }; 25];
             for (r, patch) in cells.resident_mut() {
                 let id = r.region();
-                if current(view.game, id, &patch.surface) {
+                if current(game, id, &patch.surface) {
                     patches[(id.x + id.z * 5) as usize] = Some((id, patch));
                 }
             }
@@ -717,70 +720,11 @@ impl Cover {
             return;
         }
         for (r, patch) in cells.resident_mut() {
-            if current(view.game, r.region(), &patch.surface) {
+            if current(game, r.region(), &patch.surface) {
                 visit(r.region(), patch);
             }
         }
     }
-    pub(super) fn draw_placements(
-        &mut self,
-        view: &LodView<'_>,
-        palette: &landscape::Palette,
-        visible: &mut Vec<RenderObject>,
-        #[cfg(feature = "review")] mut review: Option<&mut Review>,
-    ) {
-        #[cfg(feature = "review")]
-        if let Some(s) = &mut review {
-            s.picks.clear()
-        }
-        let flowers = self.models.resident();
-        Self::patches(&mut self.cells, view, |_, patch| {
-            // The patch retains the same immutable surface used to build the instances.
-            for (prop, item) in patch
-                .surface
-                .props
-                .iter()
-                .filter(|p| !matches!(p.kind, Prop::Tree | Prop::Fir))
-                .zip(&mut patch.instances)
-            {
-                #[cfg(any(feature = "review", feature = "visual-qa"))]
-                let start = visible.len();
-                item.append(prop, palette, view, visible);
-                #[cfg(feature = "visual-qa")]
-                view.tag(
-                    visible,
-                    start,
-                    || {
-                        (
-                            format!("prop/{}", prop.id),
-                            format!(
-                                "generated {:?} id={} at {:?}",
-                                prop.kind, prop.id, prop.position
-                            ),
-                        )
-                    },
-                    |o| {
-                        Some(u8::from(
-                            prop.kind == Prop::Boulder
-                                && prop.size.x() < 5.
-                                && o.mesh == palette.ridge.mesh,
-                        ))
-                    },
-                    None,
-                );
-                #[cfg(feature = "review")]
-                if let Some(s) = &mut review {
-                    s.picks.extend(
-                        (start..visible.len())
-                            .filter(|&i| visible[i].camera_visible)
-                            .map(|i| ((false, prop.id), i)),
-                    );
-                }
-            }
-            patch.beds.draw(view, &palette.herbs, flowers, visible);
-        });
-    }
-
     #[cfg(feature = "editor")]
     pub(super) fn inspect(&self, g: &Game, e: &mut super::super::editor::Editor) {
         e.ready = std::array::from_fn(|i| self.ready(g, cell(i)));
@@ -790,8 +734,13 @@ impl Cover {
             .filter(|&r| self.cells.loading(r))
             .count();
     }
-    pub(super) fn draw_terrain(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
-        Self::patches(&mut self.cells, view, |_region, patch| {
+    pub(super) fn draw_terrain(
+        &mut self,
+        game: &Game,
+        view: &LodView<'_>,
+        visible: &mut Vec<RenderObject>,
+    ) {
+        Self::patches(&mut self.cells, game, view, |_region, patch| {
             #[cfg(feature = "visual-qa")]
             let (start, morph) = (visible.len(), patch.morph);
             patch.draw_terrain(visible);

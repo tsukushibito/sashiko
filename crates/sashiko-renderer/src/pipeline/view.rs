@@ -55,11 +55,12 @@ pub struct StandardViewTimings {
     pub connect_meshes: Duration,
     /// World bounds, camera and shadow candidates, and transparent depth keys, including job join.
     pub classify: Duration,
-    /// Ordered caster history observation and selection of shadow updates for this view.
+    /// Ordered caster history observation, selection of shadow updates and
+    /// any wait for a concurrent draw-order job.
     pub shadow_history: Duration,
     /// Sorting the visible transparent draw keys.
     pub transparent_sort: Duration,
-    /// Front-to-back ordering within the opaque camera and shadow candidates.
+    /// Opaque sort duration. Can overlap `shadow_history` with explicit scene jobs.
     pub opaque_sort: Duration,
     /// Camera-visible objects handed to the opaque and transparent lists.
     pub visible_objects: usize,
@@ -421,7 +422,7 @@ impl StandardPipeline {
             &prepared,
             self.config.shadows.is_some() && self.virtual_shadows.is_none(),
             input.lights,
-            allow_jobs,
+            allow_jobs || self.explicit_scene_jobs,
         )?;
         if let Some(timings) = &mut self.timings {
             timings.classify = next_phase();
@@ -433,15 +434,45 @@ impl StandardPipeline {
             }
             _ => None,
         };
+        let mut ordered = false;
         let shadow = if let Some(history) = &mut view.history
             && prepared.shadow_matrices().is_some()
         {
-            history.observe(graph, input, results)?;
-            Some(
-                history
-                    .maps
-                    .begin_view(graph, &prepared, history.revisions)?,
-            )
+            let mut observe = || {
+                history.observe(graph, input, results)?;
+                history.maps.begin_view(graph, &prepared, history.revisions)
+            };
+            // Ordered keys depend only on immutable per-view inputs. Build a
+            // superset while the host imports coverage and checks exact reuse.
+            if self.front_to_back
+                && self.explicit_scene_jobs
+                && self.virtual_shadows.is_none()
+                && input.lights.shadowed_rect_count() == 0
+                && let Some(team) = self.classification.team(results.len())
+            {
+                let objects = input.objects;
+                let draws = &self.connected;
+                let order = &mut self.order;
+                order.sort_time = self.timings.map(|_| Duration::ZERO);
+                let prepared = &prepared;
+                ordered = true;
+                Some(team.with(|jobs| {
+                    jobs.scope(|scope| {
+                        scope.spawn(move || {
+                            order.prepare(
+                                prepared,
+                                draws,
+                                Some(objects),
+                                results,
+                                classification::Visibility::camera_or_cascade,
+                            )
+                        });
+                        observe()
+                    })
+                })?)
+            } else {
+                Some(observe()?)
+            }
         } else {
             None
         };
@@ -458,6 +489,7 @@ impl StandardPipeline {
         }
         let connected = std::mem::take(&mut self.connected);
         let mut frame = GeometryDrawInput::new(&prepared, defaults, &connected);
+        frame.ordered = ordered;
         frame.rect_target = rect_frame.as_ref().map(|f| f.targets);
         frame.shadow_history = shadow.as_ref();
         frame.virtual_cache = virtual_frame.as_ref().map(|f| f.targets);

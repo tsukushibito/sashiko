@@ -425,6 +425,7 @@ pub struct View {
     water: Option<RenderObject>,
     instances: usize,
     cover: stream::Cover,
+    placement_jobs: Option<stream::PlacementJobs>,
     palette: landscape::Palette,
     air: [temporal::Atmosphere; 3],
     clouds: Option<temporal::CloudLayer>,
@@ -453,6 +454,7 @@ impl View {
     pub fn open(
         folder: &Path,
         layout: &Layout,
+        jobs: Option<super::render_jobs::RenderJobs>,
         #[cfg(feature = "review")] comparison: Option<&Layout>,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
         window: Arc<sashiko::window::NativeWindow>,
@@ -766,7 +768,18 @@ impl View {
         let visible = Vec::with_capacity(
             prepared.len() + instances + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
+        let placement_jobs = if let Some(jobs) = jobs {
+            renderer.prepare_scene_jobs(jobs.team.clone(), jobs.min_objects)?;
+            #[cfg(feature = "capture")]
+            let placements = trial.is_none();
+            #[cfg(not(feature = "capture"))]
+            let placements = true;
+            placements.then(|| stream::PlacementJobs::new(jobs.team, plan.peak, trees.capacity()))
+        } else {
+            None
+        };
         let mut world = Self {
+            placement_jobs,
             #[cfg(feature = "visual-qa")]
             parts: None,
             instances,
@@ -877,7 +890,7 @@ impl View {
         let high = menu.settings.high;
         #[cfg(feature = "capture")]
         if let Some(ground) = self.trial {
-            let view = LodView::new(
+            let snapshot = lod::LodSnapshot::new(
                 g,
                 focus,
                 camera,
@@ -889,7 +902,8 @@ impl View {
             self.visible.clear();
             self.visible.push(ground);
             return self.trees.draw(
-                &view,
+                g.world.layout_owner(),
+                &snapshot.view(),
                 camera,
                 &mut self.visible,
                 #[cfg(feature = "review")]
@@ -909,7 +923,7 @@ impl View {
             self.cover.inspect(g, e);
             e.labels(g.world.layout());
         }
-        let view = LodView::new(
+        let snapshot = lod::LodSnapshot::new(
             g,
             focus,
             camera,
@@ -918,6 +932,7 @@ impl View {
             #[cfg(feature = "review")]
             self.review.is_some(),
         );
+        let view = snapshot.view();
         #[cfg(feature = "visual-qa")]
         let view = {
             let mut v = view;
@@ -933,7 +948,7 @@ impl View {
         let terrain_only = self.review.as_ref().is_some_and(|s| s.terrain_only);
         #[cfg(not(feature = "review"))]
         let terrain_only = false;
-        self.cover.draw_terrain(&view, v);
+        self.cover.draw_terrain(g, &view, v);
         // The first 25 objects are the distant terrain cells. During review
         // each version has immutable proxies for its changed cells.
         for i in 0..25 {
@@ -1047,18 +1062,15 @@ impl View {
             );
         }
         self.cover.draw_placements(
+            g,
             &view,
             &self.palette,
             v,
+            self.placement_jobs.as_mut(),
             #[cfg(feature = "review")]
             self.review.as_mut(),
-        );
-        self.trees.draw(
-            &view,
+            &mut self.trees,
             camera,
-            v,
-            #[cfg(feature = "review")]
-            self.review.as_mut(),
         )?;
         if let Some(actors) = &mut self.actors {
             #[cfg(feature = "visual-qa")]
@@ -1087,6 +1099,8 @@ impl View {
         menu: &super::Menu,
     ) -> Result<()> {
         let sun = self.sunlight(menu);
+        #[cfg(feature = "frame-profiling")]
+        sashiko::profiling::count("scene_objects", self.visible.len() as u64);
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
             .with_sun(sun)
             .with_bounds(self.bounds);

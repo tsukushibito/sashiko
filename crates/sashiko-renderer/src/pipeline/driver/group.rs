@@ -55,13 +55,15 @@ impl PreparedGroup<StandardPipeline> {
     pub(super) fn set_scene_jobs(
         &mut self,
         jobs: sashiko_renderer_core::jobs::SharedJobs,
-        policy: StandardJobPolicy,
+        min_objects: NonZeroUsize,
+        policy: Option<StandardJobPolicy>,
     ) {
-        self.pipeline.set_scene_jobs(
-            jobs,
-            NonZeroUsize::new(StandardJobPolicy::MIN_OBJECTS).unwrap(),
-        );
-        self.pipeline.auto_jobs = Some(policy);
+        self.pipeline.set_scene_jobs(jobs, min_objects);
+        // A scene-only override must not change the per-camera raster policy.
+        if let Some(policy) = policy {
+            self.pipeline.auto_jobs = Some(policy);
+            self.pipeline.explicit_scene_jobs = false;
+        }
     }
     pub(super) fn check_lights(
         &self,

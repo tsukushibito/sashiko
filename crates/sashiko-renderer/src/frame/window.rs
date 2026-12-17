@@ -175,6 +175,15 @@ impl WindowRenderer {
     ) -> PipelineResult<()> {
         self.renderer.prepare_jobs(jobs)
     }
+
+    /// Configure CPU scene jobs independently of Graph and native recording.
+    pub fn prepare_scene_jobs(
+        &mut self,
+        jobs: impl Into<sashiko_renderer_core::jobs::SharedJobs>,
+        min_objects: NonZeroUsize,
+    ) -> PipelineResult<()> {
+        self.renderer.prepare_scene_jobs(jobs, min_objects)
+    }
     pub fn new(
         window: impl HasWindowHandle + 'static,
         backend: RuntimeConfig,

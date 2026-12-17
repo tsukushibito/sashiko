@@ -73,12 +73,13 @@ impl ViewRenderer {
     pub(super) fn set_standard_scene_jobs(
         &mut self,
         jobs: &sashiko_renderer_core::jobs::SharedJobs,
-        policy: StandardJobPolicy,
+        min_objects: NonZeroUsize,
+        policy: Option<StandardJobPolicy>,
     ) {
         for pipeline in self.pipelines.values_mut() {
             let group = pipeline.group.as_mut() as &mut dyn Any;
             if let Some(standard) = group.downcast_mut::<PreparedGroup<StandardPipeline>>() {
-                standard.set_scene_jobs(jobs.clone(), policy);
+                standard.set_scene_jobs(jobs.clone(), min_objects, policy);
             }
         }
     }
