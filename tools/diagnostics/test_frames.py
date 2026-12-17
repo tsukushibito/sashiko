@@ -92,6 +92,8 @@ class FrameTests(unittest.TestCase):
         self.write([a, b, c])
         info = data.summary(self.path)
         self.assertEqual(info["aligned"], 2)
+        self.assertEqual(info["present_aligned"], 2)
+        self.assertEqual(data.details(self.path, 2, 0)[0]["gpu_start_from_frame_ms"], 0.5)
         self.assertEqual(info["retries"], 5)
         self.assertEqual(info["passes_ms"]["depth"], 2)
         self.assertEqual(info["cpu_time_ms_per_frame"]["thread"], 15)
@@ -112,6 +114,16 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(info["interval_ms"]["mean"], [20, 20])
         self.assertEqual(info["interval_ms"]["p99"], [30, 20])
         self.assertIsNone(data.summary(baseline)["gpu_ms"])
+
+    def test_import_common_report_and_preserve_unknown_configuration(self):
+        self.write([record(1), record(2), record(3)])
+        folder = self.path / "third-party"
+        info = data.import_report(self.path / "frames.ndjson", folder, "test", "d3d12", 1, None)
+        self.assertIsNone(info["vsync"])
+        self.assertIsNone(info["cpu_time_ms_per_frame"])
+        self.assertEqual(info["preset"], "test")
+        with self.assertRaises(FileExistsError):
+            data.import_report(self.path / "frames.ndjson", folder, "test", "d3d12", 1, None)
 
     def test_discontinuity(self):
         with self.assertRaisesRegex(ValueError, "Discontinuous"):

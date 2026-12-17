@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from contextlib import closing
-from pathlib import Path
+import shutil
 import bisect
 import json
 import math
@@ -30,6 +30,8 @@ def alignment(clock, sample, host_ns):
     """Interpolate adjacent QPC readings. Subtract integer ticks *before* scaling."""
     if "ticks" not in sample or len(clock["anchors"]) < 2:
         return None
+    if not 1 <= sample["bits"] <= 64:
+        return None
     period, wrap = sample["period"], 1 << sample["bits"]
     if period <= 0 or not math.isfinite(period) or clock["frequency"] <= 0:
         return None
@@ -37,6 +39,8 @@ def alignment(clock, sample, host_ns):
     times = [round((a["qpc"] - clock["origin_qpc"]) * 1e9 / clock["frequency"]) for a in anchors]
     # Select by host neighborhood, then require that this *GPU* start falls
     # inside the pair. It can be after the presentation API has returned.
+    if any(left >= right for left, right in zip(times, times[1:])):
+        return None
     middle = bisect.bisect_left(times, host_ns)
     for i in (middle, middle + 1, middle - 1):
         if not 0 < i < len(times):
@@ -73,6 +77,34 @@ def annotate(row, clock):
             gpu["alignment"] = alignment(clock, gpu, row["end"])
 
 
+def import_report(source, folder, label, api, warmup, vsync):
+    """Index a FrameReport from any WindowGame without starting the application."""
+    with source.open("rb") as stream:
+        header = json.loads(stream.readline())
+        count = sum(1 for _ in stream)
+    if header.get("version") != 1 or "clock" not in header or not 0 <= warmup < count <= 36_000:
+        raise ValueError("Expected a complete v1 FrameReport with 1..36000 frames and a valid warmup")
+    folder.mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(source, folder / "frames.ndjson")
+    index(
+        folder,
+        dict(
+            schema=1,
+            preset=label,
+            api=api,
+            mode="frame",
+            cpu="unknown",
+            warmup=warmup,
+            frames=count,
+            vsync=vsync,
+            commit="external",
+            dirty=False,
+            source=str(source.resolve()),
+        ),
+    )
+    return summary(folder)
+
+
 def index(folder, meta):
     baseline = meta["mode"] == "baseline"
     with closing(sqlite3.connect(folder / "frames.sqlite")) as db:
@@ -97,7 +129,7 @@ def index(folder, meta):
 
                 records = intervals()
             else:
-                header = json.loads(next(stream))
+                header = json.loads(stream.readline())
                 if header["version"] != 1:
                     raise ValueError("Unsupported frame format")
                 meta["clock"] = header["clock"]
@@ -112,7 +144,11 @@ def index(folder, meta):
                 if not baseline:
                     annotate(row, meta["clock"])
                     accepted = [d for d in row["submissions"] if d["outcome"] == "presented"]
-                    if len(accepted) != 1:
+                    if (
+                        len(accepted) != 1
+                        or not accepted[0]["present"]
+                        or accepted[0] is not row["submissions"][-1]
+                    ):
                         raise ValueError("Missing or ambiguous accepted graph")
                     gpu = accepted[0]["gpu"].get("ns")
                 db.execute(
@@ -150,12 +186,22 @@ def rows(folder, start, end):
             yield json.loads(value)
 
 
+def durations(folder, start):
+    """Fetch only plotted values. A long capture may include millions of pass timings."""
+    with closing(database(folder / "frames.sqlite")) as db:
+        return db.execute(
+            "SELECT ns, gpu FROM samples WHERE frame>=? ORDER BY frame", (start,)
+        ).fetchall()
+
+
 def aggregate(folder, meta):
     intervals, aligned, retries, passes, phases = [], 0, 0, defaultdict(list), defaultdict(list)
     graph_times, errors, drift = [], [], []
+    present_times, present_aligned, retry_reasons = [], 0, Counter()
     for row in rows(folder, meta["warmup"] + 1, meta["frames"]):
         intervals.append(row["end"] - row["start"])
         retries += row["counters"].get("retries", 0)
+        retry_reasons.update({k: v for k, v in row["counters"].items() if k.startswith("retry.")})
         for key, item in row["spans"].items():
             phases[key].append(item["ns"])
         for draw in row["submissions"]:
@@ -177,6 +223,9 @@ def aggregate(folder, meta):
             for key, value in draw["cpu_ns"].items():
                 phases["native." + key].append(value)
             if draw["present"]:
+                display = draw["present"]["gpu"]
+                present_times.append(display.get("ns"))
+                present_aligned += int(bool(display.get("alignment")))
                 for key, value in draw["present"]["cpu_ns"].items():
                     phases["display." + key].append(value)
     cpu = meta.get("cpu_time")
@@ -190,6 +239,9 @@ def aggregate(folder, meta):
         over_budget=sum(v * 60 > 10**9 for v in intervals),
         over_25ms=sum(v > 25_000_000 for v in intervals),
         gpu_ms=stats(graph_times),
+        gpu_present_ms=stats(present_times),
+        present_aligned=present_aligned,
+        retry_reasons=dict(retry_reasons),
         aligned=aligned,
         worst_anchor_ns=max(errors, default=None),
         worst_drift_ns=max(drift, default=None),
@@ -301,8 +353,16 @@ def details(folder, frame, around, full=False):
             cpu_ms={k: ms(v["ns"]) for k, v in row["spans"].items()},
         )
         if row["submissions"]:
-            draw = row["submissions"][-1]
+            draw = next(d for d in row["submissions"] if d["outcome"] == "presented")
+            totals = Counter()
+            for name, sample in draw["passes"]:
+                if "ns" in sample:
+                    totals[name] += sample["ns"]
+            timing = draw["gpu"]["alignment"]
             info.update(
+                passes_ms={k: ms(v) for k, v in totals.most_common(8)},
+                gpu_start_from_frame_ms=ms(timing["start"] - row["start"]) if timing else None,
+                gpu_present_ms=ms(draw["present"]["gpu"].get("ns")),
                 graph=draw["graph"],
                 submission=draw["submission"],
                 draws=draw["draws"],

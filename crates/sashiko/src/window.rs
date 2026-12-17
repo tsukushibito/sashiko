@@ -170,11 +170,7 @@ impl<A: WindowControls> WindowHost<A> {
 
     pub fn pump(&mut self, timeout: Duration) {
         self.events.pump_app_events(Some(timeout), &mut self.state);
-        #[cfg(feature = "frame-profiling")]
-        let input = trace::zone("input");
         self.state.controls.poll_devices();
-        #[cfg(feature = "frame-profiling")]
-        drop(input);
     }
     pub fn input(&mut self) -> &mut A {
         &mut self.state.controls
@@ -301,7 +297,11 @@ impl<A: WindowControls, G: WindowGame<A>> ApplicationHandler for PlayLoop<'_, A,
 
 impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
     fn step(&mut self, events: &ActiveEventLoop) -> Result<(), G::Error> {
+        #[cfg(feature = "frame-profiling")]
+        let input = trace::zone("input");
         self.state.controls.poll_devices();
+        #[cfg(feature = "frame-profiling")]
+        drop(input);
         if self.state.closed || self.state.controls.quit_requested() {
             events.exit();
             return Ok(());

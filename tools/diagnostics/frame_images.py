@@ -61,12 +61,15 @@ class Sheet:
         self.meta = m = data.read(folder)
         self.stats = s = data.read(folder, "summary.json")
         self.draw.rectangle((0, 0, 1919, 11), fill=TEAL)
-        preset = "広域森林・高速飛行" if m["preset"] == "forest-flight" else "残響の谷・通常ツアー"
+        preset = {"forest-flight": "広域森林・高速飛行", "valley-tour": "残響の谷・通常ツアー"}.get(
+            m["preset"], m["preset"][:28]
+        )
+        vsync = {True: "ON", False: "OFF", None: "?"}[m["vsync"]]
         self.text(68, 56, "SASHIKO    /    FRAME PROFILE", 20, TEAL, True)
         self.text(
             1852,
             56,
-            f'{preset}     {m["api"].upper()}     {m["mode"]}     {m["cpu"]}     VSync {"ON" if m["vsync"] else "OFF"}',
+            f'{preset}     {m["api"].upper()}     {m["mode"]}     {m["cpu"]}     VSync {vsync}',
             21,
             MUTED,
             False,
@@ -248,11 +251,9 @@ class Sheet:
 
     def overview(self, folder):
         a = self.meta["warmup"] + 1
-        rows = list(data.rows(folder, a, self.meta["frames"]))
-        values = [(row["end"] - row["start"]) / 1e6 for row in rows]
-        gpu_peak = max(
-            (d["gpu"].get("ns", 0) / 1e6 for row in rows for d in row["submissions"]), default=0
-        )
+        rows = data.durations(folder, a)
+        values = [ns / 1e6 for ns, _ in rows]
+        gpu_peak = max(((gpu or 0) / 1e6 for _, gpu in rows), default=0)
         peak = max(20, math.ceil(max(max(values), gpu_peak) / 10) * 10)
         x = lambda i: 155 + 1670 * i / max(1, len(rows) - 1)
         y = lambda v: 874 - 570 * v / peak
@@ -264,18 +265,17 @@ class Sheet:
             value = peak * i / 5
             self.line(155, y(value), 1825, y(value))
             self.text(130, y(value), f"{value:.0f} ms", 18, MUTED, False, "rm")
-            n = round((len(rows) - 1) * i / 5)
-            if i <= len(rows) - 1 or len(rows) >= 6:
-                self.text(x(n), 918, f"#{n+a}", 19, MUTED, False, "mm")
+        for n in sorted({round((len(rows) - 1) * i / 5) for i in range(6)}):
+            self.text(x(n), 918, f"#{n+a}", 19, MUTED, False, "mm")
         self.line(155, y(1000 / 60), 1825, y(1000 / 60), RED)
         if len(rows) == 1:
             self.draw.ellipse((153, y(values[0]) - 2, 157, y(values[0]) + 2), fill=BLUE)
         else:
             self.draw.line([(x(i), y(v)) for i, v in enumerate(values)], fill=BLUE, width=2)
-        for i, (v, row) in enumerate(zip(values, rows)):
+        for i, (v, (_, g)) in enumerate(zip(values, rows)):
             if v > 1000 / 60:
                 self.draw.ellipse((x(i) - 2, y(v) - 2, x(i) + 2, y(v) + 2), fill=RED)
-            if row["submissions"] and (g := row["submissions"][-1]["gpu"].get("ns")) is not None:
+            if g is not None:
                 self.draw.ellipse((x(i) - 2, y(g / 1e6) - 2, x(i) + 2, y(g / 1e6) + 2), fill=TEAL)
         self.text(
             1852,

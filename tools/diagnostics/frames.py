@@ -17,6 +17,13 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("setup", help="install verified portable Tracy tools without elevation")
     doctor = commands.add_parser("doctor", help="probe this host without starting a game")
+    offline = commands.add_parser("index", help="index a FrameReport from any WindowGame")
+    offline.add_argument("file", type=Path)
+    offline.add_argument("--output", type=Path, required=True)
+    offline.add_argument("--label", default="WindowGame")
+    offline.add_argument("--api", choices=("d3d12", "vulkan"), required=True)
+    offline.add_argument("--warmup", type=int, default=0)
+    offline.add_argument("--vsync", action=argparse.BooleanOptionalAction)
     run = commands.add_parser("run", help="record a fixed-length tour in a new directory")
     for command in (doctor, run):
         command.add_argument("--assets", type=Path, default=os.getenv("SASHIKO_VALLEY_ASSETS"))
@@ -75,6 +82,8 @@ def main():
             return capture.doctor(a.assets)
         case "setup":
             return capture.setup()
+        case "index":
+            return data.import_report(a.file, a.output, a.label, a.api, a.warmup, a.vsync)
         case "run":
             return capture.launch(a)
         case "summary":

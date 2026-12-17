@@ -1292,6 +1292,85 @@ sampled fixtureの二API内容照合は同じ[検証状況](../verification/back
 生成単独の確認と分けてB1の各受入と[B2の実GPU結果](../verification/bistro.md#bistro-pbr)へ記録する。
 4／80 byteの従来論理定数ABIや、B2のcamera／材質ABIと、runtimeのroot constants／CBVの配置・range要件を区別する。
 
+<a id="frame-profiling"></a>
+
+## CLI でフレームの時間軸を調べる
+
+Windows で通常権限のまま、[残響の谷の起動用データ](examples.md#echoes-of-the-valley)と実 GPU を使う。
+デスクトップセッションでゲームが自動走行・終了する。ホストでの GUI 操作や ETW 収集は不要。
+Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォント（メイリオなど）を使う。
+`doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `tools/echoes/prepare.py` の出力先の下の `game`。
+CLI は新しい出力先をメインチェックアウトの `task-runs/<ID>/` に作り、標準出力に JSON を返す。
+
+```powershell
+$tool = "tools/diagnostics/frames.py"
+python -B $tool doctor --assets $game
+$env:SASHIKO_VALLEY_ASSETS = $game
+$env:SASHIKO_ISSUE = $id
+& tools/bistro/exclusive_work.ps1 -Issue $id -Work {
+    $opts = @("--preset", "forest-flight", "--api", "d3d12")
+    $base = python -B $tool run @opts --mode baseline | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw "Baseline failed" }
+    $live = python -B $tool run @opts | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw "Frame capture failed" }
+    python -B $tool compare $base.run $live.run
+    $live.run
+}
+```
+
+- `--preset valley-tour` は通常の谷、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。測定条件を変える場合は両方に `--no-vsync` や `--cpu performance-cores` を指定する。既定の `--cpu system` は OS の設定を継承する。
+- `--frames 960 --warmup 120` なら 1 始まりの 121～960 枚を集計する。`--repeat 3` は個別の出力先を `runs` に返す。`--output` は新規ディレクトリを指定する。`--exe` を省くとモードに応じて release ビルドを作成する。指定した EXE は SHA-256 を記録するが、収録時の Git リビジョンだけではビルド元を保証できない。
+- `baseline` は `capture` で提示間隔と CPU 使用時間だけを採る比較用。既定の `frame` は `frame-profiling` を使う。`--memory` は割り当てを調べる別収録に使い、正の warmup を指定する。定常区間は manifest の `memory_snapshot` で確認できる。`--stall-at 65` は 65 枚目の更新に 40 ms の試験遅延を入れるテスト専用。
+- `manifest.json` に起動コマンド、入力ハッシュ、アダプター、CPU 設定、時計の対応点を残す。`frames.ndjson` はヘッダーと提示成功ごとの原記録、`frames.sqlite` はフレーム検索用。`summary.json` は全区間の統計。比較前に `conditions_changed` を確認する。収録と画像生成は別プロセスで、同じ収録を繰り返し調べられる。
+
+### 遅いフレームを調べて会話用の図にする
+
+`$run` は返された `run` のパス。画像は既定で同じディレクトリに 1920×1080 の PNG として保存し、JSON に絶対パスを返す。
+`timeline` は番号を省略すると集計区間で最も遅いフレームを選ぶ。
+
+```powershell
+python -B $tool summary $run --full
+python -B $tool slow $run --top 5
+python -B $tool frame $run 405 --around 1
+python -B $tool timeline $run --frame 405 --around 2
+python -B $tool overview $run
+python -B $tool breakdown $run
+python -B $tool compare $before $run --output "$run/compare.png"
+```
+
+提示間隔はアプリの提示成功間の時間。ディスプレイの走査完了時刻は含まない。
+`over_budget` は 1/60 秒を厳密に超えた枚数。VSync の微小な揺れでも増えるため p95・p99・25 ms 超の枚数も見る。
+`cpu_time_ms_per_frame` は計測区間の両端で得た Windows のカーネル時間とユーザー時間の差を枚数で割った値。スケジューラの計数粒度があるので長い区間を複数回比較する。
+`thread` はウィンドウを動かすスレッド、`process` は他スレッドも含む。
+`cpu_ms` は待ちや中断を含む経過時間。親子を足さない。内訳は各区間が現れたフレームを母数にする。
+再試行の薄い帯は最初から最後までの範囲で、区間の合計と回数は `frame --full` で確認する。
+`unclassified_ms` は入力・更新・描画と提示・実行権譲渡で説明できなかった提示間隔。
+`*_total` のジョブ値は累積値。隣り合う記録の差を見る。
+
+D3D12 はキューの `GetClockCalibration`、Vulkan は利用できる KHR または EXT calibrated timestamps の DEVICE と QPC を使う。
+開始、約 60 枚ごと、最終回収後に対応点を取る。GPU 開始 tick を挟む 2 点で補間し、カウンター幅の半周以上、時刻のずれと誤差見積もりの和が 250 µs 超、または対応点不足なら同期を見送る。
+D3D12 では API 呼び出し時間を誤差の目安に使う。これは絶対精度の保証ではない。
+`aligned` は同期できた描画グラフの数。図の範囲内で描画・提示のどれかを同期できない場合は GPU 時刻を配置せず、所要時間を示す。
+GPU 描画は描画グラフのコマンド区間。提示用の GPU 処理を分離し、未計測の処理もあり得る空白をそのまま残す。
+時間軸の重なりだけで待ちの原因やハードウェア全体の稼働率を決めない。
+
+### Tracy と共通 API
+
+`python -B $tool setup` は[固定版 Tracy](#tracy-profiling)の ZIP とバイナリを検証してメインチェックアウトの `.tools` に配置する。
+通常と同じ起動手順に `--mode tracy --frames 240 --warmup 60` を付ける。localhost の 8086 番と既存の非管理者用制御処理を使い、個別の収録 ID とフレーム数を照合する。
+記録量と解析負荷が大きいので短い再現区間から始める。`native/` にトレース、CSV エクスポートと解析用 DB が残る。
+`zones RUN N` は主スレッドの自己時間順。`--thread all` またはスレッド ID でフレーム区間内に完結した呼び出しを調べる。
+`callers RUN valley.draw` は全収録の呼び出し関係を返す。Tracy はフレーム番号で対応付ける。未計装コード、待ちや中断も自己時間に含み得る。
+
+Sashiko の Windows アプリには `frame-profiling` を追加し、描画・提示が空で他のパス収集器のない境界で
+`sashiko::profiling::FrameProfiler::start(&mut renderer, frames)` を呼ぶ。
+`WindowHost` の更新・描画・提示に、任意の `zone("name")` と `count("name", value)` を追加できる。
+同じウィンドウスレッドで各描画試行の直後に `poll(&mut renderer, presented)` を呼び、返った GPU 区間を動的解像度にも渡す。
+受理した描画の ID、グラフ ID と提示の対応を保存し、再試行中も維持する。フレームごとの完了待ちは加えない。
+最後に `finish(&mut renderer)?.write(path)?` で回収して書き出す。自作ゲームの出力も `python -B $tool index frames.ndjson --api d3d12 --label MyGame --warmup 120 --output $newDir` で取り込み、同じ検索・画像化コマンドを使える。従来の `--gpu-passes` による直列計測とは併用しない。
+1 スレッド 1 ウィンドウ、最大 36,000 枚、各フレーム 32 区間名・40 カウンター名、全体で予定枚数に加え 32 件の再描画、1 グラフ 128 パス・名前合計 4,096 バイトを事前に用意する。超過や対応漏れはエラーになる。
+[実機での確認範囲](../verification/runtime.md#frame-profiling)も参照。
+
 <a id="tracy-profiling"></a>
 
 ## Tracyの非管理者CPU zone調査

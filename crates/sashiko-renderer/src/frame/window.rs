@@ -135,7 +135,7 @@ impl crate::pipeline::AssetTarget for WindowRenderer {
         // consumed. Let transfers see returned leases before the next draw
         // immediately takes them again, even with a stationary camera.
         #[cfg(feature = "frame-profiling")]
-        let poll = trace::zone("poll");
+        let poll = trace::zone("asset_poll");
         self.presenter.poll()?;
         self.retire_graph(Duration::ZERO)?;
         #[cfg(feature = "frame-profiling")]
@@ -738,8 +738,12 @@ impl WindowRenderer {
         #[cfg(feature = "window-capture")] tag: Option<(u64, super::CapturePlane)>,
         draw: impl FnOnce(&mut Frame<'_>) -> PipelineResult<()>,
     ) -> PipelineResult<PresentOutcome> {
+        #[cfg(feature = "frame-profiling")]
+        let poll = trace::zone("poll");
         self.presenter.poll()?;
         self.retire_graph(Duration::ZERO)?;
+        #[cfg(feature = "frame-profiling")]
+        drop(poll);
         if self.presenter.has_pending_frame() {
             return self.present_pending();
         }
