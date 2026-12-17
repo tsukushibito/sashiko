@@ -10,7 +10,7 @@ publish = false
 [features]
 # Workspace-wide instrumentation must not select the Windows game or audio output.
 frame-profiling = ["sashiko/frame-profiling"]
-tracy = ["frame-profiling", "sashiko/tracy"]
+tracy = ["sashiko/tracy"]
 default = []
 review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
 review-studio = ["review-cli", "sashiko-world-review/studio"]
