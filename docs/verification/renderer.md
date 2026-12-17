@@ -3,6 +3,35 @@
 標準描画の拡張では [材質テンプレート](#material-shader-verification)、[実行時のシェーダー読込](#runtime-shader-verification)、[肌と眼球](#character-rendering-lab)を検証した。
 表示結果は [ポスト処理](#camera-post)、[VFX](#game-vfx)、[自動露出と AgX](#camera-display)を参照。
 
+## 合成材質の比較条件
+
+`sashiko-xs7n.1`。基準は `4e3e3c64` の残響の谷、RTX 3060、1920×1080、VSync 有効、
+標準の Forward+。専有実行で D3D12、Vulkan の順を 2 巡目だけ反転した。各回の
+480 フレームから先頭 120 を除いた 360 フレームの値を実行順に示す。時間は ms。
+
+| API | GPU p50 | GPU p95 | scene_opaque 平均 | 表示間隔 p95 | 25 ms 超の回数 |
+| --- | --- | --- | --- | --- | --- |
+| D3D12 | 11.94 / 12.64 / 12.78 | 12.30 / 13.48 / 13.26 | 7.36 / 7.89 / 8.00 | 16.94 / 34.56 / 17.12 | 1 / 37 / 0 |
+| Vulkan | 12.86 / 13.15 / 12.90 | 13.77 / 13.58 / 13.39 | 7.99 / 7.33 / 7.34 | 16.93 / 17.01 / 16.87 | 4 / 0 / 0 |
+
+D3D12 の 2 巡目は描画準備 p95 も 26.61 ms まで上昇した。初回の両 API で
+登録済み 419,387,488 B、フレーム内アップロード最大 1,412,708 B、
+計測区間の Rust 確保・再確保・解放は 0 件。キャッシュは D3D12 が 558,813,432 B、
+Vulkan が 550,519,032 B。簡易 QA は両 API とも 100 件、失敗・欠落各 0、
+深度の再投影 14 件と色の変化 5 件が要確認。目視合格を意味しない。
+
+再現には `cargo sashiko --project examples/echoes-of-the-valley --json` に次の引数を付ける。
+出力先は作業ごと、API ごと、計測ごとに分ける。初回の取得・ビルドを含む cook は
+57.91 秒。配布シェーダーは各 229 ファイル、DXIL 13,537,572 B、SPIR-V 33,907,012 B。
+実際にロードしたプログラム数や PSO 数はこの値から推定しない。
+
+```text
+cook --output <base>
+qa doctor --api <api> --assets <base>/game
+qa quick --api <api> --assets <base>/game --output <qa>
+profile run valley-tour --api <api> --assets <base>/game --mode frame --frames 480 --warmup 120 --memory --output <run>
+```
+
 ## ビューパイプラインの差し替え
 
 `sashiko-jw0`。RTX 3060 の Vulkan と D3D12 で、同一 Runtime に準備した標準描画と外部実装の
