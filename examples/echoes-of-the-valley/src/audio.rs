@@ -33,10 +33,12 @@ struct Bank<'a> {
 impl Bank<'_> {
     fn load(&mut self, name: &str, length: Option<u64>) -> Result<ClipId> {
         let file = self.folder.join(format!("{name}.json"));
-        let index: Asset = serde_json::from_slice(
-            &fs::read(&file)
-                .map_err(|e| format!("{}: {e} (run examples/echoes-of-the-valley/pipeline/prepare.py)", file.display()))?,
-        )?;
+        let index: Asset = serde_json::from_slice(&fs::read(&file).map_err(|e| {
+            format!(
+                "{}: {e} (run examples/echoes-of-the-valley/pipeline/prepare.py)",
+                file.display()
+            )
+        })?)?;
         let valid = match length {
             Some(n) => index.frames == n && index.region == Some([0, n]),
             None => index.frames <= 8 * u64::from(RATE) && index.region.is_none(),
