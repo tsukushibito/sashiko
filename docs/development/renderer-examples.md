@@ -42,6 +42,12 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 [`visibility-buffer`](../design/materials.md#visibility-buffer) で描き分けられます。
 サンプルの Forward+ と Visibility Buffer は同じ点光源を 1 灯追加します。標準レシピの
 4 方式ともビューごとの点光源入力に対応します。Deferred と Visibility Buffer は 1× 専用です。
+
+[低水準の初期化](../../crates/sashiko-renderer/examples/support/pbr_runtime.rs)では、
+準備した描画と後処理に合わせて `Preparation::runtime_limits` と
+`RuntimeConfig::fit_preparation` の両方を呼びます。D3D12 は画素リスト、グループ表、
+間接命令もバッファの予約に含めます。上限を超えると、必要なバッファ数またはバイト数を
+`RuntimeCapacityError` で確認できます。
 色と1×の深度を読み戻し、`--output`を指定するとSDRをPPMに保存します。
 `--msaa 4`はカラーをリゾルブしてから出力し、`--msaa 1`は既定の1×を選びます。
 `--bloom`は明るい三角形に標準のBloomを適用します。`--reuse-shadows`は連続する2フレームを投入して、
@@ -51,6 +57,7 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 ```sh
 cargo run --locked -p sashiko-renderer --no-default-features --features vulkan --example pbr_forward -- --api vulkan
 cargo run --locked -p sashiko-renderer --no-default-features --features vulkan --example pbr_forward -- --api vulkan --technique deferred
+cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique visibility-buffer
 cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique forward-plus --msaa 4 --bloom --reuse-shadows --output pbr-forward-plus.ppm
 ```
 

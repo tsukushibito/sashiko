@@ -38,13 +38,26 @@ fn use_buffer(
         ));
     }
     if desc.size > maximum || *used == maximum_buffers {
+        let (message, limit, required) = if desc.size > maximum {
+            (
+                "prepared DEFAULT buffer size exceeded",
+                maximum,
+                Some(desc.size),
+            )
+        } else {
+            (
+                "prepared DEFAULT buffer count exhausted",
+                maximum_buffers as u64,
+                (*used as u64).checked_add(1),
+            )
+        };
         return Err(D3D12RuntimeError::capacity_with(
-            "prepared DEFAULT buffer capacity exhausted",
+            message,
             RuntimeCapacityError::new(
                 RuntimeCapacityKind::Resources,
                 CapacityRecovery::Reconfigure,
-                None,
-                None,
+                Some(limit),
+                required,
             ),
         ));
     }
@@ -902,6 +915,36 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.capacity().unwrap().required, None);
         assert_eq!(used, 528);
+    }
+
+    #[test]
+    fn default_buffer_failure_identifies_the_exhausted_dimension_and_keeps_the_slot() {
+        use crate::graph::{BufferDesc, GraphCapacity, GraphPool};
+        let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let buffer = graph.buffer("groups", BufferDesc { size: 32 }).unwrap();
+        graph.upload_buffer("upload", buffer, 0, &[0; 32]).unwrap();
+        graph.export_buffer(buffer).unwrap();
+        let graph = graph.compile().unwrap();
+        let mut map = [usize::MAX];
+        let mut used = 0;
+        for (bytes, slots, limit, required) in [(16, 1, 16, 32), (32, 0, 0, 1)] {
+            let error = use_buffer(&graph, 0, &mut map, &mut used, bytes, slots).unwrap_err();
+            assert_eq!(
+                error.capacity(),
+                Some(RuntimeCapacityError::new(
+                    RuntimeCapacityKind::Resources,
+                    CapacityRecovery::Reconfigure,
+                    Some(limit),
+                    Some(required)
+                ))
+            );
+            assert_eq!(used, 0);
+            assert_eq!(map, [usize::MAX]);
+        }
+        use_buffer(&graph, 0, &mut map, &mut used, 32, 1).unwrap();
+        assert_eq!(used, 1);
+        assert_eq!(map, [0]);
     }
 
     #[test]

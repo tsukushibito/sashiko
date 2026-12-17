@@ -71,7 +71,7 @@ fn leaf_card() -> Result<MeshData> {
     Ok(MeshData::pbr(&vertices, &[0, 1, 2, 2, 0, 3])?)
 }
 
-fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
+fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
     let opaque = toon(config, false)?;
     let blend = toon(config, true)?;
     let slot = |name: &str, group, binding, default| Parameter::Binding {
@@ -200,16 +200,13 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     prep.reserve_image(map_desc, 3)?;
     let atlas_desc = sashiko_renderer_core::graph::ImageDesc::rgba8(8, 8);
     prep.reserve_image(atlas_desc, 1)?;
-    let capacity = prep.graph_capacity(GraphCapacity::default())?;
+    // Classification adds a group table, list and indirect arguments to
+    // the same frame as the resident materials and custom uniforms.
+    config.fit_preparation(&prep, 0, 0)?;
+    let limits = prep.runtime_limits(RuntimeLimits::default())?;
+    let capacity = limits.graph;
     let mut pool = GraphPool::new(capacity, 1)?;
-    let mut runtime = Runtime::new(
-        config,
-        RuntimeLimits {
-            graph: capacity,
-            ..Default::default()
-        },
-        prep.working_set(),
-    )?;
+    let mut runtime = Runtime::new(config, limits, prep.working_set())?;
     let id = scene.initialize_pipeline(group, &mut runtime)?.unwrap();
     drop(
         runtime

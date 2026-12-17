@@ -128,7 +128,9 @@ pub fn render_configured(
         ..RuntimeLimits::default()
     })?;
     let mut pool = GraphPool::new(limits.graph, frames)?;
-    let mut runtime = Runtime::new(api.config(), limits, preparation.working_set())?;
+    let mut backend = api.config();
+    backend.fit_preparation(&preparation, 0, 0)?;
+    let mut runtime = Runtime::new(backend, limits, preparation.working_set())?;
     configure(&mut runtime)?;
     #[cfg(test)]
     if let Placement::SampleMaps { base, emission } = settings.placement {
