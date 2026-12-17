@@ -1373,6 +1373,10 @@ producer から取得する。DXGI producer は同一プロセスで共有され
 nativeエラーと元の原因、実完了、Device removal、資源保持は製品構成にも残す。
 monitorは診断状態だけを保持し、Deviceやqueueの寿命を延ばさない。
 履歴は1,024件を上限とする。同じ履歴lockで重大度の集計と保持の判断を行い、保持が決まった場合に本文をコピーする。
+診断を要求したときだけ、callback の登録前に履歴を予約する。[GPU ベース検証のパイプライン](https://learn.microsoft.com/en-us/windows/win32/api/d3d12sdklayers/ne-d3d12sdklayers-d3d12_gpu_based_validation_pipeline_state_create_flags)
+が初回使用時に生成されると、準備済みの描画でも作成通知が届くことがある。
+本文は 128 B まで各枠に直接保存し、`snapshot` 時に文字列へ変換する。
+より長い診断には本文の長さに応じて別の領域を確保し、全文を残す。
 上限に達した時点でも警告・エラー・破損の本文を情報メッセージより優先し、保持できなかった問題は件数を記録する。
 runtimeを終了しても、別runtimeや未完了処理がnative所有者を保持する間は終了後診断の確認済みとは扱わない。
 最終native解放まで観測し、診断の有効要求と取得できた実効状態を区別する。

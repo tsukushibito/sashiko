@@ -12,24 +12,80 @@ use super::{
     D3D12RuntimeError, D3D12ValidationMessage, D3D12ValidationMode, D3D12ValidationReport,
 };
 
+const MAX_MESSAGES: usize = 1024;
+
+// GPU-based validation can announce an internal PSO when a prepared
+// permutation is first used. Keep ordinary native messages in the reserved
+// slots. Long diagnostic text must still be preserved without truncation.
+#[derive(Debug)]
+enum Text {
+    Inline { bytes: [u8; 128], len: u8 },
+    Long(Box<[u8]>),
+}
+impl Text {
+    fn copy(source: &[u8]) -> Self {
+        let mut bytes = [0; 128];
+        if source.len() > bytes.len() {
+            return Self::Long(source.into());
+        }
+        bytes[..source.len()].copy_from_slice(source);
+        Self::Inline {
+            bytes,
+            len: source.len() as u8,
+        }
+    }
+    fn decode(&self) -> String {
+        let raw = match self {
+            Self::Inline { bytes, len } => &bytes[..usize::from(*len)],
+            Self::Long(bytes) => bytes.as_ref(),
+        };
+        String::from_utf8_lossy(raw).into_owned()
+    }
+}
+
+#[derive(Debug)]
+struct Stored {
+    source: &'static str,
+    severity: i32,
+    id: i32,
+    message: Text,
+}
+
+#[derive(Debug, Default)]
+struct History {
+    counters: D3D12ValidationReport,
+    messages: Vec<Stored>,
+}
+
 #[derive(Debug, Default)]
 struct State {
-    report: Mutex<D3D12ValidationReport>,
+    history: Mutex<History>,
     active: AtomicUsize,
 }
 impl State {
-    fn push(&self, source: &'static str, severity: i32, id: i32, message: impl FnOnce() -> String) {
-        let mut report = self
-            .report
+    fn history(&self) -> std::sync::MutexGuard<'_, History> {
+        self.history
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
+            .unwrap_or_else(|error| error.into_inner())
+    }
+    fn prepare(&self) {
+        self.history().messages.reserve_exact(MAX_MESSAGES);
+    }
+    fn push<'a>(
+        &self,
+        source: &'static str,
+        severity: i32,
+        id: i32,
+        message: impl FnOnce() -> &'a [u8],
+    ) {
+        let mut report = self.history();
         match severity {
-            D3D12_MESSAGE_SEVERITY_CORRUPTION => report.corruption += 1,
-            D3D12_MESSAGE_SEVERITY_ERROR => report.errors += 1,
-            D3D12_MESSAGE_SEVERITY_WARNING => report.warnings += 1,
+            D3D12_MESSAGE_SEVERITY_CORRUPTION => report.counters.corruption += 1,
+            D3D12_MESSAGE_SEVERITY_ERROR => report.counters.errors += 1,
+            D3D12_MESSAGE_SEVERITY_WARNING => report.counters.warnings += 1,
             _ => {}
         }
-        if report.messages.len() == 1024 {
+        if report.messages.len() == MAX_MESSAGES {
             if severity > D3D12_MESSAGE_SEVERITY_WARNING {
                 // Keep bounded informational context without making a healthy
                 // long-lived runtime fail strict validation due to INFO volume.
@@ -42,23 +98,20 @@ impl State {
             {
                 report.messages.remove(index);
             } else {
-                report.dropped_messages += 1;
+                report.counters.dropped_messages += 1;
                 return;
             }
         }
         // Decide retention before paying to copy native callback text.
-        report.messages.push(D3D12ValidationMessage {
+        report.messages.push(Stored {
             source,
             severity,
             id,
-            message: message(),
+            message: Text::copy(message()),
         });
     }
     fn fail(&self) {
-        self.report
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .callback_failures += 1;
+        self.history().counters.callback_failures += 1;
     }
 }
 
@@ -72,11 +125,20 @@ impl D3D12ValidationMonitor {
         Self::default()
     }
     pub fn snapshot(&self) -> D3D12ValidationReport {
-        self.state
-            .report
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
+        let history = self.state.history();
+        D3D12ValidationReport {
+            messages: history
+                .messages
+                .iter()
+                .map(|m| D3D12ValidationMessage {
+                    source: m.source,
+                    severity: m.severity,
+                    id: m.id,
+                    message: m.message.decode(),
+                })
+                .collect(),
+            ..history.counters.clone()
+        }
     }
 }
 
@@ -108,9 +170,7 @@ unsafe extern "system" fn receive_message(
             // SAFETY: The synchronous callback supplies a NUL-terminated
             // description for this call. The closure is invoked synchronously
             // for retained messages and copies the text before returning.
-            unsafe { CStr::from_ptr(description.as_ptr().cast()) }
-                .to_string_lossy()
-                .into_owned()
+            unsafe { CStr::from_ptr(description.as_ptr().cast()) }.to_bytes()
         });
     });
     if let Err(payload) = result {
@@ -213,6 +273,7 @@ impl Session {
         if !self.enabled {
             return Ok(());
         }
+        self.monitor.state.prepare();
         let info: ID3D12InfoQueue1 = device.cast().map_err(|error| {
             D3D12RuntimeError::native(
                 "QueryInterface ID3D12InfoQueue1",
@@ -313,14 +374,16 @@ impl Session {
                         D3D12RuntimeError::native("GetMessage", "D3D12 diagnostics", error)
                     })?;
                 let message = &*pointer;
-                let text = CStr::from_ptr(message.pDescription).to_string_lossy();
+                let text = CStr::from_ptr(message.pDescription);
                 if message.ID == D3D12_MESSAGE_ID_CREATEDEVICE_DEBUG_LAYER_STARTUP_OPTIONS {
-                    gbv |= text.contains("GPU-Based Validation is enabled (disabled by default).");
+                    gbv |= text
+                        .to_string_lossy()
+                        .contains("GPU-Based Validation is enabled (disabled by default).");
                 }
                 if !host_owned {
                     self.monitor
                         .state
-                        .push("D3D12", message.Severity, message.ID, || text.into_owned());
+                        .push("D3D12", message.Severity, message.ID, || text.to_bytes());
                 }
             }
             if !host_owned && info.GetNumMessagesDiscardedByMessageCountLimit() != 0 {
@@ -334,12 +397,7 @@ impl Session {
                 "Required D3D12 validation lacks a recognized effective GBV startup report",
             ));
         }
-        let mut report = self
-            .monitor
-            .state
-            .report
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+        let report = &mut self.monitor.state.history().counters;
         report.debug_layer_enabled = true;
         report.gpu_based_validation_enabled = true;
         Ok(())
@@ -454,9 +512,7 @@ impl Drop for Session {
                         self.monitor
                             .state
                             .push("DXGI", message.Severity, message.ID.0, || {
-                                CStr::from_ptr(message.pDescription)
-                                    .to_string_lossy()
-                                    .into_owned()
+                                CStr::from_ptr(message.pDescription).to_bytes()
                             });
                     }
                     Ok(())
@@ -464,11 +520,10 @@ impl Drop for Session {
             };
             if let Err(error) = outcome {
                 self.monitor.state.fail();
+                let text = error.to_string();
                 self.monitor
                     .state
-                    .push("DXGI", D3D12_MESSAGE_SEVERITY_ERROR, 0, || {
-                        error.to_string()
-                    });
+                    .push("DXGI", D3D12_MESSAGE_SEVERITY_ERROR, 0, || text.as_bytes());
             }
         }
         if let Some((queue, cookie)) = self.host_callback.take() {
@@ -488,12 +543,7 @@ impl Drop for Session {
         while self.monitor.state.active.load(Ordering::Acquire) != 0 {
             std::thread::yield_now();
         }
-        self.monitor
-            .state
-            .report
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .teardown_checked = true;
+        self.monitor.state.history().counters.teardown_checked = true;
     }
 }
 
@@ -502,17 +552,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn short_callback_text_is_copied_in_place_and_long_diagnostics_are_complete() {
+        let monitor = D3D12ValidationMonitor::new();
+        monitor.state.prepare();
+        let mut bytes = [b'p'; 128];
+        monitor
+            .state
+            .push("D3D12", D3D12_MESSAGE_SEVERITY_INFO, 559, || &bytes);
+        bytes.fill(0);
+        assert!(matches!(
+            monitor.state.history().messages[0].message,
+            Text::Inline { .. }
+        ));
+        let mut problem = [b'q'; 513];
+        problem[200] = 0xff;
+        monitor
+            .state
+            .push("DXGI", D3D12_MESSAGE_SEVERITY_WARNING, 2, || &problem);
+        let result = monitor.snapshot();
+        assert_eq!(result.messages[0].message, "p".repeat(128));
+        assert_eq!(
+            result.messages[1].message,
+            String::from_utf8_lossy(&problem)
+        );
+        assert_eq!(result.warnings, 1);
+        assert!(!result.is_clean());
+    }
+
+    #[test]
     fn informational_history_is_bounded_and_preserves_problem_text_priority() {
         let monitor = D3D12ValidationMonitor::new();
+        assert_eq!(monitor.state.history().messages.capacity(), 0);
+        monitor.state.prepare();
+        let start = monitor.state.history().messages.as_ptr();
         let mut copied = 0;
         for id in 0..2048 {
             monitor
                 .state
                 .push("D3D12", D3D12_MESSAGE_SEVERITY_INFO, id, || {
                     copied += 1;
-                    "informational context".to_owned()
+                    b"informational context"
                 });
         }
+        assert_eq!(start, monitor.state.history().messages.as_ptr());
         let healthy = monitor.snapshot();
         assert_eq!(healthy.messages.len(), 1024);
         assert_eq!(copied, healthy.messages.len());
@@ -521,7 +603,7 @@ mod tests {
         monitor
             .state
             .push("D3D12", D3D12_MESSAGE_SEVERITY_WARNING, 3000, || {
-                "first warning must survive INFO truncation".to_owned()
+                b"first warning must survive INFO truncation"
             });
         let problem = monitor.snapshot();
         assert_eq!(problem.messages.len(), 1024);
