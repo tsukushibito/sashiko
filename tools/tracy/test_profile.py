@@ -11,6 +11,7 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("tracy_profile", Path(__file__).with_name("profile.py"))
 profile = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(profile)
+from tracy import controller
 
 
 def manifest():
@@ -23,6 +24,13 @@ def manifest():
 
 
 class ProfileTests(unittest.TestCase):
+    def test_scene_viewer_has_no_bistro_handshake(self):
+        value = manifest()
+        value["build"].pop("example")
+        value["build"].update(package="renderer-scenes", bin="scene-viewer")
+        with self.assertRaisesRegex(ValueError, "scene-viewer"):
+            profile.check_instrumented(value)
+
     def test_archive_accepts_both_bistro_binaries(self):
         for name in ("renderer-scenes", "renderer-scenes-graph"):
             value = manifest()
@@ -45,13 +53,21 @@ class ProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported collection"):
             profile.check_instrumented(value)
 
+    def test_window_nonce_required_at_both_boundaries(self):
+        plan = {"target_environment": {"SASHIKO_CAPTURE_ID": "current"}}
+        for ready in (True, False):
+            controller.check_window({"capture_id": "current"}, plan, ready=ready)
+            for payload in ({}, {"capture_id": "previous"}):
+                with self.assertRaises(ValueError):
+                    controller.check_window(payload, plan, ready=ready)
+
     def test_wrong_protocol_pid_or_out_of_order_event_fails(self):
         process = SimpleNamespace(pid=12, poll=lambda: None)
         for event in (("BISTRO_READY", {"pid": 13}), ("BISTRO_DONE", {"pid": 12}), ("ERROR", "malformed JSON")):
             events = queue.Queue()
             events.put(event)
             with self.subTest(event=event), self.assertRaisesRegex(ValueError, "Expected owned"):
-                profile.wait_event(process, events, "BISTRO_READY", lambda: None)
+                controller.wait_event(process, events, "BISTRO_READY", lambda: None)
 
     def test_handshake_rejects_wrong_nonce_input_hash_or_connection(self):
         plan = {"api": "vulkan", "frames": 2, "warmup": 3, "fixture": False,
@@ -78,9 +94,9 @@ class ProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             result = {"stages": {"help": {"status": "passed"}}}
-            with patch.object(profile, "run_logged", side_effect=subprocess.TimeoutExpired(["fixture"], 1)):
+            with patch.object(controller, "run_logged", side_effect=subprocess.TimeoutExpired(["fixture"], 1)):
                 with self.assertRaises(subprocess.TimeoutExpired):
-                    profile.export_stage(result, ["fixture"], output, "inclusive", 1)
+                    controller.export_stage(result, ["fixture"], output, "inclusive", 1)
             self.assertEqual(result["stages"]["help"]["status"], "passed")
             self.assertEqual(result["stages"]["inclusive"]["status"], "failed")
             self.assertIn("TimeoutExpired", result["stages"]["inclusive"]["error"])

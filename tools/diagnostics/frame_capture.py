@@ -149,9 +149,8 @@ def build(mode, target, memory):
 
 
 def trace(command, folder, policy, frames, timeout):
-    sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/tracy")]
-    from tracy import profile as controller
-    from zone_analysis import Workspace, _analyze
+    from tracy import controller
+    from tracy.zone_analysis import Workspace, _analyze
 
     verify_tools()
     native = folder / "native"
@@ -209,8 +208,7 @@ def trace(command, folder, policy, frames, timeout):
 def launch(args):
     import frame_data
 
-    sys.path.insert(0, str(ROOT / "tools/bistro"))
-    from host_policy import plan, apply
+    from cpu_profile.host_policy import plan, apply
 
     if os.name != "nt":
         raise ValueError("Live capture requires a Windows desktop with a physical GPU")

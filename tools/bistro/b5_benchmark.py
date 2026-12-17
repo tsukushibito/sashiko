@@ -17,7 +17,8 @@ from b5_evidence import (
     validate_loaded_manifests, write_checkpoint,
 )
 from compare_runtime import digest, load_json
-import host_policy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cpu_profile import host_policy
 from resource_acceptance import require, write_json
 
 

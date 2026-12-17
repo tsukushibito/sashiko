@@ -20,6 +20,20 @@
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
 | 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
 
+### 計測と検証の入口
+
+| 調べる内容 | 使用するもの |
+|---|---|
+| 通常実行の提示間隔、CPU と GPU の内訳 | [frames.py](#frame-profiling)。自作ゲームの FrameReport は `index` で読み込む |
+| ゲーム進行、入力と状態の一致 | [入力インスペクタ](development.md#input-inspector) |
+| PNG の許容差を超えたら失敗にする回帰試験 | [visual_diff.py](development.md#image-regression) |
+| OS のサンプルとソース行 | [Windows CPU 計測](#cpu-profiling) |
+
+`cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
+旧 Bistro の B3・B5、Sponza の旧ビューアー用比較は当時の実行形式に依存する。
+DDGI の `static180` と `paper_adgi` は[研究結果](../verification/adgi.md)を再現するための専用実験である。
+新しい検証では共通の記録と解析を使い、シーン固有の入力や独立した参照計算を分ける。
+
 <a id="vegetation"></a>
 
 ## 樹木と草花を生成して編集する
@@ -1170,7 +1184,7 @@ hash/reflectionの一致だけで未信頼shaderを安全とみなさない。
 `compare_runtime.py`はrunnerの`report.json`とHDR/SDR/depthを読み、固定profileと全画素・ROIの誤差を集計する。
 captureは実体解決後もreport directory内にあることを要求する。Windowsの通常/拡張長pathは
 比較用表現を正規化し、実際の読込pathを保持したまま同じ包含条件で検査する。device/volume namespaceは受け付けない。
-`measure_runtime.py`は通常releaseの保存済みEXEを逐次実行し、native詳細CPU timerとGPU timestampを
+旧 Bistro 専用の `measure_runtime.py` は通常releaseの保存済みEXEを逐次実行し、native詳細CPU timerとGPU timestampを
 一緒に切り替えたoff/onを分ける。非収集の`native_phase_totals_ns`は`null`であり、query単独の費用を分離した計測とは扱わない。
 これらの計測にWPRや管理者実行は不要であり、ETWの収集手順とは独立する。
 並行build/cook/重い試験/GPU/性能収集には`tools/bistro/exclusive_work.ps1`の共有lockを使い、
@@ -1378,134 +1392,15 @@ Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で
 `tracy` featureは、Graph構築・解析と両backendのprepare/record等へ明示的なCPU zoneを追加する。
 既定offで、通常構成にはTracyの呼出し・専用zone名/source location・依存を含めない。
 手動で置いた区間の経過時間を調べる機能であり、WPRのCPU samplingやscheduler収集とは別である。
-[Bistroの計測境界と費用比較](development.md#bistro-tracy)も参照する。
 
-### 固定toolとbuild artifact
+[フレーム計測](#frame-profiling)の `setup` で Tracy 0.14.1 を用意する。
+`run --mode tracy` は [共通の収録処理](../../tools/tracy/controller.py) で通常権限と接続先の PID を確認し、
+READY と DONE の両方で収録 ID を照合する。対象の正常終了とコレクターの保存完了を待つ。
+`zones` の自己時間には待ちや中断も含まれる。計装の費用は同条件の通常実行と分けて記録する。
 
-Rust側は`tracy-client = 0.19.0`、lockfileの`tracy-client-sys = 0.30.1`に同梱されたTracy **0.14.1**を使う。
-default featuresを外し、`enable`・`ondemand`・`only-localhost`だけを選ぶ。
-system tracing、CSwitch、sampling/callstack、source code転送、broadcastを有効にしない。
-対応する[公式0.14.1 release](https://github.com/wolfpld/tracy/releases/tag/v0.14.1)のWindows ZIPを使い、
-実行ファイルのhashと実際のhelp/versionも記録する。
-feature有効時は同梱C++ clientをビルドするため、通常のRust toolchainに加えてC++コンパイラーが必要になる。
-`windows-0.14.1.zip`のSHA-256は`f7499d74914aa3ba94a2c1ce72f36477d7b61d9d0f7c9790e05274c258c97fb5`。
-portable版を`.tools/tracy-0.14.1/bin/`へ展開し、通常権限のPowerShellから実行する。
-OSのUAC・ETW・kernel設定やsampling intervalは変更しない。
-
-```powershell
-$main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
-$profileRun = Join-Path $main "task-runs/sashiko-xxxxx"
-$previousTarget = $env:CARGO_TARGET_DIR
-try {
-    $env:CARGO_TARGET_DIR = Join-Path $main "target/isolated/sashiko-xxxxx"
-    python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --output "$profileRun/tracy/builds/normal"
-    python -B tools/cpu_profile/build.py --package renderer-scenes --bin scene-viewer --features vulkan,d3d12 --profile release --instrumentation tracy --output "$profileRun/tracy/builds/instrumented"
-} finally {
-    $env:CARGO_TARGET_DIR = $previousTarget
-}
-```
-
-`build.py` は Cargo の既定 feature を無効にし、ビューアには `scene-viewer` を加える。
-`--features` を指定するときは描画 API も含める。Windows で D3D12 だけを測る場合は両方のビルドで `--features d3d12` を使う。
-
-`--instrumentation tracy`がfeatureを追加し、manifestの`artifact_class`を`tracy-instrumented`として、
-実際にビルドしたclient/sysの版・featureも記録する。通常artifactと同じsource・profileを使っても
-別のEXE/PDB/hashとして保存する。通常build、WPR capture、通常release計測driverはTracy混入を拒否する。
-defaultの`--instrumentation none`へ単に`--features tracy`を足す指定も拒否する。
-
-### 計画・収集・停止
-
-[専用CLI](../../tools/tracy/profile.py)は`plan`、`capture`、`export`、`analyze`を分ける。
-以下は全量cookの例であり、`--manifest`を`--fixture`へ置き換えると小fixtureを使える。
-各出力先は新規directoryを指定する。`plan`は対象を起動せず、予定コマンドとidentityを表示する。
-
-```powershell
-python -B tools/tracy/profile.py plan --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-connected"
-python -B tools/tracy/profile.py capture --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --capture-exe .tools/tracy-0.14.1/bin/tracy-capture.exe --csvexport-exe .tools/tracy-0.14.1/bin/tracy-csvexport.exe --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-connected"
-```
-
-D3D12では`--api d3d12`と新しい出力先を指定する。両APIを同時に負荷実行しない。
-build manifest、EXE/PDB、source commit/hash、cook manifest、埋込conditions、capture/export toolを再確認し、
-`--tool-provenance <JSON>`を指定した場合は、記録の版・非管理者token・実際のtool path/hashと取得ZIPのhashを照合し、
-provenanceとZIPもplanのinput identityへ含める。
-controller/broker scriptのidentityと完了protocolも記録し、収集手順の更新をRust artifactの変更と分ける。
-この環境の取得記録は`.tools/tracy-evidence/tool-provenance.json`で、公式ZIP・各EXEと同梱native headerの版を結び付ける。
-controller・対象・capture broker・collector/exporterがWindows `TokenElevation=0`であることを確認する。
-localhostのport 8086が既に使われている場合は開始せず、開始後もlistenerのPIDが自分の対象であることを確認する。
-
-connected収集は次の順序で進む。
-
-1. 対象がload・prepare・全warm-upと回収を終え、`BISTRO_READY`を出す。
-2. helperが専用collectorをlocalhostへ接続し、`GO`を渡す。対象も接続を確認し、run固有のidentity zoneを出してから測定を始める。
-3. 対象が測定と最後の回収を終え、`BISTRO_DONE`を出す。
-4. helperが`END`を渡す。対象はHDR/SDR/depth captureとnative teardown・report保存を終え、通常returnする。
-5. native Tracy clientの終了処理で両送信queueを排出し、collectorが自然終了してtraceを保存する。helperは対象・collectorの正常終了とDONE/reportの一致を確認する。
-
-このhandshakeは`tracy` feature付きBistroだけで使う。GO/接続待ちは各30秒、END待ちは180秒で失敗する。
-CLIの既定は全体300秒、END後のcollector自然終了・保存待ち120秒、出力2,048 MiBの監視上限である。
-自然終了待ちの指定名は`--flush-timeout-seconds`のままで、上限120秒とする。
-helperは通常の完了手順でcollectorのSIGINT/Disconnect停止を要求しない。対象の環境には`TRACY_NO_EXIT=0`を明示する。
-Tracy 0.14.1の[Disconnect実装](https://github.com/wolfpld/tracy/blob/v0.14.1/public/client/TracyProfiler.cpp)は
-未送信tailを捨て得るため、frame markやcollectorのquery backlog 0をqueue排出の根拠にしない。
-frame markはzoneと異なるqueueを使い、全zoneが届いたことを証明するbarrierではない。
-timeout・上限超過・切断・protocol不一致は成功にせず、失敗した出力とログを保持する。
-既存の別collectorや他processへ停止を送らず、OSの管理者実行を要求しない。
-内部のSTOP/SIGINT経路は中止・専用試験用であり、成功したcaptureの通常終了には使わない。
-helperのrunごとのnonceはREADY/DONE/reportと、測定窓の外に置く`bistro.capture_identity`へ対応付ける。
-解析では同じnonceのzoneを一つ確認し、別対象・別runのtraceを取り違えない。
-保存traceはROI後の画像readback・teardownも含む。解析は完全なmeasurement root内のzoneだけを選び、これらを定常費用へ混ぜない。
-
-切断状態の費用は同じinstrumented EXEをcollectorなしで測る。
-
-```powershell
-python -B tools/tracy/profile.py capture --build-manifest "$profileRun/tracy/builds/instrumented/manifest.json" --mode disconnected --api vulkan --manifest .tools/bistro-pbr/cooked/manifest.json --view route --frames 1800 --warmup 3600 --width 1920 --height 1080 --inflight 2 --output "$profileRun/tracy/runs/vulkan-disconnected"
-```
-
-disconnected runも測定開始/終了の未接続状態をreportで確認するが、traceは採取せずexport対象にはしない。
-この二境界の観測だけから、途中にも一度も接続がなかったと証明したことにはしない。
-on-demandは切断中のzone記録を避ける設定であり、clientの起動・background thread・初回location準備・
-呼出し等の費用がゼロになる保証ではない。Tracy有効時の専用確保は通常Rendererのゼロ確保受入と分ける。
-
-### exportと数値の意味
-
-```powershell
-python -B tools/tracy/profile.py export --capture "$profileRun/tracy/runs/vulkan-connected/capture.json" --output "$profileRun/tracy/exports/vulkan-connected" --max-output-mib 2048
-python -B tools/tracy/profile.py analyze --export "$profileRun/tracy/exports/vulkan-connected/export.json" --output "$profileRun/tracy/analysis-vulkan.json"
-```
-
-`capture_completed: true`は所有processのprotocol、通常終了とtrace保存が終わったことを表す。
-collectorの`natural_client_termination: true`／`collector_stop_requested: false`と対象exit 0を要求する。
-traceの内容受入は別であり、nonce・ROI・frame数・nesting等をexportで確認して初めて`trace_content_verified: true`となる。
-captureと各export stageのbyte上限はpolling監視で、書込みやflushにより一時的に超え得る。未検査のtraceを受入済みと扱わない。
-exportの`--max-output-mib`は16〜65,536 MiB、既定2,048 MiBで、各native stageのstdout＋stderrに適用する。
-全export合計や、続く解析の一時disk容量に対する上限ではない。
-
-Tracy 0.14.1の[csvexport実装](https://github.com/wolfpld/tracy/blob/v0.14.1/csvexport/src/csvexport.cpp)に合わせ、
-raw CPU zoneを`-u`、selfを`-u -e`、区切りを`-s`のtabで出す。この版にframe exportの`-F`はない。
-zone名・source pathのcommaを区切りと誤認せず、header、列数、整数、inclusive/selfのinstance対応、
-親子区間とself算術を検査する。欠落・交差したzoneや不完全なROIをゼロで埋めない。
-csvexportに現れるのは完了した正の長さのzoneであり、出力されなかった区間の網羅性は確認できない。
-raw eventの照合・sort・percentile算出は、Python標準SQLiteのdisk-backed workspaceで行う。
-一時DBはexport先と同じdirectoryに作り、正常終了・例外時の後片付けで削除するため、解析用の空きdiskも必要になる。
-SQLite cacheの設定8 MiBとevent batch等の上限は、process全体のRSS上限ではない。
-SQLiteの一時bookkeeping、返すsource/edge/thread集計とOS file cacheは分けて扱う。
-
-| 指標 | 解釈 |
-|---|---|
-| inclusive | nested child、wait、deschedulingを含むzoneのwall elapsed。親と子の合計を再加算しない |
-| self | inclusiveから直接のchild区間を除いたwall elapsed。OS charged CPUやsampling weightではない |
-| call数・calls/frame | 明示zoneの出現数と測定frame数あたりの比。未計装関数の呼出数は分からない |
-| per-call p50/p95 | 個々のzone instanceの分布。frameのpercentileとは別 |
-| per-frame集計 | main threadの各`bistro.frame`内に完全に入る呼出しの合計。該当呼出しがないframeも0で数える |
-| frame zone p50/p95 | `bistro.frame`のCPU iteration時間。最終drain、frame間gap、表示latencyを含まない |
-
-解析は一つの完全な`bistro.measurement`と指定数の`bistro.frame`を要求する。
-viewerのbootstrap/continuous frame mark数や未対応のframe CSVを根拠にframe数を補わない。
-同じ始終時刻で親子を一意にできない関係は曖昧なまま記録する。
-複数threadのzone時間の総和は、同時進行により測定窓のwall時間を超え得る。
-手動zoneが囲むhost処理のsource位置は得られるが、未計装のdriver/OS内部やschedulerのRunning/Ready/Waitingを帰属できない。
-GPU timestampは既存の別計測であり、CPU/QPC/Tracy/GPUの絶対時刻対応をこの導入では確立しない。
-通常・切断中・接続収集中の費用と、実際に観測したhotspotは[現在の検証](../verification/current.md)へ記録する。
+`tools/tracy/profile.py` は旧 Bistro の専用プロトコルと保存済みビルドを扱う。
+現行の `scene-viewer` にはこのプロトコルがない。シーンの撮影には[標準ビューアー](examples.md#standard-daylight)を使う。
+[旧 Bistro の計測記録](../verification/bistro.md)も参照。
 
 <a id="cpu-profiling"></a>
 
@@ -1552,7 +1447,7 @@ PDBが存在しても行情報を得られるとは限らない。両構成を�
 helperは専用のCargo出力領域を作り、実行ファイル、対応するPDB、`manifest.json`を保存する。
 manifestにはCargoパッケージとexample、source/lock/toolchain、要求・実効feature、観測したCargo profile、EXE/PDBのhashとGUID/ageを含める。
 `--package sashiko-renderer`を選ぶと両crateのソースを記録する。
-Bistroの両バイナリは、`renderer-scenes`と依存パッケージ（Renderer、Pipeline、サンプル補助）のソースをビルド記録に含める。
+`scene-viewer` は、`renderer-scenes`と依存パッケージ（Renderer、Pipeline、サンプル補助）のソースをビルド記録に含める。
 BistroのRustレシピと固定条件`examples/renderer-scenes/assets/bistro/conditions.json`もsource hashの対象になる。
 capture/export/行解決は保存したbytesを再検証し、後のCargo buildで置換される`target/`のEXEを直接使わない。
 

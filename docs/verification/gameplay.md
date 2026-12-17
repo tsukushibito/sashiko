@@ -252,7 +252,7 @@ RGBA8 読出し、使用中の枠への要求拒否、resize 後の旧画像取�
 Vulkan core・同期検証、D3D12 Debug Layer・GBV と teardown 診断が通った。これは表示元の
 readback の正しさを対象とした検証で、動画符号化やフレーム時間の測定は含まない。
 
-`tools/diagnostics/check_live_report.py` で Survivor の表示中に NDJSON の pause、step、
+[当時の表示検査](https://github.com/tsukushibito/sashiko/blob/ec35281e/tools/diagnostics/check_live_report.py) で Survivor の表示中に NDJSON の pause、step、
 find、capture、read を送り、Vulkan・D3D12 で同じ session/world/job の 320×180 PNG と
 tick 記録を取得した。別プロセスで tick 3 まで再生・一致。D3D12 で二件目の保存先を
 衝突させると失敗理由が返り、元ファイルと以降の step/resume を確認した。

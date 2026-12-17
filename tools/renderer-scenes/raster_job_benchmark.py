@@ -10,8 +10,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools" / "bistro"))
-import host_policy
+sys.path.insert(0, str(ROOT / "tools"))
+from cpu_profile import host_policy
 
 
 # (passes, batches per pass, Graph dependency)
