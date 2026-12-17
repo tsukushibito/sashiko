@@ -1,0 +1,5 @@
+label = "広域森林・高速飛行"
+assets = "package"
+args = ["--tour", "--stride", "1", "--mute", "--world", "forest"]
+# This measured input is generated separately, outside the shipping package.
+inputs = ["forest-trial.sfr"]

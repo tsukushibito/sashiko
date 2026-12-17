@@ -2,6 +2,8 @@
 
 ## 確認済みの範囲と制限
 
+- **ゲーム制作ツール**　[プロジェクトの発見・素材変換・実機操作](runtime.md#project-tools)で、独立した Cargo プロジェクト、配布先からの起動、谷の前後比較、D3D12・Vulkan の QA とフレーム計測、Tracy 解析を確認した。[SDK の独立配布](../design/sdk.md)は設計段階。
+
 - **Windows のゲームスレッド**　[OS 自動・HighQoS・CPU Sets の比較](runtime.md#frame-thread)では、Core i5-14600KF で谷と森林飛行をリモートから無音で自動走行した。提示間隔が 25 ms を超えたのは各 10,080 枚中 1,486 / 1 / 5 枚。[設定と適用範囲](../design/game-engine.md#frame-thread)
 - **描画品質の検査**　[「残響の谷」での実機確認](runtime.md#visual-qa)で、可視画素からの配置と LOD の特定、影と TAA 履歴の収録、区間の再生を Vulkan・D3D12 で確認した。[変更前後の比較方針](../guides/development.md#image-regression)と [1 回の歩行で下見する方法](../guides/visual-qa.md)
 - **フレーム計測**　[通常権限での収録と CPU・GPU の同期](runtime.md#frame-profiling)を「残響の谷」と広域森林の高速飛行で確認した。[CLI とタイムライン画像](../guides/tooling.md#frame-profiling)

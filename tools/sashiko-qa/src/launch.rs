@@ -19,22 +19,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+mod broker;
 mod quick;
 pub use quick::quick;
 
 pub fn list() -> Value {
-    json!({"quick":quick::scenario(),
-        "defaults":Scenario::default(),"views":VIEWS,"actions":["input","camera","track"],
+    json!({"required":["game","route"],"defaults":Scenario::default(),"views":VIEWS,"actions":["input","camera","track"],
         "backends":["d3d12","vulkan"],"history_reasons":sashiko_qa::TAA_FLAGS,
         "metrics":sashiko_qa::Metrics::default(),"coordinates":"top-left scene pixel","version":1})
 }
 
 fn scenario(a: ScenarioArgs) -> Result<Scenario> {
-    let mut s: Scenario = if let Some(p) = &a.scenario {
-        toml::from_str(&fs::read_to_string(p)?)?
-    } else {
-        Scenario::default()
-    };
+    let mut s: Scenario = toml::from_str(&fs::read_to_string(&a.scenario)?)?;
     if let Some(v) = a.warmup {
         s.warmup = v
     }
@@ -52,21 +49,14 @@ fn scenario(a: ScenarioArgs) -> Result<Scenario> {
     }
     s.validate()?;
     if let Some(path) = a.tape {
-        if s.route != "play" || !s.actions.is_empty() {
-            return Err("use --tape with an empty play scenario".into());
+        if !s.actions.is_empty() {
+            return Err("use --tape with a scenario without actions".into());
         }
         let tape: Value = read_json(&path)?;
         s.actions.push(Action::Input {
             tick: 1,
             command: json!({"op":"input.replay","tape":tape}),
         })
-    } else if a.scenario.is_none() {
-        for down in [true, false] {
-            s.actions.push(Action::Input {
-                tick: 1,
-                command: json!({"op":"input.key","key":"Enter","down":down}),
-            });
-        }
     }
     s.validate()?;
     Ok(s)
@@ -162,24 +152,27 @@ fn fingerprint(root: &Path, skip: Option<&str>, require_files: bool) -> Result<S
 struct Host {
     exe: PathBuf,
     assets: PathBuf,
+    require_files: bool,
 }
 impl Host {
     fn resolve(c: &Config) -> Result<Self> {
         let exe = c
             .exe
             .clone()
-            .unwrap_or(env::current_exe()?.with_file_name("echoes-of-the-valley.exe"));
+            .or_else(|| env::var_os("SASHIKO_QA_EXE").map(PathBuf::from))
+            .ok_or("set --exe or SASHIKO_QA_EXE")?;
         let assets = c
             .assets
             .clone()
-            .or_else(|| env::var_os("SASHIKO_VALLEY_ASSETS").map(PathBuf::from))
-            .ok_or("set --assets or SASHIKO_VALLEY_ASSETS")?;
+            .or_else(|| env::var_os("SASHIKO_QA_ASSETS").map(PathBuf::from))
+            .ok_or("set --assets or SASHIKO_QA_ASSETS")?;
         if !exe.is_file() {
             return Err(format!("build a visual-qa host or set --exe ({})", exe.display()).into());
         }
         Ok(Self {
             exe: std::path::absolute(exe)?,
             assets: std::path::absolute(assets)?,
+            require_files: !c.embedded,
         })
     }
     fn spec(&self, scenario: Scenario, api: &str) -> Result<Run> {
@@ -187,25 +180,25 @@ impl Host {
         let dirty = git(&["status", "--short"]).map(|s| !s.is_empty());
         // A host with embedded content still fingerprints a deliberately
         // empty tree. A missing directory is always an error.
-        let valley = scenario.game == "valley";
         Ok(Run {
             scenario,
             api: api.into(),
             session: pipe::id()?,
             build: rev,
-            assets_sha256: fingerprint(&self.assets, Some("shaders"), valley)?,
-            shaders_sha256: fingerprint(&self.assets.join("shaders").join(api), None, valley)?,
+            assets_sha256: fingerprint(&self.assets, Some("shaders"), self.require_files)?,
+            shaders_sha256: fingerprint(
+                &self.assets.join("shaders").join(api),
+                None,
+                self.require_files,
+            )?,
             executable_sha256: digest(File::open(&self.exe)?)?,
             machine: json!({"os":env::consts::OS,"arch":env::consts::ARCH,"checkout_dirty":dirty}),
         })
     }
 }
 
-pub fn doctor(c: &Config, scenario: Option<&Path>) -> Result<Value> {
-    let spec = match scenario {
-        Some(path) => toml::from_str::<Scenario>(&fs::read_to_string(path)?)?,
-        None => Scenario::default(),
-    };
+pub fn doctor(c: &Config, path: &Path) -> Result<Value> {
+    let spec: Scenario = toml::from_str(&fs::read_to_string(path)?)?;
     spec.validate()?;
     let host = Host::resolve(c)?;
     let run = host.spec(spec, c.api.as_deref().unwrap_or("d3d12"))?;
@@ -252,16 +245,7 @@ pub fn replay(
 }
 
 pub fn start(c: &Config, args: ScenarioArgs, live: bool) -> Result<Value> {
-    if !live && args.scenario.is_none() && args.tape.is_none() && args.save.is_empty() {
-        return Err("choose --scenario, --tape or --save, or use quick for a short check".into());
-    }
-    // An ad hoc session can remain paused or run indefinitely. Keep its
-    // history on demand. A supplied scenario retains its own event policy.
-    let manual = live && args.scenario.is_none();
-    let mut s = scenario(args)?;
-    if manual {
-        s.save_events = false;
-    }
+    let s = scenario(args)?;
     execute(c, s, live, None)
 }
 
@@ -305,62 +289,10 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
     write_json(&root.join("run.json"), &run)?;
     let start = || -> Result<Value> {
         if live {
-            let mut cmd = Command::new(env::current_exe()?);
-            cmd.arg("serve")
-                .arg(&root)
-                .arg("--exe")
-                .arg(&host.exe)
-                .arg("--assets")
-                .arg(&host.assets)
-                .arg("--session")
-                .arg(&run.session)
-                .stdin(Stdio::null())
-                .stdout(File::create_new(root.join("broker.json"))?)
-                .stderr(File::create_new(root.join("broker.log"))?);
             #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                // A PowerShell pipeline waits for every copy of its write
-                // handle. Do not let the long-lived broker keep one alive
-                // after this short-lived "open" client has returned.
-                use std::os::windows::io::AsRawHandle;
-                use windows_sys::Win32::{
-                    Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
-                    Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
-                };
-                for h in [
-                    std::io::stdout().as_raw_handle(),
-                    std::io::stderr().as_raw_handle(),
-                    std::io::stdin().as_raw_handle(),
-                ] {
-                    // SAFETY: This client owns its standard streams through
-                    // spawn. No handle is closed or transferred by this call.
-                    if unsafe {
-                        GetFileType(h) == FILE_TYPE_PIPE
-                            && SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) == 0
-                    } {
-                        return Err(std::io::Error::last_os_error().into());
-                    }
-                }
-                cmd.creation_flags(0x08000000);
-            }
-            let mut broker = cmd.spawn()?;
-            let start = Instant::now();
-            loop {
-                if let Ok(mut status) = pipe::client(&run.session, &Request::Status) {
-                    status["session"] = json!(run.session);
-                    status["run"] = json!(root);
-                    return Ok(status);
-                }
-                if let Some(code) = broker.try_wait()? {
-                    return Err(format!("broker exited ({code}), see broker.json").into());
-                }
-                if start.elapsed() > Duration::from_secs(600) {
-                    return Err(
-                        format!("startup timeout, check status --session {}", run.session).into(),
-                    );
-                }
-            }
+            return broker::open(&host, &root, &run);
+            #[cfg(not(windows))]
+            return Err("live QA requires Windows".into());
         }
         let mut game = Game::launch(&host, &root, &run)?;
         game.drive(Request::Step {
@@ -379,6 +311,22 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
 }
 
 pub fn serve(c: &Config, root: &Path, id: &str) -> Result<Value> {
+    // The detached broker opens its own output files. No terminal, pipe or
+    // file handles from the parent CLI are needed while serving requests.
+    let mut output = File::create_new(root.join("broker.json"))?;
+    let mut log = File::create_new(root.join("broker.log"))?;
+    let result = session(c, root, id);
+    match &result {
+        Ok(value) => writeln!(output, "{value}")?,
+        Err(e) => {
+            writeln!(log, "{e}")?;
+            writeln!(output, "{}", json!({"ok":false,"error":e.to_string()}))?;
+        }
+    }
+    result
+}
+
+fn session(c: &Config, root: &Path, id: &str) -> Result<Value> {
     let spec = run_spec(root)?;
     if id != spec.session {
         return Err("session mismatch".into());

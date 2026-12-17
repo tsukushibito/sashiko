@@ -17,6 +17,11 @@ use std::{
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(scenario: Scenario) -> (Self, Run) {
+        let scenario = Scenario {
+            game: "fixture".into(),
+            route: "play".into(),
+            ..scenario
+        };
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let temp = std::env::temp_dir().join(format!(
             "sashiko-qa-{}-{}",

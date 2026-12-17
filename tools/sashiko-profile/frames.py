@@ -26,9 +26,10 @@ def main():
     offline.add_argument("--vsync", action=argparse.BooleanOptionalAction)
     run = commands.add_parser("run", help="record a fixed-length tour in a new directory")
     for command in (doctor, run):
-        command.add_argument("--assets", type=Path, default=os.getenv("SASHIKO_VALLEY_ASSETS"))
-    run.add_argument("--preset", choices=["valley-tour", "forest-flight"], required=True)
-    run.add_argument("--mode", choices=list(capture.FEATURE), default="frame")
+        command.add_argument("--assets", type=Path, default=os.getenv("SASHIKO_PROFILE_ASSETS"))
+        command.add_argument("--recipe", type=Path, help="project-specific arguments and additional measured inputs")
+    run.add_argument("--preset", required=True)
+    run.add_argument("--mode", choices=capture.MODES, default="frame")
     run.add_argument("--api", choices=["d3d12", "vulkan"], default="d3d12")
     run.add_argument(
         "--cpu", choices=["system", "high-qos", "cpu-sets", "performance-cores"], default="system",
@@ -41,9 +42,10 @@ def main():
     run.add_argument("--timeout", type=int, default=300)
     run.add_argument("--issue", default=os.getenv("SASHIKO_ISSUE"))
     run.add_argument("--output", type=Path, help="new directory, defaults to task-runs/ISSUE/<unique>")
-    run.add_argument(
-        "--exe", type=Path, help="explicit game executable instead of automatic release build"
-    )
+    run.add_argument("--exe", type=Path, required=True, help="game executable implementing the capture protocol")
+    run.add_argument("--cwd", type=Path, default=Path.cwd())
+    run.add_argument("--build", default="provided", help="build feature label")
+    run.add_argument("--snapshot", action="store_true", help="copy the built executable before launch")
     run.add_argument("--memory", action="store_true", help="include memory-profiling counters")
     run.add_argument("--stall-at", type=int, help="test only, insert one 40ms delay")
     for name in (
@@ -82,7 +84,7 @@ def main():
         parser.error("--around must be 0..100 and --top 1..100")
     match a.action:
         case "doctor":
-            return capture.doctor(a.assets)
+            return capture.doctor(a.assets, a.recipe)
         case "setup":
             return capture.setup()
         case "index":

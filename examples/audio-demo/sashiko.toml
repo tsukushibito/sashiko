@@ -1,0 +1,15 @@
+version = 1
+name = "sashiko-audio-demo"
+binary = "audio-demo"
+
+[cook]
+target = "demo"
+result = "audio"
+
+[run]
+features = ["native"]
+args = ["{assets}"]
+
+[inspect]
+features = ["inspect"]
+args = ["{assets}", "--inspect-stdio"]

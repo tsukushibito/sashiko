@@ -1,0 +1,9 @@
+version = 1
+name = "animation-lab"
+
+[run]
+features = ["desktop"]
+
+[package]
+script = "package.py"
+result = "animation-lab-win64.zip"

@@ -1,0 +1,12 @@
+version = 1
+name = "renderer-scenes"
+binary = "scene-viewer"
+
+[cook]
+target = "bistro"
+profile = "vulkan"
+features = ["bake-vulkan"]
+
+[run]
+features = ["scene-viewer", "vulkan"]
+args = ["--api", "vulkan", "{assets}", "bistro-corner"]

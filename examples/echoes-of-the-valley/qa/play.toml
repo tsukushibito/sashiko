@@ -1,0 +1,12 @@
+game = "valley"
+route = "play"
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = true }
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = false }

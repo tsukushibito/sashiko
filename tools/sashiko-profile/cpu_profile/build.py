@@ -21,7 +21,7 @@ import uuid
 from identity import IdentityError, inspect_pair, read_pe_identity, verify_manifest
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DIAGNOSTICS = {"development-validation", "vulkan-diagnostics", "d3d12-diagnostics",
                "graph-diagnostics", "memory-profiling"}
 RELEASE_DEFAULTS = {"opt-level": 3, "debug": False, "strip": "none",
@@ -142,7 +142,7 @@ def source_snapshot(package="sashiko-renderer-core"):
         ])
     names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
                 "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", *sources,
-                "tools/cpu_profile", "tools/tracy").split("\0")
+                "tools/sashiko-profile/cpu_profile", "tools/sashiko-profile/tracy").split("\0")
     result = {}
     for name in sorted(set(filter(None, names))):
         path = ROOT / name

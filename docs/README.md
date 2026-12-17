@@ -12,6 +12,8 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 
 | 目的 | 参照先 |
 |---|---|
+| ゲームを見つけ、起動・検査・計測する | [プロジェクトと CLI](guides/projects.md)・[実行例](guides/examples.md) |
+| 開発と SDK 配布の構成を確認する | [リポジトリの開発作業](guides/development.md#repository-tasks)・[SDK 配布設計](design/sdk.md) |
 | 作業範囲・公開権限や並列作業を確認する | [リポジトリの作業規約](../AGENTS.md)・[Beads の操作と同期](../.beads/README.md) |
 | クレートの責務やテストの置き場所を決める | [クレート境界](guides/development.md#crate-boundaries)・[テスト方針](guides/development.md#testing-policy) |
 | 変更に必要な検証を選ぶ | [変更別の確認範囲](guides/development.md#verification-scope)・[CI の所要時間を比較する条件](guides/development.md#ci-performance) |

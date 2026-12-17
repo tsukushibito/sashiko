@@ -2653,6 +2653,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "sashiko-example-support"
 version = "0.1.0"
 dependencies = [
@@ -2773,6 +2783,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "sashiko-qa",
+ "serde",
  "serde_json",
  "toml",
  "windows-sys 0.61.2",

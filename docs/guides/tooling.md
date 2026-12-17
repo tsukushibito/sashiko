@@ -17,7 +17,7 @@
 | ワールドの編集・レビュー | `tools/sashiko-world-review/` |
 | シーン別の素材作成・照合 | [renderer-scenes のパイプライン](../../examples/renderer-scenes/pipeline/)に昼光、Bistro、Sponza、Namaqualand、FaceWorks と glTF 検査をまとめる |
 | ゲーム固有の準備・操作 | [谷の素材](../../examples/echoes-of-the-valley/pipeline/)と[入力検査](../../examples/echoes-of-the-valley/inspect/)、[音声](../../examples/audio-demo/)、[Web ジョブ](../../examples/jobs-web/) |
-| 計測・診断 | `tools/cpu_profile/`、`tools/tracy/`、`tools/diagnostics/`、`tools/sashiko-qa/` |
+| 計測・診断 | `tools/sashiko-profile/`（フレーム、CPU、Tracy）、`tools/sashiko-qa/`（操作・画像比較） |
 | エンジンの検証 | [外部ホスト・参照計算・ベンチマーク](../../verification/README.md) |
 | 配布・開発作業 | `tools/sashiko-cli/python/package_game.py`、`cargo xtask list`（シェーダー再生成、文書検査など）、`ci/` |
 
@@ -30,7 +30,7 @@
 | PNG の許容差を超えたら失敗にする回帰試験 | [visual_diff.py](development.md#png-diff) |
 | OS のサンプルとソース行 | [Windows CPU 計測](#cpu-profiling) |
 
-`cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
+`tools/sashiko-profile/cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
 制御した CPU での比較は、対象プロセスのアフィニティと HighQoS の両方を読み戻せた場合に限る。
 Windows Server 2022 などで読み戻しに失敗した場合は、子プロセスを再開せずに計測を中止する。
 旧 Bistro の B3・B5 と Sponza の専用検証は[旧実行形式を含む版](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/docs/guides/development.md)（`e85755ec`）で再現する。
@@ -1326,31 +1326,32 @@ Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォ
 `doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `examples/echoes-of-the-valley/pipeline/prepare.py` の出力先の下の `game`。
 通常の谷は `prepare.py` が出力する `game/package.json` を使う。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B examples/echoes-of-the-valley/pipeline/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
 [広域森林の高速飛行](examples.md#forest-trial)には、配布データとは別に `forest-trial.sfr` が必要。下の例では、未生成なら同じ課題の素材から用意する。
-`doctor` の `assets` と `forest_trial_sha256` でそれぞれの有無を確認できる。森林飛行の記録だけに後者のハッシュを含めて比較する。
+[計測プリセット](../../examples/echoes-of-the-valley/profile/)が引数と追加の入力を宣言する。`profile doctor forest-flight --assets DIR` は必須ファイルが欠けている場合に失敗する。森林飛行では `inputs.input_sha256` に森林ファイルの SHA-256 が入る。比較時は素材、追加の入力、起動引数も照合する。
 CLI は新しい出力先をメインチェックアウトの `task-runs/<ID>/` に作り、標準出力に JSON を返す。
 
 ```powershell
-$tool = "tools/diagnostics/frames.py"
-$ready = python -B $tool doctor --assets $game | ConvertFrom-Json
-if (!$ready.assets) { throw "Prepare the game assets first" }
-if (!$ready.forest_trial_sha256) {
+$profileGame = { cargo sashiko --project examples/echoes-of-the-valley --json profile @args }
+& $profileGame list
+if (!(Test-Path "$game/forest-trial.sfr")) {
     cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- $game
     if ($LASTEXITCODE) { throw "Forest preparation failed" }
 }
-$env:SASHIKO_VALLEY_ASSETS = $game
+$env:SASHIKO_PROFILE_ASSETS = $game
+& $profileGame doctor forest-flight
+if ($LASTEXITCODE) { throw "Check the game and forest data" }
 $env:SASHIKO_ISSUE = $id
 & xtask/verify/exclusive_work.ps1 -Issue $id -Work {
-    $opts = @("--preset", "forest-flight", "--api", "d3d12")
-    $base = python -B $tool run @opts --mode baseline | ConvertFrom-Json
+    $opts = @("forest-flight", "--api", "d3d12")
+    $base = & $profileGame run @opts --mode baseline | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Baseline failed" }
-    $live = python -B $tool run @opts | ConvertFrom-Json
+    $live = & $profileGame run @opts | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Frame capture failed" }
-    python -B $tool compare $base.run $live.run
+    & $profileGame compare $base.run $live.run
     $live.run
 }
 ```
 
-- `--preset valley-tour` は通常の谷、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。VSync を切るときは両方に `--no-vsync` を指定する。
+- `profile run valley-tour` は通常の谷、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。VSync を切るときは両方に `--no-vsync` を指定する。
 - `--cpu system`（既定）、`--cpu high-qos`、`--cpu cpu-sets` は[ゲームの主スレッド設定](../design/game-engine.md#frame-thread)。ゲームの `--tour --frame-thread 値` へ渡す。従来の `--cpu performance-cores` はプロセス全体を高速コアに固定して HighQoS を指定する比較実験。ゲーム内の CPU Sets とは範囲が違う。
 - `--frames 960 --warmup 120` なら 1 始まりの 121～960 枚を集計する。`--repeat 3` は個別の出力先を `runs` に返す。`--output` は新規ディレクトリを指定する。`--exe` を省くとモードに応じて release ビルドを作成する。指定した EXE は SHA-256 を記録するが、収録時の Git リビジョンだけではビルド元を保証できない。
 - `baseline` は `capture` で提示間隔と CPU 使用時間だけを採る比較用。既定の `frame` は `capture,frame-profiling`、Tracy 収録は `capture,frame-profiling,tracy` を使う。Windows のゲーム起動と収録は CLI が明示的に選択する。`--memory` は割り当てを調べる別収録に使い、正の warmup を指定する。定常区間は manifest の `memory_snapshot` で確認できる。`--stall-at 65` は 65 枚目の更新に 40 ms の試験遅延を入れるテスト専用。
@@ -1362,13 +1363,13 @@ $env:SASHIKO_ISSUE = $id
 `timeline` は番号を省略すると集計区間で最も遅いフレームを選ぶ。
 
 ```powershell
-python -B $tool summary $run --full
-python -B $tool slow $run --top 5
-python -B $tool frame $run 405 --around 1
-python -B $tool timeline $run --frame 405 --around 2
-python -B $tool overview $run
-python -B $tool breakdown $run
-python -B $tool compare $before $run --output "$run/compare.png"
+& $profileGame summary $run --full
+& $profileGame slow $run --top 5
+& $profileGame frame $run 405 --around 1
+& $profileGame timeline $run --frame 405 --around 2
+& $profileGame overview $run
+& $profileGame breakdown $run
+& $profileGame compare $before $run --output "$run/compare.png"
 ```
 
 提示間隔はアプリの提示成功間の時間。ディスプレイの走査完了時刻は含まない。
@@ -1394,7 +1395,7 @@ GPU 描画は描画グラフのコマンド区間。提示用の GPU 処理を�
 
 ### Tracy と共通 API
 
-`python -B $tool setup` は[固定版 Tracy](#tracy-profiling)の ZIP とバイナリを検証してメインチェックアウトの `.tools` に配置する。
+`& $profileGame setup` は[固定版 Tracy](#tracy-profiling)の ZIP とバイナリを検証してメインチェックアウトの `.tools` に配置する。
 通常と同じ起動手順に `--mode tracy --frames 240 --warmup 60` を付ける。localhost の 8086 番と既存の非管理者用制御処理を使い、個別の収録 ID とフレーム数を照合する。
 記録量と解析負荷が大きいので短い再現区間から始める。`native/` にトレース、CSV エクスポートと解析用 DB が残る。
 `zones RUN N` は主スレッドの自己時間順。`--thread all` またはスレッド ID でフレーム区間内に完結した呼び出しを調べる。
@@ -1405,7 +1406,7 @@ Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で
 `WindowHost` の更新・描画・提示に、任意の `zone("name")` と `count("name", value)` を追加できる。
 同じウィンドウスレッドで各描画試行の直後に `poll(&mut renderer, presented)` を呼び、返った GPU 区間を動的解像度にも渡す。
 受理した描画の ID、グラフ ID と提示の対応を保存し、再試行中も維持する。フレームごとの完了待ちは加えない。
-最後に `finish(&mut renderer)?.write(path)?` で回収して書き出す。自作ゲームの出力も `python -B $tool index frames.ndjson --api d3d12 --label MyGame --warmup 120 --output $newDir` で取り込み、同じ検索・画像化コマンドを使える。従来の `--gpu-passes` による直列計測とは併用しない。
+最後に `finish(&mut renderer)?.write(path)?` で回収して書き出す。自作ゲームの出力も `& $profileGame index frames.ndjson --api d3d12 --label MyGame --warmup 120 --output $newDir` で取り込み、同じ検索・画像化コマンドを使える。従来の `--gpu-passes` による直列計測とは併用しない。
 1 スレッド 1 ウィンドウ、最大 36,000 枚、各フレーム 32 区間名・40 カウンター名、全体で予定枚数に加え 32 件の再描画、1 グラフ 128 パス・名前合計 4,096 バイトを事前に用意する。超過や対応漏れはエラーになる。
 [実機での確認範囲](../verification/runtime.md#frame-profiling)も参照。
 
@@ -1418,7 +1419,7 @@ Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で
 手動で置いた区間の経過時間を調べる機能であり、WPRのCPU samplingやscheduler収集とは別である。
 
 [フレーム計測](#frame-profiling)の `setup` で Tracy 0.14.1 を用意する。
-`run --mode tracy` は [共通の収録処理](../../tools/tracy/controller.py) で通常権限と接続先の PID を確認し、
+`run --mode tracy` は [共通の収録処理](../../tools/sashiko-profile/tracy/controller.py) で通常権限と接続先の PID を確認し、
 READY と DONE の両方で収録 ID を照合する。対象の正常終了とコレクターの保存完了を待つ。
 `zones` の自己時間には待ちや中断も含まれる。計装の費用は同条件の通常実行と分けて記録する。
 
@@ -1429,7 +1430,7 @@ READY と DONE の両方で収録 ID を照合する。対象の正常終了と�
 
 ## WindowsのCPUプロファイル
 
-[CPU調査CLI](../../tools/cpu_profile/capture.py)は、保存したEXE/PDBの確認、
+[CPU調査CLI](../../tools/sashiko-profile/cpu_profile/capture.py)は、保存したEXE/PDBの確認、
 WPRによる所有セッションの収集、WPA/xperfのCLI出力、PIDと計測窓による集計を分けて行う。
 GUI操作は必要ない。CPUサンプリング、schedulerのRunning／Ready／Waiting、
 Rendererのphase経過時間とGPU timestampは異なる指標である。
@@ -1457,8 +1458,8 @@ $profileRun = Join-Path $main "task-runs/sashiko-xxxxx"
 $previousTarget = $env:CARGO_TARGET_DIR
 try {
     $env:CARGO_TARGET_DIR = Join-Path $main "target/isolated/sashiko-xxxxx"
-    python -B tools/cpu_profile/build.py --profile profiling --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-profiling"
-    python -B tools/cpu_profile/build.py --profile release --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-release"
+    python -B tools/sashiko-profile/cpu_profile/build.py --profile profiling --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-profiling"
+    python -B tools/sashiko-profile/cpu_profile/build.py --profile release --example profile_workload --features vulkan,d3d12 --output "$profileRun/cpu-profile/builds/workload-release"
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
 }
@@ -1488,8 +1489,8 @@ profile/rustflags/compilerの環境・Cargo設定による上書き、
 API、seed、poll方針、warmup、durationを揃える。各runに新しい`--run-id`を使う。
 
 ```powershell
-python -B tools/cpu_profile/capture.py plan --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
-python -B tools/cpu_profile/capture.py capture --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
+python -B tools/sashiko-profile/cpu_profile/capture.py plan --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
+python -B tools/sashiko-profile/cpu_profile/capture.py capture --output-root "$profileRun/cpu-profile" --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --run-id vulkan-4-yield --handshake --timeout-seconds 90 --max-output-mib 2048 -- --api vulkan --resources 4 --seed 1 --warmup-ms 500 --duration-ms 3000 --poll yield
 ```
 
 実収集のコマンドだけを、CPU記録権限のあるPowerShellで実行する。
@@ -1534,7 +1535,7 @@ target・marker・status・quotaが正常でも、`capture_valid`はstack/symbol
 ### CLIでの出力と集計
 
 ```powershell
-python -B tools/cpu_profile/capture.py export --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json"
+python -B tools/sashiko-profile/cpu_profile/capture.py export --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json"
 Get-ChildItem "$profileRun/cpu-profile/vulkan-4-yield/export" -Filter *.csv
 ```
 
@@ -1565,12 +1566,12 @@ ETL、PDB、cache、ログは`.tools/`にローカル保存し、自動uploadや
 共有時は含まれる情報と共有範囲を確認する。
 
 CSVの実ファイル名を確認して`$sampledCsv`と`$preciseCsv`へ設定する。
-handshakeを使った`profile_workload`では、[clock変換CLI](../../tools/cpu_profile/trace_clock.py)で
+handshakeを使った`profile_workload`では、[clock変換CLI](../../tools/sashiko-profile/cpu_profile/trace_clock.py)で
 測定QPC窓をETL相対秒へ変換する。次はexportが保存したtext証拠を使い、ETLのhashを再検証する。
 native分析コマンドは再実行しない。
 
 ```powershell
-python -B tools/cpu_profile/trace_clock.py --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --header "$profileRun/cpu-profile/vulkan-4-yield/export/raw-header.stdout.txt" --statistics "$profileRun/cpu-profile/vulkan-4-yield/export/trace-statistics.stdout.txt" --marks "$profileRun/cpu-profile/vulkan-4-yield/export/markers.stdout.txt" --output "$profileRun/cpu-profile/vulkan-4-yield/clock.json"
+python -B tools/sashiko-profile/cpu_profile/trace_clock.py --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --header "$profileRun/cpu-profile/vulkan-4-yield/export/raw-header.stdout.txt" --statistics "$profileRun/cpu-profile/vulkan-4-yield/export/trace-statistics.stdout.txt" --marks "$profileRun/cpu-profile/vulkan-4-yield/export/markers.stdout.txt" --output "$profileRun/cpu-profile/vulkan-4-yield/clock.json"
 $traceClock = Get-Content "$profileRun/cpu-profile/vulkan-4-yield/clock.json" -Raw | ConvertFrom-Json
 $roiStartSeconds = $traceClock.roi.start_seconds
 $roiEndSeconds = $traceClock.roi.end_seconds
@@ -1595,7 +1596,7 @@ textのhash/Trace Nameは渡した証拠のidentityを残すもので、同じET
 起動/終了UTCや、QPC絶対tickを単に秒へ割った値からROIを推定しない。
 
 ```powershell
-python -B tools/cpu_profile/capture.py analyze --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --sampled $sampledCsv --precise $preciseCsv --start-s $roiStartSeconds --end-s $roiEndSeconds --output "$profileRun/cpu-profile/vulkan-4-yield/summary.json"
+python -B tools/sashiko-profile/cpu_profile/capture.py analyze --capture "$profileRun/cpu-profile/vulkan-4-yield/capture.json" --sampled $sampledCsv --precise $preciseCsv --start-s $roiStartSeconds --end-s $roiEndSeconds --output "$profileRun/cpu-profile/vulkan-4-yield/summary.json"
 ```
 
 analyzerはtarget PIDを抽出し、Count=1のleafイベント、明示的な単位、0x付きの実IPを要求する。
@@ -1634,7 +1635,7 @@ TID再利用はそのIDの合計として残す。
 manifestのPE preferred baseや、decoded関数の先頭アドレスで置き換えない。
 
 ```powershell
-python -B tools/cpu_profile/symbolize.py --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --image-base $capturedImageBase --summary "$profileRun/cpu-profile/vulkan-4-yield/summary.json" --top 50 --output "$profileRun/cpu-profile/vulkan-4-yield/source.json"
+python -B tools/sashiko-profile/cpu_profile/symbolize.py --manifest "$profileRun/cpu-profile/builds/workload-profiling/manifest.json" --image-base $capturedImageBase --summary "$profileRun/cpu-profile/vulkan-4-yield/summary.json" --top 50 --output "$profileRun/cpu-profile/vulkan-4-yield/source.json"
 ```
 
 matching EXE/PDBを再検証し、実sample IPから実baseを引いたRVAをLLVMへ渡す。
@@ -1652,7 +1653,7 @@ raw結果と測定条件、揺れ、未実行項目を[検証結果](../verifica
 CLI契約のCPU試験は実ETW/GPUを起動しない。
 
 ```powershell
-python -B -m unittest discover -s tools/cpu_profile -p "test_*.py"
+python -B -m unittest discover -s tools/sashiko-profile/cpu_profile -p "test_*.py"
 ```
 
 一次資料は[WPR CLI](https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options)、
@@ -1719,8 +1720,8 @@ RenderDocから起動されたときに読み込まれたAPIを利用する。
 version = 1
 
 [steps.dialogue]
-command = ["{python}", "{input}/tools/cook_dialogue.py", "{input}/dialogue", "{out}/dialogue.bin"]
-inputs = ["dialogue/**", "tools/cook_dialogue.py"]
+command = ["{python}", "{input}/pipeline/cook_dialogue.py", "{input}/dialogue", "{out}/dialogue.bin"]
+inputs = ["dialogue/**", "pipeline/cook_dialogue.py"]
 toolchain = ["{python}", "--version"]
 outputs = ["dialogue.bin"]
 

@@ -63,7 +63,11 @@ def impact(path):
     if path.startswith(("crates/sashiko-asset/", "tools/sashiko-asset-cook/",
                         "crates/sashiko-lighting/")):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
-    if path.startswith("tools/diagnostics/"):
+    if path.startswith("tools/sashiko-profile/cpu_profile/"):
+        # Frame capture and Tracy also share CPU identity and process policy.
+        return {"rust", "cpu", "asset"}
+    if path.startswith("tools/sashiko-profile/") or (
+            path.startswith("tools/sashiko-qa/") and p.suffix == ".py"):
         return {"asset"}
     if path == "crates/sashiko-physics/src/batch/gpu.rs" or path.startswith((
         "crates/sashiko-physics/shaders/",
@@ -75,7 +79,7 @@ def impact(path):
     if path.startswith(("examples/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
     if path.startswith(("examples/echoes-of-the-valley/inspect/", "tools/sashiko-editor/", "verification/hosts/",
-                        "crates/sashiko-inspect/", "tools/cpu_profile/")):
+                        "crates/sashiko-inspect/")):
         return {"rust", "cpu"}
     if path == "xtask/verify/webgpu.py":
         return {"webgpu"}

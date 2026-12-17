@@ -139,13 +139,15 @@ jobs:
       - name: Test the independent DDGI integration reference
         run: python -B -m unittest discover -s verification/references/ddgi
       - name: Test WindowGame Tracy capture identity and disk-backed zone analysis without GPU access
-        run: python -B -m unittest discover -s tools/tracy -p 'test_*.py'
+        run: python -B -m unittest discover -s tools/sashiko-profile/tracy -p 'test_*.py'
       - name: Check the skin writer against runtime fixtures
         run: python -B -m unittest discover -s tools/sashiko-asset-cook -p 'test_skin.py'
       - name: Test offline retargeting, contact windows and selective cooking
         run: python -B tools/sashiko-asset-cook/python/motion/test_motion.py
-      - name: Test diagnostic image thresholds and portable failure reports
-        run: python -B -m unittest discover -s tools/diagnostics -p 'test_*.py'
+      - name: Test frame reports, profile inputs and visual regression thresholds
+        run: |
+          python -B -m unittest discover -s tools/sashiko-profile -p 'test_frames.py'
+          python -B -m unittest discover -s tools/sashiko-qa -p 'test_visual_diff.py'
       - name: Validate pinned Bistro camera and lighting conditions without hydrating assets
         run: python -B examples/renderer-scenes/pipeline/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json
       - name: Check Bistro LFS pointers against the payload manifest
@@ -380,7 +382,7 @@ jobs:
           python-version: "3.11"
       - name: Test CPU profiling tools without ETW or GPU access
         if: matrix.backend == 'cpu'
-        run: python -B -m unittest discover -s tools/cpu_profile -p 'test_*.py'
+        run: python -B -m unittest discover -s tools/sashiko-profile/cpu_profile -p 'test_*.py'
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Install native C compiler for development dependencies (Linux)

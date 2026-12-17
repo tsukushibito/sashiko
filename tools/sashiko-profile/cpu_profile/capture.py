@@ -24,7 +24,7 @@ from native_logs import run_bounded
 from wpa import prepare_profile
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 WPT = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Windows Kits/10/Windows Performance Toolkit"
 WPR = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/wpr.exe"
 

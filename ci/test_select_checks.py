@@ -28,6 +28,14 @@ class SelectionTests(unittest.TestCase):
         result = select(policy | impact("examples/echoes-of-the-valley/inspect/play.py"))
         self.assertTrue(result["docs"] and result["cpu_release"] and result["check"])
 
+    def test_project_and_capture_owners_select_their_contracts(self):
+        for path in ("tools/sashiko-profile/frame_capture.py", "tools/sashiko-profile/tracy/controller.py",
+                     "tools/sashiko-qa/visual_diff.py", "examples/renderer-scenes/pipeline/bistro/import_report.py"):
+            self.assertIn("asset", impact(path))
+        self.assertTrue({"asset", "cpu"} <= impact("tools/sashiko-profile/cpu_profile/host_policy.py"))
+        for path in ("examples/audio-demo/verify_studio.py", "examples/jobs-web/build.py"):
+            self.assertIn("workers", impact(path))
+
     def test_full_matrix_preserves_backend_coverage(self):
         result = select(ALL)
         self.assertEqual({(v["os"], v["backend"]) for v in result["check_matrix"]["include"]},

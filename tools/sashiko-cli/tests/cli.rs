@@ -1,0 +1,141 @@
+//! Exercise the installed command boundary without a network, GPU or nested Cargo.
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new(manifest: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "sashiko cli {}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        fs::write(
+            path.join("Cargo.toml"),
+            "[package]\nname='fixture'\nversion='1.0.0'\n",
+        )
+        .unwrap();
+        fs::write(path.join("sashiko.toml"), manifest).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn request(cwd: &Path, args: &[&str], success: bool) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_sashiko"))
+        .current_dir(cwd)
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let result: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"));
+    assert_eq!(output.status.success(), success, "{result}");
+    assert_eq!(result["ok"], success, "{result}");
+    if !success {
+        assert!(result["error"].is_string(), "{result}");
+    }
+    result
+}
+
+#[test]
+fn workspace_and_nested_discovery_are_consistent() {
+    let a = request(&repo(), &["list"], true);
+    let projects = a["projects"].as_array().unwrap();
+    assert!(projects.len() >= 6);
+    let example = projects
+        .iter()
+        .find(|v| v["name"] == "echoes-of-the-valley")
+        .unwrap();
+    assert_eq!(example["qa"]["default"], "play");
+    assert!(example["profile"]["presets"]["forest-flight"].is_string());
+    let sub = repo().join("examples/echoes-of-the-valley/src");
+    let b = request(&sub, &["list"], true);
+    assert_eq!(b["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(b["projects"][0]["name"], example["name"]);
+    let c = request(
+        &sub,
+        &["list", "--project", "../../physics-lab/sashiko.toml"],
+        true,
+    );
+    assert_eq!(c["projects"][0]["name"], "physics-lab");
+    assert!(c["projects"][0]["qa"].is_null());
+}
+
+#[test]
+fn external_metadata_does_not_execute_recipes_or_require_a_checkout() {
+    let f = Fixture::new("version=1\nname='fixture'\n[run]\n[cook]\nscript='input.py'");
+    let nested = f.0.join("src");
+    fs::create_dir(&nested).unwrap();
+    fs::write(
+        f.0.join("input.py"),
+        "raise RuntimeError('discovery must not run scripts')",
+    )
+    .unwrap();
+    let result = request(&nested, &["list"], true);
+    assert_eq!(result["projects"][0]["name"], "fixture");
+    let missing = request(&nested, &["inspect"], false);
+    assert!(missing["error"].as_str().unwrap().contains("[inspect]"));
+    request(&nested, &["profile", "run", "bad"], false);
+    request(&nested, &["--project", "missing", "list"], false);
+    request(&nested, &["--help"], true);
+    request(&nested, &["unknown-operation"], false);
+}
+
+#[test]
+fn invalid_metadata_and_escaping_recipes_fail_before_any_build() {
+    for manifest in [
+        "version=2\nname='fixture'",
+        "version=1\nname='other'",
+        "version=1\nname='fixture'\nextra=true",
+        "version=1\nname='fixture'\n[run]\narg=[]",
+        "version=1\nname='fixture'\n[cook]\nscript='../other.py'",
+        "version=1\nname='fixture'\n[package]\nscript='Cargo.toml'\nresult='../other'",
+        "version=1\nname='fixture'\n[qa]\nfeatures=[]\ndefault='missing'\nscenarios={}",
+        "version=1\nname='fixture'\n[profile]\nmodes={frame=[]}\npresets={test='missing.toml'}",
+    ] {
+        let f = Fixture::new(manifest);
+        request(&f.0, &["list"], false);
+    }
+}
+
+#[test]
+fn invalid_presets_and_unsupported_modes_do_not_launch_a_host() {
+    let cwd = repo().join("examples/echoes-of-the-valley");
+    for args in [
+        vec!["profile", "run", "invalid"],
+        vec!["profile", "run", "valley-tour", "--mode", "nope"],
+        vec!["profile", "run", "valley-tour", "--mode=tracy", "--memory"],
+        vec!["profile", "run", "valley-tour", "--recipe", "foo"],
+        vec![
+            "profile",
+            "run",
+            "valley-tour",
+            "--mode",
+            "frame",
+            "--mode=baseline",
+        ],
+    ] {
+        request(&cwd, &args, false);
+    }
+}

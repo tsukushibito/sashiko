@@ -21,6 +21,8 @@ fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
         assets_sha256: "assets".into(),
         shaders_sha256: "shaders".into(),
         scenario: Scenario {
+            game: "fixture".into(),
+            route: "play".into(),
             checks: vec![Check::Values],
             extent: [2, 1],
             save: vec![[1, 1]],

@@ -1,144 +1,181 @@
-//! A single ordinary play session. Observe the actual visible scene without
-//! writing full planes or changing how the host advances between ticks.
+//! One session, sampled at project-selected checkpoints. Retain previews only.
 use super::{Config, Game, Host, launch_error, output};
-use sashiko_qa::{Action, Request, Result, Scenario, samples, write_json};
+use sashiko_qa::{Request, Result, Scenario, samples, write_json};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, path::Path, time::Instant};
+use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 
-const EXTENT: [u32; 2] = [640, 360];
-const CHECKPOINTS: [u32; 5] = [16, 36, 56, 76, 100];
-
-pub(super) fn scenario() -> Scenario {
-    let key = |tick, key: &str, down: bool| Action::Input {
-        tick,
-        command: json!({"op":"input.key","key":key,"down":down}),
-    };
-    Scenario {
-        extent: EXTENT,
-        warmup: 8,
-        frames: 92,
-        save_events: false,
-        around: 0,
-        // No raw frames in this run. The budget applies to a subsequent
-        // replay, with room for three detailed 1080p Valley frames.
-        limit_mib: 576,
-        actions: vec![
-            key(1, "Enter", true),
-            key(1, "Enter", false),
-            key(17, "W", true),
-            key(53, "W", false),
-            key(57, "S", true),
-            key(93, "S", false),
-        ],
-        ..Scenario::default()
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Plan {
+    pub scenario: Scenario,
+    checkpoints: Vec<u32>,
+    #[serde(default)]
+    visible: BTreeMap<String, String>,
+    #[serde(default)]
+    require_lod: bool,
+    movement: Option<Movement>,
 }
 
-fn visible(game: &mut Game, prefix: &str) -> Result<Value> {
-    let response = game.call(Some(&Request::Objects {
-        prefix: prefix.into(),
-        lod: None,
-        offset: 0,
-        limit: 1,
-    }))?;
-    Ok(json!({"count":response["total"], "largest":response["objects"][0]}))
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Movement {
+    /// Host state field containing the world position [x, y, z] in metres.
+    position: String,
+    turn: u32,
 }
 
-fn checkpoints(game: &mut Game, root: &Path) -> Result<Vec<Value>> {
-    let mut last = 0;
-    let mut observations = Vec::new();
-    for frame in CHECKPOINTS {
-        let status = game.drive(Request::Step {
-            ticks: frame - last,
-        })?;
-        let preview = game.call(Some(&Request::Preview {
-            view: "color".into(),
-            crop: None,
-        }))?;
-        if status["frame"] != frame || preview["frame"] != frame {
-            return Err("unexpected preview frame".into());
+impl Plan {
+    pub(super) fn parse(source: &str) -> Result<Self> {
+        let plan: Self = toml::from_str(source)?;
+        let s = &plan.scenario;
+        s.validate()?;
+        if s.save_events || !s.save.is_empty() {
+            return Err("quick checks must disable save_events and save no raw frames".into());
         }
-        let name = format!("view-{frame:06}.png");
-        fs::rename(root.join("preview.png"), root.join(&name))?;
-        observations.push(json!({
-            "frame":frame,"image":name,
-            "forest":visible(game,"forest/")?,
-            "terrain":visible(game,"terrain/")?
-        }));
-        last = frame;
-    }
-    Ok(observations)
-}
-
-fn coverage(root: &Path, mut views: Vec<Value>) -> Result<Value> {
-    let mut lod_peak = (0, 0);
-    let mut lod_frames = 0;
-    let mut positions = Vec::new();
-    let mut checked = 0;
-    for sample in samples(root)? {
-        let s = sample?;
-        checked += 1;
-        if s.info.frame != checked || s.info.display != EXTENT {
-            return Err("unexpected frame in quick check".into());
+        let points = &plan.checkpoints;
+        if points.first().is_none_or(|&n| n == 0)
+            || points.last() != Some(&s.end())
+            || points.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err("checkpoints must increase from a positive frame to the last frame".into());
         }
-        if s.info.frame > CHECKPOINTS[0] && s.metrics.lod_changes > 0 {
-            lod_frames += 1;
-            if s.metrics.lod_changes > lod_peak.1 {
-                lod_peak = (s.info.frame, s.metrics.lod_changes);
+        if let Some(m) = &plan.movement
+            && (m.position.is_empty()
+                || m.turn <= points[0]
+                || m.turn >= s.end()
+                || !points.contains(&m.turn))
+        {
+            return Err(
+                "movement needs a position field and an intermediate turn checkpoint".into(),
+            );
+        }
+        if plan.visible.iter().any(|(key, prefix)| {
+            key.is_empty()
+                || prefix.is_empty()
+                || matches!(key.as_str(), "frame" | "image" | "player")
+        }) {
+            return Err("expected named, non-empty visibility prefixes".into());
+        }
+        Ok(plan)
+    }
+
+    fn checkpoints(&self, game: &mut Game, root: &Path) -> Result<Vec<Value>> {
+        let mut last = 0;
+        let mut observations = Vec::new();
+        for &frame in &self.checkpoints {
+            let status = game.drive(Request::Step {
+                ticks: frame - last,
+            })?;
+            let preview = game.call(Some(&Request::Preview {
+                view: "color".into(),
+                crop: None,
+            }))?;
+            if status["frame"] != frame || preview["frame"] != frame {
+                return Err("unexpected preview frame".into());
+            }
+            let name = format!("view-{frame:06}.png");
+            fs::rename(root.join("preview.png"), root.join(&name))?;
+            let mut view = json!({"frame":frame,"image":name});
+            for (id, prefix) in &self.visible {
+                let response = game.call(Some(&Request::Objects {
+                    prefix: prefix.clone(),
+                    lod: None,
+                    offset: 0,
+                    limit: 1,
+                }))?;
+                view[id] = json!({"count":response["total"], "largest":response["objects"][0]});
+            }
+            observations.push(view);
+            last = frame;
+        }
+        Ok(observations)
+    }
+
+    fn coverage(&self, root: &Path, mut views: Vec<Value>) -> Result<Value> {
+        let mut lod_peak = (0, 0);
+        let mut lod_frames = 0;
+        let mut positions = Vec::new();
+        let mut next = 0;
+        let mut checked = 0;
+        for sample in samples(root)? {
+            let s = sample?;
+            checked += 1;
+            if s.info.frame != checked || s.info.display != self.scenario.extent {
+                return Err("unexpected frame in quick check".into());
+            }
+            if s.info.frame > self.checkpoints[0] && s.metrics.lod_changes > 0 {
+                lod_frames += 1;
+                if s.metrics.lod_changes > lod_peak.1 {
+                    lod_peak = (s.info.frame, s.metrics.lod_changes);
+                }
+            }
+            if let Some(view) = views.get_mut(next)
+                && view["frame"] == s.info.frame
+            {
+                if let Some(m) = &self.movement {
+                    let pos: [f64; 3] = serde_json::from_value(s.info.state[&m.position].clone())?;
+                    view["player"] = json!(pos);
+                    positions.push(pos);
+                }
+                next += 1;
             }
         }
-        if let Some(view) = views.get_mut(positions.len())
-            && view["frame"] == s.info.frame
-        {
-            let pos: [f64; 3] = serde_json::from_value(s.info.state["player"].clone())?;
-            view["player"] = json!(pos);
-            positions.push(pos);
+        if next != self.checkpoints.len() || checked != self.scenario.end() {
+            return Err("incomplete quick check".into());
         }
+        let mut missing = Vec::new();
+        let mut result = json!({
+            "frames_with_lod_changes":lod_frames,
+            "lod_peak":(lod_frames>0).then(||json!({"frame":lod_peak.0,"pixels":lod_peak.1})),
+        });
+        if let Some(m) = &self.movement {
+            let distance = |p: &[f64; 3]| (positions[0][0] - p[0]).hypot(positions[0][2] - p[2]);
+            let out = distance(&positions[self.checkpoints.binary_search(&m.turn).unwrap()]);
+            let back = distance(positions.last().unwrap());
+            result["outward_m"] = json!(out);
+            result["return_offset_m"] = json!(back);
+            if out <= back {
+                missing.push("walk_and_return".to_owned());
+            }
+        }
+        if self.require_lod && lod_frames == 0 {
+            missing.push("lod_changes".to_owned());
+        }
+        if !views.iter().any(|v| {
+            self.visible
+                .keys()
+                .all(|k| v[k]["count"].as_u64().is_some_and(|n| n > 0))
+        }) {
+            missing.push(
+                self.visible
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("_and_"),
+            );
+        }
+        result["views"] = json!(views);
+        result["unobserved"] = json!(missing);
+        Ok(result)
     }
-    if positions.len() != CHECKPOINTS.len() || checked != *CHECKPOINTS.last().unwrap() {
-        return Err("incomplete quick check".into());
-    }
-    let distance = |a: usize, b: usize| {
-        (positions[a][0] - positions[b][0]).hypot(positions[a][2] - positions[b][2])
-    };
-    let out = distance(0, 2);
-    let back = distance(0, 4);
-    let mut missing = Vec::new();
-    if out <= back {
-        missing.push("walk_and_return");
-    }
-    if lod_frames == 0 {
-        missing.push("lod_changes");
-    }
-    if !views.iter().any(|v| {
-        ["forest", "terrain"]
-            .iter()
-            .all(|k| v[*k]["count"].as_u64().is_some_and(|n| n > 0))
-    }) {
-        missing.push("forest_and_terrain");
-    }
-    Ok(json!({
-        "views":views, "outward_m":out, "return_offset_m":back,
-        "frames_with_lod_changes":lod_frames,
-        "lod_peak":(lod_frames>0).then(||json!({"frame":lod_peak.0,"pixels":lod_peak.1})),
-        "unobserved":missing
-    }))
 }
 
-pub fn quick(c: &Config) -> Result<Value> {
+pub fn quick(c: &Config, path: &Path) -> Result<Value> {
     let start = Instant::now();
+    let plan = Plan::parse(&fs::read_to_string(path)?)?;
     if !cfg!(windows) {
         return Err("launching the desktop QA host requires Windows".into());
     }
     let host = Host::resolve(c)?;
-    let run = host.spec(scenario(), c.api.as_deref().unwrap_or("d3d12"))?;
+    let run = host.spec(plan.scenario.clone(), c.api.as_deref().unwrap_or("d3d12"))?;
     let root = output(c, &run.session, &host.assets)?;
     write_json(&root.join("run.json"), &run)?;
     let record = || -> Result<Value> {
         let mut game = Game::launch(&host, &root, &run)?;
-        let views = checkpoints(&mut game, &root)?;
+        let views = plan.checkpoints(&mut game, &root)?;
         game.close(&root)?;
-        let mut observation = coverage(&root, views)?;
+        let mut observation = plan.coverage(&root, views)?;
         observation["elapsed_ms"] = json!(start.elapsed().as_millis());
         write_json(&root.join("quick.json"), &observation)?;
         crate::report::summary(&root)

@@ -1,0 +1,46 @@
+# Enter the valley, walk out, then return in a single session.
+checkpoints = [16, 36, 56, 76, 100]
+require_lod = true
+visible = { forest = "forest/", terrain = "terrain/" }
+movement = { position = "player", turn = 56 }
+
+[scenario]
+game = "valley"
+route = "play"
+extent = [640, 360]
+warmup = 8
+frames = 92
+save_events = false
+around = 0
+# Reserve room for three 1080p frames in a later replay.
+limit_mib = 576
+
+[[scenario.actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = true }
+
+[[scenario.actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = false }
+
+[[scenario.actions]]
+kind = "input"
+tick = 17
+command = { op = "input.key", key = "W", down = true }
+
+[[scenario.actions]]
+kind = "input"
+tick = 53
+command = { op = "input.key", key = "W", down = false }
+
+[[scenario.actions]]
+kind = "input"
+tick = 57
+command = { op = "input.key", key = "S", down = true }
+
+[[scenario.actions]]
+kind = "input"
+tick = 93
+command = { op = "input.key", key = "S", down = false }

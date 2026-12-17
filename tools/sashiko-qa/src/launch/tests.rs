@@ -28,7 +28,18 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
     s.validate().unwrap();
     assert_eq!(s.end(), 10);
     let cli = Cli::try_parse_from([
-        "qa", "run", "--warmup", "5", "--frames", "2", "--save", "6,6", "--save", "7,7",
+        "qa",
+        "run",
+        "--scenario",
+        "../../examples/echoes-of-the-valley/qa/play.toml",
+        "--warmup",
+        "5",
+        "--frames",
+        "2",
+        "--save",
+        "6,6",
+        "--save",
+        "7,7",
     ])
     .unwrap();
     let Operation::Run(args) = cli.command else {
@@ -39,8 +50,14 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
     assert_eq!(s.end(), 7);
     assert_eq!(s.save, [[6, 6], [7, 7]]);
     assert_eq!(s.actions[0].tick(), 1);
-    assert!(Cli::try_parse_from(["qa", "quick", "--api", "vulkan"]).is_ok());
-    let quick = quick::scenario();
+    assert!(
+        Cli::try_parse_from(["qa", "quick", "--scenario", "check.toml", "--api", "vulkan"]).is_ok()
+    );
+    let quick = quick::Plan::parse(include_str!(
+        "../../../../examples/echoes-of-the-valley/qa/quick.toml"
+    ))
+    .unwrap()
+    .scenario;
     quick.validate().unwrap();
     assert!(quick.save.is_empty() && !quick.save_events);
     assert_eq!(quick.end(), 100);
@@ -74,9 +91,9 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
 #[test]
 fn session_selection_cannot_launch_or_inspect_an_unrelated_run() {
     for cmd in [
-        vec!["run"],
-        vec!["quick"],
-        vec!["open"],
+        vec!["run", "--scenario", "a.toml"],
+        vec!["quick", "--scenario", "a.toml"],
+        vec!["open", "--scenario", "a.toml"],
         vec!["objects", "dir", "--frame", "3"],
         vec!["summary", "dir"],
     ] {
@@ -94,7 +111,7 @@ fn run_is_never_created_inside_game_data() -> Result<()> {
     let assets = root.join("game");
     std::fs::create_dir(&root)?;
     std::fs::create_dir(&assets)?;
-    let mut cli = Cli::try_parse_from(["qa", "run"])?;
+    let mut cli = Cli::try_parse_from(["qa", "run", "--scenario", "a.toml"])?;
     cli.config.output = Some(assets.join("hidden").join("out"));
     assert!(output(&cli.config, "test", &assets).is_err());
     assert!(!assets.join("hidden").exists());
@@ -118,6 +135,7 @@ fn doctor_checks_the_selected_games_content_without_launching_it() -> Result<()>
         "doctor",
         "--api",
         "vulkan",
+        "--embedded",
         "--exe",
         toml.to_str().unwrap(),
         "--assets",
@@ -125,21 +143,28 @@ fn doctor_checks_the_selected_games_content_without_launching_it() -> Result<()>
         "--scenario",
         toml.to_str().unwrap(),
     ])?;
-    assert!(doctor(&cli.config, Some(&toml)).is_err());
+    assert!(doctor(&cli.config, &toml).is_err());
     std::fs::create_dir_all(&shaders)?;
     let embedded = crate::perform(cli)?;
     assert_eq!(embedded["game"], "fixture");
     assert_eq!(embedded["route"], "pan");
     assert_eq!(embedded["shaders_sha256"], digest(&b"[]"[..])?);
-    let mut valley = Cli::try_parse_from(["qa", "doctor", "--api", "vulkan"])?;
-    valley.config.assets = Some(assets.clone());
-    valley.config.exe = Some(toml);
-    assert!(doctor(&valley.config, None).is_err());
+    let mut external = Cli::try_parse_from([
+        "qa",
+        "doctor",
+        "--api",
+        "vulkan",
+        "--scenario",
+        toml.to_str().unwrap(),
+    ])?;
+    external.config.assets = Some(assets.clone());
+    external.config.exe = Some(toml.clone());
+    assert!(doctor(&external.config, &toml).is_err());
     std::fs::write(assets.join("texture"), b"x")?;
-    assert!(doctor(&valley.config, None).is_err());
+    assert!(doctor(&external.config, &toml).is_err());
     std::fs::write(shaders.join("external"), b"y")?;
     assert_ne!(
-        doctor(&valley.config, None)?["shaders_sha256"],
+        doctor(&external.config, &toml)?["shaders_sha256"],
         embedded["shaders_sha256"]
     );
     std::fs::remove_dir_all(root)?;
@@ -165,5 +190,34 @@ fn executable_and_output_cannot_be_injected_by_scenarios() {
         "exe", "output", "assets", "user", "save_dir", "argv", "session",
     ] {
         assert!(toml::from_str::<Scenario>(&format!("{key} = 'arbitrary'")).is_err())
+    }
+}
+
+#[test]
+fn checkpoints_are_explicit_bounded_and_game_independent() {
+    let plan = r#"
+        checkpoints = [1, 4, 6]
+        [scenario]
+        game = "door"
+        route = "room"
+        frames = 6
+        save_events = false
+    "#;
+    let s = quick::Plan::parse(plan).unwrap();
+    assert!(s.scenario.actions.is_empty());
+    for bad in ["[0, 4, 6]", "[1, 1, 6]", "[1, 7]", "[]", "[1, 4]"] {
+        assert!(quick::Plan::parse(&plan.replace("[1, 4, 6]", bad)).is_err());
+    }
+    for field in [
+        "exe = 'other'",
+        "output = 'other'",
+        "visible = { frame = 'door/' }",
+        "movement = { position = 'eye', turn = 6 }",
+    ] {
+        assert!(quick::Plan::parse(&format!("{field}\n{plan}")).is_err());
+    }
+    assert!(quick::Plan::parse(&plan.replace("false", "true")).is_err());
+    for op in ["doctor", "run", "open", "quick"] {
+        assert!(Cli::try_parse_from(["qa", op]).is_err());
     }
 }

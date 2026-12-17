@@ -5,6 +5,24 @@
 設計上の契約と実装方針は[目的別の索引](../README.md)から、
 実行結果と未確認範囲は[検証状況](../verification/current.md)から参照できます。
 
+<a id="repository-tasks"></a>
+
+## リポジトリの開発作業
+
+[ゲーム制作](projects.md)では `cargo sashiko` を使います。エンジン開発者向けの作業は `cargo xtask list` と `cargo xtask list --json` で調べます。コマンドを追加するときは [処理と説明の一覧](../../xtask/src/main.rs)も更新します。
+
+```sh
+cargo xtask check
+cargo xtask check deps
+cargo xtask check ci
+cargo xtask docs check
+cargo xtask docs browser
+```
+
+`check` は依存境界、整形、シェーダーの整合性と CPU 構成のビルド確認をまとめた入口です。`check ci` では CI 制御と作業ディレクトリのテストを行います。文書検査には [mdBook とブラウザー用の準備](html-docs.md)が必要です。CI は最小のチェックアウトでも同じ検査を起動できるよう、`xtask/` の個別スクリプトを直接使うことがあります。
+
+制作ツールは `tools/sashiko-*/`、保守や生成は `xtask/`、CI 専用の判定は `ci/` に置きます。ゲーム固有のレシピは各サンプル、クレート単体の検証はそのクレートで保守します。配布用ソースとツールの選択は [SDK 設計](../design/sdk.md)に従います。
+
 <a id="verification-scope"></a>
 
 ## 変更に応じて検証を選ぶ
@@ -105,13 +123,13 @@
 同じ条件で撮影した PNG または旧形式の報告ディレクトリを比較するときは、次のように新しい出力先を指定する。
 
 ```powershell
-python -B tools/diagnostics/visual_diff.py compare before.png after.png "$taskRun/comparison"
+python -B tools/sashiko-qa/visual_diff.py compare before.png after.png "$taskRun/comparison"
 ```
 
 既定はアルファを含む RGBA の完全一致。許容差が必要なら `--channel-tolerance`（8 bit の値）と
 `--changed-fraction`（全画素に対する割合）を指定する。許容範囲を超えると終了コード 1 を返す。
 `comparison.json` と失敗した画像、8 倍に強調した差分を確認する。
-旧 Bistro の報告は `visual_diff.py bistro OUTPUT STREET_REPORT ROUTE_REPORT` で変換できる。
+旧 Bistro の報告は `python -B examples/renderer-scenes/pipeline/bistro/import_report.py OUTPUT STREET_REPORT ROUTE_REPORT` で変換できる。
 
 Survivor と旧 WebGPU サンプルの画像比較は終了した。
 [当時の診断手順](https://github.com/tsukushibito/sashiko/blob/ec35281e/docs/guides/development.md)

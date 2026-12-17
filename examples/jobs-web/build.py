@@ -22,8 +22,9 @@ def main():
         version = next(p["version"] for p in tomllib.load(lock)["package"] if p["name"] == "wasm-bindgen")
     if subprocess.check_output([args.wasm_bindgen, "--version"], text=True).strip() != f"wasm-bindgen {version}":
         parser.error(f"expected wasm-bindgen CLI {version}")
+    target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
     for mode in (["inline", "parallel", "rayon"] if args.experimental_rayon else ["inline", "parallel"]):
-        target_dir = ROOT / "target/jobs-web" / ("inline" if mode == "inline" else "parallel")
+        target_dir = target / "jobs-web" / ("inline" if mode == "inline" else "parallel")
         env = os.environ.copy()
         cargo = ["cargo"]
         if mode != "inline":

@@ -69,32 +69,49 @@ class FrameTests(unittest.TestCase):
         )
         data.index(self.path, self.meta)
 
-    def test_forest_trial_is_required_and_identified_only_for_flight(self):
+    def test_recipes_bind_additional_inputs_only_when_used(self):
         source = self.path.resolve()
-        with self.assertRaisesRegex(ValueError, "prepare.py"):
-            capture.capture_inputs(source, "valley-tour")
+        profiles = capture.ROOT / "examples/echoes-of-the-valley/profile"
+        tour = capture.recipe(profiles / "valley-tour.toml")
+        flight = capture.recipe(profiles / "forest-flight.toml")
+        with self.assertRaisesRegex(ValueError, "package.json"):
+            capture.capture_inputs(source, tour)
         (source / "package.json").write_text('{"files":[]}', encoding="utf8")
-        game = capture.capture_inputs(source, "valley-tour")
+        game = capture.capture_inputs(source, tour)
         archive = source / "forest-trial.sfr"
         for empty in (False, True):
             if empty:
                 archive.touch()
-            with self.assertRaisesRegex(ValueError, "valley-forest"):
-                capture.capture_inputs(source, "forest-flight")
+            with self.assertRaisesRegex(ValueError, "forest-trial"):
+                capture.capture_inputs(source, flight)
         archive.write_bytes(b"first")
-        before = capture.capture_inputs(source, "forest-flight")
-        self.assertEqual(before["forest_trial_sha256"], capture.digest(archive))
+        before = capture.capture_inputs(source, flight)
+        self.assertEqual(before["input_sha256"], {archive.name: capture.digest(archive)})
         self.meta.update(before)
         self.write([record(i) for i in (1, 2, 3)])
         archive.write_bytes(b"second")
-        self.assertEqual(game, capture.capture_inputs(source, "valley-tour"))
+        self.assertEqual(game, capture.capture_inputs(source, tour))
         later = self.path / "later"
         later.mkdir()
-        self.meta.update(capture.capture_inputs(source, "forest-flight"))
+        self.meta.update(capture.capture_inputs(source, flight))
         (later / "frames.ndjson").write_bytes((self.path / "frames.ndjson").read_bytes())
         data.index(later, self.meta)
         diff = data.compare(self.path, later)["conditions_changed"]
-        self.assertEqual(diff, {"forest_trial_sha256": [before["forest_trial_sha256"], capture.digest(archive)]})
+        self.assertEqual(diff, {"input_sha256": [before["input_sha256"], {archive.name: capture.digest(archive)}]})
+
+    def test_external_project_needs_neither_git_nor_a_shipping_recipe(self):
+        root = self.path.resolve()
+        before = capture.capture_inputs(root, {})
+        (root / "texture").write_bytes(b"one")
+        self.assertNotEqual(before["assets"], capture.capture_inputs(root, {})["assets"])
+        self.assertEqual(capture.revision(root), (None, None))
+        with self.assertRaises(ValueError):
+            capture.capture_inputs(root, {"inputs": ["../other"]})
+        for value in ['exe = "app"', 'args = ["--frames=2"]', 'inputs = "file"', 'args = [42]']:
+            path = root / "recipe.toml"
+            path.write_text(value, encoding="utf8")
+            with self.assertRaises(ValueError):
+                capture.recipe(path)
 
     def test_processor_samples_include_zero_and_exclude_warmup_and_retries(self):
         rows = [record(i) for i in (1, 2, 3)]

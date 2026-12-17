@@ -2,9 +2,8 @@
 
 import argparse
 from collections import Counter
-import hashlib
 import json
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import shutil
 import sys
 
@@ -126,83 +125,6 @@ def compare(baseline, candidate, output, channel=0, fraction=0.0, tick=None):
     return report["passed"]
 
 
-def bistro(output, reports):
-    # Reuse the existing Bistro format, byte length and digest checks.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bistro"))
-    from compare_runtime import load_capture
-
-    output.mkdir(parents=True, exist_ok=False)
-    manifest = dict(
-        version=1,
-        session="bistro",
-        world="bistro",
-        job="import",
-        build="source reports",
-        assets={},
-        settings={
-            "source": "Bistro capture reports",
-            "clock": "route ticks at 60 Hz; fixed views at tick zero",
-        },
-        requested_tick="0",
-        frames=[],
-        gaps=[],
-        files={},
-        outcome={"state": "recording"},
-    )
-    write(output / "manifest.json", manifest)
-    try:
-        for i, source in enumerate(reports):
-            r = json.loads(source.read_bytes())
-            saved = PureWindowsPath(r["captures"]["sdr"]["path"])
-            if (
-                saved.is_absolute()
-                and saved.name == "sdr.bin"
-                and (source.parent / "sdr.bin").is_file()
-            ):
-                # Relocated native runs keep their original absolute path. Read only
-                # the adjacent named plane and require its original size and digest.
-                r["captures"]["sdr"]["path"] = "sdr.bin"
-            data, meta = load_capture(source, r, "sdr")
-            identity = r["identity"]
-            view = identity["view"]
-            tick = identity.get("route_frame", 0)
-            role = f"frame_{i:06d}"
-            path = role + ".png"
-            Image.fromarray(data).save(output / path)
-            manifest["files"][role] = path
-            metadata = role + "-source.json"
-            write(
-                output / metadata,
-                {
-                    "identity": identity,
-                    "capture": meta,
-                    "report_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-                },
-            )
-            manifest["files"][role + "_source"] = metadata
-            manifest["frames"].append(
-                dict(
-                    frame=str(i),
-                    tick=str(tick),
-                    view=view,
-                    stage="sdr",
-                    extent=[meta["width"], meta["height"]],
-                    elapsed_ns=str(tick * 1_000_000_000 // 60),
-                    interpolation=None,
-                )
-            )
-        identity_hash = hashlib.sha256()
-        for source in reports:
-            identity_hash.update(hashlib.sha256(source.read_bytes()).digest())
-        manifest["session"] = "bistro-" + identity_hash.hexdigest()[:16]
-        manifest["outcome"] = {"state": "complete"}
-    except Exception as error:
-        manifest["outcome"] = {"state": "failed", "reason": str(error)}
-        raise
-    finally:
-        write(output / "manifest.json", manifest)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -212,13 +134,8 @@ def main():
     cmp.add_argument("--channel-tolerance", type=int, default=0)
     cmp.add_argument("--changed-fraction", type=float, default=0.0)
     cmp.add_argument("--tick", type=int)
-    imp = sub.add_parser("bistro")
-    imp.add_argument("output", type=Path)
-    imp.add_argument("reports", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.action == "bistro":
-        bistro(args.output, args.reports)
-    elif not compare(
+    if not compare(
         args.baseline,
         args.candidate,
         args.output,

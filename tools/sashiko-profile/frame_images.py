@@ -68,9 +68,7 @@ class Sheet:
         self.meta = m = data.read(folder)
         self.stats = s = data.read(folder, "summary.json")
         self.draw.rectangle((0, 0, 1919, 11), fill=TEAL)
-        preset = {"forest-flight": "広域森林・高速飛行", "valley-tour": "残響の谷・通常ツアー"}.get(
-            m["preset"], m["preset"][:28]
-        )
+        preset = m.get("label", m["preset"])[:28]
         vsync = {True: "ON", False: "OFF", None: "?"}[m["vsync"]]
         self.text(68, 56, "SASHIKO    /    FRAME PROFILE", 20, TEAL, True)
         self.text(

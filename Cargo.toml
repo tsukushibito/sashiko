@@ -32,6 +32,7 @@ members = [
 
     "tools/sashiko-asset-cook",
     "tools/sashiko-audio-studio",
+    "tools/sashiko-cli",
     "tools/sashiko-qa",
     "tools/sashiko-vegetation-studio",
     "tools/sashiko-world-review",

@@ -5,6 +5,8 @@
 [製品・開発用の検証設定](development.md#validation-settings)を参照してください。
 出力先の `sashiko-xxxxx` は[担当中の課題 ID](development.md#task-outputs)に置き換えます。
 
+`cargo sashiko list` でプロジェクトごとに使える操作を確認できます。[統合 CLI のガイド](projects.md)には素材作成、実行、QA、計測、ゲームのパッケージ化をまとめています。以下では個別の設定と直接起動する方法も紹介します。
+
 <a id="physics-lab"></a>
 
 ## Physics Lab で剛体を動かす

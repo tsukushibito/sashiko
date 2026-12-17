@@ -22,12 +22,15 @@ struct Cli {
 
 #[derive(Args)]
 struct Config {
-    /// Prepared game data. Defaults to SASHIKO_VALLEY_ASSETS.
+    /// Prepared game data. Defaults to SASHIKO_QA_ASSETS.
     #[arg(long, global = true)]
     assets: Option<PathBuf>,
-    /// Visual QA host. Defaults to the Valley binary beside the CLI.
+    /// Visual QA host. Defaults to SASHIKO_QA_EXE.
     #[arg(long, global = true)]
     exe: Option<PathBuf>,
+    /// Embedded content. Permit empty asset and shader directories.
+    #[arg(long, global = true)]
+    embedded: bool,
     #[arg(long,global=true,value_parser=["vulkan","d3d12"])]
     api: Option<String>,
     /// Create a fresh run directory here, or set --issue.
@@ -42,7 +45,7 @@ struct Config {
 struct ScenarioArgs {
     /// TOML file with game, route, checks, save intervals and ordered actions.
     #[arg(long)]
-    scenario: Option<PathBuf>,
+    scenario: PathBuf,
     /// Number of observed ticks after warm-up (default 60).
     #[arg(long)]
     frames: Option<u32>,
@@ -58,7 +61,7 @@ struct ScenarioArgs {
     /// Check all frames but retain just the explicit intervals.
     #[arg(long)]
     only: bool,
-    /// Existing inspector tape (play route only).
+    /// Existing inspector tape (scenario without actions).
     #[arg(long)]
     tape: Option<PathBuf>,
 }
@@ -79,15 +82,18 @@ fn parse<const N: usize, T: std::str::FromStr + Copy + Send + Sync + 'static>(
 enum Command {
     /// Inspect prerequisites, executable and asset hashes.
     Doctor {
-        /// Validate this host's scenario instead of the Valley defaults.
+        /// TOML scenario describing this host and route.
         #[arg(long)]
-        scenario: Option<PathBuf>,
+        scenario: PathBuf,
     },
     /// Show available checks and planes, or query a live host's capabilities with --session.
     List,
-    /// Check a short Valley walk in one session. Keep metrics and small previews only.
-    Quick,
-    /// Run a TOML scenario, an input tape, or a selected --save interval.
+    /// Run a short checkpoint plan. Keep metrics and small previews only.
+    Quick {
+        #[arg(long)]
+        scenario: PathBuf,
+    },
+    /// Run a TOML scenario, optionally supplying a tape or --save intervals.
     Run(ScenarioArgs),
     /// Start a paused session after warm-up and the first frame.
     Open(ScenarioArgs),
@@ -264,7 +270,7 @@ fn perform(cli: Cli) -> Result<Value> {
     if cli.session.is_some()
         && matches!(
             cli.command,
-            Quick
+            Quick { .. }
                 | Run(_)
                 | Open(_)
                 | Replay { .. }
@@ -285,8 +291,8 @@ fn perform(cli: Cli) -> Result<Value> {
     let request = match cli.command {
         List if cli.session.is_some() => Request::Capabilities,
         List => return Ok(launch::list()),
-        Doctor { scenario } => return launch::doctor(c, scenario.as_deref()),
-        Quick => return launch::quick(c),
+        Doctor { scenario } => return launch::doctor(c, &scenario),
+        Quick { scenario } => return launch::quick(c, &scenario),
         Run(a) => return launch::start(c, a, false),
         Open(a) => return launch::start(c, a, true),
         Replay {

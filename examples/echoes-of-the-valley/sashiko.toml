@@ -1,0 +1,40 @@
+version = 1
+name = "echoes-of-the-valley"
+
+[cook]
+script = "pipeline/prepare.py"
+result = "game"
+
+[run]
+features = ["desktop"]
+args = ["--assets", "{assets}"]
+
+[inspect]
+features = ["qa"]
+args = ["--inspect-stdio"]
+
+[qa]
+features = ["visual-qa"]
+default = "play"
+quick = "qa/quick.toml"
+tape = "qa/tape.toml"
+
+[qa.scenarios]
+play = "qa/play.toml"
+step = "qa/step.toml"
+
+[profile]
+memory = "memory-profiling"
+
+[profile.modes]
+baseline = ["capture"]
+frame = ["capture", "frame-profiling"]
+tracy = ["capture", "frame-profiling", "tracy"]
+
+[profile.presets]
+valley-tour = "profile/valley-tour.toml"
+forest-flight = "profile/forest-flight.toml"
+
+[package]
+script = "pipeline/package.py"
+result = "echoes-of-the-valley-win64.zip"

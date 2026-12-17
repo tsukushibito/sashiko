@@ -6,15 +6,28 @@ Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガ�
 
 短編アクション **[残響の谷](docs/guides/examples.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
 
+## プロジェクトを見つける
+
+```sh
+cargo sashiko list
+cargo sashiko --project examples/echoes-of-the-valley doctor --json
+cargo sashiko --project examples/echoes-of-the-valley profile list --json
+cargo xtask list
+```
+
+[ゲーム制作の入口](docs/guides/projects.md)は `cargo sashiko` です。プロジェクト内なら `--project` を省略できます。エンジンの検査や生成には [`cargo xtask`](docs/guides/development.md#repository-tasks) を使います。配布版の作り方と初版の対象範囲は [Sashiko SDK の設計](docs/design/sdk.md)を参照してください。
+
 ## ワークスペースの構成
 
-| 配置 | 役割 | パッケージ |
-|---|---|---|
-| crates/ | ゲーム制作 API、描画、アセット、照明ベイク | sashiko、sashiko-renderer、sashiko-renderer-core、sashiko-asset、sashiko-lighting、sashiko-lightmap-bake |
-| tools/ | アセット制作 CLI | sashiko-asset-cook |
-| examples/ | [積み箱、ドミノ、一斉落下を操作する物理デモ](docs/guides/examples.md#physics-lab) | physics-lab |
-| examples/ | Bistro・Sponza・Namaqualand のシーンビューワー | renderer-scenes |
-| examples/ | 残響の谷のゲーム本体、素材取得表と操作説明 | echoes-of-the-valley |
+| 配置 | 役割 |
+|---|---|
+| `crates/` | ゲーム向け API、ランタイム、描画・物理・音声・素材・計測・検証のライブラリ |
+| `tools/` | プロジェクト CLI、素材制作、QA、プロファイル、エディタと各スタジオ |
+| `examples/` | ゲームとサンプル、その素材・シナリオ・起動手順 |
+| `hosts/` | Web と WinForms のホスト統合 |
+| [`verification/`](verification/README.md) | 外部からの受入試験、ベンチマーク、独立した参照計算 |
+| `xtask/` と `ci/` | リポジトリの開発作業と CI の制御 |
+| `compat/` | ワークスペースの依存差し替え |
 
 ## ゲームを作る
 

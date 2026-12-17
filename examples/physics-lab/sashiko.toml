@@ -1,0 +1,5 @@
+version = 1
+name = "physics-lab"
+
+[run]
+features = ["desktop"]

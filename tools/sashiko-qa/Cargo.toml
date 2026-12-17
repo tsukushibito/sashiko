@@ -13,11 +13,12 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
 sashiko-qa = { version = "0.1.0", path = "../../crates/sashiko-qa" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security_Authorization", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security_Authorization", "Win32_Security_Cryptography"] }
 
 [lints]
 workspace = true

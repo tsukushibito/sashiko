@@ -1,0 +1,6 @@
+version = 1
+name = "sashiko-jobs-web-example"
+
+[package]
+script = "build.py"
+args = ["--out"]

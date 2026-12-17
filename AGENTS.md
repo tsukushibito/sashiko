@@ -70,7 +70,10 @@ Apply the relevant sections for each affected area, including during review.
 - Only workers on the same issue share the main checkout's temporary
   `task-runs/<beads-id>/`. Never depend on another issue's outputs, including
   a parent's. Recreate inputs from pinned sources and recipes on a cache miss.
-  Use `tools/` for reusable scripts and `.tools/` for third-party installs.
+  Use [`cargo sashiko`](docs/guides/projects.md) for project operations and
+  [`cargo xtask`](docs/guides/development.md#repository-tasks) for checkout tasks.
+  Keep production tools in `tools/`, project recipes with their examples,
+  cross-crate acceptance in `verification/` and third-party installs in `.tools/`.
 - Reuse the checkout's Cargo `target/`. Isolate builds only when required
   under `target/isolated/<beads-id>/` in the main checkout or in the task's
   own worktree. Release large intermediates after their last use.

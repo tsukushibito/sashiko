@@ -7,6 +7,7 @@
 # 現在の設計
 
 - [Sashiko ゲームエンジン設計](design/game-engine.md)
+- [Sashiko SDK の配布設計](design/sdk.md)
 - [処理ごとのメモリ規約と容量管理](design/memory.md)
 - [Sashiko 独自の 3D 物理エンジンの設計方針](design/physics.md)
 - [Sashiko UI の設計と制作ツールへの適用](design/gui-framework.md)
@@ -55,6 +56,7 @@
   - [Vulkan・D3D12 の実行と表示](verification/backends.md)
   - [Bistro の統合受入と性能](verification/bistro.md)
 - [Examplesの実行と選び方](guides/examples.md)
+- [ゲームプロジェクトと CLI](guides/projects.md)
 - [開発・ビルド・試験](guides/development.md)
 - [画素から描画品質を調べる](guides/visual-qa.md)
 - [開発ツール](guides/tooling.md)

@@ -1,4 +1,5 @@
 [alias]
+sashiko = "run --quiet --locked -p sashiko-cli --"
 xtask = "run --quiet --locked -p xtask --"
 
 [env]

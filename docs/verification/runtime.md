@@ -4,6 +4,47 @@
 [CPU の調査環境](#cpu-stack-profiling)には、収集にかかる時間や計測が結果に及ぼす影響も記録した。
 Survivor を使った測定はサンプル撤去前の記録。
 
+<a id="project-tools"></a>
+
+## プロジェクトの発見・素材変換・実機操作
+
+`sashiko-k29c` の統合確認。基準は `218cf96a`、移行後は `7ecd6350` にプロジェクト設定と統合 CLI を加えた作業ツリー。Windows x64、Rust 1.99.0 MSVC、Python 3.11.9、GeForce RTX 3060、ドライバー 32.0.16.1088 を使用した。手順は[ゲームプロジェクトと CLI](../guides/projects.md)。配布 SDK を独立環境へインストールする受入は今後の作業。
+
+- `cargo sashiko list --json` でサンプル 6 件を検出。谷の `src/` からの自動選択と、別プロジェクトへの明示指定を確認した。`inspector-door` の通常実行で 69 tick 後に地下室の鍵を所持。`inspect --json` は初期停止状態を返し、同じ標準入出力接続で `hello`、`step` を送ると 2 tick へ進んだ。
+- 音声デモを `cook` して `audio/tone.json` を確認。Animation Lab の `package` は Windows 用の ZIP（34,431,961 B）を作成し、ステージングした実行形式による `--check` と内容検査に合格した。
+- 日本語と空白を含む作業ディレクトリに、独立した `[workspace]` を持つ小さな Cargo プロジェクトを作成。`GIT_CEILING_DIRECTORIES` を親に設定し、Git がルートを検出しないことを確認した。`CARGO_NET_OFFLINE=true` で、テキスト 1 件と `package.json` を出力する 1 ステップのグラフを使用。`cook` の実行ステップ数は初回 1、同じ入力で 0、内容変更後 1。`run` から初回のデータを、`package` が作ったディレクトリの実行形式から変更後のデータを読み出せた。ツールのビルドには Sashiko のチェックアウトを使用した。
+
+### 描画品質の移行確認
+
+同じ固定入力から谷をオフラインで再作成。1,235 ファイルのうち `CREDITS.txt` の素材への参照先 1 行だけが変化した。比較には同一の変更前素材を使用し、新規作成した一式は別途 Vulkan で検査した。
+
+| 確認 | 結果 |
+|---|---|
+| D3D12、`qa quick`、640×360 | 前後とも 100 枚検査、失敗 0、未観察 0。16・36・56・76・100 枚目の PNG が完全一致。LOD 変化は 80 枚、最大は 59 枚目の 901 画素。前進 1.892 m、戻りのずれ 0.062 m |
+| 確認候補 | 両方とも `REVIEW`。`reprojection_depth` 14 件と `reprojected_color_change` 5 件の記録がバイト単位で一致。16 枚目の画素 (12, 121) は `terrain/1/3` |
+| `qa replay --from 36 --frames 2` と `qa compare` | 実行形式は異なり、操作・経路・API・素材・シェーダーが一致。比較 2 枚、スキップ 0、色・保存面・配置・状態の差 0、比較判定 `PASS`。36 枚目のプレビューを `qa diff` でも許容差 0 で照合 |
+| Vulkan、`qa run step` | 検査 10 枚、保存 7 枚、欠落 0、`PASS`。カメラ切り替え直後の 4 枚目の (350, 275) は `no_history`、重み 0 |
+
+PowerShell 7 から `cargo sashiko qa open step`（プロジェクトと出力を明示）で D3D12 のセッションを開いた。別々の呼び出しで `list`、`status`、`objects`、`preview`、`pick`、`step`、`capture`、`close` を実行した。日本語と空白を含む出力先でもプロセス終了を待たずに次の操作に進み、`close` と `broker.json` はともに `PASS`、5 枚検査、4 枚保存、欠落 0 枚だった。
+
+`quick` 自体の経過時間は変更前 26.46 秒、変更後 31.06 秒。単発の統合確認であり、ビルドとの競合や実機負荷を統制した速度比較は行っていない。再生区間だけの一致を全 100 枚の生データの同一性や、候補の解消と解釈しない。
+
+### フレーム計測の移行確認
+
+`profile run NAME --api API --frames 240 --warmup 60` を CPU 設定 `system`、VSync 有効、1920×1080 で各 1 走行。`valley-tour` は D3D12、`forest-flight` は Vulkan。森林の追加入力は 102,400 本、5,461 ページで、`forest-trial.sfr` の SHA-256 は `ebe9b34ddcad7b8de91d384191e6842002093885fb3f0787939a0ceacdb649ca`。異なる API と経路の性能を比較する試験ではない。
+
+| 経路・モード | 集計 | 提示間隔 p95 (ms) | GPU 対応数 |
+|---|---:|---:|---:|
+| 谷、baseline | 180 | 37.29 | 計測なし |
+| 谷、frame | 180 | 37.93 | 180 |
+| 森林、frame | 180 | 24.10 | 180 |
+| 谷、frame とメモリ | 180 | 33.12 | 180 |
+| 谷、Tracy 0.14.1 | 180 | 39.48 | 180 |
+
+`summary`、`slow`、`frame`、`timeline`、`overview`、`breakdown` と `compare` を確認。谷で最長の 145 枚目は提示間隔 49.58 ms、GPU 12.26 ms。元の FrameReport を `profile index` で取り込み直しても対応数と p95 が一致した。谷の baseline と frame の条件差はモードのみ。森林飛行との比較では経路・API・ゲーム引数・追加ファイルを区別できた。Tracy で 120 枚目の `zones` と `callers RUN valley.draw` を検索できた。
+
+谷の移動を含む計測では Rust 確保 64 回、解放 18 回を記録した。別に両 API で `--small --frames 720 --memory-start 480 --check-camp --mute` を実行。固定キャンプの最後の 240 枚は Rust と VMA のヒープ操作、ネイティブの生成・破棄、メモリと記述子の確保・解放がすべて 0 回。リセットは D3D12 960 回、Vulkan 1,200 回。移動中や終了処理はこの定常区間に含めていない。
+
 <a id="visual-qa"></a>
 
 ## 「残響の谷」の画素と時間履歴の検査

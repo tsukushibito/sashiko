@@ -8,7 +8,7 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
+import tomllib
 import time
 import uuid
 import zipfile
@@ -19,10 +19,8 @@ TOOLS = MAIN / ".tools" / "tracy-0.14.1"
 ARCHIVE = "windows-0.14.1.zip"
 DIGEST = "f7499d74914aa3ba94a2c1ce72f36477d7b61d9d0f7c9790e05274c258c97fb5"
 EXES = ("tracy-capture.exe", "tracy-csvexport.exe")
-FEATURE = {"baseline": "capture", "frame": "capture,frame-profiling", "tracy": "capture,frame-profiling,tracy"}
+MODES = ("baseline", "frame", "tracy")
 
-
-sys.path.insert(0, str(ROOT / "tools"))
 from cpu_profile.identity import sha256 as digest
 
 
@@ -82,31 +80,72 @@ def hardware():
         return []
 
 
-def forest_hash(assets):
-    # This fixture is generated separately and is not shipped with the game.
-    if not assets:
-        return None
-    path = assets / "forest-trial.sfr"
-    if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(assets.resolve()):
-        return None
-    return digest(path)
+def recipe(path):
+    plan = tomllib.loads(path.read_text(encoding="utf8")) if path else {}
+    unknown = plan.keys() - {"args", "assets", "inputs", "label"}
+    if unknown:
+        raise ValueError(f"Unknown profile fields: {sorted(unknown)}")
+    if plan.get("assets", "tree") not in ("tree", "package") or not isinstance(plan.get("label", ""), str):
+        raise ValueError("Expected assets = tree or package and a text label")
+    for key in ("args", "inputs"):
+        items = plan.get(key, [])
+        if not isinstance(items, list) or not all(isinstance(s, str) and s and "\0" not in s for s in items):
+            raise ValueError(f"Expected a list of non-empty strings for {key}")
+    # Only game-specific switches belong here. Keep collector controls, paths,
+    # backend, sampling window and CPU policy bound to the recorded command.
+    reserved = {"--", "--assets", "--user", "--frames", "--frame-thread", "--cpu-times",
+                "--profile-warmup", "--vulkan", "--no-vsync", "--frame-profile", "--frame-intervals",
+                "--profile-stall-at", "--memory-start"}
+    if any(arg.partition("=")[0] in reserved for arg in plan.get("args", [])):
+        raise ValueError("The profile recipe may not override capture controls")
+    return plan
 
 
-def capture_inputs(assets, preset):
-    if not (assets / "package.json").is_file():
-        raise ValueError("Missing game/package.json. Run examples/echoes-of-the-valley/pipeline/prepare.py first")
-    trial = None
-    if preset == "forest-flight":
-        trial = forest_hash(assets)
-        if not trial:
-            raise ValueError(
-                "Missing forest-trial.sfr. Run cargo run --locked --release -p echoes-of-the-valley "
-                f'--features review-cli --bin valley-forest -- "{assets}"'
-            )
-    return dict(assets=assets_hash(assets), forest_trial_sha256=trial)
+def source_file(assets, name):
+    path = Path(name)
+    if path.anchor or ".." in path.parts:
+        raise ValueError(f"Expected a relative input within assets: {name}")
+    source = (assets / path).resolve()
+    if not source.is_relative_to(assets) or not source.is_file() or not source.stat().st_size:
+        raise ValueError(f"Missing or invalid profile input under {assets}: {name}")
+    return source
 
 
-def doctor(assets):
+def capture_inputs(assets, plan):
+    assets = assets.resolve()
+    if not assets.is_dir():
+        raise ValueError(f"Missing asset directory: {assets}")
+    extras = {name: digest(source_file(assets, name)) for name in plan.get("inputs", [])}
+    if plan.get("assets") == "package":
+        source_file(assets, "package.json")
+        identity = assets_hash(assets)
+    else:
+        identity = tree_hash(assets)
+    return dict(assets=identity, input_sha256=extras, game_args=plan.get("args", []))
+
+
+def tree_hash(assets):
+    result = hashlib.sha256()
+    for path in sorted(assets.rglob("*")):
+        if path.is_symlink() or not path.resolve().is_relative_to(assets):
+            raise ValueError(f"Unexpected asset link: {path}")
+        if not path.is_dir():
+            result.update(path.relative_to(assets).as_posix().encode() + b"\0")
+            result.update(bytes.fromhex(digest(path)))
+    return result.hexdigest()
+
+
+def revision(cwd):
+    try:
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=cwd, stderr=subprocess.DEVNULL, text=True).strip()
+        return git("rev-parse", "HEAD"), bool(git("status", "--porcelain"))
+    except (OSError, subprocess.CalledProcessError):
+        return None, None
+
+
+def doctor(assets, preset=None):
+    plan = recipe(preset)
     try:
         verify_tools()
         tracy = "verified 0.14.1"
@@ -119,10 +158,10 @@ def doctor(assets):
         "png": importlib.util.find_spec("PIL") is not None,
         "adapters": hardware(),
         "tracy": tracy,
-        "assets": str(assets) if assets and (assets / "package.json").is_file() else None,
-        "forest_trial_sha256": forest_hash(assets),
-        "presets": ["valley-tour", "forest-flight"],
-        "modes": list(FEATURE),
+        "assets": str(assets) if assets and assets.is_dir() else None,
+        "preset": preset.stem if preset else None,
+        "inputs": capture_inputs(assets, plan) if assets else None,
+        "modes": list(MODES),
         "calibration": "probed on the selected runtime during run",
         "admin_required": False,
     }
@@ -144,36 +183,7 @@ def assets_hash(folder):
     return identity.hexdigest()
 
 
-def build(mode, target, memory):
-    target.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        "cargo",
-        "build",
-        "--locked",
-        "--release",
-        "-p",
-        "echoes-of-the-valley",
-        "--bin",
-        "echoes-of-the-valley",
-        "--features",
-        FEATURE[mode] + (",memory-profiling" if memory else ""),
-        "--message-format=json",
-    ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, cwd=ROOT, check=True)
-    paths = [
-        item["executable"]
-        for item in map(json.loads, result.stdout.splitlines())
-        if item.get("executable") and item["target"]["name"] == "echoes-of-the-valley"
-    ]
-    (source,) = paths
-    exe = target / (mode + ".exe")
-    shutil.copyfile(source, exe)
-    if digest(source) != digest(exe):
-        raise RuntimeError("Cargo executable changed while copying")
-    return exe
-
-
-def trace(command, folder, policy, frames, timeout):
+def trace(command, folder, policy, frames, timeout, cwd):
     from tracy import controller
     from tracy.zone_analysis import Workspace, _analyze
 
@@ -188,7 +198,7 @@ def trace(command, folder, policy, frames, timeout):
             "capture": controller.file_identity(capture),
             "csvexport": controller.file_identity(export),
         },
-        cwd=str(ROOT),
+        cwd=str(cwd),
         output=str(native),
         mode="connected",
         timeout_seconds=timeout,
@@ -255,7 +265,7 @@ def launch(args):
     if os.name != "nt":
         raise ValueError("Live capture requires a Windows desktop with a physical GPU")
     if not args.assets:
-        raise ValueError("Specify --assets or SASHIKO_VALLEY_ASSETS (prepared game directory)")
+        raise ValueError("Specify --assets or SASHIKO_PROFILE_ASSETS (prepared game directory)")
     if not 0 <= args.warmup < args.frames <= 36000 or not 1 <= args.repeat <= 100:
         raise ValueError("Require 0 <= warmup < frames <= 36000 and 1..100 repeats")
     if not 0 < args.timeout <= 3600:
@@ -265,7 +275,12 @@ def launch(args):
     if args.memory and (args.warmup == 0 or args.mode == "tracy"):
         raise ValueError("Use a separate memory run with positive warmup")
     assets = args.assets.resolve()
-    inputs = capture_inputs(assets, args.preset)
+    selected = recipe(args.recipe)
+    inputs = capture_inputs(assets, selected)
+    cwd = args.cwd.resolve(strict=True)
+    source = args.exe.resolve(strict=True)
+    if not source.is_file() or not cwd.is_dir():
+        raise ValueError("Expected --exe FILE and --cwd DIRECTORY")
     folder = args.output
     if folder is None:
         if not args.issue or Path(args.issue).name != args.issue or not args.issue.startswith("sashiko-"):
@@ -274,16 +289,26 @@ def launch(args):
             MAIN / "task-runs" / args.issue / (time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6])
         )
     folder = folder.resolve()
+    if folder.is_relative_to(assets):
+        raise ValueError("Keep profiles outside the game assets")
     folder.mkdir(parents=True, exist_ok=False)
     process_policy, thread_policy = cpu_policies(args.cpu)
     policy = plan(process_policy)
     if args.mode == "tracy":
         verify_tools()
-    exe = args.exe.resolve() if args.exe else build(args.mode, folder / "build", args.memory)
-    git = lambda *cmd: subprocess.check_output(["git", *cmd], cwd=ROOT, text=True).strip()
+    exe = source
+    if args.snapshot:
+        # Keep a stable executable across repeat runs even if Cargo rebuilds the target.
+        (folder / "build").mkdir()
+        exe = folder / "build" / (args.mode + ".exe")
+        shutil.copyfile(source, exe)
+        if digest(source) != digest(exe):
+            raise RuntimeError("Cargo executable changed while copying")
+    commit, dirty = revision(cwd)
     meta = dict(
         schema=1,
         preset=args.preset,
+        label=selected.get("label", args.preset),
         api=args.api,
         mode=args.mode,
         frames=args.frames,
@@ -295,9 +320,9 @@ def launch(args):
         command_binary=str(exe),
         exe_sha256=digest(exe),
         adapters=hardware(),
-        commit=git("rev-parse", "HEAD"),
-        dirty=bool(git("status", "--porcelain")),
-        build="provided" if args.exe else FEATURE[args.mode],
+        commit=commit,
+        dirty=dirty,
+        build=args.build,
         stall_at=args.stall_at,
         memory=args.memory,
         os=platform.platform(),
@@ -313,10 +338,7 @@ def launch(args):
             str(assets),
             "--user",
             str(run / "player"),
-            "--tour",
-            "--stride",
-            "1",
-            "--mute",
+            *inputs["game_args"],
             "--frames",
             str(args.frames),
             "--frame-thread",
@@ -328,8 +350,6 @@ def launch(args):
         ]
         if args.api == "vulkan":
             command.append("--vulkan")
-        if args.preset == "forest-flight":
-            command += ["--world", "forest"]
         if args.no_vsync:
             command.append("--no-vsync")
         if args.mode != "baseline":
@@ -344,7 +364,7 @@ def launch(args):
         if digest(exe) != meta["exe_sha256"]:
             raise ValueError("Executable changed between runs")
         if args.mode == "tracy":
-            meta["applied"] = trace(command, run, policy, args.frames, args.timeout)
+            meta["applied"] = trace(command, run, policy, args.frames, args.timeout, cwd)
         else:
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -352,7 +372,7 @@ def launch(args):
             with (run / "game.log").open("wb") as log:
                 child = subprocess.Popen(
                     command,
-                    cwd=ROOT,
+                    cwd=cwd,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     startupinfo=startup,

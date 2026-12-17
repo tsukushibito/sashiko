@@ -24,8 +24,8 @@ pub struct Scenario {
 impl Default for Scenario {
     fn default() -> Self {
         Self {
-            game: "valley".into(),
-            route: "play".into(),
+            game: String::new(),
+            route: String::new(),
             extent: [1920, 1080],
             warmup: 0,
             frames: 60,
@@ -264,7 +264,12 @@ mod tests {
 
     #[test]
     fn actions_are_ordered_exclusive_and_replayable() {
-        let mut s = Scenario::default();
+        assert!(Scenario::default().validate().is_err());
+        let mut s = Scenario {
+            game: "test".into(),
+            route: "walk".into(),
+            ..Default::default()
+        };
         s.actions.push(Action::Input {
             tick: 2,
             command: json!({"op":"input.key","key":"W","down":true}),
