@@ -40,9 +40,9 @@ bd version
 bd show sashiko-xxxxx
 bd update sashiko-xxxxx --claim
 bd update sashiko-xxxxx --append-notes "判断の根拠、確認結果、残る制約"
-python -B tools/task_outputs.py sashiko-xxxxx
+cargo xtask task outputs sashiko-xxxxx
 bd close sashiko-xxxxx --reason "完了した範囲と確認結果"
-python -B tools/task_outputs.py sashiko-xxxxx --apply
+cargo xtask task outputs sashiko-xxxxx --apply
 ```
 
 `sashiko-xxxxx` は実際に作成された課題 ID に置き換えてください。

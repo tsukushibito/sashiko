@@ -1,3 +1,6 @@
+[alias]
+xtask = "run --quiet --locked -p xtask --"
+
 [env]
 # Keep benchmark data in the workspace even when Cargo metadata is unavailable.
 # An existing CRITERION_HOME environment variable takes precedence.

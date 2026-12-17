@@ -41,7 +41,7 @@
 
 ### 描画経路
 
-[混在する材質とマスク](../../crates/sashiko-renderer/tests/pbr_gpu.rs)、[物体のモーション](../../crates/sashiko-renderer/tests/camera_exposure.rs)、[仮想影のページ要求](../../crates/sashiko-renderer/tests/virtual_shadow.rs)の実機試験を Vulkan と D3D12 の両方で実行した。下のコマンドと、`development-validation` を外したコマンドで各 6 件が成功した。SPIR-V と DXIL は再生成した内容と照合し、同梱の WGSL は 208 モジュールを検証した。森林機能と WebGPU を有効にして `sashiko` を `wasm32-unknown-unknown` 向けにビルド検査した。Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでは、[WebGPU ランタイムの回帰試験](../../tools/run_webgpu_tests.py)を検証有効・無効で実行し、それぞれ 4 件が成功した。ブラウザーでは谷の映像と性能は測っていない。
+[混在する材質とマスク](../../crates/sashiko-renderer/tests/pbr_gpu.rs)、[物体のモーション](../../crates/sashiko-renderer/tests/camera_exposure.rs)、[仮想影のページ要求](../../crates/sashiko-renderer/tests/virtual_shadow.rs)の実機試験を Vulkan と D3D12 の両方で実行した。下のコマンドと、`development-validation` を外したコマンドで各 6 件が成功した。SPIR-V と DXIL は再生成した内容と照合し、同梱の WGSL は 208 モジュールを検証した。森林機能と WebGPU を有効にして `sashiko` を `wasm32-unknown-unknown` 向けにビルド検査した。Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでは、[WebGPU ランタイムの回帰試験](../../xtask/verify/webgpu.py)を検証有効・無効で実行し、それぞれ 4 件が成功した。ブラウザーでは谷の映像と性能は測っていない。
 
 ```powershell
 cargo test --offline --locked --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,development-validation --test pbr_gpu --test virtual_shadow --test camera_exposure -- --ignored --test-threads=1 mixed_materials virtual_page_requests object_motion

@@ -58,7 +58,7 @@ Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、
 
 `Pose3` は平行移動と回転を持つ。点には回転と平行移動、方向には回転を適用する。`add_box` はワールド座標の `Pose3` と剛体のローカル軸に沿った半サイズを取り、`pose` は現在のワールド姿勢を返す。箱の掃引・候補判定・重なり問い合わせは、ワールド軸に沿った `Aabb3` を受け取る。`Aabb3::from_center_half_extents` は中心と各軸の半サイズを受け取り、各成分は有限、半サイズはゼロ以上とする。数学層の `contains` と `overlaps` は境界を含む。
 
-ゲームから Rapier、Parry、glam、nalgebra への直接依存を禁止する。CI は workspace の `examples/` 配下のクレートと、`sashiko` に直接依存するクレートの Cargo マニフェストを検査する。別名・任意 feature・ターゲット別・開発用・ビルド用の依存も対象とする。外部のゲーム workspace でも、そのルートから [依存チェッカー](../../tools/check_game_dependencies.py) を実行できる。
+ゲームから Rapier、Parry、glam、nalgebra への直接依存を禁止する。CI は workspace の `examples/` 配下のクレートと、`sashiko` に直接依存するクレートの Cargo マニフェストを検査する。別名・任意 feature・ターゲット別・開発用・ビルド用の依存も対象とする。外部のゲーム workspace でも、そのルートから [依存チェッカー](../../xtask/check_dependencies.py) を実行できる。
 
 `PhysicsWorld::prepare` に固定刻み、重力、決定性、容量を渡す。`add_box` と `step` は `Result` を返す。`Capacity` のときは [準備容量を増やし、失敗した操作だけを再試行する](physics.md#memory)。`set_pose` と `set_translation` は即時配置、`move_platform` は次の tick に床の速度を接触へ反映する。編集後は `synchronize` で、時間を進めずに索引を更新できる。掃引・レイの命中距離は指定した変位に対する割合で、点と法線はワールド座標で返す。
 

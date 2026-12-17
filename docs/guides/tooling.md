@@ -389,12 +389,12 @@ advisoryの個別除外はない。設定の意味は[公式ライセンス設�
 ## SPIR-Vの検証
 
 Vulkan SDK **1.4.341.1**の`glslc`と`spirv-val`を使う。
-シェーダーの生成・変換後に、[検証スクリプト](../../scripts/validate-spirv.ps1)へ
+シェーダーの生成・変換後に、[検証スクリプト](../../xtask/shaders/validate-spirv.ps1)へ
 検証対象のファイルを明示して渡す。
 
 ```powershell
 & C:/VulkanSDK/1.4.341.1/Bin/glslc.exe --target-env=vulkan1.3 --target-spv=spv1.3 -fshader-stage=compute example.comp -o target/example.spv
-& ./scripts/validate-spirv.ps1 -Path target/example.spv -Validator C:/VulkanSDK/1.4.341.1/Bin/spirv-val.exe
+& ./xtask/shaders/validate-spirv.ps1 -Path target/example.spv -Validator C:/VulkanSDK/1.4.341.1/Bin/spirv-val.exe
 ```
 
 複数ファイルには`-Path @('target/a.spv', 'target/b.spv')`を指定する。
@@ -1207,16 +1207,16 @@ captureは実体解決後もreport directory内にあることを要求する。
 Device・単一DIRECT queue・buffer Graph実行もこのprivate生成型を使う。
 COM参照やnative handleを公開runtime／Graph APIへ露出させない。
 
-[生成tool](../../tools/d3d12-bindings/Cargo.toml)は独立したCargo workspaceとlockfileを持ち、
+[生成tool](../../xtask/d3d12-bindings/Cargo.toml)は独立したCargo workspaceとlockfileを持ち、
 `windows-bindgen`、`windows-default`、間接依存の`windows-metadata`を0.100.0へ固定する。
 runtimeの`windows-core`も0.100.0。各crateのMSRVは1.95で、リポジトリのRust 1.99.0を使う。
 入力は固定`windows-default`の`Windows.Win32.winmd`、
-API一覧は[filters.txt](../../tools/d3d12-bindings/filters.txt)を正とする。
+API一覧は[filters.txt](../../xtask/d3d12-bindings/filters.txt)を正とする。
 固定crateのchecksumは二つのlockfileに保存し、生成コードのMIT／Apache-2.0ライセンスをtoolディレクトリへ同梱する。
 
 ```powershell
-& ./scripts/regenerate-d3d12-bindings.ps1
-& ./scripts/regenerate-d3d12-bindings.ps1 -Verify
+& ./xtask/d3d12-bindings/regenerate.ps1
+& ./xtask/d3d12-bindings/regenerate.ps1 -Verify
 ```
 
 `-Verify`は一時ファイルへ再生成し、固定Rustのrustfmt適用後に全byteのSHA-256一致を確認する。
@@ -1228,8 +1228,8 @@ filtersへ明示し、再生成・compile・検証を繰り返す。
 通常workspaceとは別に、生成toolの依存も監査する。
 
 ```powershell
-& ./.tools/cargo-deny/bin/cargo-deny.exe --locked --manifest-path tools/d3d12-bindings/Cargo.toml --config deny.toml check
-cargo fmt --manifest-path tools/d3d12-bindings/Cargo.toml -- --check
+& ./.tools/cargo-deny/bin/cargo-deny.exe --locked --manifest-path xtask/d3d12-bindings/Cargo.toml --config deny.toml check
+cargo fmt --manifest-path xtask/d3d12-bindings/Cargo.toml -- --check
 ```
 
 `windows-link` 0.100.0と既存Vulkanの依存が使う0.2は、各crateの要求版が異なるため併存する。
@@ -1263,7 +1263,7 @@ shader modelは6.0、entry pointは`main`、HLSLは2021、最適化は`-O3`、de
 GLSLの入力hashだけはGitの改行設定に依存しないUTF-8／LFへ正規化し、binaryは全byteを比較する。
 HLSL・reflection・manifestの改行は管理下の`.gitattributes`でLFへ固定し、reflectionの行末空白は除く。
 
-[固定ABIの契約](../../crates/sashiko-renderer-core/canvas-shaders/dxil-contracts.json)には次を記録する。
+[固定ABIの契約](../../crates/sashiko-renderer-core/tests/fixtures/shaders/dxil-contracts.json)には次を記録する。
 
 - Computeは8×8×1で、RGBA8 sourceは`u0`、destinationは`u1`、modeのu32は`b0`のoffset 0、4 byte。
   読み取り専用のstorage imageも既定変換ではUAVになるため、D3D12側はRGBA8 typed UAV load/store能力を照会する。

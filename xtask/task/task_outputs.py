@@ -12,7 +12,7 @@ import sys
 
 
 def main_checkout():
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     common = Path(subprocess.check_output(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=root, text=True, encoding="utf-8",

@@ -20,7 +20,7 @@ description: clock.sleep が使えない環境でのみ、Sashiko の CI・ベ�
    $main = Split-Path -Parent (git rev-parse --path-format=absolute --git-common-dir)
    $issue = '<Beads ID>'
    $run = "build/tasks/$issue/bake-run"
-   python tools/jobs/thread_completion.py run $run -- python "$main/task-runs/$issue/bake.py"
+   python xtask/task/thread_completion.py run $run -- python "$main/task-runs/$issue/bake.py"
    ```
 
    `exec_command` の短い `yield_time_ms` を使い、ラッパーをバックグラウンドセッションで継続させる。起動時の表示または `job.json` から通知先UUIDを取る。作業ディレクトリと引数はそのまま子に渡る。ジョブ自身の成果物は元の出力先、標準出力と標準エラーは実行記録の `job.log` に入る。
@@ -28,7 +28,7 @@ description: clock.sleep が使えない環境でのみ、Sashiko の CI・ベ�
 2. ジョブとは別のコマンドセッションで、同じ実行ディレクトリに通知を**一度**登録する。ジョブが先に終了した場合も同じ操作でよい。
 
    ```powershell
-   python tools/jobs/thread_completion.py notify --thread '<起動時のUUID>' 'build/tasks/<Beads ID>/bake-run'
+   python xtask/task/thread_completion.py notify --thread '<起動時のUUID>' 'build/tasks/<Beads ID>/bake-run'
    ```
 
    このコマンドも短い `yield_time_ms` で開始する。通知プロセスがジョブの終了を待つので、登録後はユーザーに実行場所を伝えてターンを終えられる。Windowsの制限されたアカウントからユーザーのApp Serverソケットやプロセスにアクセスできない場合は、**通知コマンドだけ**を対象に必要な権限を取得する。ジョブに通知用の権限を付与しない。
@@ -40,7 +40,7 @@ description: clock.sleep が使えない環境でのみ、Sashiko の CI・ベ�
 push または手動起動に対応するリポジトリ・workflow・コミット・run ID を確認する。既に完了していれば結論をその場で確認する。実行中なら、手順1の子コマンドに既存 run の監視を指定する。
 
 ```powershell
-python tools/jobs/thread_completion.py run 'build/tasks/<Beads ID>/ci-<run ID>' -- gh run watch '<run ID>' --repo tsukushibito/sashiko --exit-status --interval 30
+python xtask/task/thread_completion.py run 'build/tasks/<Beads ID>/ci-<run ID>' -- gh run watch '<run ID>' --repo tsukushibito/sashiko --exit-status --interval 30
 ```
 
 手順2の通知を一度登録し、待機だけが残ったらターンを終了する。状態の定期取得はバックグラウンドの `gh` が担当する。通知後は同じ run の結論を確認し、失敗したジョブの調査や必要な再検証を元のスレッドで続ける。監視コマンド自体が失敗した場合も、同じ run の状態を確認する。

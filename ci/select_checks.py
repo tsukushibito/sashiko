@@ -44,7 +44,7 @@ def impact(path):
     p = PurePosixPath(path)
     if is_prose(p) or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "tmp")):
         return {"docs"}
-    if path.startswith(("tools/docs/", "docs/theme/")) or path in {"docs/book.toml", "docs/SUMMARY.md"}:
+    if path.startswith(("xtask/docs/", "docs/theme/")) or path in {"docs/book.toml", "docs/SUMMARY.md"}:
         return {"docs"}
     if p.name in {"Cargo.toml", "Cargo.lock", "build.rs"}:
         return ALL
@@ -75,7 +75,7 @@ def impact(path):
     if path.startswith(("tools/inspect/", "tools/editor/", "tools/inspector-door/",
                         "crates/sashiko-inspect/", "tools/cpu_profile/")):
         return {"rust", "cpu"}
-    if path == "tools/run_webgpu_tests.py":
+    if path == "xtask/verify/webgpu.py":
         return {"webgpu"}
     if path.startswith(("crates/sashiko-math/", "crates/sashiko-physics/",
                         "crates/sashiko-animation-character/")):

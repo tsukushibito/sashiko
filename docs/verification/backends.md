@@ -817,7 +817,7 @@ GPU Validationとは別の依存監査診断として確認した。ライセン
 
 準備段階のソース`e96d270410db3f528bfec2df9ff067d6200c489d`での3回成功に加え、
 統合ソース`2b15cd0bc7ca68892f433c1a67d5033278f7252f`、clean mainで
-[準備スクリプト](../../scripts/verify-m4-preparation.ps1)を1回再実行して成功した。
+[準備スクリプト](../../xtask/verify/m4-preparation.ps1)を1回再実行して成功した。
 機材・実行担当・再実行方法は[開発手順](../guides/development.md#m4のd3d12準備と実gpu受入経路)を参照する。
 
 | 確認 | 準備probeの結果 |
@@ -850,7 +850,7 @@ readbackなしの空Graphについて正常完了と最後のnative参照の解�
 別途CPU試験で、voidのExecuteより前の所有確立と後続Signal失敗／unwind時の保持を確認した。
 実native OOMやDevice removalを発生させた試験ではない。Device部分初期化の解放はRAIIと静的レビューで確認した。
 
-[二API反復スクリプト](../../scripts/verify-m4-buffer.ps1)は同じcleanソースで
+[二API反復スクリプト](../../xtask/verify/m4-buffer.ps1)は同じcleanソースで
 `-Runs 3 -OutputDirectory .tools/m4/runtime-buffer/acceptance-final`を実行した。
 各構成は別processのreleaseで、各回VulkanとD3D12のGPU作業を逐次実行した。
 

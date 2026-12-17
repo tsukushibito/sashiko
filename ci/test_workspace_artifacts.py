@@ -25,7 +25,7 @@ class LinkedArtifactsTests(unittest.TestCase):
         for path in ("AGENTS.md", "docs/guides/development.md", "docs/verification/current.md"):
             self.assertEqual(inventory(code + entry(path)), snapshot)
         for path in ("docs/verification/fixture.png", "crates/sashiko/README.md",
-                     ".github/workflows/ci.yml", "tools/ci/select_checks.py"):
+                     ".github/workflows/ci.yml", "ci/select_checks.py"):
             self.assertNotEqual(inventory(code + entry(path))[0], snapshot[0])
 
     def test_invalidate_transitive_consumers_including_test_cycles(self):

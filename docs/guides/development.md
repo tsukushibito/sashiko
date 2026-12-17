@@ -114,7 +114,7 @@ python -B tools/diagnostics/visual_diff.py compare before.png after.png "$taskRu
 
 Survivor と旧 WebGPU サンプルの画像比較は終了した。
 [当時の診断手順](https://github.com/tsukushibito/sashiko/blob/ec35281e/docs/guides/development.md)
-と[現在の WebGPU 検証](../../tools/run_webgpu_tests.py)を参照。
+と[現在の WebGPU 検証](../../xtask/verify/webgpu.py)を参照。
 
 <a id="cpu-jobs"></a>
 
@@ -233,7 +233,7 @@ cargo test --locked --release --target wasm32-unknown-unknown -p sashiko-rendere
 
 WebDriver を使わずにインストール済みのブラウザで実行するには、同じコマンドに
 `$env:NO_HEADLESS = "1"` を設定し、端末に表示された localhost の URL を開く。
-Python の Playwright があれば、`python tools/run_webgpu_tests.py --channel chrome`
+Python の Playwright があれば、`python xtask/verify/webgpu.py --channel chrome`
 でビルドから実機テストの判定まで自動化できる。Edge は `--channel msedge` を指定する。
 Windows の CI は Playwright に固定した Chromium を使い、`--channel chromium --software --development-validation` で同じテストを実行する。GPU を持たないランナーでは ANGLE の画面合成に WARP、WebGPU の描画に SwiftShader を使う。
 
@@ -277,7 +277,7 @@ Windows の D3D12 待機の回帰は `cargo test --release --locked -p sashiko-r
 
 ```powershell
 cargo test --locked --release -p sashiko-lighting --features vulkan,d3d12,development-validation --test ddgi_portable -- --ignored --nocapture --test-threads=1
-python -B tools/run_webgpu_tests.py --ddgi
+python -B xtask/verify/webgpu.py --ddgi
 ```
 
 [Sponza の入力](../design/ddgi.md#ddgi-sdf)を使うときは `sponza_ddgi --cook-sdf` で作った `scene.sdf` と、同じ三角形順の `world.bin` を課題の出力先 `$fixture` に置く。次の例は Vulkan の SDF 公開テクスチャを保存し、ブラウザも同じデータと照合する。WebGPU だけを実行する場合にもこの参照が必要。別条件のファイルを混ぜない。ブラウザへはテストのローカル URL でこの3ファイルだけを渡す。
@@ -287,7 +287,7 @@ $env:SASHIKO_DDGI_FIXTURE = (Resolve-Path -LiteralPath $fixture).Path
 $env:SASHIKO_DDGI_REFERENCE = Join-Path $env:SASHIKO_DDGI_FIXTURE "published.bin"
 $env:SASHIKO_DDGI_TIMING = "1"
 cargo test --locked --release -p sashiko-lighting --features vulkan,d3d12 --test ddgi_portable -- --ignored --nocapture --test-threads=1
-python -B tools/run_webgpu_tests.py --ddgi-fixture $fixture --ddgi-timing
+python -B xtask/verify/webgpu.py --ddgi-fixture $fixture --ddgi-timing
 Remove-Item Env:SASHIKO_DDGI_TIMING, Env:SASHIKO_DDGI_FIXTURE, Env:SASHIKO_DDGI_REFERENCE
 ```
 
@@ -591,6 +591,22 @@ world transformを反映したposition/normal/tangent、handednessと反射時�
 
 ## ビルド・品質確認
 
+エンジンを変更したときは、リポジトリのルートから `cargo xtask list` で保守コマンドを確認します。
+`cargo xtask doctor --json` は PATH から呼び出せるツールと用途を表示します。
+[実装](../../xtask/src/main.rs) がローカルと CI で共用する検査を選び、[ci/](../../ci/) は CI の構成選択とキャッシュ再利用を扱います。
+
+| 目的 | 操作 |
+|---|---|
+| CPU 構成で形式、依存、シェーダー一覧、全ターゲットの型を確認 | `cargo xtask check` |
+| 個別の試験とベンチマーク | `cargo xtask test -p sashiko-math`、`cargo xtask bench -p sashiko-renderer-core --bench <名前>` |
+| CI 選定と保守スクリプトの試験 | `cargo xtask check ci` |
+| バイナリと承認済みのハッシュを照合 | `cargo xtask shaders verify` |
+| Windows の生成コードを照合 | `cargo xtask bindings verify` |
+| [文書](html-docs.md)の生成・リンク検査・ブラウザ確認 | `cargo xtask docs check` の後に `cargo xtask docs browser` |
+| 課題の出力先を確認 | `cargo xtask task outputs sashiko-xxxxx` |
+
+`cargo xtask verify --help` で実機検証の入口を確認できます。CPU の検査に続いて、変更範囲に対応した実機試験を選んでください。
+
 Vulkanの同期・寿命・資源更新・機能導入のレビューには
 [ベストプラクティス](vulkan-best-practices.md)を参照します。
 仕様要件、対象GPUで測る最適化候補、現行実装の契約を区別しています。
@@ -626,7 +642,7 @@ cargo test --locked --workspace --no-default-features --features vulkan
 
 ## CI が選ぶ検証範囲
 
-[ワークフロー](../../.github/workflows/ci.yml)の `changes` ジョブは、push・PR の[変更判定](../../tools/ci/select_checks.py)を実行し、パスごとの選択理由を記録します。追加・削除の双方を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI ワークフロー・共通描画基盤・Cargo 設定の変更は全構成で検証します。
+[ワークフロー](../../.github/workflows/ci.yml)の `changes` ジョブは、push・PR の[変更判定](../../ci/select_checks.py)を実行し、パスごとの選択理由を記録します。追加・削除の双方を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI ワークフロー・共通描画基盤・Cargo 設定の変更は全構成で検証します。
 
 | 変更の例 | 実行する検証 |
 |---|---|
@@ -641,7 +657,7 @@ push と PR では、全構成を選んだ場合も macOS のランナーを使�
 macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
 macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。
 その時点の先頭を測る場合は SHA 欄を空にし、特定のコミットを測る場合は SHA を指定します。
-各ジョブは同じ検証対象を使います。SHA 指定時に Cargo の検証ジョブでワークフロー側から追加取得するのは `tools/ci/` だけです。
+各ジョブは同じ検証対象を使います。SHA 指定時に Cargo の検証ジョブでワークフロー側から追加取得するのは `ci/` だけです。
 これにより、検証対象の Cargo 依存キャッシュのキーに別の `rust-toolchain.toml` が混ざるのを防ぎます。
 
 同じ PR に追加の変更を送ると、PR 全体の差分を調べる新しい実行を残して以前の実行を取り消します。push は直前の差分だけを検査するため、それぞれの検証を残します。手動実行も独立です。再計測の際は、先に同じ構成の実行が進んでいないかを確認します。
@@ -665,7 +681,7 @@ CI ワークフローやそこから実行するスクリプトを変更する�
 
 Windows Release は `sashiko-renderer` と `sashiko-renderer-core` を一組にし、残りのワークスペースと並行して実行します。各組で `cargo test --release --tests` を1回実行し、単体・統合テストとテスト対象のサンプルやベンチを Cargo に選ばせます。新しいクレートは原則として後者に入ります。分割時にはクレートごとの有効な feature を `cargo tree` で元の一括ビルドと照合します。特に、クッカー経由で有効だった `shader-planning` はレンダラー側で明示します。
 
-それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。[変更判定](../../tools/ci/select_checks.py)の `is_prose` で明示した文書はビルド入力に使わず、キーと時刻の正規化から除外します。文書をコンパイルや試験の入力に変えるときは、先にこの対象から外してください。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
+それぞれのリンク済みテストとCargoの生成物を、成功したmainのビルドから復元します。キーにはコンパイラ、runnerイメージ、チェックアウト位置、設定、Git入力が含まれます。[変更判定](../../ci/select_checks.py)の `is_prose` で明示した文書はビルド入力に使わず、キーと時刻の正規化から除外します。文書をコンパイルや試験の入力に変えるときは、先にこの対象から外してください。数学・物理・キャラクター制御の移植可能なRustソースはクレート別にGit入力を照合し、変更時にはそのクレートと依存する側の成果物を消してからビルドします。一致したソースのチェックアウト時刻を正規化してCargoの不要な再リンクを防ぎ、毎回同じ `cargo test` でテストを実行します。再コンパイルにはsccacheも使います。
 
 Windows では、Vulkan、D3D12、両 API 併用の表示なし3構成と、単一 API の表示あり2構成で、各構成の Clippy と同じランナー上で shipping と開発検証ありの最適化テストを順に実行します。これによりチェックアウトと Release の依存物を共有します。両 API 併用の表示あり構成では Windows Release のレンダラー側で両モードを実行し、リンク済みの成果物を再利用します。
 
@@ -676,7 +692,7 @@ Linux の CPU・Vulkan では [`ci/linux-test.toml`](../../ci/linux-test.toml) �
 依存関係は [cargo-deny](tooling.md#cargo-deny) の専用ジョブで検査します。
 ワークスペースの doctest は Linux の CPU 構成（Debug、既定 feature 無効）で 1 回実行します。`FrameGraph` の非公開フィールドを書き換えるコードがコンパイル時に拒否されることや、[物理の利用例](../../crates/sashiko-physics/src/lib.rs)が実行できることを確認します。
 
-[独立診断・Tracy・メモリ計測の追加検査](../../tools/ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
+[独立診断・Tracy・メモリ計測の追加検査](../../ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
 
 通常の各バックエンド構成ではワークスペース全体の全ターゲットをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
 LinuxのVulkanとWindowsの二API表示では、標準ビューアーと PBR Forward をパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
@@ -731,7 +747,7 @@ SDKなしのABI契約回帰は次を使う。生成条件を更新した場合�
 ```powershell
 ./xtask/shaders/core/test-managed-abi.ps1
 ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
-./scripts/regenerate-d3d12-bindings.ps1 -Verify
+./xtask/d3d12-bindings/regenerate.ps1 -Verify
 ```
 
 厳格構成と製品構成の実GPU受入は[owned Computeの二API手順](#owned-compute-acceptance)を使う。
@@ -886,11 +902,11 @@ CPU試験・build CIの成功は実GPUの内容・同期確認と分けて扱い
 64-bitのWindows PowerShell 5.1またはpwshで、リポジトリのルートから呼び出します。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-preparation.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Runs 3 -OutputDirectory "$taskRun/m4-preparation"
+cargo xtask verify m4-preparation -SdkRoot C:/VulkanSDK/1.4.341.1 -Runs 3 -OutputDirectory "$taskRun/m4-preparation"
 ```
 
 出力先は[課題の `$taskRun`](#task-outputs) 配下で、新しいディレクトリを明示します。
-`-OutputDirectory` を省くと従来の `.tools/m4/preparation/<実行ID>/` が使われます。既存ディレクトリへの上書きは拒否します。
+`-OutputDirectory` を省く場合は `SASHIKO_ISSUE` を設定します。主作業ツリーの `task-runs/<課題ID>/m4-preparation-<実行ID>/` に記録します。既存ディレクトリへの上書きは拒否します。
 `summary.json`にcommit・worktree差分の有無・OS／CPU・Rust／Cargo・実行者・tool引数・
 Cargo.lockとshader生成物のSHA-256・関連するValidation環境変数を記録します。
 `shader-verification.log`、`probe-inventory.log`、各回の`probe-NN.log`と`probe-NN.json`を保持し、
@@ -948,15 +964,15 @@ cargo test --locked -p sashiko-renderer-core --release --test d3d12_graph --no-d
 offのmonitorは診断を収集しないため、件数0を外部のLayer注入がなかった証明には使いません。
 strictとshippingのどちらも最適化された通常のprepare／submit／wait／readbackを通します。
 
-[反復スクリプト](../../scripts/verify-m4-buffer.ps1)は両構成のignored試験が存在することを確認し、
+[反復スクリプト](../../xtask/verify/m4-buffer.ps1)は両構成のignored試験が存在することを確認し、
 既定3回、strictとshippingを逐次実行します。buffer copyにはshader生成がないためSDKの引数は不要です。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-m4-buffer.ps1 -Runs 3 -OutputDirectory "$taskRun/m4-buffer"
+cargo xtask verify m4-buffer -Runs 3 -OutputDirectory "$taskRun/m4-buffer"
 ```
 
 [課題の `$taskRun`](#task-outputs) 配下で新しい保存先を指定します。
-`-OutputDirectory` を省くと従来の `.tools/m4/buffer/<実行ID>/` が使われます。既存の証拠への上書きは拒否します。
+`-OutputDirectory` を省く場合は `SASHIKO_ISSUE` を設定します。主作業ツリーの `task-runs/<課題ID>/m4-buffer-<実行ID>/` に記録します。既存の証拠への上書きは拒否します。
 `summary.json`、ignored試験のinventory・featureログ、各回の`strict-NN.json`／`.log`と
 `shipping-NN.json`／`.log`に、source・差分状態・環境、実adapterと検証設定、全byte照合と終了後の診断を保存します。
 単独実行時は`RENDERER_M4_BUFFER_REPORT`に新しいJSON出力先を指定できます。
@@ -1959,9 +1975,9 @@ GPU の読み戻し、詳細トレース、旧バイナリも最後の解析・�
    メインチェックアウトで以下を実行し、対象と容量を確認してから課題を閉じ、回収します。
 
 ```powershell
-python -B tools/task_outputs.py sashiko-xxxxx
+cargo xtask task outputs sashiko-xxxxx
 bd close sashiko-xxxxx --reason "完了した範囲と確認結果"
-python -B tools/task_outputs.py sashiko-xxxxx --apply
+cargo xtask task outputs sashiko-xxxxx --apply
 ```
 
 対象は上表の `task-runs/<Beads ID>/` と `target/isolated/<Beads ID>/` の2か所だけです。

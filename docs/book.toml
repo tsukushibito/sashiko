@@ -13,7 +13,7 @@ use-default-preprocessors = false
 [preprocessor.links]
 
 [preprocessor.repository-links]
-command = "python ../tools/docs/repository_links.py"
+command = "python ../xtask/docs/repository_links.py"
 after = ["links"]
 before = ["mermaid"]
 

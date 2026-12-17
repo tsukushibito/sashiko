@@ -11,8 +11,8 @@
 
 # Local downloaded tools
 .tools/
-/tools/**/__pycache__/
-/tools/docs/node_modules/
+__pycache__/
+/xtask/docs/node_modules/
 
 # Rust build output (Cargo.lock is tracked for reproducible dependency resolution)
 /target/

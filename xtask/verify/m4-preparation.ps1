@@ -72,7 +72,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
     -not [Environment]::Is64BitProcess) {
     throw 'M4 preparation acceptance requires 64-bit Windows PowerShell or pwsh.'
 }
-$repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $shaderVerification = Join-Path $repository 'xtask/shaders/core/regenerate-dxil.ps1'
 if (-not (Test-Path -LiteralPath $shaderVerification -PathType Leaf)) {
     throw "Missing DXIL verification script: $shaderVerification"
@@ -91,9 +91,12 @@ $commonDirectory = & $git @gitArguments rev-parse --path-format=absolute --git-c
 if ($LASTEXITCODE -ne 0) { throw 'Cannot identify the shared repository directory.' }
 $sharedRepository = Split-Path -Parent $commonDirectory
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    if ($env:SASHIKO_ISSUE -notmatch '^sashiko-[a-z0-9-]+(\.[0-9]+)*$') {
+        throw 'Set SASHIKO_ISSUE or pass -OutputDirectory for this run.'
+    }
     $runName = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ') + '-' +
         [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $OutputDirectory = Join-Path $sharedRepository ".tools/m4/preparation/$runName"
+    $OutputDirectory = Join-Path $sharedRepository "task-runs/$env:SASHIKO_ISSUE/m4-preparation-$runName"
 } elseif (-not [IO.Path]::IsPathRooted($OutputDirectory)) {
     $OutputDirectory = Join-Path $repository $OutputDirectory
 }

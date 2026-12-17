@@ -43,7 +43,7 @@ cargo install mdbook --version 0.5.4 --locked
 cargo install mdbook-mermaid --version 0.17.1 --locked
 mdbook --version
 mdbook build docs
-python -B tools/docs/check_html.py build/docs
+python -B xtask/docs/check_html.py build/docs
 ```
 
 この Windows 環境では公式 ZIP を SHA-256 照合後に `.tools/mdbook-0.5.4/` へ展開している。
@@ -51,7 +51,7 @@ python -B tools/docs/check_html.py build/docs
 ```powershell
 $env:PATH = (Resolve-Path .tools/mdbook-mermaid-0.17.1).Path + [IO.Path]::PathSeparator + $env:PATH
 & ./.tools/mdbook-0.5.4/mdbook.exe build docs
-python -B tools/docs/check_html.py build/docs
+python -B xtask/docs/check_html.py build/docs
 Start-Process ./build/docs/index.html
 ```
 
@@ -100,20 +100,20 @@ Markdown の `mermaid` コードブロック内で mdBook の `include` を使�
 通常の `mdbook build` に Node.js は不要。ライブラリ更新と自動描画検査では Node.js 24 と固定依存を使用する。
 
 ```sh
-npm ci --ignore-scripts --prefix tools/docs
-npm run bundle --prefix tools/docs -- --check
-node tools/docs/node_modules/playwright/cli.js install chromium --only-shell
-npm run check --prefix tools/docs
+npm ci --ignore-scripts --prefix xtask/docs
+npm run bundle --prefix xtask/docs -- --check
+node xtask/docs/node_modules/playwright/cli.js install chromium --only-shell
+npm run check --prefix xtask/docs
 ```
 
 検査の引数を省略すると、このリポジトリの `build/docs/` を使用する。
-生成先を上書きした場合は、`npm run check --prefix tools/docs -- /absolute/path/to/output` で指定できる。
+生成先を上書きした場合は、`npm run check --prefix xtask/docs -- /absolute/path/to/output` で指定できる。
 
 Windows では npm を `npm.cmd` で呼べる。
 ブラウザー保存先をリポジトリ内へ限定する場合は、install と check の両方に同じ
 `PLAYWRIGHT_BROWSERS_PATH` を設定する。
 `bundle --check` は版固定した依存から再生成した JS・license・ハッシュ情報が追跡中のファイルと一致することを確認する。
-Mermaid を更新するときは `tools/docs/package.json` と lockfile を更新し、`npm run bundle --prefix tools/docs` で再生成する。
+Mermaid を更新するときは `xtask/docs/package.json` と lockfile を更新し、`npm run bundle --prefix xtask/docs` で再生成する。
 mdbook-mermaid の `install` が同梱する別版の JS で vendor ファイルを置き換えない。
 
 自動検査は生成済みの導入・図集・全章印刷を headless Chromium で開く。
@@ -140,9 +140,9 @@ mdbook-mermaid の `install` が同梱する別版の JS で vendor ファイル
 | [導入解説](../design/rendergraph-overview.md) | 全体像・具体例・図・対応範囲。詳細な契約を読むための案内 |
 | [設計図集](../design/rendergraph-diagrams.md) | 主要な型・命令・解析・GPU実行・寿命・容量のMermaid図 |
 | [詳細設計](../design/rendergraph.md) | 現在有効な RenderGraph の契約 |
-| [repository_links.py](../../tools/docs/repository_links.py) | `docs/` 外の相対リンクを、ビルド時の Git HEAD を固定した GitHub リンクに変換 |
-| [check_html.py](../../tools/docs/check_html.py) | 全 HTML のローカルリンク・fragment・画像・script・CSS の実在を検査 |
-| [check_mermaid.mjs](../../tools/docs/check_mermaid.mjs) | 生成物の実描画と拡大・テーマ・モバイル・印刷を検査 |
+| [repository_links.py](../../xtask/docs/repository_links.py) | `docs/` 外の相対リンクを、ビルド時の Git HEAD を固定した GitHub リンクに変換 |
+| [check_html.py](../../xtask/docs/check_html.py) | 全 HTML のローカルリンク・fragment・画像・script・CSS の実在を検査 |
+| [check_mermaid.mjs](../../xtask/docs/check_mermaid.mjs) | 生成物の実描画と拡大・テーマ・モバイル・印刷を検査 |
 | [CI](../../.github/workflows/ci.yml) | 固定CLIの取得・ハッシュ照合、bundle一致、生成、リンク・実描画検査、`rendergraph-html` artifact の保存 |
 
 リポジトリ内の文書へ変換した GitHub リンクは、元ファイルの存在までを確認する。

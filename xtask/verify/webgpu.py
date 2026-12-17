@@ -19,7 +19,7 @@ def build(development_validation, ddgi):
             "-p", package, "--features", features, "--test", test,
             "--no-run", "--message-format=json-render-diagnostics",
         ],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         stdout=subprocess.PIPE,
         text=True,
         check=True,

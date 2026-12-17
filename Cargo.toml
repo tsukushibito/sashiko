@@ -31,7 +31,6 @@ members = [
     "tools/audio",
     "tools/audio-studio",
     "tools/editor",
-    "verification/fixtures/example-support",
     "tools/inspector-door",
     "tools/jobs-web",
     "tools/sashiko-asset-cook",
@@ -39,6 +38,9 @@ members = [
     "tools/vegetation-studio",
     "tools/worker-budget",
     "tools/sashiko-world-review",
+
+    "verification/fixtures/example-support",
+    "xtask",
 ]
 resolver = "3"
 

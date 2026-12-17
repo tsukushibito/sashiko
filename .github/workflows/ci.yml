@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 env:
-  CI_SCRIPTS: ${{ inputs.sha && 'ci-controller/tools/ci' || 'tools/ci' }}
+  CI_SCRIPTS: ${{ inputs.sha && 'ci-controller/ci' || 'ci' }}
 
 jobs:
   changes:
@@ -57,16 +57,16 @@ jobs:
           REVISION_DIR: ${{ inputs.sha && 'requested-revision' || '.' }}
         run: echo "sha=$(git -C "$REVISION_DIR" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Test CI selection
-        run: python3 -B -m unittest discover -s tools/ci
+        run: python3 -B -m unittest discover -s ci
       - name: Select checks from the changed paths
         id: diff
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            python3 -B tools/ci/select_checks.py --full
+            python3 -B ci/select_checks.py --full
           else
-            python3 -B tools/ci/select_checks.py --base "$BASE"
+            python3 -B ci/select_checks.py --base "$BASE"
           fi
 
   documentation:
@@ -101,16 +101,16 @@ jobs:
         run: |
           git lfs pull --include="docs/verification/**/*-preview.png" --exclude=""
           .tools/mdbook-0.5.4/mdbook build docs
-          python -B tools/docs/check_html.py build/docs
+          python -B xtask/docs/check_html.py build/docs
       - name: Verify the Mermaid bundle and render diagrams in Chromium
         run: |
-          # Match tools/docs/package-lock.json; the image includes Chromium, fonts and OS libraries.
+          # Match xtask/docs/package-lock.json; the image includes Chromium, fonts and OS libraries.
           docker run --rm --ipc=host --user "$(id -u):$(id -g)" --env HOME=/tmp \
             --volume "$PWD:/work" --workdir /work \
             mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 \
-            bash -ec 'npm ci --ignore-scripts --prefix tools/docs
-                      npm run bundle --prefix tools/docs -- --check
-                      npm run check --prefix tools/docs'
+            bash -ec 'npm ci --ignore-scripts --prefix xtask/docs
+                      npm run bundle --prefix xtask/docs -- --check
+                      npm run check --prefix xtask/docs'
       - uses: actions/upload-artifact@v4
         with:
           name: rendergraph-html
@@ -207,7 +207,7 @@ jobs:
           python -m pip install playwright==1.65.0
           python -m playwright install chromium --no-shell
       - name: Test the public WebGPU runtime on Chromium with SwiftShader
-        run: python -B tools/run_webgpu_tests.py --channel chromium --software --development-validation
+        run: python -B xtask/verify/webgpu.py --channel chromium --software --development-validation
   browser-jobs:
     needs: changes
     if: needs.changes.outputs.workers == 'true'
@@ -296,7 +296,7 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25
         with:
           rust-version: "1.99.0"
-          manifest-path: tools/d3d12-bindings/Cargo.toml
+          manifest-path: xtask/d3d12-bindings/Cargo.toml
           arguments: --locked --config deny.toml
 
   format:
@@ -320,11 +320,14 @@ jobs:
       - name: Exercise physics in portable Rust changes without a platform matrix
         if: needs.changes.outputs.lint == 'true'
         run: cargo test --config profile.test.package.sashiko-physics.opt-level=1 --locked -p sashiko-physics --no-default-features --tests
-      - name: Check game physics and math dependencies
-        run: python3 tools/check_game_dependencies.py
+      - name: Check engine and game dependencies
+        run: |
+          python3 -B xtask/check_dependencies.py
+          python3 -B -m unittest discover -s xtask
+          python3 -B -m unittest discover -s xtask/task
       - name: Check built-in physics shader sources and binaries
         run: python3 -B xtask/shaders/build_physics.py --check-package
-      - run: cargo fmt --manifest-path tools/d3d12-bindings/Cargo.toml -- --check
+      - run: cargo fmt --manifest-path xtask/d3d12-bindings/Cargo.toml -- --check
       - name: Cache Linux CPU release dependencies
         if: needs.changes.outputs.cpu_release == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -367,7 +370,7 @@ jobs:
           # Cone mode also checks out the controller's root rust-toolchain.toml,
           # which changes the dependency cache key for the revision under test.
           sparse-checkout-cone-mode: false
-          sparse-checkout: /tools/ci/
+          sparse-checkout: /ci/
           lfs: false
       - uses: actions/setup-python@v5
         if: matrix.backend == 'cpu'
