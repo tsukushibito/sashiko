@@ -172,7 +172,7 @@ Sponza の許容誤差80%・32 texels/m の表面9ページを固定し、プロ
 
 新旧標準設定の比較では全視点でMAE・P95の増加が5%以内だった。同じ受光面補正を使って配置だけを比べると、Sponzaの回廊は旧設定よりMAE・P95とも約11%大きい。ここでは旧配置が登録カメラに合わせてキャプチャを選んでいた。影響範囲を広げた後も、遮蔽境界で局所反射の重みが下がり、天空の寄与が増える。常駐数を固定した表示誤差には引き続きこの差が残る。[視点別の画像](lighting/probes/adaptive-probe-placement.jpg)・[計測値、影響範囲の分布、各シードとの比較](lighting/probes/adaptive-probe-placement.json)
 
-独立測定は `sashiko-asset-cook probe-reference <package> <previous-scene.json> <output>` と `python tools/lightmap/probe_quality.py <output> <metrics.json>` で再現できる。旧マニフェストとそのオブジェクトを同じパッケージに保持する。固定視点でも測る場合は `probe-reference` の末尾にビュー名を追加する。表面ページを保持して配置だけを測るには `bake-probes` を使う。[クック手順](../guides/examples.md)
+独立測定は `sashiko-asset-cook probe-reference <package> <previous-scene.json> <output>` と `python verification/references/lightmap/probe_quality.py <output> <metrics.json>` で再現できる。旧マニフェストとそのオブジェクトを同じパッケージに保持する。固定視点でも測る場合は `probe-reference` の末尾にビュー名を追加する。表面ページを保持して配置だけを測るには `bake-probes` を使う。[クック手順](../guides/examples.md)
 
 ## 反射プローブの BC6H 配布形式
 
@@ -865,9 +865,9 @@ cargo build --release -p sashiko-asset-cook
 cargo build --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
 $d = 'build/tasks/sashiko-zsjs'
 $bins = @('--cooker','target/release/sashiko-asset-cook.exe','--viewer','target/release/scene-viewer.exe')
-python tools/diffuse/capture.py $d "$d/public" @bins
-python tools/diffuse/oracle.py "$d/oracle" @bins
-python tools/diffuse/furnace.py "$d/furnace.json"
-python tools/diffuse/rectangle.py "$d/rectangle.json"
-python tools/diffuse/merl.py "$d/BRDFDatabase.zip" "$d/merl"
+python verification/references/diffuse/capture.py $d "$d/public" @bins
+python verification/references/diffuse/oracle.py "$d/oracle" @bins
+python verification/references/diffuse/furnace.py "$d/furnace.json"
+python verification/references/diffuse/rectangle.py "$d/rectangle.json"
+python verification/references/diffuse/merl.py "$d/BRDFDatabase.zip" "$d/merl"
 ```

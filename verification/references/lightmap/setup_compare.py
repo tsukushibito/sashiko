@@ -6,7 +6,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[2] / ".tools"
+TOOLS = Path(__file__).resolve().parents[3] / ".tools"
 PACKAGES = (
     ("https://github.com/z3y/glim/releases/download/v0.15.1/io.github.z3y.glim-0.15.1.zip",
      "a84fb86cbdc1917076ac14af0b90b47f6d33250d40dfe106b3985888d132632f",

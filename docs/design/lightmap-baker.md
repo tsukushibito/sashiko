@@ -30,7 +30,7 @@ M0・M1 は完了した検証の識別子として扱う。以下は Lucy の比
 
 一次資料は比較 DLL に対応するタグ v0.15.1（`5981ec8`）。[Unity のグループ設定](https://github.com/z3y/glim/blob/v0.15.1/unity/Runtime/GlimLightmapGroup.cs)・[Unity の UV と材質アトラス](https://github.com/z3y/glim/blob/v0.15.1/unity/Editor/Glim.cs)・[パッカーの倍率探索](https://github.com/z3y/glim/blob/v0.15.1/src/pack.rs#L436-L475)・[受光点の生成](https://github.com/z3y/glim/blob/v0.15.1/src/raster.rs)・[反射回ごとの制御](https://github.com/z3y/glim/blob/v0.15.1/src/lib.rs#L2037-L2213)・[命中点での前回値の読み取り](https://github.com/z3y/glim/blob/v0.15.1/shaders/bake_indirect.slang#L86-L116)・[拡散光の後処理](https://github.com/z3y/glim/blob/v0.15.1/src/lib.rs#L2747-L2789)
 
-**Lucy 比較で実行した経路。** 比較ツールが Blender で Lucy の UV を用意し、入力チャートの寸法と目標32 texels/m からグループを256角1枚に設定した。Glim のネイティブパッカーには倍率1、指数1、8試行、穴埋めあり、島の再分割なしを指定し、得られた UV で材質を渡した。AA と余白拡張は有効、OIDN と継ぎ目補正は無効。間接光を照合するため、通常材質のベイクから反射率ゼロの別ベイクを差し引いた。699,048 B はこの1成分を共通の RGBA16F・全ミップに換算した値である。床と彫刻で観測した誤差の差を、パッキングや反射光の再利用だけに帰属させる測定はしていない。[比較条件を作るコード](../../tools/lightmap/compare_bakers.py)・[Glim に渡した設定](../../tools/lightmap/glim_compare.py)・[Lucy の実測結果](../verification/lightmaps.md#lucy-lightmap)
+**Lucy 比較で実行した経路。** 比較ツールが Blender で Lucy の UV を用意し、入力チャートの寸法と目標32 texels/m からグループを256角1枚に設定した。Glim のネイティブパッカーには倍率1、指数1、8試行、穴埋めあり、島の再分割なしを指定し、得られた UV で材質を渡した。AA と余白拡張は有効、OIDN と継ぎ目補正は無効。間接光を照合するため、通常材質のベイクから反射率ゼロの別ベイクを差し引いた。699,048 B はこの1成分を共通の RGBA16F・全ミップに換算した値である。床と彫刻で観測した誤差の差を、パッキングや反射光の再利用だけに帰属させる測定はしていない。[比較条件を作るコード](../../verification/references/lightmap/compare_bakers.py)・[Glim に渡した設定](../../verification/references/lightmap/glim_compare.py)・[Lucy の実測結果](../verification/lightmaps.md#lucy-lightmap)
 
 ## 容量指定の生成フロー
 

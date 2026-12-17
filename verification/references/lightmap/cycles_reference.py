@@ -15,7 +15,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates/sashiko-lightmap-bake/tests/fixtures/cycles"
+FIXTURES = Path(__file__).resolve().parents[3] / "crates/sashiko-lightmap-bake/tests/fixtures/cycles"
 SEEDS = (17, 41, 73, 101)
 SAMPLES = 2048
 SIZE = 4

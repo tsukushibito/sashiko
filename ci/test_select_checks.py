@@ -82,7 +82,7 @@ class SelectionTests(unittest.TestCase):
         ordinary = select(impact("crates/sashiko-physics/src/lib.rs"))
         self.assertTrue(ordinary["rust"] and ordinary["lint"])
         self.assertFalse(ordinary["check"] or ordinary["backend"] or ordinary["cpu_release"])
-        self.assertTrue(select(impact("tools/inspect/verify.py"))["cpu_release"])
+        self.assertTrue(select(impact("verification/hosts/inspector-door/verify.py"))["cpu_release"])
         dx = select(impact("crates/sashiko-renderer-core/src/backends/d3d12/queue.rs"))
         self.assertEqual({r["backend"] for r in dx["check_matrix"]["include"]},
                          {"d3d12", "d3d12,presentation", DUAL, DUAL+",presentation"})

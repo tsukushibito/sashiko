@@ -1,6 +1,6 @@
 """Blender 4.5 LTS offline cook for the two Quaternius research subjects.
 
-blender -b -t 1 --factory-startup --python-exit-code 1 -P tools/survivor/cook_character.py \
+blender -b -t 1 --factory-startup --python-exit-code 1 -P crates/sashiko/tests/fixtures/characters/recipes/cook_character.py \
     -- <source-directory> crates/sashiko/tests/fixtures/characters
 """
 
@@ -13,7 +13,7 @@ import bpy
 from mathutils import Matrix, Vector
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sashiko-asset-cook" / "python"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[6] / "tools/sashiko-asset-cook" / "python"))
 import sashiko_skin
 
 

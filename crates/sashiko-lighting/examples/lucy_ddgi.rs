@@ -1,4 +1,4 @@
-//! Driver for tools/ddgi/evaluate_lucy.py. Keep readback in separate submissions.
+//! Driver for verification/references/ddgi/evaluate_lucy.py. Keep readback in separate submissions.
 use sashiko_renderer::{
     core::{
         GpuTiming,

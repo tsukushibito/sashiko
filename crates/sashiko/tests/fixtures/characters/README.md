@@ -9,8 +9,8 @@ The fetch script uses an immutable mirror of the free FBX and texture inputs and
 From the repository root, with Python 3 and Blender 4.5.16 LTS:
 
 ```powershell
-python tools/survivor/fetch_characters.py .tools/character-source
-blender -b -t 1 --factory-startup --python-exit-code 1 -P tools/survivor/cook_character.py -- .tools/character-source crates/sashiko/tests/fixtures/characters
+python crates/sashiko/tests/fixtures/characters/recipes/fetch_characters.py task-runs/sashiko-xxxxx/character-source
+blender -b -t 1 --factory-startup --python-exit-code 1 -P crates/sashiko/tests/fixtures/characters/recipes/cook_character.py -- task-runs/sashiko-xxxxx/character-source crates/sashiko/tests/fixtures/characters
 ```
 
 The cook reduces the meshes for the overhead camera, retains four normalized joint weights per vertex, and maps each source bone's walk rotation onto the target skeleton while retaining its bone lengths. Both meshes stand 1.8 m tall in bind pose, with Y up, feet at the origin, and +Z forward. The walk has 80 samples and the jog has 56. Both clips loop at 60 Hz and contain final mesh-space transforms. Character selection changes presentation only. The game owns movement and contact shape.
@@ -22,7 +22,7 @@ The cook reduces the meshes for the overhead camera, retains four normalized joi
 
 ## Select and extend a character
 
-For compatible FBX rigs, add entries in `tools/survivor/character-recipes.json` and rerun the Blender cook. The cook appends every declared FBX action to the palette stream and writes the catalog with the sample range for each clip. A custom recipe can be supplied with `--recipe <file>` after the two directories.
+For compatible FBX rigs, add entries in `crates/sashiko/tests/fixtures/characters/recipes/character-recipes.json` and rerun the Blender cook. The cook appends every declared FBX action to the palette stream and writes the catalog with the sample range for each clip. A custom recipe can be supplied with `--recipe <file>` after the two directories.
 
 To add a visual variant from an already cooked skin, add a model entry with a unique stable 32-hex-digit ID, paths to its cooked skin and top-row-first RGBA8 color texture, color extent and named clips. Paths are relative to the catalog directory. Each clip declares its first sample, sample count, sample rate and loop flag. To reuse a mesh for a faster movement, another clip can reference the same sample range and specify a higher playback rate. A one-shot clip holds its last sample.
 

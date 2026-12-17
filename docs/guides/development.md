@@ -10,6 +10,7 @@
 ## 変更に応じて検証を選ぶ
 
 変更した振る舞いと影響を受ける利用側から、必要な確認を選びます。
+複数のクレートを使う受入試験と独立した参照計算は [verification/](../../verification/README.md) にまとめています。
 同じ入力・構成を [CI](#ci-coverage) が検査する場合は、ローカルでは変更箇所の再現と CI が扱わない条件に集中できます。
 各機能の受入条件は維持します。特に、CPU 試験やソフトウェア描画の成功だけでは実機の受入を判定できません。
 
@@ -154,8 +155,8 @@ cargo run --locked --release -p sashiko-animation --features experimental-rayon 
 比較ツールに残した旧 Rapier とゲームの CPU ジョブで Rayon プールを共有する試作は、下の二つのコマンドを一つずつ実行して比較する。ブラウザ側には Google Chrome、Playwright、下記の Wasm ツールチェーンを使う。`--wasm-bindgen` で CLI のパスを指定できる。各行の先頭は実行方式、並列度、負荷名。時間の単位は µs。計測窓と結果の読み方は[共有プールの評価](../verification/runtime.md#shared-worker-budget)を参照する。
 
 ```sh
-python -B tools/worker-budget/compare.py native
-python -B tools/worker-budget/compare.py browser
+python -B verification/benchmarks/worker-budget/compare.py native
+python -B verification/benchmarks/worker-budget/compare.py browser
 ```
 
 ブラウザのサンプルは同じ Rust 処理を二通りの Wasm にビルドする。共有メモリ版だけに固定 nightly と atomics 用の標準ライブラリを使う。リポジトリのルートで次を実行する。`wasm-bindgen-cli` は Cargo.lock の版に合わせる。
@@ -1718,7 +1719,7 @@ Python 3.11以降と固定Rust toolchainを使い、GPUなしで候補の取得�
 ビルド完了後に測定を始めるscriptで、測定中は他のビルド・性能試験を止めてください。
 
 ```powershell
-python -B tools/measure_resource_reuse.py --baseline 483e304 --runs 3 --output "$taskRun/resource-reuse/comparison.json"
+python -B verification/benchmarks/measure_resource_reuse.py --baseline 483e304 --runs 3 --output "$taskRun/resource-reuse/comparison.json"
 ```
 
 Vulkanは指定commitのprivate cacheをGitから取得し、現在と同じharnessを`rustc -O`でcompileします。
@@ -1834,7 +1835,7 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 {"id":"play","op":"resume"}
 ```
 
-拒否時に提示した鍵は `result.event.facts.presented_key`。tick 終了時に持っていた鍵は、次の要求例の `SNAPSHOT` と `PLAYER` を通知の `result.snapshot.id` と `result.event.actor` に置き換えて読む。その後の `step` はちょうど 1 tick 進める。描画や OS のデバッガを必要としない。[外部クライアントの実装例](../../tools/inspect/verify.py)
+拒否時に提示した鍵は `result.event.facts.presented_key`。tick 終了時に持っていた鍵は、次の要求例の `SNAPSHOT` と `PLAYER` を通知の `result.snapshot.id` と `result.event.actor` に置き換えて読む。その後の `step` はちょうど 1 tick 進める。描画や OS のデバッガを必要としない。[外部クライアントの実装例](../../verification/hosts/inspector-door/verify.py)
 
 ```jsonl
 {"id":"key","op":"read","snapshot":"SNAPSHOT","object":"PLAYER","fields":["held_key"]}
@@ -1888,12 +1889,12 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 
 ### ビルドと受け入れ
 
-`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../tools/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
+`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../verification/hosts/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
 
 ```sh
 cargo test --locked -p sashiko-inspect
 cargo build --release --locked -p inspector-door --features live-inspector
-python -B tools/inspect/verify.py target/release/inspector-door
+python -B verification/hosts/inspector-door/verify.py target/release/inspector-door
 cargo run --quiet --release --locked -p inspector-door --features memory-profiling -- --measure 100000
 cargo run --quiet --release --locked -p inspector-door --features live-inspector,memory-profiling -- --measure 100000
 cargo run --quiet --release --locked -p inspector-door --features live-inspector,memory-profiling -- --measure-observed 100000
@@ -1958,7 +1959,7 @@ New-Item -ItemType Directory -Force -Path $taskRun | Out-Null
 
 共通の入力は原本と固定した変換手順から準備します。[共有ストア](../design/asset-pipeline.md) などを使う場合は、
 入力・変換器・設定が一致するときだけ再利用し、未取得なら生成します。速度比較では同じ環境で基準版と変更版を測り直します。
-再利用する処理は `tools/` で管理し、試作スクリプトは課題内に置きます。
+制作ツールは `tools/`、開発保守は `xtask/`、外部試験は `verification/` で管理し、試作スクリプトは課題内に置きます。
 
 動画用に生成した HDR 連番は一時ファイルです。動画ができるたびに、最後まで復号でき、フレーム数が予定どおりであることを確認します。
 確認が済み、その連番を使うエンコード・比較・集計がすべて終わった時点で、課題の進行中でも元の連番を削除します。
@@ -1999,7 +2000,7 @@ cargo xtask task outputs sashiko-xxxxx --apply
 | 結論・数値 | [検証状況](../verification/current.md)からたどれる分野別文書の該当節に、検証対象、基準コミット、測定条件、結果、再現手順またはそのリンクを記します。小さな表で判定できれば、その表で完結します。再集計や自動比較に使う値は、必要な項目を JSON などで保存します。 |
 | 画像・動画 | 基準版と変更版のシーン、入力、カメラ、シード、撮影区間と判定方法を記録し、必要時に再撮影します。 |
 | ログ・HDR・トレース・ZIP | 集計後に削除します。一度だけ発生した障害などで原本が必要なら該当部分だけを承認済みの外部保管先に置き、用途・取得先・ハッシュ・保持期限を文書と Beads に記します。保管先が未定なら回収を保留します。 |
-| 再現コード・固定入力 | 繰り返し使うスクリプトは `tools/`、自動テスト専用の固定入力は該当テストの fixture に置きます。既存のコードや素材で再現できる場合は、コミットと実行コマンドを参照します。 |
+| 再現コード・固定入力 | 繰り返し使う検証スクリプトは `verification/`、自動テスト専用の固定入力は該当テストの fixture に置きます。既存のコードや素材で再現できる場合は、コミットと実行コマンドを参照します。 |
 
 例外として残す場合は、誰が何の判定に使うか、再生成では足りない理由を記録します。
 回帰テスト用の最小入力は該当テストの fixture に置き、検証のたびに過去の出力を追加しません。

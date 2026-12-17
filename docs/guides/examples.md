@@ -904,14 +904,14 @@ $cook = "target/release/sashiko-asset-cook.exe"
 ```powershell
 & $cook bake-budget $package $recipe $atlas
 & $cook attach-budget $package $atlas
-python tools/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
+python verification/references/lightmap/scene_quality.py $atlas --output "$out/surface-quality.json"
 ```
 
 4シーンの標準ベイクは1,024サンプルで、間接光と静的直接光の補間誤差をそれぞれ10%まで許容してチャート密度を選ぶ。面積に応じて測定点を追加し、密度決定後に独立系列で再測定する。チャートは90度回転を許してページに詰める。`texels_per_metre` は密度探索の起点で、既定は4 tex/m。標準設定は上記のレシピで有効になる。[Lucyの配置と画質](../verification/lightmaps.md#surface-chart-packing)
 
 許容誤差を5%にするには `"surface_error_target": 0.05` を指定する。密度別面積、未達面積、実際に使った判定条件と計測秒数は `atlas.json` の `surface_error_target` に記録する。`max_surface_bytes` を超える場合は、本ベイク前に必要容量・格納見積もり・ページ寸法別の枚数を表示して終了する。[密度と容量の決定方法](../design/lightmap-baker.md#surface-error-target)
 
-比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `tools/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `tools/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/lightmaps.md#four-scene-lightmaps)
+比較用に `surface_error_target` を省略し、`"adaptive": false` で面積比例、`"adaptive": true` で従来のページ内探索を選べる。後者と明示的な誤差目標の併用は入力エラーになる。旧版と新版は同じシーン、視点、露出設定で撮影する。カメラ参照は Blender の Python で `verification/references/lightmap/scene_cycles.py <source.gltf> <package> <output> <view>` を実行する。生成した2枚の線形 EXR とビューアーの PNG を `verification/references/lightmap/scene_camera_quality.py <package> <capture.png> <seed17.exr> <seed41.exr> --control <previous.png>` に渡すと、共通の AgX 変換を使った前景 RGB の誤差が得られる。[実測値と比較画像](../verification/lightmaps.md#four-scene-lightmaps)
 
 表面誤差目標を使うベイクでは、配置完了時に総ページ数と寸法別の枚数を表示する。各ページの書き出し・評価後に表示する残り時間は、完了したページの面積と実時間から求めた表面ベイクの概算。取り込み・撮影は別工程。
 

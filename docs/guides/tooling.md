@@ -16,7 +16,7 @@
 | 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/`、`audio-studio/`、`editor/audio/` |
 | 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
 | シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
-| 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、`diffuse/`（拡散反射）、`worker-budget/`、`measure_resource_reuse.py` |
+| 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、[拡散反射](../../verification/references/diffuse/)、[ベンチマーク](../../verification/benchmarks/) |
 | アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
 | 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
 

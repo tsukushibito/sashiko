@@ -12,7 +12,7 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.bvhtree import BVHTree
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 WIDTH, HEIGHT = 144, 111
 ALBEDO = 0.6
 PANEL_X = (-4.739024, 2.899622)

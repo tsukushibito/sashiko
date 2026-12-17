@@ -16,7 +16,7 @@ import numpy as np
 from setup_compare import PACKAGES, digest
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+ROOT = HERE.parents[2]
 FIXTURES = ROOT / "crates/sashiko-lightmap-bake/tests/fixtures/cycles"
 TOOLS = ROOT / ".tools"
 GODOT = TOOLS / "godot-4.6.3/Godot_v4.6.3-stable_win64.exe"

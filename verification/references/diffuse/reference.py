@@ -37,7 +37,7 @@ def specular(g, f0, rough):
 @lru_cache(maxsize=1)
 def balance_table():
     path = (
-        Path(__file__).resolve().parents[2]
+        Path(__file__).resolve().parents[3]
         / "crates/sashiko-renderer/shaders/lighting/eon_balance.hlsli"
     )
     words = np.array(

@@ -65,8 +65,8 @@ NVIDIA SDK のレイ数はボリューム記述子 `probeNumRays` で構成で�
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
 $task = Join-Path $main "task-runs/sashiko-xxxxx"
-python tools/ddgi/evaluate_lucy.py --output "$task/lucy"
-python tools/ddgi/evaluate_lucy.py --output "$task/lucy-validation" --validation
+python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy"
+python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-validation" --validation
 ```
 
 | 条件 | 固定した値・評価方法 |
@@ -133,7 +133,7 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 
 公開画像は幅2048の RGBA16F とし、各段のヘッダ16画素と全点の再配置・状態に続けて、照度8×8、距離16×16、方向別反射を使うときは放射輝度10×10のタイルを別々の行に並べる。寸法は各方式の `image_extent()` から取得する。どのタイルも外周1画素は八面体の折り返しで、受光時は有効点ごとに照度と距離を各1回の線形サンプルで読む。以前の手動補間では各4画素を読んでいた。幅の異なる画像では DDGI の寄与をゼロにする。無効点の履歴は読まず、未更新の有効点では前回の値を公開する。永続アトラスの形式は変えない。[Vulkanでの格納と同期](vulkan.md#ddgi-rough-reflections)・[実機評価と比較動画](../verification/ddgi.md#ddgi-rough-reflections)
 
-元材質の Sponza には `python tools/ddgi/sponza_pbr.py <Sponza.gltf> <output>` で `tri.bin` と `world.bin` を作成する。クック時に元の glTF の UV 重心で基本色を sRGB デコードし、G の粗さと B の金属度は線形で読み、各係数を掛ける。マスク判定・面順は元の比較と共通。通常の受光面にはクック済みの PBR テクスチャを使う。[Sponza の検証結果](../verification/ddgi.md#sponza-ddgi-glossy)
+元材質の Sponza には `python verification/references/ddgi/sponza_pbr.py <Sponza.gltf> <output>` で `tri.bin` と `world.bin` を作成する。クック時に元の glTF の UV 重心で基本色を sRGB デコードし、G の粗さと B の金属度は線形で読み、各係数を掛ける。マスク判定・面順は元の比較と共通。通常の受光面にはクック済みの PBR テクスチャを使う。[Sponza の検証結果](../verification/ddgi.md#sponza-ddgi-glossy)
 
 ### Sponza の履歴と更新予算の実験を再現する
 
@@ -162,39 +162,20 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
 $run = Join-Path $main "task-runs/sashiko-xxxxx/sponza-route"
 $fixture = "$run/fixture"
-& .tools/namaqualand-blender/Scripts/python.exe -B tools/ddgi/sponza_fixture.py $gltf $fixture
+& .tools/namaqualand-blender/Scripts/python.exe -B verification/references/ddgi/sponza_fixture.py $gltf $fixture
 foreach ($mode in "full","adgi") {
     $options = @()
     if ($mode -eq "adgi") { $options += "--adgi" }
     cargo run --release --locked -p sashiko-lighting --features film --example sponza_ddgi -- $fixture "$run/$mode" @options
     cargo run --release --locked -p sashiko-lighting --features film --example sponza_ddgi -- $fixture "$run/$mode" @options --raster
 }
-python -B tools/ddgi/sponza_report.py $run "$run/report"
+python -B verification/references/ddgi/sponza_report.py $run "$run/report"
 ```
 
 Vulkan 検証を有効にする実行は features を `film,development-validation` に、出力先を `$run/core-$mode` に置き換える。実機タイムスタンプは診断無効の実行を用いる。幾何の登録、BLAS/TLAS 構築、バッファ・パイプラインの準備は測定前に完了する。初期化と監査用読戻しの完了を待つのはこのオフライン評価器で、製品の描画 API は変更していない。
 
-**O3DE。** Windows ポータブル SDK 26.10 の ScriptOnlyProject を使う。SDK はローカルの `.tools/`、生成プロジェクトとキャプチャは `$run` に置く。以下の `$sdk` は展開先の `o3de_26.10` の絶対パス。初回は SDK 同梱手順に従って Python の準備とエンジン登録を行う。専用プロジェクトの Registry に DiffuseProbeGrid のモジュールとアセット検索フォルダを登録する。[公式配布ページ](https://o3de.org/download/)・[Atom の Diffuse Probe Grid](https://docs.o3de.org/docs/user-guide/components/reference/atom/diffuse-probe-grid/)
-
-```powershell
-$project = "$((Resolve-Path $run).Path)/AtomTest"
-$bin = "$sdk/bin/Windows/profile/Default"
-& "$sdk/scripts/o3de.bat" create-project --project-path $project --template-name ScriptOnlyProject
-python -B tools/ddgi/sponza_atom.py model $project $fixture
-& "$bin/AssetProcessorBatch.exe" "--project-path=$project" --platforms=pc | Out-Host
-foreach ($mode in "full","batched") {
-    $opts = @()
-    if ($mode -eq "batched") { $opts = @("--batched") }
-    python -B tools/ddgi/sponza_atom.py level $project $fixture @opts
-    & "$bin/AssetProcessorBatch.exe" "--project-path=$project" --platforms=pc | Out-Host
-    $env:SPONZA_ATOM_OUTPUT = (New-Item -ItemType Directory -Path "$run/atom-$mode" -Force).FullName
-    $script = (Resolve-Path tools/ddgi/sponza_atom_capture.py).Path
-    Start-Process -Wait -FilePath "$bin/Editor.exe" -WorkingDirectory $bin -ArgumentList @("--project-path=`"$project`"","-rhi=dx12","-NoWelcomeScreen","-autotest_mode","--runpython","`"$script`"")
-}
-python -B tools/ddgi/sponza_atom_report.py $run "$run/report" "$run/atom-full" "$run/atom-batched"
-```
-
-キャプチャ先は各実行で空のディレクトリを指定する。`capture.log` で面光源・格子の実効設定と消灯を確認する。GPU 測定は他方のエンジンを停止して行う。O3DE は主カメラの深度と1/4解像度の照度パスを DDS に書き、2灯とも消す対照も記録する。プローブ数、各点のレイ数、更新周期が違うので、時間と応答・画質を併記する。
+O3DE 26.10 との比較は完了した。再現には [比較時の手順とスクリプト](https://github.com/tsukushibito/sashiko/blob/ef4b828c261115e2ddce85d0e93d7a5211025cd7/docs/design/ddgi.md#L155-L197) を同じ版で使う。
+[測定結果](../verification/ddgi.md#sponza-ddgi)には比較した格子、更新頻度、照度と計測条件を記録している。
 
 <a id="scrolling-volumes"></a>
 
@@ -336,7 +317,7 @@ cargo run --release -p sashiko-lighting --features film --example sponza_ddgi --
 
 ```text
 cargo build --release --locked -p sashiko-lighting --features film,memory-profiling,development-validation --example sponza_ddgi
-python -B tools/ddgi/verify_sdf_fallback.py target/release/examples/sponza_ddgi.exe <fixture> <out> --simulate --validation
+python -B verification/references/ddgi/verify_sdf_fallback.py target/release/examples/sponza_ddgi.exe <fixture> <out> --simulate --validation
 ```
 
 [実機比較と対象外の条件](../verification/ddgi.md#ddgi-sdf)。以下の輸送契約は広域ストリーミングを含めた目標も示す。初版は全距離場を常駐させ、外部空間・天空・発光面については既存の HWRT と同じ制限を持つ。

@@ -342,7 +342,7 @@ pub(crate) fn refresh(dir: &Path, recipe: &Path) -> Result<(), Error> {
 }
 
 /// Export independent reference receivers and the decoded capture pixels for
-/// tools/lightmap/probe_quality.py. The package and baseline must share objects.
+/// verification/references/lightmap/probe_quality.py. The package and baseline must share objects.
 pub(crate) fn references(
     dir: &Path,
     previous: &Path,

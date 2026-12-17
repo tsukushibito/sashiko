@@ -72,7 +72,7 @@ def impact(path):
         return {"rust", "webgpu", "workers"}
     if path.startswith(("tools/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
-    if path.startswith(("tools/inspect/", "tools/editor/", "tools/inspector-door/",
+    if path.startswith(("tools/inspect/", "tools/editor/", "verification/hosts/",
                         "crates/sashiko-inspect/", "tools/cpu_profile/")):
         return {"rust", "cpu"}
     if path == "xtask/verify/webgpu.py":

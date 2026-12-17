@@ -79,7 +79,7 @@ Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、
 sashiko = { path = "../sashiko/crates/sashiko", default-features = false, features = ["physics"] }
 ```
 
-ゲーム側で `cargo build` を実行して `Cargo.lock` を保存する。従来の物理用に追加した `rstar` の `[patch.crates-io]` は、他の依存が使っていなければ削除できる。Sashiko 本体のアダプターは比較ツール `tools/worker-budget` 向けに残している。
+ゲーム側で `cargo build` を実行して `Cargo.lock` を保存する。従来の物理用に追加した `rstar` の `[patch.crates-io]` は、他の依存が使っていなければ削除できる。Sashiko 本体のアダプターは比較ツール `verification/benchmarks/worker-budget` 向けに残している。
 
 [一括処理を GPU に送る](physics.md#execution)場合は `vulkan` または Windows の `d3d12` も有効にする。両方をビルドして起動後に選ぶこともできる。シェーダーは検証済みのバイナリを組み込む。ゲームのビルドや実行に DXC は不要。
 

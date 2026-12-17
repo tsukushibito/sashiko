@@ -502,7 +502,7 @@ Sponza、1 m格子、シード73・131。基準は全方位32本＋輝度配分2
 
 旧手順はアーカイブのほかに当時の Sponza 入力 179 ファイルを必要とした。入力本体は ZIP に含まれず、当時の作業領域は回収済み。
 結果の参照には上記の動画と計測値を使う。再実験では[担当課題の入力](../design/ddgi.md#ddgi-task-inputs)を用意する。
-旧版の検証を調査する場合、[復元ツール](../../tools/ddgi/static180/restore_wake_burst.py)の `--fixture` に別途準備した Sponza 入力、
+旧版の検証を調査する場合、[当時の復元ツール](https://github.com/tsukushibito/sashiko/blob/ef4b828c261115e2ddce85d0e93d7a5211025cd7/tools/ddgi/static180/restore_wake_burst.py)の `--fixture` に別途準備した Sponza 入力、
 `--directory` に新規の課題 ID を指定する。アーカイブは基準版のソースを必要とし、
 `restore.json` のハッシュに一致する入力を再生成できるかは未確認。
 

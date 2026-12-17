@@ -300,7 +300,7 @@ Windows では `-C target-cpu=native`（AVX2・FMA 有効）でも同じ集約�
 
 密集、8 段落下、直方体混在の各 90 tick では、16,384 体・20 枠と 65,536 体・8 枠の計 540 tick で、毎回復元した逐次実行と一致した。65,536 体の 90 tick 目の状態の指紋は順に `531771d7777d4766`、`b61d68404c795873`、`824ca77b77384427`。
 
-同じ 3 場面で、4,096 体（4 枠）、16,384 体と 65,536 体（8 枠）の Windows 版と、逐次実行の WebAssembly 版を比較した。独立した検証用ビルドで `CrossPlatform` を指定し、[比較ツール](../../tools/worker-budget/examples/rigid_bodies.rs)と同じ配置を使った。方向の三角関数は Windows 側で計算し、各箱に与える X・Z の力積を同じ `f32` のビット列として両方に渡した。各 90 tick、計 810 回の状態指紋と、毎回 129 本のレイ（計 104,490 本）の命中対象・割合・位置・法線から求めた指紋がすべて一致した。Windows を `-C target-cpu=native`、Wasm を `-C target-feature=+simd128` とした組み合わせでも同じ入力で通常ビルドと一致した。この大規模試験は同一 PC 上で実行した。実機の Arm64 との比較は前述の 240 tick を対象とする。
+同じ 3 場面で、4,096 体（4 枠）、16,384 体と 65,536 体（8 枠）の Windows 版と、逐次実行の WebAssembly 版を比較した。独立した検証用ビルドで `CrossPlatform` を指定し、[比較ツール](../../verification/benchmarks/worker-budget/examples/rigid_bodies.rs)と同じ配置を使った。方向の三角関数は Windows 側で計算し、各箱に与える X・Z の力積を同じ `f32` のビット列として両方に渡した。各 90 tick、計 810 回の状態指紋と、毎回 129 本のレイ（計 104,490 本）の命中対象・割合・位置・法線から求めた指紋がすべて一致した。Windows を `-C target-cpu=native`、Wasm を `-C target-feature=+simd128` とした組み合わせでも同じ入力で通常ビルドと一致した。この大規模試験は同一 PC 上で実行した。実機の Arm64 との比較は前述の 240 tick を対象とする。
 
 独立した Cargo workspace で `sashiko` の `physics` のみを有効にした。回転自由の 1,024 体で 180 tick の休止とレイを確認し、続けて斜めに 90 tick 押した。逐次、設定から作った共有 4 枠、同じチームを使用中に入れ子で呼ぶ場合の最終指紋はすべて `b658570d288e01af`。依存の上書きはなく、通常の依存木に Rapier、Parry、rstar、heapless、Rayon はなかった。
 

@@ -12,7 +12,7 @@ Windows x64 の .NET 10 WinForms に D3D12 で Survivor を組み込み、停止
 
 公開数学型への移行前（`87fd98df`）に記録した seed 506 の入力を、移行後の Windows release で再生した。序盤・終盤とも 720 更新後のスナップショット JSON が完全一致した。終盤は敵 500 体、撃破 358 体、接触 50 回だった。斜面の法線と進行方向からの姿勢生成、最短弧補間、SRT の適用順、親に非一様スケールがある子の変換、退化入力を CPU テストで確認した。製品構成の Vulkan と D3D12 で配布版の描画・キャプチャ・記録再生と設定復元が通過し、インスペクタの編集・保存検証も通過した。SIMD の性能差は未計測。[数学 API の契約](../design/implementation-policy.md#math-library-policy)・[公開 API テスト](../../crates/sashiko/tests/math.rs)
 
-ゲームとは別に作った Rust アプリから、独自のカウントダウン動作を登録し、親子配置・12 回の固定更新・HUD・ステレオ PCM ミックスを実行した。周期 3 と 4 の二個体から 7 回のイベントを取得し、HUD のレイヤーは 34 個だった。研究施設の編集では、画面と CLI が共有する操作で通路に実験台を追加し、同じ 48 更新の入力で目印への到達が 1 回から 0 回に変化した。[公開 API の責務](../design/game-engine.md)・[エディタ検証手順](../../tools/editor/verify.py)
+ゲームとは別に作った Rust アプリから、独自のカウントダウン動作を登録し、親子配置・12 回の固定更新・HUD・ステレオ PCM ミックスを実行した。周期 3 と 4 の二個体から 7 回のイベントを取得し、HUD のレイヤーは 34 個だった。研究施設の編集では、画面と CLI が共有する操作で通路に実験台を追加し、同じ 48 更新の入力で目印への到達が 1 回から 0 回に変化した。[公開 API の責務](../design/game-engine.md)・[エディタ検証手順](../../verification/hosts/scene-editor/verify.py)
 
 Windows 製品構成の `fa2103c1` では、JSON だけで第三の敵種を追加し、seed 506 の 12 更新目にその敵が 4 体出現した。960 × 540 の Vulkan 画面でその敵種だけのモデルを変更すると 825 画素、同じモデルのクリップだけを変更すると 858 画素が変化した。差分は 4 体それぞれの投影領域内に収まり、ゲーム状態は一致した。過去の入力列を使った CPU シナリオ 6 件も移行前と一致した。パッケージを別の作業ディレクトリから起動し、600 更新後の解放状態、640 × 360 の設定、音量 0.3 を別プロセスで復元した。配布版 Vulkan で 2 フレームを表示し、同じ寸法の画像を取得した。[配布確認](https://github.com/tsukushibito/sashiko/blob/40b60449/tools/survivor/verify_package.py)
 
@@ -53,8 +53,8 @@ Windows build 26200、Core i5-14600KF、RTX 3060 12 GiB（610.88）。コミッ�
 
 ```powershell
 cargo build --locked --release -p survivor --features vulkan,d3d12,presentation
-python tools/survivor/accept.py --exe target/release/survivor.exe --backend vulkan --playthrough --output build/survivor-game-accept
-python tools/survivor/benchmark.py --exe target/release/survivor.exe --backend vulkan --output build/survivor-game-timing
+python crates/sashiko/tests/fixtures/characters/recipes/accept.py --exe target/release/survivor.exe --backend vulkan --playthrough --output build/survivor-game-accept
+python crates/sashiko/tests/fixtures/characters/recipes/benchmark.py --exe target/release/survivor.exe --backend vulkan --output build/survivor-game-timing
 ```
 
 ### 通常プレイから到達した複合攻撃と準備時メモリ

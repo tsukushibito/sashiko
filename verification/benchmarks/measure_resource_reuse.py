@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 VULKAN_CACHE = "crates/sashiko-renderer-core/src/backends/vulkan/graph/cache.rs"
 VULKAN_BENCH = "crates/sashiko-renderer-core/benches/vulkan_resource_cache.rs"
 D3D12_BENCH = "crates/sashiko-renderer-core/benches/d3d12_reuse.rs"
@@ -32,7 +32,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", default="483e304")
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--output", type=Path, default=Path(".tools/resource-reuse/comparison.json"))
+    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -91,7 +91,7 @@ def main():
             **{path: digest((ROOT / path).read_text(encoding="utf-8")) for path in [
                 VULKAN_CACHE, VULKAN_BENCH, D3D12_BENCH,
                 "crates/sashiko-renderer-core/src/backends/d3d12/registry/reuse.rs",
-                "tools/measure_resource_reuse.py",
+                "verification/benchmarks/measure_resource_reuse.py",
             ]},
         },
         "runs": [],

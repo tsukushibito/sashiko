@@ -10,8 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-LIGHTMAP = ROOT / "tools/lightmap"
+ROOT = Path(__file__).resolve().parents[3]
+LIGHTMAP = ROOT / "verification/references/lightmap"
 FIXTURE = ROOT / "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy"
 
 

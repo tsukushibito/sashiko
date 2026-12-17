@@ -10,7 +10,8 @@ import tempfile
 from threading import Thread
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
+ROOT = HERE.parents[2]
+TARGET = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
 sys.path.insert(0, str(ROOT / "tools/jobs-web"))
 from serve import server_for
 
@@ -27,7 +28,7 @@ def native():
                     "--bin", "compare-worker-budget"], cwd=ROOT, check=True)
     for mode, n in matrix(("current", "partitioned", "shared")):
         env = dict(os.environ, RAYON_NUM_THREADS=str(n))
-        subprocess.run([ROOT / "target/release/compare-worker-budget", mode, str(n)],
+        subprocess.run([TARGET / "release/compare-worker-budget", mode, str(n)],
                        env=env, check=True, timeout=60)
 
 
@@ -37,7 +38,7 @@ def browser(cli):
              "-Clink-arg=--import-memory", "-Clink-arg=--max-memory=1073741824"]
     flags.extend("-Clink-arg=--export=" + symbol for symbol in
                  ("__wasm_init_tls", "__tls_size", "__tls_align", "__tls_base"))
-    target = ROOT / "target/jobs-web/parallel"
+    target = TARGET / "jobs-web/parallel"
     subprocess.run(["cargo", "+nightly-2026-11-15", "build", "--locked", "--release", "--lib",
                     "-p", "sashiko-worker-budget", "--features", "web-threads",
                     "--target", "wasm32-unknown-unknown", "--target-dir", target,

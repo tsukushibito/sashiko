@@ -1,6 +1,6 @@
 # Sashiko 独自の 3D 物理エンジン
 
-[`sashiko-physics`](../../crates/sashiko-physics/src/lib.rs) はゲームの移動、衝突問い合わせ、相互作用する箱を CPU で解く。大量のレイと独立して動く箱には、CPU と GPU を切り替えられる `PhysicsBatch` を使う。描画デバイスのない環境でもゲームを再生できる。Rapier は[比較ツール](../../tools/worker-budget/Cargo.toml)だけに残している。
+[`sashiko-physics`](../../crates/sashiko-physics/src/lib.rs) はゲームの移動、衝突問い合わせ、相互作用する箱を CPU で解く。大量のレイと独立して動く箱には、CPU と GPU を切り替えられる `PhysicsBatch` を使う。描画デバイスのない環境でもゲームを再生できる。Rapier は[比較ツール](../../verification/benchmarks/worker-budget/Cargo.toml)だけに残している。
 
 | やりたいこと | 使う API | 確認する条件 |
 |---|---|---|
@@ -199,7 +199,7 @@ node crates/sashiko-physics/examples/check_replay.mjs target/release/examples/ph
 
 最後のコマンドは Windows の例。ほかの OS では実行ファイルの `.exe` を外し、`CARGO_TARGET_DIR` を変更した場合は両方のパスを合わせる。対象の Rust ターゲットと Node.js が必要。[共通の入力](../../crates/sashiko-physics/fixtures/replay.rs)で各 tick を比較し、Wasm が出力した途中保存からネイティブで後半を再生する。期待値を変えるときは最初の差を調べ、互換性が変わる場合に規則の版を更新する。
 
-[剛体の比較ツール](../../tools/worker-budget/examples/rigid_bodies.rs)はネイティブの最適化ビルドで動かす。引数は動的な箱の総数、並列度、試行数、場面。並列度 1 は双方を 1 にし、0 は移行時の既定設定（Rapier は Rayon の既定値、Sashiko は逐次）を使う。正の値はホストを含む Sashiko の人数と Rapier の Rayon スレッド数に指定する。毎試行で測定順を反転し、CSV に両者の結果を出す。
+[剛体の比較ツール](../../verification/benchmarks/worker-budget/examples/rigid_bodies.rs)はネイティブの最適化ビルドで動かす。引数は動的な箱の総数、並列度、試行数、場面。並列度 1 は双方を 1 にし、0 は移行時の既定設定（Rapier は Rayon の既定値、Sashiko は逐次）を使う。正の値はホストを含む Sashiko の人数と Rapier の Rayon スレッド数に指定する。毎試行で測定順を反転し、CSV に両者の結果を出す。
 
 ```sh
 cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies -- 4096 4 10 locked
@@ -252,7 +252,7 @@ cargo run --locked --release -p sashiko-worker-budget --features physics-rayon -
 cargo run --locked --release -p sashiko-worker-budget --features physics-rayon,physics-heap --example rigid_bodies -- 4096 4 3 oblique pools
 ```
 
-実際にアニメーションと重なる場合は [物理と姿勢の比較ツール](../../tools/worker-budget/examples/physics_overlap.rs) を使う。引数は箱の数、両方のホストを含む総並列度、姿勢の数、箱の配置、試行数。総並列度と姿勢の数は正の 4 の倍数を指定する。単層・回転固定の `single` と、上記の `crowd` に対応する。
+実際にアニメーションと重なる場合は [物理と姿勢の比較ツール](../../verification/benchmarks/worker-budget/examples/physics_overlap.rs) を使う。引数は箱の数、両方のホストを含む総並列度、姿勢の数、箱の配置、試行数。総並列度と姿勢の数は正の 4 の倍数を指定する。単層・回転固定の `single` と、上記の `crowd` に対応する。
 
 ```sh
 cargo run --locked --release -p sashiko-worker-budget --example physics_overlap -- 4096 8 2048 crowd 10
