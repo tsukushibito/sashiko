@@ -239,7 +239,7 @@ jobs:
           $env:AUDIO_TEST = (Resolve-Path build/audio-web/audio).Path
           cargo test --locked --release -p sashiko-audio --features output,metrics --test signal -- --include-ignored
           cargo build --locked --release -p sashiko-audio-studio
-          python -B tools/sashiko-audio-studio/verify_studio.py target/release/audio-studio.exe build/audio-studio
+          python -B examples/audio-demo/verify_studio.py target/release/audio-studio.exe build/audio-studio
       - name: Test experimental native job backends
         timeout-minutes: 4
         run: cargo test --locked --release -p sashiko-jobs -p sashiko-animation --features sashiko-animation/experimental-rayon

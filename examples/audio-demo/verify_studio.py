@@ -45,7 +45,7 @@ def offline(executable, folder):
 def playback(executable, folder):
     import tkinter as tk
     from unittest.mock import patch
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sashiko-editor"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/sashiko-editor"))
     from audio import Studio
     root = tk.Tk()
     root.withdraw()
