@@ -95,13 +95,22 @@ impl CpuWindow {
             self.samples[usize::from(count == self.end)] = Some(sashiko::profiling::cpu_times());
         }
     }
-    pub fn write(self, file: std::fs::File) -> Result<()> {
+    pub fn write(
+        self,
+        file: std::fs::File,
+        frame_thread: sashiko::window::FrameThreadStatus,
+    ) -> Result<()> {
         let [a, b] = self.samples;
         let [thread, process] = a.ok_or("missing CPU start")??;
         let [last, total] = b.ok_or("missing CPU end")??;
         serde_json::to_writer(
             file,
-            &serde_json::json!({"frames":self.end-self.skip,"thread_ns":last-thread,"process_ns":total-process}),
+            &json!({
+                "frames": self.end - self.skip,
+                "thread_ns": last - thread,
+                "process_ns": total - process,
+                "frame_thread": frame_thread,
+            }),
         )?;
         Ok(())
     }

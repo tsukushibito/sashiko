@@ -217,7 +217,7 @@ impl Hud {
                             if on { GOLD } else { INK },
                         );
                     }
-                } else if j == 2 {
+                } else if *item == crate::menu::Item::Quality {
                     self.text(
                         v,
                         238.,
@@ -229,6 +229,20 @@ impl Hud {
                             "標準"
                         },
                     );
+                } else if *item == crate::menu::Item::FrameThread {
+                    let requested = m.settings.frame_thread;
+                    self.text(v, 238., y + 7., 25., crate::menu::cpu_label(requested));
+                    if requested != m.applied_cpu {
+                        self.text(v, 78., 596., 21., "この PC は OS 自動で動作");
+                    } else if j == m.row {
+                        use sashiko::FrameThreadPolicy::*;
+                        let hint = match requested {
+                            System => "コアと動作速度を Windows が選択",
+                            HighQos => "速度を優先　コアは Windows が選択",
+                            CpuSets => "高速コアの中から Windows が選択",
+                        };
+                        self.text(v, 78., 596., 21., hint);
+                    }
                 }
             }
         }

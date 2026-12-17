@@ -568,6 +568,7 @@ impl Viewer {
                 row: 0,
                 pad: false,
                 settings: Settings::default(),
+                applied_cpu: Default::default(),
                 has_save: false,
             },
             ready: 0,

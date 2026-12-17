@@ -155,6 +155,7 @@ struct Session {
     view: scene::View,
     hud: hud::Hud,
     menu: Menu,
+    frame_thread: sashiko::window::FrameThread,
     app: App<Game>,
     size: [u32; 2],
     grabbed: bool,
@@ -258,6 +259,7 @@ impl Session {
             Effect::Start(new) => return self.start(new),
             Effect::Settings => {
                 let settings = self.menu.settings;
+                self.menu.applied_cpu = self.frame_thread.set(settings.frame_thread)?.applied;
                 self.profile_data.settings(settings)?;
                 audio::Music::command(&mut self.sound, |s| s.volume(settings.volume))?;
                 return Ok(());
@@ -696,6 +698,11 @@ pub fn run() -> Result<()> {
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
     }
+    if has("--frame-thread")
+        && (!cfg!(feature = "capture") || !has("--tour") || has("--review-session"))
+    {
+        return Err("--frame-thread requires a capture build and --tour".into());
+    }
     if has("--forest-tour") && (!cfg!(feature = "capture") || has("--review-session")) {
         return Err("--forest-tour needs capture and a standalone play session".into());
     }
@@ -877,7 +884,7 @@ fn play(
     let data = Some(user_path()?);
     let layout = data.as_ref().map(|d| SaveSlot::new(d.join("layout")));
     let custom = editing || has("--layout");
-    let (profile_data, val, has_save) = match &data {
+    let (profile_data, mut val, has_save) = match &data {
         Some(data) => {
             let path = data.join(if custom { "playtest" } else { "journey" });
             let has_save = path.join("data.json").exists();
@@ -901,6 +908,13 @@ fn play(
         #[cfg(not(all(feature = "qa", feature = "capture")))]
         None => unreachable!(),
     };
+    if has("--frame-thread") {
+        let name = arg("--frame-thread").ok_or("missing --frame-thread value")?;
+        val.frame_thread = serde_json::from_value(serde_json::Value::String(
+            name.to_string_lossy().into_owned(),
+        ))
+        .map_err(|_| "--frame-thread expects system, high-qos or cpu-sets")?;
+    }
     if editing && auto {
         return Err("use --layout for noninteractive playback".into());
     }
@@ -1110,6 +1124,7 @@ fn play(
         row: 0,
         pad: false,
         settings: val,
+        applied_cpu: Default::default(),
         has_save,
     };
     let live_audio = || {
@@ -1142,6 +1157,7 @@ fn play(
         view,
         hud: hud::Hud::new(Path::new(&root))?,
         menu,
+        frame_thread: Default::default(),
         profile_data,
         #[cfg(all(feature = "qa", feature = "capture"))]
         media,
@@ -1219,6 +1235,7 @@ fn play(
             has("--gpu-passes"),
         )?);
     }
+    session.menu.applied_cpu = session.frame_thread.set(val.frame_thread)?.applied;
     #[cfg(all(feature = "qa", feature = "capture"))]
     if inspection {
         let result = inspection::run(host, &mut session, data.as_deref());
@@ -1252,6 +1269,11 @@ fn play(
         )?);
     }
     let result = host.run(&mut session, limit, Duration::from_secs(55));
+    #[cfg(feature = "capture")]
+    let frame_thread = session.frame_thread.status();
+    session
+        .frame_thread
+        .set(sashiko::FrameThreadPolicy::System)?;
     #[cfg(feature = "tracy")]
     tracy_capture::end(capture)?;
     #[cfg(feature = "capture")]
@@ -1299,7 +1321,7 @@ fn play(
     }
     #[cfg(feature = "capture")]
     if let (Some(window), Some(path)) = (session.cpu_window.take(), arg("--cpu-times")) {
-        window.write(std::fs::File::create_new(path)?)?;
+        window.write(std::fs::File::create_new(path)?, frame_thread)?;
     }
     #[cfg(feature = "capture")]
     if let Some(profile) = session.profile.take() {

@@ -54,6 +54,13 @@ def gpu_color(name):
     return "#8397aa"
 
 
+def cpu_label(meta):
+    status = meta.get("frame_thread")
+    if status and status.get("fallback"):
+        return f'{status["requested"]} → {status["applied"]}'
+    return meta["cpu"]
+
+
 class Sheet:
     def __init__(self, folder, title):
         self.image = Image.new("RGB", (1920, 1080), PAPER)
@@ -69,7 +76,7 @@ class Sheet:
         self.text(
             1852,
             56,
-            f'{preset}     {m["api"].upper()}     {m["mode"]}     {m["cpu"]}     VSync {vsync}',
+            f'{preset}     {m["api"].upper()}     {m["mode"]}     {cpu_label(m)}     VSync {vsync}',
             21,
             MUTED,
             False,
@@ -142,6 +149,12 @@ class Sheet:
                 ("その他", "#8397aa"),
             ],
         )
+        counters = chosen["counters"]
+        if "cpu.update" in counters and "cpu.presented" in counters:
+            label = f'論理 CPU    更新 {counters["cpu.update"]}    提示 {counters["cpu.presented"]}'
+            if "window.focused" in counters:
+                label += "    フォーカスあり" if counters["window.focused"] else "    フォーカスなし"
+            self.text(1852, 226, label, 20, MUTED, False, "rm")
         self.draw.rectangle((x(t0), 283, x(chosen["end"]), 832), fill="#e5edf5")
         budget = t0 + 1e9 / 60
         if budget <= high:
@@ -330,7 +343,10 @@ class Sheet:
 
     def compare(self, left, right):
         result = data.compare(left, right)
-        self.legend(230, [("変更前", BLUE), ("変更後", TEAL)])
+        self.legend(
+            230,
+            [(f"変更前   {cpu_label(data.read(left))}", BLUE), (f"変更後   {cpu_label(self.meta)}", TEAL)],
+        )
         a, b = [data.read(folder, "summary.json") for folder in (left, right)]
         series = [
             (label, [s["interval_ms"][name] for s in (a, b)])

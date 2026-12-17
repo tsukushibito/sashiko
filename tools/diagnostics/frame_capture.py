@@ -82,6 +82,30 @@ def hardware():
         return []
 
 
+def forest_hash(assets):
+    # This fixture is generated separately and is not shipped with the game.
+    if not assets:
+        return None
+    path = assets / "forest-trial.sfr"
+    if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(assets.resolve()):
+        return None
+    return digest(path)
+
+
+def capture_inputs(assets, preset):
+    if not (assets / "package.json").is_file():
+        raise ValueError("Missing game/package.json. Run tools/echoes/prepare.py first")
+    trial = None
+    if preset == "forest-flight":
+        trial = forest_hash(assets)
+        if not trial:
+            raise ValueError(
+                "Missing forest-trial.sfr. Run cargo run --locked --release -p echoes-of-the-valley "
+                f'--features review-cli --bin valley-forest -- "{assets}"'
+            )
+    return dict(assets=assets_hash(assets), forest_trial_sha256=trial)
+
+
 def doctor(assets):
     try:
         verify_tools()
@@ -96,6 +120,7 @@ def doctor(assets):
         "adapters": hardware(),
         "tracy": tracy,
         "assets": str(assets) if assets and (assets / "package.json").is_file() else None,
+        "forest_trial_sha256": forest_hash(assets),
         "presets": ["valley-tour", "forest-flight"],
         "modes": list(FEATURE),
         "calibration": "probed on the selected runtime during run",
@@ -205,6 +230,23 @@ def trace(command, folder, policy, frames, timeout):
     return result["cpu_policy"]
 
 
+def cpu_policies(cpu):
+    """Keep the process-wide benchmark control separate from game thread settings."""
+    return ("performance-cores", "system") if cpu == "performance-cores" else ("system", cpu)
+
+
+def frame_thread_status(cpu, requested):
+    status = cpu.get("frame_thread")
+    if not isinstance(status, dict) or status.get("requested") != requested:
+        raise ValueError("Missing or mismatched frame thread setting. Check the game executable")
+    active = status.get("applied")
+    if active not in ("system", requested) or bool(status.get("fallback")) != (active != requested):
+        raise ValueError("Inconsistent frame thread setting")
+    if (active == "cpu-sets") != bool(status.get("cores")):
+        raise ValueError("Inconsistent frame thread CPU Sets")
+    return status
+
+
 def launch(args):
     import frame_data
 
@@ -222,6 +264,8 @@ def launch(args):
         raise ValueError("Stall must be within a profiled run")
     if args.memory and (args.warmup == 0 or args.mode == "tracy"):
         raise ValueError("Use a separate memory run with positive warmup")
+    assets = args.assets.resolve()
+    inputs = capture_inputs(assets, args.preset)
     folder = args.output
     if folder is None:
         if not args.issue or Path(args.issue).name != args.issue or not args.issue.startswith("sashiko-"):
@@ -231,8 +275,8 @@ def launch(args):
         )
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=False)
-    assets = args.assets.resolve()
-    policy = plan(args.cpu)
+    process_policy, thread_policy = cpu_policies(args.cpu)
+    policy = plan(process_policy)
     if args.mode == "tracy":
         verify_tools()
     exe = args.exe.resolve() if args.exe else build(args.mode, folder / "build", args.memory)
@@ -246,7 +290,7 @@ def launch(args):
         warmup=args.warmup,
         vsync=not args.no_vsync,
         cpu=args.cpu,
-        assets=assets_hash(assets),
+        **inputs,
         assets_path=str(assets),
         command_binary=str(exe),
         exe_sha256=digest(exe),
@@ -275,6 +319,8 @@ def launch(args):
             "--mute",
             "--frames",
             str(args.frames),
+            "--frame-thread",
+            thread_policy,
             "--cpu-times",
             str(run / "cpu.json"),
             "--profile-warmup",
@@ -310,7 +356,7 @@ def launch(args):
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     startupinfo=startup,
-                    creationflags=subprocess.CREATE_NO_WINDOW | (4 if args.cpu != "system" else 0),
+                    creationflags=subprocess.CREATE_NO_WINDOW | (4 if process_policy != "system" else 0),
                 )
                 try:
                     meta["applied"] = apply(child.pid, policy)
@@ -330,7 +376,8 @@ def launch(args):
             if len(snapshots) != 1:
                 raise ValueError("Missing steady memory counters. Check memory-profiling feature")
             meta["memory_snapshot"] = snapshots[0]
-        meta["cpu_time"] = cpu
+        meta["frame_thread"] = frame_thread_status(cpu, thread_policy)
+        meta["cpu_time"] = {k: v for k, v in cpu.items() if k != "frame_thread"}
         frame_data.index(run, meta)
         runs.append(frame_data.summary(run))
     return runs[0] if len(runs) == 1 else {"runs": runs}

@@ -6,6 +6,7 @@ import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import numpy as np
@@ -109,6 +110,29 @@ class GroundCoverTests(unittest.TestCase):
         with ZipFile(data) as archive:
             with self.assertRaisesRegex(ValueError, "ground cover mesh"):
                 package.check_herbs(archive)
+
+
+class RecipeTests(unittest.TestCase):
+    def test_profiling_and_packaging_only_use_the_current_generation(self):
+        with TemporaryDirectory() as folder, patch.object(prepare.sound, "files", return_value=[]):
+            assets = Path(folder)
+            world = assets / "world"
+            for sequence in range(2):
+                raw = json.dumps({"version": 2, "chunks": [], "sequence": sequence}).encode()
+                revision = sha256(raw).hexdigest()
+                (world / revision).mkdir(parents=True)
+                index = world / revision / "index.json"
+                index.write_bytes(raw)
+                (world / "current").write_text(revision, encoding="ascii")
+                prepare.write_recipe(assets)
+                files = json.loads((assets / "package.json").read_text(encoding="utf-8"))["files"]
+                self.assertEqual([path for path in files if path.startswith("world/")],
+                                 ["world/current", f"world/{revision}/index.json"])
+                self.assertEqual([path for path in files if path.endswith(".forest")],
+                                 [f"{revision}.forest"])
+            index.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "damaged world index"):
+                prepare.write_recipe(assets)
 
 
 class PackageTests(unittest.TestCase):

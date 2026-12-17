@@ -198,8 +198,16 @@ def aggregate(folder, meta):
     intervals, aligned, retries, passes, phases = [], 0, 0, defaultdict(list), defaultdict(list)
     graph_times, errors, drift = [], [], []
     present_times, present_aligned, retry_reasons = [], 0, Counter()
+    processors = {"update": Counter(), "presented": Counter()}
+    focus = Counter()
     for row in rows(folder, meta["warmup"] + 1, meta["frames"]):
         intervals.append(row["end"] - row["start"])
+        for boundary, counts in processors.items():
+            number = row["counters"].get("cpu." + boundary)
+            if number is not None:
+                counts[str(number)] += 1
+        if "window.focused" in row["counters"]:
+            focus["focused" if row["counters"]["window.focused"] else "unfocused"] += 1
         retries += row["counters"].get("retries", 0)
         retry_reasons.update({k: v for k, v in row["counters"].items() if k.startswith("retry.")})
         for key, item in row["spans"].items():
@@ -234,6 +242,8 @@ def aggregate(folder, meta):
     cpu_time_ms = {k: ms(cpu[k + "_ns"] / cpu["frames"]) for k in ("thread", "process")} if cpu else None
     return dict(
         cpu_time_ms_per_frame=cpu_time_ms,
+        processor_samples=processors if any(processors.values()) else None,
+        window_focus=focus or None,
         fps=round(len(intervals) * 1e9 / sum(intervals), 2),
         interval_ms=stats(intervals),
         over_budget=sum(v * 60 > 10**9 for v in intervals),
@@ -276,6 +286,7 @@ def summary(folder, full=False):
     return {
         "run": str(folder),
         **{k: meta[k] for k in ("preset", "api", "cpu", "mode", "vsync", "warmup")},
+        "frame_thread": meta.get("frame_thread"),
         **data,
         "slowest": slow(folder, 3),
     }
@@ -389,7 +400,9 @@ def compare(before, after):
             "warmup",
             "vsync",
             "cpu",
+            "frame_thread",
             "assets",
+            "forest_trial_sha256",
             "adapters",
             "stall_at",
             "memory",

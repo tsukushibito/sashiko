@@ -8,7 +8,7 @@ description: Sashiko の提示間隔、CPU 負荷、GPU パス、遅いフレー
 [運用手順](../../../docs/guides/tooling.md#frame-profiling)を確認する。PowerShell でリポジトリ直下から `python -B tools/diagnostics/frames.py` を使う。各コマンドは JSON を返す。
 
 1. 既存収録の質問なら `summary RUN`、`slow RUN`、`frame RUN N --around 1` を先に読む。RUN は manifest.json の親。再収録は不要。
-2. 新規収録では `doctor --assets GAME` を確認する。GAME は準備済みの game ディレクトリ。メインチェックアウトの `task-runs/<Beads ID>/` へ保存する。実機計測の競合を避け、`tools/bistro/exclusive_work.ps1` 内で `run --issue ID --assets GAME --preset forest-flight --api d3d12` を実行する。通常の谷は `valley-tour`、Vulkan は `--api vulkan`。同じ条件の `--mode baseline` と比較する。
+2. 新規収録では `doctor --assets GAME` を確認する。GAME は準備済みの game ディレクトリ。`assets` が空なら `tools/echoes/prepare.py` で準備する。森林飛行で `forest_trial_sha256` が空なら `cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- GAME` を実行する。メインチェックアウトの `task-runs/<Beads ID>/` へ保存する。実機計測の競合を避け、`tools/bistro/exclusive_work.ps1` 内で `run --issue ID --assets GAME --preset forest-flight --api d3d12` を実行する。通常の谷は `valley-tour`、Vulkan は `--api vulkan`。同じ条件の `--mode baseline` と比較する。主スレッドを比較する場合は `--cpu system`、`--cpu high-qos`、`--cpu cpu-sets` を使って `frame_thread` の要求・適用値を確認する。`performance-cores` はプロセス全体の比較用。
 3. `timeline RUN --frame N` で対象の前後 2 枚を描く。全体は `overview RUN`、内訳は `breakdown RUN`、変更前後は `compare BEFORE AFTER`。必要なら `--output FILE.png`。会話には対象フレーム番号、集計範囲、条件の差と PNG のリンクを添える。
 4. 追加の CPU 詳細が必要なら `setup` で固定版の Tracy を用意して短い `--mode tracy --frames 240 --warmup 60` を別に収録する。`zones RUN N` で自己時間と行番号、`zones RUN N --thread all` でスレッド別、`callers RUN NAME` で全収録の呼び出し関係を見る。ホストの GUI 操作、昇格、ETW は不要。
 
