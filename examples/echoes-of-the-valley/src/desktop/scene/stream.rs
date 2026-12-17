@@ -743,9 +743,31 @@ impl Cover {
                 .filter(|p| !matches!(p.kind, Prop::Tree | Prop::Fir))
                 .zip(&mut patch.instances)
             {
-                #[cfg(feature = "review")]
+                #[cfg(any(feature = "review", feature = "visual-qa"))]
                 let start = visible.len();
                 item.append(prop, palette, view, visible);
+                #[cfg(feature = "visual-qa")]
+                view.tag(
+                    visible,
+                    start,
+                    || {
+                        (
+                            format!("prop/{}", prop.id),
+                            format!(
+                                "generated {:?} id={} at {:?}",
+                                prop.kind, prop.id, prop.position
+                            ),
+                        )
+                    },
+                    |o| {
+                        Some(u8::from(
+                            prop.kind == Prop::Boulder
+                                && prop.size.x() < 5.
+                                && o.mesh == palette.ridge.mesh,
+                        ))
+                    },
+                    None,
+                );
                 #[cfg(feature = "review")]
                 if let Some(s) = &mut review {
                     s.picks.extend(
@@ -769,8 +791,12 @@ impl Cover {
             .count();
     }
     pub(super) fn draw_terrain(&mut self, view: &LodView<'_>, visible: &mut Vec<RenderObject>) {
-        Self::patches(&mut self.cells, view, |_, patch| {
-            patch.draw_terrain(visible)
+        Self::patches(&mut self.cells, view, |_region, patch| {
+            #[cfg(feature = "visual-qa")]
+            let (start, morph) = (visible.len(), patch.morph);
+            patch.draw_terrain(visible);
+            #[cfg(feature = "visual-qa")]
+            view.terrain(visible, start, _region, Some(morph));
         });
     }
 

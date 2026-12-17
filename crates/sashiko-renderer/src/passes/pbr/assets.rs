@@ -18,6 +18,8 @@ type ReadStage = dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync;
 pub struct PbrShaderAssets {
     library: Option<Arc<Library>>,
     pub(crate) surfaces: usize,
+    #[cfg(feature = "quality-capture")]
+    pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
 }
 
@@ -47,6 +49,23 @@ impl PbrShaderAssets {
             ));
         }
         Ok(())
+    }
+    #[cfg(all(
+        windows,
+        feature = "quality-capture",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn capture_format(&mut self) -> Result<ShaderFormat, GraphError> {
+        let format = self
+            .library
+            .as_ref()
+            .ok_or_else(|| {
+                GraphError::invalid_input("quality capture requires a native PBR library")
+            })?
+            .stages
+            .format();
+        self.quality_capture = true;
+        Ok(format)
     }
     pub(crate) fn set_surfaces(&mut self, count: usize) {
         self.surfaces = count;
@@ -151,7 +170,15 @@ impl PbrShaderAssets {
             return Ok(program);
         };
         let (extra, fog) = self.variant(template, assets.fragment);
-        let key = (std::ptr::from_ref(template).addr(), extra, fog);
+        #[cfg(feature = "quality-capture")]
+        let diagnostic = self.quality_capture && extra == 2;
+        #[cfg(not(feature = "quality-capture"))]
+        let diagnostic = false;
+        let key = (
+            std::ptr::from_ref(template).addr(),
+            if diagnostic { 4 } else { extra },
+            fog,
+        );
         let cache = || {
             library
                 .programs
@@ -162,6 +189,47 @@ impl PbrShaderAssets {
             return Ok(program.clone());
         }
         let name = Self::fragment_name(assets.fragment, extra, fog);
+        #[cfg(feature = "quality-capture")]
+        if diagnostic {
+            use sashiko_renderer_core::program::RasterStageAssets;
+            // Only these reviewed standard Forward AO recipes have matching
+            // capture counterparts. A missing variant fails preparation.
+            let vertex = match assets.vertex {
+                "pbr_transformed.vert" => "qa_pbr_transformed.vert",
+                "pbr_transformed_small.vert" => "qa_pbr_transformed_small.vert",
+                vertex => vertex,
+            };
+            let stages = RasterStageAssets { vertex, ..*assets };
+            let load = |module: &str| match crate::quality::shader(library.stages.format(), module)
+            {
+                Some(bytes) => Ok(bytes.to_vec()),
+                None => (library.read)(module),
+            };
+            let resolved =
+                library
+                    .stages
+                    .import(&load, &stages, &format!("qa_{name}"), |shaders| {
+                        // SAFETY: Digest-checked QA variants retain the standard vertex,
+                        // bindings, prepass and first three HDR outputs. Only targets
+                        // 3 (RGBA8 UNORM token) and 4 (FP16 sun sample) are appended.
+                        unsafe {
+                            ManagedRasterProgram::from_trusted_owned_descriptor(
+                                RasterProgramDescriptor {
+                                    color_outputs: &[
+                                        ImageFormat::Rgba16Float,
+                                        ImageFormat::Rgba16Float,
+                                        ImageFormat::Rgba16Float,
+                                        ImageFormat::Rgba8Unorm,
+                                        ImageFormat::Rgba16Float,
+                                    ],
+                                    shaders,
+                                    ..*template
+                                },
+                            )
+                        }
+                    })?;
+            return Ok(cache()?.entry(key).or_insert(resolved).clone());
+        }
         let resolved = library
             .stages
             .import(library.read.as_ref(), assets, &name, |shaders| {

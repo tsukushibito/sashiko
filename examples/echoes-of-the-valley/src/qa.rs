@@ -19,6 +19,10 @@ use std::{
 };
 
 pub trait Host {
+    #[cfg(all(windows, feature = "visual-qa"))]
+    fn quality(&mut self) -> Option<&mut dyn sashiko::inspect::QualityPort> {
+        None
+    }
     fn game(&self) -> &Game;
     fn menu(&self) -> &Menu;
     fn media(&mut self) -> Option<&mut Media<Act>> {
@@ -65,6 +69,10 @@ const fn field(id: &'static str, kind: Kind, description: &'static str) -> Field
 
 impl<H: Host> World for Playback<H> {
     type Facts = ();
+    #[cfg(all(windows, feature = "visual-qa"))]
+    fn quality(&mut self) -> Option<&mut dyn sashiko::inspect::QualityPort> {
+        self.host.quality()
+    }
     fn input(&mut self) -> Option<&mut dyn InputPort> {
         Some(&mut self.devices)
     }

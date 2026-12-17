@@ -25,6 +25,17 @@ RWTexture2D<float4> result : register(u0, space1);
 [[vk::ext_decorate(25)]]
 #endif
 RWTexture2D<unorm float4> next_statistics : register(u1, space1);
+#ifdef SASHIKO_QUALITY
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+[[vk::ext_decorate(25)]]
+#endif
+RWTexture2D<float4> decision : register(u2, space1);
+// Matches sashiko_qa::TAA_FLAGS. FP16 represents all ten bits exactly.
+static uint quality_flags = 0u;
+static float quality_weight = 0.;
+static int2 quality_tap = 0;
+#endif
 
 int2 size_of(Texture2D<float4> image) {
     uint w, h, mips;
@@ -72,6 +83,9 @@ void gather_motion(inout Footprint s, int2 p, float2 phase, float2 scale, float4
         [unroll] for (int x = -1; x <= 1; ++x) {
             if ((x != 0 || y != 0) && (filter_mode != 0. || x == 0 || y == 0)) {
                 float4 tap = motion_depth.Load(int3(clamp(p + int2(x,y), 0, end), 0));
+#ifdef SASHIKO_QUALITY
+                if (tap.w > 0. && tap.w < s.motion.w) quality_tap = int2(x,y);
+#endif
                 s.motion = (tap.w > 0. && tap.w < s.motion.w) ? tap : s.motion;
                 s.far_z = max(s.far_z, tap.w);
                 if (y == 0) {
@@ -358,6 +372,9 @@ Prior recover(Prior recent, Footprint s, float2 p, float2 extent, float2 displac
     restored.color = rgb;
     restored.confidence = 0.90 * total;
     restored.data = float4(4. / 32., 128. / 255., 0., 0.);
+#ifdef SASHIKO_QUALITY
+    quality_flags |= 64u;
+#endif
     return restored;
 }
 
@@ -409,6 +426,11 @@ Accumulation accumulate(Footprint s, Prior prior, float2 displacement, float2 sc
         float settled = smoothstep(12., 20., samples) * (1. - blur) * (1. - change);
         float prior_weight = samples * (1. + 0.15 * s.upscale * settled + blur * 0.22 * flicker);
         float weight = trust * prior_weight / (s.importance + prior_weight);
+#ifdef SASHIKO_QUALITY
+        quality_weight = weight;
+        if (any(clipped != old)) quality_flags |= 32u;
+        if (change > 0.) quality_flags |= 128u;
+#endif
         float3 current = lerp(color, s.detail, trust);
         float3 support = 0.60 * (s.high - s.low);
         float3 retained = lerp(clipped, old, retention);
@@ -430,6 +452,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     result.GetDimensions(w, h);
     next_statistics.GetDimensions(sw, sh);
     if (id.x >= min(w, sw) || id.y >= min(h, sh)) return;
+#ifdef SASHIKO_QUALITY
+    uint dw, dh;
+    decision.GetDimensions(dw, dh);
+    if (id.x >= dw || id.y >= dh) return;
+#endif
     int2 p = int2(id.xy);
     float2 scale = float2(w, h) / float2(size_of(scene));
     float2 pos = (float2(p) + 0.5) / scale - 0.5 + clamp(jitter,-0.5,0.5);
@@ -444,10 +471,23 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (has_reactive != 0.) {
         mask = saturate(reactive.Load(int3(clamp(origin, 0, size_of(reactive) - 1), 0)).r);
     }
+#ifdef SASHIKO_QUALITY
+    float2 target = float2(p) + displacement;
+    if (has_history == 0.) quality_flags |= 1u;
+    else if (!(s.motion.z > 0. && s.motion.w > 0.)) quality_flags |= 2u;
+    else if (!all(target >= 0.) || !all(target <= float2(size_of(history) - 1))) quality_flags |= 4u;
+    else if (prior.confidence <= 0.) quality_flags |= 8u;
+    else if (prior.confidence < 1.) quality_flags |= 512u;
+    if (mask > 0.) quality_flags |= 16u;
+    if (s.divergence > 0.) quality_flags |= 256u;
+#endif
     prior = recover(prior, s, float2(p), float2(w, h), displacement, mask);
     Accumulation value = accumulate(s, prior, displacement, scale, mask);
     // Typed FP16 stores may truncate. Round once, so long feedback chains
     // do not slowly darken over time.
     result[p] = float4(f16tof32(f32tof16(clamp(value.color, 0., 65504.))), s.motion.w);
     next_statistics[p] = value.stats;
+#ifdef SASHIKO_QUALITY
+    decision[p] = float4(quality_weight, float(quality_flags), float2(quality_tap));
+#endif
 }

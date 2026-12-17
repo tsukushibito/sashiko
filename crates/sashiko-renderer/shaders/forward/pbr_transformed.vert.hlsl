@@ -57,7 +57,12 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
     output.lightmap_slot = parameters.slot + (uint)vertex.surface_uv.z;
 #else
     output.lightmap_uv = 0.0;
+#ifdef SASHIKO_QUALITY
+    // The sign is still mirror parity. Untagged transforms have magnitude one.
+    output.lightmap_slot = uint(abs(normal.x.w)) - 1u;
+#else
     output.lightmap_slot = 0u;
+#endif
 #endif
     return output;
 }

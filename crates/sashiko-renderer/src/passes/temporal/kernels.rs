@@ -51,6 +51,43 @@ static LAYOUT: ComputeProgramDescriptor<'static> = ComputeProgramDescriptor {
     shaders: ShaderBinaries::metadata_only(),
 };
 
+#[cfg(all(
+    windows,
+    feature = "quality-capture",
+    any(feature = "vulkan", feature = "d3d12")
+))]
+pub(super) fn capture(
+    format: crate::shader_assets::ShaderFormat,
+) -> Result<ManagedProgram, ShaderImportError> {
+    const NAME: &str = "qa_temporal_resolve.comp";
+    let bytes = crate::quality::shader(format, NAME).ok_or(
+        ShaderImportError::InvalidDescriptor("missing QA resolve shader"),
+    )?;
+    let shaders = crate::shader_assets::module(format, NAME, bytes, &[])?;
+    let mut bindings = LAYOUT.bindings.to_vec();
+    bindings.push(slot(
+        1,
+        2,
+        BindingType::StorageImageWrite(ImageFormat::Rgba16Float),
+    ));
+    let mut sizes = LAYOUT.dispatch.bytes.to_vec();
+    sizes.push(0);
+    // SAFETY: The reviewed 8x8 resolve variant only adds a write-only
+    // RGBA16F decision image. It guards the thread against all three
+    // output extents, and every invocation owns one output coordinate.
+    unsafe {
+        ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+            shaders,
+            bindings: &bindings,
+            dispatch: DispatchContract {
+                bytes: &sizes,
+                ..LAYOUT.dispatch
+            },
+            ..LAYOUT
+        })
+    }
+}
+
 pub(super) fn metadata() -> ManagedProgram {
     // SAFETY: this descriptor contains no executable shader.
     unsafe { ManagedProgram::from_trusted_descriptor(&LAYOUT) }

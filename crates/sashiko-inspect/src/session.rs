@@ -483,7 +483,24 @@ impl<W: World> Session<W> {
             return Err(reason);
         }
         let id = &request.id;
+        if let Some(port) = self.world.quality() {
+            match request.operation {
+                Operation::Hello => {
+                    let capabilities = port.capabilities();
+                    return Ok(json!({"protocol":1,"session":&*self.name,"world":"game",
+                        "operations":["hello","quality","schema","find","read","snapshot"],
+                        "quality":capabilities, "state":self.status()}));
+                }
+                Operation::Quality { request } => return port.command(request),
+                Operation::Schema { .. }
+                | Operation::Find { .. }
+                | Operation::Read { .. }
+                | Operation::Snapshot { .. } => (),
+                _ => return Err("QA_EXCLUSIVE"),
+            }
+        }
         match request.operation {
+            Operation::Quality { .. } => Err("UNSUPPORTED"),
             Operation::MediaHistory => Ok(self.world.media().ok_or("UNSUPPORTED")?.history()),
             Operation::MediaClip { start, end, trace } => self
                 .world

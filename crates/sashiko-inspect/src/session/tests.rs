@@ -9,6 +9,9 @@ struct Row {
 }
 
 trait Storage {
+    fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+        None
+    }
     fn new() -> Self;
     fn visit(&self, visit: &mut dyn FnMut(u64, f64));
     fn replace_first(&mut self);
@@ -57,6 +60,9 @@ impl Storage for Components {
 struct Arena<S>(S);
 impl<S: Storage> World for Arena<S> {
     type Facts = ();
+    fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+        self.0.quality()
+    }
     fn audio(&self) -> Option<Value> {
         self.object_type(1).map(|_| json!({"stats":{"physical":2}}))
     }
@@ -122,6 +128,50 @@ impl<S: Storage> World for Arena<S> {
         self.0.replace_first();
         Ok(())
     }
+}
+
+#[test]
+fn quality_host_owns_steps_and_only_exposes_its_control_port() {
+    struct Probe;
+    impl Storage for Probe {
+        fn new() -> Self {
+            Self
+        }
+        fn visit(&self, _: &mut dyn FnMut(u64, f64)) {}
+        fn replace_first(&mut self) {}
+        fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+            Some(self)
+        }
+    }
+    impl crate::QualityPort for Probe {
+        fn capabilities(&self) -> Value {
+            json!({"version":1,"routes":["fixture"]})
+        }
+        fn command(&mut self, request: Value) -> Result<Value> {
+            Ok(request)
+        }
+    }
+    let mut session = Session::new(Arena(Probe));
+    let now = Instant::now();
+    let request = |value| serde_json::from_value(value).unwrap();
+    let v = session
+        .request(request(json!({"id":"1","op":"hello"})), now)
+        .unwrap();
+    assert_eq!(v["quality"]["routes"][0], "fixture");
+    let pick = || request(json!({"id":"2","op":"quality","request":{"op":"pick","pixel":[5,6]}}));
+    assert_eq!(
+        session.request(pick(), now).unwrap()["pixel"],
+        json!([5, 6])
+    );
+    assert_eq!(
+        session.request(request(json!({"id":"3","op":"step","ticks":1})), now),
+        Err("QA_EXCLUSIVE")
+    );
+    assert_eq!(session.tick(), 0);
+    assert_eq!(
+        Session::new(Arena(Rows::new())).request(pick(), now),
+        Err("UNSUPPORTED")
+    );
 }
 
 fn check_storage<S: Storage>() {

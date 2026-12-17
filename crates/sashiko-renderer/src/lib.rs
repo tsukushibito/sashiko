@@ -80,6 +80,8 @@ pub mod model;
 pub mod passes;
 pub mod pbr;
 pub mod pipeline;
+#[cfg(feature = "quality-capture")]
+pub mod quality;
 mod render_scale;
 pub use render_scale::RenderScale;
 pub mod scene;

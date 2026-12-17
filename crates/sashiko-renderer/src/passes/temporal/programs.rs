@@ -56,6 +56,28 @@ impl TemporalPrograms {
     }
     /// Choose the quality before preparing the view. Atmosphere-only
     /// programs retain no images at any quality level.
+    #[cfg(all(
+        windows,
+        feature = "quality-capture",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn enable_capture(&mut self, format: ShaderFormat) -> Result<(), ShaderImportError> {
+        let resolve = self
+            .resolve
+            .as_mut()
+            .ok_or(ShaderImportError::InvalidDescriptor(
+                "quality capture requires temporal reconstruction",
+            ))?;
+        if self.reduce.is_some() {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "quality capture requires native history size",
+            ));
+        }
+        resolve.program = kernels::capture(format)?;
+        resolve.capture = true;
+        Ok(())
+    }
+
     pub fn with_quality(mut self, quality: TemporalQuality) -> Self {
         self.resolve = self.resolve.map(|r| r.with_quality(quality));
         self
@@ -187,6 +209,10 @@ impl TemporalPrograms {
         }
         if retain {
             p.add_graph_requirements(GraphRequirements::imports(archive::NAME, 1, 1)?)?;
+        }
+        #[cfg(feature = "quality-capture")]
+        if resolve.capture {
+            p.reserve_transient_image(crate::quality::DECISION, ImageDesc::rgba16_float(ow, oh))?;
         }
         resolve.reserve(p)
     }

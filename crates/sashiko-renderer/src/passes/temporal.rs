@@ -220,6 +220,8 @@ impl TemporalInput {
 /// Immutable program. The host owns the source and history images.
 #[derive(Clone)]
 pub struct TemporalResolve {
+    #[cfg(feature = "quality-capture")]
+    capture: bool,
     program: ManagedProgram,
     quality: TemporalQuality,
 }
@@ -228,6 +230,8 @@ impl TemporalResolve {
     pub fn metadata() -> Self {
         Self {
             program: kernels::metadata(),
+            #[cfg(feature = "quality-capture")]
+            capture: false,
             quality: TemporalQuality::default(),
         }
     }
@@ -235,6 +239,8 @@ impl TemporalResolve {
     pub fn import(format: ShaderFormat, bytes: &[u8]) -> Result<Self, ShaderImportError> {
         Ok(Self {
             program: kernels::import(format, bytes)?,
+            #[cfg(feature = "quality-capture")]
+            capture: false,
             quality: TemporalQuality::default(),
         })
     }
@@ -266,6 +272,20 @@ impl TemporalResolve {
     /// Resolve at fixed pixel centres. The output may feed post-processing
     /// and be exported for the next frame without a copy.
     pub fn record(&self, graph: &mut Graph, input: TemporalInput) -> Result<(), GraphError> {
+        self.record_inner(
+            graph,
+            input,
+            #[cfg(feature = "quality-capture")]
+            None,
+        )
+    }
+
+    fn record_inner(
+        &self,
+        graph: &mut Graph,
+        input: TemporalInput,
+        #[cfg(feature = "quality-capture")] decision: Option<ImageHandle>,
+    ) -> Result<(), GraphError> {
         input.check(graph, self.quality)?;
         let params = input.parameters(self.quality);
         let TemporalInput {
@@ -301,29 +321,36 @@ impl TemporalResolve {
                 resource: BindingResource::ImageView(graph.image_view(handle, 0, 0)?),
             })
         };
-        graph.dispatch(
-            PASS,
-            &self.program,
-            &[
-                image(0, 0, scene)?,
-                image(0, 1, motion)?,
-                image(0, 2, prior.color)?,
-                image(0, 3, prior.statistics)?,
-                image(0, 4, reactive.unwrap_or(scene))?,
-                Binding {
-                    group: 0,
-                    binding: 5,
-                    resource: BindingResource::Buffer {
-                        buffer,
-                        offset: 0,
-                        size: RESOLVE_BYTES,
-                    },
+        let bindings = [
+            image(0, 0, scene)?,
+            image(0, 1, motion)?,
+            image(0, 2, prior.color)?,
+            image(0, 3, prior.statistics)?,
+            image(0, 4, reactive.unwrap_or(scene))?,
+            Binding {
+                group: 0,
+                binding: 5,
+                resource: BindingResource::Buffer {
+                    buffer,
+                    offset: 0,
+                    size: RESOLVE_BYTES,
                 },
-                image(0, 6, archive.map_or(scene, |a| a.color))?,
-                image(1, 0, destination.color)?,
-                image(1, 1, destination.statistics)?,
-            ],
-        )?;
+            },
+            image(0, 6, archive.map_or(scene, |a| a.color))?,
+            image(1, 0, destination.color)?,
+            image(1, 1, destination.statistics)?,
+        ];
+        #[cfg(feature = "quality-capture")]
+        if let Some(output) = decision {
+            let [a, b, c, d, e, f, g, h, i] = bindings;
+            graph.dispatch(
+                PASS,
+                &self.program,
+                &[a, b, c, d, e, f, g, h, i, image(1, 2, output)?],
+            )?;
+            return Ok(());
+        }
+        graph.dispatch(PASS, &self.program, &bindings)?;
         Ok(())
     }
 }

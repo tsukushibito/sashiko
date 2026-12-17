@@ -248,6 +248,35 @@ impl Transform {
         self
     }
 
+    /// Associate a frame-local nonzero QA token with this instance. Apply
+    /// after deformation. The sign still carries reflection parity, so camera,
+    /// depth, motion and shadow transforms keep identical geometry.
+    #[cfg(feature = "quality-capture")]
+    pub fn with_capture_token(mut self, token: u32) -> Result<Self, GraphError> {
+        if !(1..=0x00ff_ffff).contains(&token) {
+            return Err(GraphError::invalid_input(
+                "expected a nonzero 24-bit capture token",
+            ));
+        }
+        self.normal[0][3] = ((token + 1) as f32).copysign(self.normal[0][3]);
+        Ok(self)
+    }
+    #[cfg(feature = "quality-capture")]
+    pub fn capture_coverage(&self) -> u8 {
+        let raw = self.normal[1][3] as u32;
+        if raw == 0 {
+            255
+        } else if raw & 256 != 0 {
+            255 - (raw as u8)
+        } else {
+            raw as u8
+        }
+    }
+    #[cfg(feature = "quality-capture")]
+    pub(crate) fn tagged(&self) -> bool {
+        self.normal[0][3].abs() > 1.
+    }
+
     pub(crate) fn instance_key(self) -> ([[u32; 4]; 3], [u32; 2]) {
         (
             self.model_key(),

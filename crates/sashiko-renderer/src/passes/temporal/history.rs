@@ -28,6 +28,12 @@ impl Default for Pose {
 
 #[derive(Default)]
 pub(crate) struct History {
+    #[cfg(all(
+        feature = "quality-capture",
+        windows,
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) capture: Option<crate::quality::TemporalPlanes>,
     pub(crate) reactive: Option<ImageHandle>,
     archive: Option<archive::Retained>,
     images: [Option<ImportImage>; 2],
@@ -55,6 +61,14 @@ impl History {
     }
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.geometry.begin();
+        #[cfg(all(
+            feature = "quality-capture",
+            windows,
+            any(feature = "vulkan", feature = "d3d12")
+        ))]
+        {
+            self.capture = None;
+        }
         self.jitter = None;
         self.reactive = None;
         self.pending = None;
@@ -332,7 +346,35 @@ impl History {
             .map(|a| a.record(g, previous.is_some()))
             .transpose()?
             .flatten();
-        resolve.record(
+        #[cfg(feature = "quality-capture")]
+        let decision = if resolve.capture {
+            let decision = g.image(crate::quality::DECISION, desc)?;
+            #[cfg(all(
+                feature = "quality-capture",
+                windows,
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            {
+                self.capture = Some(crate::quality::TemporalPlanes {
+                    view,
+                    scene,
+                    motion: velocity,
+                    previous,
+                    next,
+                    decision,
+                    jitter: sample.offset(),
+                    previous_jitter: self
+                        .previous_jitter
+                        .map(TemporalJitter::offset)
+                        .unwrap_or_default(),
+                    history: sample.display,
+                });
+            }
+            Some(decision)
+        } else {
+            None
+        };
+        resolve.record_inner(
             g,
             TemporalInput {
                 scene,
@@ -343,6 +385,8 @@ impl History {
                 destination: next,
                 jitter: Some(sample),
             },
+            #[cfg(feature = "quality-capture")]
+            decision,
         )?;
         g.export_image(next.color)?;
         g.export_image(next.statistics)?;

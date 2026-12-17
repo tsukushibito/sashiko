@@ -1,4 +1,6 @@
 //! Standard window rendering. The application owns its event loop.
+#[cfg(feature = "quality-capture")]
+pub(super) mod quality;
 use super::{Frame, FrameDestination, Renderer};
 use crate::{PipelineResult, pipeline::SceneAssets, view::CameraView};
 use raw_window_handle::HasWindowHandle;
@@ -63,11 +65,15 @@ struct CaptureBuffer {
     depth: Option<Vec<u8>>,
     depth_ready: Option<([u32; 2], usize)>,
     pending: Option<PendingCapture>,
+    #[cfg(feature = "quality-capture")]
+    quality: Option<Box<quality::Buffers>>,
     ready: Option<(u64, [u32; 2], usize)>,
 }
 
 #[cfg(feature = "window-capture")]
 struct PendingCapture {
+    #[cfg(feature = "quality-capture")]
+    quality: Option<quality::Pending>,
     frame: FrameId,
     pixels: sashiko_renderer_core::graph::PassHandle,
     tag: u64,
@@ -78,7 +84,7 @@ struct PendingCapture {
 #[cfg(feature = "window-capture")]
 impl super::CapturePlane {
     fn paired(self) -> bool {
-        matches!(self, Self::DisplayAndDepth | Self::SceneColorAndDepth)
+        !matches!(self, Self::DisplayColor | Self::SceneDepth)
     }
 
     fn check_samples(
@@ -102,6 +108,8 @@ impl CaptureBuffer {
             depth: paired.then(Vec::new),
             depth_ready: None,
             pending: None,
+            #[cfg(feature = "quality-capture")]
+            quality: None,
             ready: None,
         };
         buffer.reserve(extent)?;
@@ -112,6 +120,10 @@ impl CaptureBuffer {
     }
 
     fn reserve(&mut self, extent: [u32; 2]) -> PipelineResult<()> {
+        #[cfg(feature = "quality-capture")]
+        if let Some(qa) = &mut self.quality {
+            qa.reserve(extent)?;
+        }
         let size = usize::try_from(u64::from(extent[0]) * u64::from(extent[1]))?
             .checked_mul(4)
             .ok_or("window capture dimensions overflow")?;
@@ -210,8 +222,31 @@ impl WindowRenderer {
         ) -> Result<(), sashiko_renderer_core::graph::GraphError>,
     ) -> PipelineResult<Self> {
         let agx_lut = assets.agx_lut;
-        let frame_programs = std::mem::take(&mut assets.frame_programs);
         let mut config = config;
+        #[cfg(feature = "quality-capture")]
+        if window_config.capture == Some(super::CapturePlane::Quality) {
+            let programs = &mut assets.frame_programs;
+            // The diagnostic MRT appends to the two opaque AO surfaces.
+            // Froxel fog is composited later and only changes BLEND variants.
+            if programs
+                .post
+                .as_ref()
+                .is_none_or(|p| p.surface_count() != 2)
+            {
+                return Err("quality capture requires two post surfaces".into());
+            }
+            let format = programs
+                .pbr
+                .as_mut()
+                .unwrap_or(&mut config.shader_assets)
+                .capture_format()?;
+            programs
+                .temporal
+                .as_mut()
+                .ok_or("quality capture requires temporal reconstruction")?
+                .enable_capture(format)?;
+        }
+        let frame_programs = std::mem::take(&mut assets.frame_programs);
         config.display.get_or_insert_with(Default::default);
         let WindowRendererConfig {
             frames_in_flight,
@@ -241,7 +276,26 @@ impl WindowRenderer {
         plan.fit_backend(&mut backend)?;
         #[cfg(feature = "window-capture")]
         let capture = capture
-            .map(|plane| CaptureBuffer::new(plane.paired(), camera.extent, scene_extent))
+            .map(|plane| -> PipelineResult<CaptureBuffer> {
+                let buffer = CaptureBuffer::new(plane.paired(), camera.extent, scene_extent)?;
+                #[cfg(feature = "quality-capture")]
+                if plane == super::CapturePlane::Quality {
+                    let mut buffer = buffer;
+                    let mut qa = Box::new(quality::Buffers::new(
+                        config
+                            .shadows
+                            .ok_or("quality capture requires CSM")?
+                            .resolution,
+                    ));
+                    qa.reserve(camera.extent)?;
+                    if let Some(s) = scene_extent {
+                        qa.reserve(s)?
+                    }
+                    buffer.quality = Some(qa);
+                    return Ok(buffer);
+                }
+                Ok(buffer)
+            })
             .transpose()?;
         let (runtime, presenter) = Runtime::for_window(
             backend,
@@ -564,6 +618,14 @@ impl WindowRenderer {
                     result.readback_into(depth, out)?;
                     buffer.depth_ready = Some((extent, len));
                 }
+                #[cfg(feature = "quality-capture")]
+                if let Some(quality) = pending.quality {
+                    buffer
+                        .quality
+                        .as_mut()
+                        .ok_or("quality slot absent")?
+                        .retire(quality, &mut result)?;
+                }
                 buffer.ready = Some((pending.tag, pending.size, size));
             }
         }
@@ -705,6 +767,12 @@ impl WindowRenderer {
         if plane.paired() && self.capture.as_ref().is_none_or(|b| b.depth.is_none()) {
             return Err("paired capture was not prepared".into());
         }
+        #[cfg(feature = "quality-capture")]
+        if plane == super::CapturePlane::Quality
+            && self.capture.as_ref().is_none_or(|b| b.quality.is_none())
+        {
+            return Err("quality capture was not prepared".into());
+        }
         plane.check_samples(self.renderer.config.samples)?;
         self.draw_inner(Some((tag, plane)), draw)
     }
@@ -721,6 +789,8 @@ impl WindowRenderer {
                 tag,
                 extent,
                 plane: buffer.plane,
+                #[cfg(feature = "quality-capture")]
+                quality: buffer.quality.as_mut().and_then(|q| q.take()),
                 exposure: buffer.exposure,
                 bytes: &buffer.bytes[..size],
                 scene_depth: buffer.depth_ready.take().map(|(extent, n)| {
@@ -788,6 +858,8 @@ impl WindowRenderer {
                     super::CapturePlane::DisplayColor | super::CapturePlane::DisplayAndDepth => {
                         (image.raw_image(), frame.output_extent)
                     }
+                    #[cfg(feature = "quality-capture")]
+                    super::CapturePlane::Quality => (image.raw_image(), frame.output_extent),
                     super::CapturePlane::SceneDepth => (
                         frame.depth.ok_or("frame has no scene depth")?,
                         frame.camera.extent,
@@ -817,6 +889,12 @@ impl WindowRenderer {
             } else {
                 None
             };
+            #[cfg(feature = "quality-capture")]
+            let quality = if matches!(tag, Some((_, super::CapturePlane::Quality))) {
+                Some(quality::Pending::record(&mut frame)?)
+            } else {
+                None
+            };
             let feedback = frame.exposure_readback()?;
             frame.graph().export_frame_image(image.raw_image())?;
             #[cfg(feature = "frame-profiling")]
@@ -826,6 +904,8 @@ impl WindowRenderer {
             if let Some((pixels, tag_id, size, depth)) = readback {
                 let buffer = self.capture.as_mut().expect("capture prepared");
                 buffer.pending = Some(PendingCapture {
+                    #[cfg(feature = "quality-capture")]
+                    quality,
                     frame: submission.id(),
                     pixels,
                     tag: tag_id,

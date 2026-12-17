@@ -3,6 +3,7 @@
 ## 確認済みの範囲と制限
 
 - **Windows のゲームスレッド**　[OS 自動・HighQoS・CPU Sets の比較](runtime.md#frame-thread)では、Core i5-14600KF で谷と森林飛行をリモートから無音で自動走行した。提示間隔が 25 ms を超えたのは各 10,080 枚中 1,486 / 1 / 5 枚。[設定と適用範囲](../design/game-engine.md#frame-thread)
+- **描画品質の検査**　[「残響の谷」での実機確認](runtime.md#visual-qa)で、可視画素からの配置と LOD の特定、影と TAA 履歴の収録、区間の再生を Vulkan・D3D12 で確認した。[CLI の使い方](../guides/visual-qa.md)
 - **フレーム計測**　[通常権限での収録と CPU・GPU の同期](runtime.md#frame-profiling)を「残響の谷」と広域森林の高速飛行で確認した。[CLI とタイムライン画像](../guides/tooling.md#frame-profiling)
 - **処理別の容量管理**　[「残響の谷」と UI の計測](world.md#capacity-policy)で準備済みの反復更新と構成変更を分けた。Vulkan・D3D12 の通しプレイは変更前後とも完走し、配信予約の残量は 0 B。区画移動中の確保と一般 UI の再配置費用は残る。[規約と保証範囲](../design/memory.md)
 - **クレート再配置**　[統合試験](runtime.md#crate-integration)で最適化した CPU 試験と Vulkan・D3D12 の実機試験を通常・開発検証の両構成で実施した。WebGPU は Chrome で Runtime と DDGI の距離場経路を確認した。

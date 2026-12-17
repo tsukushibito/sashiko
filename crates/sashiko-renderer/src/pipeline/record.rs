@@ -264,6 +264,21 @@ impl StandardPipeline {
         append(&mut self.recipe, graph, frame)
     }
     fn transform_index(&mut self, transform: Transform) -> Result<u32, GraphError> {
+        // The camera token distinguishes coincident draws. Never include it
+        // in a persistent motion key or in shadow invalidation.
+        #[cfg(feature = "quality-capture")]
+        if transform.tagged() {
+            let index = self.transforms.len();
+            if index >= self.limits.max_transforms {
+                return Err(GraphError::capacity_error(
+                    sashiko_renderer_core::graph::GraphCapacityKind::Draws,
+                    self.limits.max_transforms,
+                    Some(index + 1),
+                ));
+            }
+            self.transforms.push(transform);
+            return Ok(index as u32);
+        }
         let key = transform.instance_key();
         if let Some(&index) = self.transform_indices.get(&key) {
             return Ok(index);

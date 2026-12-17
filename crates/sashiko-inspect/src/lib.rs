@@ -16,6 +16,13 @@ pub use stdio::{StdioPort, serve_stdio};
 /// The game assigns IDs that are never reused within this world instance.
 pub type ObjectId = u64;
 
+/// A visual QA driver owns both fixed steps and frame submission. One request
+/// only queues work or inspects a committed frame. Never wait for the GPU here.
+pub trait QualityPort {
+    fn capabilities(&self) -> serde_json::Value;
+    fn command(&mut self, request: serde_json::Value) -> Result<serde_json::Value, &'static str>;
+}
+
 #[derive(Clone, Copy, Serialize)]
 pub struct Field {
     pub id: &'static str,
@@ -77,6 +84,11 @@ impl Value<'_> {
 pub trait World {
     /// Payload copied at the decision point. Its serialized fields follow EventSchema.
     type Facts: Copy + Serialize;
+    /// Only offer this during a dedicated inspection session. Ordinary input,
+    /// step and recording operations must not overtake a pending capture.
+    fn quality(&mut self) -> Option<&mut dyn QualityPort> {
+        None
+    }
     /// Opt in to virtual input only in an exclusive QA session.
     fn input(&mut self) -> Option<&mut dyn input::InputPort> {
         None

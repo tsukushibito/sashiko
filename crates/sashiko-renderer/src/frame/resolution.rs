@@ -23,6 +23,25 @@ impl FramePrograms {
         let mut variant = Preparation::new(frames);
         let prep = &mut variant;
         let resolved = self.resolved_extent(render, display);
+        #[cfg(feature = "quality-capture")]
+        if config.shader_assets.quality_capture {
+            if config.shader_assets.surfaces != 2
+                || config.virtual_shadows.is_some()
+                || self.world.is_some()
+            {
+                return Err(
+                    "quality capture requires Forward AO, CSM and standard scene objects".into(),
+                );
+            }
+            let [w, h] = render;
+            prep.reserve_transient_image(crate::quality::TOKEN, ImageDesc::rgba8(w, h))?;
+            prep.reserve_transient_image(crate::quality::SUN, ImageDesc::rgba16_float(w, h))?;
+            prep.add_graph_requirements(sashiko_renderer_core::capacity::GraphRequirements {
+                attachments: 2,
+                accesses: 2,
+                ..Default::default()
+            })?;
+        }
         #[cfg(feature = "vfx")]
         if let Some(progs) = &self.vfx {
             progs.reserve_for_view(prep, config.samples, self.froxel.is_some())?;

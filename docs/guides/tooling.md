@@ -1145,6 +1145,8 @@ ClangやMikk shared libraryをRendererのruntime依存へ追加しない。
 標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
 [クック定義](../../tools/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../tools/shaders/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
 
+描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
+
 標準シェーダの変更後は、固定 SDK で検証用アセットを更新してから WGSL と Rust クレート用のダイジェスト索引を再生成する。
 
 ```powershell

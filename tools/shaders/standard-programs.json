@@ -1,5 +1,93 @@
 {
   "modules": {
+    "qa_pbr_transformed.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "qa_pbr_transformed_small.vert": {
+      "source": "forward/pbr_transformed.vert.hlsl",
+      "defines": [
+        "RENDERER_TRANSFORM_RECORDS=64",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "qa_ao_pbr.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_pbr_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_pbr_all_lights.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_pbr_all_lights_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_pbr_forward_plus.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_pbr_forward_plus_transformed.frag": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "BISTRO_LOCAL_LIGHTS=2",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_temporal_resolve.comp": {
+      "source": "post/temporal_resolve.comp.hlsl",
+      "defines": [
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
     "vt_feedback.vert": {
       "source": "material/vt_feedback.vert.hlsl",
       "defines": [],

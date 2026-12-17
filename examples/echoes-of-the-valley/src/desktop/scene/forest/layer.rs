@@ -32,16 +32,7 @@ impl Revision {
             .landscape
             .as_ref()
             .map_or_else(|| Digest::of(&[]), |s| s.revision);
-        let path = cook::path(folder, revision);
-        let archive = if layout.original() && path.try_exists()? {
-            Archive::open(&path, revision)?
-        } else {
-            // A staged review, a saved overlay or an editor-only layout may
-            // have no published companion. Reuse the exact same placement cook.
-            let prototypes = cook::prototypes(folder)?;
-            let data = cook::bake(layout, revision, &prototypes, None)?;
-            Archive::from_bytes(data.bytes, revision)?
-        };
+        let archive = cook::open(folder, layout, revision)?;
         let forest = Forest::prepare(archive)?;
         Ok(Self {
             revision,
@@ -286,7 +277,7 @@ impl Layer {
             |draw| {
                 let t = draw.instance;
                 let model = &models[t.prototype as usize].as_ref().unwrap().model;
-                #[cfg(feature = "review")]
+                #[cfg(any(feature = "review", feature = "visual-qa"))]
                 let start = out.len();
                 #[cfg(feature = "capture")]
                 {
@@ -295,6 +286,29 @@ impl Layer {
                     }
                 }
                 model.emit(draw.with_wind(view.gust(t.root.into())), out);
+                #[cfg(feature = "visual-qa")]
+                view.tag(
+                    out,
+                    start,
+                    || {
+                        let group = if t.members > 1 {
+                            "stand"
+                        } else if t.authored {
+                            "authored"
+                        } else {
+                            "generated"
+                        };
+                        (
+                            cook::object(t),
+                            format!(
+                                "forest {group} prototype={} members={} root={:?} scale={:?} yaw={} level={:?}",
+                                t.prototype, t.members, t.root,t.scale,t.yaw,draw.level
+                            ),
+                        )
+                    },
+                    |_| Some(draw.level.index() as u8),
+                    None,
+                );
                 #[cfg(feature = "review")]
                 if let Some(r) = review.as_mut()
                     && t.members == 1

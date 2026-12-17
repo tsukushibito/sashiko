@@ -152,7 +152,23 @@ impl Prepared {
         let post = frame.post;
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
-        self.common.add_scene_using(graph, frame, |graph, scene| {
+        #[cfg(feature = "quality-capture")]
+        let quality = if self.common.config().shader_assets.quality_capture {
+            let [w, h] = extent;
+            Some([
+                graph.image(
+                    crate::quality::TOKEN,
+                    sashiko_renderer_core::graph::ImageDesc::rgba8(w, h),
+                )?,
+                graph.image(
+                    crate::quality::SUN,
+                    sashiko_renderer_core::graph::ImageDesc::rgba16_float(w, h),
+                )?,
+            ])
+        } else {
+            None
+        };
+        let result = self.common.add_scene_using(graph, frame, |graph, scene| {
             crate::techniques::raster::add_forward_passes(
                 graph,
                 extent,
@@ -173,6 +189,8 @@ impl Prepared {
                 },
                 |pass| scene.draw_transparent(pass),
                 count,
+                #[cfg(feature = "quality-capture")]
+                quality,
                 post,
                 scene.has_forward_opaque().then_some(
                     |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
@@ -184,7 +202,10 @@ impl Prepared {
                 #[cfg(feature = "vfx")]
                 decals,
             )
-        })
+        })?;
+        #[cfg(feature = "quality-capture")]
+        let result = SceneImages { quality, ..result };
+        Ok(result)
     }
 
     /// Tone map and encode the scene's HDR result or a compatible custom HDR

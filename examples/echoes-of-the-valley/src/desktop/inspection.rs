@@ -17,6 +17,12 @@ use std::{
 };
 
 impl Host for &mut Session {
+    #[cfg(feature = "visual-qa")]
+    fn quality(&mut self) -> Option<&mut dyn sashiko::inspect::QualityPort> {
+        self.quality
+            .as_mut()
+            .map(|q| q as &mut dyn sashiko::inspect::QualityPort)
+    }
     fn game(&self) -> &Game {
         &self.app.game
     }
@@ -29,6 +35,10 @@ impl Host for &mut Session {
     fn apply(&mut self, cmd: Command, pad: bool) -> Result<()> {
         self.menu.pad = pad;
         if cmd.reload_post || cmd.toggle_post {
+            #[cfg(feature = "visual-qa")]
+            if self.quality.is_some() {
+                return Err("post settings are fixed for this run".into());
+            }
             self.view
                 .change_post(cmd.reload_post, cmd.toggle_post, &mut self.renderer)?;
         }
