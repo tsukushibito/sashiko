@@ -219,10 +219,15 @@ pub fn analyze(root: &Path) -> Result<Value> {
     {
         verdict = verdict.max(Verdict::Unverified)
     }
-    Ok(
-        json!({"scope":"retained_frames_only","verdict":verdict,"scanned":summary.saved.len(),"pairs":pairs,
-        "online_verdict":summary.verdict,"online_checked":summary.checked,"issue_count":count,"issues":issues}),
-    )
+    // Saved context can be shorter than the online outlier window. Keep
+    // both outcomes so a sparse rescan can never clear an earlier finding.
+    Ok(json!({
+        "verdict": summary.verdict.max(verdict),
+        "online_verdict": summary.verdict, "online_checked": summary.checked,
+        "online_failures": summary.failures, "online_reviews": summary.reviews,
+        "rescan": {"verdict": verdict, "scanned": summary.saved.len(),
+            "pairs": pairs, "issue_count": count, "issues": issues}
+    }))
 }
 
 pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Value> {

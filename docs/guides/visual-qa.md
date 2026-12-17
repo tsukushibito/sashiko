@@ -15,7 +15,7 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 & $qa list
 ```
 
-`list --session ID` は接続したゲームが宣言する操作と経路を返します。`doctor` は実行ファイル、データ、対象 API の外部シェーダーを読み、ハッシュを返します。GPU の利用可否とゲームが提供する操作は起動時に確認します。隣の `echoes-of-the-valley.exe` 以外を使う場合は `--exe` で**信頼する検証ビルド**を明示します。`--assets` と `--issue` は環境変数より優先します。出力先は全 worktree 共通の `task-runs/<課題 ID>/qa-<セッション ID>` です。`--output` で指定する場合はゲームの素材フォルダーの外に新しいディレクトリを使います。
+`list --session ID` は接続したゲームが宣言する操作と経路を返します。`doctor` は実行ファイル、データ、対象 API の外部シェーダーを読み、ハッシュを返します。別のゲームでは `doctor --scenario FILE.toml` に `run` と同じ設定を渡すと、対象ゲームと経路に加えてファイルのハッシュを確認できます。GPU の利用可否とゲームが提供する操作は起動時に確認します。隣の `echoes-of-the-valley.exe` 以外を使う場合は `--exe` で**信頼する検証ビルド**を明示します。`--assets` と `--issue` は環境変数より優先します。出力先は全 worktree 共通の `task-runs/<課題 ID>/qa-<セッション ID>` です。`--output` で指定する場合はゲームの素材フォルダーの外に新しいディレクトリを使います。
 
 素材は同じ課題で固定入力から用意します。別の課題の `task-runs` に依存しないでください。課題を閉じる前に、必要な結論・数値・再現条件は [検証記録](development.md#verification-retention)に、依頼された成果物は一時領域の外に残します。
 
@@ -73,6 +73,8 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 
 `inspect` は原寸 PNG と `view.json` を新しいディレクトリに作ります。`--around 2` は前後各 2 枚までを並べた縮小画像を添え、保存しなかった番号を `missing` に記します。`--crop x,y,width,height` は各画像の原寸座標です。`--pixel x,y` は常に左上原点、切り出し前のシーン座標です。UI や半透明合成の下にある不透明・マスク材質を調べます。`token` はそのフレームだけで有効で、追跡には `object` を使います。
 
+色の変化が字幕や HUD に沿っているときは、同じ座標と `--crop` で `--view color` と `--view scene` を開き、文字の下を動く物体を確認します。画面に固定された文字を背景の動きで前のフレームに投影すると、描画が正常でも `reprojected_color_change` の候補になり得ます。
+
 ### 画像と画素値
 
 | `--view` | 元のデータ |
@@ -107,10 +109,10 @@ try {
     $p = & $qa pick --session $id --pixel 350,275 | ConvertFrom-Json
     & $qa track --session $id --object $p.object
     & $qa step --session $id --ticks 1
+    & $qa input --session $id --command '{"op":"input.key","key":"W","down":false}'
     & $qa camera --session $id --eye=0,2,198 --forward=0,-0.2,-1 --cut
     & $qa capture --session $id --frames 2
     & $qa camera --session $id --reset
-    & $qa input --session $id --command '{"op":"input.key","key":"W","down":false}'
     & $qa resume --session $id
     & $qa pause --session $id
     & $qa recapture --session $id --from 3 --frames 3
@@ -136,4 +138,4 @@ try {
 
 `replay` は終了済みの run に対し入力、カメラ、追跡の履歴を先頭から再現し、指定区間だけを残します。保存枠を超えたときは `replay $run --missing --limit-mib 8192` で不足した番号だけを一度の再生で収録できます。元の `checked` を超える区間は指定できません。`compare` は同じゲーム、ルート、フレーム、tick、ゲーム時刻、カメラ行列、ジッター、格子で対応する画像を比較します。`skipped` には片方しか保存していない番号と条件が合わない番号が入ります。`changed_planes`、配置表、設定、色差と 8 倍に強調した画像を `comparison.json` で確認します。API、データ、シェーダー、配信状態、診断値の違いは検討材料です。比較結果の判定は両実行の一致に関するもので、元の判定も別に残ります。
 
-`analyze` は保存した原寸データを再検査し、連続する番号だけで時間比較を行います。`summary` は準備区間を含む実行全体です。カメラカット、隠れ、別の物体への切り替わりは時間差の解釈に注意します。判定とファイル形式の設計は [ライブインスペクタ](../design/live-inspector.md#visual-qa)、検証した範囲は [実機の結果](../verification/runtime.md#visual-qa)を参照してください。処理時間には読み戻しと検査が入ります。速度の評価には [通常のフレーム計測](tooling.md#frame-profiling)を使います。
+`analyze` は保存した原寸データを再検査し、連続する番号だけで時間比較を行います。`rescan` に再検査の判定、検査枚数、比較した組数と検出内容を返します。直前の統計を取り直せない区間では、収録中の候補が再検査で現れないことがあります。`online_verdict` は `summary` と同じく準備区間を含む実行全体の判定です。最上位の `verdict` にはこの二つのうち優先度の高い方を残します。カメラカット、隠れ、別の物体への切り替わりは時間差の解釈に注意します。判定とファイル形式の設計は [ライブインスペクタ](../design/live-inspector.md#visual-qa)、検証した範囲は [実機の結果](../verification/runtime.md#visual-qa)を参照してください。処理時間には読み戻しと検査が入ります。速度の評価には [通常のフレーム計測](tooling.md#frame-profiling)を使います。

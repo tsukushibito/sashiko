@@ -80,7 +80,11 @@ fn parse<const N: usize, T: std::str::FromStr + Copy + Send + Sync + 'static>(
 #[derive(Subcommand)]
 enum Command {
     /// Inspect prerequisites, executable and asset hashes.
-    Doctor,
+    Doctor {
+        /// Validate this host's scenario instead of the Valley defaults.
+        #[arg(long)]
+        scenario: Option<PathBuf>,
+    },
     /// Show presets and planes, or query a live host's capabilities with --session.
     List,
     /// Run a preset or a TOML scenario, then close and publish its evidence.
@@ -241,7 +245,7 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         around: u32,
     },
-    /// Recheck retained frames and their consecutive pairs only.
+    /// Recheck retained frames and keep the more severe of the two verdicts.
     Analyze { run: PathBuf },
     /// Compare aligned frames, placement tables, all planes and RGB differences.
     Compare { before: PathBuf, after: PathBuf },
@@ -257,7 +261,7 @@ fn perform(cli: Cli) -> Result<Value> {
             Run(_)
                 | Open(_)
                 | Replay { .. }
-                | Doctor
+                | Doctor { .. }
                 | Summary { .. }
                 | Timeline { .. }
                 | Issues { .. }
@@ -274,7 +278,7 @@ fn perform(cli: Cli) -> Result<Value> {
     let request = match cli.command {
         List if cli.session.is_some() => Request::Capabilities,
         List => return Ok(launch::list()),
-        Doctor => return launch::doctor(c),
+        Doctor { scenario } => return launch::doctor(c, scenario.as_deref()),
         Run(a) => return launch::start(c, a, false),
         Open(a) => return launch::start(c, a, true),
         Replay {

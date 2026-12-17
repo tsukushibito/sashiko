@@ -82,6 +82,47 @@ fn run_is_never_created_inside_game_data() -> Result<()> {
 }
 
 #[test]
+fn doctor_checks_the_selected_games_content_without_launching_it() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("qa-test-{}", pipe::id()?));
+    let assets = root.join("game");
+    let shaders = assets.join("shaders/vulkan");
+    let toml = root.join("other.toml");
+    std::fs::create_dir(&root)?;
+    std::fs::write(&toml, "game = 'fixture'\nroute = 'pan'")?;
+    let cli = Cli::try_parse_from([
+        "qa",
+        "doctor",
+        "--api",
+        "vulkan",
+        "--exe",
+        toml.to_str().unwrap(),
+        "--assets",
+        assets.to_str().unwrap(),
+        "--scenario",
+        toml.to_str().unwrap(),
+    ])?;
+    assert!(doctor(&cli.config, Some(&toml)).is_err());
+    std::fs::create_dir_all(&shaders)?;
+    let embedded = crate::perform(cli)?;
+    assert_eq!(embedded["game"], "fixture");
+    assert_eq!(embedded["route"], "pan");
+    assert_eq!(embedded["shaders_sha256"], digest(&b"[]"[..])?);
+    let mut valley = Cli::try_parse_from(["qa", "doctor", "--api", "vulkan"])?;
+    valley.config.assets = Some(assets.clone());
+    valley.config.exe = Some(toml);
+    assert!(doctor(&valley.config, None).is_err());
+    std::fs::write(assets.join("texture"), b"x")?;
+    assert!(doctor(&valley.config, None).is_err());
+    std::fs::write(shaders.join("external"), b"y")?;
+    assert_ne!(
+        doctor(&valley.config, None)?["shaders_sha256"],
+        embedded["shaders_sha256"]
+    );
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn executable_and_output_cannot_be_injected_by_scenarios() {
     let s: Scenario = toml::from_str(
         r#"

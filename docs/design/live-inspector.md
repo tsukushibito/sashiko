@@ -346,7 +346,7 @@ Survivor の `--debug-dir` 実行で `hello.diagnostics` にビュー、採取�
 1. `sashiko-qa` はレンダラーに依存しない。ホストは専用起動時に `run_spec` でシナリオを読み、ゲーム名と API を照合する。出力は新規の実行ディレクトリに限る。必要に応じて `device.json` と、集合の ID から原配置の配列を引く `groups.json` を先に公開する。
 2. `Controller::new` に `HostCapabilities` で経路名と仮想入力・カメラ・再収録への対応を宣言し、ゲームの `QualityPort` として公開する。停止中は OS イベントと検証用の通信を処理する。`can_start` のときだけ `begin` の返す仮想入力を 1 tick に適用し、経路、カメラ、履歴カットを反映する。
 3. その tick で描く部品にローカルトークンを振る。`Part` は安定した配置 ID、出所、部品、LOD、被覆率、影への参加、変形段階を結び付ける。表示再試行は受理済みの画像を再利用する。同じ tick の読み戻しがすべてそろったら `copy` と `complete` を 1 回呼ぶ。`finish` は終了時の診断と書き出しを待って結果を確定する。途中の失敗は理由を残す。
-4. `HostCapabilities::recapture` はゲーム、入力、配信状態、描画履歴を再初期化できるホストだけが宣言する。`take_recapture` が返したシナリオを新しい保存先で実行する。「残響の谷」はウィンドウと標準入出力を保ち、個人セーブを開かない。ホストを起動する CLI は `--inspect-stdio --mute --visual-qa RUN --assets GAME` と、Vulkan 時の `--vulkan` を使用する。
+4. `HostCapabilities::recapture` はゲーム、入力、配信状態、描画履歴を再初期化できるホストだけが宣言する。`take_recapture` が返したシナリオを新しい保存先で実行する。「残響の谷」はウィンドウと標準入出力を保ち、個人セーブを開かない。ホストを起動する CLI は `--inspect-stdio --mute --visual-qa RUN --assets GAME` と、Vulkan 時の `--vulkan` を使用する。別のホストは `--exe` と独自の `game`、`route` を含む TOML で指定する。CLI は `GAME/shaders/<api>` を外部シェーダー、それ以外の `GAME` 配下（`shaders` を除く）をゲームデータとしてハッシュする。`doctor --scenario FILE.toml` でも同じ検査を行う。「残響の谷」では素材と外部シェーダーの両方を必要とする。他のゲームで素材やシェーダーを実行ファイルに埋め込む場合は対応する空のディレクトリを用意する。埋め込んだデータは実行ファイルのハッシュに含まれる。
 
 ### 同一フレームの確定
 

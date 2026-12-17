@@ -144,7 +144,7 @@ fn output(c: &Config, id: &str, assets: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn fingerprint(root: &Path, skip: Option<&str>) -> Result<String> {
+fn fingerprint(root: &Path, skip: Option<&str>, require_files: bool) -> Result<String> {
     fn collect(
         root: &Path,
         p: &Path,
@@ -175,7 +175,7 @@ fn fingerprint(root: &Path, skip: Option<&str>) -> Result<String> {
     }
     let mut files = Vec::new();
     collect(root, root, skip, &mut files)?;
-    if files.is_empty() {
+    if require_files && files.is_empty() {
         return Err(format!("no files under {}", root.display()).into());
     }
     files.sort_unstable();
@@ -208,24 +208,32 @@ impl Host {
     fn spec(&self, scenario: Scenario, api: &str) -> Result<Run> {
         let rev = git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
         let dirty = git(&["status", "--short"]).map(|s| !s.is_empty());
+        // A host with embedded content still fingerprints a deliberately
+        // empty tree. A missing directory is always an error.
+        let valley = scenario.game == "valley";
         Ok(Run {
             scenario,
             api: api.into(),
             session: pipe::id()?,
             build: rev,
-            assets_sha256: fingerprint(&self.assets, Some("shaders"))?,
-            shaders_sha256: fingerprint(&self.assets.join("shaders").join(api), None)?,
+            assets_sha256: fingerprint(&self.assets, Some("shaders"), valley)?,
+            shaders_sha256: fingerprint(&self.assets.join("shaders").join(api), None, valley)?,
             executable_sha256: digest(File::open(&self.exe)?)?,
             machine: json!({"os":env::consts::OS,"arch":env::consts::ARCH,"checkout_dirty":dirty}),
         })
     }
 }
 
-pub fn doctor(c: &Config) -> Result<Value> {
+pub fn doctor(c: &Config, scenario: Option<&Path>) -> Result<Value> {
+    let spec = match scenario {
+        Some(path) => toml::from_str::<Scenario>(&fs::read_to_string(path)?)?,
+        None => Scenario::default(),
+    };
+    spec.validate()?;
     let host = Host::resolve(c)?;
-    let run = host.spec(Scenario::default(), c.api.as_deref().unwrap_or("d3d12"))?;
+    let run = host.spec(spec, c.api.as_deref().unwrap_or("d3d12"))?;
     Ok(
-        json!({"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,
+        json!({"game":run.scenario.game,"route":run.scenario.route,"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,
         "executable_sha256":run.executable_sha256,"assets_sha256":run.assets_sha256,
         "shaders_sha256":run.shaders_sha256,"machine":run.machine,"interactive":cfg!(windows)}),
     )

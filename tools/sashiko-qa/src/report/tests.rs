@@ -116,6 +116,24 @@ fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
 }
 
 #[test]
+fn a_partial_rescan_cannot_clear_the_online_verdict() -> Result<()> {
+    let a = fixture(|_| {})?;
+    let mut recorded = index(&a.0)?;
+    recorded.checked = 8;
+    recorded.reviews = 1;
+    for verdict in [Verdict::Review, Verdict::Unverified, Verdict::Fail] {
+        recorded.verdict = verdict;
+        fs::write(a.0.join("summary.json"), serde_json::to_vec(&recorded)?)?;
+        let answer = analyze(&a.0)?;
+        assert_eq!(answer["online_checked"], 8);
+        assert_eq!(answer["verdict"], json!(verdict));
+        assert_eq!(answer["rescan"]["verdict"], "PASS");
+        assert_eq!(answer["rescan"]["scanned"], 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn read_only_reports_use_the_recorded_grids_and_reject_missing_frames() -> Result<()> {
     let a = fixture(|_| {})?;
     assert_eq!(summary(&a.0)?["saved_count"], 1);
@@ -124,7 +142,7 @@ fn read_only_reports_use_the_recorded_grids_and_reject_missing_frames() -> Resul
     assert_eq!(result["sample"]["pixel"], json!([1, 0]));
     assert!(inspect(&a.0, 1, "previous", None, None, 0, None).is_err());
     assert!(inspect(&a.0, 2, "depth", None, None, 0, None).is_err());
-    assert_eq!(analyze(&a.0)?["scanned"], 1);
+    assert_eq!(analyze(&a.0)?["rescan"]["scanned"], 1);
     assert_eq!(issues(&a.0, 10, 0)?["issues"], json!([]));
     Ok(())
 }

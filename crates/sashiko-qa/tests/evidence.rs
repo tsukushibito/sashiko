@@ -244,6 +244,38 @@ fn reprojected_means_count_only_comparable_samples() {
 }
 
 #[test]
+fn independent_plane_violations_are_not_hidden_by_an_invalid_motion_or_decision() {
+    // Same extent for shadow and scene. A shadow texel still has no scene ID.
+    use Plane::*;
+    let f = test_frame(2, 2, |p| {
+        p[Shadow2 as usize][8..12].copy_from_slice(&1.5f32.to_le_bytes());
+        p[Sun as usize][8..16].copy_from_slice(&rgba([0.5, 4., 0., 1.]));
+        for plane in [Motion, Scene, Decision, History, Previous] {
+            p[plane as usize][..8].copy_from_slice(&rgba([f32::NAN, 0., 1., 1.]));
+        }
+    });
+    let s = Analyzer::default().scan(&f, None, &Check::ALL, None);
+    assert_eq!(s.verdict, Verdict::Fail);
+    for (plane, reason) in [
+        (Shadow2, "invalid_cascade_depth"),
+        (Sun, "invalid_sun_sample"),
+        (Motion, "invalid_motion"),
+        (Scene, "nonfinite_radiance"),
+        (Decision, "invalid_decision"),
+        (History, "nonfinite_history"),
+        (Previous, "nonfinite_previous"),
+    ] {
+        let issue = s.issues.iter().find(|v| v.plane == plane).unwrap();
+        assert_eq!(issue.reason, reason);
+        assert_eq!(issue.count, 1);
+        if plane == Shadow2 {
+            assert_eq!(issue.pixel, [0, 1]);
+            assert!(issue.object.is_none());
+        }
+    }
+}
+
+#[test]
 fn stores_only_requested_frames_and_event_context_once() {
     let (tmp, run) = Fixture::new(Scenario {
         save: vec![[1, 1], [4, 4]],
