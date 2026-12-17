@@ -429,6 +429,8 @@ pub struct View {
     air: [temporal::Atmosphere; 3],
     clouds: Option<temporal::CloudLayer>,
     opened: Instant,
+    #[cfg(feature = "visual-qa")]
+    pub(super) qa_elapsed: Option<Duration>,
     actors: Option<actors::Cast>,
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
@@ -782,6 +784,8 @@ impl View {
             cover,
             palette,
             opened: Instant::now(),
+            #[cfg(feature = "visual-qa")]
+            qa_elapsed: None,
             clouds: (!clear_sky).then_some(temporal::CloudLayer::new([64., 110.], 0.52, 0.059)?),
             air: [
                 temporal::Atmosphere::new(0.0005, 23., [0.92, 0.97, 1.])?,
@@ -844,6 +848,14 @@ impl View {
 
     pub fn retry_transfer(&mut self, g: &Game, renderer: &mut WindowRenderer) -> Result<()> {
         self.cover.retry_transfer(g, &mut self.lib, renderer)
+    }
+
+    fn title_elapsed(&self) -> Duration {
+        #[cfg(feature = "visual-qa")]
+        if let Some(elapsed) = self.qa_elapsed {
+            return elapsed;
+        }
+        self.opened.elapsed()
     }
 
     fn sunlight(&self, menu: &super::Menu) -> Sun {
@@ -1136,7 +1148,7 @@ impl View {
             );
             if let Some(layer) = self.clouds {
                 let t = if menu.page == super::Page::Title {
-                    self.opened.elapsed().as_secs_f32()
+                    self.title_elapsed().as_secs_f32()
                 } else {
                     game.clock as f32 / 60.
                 };

@@ -23,11 +23,11 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 
 ```powershell
 & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
-    & $qa run valley-forest --api vulkan --frames 24 --save 120,123 --save 142,144
+    & $qa run valley-forest --api vulkan --frames 24 --save 120,123 --save 142,144 --limit-mib 8192
 }
 ```
 
-返った JSON の `run` を `$run` に控えます。既定は 1920×1080、起動後 120 フレームの準備と 60 フレームの観察です。`--warmup` と `--frames` で変更できます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。上の例では 144 フレームすべてを検査します。プリセットで区間を省くと、準備直後の最大 3 枚を指定した扱いです。
+返った JSON の `run` を `$run` に控えます。既定は 1920×1080、起動後 120 フレームの準備と 60 フレームの観察です。`--warmup` と `--frames` で変更できます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。上の例では 144 フレームすべてを検査します。プリセットで区間を省くと、準備直後の最大 3 枚を指定した扱いです。上の例は指定分と確認候補の前後を合わせて実測で約 5.1 GiB を使ったので、保存枠を 8 GiB としています。
 
 | プリセット | 動き |
 |---|---|
@@ -105,7 +105,9 @@ $id = $s.session
 try {
     & $qa list --session $id
     & $qa status --session $id
-    & $qa preview --session $id --view id
+    & $qa objects --session $id --prefix terrain/ --limit 2
+    & $qa texel --session $id --view shadow3 --pixel 99,105
+    & $qa preview --session $id --view id --crop 100,90,300,230
     $p = & $qa pick --session $id --pixel 350,275 | ConvertFrom-Json
     & $qa track --session $id --object $p.object
     & $qa step --session $id --ticks 1
@@ -121,7 +123,7 @@ try {
 }
 ```
 
-- 停止中は OS イベントと検証用通信だけを処理し、シミュレーション、描画、TAA 履歴の更新を止めます。`step`、`capture`、`recapture` は指定したフレームまで進んでから戻ります。連続再生の `resume` は `pause` で止められます。
+- 停止中は OS イベントと検証用通信だけを処理し、シミュレーション、描画、TAA 履歴の更新を止めます。「残響の谷」では自動露出やタイトル画面の雲も検証用の時計で進むため、停止時間が次の描画に加算されません。`step`、`capture`、`recapture` は指定したフレームまで進んでから戻ります。連続再生の `resume` は `pause` で止められます。
 - `preview` は現在の `preview.png` を置き換えます。`objects`、`members` は保存先の代わりに `--session` で利用できます。`track` は以降の各フレームの可視面積、矩形、LOD を記録します。画面外なら面積 0、`--object` を省くと追跡を解除します。
 - `input` と `camera` は停止中に次の tick へ追加します。`capture --frames N` は今のフレームと続く N 枚を指定します。`recapture` は同じプロセスとウィンドウを使い、ゲーム、配信状態、レンダラーを作り直して先頭から再生します。結果は `recapture-0001` などの新しいサブディレクトリに保存し、指定区間の末尾で停止します。以後の `run` フィールドで対象を確認します。
 - 各プロセスの標準入出力は一つのブローカーが所有します。同一マシンの所有者に絞った名前付きパイプで接続し、15 分間無操作なら終了処理に入ります。終了時には `close` を使ってください。個人セーブを読み書きせず、制作データの編集や任意のファイルパスを受け付けません。

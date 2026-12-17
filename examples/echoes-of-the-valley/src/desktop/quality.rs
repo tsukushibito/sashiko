@@ -50,6 +50,10 @@ fn route(game: &mut Game, controller: &mut Controller) -> Result<()> {
 fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
     let q = s.quality.as_mut().unwrap();
     let n = q.next_frame();
+    // A slow readback, pause or disk write must not age clouds or auto
+    // exposure. Use the accepted tick even when presenting it takes retries.
+    let dt = Duration::from_secs_f64(1. / 60.);
+    s.view.qa_elapsed = Some(Duration::from_secs_f64(f64::from(n - 1) / 60.));
     route(&mut s.app.game, q)?;
     if q.take_cut() {
         s.renderer.cut_camera(
@@ -87,6 +91,7 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
                     n.into(),
                     sashiko_renderer::CapturePlane::Quality,
                     |frame| {
+                        frame.set_display_delta(dt);
                         s.view.draw(frame, Some(&mut s.hud), &s.app.game, &s.menu)?;
                         submitted = true;
                         Ok(())
@@ -120,7 +125,7 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
                 std::thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            s.presented(Duration::from_secs_f64(1. / 60.));
+            s.presented(dt);
         }
         if let Some(capture) = s.renderer.take_capture()? {
             if capture.tag != u64::from(n) || capture.extent != s.size {
@@ -308,8 +313,10 @@ impl Driver {
         };
         run.machine["gpu"] = gpu;
         run.machine["validation"] = json!(cfg!(feature = "development-validation"));
-        run.machine["settings"] =
-            json!({"post":"balanced","cascades":4,"tick_hz":60,"fov":VERTICAL_FOV});
+        run.machine["settings"] = json!({
+            "post": "balanced", "cascades": 4, "fov": VERTICAL_FOV,
+            "tick_hz": 60, "display_clock": "tick"
+        });
         sashiko_qa::write_json(&root.join("device.json"), &run.machine)
             .map_err(|e| e.to_string())?;
         crate::valley::world::forest::sources(assets, game.app.game.world.layout(), &root)
