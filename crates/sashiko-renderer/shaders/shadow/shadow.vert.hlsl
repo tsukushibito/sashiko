@@ -14,13 +14,23 @@ ConstantBuffer<ShadowParameters> parameters : register(b7, space0);
 #endif
 
 struct ShadowVertex {
+#ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(0) float2 texcoord : TEXCOORD0;
+#endif
+#ifdef SASHIKO_UV1
+    BISTRO_LOCATION(2) float2 uv1 : TEXCOORD2;
+#endif
     float4 clip_position : SV_Position;
 };
 
 ShadowVertex main(
-    BISTRO_LOCATION(0) float3 position : TEXCOORD0,
-    BISTRO_LOCATION(3) float2 uv : TEXCOORD3
+    BISTRO_LOCATION(0) float3 position : TEXCOORD0
+#ifndef SASHIKO_NO_UV0
+    , BISTRO_LOCATION(3) float2 uv : TEXCOORD3
+#endif
+#ifdef SASHIKO_UV1
+    , BISTRO_LOCATION(5) float2 uv1 : TEXCOORD5
+#endif
 ) {
     ShadowVertex output;
 #ifdef RENDERER_CAMERA_DEPTH
@@ -29,6 +39,11 @@ ShadowVertex main(
     uint cascade = min(parameters.cascade_index, 3u);
     output.clip_position = project_vertex(camera.shadow_view_projection[cascade], position);
 #endif
+#ifndef SASHIKO_NO_UV0
     output.texcoord = uv;
+#endif
+#ifdef SASHIKO_UV1
+    output.uv1 = uv1;
+#endif
     return output;
 }

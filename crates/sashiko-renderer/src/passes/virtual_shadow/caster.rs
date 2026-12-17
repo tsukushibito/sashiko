@@ -405,12 +405,12 @@ fn bind(
             Binding {
                 group: 1,
                 binding: 0,
-                resource: BindingResource::ImageView(material.textures().base_color),
+                resource: BindingResource::ImageView(material.standard_maps()?.0.base_color),
             },
             Binding {
                 group: 1,
                 binding: 4,
-                resource: BindingResource::Sampler(material.samplers().base_color),
+                resource: BindingResource::Sampler(material.standard_maps()?.1.base_color),
             },
         ],
     )

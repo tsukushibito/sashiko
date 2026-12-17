@@ -437,7 +437,7 @@ impl RendererSetup {
             let instance = assets.materials.get(material)?;
             if materials.insert(material) {
                 match instance {
-                    MaterialInstance::Pbr(p) if !p.is_resident() => uniforms += 1,
+                    MaterialInstance::Pbr(p) if !p.is_prepared() => uniforms += 1,
                     MaterialInstance::Custom(m)
                         if seen_definitions.insert(m.definition().clone()) =>
                     {

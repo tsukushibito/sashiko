@@ -133,8 +133,35 @@ impl Prepared {
                 inverse,
                 post,
                 |pass, _| scene.draw_pbr_opaque(pass),
+                |graph, views, colors| {
+                    consume(graph, views)?;
+                    if scene.has_materials() {
+                        // Preserve the G-buffer for its explicit consumer. The
+                        // overlay contributes to all post planes before GTAO/SSR.
+                        let mut loaded = [colors[0]; 4];
+                        for (dst, src) in loaded.iter_mut().zip(colors) {
+                            *dst = Attachment {
+                                load: LoadOp::Load,
+                                ..*src
+                            };
+                        }
+                        graph.raster(
+                            "scene_materials",
+                            RasterAttachments {
+                                colors: &loaded[..colors.len()],
+                                color_resolves: &[],
+                                depth: Some(Attachment {
+                                    view: depth_view,
+                                    load: LoadOp::Load,
+                                    store: StoreOp::Store,
+                                }),
+                            },
+                            |pass| scene.draw_materials(pass),
+                        )?;
+                    }
+                    Ok(())
+                },
             )?;
-            consume(graph, views)?;
             let forward = |graph: &mut Graph,
                            hdr,
                            opaque: bool,
@@ -199,7 +226,8 @@ impl Prepared {
                 hdr
             };
             // A later depth writer invalidates the link to the deferred planes.
-            gbuffer = (!scene.has_forward_opaque() && world.is_none()).then_some(views);
+            gbuffer = (!scene.has_forward_opaque() && !scene.has_materials() && world.is_none())
+                .then_some(views);
             Ok((hdr, Some(depth)))
         })?;
         Ok(SceneImages { gbuffer, ..scene })

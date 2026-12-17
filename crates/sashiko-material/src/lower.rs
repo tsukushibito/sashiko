@@ -240,7 +240,13 @@ impl MaterialInstance {
     pub fn values(&self) -> &[f32] {
         &self.values
     }
-    pub fn set(&mut self, scope: Scope, name: &str, values: &[f32]) -> Result<()> {
+    /// Returns the affected float lanes. Identical writes return an empty range.
+    pub fn set(
+        &mut self,
+        scope: Scope,
+        name: &str,
+        values: &[f32],
+    ) -> Result<std::ops::Range<usize>> {
         let Some(p) = self
             .template
             .parameters()
@@ -252,7 +258,11 @@ impl MaterialInstance {
         if !p.accepts(values) {
             return reject(format!("invalid value for {name}"));
         }
-        self.values[p.offset..p.offset + p.width].copy_from_slice(values);
-        Ok(())
+        let range = p.offset..p.offset + p.width;
+        if &self.values[range.clone()] == values {
+            return Ok(0..0);
+        }
+        self.values[range.clone()].copy_from_slice(values);
+        Ok(range)
     }
 }

@@ -1,4 +1,5 @@
 //! Resolve application profiles and publish their selected standard shader assets.
+mod material;
 mod package;
 
 use crate::{Error, store::Scratch};
@@ -16,7 +17,7 @@ use std::{
 };
 
 type ModuleMap = BTreeMap<String, String>;
-const USAGE: &str = "shader plan|cook|package --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
+const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
 
 // An installed tool resolves its own resources before any checkout fallback.
 fn shader_cooker() -> Result<PathBuf, Error> {
@@ -93,6 +94,9 @@ fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<ShaderSett
 pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let (operation, flags) = args.split_first().ok_or(USAGE)?;
     let operation = operation.to_str().ok_or(USAGE)?;
+    let specialize = matches!(operation, "material" | "material-plan");
+    let mut materials = Vec::new();
+    let mut sdk = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
     let mut compiler_flags = Vec::new();
@@ -101,10 +105,14 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         let value = Path::new(&pair[1]);
         match pair[0].to_str() {
             Some("--profile") => profiles.push(value),
+            Some("--material") if specialize => materials.push(value),
+            Some("--sdk") if operation == "material" && sdk.is_none() => sdk = Some(value),
             Some("--backend") if format.is_none() => {
                 format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
             }
-            Some("--output") if output.is_none() && matches!(operation, "cook" | "package") => {
+            Some("--output")
+                if output.is_none() && matches!(operation, "cook" | "package" | "material") =>
+            {
                 output = Some(value)
             }
             Some("--source") if source.is_none() && operation == "package" => source = Some(value),
@@ -118,8 +126,28 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         return Err(USAGE.into());
     }
     let format = format.ok_or(USAGE)?;
-    let manifest = resolve(format, &read_profiles(&profiles, format)?)?;
+    if specialize && (materials.is_empty() || format == ShaderFormat::Wgsl) {
+        return Err(
+            "graph material cook requires --material and a native backend (vulkan or d3d12)".into(),
+        );
+    }
+    let mut settings = read_profiles(&profiles, format)?;
+    if specialize {
+        // Deferred composes the full material response with the shared D32
+        // before the post stack. Its light list is the untiled Forward list.
+        use sashiko_renderer::techniques::Technique;
+        for geometry in settings.iter_mut().flat_map(|p| &mut p.geometry) {
+            if geometry.techniques.contains(&Technique::Deferred)
+                && !geometry.techniques.contains(&Technique::Forward)
+            {
+                geometry.techniques.push(Technique::Forward);
+            }
+        }
+    }
+    let manifest = resolve(format, &settings)?;
     match operation {
+        "material-plan" => material::plan(&manifest, &materials)?,
+        "material" => material::cook(&manifest, &materials, format, output.ok_or(USAGE)?, sdk)?,
         "plan" => println!("{}", serde_json::to_string_pretty(&manifest)?),
         "package" => package::write(
             format,

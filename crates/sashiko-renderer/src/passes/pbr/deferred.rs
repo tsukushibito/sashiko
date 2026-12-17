@@ -155,7 +155,16 @@ pub fn append(
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
 ) -> Result<GBuffer, GraphError> {
     let inverse = Inverse::new(scene.view_projection)?;
-    append_with_post(graph, scene, shaders, inverse, None, draws).map(|(gb, _)| gb)
+    append_with_post(
+        graph,
+        scene,
+        shaders,
+        inverse,
+        None,
+        draws,
+        |_, _, _| Ok(()),
+    )
+    .map(|(gb, _)| gb)
 }
 
 pub(crate) fn append_with_post(
@@ -165,6 +174,7 @@ pub(crate) fn append_with_post(
     inverse: Inverse,
     post: Option<crate::passes::post::PostProcessFrame<'_>>,
     draws: impl FnOnce(&mut RasterPass<'_, '_>, &ManagedRasterProgram) -> Result<(), GraphError>,
+    before_post: impl FnOnce(&mut Graph, GBuffer, &[Attachment<[f32; 4]>]) -> Result<(), GraphError>,
 ) -> Result<(GBuffer, ImageHandle), GraphError> {
     let hdr = graph.image_desc(scene.hdr.image())?;
     let desc = ImageDesc::rgba16_float(hdr.width, hdr.height);
@@ -262,17 +272,16 @@ pub(crate) fn append_with_post(
             )
         },
     )?;
+    let gbuffer = GBuffer {
+        base_color_metallic: base,
+        normals_roughness: normals,
+        emissive_ao: emissive,
+        diffuse_parameters: diffuse,
+        depth: scene.depth.image(),
+    };
+    before_post(graph, gbuffer, planes.colors())?;
     let out = planes.finish(graph, scene.depth.image(), post)?;
-    Ok((
-        GBuffer {
-            base_color_metallic: base,
-            normals_roughness: normals,
-            emissive_ao: emissive,
-            diffuse_parameters: diffuse,
-            depth: scene.depth.image(),
-        },
-        out,
-    ))
+    Ok((gbuffer, out))
 }
 
 fn uniform(binding: u32, buffer: BufferHandle, size: usize) -> Binding {

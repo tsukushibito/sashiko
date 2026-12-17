@@ -2,6 +2,7 @@
 //! outside graph construction. Cloning a snapshot retains that exact revision.
 mod bindings;
 mod character;
+mod compiled;
 mod definition;
 mod residency;
 mod streaming;
@@ -9,8 +10,11 @@ mod terrain;
 mod uniform;
 pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
+pub(crate) use compiled::graph_sampler;
+pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::MaterialCheckpoint;
+pub use sashiko_material as graph;
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageView, ImportImage};
 use sashiko_renderer_core::program::SamplerDescriptor;
 use std::{
@@ -103,6 +107,16 @@ impl MaterialTexture {
         Ok(())
     }
 
+    fn check_replacement(&self, new: &Self) -> Result<(), GraphError> {
+        let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&self.image, &new.image) else {
+            return Err(GraphError::invalid_input("expected ordinary mip chains"));
+        };
+        if a.desc().format != b.desc().format {
+            return Err(GraphError::invalid_input("mip chain format changed"));
+        }
+        new.validate()
+    }
+
     fn view(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
         let image = graph.import_image("material texture", &self.snapshot())?;
         graph.sampled_image_view(image, self.mips.start, self.mips.end - self.mips.start)
@@ -183,22 +197,28 @@ pub struct PbrMaterial {
 #[derive(Clone, Debug)]
 enum PbrSource {
     Inline([u8; MATERIAL_BYTES]),
+    Compiled(Box<compiled::Compiled>),
     Imported {
         buffer: Arc<sashiko_renderer_core::graph::ImportBuffer>,
         uploaded_by: Option<sashiko_renderer_core::runtime::FrameId>,
     },
 }
 impl PbrMaterial {
-    pub(crate) fn is_resident(&self) -> bool {
-        matches!(self.source, PbrSource::Imported { .. })
+    pub(crate) fn is_prepared(&self) -> bool {
+        !matches!(self.source, PbrSource::Inline(_))
     }
     pub(crate) fn uploaded_by(&self) -> Option<sashiko_renderer_core::runtime::FrameId> {
         match self.source {
-            PbrSource::Inline(_) => None,
+            PbrSource::Inline(_) | PbrSource::Compiled(_) => None,
             PbrSource::Imported { uploaded_by, .. } => uploaded_by,
         }
     }
     pub(crate) fn coverage_image(&self) -> Option<ImportImage> {
+        if let PbrSource::Compiled(c) = &self.source {
+            return (self.mode.alpha() == AlphaMode::Mask
+                && c.instance.template().coverage().maps != 0)
+                .then(|| c.maps[0].0.snapshot());
+        }
         self.textures
             .base_color
             .as_ref()
@@ -306,6 +326,7 @@ impl PbrMaterial {
         defaults: Option<MaterialTextures>,
     ) -> Result<GraphMaterial, GraphError> {
         let uniform = match &self.source {
+            PbrSource::Compiled(c) => return c.resolve(graph, name, self.mode),
             PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
             PbrSource::Imported { buffer, .. } => {
                 MaterialUniform::import_snapshot(graph, name, buffer, self.mode)?
@@ -320,7 +341,7 @@ impl PbrMaterial {
             emissive: import(&self.textures.emissive)?,
         }
         .resolve(defaults)?;
-        Ok(GraphMaterial::new(uniform, textures).with_samplers(self.samplers))
+        Ok(GraphMaterial::sampled(uniform, textures, self.samplers))
     }
 }
 pub(crate) fn texture_view(
@@ -348,6 +369,12 @@ impl MaterialInstance {
     pub(crate) fn visit_samplers(&self, mut visit: impl FnMut(SamplerDescriptor)) {
         match self {
             Self::Pbr(material) => {
+                if let PbrSource::Compiled(c) = &material.source {
+                    for (_, sampler) in &c.maps {
+                        visit(*sampler);
+                    }
+                    return;
+                }
                 let maps = material.samplers;
                 for sampler in [maps.base_color, maps.normal, maps.orm, maps.emissive] {
                     visit(sampler);
@@ -391,7 +418,7 @@ impl Materials {
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
                 .expect("material handle space exhausted"),
         );
-        if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if !p.is_resident()) {
+        if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if !p.is_prepared()) {
             self.dirty.insert(handle);
         }
         self.entries.insert(handle, instance);
@@ -440,13 +467,7 @@ impl Materials {
             let Some(old) = old.as_ref() else {
                 return Err(GraphError::invalid_input("missing mip chain"));
             };
-            let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&old.image, &new.image) else {
-                return Err(GraphError::invalid_input("expected ordinary mip chains"));
-            };
-            if a.desc().format != b.desc().format {
-                return Err(GraphError::invalid_input("mip chain format changed"));
-            }
-            new.validate()?;
+            old.check_replacement(new)?;
         }
         for (old, new) in updates {
             if new.is_some() {
@@ -469,7 +490,7 @@ impl Materials {
         if !matches!(slot.as_ref(), MaterialInstance::Pbr(_)) {
             return Err(GraphError::invalid_input("expected PBR material"));
         }
-        if pbr.is_resident() {
+        if pbr.is_prepared() {
             self.dirty.remove(&handle);
         } else {
             self.dirty.insert(handle);
@@ -503,6 +524,11 @@ impl Materials {
         self.entry(handle).cloned()
     }
     pub fn duplicate(&mut self, handle: MaterialHandle) -> Result<MaterialHandle, GraphError> {
+        if let MaterialInstance::Pbr(p) = self.get(handle)?
+            && p.graph_instance().is_some()
+        {
+            return Ok(self.insert(Arc::new(MaterialInstance::Pbr(p.clone()))));
+        }
         Ok(self.insert(self.snapshot(handle)?))
     }
     pub fn remove(&mut self, handle: MaterialHandle) -> Result<(), GraphError> {

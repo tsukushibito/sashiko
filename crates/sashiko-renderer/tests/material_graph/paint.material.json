@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "coverage": {
+    "mode": "mask",
+    "opacity": {
+      "texture": {
+        "image": "albedo"
+      },
+      "channel": "a",
+      "factor": 1
+    },
+    "double_sided": true
+  },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": {
+          "texture": {
+            "image": "albedo"
+          },
+          "factor": [
+            0.5,
+            0.98,
+            1
+          ]
+        },
+        "normal": {
+          "texture": {
+            "image": "normal"
+          }
+        },
+        "roughness": 0.42,
+        "ior": 1.6,
+        "ao": {
+          "texture": {
+            "image": "a",
+            "uv": {
+              "set": 1
+            }
+          },
+          "factor": 1
+        },
+        "detail_color": {
+          "texture": {
+            "image": "details",
+            "uv": {
+              "scale": [
+                2,
+                2
+              ]
+            }
+          },
+          "factor": [
+            1,
+            1,
+            1
+          ]
+        },
+        "detail_weight": 0.8
+      }
+    },
+    {
+      "op": "layer",
+      "base": 0,
+      "layer": {
+        "kind": "coat",
+        "weight": {
+          "parameter": "wet",
+          "default": 0.8,
+          "scope": "instance"
+        },
+        "roughness": 0.17,
+        "normal": {
+          "texture": {
+            "image": "wet_normal"
+          }
+        }
+      }
+    },
+    {
+      "op": "surface",
+      "material": {
+        "base_color": [
+          0.3,
+          0.6,
+          0.1
+        ],
+        "metallic": 0.9,
+        "roughness": 0.7
+      }
+    },
+    {
+      "op": "layer",
+      "base": 2,
+      "layer": {
+        "kind": "sheen",
+        "color": [
+          0.8,
+          0.63,
+          0.32
+        ],
+        "roughness": 0.8
+      }
+    },
+    {
+      "op": "mix",
+      "a": 1,
+      "b": 3,
+      "weight": {
+        "texture": {
+          "image": "wear",
+          "uv": {
+            "set": 1
+          }
+        },
+        "factor": 1
+      }
+    }
+  ],
+  "output": 4
+}

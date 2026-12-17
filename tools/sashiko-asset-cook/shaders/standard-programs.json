@@ -1888,6 +1888,7 @@
         "lighting/local_lights.hlsli",
         "lighting/ltc_fit.hlsli",
         "material/material_sampling.hlsli",
+        "material/closure.hlsli",
         "material/virtual_texture.hlsli",
         "geometry/octahedral.hlsli",
         "lighting/pbr_lighting.hlsli",

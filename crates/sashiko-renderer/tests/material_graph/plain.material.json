@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "coverage": { "double_sided": true },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": [0.04, 0.05, 0.68],
+        "roughness": 0.9,
+        "emission_nits": [0.0, 0.0, 0.5]
+      }
+    }
+  ],
+  "output": 0
+}

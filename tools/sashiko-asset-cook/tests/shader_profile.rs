@@ -67,3 +67,43 @@ fn application_imports_verified_package() -> Result<(), Box<dyn Error>> {
 fn application_imports_freshly_cooked_shader() -> Result<(), Box<dyn Error>> {
     import_packaged(true)
 }
+
+#[test]
+fn material_plan_shares_reachable_projections_and_rejects_webgpu() -> Result<(), Box<dyn Error>> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/sashiko-renderer/tests/material_graph");
+    let plan = |api: &str, copies: usize| {
+        let mut cmd = tool();
+        cmd.args(["material-plan", "--backend", api, "--profile"])
+            .arg(fixture.join("profile.json"));
+        for _ in 0..copies {
+            cmd.arg("--material")
+                .arg(fixture.join("plain.material.json"));
+            cmd.arg("--material")
+                .arg(fixture.join("paint.material.json"));
+        }
+        cmd.output()
+    };
+    let a = plan("vulkan", 1)?;
+    assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
+    let modules: BTreeMap<String, String> = serde_json::from_slice(&a.stdout)?;
+    let review = fs::read_to_string(fixture.join("materials-vulkan.review"))?;
+    assert_eq!(
+        modules.keys().map(String::as_str).collect::<Vec<_>>(),
+        review
+            .lines()
+            .skip(1)
+            .map(|row| row.split_ascii_whitespace().nth(1).unwrap())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(a.stdout, plan("d3d12", 2)?.stdout);
+    assert!(modules.values().all(|m| !m.starts_with("gbuffer")));
+    assert!(
+        modules
+            .values()
+            .any(|m| m == "shadow_transformed_small.vert")
+    );
+    assert!(!plan("webgpu", 1)?.status.success());
+    assert!(!plan("vulkan", 0)?.status.success());
+    Ok(())
+}

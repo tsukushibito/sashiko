@@ -392,6 +392,7 @@ impl StandardPipeline {
         rect_target: Option<pbr::rect_shadows::Targets<'_>>,
     ) -> Result<(), GraphError> {
         let expected = match instance {
+            MaterialInstance::Pbr(p) if p.uses_uv1() => pbr::PbrVertex::UV1_STRIDE,
             MaterialInstance::Pbr(_) => pbr::PbrVertex::STRIDE,
             MaterialInstance::Unlit(_) => self.unlit.vertex_stride(),
             MaterialInstance::Custom(m) => m.definition().forward().vertex_stride(),

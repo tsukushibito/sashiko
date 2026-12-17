@@ -9,7 +9,7 @@ struct Caster {
     pose: Option<(crate::mesh::SkinPoseId, u64)>,
     index_range: Option<MeshIndexRange>,
     material: MaterialHandle,
-    material_revision: u64,
+    material_revision: (u64, u64),
     transform: InstanceKey,
     tint: [u32; 4],
     coverage: Option<(sashiko_renderer_core::graph::ResourceKey, u64)>,
@@ -137,7 +137,13 @@ fn observe_caster(
             .transpose()?,
         index_range: object.index_range,
         material: object.material,
-        material_revision: input.materials.revision(object.material)?,
+        material_revision: (
+            input.materials.revision(object.material)?,
+            match material {
+                MaterialInstance::Pbr(p) => p.coverage_revision(),
+                _ => 0,
+            },
+        ),
         transform: object.transform.instance_key(),
         tint: object.tint.map(f32::to_bits),
     })
@@ -306,7 +312,7 @@ mod tests {
             ..a
         };
         let c = Caster {
-            material_revision: 7,
+            material_revision: (7, 0),
             ..a
         };
         let external = Caster {

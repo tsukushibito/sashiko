@@ -50,6 +50,35 @@ Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
 
+## 合成材質をコンパイルする
+
+[型付きサーフェス](../design/materials.md)の入力はプログラムごとの HLSL を含まない。
+アプリのプロファイルと使用するグラフを指定し、対象プログラムを確認してからビルドする。
+次の例で `$out` には当該作業の出力ディレクトリを指定する。複数の材質は `--material` を繰り返す。
+
+```powershell
+$dir = "crates/sashiko-renderer/tests/material_graph"
+$inputs = @("--profile", "$dir/profile.json", "--material", "$dir/paint.material.json",
+            "--material", "$dir/plain.material.json")
+cargo build --locked -p sashiko-asset-cook
+foreach ($api in "vulkan", "d3d12") {
+    target/debug/sashiko-asset-cook shader material-plan @inputs --backend $api
+    target/debug/sashiko-asset-cook shader material @inputs --backend $api --output $out
+}
+```
+
+標準シェーダーのパッケージと同じルートに置く。クックは固定版 SDK の DXC に
+`-HV 2021` と `-WX` を渡し、SPIR-V は spirv-val と SPIRV-Cross、DXIL は内部検証器と
+`-dumpbin` で検査する。レビュー対象は生成器、パスの HLSL、入力グラフ、リフレクション結果、
+出力した `materials-<api>.review` のプログラム名と SHA-256。配布先でレビュー結果を更新しない。
+審査後にアプリ側に保存したリストだけを `include_str!` で取り込み、`ReviewedMaterials::new` の
+安全契約を満たす。[実行例](../../crates/sashiko-renderer/tests/material_graph.rs)はチェックイン済みの一覧と
+実行時に読む全モジュールの照合を初期化時に行う。
+
+実機試験では `$env:SASHIKO_MATERIAL_FIXTURE = $out` を設定し、
+`cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph -- --ignored --test-threads=1`
+を[専有実行](testing.md#shared-gpu)する。製品構成では `development-validation` を外す。
+
 <a id="material-shader-build"></a>
 
 ## パステンプレートと材質関数をビルドする

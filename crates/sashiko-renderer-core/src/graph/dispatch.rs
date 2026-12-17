@@ -89,6 +89,92 @@ pub(crate) enum BindingOperands {
     Sampler(SamplerDescriptor),
 }
 
+/// Graph-local snapshot of sampled views and sampler states. Each pair
+/// occupies two binding slots. Access is declared only by the consuming pass.
+#[derive(Clone, Copy, Debug)]
+pub struct SampledImages {
+    graph: u64,
+    first: usize,
+    count: usize,
+}
+impl SampledImages {
+    pub fn len(self) -> usize {
+        self.count
+    }
+    pub fn is_empty(self) -> bool {
+        self.count == 0
+    }
+}
+
+impl Graph {
+    /// Store a variable length set without allocating per material or per pass.
+    /// These operands cannot stand in for validated raster/compute bindings.
+    pub fn sampled_images(
+        &mut self,
+        pairs: &[(ImageView, SamplerDescriptor)],
+    ) -> Result<SampledImages, GraphError> {
+        let first = self.data().bindings.len();
+        let capacity = self.data().capacity.bindings;
+        if pairs.len() > (capacity - first) / 2 {
+            return Err(capacity_error(
+                GraphCapacityKind::Bindings,
+                capacity,
+                pairs
+                    .len()
+                    .checked_mul(2)
+                    .and_then(|n| first.checked_add(n)),
+            ));
+        }
+        if pairs
+            .iter()
+            .any(|(view, _)| view.image().graph != self.graph_id())
+        {
+            return Err(GraphError::new(
+                GraphErrorKind::WrongOwner,
+                "foreign sampled image",
+            ));
+        }
+        let bindings = &mut self.data_mut().bindings;
+        for &(view, sampler) in pairs {
+            bindings.push(BindingOperands::ImageView(view));
+            bindings.push(BindingOperands::Sampler(sampler));
+        }
+        Ok(SampledImages {
+            graph: self.graph_id(),
+            first,
+            count: pairs.len(),
+        })
+    }
+
+    pub fn sampled_image_pairs(
+        &self,
+        images: SampledImages,
+    ) -> Result<impl ExactSizeIterator<Item = (ImageView, SamplerDescriptor)> + '_, GraphError>
+    {
+        if images.graph != self.graph_id() {
+            return Err(GraphError::new(
+                GraphErrorKind::WrongOwner,
+                "foreign sampled image set",
+            ));
+        }
+        let end = images.first + images.count * 2;
+        let items =
+            self.data().bindings.get(images.first..end).ok_or_else(|| {
+                GraphError::invalid_input("sampled images are no longer available")
+            })?;
+        Ok(items.as_chunks::<2>().0.iter().map(|pair| {
+            let [
+                BindingOperands::ImageView(view),
+                BindingOperands::Sampler(sampler),
+            ] = pair
+            else {
+                unreachable!("sampled image sets own immutable pairs")
+            };
+            (*view, *sampler)
+        }))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct BufferGrid<'a> {
     group: u32,

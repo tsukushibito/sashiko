@@ -54,37 +54,59 @@ impl MaterialTextures<Option<ImageView>> {
 #[derive(Clone, Copy, Debug)]
 pub struct GraphMaterial {
     factors: MaterialUniform,
-    textures: MaterialTextures,
-    samplers: MaterialSamplers,
+    inputs: Inputs,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Inputs {
+    Standard(MaterialTextures, MaterialSamplers),
+    Compiled(super::compiled::Resolved),
 }
 
 impl GraphMaterial {
-    /// Use linear filtering and repeat addressing on all material maps.
+    /// Use linear filtering and repeat addressing on all standard maps.
     pub const fn new(factors: MaterialUniform, textures: MaterialTextures) -> Self {
-        Self {
+        Self::sampled(
             factors,
             textures,
-            samplers: MaterialSamplers::uniform(SamplerDescriptor::LinearRepeat),
+            MaterialSamplers::uniform(SamplerDescriptor::LinearRepeat),
+        )
+    }
+    pub const fn sampled(
+        factors: MaterialUniform,
+        textures: MaterialTextures,
+        samplers: MaterialSamplers,
+    ) -> Self {
+        Self {
+            factors,
+            inputs: Inputs::Standard(textures, samplers),
         }
     }
-
-    #[must_use]
-    pub const fn with_samplers(mut self, samplers: MaterialSamplers) -> Self {
-        self.samplers = samplers;
-        self
+    pub(super) fn from_graph(factors: MaterialUniform, surface: super::compiled::Resolved) -> Self {
+        Self {
+            factors,
+            inputs: Inputs::Compiled(surface),
+        }
     }
-
+    pub(crate) fn compiled(&self) -> Option<super::compiled::Resolved> {
+        match self.inputs {
+            Inputs::Compiled(surface) => Some(surface),
+            _ => None,
+        }
+    }
     pub const fn alpha_mode(self) -> AlphaMode {
         self.factors.alpha_mode()
     }
-
     pub const fn factors(self) -> MaterialUniform {
         self.factors
     }
-    pub const fn samplers(self) -> MaterialSamplers {
-        self.samplers
-    }
-    pub const fn textures(self) -> MaterialTextures {
-        self.textures
+    /// Get the built-in map layout for passes using its fixed interface.
+    pub fn standard_maps(&self) -> Result<(MaterialTextures, MaterialSamplers), GraphError> {
+        match self.inputs {
+            Inputs::Standard(maps, samplers) => Ok((maps, samplers)),
+            Inputs::Compiled(_) => Err(GraphError::invalid_input(
+                "this pass requires standard material maps",
+            )),
+        }
     }
 }

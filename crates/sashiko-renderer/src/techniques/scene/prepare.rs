@@ -285,6 +285,13 @@ impl PreparedScene {
             return Err(GraphError::invalid_input("PBR clear color must be finite"));
         }
         let mut preparation = Preparation::new(limits.frames_in_flight);
+        let compiled = crate::techniques::batch::CompiledPrograms::prepare(
+            &config,
+            limits,
+            tier,
+            model_technique,
+            &mut preparation,
+        )?;
         let prepass = prepare_depth(&mut preparation, &config, limits, tier, model_technique)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
@@ -540,6 +547,26 @@ impl PreparedScene {
                 WorkingSet::default(),
             )?;
         }
+        let forward_materials =
+            if !opaque_uses_lighting && !config.shader_assets.material_templates().is_empty() {
+                preparation.add_graph_requirements(GraphRequirements {
+                    passes: 1,
+                    attachments: 5,
+                    accesses: 5,
+                    name_bytes: "scene_materials".len(),
+                    ..Default::default()
+                })?;
+                Some(Batch::prepare(
+                    &compiled,
+                    limits.max_materials,
+                    limits.max_draws,
+                    pages,
+                    limits.max_draws,
+                    limits.max_lightmapped_draws,
+                )?)
+            } else {
+                None
+            };
         let output = config
             .output
             .take()
@@ -559,7 +586,9 @@ impl PreparedScene {
             mode,
             instances,
             characters: Vec::with_capacity(limits.max_character_draws),
+            forward_materials,
             opaque: Batch::prepare(
+                &compiled,
                 limits.max_materials,
                 limits.max_draws,
                 pages,
@@ -567,6 +596,7 @@ impl PreparedScene {
                 limits.max_lightmapped_draws,
             )?,
             transparent: Batch::prepare(
+                &compiled,
                 limits.max_materials,
                 limits.max_draws,
                 pages,
@@ -576,6 +606,7 @@ impl PreparedScene {
             // Shadow commands have been consumed by the Graph before camera
             // depth is recorded, so the two stages can share their scratch.
             shadow: Batch::prepare(
+                &compiled,
                 if render_shadows || rect_count > 0 || prepass.is_some() {
                     limits.max_materials
                 } else {

@@ -15,7 +15,7 @@ pub const MAX_RASTER_PROGRAMS: usize = 64;
 pub const MAX_RASTER_BIND_GROUPS: usize = 4;
 pub const MAX_RASTER_ATTRIBUTES: usize = 16;
 // Tiled PBR blend with a transform table, volumetric view and integral.
-pub const MAX_RASTER_BINDINGS: usize = 27;
+pub const MAX_RASTER_BINDINGS: usize = 43;
 pub const MAX_RASTER_COLOR_ATTACHMENTS: usize = 8;
 
 /// Component layout for one attribute in the single per-vertex stream.

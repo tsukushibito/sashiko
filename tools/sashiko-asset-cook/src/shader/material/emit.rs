@@ -1,0 +1,285 @@
+//! Material graph to HLSL 2021. Only opcodes, integer slots and finite literals
+//! reach the source, including in diagnostics-free builds.
+use sashiko_material::*;
+use sashiko_renderer::material::{ArgumentLayout, MaterialProjection};
+use std::fmt::Write;
+
+fn literal(x: f32) -> String {
+    // Preserve subnormals and the exact rounding of a Rust f32 constant.
+    format!("asfloat(0x{:08x}u)", x.to_bits())
+}
+fn lane(i: usize) -> String {
+    format!("arguments.data[{}].{}", i / 4, ["x", "y", "z", "w"][i % 4])
+}
+fn vector(i: usize) -> String {
+    format!("float3({},{},{})", lane(i), lane(i + 1), lane(i + 2))
+}
+fn number(v: ValueRef) -> String {
+    match v {
+        ValueRef::Uniform(i) => lane(i),
+        ValueRef::Literal(a) => literal(a[0]),
+    }
+}
+fn scalar(v: Value) -> String {
+    let mut expr = number(v.factor);
+    if let Some((i, c)) = v.sample {
+        write!(expr, "*texel{i}.{}", ["r", "g", "b", "a"][c as usize]).unwrap();
+    }
+    expr
+}
+fn rgb(v: Value) -> String {
+    let mut expr = match v.factor {
+        ValueRef::Uniform(i) => vector(i),
+        ValueRef::Literal([r, g, b]) => {
+            format!("float3({},{},{})", literal(r), literal(g), literal(b))
+        }
+    };
+    if let Some((i, _)) = v.sample {
+        write!(expr, "*texel{i}.rgb").unwrap();
+    }
+    expr
+}
+fn normal(v: Option<Normal>) -> String {
+    match v {
+        None => "float3(0.,0.,1.)".into(),
+        Some(n) => format!(
+            "decode_material_normal(texel{}.rgb,{},{}u)",
+            n.map,
+            number(n.scale),
+            n.encoding as u32
+        ),
+    }
+}
+
+fn sample(out: &mut String, i: usize, m: &MapBinding) {
+    let set = m.texture.uv.set;
+    writeln!(out, "    UvGradient g{i} = uv{set};").unwrap();
+    if let Some(offset) = m.transform {
+        writeln!(
+            out,
+            "    g{i} = transform_uv(g{i},{},{});",
+            vector(offset),
+            vector(offset + 3)
+        )
+        .unwrap();
+    }
+    writeln!(out,"    float4 texel{i} = material_texel(map{i}, state{i}, arguments.tags[{}] >> {}u, g{i}.uv, g{i}.dx, g{i}.dy);", i/6, i%6*5).unwrap();
+}
+
+fn surface(m: &Substrate) -> String {
+    let roughness = scalar(m.roughness);
+    let diff = m
+        .diffuse_roughness
+        .map(scalar)
+        .unwrap_or_else(|| roughness.clone());
+    let detail = scalar(m.detail_weight);
+    let mut color = rgb(m.base_color);
+    if let Some(other) = m.detail_color {
+        write!(color, " * lerp(1.,{}, {detail})", rgb(other)).unwrap();
+    }
+    let mut n = normal(m.normal);
+    if m.detail_normal.is_some() {
+        n = format!("detail_normal({n}, {}, {detail})", normal(m.detail_normal));
+    }
+    format!(
+        "material_base(frame, {n}, {color}, {}, {roughness}, {}, {}, {}, lerp(1., {}, {}), {}, {}u, {diff})",
+        scalar(m.metallic),
+        scalar(m.ior),
+        scalar(m.specular),
+        rgb(m.specular_color),
+        scalar(m.ao),
+        scalar(m.ao_strength),
+        rgb(m.emission_nits),
+        m.diffuse_model as u32
+    )
+}
+
+fn operations(
+    t: &MaterialTemplate,
+    declarations: &mut String,
+    body: &mut String,
+    direct: &mut String,
+) {
+    for (i, op) in t.operations().iter().enumerate() {
+        writeln!(declarations, "static MaterialClosure c{i};").unwrap();
+        let mut response = format!("material_response(c{i},v,l,h,vh)");
+        let expr = match op {
+            Operation::Surface(m) => surface(m),
+            Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {
+                writeln!(declarations, "static float w{i};").unwrap();
+                writeln!(body, "    w{i}=saturate({});", scalar(*weight)).unwrap();
+                if matches!(op, Operation::Mix { .. }) {
+                    response = format!("lerp(r{a},r{b},w{i})");
+                }
+                format!("interpolate_closure(c{a},c{b},w{i})")
+            }
+            Operation::Coat {
+                base,
+                weight,
+                roughness,
+                normal: n,
+            } => {
+                writeln!(
+                    declarations,
+                    "static float w{i}, rough{i};\nstatic float3 n{i};"
+                )
+                .unwrap();
+                writeln!(
+                    body,
+                    "    w{i}=saturate({}); rough{i}=saturate({}); n{i}=material_world(frame,{});",
+                    scalar(*weight),
+                    scalar(*roughness),
+                    normal(*n)
+                )
+                .unwrap();
+                response = format!("coat_response(r{base},n{i},w{i},rough{i},v,l,h,vh)");
+                format!("coat_projection(c{base},n{i},w{i},rough{i},view)")
+            }
+            Operation::Sheen {
+                base,
+                color,
+                roughness,
+            } => {
+                writeln!(
+                    declarations,
+                    "static float3 tint{i};\nstatic float rough{i};"
+                )
+                .unwrap();
+                writeln!(
+                    body,
+                    "    tint{i}=saturate({}); rough{i}=saturate({});",
+                    rgb(*color),
+                    scalar(*roughness)
+                )
+                .unwrap();
+                response = format!("sheen_response(r{base},c{base}.n,tint{i},rough{i},v,l,h)");
+                format!("sheen_projection(c{base},tint{i},rough{i})")
+            }
+        };
+        writeln!(body, "    c{i}={expr};").unwrap();
+        writeln!(direct, "    float3 r{i}={response};").unwrap();
+    }
+}
+
+/// A compute caller reconstructs the gradients and has already tested coverage.
+/// Both entry points share exactly the same sample code.
+pub(super) fn include(
+    t: &MaterialTemplate,
+    coverage_only: bool,
+) -> std::result::Result<String, crate::Error> {
+    let layout = ArgumentLayout::for_template(
+        t,
+        if coverage_only {
+            MaterialProjection::Coverage
+        } else {
+            MaterialProjection::Surface
+        },
+    )?;
+    let coverage = t.coverage();
+    let mut output = String::from(
+        "#define SASHIKO_GRAPH 1\n#include \"closure.hlsli\"\nstruct Arguments { uint4 tags;",
+    );
+    if layout.bytes > 16 {
+        write!(output, " float4 data[{}];", layout.bytes / 16 - 1)?;
+    }
+    output.push_str(" };\nConstantBuffer<Arguments> arguments : register(b1,space0);\n");
+    for i in 0..layout.maps {
+        writeln!(
+            output,
+            "Texture2D<float4> map{i} : register(t{i},space1);\nSamplerState state{i} : register(s{},space1);",
+            ArgumentLayout::sampler_slot(i)
+        )?;
+    }
+    let mut body = String::new();
+    for (i, m) in t.maps().iter().take(coverage.maps).enumerate() {
+        sample(&mut body, i, m);
+    }
+    writeln!(
+        body,
+        "    float alpha = saturate({});",
+        scalar(coverage.opacity)
+    )?;
+    body.push_str("#ifndef SASHIKO_COMPUTE_MATERIAL\n");
+    if !coverage.double_sided {
+        body.push_str("    if (!front) discard;\n");
+    }
+    match coverage.mode {
+        AlphaMode::Mask => writeln!(
+            body,
+            "    if (alpha < {}) discard;",
+            scalar(coverage.cutoff)
+        )?,
+        AlphaMode::Blend if coverage_only => body.push_str("    discard;\n"),
+        AlphaMode::Blend => body.push_str("    if (!(alpha > 0.)) discard;\n"),
+        AlphaMode::Opaque => {}
+    }
+    body.push_str("#endif\n");
+    if coverage_only {
+        writeln!(
+            output,
+            "void graph_coverage(UvGradient uv0, UvGradient uv1, bool front) {{\n{body}}}"
+        )?;
+    } else {
+        for (i, m) in t.maps().iter().enumerate().skip(coverage.maps) {
+            sample(&mut body, i, m);
+        }
+        body.push_str(
+            "    MaterialFrame frame = material_frame(world_normal,world_tangent,front);\n",
+        );
+        let mut direct = String::new();
+        operations(t, &mut output, &mut body, &mut direct);
+        let root = t.operations().len() - 1;
+        let opacity = if coverage.mode == AlphaMode::Blend {
+            "alpha"
+        } else {
+            "1."
+        };
+        writeln!(
+            output,
+            r#"
+MaterialClosure material_projection() {{ return c{root}; }}
+MaterialSample graph_sample(float3 world_normal, float4 world_tangent, UvGradient uv0,
+    UvGradient uv1, bool front, float3 view) {{
+{body}
+    MaterialSample result;
+    result.output_alpha = {opacity};
+    result.surface = project_material(c{root},frame.n);
+    return result;
+}}
+float3 graph_direct(float3 v, float3 l) {{
+    float3 h=unit_or(v+l,c{root}.n);
+    float vh=saturate(dot(v,h));
+{direct}
+    return r{root};
+}}"#
+        )?;
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn material_source_is_data_only_and_coverage_is_independent() {
+        let bad = "a\"; #include <fake>";
+        let mut g = Material::dielectric()
+            .base_color(texture(bad))
+            .normal(texture("norm"))
+            .coat(Coat::new().weight(Scalar::parameter(bad, Scope::Instance, 0.)));
+        g.coverage = Coverage {
+            mode: AlphaMode::Mask,
+            opacity: texture(bad).channel(Channel::A),
+            ..Coverage::default()
+        };
+        let t = g.compile().unwrap();
+        let color = include(&t, false).unwrap();
+        assert!(!color.contains("fake"));
+        assert_eq!(color.matches("material_texel(").count(), 2);
+        assert!(color.contains("coat_response"));
+        let depth = include(&t, true).unwrap();
+        assert!(!depth.contains("coat_response"));
+        assert_eq!(depth.matches("material_texel(").count(), 1);
+        assert!(depth.contains("discard"));
+    }
+}

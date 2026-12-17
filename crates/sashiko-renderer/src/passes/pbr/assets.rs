@@ -1,4 +1,5 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
+pub(super) mod compiled;
 use crate::shader_assets::{RasterStageCache, ShaderFormat};
 use sashiko_renderer_core::{
     ImageFormat,
@@ -17,6 +18,7 @@ type ReadStage = dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync;
 #[derive(Clone, Default)]
 pub struct PbrShaderAssets {
     library: Option<Arc<Library>>,
+    compiled: Option<Arc<compiled::Registry>>,
     pub(crate) surfaces: usize,
     #[cfg(feature = "quality-capture")]
     pub(crate) quality_capture: bool,

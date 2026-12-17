@@ -96,6 +96,16 @@ pub enum Draw {
 }
 
 impl Draw {
+    pub(crate) const fn material(self) -> usize {
+        match self {
+            Self::WorldSpaceIndexed(geometry)
+            | Self::Lightmapped { geometry, .. }
+            | Self::Instanced { geometry, .. } => geometry.material,
+            Self::LightmappedIndirect { material, .. }
+            | Self::WorldSpaceIndirect { material, .. }
+            | Self::TransformedIndirect { material, .. } => material,
+        }
+    }
     /// Number of recorded draw commands used against [`super::SceneLimits`].
     /// An instance range crossing transform pages is split in original order.
     pub const fn command_count(&self) -> usize {

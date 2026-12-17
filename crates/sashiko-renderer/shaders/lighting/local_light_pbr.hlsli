@@ -33,6 +33,9 @@ float3 evaluate_local_light(
     float radius = light.position_radius.w;
     if (!(radius > 0.0) || !(squared_distance < radius * radius)) { return 0.0; }
     float3 l = unit_or(delta, n);
+#ifdef SASHIKO_GRAPH
+    float3 response = graph_direct(v,l);
+#else
     float nl = max(dot(n, l), 0.0);
     if (!(nl > 0.0)) { return 0.0; }
     float3 h = unit_or(v + l, n);
@@ -40,13 +43,18 @@ float3 evaluate_local_light(
     float nh = max(dot(n, h), 0.0);
     float vh = max(dot(v, h), 0.0);
     float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
+#endif
     float radial = squared_distance / (radius * radius);
     float window = max(1.0 - radial * radial, 0.0);
     float attenuation = window * window / max(squared_distance, 0.01);
     if (light.half_width_range.w < 0.0)
         attenuation *= smoothstep(light.half_height.y, light.half_height.x, dot(-l,light.half_width_range.xyz));
     float3 energy = max(light.color_intensity.rgb, 0.0) * max(light.color_intensity.w, 0.0);
+#ifdef SASHIKO_GRAPH
+    return response * energy * attenuation;
+#else
     return direct_brdf * energy * nl * attenuation;
+#endif
 }
 
 float3 local_light_radiance(

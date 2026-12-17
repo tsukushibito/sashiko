@@ -109,6 +109,33 @@ impl MeshData {
             PbrVertex::ATTRIBUTES,
         ))
     }
+    /// Interleave the additional TEXCOORD_1 only on meshes whose material reads it.
+    pub fn pbr_uv1(
+        vertices: &[PbrVertex],
+        uv1: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<Self, GraphError> {
+        if vertices.len() != uv1.len() || !uv1.iter().flatten().copied().all(f32::is_finite) {
+            return Err(GraphError::invalid_input(
+                "material UV1 must provide a finite pair per vertex",
+            ));
+        }
+        let bytes: Vec<_> = vertices
+            .iter()
+            .zip(uv1)
+            .flat_map(|(v, p)| {
+                v.encode()
+                    .into_iter()
+                    .chain(p.iter().copied().flat_map(f32::to_le_bytes))
+            })
+            .collect();
+        let geometry = GeometryData::new(PbrVertex::UV1_STRIDE, &bytes, indices)?;
+        Ok(Self::custom(
+            geometry,
+            indexed_bounds(indices, |i| vertices[i].position())?,
+            PbrVertex::UV1_ATTRIBUTES,
+        ))
+    }
     pub fn with_lightmap_uvs(mut self, uvs: &[[f32; 2]]) -> Result<Self, GraphError> {
         if uvs.iter().flatten().any(|v| !(0.0..=1.0).contains(v)) {
             return Err(GraphError::invalid_input(
@@ -541,14 +568,25 @@ impl Meshes {
         mesh: MeshHandle,
         program: &ManagedRasterProgram,
     ) -> Result<(), GraphError> {
+        self.check_vertex_layout(
+            mesh,
+            program.descriptor().vertex_attributes,
+            program.vertex_stride(),
+        )
+    }
+
+    pub(crate) fn check_vertex_layout(
+        &self,
+        mesh: MeshHandle,
+        attributes: &[VertexAttribute],
+        stride: u32,
+    ) -> Result<(), GraphError> {
         let asset = self
             .assets
             .get(&mesh)
             .ok_or_else(|| GraphError::invalid_input("unknown mesh handle"))?;
         let layout = asset.drawable_layout();
-        if layout.attributes != program.descriptor().vertex_attributes
-            || layout.vertex_stride != program.vertex_stride()
-        {
+        if layout.attributes != attributes || layout.vertex_stride != stride {
             return Err(GraphError::invalid_input(
                 "mesh vertex layout differs from material",
             ));

@@ -635,7 +635,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
                     let mut remaining = budget.bytes;
                     let mut deferred = false;
                     for &handle in &c.materials {
-                        if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_resident())
+                        if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_prepared())
                         {
                             let cost = crate::material::MATERIAL_BYTES as u64;
                             if cost > remaining {
@@ -707,7 +707,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
             let runtime = self.runtime.as_mut().expect("live renderer").borrow_mut();
             meshes.check_runtime(&c.meshes, runtime)?;
             for &handle in &c.materials {
-                if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_resident()) {
+                if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_prepared()) {
                     return Err("candidate material residency changed before publication".into());
                 }
             }

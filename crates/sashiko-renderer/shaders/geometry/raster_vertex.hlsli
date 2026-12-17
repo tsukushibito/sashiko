@@ -8,8 +8,15 @@
 struct MeshVertex {
     BISTRO_LOCATION(0) float3 position : TEXCOORD0;
     BISTRO_LOCATION(1) float3 normal : TEXCOORD1;
+#ifndef SASHIKO_NO_TANGENT
     BISTRO_LOCATION(2) float4 tangent : TEXCOORD2;
+#endif
+#if !defined(SASHIKO_NO_UV0) || defined(SASHIKO_MORPH)
     BISTRO_LOCATION(3) float2 uv : TEXCOORD3;
+#endif
+#ifdef SASHIKO_UV1
+    BISTRO_LOCATION(5) float2 uv1 : TEXCOORD5;
+#endif
 #ifdef RENDERER_LIGHTMAP
     BISTRO_LOCATION(4) float3 surface_uv : TEXCOORD4;
 #endif

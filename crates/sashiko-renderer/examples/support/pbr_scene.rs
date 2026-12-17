@@ -515,18 +515,18 @@ pub fn build_graph(
     let materials = if let Placement::SampleMaps { base, emission } = placement {
         let image = graph.image("masked emission strip", ImageDesc::rgba8(2, 1))?;
         graph.upload_image("upload strip", image, &[255, 0, 0, 0, 0, 255, 0, 255])?;
-        let mut textures = materials[0].textures();
+        let mut textures = materials[0].standard_maps()?.0;
         textures.base_color = graph.image_view(image, 0, 0)?;
         textures.emissive = textures.base_color;
-        [
-            GraphMaterial::new(materials[0].factors(), textures).with_samplers(
-                sashiko_renderer::material::MaterialSamplers {
-                    base_color: base,
-                    emissive: emission,
-                    ..Default::default()
-                },
-            ),
-        ]
+        [GraphMaterial::sampled(
+            materials[0].factors(),
+            textures,
+            sashiko_renderer::material::MaterialSamplers {
+                base_color: base,
+                emissive: emission,
+                ..Default::default()
+            },
+        )]
     } else {
         materials
     };
@@ -586,11 +586,13 @@ pub fn build_graph(
                         ..Default::default()
                     },
                 )?;
-                let mut maps = materials[0].textures();
+                let mut maps = materials[0].standard_maps()?.0;
                 maps.base_color = graph.image_view(texture, 0, 0)?;
                 cutout_materials = [
                     materials[0],
-                    GraphMaterial::new(factors, maps).with_samplers(
+                    GraphMaterial::sampled(
+                        factors,
+                        maps,
                         sashiko_renderer::material::MaterialSamplers::uniform(
                             sashiko_renderer_core::program::SamplerDescriptor::NearestClamp,
                         ),

@@ -17,6 +17,22 @@ pub struct PbrVertex {
 impl PbrVertex {
     /// Byte stride of one encoded position, normal, tangent and UV record.
     pub const STRIDE: u32 = 48;
+    /// A second independent material UV pair follows the primary coordinates.
+    /// The secondary vertex stream remains available for baked lighting.
+    pub const UV1_STRIDE: u32 = Self::STRIDE + 8;
+    pub(crate) const UV1: VertexAttribute = VertexAttribute {
+        stream: 0,
+        location: 5,
+        offset: Self::STRIDE,
+        format: VertexFormat::Float32x2,
+    };
+    pub(crate) const UV1_ATTRIBUTES: &'static [VertexAttribute] = &[
+        Self::ATTRIBUTES[0],
+        Self::ATTRIBUTES[1],
+        Self::ATTRIBUTES[2],
+        Self::ATTRIBUTES[3],
+        Self::UV1,
+    ];
 
     pub(crate) const ATTRIBUTES: &'static [VertexAttribute] = &[
         VertexAttribute {

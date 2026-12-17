@@ -321,12 +321,11 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         .unwrap();
         let mut graph = pool.begin().unwrap();
         let (view, material, draw) = inputs(&recipe(), &mut graph);
-        let materials =
-            [
-                material.with_samplers(sashiko_renderer::material::MaterialSamplers::uniform(
-                    SamplerDescriptor::NearestClamp,
-                )),
-            ];
+        let materials = [GraphMaterial::sampled(
+            material.factors(),
+            material.standard_maps().unwrap().0,
+            sashiko_renderer::material::MaterialSamplers::uniform(SamplerDescriptor::NearestClamp),
+        )];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let defaults = Defaults::Materials.upload(&mut graph).unwrap();
         let frame = || PbrDrawInput::new(&view, &materials, &draws, &[], &draws, defaults).unwrap();
@@ -393,7 +392,10 @@ fn maximum_frame_can_reuse_one_cascade_and_insert_an_hdr_pass() {
         },
     )
     .unwrap();
-    let materials = [material, GraphMaterial::new(factors, material.textures())];
+    let materials = [
+        material,
+        GraphMaterial::new(factors, material.standard_maps().unwrap().0),
+    ];
     let draws = [Draw::WorldSpaceIndexed(draw)];
     let transparent = [Draw::WorldSpaceIndexed(IndexedDraw {
         material: 1,
@@ -586,7 +588,10 @@ fn material_alpha_routes_to_the_matching_pass_before_graph_mutation() {
     .encode()
     .unwrap();
     let factors = MaterialUniform::upload_encoded(&mut graph, "blend factors", &encoded).unwrap();
-    let materials = [opaque, GraphMaterial::new(factors, opaque.textures())];
+    let materials = [
+        opaque,
+        GraphMaterial::new(factors, opaque.standard_maps().unwrap().0),
+    ];
     let opaque = [Draw::WorldSpaceIndexed(draw)];
     let blended = [Draw::WorldSpaceIndexed(IndexedDraw {
         material: 1,
@@ -692,7 +697,10 @@ fn msaa_resolves_empty_opaque_batches_and_transparent_batches_without_depth_outp
             },
         )
         .unwrap();
-        let materials = [GraphMaterial::new(factors, material.textures())];
+        let materials = [GraphMaterial::new(
+            factors,
+            material.standard_maps().unwrap().0,
+        )];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let frame = PbrDrawInput::with_cascades(
             &view,
@@ -825,7 +833,10 @@ fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
             },
         )
         .unwrap();
-        let materials = [opaque, GraphMaterial::new(mask, opaque.textures())];
+        let materials = [
+            opaque,
+            GraphMaterial::new(mask, opaque.standard_maps().unwrap().0),
+        ];
         let draws = [
             Draw::model(g, 0),
             Draw::Instanced {
@@ -886,7 +897,7 @@ fn no_camera_prepass_for_only_blended_models() {
         },
     )
     .unwrap();
-    let materials = [GraphMaterial::new(blend, opaque.textures())];
+    let materials = [GraphMaterial::new(blend, opaque.standard_maps().unwrap().0)];
     let draws = [Draw::model(g, 0)];
     let mut frame = PbrDrawInput::with_cascades(&view, &materials, &[], &draws, &[]);
     frame.transforms = &[Transform::IDENTITY];

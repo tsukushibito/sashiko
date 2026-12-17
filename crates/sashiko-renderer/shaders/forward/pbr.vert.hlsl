@@ -5,10 +5,19 @@ ConstantBuffer<CameraData> camera : register(b0, space0);
 struct PbrVertex {
     BISTRO_LOCATION(0) float3 world_position : TEXCOORD0;
     BISTRO_LOCATION(1) float3 world_normal : TEXCOORD1;
+#ifndef SASHIKO_NO_TANGENT
     BISTRO_LOCATION(2) float4 world_tangent : TEXCOORD2;
+#endif
+#ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(3) float2 texcoord : TEXCOORD3;
+#endif
+#ifndef SASHIKO_RECEIVER
     BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
+#endif
     BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
+#ifdef SASHIKO_UV1
+    BISTRO_LOCATION(7) float2 uv1 : TEXCOORD7;
+#endif
     float4 clip_position : SV_Position;
 };
 
@@ -48,10 +57,19 @@ PbrVertex main(MeshVertex vertex) {
     output.clip_position = project_vertex(camera.view_projection, world);
     output.world_position = world;
     output.world_normal = vertex.normal;
+#ifndef SASHIKO_NO_TANGENT
     output.world_tangent = vertex.tangent;
+#endif
+#ifndef SASHIKO_NO_UV0
     output.texcoord = vertex.uv;
+#endif
+#ifdef SASHIKO_UV1
+    output.uv1 = vertex.uv1;
+#endif
 #ifdef RENDERER_LIGHTMAP
+#ifndef SASHIKO_RECEIVER
     output.lightmap_uv = vertex.surface_uv.xy;
+#endif
     output.lightmap_slot = surface_placement.slot + (uint)vertex.surface_uv.z;
 #else
     output.lightmap_uv = 0.0;

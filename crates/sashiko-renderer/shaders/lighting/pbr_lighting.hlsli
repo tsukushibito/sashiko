@@ -1,6 +1,9 @@
 #include "pbr_math.hlsli"
 #include "raster_abi.hlsli"
 #include "surface.hlsli"
+#if defined(SASHIKO_GRAPH) && !defined(SASHIKO_RECEIVER)
+#define SASHIKO_GRAPH_LIGHTING
+#endif
 
 ConstantBuffer<CameraData> camera : register(b0, space0);
 Texture2D<float4> irradiance_image : register(t0, space2);
@@ -139,7 +142,11 @@ BrdfInputs make_brdf_inputs(float3 position, Surface surface) {
     float3 to_eye = camera.light_color.w > 0.0
         ? -camera.camera_forward_blend.xyz : camera.eye.xyz - position;
     result.view = unit_or(to_eye, surface.normal);
+#ifdef SASHIKO_GRAPH_LIGHTING
+    result.f0 = material_projection().f0;
+#else
     result.f0 = lerp(0.04, surface.base_color, surface.metallic);
+#endif
     result.diffuse_color = surface.base_color * (1.0 - surface.metallic);
     return result;
 }
@@ -195,7 +202,9 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 f0 = brdf_inputs.f0;
     float3 diffuse_color = brdf_inputs.diffuse_color;
     float roughness = surface.roughness;
+#ifndef SASHIKO_GRAPH_LIGHTING
     float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness, surface.diffuse_model, surface.diffuse_roughness);
+#endif
     float environment_strength = max(camera.environment.x, 0.0);
     float3 indirect = 0.0;
     [branch]
@@ -223,7 +232,11 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float2 brdf = brdf_image.SampleLevel(environment_sampler, lut_uv, 0.0).rg;
         // AO attenuates only diffuse environment light.
         float3 indirect_diffuse = irradiance * diffuse_color / PI * surface.occlusion;
+#ifdef SASHIKO_GRAPH_LIGHTING
+        float3 split_sum = f0 * brdf.x + material_projection().f90 * brdf.y;
+#else
         float3 split_sum = f0 * brdf.x + brdf.y;
+#endif
         if (camera.shadow_bias.w == 17.0)
             return indirect_diffuse + scene_reflection.rgb * split_sum;
         float3 reflection_fallback = prefiltered * environment_strength * (1.0-scene_reflection.a) + scene_reflection.rgb;
@@ -270,7 +283,13 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     // The character pass integrates direct light over the skin or cornea.
     return indirect;
 #else
+#ifdef SASHIKO_GRAPH_LIGHTING
+    float3 direct = graph_direct(v,l) * camera.light_color.rgb;
+    // A coat can see the light even when the substrate is facing away.
+    nl = any(direct > 0.) ? 1. : 0.;
+#else
     float3 direct = direct_brdf * camera.light_color.rgb * nl;
+#endif
     float3 receiver = surface.geometric_normal;
     float through = 0.0;
     [branch]

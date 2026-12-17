@@ -34,6 +34,30 @@ fn batch_draws(draws: Vec<(BufferHandle, BufferHandle, u32, RasterParameters)>) 
 }
 
 #[test]
+fn sampled_image_snapshots_check_owner_and_reserve_whole_pairs() {
+    use crate::program::SamplerDescriptor;
+    let (pool, mut g) = prepared_graph(GraphCapacity {
+        bindings: 3,
+        ..GraphCapacity::default()
+    });
+    let image = g.image("source", ImageDesc::rgba8(4, 4)).unwrap();
+    let sample = (
+        g.image_view(image, 0, 0).unwrap(),
+        SamplerDescriptor::LinearRepeat,
+    );
+    assert!(g.sampled_images(&[sample, sample]).is_err());
+    let set = g.sampled_images(&[sample]).unwrap();
+    assert!(g.sampled_images(&[sample]).is_err());
+    let empty = g.sampled_images(&[]).unwrap();
+    assert_eq!(g.sampled_image_pairs(empty).unwrap().len(), 0);
+    assert_eq!(g.sampled_image_pairs(set).unwrap().next(), Some(sample));
+    let (_other_pool, mut other) = prepared_graph(GraphCapacity::default());
+    assert!(other.sampled_images(&[sample]).is_err());
+    assert!(other.sampled_image_pairs(set).is_err());
+    drop((g, pool));
+}
+
+#[test]
 fn sliced_uploads_share_backing_and_initialize_only_selected_bytes() {
     let input: Arc<[u8]> = Arc::from([99, 1, 2, 3, 4, 5, 6, 7, 8, 88]);
     let (_graph_pool, mut graph) = prepared_graph(GraphCapacity::default());

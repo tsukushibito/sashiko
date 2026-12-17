@@ -19,15 +19,24 @@
 struct PixelInput {
     BISTRO_LOCATION(0) float3 world_position : TEXCOORD0;
     BISTRO_LOCATION(1) float3 world_normal : TEXCOORD1;
+#ifndef SASHIKO_NO_TANGENT
     BISTRO_LOCATION(2) float4 world_tangent : TEXCOORD2;
+#endif
+#ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(3) float2 texcoord : TEXCOORD3;
+#endif
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     // Keep this ahead of SV_Position, as in the vertex output. DXIL links
     // position and the mirror flag at the registers assigned by this order.
     BISTRO_LOCATION(4) nointerpolation uint mirrored : TEXCOORD4;
 #endif
+#ifndef SASHIKO_RECEIVER
     BISTRO_LOCATION(5) float2 lightmap_uv : TEXCOORD5;
+#endif
     BISTRO_LOCATION(6) nointerpolation uint lightmap_slot : TEXCOORD6;
+#ifdef SASHIKO_UV1
+    BISTRO_LOCATION(7) float2 uv1 : TEXCOORD7;
+#endif
 #if BISTRO_LOCAL_LIGHTS == 2 || defined(INDIRECT_SHADOW) || defined(BISTRO_TRANSFORMED_DIRECTIONS)
     float4 pixel : SV_Position;
 #endif
@@ -48,13 +57,50 @@ float4 main(PixelInput input) : SV_Target0 {
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
+#ifndef SASHIKO_RECEIVER
     float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
+#endif
+#ifdef SASHIKO_GRAPH
+#ifdef SASHIKO_NO_UV0
+    UvGradient uv0 = (UvGradient)0;
+#else
+    UvGradient uv0 = {input.texcoord, ddx(input.texcoord), ddy(input.texcoord)};
+#endif
+#ifdef SASHIKO_UV1
+    UvGradient uv1 = {input.uv1, ddx(input.uv1), ddy(input.uv1)};
+#else
+    UvGradient uv1 = uv0;
+#endif
+#ifdef SHADOW_RECEIVER
+    float2 scale = ceil(shadow_texel(0u, 1u).zw * 0.5) / shadow_texel(0u, 1u).zw;
+    uv0.dx *= scale.x;
+    uv0.dy *= scale.y;
+    uv1.dx *= scale.x;
+    uv1.dy *= scale.y;
+#endif
+#ifdef SASHIKO_RECEIVER
+    graph_coverage(uv0,uv1,input.front_facing);
+    MaterialSample sampled = (MaterialSample)0;
+    float3 geometric = unit_or(scale_extreme_direction(input.world_normal),float3(0.,0.,1.));
+    sampled.surface.geometric_normal = input.front_facing ? geometric : -geometric;
+#else
+    float3 view = unit_or(camera.light_color.w > 0. ? -camera.camera_forward_blend.xyz
+        : camera.eye.xyz-input.world_position, float3(0.,0.,1.));
+#ifdef SASHIKO_NO_TANGENT
+    float4 tangent = float4(1.,0.,0.,1.);
+#else
+    float4 tangent = input.world_tangent;
+#endif
+    MaterialSample sampled = graph_sample(input.world_normal,tangent,uv0,uv1,input.front_facing,view);
+#endif
+#else
     MaterialSample sampled = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing
 #ifdef SHADOW_RECEIVER
         , ceil(shadow_texel(0u, 1u).zw * 0.5) / shadow_texel(0u, 1u).zw
 #endif
     );
+#endif
 #ifdef BISTRO_TRANSFORMED_DIRECTIONS
     apply_lod_coverage(input.mirrored, input.pixel.xy);
 #endif

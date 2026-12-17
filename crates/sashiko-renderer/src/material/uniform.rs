@@ -213,6 +213,7 @@ impl MaterialFactors {
 #[derive(Clone, Copy, Debug)]
 pub struct MaterialUniform {
     buffer: BufferHandle,
+    bytes: u64,
     graph: u64,
     mode: MaterialMode,
 }
@@ -254,10 +255,21 @@ impl MaterialUniform {
         bytes: &[u8; MATERIAL_BYTES],
         mode: MaterialMode,
     ) -> Result<Self, GraphError> {
-        let buffer = graph.buffer(name, Self::DESC)?;
+        Self::append_arguments(graph, name, bytes, mode)
+    }
+
+    pub(super) fn append_arguments(
+        graph: &mut Graph,
+        name: &str,
+        bytes: &[u8],
+        mode: MaterialMode,
+    ) -> Result<Self, GraphError> {
+        let size = bytes.len() as u64;
+        let buffer = graph.buffer(name, BufferDesc { size })?;
         graph.upload_buffer(name, buffer, 0, bytes)?;
         Ok(Self {
             buffer,
+            bytes: size,
             graph: graph.graph_id(),
             mode,
         })
@@ -271,6 +283,7 @@ impl MaterialUniform {
     ) -> Result<Self, GraphError> {
         Ok(Self {
             buffer: graph.import_buffer(name, snapshot)?,
+            bytes: snapshot.desc().size,
             graph: graph.graph_id(),
             mode,
         })
@@ -301,7 +314,7 @@ impl MaterialUniform {
     /// Request a CPU copy while keeping the Graph buffer private.
     pub fn readback(self, graph: &mut Graph, name: &str) -> Result<PassHandle, GraphError> {
         self.check_graph(graph)?;
-        graph.readback_buffer(name, self.buffer, 0, SIZE)
+        graph.readback_buffer(name, self.buffer, 0, self.bytes)
     }
 
     /// Construct read-only Raster bindings with this uniform at group 0, slot
@@ -319,11 +332,13 @@ impl MaterialUniform {
             .zip(program.binding_bytes())
             .find(|(layout, _)| (layout.group, layout.binding) == (0, 1));
         if !factors.is_some_and(|(layout, &bytes)| {
-            layout.kind == BindingType::Uniform && layout.min_size == SIZE && bytes == SIZE
+            layout.kind == BindingType::Uniform
+                && layout.min_size == self.bytes
+                && bytes == self.bytes
         }) || other.len() >= MAX_RASTER_BINDINGS
         {
             return Err(GraphError::invalid_input(
-                "PBR material requires a 64-byte uniform at group 0, slot 1",
+                "PBR material argument range differs from group 0, slot 1",
             ));
         }
         let mut bindings = [uniform; MAX_RASTER_BINDINGS];
@@ -340,7 +355,7 @@ impl MaterialUniform {
             resource: BindingResource::Buffer {
                 buffer: self.buffer,
                 offset: 0,
-                size: SIZE,
+                size: self.bytes,
             },
         })
     }

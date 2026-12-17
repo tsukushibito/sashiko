@@ -56,7 +56,7 @@ pub(crate) fn raster<'a>(
 }
 
 // Only the direct import and the private, verified stage cache can assemble these bytes.
-fn raster_binaries<'a>(
+pub(crate) fn raster_binaries<'a>(
     format: ShaderFormat,
     vertex: &'a [u8],
     fragment: &'a [u8],

@@ -20,6 +20,11 @@ impl MaterialCheckpoint {
             let entry = &materials.entries[&handle];
             match entry.as_ref() {
                 MaterialInstance::Pbr(p) => {
+                    if let PbrSource::Compiled(c) = &p.source {
+                        for (image, _) in &c.maps {
+                            runtime.refresh_image(image.snapshot().key())?;
+                        }
+                    }
                     if let PbrSource::Imported { buffer, .. } = &p.source {
                         runtime.refresh_buffer(buffer.key())?;
                     }

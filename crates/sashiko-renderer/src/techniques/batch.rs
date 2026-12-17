@@ -1,5 +1,7 @@
 //! Encode PBR draw inputs into reusable ordered command batches.
+mod compiled;
 use crate::pbr::indirect_shadow::ShadowStage;
+pub(super) use compiled::CompiledPrograms;
 use sashiko_renderer_core::graph::{
     Binding, BindingResource, BufferHandle, Graph, GraphCapacityKind, GraphError, ImageView,
     IndexedIndirectArgs, RasterBindings, RasterConstants, RasterDraw, RasterPass,
@@ -26,7 +28,7 @@ enum Command {
         args: IndexedIndirectArgs,
         bindings: RasterBindings,
         program: ManagedRasterProgram,
-        slot: u32,
+        params: RasterConstants,
     },
     Indexed(RasterDraw),
     Indirect {
@@ -49,6 +51,7 @@ impl Command {
 type SurfaceBindingKey = (usize, ImageView, Option<ImageView>, bool, Option<u32>);
 
 pub(super) struct Batch {
+    compiled: CompiledPrograms,
     bindings: Vec<Option<RasterBindings>>,
     instanced_bindings: Vec<Option<RasterBindings>>,
     // Page zero is indexed directly for small scenes. Only pairs actually used
@@ -60,6 +63,7 @@ pub(super) struct Batch {
 
 impl Batch {
     pub(super) fn prepare(
+        compiled: &CompiledPrograms,
         materials: usize,
         draws: usize,
         pages: usize,
@@ -90,6 +94,7 @@ impl Batch {
             .try_reserve_exact(draws)
             .map_err(|_| GraphError::capacity_error(GraphCapacityKind::Draws, draws, None))?;
         Ok(Self {
+            compiled: compiled.clone(),
             bindings: bindings(materials)?,
             instanced_bindings: bindings(if pages > 0 { materials } else { 0 })?,
             paged_bindings,
@@ -132,6 +137,12 @@ impl Batch {
             {
                 continue;
             }
+            let variant = self
+                .compiled
+                .select(stage, materials[draw.material()], draw)?;
+            let program = variant.as_ref().unwrap_or(program);
+            let instances =
+                instances.map(|(plain, table)| (variant.as_ref().unwrap_or(plain), table));
             let command = match draw {
                 Draw::Lightmapped { geometry, surface } => {
                     let model = surface.transform.map(|index| {
@@ -170,7 +181,10 @@ impl Batch {
                             Command::Indexed(indexed(geometry, bindings, 1, parameters))
                         }
                     } else {
-                        let variant = stage.surface(model.is_some(), surface)?;
+                        let variant = match &variant {
+                            Some(program) => program,
+                            None => stage.surface(model.is_some(), surface)?,
+                        };
                         let key = (
                             geometry.material,
                             surface.image,
@@ -226,7 +240,10 @@ impl Batch {
                             first_transform: None,
                         }
                     } else {
-                        let variant = stage.surface(false, surface)?;
+                        let variant = match &variant {
+                            Some(program) => program,
+                            None => stage.surface(false, surface)?,
+                        };
                         let key = (
                             material,
                             surface.image,
@@ -250,7 +267,7 @@ impl Batch {
                             args: args.with_secondary_vertices(surface.vertices),
                             bindings,
                             program: variant.clone(),
-                            slot: surface.slot,
+                            params: RasterConstants::new(&[surface.slot])?,
                         }
                     }
                 }
@@ -334,13 +351,14 @@ impl Batch {
                         if count == instance_count {
                             break command;
                         }
-                        self.commands.push(command);
+                        self.commands
+                            .push(command.specialize(variant.clone(), stage)?);
                         first_transform += count;
                         instance_count -= count;
                     }
                 }
             };
-            self.commands.push(command);
+            self.commands.push(command.specialize(variant, stage)?);
         }
         Ok(())
     }
@@ -421,13 +439,8 @@ impl Batch {
                                 args,
                                 bindings,
                                 program,
-                                slot,
-                            } => pass.draw_indirect(
-                                program,
-                                *args,
-                                Some(*bindings),
-                                RasterConstants::new(&[*slot])?,
-                            )?,
+                                params,
+                            } => pass.draw_indirect(program, *args, Some(*bindings), *params)?,
                             _ => unreachable!(),
                         }
                     }
@@ -602,16 +615,31 @@ impl<'a> Bindings<'a> {
         };
         let camera = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
         let factors = material.factors().binding(graph)?;
-        let textures = material.textures();
-        let samplers = material.samplers();
-        let base = image_binding(1, 0, textures.base_color);
-        let sampler = sampler_binding(1, 4, samplers.base_color);
         let mut bindings = [camera; MAX_RASTER_BINDINGS];
-        let mut count = match self {
-            Self::Scene { lighting, .. } => {
-                bindings[..10].copy_from_slice(&[
-                    camera,
-                    factors,
+        bindings[1] = factors;
+        let scene = matches!(self, Self::Scene { .. });
+        let mut count = if let Some(c) = material.compiled() {
+            if let BindingResource::Buffer { ref mut size, .. } = bindings[1].resource {
+                *size = program.binding_bytes()[1];
+            }
+            let mut count = 2;
+            for (i, (view, state)) in graph
+                .sampled_image_pairs(c.maps)?
+                .take(c.map_count(self.stage() == ShadowStage::Receiver || !scene))
+                .enumerate()
+            {
+                bindings[count] = image_binding(1, i as u32, view);
+                bindings[count + 1] =
+                    sampler_binding(1, crate::material::ArgumentLayout::sampler_slot(i), state);
+                count += 2;
+            }
+            count
+        } else {
+            let (textures, samplers) = material.standard_maps()?;
+            let base = image_binding(1, 0, textures.base_color);
+            let sampler = sampler_binding(1, 4, samplers.base_color);
+            if scene {
+                bindings[2..10].copy_from_slice(&[
                     base,
                     image_binding(1, 1, textures.normal),
                     image_binding(1, 2, textures.orm),
@@ -621,18 +649,22 @@ impl<'a> Bindings<'a> {
                     sampler_binding(1, 6, samplers.orm),
                     sampler_binding(1, 7, samplers.emissive),
                 ]);
-                let count = 10 + lighting.len();
-                bindings[10..count].copy_from_slice(lighting);
-                if let Some(surface) = surface {
-                    bindings[10] = image_binding(2, 0, surface.image);
-                }
-                count
-            }
-            Self::Shadow { .. } | Self::CameraDepth { .. } => {
-                bindings[..4].copy_from_slice(&[camera, factors, base, sampler]);
+                10
+            } else {
+                bindings[2..4].copy_from_slice(&[base, sampler]);
                 4
             }
         };
+        let scene_start = count;
+        if let Self::Scene { lighting, .. } = self
+            && !(material.compiled().is_some() && self.stage() == ShadowStage::Receiver)
+        {
+            bindings[count..count + lighting.len()].copy_from_slice(lighting);
+            if let Some(surface) = surface {
+                bindings[count] = image_binding(2, 0, surface.image);
+            }
+            count += lighting.len();
+        }
         if let Some((table, page)) = transforms {
             bindings[count] = buffer_binding(
                 TRANSFORM_BINDING,
@@ -648,9 +680,9 @@ impl<'a> Bindings<'a> {
                 ..
             } = self
             {
-                // Local lights follow the ten camera/material slots and the
+                // Local lights follow camera/material slots and the
                 // shared scene lighting. The resolve reads both tables at t2.
-                bindings[10 + slot] = image_binding(0, 2, view);
+                bindings[scene_start + slot] = image_binding(0, 2, view);
             } else {
                 bindings[count] = image_binding(0, 5, view);
                 count += 1;

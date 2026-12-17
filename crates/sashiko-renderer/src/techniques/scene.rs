@@ -81,6 +81,7 @@ pub(super) struct PreparedScene {
     instances: Option<PreparedInstances>,
     characters: Vec<RasterDraw>,
     opaque: Batch,
+    forward_materials: Option<Batch>,
     transparent: Batch,
     shadow: Batch,
     prepass: Option<DepthPrograms>,
@@ -367,12 +368,36 @@ impl PreparedScene {
         }
         self.opaque.reset_bindings(frame.materials.len());
         self.transparent.reset_bindings(frame.materials.len());
+        let separate = self.forward_materials.is_some();
+        let compiled = |draw: &Draw| frame.materials[draw.material()].compiled().is_some();
+        if let Some(batch) = self.forward_materials.as_mut() {
+            batch.reset_bindings(frame.materials.len());
+            let mut stage = opaque_bindings;
+            if let Bindings::Scene {
+                ref mut lighting, ..
+            } = stage
+            {
+                *lighting = &extended[..count];
+            }
+            batch.record(
+                graph,
+                &programs.world.opaque,
+                stage,
+                frame.materials,
+                frame.opaque.iter().filter(|d| compiled(d)).copied(),
+                opaque_model.zip(transforms),
+            )?;
+        }
         self.opaque.record(
             graph,
             &programs.world.opaque,
             opaque_bindings,
             frame.materials,
-            frame.opaque.iter().copied(),
+            frame
+                .opaque
+                .iter()
+                .filter(|d| !separate || !compiled(d))
+                .copied(),
             opaque_model.zip(transforms),
         )?;
         self.transparent.record(
@@ -411,6 +436,7 @@ impl PreparedScene {
                     || frame.forward_draws.is_some_and(|draws| draws.has_blend()),
                 forward_draws: frame.forward_draws,
                 opaque: &self.opaque,
+                forward_materials: self.forward_materials.as_ref().filter(|b| !b.is_empty()),
                 transparent: &self.transparent,
                 programs,
             },
@@ -531,11 +557,25 @@ pub(super) struct RasterScene<'a> {
     pub(super) has_transparency: bool,
     forward_draws: Option<&'a super::ForwardDraws>,
     opaque: &'a Batch,
+    forward_materials: Option<&'a Batch>,
     transparent: &'a Batch,
     programs: &'a ScenePrograms,
 }
 
 impl RasterScene<'_> {
+    pub(super) fn has_materials(&self) -> bool {
+        self.forward_materials.is_some()
+    }
+    pub(super) fn draw_materials(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
+        if let Some(batch) = self.forward_materials {
+            batch.draw(
+                pass,
+                &self.programs.world.opaque,
+                self.programs.model.as_ref().map(|m| &m.opaque),
+            )?;
+        }
+        Ok(())
+    }
     pub(super) fn has_forward_opaque(&self) -> bool {
         self.forward_draws.is_some_and(|draws| draws.has_opaque())
     }
