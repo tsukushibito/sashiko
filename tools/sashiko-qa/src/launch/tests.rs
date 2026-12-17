@@ -60,7 +60,9 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
             "--scenario",
             "check.toml",
             "--technique",
-            "visibility-buffer"
+            "visibility-buffer",
+            "--material-lod",
+            "full"
         ])
         .is_ok()
     );
@@ -72,6 +74,17 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
             "check.toml",
             "--technique",
             "unknown"
+        ])
+        .is_err()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "qa",
+            "quick",
+            "--scenario",
+            "check.toml",
+            "--material-lod",
+            "missing"
         ])
         .is_err()
     );

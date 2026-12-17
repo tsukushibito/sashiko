@@ -107,7 +107,7 @@ impl PbrShaderAssets {
                     samplers.push(descriptor);
                 }
             }
-            if seen.insert(t.shader_key()) {
+            if seen.insert(crate::material::RasterMaterialKey::from(t)) {
                 unique.push(t.clone());
             }
         }
@@ -184,7 +184,7 @@ impl PbrShaderAssets {
             std::ptr::from_ref(template).addr(),
             extra,
             fog,
-            t.uses_uv1(),
+            t.requires_uv1_layout(),
         );
         let cache = || {
             registry
@@ -284,7 +284,7 @@ impl PbrShaderAssets {
             // Model programs still consume UV0 for terrain height morph.
             attributes.retain(|attr| attr.location != 3);
         }
-        let stride = if t.uses_uv1() {
+        let stride = if t.requires_uv1_layout() {
             crate::pbr::PbrVertex::UV1_STRIDE
         } else {
             template.vertex_stride

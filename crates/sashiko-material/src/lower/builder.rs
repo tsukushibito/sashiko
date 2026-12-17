@@ -114,6 +114,7 @@ impl Builder {
         self.maps.push(MapBinding {
             texture: texture.clone(),
             kind,
+            needs_normal_z: false,
             transform,
         });
         Ok(index)
@@ -152,8 +153,12 @@ impl Builder {
         if !self.checking && n.scale == (Factor::Fixed { fixed: 0. }) {
             return Ok(None);
         }
+        let map = self.map(&n.texture, SampleKind::Normal)?;
+        if !self.checking && n.encoding == NormalEncoding::Xyz {
+            self.maps[map].needs_normal_z = true;
+        }
         Ok(Some(Normal {
-            map: self.map(&n.texture, SampleKind::Normal)?,
+            map,
             scale: self.factor(&n.scale, SIGNED)?,
             encoding: n.encoding,
         }))

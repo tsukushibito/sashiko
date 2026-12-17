@@ -143,12 +143,18 @@ impl Worker<'_> {
         )
     }
 
-    pub fn material(&mut self, src: &Source, index: usize) -> Result<BlobRef, Error> {
+    pub fn material(
+        &mut self,
+        src: &Source,
+        index: usize,
+        images: &[BlobRef],
+    ) -> Result<BlobRef, Error> {
+        let output = self.output;
         self.convert(
             "material",
             "",
-            || Ok(src.material_inputs(index)?.into()),
-            |_| src.cook_material(index),
+            || Ok(src.material_inputs(index, images)?.into()),
+            |_| src.cook_material(index, output, images),
         )
     }
 

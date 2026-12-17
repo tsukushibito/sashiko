@@ -210,14 +210,19 @@ fn check_image(
 }
 
 impl ImageBlob {
-    pub fn encode(&self) -> io::Result<Vec<u8>> {
+    /// Check mip count, extent, format and exact length for a raw mip chain.
+    pub fn validate(&self) -> io::Result<()> {
         check_image(
             self.width,
             self.height,
             self.mip_levels,
             self.format,
             self.pixels.len(),
-        )?;
+        )
+    }
+
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        self.validate()?;
         let mut out = IMAGE.to_vec();
         for v in [self.width, self.height, self.mip_levels, self.format as u32] {
             out.extend(v.to_le_bytes());

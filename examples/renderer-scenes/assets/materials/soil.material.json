@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": {
+          "texture": {
+            "image": "soil.png"
+          },
+          "factor": [1, 1, 1]
+        },
+        "normal": {
+          "texture": {
+            "image": "stone.png"
+          },
+          "scale": 0.47
+        },
+        "roughness": 0.87,
+        "ao": {
+          "texture": {
+            "image": "hollows.png",
+            "uv": {
+              "set": 1,
+              "scale": [1, 1]
+            }
+          },
+          "channel": "r",
+          "factor": 1
+        },
+        "ao_strength": 0.88,
+        "detail_normal": {
+          "texture": {
+            "image": "pits.png",
+            "uv": {
+              "set": 0,
+              "scale": [8, 8]
+            }
+          },
+          "scale": 0.07
+        }
+      }
+    }
+  ],
+  "output": 0
+}

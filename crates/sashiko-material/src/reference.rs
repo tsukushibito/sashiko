@@ -88,16 +88,19 @@ impl Reader<'_> {
     }
     fn normal(&self, n: Option<Normal>) -> Vec3 {
         let Some(n) = n else { return Vec3::Z };
-        let mut v = Vec3::from_slice(&self.texels[n.map]) * 2. - Vec3::ONE;
-        if n.encoding != NormalEncoding::Xyz {
-            if n.encoding == NormalEncoding::XyDirectX {
-                v.y = -v.y;
-            }
-            v.z = (1. - v.x * v.x - v.y * v.y).max(0.).sqrt();
-        }
-        let scale = self.number(n.scale);
-        Vec3::new(v.x * scale, v.y * scale, v.z).normalize_or(Vec3::Z)
+        decode_normal(self.texels[n.map], n.encoding, self.number(n.scale))
     }
+}
+
+pub(crate) fn decode_normal(texel: [f32; 4], encoding: NormalEncoding, scale: f32) -> Vec3 {
+    let mut v = Vec3::from_slice(&texel) * 2. - Vec3::ONE;
+    if encoding != NormalEncoding::Xyz {
+        if encoding == NormalEncoding::XyDirectX {
+            v.y = -v.y;
+        }
+        v.z = (1. - v.x * v.x - v.y * v.y).max(0.).sqrt();
+    }
+    Vec3::new(v.x * scale, v.y * scale, v.z).normalize_or(Vec3::Z)
 }
 
 impl Reference {
@@ -110,13 +113,21 @@ impl Reference {
         directions: Directions,
         mut sample: impl FnMut(&MapBinding, [f32; 2]) -> [f32; 4],
     ) -> Result<Option<Response>> {
+        self.evaluate_indexed(instance, uv, directions, |_, binding, coords| {
+            sample(binding, coords)
+        })
+    }
+    pub(crate) fn evaluate_indexed(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        directions: Directions,
+        sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<Response>> {
         if !self.template.same_program(instance.template()) {
             return reject("reference evaluator belongs to another template");
         }
-        self.scratch
-            .run::<true>(instance, uv, directions, |_, binding, coords| {
-                sample(binding, coords)
-            })
+        self.scratch.run::<true>(instance, uv, directions, sample)
     }
 }
 

@@ -65,6 +65,7 @@ pub fn summary(root: &Path) -> Result<Value> {
     }
     v["api"] = json!(run.api);
     v["technique"] = json!(run.technique);
+    v["material_lod"] = json!(run.material_lod);
     v["build"] = json!(run.build);
     v["scenario"] = json!({"game":run.scenario.game,"route":run.scenario.route,"warmup":run.scenario.warmup,
         "checks":run.scenario.checks,"extent":run.scenario.extent});
@@ -303,6 +304,23 @@ fn plane_difference(x: &Frame, y: &Frame, plane: Plane) -> Value {
     json!({"view":view, "count":usize::from(first.is_some()) + changes.count(), "first":first})
 }
 
+// Adding a complementary material draw can renumber every token that
+// follows it. Compare stable object names on the scene grid as well as
+// the original bytes. A missing table entry leaves this metric unknown.
+fn changed_object_pixels(x: &Frame, y: &Frame) -> Option<usize> {
+    fn objects(frame: &Frame) -> impl Iterator<Item = Option<&str>> {
+        frame.plane(Plane::Identity).as_chunks::<4>().0.iter().map(
+            |&bytes| match u32::from_le_bytes(bytes) {
+                0 => Some(""),
+                token => frame.part(token).map(|part| part.object.as_str()),
+            },
+        )
+    }
+    objects(x)
+        .zip(objects(y))
+        .try_fold(0, |count, (a, b)| Some(count + usize::from(a? != b?)))
+}
+
 pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Value> {
     let (a, b) = (run_spec(before)?, run_spec(after)?);
     let (sa, sb) = (checked_summary(before)?.0, checked_summary(after)?.0);
@@ -389,7 +407,8 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
         let mut row = json!({"frame":n,"changed_pixels":count,"max_linear_u8":max,
             "mean_linear_u8":sum as f64/(3*sashiko_qa::pixels(x.info().display)?) as f64,
             "peak_pixel":peak,"changed_planes":planes,"differences":differences,
-            "placement_table_changed":placement_changed,"state_changed":state_changed});
+            "placement_table_changed":placement_changed,"changed_object_pixels":changed_object_pixels(&x, &y),
+            "state_changed":state_changed});
         if count != 0 {
             if changed < 8 {
                 let file = dir.join(format!("diff-{n:06}.png"));
@@ -410,11 +429,12 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
     }
     let path = dir.join("comparison.json");
     let mut response = json!({"before":before,"after":after,"compared":compared,"changed_color":changed,
-        "same_executable":a.executable_sha256==b.executable_sha256,"same_backend":a.api==b.api,"same_technique":a.technique==b.technique,"same_route":same_route,
+        "same_executable":a.executable_sha256==b.executable_sha256,"same_backend":a.api==b.api,"same_technique":a.technique==b.technique,
+        "same_material_lod":a.material_lod==b.material_lod,"same_route":same_route,
         "same_assets":same_assets,"same_shaders":same_shaders,"same_actions":same_actions,"skipped":skipped,
         "changed_evidence":changed_evidence,"changed_placements":changed_placements,
         "before_verdict":sa.verdict,"after_verdict":sb.verdict,
-        "verdict":if compared==0{Verdict::Unverified}else if changed_evidence!=0||!skipped.is_empty()||!same_assets||!same_shaders||!same_actions||a.api!=b.api||a.technique!=b.technique{Verdict::Review}else{Verdict::Pass},
+        "verdict":if compared==0{Verdict::Unverified}else if changed_evidence!=0||!skipped.is_empty()||!same_assets||!same_shaders||!same_actions||a.api!=b.api||a.technique!=b.technique||a.material_lod!=b.material_lod{Verdict::Review}else{Verdict::Pass},
         "report":path,"frames":rows});
     write_json(&path, &response)?;
     response["frames"].as_array_mut().unwrap().truncate(8);

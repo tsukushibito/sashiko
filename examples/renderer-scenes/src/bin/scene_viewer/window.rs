@@ -1,4 +1,4 @@
-use super::{RuntimeConfig, Technique, route::Route, setup};
+use super::{Technique, Viewer, route::Route, setup};
 use sashiko_asset::scene::{DisplayScene, PerspectiveView, SceneLoad};
 use sashiko_renderer::{PipelineResult, WindowRenderer, core::PresentOutcome};
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -108,8 +108,7 @@ impl Display {
                 .into());
             }
             if !self.full_detail {
-                self.scene
-                    .select_lods(&self.view, frame.scene_view().extent[1]);
+                self.scene.select_lods(&self.view, frame.scene_view());
             }
             setup::draw(&self.scene, frame)
         };
@@ -158,7 +157,7 @@ impl Display {
 }
 
 struct App {
-    backend: RuntimeConfig,
+    viewer: Viewer,
     technique: Technique,
     frames_left: Option<usize>,
     package: PathBuf,
@@ -199,7 +198,7 @@ impl App {
         let size = window.inner_size();
         let load = SceneLoad::open(&self.package, &self.view_name, [size.width, size.height])?;
         let (scene, mut renderer, compensation_ev) = setup::window(
-            self.backend,
+            self.viewer,
             self.technique,
             &self.package,
             load,
@@ -395,14 +394,14 @@ impl ApplicationHandler for App {
 }
 
 pub(super) fn run(
-    backend: RuntimeConfig,
+    viewer: Viewer,
     technique: Technique,
     package: PathBuf,
     view_name: String,
     frames_left: Option<usize>,
 ) -> PipelineResult<()> {
     execute(
-        backend,
+        viewer,
         technique,
         package,
         view_name,
@@ -413,7 +412,7 @@ pub(super) fn run(
 }
 
 pub(super) fn benchmark(
-    backend: RuntimeConfig,
+    viewer: Viewer,
     technique: Technique,
     package: PathBuf,
     view: String,
@@ -421,7 +420,7 @@ pub(super) fn benchmark(
     report: PathBuf,
 ) -> PipelineResult<()> {
     execute(
-        backend,
+        viewer,
         technique,
         package,
         view,
@@ -432,17 +431,17 @@ pub(super) fn benchmark(
 }
 
 pub(super) fn walk(
-    backend: RuntimeConfig,
+    viewer: Viewer,
     technique: Technique,
     package: PathBuf,
     view: String,
     route: Route,
 ) -> PipelineResult<()> {
-    execute(backend, technique, package, view, None, Some(route), None)
+    execute(viewer, technique, package, view, None, Some(route), None)
 }
 
 fn execute(
-    backend: RuntimeConfig,
+    viewer: Viewer,
     technique: Technique,
     package: PathBuf,
     view_name: String,
@@ -453,7 +452,7 @@ fn execute(
     let duration = route.as_ref().map(Route::duration);
     let profile = report.is_some() && std::env::var_os("SASHIKO_ROUTE_PROFILE").is_some();
     let mut app = App {
-        backend,
+        viewer,
         technique,
         profile,
         graph_timings: if profile {

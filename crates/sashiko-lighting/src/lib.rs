@@ -125,7 +125,9 @@ impl Texture {
             sky_distribution: None,
         })
     }
-    fn sample(&self, uv: [f32; 2], sampler: SamplerDescriptor) -> [f32; 4] {
+    /// Filter this decoded mip in linear space using the supplied address modes
+    /// and magnification filter. The caller chooses the mip before sampling.
+    pub fn sample(&self, uv: [f32; 2], sampler: SamplerDescriptor) -> [f32; 4] {
         // Reduce before multiplying by the extent, including for very large finite UVs.
         let coord = |uv: f32, size: usize, mode| {
             let normalized = match mode {

@@ -1,0 +1,18 @@
+{
+  "targets": [{
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "geometry": [{
+        "techniques": ["forward", "forward_plus", "deferred", "visibility_buffer"],
+        "max_transforms": 16,
+        "shadows": true,
+        "lightmaps": false
+      }],
+      "neutral_tone_map": true,
+      "film": true,
+      "display_curves": ["neutral"],
+      "display_fxaa": [true],
+      "capture_fxaa": [true]
+    }
+  }]
+}

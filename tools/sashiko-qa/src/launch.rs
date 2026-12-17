@@ -175,7 +175,20 @@ impl Host {
             require_files: !c.embedded,
         })
     }
-    fn spec(&self, scenario: Scenario, api: &str, technique: Option<&str>) -> Result<Run> {
+    fn spec(&self, scenario: Scenario, c: &Config, previous: Option<&Run>) -> Result<Run> {
+        let api = c
+            .api
+            .as_deref()
+            .or_else(|| previous.map(|r| r.api.as_str()))
+            .unwrap_or("d3d12");
+        if !matches!(api, "vulkan" | "d3d12") {
+            return Err("invalid backend".into());
+        }
+        let technique = c.technique.clone().or_else(|| previous?.technique.clone());
+        let material_lod = c
+            .material_lod
+            .clone()
+            .or_else(|| previous?.material_lod.clone());
         let rev = git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
         let dirty = git(&["status", "--short"]).map(|s| !s.is_empty());
         // A host with embedded content still fingerprints a deliberately
@@ -183,7 +196,8 @@ impl Host {
         Ok(Run {
             scenario,
             api: api.into(),
-            technique: technique.map(str::to_owned),
+            technique,
+            material_lod,
             session: pipe::id()?,
             build: rev,
             assets_sha256: fingerprint(&self.assets, Some("shaders"), self.require_files)?,
@@ -202,13 +216,9 @@ pub fn doctor(c: &Config, path: &Path) -> Result<Value> {
     let spec: Scenario = toml::from_str(&fs::read_to_string(path)?)?;
     spec.validate()?;
     let host = Host::resolve(c)?;
-    let run = host.spec(
-        spec,
-        c.api.as_deref().unwrap_or("d3d12"),
-        c.technique.as_deref(),
-    )?;
+    let run = host.spec(spec, c, None)?;
     Ok(
-        json!({"game":run.scenario.game,"route":run.scenario.route,"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,"technique":run.technique,
+        json!({"game":run.scenario.game,"route":run.scenario.route,"exe":host.exe,"assets":host.assets,"build":run.build,"api":run.api,"technique":run.technique,"material_lod":run.material_lod,
         "executable_sha256":run.executable_sha256,"assets_sha256":run.assets_sha256,
         "shaders_sha256":run.shaders_sha256,"machine":run.machine,"interactive":cfg!(windows)}),
     )
@@ -281,19 +291,7 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
         return Err("save interval exceeds run duration".into());
     }
     let host = Host::resolve(c)?;
-    let api = c
-        .api
-        .as_deref()
-        .or_else(|| previous.map(|r| r.api.as_str()))
-        .unwrap_or("d3d12");
-    if !matches!(api, "vulkan" | "d3d12") {
-        return Err("invalid backend".into());
-    }
-    let technique = c
-        .technique
-        .as_deref()
-        .or_else(|| previous.and_then(|r| r.technique.as_deref()));
-    let run = host.spec(s, api, technique)?;
+    let run = host.spec(s, c, previous)?;
     let root = output(c, &run.session, &host.assets)?;
     write_json(&root.join("run.json"), &run)?;
     let start = || -> Result<Value> {
@@ -312,6 +310,7 @@ fn execute(c: &Config, s: Scenario, live: bool, previous: Option<&Run>) -> Resul
     let mut answer = start().map_err(|e| launch_error(&root, e))?;
     if let Some(p) = previous {
         answer["same_technique"] = json!(p.technique == run.technique);
+        answer["same_material_lod"] = json!(p.material_lod == run.material_lod);
         answer["same_extent"] = json!(p.scenario.extent == run.scenario.extent);
         answer["same_build"] = json!(p.executable_sha256 == run.executable_sha256);
         answer["same_data"] =

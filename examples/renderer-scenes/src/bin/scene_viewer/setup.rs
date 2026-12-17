@@ -184,7 +184,10 @@ impl Programs {
 }
 
 pub(super) fn headless(
-    backend: RuntimeConfig,
+    super::Viewer {
+        backend,
+        material_lod,
+    }: super::Viewer,
     package: &Path,
     mut load: SceneLoad,
     display: Display<'_>,
@@ -210,13 +213,17 @@ pub(super) fn headless(
         |_| Ok(()),
     )?;
     let mut scene = load.upload(&mut renderer, Renderer::load_surface_lighting)?;
+    scene.set_material_lod(material_lod);
     renderer.prepare_scene(scene.assets())?;
     Ok((scene, renderer))
 }
 
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
 pub(super) fn window(
-    backend: RuntimeConfig,
+    super::Viewer {
+        backend,
+        material_lod,
+    }: super::Viewer,
     technique: Technique,
     package: &Path,
     mut load: SceneLoad,
@@ -243,6 +250,7 @@ pub(super) fn window(
         |_| Ok(()),
     )?;
     let mut scene = load.upload(&mut renderer, WindowRenderer::load_surface_lighting)?;
+    scene.set_material_lod(material_lod);
     renderer.prepare_scene(scene.assets())?;
     Ok((scene, renderer, display.settings.compensation_ev))
 }

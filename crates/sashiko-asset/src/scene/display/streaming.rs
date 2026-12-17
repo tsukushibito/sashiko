@@ -199,7 +199,7 @@ fn decode(
         maps.push(if uploaded[i].is_none() && changed[i] {
             let owner = store.load(&reference)?;
             let image = owner.image()?;
-            let desc = image.map_desc(template.maps()[i].kind)?;
+            let desc = image.map_desc(&template.maps()[i])?;
             Some((image.clone(), desc))
         } else {
             None

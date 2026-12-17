@@ -17,8 +17,11 @@ void sample_shadow_material(float2 texcoord, bool front_facing) {
         discard;
     }
     if (material.flags.x == 1u) {
-        float alpha = saturate(material.base_factor.a *
-            material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy).a);
+        float alpha = material.base_factor.a;
+        [branch] if ((material.flags.w & 16u) == 0u) {
+            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy).a;
+        }
+        alpha = saturate(alpha);
         if (alpha < material.metallic_roughness_occlusion_cutoff.w) {
             discard;
         }
@@ -134,7 +137,12 @@ MaterialSample sample_material(
 #endif
     float4 base = 1.0;
     if ((material.flags.z & 255u) < 3u) {
-        base = material.base_factor * material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy);
+        // Uniform per draw/dispatch. Missing maps use the exact neutral texels
+        // of the standard descriptor set without issuing a texture lookup.
+        base = material.base_factor;
+        [branch] if ((material.flags.w & 16u) == 0u) {
+            base *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy);
+        }
     }
     float alpha = clamp(base.a, 0.0, 1.0);
     uint alpha_mode = material.flags.x;
@@ -178,18 +186,26 @@ MaterialSample sample_material(
         result.surface.emissive = 0.0;
     } else {
         result.surface.base_color = base.rgb;
-        float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, texcoord, dx, dy).rgb;
+        float3 orm = 1.0;
+        [branch] if ((material.flags.w & 64u) == 0u) {
+            orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, texcoord, dx, dy).rgb;
+        }
         result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
         result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
         result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
-        mapped = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, texcoord, dx, dy).xyz * 2.0 - 1.0;
-        if ((material.flags.z & 255u) != 0u) {
-            if ((material.flags.z & 255u) == 2u) mapped.y = -mapped.y;
-            mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
+        mapped = float3(0.0, 0.0, 1.0);
+        [branch] if ((material.flags.w & 32u) == 0u) {
+            mapped = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, texcoord, dx, dy).xyz * 2.0 - 1.0;
+            if ((material.flags.z & 255u) != 0u) {
+                if ((material.flags.z & 255u) == 2u) mapped.y = -mapped.y;
+                mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
+            }
+            mapped.xy *= material.emissive_normal_scale.w;
         }
-        mapped.xy *= material.emissive_normal_scale.w;
-        result.surface.emissive = material.emissive_normal_scale.rgb *
-            material_texel(emissive_image, emissive_sampler, material.flags.z >> 23u, texcoord, dx, dy).rgb;
+        result.surface.emissive = material.emissive_normal_scale.rgb;
+        [branch] if ((material.flags.w & 128u) == 0u) {
+            result.surface.emissive *= material_texel(emissive_image, emissive_sampler, material.flags.z >> 23u, texcoord, dx, dy).rgb;
+        }
     }
     result.surface.diffuse_model = material.flags.w & 3u;
     result.surface.diffuse_roughness = (material.flags.w & 4u) != 0u

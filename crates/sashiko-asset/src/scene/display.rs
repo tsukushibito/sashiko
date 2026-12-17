@@ -9,6 +9,7 @@ use sashiko_renderer::{
     },
     material::{MaterialHandle, Materials},
     mesh::Meshes,
+    model::{MaterialLod, MaterialLodMode, projected_size},
     passes::output::FilmOutput,
     pbr::{Bounds, Projection, Sun, ViewInput},
     pipeline::{AssetPreparation, EnvironmentMaps, SceneAssets, SceneInput},
@@ -130,6 +131,10 @@ pub struct DisplayScene {
     materials: Materials,
     objects: Vec<RenderObject>,
     lods: Vec<PlacementLod>,
+    surfaces: Vec<SurfaceLod>,
+    selected: Vec<RenderObject>,
+    material_mode: MaterialLodMode,
+    material_stats: MaterialLodStats,
     lod_pairs: Vec<(sashiko_renderer::mesh::MeshHandle, MaterialHandle)>,
     images: HashMap<BlobRef, ManagedImage>,
     environment_maps: Option<EnvironmentMaps>,
@@ -139,6 +144,24 @@ pub struct DisplayScene {
     named_view: PerspectiveView,
     sun: Sun,
     bounds: Bounds,
+}
+
+/// Counts of eligible placements, before frustum/occlusion culling.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct MaterialLodStats {
+    pub full: usize,
+    pub transitioning: usize,
+    pub distant: usize,
+    /// A streamed revision has different texture content and is not assessed.
+    pub streamed: usize,
+}
+
+struct SurfaceLod {
+    object: usize,
+    full: MaterialHandle,
+    distant: MaterialHandle,
+    bounds: Bounds,
+    state: MaterialLod,
 }
 
 struct PlacementLod {
@@ -163,16 +186,31 @@ impl DisplayScene {
             .flat_map(|light| light.surface_images())
     }
 
-    /// Select the original camera meshes for a full-detail comparison.
+    /// Override only material selection on subsequent calls to `select_lods`.
+    pub fn set_material_lod(&mut self, mode: MaterialLodMode) {
+        self.material_mode = mode;
+    }
+
+    pub fn material_lod_stats(&self) -> MaterialLodStats {
+        self.material_stats
+    }
+
+    /// Select the original meshes and materials for a full-detail comparison.
     pub fn select_full_detail(&mut self) {
+        self.selected.clear();
+        self.material_stats = MaterialLodStats {
+            full: self.surfaces.len(),
+            ..Default::default()
+        };
         for lod in &self.lods {
             self.objects[lod.object].mesh = lod.full;
         }
     }
 
-    /// Choose from the geometry prepared at scene load. The same draw is used for
-    /// the visible surface and its directional shadow in this frame.
-    pub fn select_lods(&mut self, view: &PerspectiveView, height: u32) {
+    /// Select prepared meshes and materials for the actual rendering extent.
+    /// Call after advancing streaming. Each placement has a single shadow owner.
+    pub fn select_lods(&mut self, view: &PerspectiveView, camera: &CameraView) {
+        let height = camera.extent[1];
         let eye = Vec3::from(view.position);
         let focal = 0.5 * height as f32 / (0.5 * view.vertical_fov_degrees.to_radians()).tan();
         for lod in &self.lods {
@@ -187,6 +225,40 @@ impl DisplayScene {
                 lod.coarse
             };
         }
+        if self.surfaces.is_empty() {
+            return;
+        }
+        // Keep stream ownership and chart identities in the original array.
+        // The view can add at most one complementary draw per eligible placement.
+        self.selected.clear();
+        self.selected.extend_from_slice(&self.objects);
+        let mut stats = MaterialLodStats::default();
+        for lod in &mut self.surfaces {
+            let base = self.objects[lod.object];
+            if base.material != lod.full {
+                stats.streamed += 1;
+                lod.state = MaterialLod::default();
+                continue;
+            }
+            let size = projected_size(
+                lod.bounds,
+                sashiko_renderer::pbr::Transform::IDENTITY,
+                camera,
+            );
+            let (draw, other) = lod
+                .state
+                .draws(base, lod.distant, size as f32, self.material_mode);
+            self.selected[lod.object] = draw;
+            if let Some(extra) = other {
+                self.selected.push(extra);
+                stats.transitioning += 1;
+            } else if draw.material == lod.distant {
+                stats.distant += 1;
+            } else {
+                stats.full += 1;
+            }
+        }
+        self.material_stats = stats;
     }
 
     /// Poll one bounded streaming change before recording the next frame.
@@ -202,6 +274,8 @@ impl DisplayScene {
             stream.advance(renderer, view, extent, &self.store)?;
         }
         if let Some(mut stream) = self.stream.take() {
+            // No selected draw may keep a retired streaming handle.
+            self.selected.clear();
             let result = stream.tick(self, renderer, view, extent[1], full_detail);
             self.stream = Some(stream);
             result?;
@@ -230,6 +304,12 @@ impl DisplayScene {
             assets.reserve_streaming_slots(stream.slots());
             stream.preload_live(&mut assets);
         }
+        for lod in &self.surfaces {
+            let mut extra = self.objects[lod.object];
+            extra.material = lod.distant;
+            extra.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
+            assets.add_object(extra);
+        }
         for &(mesh, material) in &self.lod_pairs {
             assets.preload_pair(mesh, material);
         }
@@ -237,7 +317,12 @@ impl DisplayScene {
     }
 
     pub fn input(&self) -> SceneInput<'_> {
-        let mut input = SceneInput::new(&self.meshes, &self.materials, &self.objects)
+        let objects = if self.selected.is_empty() {
+            &self.objects
+        } else {
+            &self.selected
+        };
+        let mut input = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);
         input.environment = self.environment_maps.as_ref();

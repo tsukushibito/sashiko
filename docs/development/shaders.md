@@ -75,7 +75,24 @@ foreach ($api in "vulkan", "d3d12") {
 安全契約を満たす。[実行例](../../crates/sashiko-renderer/tests/material_graph.rs)はチェックイン済みの一覧と
 実行時に読む全モジュールの照合を初期化時に行う。
 
+<a id="material-cook"></a>
+### 材質資産とシェーダーの生成順
+
+1. 単体で使う場合は `sashiko-asset-cook material <file.material.json> <画像ルート> <file.rmat>`
+   で材質を先にクックする。グラフから参照する画像はルート以下の `RIMAG001` または
+   `.rgba`。後者は幅、高さ、mip 数の 32 ビット符号なし整数 3 個をリトルエンディアンで置き、
+   大きいレベルから順に RGBA8 画素を続ける。色の解釈は入力ポートに従う。
+2. `shader material-plan` と `shader material` の双方に `--material <file.rmat>` を渡す。
+   明示したファイルは標準材質相当のものも含めて専用プログラムを要求する。
+   `--material <file.material.json>` も使えるが、画像を評価できないのでテクスチャを使う
+   自動 LOD は生成しない。
+3. glTF の `scene` クックでは画像の変換と材質の判定が含まれる。
+   `sashiko-asset-cook material-report <シーンディレクトリ>` で各プリミティブの
+   判定理由、コスト、誤差、マップの対応、採用した版のキーを JSON で確認できる。
+   このレポートにシェーダーを承認する効力はない。
+
 クック済みのシーンでは `--material` の代わりに `--scene <ディレクトリ>` を指定できる。
+近景と採用した遠景の両方が対象になる。
 標準プログラムに収まる材質は除き、残ったテンプレートを構造ごとに列挙する。
 出力の `materials-<api>.review` を配布する場合は、審査済みのファイル全体の SHA-256 を
 アプリに組み込み、`ReviewedMaterials::pinned` で読み込み時に照合する。

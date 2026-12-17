@@ -402,6 +402,11 @@ Runtime作成後に`defaults.initialize`を一度呼び、アプリのフレー�
 `GraphMaterial::new`へ係数と、`MaterialTextures`の名前付きベースカラー・法線・ORM・発光ビューを渡す。
 `MaterialTextures<Option<ImageView>>` で省略したマップは `textures.resolve(defaults.material_textures())?` で補える。`DefaultViews::environment` で IBL の寄与を無効にできる。
 標準材質では、ベースカラー・法線・ORM・発光の各マップに独立したサンプラーを指定できる。各マップの既定は `LinearRepeat`。登録材質には `PbrParams::samplers`、Graph へ直接渡す材質には `GraphMaterial::with_samplers` を使う。全マップを同じ設定にする場合は `MaterialSamplers::uniform` でまとめて指定する。
+登録済みの標準材質では、未指定マップのサンプルを省くフラグも引数に含む。
+`with_samplers` は画像とフラグを維持し、標準以外のレイアウトではエラーを返す。
+独自の画像と組み合わせる場合は `MaterialUniform::upload` で係数を用意する。
+[材質 LOD のあるペア](../design/materials.md#material-lod)は `Materials::create_lods` で登録する。
+
 マスク材質の影もベースカラーと同じサンプラーと mip 範囲でアルファを読む。部分常駐する登録画像は `MaterialTexture::new(snapshot, mips)` で初期化済みの連続範囲を指定し、昇格時に材質を更新する。
 高水準のセットアップは選択した材質のサンプラーを準備する。ホストが Runtime を管理する場合は、登録材質なら `Materials::prepare_samplers`、Graph へ直接渡す設定なら `Preparation::reserve_sampler` をロード時や変更時に使う。
 同じ係数から得たアルファ分類に従い、Opaque／Maskは不透明・影リストへ、Blendは奥から手前に並べた半透明リストへ入れる。

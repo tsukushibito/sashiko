@@ -45,3 +45,22 @@ outputs = ["shaders"]
 
 [targets.lucy]
 files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display:agx-base.rgba16f", "scene.json" = "lucy:scene/scene.json", objects = "lucy:scene/objects", shaders = "lucy_shaders:shaders" }
+
+[steps.materials]
+command = ["{python}", "-B", "{input}/examples/renderer-scenes/pipeline/materials/prepare.py", "{cook}", "{profile}", "{out}"]
+inputs = [
+  "examples/renderer-scenes/pipeline/materials/*.py",
+  "examples/renderer-scenes/assets/materials/*.material.json",
+  "examples/renderer-scenes/shader-profiles/materials.json",
+  "crates/sashiko-renderer/standard-shaders/{profile}/**",
+  "crates/sashiko-renderer/shaders/**",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/standard-reviewed.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json"
+]
+toolchain = ["{python}", "-c", "import sys, numpy, PIL; print(sys.version, numpy.__version__, PIL.__version__)"]
+env = ["VULKAN_SDK"]
+outputs = ["scene/scene.json", "scene/objects", "shaders", "material-report.json"]
+
+[targets.materials]
+files = { "scene.json" = "materials:scene/scene.json", objects = "materials:scene/objects", shaders = "materials:shaders", "material-report.json" = "materials:material-report.json" }

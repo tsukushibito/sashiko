@@ -90,6 +90,20 @@ pub(super) struct ShaderPrograms {
 }
 
 impl ShaderPrograms {
+    pub(super) fn pipeline_count(&self) -> usize {
+        use crate::graph::SampleCount;
+        std::iter::once(&self.raster)
+            .chain(&self.rasters)
+            .filter_map(OnceLock::get)
+            .map(|program| {
+                [SampleCount::X1, SampleCount::X4]
+                    .into_iter()
+                    .filter(|&samples| program.raster_pipeline(samples).is_some())
+                    .count()
+            })
+            .sum()
+    }
+
     pub(super) fn new(
         owner: Arc<MemoryOwner>,
         concurrent_slots: usize,

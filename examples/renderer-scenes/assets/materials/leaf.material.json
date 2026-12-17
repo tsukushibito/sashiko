@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "coverage": {
+    "mode": "mask",
+    "opacity": {
+      "texture": {
+        "image": "leaf.png"
+      },
+      "channel": "a",
+      "factor": 1
+    },
+    "cutoff": 0.5,
+    "double_sided": true
+  },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": {
+          "texture": {
+            "image": "leaf.png"
+          },
+          "factor": [1, 1, 1]
+        },
+        "roughness": 0.78,
+        "ao": {
+          "texture": {
+            "image": "veins.png"
+          },
+          "channel": "r",
+          "factor": 1
+        },
+        "ao_strength": 0.55,
+        "detail_normal": {
+          "texture": {
+            "image": "warp.png",
+            "uv": {
+              "set": 0,
+              "scale": [5, 5]
+            }
+          },
+          "scale": 0.12
+        }
+      }
+    }
+  ],
+  "output": 0
+}

@@ -118,12 +118,12 @@ impl SharedError {
 }
 
 #[cfg(feature = "renderer")]
-use sashiko_renderer::material::graph::MaterialTemplate;
+use sashiko_renderer::material::graph::{MaterialLods, MaterialTemplate};
 
 enum Decoded {
     Mesh(MeshBlob),
     #[cfg(feature = "renderer")]
-    Material(MaterialTemplate),
+    Material(MaterialLods),
     Image(ImageBlob),
 }
 impl Decoded {
@@ -183,8 +183,7 @@ impl ObjectBytes {
                 } else {
                     #[cfg(feature = "renderer")]
                     {
-                        crate::MaterialBlob::decode(self)
-                            .map(|m| Decoded::Material(m.into_template()))
+                        crate::MaterialBlob::decode(self).map(|m| Decoded::Material(m.into_lods()))
                     }
                     #[cfg(not(feature = "renderer"))]
                     {
@@ -214,6 +213,11 @@ impl ObjectBytes {
     }
     #[cfg(feature = "renderer")]
     pub fn material(&self) -> io::Result<&MaterialTemplate> {
+        Ok(self.material_lods()?.full())
+    }
+
+    #[cfg(feature = "renderer")]
+    pub fn material_lods(&self) -> io::Result<&MaterialLods> {
         match self.decode()? {
             Decoded::Material(m) => Ok(m),
             _ => Err(invalid("expected material object")),

@@ -64,7 +64,7 @@ fn gltf_layers_channel_selection_and_uv_layout_reach_shader_planning() -> Result
     let mesh = store.load(&p.mesh)?;
     assert!(mesh.mesh()?.vertices.iter().all(|v| v.uv1 == Some(v.uv)));
     let bytes = store.load(&p.material)?;
-    assert!(bytes.starts_with(b"RMATL002"));
+    assert!(bytes.starts_with(b"RMATL003"));
     let t = bytes.material()?;
     assert!(t.uses_uv1());
     assert!(StandardProjection::new(t).is_none());
@@ -104,7 +104,7 @@ fn gltf_layers_channel_selection_and_uv_layout_reach_shader_planning() -> Result
         SampleKind::Srgb
     );
     for (map, image) in t.maps().iter().zip(&p.images) {
-        store.load(image)?.image()?.map_desc(map.kind)?;
+        store.load(image)?.image()?.map_desc(map)?;
     }
     let surface = t
         .reference()
@@ -149,6 +149,122 @@ fn gltf_layers_channel_selection_and_uv_layout_reach_shader_planning() -> Result
             .keys()
             .any(|name| name.contains(&t.shader_key().to_string()))
     );
+    Ok(())
+}
+
+#[test]
+fn sampled_fit_survives_distribution_and_enumerates_both_runtime_programs() -> Result {
+    let Project(ref root) = Project::new()?;
+    let (doc, mut recipe) = inputs(root)?;
+    recipe["material_overrides"] = json!({"0":"source/detail.material.json"});
+    let authored = json!({"version":1,"nodes":[{"op":"surface","material":{
+        "base_color":{"texture":{"image":"paint.png"},"factor":[1,1,1]},
+        "ior":1.68, "roughness":0.87,
+        "detail_normal":{"texture":{"image":"cutout.png","uv":{"set":1}},
+          "scale":1.0,"encoding":"xy"}, "detail_weight":0.002
+    }}],"output":0});
+    fs::write(
+        root.join("source/detail.material.json"),
+        serde_json::to_vec(&authored)?,
+    )?;
+    let cooked = cook(root, &doc, &recipe)?;
+    assert!(
+        cooked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cooked.stderr)
+    );
+    let dir = root.join("scene");
+    let package = ScenePackage::open(&dir)?;
+    let store = ObjectStore::new(&dir);
+    let part = &package.primitives[0];
+    let object = store.load(&part.material)?;
+    let levels = object.material_lods()?;
+    let report = levels.report();
+    assert_eq!(
+        report.decision,
+        sashiko_material::LodDecision::Automatic,
+        "{report:?}"
+    );
+    assert!(report.error.unwrap().within_budget());
+    assert_eq!(part.images.len(), 2);
+    assert_eq!(levels.distant_maps(), &[0]);
+    assert!(!levels.distant().unwrap().uses_uv1());
+    let load = SceneLoad::open(&dir, "front", [640, 360])?;
+    assert_eq!(load.material_templates().count(), 2);
+    let plan = Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+        .args([
+            "shader",
+            "material-plan",
+            "--backend",
+            "vulkan",
+            "--profile",
+        ])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/materials/profile.json"))
+        .arg("--scene")
+        .arg(dir)
+        .output()?;
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let jobs: Value = serde_json::from_slice(&plan.stdout)?;
+    for t in levels.templates() {
+        assert!(
+            jobs.as_object()
+                .unwrap()
+                .keys()
+                .any(|s| s.contains(&t.shader_key().to_string()))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn standalone_material_cook_assesses_actual_mips_and_preserves_publication_on_failure() -> Result {
+    let Project(ref root) = Project::new()?;
+    let source = root.join("source");
+    let graph = root.join("sample.material.json");
+    let path = source.join("height.rgba");
+    let cooked = root.join("sample.rmat");
+    let mut material = json!({"version":1, "nodes":[{"op":"surface","material":{
+        "normal":{"texture":{"image":"height.rgba"}},"roughness":0.85
+    }}],"output":0});
+    fs::write(&graph, serde_json::to_vec(&material)?)?;
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_sashiko-asset-cook"))
+            .arg("material")
+            .arg(&graph)
+            .arg(&source)
+            .arg(&cooked)
+            .output()
+    };
+    let mut mip = [128u32, 128, 2]
+        .map(u32::to_le_bytes)
+        .as_flattened()
+        .to_vec();
+    mip.extend([230, 180, 200, 255].repeat(128 * 128));
+    mip.extend([128, 128, 255, 255].repeat(64 * 64));
+    fs::write(&path, &mip)?;
+    let fit = run()?;
+    assert!(
+        fit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fit.stderr)
+    );
+    let report: Value = serde_json::from_slice(&fit.stdout)?;
+    assert_eq!(report["decision"], "automatic");
+    let blob = sashiko_asset::MaterialBlob::decode(&fs::read(&cooked)?)?;
+    assert!(blob.lods().distant().unwrap().maps().is_empty());
+    material["nodes"][0]["material"]["normal"]["texture"]["sampler"] = json!({"mip":null});
+    fs::write(&graph, serde_json::to_vec(&material)?)?;
+    let base_only = run()?;
+    let report: Value = serde_json::from_slice(&base_only.stdout)?;
+    assert_eq!(report["decision"], "error_limit");
+    let previous = fs::read(&cooked)?;
+    fs::write(path, &mip[..mip.len() - 1])?;
+    assert!(!run()?.status.success());
+    assert_eq!(fs::read(&cooked)?, previous);
     Ok(())
 }
 

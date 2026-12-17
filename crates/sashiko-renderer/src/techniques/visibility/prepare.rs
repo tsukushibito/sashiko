@@ -84,7 +84,7 @@ impl Prepared {
                 .filter(|t| t.coverage().mode != sashiko_material::AlphaMode::Blend)
                 .map(Some),
         ) {
-            let key = t.map(|m| m.shader_key());
+            let key = t.map(RasterMaterialKey::from);
             if ids.contains_key(&(key, false)) {
                 continue;
             }
@@ -102,7 +102,13 @@ impl Prepared {
                 });
                 ids.insert((key, model.is_some()), program);
             }
+            // Stride is supplied in the group table. Both input layouts
+            // share a single compute program for the same shader.
+            let key = key.map(|k| k.shader);
             for variant in Variant::variants(limits) {
+                if shading.contains_key(&(key, variant)) {
+                    continue;
+                }
                 let program = abi::shade(assets, planes, variant, t)?;
                 max_shade = max_shade.max(program.bindings().len());
                 compute.push(program.clone());

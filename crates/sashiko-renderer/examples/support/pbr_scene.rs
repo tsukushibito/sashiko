@@ -115,18 +115,6 @@ impl Triangle {
             material
         };
         let mut materials = Materials::default();
-        #[cfg(test)]
-        let material = if matches!(placement, Placement::SampleMaps { .. }) {
-            MaterialFactors {
-                base_color: [0., 0., 0., 1.],
-                emissive_nits: [2.; 3],
-                alpha_mode: AlphaMode::Mask,
-                double_sided: true,
-                ..Default::default()
-            }
-        } else {
-            material
-        };
         let material = materials.create_pbr(PbrParams {
             factors: material,
             ..Default::default()
@@ -163,6 +151,7 @@ impl Triangle {
         &self,
         graph: &mut Graph,
         defaults: &DefaultViews,
+        _placement: Placement,
     ) -> Result<(IndexedDraw, [GraphMaterial; 1]), GraphError> {
         let [vertex_desc, index_desc, _] = self.buffer_descs();
         let vertices = graph.buffer("triangle vertices", vertex_desc)?;
@@ -171,18 +160,50 @@ impl Triangle {
             .upload_vertices(graph, "upload vertices", vertices)?;
         self.geometry
             .upload_indices(graph, "upload indices", indices)?;
+        let indexed = IndexedDraw {
+            vertices,
+            indices,
+            first_index: 0,
+            index_count: self.geometry.index_count(),
+            material: 0,
+        };
+        #[cfg(test)]
+        if let Placement::SampleMaps { base, emission } = _placement {
+            use sashiko_renderer::material::{MaterialSamplers, MaterialUniform};
+            let image = graph.image("masked emission strip", ImageDesc::rgba8(2, 1))?;
+            graph.upload_image("upload strip", image, &[255, 0, 0, 0, 0, 255, 0, 255])?;
+            let mut textures = defaults.material_textures().expect("standard map defaults");
+            textures.base_color = graph.image_view(image, 0, 0)?;
+            textures.emissive = textures.base_color;
+            let factors = MaterialUniform::upload(
+                graph,
+                "masked emission factors",
+                MaterialFactors {
+                    base_color: [0., 0., 0., 1.],
+                    emissive_nits: [2.; 3],
+                    alpha_mode: AlphaMode::Mask,
+                    double_sided: true,
+                    ..Default::default()
+                },
+            )?;
+            return Ok((
+                indexed,
+                [GraphMaterial::sampled(
+                    factors,
+                    textures,
+                    MaterialSamplers {
+                        base_color: base,
+                        emissive: emission,
+                        ..Default::default()
+                    },
+                )],
+            ));
+        }
         let MaterialInstance::Pbr(material) = self.materials.get(self.material)? else {
             unreachable!("triangle uses PBR")
         };
-
         Ok((
-            IndexedDraw {
-                vertices,
-                indices,
-                first_index: 0,
-                index_count: self.geometry.index_count(),
-                material: 0,
-            },
+            indexed,
             [material.resolve(
                 graph,
                 "triangle material factors",
@@ -513,26 +534,7 @@ pub fn build_graph(
         Some(defaults) => defaults.import(&mut graph)?,
         None => post.defaults.selection().upload(&mut graph)?,
     };
-    let (indexed, materials) = triangle.upload(&mut graph, &defaults)?;
-    #[cfg(test)]
-    let materials = if let Placement::SampleMaps { base, emission } = placement {
-        let image = graph.image("masked emission strip", ImageDesc::rgba8(2, 1))?;
-        graph.upload_image("upload strip", image, &[255, 0, 0, 0, 0, 255, 0, 255])?;
-        let mut textures = materials[0].standard_maps()?.0;
-        textures.base_color = graph.image_view(image, 0, 0)?;
-        textures.emissive = textures.base_color;
-        [GraphMaterial::sampled(
-            materials[0].factors(),
-            textures,
-            sashiko_renderer::material::MaterialSamplers {
-                base_color: base,
-                emissive: emission,
-                ..Default::default()
-            },
-        )]
-    } else {
-        materials
-    };
+    let (indexed, materials) = triangle.upload(&mut graph, &defaults, placement)?;
     let single = [Draw::WorldSpaceIndexed(indexed)];
     #[cfg(test)]
     let (test_draws, transforms) = placed_draws(indexed, placement)?;

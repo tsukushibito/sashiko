@@ -1,19 +1,12 @@
 //! Reuse the interactive scene with animated input, no readbacks or window.
 use super::{Options, PipelineResult, SceneRenderer, Shot, Studio, Variant, WAIT, submit};
-use sashiko_renderer::core::{
-    profiling::GpuTiming,
-    runtime::{FrameId, Runtime},
-};
+use sashiko_renderer::core::{profiling::GpuTiming, runtime::FrameId};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, time::Instant};
 
-#[cfg(feature = "memory-profiling")]
-use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
-#[cfg(feature = "memory-profiling")]
-#[global_allocator]
-static ALLOCATOR: CountingAllocator<std::alloc::System> =
-    CountingAllocator::new(std::alloc::System);
+#[path = "../shared/measure.rs"]
+mod measure;
 
 #[derive(Default, Serialize)]
 struct Sample {
@@ -23,36 +16,6 @@ struct Sample {
     passes: usize,
     draws: usize,
     inline_upload_bytes: Option<usize>,
-}
-
-fn device(runtime: &Runtime) -> PipelineResult<Value> {
-    if let Some(native) = runtime.as_vulkan() {
-        let gpu = native.device_info();
-        if gpu.device_type == "CPU" {
-            return Err("physical GPU required".into());
-        }
-        let memory = native.memory_stats()?;
-        return Ok(json!({
-            "device":gpu.name,"driver":gpu.driver_version_raw,
-            "process_local_usage_bytes":memory.process_usage_bytes,
-            "logical_bytes":memory.registered_logical_bytes,
-            "vma_bytes":memory.vma_allocation_bytes,
-            "upload_arena_bytes":memory.upload.capacity_bytes,
-        }));
-    }
-    #[cfg(all(windows, feature = "d3d12"))]
-    if let Some(native) = runtime.as_d3d12() {
-        let gpu = native.device_info();
-        let memory = native.memory_stats()?;
-        return Ok(json!({
-            "device":gpu.name,"driver":gpu.driver_version,
-            "process_local_usage_bytes":memory.process_local.map(|x|x.current_usage_bytes),
-            "logical_bytes":memory.registered_logical_bytes,
-            "committed_default_bytes":memory.committed.map(|m|m.default_heap.allocation_bytes),
-            "upload_arena_bytes":memory.upload.capacity_bytes,
-        }));
-    }
-    Err("unsupported backend".into())
 }
 
 fn finish(renderer: &mut SceneRenderer, id: FrameId, sample: &mut Sample) -> PipelineResult<()> {
@@ -82,8 +45,7 @@ fn measure(
     let mut current = initial.clone();
     let mut previous = None;
     let distance = initial.eye[2] - initial.target[2];
-    #[cfg(feature = "memory-profiling")]
-    let before = Snapshot::now();
+    let counters = measure::Counters::start();
     let start = Instant::now();
     for step in 0..count {
         if pending.len() == 2 {
@@ -115,14 +77,7 @@ fn measure(
         finish(renderer, id, &mut samples[slot])?;
     }
     let wall = start.elapsed().as_nanos() as u64;
-    #[cfg(feature = "memory-profiling")]
-    let memory = {
-        let delta = Snapshot::now().since(before);
-        json!({"allocation_free":delta.is_allocation_free(),"overflow":delta.overflowed,
-            "rust":delta.rust.map(|v|v.calls),"vma_host":delta.vma_host.map(|v|v.calls),"native":delta.native})
-    };
-    #[cfg(not(feature = "memory-profiling"))]
-    let memory = Value::Null;
+    let memory = counters.finish();
     Ok(json!({"wall_ns":wall,"memory":memory,"samples":samples}))
 }
 
@@ -202,7 +157,7 @@ pub(super) fn run(
             series.push(json!({"repeat":run+1,"case":case,"measurement":data}));
         }
     }
-    let report = json!({"device":device(renderer.runtime())?,"api":opts.api,"technique":opts.technique_name(),
+    let report = json!({"device":measure::device(renderer.runtime())?,"api":opts.api,"technique":opts.technique_name(),
         "extent":opts.extent,"warmup":opts.warmup,"frames":opts.frames,"repeats":opts.repeats,
         "local_lights":opts.lights.len(),"shadows":opts.shadows,"blended":opts.blended,
         "in_flight":2,"validation":cfg!(feature="development-validation"),"series":series});

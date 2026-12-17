@@ -54,6 +54,9 @@ pub struct D3D12StagingMemoryStats {
 /// An on-demand diagnostic snapshot, outside normal frame processing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct D3D12MemoryStats {
+    /// Active Graph pipelines, excluding internal clears, presentation and retired sets.
+    pub raster_pipelines: usize,
+    pub compute_pipelines: usize,
     /// Packed logical bytes in this runtime's canonical registry.
     pub registered_logical_bytes: u64,
     pub retained_logical_bytes: u64,
@@ -95,6 +98,8 @@ impl D3D12Runtime {
         };
         let (process_local, process_non_local) = process_memory(&self.device)?;
         Ok(D3D12MemoryStats {
+            raster_pipelines: self.pool.raster_programs.len(),
+            compute_pipelines: self.pool.compute_programs.len(),
             registered_logical_bytes: registered,
             retained_logical_bytes: retained,
             cached_logical_bytes: cached,

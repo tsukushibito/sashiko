@@ -1,6 +1,6 @@
 use super::{ImageRole, Result};
 use crate::texture::{ImageRecipe, TexturePolicy};
-use sashiko_asset::{MaterialBlob, MaterialSlot};
+use sashiko_asset::{BlobRef, MaterialBlob, MaterialSlot, ObjectStore};
 use sashiko_material::{self as ir, Channel, Factor, Input, Layer, Texture};
 use sashiko_renderer::material::MaterialFactors;
 use serde::Deserialize;
@@ -77,7 +77,7 @@ fn port<T>(value: T, map: Option<Texture>, channel: Channel) -> Input<T> {
 }
 
 pub(super) struct SourceMaterial {
-    blob: MaterialBlob,
+    pub(super) blob: MaterialBlob,
     pub(super) images: Vec<(usize, ImageRecipe)>,
     pub(super) uv1: bool,
     pub(super) tangent_uv1: bool,
@@ -99,7 +99,7 @@ impl SourceMaterial {
         )?)?;
         let t = blob.template();
         let mut images = Vec::with_capacity(t.maps().len());
-        for (index, binding) in t.maps().iter().enumerate() {
+        for binding in t.maps() {
             let name = &binding.texture.image;
             let file = root
                 .join(super::decode_uri(name)?)
@@ -116,17 +116,10 @@ impl SourceMaterial {
                     *e.insert(id)
                 }
             };
-            let needs_z = t.operations().iter().any(|op| {
-                let check = |n: Option<ir::Normal>| {
-                    n.is_some_and(|n| n.map == index && n.encoding == ir::NormalEncoding::Xyz)
-                };
-                match op {
-                    ir::Operation::Surface(s) => check(s.normal) || check(s.detail_normal),
-                    ir::Operation::Coat { normal, .. } => check(*normal),
-                    _ => false,
-                }
-            });
-            images.push((image, policy.authored(name, binding.kind, needs_z)?));
+            images.push((
+                image,
+                policy.authored(name, binding.kind, binding.needs_normal_z)?,
+            ));
         }
         Ok(Self::new(blob, images))
     }
@@ -298,12 +291,33 @@ impl SourceMaterial {
     pub(super) fn geometry_key(&self) -> [u8; 2] {
         [self.uv1.into(), self.tangent_uv1.into()]
     }
-    pub(super) fn inputs(&self) -> Result<Vec<u8>> {
-        // Normalized graph excludes source names and pixel bytes. Equality of
-        // texture uses, sampler, color space and UV are semantic inputs.
-        self.cook()
+    fn needs_pixels(&self) -> bool {
+        self.blob.lods().report().decision == ir::LodDecision::MissingSamples
     }
-    pub(super) fn cook(&self) -> Result<Vec<u8>> {
-        Ok(self.blob.encode()?)
+
+    pub(super) fn inputs(&self, images: &[BlobRef]) -> Result<Vec<u8>> {
+        let mut data = self.blob.encode()?;
+        if self.needs_pixels() {
+            // Only a sampled LOD decision depends on the final texture bytes.
+            serde_json::to_writer(&mut data, images)?;
+        }
+        Ok(data)
+    }
+
+    pub(super) fn cook(&self, directory: &std::path::Path, images: &[BlobRef]) -> Result<Vec<u8>> {
+        if !self.needs_pixels() {
+            return Ok(self.blob.encode()?);
+        }
+        let full = self.blob.template();
+        if full.maps().len() != images.len() {
+            return Err("material LOD binding count mismatch".into());
+        }
+        let store = ObjectStore::new(directory);
+        let mut maps = Vec::with_capacity(images.len());
+        for (binding, image) in full.maps().iter().zip(images) {
+            let bytes = store.load(image)?;
+            maps.push(crate::material::sampled_mip(bytes.image()?, binding)?);
+        }
+        Ok(crate::material::assess(self.blob.graph(), &maps)?.encode()?)
     }
 }

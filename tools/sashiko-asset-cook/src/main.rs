@@ -8,6 +8,7 @@ mod image;
 mod image_update;
 mod inputs;
 mod lighting;
+mod material;
 mod pbrt;
 mod retention;
 mod scene;
@@ -136,6 +137,7 @@ fn cook_equipment(
     path: &Path,
     source_root: &Path,
     policy: &texture::TexturePolicy,
+    output: &Path,
     cache: &mut Cache<'_>,
 ) -> Result<Equipment, Error> {
     let src = gltf::Source::open(path, source_root, policy)?;
@@ -145,9 +147,6 @@ fn cook_equipment(
     let mut primitives = Vec::with_capacity(src.len());
     for i in 0..src.len() {
         let mesh = cache.convert(id, "mesh", "", &src.mesh_inputs(i)?, || src.cook_mesh(i))?;
-        let material = cache.convert(id, "material", "", &src.material_inputs(i)?, || {
-            src.cook_material(i)
-        })?;
         let images = src
             .images(i)
             .iter()
@@ -157,6 +156,13 @@ fn cook_equipment(
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        let material = cache.convert(
+            id,
+            "material",
+            "",
+            &src.material_inputs(i, &images)?,
+            || src.cook_material(i, output, &images),
+        )?;
         primitives.push(Primitive {
             mesh,
             material,
@@ -198,7 +204,7 @@ fn cook_into(
     };
     policy.diffuse = diffuse::Policy::load(&source)?;
     for (id, path) in sources {
-        let asset = cook_equipment(id, &path, &source, &policy, &mut cache)
+        let asset = cook_equipment(id, &path, &source, &policy, output, &mut cache)
             .map_err(|e| format!("cooking {id} ({}): {e}", path.display()))?;
         assets.insert(id, asset);
     }
@@ -227,6 +233,12 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         [cmd, rest @ ..] if matches!(cmd.to_str(), Some("run" | "preview" | "export"))
             || (cmd == "gc" && rest.iter().any(|arg| arg == "--project")) => {
             workspace::project(args)?;
+        }
+        [cmd, directory] if cmd == "material-report" => {
+            material::report(Path::new(directory))?;
+        }
+        [cmd, graph, textures, output] if cmd == "material" => {
+            material::cook(Path::new(graph),Path::new(textures),Path::new(output))?;
         }
         [cmd, rest @ ..] if cmd == "shader" => shader::run(rest)?,
         [cmd, rest @ ..] if cmd == "vt" => texture::cook_virtual(rest)?,
@@ -264,7 +276,7 @@ fn run(args: &[OsString]) -> Result<(), Error> {
             let report = cook(Path::new(source), Path::new(output), Path::new(cache), policy)?;
             println!("{}", serde_json::to_string(&report)?);
         }
-        _ => return Err("usage: sashiko-asset-cook <run|preview|export|gc> --project MANIFEST [--local] [--target NAME] [--profile NAME] [--output DIR | -- COMMAND ...] | shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | tree <source.gltf|source.glb> <output.tree> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
+        _ => return Err("usage: sashiko-asset-cook <run|preview|export|gc> --project MANIFEST [--local] [--target NAME] [--profile NAME] [--output DIR | -- COMMAND ...] | material-report <scene> | material <graph.material.json> <textures> <output.rmat> | shader <plan|cook|package> | vt <input> <output> <color|normal|orm> <auto|rgba8|bc1|bc3|bc5> <repeat|clamp> | setup | dev <source> | repair <source> | release <source> [--apply] | gc <source> | tree <source.gltf|source.glb> <output.tree> | import <source.gltf> | cook <source> <output> --cache <cache> [--texture-policy <json>] | scene <source> <settings.json> <output> [--texture-policy <json>] [--cache <dir>] [--timings <json>] [--image-workers <n>] [--gpu-batch-mib <MiB>] [--gpu-batch-images <n>] | bake-lighting <package> <recipe.json> | bake-budget <package> <recipe.json> <new-atlas-dir> | attach-budget <package> <atlas-dir> | bake-probes <package> <lighting-recipe> | probe-reference <package> <baseline-manifest> <new-output-dir> [view [pixel-list.json]]".into()),
     }
     Ok(())
 }

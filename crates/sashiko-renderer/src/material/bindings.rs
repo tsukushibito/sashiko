@@ -72,6 +72,8 @@ impl GraphMaterial {
             MaterialSamplers::uniform(SamplerDescriptor::LinearRepeat),
         )
     }
+    /// Bind explicit views to a standalone standard uniform. Resolved library
+    /// materials retain their own map presence, atlas tags and argument layout.
     pub const fn sampled(
         factors: MaterialUniform,
         textures: MaterialTextures,
@@ -98,13 +100,21 @@ impl GraphMaterial {
         self.factors.alpha_mode()
     }
     pub(crate) fn vertex_stride(self) -> u32 {
-        if self.compiled().is_some_and(|c| c.uv1) {
+        if self.compiled().is_some_and(|c| c.key.vertex_uv1) {
             crate::pbr::PbrVertex::UV1_STRIDE
         } else {
             crate::pbr::PbrVertex::STRIDE
         }
     }
-    pub const fn factors(self) -> MaterialUniform {
+    /// Override filtering and addressing without changing the resolved map set.
+    pub fn with_samplers(self, samplers: MaterialSamplers) -> Result<Self, GraphError> {
+        let (textures, _) = self.standard_maps()?;
+        Ok(Self::sampled(self.factors, textures, samplers))
+    }
+
+    // The material's constants may include absent bindings, atlas tags or a
+    // compiled argument block. They are not standalone MaterialFactors.
+    pub(crate) const fn factors(self) -> MaterialUniform {
         self.factors
     }
     /// Get the built-in map layout for passes using its fixed interface.

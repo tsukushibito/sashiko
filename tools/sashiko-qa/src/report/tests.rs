@@ -9,12 +9,16 @@ impl Drop for Temp {
 }
 
 fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
+    fixture_lod(None, mutator)
+}
+fn fixture_lod(material_lod: Option<String>, mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
     let path = std::env::temp_dir().join(format!("qa-report-{}", pipe::id()?));
     fs::create_dir(&path)?;
     let dir = Temp(path);
     let run = Run {
         api: "test".into(),
         technique: None,
+        material_lod,
         session: "test".into(),
         build: "build".into(),
         machine: Value::Null,
@@ -121,6 +125,18 @@ fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<(
 }
 
 #[test]
+fn replay_with_different_material_selection_is_not_a_like_for_like_pass() -> Result<()> {
+    let a = fixture(|_| {})?;
+    let b = fixture_lod(Some("full".into()), |_| {})?;
+    let report = compare(&a.0, &b.0, None)?;
+    assert_eq!(report["changed_evidence"], 0);
+    assert_eq!(report["same_material_lod"], false);
+    assert_eq!(report["verdict"], "REVIEW");
+    assert_eq!(compare(&b.0, &b.0, None)?["same_material_lod"], true);
+    Ok(())
+}
+
+#[test]
 fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
     let a = fixture(|_| {})?;
     let b = fixture(|d| d[Plane::Shadow1 as usize].copy_from_slice(&0.5f32.to_le_bytes()))?;
@@ -145,6 +161,44 @@ fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
 }
 
 #[test]
+fn a_material_transition_can_renumber_draws_without_changing_visible_objects() -> Result<()> {
+    let dir = fixture(|_| {})?;
+    let frame = Frame::load(&dir.0, 1)?;
+    let draw = |token: u32, object: &str| {
+        let mut identity = [0; 8];
+        identity[..4].copy_from_slice(&token.to_le_bytes());
+        let part = sashiko_qa::Part {
+            token,
+            object: object.into(),
+            source: "rock".into(),
+            part: "0".into(),
+            lod: None,
+            coverage: 255,
+            casts_shadow: true,
+            morph: None,
+        };
+        Frame::copy(frame.info().clone(), vec![part], |p| {
+            if p == Plane::Identity {
+                &identity
+            } else {
+                frame.plane(p)
+            }
+        })
+    };
+    let before = draw(11, "rock/1")?;
+    assert_eq!(
+        changed_object_pixels(&before, &draw(12, "rock/1")?),
+        Some(0)
+    );
+    assert_eq!(
+        changed_object_pixels(&before, &draw(11, "rock/2")?),
+        Some(1)
+    );
+    assert_eq!(changed_object_pixels(&before, &frame), Some(1));
+    Ok(())
+}
+
+#[test]
 fn compare_locates_native_samples_and_the_peak_rgb_delta() -> Result<()> {
     let a = fixture(|_| {})?;
     let b = fixture(|d| {
@@ -154,6 +208,7 @@ fn compare_locates_native_samples_and_the_peak_rgb_delta() -> Result<()> {
     })?;
     let result = compare(&a.0, &b.0, None)?;
     let row = &result["frames"][0];
+    assert!(row["changed_object_pixels"].is_null());
     assert_eq!(
         row["differences"],
         json!([

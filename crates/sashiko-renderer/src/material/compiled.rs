@@ -111,11 +111,26 @@ use sashiko_renderer_core::{
 };
 use std::sync::Arc;
 
+/// The same sampled surface can be the distant level of a mesh with
+/// interleaved UV1 and a standalone program on a narrower vertex stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct RasterMaterialKey {
+    pub shader: ShaderKey,
+    pub vertex_uv1: bool,
+}
+impl From<&MaterialTemplate> for RasterMaterialKey {
+    fn from(template: &MaterialTemplate) -> Self {
+        Self {
+            shader: template.shader_key(),
+            vertex_uv1: template.requires_uv1_layout(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Resolved {
-    pub key: ShaderKey,
+    pub key: RasterMaterialKey,
     pub maps: SampledImages,
-    pub uv1: bool,
     coverage_maps: usize,
 }
 impl Resolved {
@@ -132,7 +147,6 @@ pub(super) struct Compiled {
     pub instance: ir::MaterialInstance,
     pub maps: Vec<(MaterialTexture, SamplerDescriptor)>,
     bytes: Vec<u8>,
-    uv1: bool,
     coverage_revision: u64,
 }
 
@@ -189,9 +203,8 @@ impl Compiled {
         Ok(GraphMaterial::from_graph(
             factors,
             Resolved {
-                key: self.instance.template().shader_key(),
+                key: self.instance.template().into(),
                 maps,
-                uv1: self.uv1,
                 coverage_maps: self.instance.template().coverage().maps,
             },
         ))
@@ -199,10 +212,10 @@ impl Compiled {
 }
 
 impl PbrMaterial {
-    pub(crate) fn uses_uv1(&self) -> bool {
+    pub(crate) fn requires_uv1_layout(&self) -> bool {
         match &self.source {
-            PbrSource::Pending(t) => t.uses_uv1(),
-            PbrSource::Compiled(c) => c.uv1,
+            PbrSource::Pending(t) => t.requires_uv1_layout(),
+            PbrSource::Compiled(c) => c.instance.template().requires_uv1_layout(),
             _ => false,
         }
     }
@@ -226,17 +239,7 @@ impl PbrMaterial {
         for (i, binding) in template.maps().iter().enumerate() {
             let image = resolve(binding)?;
             image.validate()?;
-            use sashiko_renderer_core::ImageFormat::*;
-            if binding.kind != ir::SampleKind::Srgb
-                && matches!(
-                    image.snapshot().desc().format,
-                    Rgba8Srgb | Bc1RgbaSrgb | Bc3RgbaSrgb | Bc7RgbaSrgb
-                )
-            {
-                return Err(GraphError::invalid_input(
-                    "normal and data maps require linear views",
-                ));
-            }
+            image.check_binding(binding)?;
             if let TextureImage::Atlas(_, tag) = &image.image {
                 tags[i / 6] |= u32::from(*tag) << (i % 6 * 5);
             }
@@ -248,7 +251,6 @@ impl PbrMaterial {
             instance,
             maps,
             bytes,
-            uv1: layout.uv1,
             coverage_revision: 0,
         };
         compiled.encode(0..compiled.instance.values().len());
@@ -365,6 +367,7 @@ mod tests {
         let frame = material.resolve(&mut graph, "solid", None).unwrap();
         assert!(frame.compiled().unwrap().maps.is_empty());
         assert!(frame.standard_maps().is_err());
+        assert!(frame.with_samplers(Default::default()).is_err());
     }
 
     #[test]

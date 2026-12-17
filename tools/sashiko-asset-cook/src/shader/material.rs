@@ -49,21 +49,30 @@ fn templates(
                 continue;
             }
             let bytes = store.load(&part.material)?;
-            let t = bytes.material()?;
-            if StandardProjection::new(t).is_none() {
-                graph_templates
-                    .entry(t.shader_key())
-                    .or_insert_with(|| t.clone());
+            for t in bytes.material_lods()?.templates() {
+                if StandardProjection::new(t).is_none() {
+                    graph_templates
+                        .entry(t.shader_key())
+                        .or_insert_with(|| t.clone());
+                }
             }
         }
     }
     // Explicit source files request generated stages even for simple surfaces.
     for file in files {
         let data = fs::read(file)?;
-        let t = MaterialGraph::from_json(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
-            .and_then(|g| g.compile())
-            .map_err(|e| format!("{}: {e}", file.display()))?;
-        graph_templates.entry(t.shader_key()).or_insert(t);
+        let levels = if file.extension().is_some_and(|e| e == "rmat") {
+            sashiko_asset::MaterialBlob::decode(&data)?.into_lods()
+        } else {
+            MaterialGraph::from_json(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
+                .and_then(|g| g.plan_lods()?.compile())
+                .map_err(|e| format!("{}: {e}", file.display()))?
+        };
+        for t in levels.templates() {
+            graph_templates
+                .entry(t.shader_key())
+                .or_insert_with(|| t.clone());
+        }
     }
     Ok(graph_templates.into_values().collect())
 }

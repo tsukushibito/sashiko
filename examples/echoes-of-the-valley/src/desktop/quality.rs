@@ -250,6 +250,15 @@ impl Driver {
         }
         Ok(technique)
     }
+    pub(super) fn material_lod(&self) -> Result<sashiko_renderer::model::MaterialLodMode> {
+        Ok(self
+            .run
+            .material_lod
+            .as_deref()
+            .map(str::parse)
+            .transpose()?
+            .unwrap_or_default())
+    }
     pub(super) fn extent(&self) -> [u32; 2] {
         self.run.scenario.extent
     }
@@ -299,6 +308,7 @@ impl Driver {
         run.machine["settings"] = json!({
             "post": "balanced", "cascades": 4, "fov": VERTICAL_FOV,
             "technique": self.technique()?.as_str(),
+            "material_lod": self.material_lod()?.as_str(),
             "tick_hz": 60, "display_clock": "tick"
         });
         sashiko_qa::write_json(&root.join("device.json"), &run.machine)

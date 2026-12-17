@@ -69,6 +69,7 @@ pub(super) fn virtual_lod_bias(args: &[std::ffi::OsString]) -> Result<Option<i8>
 #[derive(Default)]
 pub(super) struct Settings {
     pub forest_tour: bool,
+    pub material_lod: sashiko_renderer::model::MaterialLodMode,
     pub ddgi: super::scene::Lighting,
     pub ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
     pub scale: RenderScale,
@@ -134,6 +135,14 @@ impl Settings {
         };
         Ok(Self {
             forest_tour: has("--forest-tour"),
+            material_lod: if has("--material-lod") {
+                arg("--material-lod")
+                    .and_then(|s| s.to_str())
+                    .ok_or("missing --material-lod mode")?
+                    .parse()?
+            } else {
+                Default::default()
+            },
             ddgi_view,
             ddgi: super::scene::Lighting::parse(
                 has("--ddgi") || ddgi_view.is_some() && !has("--ddgi-approx"),
@@ -260,12 +269,16 @@ impl Budget {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> Result<Settings> {
+        Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>())
+    }
+
     #[test]
     fn forest_diagnostics_require_actual_ddgi() {
         use crate::desktop::scene::Lighting;
         use sashiko_renderer::pbr::DdgiView;
-        let parse =
-            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
         assert_eq!(parse("").unwrap().ddgi, Lighting::Auto);
         let diag = parse("--forest-tour --ddgi-view indirect").unwrap();
         assert_eq!(diag.ddgi, Lighting::Directional);
@@ -287,9 +300,27 @@ mod tests {
     }
 
     #[test]
+    fn select_only_cooked_material_levels() {
+        use sashiko_renderer::model::MaterialLodMode;
+        assert_eq!(parse("").unwrap().material_lod, MaterialLodMode::Auto);
+        for mode in [
+            MaterialLodMode::Auto,
+            MaterialLodMode::Full,
+            MaterialLodMode::Distant,
+        ] {
+            assert_eq!(
+                parse(&format!("--material-lod {}", mode.as_str()))
+                    .unwrap()
+                    .material_lod,
+                mode
+            );
+        }
+        assert!(parse("--material-lod").is_err());
+        assert!(parse("--material-lod unknown").is_err());
+    }
+
+    #[test]
     fn play_uses_shadowed_fog_without_requiring_virtual_shadows() {
-        let parse =
-            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
         for args in ["", "--forest-tour", "--no-ddgi", "--world gpu"] {
             let settings = parse(args).unwrap();
             assert_eq!(settings.virtual_lod_bias, None);
@@ -344,12 +375,8 @@ mod tests {
         }
     }
 
-    use super::*;
-
     #[test]
     fn explicit_temporal_settings_take_priority_over_the_low_post_preset() {
-        let parse =
-            |s: &str| Settings::parse(&s.split_whitespace().map(Into::into).collect::<Vec<_>>());
         assert!(parse("").unwrap().uses_fxaa(true));
         assert!(!parse("").unwrap().uses_fxaa(false));
         assert!(parse("--fxaa").unwrap().uses_fxaa(false));

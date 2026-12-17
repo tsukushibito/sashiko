@@ -45,6 +45,27 @@ fn plain() -> MaterialGraph {
     MaterialGraph::from_json(include_bytes!("material_graph/plain.material.json")).unwrap()
 }
 
+// The same surface is also a distant program on the larger vertex layout.
+// No extra shader bytes are needed, only a second raster input stride.
+fn wide_plain() -> PipelineResult<sashiko_material::MaterialTemplate> {
+    let mut authored = plain();
+    let sashiko_material::Node::Surface { material } = &mut authored.nodes[0] else {
+        unreachable!()
+    };
+    let mut map = sashiko_material::texture("micro");
+    map.uv.set = 1;
+    material.detail_normal = Some(map.into());
+    let plan = authored.plan_lods_with(|_, _, _| Some([0.5, 0.5, 1., 1.]))?;
+    let levels = plan.compile()?;
+    let far = levels
+        .distant()
+        .ok_or("expected a cheaper untextured surface")?;
+    assert_eq!(far.shader_key(), plain().compile()?.shader_key());
+    assert!(far.requires_uv1_layout() && !far.uses_uv1());
+    assert!(sashiko_renderer::material::StandardProjection::new(far).is_none());
+    Ok(far.clone())
+}
+
 fn library(format: ShaderFormat, directory: PathBuf) -> PipelineResult<PbrShaderAssets> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let approved = match format {
@@ -66,7 +87,10 @@ fn library(format: ShaderFormat, directory: PathBuf) -> PipelineResult<PbrShader
             .join(format!("{name}.{}", format.extension()));
         std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
     });
-    Ok(assets.with_materials(inventory, &[graph().compile()?, plain().compile()?])?)
+    Ok(assets.with_materials(
+        inventory,
+        &[graph().compile()?, plain().compile()?, wide_plain()?],
+    )?)
 }
 
 fn pixels(name: &str) -> [u8; 32] {
@@ -229,14 +253,15 @@ fn render(
     object.casts_shadow = true;
     // A constant, untextured material is visible through part of the hole.
     let blue = materials.create_graph(plain().compile()?.instantiate(), |_| unreachable!())?;
+    let wide = materials.create_graph(wide_plain()?.instantiate(), |_| unreachable!())?;
     let mut rear = RenderObject::new(background, blue);
     rear.casts_shadow = false;
     rear.transform =
         Transform::new([[0.875, 0., 0., 0.125], [0., 1., 0., 0.], [0., 0., 1., 0.55]])?;
-    let objects = [object, rear];
-    renderer.prepare_assets(
-        SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights),
-    )?;
+    let mut objects = [object, rear];
+    let mut assets = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights);
+    assets.preload_pair(mesh, wide);
+    renderer.prepare_assets(assets)?;
     let mut samples = Vec::with_capacity(6);
     for (index, (wet, local)) in [
         (0., false),
@@ -251,6 +276,15 @@ fn render(
     {
         #[cfg(feature = "memory-profiling")]
         let before = sashiko_renderer_core::measurement::Snapshot::now();
+        if index.is_multiple_of(2) {
+            objects[1] = rear;
+        } else {
+            objects[1] = RenderObject {
+                mesh,
+                material: wide,
+                ..rear
+            };
+        }
         materials.set_parameter(h, Scope::Instance, "wet", &[wet])?;
         let scene = SceneInput::new(&meshes, &materials, &objects)
             .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)

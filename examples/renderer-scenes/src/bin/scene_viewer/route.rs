@@ -1,5 +1,5 @@
 use super::{
-    RuntimeConfig, Technique,
+    Technique, Viewer,
     setup::{self, Display},
 };
 use sashiko_asset::scene::{PerspectiveView, SceneLoad};
@@ -75,7 +75,7 @@ pub(super) enum Output<'a> {
     },
 }
 pub(super) fn record(
-    api: RuntimeConfig,
+    viewer: Viewer,
     package: &Path,
     name: &str,
     path: &Path,
@@ -102,7 +102,7 @@ pub(super) fn record(
         Output::Reference(technique) => (Display::Reference, technique),
     };
     let load = SceneLoad::open(package, name, extent)?;
-    let (mut scene, mut renderer) = setup::headless(api, package, load, display, technique)?;
+    let (mut scene, mut renderer) = setup::headless(viewer, package, load, display, technique)?;
     let profiling = matches!(output, Output::Profile { .. });
     renderer.set_capture_profiling(profiling)?;
     let mut samples = Vec::new();
@@ -111,8 +111,8 @@ pub(super) fn record(
     for frame_index in 0..(route.duration() * fps as f32).ceil() as u32 {
         let pose = route.pose(frame_index as f32 / fps as f32);
         scene.advance_streaming(&mut renderer, &pose, extent, false)?;
-        scene.select_lods(&pose, extent[1]);
         let view = pose.camera(extent, [0.02, 1500.])?;
+        scene.select_lods(&pose, &view);
         renderer.set_camera(view.camera);
         let mut frame = renderer.begin_frame()?;
         frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(fps)));

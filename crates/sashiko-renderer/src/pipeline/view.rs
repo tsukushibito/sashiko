@@ -172,7 +172,7 @@ impl StandardPipeline {
             ));
         }
         let program = match instance {
-            MaterialInstance::Pbr(p) if p.uses_uv1() => {
+            MaterialInstance::Pbr(p) if p.requires_uv1_layout() => {
                 return input.meshes.check_vertex_layout(
                     obj.mesh,
                     crate::pbr::PbrVertex::UV1_ATTRIBUTES,

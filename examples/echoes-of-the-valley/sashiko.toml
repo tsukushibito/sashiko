@@ -34,6 +34,7 @@ tracy = ["capture", "frame-profiling", "tracy"]
 [profile.presets]
 valley-tour = "profile/valley-tour.toml"
 valley-visibility = "profile/valley-visibility.toml"
+valley-visibility-full = "profile/valley-visibility-full.toml"
 forest-flight = "profile/forest-flight.toml"
 
 [package]

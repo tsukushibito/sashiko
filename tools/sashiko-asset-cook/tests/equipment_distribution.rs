@@ -148,10 +148,10 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
     fs::remove_dir_all(project.0.join("source"))?;
     fs::remove_dir_all(project.0.join("cache"))?;
     let generation = Generation::open(&actual)?;
-    // The v2 catalog includes the compiled map order, graph and glTF-handed tangents and commits to every object.
+    // The v2 catalog commits to RMATL003 graphs with their LOD plans and all mesh/image bytes.
     assert_eq!(
         generation.id().to_string(),
-        "2ae2885eee7a8865545635390a601e27908071436610a800206aa4ea5ca11339"
+        "a343c9fedd41aaf411b428406c611590913e540f0d674996087b854b8e0fa9c3"
     );
     let catalog = Catalog::decode(
         &fs::read(actual.join("catalogs").join(generation.id().to_string()))?,
@@ -179,6 +179,14 @@ fn clean_cook_matches_reference_generation_and_loads_without_sources() -> Result
     let saved = AssetId::from_u128(1);
     let armor = generation.equipment(&saved)?;
     let primitive = &armor.primitives[0];
+    assert_eq!(
+        store
+            .load(&primitive.material)?
+            .material_lods()?
+            .report()
+            .decision,
+        sashiko_material::LodDecision::NoReduction
+    );
     let mesh = store.load(&primitive.mesh)?;
     assert_eq!(mesh.mesh()?.indices.len(), 6);
     let paint = primitive.images.first().expect("armor has emissive paint");

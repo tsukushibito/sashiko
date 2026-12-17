@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "lod": {
+    "mode": "manual",
+    "distant": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": [0.015, 0.29, 0.4],
+            "roughness": 0.25
+          }
+        },
+        {
+          "op": "surface",
+          "material": {
+            "base_color": [0.89, 0.64, 0.35],
+            "metallic": 1,
+            "roughness": 0.39
+          }
+        },
+        {
+          "op": "mix",
+          "a": 0,
+          "b": 1,
+          "weight": {
+            "texture": {
+              "image": "chips.png"
+            },
+            "channel": "r",
+            "factor": 1
+          }
+        }
+      ],
+      "output": 2
+    }
+  },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": [0.015, 0.29, 0.4],
+        "roughness": 0.25,
+        "normal": {
+          "texture": {
+            "image": "pits.png",
+            "uv": {"set": 0, "scale": [4, 4]}
+          },
+          "scale": 0.22
+        }
+      }
+    },
+    {
+      "op": "surface",
+      "material": {
+        "base_color": [0.89, 0.64, 0.35],
+        "metallic": 1,
+        "roughness": 0.39,
+        "normal": {
+          "texture": {
+            "image": "dents.png",
+            "uv": {"set": 0, "scale": [4, 4]}
+          },
+          "scale": 0.25
+        }
+      }
+    },
+    {
+      "op": "mix",
+      "a": 0,
+      "b": 1,
+      "weight": {
+        "texture": {
+          "image": "chips.png"
+        },
+        "channel": "r",
+        "factor": 1
+      }
+    }
+  ],
+  "output": 2
+}

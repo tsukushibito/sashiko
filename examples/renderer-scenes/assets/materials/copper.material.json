@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "lod": {
+    "mode": "disabled"
+  },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": [0.96, 0.57, 0.32],
+        "metallic": {
+          "texture": {
+            "image": "hammered.png"
+          },
+          "channel": "b",
+          "factor": 1
+        },
+        "roughness": {
+          "texture": {
+            "image": "hammered.png"
+          },
+          "channel": "g",
+          "factor": 1
+        },
+        "ao": {
+          "texture": {
+            "image": "hammered.png"
+          },
+          "channel": "r",
+          "factor": 1
+        },
+        "normal": {
+          "texture": {
+            "image": "dents.png"
+          },
+          "scale": 0.38
+        }
+      }
+    }
+  ],
+  "output": 0
+}

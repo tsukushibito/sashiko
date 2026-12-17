@@ -41,6 +41,9 @@ pub struct MemoryHeapStats {
 /// An on-demand diagnostic snapshot, not proof of physical VRAM residency.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MemoryStats {
+    /// Active Graph pipelines, excluding internal clears, presentation and retired sets.
+    pub raster_pipelines: usize,
+    pub compute_pipelines: usize,
     /// Buffer sizes plus packed image texel bytes of externally named resources.
     pub registered_logical_bytes: u64,
     /// Unregistered resources still leased by recorded/pending work.
@@ -207,6 +210,11 @@ impl VulkanRuntime {
             live_ranges: stats.live_ranges,
         };
         let mut output = MemoryStats {
+            raster_pipelines: self.programs.as_ref().map_or(0, |p| p.pipeline_count()),
+            compute_pipelines: self
+                .compute_programs
+                .as_ref()
+                .map_or(0, |p| p.pipeline_count()),
             upload: convert(self.upload.stats()),
             readback: convert(self.readback.stats()),
             vma_allocation_count: native.allocationCount,

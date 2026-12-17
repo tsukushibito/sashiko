@@ -193,6 +193,10 @@ pub(super) struct ComputePrograms {
 }
 
 impl ComputePrograms {
+    pub(super) fn pipeline_count(&self) -> usize {
+        self.programs.len()
+    }
+
     pub(super) fn new(
         owner: Arc<MemoryOwner>,
         programs: &[ManagedProgram],

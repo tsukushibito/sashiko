@@ -147,12 +147,14 @@ fn second_uv_requires_a_complete_finite_stream() -> io::Result<()> {
 
 #[cfg(feature = "renderer")]
 #[test]
-fn runtime_retains_one_lowered_template_and_rejects_legacy_blobs() -> io::Result<()> {
+fn runtime_retains_each_lowered_level_once_and_rejects_legacy_blobs() -> io::Result<()> {
     use sashiko_asset::MaterialBlob;
     use sashiko_renderer::material::graph::{Material, MaterialGraph};
-    let blob = MaterialBlob::new(MaterialGraph::from(Material::metal()))?;
+    let graph = MaterialGraph::from(Material::metal()).mix(Material::metal(), 0.5);
+    let blob = MaterialBlob::new(graph)?;
     let raw = blob.encode()?;
-    assert!(raw.starts_with(b"RMATL002"));
+    assert!(raw.starts_with(b"RMATL003"));
+    assert!(MaterialBlob::decode(b"RMATL002").is_err());
     assert!(MaterialBlob::decode(b"RMATL001").is_err());
     let object = BlobRef::of(&raw);
     let store = ObjectStore::with_reader(".", move |_, _| Ok(raw.clone()));
@@ -160,10 +162,14 @@ fn runtime_retains_one_lowered_template_and_rejects_legacy_blobs() -> io::Result
     let template = owner.material()?;
     assert_eq!(template.shader_key(), blob.template().shader_key());
     assert!(std::ptr::eq(template, owner.material()?));
+    let lods = owner.material_lods()?;
+    assert!(std::ptr::eq(template, lods.full()));
+    assert_eq!(lods.templates().count(), 2);
+    assert_eq!(lods.report(), blob.lods().report());
     #[cfg(feature = "metrics")]
     assert_eq!(
         store.stats().live_bytes,
-        object.size + template.retained_bytes() as u64
+        object.size + lods.retained_bytes() as u64
     );
     drop(owner);
     #[cfg(feature = "metrics")]

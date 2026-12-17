@@ -1,6 +1,13 @@
 use sashiko_asset::scene::SceneLoad;
+use sashiko_renderer::model::MaterialLodMode;
 use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig, techniques::Technique};
 use setup::Display;
+
+#[derive(Clone, Copy)]
+struct Viewer {
+    backend: RuntimeConfig,
+    material_lod: MaterialLodMode,
+}
 use std::{fs::File, io::BufWriter, path::Path, time::Duration};
 
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
@@ -27,7 +34,7 @@ mod backend;
 mod setup;
 
 fn capture(
-    api: RuntimeConfig,
+    viewer: Viewer,
     package: &Path,
     view: &str,
     extent: [u32; 2],
@@ -36,7 +43,8 @@ fn capture(
     technique: Option<Technique>,
 ) -> PipelineResult<()> {
     let load = SceneLoad::open(package, view, extent)?;
-    let (mut scene, mut renderer) = setup::headless(api, package, load, display, technique)?;
+    let camera = load.camera();
+    let (mut scene, mut renderer) = setup::headless(viewer, package, load, display, technique)?;
     let mut surface_bytes = 0_u64;
     let mut bc6h_pages = 0;
     for image in scene.surface_lightmap_images() {
@@ -57,7 +65,12 @@ fn capture(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    scene.select_lods(&pose, extent[1]);
+    scene.select_lods(&pose, &camera);
+    eprintln!(
+        "Material LOD {:?} {:?}",
+        viewer.material_lod,
+        scene.material_lod_stats()
+    );
     let mut frame = renderer.begin_frame()?;
     setup::draw(&scene, &mut frame)?;
     let ticket = frame.capture_with_exposure()?;
@@ -166,29 +179,35 @@ fn main() -> PipelineResult<()> {
         rest => (std::ffi::OsStr::new(backend::DEFAULT), rest),
     };
     let api = backend::select(api)?;
-    let (technique, positional) = match positional {
-        [flag, technique, rest @ ..] if flag == "--technique" => {
-            if rest.len() > 2
-                && !matches!(
-                    rest[2].to_str(),
-                    Some(
-                        "--present-frames"
-                            | "--walk-route"
-                            | "--benchmark-route"
-                            | "--capture"
-                            | "--capture-1080p"
-                            | "--display-capture"
-                            | "--route-rgba"
-                            | "--display-route-rgba"
-                    )
-                )
-            {
-                return Err("--technique selects window or capture rendering. For metering and timing routes use the positional technique.".into());
-            }
-            (Some(parse_technique(technique)?), rest)
+    let mut positional = positional;
+    let mut technique = None;
+    let mut material_lod = None;
+    while let [flag, rest @ ..] = positional {
+        if flag != "--technique" && flag != "--material-lod" {
+            break;
         }
-        [flag] if flag == "--technique" => return Err("missing technique".into()),
-        rest => (None, rest),
+        let [value, tail @ ..] = rest else {
+            return Err("missing rendering option value".into());
+        };
+        if flag == "--technique" && technique.is_none() {
+            technique = Some(parse_technique(value)?);
+        } else if flag == "--material-lod" && material_lod.is_none() {
+            material_lod = Some(value.to_str().ok_or("invalid material LOD")?.parse()?);
+        } else {
+            return Err("duplicate rendering option".into());
+        }
+        positional = tail;
+    }
+    if positional.len() > 2 && (technique.is_some() || material_lod.is_some()) {
+        match positional[2].to_str() {
+            Some("--present-frames" | "--walk-route" | "--benchmark-route" | "--capture" | "--capture-1080p" | "--display-capture" | "--route-rgba" | "--display-route-rgba") => {}
+            Some("--meter" | "--timing-route" | "--display-route") if technique.is_none() => {}
+            _ => return Err("rendering overrides require a real-time view. Use the positional technique for metering and timing routes.".into()),
+        }
+    }
+    let viewer = Viewer {
+        backend: api,
+        material_lod: material_lod.unwrap_or_default(),
     };
     let mut args = positional.to_vec();
     let _package = if let Some(path) = args.first() {
@@ -216,7 +235,7 @@ fn main() -> PipelineResult<()> {
         && flag == "--meter"
     {
         return meter::capture(
-            api,
+            viewer,
             Path::new(package),
             view.to_str().ok_or("invalid view")?,
             [
@@ -263,7 +282,7 @@ fn main() -> PipelineResult<()> {
         [package, view, flag, exr, png] if flag == "--sky" => film::sky(Path::new(package),view.to_str().ok_or("invalid view name")?,Path::new(exr),Path::new(png)),
         [package, view, flag, png] if flag == "--capture" || flag == "--capture-1080p" => {
             let extent = if flag == "--capture" { [3840,2160] } else { [1920,1080] };
-            capture(api, Path::new(package), view.to_str().ok_or("invalid view name")?, extent,
+            capture(viewer, Path::new(package), view.to_str().ok_or("invalid view name")?, extent,
                 Path::new(png), Display::Reference, technique)
         }
         [package, view, flag, tail @ ..] if flag == "--display-capture" => {
@@ -272,12 +291,12 @@ fn main() -> PipelineResult<()> {
                 [recipe, png] => (Some(Path::new(recipe)), png),
                 _ => return Err("expected --display-capture [recipe.json] output.png".into()),
             };
-            capture(api, Path::new(package), view.to_str().ok_or("invalid view name")?, [1920,1080],
+            capture(viewer, Path::new(package), view.to_str().ok_or("invalid view name")?, [1920,1080],
                 Path::new(png), Display::Game(recipe), technique)
         }
         [package, view, flag, path, fps] if flag == "--route-rgba" || flag == "--display-route-rgba" => {
             let output = if flag == "--display-route-rgba" { route::Output::Display(technique) } else { route::Output::Reference(technique) };
-            route::record(api, Path::new(package), view.to_str().ok_or("invalid view name")?,
+            route::record(viewer, Path::new(package), view.to_str().ok_or("invalid view name")?,
                 Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
         }
         [package, view, flag, path, fps, technique, recipe, report]
@@ -288,23 +307,23 @@ fn main() -> PipelineResult<()> {
                 report: Path::new(report),
                 exposure: flag == "--display-route",
             };
-            route::record(api, Path::new(package), view.to_str().ok_or("invalid view name")?,
+            route::record(viewer, Path::new(package), view.to_str().ok_or("invalid view name")?,
                 Path::new(path), fps.to_str().ok_or("invalid frame rate")?.parse()?, output)
         }
         #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, route_path] if flag == "--walk-route" => window::walk(
-            api,
+            viewer,
             technique.unwrap_or_default(),
             package.into(), view.to_str().ok_or("invalid view name")?.to_owned(), route::Route::load(Path::new(route_path))?),
         #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, route_path, report] if flag == "--benchmark-route" => window::benchmark(
-            api,
+            viewer,
             technique.unwrap_or_default(),
             package.into(),view.to_str().ok_or("invalid view name")?.to_owned(),
             route::Route::load(Path::new(route_path))?,report.into()),
         #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view, flag, n] if flag == "--present-frames" => window::run(
-            api,
+            viewer,
             technique.unwrap_or_default(),
             package.into(),
             view.to_str().ok_or("invalid view name")?.to_owned(),
@@ -317,14 +336,14 @@ fn main() -> PipelineResult<()> {
         ),
         #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
         [package, view] => window::run(
-            api,
+            viewer,
             technique.unwrap_or_default(),
             package.into(),
             view.to_str().ok_or("invalid view name")?.to_owned(),
             None,
         ),
         _ => Err(
-            "usage: scene-viewer [--api vulkan|d3d12] [--technique forward|forward-plus|deferred|visibility-buffer] <package> <view> [--display-capture [recipe.json] output.png | --display-route-rgba route.json fps | --display-route/--timing-route route.json fps forward|forward-plus|deferred|visibility-buffer recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
+            "usage: scene-viewer [--api vulkan|d3d12] [--material-lod auto|full|distant] [--technique forward|forward-plus|deferred|visibility-buffer] <package> <view> [--display-capture [recipe.json] output.png | --display-route-rgba route.json fps | --display-route/--timing-route route.json fps forward|forward-plus|deferred|visibility-buffer recipe.json|reference report.json | --capture output.png | --capture-1080p output.png | --walk-route route.json | --benchmark-route route.json report.json | --route-rgba route.json fps | --film N linear.exr display.png | --film-crop N x,y,width,height linear.exr display.png | --sky linear.exr display.png | --visibility | --present-frames N]; scene-film also supports --coverage N x,y,width,height mask.png and --radiance N x,y,width,height linear.exr display.png"
                 .into(),
         ),
     }

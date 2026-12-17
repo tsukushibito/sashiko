@@ -1,0 +1,3 @@
+label = "残響の谷・可視性バッファ・材質フル品質"
+assets = "package"
+args = ["--tour", "--stride", "1", "--mute", "--technique", "visibility-buffer", "--material-lod", "full"]

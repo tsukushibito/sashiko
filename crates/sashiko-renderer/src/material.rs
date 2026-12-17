@@ -4,6 +4,7 @@ mod bindings;
 mod character;
 mod compiled;
 mod definition;
+mod lod;
 mod residency;
 mod standard;
 mod streaming;
@@ -12,6 +13,7 @@ mod terrain;
 mod uniform;
 pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
+pub(crate) use compiled::RasterMaterialKey;
 pub use compiled::graph_sampler;
 pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
@@ -102,6 +104,25 @@ impl MaterialTexture {
         Ok(())
     }
 
+    /// The same authored map must work on both standard and generated paths.
+    fn check_binding(&self, binding: &sashiko_material::MapBinding) -> Result<(), GraphError> {
+        use sashiko_material::SampleKind;
+        use sashiko_renderer_core::ImageFormat::*;
+        let format = self.snapshot().desc().format;
+        if format == Bc5RgUnorm && (binding.needs_normal_z || binding.kind != SampleKind::Normal) {
+            return Err(GraphError::invalid_input(
+                "BC5 requires a two-channel normal map",
+            ));
+        }
+        if binding.kind != SampleKind::Srgb
+            && matches!(format, Rgba8Srgb | Bc1RgbaSrgb | Bc3RgbaSrgb | Bc7RgbaSrgb)
+        {
+            return Err(GraphError::invalid_input(
+                "normal and data maps require linear views",
+            ));
+        }
+        Ok(())
+    }
     fn check_replacement(&self, new: &Self) -> Result<(), GraphError> {
         let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&self.image, &new.image) else {
             return Err(GraphError::invalid_input("expected ordinary mip chains"));
@@ -179,7 +200,18 @@ impl Default for UnlitParams {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct MaterialHandle(u64);
+pub struct MaterialHandle(std::num::NonZeroU64);
+
+impl MaterialHandle {
+    // Registry entries and shared coverage identities must never collide.
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("material handle space exhausted");
+        Self(std::num::NonZeroU64::new(id).expect("nonzero material identity"))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct PbrMaterial {
@@ -234,7 +266,15 @@ impl PbrMaterial {
         {
             params.factors.normal_encoding = NormalEncoding::Xy;
         }
-        let encoded = params.factors.encode()?;
+        let mut encoded = params.factors.encode()?;
+        // The upper nibble of flags.w's low byte records absent standard
+        // maps. A zero nibble (also used by user-provided uniforms) samples
+        // every binding. These flags are independent of virtual texture tags.
+        let maps = &params.textures;
+        encoded[60] |= (u8::from(maps.base_color.is_none()) << 4)
+            | (u8::from(maps.normal.is_none()) << 5)
+            | (u8::from(maps.orm.is_none()) << 6)
+            | (u8::from(maps.emissive.is_none()) << 7);
         Self::from_source(
             PbrSource::Inline(encoded),
             params.factors.mode(),
@@ -314,7 +354,9 @@ impl PbrMaterial {
             samplers,
         )
     }
-    /// Import this revision in a graph. Defaults are needed only for omitted maps.
+    /// Import this revision in a graph. Omitted maps have neutral values.
+    /// Supply DefaultViews::material_textures for their unused descriptors.
+    /// For graph-local images use MaterialUniform::upload and GraphMaterial::sampled.
     pub fn resolve(
         &self,
         graph: &mut Graph,
@@ -407,10 +449,16 @@ impl MaterialInstance {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MaterialRevision {
+    pub id: u64,
+    pub lod_caster: Option<MaterialHandle>,
+}
+
 /// Handles are unique across registries, including after removal.
 #[derive(Default)]
 pub struct Materials {
-    revisions: HashMap<MaterialHandle, u64>,
+    revisions: HashMap<MaterialHandle, MaterialRevision>,
     entries: HashMap<MaterialHandle, Arc<MaterialInstance>>,
     dirty: std::collections::BTreeSet<MaterialHandle>,
     owned_uniforms: Vec<(
@@ -420,19 +468,27 @@ pub struct Materials {
 }
 impl Materials {
     fn insert(&mut self, instance: Arc<MaterialInstance>) -> MaterialHandle {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let handle = MaterialHandle(
-            NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                .expect("material handle space exhausted"),
-        );
+        let handle = MaterialHandle::fresh();
         if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if !p.is_prepared()) {
             self.dirty.insert(handle);
         }
         self.entries.insert(handle, instance);
-        self.revisions.insert(handle, 1);
+        self.revisions.insert(
+            handle,
+            MaterialRevision {
+                id: 1,
+                lod_caster: None,
+            },
+        );
         handle
     }
     pub(crate) fn revision(&self, handle: MaterialHandle) -> Result<u64, GraphError> {
+        Ok(self.revision_info(handle)?.id)
+    }
+    pub(crate) fn revision_info(
+        &self,
+        handle: MaterialHandle,
+    ) -> Result<MaterialRevision, GraphError> {
         self.revisions
             .get(&handle)
             .copied()
@@ -443,7 +499,8 @@ impl Materials {
             .revisions
             .get_mut(&handle)
             .expect("registered material");
-        *rev = rev.checked_add(1).expect("material revisions exhausted");
+        rev.id = rev.id.checked_add(1).expect("material revisions exhausted");
+        rev.lod_caster = None;
     }
     pub fn create_pbr(&mut self, params: PbrParams) -> Result<MaterialHandle, GraphError> {
         Ok(self.insert(Arc::new(MaterialInstance::Pbr(PbrMaterial::new(params)?))))

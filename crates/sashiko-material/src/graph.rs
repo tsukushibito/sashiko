@@ -1,4 +1,4 @@
-use crate::{Color, MaterialTemplate, NormalMap, Result, Scalar, reject};
+use crate::{Color, LodPolicy, MaterialTemplate, NormalMap, Result, Scalar, reject};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +215,8 @@ pub struct MaterialGraph {
     pub version: u32,
     #[serde(default)]
     pub coverage: Coverage,
+    #[serde(default, skip_serializing_if = "LodPolicy::is_auto")]
+    pub lod: LodPolicy,
     pub nodes: Vec<Node>,
     pub output: SurfaceId,
 }
@@ -223,12 +225,17 @@ impl From<Material> for MaterialGraph {
         Self {
             version: 1,
             coverage: Coverage::default(),
+            lod: LodPolicy::Auto,
             nodes: vec![m.into()],
             output: SurfaceId(0),
         }
     }
 }
 impl MaterialGraph {
+    pub fn with_lod(mut self, lod: LodPolicy) -> Self {
+        self.lod = lod;
+        self
+    }
     pub fn push(&mut self, node: impl Into<Node>) -> SurfaceId {
         let id = SurfaceId(self.nodes.len());
         self.nodes.push(node.into());
@@ -260,8 +267,12 @@ impl MaterialGraph {
         Ok(serde_json::to_vec_pretty(self)?)
     }
     pub fn compile(&self) -> Result<MaterialTemplate> {
+        self.compile_for_layout(false)
+    }
+
+    pub(crate) fn compile_for_layout(&self, keep_uv1: bool) -> Result<MaterialTemplate> {
         self.validate()?;
-        MaterialTemplate::lower(self)
+        MaterialTemplate::lower(self, keep_uv1)
     }
 
     fn validate(&self) -> Result<()> {
@@ -309,6 +320,14 @@ impl MaterialGraph {
             };
             substrate.push(kind);
         }
-        crate::lower::validate_inputs(self)
+        crate::lower::validate_inputs(self)?;
+        if let LodPolicy::Manual { distant } = &self.lod {
+            if matches!(distant.lod, LodPolicy::Manual { .. }) {
+                return reject("a distant material cannot specify another manual LOD");
+            }
+            distant.validate()?;
+            crate::lod::check_pair(self, distant)?;
+        }
+        Ok(())
     }
 }

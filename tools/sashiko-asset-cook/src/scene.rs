@@ -368,7 +368,7 @@ fn cook_gltf(
         let index = match primitive_ids.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let images = src.images(i).iter().map(|key| textures[key]).collect();
+                let images: Vec<_> = src.images(i).iter().map(|key| textures[key]).collect();
                 let index = scene.primitives.len();
                 let mesh = worker.mesh(&src, i)?;
                 if let Some((reduced, recipe)) = &alternate {
@@ -386,7 +386,7 @@ fn cook_gltf(
                 }
                 scene.primitives.push(Primitive {
                     mesh,
-                    material: worker.material(&src, i)?,
+                    material: worker.material(&src, i, &images)?,
                     images,
                 });
                 *entry.insert(index)

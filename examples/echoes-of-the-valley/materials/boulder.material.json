@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "coverage": { "double_sided": true },
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": {
+          "texture": { "image": "boulder.rgba" },
+          "factor": [1, 1, 1]
+        },
+        "normal": {
+          "texture": { "image": "cliff_side-normal.rgba" },
+          "scale": 0.05
+        },
+        "roughness": 0.84
+      }
+    }
+  ],
+  "output": 0
+}

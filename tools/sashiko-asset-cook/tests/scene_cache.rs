@@ -132,7 +132,8 @@ fn scene_static_assets_follow_their_inputs_and_survive_failed_recooks() -> Resul
     assert_ne!(repainted, relit);
     assert_eq!(counts["image"], json!({"built":1,"reused":1}));
     assert_eq!(counts["local_mesh"]["built"], 0);
-    assert_eq!(counts["material"]["built"], 0);
+    // The active normal makes the distant fit depend on cooked texture bytes.
+    assert_eq!(counts["material"]["built"], 1);
     compare_clean()?;
 
     // This fixture has one normal and one emissive map, in template order.

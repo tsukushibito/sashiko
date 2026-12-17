@@ -5,11 +5,13 @@
 
 mod graph;
 mod input;
+mod lod;
 mod lower;
 mod reference;
 
 pub use graph::*;
 pub use input::*;
+pub use lod::*;
 pub use lower::*;
 pub use reference::*;
 

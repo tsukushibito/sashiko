@@ -70,7 +70,16 @@ pub(super) fn capture(
     } else {
         SceneLoad::open(package, name, extent)?
     };
-    let (scene, mut renderer) = setup::headless(api, package, load, Display::Reference, None)?;
+    let (scene, mut renderer) = setup::headless(
+        super::Viewer {
+            backend: api,
+            material_lod: super::MaterialLodMode::Full,
+        },
+        package,
+        load,
+        Display::Reference,
+        None,
+    )?;
     let pixels = (extent[0] as usize)
         .checked_mul(extent[1] as usize)
         .ok_or("film size overflow")?;

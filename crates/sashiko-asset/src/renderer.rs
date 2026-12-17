@@ -5,14 +5,14 @@ use sashiko_renderer::{
     core::graph::ImageDesc,
     material::{
         ArgumentLayout, MaterialProjection, MaterialTextures,
-        graph::{MaterialGraph, MaterialTemplate},
+        graph::{LodPlan, MaterialGraph, MaterialLods, MaterialTemplate},
     },
     mesh::MeshData,
     pbr::PbrVertex,
 };
 use std::io;
 
-const MATERIAL: &[u8] = b"RMATL002";
+const MATERIAL: &[u8] = b"RMATL003";
 
 impl MaterialSlot {
     /// Select the renderer texture or sampler for this distribution channel.
@@ -80,10 +80,13 @@ impl ImageBlob {
     /// The map's color interpretation is part of its compiled sampling plan.
     pub fn map_desc(
         &self,
-        kind: sashiko_renderer::material::graph::SampleKind,
+        binding: &sashiko_renderer::material::graph::MapBinding,
     ) -> io::Result<ImageDesc> {
         use sashiko_renderer::material::graph::SampleKind;
-        self.texture_desc(match kind {
+        if self.format == crate::ImageBlobFormat::Bc5 && binding.needs_normal_z {
+            return Err(invalid("XYZ normal map requires a blue channel"));
+        }
+        self.texture_desc(match binding.kind {
             SampleKind::Srgb => MaterialSlot::BaseColor,
             SampleKind::Normal => MaterialSlot::Normal,
             SampleKind::Linear => MaterialSlot::Orm,
@@ -106,39 +109,43 @@ impl ImageBlob {
 /// shader keys locally. A distribution object cannot supply executable code.
 #[derive(Clone, Debug)]
 pub struct MaterialBlob {
-    graph: MaterialGraph,
-    template: MaterialTemplate,
+    plan: LodPlan,
+    lods: MaterialLods,
 }
-
 impl MaterialBlob {
     pub fn new(graph: MaterialGraph) -> io::Result<Self> {
-        let template = graph.compile().map_err(invalid)?;
-        ArgumentLayout::for_template(&template, MaterialProjection::Surface).map_err(invalid)?;
-        Ok(Self { graph, template })
+        let plan = graph.plan_lods().map_err(invalid)?;
+        Self::from_plan(plan)
     }
-
+    pub fn from_plan(plan: LodPlan) -> io::Result<Self> {
+        let lods = plan.compile().map_err(invalid)?;
+        for t in lods.templates() {
+            ArgumentLayout::for_template(t, MaterialProjection::Surface).map_err(invalid)?;
+        }
+        Ok(Self { plan, lods })
+    }
     pub fn graph(&self) -> &MaterialGraph {
-        &self.graph
+        self.plan.graph()
     }
-    /// Drop the editable source graph after lowering a runtime asset.
-    pub fn into_template(self) -> MaterialTemplate {
-        self.template
+    /// Drop the editable sources after lowering a runtime asset.
+    pub fn into_lods(self) -> MaterialLods {
+        self.lods
     }
-
+    pub fn lods(&self) -> &MaterialLods {
+        &self.lods
+    }
     pub fn template(&self) -> &MaterialTemplate {
-        &self.template
+        self.lods.full()
     }
-
     pub fn encode(&self) -> io::Result<Vec<u8>> {
         let mut out = MATERIAL.to_vec();
-        serde_json::to_writer(&mut out, &self.graph).map_err(invalid)?;
+        serde_json::to_writer(&mut out, &self.plan).map_err(invalid)?;
         Ok(out)
     }
-
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let data = bytes
             .strip_prefix(MATERIAL)
             .ok_or_else(|| invalid("unknown material format, recook the asset"))?;
-        Self::new(serde_json::from_slice(data).map_err(invalid)?)
+        Self::from_plan(serde_json::from_slice(data).map_err(invalid)?)
     }
 }

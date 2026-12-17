@@ -104,6 +104,7 @@ fn observe_caster(
 ) -> Result<Caster, GraphError> {
     let material = input.materials.get(object.material)?;
     let mut coverage = None;
+    let revision = input.materials.revision_info(object.material)?;
     let external = match material {
         MaterialInstance::Pbr(p) => {
             if let Some(image) = p.coverage_image() {
@@ -136,15 +137,28 @@ fn observe_caster(
             })
             .transpose()?,
         index_range: object.index_range,
-        material: object.material,
+        material: revision.lod_caster.unwrap_or(object.material),
         material_revision: (
-            input.materials.revision(object.material)?,
+            // A new shared identity is issued for every pair publication.
+            // The two registry slots may have different revision histories.
+            if revision.lod_caster.is_some() {
+                0
+            } else {
+                revision.id
+            },
             match material {
                 MaterialInstance::Pbr(p) => p.coverage_revision(),
                 _ => 0,
             },
         ),
-        transform: object.transform.instance_key(),
+        // Camera dither is absent from the shadow program. Preserve the
+        // model, atlas tile / morph, pose, image registration and revision.
+        transform: if revision.lod_caster.is_some() {
+            object.transform.with_lod_coverage(255, false)
+        } else {
+            object.transform
+        }
+        .instance_key(),
         tint: object.tint.map(f32::to_bits),
     })
 }
@@ -290,6 +304,58 @@ mod tests {
         pbr::PbrVertex,
     };
     use sashiko_renderer_core::graph::GraphPool;
+
+    #[test]
+    fn checked_lods_share_one_caster_until_a_real_revision() -> PipelineResult<()> {
+        use crate::material::graph::{Coat, LodPolicy, Material};
+        use crate::model::{MaterialLod, MaterialLodMode};
+
+        let mut meshes = Meshes::new(MeshCapacity {
+            meshes: 1,
+            retired_mesh_versions: 1,
+        })?;
+        let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
+        let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+        let simple = Material::dielectric().roughness(0.6);
+        let graph = simple
+            .clone()
+            .coat(Coat::new())
+            .with_lod(LodPolicy::manual(simple));
+        let levels = graph.plan_lods()?.compile()?;
+        let mut materials = Materials::default();
+        let (full, distant) = materials.create_lods(&levels, &[])?;
+        let distant = distant.unwrap();
+        let mut pool = GraphPool::new(Default::default(), 1)?;
+        let mut graph = pool.begin()?;
+        let mut observe = |materials: &Materials, o: &RenderObject| {
+            observe_caster(&mut graph, SceneInput::new(&meshes, materials, &[]), o)
+        };
+
+        let object = RenderObject::new(mesh, full);
+        let original = observe(&materials, &object)?;
+        let mut lod = MaterialLod::default();
+        for px in [130., 64., 40., 62., 95.] {
+            let (primary, other) = lod.draws(object, distant, px, MaterialLodMode::Auto);
+            assert!(primary.casts_shadow && other.is_none_or(|o| !o.casts_shadow));
+            assert!(original == observe(&materials, &primary)?);
+        }
+        // An invalid pair is rejected before replacing either revision.
+        assert!(
+            materials
+                .update_lods(full, Some(full), &levels, &[])
+                .is_err()
+        );
+        assert!(original == observe(&materials, &object)?);
+        let far = RenderObject::new(mesh, distant);
+        materials.update_pbr(distant, PbrParams::default())?;
+        assert!(original != observe(&materials, &far)?);
+        assert!(original == observe(&materials, &object)?);
+        materials.update_lods(full, Some(distant), &levels, &[])?;
+        let republished = observe(&materials, &object)?;
+        assert!(republished != original);
+        assert!(republished == observe(&materials, &far)?);
+        Ok(())
+    }
 
     #[test]
     fn partial_shadow_history_matches_duplicates_and_only_commits_accepted_changes()

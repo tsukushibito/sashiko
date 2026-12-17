@@ -437,7 +437,7 @@ def write_recipe(assets):
     revision, world_files = generation(lambda path: (assets / "world" / path).read_bytes())
     recipe.write_text(json.dumps({
         "version": 1, "mount": "valley",
-        "files": ["trees.json", "herbs.json", f"{revision}.forest", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
+        "files": ["boulder.rmat", "trees.json", "herbs.json", f"{revision}.forest", *CANOPIES, *sound.files(lambda name: (assets / name).read_bytes()),
                   *[f"{name}.mesh" for name in WORLD_MESHES],
                   *[f"{name}.rgba" for name in WORLD_TEXTURES],
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
@@ -476,6 +476,14 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
             "--mixamo-fbx", str(mixamo_fbx), "--inputs", str(cache),
             *(["--offline"] if offline else []),
         ], check=True)
+    # Measure the mip chains that the game actually uploads, including on
+    # a partial refresh so material edits cannot leave a stale distant level.
+    subprocess.run([
+        "cargo", "run", "--locked", "--quiet", "--target-dir", str(TARGET),
+        "-p", "sashiko-asset-cook", *(["--offline"] if offline else []),
+        "--", "material", str(GAME / "materials/boulder.material.json"),
+        str(out.resolve()), str(out.resolve() / "boulder.rmat"),
+    ], cwd=ROOT, check=True)
     desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)

@@ -17,39 +17,40 @@ var<private> global: bool;
 fn main_1() {
     var phi_101_: bool;
     var phi_102_: bool;
-    var phi_135_: bool;
-    var phi_155_: bool;
-    var phi_164_: vec3<f32>;
-    var phi_169_: bool;
-    var phi_190_: u32;
+    var phi_141_: bool;
+    var phi_161_: bool;
+    var phi_170_: vec3<f32>;
+    var phi_175_: bool;
+    var phi_196_: u32;
     var local: bool;
-    var phi_196_: bool;
+    var phi_202_: bool;
     var local_1: bool;
-    var phi_220_: bool;
-    var phi_229_: vec3<f32>;
-    var phi_234_: bool;
-    var phi_255_: u32;
-    var phi_280_: f32;
-    var phi_292_: f32;
-    var phi_302_: vec2<u32>;
-    var phi_305_: u32;
-    var phi_307_: u32;
-    var phi_328_: bool;
+    var phi_226_: bool;
+    var phi_235_: vec3<f32>;
+    var phi_240_: bool;
+    var phi_261_: u32;
+    var phi_286_: f32;
+    var phi_298_: f32;
+    var phi_308_: vec2<u32>;
+    var phi_311_: u32;
+    var phi_313_: u32;
+    var phi_334_: bool;
     var local_2: bool;
-    var phi_343_: bool;
+    var phi_349_: bool;
     var local_3: bool;
-    var phi_368_: bool;
-    var phi_377_: vec3<f32>;
-    var phi_382_: bool;
-    var phi_403_: u32;
-    var phi_404_: u32;
-    var phi_427_: vec2<f32>;
-    var phi_437_: vec2<f32>;
-    var phi_438_: vec2<f32>;
-    var phi_449_: vec2<f32>;
-    var phi_450_: bool;
-    var phi_452_: vec2<f32>;
-    var phi_457_: vec4<f32>;
+    var phi_374_: bool;
+    var phi_383_: vec3<f32>;
+    var phi_388_: bool;
+    var phi_409_: u32;
+    var phi_410_: u32;
+    var phi_433_: vec2<f32>;
+    var phi_443_: vec2<f32>;
+    var phi_444_: vec2<f32>;
+    var phi_455_: vec2<f32>;
+    var phi_456_: bool;
+    var phi_458_: vec2<f32>;
+    var phi_463_: vec4<f32>;
+    var phi_466_: f32;
     var local_4: vec2<u32>;
     var local_5: u32;
 
@@ -74,255 +75,261 @@ fn main_1() {
     }
     if (_e61 == 1u) {
         let _e75 = material.base_factor[3i];
-        let _e78 = material.flags[2i];
-        let _e80 = (_e78 >> bitcast<u32>(8u));
-        switch bitcast<i32>(0u) {
-            default: {
-                if ((_e80 & 31u) == 0u) {
-                    let _e84 = textureSampleGrad(base_image, material_sampler, _e55, _e57, _e58);
-                    phi_457_ = _e84;
-                    break;
-                }
-                let _e85 = textureDimensions(base_image, 0i);
-                switch bitcast<i32>(0u) {
-                    default: {
-                        let _e89 = (_e80 & 7u);
-                        switch bitcast<i32>(0u) {
-                            default: {
-                                let _e91 = (_e89 >= 3u);
-                                phi_135_ = false;
-                                local = _e91;
-                                local_2 = _e91;
-                                if _e91 {
-                                    phi_135_ = (_e89 <= 5u);
-                                }
-                                let _e94 = phi_135_;
-                                let _e101 = textureLoad(base_image, vec3<i32>(0i, bitcast<i32>((_e85.y - min(select(1u, 4u, _e94), _e85.y))), 0i).xy, 0i);
-                                let _e102 = (_e89 == 6u);
-                                local_1 = _e102;
-                                local_3 = _e102;
-                                if _e102 {
-                                    phi_190_ = u32(clamp(_e101.x, 0f, 65535f));
-                                    break;
-                                }
-                                let _e107 = clamp(_e101.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
-                                phi_155_ = true;
-                                if (_e89 != 2u) {
-                                    phi_155_ = (_e89 == 4u);
-                                }
-                                let _e111 = phi_155_;
-                                phi_164_ = _e107;
-                                if _e111 {
-                                    phi_164_ = mix((_e107 * 12.92f), ((pow(_e107, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e107));
-                                }
-                                let _e119 = phi_164_;
-                                phi_169_ = true;
-                                if (_e89 != 3u) {
-                                    phi_169_ = (_e89 == 4u);
-                                }
-                                let _e123 = phi_169_;
-                                if _e123 {
-                                    let _e126 = vec3<u32>(round((_e119 * vec3<f32>(31f, 63f, 31f))));
-                                    phi_190_ = (((_e126.x << bitcast<u32>(11u)) | (_e126.y << bitcast<u32>(5u))) | _e126.z);
-                                    break;
-                                }
-                                let _e139 = vec2<u32>(round((_e119.xy * 255f)));
-                                phi_190_ = (_e139.x | (_e139.y << bitcast<u32>(8u)));
-                                break;
-                            }
-                        }
-                        let _e146 = phi_190_;
-                        switch bitcast<i32>(0u) {
-                            default: {
-                                let _e149 = local;
-                                phi_196_ = false;
-                                if _e149 {
-                                    phi_196_ = (_e89 <= 5u);
-                                }
-                                let _e152 = phi_196_;
-                                let _e153 = select(1u, 4u, _e152);
-                                let _e164 = textureLoad(base_image, vec3<i32>(bitcast<i32>((_e153 % _e85.x)), bitcast<i32>((_e85.y - min((((_e153 / _e85.x) + 1u) * _e153), _e85.y))), 0i).xy, 0i);
-                                let _e166 = local_1;
-                                if _e166 {
-                                    phi_255_ = u32(clamp(_e164.x, 0f, 65535f));
-                                    break;
-                                }
-                                let _e171 = clamp(_e164.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
-                                phi_220_ = true;
-                                if (_e89 != 2u) {
-                                    phi_220_ = (_e89 == 4u);
-                                }
-                                let _e175 = phi_220_;
-                                phi_229_ = _e171;
-                                if _e175 {
-                                    phi_229_ = mix((_e171 * 12.92f), ((pow(_e171, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e171));
-                                }
-                                let _e183 = phi_229_;
-                                phi_234_ = true;
-                                if (_e89 != 3u) {
-                                    phi_234_ = (_e89 == 4u);
-                                }
-                                let _e187 = phi_234_;
-                                if _e187 {
-                                    let _e190 = vec3<u32>(round((_e183 * vec3<f32>(31f, 63f, 31f))));
-                                    phi_255_ = (((_e190.x << bitcast<u32>(11u)) | (_e190.y << bitcast<u32>(5u))) | _e190.z);
-                                    break;
-                                }
-                                let _e203 = vec2<u32>(round((_e183.xy * 255f)));
-                                phi_255_ = (_e203.x | (_e203.y << bitcast<u32>(8u)));
-                                break;
-                            }
-                        }
-                        let _e210 = phi_255_;
-                        let _e212 = max(vec2<u32>(_e146, _e210), vec2<u32>(1u, 1u));
-                        let _e213 = vec2<f32>(_e212);
-                        let _e214 = (_e57 * _e213);
-                        let _e215 = (_e58 * _e213);
-                        let _e224 = (_e80 & 8u);
-                        if (_e224 != 0u) {
-                            let _e227 = in_u002e_var_u002e_TEXCOORD0_1[0i];
-                            phi_280_ = fract(_e227);
-                        } else {
-                            let _e230 = in_u002e_var_u002e_TEXCOORD0_1[0i];
-                            phi_280_ = clamp(_e230, 0f, 1f);
-                        }
-                        let _e233 = phi_280_;
-                        let _e234 = (_e80 & 16u);
-                        if (_e234 != 0u) {
-                            let _e237 = in_u002e_var_u002e_TEXCOORD0_1[1i];
-                            phi_292_ = fract(_e237);
-                        } else {
-                            let _e240 = in_u002e_var_u002e_TEXCOORD0_1[1i];
-                            phi_292_ = clamp(_e240, 0f, 1f);
-                        }
-                        let _e243 = phi_292_;
-                        let _e244 = vec2<f32>(_e233, _e243);
-                        phi_302_ = ((_e212 + vec2<u32>(119u, 119u)) / vec2<u32>(120u, 120u));
-                        phi_305_ = 2u;
-                        phi_307_ = 0u;
-                        loop {
-                            let _e253 = phi_302_;
-                            let _e255 = phi_305_;
-                            let _e257 = phi_307_;
-                            phi_449_ = vec2<f32>();
-                            phi_450_ = false;
-                            if (_e257 <= 10u) {
-                                let _e260 = all((_e253 == vec2<u32>(1u, 1u)));
-                                if select(true, _e260, (_e257 < u32(clamp((0.5f * log2(max(1f, max(dot(_e214, _e214), dot(_e215, _e215))))), 0f, 10f)))) {
-                                    let _e264 = (vec2(_e257) & vec2<u32>(31u, 31u));
-                                    let _e267 = max((_e212 >> bitcast<vec2<u32>>(_e264)), vec2<u32>(1u, 1u));
-                                    let _e269 = (_e244 * vec2<f32>(_e267));
-                                    let _e271 = ((min(vec2<u32>((_e244 * _e213)), (_e212 - vec2<u32>(1u, 1u))) / vec2<u32>(120u, 120u)) >> bitcast<vec2<u32>>(_e264));
-                                    phi_328_ = false;
-                                    if _e260 {
-                                        phi_328_ = (_e89 != 6u);
-                                    }
-                                    let _e274 = phi_328_;
-                                    if _e274 {
-                                        phi_404_ = 1u;
-                                    } else {
-                                        switch bitcast<i32>(0u) {
-                                            default: {
-                                                let _e283 = local_2;
-                                                phi_343_ = false;
-                                                if _e283 {
-                                                    phi_343_ = (_e89 <= 5u);
-                                                }
-                                                let _e286 = phi_343_;
-                                                let _e287 = select(1u, 4u, _e286);
-                                                let _e288 = (((_e255 + (_e271.y * _e253.x)) + _e271.x) * _e287);
-                                                let _e299 = textureLoad(base_image, vec3<i32>(bitcast<i32>((_e288 % _e85.x)), bitcast<i32>((_e85.y - min((((_e288 / _e85.x) + 1u) * _e287), _e85.y))), 0i).xy, 0i);
-                                                let _e301 = local_3;
-                                                if _e301 {
-                                                    phi_403_ = u32(clamp(_e299.x, 0f, 65535f));
-                                                    break;
-                                                }
-                                                let _e306 = clamp(_e299.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
-                                                phi_368_ = true;
-                                                if (_e89 != 2u) {
-                                                    phi_368_ = (_e89 == 4u);
-                                                }
-                                                let _e310 = phi_368_;
-                                                phi_377_ = _e306;
-                                                if _e310 {
-                                                    phi_377_ = mix((_e306 * 12.92f), ((pow(_e306, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e306));
-                                                }
-                                                let _e318 = phi_377_;
-                                                phi_382_ = true;
-                                                if (_e89 != 3u) {
-                                                    phi_382_ = (_e89 == 4u);
-                                                }
-                                                let _e322 = phi_382_;
-                                                if _e322 {
-                                                    let _e325 = vec3<u32>(round((_e318 * vec3<f32>(31f, 63f, 31f))));
-                                                    phi_403_ = (((_e325.x << bitcast<u32>(11u)) | (_e325.y << bitcast<u32>(5u))) | _e325.z);
-                                                    break;
-                                                }
-                                                let _e338 = vec2<u32>(round((_e318.xy * 255f)));
-                                                phi_403_ = (_e338.x | (_e338.y << bitcast<u32>(8u)));
-                                                break;
-                                            }
-                                        }
-                                        let _e345 = phi_403_;
-                                        phi_404_ = _e345;
-                                    }
-                                    let _e347 = phi_404_;
-                                    if (_e347 != 0u) {
-                                        let _e350 = max((_e85.x / 128u), 1u);
-                                        let _e351 = (_e347 - 1u);
-                                        phi_438_ = _e269;
-                                        if (_e89 != 6u) {
-                                            phi_427_ = _e269;
-                                            if (_e224 == 0u) {
-                                                phi_427_ = vec2<f32>(clamp(_e269.x, 0.5f, (f32(_e267.x) - 0.5f)), _e269.y);
-                                            }
-                                            let _e367 = phi_427_;
-                                            phi_437_ = _e367;
-                                            if (_e234 == 0u) {
-                                                phi_437_ = vec2<f32>(_e367.x, clamp(_e367.y, 0.5f, (f32(_e267.y) - 0.5f)));
-                                            }
-                                            let _e378 = phi_437_;
-                                            phi_438_ = _e378;
-                                        }
-                                        let _e380 = phi_438_;
-                                        phi_449_ = ((vec2<f32>(((vec2<u32>((_e351 % _e350), (_e351 / _e350)) * vec2<u32>(128u, 128u)) + vec2<u32>(4u, 4u))) + _e380) - vec2<f32>((_e271 * vec2<u32>(120u, 120u))));
-                                        phi_450_ = true;
-                                        break;
-                                    }
-                                }
-                                local_4 = ((_e253 + vec2<u32>(1u, 1u)) >> bitcast<vec2<u32>>(vec2<u32>(1u, 1u)));
-                                local_5 = (_e255 + (_e253.x * _e253.y));
-                                continue;
-                            } else {
-                                break;
-                            }
-                            continuing {
-                                let _e431 = local_4;
-                                phi_302_ = _e431;
-                                let _e434 = local_5;
-                                phi_305_ = _e434;
-                                phi_307_ = (_e257 + 1u);
-                            }
-                        }
-                        let _e396 = phi_449_;
-                        let _e398 = phi_450_;
-                        phi_452_ = _e396;
-                        if _e398 {
-                            break;
-                        }
-                        phi_452_ = vec2<f32>(4.5f, 4.5f);
+        let _e78 = material.flags[3i];
+        phi_466_ = _e75;
+        if ((_e78 & 16u) == 0u) {
+            let _e83 = material.flags[2i];
+            let _e85 = (_e83 >> bitcast<u32>(8u));
+            switch bitcast<i32>(0u) {
+                default: {
+                    if ((_e85 & 31u) == 0u) {
+                        let _e89 = textureSampleGrad(base_image, material_sampler, _e55, _e57, _e58);
+                        phi_463_ = _e89;
                         break;
                     }
+                    let _e90 = textureDimensions(base_image, 0i);
+                    switch bitcast<i32>(0u) {
+                        default: {
+                            let _e94 = (_e85 & 7u);
+                            switch bitcast<i32>(0u) {
+                                default: {
+                                    let _e96 = (_e94 >= 3u);
+                                    phi_141_ = false;
+                                    local = _e96;
+                                    local_2 = _e96;
+                                    if _e96 {
+                                        phi_141_ = (_e94 <= 5u);
+                                    }
+                                    let _e99 = phi_141_;
+                                    let _e106 = textureLoad(base_image, vec3<i32>(0i, bitcast<i32>((_e90.y - min(select(1u, 4u, _e99), _e90.y))), 0i).xy, 0i);
+                                    let _e107 = (_e94 == 6u);
+                                    local_1 = _e107;
+                                    local_3 = _e107;
+                                    if _e107 {
+                                        phi_196_ = u32(clamp(_e106.x, 0f, 65535f));
+                                        break;
+                                    }
+                                    let _e112 = clamp(_e106.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
+                                    phi_161_ = true;
+                                    if (_e94 != 2u) {
+                                        phi_161_ = (_e94 == 4u);
+                                    }
+                                    let _e116 = phi_161_;
+                                    phi_170_ = _e112;
+                                    if _e116 {
+                                        phi_170_ = mix((_e112 * 12.92f), ((pow(_e112, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e112));
+                                    }
+                                    let _e124 = phi_170_;
+                                    phi_175_ = true;
+                                    if (_e94 != 3u) {
+                                        phi_175_ = (_e94 == 4u);
+                                    }
+                                    let _e128 = phi_175_;
+                                    if _e128 {
+                                        let _e131 = vec3<u32>(round((_e124 * vec3<f32>(31f, 63f, 31f))));
+                                        phi_196_ = (((_e131.x << bitcast<u32>(11u)) | (_e131.y << bitcast<u32>(5u))) | _e131.z);
+                                        break;
+                                    }
+                                    let _e144 = vec2<u32>(round((_e124.xy * 255f)));
+                                    phi_196_ = (_e144.x | (_e144.y << bitcast<u32>(8u)));
+                                    break;
+                                }
+                            }
+                            let _e151 = phi_196_;
+                            switch bitcast<i32>(0u) {
+                                default: {
+                                    let _e154 = local;
+                                    phi_202_ = false;
+                                    if _e154 {
+                                        phi_202_ = (_e94 <= 5u);
+                                    }
+                                    let _e157 = phi_202_;
+                                    let _e158 = select(1u, 4u, _e157);
+                                    let _e169 = textureLoad(base_image, vec3<i32>(bitcast<i32>((_e158 % _e90.x)), bitcast<i32>((_e90.y - min((((_e158 / _e90.x) + 1u) * _e158), _e90.y))), 0i).xy, 0i);
+                                    let _e171 = local_1;
+                                    if _e171 {
+                                        phi_261_ = u32(clamp(_e169.x, 0f, 65535f));
+                                        break;
+                                    }
+                                    let _e176 = clamp(_e169.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
+                                    phi_226_ = true;
+                                    if (_e94 != 2u) {
+                                        phi_226_ = (_e94 == 4u);
+                                    }
+                                    let _e180 = phi_226_;
+                                    phi_235_ = _e176;
+                                    if _e180 {
+                                        phi_235_ = mix((_e176 * 12.92f), ((pow(_e176, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e176));
+                                    }
+                                    let _e188 = phi_235_;
+                                    phi_240_ = true;
+                                    if (_e94 != 3u) {
+                                        phi_240_ = (_e94 == 4u);
+                                    }
+                                    let _e192 = phi_240_;
+                                    if _e192 {
+                                        let _e195 = vec3<u32>(round((_e188 * vec3<f32>(31f, 63f, 31f))));
+                                        phi_261_ = (((_e195.x << bitcast<u32>(11u)) | (_e195.y << bitcast<u32>(5u))) | _e195.z);
+                                        break;
+                                    }
+                                    let _e208 = vec2<u32>(round((_e188.xy * 255f)));
+                                    phi_261_ = (_e208.x | (_e208.y << bitcast<u32>(8u)));
+                                    break;
+                                }
+                            }
+                            let _e215 = phi_261_;
+                            let _e217 = max(vec2<u32>(_e151, _e215), vec2<u32>(1u, 1u));
+                            let _e218 = vec2<f32>(_e217);
+                            let _e219 = (_e57 * _e218);
+                            let _e220 = (_e58 * _e218);
+                            let _e229 = (_e85 & 8u);
+                            if (_e229 != 0u) {
+                                let _e232 = in_u002e_var_u002e_TEXCOORD0_1[0i];
+                                phi_286_ = fract(_e232);
+                            } else {
+                                let _e235 = in_u002e_var_u002e_TEXCOORD0_1[0i];
+                                phi_286_ = clamp(_e235, 0f, 1f);
+                            }
+                            let _e238 = phi_286_;
+                            let _e239 = (_e85 & 16u);
+                            if (_e239 != 0u) {
+                                let _e242 = in_u002e_var_u002e_TEXCOORD0_1[1i];
+                                phi_298_ = fract(_e242);
+                            } else {
+                                let _e245 = in_u002e_var_u002e_TEXCOORD0_1[1i];
+                                phi_298_ = clamp(_e245, 0f, 1f);
+                            }
+                            let _e248 = phi_298_;
+                            let _e249 = vec2<f32>(_e238, _e248);
+                            phi_308_ = ((_e217 + vec2<u32>(119u, 119u)) / vec2<u32>(120u, 120u));
+                            phi_311_ = 2u;
+                            phi_313_ = 0u;
+                            loop {
+                                let _e258 = phi_308_;
+                                let _e260 = phi_311_;
+                                let _e262 = phi_313_;
+                                phi_455_ = vec2<f32>();
+                                phi_456_ = false;
+                                if (_e262 <= 10u) {
+                                    let _e265 = all((_e258 == vec2<u32>(1u, 1u)));
+                                    if select(true, _e265, (_e262 < u32(clamp((0.5f * log2(max(1f, max(dot(_e219, _e219), dot(_e220, _e220))))), 0f, 10f)))) {
+                                        let _e269 = (vec2(_e262) & vec2<u32>(31u, 31u));
+                                        let _e272 = max((_e217 >> bitcast<vec2<u32>>(_e269)), vec2<u32>(1u, 1u));
+                                        let _e274 = (_e249 * vec2<f32>(_e272));
+                                        let _e276 = ((min(vec2<u32>((_e249 * _e218)), (_e217 - vec2<u32>(1u, 1u))) / vec2<u32>(120u, 120u)) >> bitcast<vec2<u32>>(_e269));
+                                        phi_334_ = false;
+                                        if _e265 {
+                                            phi_334_ = (_e94 != 6u);
+                                        }
+                                        let _e279 = phi_334_;
+                                        if _e279 {
+                                            phi_410_ = 1u;
+                                        } else {
+                                            switch bitcast<i32>(0u) {
+                                                default: {
+                                                    let _e288 = local_2;
+                                                    phi_349_ = false;
+                                                    if _e288 {
+                                                        phi_349_ = (_e94 <= 5u);
+                                                    }
+                                                    let _e291 = phi_349_;
+                                                    let _e292 = select(1u, 4u, _e291);
+                                                    let _e293 = (((_e260 + (_e276.y * _e258.x)) + _e276.x) * _e292);
+                                                    let _e304 = textureLoad(base_image, vec3<i32>(bitcast<i32>((_e293 % _e90.x)), bitcast<i32>((_e90.y - min((((_e293 / _e90.x) + 1u) * _e292), _e90.y))), 0i).xy, 0i);
+                                                    let _e306 = local_3;
+                                                    if _e306 {
+                                                        phi_409_ = u32(clamp(_e304.x, 0f, 65535f));
+                                                        break;
+                                                    }
+                                                    let _e311 = clamp(_e304.xyz, vec3<f32>(0f, 0f, 0f), vec3<f32>(1f, 1f, 1f));
+                                                    phi_374_ = true;
+                                                    if (_e94 != 2u) {
+                                                        phi_374_ = (_e94 == 4u);
+                                                    }
+                                                    let _e315 = phi_374_;
+                                                    phi_383_ = _e311;
+                                                    if _e315 {
+                                                        phi_383_ = mix((_e311 * 12.92f), ((pow(_e311, vec3<f32>(0.41666666f, 0.41666666f, 0.41666666f)) * 1.055f) - vec3<f32>(0.055f, 0.055f, 0.055f)), step(vec3<f32>(0.0031308f, 0.0031308f, 0.0031308f), _e311));
+                                                    }
+                                                    let _e323 = phi_383_;
+                                                    phi_388_ = true;
+                                                    if (_e94 != 3u) {
+                                                        phi_388_ = (_e94 == 4u);
+                                                    }
+                                                    let _e327 = phi_388_;
+                                                    if _e327 {
+                                                        let _e330 = vec3<u32>(round((_e323 * vec3<f32>(31f, 63f, 31f))));
+                                                        phi_409_ = (((_e330.x << bitcast<u32>(11u)) | (_e330.y << bitcast<u32>(5u))) | _e330.z);
+                                                        break;
+                                                    }
+                                                    let _e343 = vec2<u32>(round((_e323.xy * 255f)));
+                                                    phi_409_ = (_e343.x | (_e343.y << bitcast<u32>(8u)));
+                                                    break;
+                                                }
+                                            }
+                                            let _e350 = phi_409_;
+                                            phi_410_ = _e350;
+                                        }
+                                        let _e352 = phi_410_;
+                                        if (_e352 != 0u) {
+                                            let _e355 = max((_e90.x / 128u), 1u);
+                                            let _e356 = (_e352 - 1u);
+                                            phi_444_ = _e274;
+                                            if (_e94 != 6u) {
+                                                phi_433_ = _e274;
+                                                if (_e229 == 0u) {
+                                                    phi_433_ = vec2<f32>(clamp(_e274.x, 0.5f, (f32(_e272.x) - 0.5f)), _e274.y);
+                                                }
+                                                let _e372 = phi_433_;
+                                                phi_443_ = _e372;
+                                                if (_e239 == 0u) {
+                                                    phi_443_ = vec2<f32>(_e372.x, clamp(_e372.y, 0.5f, (f32(_e272.y) - 0.5f)));
+                                                }
+                                                let _e383 = phi_443_;
+                                                phi_444_ = _e383;
+                                            }
+                                            let _e385 = phi_444_;
+                                            phi_455_ = ((vec2<f32>(((vec2<u32>((_e356 % _e355), (_e356 / _e355)) * vec2<u32>(128u, 128u)) + vec2<u32>(4u, 4u))) + _e385) - vec2<f32>((_e276 * vec2<u32>(120u, 120u))));
+                                            phi_456_ = true;
+                                            break;
+                                        }
+                                    }
+                                    local_4 = ((_e258 + vec2<u32>(1u, 1u)) >> bitcast<vec2<u32>>(vec2<u32>(1u, 1u)));
+                                    local_5 = (_e260 + (_e258.x * _e258.y));
+                                    continue;
+                                } else {
+                                    break;
+                                }
+                                continuing {
+                                    let _e438 = local_4;
+                                    phi_308_ = _e438;
+                                    let _e441 = local_5;
+                                    phi_311_ = _e441;
+                                    phi_313_ = (_e262 + 1u);
+                                }
+                            }
+                            let _e401 = phi_455_;
+                            let _e403 = phi_456_;
+                            phi_458_ = _e401;
+                            if _e403 {
+                                break;
+                            }
+                            phi_458_ = vec2<f32>(4.5f, 4.5f);
+                            break;
+                        }
+                    }
+                    let _e405 = phi_458_;
+                    let _e408 = textureSampleLevel(base_image, material_sampler, (_e405 / vec2<f32>(_e90)), 0f);
+                    phi_463_ = _e408;
+                    break;
                 }
-                let _e400 = phi_452_;
-                let _e403 = textureSampleLevel(base_image, material_sampler, (_e400 / vec2<f32>(_e85)), 0f);
-                phi_457_ = _e403;
-                break;
             }
+            let _e410 = phi_463_;
+            phi_466_ = (_e75 * _e410.w);
         }
-        let _e405 = phi_457_;
-        let _e411 = material.metallic_roughness_occlusion_cutoff[3i];
-        if (clamp((_e75 * _e405.w), 0f, 1f) < _e411) {
+        let _e414 = phi_466_;
+        let _e418 = material.metallic_roughness_occlusion_cutoff[3i];
+        if (clamp(_e414, 0f, 1f) < _e418) {
             discard;
         }
     }

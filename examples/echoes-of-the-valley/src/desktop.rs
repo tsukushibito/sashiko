@@ -824,10 +824,12 @@ pub fn run() -> Result<()> {
         let mut driver = quality::Driver::open(PathBuf::from(path), has("--vulkan"))?;
         let technique = driver.technique()?;
         loop {
+            let mut settings = resolution::Settings::parse(&args)?;
+            settings.material_lod = driver.material_lod()?;
             play(
                 root.clone(),
                 technique,
-                resolution::Settings::parse(&args)?,
+                settings,
                 has,
                 arg,
                 Some(&mut driver),

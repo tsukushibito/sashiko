@@ -1,5 +1,5 @@
 //! Read a cooked scene once, then transfer its data to the application's device.
-use super::{DisplayScene, PlacementLod, reflections, streaming};
+use super::{DisplayScene, PlacementLod, SurfaceLod, reflections, streaming};
 use crate::{
     BlobRef, MeshBlob, ObjectStore,
     scene::{
@@ -12,7 +12,8 @@ use sashiko_renderer::{
     PipelineResult,
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{
-        MaterialHandle, Materials, PbrMaterial, StandardProjection, graph::MaterialTemplate,
+        MaterialHandle, Materials, PbrMaterial, StandardProjection,
+        graph::{MaterialLods, MaterialTemplate},
         graph_sampler,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
@@ -28,6 +29,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+struct Paint {
+    full: MaterialHandle,
+    distant: Option<MaterialHandle>,
+    levels: MaterialLods,
+    images: Vec<BlobRef>,
+}
+
 /// The CPU-side selection and one-shot upload inputs for a cooked package.
 /// Build the renderer using [Self::assets] before consuming this value in [Self::upload].
 pub struct SceneLoad {
@@ -35,7 +43,7 @@ pub struct SceneLoad {
     settings: SceneSettings,
     camera: CameraView,
     bake: Option<(SurfaceLightmaps, Option<ReflectionProbes>)>,
-    paints: Vec<(MaterialHandle, MaterialTemplate, Vec<BlobRef>)>,
+    paints: Vec<Paint>,
     environment: Option<Environment<BlobRef>>,
     film: Option<(FilmProjection, InfiniteSky, glam::Mat3)>,
 }
@@ -63,7 +71,7 @@ impl SceneLoad {
     pub fn material_templates(&self) -> impl Iterator<Item = &MaterialTemplate> {
         self.paints
             .iter()
-            .map(|(_, t, _)| t)
+            .flat_map(|p| p.levels.templates())
             .filter(|t| StandardProjection::new(t).is_none())
     }
 
@@ -215,6 +223,7 @@ impl SceneLoad {
         }
         let mut lod_pairs = Vec::new();
         let mut lods = Vec::new();
+        let mut surfaces = Vec::new();
         let mut groups = stream
             .as_mut()
             .map(streaming::Stream::by_primitive)
@@ -224,22 +233,39 @@ impl SceneLoad {
             if let Some(group) = groups.get(&primitive) {
                 mesh.1 = group.bounds_for(mesh.1)?;
             }
-            let material = match mat_handles.entry((part.material, part.images.clone())) {
+            let (material, distant) = match mat_handles.entry((part.material, part.images.clone()))
+            {
                 std::collections::hash_map::Entry::Occupied(e) => *e.get(),
                 std::collections::hash_map::Entry::Vacant(e) => {
-                    let template = store.load(&part.material)?.material()?.clone();
+                    let owner = store.load(&part.material)?;
+                    let levels = owner.material_lods()?;
+                    let template = levels.full();
                     if template.maps().len() != part.images.len() {
                         return Err("primitive image count differs from material template".into());
                     }
-                    let id = materials.create_resident_pbr(PbrMaterial::pending(&template)?);
-                    paints.push((id, template, part.images));
-                    *e.insert(id)
+                    let id = materials.create_resident_pbr(PbrMaterial::pending(template)?);
+                    let far = levels
+                        .distant()
+                        .map(PbrMaterial::pending)
+                        .transpose()?
+                        .map(|p| materials.create_resident_pbr(p));
+                    paints.push(Paint {
+                        full: id,
+                        distant: far,
+                        levels: levels.clone(),
+                        images: part.images,
+                    });
+                    *e.insert((id, far))
                 }
             };
             let coarse = coarse_meshes.get(&part.mesh).copied();
             if let Some((low, _)) = coarse {
                 lod_pairs.push((mesh.0, material));
                 lod_pairs.push((low, material));
+                if let Some(far) = distant {
+                    lod_pairs.push((mesh.0, far));
+                    lod_pairs.push((low, far));
+                }
             }
             let mut shadows = Vec::new();
             if let Some(pieces) = shadow_parts.get(&part.mesh.hash) {
@@ -254,13 +280,14 @@ impl SceneLoad {
                     shadows.push(handle);
                 }
             }
-            parts.push((mesh, material, coarse, shadows));
+            parts.push((mesh, material, distant, coarse, shadows));
         }
         let mut objects = Vec::with_capacity(scene.placements.len());
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
         for placement in scene.placements {
-            let ((mesh, local), material, coarse, ref shadows) = parts[placement.primitive];
+            let ((mesh, local), material, distant, coarse, ref shadows) =
+                parts[placement.primitive];
             let t = placement.transform()?;
             let world = if all_bounds.is_none() {
                 let world = t
@@ -273,13 +300,22 @@ impl SceneLoad {
                 None
             };
             let group = groups.get_mut(&placement.primitive);
-            if coarse.is_some() || group.is_some() {
+            if coarse.is_some() || group.is_some() || distant.is_some() {
                 let bounds = match placement.lod_world_bounds {
                     Some([lo, hi]) => Bounds::new(lo, hi)?,
                     None => world
                         .or_else(|| t.bounds(local))
                         .ok_or("unrepresentable LOD bounds")?,
                 };
+                if let Some(distant) = distant {
+                    surfaces.push(SurfaceLod {
+                        object: objects.len(),
+                        full: material,
+                        distant,
+                        bounds,
+                        state: Default::default(),
+                    });
+                }
                 let center = bounds.center().into();
                 let diameter = (Vec3::from(bounds.max()) - Vec3::from(bounds.min())).length();
                 if let Some((coarse, min_pixels)) = coarse {
@@ -314,7 +350,24 @@ impl SceneLoad {
             Some(SceneReflections::Catalog(c)) => Some(reflections::ReflectionStream::new(c)?),
             _ => None,
         };
+        let selected = if surfaces.is_empty() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(
+                objects
+                    .len()
+                    .checked_add(surfaces.len())
+                    .ok_or("material LOD capacity overflow")?,
+            )
+        };
         let display = DisplayScene {
+            selected,
+            material_mode: Default::default(),
+            material_stats: super::MaterialLodStats {
+                full: surfaces.len(),
+                ..Default::default()
+            },
+            surfaces,
             reflection_stream,
             lighting: None,
             store,
@@ -361,10 +414,10 @@ impl SceneLoad {
     ) -> PipelineResult<DisplayScene> {
         let mut scene = self.scene;
         let mut descriptors = HashMap::new();
-        for (_, template, references) in &self.paints {
-            for (binding, &reference) in template.maps().iter().zip(references) {
+        for paint in &self.paints {
+            for (binding, &reference) in paint.levels.full().maps().iter().zip(&paint.images) {
                 let object = scene.store.load(&reference)?;
-                let desc = object.image()?.map_desc(binding.kind)?;
+                let desc = object.image()?.map_desc(binding)?;
                 descriptors.insert(reference, (desc, object));
             }
         }
@@ -383,7 +436,13 @@ impl SceneLoad {
         let samplers: Vec<_> = self
             .paints
             .iter()
-            .flat_map(|(_, p, _)| p.maps().iter().map(|m| graph_sampler(m.texture.sampler)))
+            .flat_map(|p| {
+                p.levels
+                    .full()
+                    .maps()
+                    .iter()
+                    .map(|m| graph_sampler(m.texture.sampler))
+            })
             .chain([Default::default()])
             .collect();
         if let Some(stream) = &scene.reflection_stream {
@@ -426,16 +485,18 @@ impl SceneLoad {
                 max_prefilter_lod: env.maps[1].mip_levels - 1,
             });
         }
-        for (handle, template, refs) in self.paints {
-            let images: Vec<_> = refs
+        for paint in self.paints {
+            let images: Vec<_> = paint
+                .images
                 .into_iter()
                 .map(|r| scene.images[&r].snapshot().clone().into())
                 .collect();
-            let material = PbrMaterial::from_template(&template, &images)?;
+            scene
+                .materials
+                .update_lods(paint.full, paint.distant, &paint.levels, &images)?;
             if let Some(stream) = &mut scene.stream {
-                stream.register_material(handle, images);
+                stream.register_material(paint.full, images);
             }
-            scene.materials.update_resident_pbr(handle, material)?;
         }
         if let Some((projection, sky, matrix)) = self.film {
             let map = &sky.equal_area_radiance;

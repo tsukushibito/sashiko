@@ -10,6 +10,7 @@
 | シーン編集 | 保存・再読込、同時編集の拒否、Rust ホストによるクリップ評価と画面の整合性 | [検証用ホストとシーン](hosts/scene-editor/verify.py) |
 | 入力と計測 | 複数の実機試験で同じ時刻・カメラ条件を使う | [開発用の共通ヘルパー](fixtures/example-support/) |
 | CPU ジョブと資源再利用 | スレッド数・並列方式・負荷を固定し、結果の一致と時間を別々に確認する | [ワーカー比較](benchmarks/worker-budget/examples/)、[資源探索](../docs/development/performance.md#resource-reuse-measurement) |
+| 材質 LOD | 通常・遠景・自動の各版で画素の被覆、描画数、フレーム時間、定常時の資源操作を両 API と 4 方式で確認する | [比較スクリプト](benchmarks/renderer/material_lod.py)、[入力と実行手順](../examples/renderer-scenes/docs/viewer.md#material-lod-gallery) |
 | DDGI | 既知の放射輝度・距離の積分、Cycles 参照と動的変化、実デバイスでのフォールバック | [DDGI](references/ddgi/)、[実行条件](../docs/design/ddgi.md) |
 | ライトマップと拡散反射 | 別の積分法、外部ベイカー、対応する表面上の測定で偏りを検出する | [ライトマップ](references/lightmap/)、[倍精度の反射モデル](references/diffuse/) |
 

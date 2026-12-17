@@ -10,7 +10,9 @@ use sashiko_renderer_core::graph::GraphError;
 use std::{collections::HashMap, sync::Arc};
 
 mod lod;
+mod material_lod;
 pub use lod::{LodLayer, LodSelection, ScreenLod};
+pub use material_lod::{MaterialLod, MaterialLodMode};
 
 #[derive(Clone, Copy)]
 pub struct ModelPart {
@@ -191,7 +193,9 @@ impl ModelInstance {
     }
 }
 
-fn projected_size(bounds: Bounds, transform: Transform, camera: &CameraView) -> f64 {
+/// Longest projected side of the box, before viewport clipping. A box
+/// straddling the eye plane stays at full detail.
+pub fn projected_size(bounds: Bounds, transform: Transform, camera: &CameraView) -> f64 {
     let world = transform.columns();
     let clip = camera.camera.clip_from_world();
     let mut low = [f64::INFINITY; 2];

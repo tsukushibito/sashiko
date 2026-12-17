@@ -20,6 +20,26 @@ cargo sashiko --project $project profile run valley-visibility --assets "$run/ga
 プリセットの差を確認してください。一般の間接描画は同じ深度への Forward 合成を使います。
 森林の GPU 配置カードは専用の可視面記録と計算シェーダーで処理します。
 
+<a id="boulder-material"></a>
+### 岩の材質を距離で切り替える
+
+[岩の材質](../materials/boulder.material.json)はクック時に、岩肌の細かい法線を粗さにまとめる
+[自動 LOD](../../../docs/design/materials.md#material-lod)の誤差を調べます。
+判定を含む `boulder.rmat` はゲームのパッケージに入ります。配置した岩、地形に沿って生成する岩と遠くの稜線が
+同じ組を使います。投影した長辺が大きければ遠くにあっても近景版を保ちます。
+
+`--material-lod auto`（既定）、`full`、`distant` で自動選択、近景固定、遠景固定を切り替えます。
+メッシュの LOD とは独立です。次の例は材質だけを変えて比較します。
+
+```powershell
+foreach ($preset in "valley-visibility-full", "valley-visibility") {
+    cargo sashiko --project $project profile run $preset --assets "$run/game" --api d3d12 --mode frame --frames 480 --warmup 120 --memory --output "$taskRun/$preset-d3d12"
+}
+```
+
+`boulder_full_draws` と `boulder_distant_draws` はカメラと影の可視判定前の描画数です。
+遷移中は両方に数える場合があります。[実機での切り替え頻度と所要時間](../../../docs/verification/renderer.md#material-lod-measurements)
+
 <a id="world-drawing"></a>
 
 ### 「残響の谷」で植生の描画と区画転送を比べる

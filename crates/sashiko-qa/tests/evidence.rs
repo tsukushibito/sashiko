@@ -38,6 +38,7 @@ impl Fixture {
             shaders_sha256: "shader".into(),
             api: "test".into(),
             technique: None,
+            material_lod: None,
             machine: json!({}),
         };
         write_json(&temp.join("run.json"), &run).unwrap();

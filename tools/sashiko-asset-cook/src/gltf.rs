@@ -222,12 +222,21 @@ impl Source {
         Ok(hash.finalize().to_vec())
     }
 
-    pub(crate) fn material_inputs(&self, i: usize) -> Result<Vec<u8>> {
-        self.parts[i].material.inputs()
+    pub(crate) fn material_inputs(
+        &self,
+        i: usize,
+        images: &[sashiko_asset::BlobRef],
+    ) -> Result<Vec<u8>> {
+        self.parts[i].material.inputs(images)
     }
 
-    pub(crate) fn cook_material(&self, i: usize) -> Result<Vec<u8>> {
-        self.parts[i].material.cook()
+    pub(crate) fn cook_material(
+        &self,
+        i: usize,
+        output: &Path,
+        images: &[sashiko_asset::BlobRef],
+    ) -> Result<Vec<u8>> {
+        self.parts[i].material.cook(output, images)
     }
 
     pub(crate) fn images(&self, i: usize) -> &[(usize, ImageRecipe)] {
@@ -460,7 +469,7 @@ mod tests {
             }
         }
 
-        let material = MaterialBlob::decode(&source.cook_material(0)?)?;
+        let material = MaterialBlob::decode(&source.parts[0].material.blob.encode()?)?;
         let stock =
             sashiko_renderer::material::StandardProjection::new(material.template()).unwrap();
         assert_eq!(

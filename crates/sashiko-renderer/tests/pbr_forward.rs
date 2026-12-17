@@ -323,11 +323,11 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         .unwrap();
         let mut graph = pool.begin().unwrap();
         let (view, material, draw) = inputs(&recipe(), &mut graph);
-        let materials = [GraphMaterial::sampled(
-            material.factors(),
-            material.standard_maps().unwrap().0,
-            sashiko_renderer::material::MaterialSamplers::uniform(SamplerDescriptor::NearestClamp),
-        )];
+        let materials = [material
+            .with_samplers(sashiko_renderer::material::MaterialSamplers::uniform(
+                SamplerDescriptor::NearestClamp,
+            ))
+            .unwrap()];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let defaults = Defaults::Materials.upload(&mut graph).unwrap();
         let frame = || PbrDrawInput::new(&view, &materials, &draws, &[], &draws, defaults).unwrap();

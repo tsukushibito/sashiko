@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "op": "surface",
+      "material": {
+        "base_color": {
+          "texture": {
+            "image": "weave.png",
+            "uv": {
+              "set": 0,
+              "scale": [3, 3]
+            }
+          },
+          "factor": [0.43, 0.023, 0.05]
+        },
+        "roughness": 0.8,
+        "diffuse_model": "burley2012",
+        "detail_normal": {
+          "texture": {
+            "image": "warp.png",
+            "uv": {
+              "set": 1,
+              "scale": [5, 5]
+            }
+          },
+          "scale": 0.16
+        }
+      }
+    },
+    {
+      "op": "layer",
+      "base": 0,
+      "layer": {
+        "kind": "sheen",
+        "color": [0.56, 0.2, 0.14],
+        "roughness": 0.5
+      }
+    }
+  ],
+  "output": 1
+}

@@ -14,6 +14,7 @@ use sashiko_renderer::{
     },
     material::{AlphaMode, MaterialHandle, Materials, PbrParams},
     mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, SkinPoseId},
+    model::MaterialLod,
     passes::{
         output::{
             CameraDisplay, DisplayPrograms, ExposureMode, OutputFragment, OutputPrograms,
@@ -77,6 +78,7 @@ impl Piece {
 
 #[derive(Clone, Copy)]
 struct Placement {
+    material: MaterialLod,
     o: RenderObject,
     pos: Vec3,
     far: f32,
@@ -422,6 +424,7 @@ pub struct View {
     fx: Option<effects::Effects>,
     lib: Library,
     landscape: Vec<Placement>,
+    authored_lods: [Option<(Placed, MaterialLod)>; MAX_PLACEMENTS],
     water: Option<RenderObject>,
     instances: usize,
     cover: stream::Cover,
@@ -717,7 +720,7 @@ impl View {
         };
         let mut prepared = Vec::new();
         let (landscape, palette) =
-            landscape::generate(&mut lib, folder, layout, &plan, reconstruction.shadows)?;
+            landscape::generate(&mut lib, folder, layout, &plan, reconstruction)?;
         #[cfg(feature = "capture")]
         let trial = if trial {
             let mat = lib.paint("", [0.085, 0.11, 0.045], 0.)?;
@@ -793,6 +796,7 @@ impl View {
             fx,
             lib,
             landscape,
+            authored_lods: [None; MAX_PLACEMENTS],
             water,
             cover,
             palette,
@@ -995,11 +999,17 @@ impl View {
                 None,
             );
         }
-        for &item in g.world.layout().items() {
+        for (index, &item) in g.world.layout().items().iter().enumerate() {
             if !matches!(item.prop, Prop::Tree | Prop::Fir) && g.world.active(id(item.position())) {
                 #[cfg(feature = "visual-qa")]
                 let start = v.len();
-                self.palette.draw(g.world.layout(), item, v);
+                view.authored(
+                    g.world.layout(),
+                    item,
+                    &self.palette,
+                    &mut self.authored_lods[index],
+                    v,
+                );
                 #[cfg(feature = "visual-qa")]
                 view.tag(
                     v,
@@ -1039,10 +1049,10 @@ impl View {
             marker.casts_shadow = false;
             v.push(marker);
         }
-        for item in &self.landscape[25..] {
+        for item in &mut self.landscape[25..] {
             #[cfg(feature = "visual-qa")]
             let start = v.len();
-            view.append(item, v);
+            view.append(item, &self.palette, v);
             #[cfg(feature = "visual-qa")]
             view.tag(
                 v,
@@ -1100,7 +1110,18 @@ impl View {
     ) -> Result<()> {
         let sun = self.sunlight(menu);
         #[cfg(feature = "frame-profiling")]
-        sashiko::profiling::count("scene_objects", self.visible.len() as u64);
+        if sashiko_renderer::core::profiling::trace::is_recording() {
+            use sashiko::profiling::count;
+            count("scene_objects", self.visible.len() as u64);
+            let mut full = 0;
+            let mut distant = 0;
+            for o in &self.visible {
+                full += u64::from(o.material == self.palette.rock.mat);
+                distant += u64::from(Some(o.material) == self.palette.boulder.distant);
+            }
+            count("boulder_full_draws", full);
+            count("boulder_distant_draws", distant);
+        }
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
             .with_sun(sun)
             .with_bounds(self.bounds);

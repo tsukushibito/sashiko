@@ -35,6 +35,14 @@ QA の物体 ID と日照の出力面を持たないため選べません。指�
 `replay` でも明示的に変更するまで引き継ぎます。`compare` の `same_technique` は指定が
 同じかどうかを表します。実際の設定は `device.json` にあります。
 
+[岩の材質 LOD](../../examples/echoes-of-the-valley/docs/rendering.md#boulder-material)だけを変える場合は
+`--material-lod auto`、`full`、`distant` を使います。クックで採用していない版は有効になりません。
+この設定も `replay` に引き継がれます。比較結果が `same_material_lod: false` なら、
+画素が同じでも異なる条件を比較したため `REVIEW` になります。材質の遷移で描画が一つ増えると、
+後続の描画番号が変わります。`compare` の各フレームで `changed_object_pixels` を見ると、
+そのフレームの配置表から物体名を引いて、シーン上で見える物体が変わった画素だけを数えられます。
+背景との入れ替わりも含みます。配置表で解決できない番号があるときは `null` です。
+
 対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
 
 ```powershell

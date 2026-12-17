@@ -1,8 +1,8 @@
 //! Auxiliary raster passes share the projected opacity prefix of the frame's
 //! resolved arguments. No second texture import or material upload is needed.
 use super::*;
+use crate::material::RasterMaterialKey;
 use crate::material::{AlphaMode, ArgumentLayout, GraphMaterial, MaterialProjection};
-use sashiko_material::ShaderKey;
 use sashiko_renderer_core::{
     capacity::WorkingSet,
     graph::{Binding, BindingResource, Graph, RasterBindings, SampleCount},
@@ -12,7 +12,7 @@ use sashiko_renderer_core::{
 };
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CoveragePrograms(HashMap<ShaderKey, ManagedRasterProgram>);
+pub(crate) struct CoveragePrograms(HashMap<RasterMaterialKey, ManagedRasterProgram>);
 
 impl CoveragePrograms {
     /// Called only with the static shadow and object motion descriptors. Each
@@ -36,7 +36,7 @@ impl CoveragePrograms {
             if t.coverage().mode != AlphaMode::Blend {
                 let program =
                     assets.specialize(t, template, &stages, MaterialProjection::Coverage)?;
-                variants.insert(t.shader_key(), program);
+                variants.insert(RasterMaterialKey::from(t), program);
             }
         }
         Ok(Self(variants))
@@ -62,7 +62,7 @@ impl CoveragePrograms {
         self.0.values().max_by_key(|p| p.bindings().len())
     }
 
-    pub(crate) fn get(&self, key: ShaderKey) -> Result<&ManagedRasterProgram, GraphError> {
+    fn get(&self, key: RasterMaterialKey) -> Result<&ManagedRasterProgram, GraphError> {
         self.0
             .get(&key)
             .ok_or_else(|| GraphError::invalid_input("unprepared coverage projection"))

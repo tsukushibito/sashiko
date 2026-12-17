@@ -9,6 +9,7 @@ use sashiko_vegetation::{
 };
 
 const TRAIL: usize = 225;
+const RIDGE_PAIRS: usize = 88;
 const SITES: [Site; 6] = [CAMP, BLOOMS[0], BLOOMS[1], BLOOMS[2], ALTAR, BELLS[1]];
 const FLOWERS_PER_SITE: usize = 80;
 pub(super) const LANDMARKS: usize = 2 * TRAIL + SITES.len() * FLOWERS_PER_SITE;
@@ -22,8 +23,48 @@ pub(super) fn instances(peak: world::Population) -> Result<usize> {
         )
         .into());
     }
-    Ok(peak.prop_draws + LANDMARKS * 2)
+    // Each skyline ridge already has its primary draw in the static list.
+    // Reserve one more for its material transition.
+    Ok(peak.prop_draws + LANDMARKS * 2 + RIDGE_PAIRS * 2)
 }
+pub(super) struct BoulderMaterial {
+    pub distant: Option<MaterialHandle>,
+    pub bounds: Bounds,
+    pub mode: sashiko_renderer::model::MaterialLodMode,
+}
+
+/// Both meshes share the graph, including its cooked texture remap.
+/// This package ships only the built-in program family for landscape props.
+fn boulder_materials(
+    lib: &mut Library,
+    folder: &Path,
+) -> Result<(MaterialHandle, Option<MaterialHandle>)> {
+    use sashiko_renderer::material::StandardProjection;
+    let blob = sashiko::asset::MaterialBlob::decode(&std::fs::read(folder.join("boulder.rmat"))?)?;
+    let levels = blob.lods();
+    if levels
+        .templates()
+        .any(|t| StandardProjection::new(t).is_none())
+    {
+        return Err("boulder requires a generated shader outside the valley profile".into());
+    }
+    let mut images = Vec::with_capacity(levels.full().maps().len());
+    for binding in levels.full().maps() {
+        let name = binding
+            .texture
+            .image
+            .strip_suffix(".rgba")
+            .ok_or("expected .rgba map")?;
+        let image = lib
+            .maps
+            .images
+            .get(name)
+            .ok_or("boulder texture is not loaded")?;
+        images.push(image.snapshot().clone().into());
+    }
+    Ok(lib.materials.create_lods(levels, &images)?)
+}
+
 pub(super) struct Palette {
     pub(super) ridge: Piece,
     pub(super) soil: MaterialHandle,
@@ -31,11 +72,17 @@ pub(super) struct Palette {
     quiver: Prototype,
     forest: [Option<Prototype>; catalog::COUNT],
     pub(super) rock: Piece,
+    pub(super) boulder: BoulderMaterial,
     pub(super) bushes: [Piece; 3],
     pub(super) herbs: herbs::Set,
 }
 impl Palette {
     pub(super) fn prepare(&self, v: &mut Vec<RenderObject>) {
+        if let Some(distant) = self.boulder.distant {
+            for piece in [self.rock, self.ridge] {
+                v.push(RenderObject::new(piece.mesh, distant));
+            }
+        }
         for piece in self
             .quiver
             .levels
@@ -297,7 +344,7 @@ pub(super) fn generate(
     folder: &Path,
     layout: &Layout,
     plan: &WorldAssets<'_>,
-    options: super::super::shadows::ShadowOptions,
+    settings: &super::super::resolution::Settings,
 ) -> Result<(Vec<Placement>, Palette)> {
     let sand = if let Some(scene) = &layout.landscape {
         lib.terrain(scene, None)?
@@ -319,8 +366,19 @@ pub(super) fn generate(
         load("leaves", "bush")?,
         load("tips", "bush")?,
     ];
-    let ridge = load("ridge", "boulder")?;
-    let near_rock = load("boulder", "boulder")?;
+    let (stone_surface, distant) = boulder_materials(lib, folder)?;
+    let ridge = lib.shape(model(folder, "ridge")?, stone_surface)?;
+    let near_rock = lib.shape(model(folder, "boulder")?, stone_surface)?;
+    let a = lib.meshes.source_bounds(near_rock.mesh)?;
+    let b = lib.meshes.source_bounds(ridge.mesh)?;
+    let boulder = BoulderMaterial {
+        distant,
+        bounds: Bounds::new(
+            std::array::from_fn(|i| a.min()[i].min(b.min()[i])),
+            std::array::from_fn(|i| a.max()[i].max(b.max()[i])),
+        )?,
+        mode: settings.material_lod,
+    };
     let parts = [
         ("trunk", lib.paint("trunk", [1.; 3], 0.)?),
         ("crown", lib.paint("crown", [1.; 3], 0.)?),
@@ -329,11 +387,12 @@ pub(super) fn generate(
     let quiver = Prototype::load(lib, folder, "quiver", parts, |path, name, _| {
         quiver_model(path, name, center)
     })?;
-    let forest = plan.trees.load(lib, folder, options)?;
+    let forest = plan.trees.load(lib, folder, settings.shadows)?;
     let herbs = herbs::Set::understory(lib, folder, &plan.herbs)?;
     let mut world = Vec::new();
     let mut place = |piece: Piece, pos: Vec3, transform: Transform, far: f32| {
         world.push(Placement {
+            material: MaterialLod::default(),
             o: piece.object(transform),
             pos,
             far,
@@ -354,8 +413,8 @@ pub(super) fn generate(
             1200.,
         );
     }
-    for j in 0..88 {
-        let a = j as f32 * std::f32::consts::TAU / 88.;
+    for j in 0..RIDGE_PAIRS {
+        let a = j as f32 * std::f32::consts::TAU / RIDGE_PAIRS as f32;
         let r = (312. + 30. * random()) / a.cos().abs().max(a.sin().abs());
         let pos = Vec3::new(a.cos() * r, 0., a.sin() * r);
         let h = 35. + random() * 56.;
@@ -473,6 +532,7 @@ pub(super) fn generate(
             quiver,
             forest,
             rock: near_rock,
+            boulder,
             bushes,
             herbs,
         },

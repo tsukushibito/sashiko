@@ -26,6 +26,64 @@ foreach ($api in "vulkan", "d3d12") {
 一致する一覧に記載されたシェーダーを個別に照合します。実行時に環境変数を変更しても許可対象は変わりません。
 専用プログラムが不要なシーンでは、この手順を省略できます。
 
+<a id="material-lod-gallery"></a>
+## 六つの材質を比較する
+
+上段は打ち出した銅、塗装の剝げた金属、布、下段は水滴のある塗膜、地表、切り抜いた葉です。
+[六つの入力](../assets/materials/)と[生成手順](../pipeline/materials/prepare.py)から、
+各 API 用に同じシーンを作れます。Python の NumPy、Pillow と
+[固定版 DXC と検証ツール](../../../docs/development/shaders.md)を使います。
+
+```powershell
+$project = "examples/renderer-scenes"
+foreach ($api in "vulkan", "d3d12") {
+    cargo sashiko --project $project --json cook --target materials --profile $api --output "$taskRun/studio-$api"
+    Get-Content "$taskRun/studio-$api/material-report.json"
+}
+```
+
+`material-report.json` の `lod` を見ると、銅は無効、塗装は手動、布・地表・葉は自動で遠景版を採用し、
+水滴のある塗膜は誤差超過で元の材質を保ちます。`programs` は使う版の順に元の材質、遠景版です。
+[自動判定の条件](../../../docs/design/materials.md#material-lod)を参照してください。
+
+この例の `shader-profiles/materials.json` と上の入力について確認したプログラム一覧は
+各 API で 48 モジュールです。次のハッシュはこの組に限ります。一致しない場合は
+[照合手順](#material-inventory)に戻り、生成器、各ステージ、引数、バイナリを再確認します。
+配布物から読んだ値を自動でビルドに渡さないでください。
+
+```powershell
+$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "49e36d775a72f2c782cad0eb1e376d131e9cdb7d7ac7a429f149f19f884d3bd8"
+$env:SASHIKO_MATERIALS_D3D12_SHA256 = "1f765a837b7e7477431a0fc4fb56c54980bfbc6cf1a1beed54942f4ff07d9f09"
+cargo build --locked --release -p renderer-scenes --bin scene-viewer --features d3d12,memory-profiling
+$viewer = "target/release/scene-viewer.exe"
+& $viewer --api d3d12 --technique visibility-buffer --material-lod auto "$taskRun/studio-d3d12" materials --capture-1080p "$taskRun/materials.png"
+```
+
+視点は近景の `materials`、切り替えを観察する `transition`、遠景の `distant`。
+`--material-lod auto` が既定です。`full` で元の材質、`distant` で採用済みの遠景版を強制できます。
+同じ指定をウィンドウ表示や経路の計測にも使えます。
+
+### 同じ画素と負荷を比べる
+
+次のコマンドは[実機を排他利用](../../../docs/development/gpu-tests.md)して実行します。
+`--meter` は解像度と出力先の後ろに方式を指定します。`--lod-cycle` には正の 3 の倍数を指定します。
+
+```powershell
+& $viewer --api vulkan "$taskRun/studio-vulkan" transition --meter 1920 1080 "$taskRun/levels.rgba16f" visibility-buffer 90 --lod-cycle
+python verification/benchmarks/renderer/material_lod.py --viewer $viewer --vulkan "$taskRun/studio-vulkan" --d3d12 "$taskRun/studio-d3d12" --output "$taskRun/measured"
+```
+
+単体の計測では 6 枚の準備後、`full`、`distant`、`auto` を交互に実行します。
+最後の 3 枚をこの順で、ヘッダーなしの線形 RGBA16F で連結して保存します。
+通常の `--meter` では最後の 1 枚です。標準出力の JSON に各フレームの時間、
+描画数、配置数と、計測区間の資源操作、準備済みのパイプライン数を記録します。
+
+[一括比較](../../../verification/benchmarks/renderer/material_lod.py)では全 4 方式と 3 視点で
+同じ計測を繰り返し、`summary.json` にフレーム時間と画素差をまとめます。
+`--views transition --samples 9` で遷移だけを短く検査できます。開発検証版の
+ビルドでは `--features` に `development-validation` を追加します。
+[結果と制約](../../../docs/verification/renderer.md#material-lod-measurements)も参照してください。
+
 <a id="standard-daylight"></a>
 
 ## 標準ビューアーで Bistro と Sponza を歩く

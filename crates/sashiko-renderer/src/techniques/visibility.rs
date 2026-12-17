@@ -7,6 +7,7 @@ use super::{
     PbrConfig,
     batch::{Bindings, buffer_binding, image_binding, image_binding_placeholder, indexed},
 };
+use crate::material::RasterMaterialKey;
 use crate::{
     material::GraphMaterial,
     passes::pbr::{
@@ -30,7 +31,6 @@ use sashiko_renderer_core::{
 };
 use std::collections::HashMap;
 
-type Material = Option<ShaderKey>;
 type Chart = (BufferHandle, ImageView, Option<ImageView>, u32, bool);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,8 +50,8 @@ struct Group {
 }
 
 pub(super) struct Prepared {
-    ids: HashMap<(Material, bool), ManagedRasterProgram>,
-    shading: HashMap<(Material, Variant), ManagedProgram>,
+    ids: HashMap<(Option<RasterMaterialKey>, bool), ManagedRasterProgram>,
+    shading: HashMap<(Option<ShaderKey>, Variant), ManagedProgram>,
     classify: Classification,
     cover: Option<abi::Cover>,
     id_desc: ImageDesc,
@@ -310,7 +310,7 @@ impl Frame<'_> {
             };
             let program = state
                 .shading
-                .get(&(material.compiled().map(|c| c.key), variant))
+                .get(&(material.compiled().map(|c| c.key.shader), variant))
                 .ok_or_else(|| {
                     GraphError::invalid_input("missing visibility shading projection")
                 })?;

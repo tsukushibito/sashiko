@@ -32,6 +32,8 @@ pub enum SampleKind {
 pub struct MapBinding {
     pub texture: Texture,
     pub kind: SampleKind,
+    /// At least one use of this shared normal binding reads the blue channel.
+    pub needs_normal_z: bool,
     /// First of two affine rows, each three consecutive floats.
     pub transform: Option<usize>,
 }
@@ -140,6 +142,7 @@ pub struct CoverageProgram {
 #[derive(Debug)]
 struct Program {
     key: ShaderKey,
+    vertex_uv1: bool,
     coverage_key: ShaderKey,
     coverage: CoverageProgram,
     ops: Vec<Operation>,
@@ -151,7 +154,7 @@ struct Program {
 #[derive(Clone, Debug)]
 pub struct MaterialTemplate(Arc<Program>);
 impl MaterialTemplate {
-    pub(crate) fn lower(graph: &MaterialGraph) -> Result<Self> {
+    pub(crate) fn lower(graph: &MaterialGraph, keep_uv1: bool) -> Result<Self> {
         let mut b = Builder::default();
         let coverage = b.coverage(&graph.coverage)?;
         let mut ops = Vec::new();
@@ -182,6 +185,7 @@ impl MaterialTemplate {
         let visibility = serde_json::to_vec(&(1u32, coverage, &maps[..coverage.maps]))?;
         Ok(Self(Arc::new(Program {
             key: ShaderKey(Sha256::digest(bytes).into()),
+            vertex_uv1: keep_uv1 || b.maps.iter().any(|m| m.texture.uv.set == 1),
             coverage_key: ShaderKey(Sha256::digest(visibility).into()),
             ops,
             coverage,
@@ -239,6 +243,12 @@ impl MaterialTemplate {
     pub fn defaults(&self) -> &[f32] {
         &self.0.defaults
     }
+    /// The vertex stream must retain UV1 when any level needs it. Vertex
+    /// stride affects raster pipelines but is independent of shader identity.
+    pub fn requires_uv1_layout(&self) -> bool {
+        self.0.vertex_uv1
+    }
+    /// Whether this shader reads the second set of texture coordinates.
     pub fn uses_uv1(&self) -> bool {
         self.maps().iter().any(|m| m.texture.uv.set == 1)
     }

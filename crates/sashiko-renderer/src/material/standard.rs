@@ -18,7 +18,10 @@ impl StandardProjection {
         let [Operation::Surface(s)] = template.operations() else {
             return None;
         };
-        if !template.parameters().is_empty()
+        // Built-in programs use the 48-byte vertex layout. A distant
+        // graph may no longer read UV1 but must keep its source mesh.
+        if template.requires_uv1_layout()
+            || !template.parameters().is_empty()
             || template
                 .maps()
                 .iter()
@@ -130,6 +133,9 @@ impl PbrMaterial {
             ));
         }
         if let Some(mut stock) = StandardProjection::new(template) {
+            for (map, binding) in maps.iter().zip(template.maps()) {
+                map.check_binding(binding)?;
+            }
             let bind = |slot: Option<usize>| slot.map(|i| maps[i].clone());
             stock.params.textures = MaterialTextures {
                 base_color: bind(stock.slots.base_color),
@@ -149,6 +155,21 @@ impl PbrMaterial {
 mod tests {
     use super::*;
     use sashiko_material::{Material, MaterialGraph, Scalar, Scope, texture};
+    #[test]
+    fn missing_maps_keep_the_original_factor_and_virtual_texture_fields() {
+        let mut params = PbrParams::color([0.3, 0.1, 0.7, 0.5]);
+        params.factors.diffuse_model = sashiko_material::DiffuseModel::Eon;
+        params.factors.diffuse_roughness = Some(0.38);
+        params.factors.normal_encoding = sashiko_material::NormalEncoding::XyDirectX;
+        let mut expected = params.factors.encode().unwrap();
+        // This nibble is added at binding time, never by user uniform encoding.
+        assert_eq!(expected[60] & 0xf0, 0);
+        expected[60] |= 0xf0;
+        let PbrSource::Inline(actual) = PbrMaterial::new(params).unwrap().source else {
+            panic!()
+        };
+        assert_eq!(actual, expected);
+    }
     #[test]
     fn projection_preserves_packed_channels_and_rejects_loss() {
         let map = texture("orm");

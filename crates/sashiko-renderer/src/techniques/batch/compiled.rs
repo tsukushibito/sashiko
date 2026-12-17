@@ -1,12 +1,12 @@
 //! Projection selection and capacity for precompiled surface expressions.
 use super::*;
+use crate::material::RasterMaterialKey;
 use crate::{
     material::{AlphaMode, ArgumentLayout, MaterialProjection},
     passes::pbr::{self, TransformTechnique},
     pbr::{SceneLimits, instances::InstanceTier},
     techniques::PbrConfig,
 };
-use sashiko_material::ShaderKey;
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, WorkingSet},
     graph::{BufferDesc, SampleCount},
@@ -28,7 +28,7 @@ enum Pass {
         stage: u8,
     },
 }
-type Programs = HashMap<(ShaderKey, bool, Pass), ManagedRasterProgram>;
+type Programs = HashMap<(RasterMaterialKey, bool, Pass), ManagedRasterProgram>;
 
 #[derive(Clone, Default)]
 pub(in crate::techniques) struct CompiledPrograms(Option<Arc<Programs>>);
@@ -76,7 +76,7 @@ impl CompiledPrograms {
                             sample_count,
                         });
                     }
-                    programs.insert((t.shader_key(), model.is_some(), pass), program);
+                    programs.insert((RasterMaterialKey::from(t), model.is_some(), pass), program);
                     Ok::<_, GraphError>(())
                 };
                 if !transparent && (config.shadows.is_some() || limits.max_shadowed_rect_lights > 0)
@@ -254,7 +254,10 @@ impl CompiledPrograms {
             .cloned()
             .map(Some)
             .ok_or_else(|| {
-                GraphError::invalid_input(format!("unprepared material projection for {}", c.key))
+                GraphError::invalid_input(format!(
+                    "unprepared material projection for {}",
+                    c.key.shader
+                ))
             })
     }
 }

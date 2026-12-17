@@ -168,11 +168,7 @@ pub fn quick(c: &Config, path: &Path) -> Result<Value> {
         return Err("launching the desktop QA host requires Windows".into());
     }
     let host = Host::resolve(c)?;
-    let run = host.spec(
-        plan.scenario.clone(),
-        c.api.as_deref().unwrap_or("d3d12"),
-        c.technique.as_deref(),
-    )?;
+    let run = host.spec(plan.scenario.clone(), c, None)?;
     let root = output(c, &run.session, &host.assets)?;
     write_json(&root.join("run.json"), &run)?;
     let record = || -> Result<Value> {
