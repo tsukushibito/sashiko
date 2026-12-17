@@ -70,22 +70,22 @@ Windows 11 x64 の短編三人称アクションです。主人公は [Quaterniu
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
+Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../tools/sashiko-vegetation-studio/materials/)、[ゲーム用の音源](../../examples/echoes-of-the-valley/sound/banks/)を取得しておきます。以下の PowerShell の例では生成物をメインチェックアウトの課題別ディレクトリに置きます。
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-git lfs pull --include="tools/vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
-python -m pip install -r tools/echoes/requirements.txt
-python -B tools/echoes/prepare.py $run --run
+git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
+python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
+python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --run
 ```
 
-素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。[森林 LOD](../design/forest.md) の生成器第 7 版に更新するには、既存の素材にも `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。同じ処理で取り込み木にも遠景を作り、ワールドの配置から `<revision>.forest` を生成します。通常プレイ中に原型の生成処理は走りません。既存のセーブと配置原本はそのまま使えます。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/vegetation.md#vegetation)
+素材準備時に [樹形スタジオ](tooling.md#vegetation) の CLI がスギ・ケヤキ・アカマツの共有モデルを生成します。[森林 LOD](../design/forest.md) の生成器第 7 版に更新するには、既存の素材にも `python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only` を実行します。版が古い場合や必要なファイルが欠けている場合は樹木も再生成します。同じ版のまま樹種の設定や原画を編集した場合は、`--ui-only` を外して再生成してください。同じ処理で取り込み木にも遠景を作り、ワールドの配置から `<revision>.forest` を生成します。通常プレイ中に原型の生成処理は走りません。既存のセーブと配置原本はそのまま使えます。[樹木の選び方](../design/open-world-action.md#vegetation)・[実機比較](../verification/vegetation.md#vegetation)
 
 [温帯針葉樹林](../design/open-world-action.md#sugi-stand)は谷の西側にあります。ワールドレビューで X = −164 m、Z = 124 m 付近から X が小さく Z が大きくなる方向を向くと、手前のシダや若いスギと奥の成木を見比べられます。[撮影用の視点と配置結果](../verification/vegetation.md#sugi-stand)に同じ構図の座標を載せています。`prepare.py` は制作原本からワールドを再生成して出力先の起動版を切り替えます。以前のワールドを比較用に残す場合は出力先を分けてください。
 
 [素材表](../../examples/echoes-of-the-valley/sources.json)の URL から初回のみ取得し、SHA-256 が一致した原本を `source` に保存します。地形、草花、砂漠の樹木などには [Poly Haven の CC0 素材](https://polyhaven.com/collections/namaqualand)を使います。加工内容と書体の情報は[クレジット](../../examples/echoes-of-the-valley/CREDITS.txt)を参照してください。再作成時の `--offline` はキャッシュの不足・不一致をエラーにします。既存のデータに UI、シェーダー、演出と[制作原本](#world-review)の変更を反映するには `--ui-only` を指定します。
 
-準備したゲームは `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` で再起動できます。旧版の `traveller` ディレクトリが残っていても標準モデルを使います。古いデータに`mannequin.rgba` がない場合は `python -B tools/echoes/prepare.py $run --offline --ui-only` で追加します。
+準備したゲームは `cargo run --release --locked -p echoes-of-the-valley --features desktop -- --assets "$run/game"` で再起動できます。旧版の `traveller` ディレクトリが残っていても標準モデルを使います。古いデータに`mannequin.rgba` がない場合は `python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only` で追加します。
 
 #### モデルと動作を再生成する場合
 
@@ -106,17 +106,17 @@ python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/cha
 ```powershell
 python -m pip install bpy==4.2.0
 $fbx = "$HOME\Downloads\Erika Archer.fbx"  # 実際に取得した名前に変更
-python -B tools/echoes/prepare.py $run --ui-only --mixamo-fbx $fbx --run
+python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --ui-only --mixamo-fbx $fbx --run
 ```
 
 生成先は `$run/game/traveller` です。再起動時は `--assets "$run/game"` に `--local-traveller` を追加してください。標準の 51 動作と周期やイベントの異なる旧データを使うと起動時にエラーになります。上記の手順で再生成してください。[変換時の体格差の扱い](../design/animation.md)も参照してください。
 
-作曲用の録音はゲームの実行に不要です。新しい worktree で音源がポインターのままなら、`git lfs pull --include="examples/echoes-of-the-valley/sound/banks/*.zip" --exclude=""` で取得します。ローカルに取得済みなら `git lfs checkout "examples/echoes-of-the-valley/sound/banks/*.zip"` も使えます。既存のゲームへ反映するには `python -B tools/echoes/prepare.py $run --offline --ui-only` を実行します。[音楽制作室、楽譜、通し録音](tooling.md#audio-production)・[場面ごとの音の変化](../design/open-world-action.md#valley-audio)
+作曲用の録音はゲームの実行に不要です。新しい worktree で音源がポインターのままなら、`git lfs pull --include="examples/echoes-of-the-valley/sound/banks/*.zip" --exclude=""` で取得します。ローカルに取得済みなら `git lfs checkout "examples/echoes-of-the-valley/sound/banks/*.zip"` も使えます。既存のゲームへ反映するには `python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only` を実行します。[音楽制作室、楽譜、通し録音](tooling.md#audio-production)・[場面ごとの音の変化](../design/open-world-action.md#valley-audio)
 
 ### 配布用の ZIP を作る
 
 ```powershell
-python -B tools/echoes/package.py $run --with-editor
+python -B examples/echoes-of-the-valley/pipeline/package.py $run --with-editor
 ```
 
 このコマンドで素材の準備、release ビルド、依存ライブラリの表示とライセンスの収録、ZIP 内全ファイルの照合を行います。出力は `$run/windows` と `$run/echoes-of-the-valley-win64.zip` です。既存の成果物を保持するため同名の出力がある場合は新しいディレクトリを指定してください。パッケージ作成時の `--offline` には Cargo の依存クレートも必要です。ZIP は標準モデル、動作、パレットを含みます。取得した FBX とローカルの  `traveller` の生成物は個人の作業場所に保管し、ZIP や Git に含めないでください。
@@ -202,7 +202,7 @@ foreach ($light in "direct", "indirect", "shaded") {
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-python -B tools/echoes/prepare.py $run
+python -B examples/echoes-of-the-valley/pipeline/prepare.py $run
 cargo build --release --locked -p echoes-of-the-valley --features capture,editor
 foreach ($mode in "cpu","gpu","hiz","off") {
     ./target/release/echoes-of-the-valley.exe --assets "$run/game" --user "$run/player" --mute --tour --stride 2 --frames 360 --gpu-profile --world $mode
@@ -428,13 +428,13 @@ cargo run --locked --release -p echoes-of-the-valley --features editor -- --asse
 
 #### Windows で開く
 
-[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../../tools/echoes/install-review.ps1) から実行してください。
+[ソースから起動する](#ソースから起動する)と同じ環境で、作業するチェックアウトごとに出力先を分けます。初回と、バイオーム導入前の素材から更新するときは、Python で地表のアトラスと仮想ページを含めて準備します。この版の素材が準備済みなら [インストール](../../examples/echoes-of-the-valley/pipeline/install-review.ps1) から実行してください。
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-python -m pip install -r tools/echoes/requirements.txt
-python -B tools/echoes/prepare.py $run
-& ./tools/echoes/install-review.ps1 $run
+python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
+python -B examples/echoes-of-the-valley/pipeline/prepare.py $run
+& ./examples/echoes-of-the-valley/pipeline/install-review.ps1 $run
 & "$run/World-Review.cmd"
 ```
 
@@ -614,14 +614,14 @@ $p.preview
 
 ### Codex から入力を送り、同じ操作を再現する
 
-[QA クライアント](../../tools/inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
+[QA クライアント](../../examples/echoes-of-the-valley/inspect/valley.py)はタイトルから開始し、キーで移動、マウスで視点変更、アクションでジャンプ、ゲームパッドで回避した後、休息画面から音量を変えてプレイに戻ります。回避では `wait` を使い、動き始めた瞬間に停止してスナップショットを採ります。次の例は GPU、素材、実デバイスなしで動きます。出力先は実行ごとに新しい名前にします。
 
 ```powershell
 $qa = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
 $game = "./target/release/echoes-of-the-valley.exe"
 cargo build --locked --release -p echoes-of-the-valley --features qa
-python -B tools/inspect/valley.py $game "$qa/cpu"
-python -B tools/inspect/valley.py $game "$qa/cpu" --replay-only
+python -B examples/echoes-of-the-valley/inspect/valley.py $game "$qa/cpu"
+python -B examples/echoes-of-the-valley/inspect/valley.py $game "$qa/cpu" --replay-only
 ```
 
 初回は `tape.json` に入力、`checks.json` に 8 地点の状態を保存し、別プロセスで再生して全項目を比較します。`--replay-only` は保存済みの 2 ファイルを使い、比較だけを繰り返します。Linux では実行ファイル名の `.exe` を外してください。記録にはデバイスの操作、アクション、無操作の時間が含まれます。再生では初期状態、割り当て、感度を揃えます。下の通しプレイの `--record` はゲーム用に変換した操作と地形・配置を保存する別の形式です。 画面付きの記録に `--assets` を指定したときは、直後の CPU 再生も同じフォルダーから読み込みます。後で再生する場合は `--replay-only --assets <同じ版のフォルダー>` を使います。`Player` の `terrain_samples` と `placements` で起動中の編集点数と手置き数を確認できます。
@@ -630,17 +630,17 @@ Windows で画面も確認するには、[ソースから起動する](#ソー�
 
 ```powershell
 cargo build --locked --release -p echoes-of-the-valley --features qa,capture
-python -B tools/inspect/valley.py $game "$qa/d3d12" --assets "$run/game"
-python -B tools/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulkan
+python -B examples/echoes-of-the-valley/inspect/valley.py $game "$qa/d3d12" --assets "$run/game"
+python -B examples/echoes-of-the-valley/inspect/valley.py $game "$qa/vulkan" --assets "$run/game" --vulkan
 ```
 
 各出力先の `window` に専用のセーブと 4 枚の PNG を保存し、同じ入力をヘッドレスで照合します。画面の保存中は入力 tick を固定し、描画・転送と読み戻しを進めます。クライアントは `--qa-wait-scene` で現在の tick までに公開された周辺区画と共用モデルの準備を最長 120 秒待ちます。転送途中を調べたいときは直接起動し、この引数を省略します。
 
 映像による QA は `--qa-media` で実行します。次のコマンドは入力記録の tick 40 から 100 までを
-15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `tools/inspect/requirements.txt` にあります。
+15 fps で取り出します。48 kHz ステレオのゲーム音を含む MP4 を検査し、音声の長さ、最大値、実効値、クリップ数も表示します。無音を検証する場合は `--mute` を追加します。Python の依存は `examples/echoes-of-the-valley/inspect/requirements.txt` にあります。
 
 ```powershell
-python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/tape.json" --start 40 --ticks 60
+python -B examples/echoes-of-the-valley/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/tape.json" --start 40 --ticks 60
 ```
 
 通常はゲームの個人データ、フレーム、MP4 のいずれもディスクに保存しません。
@@ -652,13 +652,13 @@ python -B tools/inspect/media.py $game --assets "$run/game" --tape "$qa/d3d12/ta
 
 #### 画面と音から次の操作を選ぶ
 
-Python 3.11 と `python -m pip install -r tools/inspect/requirements.txt` を使います。
+Python 3.11 と `python -m pip install -r examples/echoes-of-the-valley/inspect/requirements.txt` を使います。
 ゲームとアセットは上の手順と同じです。次の例は専用の Inspector を起動して、1 行ごとに判断を受け取ります。
 
 ```powershell
-python -B -u tools/inspect/play.py $game --assets "$run/game" --view frames --goal "共鳴で道を調べる"
+python -B -u examples/echoes-of-the-valley/inspect/play.py $game --assets "$run/game" --view frames --goal "共鳴で道を調べる"
 # 状態を読む自動検証は別セッションで実行
-python -B tools/inspect/play.py $game --assets "$run/game" --qa --auto
+python -B examples/echoes-of-the-valley/inspect/play.py $game --assets "$run/game" --qa --auto
 ```
 
 起動時は描画とシーンの準備を待ちます。画面付きの初回 `hello` は最大 180 秒、以後は 1 応答あたり最大 60 秒です。
@@ -762,10 +762,10 @@ $game = "target/release/echoes-of-the-valley.exe"
 & $game --assets "$run/game" --user "$run/profile" --small --stream-stress --stream-tight --frames 760 --check-camp --stream-report "$run/tight.json"
 ```
 
-Windows で `psutil` と `pywin32` が使える場合、[計測スクリプト](../../tools/echoes/measure.py)で同じプロセスのプライベートバイト、ワーキングセット、専用 GPU メモリも約 250 ms ごとに採取できます。出力先には新しいディレクトリ名を指定します。計測専用のセーブでゲーム内音量を 0 にし、環境音の再生と解放は実行します。配布用の `desktop` ビルドを測るときはスクリプトの `--capture` を外してください。
+Windows で `psutil` と `pywin32` が使える場合、[計測スクリプト](../../examples/echoes-of-the-valley/pipeline/measure.py)で同じプロセスのプライベートバイト、ワーキングセット、専用 GPU メモリも約 250 ms ごとに採取できます。出力先には新しいディレクトリ名を指定します。計測専用のセーブでゲーム内音量を 0 にし、環境音の再生と解放は実行します。配布用の `desktop` ビルドを測るときはスクリプトの `--capture` を外してください。
 
 ```powershell
-python -B tools/echoes/measure.py --capture $game "$run/game" "$run/west-vulkan" --tour --vulkan --stride 16
+python -B examples/echoes-of-the-valley/pipeline/measure.py --capture $game "$run/game" "$run/west-vulkan" --tour --vulkan --stride 16
 ```
 
 `game.log` はゲームの出力、`memory.json` はプロセス全体の観測値、`stream.json` は `--capture` を指定したときの予約と配信の記録です。[両 API の比較結果](../verification/world.md#stream-memory)も参照してください。
@@ -782,7 +782,7 @@ cargo test --locked --release -p echoes-of-the-valley --features desktop,memory-
 
 [animation-lab](../../examples/animation-lab/src/main.rs) は [変換済みの素材](../../examples/characters/CREDITS.txt) を使います。比較だけなら Python や原本の取得は不要です。最初のコマンドは画面を開かずに全動作の接地、目標との距離、障害物での停止を調べます。下の三つは Windows の実機用です。既定の D3D12 から Vulkan に切り替えるときは引数に `--vulkan` を加えます。
 
-Windows 版の ZIP は `python -B tools/package_animation_lab.py "$run/lab"` で作成できます。`$run` は下の撮影例の課題別ディレクトリです。ビルド済みの依存クレートを使う場合は `--offline` を指定できます。配布用の `animation-lab-win64.zip` は 4 体の表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` フォルダーから読み込みます。
+Windows 版の ZIP は `python -B examples/animation-lab/package.py "$run/lab"` で作成できます。`$run` は下の撮影例の課題別ディレクトリです。ビルド済みの依存クレートを使う場合は `--offline` を指定できます。配布用の `animation-lab-win64.zip` は 4 体の表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` フォルダーから読み込みます。
 
 ```powershell
 cargo run --locked --release -p animation-lab -- --check
@@ -840,7 +840,7 @@ cargo bench --locked -p animation-lab --features memory-profiling --bench librar
 
 「残響の谷」のデスクトップ版は標準で VFX を表示します。歩くと砂埃と足跡が残り、回避中は残光が伸びます。紋章の近くで共鳴すると光が広がり、取得すると HUD にも光が走ります。同じ入力で比較するには起動時に `--no-vfx` を付けます。従来の共鳴範囲と操作案内はどちらでも表示します。
 
-色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../../examples/echoes-of-the-valley/vfx.json)に保存してください。古い素材を使っている場合は `python -B tools/echoes/prepare.py $run --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../../tools/echoes/prepare.py)が手続き的に生成します。
+色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../../examples/echoes-of-the-valley/vfx.json)に保存してください。古い素材を使っている場合は `python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../../examples/echoes-of-the-valley/pipeline/prepare.py)が手続き的に生成します。
 
 [検証シーン](../../examples/renderer-scenes/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
 
@@ -1001,14 +1001,14 @@ git -C "$out/khronos" checkout 4995a638c96dbc94376d3d6164e70fee3ac7f7a2
 cargo build --locked --release -p sashiko-asset-cook --features bake-vulkan
 cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
 $cook = "target/release/sashiko-asset-cook.exe"
-python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --cook $cook
-python -B tools/renderer-scenes/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
+python -B examples/renderer-scenes/pipeline/prepare_standard.py bistro "$out/bistro" --cook $cook
+python -B examples/renderer-scenes/pipeline/prepare_standard.py sponza "$out/sponza" --sponza-source "$out/khronos/Models/Sponza/glTF" --cook $cook --backend d3d12 --backend vulkan
 ```
 
 ベイク前のクックだけを反復・計測するには次のコマンドを使う。[Bistro の初回・照明変更時の所要時間と圧縮画質](../verification/assets.md#bistro-scene-cook)
 
 ```powershell
-python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene-only --cook $cook --timings "$out/bistro/timings.json"
+python -B examples/renderer-scenes/pipeline/prepare_standard.py bistro "$out/bistro" --scene-only --cook $cook --timings "$out/bistro/timings.json"
 ```
 
 次回も同じ出力先を使うと、`scene-cache/` からメッシュ・材質・画像を再利用する。`--cache DIR` で別の保存先を指定できる。配布するのは `scene/`。プロジェクト起動では clone の共有変換ストアを使うので、照明を変更して別の作業ツリーでシーンを組み直す際にも利用できる。
@@ -1023,7 +1023,7 @@ python -B tools/renderer-scenes/prepare_standard.py bistro "$out/bistro" --scene
 
 太陽に正対した面の照度は両シーンとも **100,000 lx**。晴天モデルは Hošek–Wilkie 1.4a、大気混濁度 3、地表反射率 0.2。元の太陽方向を保つため、Sponza の太陽高度は約 69°、Bistro は約 29° になる。円盤の分光放射輝度を CIE 1931 の等色関数で積分し、直射が指定照度になるよう太陽と空の両方に同じ校正倍率を掛ける。下半球は太陽と空に照らされた水平な拡散地面として扱う。背景にだけ太陽円盤を入れ、照明・反射の環境マップには円盤周辺の明るい空を残す。アセットには半精度の格納倍率を記録し、描画・ベイク時に物理単位へ戻す。
 
-通常のクックには同梱のモデル係数を使う。再生成する場合は pbrt-v4 の `20e41fd83789f12550e2c31b2047898c9e20e46c` をチェックアウトし、Clang と NumPy が使える環境で `python tools/renderer-scenes/fit_daylight.py PBRT_CHECKOUT` を実行する。クック後に `python tools/renderer-scenes/verify_daylight.py sponza PACKAGE`（または `bistro`）で背景円盤の直射法線照度と照明マップの水平面天空照度を再測定できる。[モデルの原典](https://cgg.mff.cuni.cz/projects/SkylightModelling/)・[モデルのライセンス](../../tools/renderer-scenes/daylight-LICENSE.txt)
+通常のクックには同梱のモデル係数を使う。再生成する場合は pbrt-v4 の `20e41fd83789f12550e2c31b2047898c9e20e46c` をチェックアウトし、Clang と NumPy が使える環境で `python examples/renderer-scenes/pipeline/fit_daylight.py PBRT_CHECKOUT` を実行する。クック後に `python examples/renderer-scenes/pipeline/verify_daylight.py sponza PACKAGE`（または `bistro`）で背景円盤の直射法線照度と照明マップの水平面天空照度を再測定できる。[モデルの原典](https://cgg.mff.cuni.cz/projects/SkylightModelling/)・[モデルのライセンス](../../examples/renderer-scenes/pipeline/daylight-LICENSE.txt)
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
@@ -1067,7 +1067,7 @@ Windows 11 x64 と D3D12 対応 GPU で、ローカル配布の `Start-Namaquala
 配布担当者は本節の手順で構築した歩行シーンと製品構成のビューアから、次のコマンドでローカル配布用の新規フォルダを生成できる。
 
 ```powershell
-python -B tools/namaqualand/package_windows.py "$vsm" target/release/scene-viewer.exe namaqualand-v1 "build/tasks/sashiko-ief4.11/Namaqualand-v1"
+python -B examples/renderer-scenes/pipeline/namaqualand/package_windows.py "$vsm" target/release/scene-viewer.exe namaqualand-v1 "build/tasks/sashiko-ief4.11/Namaqualand-v1"
 ```
 
 ### アプリに組み込む
@@ -1075,7 +1075,7 @@ python -B tools/namaqualand/package_windows.py "$vsm" target/release/scene-viewe
 メッシュと画像を段階的に読む開発用シーンは、固定常駐の歩行パッケージから新しい出力先へ生成する。既定では最低詳細の画像は最長辺512 px、原型の追加予算は768 MiB・40件、転送予算は1回32 MiB。動作の比較には両パッケージに同じカメラ経路を渡す。ストリーミング版への変換と Windows 用 ZIP の作成は、元の `display.json` と、AgX を選んだ場合の `agx-base.rgba16f` を引き継ぐ。
 
 ```powershell
-python -B tools/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10/stream --route examples/renderer-scenes/assets/namaqualand/walk.json
+python -B examples/renderer-scenes/pipeline/namaqualand/prepare_stream.py "$vsm" build/tasks/sashiko-ief4.10/stream --route examples/renderer-scenes/assets/namaqualand/walk.json
 target/release/scene-viewer.exe --api d3d12 build/tasks/sashiko-ief4.10/stream rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
@@ -1122,8 +1122,8 @@ npm install --prefix .tools/namaqualand-meshopt meshoptimizer@0.23.0
 共有する形状と配置を取り出し、テクスチャ・空・環境照明・LOD を含むパッケージを生成する。地表の散布は Blender 座標の X が −5～6 m、Y が −15～0 m の範囲で全配置を使い、外側の 14 m では元の配置を決定的に間引く。地形と遠景の樹木は区画の外にも残す。色・法線・粗さ・抜きマスクを変換し、テクスチャの長辺は植生で 1,024、地形等で 2,048 texel に制限する。地面の多層シェーダーは単層のタイル材質に近似する。背景と環境光には同梱の Rogland Sunset 8K HDR を使う。背景には元の全天球を4096×4096の等面積 RGBA16F（128 MiB）に再投影して線形補間し、記録時の倍率を描画時に戻す。照明用には太陽中心から半径0.32°の円内を周囲の空で補い、取り出したRGB放射輝度を各画素の立体角で積分して指向光の方向・色・照度を求める。両エンジンが使う値とマップの倍率は `solar.json` に保存する。
 
 ```powershell
-& $python tools/namaqualand/export.py "$source/Namaqualand.blend" "$task/gltf"
-& $python tools/namaqualand/prepare.py $task "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
+& $python examples/renderer-scenes/pipeline/namaqualand/export.py "$source/Namaqualand.blend" "$task/gltf"
+& $python examples/renderer-scenes/pipeline/namaqualand/prepare.py $task "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
 cargo build --locked --release -p sashiko-asset-cook -p renderer-scenes --features sashiko-asset-cook/bake-vulkan,renderer-scenes/scene-viewer --bin sashiko-asset-cook --bin scene-viewer
 $cook = "target/release/sashiko-asset-cook.exe"
 & $cook scene "$task/gltf/section.gltf" "$task/scene-only.json" "$task/package"
@@ -1140,11 +1140,11 @@ R で30秒の固定経路と自由移動を切り替える。Home で初期視�
 
 ```powershell
 $viewer = "target/release/scene-viewer.exe"
-& $python tools/namaqualand/measure.py $viewer $task --mode still
-& $python tools/namaqualand/measure.py $viewer $task --mode timing
-& $python tools/namaqualand/measure.py $viewer $task --mode profile
-& $python tools/namaqualand/measure.py $viewer $task --mode movie
-& $python tools/namaqualand/compare.py "$task/evidence"
+& $python examples/renderer-scenes/pipeline/namaqualand/measure.py $viewer $task --mode still
+& $python examples/renderer-scenes/pipeline/namaqualand/measure.py $viewer $task --mode timing
+& $python examples/renderer-scenes/pipeline/namaqualand/measure.py $viewer $task --mode profile
+& $python examples/renderer-scenes/pipeline/namaqualand/measure.py $viewer $task --mode movie
+& $python examples/renderer-scenes/pipeline/namaqualand/compare.py "$task/evidence"
 ```
 
 NVIDIA GPU を使い、計測中はほかの GPU 作業を止める。各モードで VSync 無効・1920×1080 のウィンドウを開き、1周ウォームアップした後に3周測る。`profile` は別走行で GPU タイムスタンプを有効にする。動画は同じ時刻を 24 fps で記録する。対話表示のフレーム時間は `timing` に保存する。`package` は再生用で、`gltf` と `*.rgb8` は変換・比較用の中間データ。結果を保存した後は元の ZIP とレシピから再生成できる。[実機検証と成果物](../verification/scenes.md#namaqualand)
@@ -1186,16 +1186,16 @@ $ref = "build/tasks/sashiko-ya35.7"
 git lfs pull --include="docs/verification/lighting/shadows/namaqualand-near-csm-evidence.zip"
 # 保存済み影ベンチマークの画像ハッシュを再現するため、当時の空と設定を使う。
 $archive = "$task/shadow-reference-tools.zip"
-git archive --format=zip "--output=$archive" 5ef3142b -- tools/namaqualand assets/namaqualand
+git archive --format=zip "--output=$archive" 5ef3142b -- examples/renderer-scenes/pipeline/namaqualand assets/namaqualand
 Expand-Archive $archive "$task/shadow-reference-tools" -Force
 $historical = "$task/shadow-reference-source"
 New-Item -ItemType Directory -Force $historical | Out-Null
 Copy-Item "$task/gltf" $historical -Recurse -Force
-& $python "$task/shadow-reference-tools/tools/namaqualand/prepare.py" $historical "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
+& $python "$task/shadow-reference-tools/examples/renderer-scenes/pipeline/namaqualand/prepare.py" $historical "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
 '{"default":"rgba8"}' | Set-Content -Encoding ascii "$task/reference-textures.json"
 target/release/sashiko-asset-cook.exe scene "$historical/gltf/section.gltf" "$historical/recipe.json" "$task/reference-package" --texture-policy "$task/reference-textures.json"
-python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-walk"
-python tools/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-stills" --mode scene
+python examples/renderer-scenes/pipeline/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-walk"
+python examples/renderer-scenes/pipeline/namaqualand/restore_near_csm.py "$task/reference-package" "$ref/restored-stills" --mode scene
 cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12 --bin scene-viewer
 target/release/scene-viewer.exe --api vulkan "$ref/restored-walk" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "$ref/flowers-4k.png"
@@ -1208,8 +1208,8 @@ target/release/scene-viewer.exe --api d3d12 "$ref/restored-stills" b --capture "
 ```powershell
 $vsm = "build/tasks/sashiko-ya35.8/restored-walk"
 git lfs pull --include="docs/verification/lighting/shadows/namaqualand-vsm-evidence.zip"
-python tools/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive docs/verification/lighting/shadows/namaqualand-vsm-evidence.zip
-python tools/namaqualand/partition_shadows.py "$vsm" --primitive 53 --cell-size 4 --shadow-lods 65 38 64 48 --lod-bias 1
+python examples/renderer-scenes/pipeline/namaqualand/restore_near_csm.py "$ref/restored-walk" "$vsm" --archive docs/verification/lighting/shadows/namaqualand-vsm-evidence.zip
+python examples/renderer-scenes/pipeline/namaqualand/partition_shadows.py "$vsm" --primitive 53 --cell-size 4 --shadow-lods 65 38 64 48 --lod-bias 1
 target/release/scene-viewer.exe --api vulkan "$vsm" rock --walk-route examples/renderer-scenes/assets/namaqualand/walk.json
 ```
 
@@ -1221,7 +1221,7 @@ target/release/scene-viewer.exe --api vulkan "$vsm" rock --walk-route examples/r
 
 ```powershell
 $project = (Resolve-Path "build/tasks/sashiko-ya35/NamaqualandReference/NamaqualandReference.uproject").Path
-$script = (Resolve-Path "tools/namaqualand/prepare_ue_sky_reference.py").Path
+$script = (Resolve-Path "examples/renderer-scenes/pipeline/namaqualand/prepare_ue_sky_reference.py").Path
 & "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
 ```
 
@@ -1229,7 +1229,7 @@ $script = (Resolve-Path "tools/namaqualand/prepare_ue_sky_reference.py").Path
 
 ```powershell
 $env:SASHIKO_NAMAQUALAND_SOLAR = (Resolve-Path "$task/solar.json").Path
-$script = (Resolve-Path "tools/namaqualand/apply_ue_solar.py").Path
+$script = (Resolve-Path "examples/renderer-scenes/pipeline/namaqualand/apply_ue_solar.py").Path
 & "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
 ```
 
@@ -1242,10 +1242,10 @@ $script = (Resolve-Path "tools/namaqualand/apply_ue_solar.py").Path
 植物や照明を同じ視点で見比べるときは、上記の空を設定したレベルから、岩・崖・地面の19メッシュを元の詳細度で描く比較用レベルを作る。静止画には `/Game/ContactGeometry/AnchorsExact`、歩行には `/Game/ContactGeometry/WalkExact` を使う。UEでは比較用に複製したStatic MeshとFoliage Typeに元の配置を引き継ぐ。Sashikoでは同じ対象だけ簡略メッシュへの切り替えを外す。
 
 ```powershell
-$script = (Resolve-Path "tools/namaqualand/prepare_ue_contact_reference.py").Path
+$script = (Resolve-Path "examples/renderer-scenes/pipeline/namaqualand/prepare_ue_contact_reference.py").Path
 & "C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project -run=pythonscript "-script=$script" -AllowCommandletRendering -dx12 -RenderOffscreen -unattended -nop4
 $aligned = "build/tasks/sashiko-bgq3/aligned-sashiko"
-python tools/namaqualand/prepare_contact_reference.py build/tasks/sashiko-ya35.12/reduced-walk-vsm build/tasks/sashiko-ya35.5/source/WalkMeshes.gltf $aligned
+python examples/renderer-scenes/pipeline/namaqualand/prepare_contact_reference.py build/tasks/sashiko-ya35.12/reduced-walk-vsm build/tasks/sashiko-ya35.5/source/WalkMeshes.gltf $aligned
 target/release/scene-viewer.exe --api vulkan $aligned rock
 ```
 
@@ -1378,7 +1378,7 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 Windows x64、Git、Rust、Python 3.11 と Tk、ネイティブ GPU を使う。NVIDIA 版の再ビルドには Visual Studio 2022 の C++ ツールセット v143 と Windows SDK 10、D3D11 が必要。Vulkan の検証には SDK の検証レイヤー、D3D12 の検証には Windows のグラフィックスツールも用意する。
 
-[FaceWorks の利用条件](https://github.com/NVIDIAGameWorks/FaceWorks/blob/1624b67e26b984d393f053fbf2761e5c6207b44e/license.txt)を確認する。準備スクリプトは [NVIDIA FaceWorks](https://github.com/NVIDIAGameWorks/FaceWorks/tree/1624b67e26b984d393f053fbf2761e5c6207b44e) と DXUT の固定リビジョンを各自の環境で取得する。[原本のハッシュ](../../tools/renderer-scenes/faceworks/assets.json)を照合し、`sashiko-asset-cook` のプロジェクトとして変換する。原本、変換したモデル、NVIDIA のライブラリ、撮影画像は Git・配布用シェーダー・CI に含めない。
+[FaceWorks の利用条件](https://github.com/NVIDIAGameWorks/FaceWorks/blob/1624b67e26b984d393f053fbf2761e5c6207b44e/license.txt)を確認する。準備スクリプトは [NVIDIA FaceWorks](https://github.com/NVIDIAGameWorks/FaceWorks/tree/1624b67e26b984d393f053fbf2761e5c6207b44e) と DXUT の固定リビジョンを各自の環境で取得する。[原本のハッシュ](../../examples/renderer-scenes/pipeline/faceworks/assets.json)を照合し、`sashiko-asset-cook` のプロジェクトとして変換する。原本、変換したモデル、NVIDIA のライブラリ、撮影画像は Git・配布用シェーダー・CI に含めない。
 
 Infinite, 3D Head Scan by Lee Perry-Smith（[原配布のクレジット](https://github.com/NVIDIAGameWorks/FaceWorks/blob/1624b67e26b984d393f053fbf2761e5c6207b44e/samples/media/LPSHead/Infinite-Scan_License.txt)、[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）。Morgan McGuire と Guedis Cardenas による配布版を FaceWorks 経由で取得し、単位・UV の変換、曲率と材質マップの生成、再描画を行う。
 
@@ -1387,7 +1387,7 @@ Infinite, 3D Head Scan by Lee Perry-Smith（[原配布のクレジット](https:
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
 $work = Join-Path $main "task-runs/sashiko-xxxxx"
-$tools = "tools/renderer-scenes/faceworks"
+$tools = "examples/renderer-scenes/pipeline/faceworks"
 $buildDir = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
 $lab = Join-Path $buildDir "release/character-rendering-lab.exe"
 $cook = Join-Path $buildDir "release/sashiko-asset-cook.exe"
@@ -1425,7 +1425,7 @@ $shot = Get-ChildItem "$work/captures/studio-*.json" | Sort-Object LastWriteTime
 
 ### 48 条件の撮影と比較
 
-[固定条件](../../tools/renderer-scenes/faceworks/shots.py)は両モデルの正面、斜め、横顔、耳、会話距離と、Ira の正面・斜めの眼球接写。各構図で主光、側光、逆光、環境光のみを撮る。`--width` の既定値は 1920、アスペクト比は 16 対 9。数値比較には既定解像度を使う。
+[固定条件](../../examples/renderer-scenes/pipeline/faceworks/shots.py)は両モデルの正面、斜め、横顔、耳、会話距離と、Ira の正面・斜めの眼球接写。各構図で主光、側光、逆光、環境光のみを撮る。`--width` の既定値は 1920、アスペクト比は 16 対 9。数値比較には既定解像度を使う。
 
 ```powershell
 foreach ($variant in "pbr","skin","extended") {

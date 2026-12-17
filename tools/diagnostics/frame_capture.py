@@ -94,7 +94,7 @@ def forest_hash(assets):
 
 def capture_inputs(assets, preset):
     if not (assets / "package.json").is_file():
-        raise ValueError("Missing game/package.json. Run tools/echoes/prepare.py first")
+        raise ValueError("Missing game/package.json. Run examples/echoes-of-the-valley/pipeline/prepare.py first")
     trial = None
     if preset == "forest-flight":
         trial = forest_hash(assets)

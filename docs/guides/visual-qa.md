@@ -4,7 +4,7 @@
 
 ## 準備
 
-実機での収録は Windows の D3D12 または Vulkan を使います。リポジトリのルートで [谷の素材](examples.md#echoes-of-the-valley)と [課題の出力先](development.md#task-outputs)を用意してください。素材を新しく作るときは `python -B tools/echoes/prepare.py $taskRun` を実行します。以下は PowerShell 7 で `$taskRun/game` にゲーム用データがある場合です。
+実機での収録は Windows の D3D12 または Vulkan を使います。リポジトリのルートで [谷の素材](examples.md#echoes-of-the-valley)と [課題の出力先](development.md#task-outputs)を用意してください。素材を新しく作るときは `python -B examples/echoes-of-the-valley/pipeline/prepare.py $taskRun` を実行します。以下は PowerShell 7 で `$taskRun/game` にゲーム用データがある場合です。
 
 ```powershell
 cargo build --locked --release -p sashiko-qa-cli -p echoes-of-the-valley --features echoes-of-the-valley/visual-qa
@@ -32,7 +32,7 @@ $env:SASHIKO_QA_ISSUE = Split-Path -Leaf $taskRun
 対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
 
 ```powershell
-$scan = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+$scan = & ./xtask/verify/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
     & $qa quick --api d3d12
 } | ConvertFrom-Json
 $scan | Select-Object verdict,checked,failures,reviews
@@ -52,13 +52,13 @@ $scan.quick.views | ForEach-Object { Join-Path $scan.run $_.image }
 
 ```powershell
 $n = $scan.quick.lod_peak.frame
-$before = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+$before = & ./xtask/verify/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
     & $qa replay $scan.run --from $n --frames 1 --extent 1920,1080
 } | ConvertFrom-Json
 & $qa objects $before.run --frame $n --prefix forest/ --limit 3
 
 # ここで変更を行い、必要に応じてビルドと素材を更新する
-$after = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+$after = & ./xtask/verify/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
     & $qa replay $before.run --from $n --frames 1
 } | ConvertFrom-Json
 & $qa compare $before.run $after.run
@@ -71,7 +71,7 @@ $after = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work 
 最初は [短い TOML](../../examples/echoes-of-the-valley/qa/step.toml) で、カメラを切り替えた直後に前の視点の履歴が残っていないかを確認できます。640×360 で 10 枚を検査し、カットと復帰の前後を含む 7 枚を指定しています。保存枠は 1 GiB です。
 
 ```powershell
-$sample = & ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+$sample = & ./xtask/verify/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
     & $qa run --scenario examples/echoes-of-the-valley/qa/step.toml --api vulkan
 } | ConvertFrom-Json
 $sample | Select-Object verdict,checked,saved_count,missing_count

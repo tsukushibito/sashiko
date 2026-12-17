@@ -48,7 +48,7 @@ Vulkan/D3D12の実行・比較・計測の確認範囲は[現行検証](../../..
 git config --local core.hooksPath .beads/hooks
 git lfs install --local --skip-repo
 git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/**/bistro-*-preview.png" --exclude=""
-python -B tools/bistro/verify_lfs_assets.py
+python -B examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py
 ```
 
 `git lfs install --force`で共用hookを置換しない。

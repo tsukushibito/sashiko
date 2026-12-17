@@ -35,7 +35,7 @@ impl Bank<'_> {
         let file = self.folder.join(format!("{name}.json"));
         let index: Asset = serde_json::from_slice(
             &fs::read(&file)
-                .map_err(|e| format!("{}: {e} (run tools/echoes/prepare.py)", file.display()))?,
+                .map_err(|e| format!("{}: {e} (run examples/echoes-of-the-valley/pipeline/prepare.py)", file.display()))?,
         )?;
         let valid = match length {
             Some(n) => index.frames == n && index.region == Some([0, n]),

@@ -170,7 +170,7 @@ Vulkan の等速時は前回の変更前の記録が p95 17.69 ms、今回の同
 - `sashiko`、`sashiko-renderer`、`echoes-of-the-valley` の最適化ビルドで CPU 試験 209 件、既定機能なしで 177 件が成功した。両設定は重複する。先読みの優先順、キャンセル中や退役待ちの予算、容量不足時だけの再試行を含む。Clippy、整形、管理対象 ABI、パイプラインのマニフェスト、WGSL 199 件と wasm32 の release ビルド検査も成功した。ブラウザーでの植生描画は未確認。
 - D3D12 と Vulkan で広域描画と透明合成の実機試験 4 件を開発検証あり・なしの両方で実行した。開発検証ありのサンプルでは `--tour --stride 2 --frames 200 --world hiz --check-resize --shot ... --at 148` で 2 回のリサイズと撮影、`--small --frames 240 --editor --sculpt-preview` で地形造形のプレビューを確認した。検証の警告・エラーは 0 件。実機試験全体の再実行はしていない。
 - リサイズ後の 1280×720、148 枚目を前回の `sashiko-h0nu.6.1` の同じ API の画像と比較。RGB 各成分の平均絶対差（0〜255）は D3D12 で 0.023、Vulkan で 0.024、最大は両方とも 9 だった。連続した動きのちらつきはこの比較では判定できない。
-- エディター同梱 Windows 版の ZIP は 69,438,250 B。マニフェストの 676 ファイルの SHA-256 を照合し、両 API でゲームとエディターを起動した。ビルドは `python -B tools/echoes/package.py <空の出力先> --with-editor` を使う。
+- エディター同梱 Windows 版の ZIP は 69,438,250 B。マニフェストの 676 ファイルの SHA-256 を照合し、両 API でゲームとエディターを起動した。ビルドは `python -B examples/echoes-of-the-valley/pipeline/package.py <空の出力先> --with-editor` を使う。
 - `capture,editor,memory-profiling`、`--small --frames 720 --memory-start 480 --check-camp --mute`。6 区画を読み込んだキャンプで最後の提示までの 240 フレームを測った。両 API ともプロセス内の Rust 確保・ゼロ初期化確保・再確保・解放、VMA ホスト操作、計測対象のネイティブ生成・破棄・メモリ操作・記述子の確保・解放は各 0 回。リセットは D3D12 で 960 回、Vulkan で 1,200 回。提示後からイベントループ終了までに両方で Rust 解放 7 回、969 B。起動、区画の入れ替えを伴う移動、ドライバー内部を含む全処理の保証ではない。
 
 <a id="stream-memory"></a>
@@ -295,7 +295,7 @@ Sparse Residency は今回の測定に含めていない。[入力と常駐の�
   検証用コピーの `surface/0-2-4.page` の 1 バイトを変更した試験では D3D12 と Vulkan の
   両方で初回と再訪時に不一致を記録し、常駐ページを使って帰還した。
 - 配布時には同じ破損を拒否した。旧版の草花ファイルを残した状態から
-  `tools/echoes/package.py --offline --with-editor` で ZIP を作り、旧ファイルが含まれないことを確認。
+  `examples/echoes-of-the-valley/pipeline/package.py --offline --with-editor` で ZIP を作り、旧ファイルが含まれないことを確認。
   展開した通常版で西回りは D3D12、東回りは Vulkan で完走。東回りの録画と再生は
   15,059 tick、47 回の公開で一致し、同梱エディターは 240 枚表示できた。
   標準シェーダー、ABI とマニフェスト、配布用 WGSL 202 本を検証した。WebGPU 実機は未検証。
@@ -304,7 +304,7 @@ Sparse Residency は今回の測定に含めていない。[入力と常駐の�
 
 最適化、開発検証なし。各行の前半は `--mute --tour --stride 2 --frames 360 --gpu-profile --world gpu`、
 1920 × 1080、先頭 120 枚を除く 240 枚の中央値。CPU はプロファイラーが出力した `cpu_ns`。
-後半は別走行の `tools/echoes/measure.py --capture` による西回り `--tour --stride 16 --mute`
+後半は別走行の `examples/echoes-of-the-valley/pipeline/measure.py --capture` による西回り `--tour --stride 16 --mute`
 全区間の専用 GPU メモリの最大観測値。OS の観測間隔より短いピークは含まれない。
 変更前と導入後で描くものが変わっているため、差分には植生や地表の構成の違いも含まれる。
 
@@ -715,7 +715,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 ### 仮想入力と操作の再現
 
-2026-12-14、Windows x64、`sashiko-wxvc`。[再現手順](../guides/examples.md#valley-input-qa)・[入力の設計](../design/game-engine.md#fixed-input)・[プロセス間の照合](../../tools/inspect/valley.py)
+2026-12-14、Windows x64、`sashiko-wxvc`。[再現手順](../guides/examples.md#valley-input-qa)・[入力の設計](../design/game-engine.md#fixed-input)・[プロセス間の照合](../../examples/echoes-of-the-valley/inspect/valley.py)
 
 - ヘッドレス、D3D12、Vulkan で 23 イベント、173 入力 tick を記録。各記録を新しいヘッドレスプロセスに渡し、タイトル、開始、歩行、ジャンプ、回避、休息、設定、復帰の 8 地点で `Player` の 18 項目が一致した。歩行で Z が 194 から約 192.41 m に減り、マウス入力で視点が変化。tick 52 で空中。2 tick の一括実行を `dodge_started` で 125 に止め、126 でパッド表示と回避の残り 23 tick を観測した。同時に、保存した 125 のスナップショットから残り 24 tick を読めた。休息中に音量が 6 から 7 に変わってもゲーム時刻は 125 で止まり、復帰後に 165 まで進んだ。
 - 両 API で入力 tick 0、52、131、173 を指定して 1280×720 の PNG を各 4 枚保存した。転送途中の景色を避ける場合は `--qa-wait-scene` で周囲の区画と共用モデルを待つ。release の開発検証付きでも D3D12 の Debug Layer と GPU 検証、Vulkan の Core と同期検証の警告・エラーは終了まで 0 件。状態照合には描画の履歴や画素の一致を含めていない。
@@ -724,7 +724,7 @@ Windows の既定では、D3D12 の平均 fps が 58.7 から 48.5 へ下がり�
 
 #### 入力時刻に合わせた映像、ゲーム音と対話プレイ
 
-2026-12-14、Windows x64、`sashiko-hgfx`。[取得と再生](../guides/examples.md#valley-input-qa)・[履歴の契約](../design/live-inspector.md#valley-media)・[操作クライアント](../../tools/inspect/play.py)
+2026-12-14、Windows x64、`sashiko-hgfx`。[取得と再生](../guides/examples.md#valley-input-qa)・[履歴の契約](../design/live-inspector.md#valley-media)・[操作クライアント](../../examples/echoes-of-the-valley/inspect/play.py)
 
 - D3D12 でタイトルからプレイヤー視点で 17 回判断した。操作方法を読み、道しるべを見て視点を左へ調整し、182 m 先の遺跡に到達した。共鳴の失効後と有効中の両方で調べた。音と表示で花の紋章 1 個の取得を確認し、休息画面を開いた。全 36 入力・2,064 tick が別プロセスで完走した。プレイ後の独立した状態照合で tick 1,977 は未取得、2,013 は checkpoint 1、2,064 は休息中。Vulkan でも同じ 36 入力を再生し、(1904, 2064] の履歴から 80 コマ・左右各 128,000 サンプルと紋章取得（2,013）・休息画面への遷移（2,061）を確認した。攻略全体の検証は従来の通しプレイを参照。
 - このプレイで見つけた案内の残留を修正した。同じ入力で tick 1,964 に光と時間制限の案内、1,965 に消灯と通常案内への切替を確認した。タイトルから移る録画は入力を適用した後に公開済みの地形の転送を待つ。tick 16 からの最初の画像（20）で岩と草を確認。未公開の地形を出すために追加の入力 tick は進めていない。
@@ -810,7 +810,7 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 
 #### 同じ景色を静止・横移動させた比較
 
-[検査用の入力](../../tools/inspect/valley.py)でタイトルから Enter を押して離し、120 tick（clock 119）進めて停止。計測用コピーで 3 秒後から提示ごとに DisplayColor を読み戻す。静止は連続 24 枚、移動は非対称投影で景色を 1 コマに 0.5 または 5.25 px ずつ右にずらし、開始位置から 24 コマ進めて 8 コマ停止。時間的合成の標本位置は通常どおり別に適用する。右は左上 (1024,360) の 120×32、左は (830,354) の 66×38。値は 8 bit グレースケールの平均絶対差。静止は隣接コマ、移動中は領域を追従させて整数画素分動いた 2 または 4 コマ間を比較する。
+[検査用の入力](../../examples/echoes-of-the-valley/inspect/valley.py)でタイトルから Enter を押して離し、120 tick（clock 119）進めて停止。計測用コピーで 3 秒後から提示ごとに DisplayColor を読み戻す。静止は連続 24 枚、移動は非対称投影で景色を 1 コマに 0.5 または 5.25 px ずつ右にずらし、開始位置から 24 コマ進めて 8 コマ停止。時間的合成の標本位置は通常どおり別に適用する。右は左上 (1024,360) の 120×32、左は (830,354) の 66×38。値は 8 bit グレースケールの平均絶対差。静止は隣接コマ、移動中は領域を追従させて整数画素分動いた 2 または 4 コマ間を比較する。
 
 | API・方式・描画倍率 | 静止 右 / 左 | 0.5 px 右 / 左 | 5.25 px 右 / 左 |
 |---|---:|---:|---:|
@@ -895,7 +895,7 @@ Windows、RTX 3060（610.88）、1920×1080、release、`capture,editor`、開�
 cargo test --locked --release -p sashiko-renderer --features vulkan,d3d12,vfx,window-capture,presentation,development-validation --test temporal --test camera_exposure --test standard_motion --test world_scene --test window_capture -- --include-ignored --test-threads=1
 ```
 
-- `python -B tools/echoes/package.py <出力先> --offline` で Windows 版を作成し、613 ファイルの内容を ZIP と照合。`--4k --tour --stride 2 --mute --frames 90` を D3D12 の 67% と Vulkan の 50% で実行。1080p の高速再生は D3D12 の 67%（stride 16）、Vulkan の 50% と各軸 2 倍履歴（stride 20）、D3D12 の 6 ms 目標（stride 20）の 3 条件で 15,430 tick 後に同じ拠点へ帰還し、地形の公開は各 41 回。3 条件とも提示間隔が 25 ms を超えるコマがあった。
+- `python -B examples/echoes-of-the-valley/pipeline/package.py <出力先> --offline` で Windows 版を作成し、613 ファイルの内容を ZIP と照合。`--4k --tour --stride 2 --mute --frames 90` を D3D12 の 67% と Vulkan の 50% で実行。1080p の高速再生は D3D12 の 67%（stride 16）、Vulkan の 50% と各軸 2 倍履歴（stride 20）、D3D12 の 6 ms 目標（stride 20）の 3 条件で 15,430 tick 後に同じ拠点へ帰還し、地形の公開は各 41 回。3 条件とも提示間隔が 25 ms を超えるコマがあった。
 - 同梱データの D3D12 で `--4k --render-scale 67 --tour --stride 1 --mute` を実行。4K で 15,430 枚を表示し、地形を 41 回公開して拠点へ帰還。初めの 120 枚を除く 15,310 枚の提示間隔は平均 60.0 fps 相当、中央値 16.68 ms、p95 17.20 ms、p99 17.89 ms、最大 22.05 ms。25 ms 超は 0 枚。これは等速での提示間隔で、上記の Graph の GPU 時間とは測定範囲が異なる。
 - DXC の再生成と管理対象のシェーダー・ABI を照合。配布対象の WGSL 201 本は Naga で検証。WebGPU はビルドと既存の配布物の確認に限る。時間的復元の画質・GPU 時間の実測は上記 1 台の D3D12 と Vulkan に限り、他 GPU や別エンジンとの同一条件の比較は行っていない。
 

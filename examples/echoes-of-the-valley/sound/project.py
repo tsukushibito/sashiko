@@ -1,4 +1,4 @@
-"""Project entry point used by tools/audio/produce.py."""
+"""Project entry point used by tools/sashiko-audio-studio/produce.py."""
 from guardian import guardian
 from home import home
 from meadow import meadow

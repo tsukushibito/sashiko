@@ -9,16 +9,17 @@
 
 ## リポジトリのツール
 
-| 用途 | 入口（`tools/` からの相対パス） |
+| 用途 | リポジトリ直下からの入口 |
 |---|---|
-| 素材変換・シェーダー生成 | `sashiko-asset-cook/`、`shaders/`、`d3d12-bindings/` |
-| 樹木と草花の生成、比較、編集と glTF 出力 | [樹形スタジオ](#vegetation)の `vegetation-studio/` |
-| 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `audio/`、`audio-studio/`、`editor/audio/` |
-| 現行シーンの準備と確認 | `renderer-scenes/prepare_standard.py`（Bistro・Sponza）、`namaqualand/prepare.py`。標準昼光は `renderer-scenes/daylight.py` で生成し、写真 HDR の変換には `environment_map.py` を使う。 |
-| シーン別の照合・素材作成 | `bistro/`（cook・画像・性能・資源受入）、`bistro-validator/`（glTF）、`sponza/`（照明）、`survivor/`（テスト用キャラクター素材） |
-| 計測・診断 | `cpu_profile/`（ネイティブ CPU）、`tracy/`（ゾーン）、`diagnostics/`（画像・レポート）、[拡散反射](../../verification/references/diffuse/)、[ベンチマーク](../../verification/benchmarks/) |
-| アプリ・サンプルの検証 | `editor/`、`inspector-door/` と外部クライアント `inspect/verify.py`、`jobs-web/`、サンプル共通の `example-support/` |
-| 配布・CI | `package_game.py`、`run_webgpu_tests.py`、`check_game_dependencies.py`、文書検査の `docs/` |
+| 素材の変換 | `tools/sashiko-asset-cook/`（環境マップ、モーション、ライトマップを含む） |
+| 樹木と草花の生成、比較、編集と glTF 出力 | [樹形スタジオ](#vegetation)の `tools/sashiko-vegetation-studio/` |
+| 音源の取り込み、編集、配布と試聴 | [音声ツール](#game-audio)の `tools/sashiko-audio-studio/` と `tools/sashiko-editor/` |
+| ワールドの編集・レビュー | `tools/sashiko-world-review/` |
+| シーン別の素材作成・照合 | [renderer-scenes のパイプライン](../../examples/renderer-scenes/pipeline/)に昼光、Bistro、Sponza、Namaqualand、FaceWorks と glTF 検査をまとめる |
+| ゲーム固有の準備・操作 | [谷の素材](../../examples/echoes-of-the-valley/pipeline/)と[入力検査](../../examples/echoes-of-the-valley/inspect/)、[音声](../../examples/audio-demo/)、[Web ジョブ](../../examples/jobs-web/) |
+| 計測・診断 | `tools/cpu_profile/`、`tools/tracy/`、`tools/diagnostics/`、`tools/sashiko-qa/` |
+| エンジンの検証 | [外部ホスト・参照計算・ベンチマーク](../../verification/README.md) |
+| 配布・開発作業 | `tools/sashiko-cli/python/package_game.py`、`cargo xtask list`（シェーダー再生成、文書検査など）、`ci/` |
 
 ### 計測と検証の入口
 
@@ -40,7 +41,7 @@ DDGI の完了済み実験は[固定版の手順](../design/ddgi.md#static180-sc
 
 ## 樹木と草花を生成して編集する
 
-[樹形スタジオ](../../tools/vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
+[樹形スタジオ](../../tools/sashiko-vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
 
 ![樹形スタジオで開放地のケヤキを表示](../verification/gameplay/vegetation-studio-preview.png)
 
@@ -50,7 +51,7 @@ DDGI の完了済み実験は[固定版の手順](../design/ddgi.md#static180-sc
 
 ```powershell
 $run = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) "task-runs/sashiko-xxxxx"
-git lfs pull --include="tools/vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/canvas-shaders/**"
+git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/canvas-shaders/**"
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 
@@ -137,7 +138,7 @@ $veg = "target/release/vegetation.exe"
 - `generate` は全段階を収めた `model.tree` のほかに、 `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
 - `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
-- `valley --out <ディレクトリ>` は[「残響の谷」](examples.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `tools/echoes/prepare.py` が呼び出します。生成器第 6 版は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。旧版と混ぜずにカタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
+- `valley --out <ディレクトリ>` は[「残響の谷」](examples.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。生成器第 6 版は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。旧版と混ぜずにカタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
 
@@ -180,7 +181,7 @@ let patch = build_asset(&plant)?;
 
 樹木で骨格だけが必要なら `tree.axes()` で始点と節を親から順に列挙します。対話操作では `grow_with_cancel` にキャンセル判定を渡せます。[成長モデル、制限とゲームへの取り込み](../design/open-world-action.md#vegetation)
 
-配布用 ZIP は Windows x64 の Python 3.11 以降で、空の出力先を指定して `python -B tools/vegetation-studio/package.py "$run/studio-dist"` で作ります。依存クレートを取得済みなら `--offline` を追加できます。スクリプトは展開用フォルダーでケヤキとシダを生成し、原画、両 API のシェーダー、フォント、ライセンスを含む ZIP の全ファイルを照合します。
+配布用 ZIP は Windows x64 の Python 3.11 以降で、空の出力先を指定して `python -B tools/sashiko-vegetation-studio/package.py "$run/studio-dist"` で作ります。依存クレートを取得済みなら `--offline` を追加できます。スクリプトは展開用フォルダーでケヤキとシダを生成し、原画、両 API のシェーダー、フォント、ライセンスを含む ZIP の全ファイルを照合します。
 
 <a id="game-audio"></a>
 
@@ -188,14 +189,14 @@ let patch = build_asset(&plant)?;
 
 [機能と制御の契約](../design/game-engine.md#game-audio)・[実測結果](../verification/gameplay.md#game-audio)
 
-Python 3.11 と `tools/audio/requirements.txt` で指定した PyAV のバイナリを制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
+Python 3.11 と `tools/sashiko-audio-studio/requirements.txt` で指定した PyAV のバイナリを制作環境に用意する。Linux のデバイス出力のビルドには ALSA 開発パッケージと pkg-config が要る。
 次の PowerShell 例はリポジトリ直下で実行し、`<Beads ID>` を作業中の課題番号に置き換える。
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
 $work = Join-Path $main 'task-runs/<Beads ID>'
-python -m pip install -r tools/audio/requirements.txt
-python -B tools/audio/demo.py "$work/audio" --codecs
+python -m pip install -r tools/sashiko-audio-studio/requirements.txt
+python -B examples/audio-demo/demo.py "$work/audio" --codecs
 cargo run --locked --release -p sashiko-audio-demo --features native -- "$work/audio"
 ```
 
@@ -207,7 +208,7 @@ cargo run --locked --release -p sashiko-audio-demo --features native -- "$work/a
 
 ### 作曲と効果音を同じ環境で制作する
 
-[「残響の谷」の制作原本](../../examples/echoes-of-the-valley/sound/)を [produce.py](../../tools/audio/produce.py) で演奏し、試聴・編集用のファイルとゲーム用の音源をまとめて作る。プレイするだけなら [Git LFS から音源を取得](examples.md#echoes-of-the-valley)すればよい。
+[「残響の谷」の制作原本](../../examples/echoes-of-the-valley/sound/)を [produce.py](../../tools/sashiko-audio-studio/produce.py) で演奏し、試聴・編集用のファイルとゲーム用の音源をまとめて作る。プレイするだけなら [Git LFS から音源を取得](examples.md#echoes-of-the-valley)すればよい。
 
 Python 3.11 の仮想環境をメインチェックアウトの `.tools` に作る。`fetch` にはネット接続と 7z のメンバーを読める `tar`（Windows 11 の標準版など）が必要。原本は [recordings.json](../../examples/echoes-of-the-valley/sound/recordings.json) の SHA-256 で照合し、`$work/source/instruments` に保存する。次回は `render` からオフラインで実行できる。出力は課題内の `audio` を専用に使う。
 
@@ -217,32 +218,32 @@ $work = Join-Path $main 'task-runs/<Beads ID>'
 $envDir = Join-Path $main '.tools/audio-production'
 py -3.11 -m venv $envDir
 $py = Join-Path $envDir 'Scripts/python.exe'
-& $py -m pip install -r tools/audio/production/requirements.txt
-& $py -B tools/audio/produce.py --work $work fetch
-& $py -B tools/audio/produce.py --work $work render
-& $py -B tools/audio/produce.py --work $work verify
-& $py -B tools/audio/produce.py --work $work studio
+& $py -m pip install -r tools/sashiko-audio-studio/production/requirements.txt
+& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work fetch
+& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render
+& $py -B tools/sashiko-audio-studio/produce.py --work $work verify
+& $py -B tools/sashiko-audio-studio/produce.py --work $work studio
 ```
 
 `$work/audio/index.html` を Chromium 系のブラウザーで開く。サーバーは不要。`preview` は試聴時に必要な FLAC をローカルで読み込むためのデータなので、移動するときは `audio` を丸ごとコピーする。`studio` の実行後は再レンダー時にページも更新する。開いているページは再読み込みする。
 
 - **まず聴く**　「花の方角」の野原、キャンプ、響石の近くを同じ小節で切り替える。最初にフェーダーや場面を操作するとその曲のパートを展開する。M は消音、S はソロ。波形とピアノロールで移動し、反復の先頭・末尾を小節番号で指定する。「音の標本」では連続試聴と 42 本の個別試聴ができる。
 - **比較・指示**　同じ開始位置で曲全体を含む手元のファイルを B に選び、マスターの実効値に合わせて A/B 切り替え。ミキサーは試聴用。試聴メモは入力を始めた時刻に結び付く。ブラウザー内の保存はファイルの場所や設定に依存するので、共有・移動時は JSON で保存する。
-- **曲を直す**　[project.py](../../examples/echoes-of-the-valley/sound/project.py) に曲、目標音量、試聴の順序を置く。[楽譜](../../tools/audio/production/score.py)の `part.play(5, "B4:1.5@73 A4:.5 G4 E5 | D5:2 -:.5 A4:.5 F#4")` は第 5 小節から 2 小節を演奏する。長さは四分音符単位、`@` はベロシティ、`+` は和音、`-` は休符。移調、反行、逆行、拡大は `Phrase` を変換する。[奏法と伴奏](../../examples/echoes-of-the-valley/sound/ensemble.py)で発音の前後、速度、定位、残響を調整する。
-- **効果音を直す**　[移動と衝撃](../../examples/echoes-of-the-valley/sound/foley.py)、[響石、節目の音と谷風](../../examples/echoes-of-the-valley/sound/resonance.py)の `Layers` に、録音、減衰する倍音、雑音、周波数の変化を秒単位で重ねる。反復する素材では余韻を先頭に回す。新しい名前を足したら [梱包対象](../../tools/echoes/sound.py)と[発音条件](../design/open-world-action.md#valley-audio)も更新する。
+- **曲を直す**　[project.py](../../examples/echoes-of-the-valley/sound/project.py) に曲、目標音量、試聴の順序を置く。[楽譜](../../tools/sashiko-audio-studio/production/score.py)の `part.play(5, "B4:1.5@73 A4:.5 G4 E5 | D5:2 -:.5 A4:.5 F#4")` は第 5 小節から 2 小節を演奏する。長さは四分音符単位、`@` はベロシティ、`+` は和音、`-` は休符。移調、反行、逆行、拡大は `Phrase` を変換する。[奏法と伴奏](../../examples/echoes-of-the-valley/sound/ensemble.py)で発音の前後、速度、定位、残響を調整する。
+- **効果音を直す**　[移動と衝撃](../../examples/echoes-of-the-valley/sound/foley.py)、[響石、節目の音と谷風](../../examples/echoes-of-the-valley/sound/resonance.py)の `Layers` に、録音、減衰する倍音、雑音、周波数の変化を秒単位で重ねる。反復する素材では余韻を先頭に回す。新しい名前を足したら [梱包対象](../../examples/echoes-of-the-valley/pipeline/sound.py)と[発音条件](../design/open-world-action.md#valley-audio)も更新する。
 
 各マスター、`parts` のパート、`stems` のゲーム用レイヤー、`effects` の個別音はすべてステレオ 48 kHz / 24 bit FLAC。曲ごとに MIDI（打楽器を含む）と MusicXML（音高を持つパート）を出力する。演奏時のタイミングの揺れや残響は楽譜には含めない。ほかの作品では `--project` に信頼できる `project.py` と `recordings.json` のあるディレクトリを、`--work` には作品別の出力先を渡す。`project.py` は Python として実行される。
 
 ```powershell
 # 既存のセッションで一曲または効果音を更新する
-& $py -B tools/audio/produce.py --work $work render --only meadow
-& $py -B tools/audio/produce.py --work $work render --only effects
+& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render --only meadow
+& $py -B tools/sashiko-audio-studio/produce.py --project examples/echoes-of-the-valley/sound --work $work render --only effects
 # 両端を含む第 13～20 小節。木管と総奏のラウドネスをそろえて audio/A.wav と B.wav を作る
-& $py -B tools/audio/produce.py --work $work cut meadow --bars 13:20 --solo Flute --solo Clarinet --reference "$work/audio/meadow.flac"
-& $py -B -m unittest discover -s tools/audio -p test_production.py
+& $py -B tools/sashiko-audio-studio/produce.py --work $work cut meadow --bars 13:20 --solo Flute --solo Clarinet --reference "$work/audio/meadow.flac"
+& $py -B -m unittest discover -s tools/sashiko-audio-studio -p test_production.py
 ```
 
-`verify` はループ境界、無音、クリップ、4 倍補間ピーク、モノラル化、直流成分、楽譜の長さ、各パートの和とステム、ゲーム用 FLAC の復号結果を確認する。ループ前後の音楽的なつながりは反復試聴でも確認する。Playwright と Chromium があれば `python -B tools/audio/production/preview_test.py $work` でブラウザーを検査できる。別の実行ファイルには `--chromium <パス>` を使う。
+`verify` はループ境界、無音、クリップ、4 倍補間ピーク、モノラル化、直流成分、楽譜の長さ、各パートの和とステム、ゲーム用 FLAC の復号結果を確認する。ループ前後の音楽的なつながりは反復試聴でも確認する。Playwright と Chromium があれば `python -B tools/sashiko-audio-studio/production/preview_test.py $work` でブラウザーを検査できる。別の実行ファイルには `--chromium <パス>` を使う。
 
 ### 「残響の谷」に反映して通しで聴く
 
@@ -251,13 +252,13 @@ $py = Join-Path $envDir 'Scripts/python.exe'
 ```powershell
 $banks = 'examples/echoes-of-the-valley/sound/banks'
 Copy-Item "$work/audio/banks/*.zip" -Destination $banks
-& $py -B tools/audio/produce.py --work $work verify --banks $banks
+& $py -B tools/sashiko-audio-studio/produce.py --work $work verify --banks $banks
 $run = $work
-python -B tools/echoes/prepare.py $run --offline --ui-only
+python -B examples/echoes-of-the-valley/pipeline/prepare.py $run --offline --ui-only
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/west.wav" --record "$work/route.json"
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/east.wav" --east-first
 cargo run --locked --release -p echoes-of-the-valley --features audio-review -- --headless --assets "$run/game" --bounce "$work/repeat.wav" --replay "$work/route.json"
-& $py -B tools/audio/produce.py --work $work analyze "$work/west.wav"
+& $py -B tools/sashiko-audio-studio/produce.py --work $work analyze "$work/west.wav"
 $env:SASHIKO_VALLEY_ASSETS = "$run/game"
 cargo test --locked --release -p echoes-of-the-valley --features audio-review,memory-profiling --lib -- audio:: --include-ignored --test-threads=1 --nocapture
 ```
@@ -267,8 +268,8 @@ cargo test --locked --release -p echoes-of-the-valley --features audio-review,me
 ### 取り込みと配布
 
 ```powershell
-python -B tools/audio/cook.py music.ogg "$work/audio" field --region 48000 192000
-cargo run --locked --release -p sashiko-asset-cook -- export --project tools/audio/sashiko-assets.toml --target demo --output "$work/dist"
+python -B tools/sashiko-audio-studio/cook.py music.ogg "$work/audio" field --region 48000 192000
+cargo run --locked --release -p sashiko-asset-cook -- export --project examples/audio-demo/sashiko-assets.toml --target demo --output "$work/dist"
 ```
 
 最初のコマンドは自分の音源を変換する。モノラルかステレオの WAV、Ogg Vorbis、Opus、MP3 を受け付ける。
@@ -281,13 +282,13 @@ cargo run --locked --release -p sashiko-asset-cook -- export --project tools/aud
 
 ヘッドホン向けの測定データは [MIT KEMAR](https://sound.media.mit.edu/resources/KEMAR.html) に基づく。
 製品に `crates/sashiko-audio/NOTICE` を同梱し、Bill Gardner と Keith Martin のクレジットを残す。
-再生成する場合は同サイトの compact.zip を `python -B tools/audio/kemar.py compact.zip` に渡す。入力の SHA-256 を照合してから変換する。
+再生成する場合は同サイトの compact.zip を `python -B xtask/audio/kemar.py compact.zip` に渡す。入力の SHA-256 を照合してから変換する。
 
 ### Tk と CLI
 
 ```powershell
 cargo build --locked --release -p sashiko-audio-studio
-python -B tools/editor/scene.py scene.json --inspector <ゲームの検査実行ファイル> gui --game <ゲームの実行ファイル>
+python -B tools/sashiko-editor/scene.py scene.json --inspector <ゲームの検査実行ファイル> gui --game <ゲームの実行ファイル>
 ```
 
 既存のシーンエディタで **Audio** を押し、変換先のフォルダーを選ぶ。**Import** で素材を追加し、名前で検索する。
@@ -302,8 +303,8 @@ python -B tools/editor/scene.py scene.json --inspector <ゲームの検査実行
 Tk と CLI は同じ `target/release/audio-studio`（Windows は `.exe`）を使う。`CARGO_TARGET_DIR` が設定されていれば Tk はその下の `release` を探す。
 実行ファイルに UTF-8 の JSON を 1 行 1 件ずつ標準入力から渡せる。各行に `result` または `error` が返る。
 数値や真偽値の型を誤った行には `error` が返る。接続を保ったまま次の行で修正した操作を送れる。
-`tools/audio-studio/src/` の `protocol.rs` が操作と入力素材を定義し、`session.rs` が試聴と設定、`offline.rs` が波形と書き出しを扱う。
-`tools/editor/audio/` の `client.py` がこの通信を受け持つ。素材、波形、ミキサーの操作はそれぞれ `assets.py`、`waveform.py`、`mixer.py` にある。
+`tools/sashiko-audio-studio/src/` の `protocol.rs` が操作と入力素材を定義し、`session.rs` が試聴と設定、`offline.rs` が波形と書き出しを扱う。
+`tools/sashiko-editor/audio/` の `client.py` がこの通信を受け持つ。素材、波形、ミキサーの操作はそれぞれ `assets.py`、`waveform.py`、`mixer.py` にある。
 
 ```json
 {"op":"verify","path":"audio/field.json"}
@@ -324,14 +325,14 @@ Tk と CLI は同じ `target/release/audio-studio`（Windows は `.exe`）を使
 rustup target add wasm32-unknown-unknown
 python -m pip install playwright==1.65.0
 python -m playwright install chromium --no-shell
-python -B tools/audio/browser.py "$work/web" --codecs
-python -B tools/audio/browser.py "$work/web" --skip-build --serve
+python -B examples/audio-demo/browser.py "$work/web" --codecs
+python -B examples/audio-demo/browser.py "$work/web" --skip-build --serve
 ```
 
 `Cargo.lock` と同じ版の `wasm-bindgen` CLI を PATH に置く。自動試験は Chromium のボタン操作で AudioContext を開始し、ループ、信号、バッファ不足、停止と再開を確認する。
 最後のコマンドは手動試聴用で、`http://127.0.0.1:8081/` を開く。配信先では HTTPS または localhost、`Cross-Origin-Opener-Policy: same-origin` と `Cross-Origin-Embedder-Policy: require-corp`、
 FLAC の HTTP Range 要求に対する 206 応答が必要。Worker が 1,536 フレームを先行生成し、AudioWorklet が SharedArrayBuffer から取り出す。
-既存のゲームに組み込む際は `crates/sashiko-audio/web` と `tools/audio/web/worker.js`、`tools/audio/src/web.rs` を参照する。
+既存のゲームに組み込む際は `crates/sashiko-audio/web` と `examples/audio-demo/web/worker.js`、`examples/audio-demo/src/web.rs` を参照する。
 
 ```powershell
 $env:AUDIO_TEST = "$work/audio"
@@ -340,7 +341,7 @@ cargo test --locked -p sashiko-audio --release --all-features --test acceptance 
 ```
 
 最後の試験には既定の出力機器とデモ素材が必要で、10 分間再生して再接続する。短い確認では環境変数 `AUDIO_SECONDS` に秒数を指定できる。
-Windows では `python -B tools/audio/verify_studio.py target/release/audio-studio.exe "$work" --device` で
+Windows では `python -B tools/sashiko-audio-studio/verify_studio.py target/release/audio-studio.exe "$work" --device` で
 一時的な素材を作り、Tk での試聴、ループ変更、差し替え、保存と書き出しまで検査できる。`--device` を外すと機器がない環境でも CLI を検査できる。
 
 ### Git を使わないプロジェクトの cook
@@ -1145,9 +1146,9 @@ python -B xtask/shaders/build_material_programs.py --manifest examples/renderer-
 ## Bistroのcook・材質shader・比較
 
 [runtime cookと描画手順](development.md#bistro-pbr)は通常のRust buildから分離する。
-`tools/bistro/mikk.py`がoffline用C helperをClangで作り、`cook.py`が固定glTFと元DDSの全mipを
+`examples/renderer-scenes/pipeline/bistro/mikk.py`がoffline用C helperをClangで作り、`cook.py`が固定glTFと元DDSの全mipを
 実行用streamへ変換する。MikkTSpaceの固定commit、無変更upstream fileのhash、保持した
-zlib-style licenseの所在は[provenance](../../tools/bistro/mikktspace/provenance.json)へ記録する。
+zlib-style licenseの所在は[provenance](../../examples/renderer-scenes/pipeline/bistro/mikktspace/provenance.json)へ記録する。
 ClangやMikk shared libraryをRendererのruntime依存へ追加しない。
 
 標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
@@ -1196,7 +1197,7 @@ hash/reflectionの一致だけで未信頼shaderを安全とみなさない。
 `compare_runtime.py`はrunnerの`report.json`とHDR/SDR/depthを読み、固定profileと全画素・ROIの誤差を集計する。
 captureは実体解決後もreport directory内にあることを要求する。Windowsの通常/拡張長pathは
 比較用表現を正規化し、実際の読込pathを保持したまま同じ包含条件で検査する。device/volume namespaceは受け付けない。
-並行build/cook/重い試験/GPU/性能収集には`tools/bistro/exclusive_work.ps1`の共有lockを使い、
+並行build/cook/重い試験/GPU/性能収集には`xtask/verify/exclusive_work.ps1`の共有lockを使い、
 `FileMode.CreateNew`で取得した自分のtokenだけをfinallyで解放する。他者lockを消さない。
 実行したprofile/hash・レビュー修正・二APIの内容照合と計測値は[現行検証](../verification/bistro.md#bistro-pbr)へまとめる。
 
@@ -1322,8 +1323,8 @@ sampled fixtureの二API内容照合は同じ[検証状況](../verification/back
 Windows で通常権限のまま、[残響の谷の起動用データ](examples.md#echoes-of-the-valley)と実 GPU を使う。
 デスクトップセッションでゲームが自動走行・終了する。ホストでの GUI 操作や ETW 収集は不要。
 Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォント（メイリオなど）を使う。
-`doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `tools/echoes/prepare.py` の出力先の下の `game`。
-通常の谷は `prepare.py` が出力する `game/package.json` を使う。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B tools/echoes/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
+`doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `examples/echoes-of-the-valley/pipeline/prepare.py` の出力先の下の `game`。
+通常の谷は `prepare.py` が出力する `game/package.json` を使う。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B examples/echoes-of-the-valley/pipeline/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
 [広域森林の高速飛行](examples.md#forest-trial)には、配布データとは別に `forest-trial.sfr` が必要。下の例では、未生成なら同じ課題の素材から用意する。
 `doctor` の `assets` と `forest_trial_sha256` でそれぞれの有無を確認できる。森林飛行の記録だけに後者のハッシュを含めて比較する。
 CLI は新しい出力先をメインチェックアウトの `task-runs/<ID>/` に作り、標準出力に JSON を返す。
@@ -1338,7 +1339,7 @@ if (!$ready.forest_trial_sha256) {
 }
 $env:SASHIKO_VALLEY_ASSETS = $game
 $env:SASHIKO_ISSUE = $id
-& tools/bistro/exclusive_work.ps1 -Issue $id -Work {
+& xtask/verify/exclusive_work.ps1 -Issue $id -Work {
     $opts = @("--preset", "forest-flight", "--api", "d3d12")
     $base = python -B $tool run @opts --mode baseline | ConvertFrom-Json
     if ($LASTEXITCODE) { throw "Baseline failed" }

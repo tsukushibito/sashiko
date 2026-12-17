@@ -18,7 +18,7 @@ class BuildTests(unittest.TestCase):
                      "examples/renderer-scenes/src/bin/scene-viewer.rs",
                      "verification/fixtures/example-support/Cargo.toml",
                      "examples/renderer-scenes/assets/bistro/conditions.json",
-                     "tools/bistro/ibl.py",
+                     "examples/renderer-scenes/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
                      "tools/sashiko-asset-cook/shaders/webgpu-manifest.json",
                      "tools/sashiko-asset-cook/shaders/standard-reviewed.json",

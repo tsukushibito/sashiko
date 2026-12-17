@@ -731,7 +731,7 @@ CPU証拠受入6試験、固定条件検査、実行後のhash・全sample再集
 ## Bistroの実行用cookと二APIのForward PBR
 
 `sashiko-7ft.3.1`／`.3.2`と、実装後レビュー・計測の`sashiko-bj6`。
-利用側の`tools/bistro/cook.py`と`bistro` exampleを公開Graphへ接続した。
+利用側の`examples/renderer-scenes/pipeline/bistro/cook.py`と`bistro` exampleを公開Graphへ接続した。
 Model／scene／材質recipeをRenderer本体へ追加せず、同じcook・camera・shader契約をVulkanとD3D12で実行する。
 実行方法は[開発ガイド](../guides/development.md#bistro-pbr)、
 現在の境界は[実装方針](../design/implementation-policy.md#bistro-runtime-cook)を参照する。

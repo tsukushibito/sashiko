@@ -41,7 +41,7 @@ native 資源生成・破棄は 0 件。全 Bistro 素材を使った速度比�
 
 NVIDIA FaceWorks `1624b67e` の D3D11 サンプルをローカルで撮影用に変更した。散乱と深部散乱を有効にし、メートルとセンチメートルを変換してカメラ、太陽、一定の環境光と表示変換をそろえた。参照版を再ビルドして撮り直した HDR、PNG 各48枚と条件表の SHA-256 はすべて一致した。モデルや画像は個別に取得・生成する。
 
-Digital Ira 28 枚、Lee Perry-Smith 20 枚。正面、斜め、横顔、耳と会話距離、Ira では眼球の正面と斜めも使い、各構図で主光、側光、逆光、環境光のみを比較した。下表は Sashiko の Vulkan Forward と D3D11 の差。前景はどちらか一方でも背景の灰色から外れた画素。各画像の誤差を線形 RGB と輝度 Y で求め、SSIM は共通の表示変換後の輝度から求めた。いずれも画像ごとの値の単純平均。[集計コードと部位ごとの評価範囲](../../tools/renderer-scenes/faceworks/evaluate.py)
+Digital Ira 28 枚、Lee Perry-Smith 20 枚。正面、斜め、横顔、耳と会話距離、Ira では眼球の正面と斜めも使い、各構図で主光、側光、逆光、環境光のみを比較した。下表は Sashiko の Vulkan Forward と D3D11 の差。前景はどちらか一方でも背景の灰色から外れた画素。各画像の誤差を線形 RGB と輝度 Y で求め、SSIM は共通の表示変換後の輝度から求めた。いずれも画像ごとの値の単純平均。[集計コードと部位ごとの評価範囲](../../examples/renderer-scenes/pipeline/faceworks/evaluate.py)
 
 | 方式 | 全画面 RGB MAE | 全画面 SSIM | 前景 RGB MAE | 前景 RGB RMSE | 前景 Y MAE | 前景 SSIM |
 |---|---:|---:|---:|---:|---:|---:|
@@ -66,7 +66,7 @@ CI は合成データの変換・比較と撮影ツールの CPU テストを実
 
 ### 処理時間と定常フレームのメモリ
 
-以下の表は `64ea7850` の[計測コード](../../examples/renderer-scenes/src/bin/character-rendering-lab/benchmark.rs)と[集計](../../tools/renderer-scenes/faceworks/performance.py)を使用。リリース、開発時検証なし、`memory-profiling` あり。フレームを最大 2 個並行して実行した。ドライバーの報告値は Vulkan `2559967232`、D3D12 `9007199255790656`。カスケード影、一定の環境光と動く太陽を使い、カメラ・視線・瞳孔も動かした。局所光なし。Forward+ のタイル内の光源数が増えた場合の負荷は測っていない。同じ GPU 上でアセット変換が並行していた再計測はこの表に含めていない。
+以下の表は `64ea7850` の[計測コード](../../examples/renderer-scenes/src/bin/character-rendering-lab/benchmark.rs)と[集計](../../examples/renderer-scenes/pipeline/faceworks/performance.py)を使用。リリース、開発時検証なし、`memory-profiling` あり。フレームを最大 2 個並行して実行した。ドライバーの報告値は Vulkan `2559967232`、D3D12 `9007199255790656`。カスケード影、一定の環境光と動く太陽を使い、カメラ・視線・瞳孔も動かした。局所光なし。Forward+ のタイル内の光源数が増えた場合の負荷は測っていない。同じ GPU 上でアセット変換が並行していた再計測はこの表に含めていない。
 
 API と描画方式の組ごとに 15 条件を 3 周し、各回 120 フレームの慣らしの後に 600 フレームを測定した。各行の値は各条件 1,800 フレームをまとめた分位点で、単位は ms。GPU はタイムスタンプで測定した。接写は顔全体が画面に収まる距離で、眼球単体の拡大ではない。会話距離と 3 人の列は拡張の中央値。
 

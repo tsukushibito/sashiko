@@ -24,16 +24,16 @@ members = [
     "crates/sashiko-world-review",
 
     "examples/animation-lab",
+    "examples/audio-demo",
     "examples/echoes-of-the-valley",
+    "examples/jobs-web",
     "examples/physics-lab",
     "examples/renderer-scenes",
 
-    "tools/audio",
-    "tools/audio-studio",
-    "tools/jobs-web",
     "tools/sashiko-asset-cook",
+    "tools/sashiko-audio-studio",
     "tools/sashiko-qa",
-    "tools/vegetation-studio",
+    "tools/sashiko-vegetation-studio",
     "tools/sashiko-world-review",
 
     "verification/benchmarks/worker-budget",

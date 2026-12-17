@@ -53,7 +53,9 @@ def impact(path):
         for root in (core + api, core + "backends/" + api):
             if path == root + ".rs" or path.startswith(root + "/"):
                 return {"rust", api}
-    if path.startswith(("examples/renderer-scenes/", "tools/renderer-scenes/")):
+    if path.startswith(("examples/renderer-scenes/pipeline/bistro/", "examples/renderer-scenes/pipeline/bistro-validator/")):
+        return {"asset"}
+    if path.startswith("examples/renderer-scenes/"):
         return {"rust", "asset", "vulkan", "d3d12", "presentation"}
     if path.startswith(("xtask/shaders/", "crates/sashiko-renderer/shaders/",
                         "crates/sashiko-lighting/shaders/")):
@@ -61,7 +63,7 @@ def impact(path):
     if path.startswith(("crates/sashiko-asset/", "tools/sashiko-asset-cook/",
                         "crates/sashiko-lighting/")):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
-    if path.startswith(("tools/bistro/", "tools/bistro-validator/", "tools/diagnostics/")):
+    if path.startswith("tools/diagnostics/"):
         return {"asset"}
     if path == "crates/sashiko-physics/src/batch/gpu.rs" or path.startswith((
         "crates/sashiko-physics/shaders/",
@@ -70,9 +72,9 @@ def impact(path):
         return {"rust", "vulkan", "d3d12"}
     if path.startswith(("crates/sashiko-physics/examples/", "crates/sashiko-physics/fixtures/")):
         return {"rust", "webgpu", "workers"}
-    if path.startswith(("tools/jobs-web/", "crates/sashiko-animation/")):
+    if path.startswith(("examples/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
-    if path.startswith(("tools/inspect/", "tools/editor/", "verification/hosts/",
+    if path.startswith(("examples/echoes-of-the-valley/inspect/", "tools/sashiko-editor/", "verification/hosts/",
                         "crates/sashiko-inspect/", "tools/cpu_profile/")):
         return {"rust", "cpu"}
     if path == "xtask/verify/webgpu.py":

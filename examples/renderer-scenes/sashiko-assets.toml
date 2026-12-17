@@ -3,16 +3,16 @@ version = 1
 input_root = "../.."
 
 [steps.scene]
-command = ["{python}", "{input}/tools/renderer-scenes/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}", "--cache", "{conversion_cache}"]
-inputs = ["tools/renderer-scenes/prepare_standard.py", "tools/renderer-scenes/daylight.py", "tools/renderer-scenes/daylight-fit.json", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**"]
+command = ["{python}", "{input}/examples/renderer-scenes/pipeline/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}", "--cache", "{conversion_cache}"]
+inputs = ["examples/renderer-scenes/pipeline/prepare_standard.py", "examples/renderer-scenes/pipeline/daylight.py", "examples/renderer-scenes/pipeline/daylight-fit.json", "examples/renderer-scenes/assets/bistro/conditions.json", "examples/renderer-scenes/assets/bistro/converted/**"]
 toolchain = ["{python}", "-c", "import subprocess, sys, numpy; print(sys.version, numpy.__version__); print('scene-texture-encoder=' + subprocess.check_output([sys.argv[1], 'scene-texture-encoder'], encoding='utf-8').strip())", "{cook}"]
 env = ["SASHIKO_TEXTURE_ENCODER", "WGPU_BACKEND"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lighting]
-command = ["{python}", "{input}/tools/renderer-scenes/bake_standard.py", "{cook}", "{deps}/base", "{input}/examples/renderer-scenes/assets/bistro/budget.json", "{out}"]
+command = ["{python}", "{input}/examples/renderer-scenes/pipeline/bake_standard.py", "{cook}", "{deps}/base", "{input}/examples/renderer-scenes/assets/bistro/budget.json", "{out}"]
 dependencies = { "base/scene.json" = "scene:scene/scene.json", "base/objects" = "scene:scene/objects" }
-inputs = ["tools/renderer-scenes/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "examples/renderer-scenes/assets/bistro/budget.json"]
+inputs = ["examples/renderer-scenes/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "examples/renderer-scenes/assets/bistro/budget.json"]
 toolchain = ["{python}", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "--toolchain", "examples/renderer-scenes/assets/bistro/budget.json"]
 env = ["SASHIKO_BAKE_BACKEND", "OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
 outputs = ["scene/scene.json", "scene/objects"]
@@ -34,8 +34,8 @@ files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display
 [steps.lucy]
 toolchain = ["{python}", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "--toolchain", "examples/renderer-scenes/assets/lucy/budget.json"]
 env = ["OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
-command = ["{python}", "{input}/tools/renderer-scenes/prepare_lucy.py", "{out}", "--cook", "{cook}", "--bake"]
-inputs = ["tools/renderer-scenes/prepare_lucy.py", "tools/renderer-scenes/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "examples/renderer-scenes/assets/lucy/**", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
+command = ["{python}", "{input}/examples/renderer-scenes/pipeline/prepare_lucy.py", "{out}", "--cook", "{cook}", "--bake"]
+inputs = ["examples/renderer-scenes/pipeline/prepare_lucy.py", "examples/renderer-scenes/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "examples/renderer-scenes/assets/lucy/**", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lucy_shaders]

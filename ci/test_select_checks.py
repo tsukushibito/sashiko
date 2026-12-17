@@ -25,7 +25,7 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(any(result[key] for key in ("rust", "workers", "webgpu", "asset",
                                                      "dependencies", "check", "backend")))
         self.assertEqual(select(policy | impact(".github/workflows/ci.yml")), select(ALL))
-        result = select(policy | impact("tools/inspect/play.py"))
+        result = select(policy | impact("examples/echoes-of-the-valley/inspect/play.py"))
         self.assertTrue(result["docs"] and result["cpu_release"] and result["check"])
 
     def test_full_matrix_preserves_backend_coverage(self):

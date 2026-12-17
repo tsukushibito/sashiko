@@ -12,7 +12,7 @@ Survivor を使った測定はサンプル撤去前の記録。
 
 ### 入力と再現条件
 
-[谷の素材](../guides/examples.md#echoes-of-the-valley)を `python -B tools/echoes/prepare.py $taskRun` で生成した。Python 3.11.9 と `tools/echoes/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
+[谷の素材](../guides/examples.md#echoes-of-the-valley)を `python -B examples/echoes-of-the-valley/pipeline/prepare.py $taskRun` で生成した。Python 3.11.9 と `examples/echoes-of-the-valley/pipeline/requirements.txt` の指定版を使用し、`sources.json` の 26 ファイルと Git LFS の原画・音源から空の作業先に展開した。`doctor` と `run.json` で素材を、`device.json` で実機設定を確認した。カメラの視野角は 58 度、ポスト処理は balanced、露出設定は −15.75～−10.0、TAA は等倍、太陽影は 1536×1536 の 4 カスケード。入力と表示は 1/60 秒刻み。
 
 | 統合後の固定入力 | SHA-256 |
 |---|---|
@@ -61,12 +61,12 @@ Survivor を使った測定はサンプル撤去前の記録。
 
 #### 既存の入力テープ
 
-[入力の受入シナリオ](../../tools/inspect/valley.py)で新しいテープを作った。下の `$qa`、`$taskRun`、環境変数は[操作ガイド](../guides/visual-qa.md)と同じ。`$hostExe` は `visual-qa` ビルドで、`$tapeDir` は新規の出力先。
+[入力の受入シナリオ](../../examples/echoes-of-the-valley/inspect/valley.py)で新しいテープを作った。下の `$qa`、`$taskRun`、環境変数は[操作ガイド](../guides/visual-qa.md)と同じ。`$hostExe` は `visual-qa` ビルドで、`$tapeDir` は新規の出力先。
 
 ```powershell
 $hostExe = Join-Path (Split-Path -Parent $qa) 'echoes-of-the-valley.exe'
 $tapeDir = Join-Path $taskRun 'input'
-python -B tools/inspect/valley.py $hostExe $tapeDir
+python -B examples/echoes-of-the-valley/inspect/valley.py $hostExe $tapeDir
 @'
 game = "valley"
 route = "play"
@@ -77,7 +77,7 @@ save = [[13, 13], [44, 44], [52, 52], [126, 127], [131, 131], [173, 173]]
 save_events = false
 limit_mib = 1024
 '@ | Set-Content -Encoding ascii "$tapeDir/script.toml"
-& ./tools/bistro/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
+& ./xtask/verify/exclusive_work.ps1 -Issue $env:SASHIKO_QA_ISSUE -Work {
     & $qa run --scenario "$tapeDir/script.toml" --tape "$tapeDir/tape.json" --api vulkan
 }
 ```
@@ -733,7 +733,7 @@ VSync を切った 1 走ずつの結果。平均だけでなく、1/60 秒を超
 #### 再現方法
 
 [計測 CLI の準備](../guides/tooling.md#frame-profiling)に従い、同じ課題のフォルダで
-`tools/echoes/prepare.py` と `valley-forest` を実行する。通常の谷は 2,094 本・114 ページ、
+`examples/echoes-of-the-valley/pipeline/prepare.py` と `valley-forest` を実行する。通常の谷は 2,094 本・114 ページ、
 2 km 四方の森林飛行は 102,400 本・5,461 ページ。
 通常計測は `967633fa`、[提示枠の再試行](../design/implementation-policy.md#d3d12-presentation)を修正した詳細記録は `43b37132`。ゲーム入力の SHA-256 は `113dec74529d`、森林飛行の追加データは `ebe9b34ddcad` で始まる。
 入力を作り直した後は、新しい全条件で共通のハッシュを確認する。フォント画像はゲームのソース内の文字にも依存する。

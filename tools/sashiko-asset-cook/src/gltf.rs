@@ -353,7 +353,7 @@ mod tests {
             &TexturePolicy::default(),
         )?;
         let mesh = MeshBlob::decode(&source.cook_mesh(0)?)?;
-        // Indexed triangle corners from tools/bistro/cook.py cook_primitive with
+        // Indexed triangle corners from examples/renderer-scenes/pipeline/bistro/cook.py cook_primitive with
         // the pinned MikkTSpace generator and an identity model transform. Compare
         // attributes in draw order so equivalent vertex table layouts are accepted.
         let expected = [

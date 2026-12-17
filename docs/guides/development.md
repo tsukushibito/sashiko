@@ -165,11 +165,11 @@ python -B verification/benchmarks/worker-budget/compare.py browser
 rustup target add wasm32-unknown-unknown
 rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
-python -B tools/jobs-web/build.py
+python -B examples/jobs-web/build.py
 python -m pip install playwright==1.65.0
 python -m playwright install chromium --no-shell
-python -B tools/jobs-web/verify.py build/jobs-web
-python -B tools/jobs-web/serve.py build/jobs-web
+python -B examples/jobs-web/verify.py build/jobs-web
+python -B examples/jobs-web/serve.py build/jobs-web
 ```
 
 ブラウザで Rayon も検証するときは `build.py` と `verify.py` の両方に `--experimental-rayon` を追加する。逐次版・既定の共有メモリ版に加え、検証用 Wasm で両バックエンドを明示的に選択し、姿勢行列、Worker 数、部分起動失敗、終了・再生成を検査する。
@@ -366,11 +366,11 @@ pre-pushのref入力を両方へ渡す。`git lfs install --force`で上書き�
 git config --local core.hooksPath .beads/hooks
 git lfs install --local --skip-repo
 git lfs pull --include="examples/renderer-scenes/assets/bistro/**,docs/verification/**/bistro-*-preview.png" --exclude=""
-python -B tools/bistro/verify_lfs_assets.py
+python -B examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py
 ```
 
 通常CIと同様に実体を取得しないclone/pullには`GIT_LFS_SKIP_SMUDGE=1`を設定する。
-そのcheckoutでは`python -B tools/bistro/verify_lfs_assets.py --pointers`で全ポインタのOID/sizeを照合できる。
+そのcheckoutでは`python -B examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py --pointers`で全ポインタのOID/sizeを照合できる。
 実体照合は`git lfs pull`後に行い、ポインタを実画像やZIPと取り違えない。
 `bd hooks install --beads`による更新でも、Beadsマーカー外のLFS処理を保持する。
 
@@ -394,8 +394,8 @@ Expand-Archive -LiteralPath examples/renderer-scenes/assets/bistro/source/Bistro
 ```powershell
 python -m venv .tools/bistro/venv
 $bistroPython = '.tools/bistro/venv/Scripts/python.exe'
-& $bistroPython -m pip install -r tools/bistro/requirements.txt
-npm.cmd ci --ignore-scripts --prefix tools/bistro-validator
+& $bistroPython -m pip install -r examples/renderer-scenes/pipeline/bistro/requirements.txt
+npm.cmd ci --ignore-scripts --prefix examples/renderer-scenes/pipeline/bistro-validator
 $bistroSource = "$taskRun/bistro/source/Bistro_v5_2"
 $bistroBlender = '.tools/bistro/tools/blender-4.5.16-windows-x64/blender.exe'
 $bistroFbxModule = '.tools/bistro/tools/blender-4.5.16-windows-x64/4.5/scripts/addons_core/io_scene_fbx'
@@ -404,13 +404,13 @@ $bistroTextures = "$taskRun/bistro/logs/textures.json"
 $bistroPng = "$taskRun/bistro/prepared-textures"
 $bistroOutput = "$taskRun/bistro/output/verified"
 $env:BLENDER_USER_RESOURCES = "$taskRun/bistro/blender-user"
-& $bistroPython -B tools/bistro/source_inventory.py --source "$bistroSource/BistroExterior.fbx" --blender-fbx-module $bistroFbxModule --asset-root $bistroSource --output $bistroAudit
-& $bistroPython -B tools/bistro/prepare_textures.py $bistroSource $bistroAudit $bistroPng $bistroTextures
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/convert_blender.py -- $bistroSource $bistroAudit $bistroTextures $bistroPng $bistroOutput
-& $bistroPython -B tools/bistro/compare_source_bindings.py --source "$bistroSource/BistroExterior.fbx" --audit $bistroAudit --baseline "$bistroOutput/baseline.json" --blender-fbx-module $bistroFbxModule --output "$taskRun/bistro/logs/source-bindings.json"
-& $bistroPython -B tools/bistro/compare_geometry.py "$bistroOutput/baseline.json" "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/geometry.json"
-& $bistroPython -B tools/bistro/compare_materials.py "$bistroOutput/baseline.json" $bistroTextures $bistroPng "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/materials.json"
-node tools/bistro-validator/validate.mjs "$bistroOutput/BistroExterior.gltf" "$taskRun/bistro/logs/validator.json"
+& $bistroPython -B examples/renderer-scenes/pipeline/bistro/source_inventory.py --source "$bistroSource/BistroExterior.fbx" --blender-fbx-module $bistroFbxModule --asset-root $bistroSource --output $bistroAudit
+& $bistroPython -B examples/renderer-scenes/pipeline/bistro/prepare_textures.py $bistroSource $bistroAudit $bistroPng $bistroTextures
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python examples/renderer-scenes/pipeline/bistro/convert_blender.py -- $bistroSource $bistroAudit $bistroTextures $bistroPng $bistroOutput
+& $bistroPython -B examples/renderer-scenes/pipeline/bistro/compare_source_bindings.py --source "$bistroSource/BistroExterior.fbx" --audit $bistroAudit --baseline "$bistroOutput/baseline.json" --blender-fbx-module $bistroFbxModule --output "$taskRun/bistro/logs/source-bindings.json"
+& $bistroPython -B examples/renderer-scenes/pipeline/bistro/compare_geometry.py "$bistroOutput/baseline.json" "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/geometry.json"
+& $bistroPython -B examples/renderer-scenes/pipeline/bistro/compare_materials.py "$bistroOutput/baseline.json" $bistroTextures $bistroPng "$bistroOutput/BistroExterior.gltf" --output "$taskRun/bistro/logs/materials.json"
+node examples/renderer-scenes/pipeline/bistro-validator/validate.mjs "$bistroOutput/BistroExterior.gltf" "$taskRun/bistro/logs/validator.json"
 ```
 
 各コマンドの非ゼロ終了を確認して停止し、失敗reportを成功へ置き換えない。
@@ -424,7 +424,7 @@ source binding比較は元FBX配列からlocal位置・corner normal・UV2組・
 Blenderの63 byte超の名前短縮も固定版の規則で追跡し、Model/Geometryの取り違えを検出する。
 
 別の出力先で変換コマンドをもう一度実行し、
-`tools/bistro/compare_outputs.py <first.gltf> <second.gltf> --output <report.json>`で全参照fileのbyte一致を確認する。
+`examples/renderer-scenes/pipeline/bistro/compare_outputs.py <first.gltf> <second.gltf> --output <report.json>`で全参照fileのbyte一致を確認する。
 共有済みの変換結果は`examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf`であり、再生成物と同じコマンドで比較できる。
 `render_validation.py <source.blendまたは出力.gltf> <同じviews.json> <画像directory>`を同じBlender引数で実行すると、
 固定camera/lightのCycles CPU 8 sample・960×540画像を作る。`compare_previews.py`で比較画像と数値を保存する。
@@ -443,9 +443,9 @@ DDS base mipと既存PNGの全RGBA、manifestの全payloadを照合する。上�
 prepared PNGがない場合は`--prepared`だけを省ける。原本DDSと現行PNGの照合は省かない。
 
 ```powershell
-python -B tools/bistro/inspect_alpha.py --source $bistroSource --audit $bistroAudit --gltf examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf --output "$taskRun/bistro-alpha/alpha-evidence.json"
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_alpha_comparison.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/alpha-views.json "$taskRun/bistro-alpha/renders" --samples 32
-python -B tools/bistro/compare_alpha.py "$taskRun/bistro-alpha/renders" "$taskRun/bistro-alpha/preview.png" "$taskRun/bistro-alpha/comparison.json"
+python -B examples/renderer-scenes/pipeline/bistro/inspect_alpha.py --source $bistroSource --audit $bistroAudit --gltf examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf --output "$taskRun/bistro-alpha/alpha-evidence.json"
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python examples/renderer-scenes/pipeline/bistro/render_alpha_comparison.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/alpha-views.json "$taskRun/bistro-alpha/renders" --samples 32
+python -B examples/renderer-scenes/pipeline/bistro/compare_alpha.py "$taskRun/bistro-alpha/renders" "$taskRun/bistro-alpha/preview.png" "$taskRun/bistro-alpha/comparison.json"
 ```
 
 追跡済みviewsは窓と瓶の近景で、瓶には確認しやすい固定area fill lightを追加する。
@@ -471,9 +471,9 @@ CPU比較と採用理由をまとめる。Falcorコードの実行結果とは�
 入力検査は準備境界で一度行い、変更時に再実行する。Rendererのdraw/submitへscanや診断payloadを加えない。
 
 ```powershell
-python -B tools/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output "$taskRun/bistro-conditions/route-frames.json"
-& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python tools/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json "$taskRun/bistro-conditions/renders" --asset-root .
-python -B tools/bistro/compare_conditions.py "$taskRun/bistro-conditions/renders" "$taskRun/bistro-conditions/bistro-conditions-preview.png" "$taskRun/bistro-conditions/comparison.json" --config examples/renderer-scenes/assets/bistro/conditions.json
+python -B examples/renderer-scenes/pipeline/bistro/conditions.py examples/renderer-scenes/assets/bistro/conditions.json --verify-inputs --frames-output "$taskRun/bistro-conditions/route-frames.json"
+& $bistroBlender --background --factory-startup --threads 4 --python-exit-code 1 --python examples/renderer-scenes/pipeline/bistro/render_conditions.py -- examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf examples/renderer-scenes/assets/bistro/conditions.json "$taskRun/bistro-conditions/renders" --asset-root .
+python -B examples/renderer-scenes/pipeline/bistro/compare_conditions.py "$taskRun/bistro-conditions/renders" "$taskRun/bistro-conditions/bistro-conditions-preview.png" "$taskRun/bistro-conditions/comparison.json" --config examples/renderer-scenes/assets/bistro/conditions.json
 ```
 
 最初のコマンドはZIP/glTF/bin/HDRのsize/SHAとcamera/光/経路の有限値・範囲・参照・補間時の視線を検証する。
@@ -539,9 +539,9 @@ Clangで共有ライブラリへビルドし、source/libraryのhashとcompiler�
 WindowsでClangがPATHにない場合は`--compiler`で実行ファイルを明示できる。
 
 ```powershell
-python -m pip install -r tools/bistro/requirements.txt
-python -B tools/bistro/mikk.py "$taskRun/bistro-pbr/mikk"
-python -B tools/bistro/cook.py examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf "$taskRun/bistro-pbr/cooked" --mikk-library "$taskRun/bistro-pbr/mikk/bistro_mikk.dll" --source-zip examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip
+python -m pip install -r examples/renderer-scenes/pipeline/bistro/requirements.txt
+python -B examples/renderer-scenes/pipeline/bistro/mikk.py "$taskRun/bistro-pbr/mikk"
+python -B examples/renderer-scenes/pipeline/bistro/cook.py examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf "$taskRun/bistro-pbr/cooked" --mikk-library "$taskRun/bistro-pbr/mikk/bistro_mikk.dll" --source-zip examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip
 ```
 
 Linuxのhelper名は`libbistro_mikk.so`である。出力先は新規または空directoryを指定する。
@@ -577,7 +577,7 @@ CPU ベイク用画像、ネイティブアロケーションのパディング�
 world transformを反映したposition/normal/tangent、handednessと反射時のwindingを照合する。
 2つのalpha0材質も元値・画像・geometryを保持する。不透明化をcookへ埋め込まない。
 同じコマンドを別directoryへ実行し、manifestと全streamのhashを比較して再生成の一致を確認する。
-小fixtureの契約回帰は`python -B -m unittest discover -s tools/bistro -p 'test_*.py'`で実行する。
+小fixtureの契約回帰は`python -B -m unittest discover -s examples/renderer-scenes/pipeline/bistro -p 'test_*.py'`で実行する。
 
 <a id="bistro-b3"></a>
 <a id="bistro-bloom-fixture"></a>
@@ -1583,7 +1583,7 @@ PコアとHighQoSを読戻した独立processを変更前後交互に起動す�
 以下は全5万 draw で、単一パス、独立4パス、明示依存付き4パス、1パス×4バッチ、4パス×4バッチを測る例。出力には未使用のディレクトリ名を渡す。ランナーはプロセス単位で予熱し、反復ごとに参加人数の実行順を入れ替える。`summary.json` に最終回収までの完了フレーム/秒、フレーム開始間隔の p95・p99、各 CPU 区間と別走の GPU 計時を残す。
 
 ```powershell
-python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/raster-jobs" --draws 50000 --words 0 --workers 0 1 4 --warmup 120 --frames 600 --repeats 3 --profile both
+python verification/benchmarks/renderer/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/raster-jobs" --draws 50000 --words 0 --workers 0 1 4 --warmup 120 --frames 600 --repeats 3 --profile both
 ```
 
 `--conditions in-pass` でパス内4バッチに絞れる。`--profile off` は完了フレーム/秒を測る通常走、`--profile on` はネイティブ記録・GPU 時間を取得する診断走に使う。`build_excluding_packet_p50_ms` は各フレームの `build_ns` から命令の別配列への生成・合流にかかった `packet_prepare_ns` を差し引いて集計した値である。直接登録の値にはインラインの命令生成も含まれる。[5万描画の比較結果](../verification/runtime.md#raster-jobs)
@@ -1591,7 +1591,7 @@ python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/exampl
 ネイティブ記録を比較する場合は `--workers 0` で入力生成を固定し、`--native-workers 0 1 4` を変える。0 は元の直接記録、1 は同じ二次バッファ／バンドルを1人で記録、4 は呼び出し元を含む4人で記録する。一つの実行ファイルを使い、画像照合、通常の FPS、`--profile on` の記録・GPU 計時は別プロセスで測る。`memory-profiling` 付き実行ファイルでは `memory` に計測ループの Rust 確保・ゼロ初期化確保・再確保・解放、VMA host callback、native event の各累積差分も出る。配列の順序は `measurement::{RustEvent, HostEvent, NativeEvent}` に対応する。[ネイティブ記録の比較結果](../verification/runtime.md#native-raster-jobs)
 
 ```powershell
-python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/native-record" --workers 0 --native-workers 0 1 4 --conditions in-pass independent mixed --draws 50000 --words 0 20 --warmup 80 --frames 360 --repeats 3 --profile both
+python verification/benchmarks/renderer/raster_job_benchmark.py --exe target/release/examples/raster_draw_scaling.exe --output "$taskRun/native-record" --workers 0 --native-workers 0 1 4 --conditions in-pass independent mixed --draws 50000 --words 0 20 --warmup 80 --frames 360 --repeats 3 --profile both
 ```
 
 <a id="standard-renderer-jobs"></a>
@@ -1600,9 +1600,9 @@ python tools/renderer-scenes/raster_job_benchmark.py --exe target/release/exampl
 
 ```powershell
 cargo build --release --locked -p sashiko-renderer --features vulkan,d3d12,presentation --example standard_scene_scaling --example packed_visibility_scaling
-python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-jobs" --objects 50000 --visible 10 50 100 --stages serial graph scene both native scene-graph-native auto --warmup 120 --frames 600 --repeats 3
-python tools/renderer-scenes/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-present" --present --extent 1920x1080 --objects 50000 --visible 50 --stages serial auto
-python tools/renderer-scenes/packed_visibility_benchmark.py --exe target/release/examples/packed_visibility_scaling.exe --output "$taskRun/packed-jobs" --objects 50000 --visible 10 50 100 --moving 0 500 --groups 1 --variants cpu cpu-all4 ranges4 direct-all gpu
+python verification/benchmarks/renderer/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-jobs" --objects 50000 --visible 10 50 100 --stages serial graph scene both native scene-graph-native auto --warmup 120 --frames 600 --repeats 3
+python verification/benchmarks/renderer/standard_job_benchmark.py --exe target/release/examples/standard_scene_scaling.exe --output "$taskRun/standard-present" --present --extent 1920x1080 --objects 50000 --visible 50 --stages serial auto
+python verification/benchmarks/renderer/packed_visibility_benchmark.py --exe target/release/examples/packed_visibility_scaling.exe --output "$taskRun/packed-jobs" --objects 50000 --visible 10 50 100 --moving 0 500 --groups 1 --variants cpu cpu-all4 ranges4 direct-all gpu
 ```
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。

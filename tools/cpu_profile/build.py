@@ -138,7 +138,7 @@ def source_snapshot(package="sashiko-renderer-core"):
             "examples/renderer-scenes/shader-profiles", "crates/sashiko-asset",
             "examples/renderer-scenes/assets/namaqualand/walk.json",
             "examples/renderer-scenes/assets/bistro/conditions.json",
-            "examples/renderer-scenes/assets/sponza/conditions.json", "tools/bistro/ibl.py",
+            "examples/renderer-scenes/assets/sponza/conditions.json", "examples/renderer-scenes/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
         ])
     names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
                 "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", *sources,

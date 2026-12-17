@@ -34,7 +34,7 @@ const PIXELS: [&[u8]; 5] = [
     &[0, 0x38, 0, 0x38, 0, 0x3c, 0, 0x3c],
     &[255, 255, 255, 255],
     &[0, 0, 0, 0, 0, 0, 0, 0x3c],
-    // tools/bistro/ibl.py: rgba16_bytes([brdf_lut(32, 32, 1024)]), correlated Smith GGX.
+    // examples/renderer-scenes/pipeline/bistro/ibl.py: rgba16_bytes([brdf_lut(32, 32, 1024)]), correlated Smith GGX.
     include_bytes!("brdf-lut.rgba16f"),
 ];
 

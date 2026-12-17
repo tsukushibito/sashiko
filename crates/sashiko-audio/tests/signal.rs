@@ -94,7 +94,7 @@ fn loop_wrap_and_crossfade() {
     assert_eq!(c.poll().unwrap().id, v);
 }
 #[test]
-#[ignore = "requires the cooked test tone produced by tools/audio"]
+#[ignore = "requires the cooked test tone produced by examples/audio-demo"]
 fn cooked() {
     use std::fs;
     let dir = std::path::PathBuf::from(std::env::var_os("AUDIO_TEST").unwrap());
@@ -144,7 +144,7 @@ fn cooked() {
 }
 
 #[test]
-#[ignore = "requires tools/audio/demo.py --codecs"]
+#[ignore = "requires examples/audio-demo/demo.py --codecs"]
 fn all_imported_codecs_render_a_signal() {
     use std::fs;
     let dir = std::path::PathBuf::from(std::env::var_os("AUDIO_TEST").unwrap());

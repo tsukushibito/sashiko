@@ -385,7 +385,7 @@ RTX 3060、Vulkan、Forward で同じ2灯を「消灯」「点灯・影なし」
 再現には旧版 `e85755ec` の `renderer-scenes` バイナリ、同じSponza cook、アトリウムのIBL、およびそのcookと `o3de-atrium` の組み合わせで作成したGI・反射資産を使用する。[比較スクリプト](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/tools/sponza/compare_rect_shadows.py) は2ビューの完成画像・直接光画像を原寸PNGで保存し、側廊1%以下、中央通路の変化5%以内を検査する。ベイカーでも `--look o3de-atrium` を選べる。
 
 ```text
-python tools/sponza/compare_rect_shadows.py --binary target/release/renderer-scenes.exe --manifest COOK/manifest.json --ibl-manifest IBL/manifest.json --baked-lighting light.gi --reflection-probes light.reflections --output captures
+python examples/renderer-scenes/pipeline/sponza/compare_rect_shadows.py --binary target/release/renderer-scenes.exe --manifest COOK/manifest.json --ibl-manifest IBL/manifest.json --baked-lighting light.gi --reflection-probes light.reflections --output captures
 ```
 
 比較スクリプトの `--verify-cache` で太陽の影を切った側廊を撮影した。Vulkan・D3D12それぞれでForward・Forward+・Deferredの全方式が矩形の影を保持し、移動後の部分更新と全再描画のHDR RGB全画素が一致した。
@@ -480,7 +480,7 @@ RGB は表示画像の領域平均（0–255）。日陰の床では、矩形な
 
 実験時には全景と両方の光線数の部分画像を再生成し、全景の測定値と PNG のバイト一致を確認した。関連2クレートの release CPU テスト103件、`bake-tool` を有効にした Clippy、Rust のフォーマット検査が通った。
 
-[測定データ](lighting/probes/sponza-sh-quality-evidence.zip) には光線、係数、受光点参照、図と、比較に必要な入力キャプチャを収録した。リポジトリのルートから実行する。新しくベイクする場合は別途クック済み Sponza と HDR 環境を用意する。Python 依存は [Bistro の固定バージョン](../../tools/bistro/requirements.txt) の NumPy と Pillow。次は全景を新しい出力先に再現する例。
+[測定データ](lighting/probes/sponza-sh-quality-evidence.zip) には光線、係数、受光点参照、図と、比較に必要な入力キャプチャを収録した。リポジトリのルートから実行する。新しくベイクする場合は別途クック済み Sponza と HDR 環境を用意する。Python 依存は [Bistro の固定バージョン](../../examples/renderer-scenes/pipeline/bistro/requirements.txt) の NumPy と Pillow。次は全景を新しい出力先に再現する例。
 
 ```powershell
 cargo build --release --locked -p renderer-scenes --no-default-features --features bake-tool --bin renderer-scenes-bake
@@ -491,19 +491,19 @@ $manifest = "$sponza/cooked/manifest.json"
 $environment = "$sponza/o3de-comparison/o3de-lighting/o3de-atrium/environment/manifest.json"
 $baker = (Resolve-Path target/release/renderer-scenes-bake.exe).Path
 $run = "build/reproduce-sh"
-python -B tools/sponza/compare_probe_sh_view.py --captures $captures --baker $baker --manifest $manifest --environment $environment --out "$run/courtyard"
+python -B examples/renderer-scenes/pipeline/sponza/compare_probe_sh_view.py --captures $captures --baker $baker --manifest $manifest --environment $environment --out "$run/courtyard"
 ```
 
 3領域を同じ受光点参照で比較する場合は、続けて次を実行する。
 
 ```powershell
-python -B tools/sponza/compare_probe_sh.py --captures $captures positions --out "$run/positions.json" --receivers "$run/receivers.json"
+python -B examples/renderer-scenes/pipeline/sponza/compare_probe_sh.py --captures $captures positions --out "$run/positions.json" --receivers "$run/receivers.json"
 $lighting = @("--manifest", $manifest, "--ibl-manifest", $environment, "--day-only", "--look", "o3de-atrium", "--backend", "cpu")
 & $baker @lighting --diffuse-reference "$run/receivers.json" --samples 2048 --output "$run/reference.json"
 foreach ($count in 128, 8192) {
     & $baker @lighting --probe-sh-reference "$run/positions.json" --samples $count --probe-ray-output "$run/rays-$count.bin" --output "$run/coeff-$count.json"
-    python -B tools/sponza/compare_probe_sh.py --captures $captures compare --positions "$run/positions.json" --coefficients "$run/coeff-$count.json" --reference "$run/reference.json" --out "$run/patch-$count"
-    python -B tools/sponza/compare_probe_quadrature.py --captures $captures --positions "$run/positions.json" --coefficients "$run/coeff-$count.json" --rays "$run/rays-$count.bin" --reference "$run/reference.json" --out "$run/angular-$count.json"
+    python -B examples/renderer-scenes/pipeline/sponza/compare_probe_sh.py --captures $captures compare --positions "$run/positions.json" --coefficients "$run/coeff-$count.json" --reference "$run/reference.json" --out "$run/patch-$count"
+    python -B examples/renderer-scenes/pipeline/sponza/compare_probe_quadrature.py --captures $captures --positions "$run/positions.json" --coefficients "$run/coeff-$count.json" --rays "$run/rays-$count.bin" --reference "$run/reference.json" --out "$run/angular-$count.json"
 }
 ```
 
@@ -528,7 +528,7 @@ RTX 3060 で `lumberyard-day`、`bistro-corner`、960×530 の同一カメラ・
 数値はトーンマッピング前の線形 HDR の RGB 成分平均。石畳は領域内の全 RGB 値が一致した。深度から再構成したワールド座標で計算した重みとシェーダー出力を比較し、99 パーセンタイル絶対誤差は重複域 5,499 画素で 0.00431、フェード域 28,279 画素で 0.00391。ローカル寄与がある不透明深度画素で、radiance 中間時刻と両端の平均の最大差は 0.000488（RGBA16F）。次のコマンドで再計算できる。
 
 ```text
-python tools/bistro/check_reflection_probes.py GLOBAL_CONTROL LOCAL_SHADED WEIGHTS RADIANCE_SWEEP
+python examples/renderer-scenes/pipeline/bistro/check_reflection_probes.py GLOBAL_CONTROL LOCAL_SHADED WEIGHTS RADIANCE_SWEEP
 ```
 
 両 API の Forward と移動球、Vulkan Forward+ の時間変化、D3D12 Deferred、拡散 GI を外した D3D12 Forward+ で検証メッセージの警告・エラーは 0 件。通常フレームの Rust 確保・再確保・解放、および計測対象のネイティブ資源生成・破棄も 0 件。CPU ベイクは Bistro の静的三角形 2,824,136 枚を使用。
@@ -687,7 +687,7 @@ ORCA 公式配布の **Bistro_Exterior_1.png** に、スクーター、車止め
 
 ![同一カメラの比較。左が既定設定、右が昼景](scenes/bistro-daylight.png)
 
-960 × 530 の同じ領域で測定した SDR 表示輝度の中央値（sRGB を線形化し Rec.709 の係数で合成、白を 1 とする）。領域座標、参照画像のハッシュ、色の中央値は[比較ツール](../../tools/bistro/compare_daylight.py)で再現できる。
+960 × 530 の同じ領域で測定した SDR 表示輝度の中央値（sRGB を線形化し Rec.709 の係数で合成、白を 1 とする）。領域座標、参照画像のハッシュ、色の中央値は[比較ツール](../../examples/renderer-scenes/pipeline/bistro/compare_daylight.py)で再現できる。
 
 | 対象 | 公式画像 | 既定 | 昼景 |
 | --- | ---: | ---: | ---: |
@@ -739,7 +739,7 @@ Vulkan 1080p の Full の CPU 時間は、人物＋小物 6.0 µs、画面外多
 
 Chrome 158 と Edge 158 の実機 WebGPU で 320 × 180 の Half と Vulkan Forward の SDR 平均絶対差はともに 0.000052 階調。321 × 181 の Forward+・Deferred では密集 256 カプセルで Half → Off → Full を切り替えた。SwiftShader は 16 枚のテクスチャ上限内で 3 描画経路を通過した。60 フレームで Off と Full はそれぞれ Rust の確保と解放が 1,320 回ずつ、Half は 1,380 回ずつ。再確保と測定対象の GPU 資源作成・破棄は全モードで 0 回だった。Half では固定版 wgpu 30.0.2 のブラウザ実装が追加ラスターパスのカラーアタッチメント配列を確保する。この旧ブラウザー試験は `dedc7958` で廃止した（`sashiko-v8bk`）。現行 Runtime での確保の有無はこの結果からは分からない。ブラウザで GPU timestamp は計測していない。
 
-独立した半球積分と近似を `python tools/renderer-scenes/indirect_shadow_reference.py build/shadow-reference` で比較できる。黒球と明るい開口のケースで 16,384 方向を積分し、参照照度の低下が 2% を超える領域の平均絶対誤差を測った。広い開口で無効時 0.04645 → 有効時 0.01466、狭い開口で 0.00941 → 0.00501、左右二つの開口で 0.04097 → 0.02873。広い開口を左右反転すると影の重心の符号も反転した。絶対位置は参照 0.378、近似 0.518。薄壁の反対側で参照上の変化が 0 の領域にも、近似は最大 0.02476 の暗化を生じた。[デモの実行方法](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#動く物体でベイク済みの間接光を遮る)
+独立した半球積分と近似を `python examples/renderer-scenes/pipeline/indirect_shadow_reference.py build/shadow-reference` で比較できる。黒球と明るい開口のケースで 16,384 方向を積分し、参照照度の低下が 2% を超える領域の平均絶対誤差を測った。広い開口で無効時 0.04645 → 有効時 0.01466、狭い開口で 0.00941 → 0.00501、左右二つの開口で 0.04097 → 0.02873。広い開口を左右反転すると影の重心の符号も反転した。絶対位置は参照 0.378、近似 0.518。薄壁の反対側で参照上の変化が 0 の領域にも、近似は最大 0.02476 の暗化を生じた。[デモの実行方法](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#動く物体でベイク済みの間接光を遮る)
 
 ## 拡散反射モデルの比較
 

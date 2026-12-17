@@ -259,9 +259,9 @@ Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッ
 再現には O3DE 26.10 の SDK、Python、NumPy、Pillow を使う。元の glTF と画像・バッファをプロジェクトの `Assets/Sponza` に置き、以下の順で実行する。画像は元テクスチャとコンパイル済み材質・シェーダー設定から計算した入力値で、空欄はパックテクスチャなしを表す。
 
 ```sh
-python tools/sponza/audit_o3de_materials.py prepare <project>
+python examples/renderer-scenes/pipeline/sponza/audit_o3de_materials.py prepare <project>
 # Asset Processor で SponzaNamedCheck.gltf の PC 用キャッシュを生成
-python tools/sponza/audit_o3de_materials.py audit <project> <sdk> report.json neutral.png
+python examples/renderer-scenes/pipeline/sponza/audit_o3de_materials.py audit <project> <sdk> report.json neutral.png
 ```
 
 ## 装備の cook と配布物の再現性

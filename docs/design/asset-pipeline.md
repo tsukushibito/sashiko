@@ -312,7 +312,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 ### 実装状況と受け入れ手順
 
-[Bistro の cook](../../tools/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。[訓練場の装備要求](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs) は要求世代と装着先を追跡する。
+[Bistro の cook](../../examples/renderer-scenes/pipeline/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。[訓練場の装備要求](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/training-yard/src/yard/equipment.rs) は要求世代と装着先を追跡する。
 
 標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
 
@@ -348,9 +348,9 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 | 肌 | アルベド、sRGB | 接空間法線と曲率、線形 | 事前積分した RGB 拡散表、線形 | 深部散乱色、sRGB と垂直入射時の反射率、線形 |
 | 眼球 | 強膜、sRGB | 接空間法線、線形 | まぶたからの距離で作った遮蔽係数、線形 | 虹彩、sRGB |
 
-[変換処理](../../tools/renderer-scenes/faceworks/cook.py)では、UV の継ぎ目で同じ位置にある頂点をまとめ、辺長と法線差から求めた曲率を平滑化する。法線テクスチャの α に `sqrt(clamp(曲率 / 500 m⁻¹, 0, 1))` を入れる。`metres_per_uv` は形状の面積と UV 面積の比の平方根。通常のゲームモデルは実寸に揃え、等方スケールを使う。非一様な拡縮や UV 密度の局所的な違いまでは補償しない。
+[変換処理](../../examples/renderer-scenes/pipeline/faceworks/cook.py)では、UV の継ぎ目で同じ位置にある頂点をまとめ、辺長と法線差から求めた曲率を平滑化する。法線テクスチャの α に `sqrt(clamp(曲率 / 500 m⁻¹, 0, 1))` を入れる。`metres_per_uv` は形状の面積と UV 面積の比の平方根。通常のゲームモデルは実寸に揃え、等方スケールを使う。非一様な拡縮や UV 密度の局所的な違いまでは補償しない。
 
-[拡散表](../../tools/renderer-scenes/faceworks/optics.py)の上半分は円筒上の入射余弦と半径に対する散乱距離の比、下半分はシャドウの可視率とぼかしの強さを引く。拡散成分には細部法線と低周波法線を色別に混ぜ、鏡面成分には細部法線で粗さの異なる二つの GGX ローブを使う。太陽光では既存のカスケード深度から 5×5 点の深度モーメントと逆光側の 5 点の深度差を評価する。遮蔽物までの距離を厚さとして使う近似のため、別物体が密着すると誤差が出る。深部散乱には深度と散乱色の両方が要る。既定値は拡散半径 2.7 mm、透過半径 6 mm。局所光と環境光には既存の照明関数を使い、個々の局所光の厚さは求めない。
+[拡散表](../../examples/renderer-scenes/pipeline/faceworks/optics.py)の上半分は円筒上の入射余弦と半径に対する散乱距離の比、下半分はシャドウの可視率とぼかしの強さを引く。拡散成分には細部法線と低周波法線を色別に混ぜ、鏡面成分には細部法線で粗さの異なる二つの GGX ローブを使う。太陽光では既存のカスケード深度から 5×5 点の深度モーメントと逆光側の 5 点の深度差を評価する。遮蔽物までの距離を厚さとして使う近似のため、別物体が密着すると誤差が出る。深部散乱には深度と散乱色の両方が要る。既定値は拡散半径 2.7 mm、透過半径 6 mm。局所光と環境光には既存の照明関数を使い、個々の局所光の厚さは求めない。
 
 眼球は左右別に球を当てはめて中心を決める。眼球正面をモデルの +Z、虹彩の中心を UV (0.5, 0.5) とする。強膜と虹彩を同一の不透明描画で合成し、角膜に相当する鏡面反射を加える。視線と正面方向の屈折光線の差で、奥行きのある虹彩の位置を近似する。背景色の読み戻しは不要。頭部を正面投影した 35 mm 四方の遮蔽マップは、眼球の追加回転を考慮した頭部座標で引く。まぶたを動かす場合はこの静的な遮蔽を作り直すか無効にする。眉・まつ毛には標準 PBR の半透明またはマスクを使う。
 
@@ -391,4 +391,4 @@ EONでは不透明・非金属・吸収ゼロの白い試験面（線形ベー�
 
 Rustでは `MaterialFactors::{diffuse_model,diffuse_roughness}` を設定する。材質の64バイトABIの末尾の32ビットのbit 0–1がモデル、bit 2が粗さ指定の有無、bit 8–23がUNORM16粗さ。予約ビットは0とし、クック・材質取り込み時に検査する。描画時のヒープ確保や新規パイプラインを方式別に必要としない。Deferredでは既存のRGBA16F 3枚にモデルと実効粗さ用のRGBA8を1枚追加する。追加の論理ストレージは4 B/画素、書き込みと読み出しの合計は全画面で8 B/画素（4Kで66.4 MB/フレーム）。実際のVRAM帯域はタイル化・圧縮・可視率に依存する。
 
-Namaqualandでは `tools/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)
+Namaqualandでは `examples/renderer-scenes/pipeline/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)
