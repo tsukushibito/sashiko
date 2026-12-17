@@ -57,6 +57,8 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 ```powershell
 & $qa summary $run
 & $qa issues $run --limit 10
+& $qa timeline $run --from 121 --peak lod_changes --limit 3
+& $qa timeline $run --from 144 --to 144
 & $qa objects $run --frame 144 --prefix forest/ --limit 5
 & $qa inspect $run --frame 144 --view color --pixel 595,539 --around 2
 & $qa inspect $run --frame 144 --view sun --crop 455,385,390,300
@@ -64,6 +66,8 @@ CLI は原則 1 回につき標準出力に JSON を 1 件返します。`run`�
 & $qa texel $run --frame 144 --view shadow0 --pixel 768,768
 & $qa analyze $run
 ```
+
+`timeline` は原寸を保存しなかったフレームを含む記録を読みます。`--from` と `--to` は両端を含む絶対番号で、省略時は検査した全区間が対象です。`--peak` で `list` の `metrics` にある数値項目を選ぶと、大きい順にフレームと値を取得できます。例えば `lod_changes` は前回と同じ配置で LOD が変わった画素数です。`--peak` を外すと時刻順に追跡結果と全指標を表示し、`next` を次の `--from` に使えます。既定は 5 件、上限は 64 件です。`saved` が false のときは `replay` で該当区間を収録します。
 
 `issues` で件数、フレーム、原因、代表座標を確認し、`objects` で可視面積の大きい配置から絞り込みます。`pixel` はその配置が実際に見える 1 点、`bounds` は両端を含む矩形です。`next` があれば `--offset` に渡せます。遠景の `forest/stand/…` は複数の木から作った樹群です。`members $run --object ID` で元の配置と姿勢を取得できます。樹群の輪郭に特定の 1 本を割り当てることはできません。
 

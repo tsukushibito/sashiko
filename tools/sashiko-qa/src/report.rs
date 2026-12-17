@@ -38,7 +38,71 @@ pub fn summary(root: &Path) -> Result<Value> {
     Ok(v)
 }
 
+pub fn timeline(
+    root: &Path,
+    from: u32,
+    to: Option<u32>,
+    peak: Option<&str>,
+    limit: usize,
+) -> Result<Value> {
+    let summary = index(root)?;
+    let warmup = run_spec(root)?.scenario.warmup;
+    let to = to.unwrap_or(summary.checked);
+    if from == 0 || from > to || to > summary.checked || to > sashiko_qa::MAX_TICKS {
+        return Err("expected a range inside 1..=checked".into());
+    }
+    if !(1..=64).contains(&limit) {
+        return Err("expected --limit 1..64".into());
+    }
+    let saved: std::collections::BTreeSet<_> = summary.saved.into_iter().collect();
+    let missing: std::collections::BTreeSet<_> = summary.missing.into_iter().collect();
+    let mut rows: Vec<(f64, Value)> = Vec::with_capacity(limit + 1);
+    let mut samples = sashiko_qa::samples(root)?;
+    let mut next = None;
+    for frame in 1..=to {
+        let s = samples.next().ok_or("incomplete QA timeline")??;
+        if s.info.frame != frame || s.info.tick != frame {
+            return Err("inconsistent QA timeline".into());
+        }
+        if frame < from {
+            continue;
+        }
+        if peak.is_none() && rows.len() == limit {
+            next = Some(frame);
+            break;
+        }
+        let metrics = serde_json::to_value(s.metrics)?;
+        let score = match peak {
+            Some(key) => metrics[key]
+                .as_f64()
+                .ok_or("expected a scalar --peak metric, see list")?,
+            None => 0.,
+        };
+        // Preserve the earlier frame on a tie. Only the requested number
+        // of rows is ever retained, independent of the capture length.
+        let at = rows.partition_point(|(v, _)| *v >= score);
+        if at >= limit {
+            continue;
+        }
+        let mut row = json!({"frame":frame,"warmup":frame<=warmup,"verdict":s.verdict,
+            "saved":saved.contains(&frame),"missing":missing.contains(&frame),
+            "published":s.info.state["published"],"tracked":s.tracked});
+        if peak.is_some() {
+            row["value"] = json!(score);
+        } else {
+            row["metrics"] = metrics;
+        }
+        rows.insert(at, (score, row));
+        rows.truncate(limit);
+    }
+    let frames: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
+    Ok(json!({"from":from,"to":to,"peak":peak,"frames":frames,"next":next}))
+}
+
 pub fn issues(root: &Path, limit: usize, offset: usize) -> Result<Value> {
+    if limit == 0 {
+        return Err("use a positive page size".into());
+    }
     let mut records = sashiko_qa::issues(root)?.skip(offset);
     let page = records
         .by_ref()

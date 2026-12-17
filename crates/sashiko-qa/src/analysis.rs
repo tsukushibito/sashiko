@@ -207,6 +207,8 @@ impl Analyzer {
             .into_iter()
             .flat_map(|b| b.parts.iter().map(|p| (p.token, p)))
             .collect();
+        let jitter_delta: [f32; 2] =
+            std::array::from_fn(|k| f.info.previous_jitter[k] - f.info.jitter[k]);
         let mut prior_id = 0;
         let mut part = None;
         for i in 0..n {
@@ -298,8 +300,18 @@ impl Analyzer {
                 }
             }
             if f.info.display == [w, h] && b.info.display == [w, h] {
+                // Geometry, depth and sunlight live on the jittered raster.
+                // The resolved display does not. Match the displacement used
+                // by the TAA resolve so a static edge doesn't move every time
+                // consecutive jitter offsets differ by more than half a pixel.
+                let px = (x as f32 + (mv[0] - jitter_delta[0])).round() as i32;
+                let py = (y as f32 + (mv[1] - jitter_delta[1])).round() as i32;
+                if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
+                    continue;
+                }
+                let display_index = py as usize * w as usize + px as usize;
                 let a = &f.plane(Color)[i * 4..][..3];
-                let c = &b.plane(Color)[j * 4..][..3];
+                let c = &b.plane(Color)[display_index * 4..][..3];
                 let error = (0..3).map(|k| f32::from(a[k].abs_diff(c[k]))).sum::<f32>() / 765.;
                 m.color_pairs += 1;
                 m.mean_color_error += f64::from(error);

@@ -203,6 +203,21 @@ enum Command {
     },
     /// Report all checked frames including unsaved frames.
     Summary { run: PathBuf },
+    /// Inspect metrics even on unsaved frames, optionally ranking the highest values.
+    Timeline {
+        run: PathBuf,
+        /// First absolute frame (inclusive).
+        #[arg(long, default_value_t = 1)]
+        from: u32,
+        /// Last absolute frame (inclusive). Defaults to the last checked frame.
+        #[arg(long)]
+        to: Option<u32>,
+        /// Rank by a scalar metric such as lod_changes or mean_history_weight.
+        #[arg(long)]
+        peak: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+    },
     /// Page through violations and review candidates with representative pixels.
     Issues {
         run: PathBuf,
@@ -244,6 +259,7 @@ fn perform(cli: Cli) -> Result<Value> {
                 | Replay { .. }
                 | Doctor
                 | Summary { .. }
+                | Timeline { .. }
                 | Issues { .. }
                 | Inspect { .. }
                 | Analyze { .. }
@@ -270,6 +286,13 @@ fn perform(cli: Cli) -> Result<Value> {
         } => return launch::replay(c, &run, from.zip(frames), limit_mib),
         Serve { run } => return launch::serve(c, &run, token()?),
         Summary { run } => return report::summary(&run),
+        Timeline {
+            run,
+            from,
+            to,
+            peak,
+            limit,
+        } => return report::timeline(&run, from, to, peak.as_deref(), limit),
         Issues { run, limit, offset } => return report::issues(&run, limit, offset),
         Inspect {
             run,

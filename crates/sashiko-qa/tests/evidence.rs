@@ -204,6 +204,29 @@ fn history_inputs_are_the_exact_last_outputs_across_consecutive_ticks() {
 }
 
 #[test]
+fn a_static_resolved_edge_does_not_move_with_raster_jitter() {
+    let make = |n| {
+        let data = test_frame(n, 3, |p| {
+            for i in 0..9 {
+                p[Plane::Color as usize][4 * i] = (i % 3 * 100) as u8;
+            }
+            if n == 2 {
+                p[Plane::Motion as usize] = rgba([-0.75, 0., 3., 3.]).repeat(9);
+            }
+        });
+        let mut info = data.info().clone();
+        info.jitter[0] = if n == 1 { -0.375 } else { 0.375 };
+        info.previous_jitter[0] = -0.375;
+        Frame::copy(info, data.parts().to_vec(), |p| data.plane(p)).unwrap()
+    };
+    let s = Analyzer::default().scan(&make(2), Some(&make(1)), &Check::ALL, None);
+    // The left column has no matching depth sample. Six pairs remain.
+    assert_eq!(s.metrics.surface_pairs, 6);
+    assert_eq!(s.metrics.color_pairs, 6);
+    assert_eq!(s.metrics.mean_color_error, 0.);
+}
+
+#[test]
 fn reprojected_means_count_only_comparable_samples() {
     let f = test_frame(2, 3, |p| {
         p[Plane::Motion as usize][..8].copy_from_slice(&rgba([0., 0., 4., 3.]));

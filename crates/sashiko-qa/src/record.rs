@@ -416,8 +416,19 @@ impl Recorder {
 }
 
 pub fn issues(root: &Path) -> Result<impl Iterator<Item = Result<Issue>>> {
+    records(root.join("issues.ndjson"))
+}
+
+/// All checked frames in tick order, including unsaved frames.
+pub fn samples(root: &Path) -> Result<impl Iterator<Item = Result<Sample>>> {
+    records(root.join("samples.ndjson"))
+}
+
+fn records<T: serde::de::DeserializeOwned>(
+    path: PathBuf,
+) -> Result<impl Iterator<Item = Result<T>>> {
     use std::io::BufRead;
-    let file = File::open(root.join("issues.ndjson"))?;
+    let file = File::open(path)?;
     Ok(std::io::BufReader::new(file)
         .lines()
         .map(|l| Ok(serde_json::from_str(&l?)?)))

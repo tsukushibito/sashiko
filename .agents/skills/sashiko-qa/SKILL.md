@@ -7,7 +7,7 @@ description: Sashiko のゲームで描画の破綻、ちらつき、LOD、樹�
 
 [ガイド](../../../docs/guides/visual-qa.md)と [検証済みの範囲](../../../docs/verification/runtime.md#visual-qa)を確認する。リポジトリのルートで PowerShell を使う。
 
-1. 同じ課題で収録済みの run がある場合は `summary RUN`、`issues RUN` で全体を把握する。`analyze RUN` は保存分だけの再検査。主観的な演出と技術的な不変条件を分ける。
+1. 同じ課題で収録済みの run がある場合は `summary RUN`、`issues RUN` で全体を把握する。`timeline RUN --from 121 --peak lod_changes` などで未保存の時刻も含めて調査箇所を絞る。`analyze RUN` は保存分だけの再検査。主観的な演出と技術的な不変条件を分ける。
 2. 新規収録では `cargo build --locked --release -p sashiko-qa-cli -p echoes-of-the-valley --features echoes-of-the-valley/visual-qa` を使う。`target/release/sashiko-qa.exe doctor --assets GAME --api vulkan` で準備済みの谷を確認する。`list` と [TOML の例](../../../examples/echoes-of-the-valley/qa/step.toml)から条件を選ぶ。ゲームのセーブや制作データを編集しない。
 3. GPU の競合を避け、`tools/bistro/exclusive_work.ps1` で `run valley-forest --issue ID --assets GAME --api vulkan --frames 24 --save 142,144` などを実行する。メインチェックアウトの `task-runs/<Beads ID>/` に新しい run を作る。別課題の一時ファイルは使わず、入力がなければ [準備手順](../../../docs/guides/examples.md#echoes-of-the-valley)から生成する。`checked`、`missing`、`notes` と `host.log` を確認する。
 4. `objects RUN --frame N` で物体を絞り、`inspect RUN --frame N --pixel X,Y --view color --around 2` で画素と前後の画像を調べる。`id`、`lod`、`motion`、`sun`、`cascade`、`shadow0` ～ `shadow3`、`weight`、`reason`、`previous`、`history` も利用できる。座標は左上原点。配置の追跡に `object` を使い、樹群は `members RUN --object ID` で展開する。

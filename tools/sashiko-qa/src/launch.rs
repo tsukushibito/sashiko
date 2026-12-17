@@ -30,7 +30,8 @@ const PRESETS: [(&str, &str); 5] = [
 pub fn list() -> Value {
     json!({"presets":PRESETS.map(|(name,route)|json!({"name":name,"route":route})),
         "defaults":Scenario::default(),"views":VIEWS,"actions":["input","camera","track"],
-        "backends":["d3d12","vulkan"],"coordinates":"top-left scene pixel","version":1})
+        "backends":["d3d12","vulkan"],"history_reasons":sashiko_qa::TAA_FLAGS,
+        "metrics":sashiko_qa::Metrics::default(),"coordinates":"top-left scene pixel","version":1})
 }
 
 fn scenario(a: ScenarioArgs) -> Result<Scenario> {

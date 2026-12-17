@@ -62,6 +62,43 @@ fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
 }
 
 #[test]
+fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<()> {
+    let a = fixture(|_| {})?;
+    let mut s = sashiko_qa::samples(&a.0)?.next().unwrap()?;
+    let mut lines = vec![];
+    for (n, count) in [(1, 0), (2, 6), (3, 4), (4, 6)] {
+        s.info.frame = n;
+        s.info.tick = n;
+        s.metrics.lod_changes = count;
+        lines.push(serde_json::to_string(&s)?);
+    }
+    fs::write(a.0.join("samples.ndjson"), lines.join("\n"))?;
+    let mut result = index(&a.0)?;
+    result.checked = 4;
+    result.missing = vec![4];
+    fs::write(a.0.join("summary.json"), serde_json::to_vec(&result)?)?;
+    let page = timeline(&a.0, 1, None, None, 2)?;
+    assert_eq!(page["next"], 3);
+    assert_eq!(page["frames"][0]["saved"], true);
+    assert_eq!(page["frames"][1]["saved"], false);
+    assert_eq!(page["frames"][1]["metrics"]["lod_changes"], 6);
+    let top = timeline(&a.0, 1, None, Some("lod_changes"), 2)?;
+    assert_eq!(top["frames"][0]["frame"], 2);
+    assert_eq!(top["frames"][1]["frame"], 4);
+    assert_eq!(top["frames"][1]["missing"], true);
+    assert_eq!(top["frames"][1]["value"], 6.);
+    let range = timeline(&a.0, 3, Some(3), None, 1)?;
+    assert_eq!(range["frames"][0]["frame"], 3);
+    assert!(range["next"].is_null());
+    assert!(timeline(&a.0, 1, None, Some("history_reasons"), 2).is_err());
+    assert!(timeline(&a.0, 1, None, Some("typo"), 2).is_err());
+    assert!(timeline(&a.0, 4, Some(5), None, 1).is_err());
+    fs::write(a.0.join("samples.ndjson"), &lines[0])?;
+    assert!(timeline(&a.0, 1, None, Some("lod_changes"), 2).is_err());
+    Ok(())
+}
+
+#[test]
 fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
     let a = fixture(|_| {})?;
     let b = fixture(|d| d[Plane::Shadow1 as usize].copy_from_slice(&0.5f32.to_le_bytes()))?;
