@@ -12,13 +12,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn index(root: &Path) -> Result<Summary> {
-    read_json(&root.join("summary.json"))
+pub fn saved_frame(root: &Path, n: u32) -> Result<Frame> {
+    let summary = Summary::load(root)?;
+    if !summary.saved.contains(&n) {
+        if n == 0 || n > summary.checked {
+            return Err("frame outside the recorded range".into());
+        }
+        return Err(format!("not retained, use replay --from {n} --frames 1").into());
+    }
+    Frame::load(root, n)
 }
 
 pub fn summary(root: &Path) -> Result<Value> {
     let run = run_spec(root)?;
-    let mut v = serde_json::to_value(index(root)?)?;
+    let mut v = serde_json::to_value(Summary::load(root)?)?;
     v["run"] = json!(root);
     v["summary"] = json!(root.join("summary.json"));
     for key in ["saved", "missing"] {
@@ -45,7 +52,7 @@ pub fn timeline(
     peak: Option<&str>,
     limit: usize,
 ) -> Result<Value> {
-    let summary = index(root)?;
+    let summary = Summary::load(root)?;
     let warmup = run_spec(root)?.scenario.warmup;
     let to = to.unwrap_or(summary.checked);
     if from == 0 || from > to || to > summary.checked || to > sashiko_qa::MAX_TICKS {
@@ -103,13 +110,28 @@ pub fn issues(root: &Path, limit: usize, offset: usize) -> Result<Value> {
     if limit == 0 {
         return Err("use a positive page size".into());
     }
-    let mut records = sashiko_qa::issues(root)?.skip(offset);
-    let page = records
-        .by_ref()
-        .take(limit.min(200))
-        .collect::<Result<Vec<_>>>()?;
-    let next = records.next().transpose()?.map(|_| offset + page.len());
-    Ok(json!({"issues":page,"next":next}))
+    let summary = Summary::load(root)?;
+    let total = usize::try_from(
+        summary
+            .failures
+            .checked_add(summary.reviews)
+            .ok_or("invalid issue count")?,
+    )?;
+    let start = offset.min(total);
+    let end = start.saturating_add(limit.min(200)).min(total);
+    let mut records = sashiko_qa::issues(root)?;
+    let mut page = Vec::with_capacity(end - start);
+    for i in 0..end {
+        let item = records.next().ok_or("incomplete QA issue log")??;
+        if i >= start {
+            page.push(item);
+        }
+    }
+    if records.next().transpose()?.is_some() != (end < total) {
+        return Err("inconsistent QA issue count".into());
+    }
+    let next = (end < total).then_some(end);
+    Ok(json!({"issues":page,"next":next,"total":total}))
 }
 
 fn derived(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
@@ -136,7 +158,7 @@ pub fn inspect(
     if around > 8 {
         return Err("use --around 0..8".into());
     }
-    let summary = index(root)?;
+    let summary = Summary::load(root)?;
     if !summary.saved.contains(&frame) {
         return Err(format!("not retained, use replay --from {frame} --frames 1").into());
     }
@@ -191,7 +213,7 @@ pub fn inspect(
 
 pub fn analyze(root: &Path) -> Result<Value> {
     let run = run_spec(root)?;
-    let summary = index(root)?;
+    let summary = Summary::load(root)?;
     let mut analyzer = Analyzer::default();
     let mut last: Option<Frame> = None;
     let mut pairs = 0;
@@ -232,7 +254,7 @@ pub fn analyze(root: &Path) -> Result<Value> {
 
 pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Value> {
     let (a, b) = (run_spec(before)?, run_spec(after)?);
-    let (sa, sb) = (index(before)?, index(after)?);
+    let (sa, sb) = (Summary::load(before)?, Summary::load(after)?);
     let history_until = sa.checked.min(sb.checked);
     let inputs = |root: &Path| -> Result<Vec<sashiko_qa::Action>> {
         let s: sashiko_qa::Scenario = read_json(&root.join("replay.json"))?;

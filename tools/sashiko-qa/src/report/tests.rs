@@ -73,7 +73,7 @@ fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<(
         lines.push(serde_json::to_string(&s)?);
     }
     fs::write(a.0.join("samples.ndjson"), lines.join("\n"))?;
-    let mut result = index(&a.0)?;
+    let mut result = Summary::load(&a.0)?;
     result.checked = 4;
     result.missing = vec![4];
     fs::write(a.0.join("summary.json"), serde_json::to_vec(&result)?)?;
@@ -116,9 +116,42 @@ fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
 }
 
 #[test]
+fn buffered_or_truncated_issues_cannot_look_like_an_empty_result() -> Result<()> {
+    let a = fixture(|data| {
+        data[Plane::Depth as usize][..4].copy_from_slice(&f32::NAN.to_le_bytes());
+        data[Plane::Scene as usize][..2].copy_from_slice(&0x7e00u16.to_le_bytes());
+    })?;
+    let root = &a.0;
+    let first = issues(root, 1, 0)?;
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["next"], 1);
+    assert_eq!(issues(root, 2, 1)?["issues"].as_array().unwrap().len(), 1);
+    assert!(issues(root, 2, usize::MAX)?["next"].is_null());
+    fs::write(root.join("issues.ndjson"), b"")?;
+    assert!(issues(root, 10, 0).is_err());
+    let path = root.join("manifest.json");
+    let mut manifest: Value = read_json(&path)?;
+    manifest["outcome"] = json!({"state":"recording"});
+    fs::write(&path, serde_json::to_vec(&manifest)?)?;
+    assert!(
+        issues(root, 10, 0)
+            .unwrap_err()
+            .to_string()
+            .contains("not finalized")
+    );
+    assert!(summary(root).is_err());
+    assert!(saved_frame(root, 1).is_err());
+    assert!(analyze(root).is_err());
+    manifest["outcome"] = json!({"state":"failed","reason":"disk full"});
+    fs::write(path, serde_json::to_vec(&manifest)?)?;
+    assert!(summary(root).unwrap_err().to_string().contains("disk full"));
+    Ok(())
+}
+
+#[test]
 fn a_partial_rescan_cannot_clear_the_online_verdict() -> Result<()> {
     let a = fixture(|_| {})?;
-    let mut recorded = index(&a.0)?;
+    let mut recorded = Summary::load(&a.0)?;
     recorded.checked = 8;
     recorded.reviews = 1;
     for verdict in [Verdict::Review, Verdict::Unverified, Verdict::Fail] {

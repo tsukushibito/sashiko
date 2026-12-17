@@ -31,6 +31,40 @@ pub struct Summary {
     pub notes: Vec<String>,
 }
 
+impl Summary {
+    /// Offline consumers must see the writer's final publication. The files
+    /// also exist while the writer is buffering rows and during shutdown.
+    pub fn load(root: &Path) -> Result<Self> {
+        let manifest = Manifest::read(root)?;
+        if manifest.job != "visual-qa" {
+            return Err("expected a visual-qa recording".into());
+        }
+        match manifest.outcome {
+            Outcome::Recording => return Err(
+                "recording not finalized: wait for run or close, use status --session ID for live progress, or check host.log after interruption".into()
+            ),
+            Outcome::Failed { reason } => return Err(format!("QA writer failed: {reason}").into()),
+            Outcome::Complete | Outcome::Partial { .. } => (),
+        }
+        let summary: Self = archive::read_json(&root.join("summary.json"))?;
+        if summary.checked > crate::MAX_TICKS
+            || !manifest.frames.iter().map(|f| f.frame).eq(summary
+                .saved
+                .iter()
+                .copied()
+                .map(u64::from))
+            || summary
+                .saved
+                .iter()
+                .chain(&summary.missing)
+                .any(|&n| n == 0 || n > summary.checked)
+        {
+            return Err("inconsistent QA frame index".into());
+        }
+        Ok(summary)
+    }
+}
+
 struct Pending {
     frame: Arc<Frame>,
     elapsed: u64,

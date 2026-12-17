@@ -322,7 +322,7 @@ fn perform(cli: Cli) -> Result<Value> {
             pixel,
         } => {
             if let (Some(run), Some(n)) = (run, frame) {
-                return sashiko_qa::Frame::load(&run, n)?.texel(&view, pixel);
+                return report::saved_frame(&run, n)?.texel(&view, pixel);
             }
             Request::Texel { view, pixel }
         }
@@ -349,7 +349,7 @@ fn perform(cli: Cli) -> Result<Value> {
             limit,
         } => {
             if let (Some(run), Some(n)) = (run, frame) {
-                return Ok(sashiko_qa::Frame::load(&run, n)?.objects(&prefix, offset, limit));
+                return Ok(report::saved_frame(&run, n)?.objects(&prefix, offset, limit));
             }
             Request::Objects {
                 prefix,

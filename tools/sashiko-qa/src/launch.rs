@@ -246,8 +246,8 @@ pub fn replay(
     limit_mib: Option<u32>,
 ) -> Result<Value> {
     let previous = run_spec(run)?;
+    let summary = sashiko_qa::Summary::load(run)?;
     let s: Scenario = read_json(&run.join("replay.json"))?;
-    let summary: sashiko_qa::Summary = read_json(&run.join("summary.json"))?;
     let mut interval = if let Some((from, frames)) = range {
         s.interval(from, frames)?
     } else {
