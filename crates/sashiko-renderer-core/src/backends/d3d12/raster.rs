@@ -19,28 +19,48 @@ pub(super) const INLINE_ROOT: u32 = 0;
 
 const _: () = assert!(size_of::<D3D12_DRAW_INDEXED_ARGUMENTS>() == INDIRECT_COMMAND_BYTES as usize);
 
-pub(super) struct IndexedIndirectSignature(NativeObject<ID3D12CommandSignature>);
+pub(super) struct IndirectSignature(NativeObject<ID3D12CommandSignature>);
 // SAFETY: This immutable COM object is free-threaded. The FramePool retains it
 // until its recorded consumers have finished, including abnormal teardown.
-unsafe impl Send for IndexedIndirectSignature {}
+unsafe impl Send for IndirectSignature {}
 // SAFETY: Shared accesses only borrow the immutable free-threaded signature.
-unsafe impl Sync for IndexedIndirectSignature {}
+unsafe impl Sync for IndirectSignature {}
 
-impl IndexedIndirectSignature {
-    pub(super) fn new(owner: &DeviceOwner) -> Result<Self, D3D12RuntimeError> {
+impl IndirectSignature {
+    pub(super) fn indexed(owner: &DeviceOwner) -> Result<Self, D3D12RuntimeError> {
+        Self::new(
+            owner,
+            D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED,
+            INDIRECT_COMMAND_BYTES as u32,
+        )
+    }
+
+    pub(super) fn dispatch(owner: &DeviceOwner) -> Result<Self, D3D12RuntimeError> {
+        Self::new(
+            owner,
+            D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH,
+            crate::program::DISPATCH_ARGUMENT_BYTES as u32,
+        )
+    }
+
+    fn new(
+        owner: &DeviceOwner,
+        kind: D3D12_INDIRECT_ARGUMENT_TYPE,
+        stride: u32,
+    ) -> Result<Self, D3D12RuntimeError> {
         let argument = D3D12_INDIRECT_ARGUMENT_DESC {
-            Type: D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED,
+            Type: kind,
             ..Default::default()
         };
         let descriptor = D3D12_COMMAND_SIGNATURE_DESC {
-            ByteStride: INDIRECT_COMMAND_BYTES as u32,
+            ByteStride: stride,
             NumArgumentDescs: 1,
             pArgumentDescs: &argument,
             NodeMask: 0,
         };
         let mut signature = None;
         // SAFETY: Both input descriptors live through this synchronous call.
-        // The signature contains only DRAW_INDEXED, so it needs no root
+        // The signature contains one draw or dispatch command, so it needs no root
         // signature. The returned owned COM reference moves into the pool.
         let signature = object(owner, "ID3D12Device::CreateCommandSignature", || unsafe {
             owner.raw.CreateCommandSignature(
@@ -150,6 +170,7 @@ fn signature(
                 BindingType::Uniform | BindingType::StorageRead => 2,
                 BindingType::SampledImage
                 | BindingType::SampledDepth
+                | BindingType::SampledUint
                 | BindingType::Sampler
                 | BindingType::ComparisonSampler => 1,
                 _ => unreachable!("trusted Raster only has read-only bindings"),
@@ -167,9 +188,9 @@ fn signature(
         .iter()
         .filter_map(|slot| {
             let kind = match slot.kind {
-                BindingType::SampledImage | BindingType::SampledDepth => {
-                    D3D12_DESCRIPTOR_RANGE_TYPE_SRV
-                }
+                BindingType::SampledImage
+                | BindingType::SampledDepth
+                | BindingType::SampledUint => D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                 BindingType::Sampler | BindingType::ComparisonSampler => {
                     D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER
                 }
@@ -217,6 +238,7 @@ fn signature(
             ),
             BindingType::SampledImage
             | BindingType::SampledDepth
+            | BindingType::SampledUint
             | BindingType::Sampler
             | BindingType::ComparisonSampler => (
                 D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
@@ -392,10 +414,12 @@ impl RasterPipeline {
         for (destination, format) in formats.iter_mut().zip(managed.color_outputs()) {
             if !matches!(
                 format,
-                crate::ImageFormat::Rgba8Unorm | crate::ImageFormat::Rgba16Float
+                crate::ImageFormat::Rgba8Unorm
+                    | crate::ImageFormat::Rgba16Float
+                    | crate::ImageFormat::Rg32Uint
             ) {
                 return Err(D3D12RuntimeError::unsupported(
-                    "color attachments require Rgba8Unorm or Rgba16Float",
+                    "unsupported raster color format",
                 ));
             }
             *destination = super::resources::image_format(*format);

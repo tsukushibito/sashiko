@@ -33,6 +33,9 @@ struct Config {
     embedded: bool,
     #[arg(long,global=true,value_parser=["vulkan","d3d12"])]
     api: Option<String>,
+    /// Geometry technique for hosts providing surface capture.
+    #[arg(long,global=true,value_parser=["forward","forward-plus","visibility-buffer"])]
+    technique: Option<String>,
     /// Create a fresh run directory here, or set --issue.
     #[arg(long, global = true)]
     output: Option<PathBuf>,

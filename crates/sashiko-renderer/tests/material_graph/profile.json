@@ -14,7 +14,8 @@
             "techniques": [
               "forward",
               "forward_plus",
-              "deferred"
+              "deferred",
+              "visibility_buffer"
             ],
             "local_lights": true,
             "max_transforms": 16,

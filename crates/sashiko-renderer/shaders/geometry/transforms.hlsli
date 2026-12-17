@@ -9,7 +9,11 @@
 #define RENDERER_TRANSFORM_RECORDS 1024
 #endif
 static const uint LAST_TRANSFORM = RENDERER_TRANSFORM_RECORDS - 1u;
+#ifdef SASHIKO_COMPUTE_MATERIAL
+ByteAddressBuffer transform_table : register(t8, space0);
+#else
 ByteAddressBuffer transform_table : register(t4, space0);
+#endif
 
 uint transform_address(uint first, uint instance_id) {
     // Guard both terms before adding: inline words and instance counts are

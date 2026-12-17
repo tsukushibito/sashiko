@@ -116,7 +116,9 @@ impl Compiler {
             self.projection = job.include.clone();
         }
         let mut cmd = Command::new(&self.dxc);
-        let stage = if job.source.ends_with(".vert") {
+        let stage = if job.source.ends_with(".comp") {
+            "cs_6_0"
+        } else if job.source.ends_with(".vert") {
             "vs_6_0"
         } else {
             "ps_6_0"

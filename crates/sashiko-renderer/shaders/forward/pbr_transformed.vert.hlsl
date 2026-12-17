@@ -40,14 +40,8 @@ PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
     uint address = transform_address(parameters.first_transform, instance_id);
     TransformRows model = load_transform_rows(address);
     TransformRows normal = load_transform_rows(address + 48u);
-    // A terrain vertex carries its parent height and planar UV scale.
     float2 uv = vertex.uv;
-    if (normal.z.w >= 1.) {
-        vertex.position.y = lerp(vertex.position.y,uv.x,normal.z.w-1.);
-        uv = vertex.position.xz*uv.y;
-    } else if (normal.z.w < 0.) {
-        uv = atlas_uv(uv, uint(min(-normal.z.w, 4351.)));
-    }
+    transform_mesh_uv(vertex.position, uv, normal.z.w);
     float3 world = transform_position(model, vertex.position);
 
     PbrVertex output;

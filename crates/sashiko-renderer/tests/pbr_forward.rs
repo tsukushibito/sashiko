@@ -52,6 +52,7 @@ fn limits() -> SceneLimits {
         max_character_draws: 0,
         frames_in_flight: NonZeroUsize::MIN,
         max_draws: 2,
+        max_visibility_groups: None,
         max_materials: 2,
         max_shadowed_rect_lights: 0,
         max_local_lights: 0,
@@ -308,6 +309,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         Technique::Forward,
         Technique::ForwardPlus,
         Technique::Deferred,
+        Technique::VisibilityBuffer,
     ] {
         let mut prepared = GeometryPipeline::new(
             GeometryPrograms::metadata(technique, true),
@@ -350,12 +352,125 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         let names = || graph.ordered_pass_names();
         assert_eq!(
             names().any(|name| name == "Forward+ tile light masks"),
-            technique == Technique::ForwardPlus,
+            matches!(
+                technique,
+                Technique::ForwardPlus | Technique::VisibilityBuffer
+            ),
         );
         assert_eq!(
             names().filter(|name| *name == "pbr camera upload").count(),
             1
         );
+    }
+}
+
+#[test]
+fn visibility_batches_share_resources_and_reject_msaa_before_recording() {
+    let programs = || GeometryPrograms::metadata(Technique::VisibilityBuffer, false);
+    let cfg = PbrConfig {
+        samples: SampleCount::X4,
+        ..config()
+    };
+    assert!(GeometryPipeline::new(programs(), cfg, limits()).is_err());
+    let mut pipe = GeometryPipeline::new(
+        programs(),
+        PbrConfig {
+            depth_prepass: true,
+            ..config()
+        },
+        limits(),
+    )
+    .unwrap();
+    assert_eq!(pipe.technique(), Technique::VisibilityBuffer);
+    let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+    for (second_material, groups) in [(0, 1), (1, 2), (0, 1)] {
+        let mut graph = pool.begin().unwrap();
+        let (view, material, draw) = inputs(&recipe(), &mut graph);
+        let materials = [material, material];
+        let opaque = [
+            Draw::WorldSpaceIndexed(draw),
+            Draw::WorldSpaceIndexed(IndexedDraw {
+                material: second_material,
+                ..draw
+            }),
+        ];
+        let defaults = Defaults::Materials.upload(&mut graph).unwrap();
+        let frame = PbrDrawInput::new(&view, &materials, &opaque, &[], &[], defaults).unwrap();
+        let scene = pipe.draw_hdr(&mut graph, frame).unwrap();
+        graph.export_image(scene.hdr).unwrap();
+        let plan = graph.compile().unwrap();
+        let order: Vec<_> = plan.ordered_pass_names().collect();
+        assert!(!order.contains(&"scene_depth"));
+        assert!(!order.contains(&"scene_opaque"));
+        assert_eq!(
+            order.iter().filter(|&&p| p == "visibility shade").count(),
+            groups
+        );
+        let index = |p: &str| order.iter().position(|&n| p == n).unwrap();
+        for [a, b] in [
+            "visibility coverage",
+            "visibility count",
+            "visibility prefix",
+            "visibility scatter",
+            "visibility shade",
+            "visibility resolve",
+        ]
+        .array_windows()
+        {
+            assert!(index(a) < index(b), "{order:?}");
+        }
+    }
+}
+
+#[test]
+fn visibility_group_capacity_bounds_distinct_keys_and_recovers() {
+    let mut pipe = GeometryPipeline::new(
+        GeometryPrograms::metadata(Technique::VisibilityBuffer, false),
+        config(),
+        SceneLimits {
+            max_visibility_groups: std::num::NonZeroUsize::new(1),
+            ..limits()
+        },
+    )
+    .unwrap();
+    let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+    for second in [1, 0] {
+        let mut graph = pool.begin().unwrap();
+        let (view, material, draw) = inputs(&recipe(), &mut graph);
+        let materials = [material, material];
+        let opaque = [
+            Draw::WorldSpaceIndexed(draw),
+            Draw::WorldSpaceIndexed(IndexedDraw {
+                material: second,
+                ..draw
+            }),
+        ];
+        let defaults = Defaults::Materials.upload(&mut graph).unwrap();
+        let frame = PbrDrawInput::new(&view, &materials, &opaque, &[], &[], defaults).unwrap();
+        match pipe.draw_hdr(&mut graph, frame) {
+            Err(error) => {
+                assert_eq!(second, 1);
+                let bounds = error.capacity().unwrap();
+                assert_eq!(
+                    bounds.kind,
+                    GraphCapacityKind::InputRecords("visibility groups")
+                );
+                assert_eq!(bounds.required, Some(2));
+            }
+            Ok(scene) => {
+                assert_eq!(second, 0);
+                graph.export_image(scene.hdr).unwrap();
+                assert_eq!(
+                    graph
+                        .compile()
+                        .unwrap()
+                        .ordered_pass_names()
+                        .filter(|n| *n == "visibility shade")
+                        .count(),
+                    1
+                );
+            }
+        }
     }
 }
 
@@ -815,6 +930,7 @@ fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
             },
             SceneLimits {
                 max_draws: 3,
+                max_visibility_groups: None,
                 max_shadow_casters: 0,
                 max_transforms: 1025,
                 ..limits()

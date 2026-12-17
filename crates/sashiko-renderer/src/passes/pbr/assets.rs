@@ -1,6 +1,7 @@
 //! Resolve the standard recipe's immutable raster programs at preparation time.
 pub(super) mod compiled;
 pub(super) mod coverage;
+pub(crate) mod visibility;
 use crate::shader_assets::{RasterStageCache, ShaderFormat};
 use sashiko_renderer_core::{
     ImageFormat,
@@ -24,6 +25,7 @@ pub struct PbrShaderAssets {
     #[cfg(feature = "quality-capture")]
     pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
+    pub(crate) world: bool,
 }
 
 struct Library {
@@ -135,6 +137,21 @@ impl PbrShaderAssets {
             _ if fog => format!("froxel_{fragment}"),
             _ => fragment.to_owned(),
         }
+    }
+
+    pub(crate) fn geometry_programs(
+        &self,
+        technique: crate::techniques::Technique,
+        lights: bool,
+    ) -> Result<crate::techniques::GeometryPrograms, GraphError> {
+        use crate::techniques::GeometryPrograms;
+        let Some(library) = &self.library else {
+            return Ok(GeometryPrograms::metadata(technique, lights));
+        };
+        GeometryPrograms::import(technique, library.stages.format(), lights, |name| {
+            (library.read)(name).map_err(Into::into)
+        })
+        .map_err(|e| GraphError::invalid_input(e.to_string()))
     }
 
     pub(crate) fn tile_culling(&self) -> Result<super::forward_plus::TileCulling, GraphError> {

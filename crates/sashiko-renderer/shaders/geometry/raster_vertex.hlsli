@@ -30,7 +30,7 @@ struct SurfacePlacement { uint slot; };
 ConstantBuffer<SurfacePlacement> surface_placement : register(b7, space0);
 #endif
 
-float4 project_vertex(float4x4 matrix_columns, float3 world) {
+float4 project_scene(float4x4 matrix_columns, float3 world) {
     // Nearby world-space geometry can cancel large MVP terms. Use the
     // same separate FP32 products and additions for clip and depth in
     // both APIs, including the Forward and G-buffer paths.
@@ -41,6 +41,10 @@ float4 project_vertex(float4x4 matrix_columns, float3 world) {
     precise float4 xyz = xy + z;
     precise float4 clip = xyz + matrix_columns[3];
 
+    return clip;
+}
+float4 project_vertex(float4x4 matrix_columns, float3 world) {
+    precise float4 clip = project_scene(matrix_columns, world);
     // CPU projection matrices store Vulkan clip Y. D3D's viewport
     // convention requires the opposite sign in the vertex output.
 #ifndef __spirv__

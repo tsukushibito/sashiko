@@ -83,7 +83,13 @@ python -B examples/renderer-scenes/pipeline/prepare_standard.py bistro "$out/bis
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-Bistro と Sponza のネイティブ版は表示・撮影で使う Forward と Deferred を宣言し、共通 Web ビューアーは両シーンで切り替えられる描画方式と影の検査モードを含める。Namaqualand の Windows 配布では、配布シーンの FXAA・仮想影・表示カーブをプロファイルに反映する。AgX を使う配布物には LUT も同梱する。[ビューアーのプロファイル](../shader-profiles)・[アプリ用シェーダの cook](../../../docs/development/rendering.md#shader-profiles)
+Bistro と Sponza のネイティブ版は Forward、Forward+、Deferred、[Visibility Buffer](../../../docs/design/materials.md#visibility-buffer) を宣言する。共通 Web ビューアーは従来の描画方式と影の検査モードを含める。Namaqualand の Windows 配布では、配布シーンの FXAA・仮想影・表示カーブをプロファイルに反映する。AgX を使う配布物には LUT も同梱する。[ビューアーのプロファイル](../shader-profiles)・[アプリ用シェーダの cook](../../../docs/development/rendering.md#shader-profiles)
+
+ネイティブのウィンドウ、経路の歩行、ベンチマーク、静止画と RGBA 連番では、
+`--api vulkan` または `--api d3d12` の後、パッケージの前に
+`--technique forward|forward-plus|deferred|visibility-buffer` を指定できる。
+`--meter`、`--timing-route`、`--display-route` は各コマンドの位置引数で同じ方式を選ぶ。
+`--visibility` は可視性の診断。描画方式の切り替えには使わない。
 
 既存のシーンを再ベイクせずに Vulkan シェーダを生成して配置する例。
 

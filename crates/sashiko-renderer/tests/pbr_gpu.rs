@@ -19,6 +19,9 @@ static ALLOCATOR: sashiko_renderer_core::measurement::CountingAllocator<std::all
 #[path = "pbr_gpu/character.rs"]
 mod character;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "pbr_gpu/classification.rs"]
+mod classification;
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 #[path = "pbr_gpu/compact_lightmaps.rs"]
 mod compact_lightmaps;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
@@ -217,6 +220,7 @@ mod gpu {
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             for placement in [
                 Placement::Single,
@@ -361,6 +365,7 @@ mod gpu {
                 Technique::Forward,
                 Technique::ForwardPlus,
                 Technique::Deferred,
+                Technique::VisibilityBuffer,
             ] {
                 let frames = render(
                     api,
@@ -423,6 +428,7 @@ mod gpu {
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             let frames = render(
                 api,
@@ -507,6 +513,7 @@ mod gpu {
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             let frames = render(
                 api,
@@ -547,13 +554,15 @@ mod gpu {
 
     fn compare(api: Api) {
         let mut forward_red = 0;
+        let mut tiled_red = 0;
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             for samples in [SampleCount::X1, SampleCount::X4] {
-                if matches!(technique, Technique::Deferred) && samples == SampleCount::X4 {
+                if !technique.supports_samples(samples) {
                     continue;
                 }
                 let settings = Settings {
@@ -571,8 +580,12 @@ mod gpu {
                 if samples == SampleCount::X1 {
                     match technique {
                         Technique::Forward => forward_red = red,
-                        Technique::ForwardPlus => assert!(red > forward_red),
+                        Technique::ForwardPlus => {
+                            assert!(red > forward_red);
+                            tiled_red = red;
+                        }
                         Technique::Deferred => {}
+                        Technique::VisibilityBuffer => assert_eq!(red, tiled_red),
                     }
                 }
             }
@@ -600,7 +613,11 @@ mod gpu {
                 (2.9_f32 / 9.9) * (10.0 / 3.0),
             ),
         ] {
-            for technique in [Technique::Forward, Technique::Deferred] {
+            for technique in [
+                Technique::Forward,
+                Technique::Deferred,
+                Technique::VisibilityBuffer,
+            ] {
                 let settings = Settings {
                     technique,
                     view,
@@ -729,7 +746,11 @@ mod gpu {
             *output
         );
 
-        for technique in [Technique::ForwardPlus, Technique::Deferred] {
+        for technique in [
+            Technique::ForwardPlus,
+            Technique::Deferred,
+            Technique::VisibilityBuffer,
+        ] {
             let reference = capture(technique, Placement::Individual);
             let paged = capture(technique, Placement::PagedInstanced);
             assert_eq!(paged[0].output, reference[0].output, "{technique:?}");
@@ -797,6 +818,7 @@ mod gpu {
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             for blend in [false, true] {
                 let capture = |baked| {
@@ -850,6 +872,7 @@ mod gpu {
             Technique::Forward,
             Technique::ForwardPlus,
             Technique::Deferred,
+            Technique::VisibilityBuffer,
         ] {
             let capture = |base, emission| {
                 render(

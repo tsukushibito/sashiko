@@ -98,6 +98,9 @@ impl Default for RuntimeConfig {
 #[derive(Clone, Copy, Debug)]
 pub struct FrameCapacity {
     pub graph: GraphCapacity,
+    /// Upper bound on direct Compute invocations per Graph. Unset uses the
+    /// entire pass capacity for every kernel, including direct ones.
+    pub max_direct_dispatches: Option<usize>,
     pub work_slots: usize,
     pub result_slots: usize,
     pub metadata_slots: usize,
@@ -114,6 +117,7 @@ impl Default for FrameCapacity {
     fn default() -> Self {
         Self {
             graph: GraphCapacity::default(),
+            max_direct_dispatches: None,
             work_slots: 4,
             result_slots: 8,
             metadata_slots: 16,
@@ -667,8 +671,11 @@ impl VulkanRuntime {
                 depth_samples,
                 capacity.graph.bindings,
             )?;
-            let compute =
-                self.stage_compute_programs(working_set.compute, capacity.graph.passes)?;
+            let compute = self.stage_compute_programs(
+                working_set.compute,
+                capacity.graph.passes,
+                capacity.max_direct_dispatches,
+            )?;
             self.prepare_samplers(working_set.samplers)?;
             (Some(raster), Some(compute))
         } else {
@@ -904,7 +911,11 @@ impl VulkanRuntime {
             ));
         }
         validate_compute_shader_formats(programs)?;
-        let prepared = self.stage_compute_programs(programs, usize::MAX)?;
+        let prepared = self.stage_compute_programs(
+            programs,
+            usize::MAX,
+            self.frame_capacity.and_then(|c| c.max_direct_dispatches),
+        )?;
         self.compute_programs = Some(prepared);
         Ok(())
     }
@@ -913,6 +924,7 @@ impl VulkanRuntime {
         &self,
         programs: &[crate::program::ManagedProgram],
         max_passes: usize,
+        direct: Option<usize>,
     ) -> Result<Arc<compute::ComputePrograms>, RuntimeError> {
         compute::ComputePrograms::new(
             Arc::clone(&self.owner),
@@ -922,6 +934,9 @@ impl VulkanRuntime {
             self.config
                 .max_shader_bindings
                 .min(u32::try_from(max_passes).unwrap_or(u32::MAX)),
+            direct
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(u32::MAX),
         )
     }
 

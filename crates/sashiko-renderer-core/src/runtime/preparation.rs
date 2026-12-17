@@ -170,6 +170,9 @@ impl Default for D3D12Config {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeLimits {
     pub graph: GraphCapacity,
+    /// Vulkan descriptor arena bound for direct Compute passes. Indirect
+    /// shading may occupy the rest of the Graph. None allows every pass.
+    pub max_direct_dispatches: Option<usize>,
     /// Accepted Graph submissions whose completion has not been consumed.
     pub frames: usize,
     /// Retained CPU results, including readbacks reserved by pending frames.
@@ -186,6 +189,7 @@ impl Default for RuntimeLimits {
     fn default() -> Self {
         Self {
             graph: GraphCapacity::default(),
+            max_direct_dispatches: None,
             frames: 4,
             results: 8,
             resource_capacity: 64,
@@ -217,6 +221,7 @@ impl RuntimeLimits {
     pub(super) fn vulkan_capacity(self) -> Result<crate::vulkan::FrameCapacity, ExecutionError> {
         Ok(crate::vulkan::FrameCapacity {
             graph: self.graph,
+            max_direct_dispatches: self.max_direct_dispatches,
             work_slots: self.frames,
             result_slots: self.results,
             metadata_slots: slot_total(self.frames, self.results)?,

@@ -38,8 +38,10 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 `pbr_forward`はサンプル内で用意した小さなシーンを、公開レシピでオフスクリーン描画します。
 型付きPBR頂点を使い、テクスチャを省略した材質を太陽光で照らします。
-同じシーンを `--technique forward`（既定）、`forward-plus`、`deferred` で描き分けられます。
-このサンプルのForward+では点光源を1灯追加します。標準レシピは3方式ともビューごとの点光源入力を扱います。Deferredは1×のみ選べます。
+同じシーンを `--technique forward`（このサンプルの既定）、`forward-plus`、`deferred`、
+[`visibility-buffer`](../design/materials.md#visibility-buffer) で描き分けられます。
+サンプルの Forward+ と Visibility Buffer は同じ点光源を 1 灯追加します。標準レシピの
+4 方式ともビューごとの点光源入力に対応します。Deferred と Visibility Buffer は 1× 専用です。
 色と1×の深度を読み戻し、`--output`を指定するとSDRをPPMに保存します。
 `--msaa 4`はカラーをリゾルブしてから出力し、`--msaa 1`は既定の1×を選びます。
 `--bloom`は明るい三角形に標準のBloomを適用します。`--reuse-shadows`は連続する2フレームを投入して、

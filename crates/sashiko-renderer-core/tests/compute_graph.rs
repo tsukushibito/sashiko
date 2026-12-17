@@ -493,16 +493,32 @@ mod native {
                 .kind(),
             D3D12RuntimeErrorKind::CapacityExhausted,
         );
-        vulkan
-            .prepare_working_set(
-                FrameCapacity {
-                    graph: fixture::capacity(),
-                    work_slots: 1,
-                    ..Default::default()
-                },
-                &classes(4),
-            )
-            .unwrap();
+        // A large indirect budget must not make direct descriptor space
+        // unbounded. Recover at a preparation boundary, then reuse below.
+        for direct in [Some(1), None] {
+            vulkan
+                .prepare_working_set(
+                    FrameCapacity {
+                        graph: fixture::capacity(),
+                        work_slots: 1,
+                        max_direct_dispatches: direct,
+                        ..Default::default()
+                    },
+                    &classes(4),
+                )
+                .unwrap();
+            vulkan
+                .prepare_compute_programs(&fixture::programs())
+                .unwrap();
+            if direct.is_some() {
+                let err = vulkan.submit(&shared).err().expect("direct limit");
+                assert_eq!(err.kind(), RuntimeErrorKind::CapacityExhausted);
+                assert_eq!(
+                    err.capacity().unwrap().resource,
+                    sashiko_renderer_core::capacity::RuntimeCapacityKind::Descriptors
+                );
+            }
+        }
         d3d12
             .prepare_graph_working_set(
                 None,

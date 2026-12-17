@@ -56,6 +56,7 @@ pub struct SceneAssets<'a> {
     pub(crate) preloaded_pairs: usize,
     pub(crate) streaming_slots: usize,
     instances: usize,
+    repeated: bool,
     pub(crate) extra_meshes: Cow<'a, [MeshHandle]>,
     pub(crate) extra_materials: Cow<'a, [MaterialHandle]>,
     pub(crate) lights: LocalLights<'a>,
@@ -77,6 +78,7 @@ impl<'a> SceneAssets<'a> {
             preloaded_pairs: 0,
             streaming_slots: 0,
             instances: 0,
+            repeated: false,
             extra_meshes: Cow::Borrowed(&[]),
             extra_materials: Cow::Borrowed(&[]),
             lights: LocalLights::default(),
@@ -89,6 +91,16 @@ impl<'a> SceneAssets<'a> {
     /// Lightmaps and indirect shadow capsules require their own model entries.
     pub fn reserve_pbr_instances(&mut self, count: usize) {
         self.instances = count;
+        self.repeated = false;
+    }
+
+    /// Like [Self::reserve_pbr_instances], for copies of registered rigid
+    /// mesh/material pairs using the whole mesh. A visibility-buffer view can
+    /// share one shading dispatch per pair and transform page across copies.
+    /// Use the unrestricted reservation for independent ranges or poses.
+    pub fn reserve_repeated_pbr_instances(&mut self, count: usize) {
+        self.instances = count;
+        self.repeated = true;
     }
 
     /// Reserve additional draw and material registrations for streamed replacements.
@@ -236,6 +248,7 @@ impl<'a> SceneAssets<'a> {
             preloaded_pairs: self.preloaded_pairs,
             streaming_slots: self.streaming_slots,
             instances: self.instances,
+            repeated: self.repeated,
             extra_meshes: Cow::Borrowed(&self.extra_meshes),
             extra_materials: Cow::Borrowed(&self.extra_materials),
             lights: self.lights,
@@ -459,7 +472,25 @@ impl RendererSetup {
                     .ok_or("instance count overflow")?,
             )
         };
+        let max_transforms = instances(pbr_objects.min(assets.draws))?;
+        let max_visibility_groups = if assets.repeated {
+            // Count the original draws (including independent charts and
+            // streamed replacements) separately. Copies may also use a
+            // world-space draw without binding a transform page.
+            let pairs = assets
+                .objects
+                .iter()
+                .map(|o| (o.mesh, o.material))
+                .collect::<HashSet<_>>()
+                .len();
+            let pages = max_transforms.div_ceil(crate::pbr::instances::PAGE_RECORDS as usize);
+            let copies = pairs.saturating_mul(1 + pages).min(assets.instances);
+            NonZeroUsize::new(room(assets.draws)?.saturating_add(copies))
+        } else {
+            None
+        };
         let limits = SceneLimits {
+            max_visibility_groups,
             max_character_draws: if characters == 0 {
                 0
             } else {
@@ -474,7 +505,7 @@ impl RendererSetup {
             frames_in_flight: self.frames_in_flight,
             max_draws: instances(assets.draws)?,
             max_materials: room(materials.len())?,
-            max_transforms: instances(pbr_objects.min(assets.draws))?,
+            max_transforms,
             max_shadow_casters: instances(casters.min(assets.draws))?,
             max_shadowed_rect_lights: assets
                 .lights

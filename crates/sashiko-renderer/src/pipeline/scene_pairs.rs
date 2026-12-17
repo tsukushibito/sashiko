@@ -163,6 +163,7 @@ mod tests {
                 max_character_draws: 0,
                 frames_in_flight: NonZeroUsize::MIN,
                 max_draws: 3,
+                max_visibility_groups: None,
                 max_materials: 2,
                 max_shadowed_rect_lights: 0,
                 max_local_lights: 0,

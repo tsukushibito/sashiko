@@ -53,6 +53,28 @@ fn scenarios_and_frame_intervals_use_one_absolute_clock() {
     assert!(
         Cli::try_parse_from(["qa", "quick", "--scenario", "check.toml", "--api", "vulkan"]).is_ok()
     );
+    assert!(
+        Cli::try_parse_from([
+            "qa",
+            "quick",
+            "--scenario",
+            "check.toml",
+            "--technique",
+            "visibility-buffer"
+        ])
+        .is_ok()
+    );
+    assert!(
+        Cli::try_parse_from([
+            "qa",
+            "quick",
+            "--scenario",
+            "check.toml",
+            "--technique",
+            "unknown"
+        ])
+        .is_err()
+    );
     let quick = quick::Plan::parse(include_str!(
         "../../../../examples/echoes-of-the-valley/qa/quick.toml"
     ))

@@ -9,6 +9,7 @@ mod programs;
 
 #[allow(unsafe_code)]
 mod assets;
+pub(crate) use assets::visibility;
 pub mod deferred;
 mod shadow;
 pub use assets::PbrShaderAssets;
@@ -25,9 +26,12 @@ pub use programs::{
     ForwardPass, INSTANCE_INLINE_BYTES, blend_program, forward_plus, opaque_program,
     shadow_program, supports_compact_surface_pages,
 };
-pub(crate) use programs::{after_depth, lightmapped_program, world_depth_program};
+pub(crate) use programs::{
+    after_depth, lightmapped_program, world_depth_program, world_id_program,
+};
 pub(crate) use transforms::{
-    TransformTechnique, character_program, model_depth_program, transformed_programs,
+    TransformTechnique, character_program, model_depth_program, model_id_program,
+    transformed_programs,
 };
 pub use transforms::{transformed_opaque_program, transformed_shadow_program};
 

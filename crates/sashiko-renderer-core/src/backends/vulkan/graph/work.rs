@@ -271,6 +271,7 @@ enum PreparedOperation {
     },
     Dispatch {
         workgroups: [u32; 3],
+        indirect: Option<(usize, u64)>,
     },
     Raster {
         batches: Range<usize>,
@@ -322,7 +323,14 @@ impl PreparedOperation {
                 Self::ReadbackBuffer { src, offset, size }
             }
             Operation::ReadbackImage { src } => Self::ReadbackImage { src },
-            Operation::Dispatch { workgroups, .. } => Self::Dispatch { workgroups },
+            Operation::Dispatch {
+                workgroups,
+                indirect,
+                ..
+            } => Self::Dispatch {
+                workgroups,
+                indirect,
+            },
             Operation::Raster {
                 ref batches,
                 ref colors,
@@ -862,6 +870,7 @@ impl GraphWork {
                         program,
                         bindings,
                         workgroups,
+                        ..
                     } => {
                         prepared.compute = Some(compute.as_mut().unwrap().prepare(
                             *program,

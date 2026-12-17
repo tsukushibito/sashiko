@@ -254,6 +254,13 @@ impl DeviceImage {
                     | vk::ImageUsageFlags::COLOR_ATTACHMENT,
                 vk::ImageAspectFlags::COLOR,
             ),
+            vk::Format::R32G32_UINT => (
+                vk::ImageUsageFlags::TRANSFER_SRC
+                    | vk::ImageUsageFlags::TRANSFER_DST
+                    | vk::ImageUsageFlags::SAMPLED
+                    | vk::ImageUsageFlags::COLOR_ATTACHMENT,
+                vk::ImageAspectFlags::COLOR,
+            ),
             _ if !desc.format.supports_attachment() => (
                 vk::ImageUsageFlags::TRANSFER_SRC
                     | vk::ImageUsageFlags::TRANSFER_DST
@@ -596,6 +603,7 @@ pub(super) fn image_format(format: crate::ImageFormat) -> vk::Format {
         crate::ImageFormat::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
         crate::ImageFormat::Depth32Float => vk::Format::D32_SFLOAT,
         crate::ImageFormat::Rgba32Float => vk::Format::R32G32B32A32_SFLOAT,
+        crate::ImageFormat::Rg32Uint => vk::Format::R32G32_UINT,
         crate::ImageFormat::Bc1RgbaUnorm => vk::Format::BC1_RGBA_UNORM_BLOCK,
         crate::ImageFormat::Bc1RgbaSrgb => vk::Format::BC1_RGBA_SRGB_BLOCK,
         crate::ImageFormat::Bc3RgbaUnorm => vk::Format::BC3_UNORM_BLOCK,

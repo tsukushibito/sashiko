@@ -581,6 +581,7 @@ impl PreparedScene {
             output,
             programs,
             opaque_uses_lighting,
+            visibility: None,
             shadow_workspace,
             local_lights,
             mode,

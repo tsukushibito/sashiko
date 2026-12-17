@@ -851,7 +851,7 @@ impl View {
             &mut self.lib.materials,
             &self.prepared,
         );
-        assets.reserve_pbr_instances(self.instances);
+        assets.reserve_repeated_pbr_instances(self.instances);
         self.cover.prepare(&mut assets);
         assets
     }

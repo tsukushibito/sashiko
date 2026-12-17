@@ -361,6 +361,7 @@ fn vulkan_workload(baseline: bool, workload: Workload) {
                 range_snapshots: 64,
                 initialized_ranges_per_resource: 16,
                 provenance_segments_per_resource: workload.provenance_capacity(),
+                max_direct_dispatches: None,
                 index_prefixes_per_resource: workload.provenance_capacity(),
             },
             &workload

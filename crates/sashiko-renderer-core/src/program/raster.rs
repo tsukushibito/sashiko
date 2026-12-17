@@ -223,10 +223,10 @@ impl<B> RasterProgramDescriptor<'_, B> {
             ));
         }
         if self.color_outputs.len() > MAX_RASTER_COLOR_ATTACHMENTS
-            || self
-                .color_outputs
-                .iter()
-                .any(|format| !matches!(format, ImageFormat::Rgba8Unorm | ImageFormat::Rgba16Float))
+            || self.color_outputs.iter().any(|format| {
+                !(matches!(format, ImageFormat::Rgba8Unorm | ImageFormat::Rgba16Float)
+                    || *format == ImageFormat::Rg32Uint && self.blend == BlendState::Replace)
+            })
         {
             return Err(ShaderImportError::InvalidDescriptor("raster color outputs"));
         }
@@ -239,6 +239,7 @@ impl<B> RasterProgramDescriptor<'_, B> {
                             | BindingType::StorageRead
                             | BindingType::SampledImage
                             | BindingType::SampledDepth
+                            | BindingType::SampledUint
                             | BindingType::Sampler
                             | BindingType::ComparisonSampler
                     )

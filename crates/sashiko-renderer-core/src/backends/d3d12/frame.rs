@@ -23,7 +23,7 @@ use super::{
     D3D12RuntimeError,
     bindings::*,
     device::DeviceOwner,
-    raster::{IndexedIndirectSignature, RasterPipeline},
+    raster::{IndirectSignature, RasterPipeline},
     raster_clear::ClearPrograms,
     raster_storage::{D3D12ImageClass, RasterStorage},
     resources::{DeviceBuffer, MAX_BUFFER_BYTES},
@@ -402,7 +402,8 @@ pub(super) struct FramePool {
     pub(super) raster_programs: Vec<RasterPipeline>,
     pub(super) clear_programs: Option<ClearPrograms>,
     pub(super) compute_programs: Vec<super::program::ComputePipeline>,
-    pub(super) indexed_indirect: Option<IndexedIndirectSignature>,
+    pub(super) indexed_indirect: Option<IndirectSignature>,
+    pub(super) dispatch_indirect: Option<IndirectSignature>,
     state: Mutex<PoolState>,
     profiling: AtomicBool,
     timestamps_prepared: AtomicBool,
@@ -501,6 +502,7 @@ impl FramePool {
             clear_programs: None,
             compute_programs: Vec::new(),
             indexed_indirect: None,
+            dispatch_indirect: None,
             profiling: AtomicBool::new(false),
             timestamps_prepared: AtomicBool::new(false),
             state: Mutex::new(PoolState {
@@ -751,7 +753,13 @@ impl FramePool {
             if pool_mut.indexed_indirect.is_none()
                 && program.same_asset(&crate::program::ManagedProgram::indexed_indirect_encoder())
             {
-                pool_mut.indexed_indirect = Some(IndexedIndirectSignature::new(&pool_mut.owner)?);
+                pool_mut.indexed_indirect = Some(IndirectSignature::indexed(&pool_mut.owner)?);
+            }
+            if pool_mut.dispatch_indirect.is_none()
+                && program.dispatch_contract().workgroups
+                    == crate::program::DispatchWorkgroups::Indirect
+            {
+                pool_mut.dispatch_indirect = Some(IndirectSignature::dispatch(&pool_mut.owner)?);
             }
             if !pool_mut
                 .compute_programs
@@ -776,6 +784,7 @@ impl FramePool {
                             slot.kind,
                             crate::program::BindingType::SampledImage
                                 | crate::program::BindingType::SampledDepth
+                                | crate::program::BindingType::SampledUint
                                 | crate::program::BindingType::StorageImageRead(_)
                                 | crate::program::BindingType::StorageImageWrite(_)
                         )
@@ -1004,6 +1013,7 @@ impl Drop for FramePool {
             std::mem::forget(self.clear_programs.take());
             std::mem::forget(std::mem::take(&mut self.compute_programs));
             std::mem::forget(self.indexed_indirect.take());
+            std::mem::forget(self.dispatch_indirect.take());
             std::mem::forget(Arc::clone(&self.owner));
         }
     }

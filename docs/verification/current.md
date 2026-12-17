@@ -34,7 +34,7 @@
 | [光源・プローブと反射](lighting.md) | 配置と遮蔽、測光、間接影、反射モデル |
 | [動的 GI](ddgi.md) | バックエンド間の一致、距離場、追跡の負荷 |
 | [DDGI と ADGI の比較](adgi.md) | 更新予算、履歴、点消灯への応答、静止時の安定性 |
-| [標準描画と画面効果](renderer.md) | ビュー、PBR、[合成材質の描画・光輸送](renderer.md#合成材質の評価)、シェーダー、露出、VFX |
+| [標準描画と画面効果](renderer.md) | ビュー、PBR、[合成材質の描画・光輸送](renderer.md#合成材質の評価)、[Visibility Buffer](renderer.md#visibility-measurements)、シェーダー、露出、VFX |
 | [実行基盤と開発ツール](runtime.md) | クレート間の統合、組み込み、CPU ジョブ、並列記録、計測環境 |
 | [RenderGraph](rendergraph.md) | 構築時間、容量、公開 API、同期、フレームメモリ |
 | [Vulkan・D3D12](backends.md) | 表示、Raster と Compute、更新と退役 |

@@ -23,6 +23,8 @@ pub fn add_scene_passes(
         clear_color,
         samples,
         has_transparency,
+        None,
+        true,
         None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         opaque_draws,
         transparent_draws,
@@ -45,6 +47,8 @@ pub(super) fn add_forward_passes(
     clear_color: [f32; 4],
     samples: SampleCount,
     has_transparency: bool,
+    visibility: Option<super::visibility::Frame<'_>>,
+    has_overlays: bool,
     prepass: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
@@ -52,7 +56,7 @@ pub(super) fn add_forward_passes(
     #[cfg(feature = "quality-capture")] quality: Option<[ImageHandle; 2]>,
     post: Option<crate::passes::post::PostProcessFrame<'_>>,
     extra: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
-    world: Option<crate::world::Draw<'_>>,
+    mut world: Option<crate::world::Draw<'_>>,
     fog: Option<crate::passes::froxel::Lighting<'_>>,
     #[cfg(feature = "vfx")] decals: Option<crate::vfx::DrawList<'_>>,
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
@@ -137,22 +141,46 @@ pub(super) fn add_forward_passes(
     } else {
         colors
     };
-    graph.raster(
-        if opaque_resolve.is_some() {
-            "scene_opaque_resolve"
-        } else {
-            "scene_opaque"
-        },
-        RasterAttachments {
-            color_resolves: opaque_resolve.as_slice(),
-            colors,
-            depth: Some(Attachment {
-                store,
-                ..opaque_depth
-            }),
-        },
-        opaque_draws,
-    )?;
+    if let Some(visible) = visibility
+        && (visible.has_draws() || world.is_some())
+    {
+        visible.record(graph, colors, depth_view, world.take())?;
+        if has_overlays {
+            let mut loaded = [load_color; 5];
+            for (out, &color) in loaded.iter_mut().zip(colors) {
+                *out = Attachment {
+                    load: LoadOp::Load,
+                    ..color
+                };
+            }
+            graph.raster(
+                "visibility forward overlays",
+                RasterAttachments {
+                    color_resolves: &[],
+                    colors: &loaded[..colors.len()],
+                    depth: Some(load_depth),
+                },
+                opaque_draws,
+            )?;
+        }
+    } else {
+        graph.raster(
+            if opaque_resolve.is_some() {
+                "scene_opaque_resolve"
+            } else {
+                "scene_opaque"
+            },
+            RasterAttachments {
+                color_resolves: opaque_resolve.as_slice(),
+                colors,
+                depth: Some(Attachment {
+                    store,
+                    ..opaque_depth
+                }),
+            },
+            opaque_draws,
+        )?;
+    }
     // With MSAA the attachment is the multisampled source, while callers
     // consume the single-sample resolve. Auxiliary planes only exist at X1.
     let hdr = if surfaces > 0 {

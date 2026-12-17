@@ -24,6 +24,27 @@ impl Draw<'_> {
         color: ImageHandle,
         depth: ImageHandle,
     ) -> Result<(), GraphError> {
+        self.record_with(
+            g,
+            color,
+            depth,
+            &self.programs.draw,
+            RasterConstants::default(),
+        )
+    }
+
+    pub(crate) fn visibility_bindings(self) -> [Binding; 2] {
+        [buffer(0, self.view, CAMERA), buffer(1, self.data, DATA)]
+    }
+
+    pub(crate) fn record_with(
+        self,
+        g: &mut Graph,
+        color: ImageHandle,
+        depth: ImageHandle,
+        program: &ManagedRasterProgram,
+        parameters: RasterConstants,
+    ) -> Result<(), GraphError> {
         let Self {
             programs: p,
             data,
@@ -65,13 +86,7 @@ impl Draw<'_> {
         let encoded = batch.encode(g, PASS, list)?;
         let mut args = encoded.commands();
         let commands = std::array::from_fn(|_| args.next().expect("one command per world bin"));
-        self.draw(
-            g,
-            &p.draw,
-            commands,
-            [color, depth],
-            RasterConstants::default(),
-        )?;
+        self.draw(g, program, commands, [color, depth], parameters)?;
         if p.motion.is_some() {
             self.commands.set(Some(commands));
         }

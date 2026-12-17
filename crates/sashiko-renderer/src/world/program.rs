@@ -15,7 +15,16 @@ const fn slot(binding: u32, kind: BindingType, size: u64, stages: ShaderStages) 
         stages,
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorldPass {
+    Color,
+    Motion,
+    Visibility,
+}
+
 impl WorldPrograms {
+    pub(crate) const ID_MODULES: (&'static str, &'static str) =
+        ("world_visibility.vert", "world_visibility.frag");
     pub const MOTION_MODULES: (&str, &str) = ("world_motion.vert", "world_motion.frag");
 
     pub const MODULES: [&'static str; 9] = [
@@ -113,7 +122,7 @@ impl WorldPrograms {
         let reduce = compute(6, &[c(0, SampledImage, 0), dst], 0)?;
         let vert = read(names[7])?;
         let frag = read(names[8])?;
-        let draw = Self::raster(format, &vert, &frag, false)?;
+        let draw = Self::raster(format, &vert, &frag, WorldPass::Color)?;
         Ok(Self {
             init,
             patch,
@@ -136,24 +145,35 @@ impl WorldPrograms {
         vertex: &[u8],
         fragment: &[u8],
     ) -> Result<Self, ShaderImportError> {
-        self.motion = Some(Self::raster(format, vertex, fragment, true)?);
+        self.motion = Some(Self::raster(format, vertex, fragment, WorldPass::Motion)?);
         Ok(self)
     }
 
+    pub(crate) fn visibility(
+        format: ShaderFormat,
+        vertex: &[u8],
+        fragment: &[u8],
+    ) -> Result<ManagedRasterProgram, ShaderImportError> {
+        Self::raster(format, vertex, fragment, WorldPass::Visibility)
+    }
     fn raster(
         format: ShaderFormat,
         vertex: &[u8],
         fragment: &[u8],
-        motion: bool,
+        pass: WorldPass,
     ) -> Result<ManagedRasterProgram, ShaderImportError> {
         use BindingType::*;
         use ShaderStages as S;
-        let names = if motion {
+        let motion = pass == WorldPass::Motion;
+        let ids = pass == WorldPass::Visibility;
+        let names = if ids {
+            Self::ID_MODULES
+        } else if motion {
             Self::MOTION_MODULES
         } else {
             (Self::MODULES[7], Self::MODULES[8])
         };
-        let inline = motion.then_some(D3D12InlineConstantBinding {
+        let inline = (ids || motion).then_some(D3D12InlineConstantBinding {
             register: 7,
             space: 0,
         });
@@ -161,6 +181,7 @@ impl WorldPrograms {
         // SAFETY: the reviewed VS reads one float3. Bin, instance and resident
         // slot indices are masked independently. The velocity variant reads
         // exactly 20 inline words and only writes at matching scene depth.
+        // The ID pass adds one group word and writes two integer components.
         unsafe {
             ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
                 entry: "main",
@@ -173,10 +194,20 @@ impl WorldPrograms {
                     format: VertexFormat::Float32x3,
                 }],
                 parameters: RasterParameterLayout {
-                    size: if motion { 80 } else { 0 },
-                    stages: if motion { S::VERTEX } else { S::EMPTY },
+                    size: if motion {
+                        80
+                    } else if ids {
+                        4
+                    } else {
+                        0
+                    },
+                    stages: if motion || ids { S::VERTEX } else { S::EMPTY },
                 },
-                color_outputs: &[ImageFormat::Rgba16Float],
+                color_outputs: if ids {
+                    &[ImageFormat::Rg32Uint]
+                } else {
+                    &[ImageFormat::Rgba16Float]
+                },
                 bindings: &[
                     slot(0, Uniform, CAMERA, S::VERTEX),
                     slot(1, StorageRead, DATA, S::VERTEX),

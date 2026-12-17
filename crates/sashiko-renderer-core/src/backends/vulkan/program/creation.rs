@@ -34,7 +34,9 @@ pub(super) fn descriptor_type(kind: BindingType) -> vk::DescriptorType {
     match kind {
         BindingType::Uniform => vk::DescriptorType::UNIFORM_BUFFER,
         BindingType::StorageRead => vk::DescriptorType::STORAGE_BUFFER,
-        BindingType::SampledImage | BindingType::SampledDepth => vk::DescriptorType::SAMPLED_IMAGE,
+        BindingType::SampledImage | BindingType::SampledDepth | BindingType::SampledUint => {
+            vk::DescriptorType::SAMPLED_IMAGE
+        }
         BindingType::Sampler | BindingType::ComparisonSampler => vk::DescriptorType::SAMPLER,
         _ => unreachable!("trusted Raster read-only layout"),
     }
@@ -61,6 +63,11 @@ struct ShaderModule {
 impl ShaderModule {
     fn new(owner: Arc<MemoryOwner>, bytes: &[u8]) -> Result<Self, RuntimeError> {
         let words = spirv_words(bytes)?;
+        if !owner.device.supports_geometry_shader() && requires_geometry(&words) {
+            return Err(RuntimeError::unsupported(
+                "fragment PrimitiveId requires Vulkan geometryShader",
+            ));
+        }
         #[cfg(feature = "memory-profiling")]
         crate::measurement::record_native(crate::measurement::NativeEvent::ObjectCreate, 1);
         // SAFETY: Reviewed built-ins or caller-trusted shader assets enter here;
@@ -74,6 +81,20 @@ impl ShaderModule {
         .map_err(|result| native(&owner, "vkCreateShaderModule(Graph)", result))?;
         Ok(Self { owner, module })
     }
+}
+
+// OpCapability declarations immediately follow the five-word SPIR-V
+// header. Each has exactly one operand. Check only this prefix during import,
+// never shader instructions whose operands could resemble a declaration.
+fn requires_geometry(words: &[u32]) -> bool {
+    const OP_CAPABILITY: u32 = (2 << 16) | 17;
+    const GEOMETRY: u32 = 2;
+    words[5..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take_while(|op| op[0] == OP_CAPABILITY)
+        .any(|op| op[1] == GEOMETRY)
 }
 
 fn spirv_words(bytes: &[u8]) -> Result<Vec<u32>, RuntimeError> {
@@ -191,7 +212,9 @@ impl Program {
                 counts[match slot.kind {
                     BindingType::Uniform => 0,
                     BindingType::StorageRead => 1,
-                    BindingType::SampledImage | BindingType::SampledDepth => 2,
+                    BindingType::SampledImage
+                    | BindingType::SampledDepth
+                    | BindingType::SampledUint => 2,
                     BindingType::Sampler | BindingType::ComparisonSampler => 3,
                     _ => unreachable!("trusted Raster layout"),
                 }] += 1;
@@ -212,7 +235,9 @@ impl Program {
             totals[match slot.kind {
                 BindingType::Uniform => 0,
                 BindingType::StorageRead => 1,
-                BindingType::SampledImage | BindingType::SampledDepth => 2,
+                BindingType::SampledImage
+                | BindingType::SampledDepth
+                | BindingType::SampledUint => 2,
                 BindingType::Sampler | BindingType::ComparisonSampler => 3,
                 _ => unreachable!("trusted Raster layout"),
             }] += 1;
@@ -581,6 +606,15 @@ impl Drop for Program {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primitive_id_requires_enabled_geometry_capability() {
+        let mut module = [0; 11];
+        module[5..].copy_from_slice(&[0x20011, 1, 0x20011, 2, 0x3000e, 0]);
+        assert!(requires_geometry(&module));
+        module[5] = 0x3000e;
+        assert!(!requires_geometry(&module));
+    }
 
     #[test]
     fn trusted_shader_bytes_are_decoded_without_alignment_assumptions() {

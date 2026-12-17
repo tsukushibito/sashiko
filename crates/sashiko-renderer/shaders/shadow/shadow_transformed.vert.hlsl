@@ -8,6 +8,9 @@ struct Parameters {
     uint cascade_index;
 #endif
     uint first_transform;
+#ifdef SASHIKO_VISIBILITY
+    uint draw_id;
+#endif
 };
 
 #ifdef __spirv__
@@ -25,6 +28,9 @@ struct ShadowVertex {
 #ifdef SASHIKO_UV1
     BISTRO_LOCATION(2) float2 uv1 : TEXCOORD2;
 #endif
+#ifdef SASHIKO_VISIBILITY
+    BISTRO_LOCATION(3) nointerpolation uint draw_id : TEXCOORD3;
+#endif
     float4 clip_position : SV_Position;
 };
 
@@ -41,12 +47,7 @@ ShadowVertex main(
 #endif
     uint address = transform_address(parameters.first_transform, instance_id);
     float morph = asfloat(transform_table.Load(address + 92u));
-    if (morph >= 1.) {
-        position.y = lerp(position.y,uv.x,morph-1.);
-        uv = position.xz*uv.y;
-    } else if (morph < 0.) {
-        uv = atlas_uv(uv, uint(min(-morph, 4351.)));
-    }
+    transform_mesh_uv(position, uv, morph);
     float3 world = transform_position(load_transform_rows(address), position);
     ShadowVertex output;
 #ifdef RENDERER_CAMERA_DEPTH
@@ -67,6 +68,10 @@ ShadowVertex main(
     // normal.y.w is the same complementary LOD mask as the Forward pass.
     output.mirrored |= uint(asfloat(transform_table.Load(address + 76u))) << 1;
 #endif
+#endif
+#ifdef SASHIKO_VISIBILITY
+    // The low ten bits identify a record in the selected transform page.
+    output.draw_id = parameters.draw_id | (address / 96u);
 #endif
     return output;
 }

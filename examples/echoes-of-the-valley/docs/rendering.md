@@ -4,6 +4,22 @@
 
 [起動手順](play.md#echoes-of-the-valley)の `$run` と、その中の `game` を使います。以下は描画設定の切り分けと専用ビルドでの比較です。
 
+### 標準描画の方式を選ぶ
+
+通常の表示、ツアー、ワールド比較には `--technique forward`、`forward-plus`（既定）、
+`deferred`、[`visibility-buffer`](../../../docs/design/materials.md#visibility-buffer) を使えます。
+Visibility Buffer は D3D12 と Vulkan の 1× 専用です。API、描画方式、出力先を変えて別々に記録します。
+
+```powershell
+$project = "examples/echoes-of-the-valley"
+cargo sashiko --project $project run --assets "$run/game" -- --technique visibility-buffer
+cargo sashiko --project $project profile run valley-visibility --assets "$run/game" --api vulkan --frames 480 --warmup 120 --memory --output "$taskRun/visibility-vk"
+```
+
+`valley-visibility` は `valley-tour` と同じ歩行、同じストライドです。描画方式が違うので比較時に
+プリセットの差を確認してください。一般の間接描画は同じ深度への Forward 合成を使います。
+森林の GPU 配置カードは専用の可視面記録と計算シェーダーで処理します。
+
 <a id="world-drawing"></a>
 
 ### 「残響の谷」で植生の描画と区画転送を比べる
@@ -61,7 +77,9 @@ foreach ($slots in 2,1) {
 `passes_ns` は実行順の `[名前, ns]` の配列です。同名パスは複数回現れます。
 `tail_ns` は最後のパス以降、`present_ns` は別途提出した全画面描画の GPU 時間です。
 `prepare_ns`、`record_ns`、`submit_ns`、`retire_ns` は Runtime の CPU 時間です。
-詳細計測では各フレームにつき最大 128 パス、名前は合計 4,096 バイト分を開始時に確保します。
+詳細計測では各フレームに 128 パス、名前は合計 4,096 バイトを事前に確保します。
+Visibility Buffer ではさらにシーンの描画上限と草木に対応する材質ごとのパス、ID 記録、
+画素分類、出力の書き戻しに必要な枠を追加します。長い計測では履歴の保存容量も増えます。
 
 `review` ビルドでは `--review-session` と組み合わせて、画像を読み戻さずに
 [スギ林のカメラ経路](../profile/sugi-poses.json)を再生できます。

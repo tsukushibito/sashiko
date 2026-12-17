@@ -25,6 +25,32 @@ fn camera(id: u64) -> PipelineResult<CameraView> {
 }
 
 #[test]
+fn repeated_mesh_groups_scale_with_pairs_and_pages() -> PipelineResult<()> {
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 0,
+    })?;
+    let mut materials = Materials::default();
+    let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
+    let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+    let mat = materials.create_pbr(PbrParams::color([1.; 4]))?;
+    let objects = [RenderObject::new(mesh, mat); 2];
+    let mut assets = SceneAssets::new(&mut meshes, &mut materials, &objects);
+    assets.reserve_repeated_pbr_instances(2048);
+    let mut setup = RendererSetup::new(CameraGroup::standard(
+        camera(1)?,
+        GeometryPrograms::metadata(Technique::VisibilityBuffer, false),
+        StandardConfig::new([64, 32]),
+    ));
+    setup.additional_objects = 1;
+    let limits = setup.prepare(assets)?.scene_limits();
+    assert_eq!(limits.max_draws, 2051);
+    // Two originals, one streaming slot and one pair on three pages or untransformed.
+    assert_eq!(limits.max_visibility_groups.unwrap().get(), 3 + 4);
+    Ok(())
+}
+
+#[test]
 fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()> {
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,

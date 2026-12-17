@@ -16,7 +16,7 @@ pub(super) enum Mode {
 }
 
 const USAGE: &str = "character-rendering-lab --assets DIR --output DIR
-    [--api vulkan|d3d12] [--technique forward|forward-plus|deferred]
+    [--api vulkan|d3d12] [--technique forward|forward-plus|deferred|visibility-buffer]
     [--width 1920] [--shot PREFIX] [--variant pbr|skin|extended]
     [--lamp] [--no-shadows] [--mask]
     [--preview | --bench [--warmup 120] [--frames 600] [--repeats 3]]
@@ -54,20 +54,11 @@ impl Options {
     }
 
     pub fn technique_name(&self) -> &'static str {
-        match self.technique {
-            Technique::Forward => "forward",
-            Technique::ForwardPlus => "forward-plus",
-            Technique::Deferred => "deferred",
-        }
+        self.technique.as_str()
     }
 
     fn technique_from(name: &str) -> PipelineResult<Technique> {
-        Ok(match name {
-            "forward" => Technique::Forward,
-            "forward-plus" => Technique::ForwardPlus,
-            "deferred" => Technique::Deferred,
-            _ => return Err("expected forward, forward-plus or deferred".into()),
-        })
+        Ok(name.parse()?)
     }
 
     fn size(width: u32) -> PipelineResult<[u32; 2]> {

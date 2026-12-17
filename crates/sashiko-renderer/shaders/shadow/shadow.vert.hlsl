@@ -2,9 +2,13 @@
 
 ConstantBuffer<CameraData> camera : register(b0, space0);
 
-#ifndef RENDERER_CAMERA_DEPTH
+#if !defined(RENDERER_CAMERA_DEPTH) || defined(SASHIKO_VISIBILITY)
 struct ShadowParameters {
+#ifdef SASHIKO_VISIBILITY
+    uint draw_id;
+#else
     uint cascade_index;
+#endif
 };
 
 #ifdef __spirv__
@@ -19,6 +23,9 @@ struct ShadowVertex {
 #endif
 #ifdef SASHIKO_UV1
     BISTRO_LOCATION(2) float2 uv1 : TEXCOORD2;
+#endif
+#ifdef SASHIKO_VISIBILITY
+    BISTRO_LOCATION(3) nointerpolation uint draw_id : TEXCOORD3;
 #endif
     float4 clip_position : SV_Position;
 };
@@ -44,6 +51,9 @@ ShadowVertex main(
 #endif
 #ifdef SASHIKO_UV1
     output.uv1 = uv1;
+#endif
+#ifdef SASHIKO_VISIBILITY
+    output.draw_id = parameters.draw_id;
 #endif
     return output;
 }

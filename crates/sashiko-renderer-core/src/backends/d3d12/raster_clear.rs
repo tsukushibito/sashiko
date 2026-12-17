@@ -45,7 +45,10 @@ impl ClearPrograms {
     ) -> Result<Self, D3D12RuntimeError> {
         let mut pipelines = std::array::from_fn(|_| None);
         for class in classes {
-            if !class.desc.format.supports_attachment() {
+            // ID targets accept only the optimized all-zero native clear.
+            if !class.desc.format.supports_attachment()
+                || class.desc.format == ImageFormat::Rg32Uint
+            {
                 continue;
             }
             let index = pipeline_index(class.desc.format, class.desc.sample_count);

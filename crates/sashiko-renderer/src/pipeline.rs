@@ -72,6 +72,9 @@ impl StandardJobPolicy {
 /// Settings for the standard scene-linear HDR view.
 #[derive(Clone, Debug)]
 pub struct StandardConfig {
+    /// Technique to prepare with GeometryPrograms::Standard, including windowed views.
+    /// Supplying explicit geometry programs overrides this choice.
+    pub technique: Technique,
     pub shader_assets: crate::passes::pbr::PbrShaderAssets,
     /// Use paged directional shadows for the PBR sun. Unlit casters and custom
     /// shadow programs require cascades, or disabled casting on those objects.
@@ -107,6 +110,7 @@ impl StandardConfig {
     /// Single-sample view with an opaque black background.
     pub fn new(extent: [u32; 2]) -> Self {
         Self {
+            technique: Technique::default(),
             shader_assets: Default::default(),
             virtual_shadows: None,
             display: None,
@@ -183,6 +187,12 @@ impl StandardPipeline {
                 "custom materials support Forward 1x indexed draws only",
             ));
         }
+        let programs = match programs {
+            GeometryPrograms::Standard => config
+                .shader_assets
+                .geometry_programs(config.technique, limits.max_local_lights > 0)?,
+            explicit => explicit,
+        };
         let shadow_programs = config.virtual_shadows.filter(|_| config.shadows.is_some());
         if limits.max_character_draws != 0 && shadow_programs.is_some() {
             return Err(GraphError::invalid_input(
@@ -200,7 +210,10 @@ impl StandardPipeline {
             clear_color: config.clear_color,
             shadows: config.shadows,
             depth_prepass: config.depth_prepass
-                && !matches!(programs, GeometryPrograms::Deferred(_)),
+                && !matches!(
+                    programs,
+                    GeometryPrograms::Deferred(_) | GeometryPrograms::VisibilityBuffer(_)
+                ),
             samples: config.samples,
             camera_storage: CameraStorage::Transient,
             output: None,

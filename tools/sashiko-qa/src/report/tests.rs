@@ -14,6 +14,7 @@ fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
     let dir = Temp(path);
     let run = Run {
         api: "test".into(),
+        technique: None,
         session: "test".into(),
         build: "build".into(),
         machine: Value::Null,

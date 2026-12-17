@@ -17,7 +17,7 @@ impl Graph {
     /// Owns the borrowed color array and optional depth after this call. Each
     /// View selects one complete mip/layer; all selected extents must match.
     ///
-    /// Color targets may be RGBA8 or RGBA16F; depth targets use D32. CPU planning
+    /// Color targets may be RGBA8, RGBA16F or RG32_UINT. Depth targets use D32. CPU planning
     /// supports MRT and selected mip/layer Views. Native support and prepared
     /// capacity are established separately by the selected backend.
     pub fn attachment_pass(
@@ -230,6 +230,18 @@ impl Graph {
                 resource,
             ));
         }
+        // All-zero is the sole integer clear. Its representation is identical
+        // for Vulkan's raw clear union and D3D12's converting float argument.
+        if desc.format == crate::ImageFormat::Rg32Uint
+            && operand.ops.load == LoadAction::Clear
+            && operand.clear.map(f32::to_bits) != [0; 4]
+        {
+            return Err(self.resource_error(
+                GraphErrorKind::InvalidInput,
+                "integer attachments require a zero clear",
+                resource,
+            ));
+        }
         if desc.format.aspect() != aspect {
             return Err(self.resource_error(
                 GraphErrorKind::InvalidInput,
@@ -301,6 +313,38 @@ impl Graph {
 mod tests {
     use super::*;
     use crate::graph::{Attachment, GraphCapacity, GraphPool, ImageDesc};
+
+    #[test]
+    fn integer_target_has_an_unambiguous_single_sample_background() {
+        let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let desc = ImageDesc::rg32_uint(3, 5);
+        assert_eq!(desc.byte_len(), Some(120));
+        assert_eq!(
+            desc.with_sample_count(crate::graph::SampleCount::X4)
+                .byte_len(),
+            None
+        );
+        let target = graph.image("IDs", desc).unwrap();
+        let view = graph.image_view(target, 0, 0).unwrap();
+        for (value, ok) in [(1.0, false), (-0.0, false), (f32::NAN, false), (0.0, true)] {
+            let pass = graph.attachment_pass(
+                "ID clear",
+                RasterAttachments {
+                    colors: &[Attachment {
+                        view,
+                        load: LoadOp::Clear([value, 0., 0., 0.]),
+                        store: StoreOp::Store,
+                    }],
+                    color_resolves: &[],
+                    depth: None,
+                },
+            );
+            assert_eq!(pass.is_ok(), ok);
+        }
+        graph.export_image(target).unwrap();
+        graph.compile().unwrap();
+    }
 
     #[test]
     fn tile_clear_requires_in_bounds_and_previously_defined_depth() {

@@ -168,41 +168,45 @@ impl Prepared {
         } else {
             None
         };
-        let result = self.common.add_scene_using(graph, frame, |graph, scene| {
-            crate::techniques::raster::add_forward_passes(
-                graph,
-                extent,
-                clear_color,
-                samples,
-                scene.has_transparency,
-                scene.prepass.as_ref().map(|batch| {
-                    move |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
-                        batch.draw(pass)
-                    }
-                }),
-                |pass| {
-                    if count == 0 {
-                        scene.draw_opaque(pass)
-                    } else {
-                        scene.draw_pbr_opaque(pass)
-                    }
-                },
-                |pass| scene.draw_transparent(pass),
-                count,
-                #[cfg(feature = "quality-capture")]
-                quality,
-                post,
-                scene.has_forward_opaque().then_some(
-                    |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
-                        scene.draw_forward_opaque(pass)
+        let result = self
+            .common
+            .add_scene_using(graph, frame, |graph, mut scene| {
+                crate::techniques::raster::add_forward_passes(
+                    graph,
+                    extent,
+                    clear_color,
+                    samples,
+                    scene.has_transparency,
+                    scene.visibility.take(),
+                    scene.has_overlays(count),
+                    scene.prepass.as_ref().map(|batch| {
+                        move |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
+                            batch.draw(pass)
+                        }
+                    }),
+                    |pass| {
+                        if count == 0 {
+                            scene.draw_opaque(pass)
+                        } else {
+                            scene.draw_pbr_opaque(pass)
+                        }
                     },
-                ),
-                world,
-                scene.fog,
-                #[cfg(feature = "vfx")]
-                decals,
-            )
-        })?;
+                    |pass| scene.draw_transparent(pass),
+                    count,
+                    #[cfg(feature = "quality-capture")]
+                    quality,
+                    post,
+                    scene.has_forward_opaque().then_some(
+                        |pass: &mut sashiko_renderer_core::graph::RasterPass<'_, '_>| {
+                            scene.draw_forward_opaque(pass)
+                        },
+                    ),
+                    world,
+                    scene.fog,
+                    #[cfg(feature = "vfx")]
+                    decals,
+                )
+            })?;
         #[cfg(feature = "quality-capture")]
         let result = SceneImages { quality, ..result };
         Ok(result)

@@ -602,6 +602,7 @@ pub fn vulkan(baseline: bool) {
                 range_snapshots: 64,
                 initialized_ranges_per_resource: 16,
                 provenance_segments_per_resource: 16,
+                max_direct_dispatches: None,
                 index_prefixes_per_resource: 16,
             },
             &classes,

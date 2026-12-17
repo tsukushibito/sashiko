@@ -68,7 +68,8 @@ pub struct ShaderBinaries<V, D = V> {
     vulkan: Option<V>,
 
     d3d12: Option<D>,
-    dispatch_info: bool,
+    // First buffer register in space 0 and number of root constants at b15.
+    dispatch_info: Option<(u32, u32)>,
     #[cfg(feature = "webgpu")]
     wgsl: Option<V>,
     #[cfg(feature = "webgpu")]
@@ -79,7 +80,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn vulkan(spirv: V) -> Self {
         Self {
             raster_assets: None,
-            dispatch_info: false,
+            dispatch_info: None,
             vulkan: Some(spirv),
 
             d3d12: None,
@@ -93,7 +94,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn d3d12(dxil: D) -> Self {
         Self {
             raster_assets: None,
-            dispatch_info: false,
+            dispatch_info: None,
             vulkan: None,
 
             d3d12: Some(dxil),
@@ -107,7 +108,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn both(spirv: V, dxil: D) -> Self {
         Self {
             raster_assets: None,
-            dispatch_info: false,
+            dispatch_info: None,
             vulkan: Some(spirv),
 
             d3d12: Some(dxil),
@@ -119,10 +120,20 @@ impl<V, D> ShaderBinaries<V, D> {
     }
 
     /// Compute-only DXIL ABI at b15, space 0. Seven DWORDs contain
-    /// bound buffer sizes by register, followed by the dispatch X count.
+    /// bound buffer sizes for registers 0..6 in space 0, followed by the direct
+    /// dispatch X count (zero for an indirect consumer).
     /// Root SRV/UAVs do not otherwise carry array lengths.
     pub const fn with_d3d12_dispatch_info(mut self) -> Self {
-        self.dispatch_info = true;
+        self.dispatch_info = Some((0, 8));
+        self
+    }
+
+    /// Reserve only the byte ranges of N consecutive buffer registers
+    /// in space 0 as N root constants at b15. No dispatch count is appended.
+    /// Each missing register or non-buffer contributes zero.
+    pub const fn with_d3d12_buffer_sizes<const N: u32>(mut self, first: u32) -> Self {
+        const { assert!(N > 0 && N <= 7) };
+        self.dispatch_info = Some((first, N));
         self
     }
 
@@ -134,7 +145,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn named_raster(assets: &'static RasterStageAssets) -> Self {
         Self {
             raster_assets: Some(assets),
-            dispatch_info: false,
+            dispatch_info: None,
             #[cfg(feature = "webgpu")]
             nonfiltering: assets.nonfiltering,
             vulkan: None,
@@ -148,7 +159,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn metadata_only() -> Self {
         Self {
             raster_assets: None,
-            dispatch_info: false,
+            dispatch_info: None,
             vulkan: None,
 
             d3d12: None,
@@ -165,7 +176,7 @@ impl<V, D> ShaderBinaries<V, D> {
     pub const fn webgpu(wgsl: V, nonfiltering: &'static [(u32, u32)]) -> Self {
         Self {
             raster_assets: None,
-            dispatch_info: false,
+            dispatch_info: None,
             vulkan: None,
 
             d3d12: None,
@@ -324,7 +335,13 @@ fn validate_binding_shape(
                 .iter()
                 .any(|other| (other.group, other.binding) == (slot.group, slot.binding))
             || if buffer {
-                bytes == 0 || bytes > slot.min_size
+                if bytes == WHOLE_BINDING {
+                    stages != ShaderStages::COMPUTE
+                        || slot.min_size == 0
+                        || slot.kind == BindingType::Uniform
+                } else {
+                    bytes == 0 || bytes > slot.min_size
+                }
             } else {
                 bytes != 0 || slot.min_size != 0
             }
@@ -440,6 +457,8 @@ pub enum BindingType {
     /// Compute may read and modify any subset of this already initialized prefix.
     StorageReadWrite,
     SampledImage,
+    /// Unsigned integer texels loaded without a filtering sampler.
+    SampledUint,
     /// A depth-aspect sampled view for shader depth comparisons.
     SampledDepth,
     /// Read-only typed storage image. The selected View must have this format.
@@ -455,7 +474,7 @@ impl BindingType {
     /// The native descriptor class shared by ordinary and comparison sampling.
     pub const fn descriptor_class(self) -> Self {
         match self {
-            Self::SampledDepth => Self::SampledImage,
+            Self::SampledDepth | Self::SampledUint => Self::SampledImage,
             Self::ComparisonSampler => Self::Sampler,
             kind => kind,
         }
@@ -713,6 +732,8 @@ struct OwnedComputeProgram {
 
 // Only the buffer-grid dispatch carries variable-length metadata.
 enum OwnedDispatchWorkgroups {
+    EncodeIndirect,
+    Indirect,
     Fixed([u32; 3]),
     Image2d {
         group: u32,
@@ -745,6 +766,24 @@ impl OwnedDispatchWorkgroups {
         };
         let error = ShaderImportError::InvalidDescriptor("compute dispatch domain");
         match domain {
+            DispatchWorkgroups::EncodeIndirect
+                if bindings.last().is_some_and(|slot| {
+                    slot.kind == BindingType::StorageWrite
+                        && slot.min_size == DISPATCH_ARGUMENT_BYTES
+                }) =>
+            {
+                Ok(Self::EncodeIndirect)
+            }
+            DispatchWorkgroups::Indirect
+                if !bindings.iter().any(|slot| {
+                    matches!(
+                        slot.kind,
+                        BindingType::StorageWrite | BindingType::StorageImageWrite(_)
+                    )
+                }) =>
+            {
+                Ok(Self::Indirect)
+            }
             DispatchWorkgroups::Fixed(counts) if !counts.contains(&0) => Ok(Self::Fixed(counts)),
             DispatchWorkgroups::Image2d { group, binding }
                 if local_size[2] == 1
@@ -761,10 +800,18 @@ impl OwnedDispatchWorkgroups {
                 storage_scale,
             } if local_size[2] == 1
                 && !storage_scale.contains(&0)
-                && kind(group, binding) == Some(BindingType::SampledImage)
-                && bindings
-                    .iter()
-                    .any(|slot| matches!(slot.kind, BindingType::StorageImageWrite(_))) =>
+                && matches!(
+                    kind(group, binding),
+                    Some(BindingType::SampledImage | BindingType::SampledUint)
+                )
+                && bindings.iter().any(|slot| {
+                    matches!(
+                        slot.kind,
+                        BindingType::StorageImageWrite(_)
+                            | BindingType::StorageReadWrite
+                            | BindingType::StorageWrite
+                    )
+                }) =>
             {
                 Ok(Self::ImageGrid2d {
                     group,
@@ -800,6 +847,8 @@ impl OwnedDispatchWorkgroups {
 
     fn as_view(&self) -> DispatchWorkgroups<'_> {
         match *self {
+            Self::EncodeIndirect => DispatchWorkgroups::EncodeIndirect,
+            Self::Indirect => DispatchWorkgroups::Indirect,
             Self::Fixed(counts) => DispatchWorkgroups::Fixed(counts),
             Self::Image2d { group, binding } => DispatchWorkgroups::Image2d { group, binding },
             Self::ImageGrid2d {
@@ -826,9 +875,15 @@ impl OwnedDispatchWorkgroups {
     }
 }
 
+/// Storage buffer footprint spanning the bound descriptor. Its size must be
+/// a positive multiple of the binding minimum (one element). The shader
+/// must obtain bounds from descriptor metadata, never from untrusted contents.
+pub const WHOLE_BINDING: u64 = u64::MAX;
+pub(crate) const DISPATCH_ARGUMENT_BYTES: u64 = 12;
+
 /// Reviewed execution footprint, separate from the ABI's minimum descriptor
 /// size. Entries follow manifest binding order. A buffer entry is its byte
-/// prefix except for the grid-sized slots of [`DispatchWorkgroups::BufferGrid2d`],
+/// prefix, [`WHOLE_BINDING`] for variable-length storage, or a stride for the grid-sized slots of [`DispatchWorkgroups::BufferGrid2d`],
 /// where it is the number of bytes accessed per workgroup. Image entries are zero and
 /// cover the complete selected View. Samplers have no content access.
 /// Changing shader behavior requires reviewing this contract too.
@@ -842,6 +897,12 @@ pub struct DispatchContract<'a> {
 /// output footprint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DispatchWorkgroups<'a> {
+    /// One workgroup writes a private array of dispatch commands in the last
+    /// descriptor. See [`crate::graph::Graph::encode_dispatch_indirect`].
+    EncodeIndirect,
+    /// Read one command from a graph-local table. An empty dispatch is valid,
+    /// so all writable slots must be initialized read/write buffers.
+    Indirect,
     Fixed([u32; 3]),
     /// Ceil-divide this write-only storage image View's extent by the Program's
     /// local size. Every storage image binding must have that same extent.
@@ -1071,12 +1132,14 @@ impl ManagedProgram {
     /// manifest-ordered `bindings`; descriptor arrays, push constants and
     /// undeclared resources or side effects are not permitted. Buffer minimum
     /// sizes and `dispatch.bytes` must have one entry per binding, with a nonzero
-    /// byte prefix no larger than the minimum size for buffers and zero for
+    /// byte prefix no larger than the minimum size (or [`WHOLE_BINDING`] for
+    /// storage buffers whose size is an exact multiple of the minimum), and zero for
     /// image/sampler bindings. The selected `BufferGrid2d` slots use nonzero
     /// per-workgroup strides instead of fixed prefixes. All slots must have only
     /// `ShaderStages::COMPUTE`.
     /// Non-buffer slots must have minimum size zero. Images must be non-array,
-    /// non-multisampled 2D float-component resources; shader arithmetic uses
+    /// non-multisampled 2D float-component resources except [`BindingType::SampledUint`]
+    /// (RG32_UINT, load only); shader arithmetic uses
     /// ordinary FP32 values, not shader Float16 or optional narrow types. Storage
     /// image format qualifiers must equal the slot's exact typed format.
     /// D3D12 register spaces equal groups and register numbers equal bindings:
@@ -1086,6 +1149,12 @@ impl ManagedProgram {
     /// descriptors. Only the features enabled by the backend may be required.
     /// Workgroup/shared storage is not supported by this descriptor contract;
     /// the shader must not declare or use it.
+    ///
+    /// An [`DispatchWorkgroups::EncodeIndirect`] shader must always initialize
+    /// every 12-byte element in its final slot to three packed unsigned
+    /// 32-bit counts [x, y, 1], with x and y at most 65535, even on invalid
+    /// inputs. [`DispatchWorkgroups::Indirect`] shaders must tolerate every
+    /// such command. The extra D3D12 root constant for X is zero for them.
     ///
     /// For every accepted dispatch and every permitted resource content, the
     /// shader may access only the declared buffer prefixes and selected image
@@ -1098,9 +1167,9 @@ impl ManagedProgram {
     /// rejected by Graph, but invocation-level race freedom remains a caller
     /// obligation. Only the typed formats supported by the backend are allowed.
     ///
-    /// `Image2d` and `ImageGrid2d` require local Z = 1, at least one write-only
-    /// storage image and guard code for rounded-up invocations. `Image2d` names
-    /// a write-only storage image slot. `ImageGrid2d` names a `SampledImage`
+    /// `Image2d` and `ImageGrid2d` require local Z = 1, a writable storage
+    /// slot and guard code for rounded-up invocations. `Image2d` names
+    /// a write-only storage image slot. `ImageGrid2d` names a `SampledImage` or `SampledUint`
     /// slot whose first selected mip determines the grid. Both scale factors
     /// must be nonzero. For every accepted grid and resource content the
     /// shader must cover the entire scaled storage extent without races.
@@ -1143,9 +1212,10 @@ impl ManagedProgram {
     ///   and the target limit, including alignment. All reads must follow
     ///   initialization. All invocations must reach each group barrier in
     ///   uniform control flow, including inactive lanes in partial groups.
-    /// - [`ShaderBinaries::with_d3d12_dispatch_info`] permits only the declared
-    ///   eight root constants at b15 in space 0 in addition to the binding
-    ///   table. Buffer addresses must stay inside the bound byte ranges.
+    /// - [`ShaderBinaries::with_d3d12_dispatch_info`] and
+    ///   [`ShaderBinaries::with_d3d12_buffer_sizes`] permit only the specified
+    ///   number of root constants at b15 in space 0 beyond the binding table.
+    ///   Buffer addresses must stay inside the bound byte ranges.
     ///
     /// Import checks
     /// the descriptor shape and selected binary headers. The caller must
@@ -1156,6 +1226,7 @@ impl ManagedProgram {
     ) -> Result<Self, ShaderImportError> {
         Self::import_compute(
             descriptor,
+            false,
             #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
             None,
         )
@@ -1198,7 +1269,7 @@ impl ManagedProgram {
                 "reserved TLAS binding",
             ));
         }
-        Self::import_compute(descriptor, Some(scene))
+        Self::import_compute(descriptor, false, Some(scene))
     }
 
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
@@ -1278,8 +1349,31 @@ impl ManagedProgram {
         Ok(())
     }
 
+    /// Build a graph-only compute contract with no executable asset. Native
+    /// preparation always rejects this program. Its identity cannot be reused
+    /// to install a different implementation in an already recorded Graph.
+    pub fn for_planning(
+        workgroup_size: [u32; 3],
+        bindings: &[BindingLayout],
+        dispatch: DispatchContract<'_>,
+    ) -> Result<Self, ShaderImportError> {
+        Self::import_compute(
+            ComputeProgramDescriptor {
+                entry: "main",
+                workgroup_size,
+                bindings,
+                dispatch,
+                shaders: ShaderBinaries::<&[u8]>::metadata_only(),
+            },
+            true,
+            #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+            None,
+        )
+    }
+
     fn import_compute<B: Into<Box<[u8]>>>(
         descriptor: ComputeProgramDescriptor<'_, B>,
+        planning: bool,
         #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))] scene: Option<
             StaticRayQueryScene,
         >,
@@ -1294,13 +1388,24 @@ impl ManagedProgram {
             descriptor.dispatch.bytes,
             ShaderStages::COMPUTE,
         )?;
+        if (descriptor.dispatch.workgroups == DispatchWorkgroups::EncodeIndirect
+            && descriptor.dispatch.bytes.last() != Some(&WHOLE_BINDING))
+            || (matches!(
+                descriptor.dispatch.workgroups,
+                DispatchWorkgroups::BufferGrid2d { .. }
+            ) && descriptor.dispatch.bytes.contains(&WHOLE_BINDING))
+        {
+            return Err(ShaderImportError::InvalidDescriptor(
+                "variable dispatch footprint",
+            ));
+        }
         let workgroups = OwnedDispatchWorkgroups::import(
             descriptor.dispatch.workgroups,
             descriptor.bindings,
             descriptor.workgroup_size,
         )?;
         let shaders = descriptor.shaders.map(Into::into, Into::into);
-        if shaders.is_empty() {
+        if !planning && shaders.is_empty() {
             return Err(ShaderImportError::MissingBinaries);
         }
         #[cfg(feature = "webgpu")]
@@ -1456,7 +1561,7 @@ impl ManagedProgram {
     }
 
     #[cfg(all(feature = "d3d12", windows))]
-    pub(crate) fn needs_dispatch_info(&self) -> bool {
+    pub(crate) fn dispatch_constants(&self) -> Option<(u32, u32)> {
         match &self.manifest {
             ProgramAsset::Embedded(d) => d.shaders.dispatch_info,
             ProgramAsset::Loaded(p) => p.descriptor.shaders.dispatch_info,

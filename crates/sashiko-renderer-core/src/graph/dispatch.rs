@@ -9,6 +9,22 @@ use crate::program::{
     ManagedRasterProgram, ProgramId, SamplerDescriptor,
 };
 
+/// A private GPU-written command table. No writable handle escapes to callers.
+/// The Graph tracks the 12 bytes read by each invocation independently.
+#[derive(Clone, Copy, Debug)]
+pub struct IndirectDispatchTable {
+    buffer: BufferHandle,
+    count: u32,
+}
+
+#[derive(Clone, Copy)]
+enum DispatchRequest {
+    Direct,
+    Grid([u32; 2]),
+    Encode(Binding),
+    Indirect(IndirectDispatchTable, u32),
+}
+
 /// Immutable descriptors validated for one Graph and one Raster Program.
 /// Reusing the handle shares owned operands without borrowing caller data.
 /// A new Graph checkout or a different Program requires a new set.
@@ -329,7 +345,7 @@ impl Graph {
         program: &ManagedProgram,
         bindings: &[Binding],
     ) -> Result<PassHandle, GraphError> {
-        self.build_dispatch(name, program, bindings, None)
+        self.build_dispatch(name, program, bindings, DispatchRequest::Direct)
     }
 
     /// Own a dispatch for a buffer-grid Program. The caller selects the active
@@ -343,7 +359,83 @@ impl Graph {
         bindings: &[Binding],
         workgroups: [u32; 2],
     ) -> Result<PassHandle, GraphError> {
-        self.build_dispatch(name, program, bindings, Some(workgroups))
+        self.build_dispatch(name, program, bindings, DispatchRequest::Grid(workgroups))
+    }
+
+    /// Run a reviewed, single-workgroup command encoder. Pass every binding
+    /// except the final output. The Graph alone allocates and binds that slot.
+    /// The resource keeps the prepared capacity, but the encoder only sees
+    /// the active prefix and only that prefix can be consumed.
+    pub fn encode_dispatch_indirect(
+        &mut self,
+        name: &str,
+        program: &ManagedProgram,
+        bindings: &[Binding],
+        capacity: u32,
+        count: u32,
+    ) -> Result<IndirectDispatchTable, GraphError> {
+        if count == 0
+            || count > capacity
+            || program.dispatch_contract().workgroups != DispatchWorkgroups::EncodeIndirect
+        {
+            return Err(GraphError::invalid_input(
+                "expected a nonempty dispatch table within capacity and its encoder",
+            ));
+        }
+        #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
+        if program.uses_ray_query() {
+            return Err(GraphError::invalid_input(
+                "dispatch table encoder cannot query a scene",
+            ));
+        }
+        let slot = program.bindings().last().expect("encoder output");
+        let size = u64::from(count) * crate::program::DISPATCH_ARGUMENT_BYTES;
+        let resources = self.data().resources.len();
+        let names = self.data().names.len();
+        let buffer = self.buffer(
+            "dispatch arguments",
+            super::BufferDesc {
+                size: u64::from(capacity) * crate::program::DISPATCH_ARGUMENT_BYTES,
+            },
+        )?;
+        let output = Binding {
+            group: slot.group,
+            binding: slot.binding,
+            resource: BindingResource::Buffer {
+                buffer,
+                offset: 0,
+                size,
+            },
+        };
+        if let Err(error) =
+            self.build_dispatch(name, program, bindings, DispatchRequest::Encode(output))
+        {
+            // The pass transaction has rolled back its operands. The new
+            // resource and its name have not been published yet.
+            let data = self.data_mut();
+            data.resources.truncate(resources);
+            data.exported.truncate(resources);
+            data.names.truncate(names);
+            return Err(error);
+        }
+        Ok(IndirectDispatchTable { buffer, count })
+    }
+
+    /// Dispatch with one entry of a table created by [`Self::encode_dispatch_indirect`].
+    pub fn dispatch_indirect(
+        &mut self,
+        name: &str,
+        program: &ManagedProgram,
+        bindings: &[Binding],
+        table: IndirectDispatchTable,
+        index: u32,
+    ) -> Result<PassHandle, GraphError> {
+        self.build_dispatch(
+            name,
+            program,
+            bindings,
+            DispatchRequest::Indirect(table, index),
+        )
     }
 
     fn build_dispatch(
@@ -351,7 +443,7 @@ impl Graph {
         name: &str,
         program: &ManagedProgram,
         bindings: &[Binding],
-        active_grid: Option<[u32; 2]>,
+        request: DispatchRequest,
     ) -> Result<PassHandle, GraphError> {
         #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
         if program.uses_ray_query() {
@@ -365,9 +457,41 @@ impl Graph {
         let pass = self.build_pass(name, |graph| {
             let contract = program.dispatch_contract();
             let first_access = graph.data().accesses.len();
+            let (active_grid, indirect) = match (request, contract.workgroups) {
+                (DispatchRequest::Indirect(table, index), DispatchWorkgroups::Indirect)
+                    if index < table.count =>
+                {
+                    let resource = graph.buffer_id(table.buffer)?;
+                    (
+                        None,
+                        Some((
+                            resource,
+                            u64::from(index) * crate::program::DISPATCH_ARGUMENT_BYTES,
+                        )),
+                    )
+                }
+                (DispatchRequest::Encode(_), DispatchWorkgroups::EncodeIndirect) => (None, None),
+                (_, DispatchWorkgroups::Indirect | DispatchWorkgroups::EncodeIndirect)
+                | (DispatchRequest::Indirect(..) | DispatchRequest::Encode(_), _) => {
+                    return Err(GraphError::invalid_input(
+                        "invalid indirect dispatch domain or index",
+                    ));
+                }
+                (DispatchRequest::Grid(grid), _) => (Some(grid), None),
+                (DispatchRequest::Direct, _) => (None, None),
+            };
             let buffer_grid = BufferGrid::from_dispatch(contract.workgroups, active_grid)?;
-            let owned =
-                graph.append_bindings(program.bindings(), contract.bytes, bindings, buffer_grid)?;
+            let layout = program.bindings();
+            let owned = if let DispatchRequest::Encode(output) = request {
+                let n = layout.len() - 1;
+                let inputs =
+                    graph.append_bindings(&layout[..n], &contract.bytes[..n], bindings, None)?;
+                let args =
+                    graph.append_bindings(&layout[n..], &contract.bytes[n..], &[output], None)?;
+                inputs.start..args.end
+            } else {
+                graph.append_bindings(layout, contract.bytes, bindings, buffer_grid)?
+            };
             graph.validate_dispatch_image_layouts(program.bindings(), owned.clone())?;
             let workgroups = match active_grid {
                 Some([x, y]) => [x, y, 1],
@@ -395,15 +519,25 @@ impl Graph {
                     .with_range(graph.access_range(access.resource, access.range.clone()))
                     .with_binding(slot.group, slot.binding));
             }
+            // This private buffer is newly allocated by the encoder. It cannot
+            // alias any user-provided descriptor, including a writable binding.
+            if let Some((resource, offset)) = indirect {
+                graph.append_access(super::builder::read(
+                    resource,
+                    offset..offset + crate::program::DISPATCH_ARGUMENT_BYTES,
+                    AccessPurpose::Indirect,
+                ))?;
+            }
             Ok((
                 Operation::Dispatch {
+                    indirect,
                     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
                     scene: program.ray_query_scene().cloned(),
                     program: program.identity(),
                     bindings: owned,
                     workgroups,
                 },
-                accesses,
+                first_access..graph.data().accesses.len(),
                 false,
             ))
         })?;
@@ -460,6 +594,14 @@ impl Graph {
         owned: std::ops::Range<usize>,
     ) -> Result<[u32; 3], GraphError> {
         let (group, binding, scale) = match domain {
+            DispatchWorkgroups::Indirect => {
+                return Ok([
+                    crate::program::MAX_INDIRECT_GROUPS,
+                    crate::program::MAX_INDIRECT_GROUPS,
+                    1,
+                ]);
+            }
+            DispatchWorkgroups::EncodeIndirect => return Ok([1, 1, 1]),
             DispatchWorkgroups::Fixed(workgroups) => return Ok(workgroups),
             DispatchWorkgroups::BufferGrid2d { .. } => {
                 unreachable!("buffer-grid workgroups were validated before capturing bindings")
@@ -612,6 +754,16 @@ impl Graph {
                                 )
                                 .with_range(super::AccessRange::Buffer(descriptor)));
                         }
+                        let bytes = if bytes == crate::program::WHOLE_BINDING {
+                            if !size.is_multiple_of(slot.min_size) {
+                                return Err(GraphError::invalid_input(
+                                    "storage descriptor ends inside an element",
+                                ));
+                            }
+                            size
+                        } else {
+                            bytes
+                        };
                         let footprint = buffer_grid
                             .filter(|grid| {
                                 (grid.group, grid.binding) == (slot.group, slot.binding)
@@ -661,6 +813,7 @@ impl Graph {
                     (
                         BindingType::SampledImage
                         | BindingType::SampledDepth
+                        | BindingType::SampledUint
                         | BindingType::StorageImageRead(_)
                         | BindingType::StorageImageWrite(_),
                         BindingResource::ImageView(view),
@@ -668,6 +821,15 @@ impl Graph {
                         let resource = self.image_id(view.image)?;
                         self.single_sample_image(resource)?;
                         let desc = self.image_desc_at(resource)?;
+                        if (desc.format == crate::ImageFormat::Rg32Uint)
+                            != (slot.kind == BindingType::SampledUint)
+                        {
+                            return Err(self.resource_error(
+                                GraphErrorKind::InvalidInput,
+                                "integer image requires a matching typed load",
+                                resource,
+                            ));
+                        }
                         let (read, write, purpose) = match slot.kind {
                             BindingType::SampledDepth
                                 if desc.format != crate::ImageFormat::Depth32Float =>
@@ -678,9 +840,9 @@ impl Graph {
                                     resource,
                                 ));
                             }
-                            BindingType::SampledImage | BindingType::SampledDepth => {
-                                (true, false, AccessPurpose::Sampled)
-                            }
+                            BindingType::SampledImage
+                            | BindingType::SampledDepth
+                            | BindingType::SampledUint => (true, false, AccessPurpose::Sampled),
                             BindingType::StorageImageRead(format)
                             | BindingType::StorageImageWrite(format) => {
                                 if !format.supports_storage() {
@@ -783,6 +945,169 @@ mod tests {
     use super::*;
     use crate::ImageFormat;
     use crate::graph::{BufferDesc, GraphCapacity, GraphPool};
+
+    #[test]
+    fn typed_image_loads_require_matching_components() {
+        use crate::graph::ImageDesc;
+        let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        for desc in [ImageDesc::rg32_uint(2, 3), ImageDesc::rgba16_float(2, 3)] {
+            let image = graph.image("typed", desc).unwrap();
+            let view = graph.image_view(image, 0, 0).unwrap();
+            for kind in [BindingType::SampledImage, BindingType::SampledUint] {
+                let slot = BindingLayout {
+                    group: 0,
+                    binding: 0,
+                    kind,
+                    stages: crate::program::ShaderStages::COMPUTE,
+                    min_size: 0,
+                };
+                let binding = Binding {
+                    group: 0,
+                    binding: 0,
+                    resource: BindingResource::ImageView(view),
+                };
+                let accepted = graph
+                    .append_bindings(&[slot], &[0], &[binding], None)
+                    .is_ok();
+                assert_eq!(
+                    accepted,
+                    (kind == BindingType::SampledUint) == (desc.format == ImageFormat::Rg32Uint)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typed_indirect_commands_are_bounded_private_and_graph_local() {
+        use crate::program::{
+            ComputeProgramDescriptor, DispatchContract, ShaderBinaries, ShaderStages, WHOLE_BINDING,
+        };
+        static ENCODE: ComputeProgramDescriptor = ComputeProgramDescriptor {
+            entry: "main",
+            workgroup_size: [1; 3],
+            bindings: &[BindingLayout {
+                group: 0,
+                binding: 0,
+                kind: BindingType::StorageWrite,
+                stages: ShaderStages::COMPUTE,
+                min_size: 12,
+            }],
+            dispatch: DispatchContract {
+                workgroups: DispatchWorkgroups::EncodeIndirect,
+                bytes: &[WHOLE_BINDING],
+            },
+            shaders: ShaderBinaries::metadata_only(),
+        };
+        static CONSUME: ComputeProgramDescriptor = ComputeProgramDescriptor {
+            entry: "main",
+            workgroup_size: [64, 1, 1],
+            bindings: &[BindingLayout {
+                group: 0,
+                binding: 0,
+                kind: BindingType::StorageReadWrite,
+                stages: ShaderStages::COMPUTE,
+                min_size: 8,
+            }],
+            dispatch: DispatchContract {
+                workgroups: DispatchWorkgroups::Indirect,
+                bytes: &[WHOLE_BINDING],
+            },
+            shaders: ShaderBinaries::metadata_only(),
+        };
+        // SAFETY: Metadata-only fixtures have no executable binary on any backend.
+        let (encode, consume) = unsafe {
+            (
+                ManagedProgram::from_trusted_descriptor(&ENCODE),
+                ManagedProgram::from_trusted_descriptor(&CONSUME),
+            )
+        };
+        let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
+        let mut graph = pool.begin().unwrap();
+        let output = graph.buffer("pixels", BufferDesc { size: 24 }).unwrap();
+        let binding = |size| Binding {
+            group: 0,
+            binding: 0,
+            resource: BindingResource::Buffer {
+                buffer: output,
+                offset: 0,
+                size,
+            },
+        };
+        assert!(
+            graph
+                .encode_dispatch_indirect("empty", &encode, &[], 4, 0)
+                .is_err()
+        );
+        assert!(
+            graph
+                .encode_dispatch_indirect("overflow", &encode, &[], 2, 3)
+                .is_err()
+        );
+        assert!(
+            graph
+                .encode_dispatch_indirect("wrong", &consume, &[], 1, 1)
+                .is_err()
+        );
+        let before = graph.data().resources.len();
+        assert!(
+            graph
+                .encode_dispatch_indirect("extra", &encode, &[binding(8)], 4, 2)
+                .is_err()
+        );
+        assert_eq!(graph.data().resources.len(), before);
+        let table = graph
+            .encode_dispatch_indirect("scan", &encode, &[], 4, 2)
+            .unwrap();
+        assert_eq!(graph.buffer_desc(table.buffer).unwrap().size, 48);
+        assert!(
+            graph
+                .data()
+                .accesses(0)
+                .iter()
+                .any(|a| a.purpose == AccessPurpose::StorageWrite && a.range == (0..24))
+        );
+        assert!(
+            graph
+                .dispatch("unsafe direct", &consume, &[binding(24)])
+                .is_err()
+        );
+        assert!(
+            graph
+                .dispatch_indirect("past end", &consume, &[binding(24)], table, 2)
+                .is_err()
+        );
+        assert!(
+            graph
+                .dispatch_indirect("short tail", &consume, &[binding(12)], table, 0)
+                .is_err()
+        );
+        graph.upload_buffer("clear", output, 0, &[0; 24]).unwrap();
+        let pass = graph
+            .dispatch_indirect("shade", &consume, &[binding(24)], table, 1)
+            .unwrap();
+        graph.readback_buffer("result", output, 0, 24).unwrap();
+        let plan = graph.compile().unwrap();
+        let accesses = plan.data().accesses(pass.index);
+        assert!(
+            accesses
+                .iter()
+                .any(|a| a.purpose == AccessPurpose::Indirect && a.range == (12..24))
+        );
+        assert!(
+            accesses
+                .iter()
+                .any(|a| a.purpose == AccessPurpose::StorageReadWrite && a.range == (0..24))
+        );
+        drop(plan);
+        let mut next = pool.begin().unwrap();
+        assert_eq!(
+            next.dispatch_indirect("expired", &consume, &[], table, 0)
+                .unwrap_err()
+                .kind(),
+            GraphErrorKind::WrongOwner
+        );
+    }
 
     #[test]
     fn binding_set_creation_rolls_back_partial_operands_and_keeps_published_sets() {
@@ -1099,6 +1424,7 @@ mod tests {
                     }
                     BindingType::SampledImage
                     | BindingType::SampledDepth
+                    | BindingType::SampledUint
                     | BindingType::StorageImageRead(_)
                     | BindingType::StorageImageWrite(_)
                     | BindingType::Sampler

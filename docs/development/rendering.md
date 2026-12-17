@@ -312,7 +312,12 @@ Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_lim
 でアプリのシェーダーを読み込む。
 描画寸法・出力条件と、同時フレーム・材質・描画・各カスケードのキャスターの上限を渡す。
 `Technique` で使用できるサンプル数、深度、G-bufferの有無を確認できる。
-標準3方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
+標準のウィンドウと `GeometryPrograms::Standard` のビューでは
+`StandardConfig::technique`（既定は `Technique::ForwardPlus`）を指定する。
+[`Technique::VisibilityBuffer`](../design/materials.md#visibility-buffer) はネイティブの 1× で使える。
+通常形状のカメラ深度を ID と同時に作るので、`depth_prepass` を追加する必要はない。
+
+標準 4 方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
 フレームの光源は `techniques::PbrDrawInput::with_lights(&lights)` で渡す。複数のビューで共有する場合は `pbr::LocalLights::new(&lights)` を一度作って `frame.lights` に代入できる。上限0では局所光源の資源を予約せず、空の入力では転送やタイル判定を省く。
 
 <a id="photometric-units"></a>
@@ -424,7 +429,7 @@ Graphへのレシピ追加が途中で失敗した場合は、そのフレーム
 
 #### 標準 Renderer で体積霧を使う
 
-Vulkan と D3D12 の Forward、Forward+、Deferred に共通の機能。透視投影・単一サンプルのビューを使う。
+Vulkan と D3D12 の Forward、Forward+、Deferred、Visibility Buffer に共通の機能。透視投影・単一サンプルのビューを使う。
 初期化時に [FroxelPrograms](../../crates/sashiko-renderer/src/passes/froxel/programs.rs) を取り込む。
 `read` は実行 API の標準シェーダーをモジュール名から読む関数で、`assets` は通常の `SceneAssets`。
 次の例では局所霧を最大 8 個、VSM を使うときの追加ページを最大 120 枚にする。
@@ -503,13 +508,14 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 | Forward（カスタム Program） | 1× | Indexed | Indexed | Indexed | Forward ABI |
 | Forward+ | 1×／4× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced | 組み込み |
 | Deferred | 1× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced | 組み込み |
+| Visibility Buffer | 1× | Indexed／Instanced、Indirect は Forward 合成 | Indexed／Instanced | Indexed／Instanced | 組み込み |
 
-- Forwardは各画素で局所光源を順に評価する。Forward+は16×16画素のタイルごとに候補を絞る。
+- Forwardは各画素で局所光源を順に評価する。Forward+ と Visibility Buffer は16×16画素のタイルごとに候補を絞る。
   タイル数の上限は65,536で、タイルごとのマスク容量は準備した局所光源数に応じて増える。
   DeferredはG-buffer照明と後段の半透明合成で局所光源を評価する。独自Programを渡す `prepare_with_programs` のForward ABIでは `max_local_lights` を0にする。
 - `techniques::deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AO、RGBA8の拡散モデル／拡散粗さとD32深度を保持する。
   照明後に、アプリが並べた半透明描画をHDRに合成する。
-- 標準の3方式では、`SceneLimits::max_transforms`を正の値にするとモデル空間の`Draw::Instanced`と
+- 標準の 4 方式では、`SceneLimits::max_transforms`を正の値にするとモデル空間の`Draw::Instanced`と
   `Draw::TransformedIndirect`を利用できる。通常のIndexedとIndirectはワールド空間のまま使える。
   変換数は構成時に予約する。64件以下は単一の小テーブル、それ以上は1,024件単位のページを使う。
   複数ページをまたぐインスタンス範囲は順序を保って分割する。直接レシピを使う場合は

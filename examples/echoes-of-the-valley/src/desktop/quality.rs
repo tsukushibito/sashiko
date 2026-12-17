@@ -237,6 +237,19 @@ impl Driver {
             restart: false,
         })
     }
+    pub(super) fn technique(&self) -> Result<super::Technique> {
+        let technique = self
+            .run
+            .technique
+            .as_deref()
+            .map(str::parse)
+            .transpose()?
+            .unwrap_or_default();
+        if technique == super::Technique::Deferred {
+            return Err("deferred has no QA token and sun planes".into());
+        }
+        Ok(technique)
+    }
     pub(super) fn extent(&self) -> [u32; 2] {
         self.run.scenario.extent
     }
@@ -285,6 +298,7 @@ impl Driver {
         run.machine["validation"] = json!(cfg!(feature = "development-validation"));
         run.machine["settings"] = json!({
             "post": "balanced", "cascades": 4, "fov": VERTICAL_FOV,
+            "technique": self.technique()?.as_str(),
             "tick_hz": 60, "display_clock": "tick"
         });
         sashiko_qa::write_json(&root.join("device.json"), &run.machine)

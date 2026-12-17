@@ -15,6 +15,8 @@ pub struct VulkanHostFeatures {
     pub multi_draw_indirect: bool,
     /// The host enabled shaderClipDistance on its logical device.
     pub shader_clip_distance: bool,
+    /// The logical device enables geometryShader, including fragment PrimitiveId.
+    pub geometry_shader: bool,
     /// The host enabled textureCompressionBC and permits this runtime to use it.
     pub texture_compression_bc: bool,
     /// VK_EXT_debug_utils was enabled on the instance. Diagnostic builds use
@@ -104,6 +106,12 @@ impl VulkanDevice {
             ));
         }
         selected.shader_clip_distance = enabled.shader_clip_distance;
+        if enabled.geometry_shader && !selected.geometry_shader {
+            return Err(RuntimeError::unsupported(
+                "host geometryShader is unsupported by the physical device",
+            ));
+        }
+        selected.geometry_shader = enabled.geometry_shader;
         if enabled.texture_compression_bc && !selected.texture_compression_bc {
             return Err(RuntimeError::unsupported(
                 "host textureCompressionBC is unsupported by the physical device",
@@ -215,6 +223,7 @@ mod tests {
                 // Exercise a host that does not grant use of optional BC formats.
                 texture_compression_bc: false,
                 shader_clip_distance: false,
+                geometry_shader: false,
                 debug_utils: cfg!(feature = "vulkan-diagnostics"),
             },
         };

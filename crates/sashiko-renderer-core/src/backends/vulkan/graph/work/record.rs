@@ -309,11 +309,21 @@ impl TransferPayload for GraphWork {
                             self.physical[i].as_ref().unwrap().buffer().handle
                         });
                     }
-                    PreparedOperation::Dispatch { workgroups } => {
+                    PreparedOperation::Dispatch {
+                        workgroups,
+                        indirect,
+                    } => {
+                        let arguments = indirect.map(|(resource, offset)| {
+                            (
+                                self.physical[resource].as_ref().unwrap().buffer().handle,
+                                offset,
+                            )
+                        });
                         self.compute.as_ref().unwrap().record(
                             command,
                             pass.compute.unwrap(),
                             *workgroups,
+                            arguments,
                         );
                     }
                 }

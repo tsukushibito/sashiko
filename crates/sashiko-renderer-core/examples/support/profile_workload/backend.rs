@@ -45,6 +45,7 @@ impl Backend for Vulkan {
                 range_snapshots: 1,
                 initialized_ranges_per_resource: 1,
                 provenance_segments_per_resource: 0,
+                max_direct_dispatches: None,
                 index_prefixes_per_resource: 0,
             },
             &[sashiko_renderer_core::vulkan::ResourceClass::Buffer {

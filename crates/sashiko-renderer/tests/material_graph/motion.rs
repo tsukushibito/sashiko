@@ -8,6 +8,13 @@ use sashiko_renderer::{
 };
 
 pub(super) fn run(backend: RuntimeConfig) -> PipelineResult<()> {
+    for technique in [Technique::Forward, Technique::VisibilityBuffer] {
+        animate(backend, technique)?;
+    }
+    Ok(())
+}
+
+fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let format = backend.shader_format();
     let read = |name: &str| -> PipelineResult<Vec<u8>> {
         Ok(std::fs::read(
@@ -89,8 +96,11 @@ pub(super) fn run(backend: RuntimeConfig) -> PipelineResult<()> {
     let mut renderer = Renderer::headless_with_programs(
         backend,
         view,
-        StandardConfig::new(view.extent),
-        GeometryPrograms::import(Technique::Forward, format, false, read)?,
+        StandardConfig {
+            technique,
+            ..StandardConfig::new(view.extent)
+        },
+        GeometryPrograms::Standard,
         assets,
         2.try_into()?,
         |_| Ok(()),

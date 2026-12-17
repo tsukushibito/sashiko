@@ -148,6 +148,7 @@ struct Candidate {
     multi_draw_indirect: bool,
     texture_compression_bc: bool,
     shader_clip_distance: bool,
+    geometry_shader: bool,
     queues: Vec<vk::QueueFamilyProperties>,
     property_failures: Vec<RequirementFailure>,
 }
@@ -159,6 +160,7 @@ struct SelectedDevice {
     multi_draw_indirect: bool,
     texture_compression_bc: bool,
     shader_clip_distance: bool,
+    geometry_shader: bool,
 }
 
 fn supported_api(api: u32) -> bool {
@@ -171,6 +173,7 @@ impl SelectedDevice {
             .multi_draw_indirect(self.multi_draw_indirect)
             .texture_compression_bc(self.texture_compression_bc)
             .shader_clip_distance(self.shader_clip_distance)
+            .geometry_shader(self.geometry_shader)
     }
 }
 
@@ -221,6 +224,7 @@ impl Candidate {
                 multi_draw_indirect: self.multi_draw_indirect,
                 texture_compression_bc: self.texture_compression_bc,
                 shader_clip_distance: self.shader_clip_distance,
+                geometry_shader: self.geometry_shader,
             })
         } else {
             Err(AdapterRejection {
@@ -300,6 +304,7 @@ fn inspect(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> Can
     let mut multi_draw_indirect = false;
     let mut texture_compression_bc = false;
     let mut shader_clip_distance = false;
+    let mut geometry_shader = false;
     if supported_api(properties.api_version) {
         let mut driver = vk::PhysicalDeviceDriverProperties::default();
         let mut properties2 = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
@@ -331,6 +336,7 @@ fn inspect(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> Can
         multi_draw_indirect = features2.features.multi_draw_indirect == vk::TRUE;
         texture_compression_bc = features2.features.texture_compression_bc == vk::TRUE;
         shader_clip_distance = features2.features.shader_clip_distance == vk::TRUE;
+        geometry_shader = features2.features.geometry_shader == vk::TRUE;
         features = RequiredFeatures {
             timeline_semaphore: features12.timeline_semaphore == vk::TRUE,
             synchronization2: features13.synchronization2 == vk::TRUE,
@@ -353,6 +359,7 @@ fn inspect(instance: &ash::Instance, physical_device: vk::PhysicalDevice) -> Can
         multi_draw_indirect,
         texture_compression_bc,
         shader_clip_distance,
+        geometry_shader,
         queues,
         property_failures,
     }
@@ -438,6 +445,7 @@ fn with_presentation_create_info<T>(
     if features.multi_draw_indirect != 0
         || features.texture_compression_bc != 0
         || features.shader_clip_distance != 0
+        || features.geometry_shader != 0
     {
         create_info = create_info.enabled_features(&features);
     }
@@ -794,6 +802,10 @@ impl VulkanDevice {
 
     pub(super) fn supports_clip_distance(&self) -> bool {
         self.selected.shader_clip_distance
+    }
+
+    pub(super) fn supports_geometry_shader(&self) -> bool {
+        self.selected.geometry_shader
     }
 
     pub(super) fn supports_bc(&self) -> bool {
@@ -1276,6 +1288,7 @@ mod tests {
             multi_draw_indirect: false,
             texture_compression_bc: false,
             shader_clip_distance: false,
+            geometry_shader: false,
             queues: vec![vk::QueueFamilyProperties {
                 queue_flags: vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE,
                 queue_count: 1,
@@ -1389,6 +1402,7 @@ mod tests {
         adapter.multi_draw_indirect = true;
         adapter.texture_compression_bc = true;
         adapter.shader_clip_distance = true;
+        adapter.geometry_shader = true;
         let selected = adapter
             .assess()
             .expect("optional feature does not reject Device");
@@ -1406,6 +1420,7 @@ mod tests {
                 assert_eq!(features.multi_draw_indirect, vk::TRUE);
                 assert_eq!(features.texture_compression_bc, vk::TRUE);
                 assert_eq!(features.shader_clip_distance, vk::TRUE);
+                assert_eq!(features.geometry_shader, vk::TRUE);
                 assert_eq!(features.draw_indirect_first_instance, vk::FALSE);
                 assert_eq!(features.robust_buffer_access, vk::FALSE);
             },

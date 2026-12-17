@@ -14,6 +14,7 @@ mod batch;
 mod forward_draws;
 mod raster;
 mod scene;
+mod visibility;
 
 pub(crate) use forward_draws::{CharacterDraw, ForwardCommand, ForwardDraws};
 

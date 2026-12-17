@@ -7,6 +7,7 @@ pub(super) struct RootParameters {
     // Pointers in parameters refer into this stable, fully built allocation.
     _ranges: Vec<D3D12_DESCRIPTOR_RANGE>,
     pub(super) parameters: Vec<D3D12_ROOT_PARAMETER>,
+    pub(super) cost: usize,
 }
 pub(super) fn root_parameters(
     layout: &[BindingLayout],
@@ -20,6 +21,7 @@ pub(super) fn root_parameters(
             | BindingType::StorageReadWrite => 2,
             BindingType::SampledImage
             | BindingType::SampledDepth
+            | BindingType::SampledUint
             | BindingType::StorageImageRead(_)
             | BindingType::StorageImageWrite(_)
             | BindingType::Sampler
@@ -38,6 +40,7 @@ pub(super) fn root_parameters(
                 slot.kind,
                 BindingType::SampledImage
                     | BindingType::SampledDepth
+                    | BindingType::SampledUint
                     | BindingType::StorageImageRead(_)
                     | BindingType::StorageImageWrite(_)
                     | BindingType::Sampler
@@ -49,9 +52,9 @@ pub(super) fn root_parameters(
                 BindingType::Sampler | BindingType::ComparisonSampler => {
                     D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER
                 }
-                BindingType::SampledImage | BindingType::SampledDepth => {
-                    D3D12_DESCRIPTOR_RANGE_TYPE_SRV
-                }
+                BindingType::SampledImage
+                | BindingType::SampledDepth
+                | BindingType::SampledUint => D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                 BindingType::StorageImageRead(_) | BindingType::StorageImageWrite(_) => {
                     D3D12_DESCRIPTOR_RANGE_TYPE_UAV
                 }
@@ -91,6 +94,7 @@ pub(super) fn root_parameters(
                 ),
                 BindingType::SampledImage
                 | BindingType::SampledDepth
+                | BindingType::SampledUint
                 | BindingType::StorageImageRead(_)
                 | BindingType::StorageImageWrite(_)
                 | BindingType::Sampler
@@ -113,6 +117,7 @@ pub(super) fn root_parameters(
         .collect();
     Ok(RootParameters {
         _ranges: ranges,
+        cost,
         parameters,
     })
 }

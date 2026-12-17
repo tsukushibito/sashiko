@@ -117,7 +117,7 @@ cargo xtask shaders standard
 cargo xtask shaders webgpu
 ```
 
-PBRなどPipeline側のHLSLのみを変更した場合は、Pipelineの生成と照合を実行する。
+ネイティブ専用の変更でも `cargo xtask shaders webgpu` が [Rust 用のハッシュ一覧](../../crates/sashiko-renderer/src/shader_assets/digests.json)を書き出す。両コマンドが完了してからクックと実行ファイルのビルドを行う。固定 SDK の出力は次のコマンドで照合する。
 
 ```powershell
 cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify

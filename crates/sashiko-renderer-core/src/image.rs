@@ -3,7 +3,7 @@
 /// GPU-independent texel representation used by image descriptions and shader
 /// contracts. Format identity does not imply support for every usage: resource,
 /// sampled-view, attachment and storage capabilities are checked separately.
-/// Sampling these formats returns ordinary FP32 components; RGBA16F storage
+/// Integer views require typed loads. Other samples return FP32. RGBA16F storage
 /// does not require shader FP16 arithmetic support. BC blocks follow standard GPU block order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ImageFormat {
@@ -18,6 +18,8 @@ pub enum ImageFormat {
     Depth32Float,
     /// Four FP32 components for sampled data and transfer.
     Rgba32Float,
+    /// Two unsigned IDs, single-sample color attachment or typed load.
+    Rg32Uint,
     /// BC1 RGBA, including one-bit alpha.
     Bc1RgbaUnorm,
     Bc1RgbaSrgb,
@@ -58,7 +60,7 @@ impl ImageFormat {
     pub const fn block_bytes(self) -> u32 {
         match self {
             Self::Rgba8Unorm | Self::Rgba8Srgb | Self::Depth32Float => 4,
-            Self::Rgba16Float | Self::Bc1RgbaUnorm | Self::Bc1RgbaSrgb => 8,
+            Self::Rg32Uint | Self::Rgba16Float | Self::Bc1RgbaUnorm | Self::Bc1RgbaSrgb => 8,
             Self::Rgba32Float
             | Self::Bc3RgbaUnorm
             | Self::Bc3RgbaSrgb
@@ -92,7 +94,7 @@ impl ImageFormat {
     pub(crate) const fn supports_attachment(self) -> bool {
         matches!(
             self,
-            Self::Rgba8Unorm | Self::Rgba16Float | Self::Depth32Float
+            Self::Rgba8Unorm | Self::Rgba16Float | Self::Depth32Float | Self::Rg32Uint
         )
     }
 }

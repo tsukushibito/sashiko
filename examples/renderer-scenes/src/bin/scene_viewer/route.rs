@@ -65,8 +65,8 @@ impl Route {
 
 #[derive(Clone, Copy)]
 pub(super) enum Output<'a> {
-    Reference,
-    Display,
+    Reference(Option<Technique>),
+    Display(Option<Technique>),
     Profile {
         technique: Technique,
         recipe: &'a Path,
@@ -98,8 +98,8 @@ pub(super) fn record(
             };
             (display, Some(technique))
         }
-        Output::Display => (Display::Game(None), None),
-        Output::Reference => (Display::Reference, None),
+        Output::Display(technique) => (Display::Game(None), technique),
+        Output::Reference(technique) => (Display::Reference, technique),
     };
     let load = SceneLoad::open(package, name, extent)?;
     let (mut scene, mut renderer) = setup::headless(api, package, load, display, technique)?;

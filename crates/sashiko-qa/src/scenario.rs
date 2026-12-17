@@ -202,6 +202,9 @@ pub struct Run {
     pub assets_sha256: String,
     pub shaders_sha256: String,
     pub api: String,
+    /// Geometry technique requested from a host. None selects its project default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub technique: Option<String>,
     pub machine: Value,
 }
 

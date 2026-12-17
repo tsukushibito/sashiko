@@ -16,6 +16,18 @@ float2 atlas_uv(float2 uv, uint code) {
     return (uv + cell) / float(max(code >> 8u, 1u));
 }
 
+// Terrain uses the parent height and planar UV scale stored in UV0.
+// Negative codes address a vegetation atlas. Keep depth, color and
+// reconstruction in lockstep at geometry LOD transitions.
+void transform_mesh_uv(inout float3 position, inout float2 uv, float morph) {
+    if (morph >= 1.) {
+        position.y = lerp(position.y,uv.x,morph-1.);
+        uv = position.xz*uv.y;
+    } else if (morph < 0.) {
+        uv = atlas_uv(uv, uint(min(-morph, 4351.)));
+    }
+}
+
 // The CPU stores columns consecutively. They are indexed as rows in HLSL,
 // so matrix products in this file's consumers use mul(vector, matrix).
 struct CameraData {

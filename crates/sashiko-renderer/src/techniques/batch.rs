@@ -483,7 +483,7 @@ impl Batch {
     }
 }
 
-fn indexed(
+pub(super) fn indexed(
     draw: IndexedDraw,
     bindings: RasterBindings,
     instance_count: u32,
@@ -591,7 +591,7 @@ impl<'a> Bindings<'a> {
         }
     }
 
-    fn bind(
+    pub(super) fn bind(
         self,
         graph: &mut Graph,
         program: &ManagedRasterProgram,
@@ -608,6 +608,32 @@ impl<'a> Bindings<'a> {
         surface: Option<DrawLightmap>,
         transforms: Option<(InstanceBuffer, u32)>,
     ) -> Result<RasterBindings, GraphError> {
+        let mut bindings = [image_binding_placeholder(); MAX_RASTER_BINDINGS];
+        let count = self.surface_bindings(
+            graph,
+            material,
+            surface,
+            transforms,
+            program.binding_bytes()[1],
+            program.blend() == sashiko_renderer_core::program::BlendState::Alpha,
+            &mut bindings,
+        )?;
+        graph.raster_bindings(program, &bindings[..count])
+    }
+
+    /// Write the common scene and material descriptors for raster or
+    /// reconstructed shading. The caller reserves room for its own geometry.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn surface_bindings(
+        self,
+        graph: &Graph,
+        material: GraphMaterial,
+        surface: Option<DrawLightmap>,
+        transforms: Option<(InstanceBuffer, u32)>,
+        argument_bytes: u64,
+        blend: bool,
+        bindings: &mut [Binding],
+    ) -> Result<usize, GraphError> {
         let camera = match self {
             Self::Scene { camera, .. }
             | Self::Shadow { camera, .. }
@@ -615,12 +641,12 @@ impl<'a> Bindings<'a> {
         };
         let camera = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
         let factors = material.factors().binding(graph)?;
-        let mut bindings = [camera; MAX_RASTER_BINDINGS];
+        bindings[0] = camera;
         bindings[1] = factors;
         let scene = matches!(self, Self::Scene { .. });
         let mut count = if let Some(c) = material.compiled() {
             if let BindingResource::Buffer { ref mut size, .. } = bindings[1].resource {
-                *size = program.binding_bytes()[1];
+                *size = argument_bytes;
             }
             let mut count = 2;
             for (i, (view, state)) in graph
@@ -706,7 +732,7 @@ impl<'a> Bindings<'a> {
             fog: Some((params, integrated)),
             ..
         } = self
-            && program.blend() == sashiko_renderer_core::program::BlendState::Alpha
+            && blend
         {
             bindings[count] = Binding {
                 group: 2,
@@ -715,11 +741,20 @@ impl<'a> Bindings<'a> {
             bindings[count + 1] = image_binding(2, 7, integrated);
             count += 2;
         }
-        graph.raster_bindings(program, &bindings[..count])
+        Ok(count)
     }
 }
 
-fn buffer_binding(binding: u32, buffer: BufferHandle, offset: u64, size: u64) -> Binding {
+pub(super) fn image_binding_placeholder() -> Binding {
+    sampler_binding(0, 0, SamplerDescriptor::LinearRepeatUClampV)
+}
+
+pub(super) fn buffer_binding(
+    binding: u32,
+    buffer: BufferHandle,
+    offset: u64,
+    size: u64,
+) -> Binding {
     Binding {
         group: 0,
         binding,

@@ -92,7 +92,7 @@ pub enum IndirectShadowMode {
     Half,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ShadowStage {
     Off,
     Full,

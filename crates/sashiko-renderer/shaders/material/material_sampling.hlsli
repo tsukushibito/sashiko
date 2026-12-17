@@ -114,10 +114,14 @@ void sample_terrain(float2 uv, float2 dx, float2 dy,
 
 MaterialSample sample_material(
     float3 world_normal, float4 world_tangent, float2 texcoord, bool front_facing
+#ifdef SASHIKO_COMPUTE_MATERIAL
+    , float2 dx, float2 dy
+#endif
 #ifdef SHADOW_RECEIVER
     , float2 pixel_scale
 #endif
 ) {
+#ifndef SASHIKO_COMPUTE_MATERIAL
     // Form derivatives while every fragment/helper invocation is active. Later
     // culling/alpha discards cannot make the four texture LODs divergent.
     float2 dx = ddx(texcoord);
@@ -127,14 +131,17 @@ MaterialSample sample_material(
     dy *= pixel_scale.y;
 #endif
     if (!front_facing && material.flags.y == 0u) { discard; }
+#endif
     float4 base = 1.0;
     if ((material.flags.z & 255u) < 3u) {
         base = material.base_factor * material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy);
     }
     float alpha = clamp(base.a, 0.0, 1.0);
     uint alpha_mode = material.flags.x;
+#ifndef SASHIKO_COMPUTE_MATERIAL
     if ((alpha_mode == 1u && alpha < material.metallic_roughness_occlusion_cutoff.w)
         || (alpha_mode == 2u && alpha <= 0.0)) { discard; }
+#endif
 
 #ifdef SHADOW_RECEIVER
     MaterialSample result = (MaterialSample)0;

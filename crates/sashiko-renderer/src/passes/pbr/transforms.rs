@@ -45,7 +45,7 @@ pub(super) const fn appended<T: Copy, const N: usize>(source: &[T], last: T) -> 
 }
 
 macro_rules! descriptor {
-    ($base:ident, $bindings:literal, $tier:expr, $vertex:literal, $fragment:literal, $bytes:literal) => {
+    ($base:ident, $bindings:literal, $tier:expr, $vertex:expr, $fragment:literal, $bytes:literal) => {
         RasterProgramDescriptor {
             parameters: RasterParameterLayout {
                 size: $bytes,
@@ -114,6 +114,18 @@ macro_rules! tier_programs {
             );
             pub(in crate::passes::pbr) static CASCADE: RasterProgramDescriptor =
                 descriptor!(SHADOW, 5, $tier, $shadow, "shadow_transformed", 8);
+            pub(in crate::passes::pbr) static VISIBILITY: RasterProgramDescriptor =
+                RasterProgramDescriptor {
+                    color_outputs: &[sashiko_renderer_core::ImageFormat::Rg32Uint],
+                    ..descriptor!(
+                        SHADOW,
+                        5,
+                        $tier,
+                        concat!("visibility_", $depth),
+                        "visibility_transformed",
+                        8
+                    )
+                };
             pub(in crate::passes::pbr) static CAMERA_DEPTH: RasterProgramDescriptor =
                 descriptor!(SHADOW, 5, $tier, $depth, "depth_transformed", 4);
         }
@@ -235,6 +247,13 @@ pub(crate) fn transformed_programs(
         blend: import(blend),
         shadow: import(shadow),
     }
+}
+
+pub(crate) fn model_id_program(tier: InstanceTier) -> ManagedRasterProgram {
+    import(match tier {
+        InstanceTier::Small => &small::VISIBILITY,
+        InstanceTier::Full => &full::VISIBILITY,
+    })
 }
 
 pub(crate) fn model_depth_program(tier: InstanceTier) -> ManagedRasterProgram {

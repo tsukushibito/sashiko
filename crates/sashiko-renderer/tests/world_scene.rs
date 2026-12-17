@@ -217,6 +217,7 @@ fn compare(backend: RuntimeConfig) -> PipelineResult<()> {
         Technique::Forward,
         Technique::ForwardPlus,
         Technique::Deferred,
+        Technique::VisibilityBuffer,
     ] {
         exercise(backend, technique)?;
     }

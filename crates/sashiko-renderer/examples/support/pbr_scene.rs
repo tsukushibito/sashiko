@@ -258,14 +258,16 @@ pub struct Settings<'a> {
 
 impl<'a> Settings<'a> {
     fn local_lights(self) -> &'a [LocalLight] {
-        self.frame_lights
-            .first()
-            .copied()
-            .unwrap_or(if self.technique == Technique::ForwardPlus {
+        self.frame_lights.first().copied().unwrap_or(
+            if matches!(
+                self.technique,
+                Technique::ForwardPlus | Technique::VisibilityBuffer
+            ) {
                 &*POINT_LIGHTS
             } else {
                 &[]
-            })
+            },
+        )
     }
 
     pub fn new(samples: SampleCount) -> Self {
@@ -402,6 +404,7 @@ pub fn configuration(
         max_character_draws: 0,
         frames_in_flight,
         max_draws: count,
+        max_visibility_groups: None,
         max_materials: {
             #[cfg(test)]
             if !settings.blockers.is_empty() {

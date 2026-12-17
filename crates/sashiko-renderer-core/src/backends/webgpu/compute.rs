@@ -34,6 +34,16 @@ impl ComputePrograms {
         let limits = device.limits();
         let mut prepared = Vec::with_capacity(programs.len());
         for program in programs {
+            if matches!(
+                program.dispatch_contract().workgroups,
+                crate::program::DispatchWorkgroups::EncodeIndirect
+                    | crate::program::DispatchWorkgroups::Indirect
+            ) {
+                return Err(ExecutionError::webgpu(
+                    ExecutionErrorKind::Unsupported,
+                    "GPU dispatch tables require a native backend",
+                ));
+            }
             let [x, y, z] = program.workgroup_size();
             if x > limits.max_compute_workgroup_size_x
                 || y > limits.max_compute_workgroup_size_y

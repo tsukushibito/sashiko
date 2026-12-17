@@ -65,6 +65,7 @@ impl GeometrySettings {
         let limits = SceneLimits {
             frames_in_flight: std::num::NonZeroUsize::MIN,
             max_draws: 1,
+            max_visibility_groups: None,
             max_materials: 1,
             max_shadow_casters: 1,
             max_shadowed_rect_lights: 0,
@@ -80,6 +81,10 @@ impl GeometrySettings {
         };
         for &technique in &self.techniques {
             let programs = GeometryPrograms::metadata(technique, self.local_lights);
+            if technique == Technique::VisibilityBuffer {
+                use crate::passes::pbr::visibility::{Planes, modules as visibility_modules};
+                modules.add(visibility_modules(Planes::for_assets(variants), limits));
+            }
             match &programs {
                 GeometryPrograms::Deferred(shaders) => {
                     // Initial import precedes the optional lighting replacement at preparation.
@@ -87,7 +92,8 @@ impl GeometrySettings {
                     modules.add(DeferredPrograms::modules(local).iter().copied());
                     modules.add(DeferredPrograms::surface_modules(local, variants.surfaces));
                 }
-                GeometryPrograms::ForwardPlus(Some(_)) => modules.add([TileCulling::MODULE]),
+                GeometryPrograms::ForwardPlus(Some(_))
+                | GeometryPrograms::VisibilityBuffer(Some(_)) => modules.add([TileCulling::MODULE]),
                 _ => {}
             }
             let pipeline = GeometryPipeline::new(
@@ -218,6 +224,13 @@ impl ShaderSettings {
             modules.add(names);
         }
         for geometry in &self.geometry {
+            if format == ShaderFormat::Wgsl
+                && geometry.techniques.contains(&Technique::VisibilityBuffer)
+            {
+                return Err(GraphError::invalid_input(
+                    "Visibility Buffer requires native Vulkan or D3D12",
+                ));
+            }
             geometry.collect(modules, &variants)?;
         }
         for pass in &self.forward_passes {
@@ -246,6 +259,14 @@ impl ShaderSettings {
         }
         if let Some(world) = &self.world {
             modules.add(WorldPrograms::MODULES);
+            if self
+                .geometry
+                .iter()
+                .any(|g| g.techniques.contains(&Technique::VisibilityBuffer))
+            {
+                use crate::passes::pbr::visibility::{Planes, world_modules};
+                modules.add(world_modules(Planes::for_assets(&variants)));
+            }
             if world.motion {
                 let (vertex, fragment) = WorldPrograms::MOTION_MODULES;
                 modules.add([vertex, fragment]);
@@ -371,6 +392,51 @@ mod tests {
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
         assert!(combined.contains_key("deferred_local_lights.frag"));
+    }
+
+    #[test]
+    fn visibility_selects_only_reachable_native_stages() {
+        let mut settings: ShaderSettings = serde_json::from_str(
+            r#"{"geometry":[{"techniques":["visibility_buffer"],"max_transforms":16}]}"#,
+        )
+        .unwrap();
+        assert!(resolve(ShaderFormat::Wgsl, [&settings]).is_err());
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+            let plan = resolve(format, [&settings]).unwrap();
+            for module in [
+                "visibility.vert",
+                "visibility_depth_transformed_small.vert",
+                "visibility_transformed.frag",
+                "visibility.frag",
+                "visibility_count.comp",
+                "visibility_prefix.comp",
+                "visibility_scatter.comp",
+                "visibility_shade.comp",
+                "visibility_resolve.comp",
+            ] {
+                assert!(plan.contains_key(module), "{module}");
+            }
+            for module in [
+                "visibility_shade_tiled.comp",
+                "visibility_depth_transformed.vert",
+                "visibility_shade_compact.comp",
+                "depth.vert",
+                "gbuffer.frag",
+            ] {
+                assert!(!plan.contains_key(module), "{module}");
+            }
+        }
+        settings.geometry[0].local_lights = true;
+        settings.geometry[0].lightmaps = true;
+        settings.geometry[0].indirect_shadows = true;
+        let plan = resolve(ShaderFormat::SpirV, [&settings]).unwrap();
+        for name in [
+            "visibility_shade_tiled_compact_half.comp",
+            "visibility_shade_shadow.comp",
+            TileCulling::MODULE,
+        ] {
+            assert!(plan.contains_key(name), "{name}");
+        }
     }
 
     #[test]

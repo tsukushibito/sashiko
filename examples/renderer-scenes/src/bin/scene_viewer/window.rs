@@ -1,4 +1,4 @@
-use super::{RuntimeConfig, route::Route, setup};
+use super::{RuntimeConfig, Technique, route::Route, setup};
 use sashiko_asset::scene::{DisplayScene, PerspectiveView, SceneLoad};
 use sashiko_renderer::{PipelineResult, WindowRenderer, core::PresentOutcome};
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -159,6 +159,7 @@ impl Display {
 
 struct App {
     backend: RuntimeConfig,
+    technique: Technique,
     frames_left: Option<usize>,
     package: PathBuf,
     view_name: String,
@@ -197,8 +198,13 @@ impl App {
         );
         let size = window.inner_size();
         let load = SceneLoad::open(&self.package, &self.view_name, [size.width, size.height])?;
-        let (scene, mut renderer, compensation_ev) =
-            setup::window(self.backend, &self.package, load, window.clone())?;
+        let (scene, mut renderer, compensation_ev) = setup::window(
+            self.backend,
+            self.technique,
+            &self.package,
+            load,
+            window.clone(),
+        )?;
         if self.report.is_some() {
             renderer.set_vsync(false)?;
             renderer.set_profiling(self.profile)?;
@@ -390,34 +396,54 @@ impl ApplicationHandler for App {
 
 pub(super) fn run(
     backend: RuntimeConfig,
+    technique: Technique,
     package: PathBuf,
     view_name: String,
     frames_left: Option<usize>,
 ) -> PipelineResult<()> {
-    execute(backend, package, view_name, frames_left, None, None)
+    execute(
+        backend,
+        technique,
+        package,
+        view_name,
+        frames_left,
+        None,
+        None,
+    )
 }
 
 pub(super) fn benchmark(
     backend: RuntimeConfig,
+    technique: Technique,
     package: PathBuf,
     view: String,
     route: Route,
     report: PathBuf,
 ) -> PipelineResult<()> {
-    execute(backend, package, view, None, Some(route), Some(report))
+    execute(
+        backend,
+        technique,
+        package,
+        view,
+        None,
+        Some(route),
+        Some(report),
+    )
 }
 
 pub(super) fn walk(
     backend: RuntimeConfig,
+    technique: Technique,
     package: PathBuf,
     view: String,
     route: Route,
 ) -> PipelineResult<()> {
-    execute(backend, package, view, None, Some(route), None)
+    execute(backend, technique, package, view, None, Some(route), None)
 }
 
 fn execute(
     backend: RuntimeConfig,
+    technique: Technique,
     package: PathBuf,
     view_name: String,
     frames_left: Option<usize>,
@@ -428,6 +454,7 @@ fn execute(
     let profile = report.is_some() && std::env::var_os("SASHIKO_ROUTE_PROFILE").is_some();
     let mut app = App {
         backend,
+        technique,
         profile,
         graph_timings: if profile {
             Vec::with_capacity(65536)

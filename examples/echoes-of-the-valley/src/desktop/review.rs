@@ -18,6 +18,7 @@ use std::{fs, io::BufWriter};
 
 #[derive(Default)]
 pub(crate) struct Options {
+    pub technique: sashiko_renderer::techniques::Technique,
     pub vulkan: bool,
     pub froxel: Option<sashiko_renderer::passes::froxel::FroxelSettings>,
     pub clear_sky: bool,
@@ -451,6 +452,7 @@ impl Viewer {
     ) -> Result<Self> {
         let studio = mode == ViewerMode::Studio;
         let Options {
+            technique,
             vulkan,
             froxel,
             clear_sky,
@@ -536,7 +538,10 @@ impl Viewer {
             backend,
             config,
             output,
-            sashiko_renderer::pipeline::StandardConfig::new(output.extent),
+            sashiko_renderer::pipeline::StandardConfig {
+                technique,
+                ..sashiko_renderer::pipeline::StandardConfig::new(output.extent)
+            },
             &super::resolution::Settings {
                 // A single static trace scene cannot represent both revisions.
                 ddgi: scene::Lighting::Off,

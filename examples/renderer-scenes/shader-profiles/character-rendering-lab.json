@@ -4,8 +4,8 @@
       "backends": ["vulkan", "d3d12"],
       "settings": {
         "geometry": [
-          {"techniques": ["forward", "forward_plus", "deferred"], "max_transforms": 22, "characters": true, "shadows": true, "local_lights": true},
-          {"techniques": ["forward", "forward_plus", "deferred"], "max_transforms": 22, "characters": true, "shadows": true}
+          {"techniques": ["forward", "forward_plus", "deferred", "visibility_buffer"], "max_transforms": 22, "characters": true, "shadows": true, "local_lights": true},
+          {"techniques": ["forward", "forward_plus", "deferred", "visibility_buffer"], "max_transforms": 22, "characters": true, "shadows": true}
         ]
       }
     }

@@ -29,6 +29,12 @@ $env:SASHIKO_QA_ASSETS = (Resolve-Path $game).Path
 
 ## 1 回の歩行で下見する
 
+描画方式を固定する場合は `--technique forward`、`forward-plus`、`visibility-buffer` を
+`quick`、`run`、`open` に追加します。省略時はゲームの既定です。「残響の谷」の Deferred は
+QA の物体 ID と日照の出力面を持たないため選べません。指定は `run.json` に記録され、
+`replay` でも明示的に変更するまで引き継ぎます。`compare` の `same_technique` は指定が
+同じかどうかを表します。実際の設定は `device.json` にあります。
+
 対象を探したいときは `quick` を使います。既定の D3D12 または `--api vulkan` のどちらかで「残響の谷」を 1 回だけ起動します。通常構成の検証ビルドで、日常の下見を 1 分程度に収めることが目標です。[実測値と対象範囲](../verification/runtime.md#visual-qa)も参照してください。
 
 ```powershell

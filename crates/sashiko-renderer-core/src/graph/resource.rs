@@ -120,6 +120,10 @@ impl ImageDesc {
     pub const fn rgba8(width: u32, height: u32) -> Self {
         Self::texture_2d(width, height, ImageFormat::Rgba8Unorm)
     }
+    /// Exact, non-filtered integer identifiers.
+    pub const fn rg32_uint(width: u32, height: u32) -> Self {
+        Self::texture_2d(width, height, ImageFormat::Rg32Uint)
+    }
     /// Four FP32 channels for sampled data.
     pub const fn rgba32_float(width: u32, height: u32) -> Self {
         Self::texture_2d(width, height, ImageFormat::Rgba32Float)
@@ -158,6 +162,7 @@ impl ImageDesc {
             || (self.sample_count == SampleCount::X4
                 && (self.mip_levels != 1
                     || self.array_layers != 1
+                    || self.format == ImageFormat::Rg32Uint
                     || !self.format.supports_attachment()))
         {
             return None;

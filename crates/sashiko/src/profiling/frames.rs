@@ -32,7 +32,7 @@ impl FrameProfiler {
         let (start, hz) = performance_counter()?;
         let bound = origin.elapsed().as_nanos() as u64;
         let session = trace::Session::start(frames, origin)?;
-        let passes = PassProfiler::new(frames + 32, 128, 4096);
+        let passes = renderer.create_pass_profiler(frames + 32)?;
         let previous = renderer.timing_enabled();
         renderer.set_pass_profiler(Some(passes.clone()))?;
         if let Err(error) = renderer.set_profiling(true) {

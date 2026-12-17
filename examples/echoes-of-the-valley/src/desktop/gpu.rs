@@ -18,7 +18,9 @@ fn ns(time: GpuTiming) -> Result<u128> {
 
 impl Profile {
     pub(super) fn start(renderer: &mut WindowRenderer, count: usize, detail: bool) -> Result<Self> {
-        let passes = detail.then(|| PassProfiler::new(count, 128, 4096));
+        let passes = detail
+            .then(|| renderer.create_pass_profiler(count))
+            .transpose()?;
         if let Some(p) = &passes {
             renderer.set_pass_profiler(Some(p.clone()))?;
         }

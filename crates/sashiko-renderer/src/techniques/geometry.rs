@@ -29,13 +29,36 @@ pub enum Technique {
     #[default]
     ForwardPlus,
     Deferred,
+    /// Native single-sample visibility IDs, compute shading and forward overlays.
+    VisibilityBuffer,
 }
 
+impl std::str::FromStr for Technique {
+    type Err = &'static str;
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "forward" => Ok(Self::Forward),
+            "forward-plus" => Ok(Self::ForwardPlus),
+            "deferred" => Ok(Self::Deferred),
+            "visibility-buffer" => Ok(Self::VisibilityBuffer),
+            _ => Err("expected forward, forward-plus, deferred or visibility-buffer"),
+        }
+    }
+}
 impl Technique {
+    /// Stable command-line spelling for examples and capture reports.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Forward => "forward",
+            Self::ForwardPlus => "forward-plus",
+            Self::Deferred => "deferred",
+            Self::VisibilityBuffer => "visibility-buffer",
+        }
+    }
     pub const fn supports_samples(self, samples: SampleCount) -> bool {
         match self {
             Self::Forward | Self::ForwardPlus => true,
-            Self::Deferred => matches!(samples, SampleCount::X1),
+            Self::Deferred | Self::VisibilityBuffer => matches!(samples, SampleCount::X1),
         }
     }
 
@@ -55,18 +78,20 @@ pub enum GeometryPipeline {
     Forward(forward::Prepared),
     ForwardPlus(forward::Prepared),
     Deferred(deferred::Prepared),
+    VisibilityBuffer(forward::Prepared),
 }
 
 /// Programs selected by the application for one standard geometry technique.
 #[derive(Clone, Debug, Default)]
 pub enum GeometryPrograms {
-    /// Select Forward+ from the scene's PBR library. Only a nonzero local
-    /// light capacity needs the tile kernel. Explicit variants stay exact.
+    /// Resolve the configured technique from the scene's library in StandardPipeline.
+    /// Standalone geometry recipes default to Forward+. Explicit variants stay exact.
     #[default]
     Standard,
     Forward,
     ForwardPlus(Option<TileCulling>),
     Deferred(DeferredPrograms),
+    VisibilityBuffer(Option<TileCulling>),
 }
 
 impl GeometryPrograms {
@@ -74,6 +99,9 @@ impl GeometryPrograms {
         match technique {
             Technique::Forward => Self::Forward,
             Technique::ForwardPlus => Self::ForwardPlus(point_lights.then(TileCulling::metadata)),
+            Technique::VisibilityBuffer => {
+                Self::VisibilityBuffer(point_lights.then(TileCulling::metadata))
+            }
             Technique::Deferred => Self::Deferred(DeferredPrograms::metadata(point_lights)),
         }
     }
@@ -87,6 +115,11 @@ impl GeometryPrograms {
         Ok(match technique {
             Technique::Forward => Self::Forward,
             Technique::ForwardPlus => Self::ForwardPlus(if point_lights {
+                Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
+            } else {
+                None
+            }),
+            Technique::VisibilityBuffer => Self::VisibilityBuffer(if point_lights {
                 Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
             } else {
                 None
@@ -115,6 +148,23 @@ impl GeometryPipeline {
             GeometryPrograms::ForwardPlus(culling) => {
                 forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)
             }
+            GeometryPrograms::VisibilityBuffer(culling) => {
+                if config.samples != SampleCount::X1 {
+                    return Err(GraphError::invalid_input(
+                        "Visibility Buffer requires one sample",
+                    ));
+                }
+                let mut recipe = forward_plus::prepare(
+                    PbrConfig {
+                        depth_prepass: false,
+                        ..config
+                    },
+                    limits,
+                    culling,
+                )?;
+                recipe.common.enable_visibility()?;
+                Ok(Self::VisibilityBuffer(recipe))
+            }
             GeometryPrograms::Deferred(programs) => {
                 deferred::prepare(config, limits, programs).map(Self::Deferred)
             }
@@ -124,7 +174,7 @@ impl GeometryPipeline {
     fn common(&self) -> &super::scene::PreparedScene {
         match self {
             Self::Forward(recipe) => &recipe.common,
-            Self::ForwardPlus(recipe) => &recipe.common,
+            Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => &recipe.common,
             Self::Deferred(recipe) => &recipe.common,
         }
     }
@@ -138,6 +188,7 @@ impl GeometryPipeline {
         match self {
             Self::Forward(_) => Technique::Forward,
             Self::ForwardPlus(_) => Technique::ForwardPlus,
+            Self::VisibilityBuffer(_) => Technique::VisibilityBuffer,
             Self::Deferred(_) => Technique::Deferred,
         }
     }
@@ -169,9 +220,9 @@ impl GeometryPipeline {
             return Err(GraphError::invalid_input("invalid indirect shadow blend"));
         }
         let recipe = match self {
-            GeometryPipeline::Forward(recipe) | GeometryPipeline::ForwardPlus(recipe) => {
-                &mut recipe.common
-            }
+            GeometryPipeline::Forward(recipe)
+            | GeometryPipeline::ForwardPlus(recipe)
+            | GeometryPipeline::VisibilityBuffer(recipe) => &mut recipe.common,
             GeometryPipeline::Deferred(recipe) => &mut recipe.common,
         };
         if capsules.is_empty() || view.shadow_mode == crate::pbr::IndirectShadowMode::Off {
@@ -206,7 +257,9 @@ impl GeometryPipeline {
         frame: PbrDrawInput<'_>,
     ) -> Result<SceneImages, GraphError> {
         match self {
-            Self::Forward(recipe) | Self::ForwardPlus(recipe) => recipe.add_scene(graph, frame),
+            Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
+                recipe.add_scene(graph, frame)
+            }
             Self::Deferred(recipe) => recipe.add_scene(graph, frame),
         }
     }
@@ -245,7 +298,7 @@ impl GeometryPipeline {
         exposure: f32,
     ) -> Result<FrameImages, GraphError> {
         match self {
-            Self::Forward(recipe) | Self::ForwardPlus(recipe) => {
+            Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
                 recipe.add_scene_and_sdr_output(graph, frame, exposure)
             }
             Self::Deferred(recipe) => recipe.add_scene_and_sdr_output(graph, frame, exposure),

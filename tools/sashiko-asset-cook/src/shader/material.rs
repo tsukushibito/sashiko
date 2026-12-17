@@ -106,6 +106,9 @@ fn jobs(
                 _ => continue,
             };
             let vertex = name.ends_with(".vert");
+            if transparent && name.ends_with(".comp") {
+                continue;
+            }
             // Generated casters use the fragment tile guard on every Vulkan device.
             if name.ends_with("_clipped.vert")
                 || name.starts_with("gbuffer")

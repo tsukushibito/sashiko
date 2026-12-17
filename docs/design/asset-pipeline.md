@@ -380,7 +380,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 - 各材質の入力値とマップを作成・更新時に検査し、既存の 64 バイトの材質定数と 4 枚の画像を共有・更新する。末尾の 4 ワードは不透明、片面、種類、マップの有無。肌・眼球の区分は登録時に確定し、影描画は通常のモデル描画と共有する。材質を差し替えたら、通常の材質と同様に GPU への反映と描画の再登録を行う。
 - 準備時に `SceneLimits::max_character_draws` が正の場合だけ、変換テーブルの大きさと局所光の有無に合わせて専用プログラムと作業領域を確保する。`RendererSetup` は登録するオブジェクトと追加インスタンスから算出する。新しい種類の材質が準備済み容量を超える場合は再構成する。
 - `RenderObject::character` の瞳孔と眼球回転は `with_eye` で検査・正規化し、変換番号と効果の切り替えを含む 32 バイトを描画単位で渡す。複数人で材質を共有しても、視線変更で材質の再作成は起きない。収集した描画は上限内で再利用し、実行中に容量を拡張しない。
-- Vulkan / D3D12 の Forward、Forward+、Deferred の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Deferred でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
+- Vulkan / D3D12 の Forward、Forward+、Deferred、Visibility Buffer の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Deferred と Visibility Buffer でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
 
 [材質 API](../development/rendering.md#character-materials)・[モデルと撮影条件](../../examples/renderer-scenes/docs/faceworks.md#character-rendering-lab)・[実機検証](../verification/renderer.md#character-rendering-lab)
 

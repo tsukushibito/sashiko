@@ -585,7 +585,9 @@ fn require_image_format(owner: &DeviceOwner, desc: ImageDesc) -> Result<(), D3D1
         );
     }
     let format = super::resources::image_format(desc.format);
-    let usage = if multisampled {
+    let usage = if desc.format == ImageFormat::Rg32Uint {
+        D3D12_FORMAT_SUPPORT1_RENDER_TARGET | D3D12_FORMAT_SUPPORT1_SHADER_LOAD
+    } else if multisampled {
         D3D12_FORMAT_SUPPORT1_RENDER_TARGET
             | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET
             | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE

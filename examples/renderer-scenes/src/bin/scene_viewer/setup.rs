@@ -217,6 +217,7 @@ pub(super) fn headless(
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
 pub(super) fn window(
     backend: RuntimeConfig,
+    technique: Technique,
     package: &Path,
     mut load: SceneLoad,
     window: std::sync::Arc<winit::window::Window>,
@@ -229,8 +230,9 @@ pub(super) fn window(
     }
     let camera = load.camera();
     let output = SdrOutput::display(load.settings().fxaa);
-    let (config, assets) =
+    let (mut config, assets) =
         Programs::open(package, backend)?.frame_assets(&mut load, Some(&display), output)?;
+    config.technique = technique;
     let mut renderer = WindowRenderer::new_configured(
         window,
         backend,

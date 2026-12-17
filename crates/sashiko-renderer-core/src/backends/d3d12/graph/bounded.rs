@@ -814,6 +814,7 @@ pub(super) fn prepare(
                     graph,
                     pass,
                     &pool.compute_programs,
+                    pool.dispatch_indirect.as_ref(),
                 )?,
                 Operation::ReadbackImage { src } => {
                     super::raster::readback_image(&mut work, &owner, pass, *src)?

@@ -181,6 +181,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         .is_err()
     );
     let config = StandardConfig {
+        technique: Default::default(),
         shader_assets: Default::default(),
         depth_prepass: false,
         batch_instances: false,
@@ -200,6 +201,7 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         max_character_draws: 0,
         frames_in_flight: std::num::NonZeroUsize::MIN,
         max_draws: 1,
+        max_visibility_groups: None,
         max_materials: 1,
         max_transforms: 0,
         max_shadowed_rect_lights: 0,
@@ -222,6 +224,7 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
         max_character_draws: 2,
         frames_in_flight: std::num::NonZeroUsize::MIN,
         max_draws: 2,
+        max_visibility_groups: None,
         max_materials: 2,
         max_transforms: 2,
         max_shadowed_rect_lights: 0,

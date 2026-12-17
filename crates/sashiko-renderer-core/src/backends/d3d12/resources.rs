@@ -334,6 +334,10 @@ impl DeviceImage {
         // The optimized clear is a creation hint. Graph operations establish
         // initialized content independently of it.
         let clear = match desc.format {
+            crate::ImageFormat::Rg32Uint => Some(D3D12_CLEAR_VALUE {
+                Format: DXGI_FORMAT_R32G32_UINT,
+                Anonymous: D3D12_CLEAR_VALUE_0 { Color: [0.; 4] },
+            }),
             crate::ImageFormat::Depth32Float => Some(D3D12_CLEAR_VALUE {
                 Format: DXGI_FORMAT_D32_FLOAT,
                 Anonymous: D3D12_CLEAR_VALUE_0 {
@@ -395,6 +399,7 @@ impl DeviceImage {
     pub(super) fn graph_resource_desc(desc: crate::graph::ImageDesc) -> D3D12_RESOURCE_DESC {
         let flags = match desc.format {
             crate::ImageFormat::Depth32Float => D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            crate::ImageFormat::Rg32Uint => D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             crate::ImageFormat::Rgba8Unorm | crate::ImageFormat::Rgba16Float => {
                 // Multisampled render targets do not support UAV use.
                 let mut flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
@@ -434,6 +439,7 @@ pub(super) fn image_format(format: crate::ImageFormat) -> DXGI_FORMAT {
         crate::ImageFormat::Rgba16Float => DXGI_FORMAT_R16G16B16A16_FLOAT,
         crate::ImageFormat::Depth32Float => DXGI_FORMAT_R32_TYPELESS,
         crate::ImageFormat::Rgba32Float => DXGI_FORMAT_R32G32B32A32_FLOAT,
+        crate::ImageFormat::Rg32Uint => DXGI_FORMAT_R32G32_UINT,
         crate::ImageFormat::Bc1RgbaUnorm => DXGI_FORMAT_BC1_UNORM,
         crate::ImageFormat::Bc1RgbaSrgb => DXGI_FORMAT_BC1_UNORM_SRGB,
         crate::ImageFormat::Bc3RgbaUnorm => DXGI_FORMAT_BC3_UNORM,

@@ -126,6 +126,7 @@ impl Device {
             range_snapshots: 16,
             initialized_ranges_per_resource: 4,
             provenance_segments_per_resource: 8,
+            max_direct_dispatches: None,
             index_prefixes_per_resource: 1,
         };
         let transfer = Transfer::new(n, rays)?;

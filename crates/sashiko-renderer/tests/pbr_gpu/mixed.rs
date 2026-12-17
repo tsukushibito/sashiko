@@ -137,6 +137,7 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
     let mut standard = StandardPipeline::new(
         programs,
         StandardConfig {
+            technique,
             shader_assets: shaders.clone(),
             depth_prepass: technique != Technique::Forward,
             batch_instances: true,
@@ -159,13 +160,17 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
             max_character_draws: 0,
             frames_in_flight: NonZeroUsize::MIN,
             max_draws: 8,
+            max_visibility_groups: None,
             max_materials: 8,
             max_shadowed_rect_lights: 2,
             max_local_lights: 2,
             max_shadow_casters: 1,
-            // The Forward+ readback draws two adjacent LODs at different
-            // depths. The other techniques still exercise a single slot.
-            max_transforms: 1 + usize::from(technique == Technique::ForwardPlus),
+            // Forward+ and visibility readbacks draw adjacent LODs at
+            // different depths. Forward and Deferred exercise one slot.
+            max_transforms: 1 + usize::from(matches!(
+                technique,
+                Technique::ForwardPlus | Technique::VisibilityBuffer
+            )),
         },
         &[opaque, blend, textured.clone()],
     )?;
@@ -566,8 +571,11 @@ fn check(config: RuntimeConfig, technique: Technique) -> Result<()> {
             "transmission {backlit:?}"
         );
     }
-    if technique == Technique::ForwardPlus {
-        // A missing discard in the prepass punches black holes in the rear
+    if matches!(
+        technique,
+        Technique::ForwardPlus | Technique::VisibilityBuffer
+    ) {
+        // A missing discard in camera depth or the ID pass punches black holes in the rear
         // surface. Verify both the visible color and the stored camera depth.
         let at = |z| pbr::Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., z]]);
         let mut rear = RenderObject::new(mesh, unlit).with_transform(at(0.75)?);
@@ -718,6 +726,7 @@ fn draw_after_resize(
         max_character_draws: 0,
         frames_in_flight: n,
         max_draws: 1,
+        max_visibility_groups: None,
         max_materials: 1,
         max_shadowed_rect_lights: 0,
         max_local_lights: 0,
@@ -768,6 +777,7 @@ fn vulkan_mixed_materials() -> Result<()> {
         Technique::Forward,
         Technique::ForwardPlus,
         Technique::Deferred,
+        Technique::VisibilityBuffer,
     ] {
         check(RuntimeConfig::Vulkan(Default::default()), t)?
     }
@@ -781,6 +791,7 @@ fn d3d12_mixed_materials() -> Result<()> {
         Technique::Forward,
         Technique::ForwardPlus,
         Technique::Deferred,
+        Technique::VisibilityBuffer,
     ] {
         check(RuntimeConfig::D3D12(Default::default()), t)?
     }

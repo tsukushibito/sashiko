@@ -307,6 +307,7 @@ impl Renderer {
             return Err("froxel fog requires a perspective camera".into());
         }
         config.shader_assets.fog = programs.froxel.is_some();
+        config.shader_assets.world = programs.world.is_some();
         if let Some(p) = &programs.post {
             if p.depth_required()
                 && (config.samples != sashiko_renderer_core::graph::SampleCount::X1

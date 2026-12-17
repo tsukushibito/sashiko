@@ -52,15 +52,25 @@ impl ComputePipeline {
         }
         super::compute::validate_program(owner, managed)?;
         let mut parameters = root_parameters(managed.bindings())?;
-        if managed.needs_dispatch_info() {
-            if managed.bindings().len() > 7
-                || managed
-                    .bindings()
-                    .iter()
-                    .any(|b| b.group != 0 || b.binding >= 7)
+        if parameters.cost
+            + managed
+                .dispatch_constants()
+                .map_or(0, |(_, words)| words as usize)
+            + usize::from(managed.uses_ray_query()) * 2
+            > 64
+        {
+            return Err(D3D12RuntimeError::unsupported(
+                "compute root signature exceeds 64 DWORDs",
+            ));
+        }
+        if let Some((_, words)) = managed.dispatch_constants() {
+            if managed
+                .bindings()
+                .iter()
+                .any(|b| b.group == 0 && b.binding == 15)
             {
                 return Err(D3D12RuntimeError::unsupported(
-                    "dispatch information requires registers 0..6 in space 0",
+                    "dispatch information reserves b15 in space 0",
                 ));
             }
             parameters.parameters.push(D3D12_ROOT_PARAMETER {
@@ -69,7 +79,7 @@ impl ComputePipeline {
                     Constants: D3D12_ROOT_CONSTANTS {
                         ShaderRegister: 15,
                         RegisterSpace: 0,
-                        Num32BitValues: 8,
+                        Num32BitValues: words,
                     },
                 },
                 ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,

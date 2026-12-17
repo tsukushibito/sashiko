@@ -12,11 +12,13 @@ use crate::backends::vulkan::{
     memory::MemoryOwner,
 };
 use crate::graph::BindingOperands;
-use crate::program::{BindingType, ManagedProgram, ProgramId};
+use crate::program::{BindingType, DispatchWorkgroups, ManagedProgram, ProgramId};
 
 struct PreparedProgram {
     managed: ManagedProgram,
     uses_ray_query: bool,
+    indirect: bool,
+    capacity: u32,
     native: ComputePipeline,
 }
 
@@ -26,6 +28,7 @@ struct Arena {
     sets: Vec<Vec<vk::DescriptorSet>>,
     scene_guards: Vec<Arc<dyn Send + Sync>>,
     used: usize,
+    direct: usize,
 }
 
 impl Arena {
@@ -44,18 +47,20 @@ impl Arena {
         ];
         let mut sizes = Vec::new();
         for ty in types {
-            let count = if ty == vk::DescriptorType::ACCELERATION_STRUCTURE_KHR {
-                programs.iter().filter(|p| p.uses_ray_query).count()
-            } else {
-                programs
-                    .iter()
-                    .flat_map(|program| program.managed.bindings())
-                    .filter(|slot| descriptor_type(slot.kind) == ty)
-                    .count()
-            };
-            let count = u32::try_from(count)
-                .ok()
-                .and_then(|count| count.checked_mul(capacity))
+            let count = programs
+                .iter()
+                .try_fold(0u32, |total, p| {
+                    let slots = if ty == vk::DescriptorType::ACCELERATION_STRUCTURE_KHR {
+                        usize::from(p.uses_ray_query)
+                    } else {
+                        p.managed
+                            .bindings()
+                            .iter()
+                            .filter(|slot| descriptor_type(slot.kind) == ty)
+                            .count()
+                    };
+                    total.checked_add(u32::try_from(slots).ok()?.checked_mul(p.capacity)?)
+                })
                 .ok_or_else(|| {
                     RuntimeError::capacity_with(
                         "Compute descriptor count overflow",
@@ -74,11 +79,12 @@ impl Arena {
                 });
             }
         }
-        let group_count = programs.iter().try_fold(0u32, |total, program| {
-            total.checked_add(program.native.set_layouts.len() as u32)
-        });
-        let max_sets = group_count
-            .and_then(|count| count.checked_mul(capacity))
+        let max_sets = programs
+            .iter()
+            .try_fold(0u32, |total, p| {
+                let groups = u32::try_from(p.native.set_layouts.len()).ok()?;
+                total.checked_add(groups.checked_mul(p.capacity)?)
+            })
             .ok_or_else(|| {
                 RuntimeError::capacity_with(
                     "Compute descriptor set count overflow",
@@ -100,6 +106,7 @@ impl Arena {
                 Vec::new()
             },
             used: 0,
+            direct: 0,
         };
         if max_sets != 0 {
             #[cfg(feature = "memory-profiling")]
@@ -117,7 +124,7 @@ impl Arena {
             .map_err(|r| native(&result.owner, "vkCreateDescriptorPool(owned Compute)", r))?;
         }
         for program in programs {
-            let layouts: Vec<_> = (0..capacity)
+            let layouts: Vec<_> = (0..program.capacity)
                 .flat_map(|_| program.native.set_layouts.iter().copied())
                 .collect();
             let sets = if layouts.is_empty() {
@@ -191,6 +198,7 @@ impl ComputePrograms {
         programs: &[ManagedProgram],
         slots: usize,
         capacity: u32,
+        direct_capacity: u32,
     ) -> Result<Arc<Self>, RuntimeError> {
         let mut result = Self {
             owner,
@@ -207,7 +215,17 @@ impl ComputePrograms {
                 continue;
             }
             let native = ComputePipeline::create(Arc::clone(&result.owner), managed)?;
+            let indirect = matches!(
+                managed.dispatch_contract().workgroups,
+                DispatchWorkgroups::Indirect
+            );
             result.programs.push(PreparedProgram {
+                indirect,
+                capacity: if indirect {
+                    capacity
+                } else {
+                    capacity.min(direct_capacity)
+                },
                 managed: managed.without_ray_query_scene(),
                 uses_ray_query: managed.uses_ray_query(),
                 native,
@@ -308,7 +326,15 @@ impl ComputeLease {
         let limits = self.programs.owner.device.limits();
         validate_workgroups(workgroups, limits.max_compute_work_group_count)?;
         let arena = self.arena.as_mut().unwrap();
-        if arena.used >= self.programs.capacity {
+        // Each Program has its own set array. Direct kernels use only the
+        // dense direct prefix, independently of preceding indirect dispatches.
+        let program = &self.programs.programs[index];
+        let invocation = if program.indirect {
+            arena.used
+        } else {
+            arena.direct
+        };
+        if arena.used >= self.programs.capacity || invocation >= program.capacity as usize {
             return Err(RuntimeError::capacity_with(
                 "Compute dispatch descriptor capacity exhausted",
                 RuntimeCapacityError::new(
@@ -319,12 +345,11 @@ impl ComputeLease {
                 ),
             ));
         }
-        let program = &self.programs.programs[index];
         let bindings = program.managed.bindings();
         super::work::validate_sampled_operands(bindings, operands, physical, None)?;
         let native_program = &program.native;
         let groups = native_program.set_layouts.len();
-        let sets = &arena.sets[index][arena.used * groups..(arena.used + 1) * groups];
+        let sets = &arena.sets[index][invocation * groups..(invocation + 1) * groups];
         for (slot, operand) in bindings.iter().zip(operands) {
             let mut buffer_info = vk::DescriptorBufferInfo::default();
             let mut image_info = vk::DescriptorImageInfo::default();
@@ -362,9 +387,9 @@ impl ComputeLease {
                         .view_for_mips(view.mip_level(), view.mip_level_count())
                         .expect("validated prepared image view range");
                     image_info.image_layout = match slot.kind {
-                        BindingType::SampledImage | BindingType::SampledDepth => {
-                            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL
-                        }
+                        BindingType::SampledImage
+                        | BindingType::SampledDepth
+                        | BindingType::SampledUint => vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
                         _ => vk::ImageLayout::GENERAL,
                     };
                     write = write.image_info(std::slice::from_ref(&image_info));
@@ -408,9 +433,10 @@ impl ComputeLease {
         }
         let dispatch = ComputeDispatch {
             program: index,
-            invocation: arena.used,
+            invocation,
         };
         arena.used += 1;
+        arena.direct += usize::from(!program.indirect);
         Ok(dispatch)
     }
 
@@ -422,6 +448,7 @@ impl ComputeLease {
         command: vk::CommandBuffer,
         dispatch: ComputeDispatch,
         workgroups: [u32; 3],
+        indirect: Option<(vk::Buffer, u64)>,
     ) {
         let program = &self.programs.programs[dispatch.program].native;
         let groups = program.set_layouts.len();
@@ -442,7 +469,13 @@ impl ComputeLease {
                     &[],
                 );
             }
-            device.cmd_dispatch(command, workgroups[0], workgroups[1], workgroups[2]);
+            if let Some((buffer, offset)) = indirect {
+                // Graph reserves a complete, 4-byte aligned command, retained
+                // after the compute write -> indirect argument read barrier.
+                device.cmd_dispatch_indirect(command, buffer, offset);
+            } else {
+                device.cmd_dispatch(command, workgroups[0], workgroups[1], workgroups[2]);
+            }
         }
     }
 }
@@ -454,6 +487,7 @@ impl Drop for ComputeLease {
         };
         arena.scene_guards.clear();
         arena.used = 0;
+        arena.direct = 0;
         let mut cache = self
             .programs
             .cache

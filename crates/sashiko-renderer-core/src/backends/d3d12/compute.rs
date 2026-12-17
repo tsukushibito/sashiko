@@ -180,11 +180,13 @@ pub(super) fn record(
     graph: &CompiledGraph,
     pass: usize,
     programs: &[ComputePipeline],
+    signature: Option<&super::raster::IndirectSignature>,
 ) -> Result<(), D3D12RuntimeError> {
     let crate::graph::Operation::Dispatch {
         program,
         bindings,
         workgroups,
+        indirect,
         scene,
     } = &graph.data().passes[pass].operation
     else {
@@ -200,6 +202,7 @@ pub(super) fn record(
             ResourceDesc::Buffer(_) => {
                 slot.buffer_scopes[physical] |= match access.purpose {
                     AccessPurpose::Uniform => D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                    AccessPurpose::Indirect => D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
                     AccessPurpose::StorageRead => D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                     AccessPurpose::StorageWrite | AccessPurpose::StorageReadWrite => {
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS
@@ -373,7 +376,7 @@ pub(super) fn record(
         }
     }
     let mut extra = pipeline.managed().bindings().len() as u32;
-    if pipeline.managed().needs_dispatch_info() {
+    if let Some((base, words)) = pipeline.managed().dispatch_constants() {
         let mut info = [0u32; 8];
         for (layout, operand) in pipeline
             .managed()
@@ -383,15 +386,20 @@ pub(super) fn record(
         {
             if let BindingOperands::Buffer { range, .. } = operand {
                 // D3D12's 2 GiB resource cap and the prepared ABI bound these.
-                info[layout.binding as usize] = range.size as u32;
+                let index = layout.binding.checked_sub(base).unwrap_or(u32::MAX);
+                if layout.group == 0 && index < words.min(7) {
+                    info[index as usize] = range.size as u32;
+                }
             }
         }
-        info[7] = workgroups[0];
-        // SAFETY: The matching root signature reserves eight DWORDs at b15.
+        if words == 8 && indirect.is_none() {
+            info[7] = workgroups[0];
+        }
+        // SAFETY: The matching root signature reserves exactly 'words' DWORDs at b15.
         // SetComputeRoot32BitConstants takes a synchronous copy.
         unsafe {
             slot.list
-                .SetComputeRoot32BitConstants(extra, 8, info.as_ptr().cast(), 0)
+                .SetComputeRoot32BitConstants(extra, words, info.as_ptr().cast(), 0)
         };
         extra += 1;
     }
@@ -410,9 +418,21 @@ pub(super) fn record(
     // SAFETY: The trusted Program contract and Graph fix all logical footprints;
     // native preparation checked group-count limits and every resource state.
     unsafe {
-        slot.list
-            .Dispatch(workgroups[0], workgroups[1], workgroups[2])
-    };
+        if let Some((resource, offset)) = *indirect {
+            let buffer = slot.buffers[slot.resource_map[resource]].raw();
+            slot.list.ExecuteIndirect(
+                signature.expect("prepared dispatch signature").raw(),
+                1,
+                buffer,
+                offset,
+                None::<&ID3D12Resource>,
+                0,
+            );
+        } else {
+            slot.list
+                .Dispatch(workgroups[0], workgroups[1], workgroups[2]);
+        }
+    }
     Ok(())
 }
 

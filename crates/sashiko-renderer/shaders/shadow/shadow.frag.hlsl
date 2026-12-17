@@ -7,7 +7,11 @@
 #include "lod.hlsli"
 #endif
 
+#ifdef SASHIKO_VISIBILITY
+uint2 main(
+#else
 void main(
+#endif
 #ifndef SASHIKO_NO_UV0
     BISTRO_LOCATION(0) float2 texcoord : TEXCOORD0,
 #endif
@@ -20,8 +24,16 @@ void main(
 #ifdef RENDERER_CAMERA_DEPTH
     float4 pixel : SV_Position,
 #endif
+#ifdef SASHIKO_VISIBILITY
+    BISTRO_LOCATION(3) nointerpolation uint draw_id : TEXCOORD3,
+    uint primitive : SV_PrimitiveID,
+#endif
     bool front_facing : SV_IsFrontFace
-) {
+)
+#ifdef SASHIKO_VISIBILITY
+    : SV_Target0
+#endif
+{
 #ifdef RENDERER_CAMERA_DEPTH
     front_facing = front_facing != ((mirrored & 1u) != 0u);
 #elif defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_NO_PARITY)
@@ -44,5 +56,9 @@ void main(
 #endif
 #ifdef RENDERER_CAMERA_DEPTH
     apply_lod_coverage(mirrored, pixel.xy);
+#endif
+#ifdef SASHIKO_VISIBILITY
+    // A u32 index count describes fewer than 2^31 triangle-list primitives.
+    return uint2(draw_id, primitive | (front_facing ? 0u : 0x80000000u));
 #endif
 }

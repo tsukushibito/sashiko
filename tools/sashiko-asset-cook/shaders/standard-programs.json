@@ -1,5 +1,682 @@
 {
   "modules": {
+    "world_visibility.vert": {
+      "source": "visibility/world.vert.hlsl",
+      "defines": [
+        "WORLD_IDS=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "world_visibility.frag": {
+      "source": "visibility/world.frag.hlsl",
+      "defines": [
+        "WORLD_IDS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_world.comp": {
+      "source": "visibility/shade_world.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_world.comp": {
+      "source": "visibility/shade_world.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=3"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_world.comp": {
+      "source": "visibility/shade_world.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=4"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility.vert": {
+      "source": "shadow/shadow.vert.hlsl",
+      "defines": [
+        "SASHIKO_VISIBILITY=1",
+        "RENDERER_CAMERA_DEPTH=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "visibility.frag": {
+      "source": "shadow/shadow.frag.hlsl",
+      "defines": [
+        "SASHIKO_VISIBILITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_depth_transformed.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [
+        "SASHIKO_VISIBILITY=1",
+        "RENDERER_CAMERA_DEPTH=1"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "visibility_depth_transformed_small.vert": {
+      "source": "shadow/shadow_transformed.vert.hlsl",
+      "defines": [
+        "SASHIKO_VISIBILITY=1",
+        "RENDERER_CAMERA_DEPTH=1",
+        "RENDERER_TRANSFORM_RECORDS=64"
+      ],
+      "group": "standard",
+      "inline_cb7": true,
+      "native_only": true
+    },
+    "visibility_transformed.frag": {
+      "source": "shadow/shadow.frag.hlsl",
+      "defines": [
+        "SASHIKO_VISIBILITY=1",
+        "RENDERER_CAMERA_DEPTH=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_prefix.comp": {
+      "source": "visibility/prefix.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_count.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_scatter.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SCATTER_PIXELS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_resolve.comp": {
+      "source": "visibility/resolve_pixels.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "visibility_shade_tiled_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=1",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_count.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=3"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_scatter.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SCATTER_PIXELS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_resolve.comp": {
+      "source": "visibility/resolve_pixels.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=3"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "ao_visibility_shade_tiled_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=3",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_count.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=4"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_scatter.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SCATTER_PIXELS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_resolve.comp": {
+      "source": "visibility/resolve_pixels.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=4"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled_compact.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled_compact_shadow.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "reflect_visibility_shade_tiled_compact_half.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=4",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=2",
+        "BISTRO_LOCAL_LIGHTS=2",
+        "COMPACT_LIGHTMAP=1",
+        "INDIRECT_SHADOW=1",
+        "SHADOW_HALF_RESOLVE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_visibility_count.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=5"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_visibility_scatter.comp": {
+      "source": "visibility/classify.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=5",
+        "SCATTER_PIXELS=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_visibility_resolve.comp": {
+      "source": "visibility/resolve_pixels.comp.hlsl",
+      "defines": [
+        "VIS_PLANES=5"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_visibility_shade.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=5",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_ao_visibility_shade_tiled.comp": {
+      "source": "forward/pbr.frag.hlsl",
+      "defines": [
+        "VIS_PLANES=5",
+        "SASHIKO_COMPUTE_MATERIAL=1",
+        "BISTRO_TRANSFORMED_DIRECTIONS=1",
+        "POST_SURFACE=1",
+        "SASHIKO_QUALITY=1",
+        "BISTRO_LOCAL_LIGHTS=2"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
     "qa_pbr_transformed.vert": {
       "source": "forward/pbr_transformed.vert.hlsl",
       "defines": [
@@ -1876,6 +2553,12 @@
   "groups": {
     "standard": {
       "includes": [
+        "visibility/world_card.hlsli",
+        "visibility/barycentric.hlsli",
+        "visibility/visible_slot.hlsli",
+        "visibility/shade_visible.hlsli",
+        "visibility/dispatch_sizes.hlsli",
+        "visibility/pixel_list.hlsli",
         "post/bloom/bloom.hlsli",
         "forward/character_vertex.hlsli",
         "material/character_skin.hlsli",

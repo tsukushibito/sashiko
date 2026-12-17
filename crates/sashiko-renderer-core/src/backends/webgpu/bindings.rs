@@ -20,6 +20,7 @@ pub(super) fn texture_format(format: ImageFormat) -> wgpu::TextureFormat {
         ImageFormat::Rgba16Float => F::Rgba16Float,
         ImageFormat::Depth32Float => F::Depth32Float,
         ImageFormat::Rgba32Float => F::Rgba32Float,
+        ImageFormat::Rg32Uint => F::Rg32Uint,
         ImageFormat::Bc1RgbaUnorm => F::Bc1RgbaUnorm,
         ImageFormat::Bc1RgbaSrgb => F::Bc1RgbaUnormSrgb,
         ImageFormat::Bc3RgbaUnorm => F::Bc3RgbaUnorm,
@@ -142,6 +143,11 @@ impl ProgramLayout {
                     BindingType::ComparisonSampler => {
                         wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
                     }
+                    BindingType::SampledUint => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     BindingType::SampledDepth => wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2,

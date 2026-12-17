@@ -335,10 +335,12 @@ fn render(
 }
 
 fn suite(backend: RuntimeConfig) -> PipelineResult<()> {
-    let reference = render(backend, Technique::Forward, false)?;
+    let reference = render(backend, Technique::VisibilityBuffer, false)?;
     for (method, virtual_pages) in [
         (Technique::ForwardPlus, false),
         (Technique::Deferred, false),
+        (Technique::Forward, false),
+        (Technique::VisibilityBuffer, true),
         (Technique::Forward, true),
     ] {
         let target = render(backend, method, virtual_pages)?;

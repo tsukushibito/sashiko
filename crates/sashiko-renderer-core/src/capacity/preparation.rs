@@ -18,6 +18,10 @@ pub struct GraphRequirements {
     pub passes: usize,
     /// Used by callers to budget native Compute descriptor uses.
     pub compute_dispatches: usize,
+    /// Subset of the pass budget reserved exclusively for indirect Compute.
+    /// Other passes may still be indirect. This reduces the descriptor budget
+    /// for direct kernels when thousands of groups share a few indirect kernels.
+    pub indirect_only_passes: usize,
     pub accesses: usize,
     pub draws: usize,
     pub raster_constant_words: usize,
@@ -32,7 +36,13 @@ pub struct GraphRequirements {
 
 impl GraphRequirements {
     pub fn checked_add(self, rhs: Self) -> Result<Self, GraphError> {
+        if self.indirect_only_passes > self.passes || rhs.indirect_only_passes > rhs.passes {
+            return Err(GraphError::invalid_input(
+                "indirect reservation exceeds the pass budget",
+            ));
+        }
         Ok(Self {
+            indirect_only_passes: checked_add(self.indirect_only_passes, rhs.indirect_only_passes)?,
             resources: checked_add(self.resources, rhs.resources)?,
             passes: checked_add(self.passes, rhs.passes)?,
             compute_dispatches: checked_add(self.compute_dispatches, rhs.compute_dispatches)?,
@@ -54,6 +64,11 @@ impl GraphRequirements {
         Self {
             resources: self.resources.max(rhs.resources),
             passes: self.passes.max(rhs.passes),
+            // Reserve the largest total and the largest direct requirement
+            // independently, even when these come from different alternatives.
+            indirect_only_passes: self.passes.max(rhs.passes)
+                - (self.passes - self.indirect_only_passes)
+                    .max(rhs.passes - rhs.indirect_only_passes),
             compute_dispatches: self.compute_dispatches.max(rhs.compute_dispatches),
             accesses: self.accesses.max(rhs.accesses),
             draws: self.draws.max(rhs.draws),
@@ -226,6 +241,11 @@ impl Preparation {
         &self,
         mut base: crate::runtime::RuntimeLimits,
     ) -> Result<crate::runtime::RuntimeLimits, GraphError> {
+        let req = self.requirements;
+        if req.indirect_only_passes != 0 || base.max_direct_dispatches.is_some() {
+            let previous = base.max_direct_dispatches.unwrap_or(base.graph.passes);
+            base.max_direct_dispatches = Some(previous.max(req.passes - req.indirect_only_passes));
+        }
         base.graph = self.graph_capacity(base.graph)?;
         base.frames = base.frames.max(self.frames_in_flight.get());
         base.results = base.results.max(self.frames_in_flight.get());
@@ -387,6 +407,47 @@ mod tests {
     use super::*;
     use crate::graph::SampleCount;
     use crate::program::ManagedRasterProgram;
+
+    #[test]
+    fn indirect_passes_keep_direct_descriptors_bounded_across_alternatives() {
+        let budget = |passes, indirect_only_passes| GraphRequirements {
+            passes,
+            compute_dispatches: passes,
+            indirect_only_passes,
+            ..Default::default()
+        };
+        let mut repeated = Preparation::new(NonZeroUsize::MIN);
+        assert!(repeated.add_graph_requirements(budget(2, 3)).is_err());
+        repeated
+            .add_graph_requirements(budget(10_000, 9_999))
+            .unwrap();
+        let mut post = Preparation::new(NonZeroUsize::MIN);
+        post.add_graph_requirements(budget(800, 0)).unwrap();
+        let mut plan = Preparation::new(NonZeroUsize::MIN);
+        plan.add_alternatives(&[&post, &repeated]).unwrap();
+        plan.add_graph_requirements(budget(32, 2)).unwrap();
+        let limits = plan
+            .runtime_limits(crate::runtime::RuntimeLimits {
+                graph: GraphCapacity {
+                    passes: 100,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(limits.graph.passes, 10_032);
+        assert_eq!(limits.max_direct_dispatches, Some(830));
+        assert_eq!(
+            post.runtime_limits(limits).unwrap().max_direct_dispatches,
+            Some(830)
+        );
+        assert!(
+            post.runtime_limits(Default::default())
+                .unwrap()
+                .max_direct_dispatches
+                .is_none()
+        );
+    }
 
     #[test]
     fn physical_reservations_include_concurrency_and_share_exact_raster_variants() {

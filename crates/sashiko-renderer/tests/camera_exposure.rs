@@ -242,6 +242,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         Technique::Forward,
         Technique::ForwardPlus,
         Technique::Deferred,
+        Technique::VisibilityBuffer,
     ] {
         let extent = [64, 64];
         let camera = CameraView {
@@ -327,6 +328,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 Technique::Forward => TemporalQuality::High,
                 Technique::ForwardPlus => TemporalQuality::Balanced,
                 Technique::Deferred => TemporalQuality::Performance,
+                Technique::VisibilityBuffer => TemporalQuality::High,
             };
             let programs = temporal::TemporalPrograms::import(
                 format,

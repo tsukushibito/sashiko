@@ -14,6 +14,7 @@ use sashiko::{
 use sashiko_renderer::{
     PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::{PresentOutcome, runtime::RuntimeConfig},
+    techniques::Technique,
     view::ViewId,
 };
 use std::{
@@ -708,6 +709,15 @@ pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
     let has = |s: &str| args.iter().any(|a| a == s);
     let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
+    let technique = if has("--technique") {
+        arg("--technique")
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str)
+            .ok_or("expected a technique name")?
+            .parse::<Technique>()?
+    } else {
+        Technique::default()
+    };
     #[cfg(not(feature = "capture"))]
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
@@ -780,6 +790,7 @@ pub fn run() -> Result<()> {
             arg("--review-session").ok_or("expected review session JSON")?,
         )?)?;
         let options = review::Options {
+            technique,
             vulkan: has("--vulkan"),
             virtual_lod_bias: resolution::virtual_lod_bias(&args)?,
             shadows: shadows::ShadowOptions::parse(&args)?,
@@ -811,9 +822,11 @@ pub fn run() -> Result<()> {
     #[cfg(feature = "visual-qa")]
     if let Some(path) = arg("--visual-qa") {
         let mut driver = quality::Driver::open(PathBuf::from(path), has("--vulkan"))?;
+        let technique = driver.technique()?;
         loop {
             play(
                 root.clone(),
+                technique,
                 resolution::Settings::parse(&args)?,
                 has,
                 arg,
@@ -826,6 +839,7 @@ pub fn run() -> Result<()> {
     }
     play(
         root,
+        technique,
         resolution::Settings::parse(&args)?,
         has,
         arg,
@@ -842,6 +856,7 @@ fn is_forest_trial(world: Option<&str>) -> bool {
 // Unoptimized Windows builds otherwise retain both initialization frames.
 fn play(
     root: PathBuf,
+    technique: Technique,
     mut reconstruction: resolution::Settings,
     has: impl Fn(&str) -> bool,
     arg: impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -1162,7 +1177,10 @@ fn play(
     let camera = game
         .view
         .view(ViewId(0), size, VERTICAL_FOV, [0.08, 1350.])?;
-    let config = sashiko_renderer::pipeline::StandardConfig::new(camera.extent);
+    let config = sashiko_renderer::pipeline::StandardConfig {
+        technique,
+        ..sashiko_renderer::pipeline::StandardConfig::new(camera.extent)
+    };
     #[cfg(feature = "capture")]
     let config = sashiko_renderer::pipeline::StandardConfig {
         depth_prepass: config.depth_prepass && !has("--no-depth-prepass"),

@@ -20,7 +20,9 @@ pub(super) fn descriptor_type(kind: BindingType) -> vk::DescriptorType {
         BindingType::StorageRead | BindingType::StorageWrite | BindingType::StorageReadWrite => {
             vk::DescriptorType::STORAGE_BUFFER
         }
-        BindingType::SampledImage | BindingType::SampledDepth => vk::DescriptorType::SAMPLED_IMAGE,
+        BindingType::SampledImage | BindingType::SampledDepth | BindingType::SampledUint => {
+            vk::DescriptorType::SAMPLED_IMAGE
+        }
         BindingType::StorageImageRead(_) | BindingType::StorageImageWrite(_) => {
             vk::DescriptorType::STORAGE_IMAGE
         }
@@ -113,6 +115,7 @@ impl ComputePipeline {
                         }
                         BindingType::SampledImage
                         | BindingType::SampledDepth
+                        | BindingType::SampledUint
                         | BindingType::Sampler
                         | BindingType::ComparisonSampler
                         | BindingType::StorageImageRead(_)

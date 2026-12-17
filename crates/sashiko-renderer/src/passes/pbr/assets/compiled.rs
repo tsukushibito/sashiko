@@ -130,6 +130,21 @@ impl PbrShaderAssets {
             .map_or(&[], |r| r.templates.as_slice())
     }
 
+    pub(super) fn reviewed_material_stage(&self, name: &str) -> Result<Vec<u8>, GraphError> {
+        let registry = self.compiled.as_ref().ok_or_else(invalid)?;
+        let library = self.library.as_ref().ok_or_else(invalid)?;
+        let expected = registry.digests.get(name).ok_or_else(|| {
+            GraphError::invalid_input(format!("material shader was not approved: {name}"))
+        })?;
+        let data = (library.read)(name).map_err(GraphError::invalid_input)?;
+        if Sha256::digest(&data)[..] != expected[..] {
+            return Err(GraphError::invalid_input(format!(
+                "material shader digest mismatch: {name}"
+            )));
+        }
+        Ok(data)
+    }
+
     pub(crate) fn material_program(
         &self,
         t: &MaterialTemplate,
@@ -137,7 +152,9 @@ impl PbrShaderAssets {
     ) -> Result<ManagedRasterProgram, GraphError> {
         let template = base.static_descriptor().ok_or_else(invalid)?;
         let stages = template.shaders.raster_assets().ok_or_else(invalid)?;
-        let projection = if template.color_outputs.is_empty() {
+        let projection = if template.color_outputs.is_empty()
+            || template.color_outputs == [ImageFormat::Rg32Uint]
+        {
             MaterialProjection::Coverage
         } else if stages.fragment.starts_with("receiver_") {
             MaterialProjection::Receiver
@@ -181,18 +198,7 @@ impl PbrShaderAssets {
         let format = library.stages.format();
         let layout = ArgumentLayout::for_template(t, projection)?;
         let read = |name: &str| (library.read)(name).map_err(GraphError::invalid_input);
-        let reviewed = |name: &str| -> Result<Vec<u8>, GraphError> {
-            let expected = registry.digests.get(name).ok_or_else(|| {
-                GraphError::invalid_input(format!("material shader was not approved: {name}"))
-            })?;
-            let data = read(name)?;
-            if Sha256::digest(&data)[..] != expected[..] {
-                return Err(GraphError::invalid_input(format!(
-                    "material shader digest mismatch: {name}"
-                )));
-            }
-            Ok(data)
-        };
+        let reviewed = |name: &str| self.reviewed_material_stage(name);
         let vertex =
             if let Some(name) = layout.vertex_module(stages.vertex, t.coverage().double_sided) {
                 reviewed(&name)?

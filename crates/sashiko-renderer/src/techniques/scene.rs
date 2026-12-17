@@ -85,6 +85,7 @@ pub(super) struct PreparedScene {
     transparent: Batch,
     shadow: Batch,
     prepass: Option<DepthPrograms>,
+    visibility: Option<super::visibility::Prepared>,
 }
 
 struct DepthPrograms {
@@ -93,6 +94,15 @@ struct DepthPrograms {
 }
 
 impl PreparedScene {
+    pub(super) fn enable_visibility(&mut self) -> Result<(), GraphError> {
+        self.visibility = Some(super::visibility::Prepared::new(
+            &mut self.preparation,
+            &self.config,
+            self.limits,
+        )?);
+        Ok(())
+    }
+
     pub(super) fn config(&self) -> &PbrConfig {
         &self.config
     }
@@ -396,7 +406,10 @@ impl PreparedScene {
             frame
                 .opaque
                 .iter()
-                .filter(|d| !separate || !compiled(d))
+                .filter(|d| {
+                    (!separate || !compiled(d))
+                        && (self.visibility.is_none() || !super::visibility::reconstructible(d))
+                })
                 .copied(),
             opaque_model.zip(transforms),
         )?;
@@ -419,6 +432,16 @@ impl PreparedScene {
         let (hdr, depth) = append_scene(
             graph,
             RasterScene {
+                visibility: self
+                    .visibility
+                    .as_mut()
+                    .map(|state| super::visibility::Frame {
+                        state,
+                        bindings: opaque_bindings,
+                        transforms,
+                        materials: frame.materials,
+                        draws: frame.opaque,
+                    }),
                 prepass,
                 characters,
                 camera,
@@ -548,6 +571,7 @@ impl DepthBatch<'_> {
 }
 
 pub(super) struct RasterScene<'a> {
+    pub(super) visibility: Option<super::visibility::Frame<'a>>,
     pub(super) fog: Option<crate::passes::froxel::Lighting<'a>>,
     pub(super) prepass: Option<DepthBatch<'a>>,
     characters: Option<CharacterBatch<'a>>,
@@ -575,6 +599,10 @@ impl RasterScene<'_> {
             )?;
         }
         Ok(())
+    }
+    pub(super) fn has_overlays(&self, surfaces: usize) -> bool {
+        !self.opaque.is_empty()
+            || (surfaces == 0 && (self.characters.is_some() || self.has_forward_opaque()))
     }
     pub(super) fn has_forward_opaque(&self) -> bool {
         self.forward_draws.is_some_and(|draws| draws.has_opaque())

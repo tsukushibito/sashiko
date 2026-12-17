@@ -14,6 +14,7 @@ mod visibility;
 
 use crate::core::program::{ManagedProgram, ManagedRasterProgram};
 pub use layout::{BLOCK_SIZE, CAPACITY};
+pub(crate) use layout::{CAMERA, DATA};
 pub use page::{Cluster, Material, Plant, WorldPage};
 pub(crate) use rendering::Draw;
 pub(crate) use residency::State;

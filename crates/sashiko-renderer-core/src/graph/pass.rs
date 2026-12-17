@@ -474,7 +474,10 @@ pub(crate) enum Operation {
         scene: Option<crate::program::StaticRayQueryScene>,
         program: crate::program::ProgramId,
         bindings: Range<usize>,
+        /// Actual counts for direct dispatch, device limits required for indirect.
         workgroups: [u32; 3],
+        /// Private argument resource index and byte offset.
+        indirect: Option<(usize, u64)>,
     },
     Raster {
         batches: Range<usize>,

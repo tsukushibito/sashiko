@@ -15,10 +15,10 @@ const _: () = {
     assert!(DETAIL_SHIFT == COVERAGE_SHIFT + 8 && DETAIL_SHIFT + 8 <= 32);
     assert!(RECORD == size_of::<[f32; 16]>());
 };
-pub(super) const DATA: u64 = (CAPACITY * RECORD) as u64;
+pub(crate) const DATA: u64 = (CAPACITY * RECORD) as u64;
 pub(super) const BLOCK: u64 = (BLOCK_SIZE * RECORD) as u64;
 pub(super) const LIST: u64 = (HEADER_WORDS + BINS * CAPACITY) as u64 * 4;
-pub(super) const CAMERA: u64 = size_of::<Camera>() as u64;
+pub(crate) const CAMERA: u64 = size_of::<Camera>() as u64;
 pub(super) const PASS: &str = "world cover";
 pub(super) const VERTICES: u64 = 6 * 4 * 12;
 pub(super) const INDICES: u64 = 6 * 6 * 4;

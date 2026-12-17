@@ -93,6 +93,7 @@ door.set(Scope::Instance, "wet", &[0.8])?;
 | Forward | 各画素で全光源を評価 | 同じ光源表を用いて合成 |
 | Forward+ | タイル単位の光源選択後に評価 | 同じタイルの光源を使用 |
 | Deferred | G-buffer 照明後に同じ D32 で Forward 描画 | 不透明の合成後に Forward 描画 |
+| Visibility Buffer | ID と深度の記録後、見えている画素を材質ごとにまとめて計算 | 同じ D32 とタイル光源で Forward 描画 |
 
 複数ローブの材質は単一ローブの G-buffer では直接光の応答を保存できない。
 Deferred ではこの材質の描画も含めてから画面空間の AO と反射を計算する。
@@ -100,6 +101,51 @@ Deferred ではこの材質の描画も含めてから画面空間の AO と反�
 追加描画で深度を変更した後は最終出力から G-buffer の参照を外す。
 任意の合成材質の実行対象は Vulkan と D3D12。WebGPU で未対応のグラフを指定すると
 クックまたはシェーダーの登録で失敗する。
+
+<a id="visibility-buffer"></a>
+
+### Visibility Buffer
+
+`StandardConfig::technique` に `Technique::VisibilityBuffer` を指定すると、ウィンドウ表示も
+ヘッドレス描画も同じ方式になる。既定は Forward+。明示した `GeometryPrograms` があれば優先する。
+クックするプロファイルの指定は `visibility_buffer`。Vulkan と D3D12 の 1× が対象で、
+WebGPU、4×、フラグメントで PrimitiveId が使えない Vulkan デバイスでは準備時にエラーを返す。
+
+1. [可視面の記録](../../crates/sashiko-renderer/src/techniques/visibility.rs)では
+   カメラ深度と同じ切り抜き、表裏、地形の変形、LOD のディザを評価する。
+   D32 と RG32Uint をクリアし、背景の ID を 0 とする。第 1 成分の上位 22 ビットに
+   1 始まりのグループ番号、下位 10 ビットに変換ページ内の位置を置く。
+   通常の第 2 成分は三角形番号と裏面ビット。GPU 配置の草木は専用グループで
+   個体、カード、表現の段階を保持し、速度パスと同じ風とディザを適用する。
+2. 材質、頂点・索引範囲、変換ページ、ライトマップの組が同じ描画をまとめる。
+   GPU で画素数を数え、排他的累積和を取り、連続した領域に画素位置を配置する。
+   [集計と書き込み](../../crates/sashiko-renderer/shaders/visibility/classify.comp.hlsl)では
+   8×8 画素の中で同じグループをまとめ、共通のカウンターを一度に進める。
+   共有メモリの同じ場所に別のグループが重なった場合は個別に加算する。
+   [間接命令](../../crates/sashiko-renderer/shaders/visibility/prefix.comp.hlsl)は 64 画素で
+   1 ワークグループ、空の範囲は X が 0。CPU は画素数を読み戻さず、各組のリソースを
+   明示的にバインドする。インスタンス別に異なる材質やメッシュが多いほど命令数が増える。
+3. [材質の評価](../../crates/sashiko-renderer/shaders/visibility/shade_visible.hlsli)では
+   各頂点の同次クリップ座標から透視補正した重心座標と画素方向の微分を求め、
+   UV0、UV1、ライトマップを復元する。テクスチャの勾配は `SampleGrad` に渡す。
+   Forward+ と同じサーフェス評価と光源選択を使い、画素ごとの逆引き表で HDR と
+   画面空間効果の入力を元の位置に書き戻す。
+4. 肌、眼、Unlit、独自の描画、GPU 内で索引範囲が決まる汎用の間接描画は、
+   深度を共有する Forward パスで処理する。後処理と透明描画の順序は Forward+ に従う。
+   外部から参照する G-buffer は生成しない。
+
+画素リストは 1 画素あたり 8 B の相互参照に、出力面ごとに 8 B を加える。
+HDR のみで 16 B、GTAO で 32 B、反射込みで 40 B、QA の 5 面では 48 B。
+ID 画像は別に 8 B。グループごとに 256 B の制御領域と 12 B の命令領域を準備する。
+これらは論理サイズであり、同時フレーム数、ドライバーによる整列、記述子、常駐メッシュ、
+シェーダーの費用は別に測る。
+
+同じメッシュ全体を繰り返す場合は `SceneAssets::reserve_repeated_pbr_instances` を使う。
+既存の描画とストリーミング枠に加え、コピーは登録済みメッシュ・材質の組ごとに変換表の
+各ページと変換なしの枠を予約する。個別の索引範囲・姿勢を使う場合は
+`reserve_pbr_instances` で描画ごとの枠を確保する。低水準の `SceneLimits::max_visibility_groups`
+は草木用の 1 組を除く上限で、省略時は `max_draws`。超過時は Graph 構築時に
+必要件数を返す。容量を超えた描画を黙って捨てることはない。
 
 ## 引数と変更の寿命
 

@@ -111,6 +111,7 @@ fn frame_capacity() -> FrameCapacity {
         range_snapshots: 256,
         initialized_ranges_per_resource: 16,
         provenance_segments_per_resource: 32,
+        max_direct_dispatches: None,
         index_prefixes_per_resource: 32,
     }
 }

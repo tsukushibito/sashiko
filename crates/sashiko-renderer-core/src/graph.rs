@@ -58,7 +58,9 @@ mod storage;
 
 pub use compile::CompiledGraph;
 pub(crate) use dispatch::BindingOperands;
-pub use dispatch::{Binding, BindingResource, RasterBindings, SampledImages};
+pub use dispatch::{
+    Binding, BindingResource, IndirectDispatchTable, RasterBindings, SampledImages,
+};
 pub use error::{GraphCapacityError, GraphCapacityKind, GraphError, GraphErrorKind};
 pub use image_transfer::ImageRegion;
 pub use indirect::{

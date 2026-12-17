@@ -1,4 +1,6 @@
+#ifndef SASHIKO_COMPUTE_MATERIAL
 #include "lod.hlsli"
+#endif
 #ifndef RENDERER_MATERIAL_INCLUDE
 #define RENDERER_MATERIAL_INCLUDE "material_sampling.hlsli"
 #endif
@@ -43,6 +45,24 @@ struct PixelInput {
     bool front_facing : SV_IsFrontFace;
 };
 
+#ifdef SASHIKO_COMPUTE_MATERIAL
+// The raster pass has already applied sidedness, masks and LOD coverage.
+struct Gradients {
+    float3 plane;
+    float4 primary;
+    float4 secondary;
+    float4 lightmap;
+    float2 depth;
+};
+#ifdef POST_SURFACE
+ShadedPixel shade_visible(PixelInput input, Gradients grad) {
+#else
+float4 shade_visible(PixelInput input, Gradients grad) {
+#endif
+    float3 receiver_plane = grad.plane;
+    float4 lightmap_grad = grad.lightmap;
+    float2 depth_slope = grad.depth;
+#else
 #ifdef POST_SURFACE
 ShadedPixel main(PixelInput input) {
 #else
@@ -60,13 +80,18 @@ float4 main(PixelInput input) : SV_Target0 {
 #ifndef SASHIKO_RECEIVER
     float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
 #endif
+#endif
 #ifdef SASHIKO_GRAPH
 #ifdef SASHIKO_NO_UV0
     UvGradient uv0 = (UvGradient)0;
+#elif defined(SASHIKO_COMPUTE_MATERIAL)
+    UvGradient uv0 = {input.texcoord, grad.primary.xy,grad.primary.zw};
 #else
     UvGradient uv0 = {input.texcoord, ddx(input.texcoord), ddy(input.texcoord)};
 #endif
-#ifdef SASHIKO_UV1
+#if defined(SASHIKO_UV1) && defined(SASHIKO_COMPUTE_MATERIAL)
+    UvGradient uv1 = {input.uv1,grad.secondary.xy,grad.secondary.zw};
+#elif defined(SASHIKO_UV1)
     UvGradient uv1 = {input.uv1, ddx(input.uv1), ddy(input.uv1)};
 #else
     UvGradient uv1 = uv0;
@@ -96,12 +121,15 @@ float4 main(PixelInput input) : SV_Target0 {
 #else
     MaterialSample sampled = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing
+#ifdef SASHIKO_COMPUTE_MATERIAL
+        ,grad.primary.xy,grad.primary.zw
+#endif
 #ifdef SHADOW_RECEIVER
         , ceil(shadow_texel(0u, 1u).zw * 0.5) / shadow_texel(0u, 1u).zw
 #endif
     );
 #endif
-#ifdef BISTRO_TRANSFORMED_DIRECTIONS
+#if defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_COMPUTE_MATERIAL)
     apply_lod_coverage(input.mirrored, input.pixel.xy);
 #endif
     Surface surface = sampled.surface;
@@ -157,3 +185,7 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
 #endif
 }
+
+#ifdef SASHIKO_COMPUTE_MATERIAL
+#include "shade_visible.hlsli"
+#endif

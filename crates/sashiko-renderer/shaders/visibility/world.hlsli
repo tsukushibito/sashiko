@@ -21,6 +21,9 @@ struct WorldPixel {
     nointerpolation float4 color : TEXCOORD0;
     float2 uv : TEXCOORD1;
     nointerpolation float3 fade : TEXCOORD2;
+#ifdef WORLD_IDS
+    nointerpolation uint2 id : TEXCOORD3;
+#endif
 #ifdef WORLD_MOTION
     float4 previous : TEXCOORD3;
     float4 current : TEXCOORD4;

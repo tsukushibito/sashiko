@@ -563,6 +563,27 @@ maskは各描画のインスタンス数を0または1に決める。公開API�
 `RasterPass::draw_indirect` がGraph内の型付き引数を受け取る。範囲保証にはインデックスの実内容とDevice上限を用い、
 Compute書き込みから間接引数の読み取りまでの同期と資源の寿命をGraphが管理する。
 引数の構築に失敗した場合、内部バッファ、exportフラグと追加passを一緒に巻き戻す。同じGraphで容量不足の診断後に構築を続けられる。
+
+<a id="dispatch-indirect"></a>
+
+**間接実行と整数画像**
+
+- [`Graph::encode_dispatch_indirect`](../../crates/sashiko-renderer-core/src/graph/dispatch.rs) は
+  `EncodeIndirect` の最終スロットを所有する。準備済み容量を保ち、使用件数分の範囲だけを
+  単一ワークグループに渡す。検査済みの生成器は、入力にかかわらず範囲内の各 12 B を
+  3 個の u32（X、Y は 0..=65,535、Z は 1）で初期化する。呼び出し元は表内の命令を書き換えられない。
+- `Graph::dispatch_indirect` は同じ Graph の表と使用範囲内の添字を受け取り、
+  対象の 12 B を `AccessPurpose::Indirect` で読む。空の実行でも次の読み取りを保証するため、
+  `Indirect` の書き込み先は初期化済みの読み書きバッファに限る。
+  Vulkan は計算シェーダーの書き込みと `DRAW_INDIRECT` の引数読み出しを同期し
+  `vkCmdDispatchIndirect` を記録する。D3D12 は UAV から間接引数への遷移後、
+  事前作成した DISPATCH 署名で `ExecuteIndirect` を使う。どちらも通常の提出スロットが完了まで資源を保持する。
+- `WHOLE_BINDING` は可変長ストレージの要素サイズに整列した範囲全体を指す。
+  シェーダーは実際の記述子範囲を守る。Vulkan は `GetDimensions`、D3D12 のルート記述子は
+  `with_d3d12_buffer_sizes` で b15 / space 0 に指定レジスターのバイト数を渡す。
+- `Rg32Uint` は単一サンプルの 2 成分整数カラー画像。クリア値は全成分 +0。
+  `SampledUint` は整数 Load に使い、フィルター付きサンプリングには渡さない。
+  [可視面の材質評価](materials.md#visibility-buffer) がこの組み合わせを使う。
 集約用range表に加え、各slotでresource上限分の使用index列を準備する。同じbufferは一度だけ列へ登録し、
 前回触れたrangeだけを消す。今回の使用indexだけをsortして従来のresource昇順でaccessを追加するため、
 非空Rasterごとの全resourceクリア・走査は行わない。draw数D・使用resource数Uに対して
@@ -1101,7 +1122,7 @@ depth-only／color-only、HDR、MRT／mip等の契約を検討するもので、
 頂点色の形式は `mesh::unlit`、標準材質の形式は `pbr::PbrVertex` を使う。各プログラムも同じ属性定義とストライドを参照する。
 
 `sashiko_renderer::passes`は公開Graph操作を使う構築関数を提供する。
-Unlit Forward、PBR Forward、Forward+、Deferredは公開パスを組み合わせるレシピである。
+Unlit Forward、PBR Forward、Forward+、Deferred、Visibility Bufferは公開パスを組み合わせるレシピである。
 レシピはGraphを借用してパスを追加する。unlit Forwardの入口は`RasterPass::draw`と同じowned／borrowed `RasterDraw`のiteratorを受け取り、
 `SceneColor { color, depth }`というGraph内のhandleを返す。
 export、readback、compile、submit、presentと、その結果の所有は呼び出し側が選ぶ。
@@ -1157,7 +1178,7 @@ Loadは初期化済み内容を保持し、Clearは0 drawでも初期化する�
 
 #### 標準カメラの深度と描画順
 
-[標準パイプライン](../../crates/sashiko-renderer/src/pipeline.rs)の `GeometryPrograms::Standard` は Forward+ を選ぶ。ウィンドウ、ヘッドレスの標準カメラ、`RendererSetup::standard` に適用する。局所光源の容量があるときだけ標準のシェーダーライブラリからタイル判定用のプログラムを準備する。入力光源が空のフレームではタイル生成を省く。明示的な Forward、Forward+、Deferred も選べる。
+[標準パイプライン](../../crates/sashiko-renderer/src/pipeline.rs)の `GeometryPrograms::Standard` は `StandardConfig::technique` を使い、既定は Forward+。ウィンドウ、ヘッドレスの標準カメラ、`RendererSetup::standard` に適用する。局所光源の容量があるときだけ標準のシェーダーライブラリからタイル判定用のプログラムを準備する。入力光源が空のフレームではタイル生成を省く。Forward、Forward+、Deferred、Visibility Buffer を選べる。
 
 `StandardConfig::new` は次の 3 項目を有効にする。設定の変更は準備時に行う。
 

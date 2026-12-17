@@ -62,6 +62,10 @@ pub const VIEW_BYTES: usize = 464;
 pub struct SceneLimits {
     pub frames_in_flight: NonZeroUsize,
     pub max_draws: usize,
+    /// Optional bound on distinct indexed visibility groups, excluding world cover.
+    /// Defaults to one group per draw. Each group shares a mesh range, material,
+    /// transform page and chart. This bound does not limit coverage commands.
+    pub max_visibility_groups: Option<NonZeroUsize>,
     pub max_materials: usize,
     /// Maximum simultaneous indirect shadow capsules, after culling.
     pub max_indirect_shadow_capsules: usize,
@@ -80,6 +84,13 @@ pub struct SceneLimits {
 }
 
 impl SceneLimits {
+    pub(crate) fn visibility_groups(self) -> usize {
+        self.max_draws.min(
+            self.max_visibility_groups
+                .map_or(usize::MAX, NonZeroUsize::get),
+        )
+    }
+
     /// The active local lights exceed the prepared count. At a change boundary, call
     /// [Renderer::prepare_scene](crate::Renderer::prepare_scene) before retrying.
     pub const LOCAL_LIGHTS: sashiko_renderer_core::graph::GraphCapacityKind =

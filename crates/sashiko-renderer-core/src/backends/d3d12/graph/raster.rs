@@ -9,7 +9,7 @@ use super::super::{
     bindings::*,
     device::DeviceOwner,
     frame::{ExecutionSlot, FrameWork, ReadbackImage, ReadbackMeta},
-    raster::{INLINE_ROOT, IndexedIndirectSignature, RasterPipeline},
+    raster::{INLINE_ROOT, IndirectSignature, RasterPipeline},
     raster_storage::{GraphImage, MipCopyLayout, PassScopes, RasterStorage},
 };
 use super::transition;
@@ -443,7 +443,7 @@ pub(super) fn record(
     pass: usize,
     programs: &[RasterPipeline],
     clear_programs: &super::super::raster_clear::ClearPrograms,
-    indexed_indirect: Option<&IndexedIndirectSignature>,
+    indexed_indirect: Option<&IndirectSignature>,
 ) -> Result<(), D3D12RuntimeError> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::Client::running().map(|client| {
@@ -510,7 +510,8 @@ pub(super) fn record(
         *handle = image.rtv.unwrap();
         extent = [image.desc.width, image.desc.height];
         if attachment.ops.load == LoadAction::Clear
-            && attachment.clear.map(f32::to_bits) == [0.0f32, 0.0, 0.0, 1.0].map(f32::to_bits)
+            && (image.desc.format == crate::ImageFormat::Rg32Uint
+                || attachment.clear.map(f32::to_bits) == [0.0f32, 0.0, 0.0, 1.0].map(f32::to_bits))
         {
             // SAFETY: Prepared RTV matches this retained image in RENDER_TARGET.
             // Graph guarantees finite clear color and complete attachment extent.
@@ -727,7 +728,7 @@ pub(super) fn record_draws(
     graph: &CompiledGraph,
     batch: &RasterBatchOperands,
     program: &ManagedRasterProgram,
-    indexed_indirect: Option<&IndexedIndirectSignature>,
+    indexed_indirect: Option<&IndirectSignature>,
     mut storage: Option<&mut RasterStorage>,
     mut validate: impl FnMut(usize, u32, u32, u64) -> Result<(), D3D12RuntimeError>,
 ) -> Result<(), D3D12RuntimeError> {

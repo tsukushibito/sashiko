@@ -494,6 +494,29 @@ impl WindowRenderer {
         self.renderer.drawing.drain_asset_transfers()
     }
 
+    /// Allocate a collector for the standard frame recipe at its current
+    /// scene capacity. Each visible material group can add a separate GPU
+    /// interval. Custom passes may need their own larger collector.
+    pub fn create_pass_profiler(
+        &self,
+        samples: usize,
+    ) -> PipelineResult<sashiko_renderer_core::profiling::PassProfiler> {
+        use crate::passes::pbr::visibility;
+        let (mut passes, mut names) = (128, 4096);
+        if self.renderer.config.technique == crate::techniques::Technique::VisibilityBuffer {
+            // Preparation caps the address space at 22 bits. Include the
+            // procedural cover group and the fixed coverage/list/resolve passes.
+            let groups = self.renderer.drawing.limits.visibility_groups() + 1;
+            passes += groups + 8;
+            names += groups * visibility::SHADE.len() + 256;
+        }
+        Ok(sashiko_renderer_core::profiling::PassProfiler::new(
+            samples,
+            passes.try_into()?,
+            names,
+        ))
+    }
+
     /// Collect pass detail for frame draws, excluding auxiliary uploads.
     /// Configure at an idle boundary. This is independent of the
     /// graph timing switch, so it can be prepared before enabling profiling.

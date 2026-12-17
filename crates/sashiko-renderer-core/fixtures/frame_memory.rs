@@ -1243,6 +1243,7 @@ mod buffer {
             range_snapshots: 32,
             initialized_ranges_per_resource: 8,
             provenance_segments_per_resource: 8,
+            max_direct_dispatches: None,
             index_prefixes_per_resource: 8,
         };
         runtime

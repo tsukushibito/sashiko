@@ -365,6 +365,25 @@ pub(crate) fn after_depth(plain: &ManagedRasterProgram) -> ManagedRasterProgram 
     unsafe { ManagedRasterProgram::from_trusted_descriptor(loaded) }
 }
 
+pub(crate) fn world_id_program() -> ManagedRasterProgram {
+    static ID: RasterProgramDescriptor = RasterProgramDescriptor {
+        parameters: RasterParameterLayout {
+            size: 4,
+            stages: ShaderStages::VERTEX,
+        },
+        color_outputs: &[ImageFormat::Rg32Uint],
+        shaders: raster_assets!(
+            raster: ("visibility.vert", "visibility.frag"),
+            inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding{register:7,space:0}),
+            nonfiltering: &[],
+        ),
+        ..SHADOW_LAYOUT
+    };
+    // SAFETY: Camera depth coverage with a single inline draw ID and one
+    // unsigned, nonblended RG32 target. Resolution checks both stage digests.
+    unsafe { ManagedRasterProgram::from_trusted_descriptor(&ID) }
+}
+
 pub(crate) fn world_depth_program() -> ManagedRasterProgram {
     static CAMERA_DEPTH: RasterProgramDescriptor = RasterProgramDescriptor {
         parameters: NO_PARAMETERS,
