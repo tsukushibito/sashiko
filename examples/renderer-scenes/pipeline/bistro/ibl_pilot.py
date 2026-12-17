@@ -173,7 +173,6 @@ def calibrate(samples=1024):
     probes /= np.linalg.norm(probes,axis=1)[:,None]
     runtime_rows = []
     cache = {}
-    legacy_error = 0.
     for roughness in (0.,.05,.1,.125,.2,.35,.375,.5,.625,.65,.8,.875,1.):
         for normal in probes:
             expected = reference_specular(normal,roughness,fine)
@@ -183,8 +182,6 @@ def calibrate(samples=1024):
             maximum,convergence = max(maximum,error),max(convergence,converged)
             runtime_rows.append(dict(direction=normal.tolist(),roughness=roughness,actual=actual.tolist(),
                                      reference=expected.tolist(),normalized_error=error,reference_convergence=converged))
-            if roughness==1.:
-                legacy_error=max(legacy_error,normalized_error(runtime_specular(source,normal,roughness,xi,max_lod=10),expected))
     runtime_brdf_rows=[]
     for roughness in (0.,.05,.12,.37,.63,.9,1.):
         for nov in (.04,.1,.33,.55,.89,.99):
@@ -213,7 +210,6 @@ def calibrate(samples=1024):
                                       for row in brdf_rows),
         "roughness_reversed": max(normalized_error(half_round(ibl.brdf_values([row["nov"]], 1 - row["roughness"], xi)[0]),
                                                    np.array(row["reference"])) for row in brdf_rows),
-        "legacy_roughness1_at_1x1_lod10":legacy_error,
     }
     passed = threshold <= 1 / 32 and convergence <= threshold / 4 and all(error > threshold for error in mutations.values())
     return dict(schema_version=1, status="passed" if passed else "failed", samples=samples,

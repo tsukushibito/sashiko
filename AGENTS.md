@@ -13,7 +13,7 @@
 - Track changes in [Beads](.beads/README.md). Start issue work with `bd prime`
   once per session. Inspect the relevant issue, create it if missing and claim
   it before editing. Record dependencies and progress there, then close it on
-  completion and [reclaim its outputs](docs/guides/development.md#task-outputs).
+  completion and [reclaim its outputs](docs/development/workflow.md#task-outputs).
   Use `bd ready` when choosing work. Sync Dolt separately before
   and after work.
 
@@ -41,19 +41,19 @@ result and continue the task.
 - Choose the appropriate API and update consumers and docs together.
   Backward compatibility requires an explicit policy decision.
 - Use `foo.rs` and `foo/bar.rs`, including tests. Keep `clippy::mod_module_files`
-  denied. See [crate boundaries](docs/guides/development.md#crate-boundaries)
-  and [test placement](docs/guides/development.md#testing-policy).
-- Select [checks by impact](docs/guides/development.md#verification-scope).
+  denied. See [crate boundaries](docs/development/repository.md#crate-boundaries)
+  and [test placement](docs/development/testing.md#testing-policy).
+- Select [checks by impact](docs/development/testing.md#verification-scope).
   Preserve required real-GPU acceptance. Before changing CI or a script it
-  runs, establish a baseline and follow the [CI timing policy](docs/guides/development.md#ci-performance).
+  runs, establish a baseline and follow the [CI timing policy](docs/development/ci.md#ci-performance).
 
 Apply the relevant sections for each affected area, including during review.
 
 - **Vulkan, Graph lowering and resource lifetime** — follow the
-  [current design](docs/design/vulkan.md) and [Vulkan guidance](docs/guides/vulkan-best-practices.md#application-rules).
+  [current design](docs/design/vulkan.md) and [Vulkan guidance](docs/development/vulkan-best-practices.md#application-rules).
   API, synchronization, lifetime and safety contracts always apply.
 - **Adding, moving, disabling or reviewing validation** — follow the
-  [validation policy](docs/guides/validation-policy.md) and its [acceptance criteria](docs/guides/validation-policy.md#verification).
+  [validation policy](docs/development/validation-policy.md) and its [acceptance criteria](docs/development/validation-policy.md#verification).
   Preserve safe Rust and native guarantees. Keep repeated checks of guaranteed
   inputs and development diagnostics out of shipping draw and submit paths.
 - **Memory** — follow [per-operation guarantees and change budgets](docs/design/memory.md).
@@ -71,14 +71,14 @@ Apply the relevant sections for each affected area, including during review.
   `task-runs/<beads-id>/`. Never depend on another issue's outputs, including
   a parent's. Recreate inputs from pinned sources and recipes on a cache miss.
   Use [`cargo sashiko`](docs/guides/projects.md) for project operations and
-  [`cargo xtask`](docs/guides/development.md#repository-tasks) for checkout tasks.
+  [`cargo xtask`](docs/development/tooling.md#repository-tasks) for checkout tasks.
   Keep production tools in `tools/`, project recipes with their examples,
   cross-crate acceptance in `verification/` and third-party installs in `.tools/`.
 - Reuse the checkout's Cargo `target/`. Isolate builds only when required
   under `target/isolated/<beads-id>/` in the main checkout or in the task's
   own worktree. Release large intermediates after their last use.
 - Record conclusions, key measurements and reproduction steps. Keep generated
-  evidence out of Git and LFS by default. Follow [retention exceptions](docs/guides/development.md#verification-retention).
+  evidence out of Git and LFS by default. Follow [retention exceptions](docs/development/workflow.md#verification-retention).
   Deliver requested files outside scratch before closure. The integrator
-  [removes this issue's scratch and isolated builds](docs/guides/development.md#task-outputs)
+  [removes this issue's scratch and isolated builds](docs/development/workflow.md#task-outputs)
   after jobs and readers finish. Record blocked cleanup and resume it at last use.

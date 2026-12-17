@@ -76,7 +76,6 @@ def comparison(plate, current, output, details):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plate", type=Path)
-    parser.add_argument("before", type=Path, nargs="?", help="Optional legacy 960 x 530 reference capture")
     parser.add_argument("after", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--details", type=Path, help="Also save matched crops of the native-size pair")
@@ -84,21 +83,7 @@ def main():
     if hashlib.sha256(args.plate.read_bytes()).hexdigest() != PLATE_HASH:
         parser.error("Expected the published Bistro_Exterior_1.png")
     plate = Image.open(args.plate).convert("RGB")
-    if args.before is None:
-        comparison(plate, capture(args.after, "lumberyard-day", plate.size), args.output, args.details)
-        return
-    if args.details:
-        parser.error("--details is available for the two-image comparison")
-    plate = plate.resize((960, 530), Image.Resampling.LANCZOS)
-    images = [plate, capture(args.before, "reference"), capture(args.after, "lumberyard-day")]
-    names = ["ORCA exterior 1", "reference", "lumberyard-day"]
-    sheet = Image.new("RGB", (1440, 290))
-    draw = ImageDraw.Draw(sheet)
-    for i, (name, im) in enumerate(zip(names, images)):
-        sheet.paste(im.resize((480, 265), Image.Resampling.LANCZOS), (i * 480, 25))
-        draw.text((i * 480 + 8, 6), name, fill="white")
-    sheet.save(args.output)
-    print(json.dumps({name: measure(im) for name, im in zip(names, images)}, indent=2))
+    comparison(plate, capture(args.after, "lumberyard-day", plate.size), args.output, args.details)
 
 
 if __name__ == "__main__":

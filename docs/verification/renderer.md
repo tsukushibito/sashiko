@@ -2,7 +2,6 @@
 
 標準描画の拡張では [材質テンプレート](#material-shader-verification)、[実行時のシェーダー読込](#runtime-shader-verification)、[肌と眼球](#character-rendering-lab)を検証した。
 表示結果は [ポスト処理](#camera-post)、[VFX](#game-vfx)、[自動露出と AgX](#camera-display)を参照。
-旧 Bistro 固有の例や試験には、[標準ビューアー](scenes.md#standard-daylight)への統合前の記録も含む。
 
 ## ビューパイプラインの差し替え
 
@@ -35,7 +34,7 @@ native 資源生成・破棄は 0 件。全 Bistro 素材を使った速度比�
 ## FaceWorks の肌と眼球
 
 `sashiko-h0nu.7.1` から `sashiko-h0nu.7.7`。Windows x64、GeForce RTX 3060、1920×1080、1×、固定露出。
-[取得・撮影と再計測](../guides/examples.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/character.rs)
+[取得・撮影と再計測](../../examples/renderer-scenes/docs/faceworks.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/character.rs)
 
 ### 同じ照明と構図での比較
 
@@ -97,22 +96,6 @@ API と描画方式の組ごとに 15 条件を 3 周し、各回 120 フレー�
 - 実装時の `d72fa22a` 相当と整理後の `f9813f58` で、半透明の眉・まつ毛を使った同一条件の Forward 接写を比較した。拡張の GPU 中央値は Vulkan 0.716 → 0.717 ms、D3D12 0.739 → 0.733 ms。地形の変更を取り込む前の標準 PBR は Vulkan 0.510 → 0.510 ms、D3D12 0.539 → 0.538 ms。表の統合後の PBR にはこの比較から約 0.013 ms の差がある。実行順や共通シェーダーも異なるため、微小な差を整理の効果とはみなさない。
 - 準備時の直列転送で最大のミップ列の領域を再利用した。両 API の転送用予約量は 512.22 → 170.69 MiB、登録済み資源の論理サイズは 321.78 MiB のまま。Forward の Vulkan はホスト領域を含む VMA 合計が 1,460.89 → 779.61 MiB、プロセスのローカルメモリ使用量は 482.17 MiB のまま。D3D12 は既定ヒープへのコミットが 442.56 → 445.94 MiB、ローカル使用量が 459.71 → 461.94 MiB だった。削減できたのは主に転送用の予約領域である。
 
-## 共通マテリアルと混在描画
-
-`sashiko-y9p`。RTX 3060 の Vulkan と D3D12 を使い、Forward と Deferred それぞれで
-PBR・頂点色 Unlit・独自 Toon・半透明を一つのリストに投入した。HDR 読み戻しを期待値と照合し、
-深度による遮蔽、種類をまたぐ半透明合成、独自マテリアルのテクスチャ・係数更新前後の色と uniform buffer の参照を確認した。
-Deferred では Toon だけをキャスターにしてカスケードの深度書き込みも確認した。
-混在描画の通常フレームは Graph 構築から GPU 結果の読み戻し・返却までを計測した。
-
-Bistro の小規模 fixture を `cf95cd5` の保存済み出力と比較した。
-2 API × 2 検証構成 × 6 ケースの計 24 ケースで、236 個のキャプチャと準備済み資源量が一致した。
-各ケースの通常フレームでは Rust の割り当て・再割り当て・解放と観測対象の native 資源生成・破棄は 0 件。
-比較対象は Forward、影無効、Forward+ 4× と Deferred 1× の個別・インスタンス描画。全 Bistro 素材を使う性能計測は今回の比較対象外。
-
-Bistro の shipping 構成で Vulkan のアルファ描画試験が一度アクセス違反で終了した。
-同試験の単独再実行と、同じ順序での全 5 試験の再実行 2 回は通過した。旧試験を `dedc7958` で廃止したため調査を終了した（`sashiko-kvs`）。原因と解消の有無は未確認。
-
 ## メッシュの寿命と標準 PBR の公開 API
 
 `sashiko-lfs`。メッシュ更新後も、取得済みスナップショットは取得時のメッシュ版、Unlit の色と変換を保持する。
@@ -122,251 +105,6 @@ PBR はモデル空間の単体描画、ビューに応じた影の選択、HDR 
 
 RTX 3060 の Vulkan と D3D12 で、製品相当構成と開発検証有効構成の各々で Pipeline の実機テスト 22 件と Bistro の 11 件が通過した。
 両構成のフレームメモリ検査で通常フレームの割り当て・再割り当て・解放とネイティブ資源の生成・破棄は 0 件。
-Vulkan では更新・登録解除前のメッシュを GPU 完了まで保持し、保守処理で回収する経路を確認した。
-
-同じ GPU とドライバーで、移行前の `d16c5e8` と Bistro の 24 ケース（各 API・構成につき 6 ケース）を比較した。
-Forward の Tent Bloom と影なし、Forward+ 4×・Deferred 1× の個別描画とインスタンス描画について、
-HDR・SDR・深度・影など計 236 キャプチャのバイト列と、転送を含む資源の予約量が一致した。
-全ケースの測定区間で Rust・VMA ホストの割り当て・再割り当て・解放と Renderer によるネイティブ資源の生成・破棄は 0 件。
-検証有効構成の Vulkan Core／SyncVal と D3D12 Debug Layer／GBV の警告・エラーも 0 件だった。
-
-## PBR レシピと再利用できる描画部品
-
-`sashiko-cc2`。標準のForward／Forward+／Deferredを `techniques::GeometryPipeline` から選択できる。
-ベースカラー・法線・ORM・発光はマップごとにサンプラーと常駐 mip 範囲を指定できる。影のアルファ参照にはベースカラーと同じ設定を使う。
-材質・IBLの既定画像と影なし用のD32は一度に準備できる。Deferredの公開パスは既存バックエンドが扱う
-単一mip・layer・sampleのアタッチメントを要求し、形式や寸法をGraph追記前に検証する。
-
-左右の投影を受け入れ、カメラとカスケードの表裏はそれぞれの投影で決める。
-モデル空間の直接描画は3方式の不透明・半透明・影に対応する。間接描画はグループ内で一つの変換を共有する。
-変換テーブルの常に初期化する範囲は `max_transforms` に応じて6 KiBまたは96 KiBで、参照するdrawがないフレームでは転送を省く。
-正負の向きは変換作成時に求めて保存し、GPUで鏡映の表裏と接線へ反映する。
-
-Bloomは最初の縮小の4 tapへ明部抽出を統合し、4 dispatchで処理する。
-RTX 3060（610.88）で、旧抽出画像の保存とVulkanの半精度変換には丸め差があった。
-各tapをFP32演算でbinary16の表現値へゼロ方向に丸めた実装で、両APIの厳格構成で9×5の12出力と
-全Bistro `street` の1280×720 TentのHDR、SDR、深度が旧版とバイト一致した。
-照明シェーダーはビューの環境光強度がゼロなら、環境マップとBRDF LUTの参照を省く。
-
-`3473d19` の最適化済みVulkan／D3D12で、製品相当と検証有効の各構成でPipeline 22件、Bistro 11件の
-実GPUテストが通過した。鏡映した直接描画・半透明・影を3方式で比較し、D3D12の変換付きForward+では
-DXILの頂点・ピクセル間のレジスターが一致することを反射情報でも確認した。
-Vulkan Core／SyncVal、D3D12 Debug Layer／GBVの警告・エラーは0件だった。
-検証有効のBistroプロセスは後半にPコア・HighQoSを設定した。性能比較は別の製品相当実行で行った。
-デバイス機能なしの最適化済みPipeline CPUテストは68件、固定SDKの再生成照合は27変種・12 includeが通過した。
-
-BistroのD3D12直接描画は、Forward+の4×とモデル変換を併用すると8,192 Bの転送予約に対し8,672 Bを必要とした。
-初期準備で通常フレームのGraph全体の転送量も予約に反映し、この構成の予約は12,768 Bになった。
-デバイス機能なしのBistro CPUテスト83件で予約の回帰を確認した。
-転送予約の修正後、両API・両構成で7ケースずつを再実行し、HDR・SDR・深度・影の308キャプチャが旧版と一致した。
-Forward+ 4×とDeferred 1×の個別描画と一括インスタンス描画を比較した72キャプチャも一致した。
-すべての再実行で検証出力は警告・エラー0件、通常フレームの計測対象メモリ操作も0件だった。
-
-性能計測は `8511197` と `4dda991` を比較した。後続のD3D12変換付きForward+の入出力順修正は計測対象外のシェーダーに限定される。
-RTX 3060（610.88）の製品相当のBistro fixtureを1920×1080、1×、直接描画、影なし、同時3枠で比較した。
-30フレームのwarm-up後に120フレームを測る実行を各条件で3回行った。
-値はGPUで測ったGraph全体の時間の実行別中央値から取った中央値で、単位はms。
-
-| 条件 | Vulkan 前 → 後 | D3D12 前 → 後 |
-| --- | ---: | ---: |
-| IBLなし | 0.1845 → 0.1779 | 0.2324 → 0.2263 |
-| IBLあり | 0.1847 → 0.1852 | 0.2324 → 0.2335 |
-| Tent Bloom | 0.4125 → 0.3429 | 0.4424 → 0.3779 |
-| Box Bloom | 0.4106 → 0.3427 | 0.4424 → 0.3779 |
-| 24個のモデル変換 | 0.2378 → 0.2232 | 0.2836 → 0.2714 |
-
-30組すべてでHDR・SDR・深度と、BloomありのBloom後HDRが一致した。IBLの時間差は実行間のばらつきと同程度だった。
-24変換のアップロードは96 KiBから6 KiBに減った。Bloomの1080p抽出用画像は、同時処理枠あたり公称約15.8 MiBを削減した。
-Forward+は同じ測定手順で720p／1440p、点光源0／8／64灯を比較した。0灯では通常Forwardへ切り替わる。
-8灯と64灯で、全ライトを走査する参照との24組の画像が一致し、8条件中7条件でタイル方式のGPU中央値が短かった。
-D3D12の1440p・64灯ではタイル0.549 ms、参照0.535 msだったが、実行別の中央値には重なりがあった。
-入力を常駐させたタイル生成だけのGraphは、64灯で720pが約15 µs、1440pが約35～36 µsだった。
-この値は依存処理を含むため、照明シェーダー単体の時間はこの計測から求めていない。タイルマスクの方式は維持した。
-全量Bistroの `street`（1080p、64灯、間接描画）では、GPU中央値は
-Vulkanで5.625→5.711 ms、D3D12で5.124→5.083 msだった。
-fixtureと全量を合わせた96組・300画像面がバイト一致し、計測した候補11,520フレームでは
-Rust／VMA hostの確保・再確保・解放と、Renderer発行のネイティブ資源・メモリ作成・破棄が0件だった。
-全量の最初の測定ではCPUのGraph構築＋compileが約3倍になったため、各プロセスのPコア割り当てとHighQoSを
-揃え、前後を交互に3組ずつ測り直した。対応する測定の差の中央値はVulkanで+0.0294 ms、
-D3D12で+0.0008 msだった。初回の差は再現せず、Vulkanの差の符号も組により変わった。
-全6組の画像と予約容量は一致した。初回差の原因を特定できるCPUクロックの記録は得られていない。
-実行引数・GPUの生時刻・画像ハッシュは `.tools/sashiko-cc2/benchmark/results/` に保存した。
-
-### 変更前の比較
-
-`sashiko-mmn`。アプリのビュー投影行列を、描画・可視判定・カスケード・Deferredの再構成で共有する。
-CPUで誤った材質分類の事前拒否、HDR専用構成と影なし構成の予約、露出エラー後の再試行を確認した。
-実GPUで正投影・非対称透視の画素と深度を既知の値と照合し、極端なモデル変換、
-既定画像・材質・シャドウ履歴の投入後の保持を確認した。
-Vulkan／D3D12を有効にした最適化済み製品・厳格構成で、それぞれPipelineの18件とBistroの11件の実GPUテストを通過した。
-固定SDKで20バリアントを再生成照合し、SDK不要のCI検査で生成物・反射情報・12 includeのハッシュを確認した。
-
-Forward+の一時画像は1タイルあたり公称16バイトで、1920×1080では1フレーム分が127.5 KiBとなる。
-従来の永続バッファはビューごとに16.25 MiBだった。端数寸法と0→64→0灯を3フレーム同時投入してマスクを照合した。
-Bistroの影無効・診断なしの小fixtureでは同時3枠の予約資源が58個から47個になった。
-4枚のフルサイズ画像は診断キャプチャを明示した場合にだけ生成する。HDR専用準備では標準出力画像2枚分とProgramを除く。
-
-WindowsのRTX 3060（610.88）で、`8e9d966`のBistroの実行条件を再現した。
-Forward系の1×／4×、Deferredの1×、直接／packed／間接、個別・一括変換、Bloom、影無効、
-全量シーンの36フレーム巡回、外部材質バンドル、手動Graph版を比較した。
-両APIの製品・厳格構成で、44ケースずつ計1,616キャプチャと資源診断の追加100キャプチャがバイト一致した。
-通常1,136フレームのGraph構築から投入・退役・結果返却までで、計測したRust／VMA hostの確保・再確保・解放、
-Renderer発行の資源・メモリ作成・破棄およびdescriptorの確保・解放は0件だった。
-標準ForwardとForward+ 4×＋間接描画のウィンドウで、各24フレーム、リサイズ、最小化・復帰、視点再生、
-未退役フレームを残した終了を全8実行で確認した。Vulkan Core／SyncValとD3D12 Debug Layer／GBVの警告・エラーは0件だった。
-
-同じ全量シーンの`street`を1920×1080、間接描画、3枠、24 warm-up、120計測フレームで比較した。
-製品構成に`--gpu-timing`を付けた各1実行の平均を示す。単位はms/frame。
-
-| API | 経路 | CPU Graph構築＋compile 前 → 後 | GPU 前 → 後 |
-| --- | --- | ---: | ---: |
-| Vulkan | Forward+ | 0.495 → 0.449 | 5.606 → 5.791 |
-| Vulkan | Forward・影なし | 0.427 → 0.414 | 3.286 → 3.319 |
-| D3D12 | Forward+ | 0.488 → 0.437 | 5.251 → 5.383 |
-| D3D12 | Forward・影なし | 0.444 → 0.425 | 2.581 → 2.503 |
-
-この条件ではForward+のGPU時間が両APIで増えた。タイルマスクはバッファの常駐容量と書込み量を減らし、
-画像ビューでアクセス範囲を保証できるため採用した。時間の傾向は他のシーンやGPUでは未確認である。
-計測時のキャプチャはD3D12の影なしHDRを除いてバイト一致した。この1構成では2,073,600画素中22画素の各1色成分が
-FP16の隣接値になり、SDR・深度・アルファは一致した。現在の実装でForwardのDXILだけを旧版に差し替えるとHDRも一致した。
-差分は正投影対応を含む新しい照明シェーダーのD3D12バイナリに由来する。差し替えは調査用の別ビルドで行った。
-合成・実行条件とログは`.tools/sashiko-mmn/`、APIの使い方は[小さなPBRシーン](../guides/examples.md#pbr-forward-example)に記す。
-
-## 公開 Bloom とカスケードのシャドウ履歴
-
-`sashiko-2l7`。公開時の `passes::bloom` は同寸の線形HDRを返す5 dispatch分のProgram・画像・Graph宣言を登録していた。
-固定のシェーダー資産を使い、Graphが各dispatchの書き込みと後段の読み込みを同期する。
-CPUでは形式・所有元・初期化の拒否と不要パスの除去を確認した。Vulkan／D3D12の最適化製品・厳格構成では、
-9×5 RGBA16Fのアップロード・Raster入力をそれぞれ使い、無効／テント／ボックスの全画素とアルファを照合した。
-
-`pbr::ShadowHistory`は同じGraphの受理済みexportから、カスケード画像の版と判定キーをまとめて更新する。
-用意した4枚の保持にはRuntimeの登録と既存の寿命管理を使う。CPUでは未投入の更新を放棄した後の再構築と、
-未初期化のexport拒否を確認した。両APIの製品・厳格構成で、別Graphの計画・受理結果と二重反映の拒否、
-投入枠不足後の再試行、再利用フレームのGPU完了を回収する前の登録解除を確認した。
-
-64×48のPBR例は、CPUでGPU完了を待たずに3フレームを投入する。初回・全再利用・1カスケードの入力世代変更で
-シャドウパスは4、0、1本となり、SDRとシーンD32は3フレームでバイト一致した。
-Vulkan／D3D12の製品・厳格構成で、独自HDRコピーとの合成、Bloomが背景へ加える光、検証警告・エラー0件を確認した。
-
-WindowsのRTX 3060（610.88）で、両API・両構成のBistroを移行前`92e6281`と照合した。
-129×97のfixtureと全量シーンの36フレーム巡回で、HDR、SDR、深度、シャドウマップと診断画像の364比較と、
-シャドウ再利用・強制再描画間の324比較がすべてバイト一致した。固定視点での各5ヒットと巡回での3、15、24、32ヒットも一致した。
-最適化済み通常588フレームのGraph構築・投入・退役・結果返却で、計測したRust／VMA hostの確保・再確保・解放、
-ネイティブ資源・メモリの作成・破棄、descriptorの確保・解放は0件だった。
-Vulkan Core／SyncValとD3D12 Debug Layer／GBVを有効にした構成で、警告・エラーは0件だった。
-
-両API・両構成で外部材質バンドル、常駐資源の入れ替え・mip診断、表示24フレームとresize・最小化・復帰・再生・未退役フレームを残した終了を確認した。
-Vulkanは128×96のfixture、D3D12厳格は801×601のfixture、D3D12製品は801×601の全量シーンでシャドウを毎フレーム描画する設定を使った。
-単体`renderer-core`のBistroも、4構成のfixtureで出力48枚が移行前と一致した。
-手順は[小さなPBRシーン](../guides/examples.md#pbr-forward-example)と[Bloomの受入](../guides/development.md#bistro-bloom-fixture)を参照する。
-画像照合と計測のログは`.tools/sashiko-2l7/`に保存した。
-
-## 標準 PBR Forward の公開レシピ
-
-`sashiko-aqe`。容量集約は`sashiko_renderer_core::capacity`で行い、`sashiko-renderer`の`pbr_forward`が
-1×のPBR・4カスケード・HDR／SDR出力を公開Graph APIで構成する。
-CPUテストで予約登録の原子性、最大描画数と容量超過後の再試行、既存の影画像の再利用、既存ターゲットへの描画、
-書き込み先の重複拒否を確認した。影の依存・資源の版・GPU完了までの所有は既存のGraphとRuntimeの契約を使う。
-シェーダーは固定DXCで17バリアント、材質バンドルの8バイナリを既存資産と照合した。
-
-Bistro素材を使わない64×48の小シーンで、同じ公開レシピから完成経路と独自HDRコピーを挟む経路を構築した。
-Vulkan／D3D12それぞれの最適化製品・厳格構成で、SDRとD32は両経路でバイト一致し、
-三角形の内外の画素・深度と、ネイティブ検証が有効な構成での正常な解放も確認した。
-
-WindowsのRTX 3060（610.88）で、`renderer`のBistroを移行前`c152abb`と同一API・構成内で比較した。
-129×97 fixtureでForward系3モード、Deferred、1×／4× MSAA、直接／packed／間接描画、インスタンス、Bloom、FXAAを実行し、
-`full-a3`／`ibl-final`の全量シーンで36フレームの巡回を行った。HDR、SDR、D32、4カスケードと診断画像は
-移行前との364比較、再利用と強制再描画の324比較でバイト一致した。固定視点では全カスケードが5回、巡回では順に3、15、24、32回ヒットした。
-影を無効にした4枚は全画素がクリア値だった。個別にビルドした`renderer-core`のBistroのfixtureも従来の48出力と一致した。
-
-3 warm-upフレーム・同時投入3枠の通常588フレームで、Graph構築から投入・退役・結果返却までを計測した。
-Rust／VMA hostの確保・再確保・解放、Rendererによるネイティブ資源・メモリの作成・破棄、descriptorの確保・解放は0件だった。
-厳格構成ではVulkan Core／SyncValとD3D12 Debug Layer／GBVが有効で、警告・エラーは0件だった。
-
-全4構成で、作り直した外部材質バンドルと組み込みProgramの画像、容量不足からの再試行、資源の入れ替え、mip診断を照合した。
-表示では24フレームとリサイズ、最小化、復帰、カメラ操作、未退役フレームを残した終了を確認した。
-Vulkanは128×96のfixture、D3D12厳格は801×601のfixture、D3D12製品は801×601の全量シーンで影を毎frame再描画する設定を使った。
-
-画像のチェックサムと計測ログを`.tools/sashiko-aqe/`に保存した。
-[標準 PBR Forward の起動と使い方](../guides/tooling.md#pbr-forward-recipe)を参照する。
-
-## Rustレシピの合成とBistroの移行
-
-`sashiko-32c`。`Preparation`がパスの宣言上限、同時frameを含む一時資源、Programを準備時に集計する。
-標準Forwardと出力レシピの間に自作copyを挟むCPUサンプルで、同じGraphへの合成と入力切替を確認した。
-CPUテストでは予約の重複・容量不足からの再試行、Bistroの126構成と、透明描画の有無による4× MSAAのresolveを確認した。
-シャドウ画像のimport、書き込み、投入受理後の版の公開は既存のGraphとRuntimeの同期・寿命契約を使う。
-全量描画は`renderer`のBistro、Graphの直接利用は`renderer-core`のBistroで確認できる。
-
-WindowsのRTX 3060（610.88）で、Vulkan／D3D12それぞれの最適化製品・厳格構成を実行した。
-129×97 fixtureはForward系3モード、Deferred、対応する1×／4× MSAA、直接／packed／間接描画、個別／インスタンス描画、
-Bloomの各モード、FXAA、AA-off、Bloomバイパスを含む。全量`full-a3`／`ibl-final`は36フレームの巡回を実行した。
-移行前の完全YAML版と同一API・構成内でHDR、SDR、D32、4カスケードと診断画像の364比較がバイト一致し、
-キャッシュありと強制再描画の324比較も一致した。固定視点では各カスケードが5回、巡回では順に3、15、24、32回ヒットした。
-`--sun-shadows-off`の4枚は全画素がクリア値だった。
-
-3 warm-upフレーム・同時投入3枠の通常588フレームで、Graph構築から投入・退役・結果返却までを計測した。
-Rust／VMA hostの確保・再確保・解放、Rendererによるネイティブ資源・メモリの作成・破棄とdescriptorの確保・解放は0件だった。
-Vulkan Core／SyncValとD3D12 Debug Layer／GBVを有効にした厳格実行に警告・エラーはなかった。
-
-全4構成で資源の同時投入、容量不足からの再試行、画像・材質差し替えと復元、mip診断の画像は移行前と一致した。
-JSONの外部シェーダーバンドルと組み込みProgramの出力も一致した。表示は各構成で24フレームとリサイズ、最小化、復帰、
-カメラ操作、未退役フレームを残した終了を確認した。Vulkanは128×96のfixture、D3D12厳格は801×601のfixtureを使った。
-D3D12製品版のfixtureは801×601と1601×901で24フレームを表示し、終了時までに全フレームが退役した。
-未退役時の終了は801×601の全量シーンで、シャドウを毎frame再描画して確認した。
-
-画像のSHA再計算、計測と実行ログは`.tools/sashiko-32c/`に保存した。
-[Rustレシピの利用手順](../guides/tooling.md#rust-pipeline)と[サンプルの起動方法](../guides/examples.md)を参照する。
-
-<a id="bistro-scene-pipeline-verification"></a>
-
-<a id="bistro-post-pipeline-verification"></a>
-
-## 移行前のBistroパイプラインの比較基準
-
-`sashiko-12t`の`renderer`サンプルは、4カスケード、シーン描画、Bloom、トーンマッピング、SDR出力を
-一つの準備済みYAMLパイプラインで構築する。キャッシュが有効なカスケードでは、Graphに取り込んだ既存のD32画像を読み、
-生成パスとその描画リストを省く。更新時は永続画像をclearして描画し、投入受理後にその版を次フレームへ渡す。
-この選択はGraph構築時に確定し、既存のGraphによる同期と寿命管理を使用する。
-
-CPU試験で供給元の欠落・重複、別Graphのハンドル、異なる画像記述子、準備されていない初期内容を拒否した。
-画像の生成パスは単一attachmentを無条件にclearして保存するRasterパスとする。別パスの書き込み、追加のresolve出力、
-生成前の読み取りも構成エラーになる。型付きの間接描画、MSAAカラーresolve、可変Computeグリッドは同じGraphの既存契約に従う。
-CPU試験で、モード、MSAA、描画送信、Bloom、FXAAの126構成と、Forwardのインスタンス比較を準備した。
-
-Windows RTX 3060（610.88）のVulkan／D3D12で、最適化した製品・厳格構成のYAML版を
-変更前の`3b3462b`と同一API内で比較した。129×97 fixtureではForward系3モード、Deferred、1×／4× MSAA、
-直接／packed／indirect、個別／インスタンス描画、Bloom Off／Tent／Box、FXAAとAA-off、Bloomバイパスを検証した。
-各試行は3 warm-upフレーム、同時投入3枠とし、全量Bistro（`full-a3`／`ibl-final`）では
-36通常フレームの巡回カメラを動かした。
-取得したHDR、SDR、D32、4カスケードと診断画像は変更前との364比較、再利用と強制再描画の324比較でバイト一致した。
-
-固定カメラの計測5フレームは4カスケードがすべてヒットした。巡回カメラのヒット数はカスケード順に3、15、24、32回、
-更新数は33、21、12、4回だった。`--sun-shadows-off`では4枚のD32画像の全画素がクリア値だった。
-warm-upを省いた初回実行では両APIで4カスケードが生成され、次の診断フレームは4枚を再利用した。
-厳格D3D12の初回は変更前と同じRust確保11件（753 byte）があり、資源の新規作成・破棄は0件だった。
-通常のGraph構築から投入と退役・結果返却まで、合計588フレームを計測した。観測したRust／VMA hostの確保・再確保・解放、
-Renderer発行のネイティブ資源・メモリの作成・破棄、descriptor確保・解放は0件だった。
-厳格構成ではVulkan Core／SyncValとD3D12 Debug Layer／GBVが有効で、終了まで警告・エラー0件だった。
-
-各APIの製品・厳格構成で、資源診断の同時投入、容量不足と解放後の再試行、画像・材質差し替えと復元、全mipの照合が通った。
-各APIの厳格構成では、事前に生成した材質シェーダーをYAMLから選択した画像と、組み込みProgramで生成した画像も一致した。
-ウィンドウではVulkanの128×96、D3D12の801×601から、両構成が24フレームを表示し、リサイズ、最小化、復帰、カメラ操作、
-未完了フレームを残した終了を確認した。D3D12の128×96製品構成は両版で24フレームを表示し、初回の線形表示元が一致した。
-両試行とも終了時の未完了数は0件だった。未完了フレームの終了試験は801×601で行った。
-
-`renderer-core`のBistroは公開Rust APIでパスとGraphを構築する。同じGPUのVulkan／D3D12で、
-最適化した製品・厳格構成のfixtureと640×480の全量Bistro（street）を実行した。各APIの製品と厳格、
-および構成ごとの両APIの画像比較が受入基準内に収まり、厳格検証は警告・エラー0件だった。
-
-移行前の実行手順と構成は[検証時点のガイド](https://github.com/tsukushibito/sashiko/blob/56178090ad441dd03cfac009453e772f13ea0fa9/docs/guides/tooling.md#bistro-scene-pipeline)を参照する。
-ログとキャプチャは`.tools/sashiko-12t/`に保存した。
-
-`sashiko-d72`ではYAMLの回帰テストを小さなCPU fixtureで行い、releaseのフレーム構築テスト11件を追加のCIゲートにした。
-Windowsの二API・表示構成で両BistroのClippyが通り、Tracyと開発診断を有効にしたサンプルのCPUテストはRust版75件、YAML版79件が通った。
-workspaceのテストは`--tests`と`--doc`を個別に実行し、同名のBistroバイナリを生成するサンプルは個別にビルドする。
-今回の変更はCIの実行範囲に限り、実GPUの受入は上記の検証記録に従う。
-
 <a id="material-shader-verification"></a>
 
 ## 材質テンプレートとBistroのForward・シャドウ
@@ -388,7 +126,7 @@ YAMLから材質型のProgramを解決し、カスケード・材質資源・カ
 製品・厳格の両release構成で、4経路×2API×2構成×24回の合計384通常フレームを計測し、
 Rustの確保・再確保・解放、VMAのhostイベント、nativeの作成・破棄とdescriptorの確保・解放は0件だった。
 厳格構成はCore／SyncValとDebug Layer／GBVが有効で、終了までwarning/errorが0件だった。
-[ビルドと再現手順](../guides/tooling.md#material-shader-build)を参照する。
+[ビルドと再現手順](../development/shaders.md#material-shader-build)を参照する。
 
 <a id="yaml-pipeline-verification"></a>
 
@@ -405,7 +143,6 @@ Graph構築・compile、GPU投入と退役、readbackの受取と返却を含む
 VMA host callbackの確保・再確保・解放、Renderer発行のnative資源・メモリ作成／破棄とdescriptorの確保／解放は0件だった。
 既存領域のpool resetは各計測で48回観測した。厳格構成ではVulkan Core／SyncValとD3D12 Debug Layer／GBVが有効で、
 終了処理までwarningとerrorは0件だった。表示・複数同時frame・再構成時間はこの計測の対象外。
-[検証時点の利用手順と実行コマンド](https://github.com/tsukushibito/sashiko/blob/56178090ad441dd03cfac009453e772f13ea0fa9/docs/guides/tooling.md#yaml-pipeline)を参照する。
 
 <a id="runtime-shader-verification"></a>
 
@@ -425,53 +162,11 @@ CPU試験で形式・ステージ・境界が不正なバイナリの拒否と�
 外部アセット版での独立したフレーム計測は対象外とした。取込時の検査範囲と寿命は
 [実装方針](../design/implementation-policy.md#external-shader-assets)を参照する。
 
-## BistroのHLSL正本
-
-Bistro の標準・参照レシピは、選択した SDR 形式のアセットを取込時に照合し、準備と記録で
-同じプログラムを使う。Vulkan・D3D12 で Forward、Forward+、Deferred、参照経路を
-64 × 64 で実行し、ミップ読戻しも確認した。Chrome 向け配布物には、WebGPU で使う Neutral
-と FXAA の WGSL を配置し、両ファイルのバイト列が wasm に含まれないことを確認した。
-
-Deferred の外部アセット移行では、Bistro の両ネイティブ実行ファイルと配布用 wasm を調べ、
-`gbuffer.vert`、`deferred_lighting.frag`、`deferred_local_lights.frag` の SPIR-V・DXIL・WGSL
-のバイト列がいずれにも含まれないことを確認した。Chrome の実 GPU で配布物の Deferred 描画
-（間接影 Off・Full・Half）を確認した。Vulkan と D3D12 の mixed-materials テストも成功した。
-`diffuse-meter` で MetalRoughSpheres の front ビューを Deferred、64×64 で描画したところ、
-RGB は両 API とも全画素で有限で、対応するチャンネルの最大絶対差は 0.005859375 だった。
-
-標準表示パス（`sashiko-y1ik`）は Neutral・SDR・FXAA の HLSL 3本から5種の
-SPIR-V／DXIL を直接生成し、固定 SDK で再生成一致と既存の標準出力 ABI を確認した。
-WGSL は Naga で全67モジュールの再生成とインターフェース照合を確認した。
-Windows では、最適化済みの Vulkan／D3D12 で B3 の描画試験が開発検証あり・なしで各4件成功した。
-対象には Neutral・露出・sRGB の画素照合と、均一画像・斜め輪郭の FXAA 試験を含む。
-この検証ではブラウザでの表示結果と、移行前後の全画素の一致は測定していない。
-
-`sashiko-w6d`。移行前の比較元は`44451a4`。固定SDKのDXCで17バリアントをSPIR-V 1.3／DXILへ
-直接生成し、`-Verify`で全バイナリ・reflection・manifestの再生成一致を確認した。
-Vulkan 1.3の`spirv-val`、既存のbuffer範囲・定数配置・shader入出力の照合、PBR／GBuffer頂点の
-非縮約FP32演算を確認した。生成手順は[ツールガイド](../guides/tooling.md#bistro-tools)に記録した。
-
-Windowsの同一RTX 3060（610.88）で、最適化済みの移行前後の二API版を比較した。小fixtureと
-`full-a3`／`ibl-final`の1080pシーンで、Forward＋tent Bloom、Deferred＋box Bloom、Forward+、
-全灯参照、インスタンシング、間接描画を、各2 warm-up＋2測定フレームで実行した。
-各APIの前後比較で、shader manifest以外の描画条件が一致することを確認した。
-
-- VulkanではHDR・Bloom後HDR・SDR・D32深度と取得した影マップの全48ファイルで、移行前後のSHA-256が一致した。
-- D3D12では小fixtureの全出力と全シーンの深度・影マップが一致した。全シーンの最大差はHDRが`0.0009765625`、
-  SDRが4コード値。既存の画素閾値を外れたSDR画素は1画像あたり最大1画素で、`scene`の許容量内だった。
-- 移行後のAPI間比較も、HDR・Bloom後HDR・SDR・深度の全比較で既存の`fixture`／`scene`閾値を満たした。
-
-最適化済みのBistro CPU試験71件、材質・影・可視性を含むBistroの実GPU試験6件と、
-BloomおよびForward+の実GPU試験各1件が成功した。小fixtureの6構成を両APIの厳格設定でも再実行し、
-Vulkan Core／SyncVal、D3D12 Debug Layer／GBVのwarningとerrorは全12 runで0だった。
-この比較は固定視点の描画出力を対象とする。実行ログ、元のreportと画像、画素比較結果は
-`.tools/bistro-hlsl/`に保存した。
-
 <a id="camera-post"></a>
 
 ## ポスト処理の画質と負荷
 
-`sashiko-hqs8`。Windows、RTX 3060、1920×1080、release。比較元は `ecd99b7f`。変更後は「残響の谷」の標準設定。昼間の歩行中は時間的 AA、動体速度、大気・雲、VFX、GTAO、ブルーム、色調、自動露出、シャープニングを使用する。[表示設定と検証シーン](../guides/examples.md#camera-post)・[描画順](../design/vulkan.md#camera-post)
+`sashiko-hqs8`。Windows、RTX 3060、1920×1080、release。比較元は `ecd99b7f`。変更後は「残響の谷」の標準設定。昼間の歩行中は時間的 AA、動体速度、大気・雲、VFX、GTAO、ブルーム、色調、自動露出、シャープニングを使用する。[表示設定と検証シーン](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)・[描画順](../design/vulkan.md#camera-post)
 
 `capture,editor` で `--tour --stride 2 --frames 360 --mute --gpu-profile`。各 API で新旧を 3 回ずつ実行し、2 回目は順序を反転。毎回先頭 120 枚を除いた計 720 枚ずつの描画 Graph の GPU 時間を集計した。全走行で 720 tick、地形公開 12 回、同じ終点。開発検証、キャプチャー、提示待ちは計測に含まない。
 
@@ -492,7 +187,7 @@ Vulkan Core／SyncVal、D3D12 Debug Layer／GBVのwarningとerrorは全12 runで
 
 ## GPU VFX の画質・容量・負荷
 
-`sashiko-m4n1`。Windows、RTX 3060、ドライバー 610.88、1920×1080、release。[サンプルと再現手順](../guides/examples.md#game-vfx)・[描画設計](../design/vulkan.md#game-vfx)
+`sashiko-m4n1`。Windows、RTX 3060、ドライバー 610.88、1920×1080、release。[サンプルと再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[描画設計](../design/vulkan.md#game-vfx)
 
 「残響の谷」の `capture,editor` で `--tour --stride 2 --frames 360 --mute --gpu-profile` を使用した。時間的 AA と体積雲を有効にし、`--no-vfx` の有無を各 3 回比較した。2 組目は起動順を逆にした。各回の先頭 120 枚を除く計 720 枚ずつの描画 Graph の GPU 時間で、提示待ちと画面保存は含まない。開発検証は無効。全実行で 720 tick、地形公開 12 回、同じプレイヤー位置になった。
 
@@ -526,15 +221,11 @@ Vulkan Core／SyncVal、D3D12 Debug Layer／GBVのwarningとerrorは全12 runで
 
 ## ゲーム表示の自動露出と AgX
 
+Vulkan・D3D12 の Forward・Deferred で標準材質の PreExposure を検証した。262,144 cd/m² の発光面を −20 EV で撮影した中央画素は、0.25 cd/m² を 0 EV で撮影した結果と 8 bit 値で 1 以内だった。`scene-viewer` では Vulkan Forward と D3D12 Deferred で 64×64 の線形 RGBA16F を取得した。[カメラの設定と測光](../development/renderer-examples.md#camera-display)
+
 Namaqualand の視点 A（1920×1080）では自動露出が +2.4297 EV、線形倍率が 5.3878 になった。保存したレシピを Vulkan の固定露出で読み直すと Neutral の全画素が一致した。同じ倍率で比べると AgX は明るい空と岩肌のコントラストが異なる。
 
-![左が Khronos PBR Neutral、右が Blender AgX Base sRGB](display/namaqualand-camera-display-preview.png)
-
 Vulkan と D3D12 の実機テストは一様な発光面を使い、18% グレー、明暗両方向の速度、固定と解除、補正、カメラカット、暗転の履歴保持、上下限、HUD の色を確認した。Chrome WebGPU（NVIDIA Ampere）では同じ WGSL の測光・順応・表示パスを実行した。7 色×7 段の HDR 入力に対する AgX の出力を Blender 4.5 設定の OpenColorIO 2.4.2 と照合し、8-bit sRGB の最大誤差は 0.086 階調だった。
-
-物理照明の回帰確認では、同じ視点の RGBA16F（1920×1080）が変更前の計測器と AgX を有効にした計測器で全バイト一致した。Training Yard の Vulkan ウィンドウリプレイは定常フレームの割り当て検査を通過し、Survivor は D3D12 でゲームを 20 フレーム提示した。
-
-![Training Yard と Survivor の実際のゲームウィンドウ](display/camera-display-games.jpg)
 
 30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[30 秒の歩行動画](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/namaqualand/camera-auto-walk.mp4)・[時系列・49 色の OCIO 照合値・再検証スクリプト](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/verification/camera-display-evidence.zip)
 

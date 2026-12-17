@@ -62,20 +62,12 @@ impl<G> App<G> {
 }
 
 /// Portable replay. The game supplies its serializable starting configuration.
-/// Hosts may also import historical recordings containing just an input array.
 #[derive(Serialize, Deserialize)]
 pub struct Replay<S, I> {
     pub version: u32,
     pub tick_hz: u32,
     pub initial: S,
     pub inputs: Vec<I>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Stored<S, I> {
-    Replay(Replay<S, I>),
-    Inputs(Vec<I>),
 }
 
 impl<S, I> Replay<S, I> {
@@ -90,19 +82,15 @@ impl<S, I> Replay<S, I> {
 }
 
 impl<S: serde::de::DeserializeOwned, I: serde::de::DeserializeOwned> Replay<S, I> {
-    pub fn read(
-        reader: impl std::io::Read,
-        legacy_start: impl FnOnce() -> std::io::Result<S>,
-        rate: NonZeroU32,
-    ) -> std::io::Result<Self> {
-        match serde_json::from_reader(reader)? {
-            Stored::Replay(tape) if tape.version == 1 && tape.tick_hz == rate.get() => Ok(tape),
-            Stored::Replay(_) => Err(std::io::Error::new(
+    pub fn read(reader: impl std::io::Read, rate: NonZeroU32) -> std::io::Result<Self> {
+        let tape: Self = serde_json::from_reader(reader)?;
+        if tape.version != 1 || tape.tick_hz != rate.get() {
+            return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "unsupported replay format or update rate",
-            )),
-            Stored::Inputs(inputs) => Ok(Self::new(legacy_start()?, rate, inputs)),
+            ));
         }
+        Ok(tape)
     }
 }
 
@@ -119,17 +107,18 @@ mod tests {
             app.advance(ticks, |i, _| i, |state, input| state.push(input));
         }
         assert_eq!(app.game, (0..60).collect::<Vec<_>>());
-        let legacy = Replay::<(), usize>::read("[3,4]".as_bytes(), || Ok(()), rate).unwrap();
-        assert_eq!(legacy.inputs, [3, 4]);
-        let mut invalid = legacy;
-        invalid.tick_hz = 50;
-        assert!(
-            Replay::<(), usize>::read(
-                serde_json::to_vec(&invalid).unwrap().as_slice(),
-                || panic!("versioned replay looked up legacy defaults"),
-                rate
-            )
-            .is_err()
-        );
+        let tape = Replay::new(42, rate, vec![3, 4]);
+        let read = |bytes: &[u8]| Replay::<usize, usize>::read(bytes, rate);
+        let restored = read(&serde_json::to_vec(&tape).unwrap()).unwrap();
+        assert_eq!(restored.initial, 42);
+        assert_eq!(restored.inputs, [3, 4]);
+        for invalid in [
+            "[3,4]",
+            r#"{"version":1,"tick_hz":60,"inputs":[]}"#,
+            r#"{"version":2,"tick_hz":60,"initial":42,"inputs":[]}"#,
+            r#"{"version":1,"tick_hz":50,"initial":42,"inputs":[]}"#,
+        ] {
+            assert!(read(invalid.as_bytes()).is_err());
+        }
     }
 }

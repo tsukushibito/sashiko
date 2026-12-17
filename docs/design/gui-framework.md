@@ -34,7 +34,7 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 設定画面はチェックボックス、選択、段階式スライダーから値に対応する Action を返す。ゲームが値を適用して画面を更新する。テキスト編集は書記素境界で選択・削除し、IME の未確定文字列を確定まで別に保持する。折り返し後のキャレットと選択矩形は文字を描く cosmic-text のランから得る。Windows の入力、クリップボード、候補位置の通知はサンプルのホストが担当する。
 
-アトラスは準備時に作る不変の配置世代である。Display List はグリフ ID を保持し、描画時にその世代の UV を解決する。デモの Graph はアップロード時に画素を所有するので、CPU 側で新世代を準備しても投入済みフレームの画像は変わらない。静止画面と数値更新中の計測では固定寸法・準備済み文字列を用いた。新しい文字列の shaping、アトラス再作成、レイアウトの再構築は割り当てを伴う。[起動と操作](../guides/examples.md#gui-hud-terminal)・[測定条件](../verification/gameplay.md#gui-hud-terminal)
+アトラスは準備時に作る不変の配置世代である。Display List はグリフ ID を保持し、描画時にその世代の UV を解決する。デモの Graph はアップロード時に画素を所有するので、CPU 側で新世代を準備しても投入済みフレームの画像は変わらない。静止画面と数値更新中の計測では固定寸法・準備済み文字列を用いた。新しい文字列の shaping、アトラス再作成、レイアウトの再構築は割り当てを伴う。[起動と操作](../../examples/echoes-of-the-valley/docs/rendering.md#gui-hud-terminal)・[測定条件](../verification/gameplay.md#gui-hud-terminal)
 
 <a id="studio"></a>
 
@@ -93,7 +93,6 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 端末画像への書き込みとマテリアルによる読み取りを Graph に宣言し、先行フレームが読む内容も完了まで保持する。カメラ、3D 配置、交差判定はゲーム／シーン側に置く。
 
-
 ## Tween による演出
 
 ゲームが演出対象ごとに `sashiko_ui::tween::Tween<T>` を保持する。開始する Action、目標値、時間、曲線はゲームで選ぶ。例えばパネルの位置なら `Tween<[f32; 2]>`、前乗算した線形 RGBA なら `Tween<[f32; 4]>` を使う。独自型は `Interpolate` を実装できる。曲線には Linear、EaseIn、EaseOut、EaseInOut と関数指定の Custom がある。
@@ -116,6 +115,6 @@ Cargo の依存方向は `sashiko-ui ← sashiko-ui-renderer → sashiko-rendere
 
 段階 1 では指定したオフスクリーン画像にも同じ命令列を描けることを確認する。World Space UI の最初の縦断試験では段階 3 の Heal ボタンを壁の端末に表示する。端末を斜めから見てボタンを押すと Heal Action が一件届き、更新後の HP が端末に映ることを確認する。手前に壁を置いた場合はボタンが隠れ、同じレイで Action が発生しないことを確認する。
 
-段階 2 から Tree Dump に親からの Key パス、型、Bounds、Clip、可視性、Focus を出す。疑似入力はパスで対象を特定した後、通常の入力経路を通して実際の配送先と Action を照合する。画像回帰では解像度、DPI、フォント、時刻を固定する。診断用の全走査、シリアライズ、専用メタデータは製品構成から除き、入力配送、容量管理、資源の保持・完了処理は全構成で維持する。[製品版と開発用の検証方針](../guides/validation-policy.md)
+段階 2 から Tree Dump に親からの Key パス、型、Bounds、Clip、可視性、Focus を出す。疑似入力はパスで対象を特定した後、通常の入力経路を通して実際の配送先と Action を照合する。画像回帰では解像度、DPI、フォント、時刻を固定する。診断用の全走査、シリアライズ、専用メタデータは製品構成から除き、入力配送、容量管理、資源の保持・完了処理は全構成で維持する。[製品版と開発用の検証方針](../development/validation-policy.md)
 
 型付き部品と Action の設計は [iced](https://github.com/iced-rs/iced)、レイアウト接続は [Taffy](https://github.com/DioxusLabs/taffy)、ノードの同一性と無効化は [Flutter のアーキテクチャ](https://docs.flutter.dev/resources/architectural-overview)を参照する。初版では通常の Rust 関数と画面単位の差分を使う。細粒度の依存追跡は実測で再評価し、IME、アクセシビリティ、マークアップ、Visual Editor は対象作品の要件に応じて設計する。

@@ -12,7 +12,7 @@ description: clock.sleep が使えない環境でのみ、Sashiko の CI・ベ�
 
 チェックアウトのルートで Python と psutil を使う。実行中のジョブには監視コマンドを指定する。
 通知の実行記録だけをこのチェックアウトの `build/tasks/` に置き、単発のスクリプトと成果物は
-[メインチェックアウトの共有出力先](../../../docs/guides/development.md#task-outputs) に置く。
+[メインチェックアウトの共有出力先](../../../docs/development/workflow.md#task-outputs) に置く。
 
 1. 通常のジョブ権限で未使用の実行ディレクトリを指定する。PowerShell でのベイク例
 

@@ -13,12 +13,6 @@ pub(super) enum History {
     Regional { rough_reflections: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SdfSchedule {
-    Staggered,
-    Reference,
-}
-
 /// Geometry and update budgets for a camera-following near volume and optional
 /// coarser far volume. Each level owns a persistent set of probe slots.
 #[derive(Clone, Copy, Debug)]
@@ -28,8 +22,6 @@ pub struct DdgiTracking {
     pub(crate) budgets: [u32; 2],
     pub(crate) relocate: bool,
     pub(super) history: History,
-    // Route and chain preferences survive builder calls in either order.
-    pub(super) sdf_schedule: SdfSchedule,
     pub(super) chain_samples: u32,
 }
 
@@ -76,7 +68,6 @@ impl DdgiTracking {
             budgets: [near_budget, far_budget],
             relocate,
             history: History::Standard { sleep: None },
-            sdf_schedule: SdfSchedule::Staggered,
             chain_samples: 16,
         })
     }
@@ -110,7 +101,7 @@ impl DdgiTracking {
     /// release over two seconds. At full level budgets, probes
     /// can refresh lighting while retaining stable classification and distance
     /// history. Smaller budgets retain their CPU rotation. Software tracing
-    /// defaults to staggered observations and one 56-ray lighting batch.
+    /// uses staggered observations and one 56-ray lighting batch.
     /// This replaces ADGI or sleep.
     pub fn with_regional_history(mut self) -> Self {
         if !self.regional() {
@@ -118,13 +109,6 @@ impl DdgiTracking {
                 rough_reflections: false,
             };
         }
-        self
-    }
-    /// Match the hardware update schedule when using regional SDF tracing,
-    /// including 112-ray bursts. This trades frame time for temporal accuracy.
-    /// Choose before preparing the placement and initializing history.
-    pub fn with_sdf_reference_schedule(mut self) -> Self {
-        self.sdf_schedule = SdfSchedule::Reference;
         self
     }
     /// Select regional history and cache directional radiance for rough

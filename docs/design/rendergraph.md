@@ -1,7 +1,7 @@
 # RenderGraphの契約
 
 全体像と具体例は[図で読むRenderGraph](rendergraph-overview.md)、
-検索・章ナビゲーション付きHTMLの生成は[文書ガイド](../guides/html-docs.md)を参照する。
+検索・章ナビゲーション付きHTMLの生成は[文書ガイド](../development/html-docs.md)を参照する。
 
 Graphの宣言・解析はGPUとウィンドウに依存せず、通常のCPU構成で利用する。
 Vulkan実行は`vulkan` featureで追加する。Graphの公開型はash・VMAに依存しない。
@@ -12,15 +12,15 @@ Graphの宣言・解析と、各backendが実行できる操作の範囲は区�
 [Vulkanの設計](vulkan.md)と[D3D12の設計](implementation-policy.md#d3d12-runtime)、
 実行済みの確認は[検証状況](../verification/current.md)を参照する。
 
-検証処理の配置・製品構成からの除去には[製品版と開発用の検証方針](../guides/validation-policy.md)を適用する。
+検証処理の配置・製品構成からの除去には[製品版と開発用の検証方針](../development/validation-policy.md)を適用する。
 以下は現在のAPI・動作の契約である。backend選択、追加検証、診断保持は独立に選ぶ。
 
 [公開 API](implementation-policy.md#public-api-layers) は、汎用 Graph API・公開標準パス・それらで構成する標準グラフの三層とする。
 Engine の固定構成からの[移行と受入](implementation-policy.md#public-api-migration)では、
 [採用した基盤](implementation-policy.md#foundation-selection)の所有規則を使い、構築時の owned 命令と
 binding・attachment 由来のアクセスを二 API へ接続した。
-Bistro では[実行用 cook と PBR](../verification/bistro.md#bistro-pbr)から
-[外部 Bloom を含む統合受入](../verification/bistro.md#bistro-b5-acceptance)までを確認した。
+Bistro では[二 API の描画試験](../verification/runtime.md#crate-integration)から
+[表示条件](../verification/bistro.md#bistro-conditions)までを確認した。
 以下の契約は変更を実装・検証するまで有効であり、将来の内部表現や基盤の選択を固定しない。
 
 ## 実行時のレイトレーシング用加速構造
@@ -455,7 +455,7 @@ native実行の`RuntimeError`／`D3D12RuntimeError`にも`capacity()`を用意�
 `CapacityExhausted`だけを見てGPU待機を繰り返さない。未準備、要求自体の上限超過、
 GPU進行で戻る枠、未読CPU結果、callerが保持するexport／snapshotは回復操作が異なる。
 payloadと通常backpressureのmessageは確保せず、同期・容量検査・失敗時所有を省略しない。
-具体的な対処は[容量不足の回復](../guides/development.md#runtime-capacity)に従う。
+具体的な対処は[容量不足の回復](../development/gpu-tests.md#runtime-capacity)に従う。
 
 宣言の範囲・用途・初期化は不要パス除去の前に検査する。
 deadなreadも未初期化ならエラーになり、不要な処理で入力ミスを隠さない。
@@ -643,7 +643,7 @@ import／exportしたbufferは後のGraphでindexに使えるため、元の入�
 全countより短いdrawや部分copyを要約だけから保証済みとみなさず、証明できなければ`UnknownContents`として拒否する。
 任意の部分byte更新・copy・将来のindex importに必要なprovenanceは、safe入力の保証として製品にも残る。
 全Graph uploadのCPU保持を削除した実装とは説明しない。
-[保証の移動](../guides/validation-policy.md#guarantees)と[Graphの分類](../guides/validation-policy.md#graph)を参照する。
+[保証の移動](../development/validation-policy.md#guarantees)と[Graphの分類](../development/validation-policy.md#graph)を参照する。
 
 ## 論理的な依存と実行順
 
@@ -683,8 +683,7 @@ arenaの予約領域は再利用する。`GraphCapacity::readers`はread-only ac
 後続全体を動かさず、offsetの追加順に依存した二乗時間を避ける。通常frameのheap node確保・解放はない。
 リンクとproducer/writer等の任意indexは、checkedなone-based `NonZeroUsize`へ格納する。
 `Option`を一つのmachine wordで表す。reader索引は範囲と枝刈り用のmetadataを追加保持するため、
-旧24-byteの共有連鎖nodeと同じ単価ではない。Windows x64ではreader一件72 byte、resource rootは8 byteで、
-writer区間から旧readerリンク8 byteを除いた。必要件数をread数へ抑えることとmetadataの単価を区別する。
+Windows x64 では reader 一件 72 byte、resource root は 8 byte を使う。必要件数をread数へ抑えることとmetadataの単価を区別する。
 writer区間数S、reader数Rに対するqueryは最悪O(S×R)になり得る。read-only区間分割の二次増加を除く修正であり、
 全入力の線形時間や一般的なframe時間短縮を約束しない。
 32-bitの固定index上限を導入せず、準備済み非ZST Vecが表現できるindex範囲を維持する。
@@ -750,7 +749,7 @@ Unreal Engineも、パスごとの描画準備と、可視描画数・コア数�
 
 シーンをバインドする間、メッシュと材質のレジストリは不変であり、同じメッシュ・材質の連続区間では先頭で現在の両リビジョンを検査する。各ビューでは同じメッシュの連続区間につき頂点・インデックスの読み取り参照を一度インポートする。結果の有効範囲はそのGraphと区間に限る。インデックス範囲、ポーズの境界、ライトマップの配置は各物体について解決し、並べ替えは行わない。
 
-性能判断には[大量描画の専用シーン](../guides/development.md#raster-draw-scaling)を使う。実描画総数を固定し、単一の重いパス、複数の独立パス、順序依存を付けた同じパス群で比較する。パス内のバッチ分割も独立に変え、準備と合流の短縮が Graph 登録・コンパイル・ネイティブ記録・GPU 完了を含む処理量にどれだけ残るかを測る。各 API のネイティブ記録まで分ける場合は、確定済みの状態遷移・バリアを元の命令位置に保ち、記録先を排他所有して実際の GPU 完了後に再利用する。[CPU 並列記録の設計条件](../guides/rendergraph-best-practices.md#scheduling)
+性能判断には[大量描画の専用シーン](../development/performance.md#raster-draw-scaling)を使う。実描画総数を固定し、単一の重いパス、複数の独立パス、順序依存を付けた同じパス群で比較する。パス内のバッチ分割も独立に変え、準備と合流の短縮が Graph 登録・コンパイル・ネイティブ記録・GPU 完了を含む処理量にどれだけ残るかを測る。各 API のネイティブ記録まで分ける場合は、確定済みの状態遷移・バリアを元の命令位置に保ち、記録先を排他所有して実際の GPU 完了後に再利用する。[CPU 並列記録の設計条件](../development/rendergraph-best-practices.md#scheduling)
 
 初期化時に `Runtime::prepare_raster_recording(jobs, max_batches)` を呼ぶと、上記の入力生成とは独立にネイティブ記録を分担できる。ジョブは Graph に登録された連続バッチを単位とする。1回の `RasterPass::draw` に全件を渡せば1バッチであり、重いパスでは順序を保った複数の呼び出しで範囲を渡す。ホストを含めた参加人数と、同時提出に備える1実行枠あたりの記録先の数は独立に指定する。
 
@@ -935,7 +934,7 @@ buffer classをbinary searchとprepared bitmap/cursorで選び、各classのcurs
 最終的な貸出し条件として維持する。cursor通過後に参照が返った候補は次のrecordingから使えるため、
 現在のbindが一時的な容量不足を返す場合がある。内部waitや候補領域の増設は行わない。
 代償はregistry容量分のnode/class metadataで、同classのlease保持候補の線形確認は残る。
-CPU探索と所有取得・返却の比較は[現在の検証](../verification/runtime.md#runtime-review-improvements)へ記録する。
+CPU探索と所有取得・返却の比較は[現在の検証](../verification/rendergraph.md#d3d12-の再利用候補の探索)へ記録する。
 通常のprepareは登録中・参照中の物理資源、実行枠、結果枠、export metadata、range tokenの不足を
 容量エラーとして返し、増設もGPU待機もしない。`initialized_ranges_per_resource`と`range_snapshots`は
 個別に指定でき、途中のtoken取得失敗でも既に取得した参照を全て返す。
@@ -956,7 +955,7 @@ native確保要件とalignment別件数を保持する。Graph外のmanaged資�
 DXGIの同adapter・同processのlocal/non-local使用量・budget・reservationは別に照会し、
 resourceの論理byteや確保要件から推測しない。live staging使用量の未観測値は`None`で残す。
 観測は一時的なDXGI interface作成・scanを含み得るので、通常frameのゼロ確保窓へ入れない。
-feature無効時の専用metadata除外と測定の意味は[Bistroの常駐受入](implementation-policy.md#bistro-residency)に従う。
+feature無効時の専用metadata除外と測定の意味は[Bistro の GPU への転送](../verification/assets.md#bistro-gpu-batches)に従う。
 
 registryを複数pool世代で共有する案より、返却済みの変更境界で値を移す方式を選ぶ。
 pending中の再準備を追加せず、共有寿命・退役世代・新しい回収APIを増やさないためである。
@@ -972,7 +971,7 @@ strict／shippingの内容照合と変動frameの確保測定は[現在の検証
 
 ## 同期と一般推奨の適用
 
-[ベストプラクティス](../guides/vulkan-best-practices.md#synchronization)に従い、
+[ベストプラクティス](../development/vulkan-best-practices.md#synchronization)に従い、
 Copy、Compute storage、fragment sampling、vertex/index入力、color/depth attachment、
 readbackのHOST_READを実際の用途へ対応づける。
 Dynamic Renderingのパス間barrierはrendering scopeの外へ置く。
@@ -1055,7 +1054,7 @@ API固有の証明は[VulkanのWSI設計](vulkan.md#windows-presentation)と
 resize／VSync変更／profiling有効化は明示変更境界であり、古いconsumerが残る間はpoll・再試行する。
 メモリ規約にはbuild／compileから表示、poll／退役、readback結果消費・全slot返却までを含める。
 Graph GPU区間と表示用GPU区間、CPU acquire／present費用を分け、display latencyへ読み替えない。
-操作・再実行は[開発手順](../guides/development.md#windows-presentation)を参照する。
+操作・再実行は[開発手順](../development/gpu-tests.md#windows-presentation)を参照する。
 
 ## 履歴と段階的な拡張
 
@@ -1086,7 +1085,7 @@ depth-only／color-only、HDR、MRT／mip等の契約を検討するもので、
 ## 公開標準パスと標準グラフ
 
 標準描画では、フレームからパイプライン、描画方式、Graph パスの順で必要な機能を呼ぶ。
-複数の方式やパスが使う入力は、生成時に保証を確立できる場所に置く。[クレートとモジュールの判断基準](../guides/development.md#crate-boundaries)も参照されたい。
+複数の方式やパスが使う入力は、生成時に保証を確立できる場所に置く。[クレートとモジュールの判断基準](../development/repository.md#crate-boundaries)も参照されたい。
 
 | 責務 | 主な入口 |
 |---|---|
@@ -1130,7 +1129,7 @@ export、readback、compile、submit、presentと、その結果の所有は呼�
 
 準備済みレシピは一時資源とProgram、Graph宣言数を`sashiko_renderer_core::capacity::Preparation`へ登録する。
 独自パスの要求も同じ準備に加えられる。
-[準備と使い方](../guides/tooling.md#rust-pipeline)を参照する。
+[準備と使い方](../development/rendering.md#rust-pipeline)を参照する。
 
 両出力パスは`RasterPass::draw_fullscreen`を使う。頂点入力のないtrusted Programが3頂点を生成し、Graphは頂点・インデックスbufferへの依存を追加しない。
 標準出力とDeferredの照明パスは、`sashiko_renderer_core::program::fullscreen_triangle_shaders`を通じて同じ管理下の頂点shaderを使う。
@@ -1357,7 +1356,7 @@ Vulkanの用途集約も論理資源indexの準備済み配列と利用index列�
 単一drawの比較は同じ公開APIで一drawずつpassを作り、複数drawの一passと出力を照合する。
 標準opaqueは管理下mesh shaderを明示する契約で、公開PassEncoderや任意パスの自動統合ではない。
 別の描画先、Compute、copy等の必要な境界と同期は維持する。
-共有mesh／異なるmeshの画像・同期・性能の確認は[検証記録](../verification/backends.md#draw-listの本実装と比較計測)を参照する。
+共有mesh／異なるmeshの画像・同期・性能の確認は[描画数と並列記録の検証](../verification/runtime.md#raster-jobs)を参照する。
 
 拡張点はopaque描画後の完全なlinear RGBA8画像である。
 Viewと同じextentで初期化済みの画像を返し、通常のGraph builderで処理を追加する。

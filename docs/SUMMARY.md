@@ -1,11 +1,42 @@
 # 目次
 
-[設計ガイドの入口](README.md)
-[図で読む RenderGraph](design/rendergraph-overview.md)
-[型・依存・寿命の設計図集](design/rendergraph-diagrams.md)
+[Sashiko ドキュメント](README.md)
 
-# 現在の設計
+# ゲーム制作
 
+- [Sashiko を始める](guides/getting-started.md)
+- [ゲームプロジェクトと CLI](guides/projects.md)
+- [サンプルを選ぶ](guides/examples.md)
+- [ゲームの素材を準備する](guides/assets.md)
+- [画素から描画品質を調べる](guides/visual-qa.md)
+- [ゲームの性能を調べる](guides/profiling.md)
+- [ゲームを配布する](guides/packaging.md)
+
+# エンジン開発
+
+- [開発の進め方](development/workflow.md)
+- [クレートの責務とビルド環境](development/repository.md)
+- [リポジトリのツール](development/tooling.md)
+- [変更に応じた検証](development/testing.md)
+- [継続的インテグレーション](development/ci.md)
+- [GPU と表示の受け入れ試験](development/gpu-tests.md)
+- [描画性能とメモリの測定](development/performance.md)
+- [ゲームを外部から操作する](development/inspector.md)
+- [制作ツールの個別操作](development/production-tools.md)
+- [素材の変換とパッケージ管理](development/asset-tools.md)
+- [描画パイプラインと材質の組み込み](development/rendering.md)
+- [描画 API のサンプルと専用ビルド](development/renderer-examples.md)
+- [シェーダーと D3D12 バインディングの保守](development/shaders.md)
+- [CPU と GPU の詳細な調査](development/diagnostics.md)
+- [RenderGraph設計のベストプラクティス](development/rendergraph-best-practices.md)
+- [Vulkan実装・レビューのベストプラクティス](development/vulkan-best-practices.md)
+- [製品版と開発用の検証方針](development/validation-policy.md)
+- [HTML 文書の生成とフレームワーク選定](development/html-docs.md)
+
+# 設計と技術契約
+
+- [図で読む RenderGraph](design/rendergraph-overview.md)
+- [型・依存・寿命の設計図集](design/rendergraph-diagrams.md)
 - [Sashiko ゲームエンジン設計](design/game-engine.md)
 - [Sashiko SDK の配布設計](design/sdk.md)
 - [処理ごとのメモリ規約と容量管理](design/memory.md)
@@ -13,8 +44,6 @@
 - [Sashiko UI の設計と制作ツールへの適用](design/gui-framework.md)
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
-
-- [3D 見下ろし型ローグライトサバイバーの制作計画](design/survivor-game.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
 - [森林のクックと広域描画](design/forest.md)
 - [RenderGraph の詳細な契約](design/rendergraph.md)
@@ -24,20 +53,14 @@
 - [静的サーフェスライトマップベイカーの目標設計](design/lightmap-baker.md)
 - [動的拡散GI（DDGI）の設計](design/ddgi.md)
 
-# 設計を読むための指針
-
-- [RenderGraph のベストプラクティス](guides/rendergraph-best-practices.md)
-- [Vulkan のベストプラクティス](guides/vulkan-best-practices.md)
-- [製品版と開発用の検証](guides/validation-policy.md)
-
 # 技術調査
 
 - [ゲームエンジンとレンダラーの GI システム調査](design/gi-systems-survey.md)
 - [ライトマップベイクの技術調査（2026年12月）](design/lightmap-baking-research.md)
 
-# 実行と検証
+# 検証結果
 
-- [現在の検証状況](verification/current.md)
+- [現行実装の検証状況](verification/current.md)
   - [広域描画・区画配信とワールド編集](verification/world.md)
   - [樹木・草花・森林の影と霧](verification/vegetation.md)
   - [森林 LOD の表示と実機負荷](verification/forest.md)
@@ -54,11 +77,4 @@
   - [実行基盤・並列処理と開発ツール](verification/runtime.md)
   - [RenderGraph の構築・容量とメモリ](verification/rendergraph.md)
   - [Vulkan・D3D12 の実行と表示](verification/backends.md)
-  - [Bistro の統合受入と性能](verification/bistro.md)
-- [Examplesの実行と選び方](guides/examples.md)
-- [ゲームプロジェクトと CLI](guides/projects.md)
-- [開発・ビルド・試験](guides/development.md)
-- [画素から描画品質を調べる](guides/visual-qa.md)
-- [開発ツール](guides/tooling.md)
-- [HTML 文書の生成と選定理由](guides/html-docs.md)
-
+  - [Bistro の素材と表示条件](verification/bistro.md)

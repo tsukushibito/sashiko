@@ -1,6 +1,7 @@
 """Bake and evaluate the budgeted RGBA16F product on shared surface positions."""
 
 import argparse
+import hashlib
 import json
 import ctypes
 import subprocess
@@ -49,6 +50,43 @@ def draw_samples(mesh_id, faces, uv, source_uv, shape, mask):
     if not np.isfinite(coords[mask]).all():
         raise ValueError("drawing misses reference receivers")
     return coords[mask]
+
+
+def patch_measurements(folder, scene, floor, faces, uv, floor_uv, page):
+    """Map exact world receivers through the emitted drawing, including split charts."""
+    h, w = page.shape[:2]
+    direct = np.fromfile(folder / "direct.rgb32f", dtype="<f4").reshape(h, w, 3)
+    readings = {}
+    for name, positions in scene["patches"].items():
+        xy = np.asarray(positions)[:, [0, 2]] * [0.5, -0.5] + 0.5
+        at = np.full_like(xy, np.nan)
+        for mesh, source, indices, bary in faces:
+            if mesh == floor:
+                b = weights(xy, np.asarray(bary) @ floor_uv[source])
+                if b is None:
+                    raise ValueError("degenerate floor triangle")
+                keep = b.min(axis=-1) >= -1e-7
+                at[keep] = b[keep] @ uv[indices]
+        if not np.isfinite(at).all():
+            raise ValueError(f"uncovered patch {name}")
+        readings[name] = {
+            key: sample(image, at, UNIT, False).mean(axis=0).tolist()
+            for key, image in (("direct", direct), ("indirect", page))
+        }
+    return readings
+
+
+def check_patches(row, reference, room):
+    for name, patch in reference["scenes"][room].items():
+        for signal in ("direct", "indirect"):
+            for kind in ("patches", "transport_patches"):
+                np.testing.assert_allclose(
+                    row[kind][name][signal], patch[signal]["mean"],
+                    atol=reference["absolute_tolerance"], rtol=reference["relative_tolerance"],
+                    err_msg=f"{room} {kind} {name} {signal}",
+                )
+    if row["floor"]["mae"] > 0.004 or row["floor"]["p95"] > 0.012:
+        raise ValueError("floor error exceeds acceptance limits")
 
 
 def metrics(delta):
@@ -138,6 +176,9 @@ def evaluate(folder, scene, fixture, room, camera=True, *, meta=None, drawing=No
     at = draw_samples(floor, faces, uv, floor_uv, shape, mask)
     delta = sample(page, at, UNIT, False) - ref[mask, :3]
     meta["floor"] = metrics(delta)
+    if (folder / "patches.json").is_file():
+        meta["patches"] = patch_measurements(folder, scene, floor, faces, uv, floor_uv, page)
+        meta["transport_patches"] = json.loads((folder / "patches.json").read_bytes())
     input_vertices = sum(
         len(np.unique(np.asarray(m["triangles"]).reshape(-1, 3), axis=0)) for m in scene["meshes"]
     )
@@ -220,14 +261,14 @@ def main():
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
     room = {"lucy": "lucy-room", "box": "diffuse-room", "plane": "uniform-plane"}[args.room]
-    fixture = FIXTURES if args.room == "box" else FIXTURES / "lucy"
+    fixture = FIXTURES if args.room != "lucy" else FIXTURES / "lucy"
     subprocess.run(
         [
             sys.executable,
             "-B",
             HERE / "compare_fixture.py",
             root / "fixtures.json",
-            "box" if args.room == "box" else "lucy",
+            "lucy" if args.room == "lucy" else "box",
         ],
         check=True,
     )
@@ -255,6 +296,10 @@ def main():
         for a in map(json.loads, output.splitlines())
         if a.get("executable") and a["target"]["name"] == "budget_atlas"
     ]
+    reference = json.loads((fixture / "reference.json").read_bytes())
+    contents = (fixture / "scenes.json").read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(contents).hexdigest() != reference["scene_sha256"]:
+        raise ValueError("Cycles reference scene hash differs")
     result = {"budget": args.budget, "samples": args.samples, "scene": room}
     for mode in ["area", "adaptive"]:
         folder = root / mode
@@ -265,8 +310,12 @@ def main():
             budget=args.budget,
             samples=args.samples,
         )
+        if args.room != "lucy":
+            job["patches"] = scene["patches"]
         (folder / "job.json").write_text(json.dumps(job))
         peak_bytes = run_baker([binary] + (["--adaptive"] if mode == "adaptive" else []), folder)
+        if "patches" in job:
+            subprocess.run([binary, "--patches"], cwd=folder, check=True)
         result[mode] = evaluate(folder, scene, fixture, room)
         result[mode]["process_peak_bytes"] = peak_bytes
         if result[mode]["resident_bytes"] > args.budget:
@@ -275,6 +324,9 @@ def main():
     print(json.dumps(result, indent=2), flush=True)
     if room == "lucy-room" and (args.budget, args.samples) == (699048, 4096):
         check_quality(result)
+    if args.room != "lucy" and (args.budget, args.samples) == (699048, 4096):
+        for mode in ("area", "adaptive"):
+            check_patches(result[mode], reference, room)
 
 
 def check_quality(report):

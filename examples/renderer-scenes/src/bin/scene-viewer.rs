@@ -208,9 +208,6 @@ fn main() -> PipelineResult<()> {
         );
     }
     match args {
-        [_, _, flag, ..] if flag == "--edit-lighting" || flag == "--preview-lighting" => {
-            Err("legacy lighting volumes and previews are unsupported. Use sashiko-asset-cook bake-lighting with a SceneBaker recipe".into())
-        }
         #[cfg(feature = "scene-film")]
         [package, view, flag, samples, rect, png] if flag == "--coverage" => {
             tracing::capture(api, Path::new(package),view.to_str().ok_or("invalid view name")?,

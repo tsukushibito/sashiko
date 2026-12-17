@@ -317,10 +317,6 @@ pub struct AnimatedModel {
 
 #[cfg(feature = "rendering")]
 impl AnimatedModel {
-    pub fn has_skeleton(&self) -> bool {
-        self.model.skeleton.is_some()
-    }
-
     /// Validated mesh and skin paired with this catalog entry.
     pub fn model(&self) -> &SkinnedModel {
         &self.model
@@ -396,7 +392,7 @@ pub struct SkinnedModel {
     joints: usize,
     frames: usize,
     poses: std::sync::Arc<[Transform]>,
-    skeleton: Option<Rig>,
+    skeleton: Rig,
 }
 
 #[cfg(feature = "rendering")]
@@ -431,7 +427,7 @@ impl SkinnedModel {
             .poses()
             .map(Transform::new)
             .collect::<Result<Vec<_>, _>>()?;
-        let skeleton = skin.bind_joints.map(Rig::from_bind_joints).transpose()?;
+        let skeleton = Rig::from_bind_joints(skin.bind_joints)?;
         let (vertices, weights) = render_vertices(&skin.vertices)?;
         Ok(Self {
             skeleton,
@@ -477,7 +473,7 @@ mod tests {
         let timeline = catalog.timeline("primary", "walk")?.prepare()?;
         let model = catalog.load(catalog.id("primary").unwrap())?;
         let mut animation = model.prepare_animation("walk")?;
-        let (clip, _) = animation.rigged().unwrap();
+        let (clip, _) = animation.rigged();
         let mut playback = Playback::new(clip, rate);
         let mut events = [0; 2];
         let advanced = playback.advance_to(3, &mut events)?;
@@ -490,45 +486,6 @@ mod tests {
             events
         );
         assert_eq!(playback.advance_to(3, &mut events)?.event_count, 0);
-        Ok(())
-    }
-    #[test]
-    fn legacy_skin_prepares_direct_palette_playback() -> PipelineResult<()> {
-        let legacy = include_bytes!("../../../crates/sashiko-asset/tests/fixtures/skin/v1.skin");
-        let mesh = SkinnedModel::decode(legacy)?;
-        let rate = NonZeroU32::new(60).unwrap();
-        let clips = BTreeMap::from([(
-            "legacy".into(),
-            Clip {
-                first: 1,
-                frames: 2,
-                hz: rate,
-                looping: true,
-            },
-        )]);
-        let model = AnimatedModel {
-            model: mesh,
-            timelines: BTreeMap::new(),
-            clips,
-            content: [Digest::of(legacy); 2],
-            color: vec![],
-            extent: [0, 0],
-        };
-        let mut prepared = model.prepare_animation("legacy")?;
-        assert!(prepared.rigged().is_none());
-        for tick in [0, 1, 2, u64::MAX] {
-            assert_eq!(
-                prepared.sample(tick, rate)?,
-                model.clip("legacy").unwrap().sample(tick, rate)
-            );
-        }
-        let mut phases = prepared.into_four_phases();
-        let ticks = [0, 13, 26, u64::MAX];
-        let reference = model.clip("legacy").unwrap();
-        assert_eq!(
-            phases.sample(ticks, rate)?,
-            ticks.map(|t| reference.sample(t, rate))
-        );
         Ok(())
     }
     #[test]

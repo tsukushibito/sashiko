@@ -1,4 +1,4 @@
-//! Headless, same-route texture residency comparison. See docs/guides/examples.md.
+//! Headless, same-route texture residency comparison. See examples/renderer-scenes/docs/viewer.md#vt-inspect.
 #[path = "../shared/backend.rs"]
 mod backend;
 mod report;

@@ -785,8 +785,8 @@ Sashiko向けの更新順序は、新規セルと動いた物体の旧・新境�
 
 - **受光側。** 現在の `DiffuseLighting` には環境、表面ページ、ベイクした照度があり、既存のプローブはL1/L2 SH、シナリオ補間、可視距離を使う。動的格子には独立した履歴を持たせる。最初は同じ面の拡散照度をベイクとDDGIのどちらか一方から選び、範囲境界では有効な値を正規化した重みで混ぜる。DDGIがミスで天空を取り込む設定では天空の拡散成分も重複させない。可視面の直接照明・鏡面反射は既存経路で評価し、照度から出射拡散への変換は一度だけ行う。カプセル間接影と動的形状の二重遮蔽も個別に比較する。[照明モード](../../crates/sashiko-renderer/src/pbr/probes.rs)・[プローブ補間](../../crates/sashiko-renderer/shaders/lighting/probe_volume.hlsli)・[PBR 照明合成](../../crates/sashiko-renderer/shaders/lighting/pbr_lighting.hlsli)
 - **追跡側。** 実行時は [AS 管理システム](rendergraph.md#実行時のレイトレーシング用加速構造) が描画デバイス上で BLAS を共有し、剛体移動・変形・入退場に応じて更新する。オフラインの光輸送は [専用の同期実行器](../../crates/sashiko-lighting/src/ray_query/device.rs) を使う。[Vulkan 設計](vulkan.md)
-- **Graphと履歴。** 単一キューで「形状更新 → BLAS/TLAS → プローブ追跡（前世代の照度を読む）→ 選択点の照度・距離の積分と縁の更新 → 描画」の依存を宣言する。ASビルド書込みから探索読取り、Compute書込みからサンプル読取りに必要な可視性を与える。部分更新では未選択セルの最新版を保持する。最初の2面方式では前世代のコピー費も計上し、差分タイル管理は後で比較する。アトラス・AS・descriptor・作業枠は記録済み命令とGPUの全参照が終わってから再利用する。フレーム番号の偶奇だけで再利用可能とは判定できない。[RenderGraph 契約](rendergraph.md)・[同期と完了](../guides/vulkan-best-practices.md#synchronization)
-- **容量と対応機種。** 準備時に AS 機能・上限、storage 書込み・sampled 読取り可能な形式、binding 数、格子と更新リストの容量を検査する。履歴・作業域を予約し、更新枠の超過分は次回へ送る。未完了資源の上書きや暗黙のGPU待ちは避ける。D3D12 の DXR 経路は別途実装・計測し、WebGPU や非RT機には既存ベイクを使える構成から始める。[定常時のメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../guides/validation-policy.md)
+- **Graphと履歴。** 単一キューで「形状更新 → BLAS/TLAS → プローブ追跡（前世代の照度を読む）→ 選択点の照度・距離の積分と縁の更新 → 描画」の依存を宣言する。ASビルド書込みから探索読取り、Compute書込みからサンプル読取りに必要な可視性を与える。部分更新では未選択セルの最新版を保持する。最初の2面方式では前世代のコピー費も計上し、差分タイル管理は後で比較する。アトラス・AS・descriptor・作業枠は記録済み命令とGPUの全参照が終わってから再利用する。フレーム番号の偶奇だけで再利用可能とは判定できない。[RenderGraph 契約](rendergraph.md)・[同期と完了](../development/vulkan-best-practices.md#synchronization)
+- **容量と対応機種。** 準備時に AS 機能・上限、storage 書込み・sampled 読取り可能な形式、binding 数、格子と更新リストの容量を検査する。履歴・作業域を予約し、更新枠の超過分は次回へ送る。未完了資源の上書きや暗黙のGPU待ちは避ける。D3D12 の DXR 経路は別途実装・計測し、WebGPU や非RT機には既存ベイクを使える構成から始める。[定常時のメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../development/validation-policy.md)
 
 ### 16.5 採否を決める比較
 

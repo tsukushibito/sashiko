@@ -3,12 +3,24 @@
 [仮想テクスチャ](#vt-evaluation)の画質と転送量、[worktree 間の共有](#shared-project-packages)、[Bistro のクック](#bistro-scene-cook)、[素材の準備と公開](#asset-preparation)を検証した。
 描画後の比較は [標準ビューアーの実機画像](scenes.md#standard-daylight)を参照。
 
+## スキン・配信画像・照明ページ
+
+2026-12-17、Windows、GeForce RTX 3060（610.88）。[スキンの生成試験](../../tools/sashiko-asset-cook/test_skin.py)でバインド階層を含む固定入力と出力バイトを照合し、階層の不足を拒否した。[配信試験](../../crates/sashiko-asset/tests/distribution.rs)では画像の形式を保存・復元し、形式の欠落と型の不一致を拒否した。
+
+最適化・開発検証ありの Vulkan と D3D12 で、スキニング 2 件、照明 3 件、圧縮ライトマップを含む PBR 描画 38 件が通った。さらに [Vulkan でのベイクと取込](../development/testing.md#as-test)で、シーン生成と再ベイクが同じ原本を使い、失敗時に未照明の出力を公開しないことを確認した。
+
+```sh
+python -B -m unittest discover -s tools/sashiko-asset-cook -p test_skin.py
+cargo xtask test --release -p sashiko-asset --test distribution
+cargo xtask test --release -p sashiko -p sashiko-lighting -p sashiko-renderer --features vulkan,d3d12,development-validation,animation --test skin_compare --test gpu --test pbr_gpu -- --ignored --test-threads=1
+```
+
 <a id="vt-evaluation"></a>
 
 ## 汎用の仮想テクスチャと配信方式の選択
 
 `sashiko-bb82`、計測版 `609bec49`、Windows x64、GeForce RTX 3060、610.88。
-[比較の再現手順](../guides/examples.md#vt-inspect)・[資産の設定とクック](../design/asset-pipeline.md#virtual-textures)・[ページの公開と同期](../design/vulkan.md#vt-streaming)
+[比較の再現手順](../../examples/renderer-scenes/docs/viewer.md#vt-inspect)・[資産の設定とクック](../design/asset-pipeline.md#virtual-textures)・[ページの公開と同期](../design/vulkan.md#vt-streaming)
 
 **固有画像を持つ広い地形と、多数の照度マップの一部が見える場面に VT を使う**。
 繰り返し使う小さな材質は固定常駐のままで要求をすべて満たし、転送も省けた。
@@ -119,7 +131,7 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 ## プロジェクトパッケージの worktree 間共有
 
-2026-11-30、Windows、GeForce RTX 3060（610.88）、Vulkan。コミット `7fbfc634` の Bistro 昼光ターゲットを、同じ release クッカーで検証した。新しい worktree は `GIT_LFS_SKIP_SMUDGE=1` で作成し、ビューアーを別の Cargo 出力先へビルドした。二つ目の起動では LFS の接続先を到達不能に設定した。[宣言](../../examples/renderer-scenes/sashiko-assets.toml)・[再現手順](../guides/examples.md#standard-daylight)
+2026-11-30、Windows、GeForce RTX 3060（610.88）、Vulkan。コミット `7fbfc634` の Bistro 昼光ターゲットを、同じ release クッカーで検証した。新しい worktree は `GIT_LFS_SKIP_SMUDGE=1` で作成し、ビューアーを別の Cargo 出力先へビルドした。二つ目の起動では LFS の接続先を到達不能に設定した。[宣言](../../examples/renderer-scenes/sashiko-assets.toml)・[再現手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
 
 | 操作 | 実行したステップ | LFS 原本の展開 | 成果物書き込み | JSON 管理情報の書き込み |
 |---|---|---:|---:|---:|
@@ -129,21 +141,15 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 新しい worktree の 408 個の LFS ポインターは起動前後で一致した。共有オブジェクト 3,066 個について、ファイル ID・長さ・更新時刻が一致した。両ビューアーの 1920×1080 の RGB 全画素と PNG の SHA-256 は一致した（`d5419f98fb4c70de4add69a2ffe2b585c5baff9a828038c5093644d4632a4aa6`）。編集後は別世代となり、両世代の `scene.json` は同じ実体を指した。元のビューアーは旧世代で 1,200 フレームの表示を完了した。管理情報の欄はクッカーが書いた JSON 本文のバイト数で、ファイルシステム内部のメタデータは含まない。
 
-独立した Git リポジトリの Python 変換器と Rust ゲームでは、開発起動とエクスポート先で同じ台詞を読み込めた。配布版は PATH を空にして実行した。CPU 統合試験は同時起動、編集・改名・未追跡入力、ツール版・プロファイル変更、異常終了・出力欠落・破損、起動元プロセス終了後のゲームのリースと回収を検証する。[統合試験](../../tools/sashiko-asset-cook/tests/project_packages.rs)・[Linux・Windows の CI](https://github.com/tsukushibito/sashiko/actions/runs/46423507727)
+独立した Git リポジトリの Python 変換器と Rust ゲームでは、開発起動とエクスポート先で同じ台詞を読み込めた。配布版は PATH を空にして実行した。CPU 統合試験は同時起動、編集・改名・未追跡入力、ツール版・プロファイル変更、異常終了・出力欠落・破損、起動元プロセス終了後のゲームのリースと回収を検証する。[統合試験](../../tools/sashiko-asset-cook/tests/project_packages.rs)
 
 シェーダ配置変更（sashiko-5sim）では、標準87バリアントの SPIR-V・DXIL と保存対象の反射情報を固定 SDK で再生成して照合した。WGSL は core を含む82モジュールでインターフェースを検証した。3シーンの8対象プロファイルを空のディレクトリへクックし、Bistro（bistro-corner）・Sponza（gallery）・Namaqualand（rock、AgX）の Vulkan・D3D12 表示画像が移行前と全 RGB 画素で一致した。core の内蔵プログラムとベイカーの6カーネルも再生成して確認した。
-
-アプリの JSON から標準シェーダーを解決する経路では、3 シーン・50 通りの描画設定で旧ツールとモジュール名・相対パスが一致した。既定の 8 パッケージ、Web ビューアーの両シーンの和集合、Namaqualand Windows ZIP の両 API のマニフェストとモジュールを照合した。新しい配布物で Bistro・Sponza・Namaqualand を Vulkan と D3D12 で撮影し、同じ表示カーブの移行前の参照と 6 組とも RGB 全画素が一致した。独立した最小プロファイルからは SPIR-V・DXIL・WGSL を各 1 件だけ生成し、Vulkan では生成物から描画プログラムを作成した。入力の欠損・破損時の既存パッケージ保持もテストした。[アプリ用シェーダーの手順](../guides/tooling.md#shader-profiles)
-
-`scene-viewer` の release ビルドで Bistro の `bistro-corner`、Sponza の `gallery`、Namaqualand の `rock` を Vulkan と D3D12 で各1回描画し、1920×1080 の PNG を6枚取得した。各シーンの配布ディレクトリから film composite を読み込む構成で再描画し、移行前の同じ API の画像と RGB 全画素が6組とも一致した。露出と表示カーブの移行後は同じ6条件で表示キャプチャを取得した。Bistro と Sponza は Neutral、Namaqualand は AgX のレシピと LUT を使用した。SDR 出力の移行後は、各シーンと API の参照キャプチャと表示キャプチャの計12枚で、それぞれ移行前の RGB 全画素と一致した。仮想シャドウのページ割り当て・カリング・描画の外部化後も、参照キャプチャは6組とも一致した。Vulkan と D3D12 の実機でページ割り当てとキャスターのテストを通した。別途、Namaqualand 配布 ZIP の両 API 用マニフェストと外部 Deferred ステージ6件の読出しを確認した。PBR のモデル変換・ライトマップ・影も外部化した最終構成で、3シーン・2 API の参照画像6組が移行前の全画素と一致した。release のネイティブ実行ファイルとブラウザー用 WASM を走査し、アプリ参照用の SPIR-V 78件、DXIL 78件、WGSL 50件の完全なバイト列の埋め込みは0件だった。
-
-最終パッケージでは、3シーン・両 API の表示キャプチャ6組も移行前と全画素一致した。Chrome 158（NVIDIA Ampere）で同じ Bistro 入力を移行前後の WASM で開き、HDR・SDR・深度の全バイトが一致した。過去の Vulkan 画像では Bistro の HDR と SDR が比較閾値を超えたため、同じ配布素材から現行 Vulkan の参照画像を再取得した。1920×1061 のうち成分差の許容値を超えた画素は HDR 75、SDR 1,118、深度 16 で、各面の上限 2,037 画素内だった。[比較手順](../guides/examples.md)・[実装の全 CI](https://github.com/tsukushibito/sashiko/actions/runs/46371911670)
 
 <a id="bistro-project-inputs"></a>
 
 ### 開発起動時の Bistro シーン入力の準備
 
-`scene-viewer` の開発用プロジェクトで `bistro` ターゲットが要求する `scene` ステップを計測した。Windows、Core i5-14600KF、RTX 3060、D3D12 画像圧縮、20論理CPU。実際のプロジェクト宣言、同一のrelease変換器・追跡済み入力を使い、計測ごとに独立した空のストアを渡した。入力準備は Git blob の展開と LFS 407件のコピー・検証、変換は `prepare_standard.py bistro --scene-only` 子プロセス、登録はステップの出力ファイルをストアに登録する呼び出しの合計。ステップ全体は入力の探索や出力列挙も含む。GI ベイク、シェーダー、表示準備、ビューアー起動はこの表の対象外。[開発起動の手順](../guides/examples.md#standard-daylight)・[プロジェクト宣言](../../examples/renderer-scenes/sashiko-assets.toml)
+`scene-viewer` の開発用プロジェクトで `bistro` ターゲットが要求する `scene` ステップを計測した。Windows、Core i5-14600KF、RTX 3060、D3D12 画像圧縮、20論理CPU。実際のプロジェクト宣言、同一のrelease変換器・追跡済み入力を使い、計測ごとに独立した空のストアを渡した。入力準備は Git blob の展開と LFS 407件のコピー・検証、変換は `prepare_standard.py bistro --scene-only` 子プロセス、登録はステップの出力ファイルをストアに登録する呼び出しの合計。ステップ全体は入力の探索や出力列挙も含む。GI ベイク、シェーダー、表示準備、ビューアー起動はこの表の対象外。[開発起動の手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)・[プロジェクト宣言](../../examples/renderer-scenes/sashiko-assets.toml)
 
 | 実行順 | Git 入力の展開方式 | 入力準備（秒） | 変換（秒） | 登録（秒） | scene ステップ（秒） |
 |---:|---|---:|---:|---:|---:|
@@ -158,7 +164,7 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 ### Bistro の GI ベイク前のシーンクック
 
-Bistro Exterior、100,000 lx、Windows x64、Core i5-14600KF（14 コア・20 論理 CPU）、32 GiB、GeForce RTX 3060（12 GiB、610.88）で release クッカーを測定した。下表は `scene` プロセスの起動から終了まで。初回は空の出力先と変換キャッシュを毎回用意した。OS のファイルキャッシュは消去していない。照明変更では太陽と空の輝度倍率を半分にした。[準備と計測の手順](../guides/examples.md#standard-daylight)・[入力・実行ファイルのハッシュと全計測](assets/bistro-scene-cook.json)
+Bistro Exterior、100,000 lx、Windows x64、Core i5-14600KF（14 コア・20 論理 CPU）、32 GiB、GeForce RTX 3060（12 GiB、610.88）で release クッカーを測定した。下表は `scene` プロセスの起動から終了まで。初回は空の出力先と変換キャッシュを毎回用意した。OS のファイルキャッシュは消去していない。照明変更では太陽と空の輝度倍率を半分にした。[準備と計測の手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
 
 | 条件 | 変更前 | GPU 優先（D3D12、20 ワーカー） |
 |---|---:|---:|
@@ -181,13 +187,13 @@ CPU 並列数の表はキャッシュ導入版での計測。既定はプロセ�
 
 同じ `scene-viewer` で GI ベイク前の両パッケージを D3D12、AgX、自動露出、1920×1080 で描画した。CPU 版と GPU 版の表示画像の RGB 平均絶対差は店先 0.98/255、通り 0.72/255、絶対差の 99 パーセンタイルは 6/255、4/255。自動露出の差は店先で 0 EV、通りで 0.003 EV だった。
 
-同じ最終版の実行ファイルで初回を再比較した結果は、CPU 固定（20 並列）80.82 秒、GPU 自動選択（D3D12）30.62 秒。両方とも同じ方式の先行計測と全オブジェクトが一致した。[実装の CI](https://github.com/tsukushibito/sashiko/actions/runs/46601333327)
+同じ最終版の実行ファイルで初回を再比較した結果は、CPU 固定（20 並列）80.82 秒、GPU 自動選択（D3D12）30.62 秒。両方とも同じ方式の先行計測と全オブジェクトが一致した。
 
 <a id="bistro-gpu-batches"></a>
 
 #### 総サイズによる GPU バッチ圧縮
 
-Bistro Exterior（GI ベイク前）、Core i5-14600KF、RTX 3060、D3D12、20 画像ワーカーで、毎回シーン出力と変換キャッシュを空にして 203 件の画像を変換した。各条件を 3 回ずつ、実行順を入れ替えて測定した。表は各指標の中央値。シーン秒はプロセス起動から終了まで、画像秒はキャッシュ処理・GPU 初期化・全ワーカー完了を含む実経過時間。読み戻し待ちは GPU 送信後のホスト側待ち時間の合計、ピークメモリは Windows のプロセスワーキングセットである。[設定手順](../guides/examples.md#standard-daylight)・[実装の CI](https://github.com/tsukushibito/sashiko/actions/runs/46610180748)
+Bistro Exterior（GI ベイク前）、Core i5-14600KF、RTX 3060、D3D12、20 画像ワーカーで、毎回シーン出力と変換キャッシュを空にして 203 件の画像を変換した。各条件を 3 回ずつ、実行順を入れ替えて測定した。表は各指標の中央値。シーン秒はプロセス起動から終了まで、画像秒はキャッシュ処理・GPU 初期化・全ワーカー完了を含む実経過時間。読み戻し待ちは GPU 送信後のホスト側待ち時間の合計、ピークメモリは Windows のプロセスワーキングセットである。[設定手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
 
 | バッチ条件 | シーン秒 | 画像秒 | GPU 送信回数 | 読み戻し待ち（秒） | ピークメモリ（MiB） |
 |---|---:|---:|---:|---:|---:|
@@ -232,7 +238,7 @@ release 実行ファイル `3b7ef45e970468aded4db325774eee6a00f6ea496eecd859f71b
 
 #### Bistro のメッシュ・材質・配置にかかる時間
 
-Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッチ予算128 MiB。上記と同じ Bistro Exterior の glTF と昼光レシピを使い、release クッカーで GI ベイク前の `scene` を計測した。空のシーン出力と変換キャッシュで1回、同じ出力・キャッシュで直後に1回を1組とし、3組を順に実行した。OS のファイルキャッシュは保持した。表は各指標の中央値で、同一実行の合計値は計測 JSON に記録した。[計測手順](../guides/examples.md#standard-daylight)・[全6回の時間とハッシュ](assets/bistro-scene-cook.json)
+Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッチ予算128 MiB。上記と同じ Bistro Exterior の glTF と昼光レシピを使い、release クッカーで GI ベイク前の `scene` を計測した。空のシーン出力と変換キャッシュで1回、同じ出力・キャッシュで直後に1回を1組とし、3組を順に実行した。OS のファイルキャッシュは保持した。表は各指標の中央値で、同一実行の合計値は計測 JSON に記録した。[計測手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
 
 | 工程 | 初回（秒） | 直後の再クック（秒） |
 |---|---:|---:|
@@ -250,82 +256,13 @@ Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッ
 
 初回はメッシュ1,505件、材質5件、画像203件を変換した。各組の再クックはすべて再利用し、直列区間のファイル保存は0回。全6回のシーンマニフェストと各組の再クック後の1,717オブジェクトの内容が以前のGPU出力と一致した。
 
-## O3DE 26.10 の Sponza 材質
-
-比較プロジェクトの無名材質はインポート時に 2 個に集約されていた。glTF の材質名に連番を付けると 25 個の Atom 材質が生成される。元の 103 プリミティブ・262,267 三角形を材質別にまとめ、三角形の UV と出現回数がコンパイル後のメッシュと一致することを確認した。ベースカラーの画像と色係数、法線とパックテクスチャの参照先も照合した。
-
-照明を除いた入力比較では、テクスチャを使う 24 材質で粗さと金属度の両方に差が出た。glTF はそれぞれ G と B を使うが、Atom の StandardPBR は両方とも R を読む。3 材質では両面・アルファマスクの設定も一致しない。このフィクスチャで昼光・露出・GI の見た目の差を照明だけに帰属させることはできない。[材質別の検査値](assets/sponza-o3de-materials.json)・[照明を介さない入力比較](assets/sponza-o3de-neutral.png)
-
-再現には O3DE 26.10 の SDK、Python、NumPy、Pillow を使う。元の glTF と画像・バッファをプロジェクトの `Assets/Sponza` に置き、以下の順で実行する。画像は元テクスチャとコンパイル済み材質・シェーダー設定から計算した入力値で、空欄はパックテクスチャなしを表す。
-
-```sh
-python examples/renderer-scenes/pipeline/sponza/audit_o3de_materials.py prepare <project>
-# Asset Processor で SponzaNamedCheck.gltf の PC 用キャッシュを生成
-python examples/renderer-scenes/pipeline/sponza/audit_o3de_materials.py audit <project> <sdk> report.json neutral.png
-```
-
-## 装備の cook と配布物の再現性
-
-共有ストアの修復では、2 つの worktree が別々の世代を読んでいる間に、一方の画像をサイズを保って破損させた。読み込み側が検出し、`repair` は画像 1 件だけを再変換・再公開した。両方の読み手が元の画素を取得でき、再修復時の公開量は 0 バイトだった。[プロセス間の回帰テスト](../../tools/sashiko-asset-cook/tests/worktree_preview.rs)
-
-Ubuntu 24.04（WSL2）の隔離した tmpfs で、レシピロック待ちの修復プロセスを強制終了した場合と、空き容量を使い切って修復が ENOSPC で失敗した場合を検証した。選択ファイルの内容は一致し、読み手を開いたまま再試行して破損前のバイト列を復元できた。未知のストア形式では修復を拒否した。旧版と新版の cooker を別々の worktree で同時実行する試験では、新版による修復後も双方の GC による回収量は 0 バイトだった。
-
-**worktree での開発。** Windows のプロセス間テストでは、二つの worktree が同じ未生成の装備を要求したとき一方が変換結果を再利用した。共有 PNG の編集で変換した画像は 1 件で、別の worktree のゲームは元の色を維持した。読込中の世代がある間の回収見込みは 0 バイトだった。読み手を閉じると見込みと実回収量が一致し、未コミットの画像から再開できた。マージで画像と取込設定が競合した場合は旧世代を表示し、解決を Git に記録すると採用した側の世代と一致した。[worktree の統合テスト](../../tools/sashiko-asset-cook/tests/worktree_preview.rs)
-
-訓練場の実画面では、ビルド済みの release 実行ファイル、Windows 11、Core i5-14600KF、RTX 3060、Vulkan を使用した。A のゲームを開いたまま B を作成し、B の最初の提示フレームまでと、PNG 保存から変更世代を装着して提示したフレームまでを測る。初回の各 20 回で、装備 4 件の p95 は起動 2.666 秒・編集 0.445 秒、40 件では 3.731 秒・0.752 秒だった。起動は事前に設定した絶対上限 3.666 秒、編集は増加率から求めた上限 0.667 秒を超えた。全 40 回で Bistro の大型原本はポインタのまま、LFS 取得・成果物本体の追加書き込みは 0 バイト、起動時の変換は 0 件だった。[測定手順](https://github.com/tsukushibito/sashiko/blob/40b60449/tools/training_yard/worktree_preview.py)
-
-画像の保存時に該当スロットだけを更新する経路と、終了済みの読み手・worktree の管理記録を整理する処理を追加し、`6a11f9cb` の実行ファイルで再測定した。初回の上限を維持し、今回の基準測定から求めた絶対上限と増加率 1.5 倍も適用した。
-
-| 操作の p95（各 20 回） | 装備 4 件 | 装備 40 件 | 40 件の合格上限 |
-|---|---:|---:|---:|
-| 通常の worktree 作成から最初の操作可能フレーム | 2.631 秒 | 2.702 秒 | 3.631 秒 |
-| PNG 保存から変更した装備を表示するフレーム | 0.332 秒 | 0.329 秒 | 0.499 秒 |
-
-再試験の 40 回とも、Bistro 原本 415 個・計 1,777,679,823 バイトはポインタのままで、起動時の変換・本体書き込み・LFS 取得はゼロだった。PNG 編集後の変換は毎回画像 1 件・28 バイトだった。各規模で B の装備の表示が変わり、A の基準画像が維持されることも照合した。計測はゲームを事前にコンパイルした同一端末で行った。リリース配布経路は別途 `2146d53d` で Vulkan・D3D12 の開発時検証あり・出荷構成を実行し、画像・深度・ID の比較を含む全 26 コマンドが成功した。
-
-アセットの通常依存を `cargo tree -p sashiko-asset --no-default-features -e normal --depth 1` で確認した。直接依存は serde、serde_json、sha2 の 3 件。既定 feature なしの release テストと、Renderer 接続・metrics を有効にした配布形式と cooker のテストが通った。固定した RMESH001 入力の各属性と再エンコードしたバイトを照合した。未知版、空の primitive 列、SHA-256 不一致の各カタログについて、通常ロードの拒否、プレビューキャッシュのミス、保護中の GC が他のオブジェクトを保持することを確認した。
-
-訓練場の静的 glTF 装備 4 件を空のキャッシュから Rust で cook し、旧配布カタログの SHA-256 と一致すること、および参照する 9 オブジェクト（計 1,745 バイト）のサイズ・ハッシュを確認した。原本とキャッシュを取り除いた状態でも、保存済み ID からメッシュと画像を復元できた。原本と ID ファイルをサブディレクトリに移し、共通画像への相対 URI を更新しても、カタログのハッシュは一致した。
-
-共有 PNG の変更で再実行された変換は画像 1 件だった。不正な PNG、制作ディレクトリ外の参照、接線の accessor を同じバイト数の別の型に変えた入力を検出した。cook に失敗した後も直前の配布世代を開けた。比較用装備の全 6 コーナーで、既存の Bistro cook との位置・法線・接線・UV の成分差は最大 `5.96 × 10⁻⁸` だった。[配布の回帰テスト](../../tools/sashiko-asset-cook/tests/equipment_distribution.rs)・[Bistro の接線との比較](../../tools/sashiko-asset-cook/src/gltf.rs)・[材質の比較](../../tools/sashiko-asset-cook/tests/bistro_parity.rs)
-
-接線生成を C 参照実装から `bevy_mikktspace` 1.0.0 に移行した。移行判定では、描画順に展開した各コーナーの位置・法線・UV・接線の符号を一致させ、単位接線の XYZ に限り各成分の絶対誤差 `2 × 10⁻⁶` までを許容する。鏡映した UV の境界で同じ頂点が正負の符号を持つケースと、孤立した退化三角形の既定接線もテストした。Windows x86-64 の release で装備 4 件をクリーン cook した結果、異なるメッシュ 3 個すべてが旧配布物とバイト単位で一致した。同一ツールチェーンでの再現性と、配布物の読み込み時の SHA-256 検証には完全一致を使う。
-
-## 装備の配布カタログとプレイ中の読込負荷
-
-訓練場では、実行ファイルと `dist` を配置した状態で headless・window・host の再生を行った。Vulkan と D3D12 の検証あり・診断なし最適化構成で、受け入れ手順の 24 コマンドが成功し、各構成の 293 成果物が既存の比較基準を満たした。追加の実機テストでは、2 部位を一括で切り替え、片方の成果物が壊れた場合は旧装備の両部位を保持した。メッシュ・画像寸法とサンプラーが異なる装備への切替、登録枠が満杯の状態からの再試行、照明をロードした後も装備の予約が使えることを両 API で確認した。発光画像を同じ色の 1×1 から 2×1 に置き換えた配布物でも、Vulkan・D3D12 の標準ウィンドウとホスト所有のウィンドウで、描画と提示を継続してリプレイを完走した。
-
-Windows、RTX 3060、Rust 1.99.0。統合コミット `b03c6e42` で、訓練場の配布済み装備 ID 1 を、1,000 件／利用者 1 人、10,000 件／1 人、10,000 件／100 人の三条件で要求した。最後の条件では装備スロットを 100 個用意し、画面には従来どおり 2 人を描画する。両 API の全条件で、初回索引構築後の装備検索は 1 回、実ファイル読込は 3 回・524 バイト、メッシュ・材質登録は各 1 回、画像転送は 1 回・4 バイトだった。診断なし最適化での索引読込・検証時間は条件順に Vulkan 21.04／15.05／12.75 ms、D3D12 11.81／12.93／13.78 ms。各条件を 1 回実行し、OS のファイルキャッシュは通常動作に任せた。
-
-次表は 48×24 の headless 訓練場を描きながら、4 枚の画像を 64² の最低品質から 128² へ更新した結果。計測用の最低品質と目標品質を個別の配布形式の画像オブジェクトとして用意し、ワーカーが読み込んで検査した。各フレームで完了済みの画像を Canvas に描き、読み戻した色で採用時点を確認した。12 フレームのウォームアップ後、最低 0.5 秒・120 フレームを記録した。フレーム時間は更新処理の開始から描画・GPU 完了・読み戻しまでの CPU 壁時計時間で、更新が終わった後の描画も含む。負荷別のロード中の分布は JSON の `loading_frame_us` に残る。
-
-| API・条件 | フレーム数 | フレーム時間 p50／p95／p99／最大 (ms) | 要求から最低／目標品質まで (ms) | Rust ヒープピーク (MiB) | 未回収の画像転送ペイロードの最大 (KiB) |
-|---|---:|---|---|---:|---:|
-| Vulkan・更新なし | 5,426 | 0.085／0.118／0.150／1.412 | — | 32.88 | 0 |
-| Vulkan・4 枚同時 | 5,363 | 0.086／0.127／0.140／1.366 | 1.51／2.60 | 33.38 | 256 |
-| Vulkan・1 MiB/s | 5,577 | 0.085／0.104／0.141／1.313 | 64.23／315.85 | 33.01 | 64 |
-| Vulkan・旧版を 4 枚保持 | 5,494 | 0.086／0.111／0.157／1.405 | 1.37／2.17 | 33.39 | 256 |
-| D3D12・更新なし | 304 | 1.646／1.724／1.791／1.829 | — | 40.10 | 0 |
-| D3D12・4 枚同時 | 310 | 1.647／1.904／2.018／3.698 | 4.22／7.51 | 40.60 | 256 |
-| D3D12・1 MiB/s | 289 | 1.628／2.107／2.291／2.592 | 71.43／322.49 | 40.30 | 64 |
-| D3D12・旧版を 4 枚保持 | 301 | 1.616／2.012／2.257／2.312 | 4.76／8.81 | 40.61 | 256 |
-
-帯域制限はワーカーがファイルを 4 KiB ずつ読み、実時間で 1 MiB/s に調整した。4 枚同時と旧版保持は目標 mip を 1 フレームで計 256 KiB 提出する。全更新条件で 8 オブジェクト・327,872 バイトを読み込んだ。4 枚同時の GPU 登録資源の論理サイズは両 API とも最大 665,932 バイト、採用後は 338,252 バイトだった。旧版保持では採用後も 665,932 バイトで、旧画像を再描画できた。変化時に観測したデバイスの割り当ては Vulkan の VMA 全 allocation で 9,745,472 バイト、D3D12 の全 committed resource の要求サイズで 46,727,168 バイト。いずれも事前確保した資源を含む。upload arena の準備容量は Vulkan 4 MiB、D3D12 5 MiB。Vulkan の 4 枚同時の最大予約は 269,440 バイト。D3D12 の native arena 内の使用量は取得できないため、表には両 API で計数した転送ペイロードを載せた。Rust ヒープはワーカーを含むプロセス内の Rust 割り当てを追跡した。診断なしの更新なしフレームで heap の確保・再確保・解放、Renderer 発行の native 作成・破棄はそれぞれ 0 件だった。
-
-再現には新規出力ディレクトリを指定する。API 引数は `vulkan` または `d3d12`。開発時検証も有効にした最適化構成では、両 API で同じ読み戻しを検査し、teardown 後の警告・エラー 0 を確認した。
-
-```powershell
-cargo run --locked --release -p sashiko-asset-cook -- cook tools/sashiko-asset-cook/tests/equipment/source .tools/asset-perf-dist --cache .tools/asset-perf-cache
-cargo run --locked --release -p training-yard --example asset_pipeline_perf --features vulkan,d3d12,memory-profiling -- vulkan .tools/asset-perf-dist 00000000000000000000000000000001 .tools/asset-perf-vulkan
-```
-
 <a id="asset-preparation"></a>
 
 ## アセットの準備・公開と静的照明の配布
 
 Windows の GeForce RTX 3060 で Vulkan と D3D12 を使用した。装備差し替えと画像の部分 mip 更新は開発時検証あり・診断なしの最適化構成の双方で確認した。退役枠が満杯のときは旧装備の描画を維持し、空きができてから候補を採用できた。旧画像を保持したまま新しい常駐 mip 範囲へ切り替えた。
 
-複数の装備候補が同じ資源を要求した場合、後続候補も元の転送の完了を確認してから採用された。2 回目の投入が容量不足で失敗し、候補をキャンセルしても、受理済みの転送を回収できた。訓練場の headless・window・host を使う受け入れ手順は両 API の検証あり・診断なしで 24 コマンドを実行し、各構成の 293 成果物が基準と一致した。
+複数の装備候補が同じ資源を要求した場合、後続候補も元の転送の完了を確認してから採用された。2 回目の投入が容量不足で失敗し、候補をキャンセルしても、受理済みの転送を回収できた。
 
 標準 glTF サンプラーの 108 通りを CPU で検査した。両 API の実機読み戻しでは min・mag・mip と U/V のアドレス指定を変えた 7 ケースが一致した。両 API の compute・raster・standard・custom-raster の最適化構成で、準備後の定常フレームにおけるアロケータの確保・再確保・解放と Renderer によるネイティブ資源の生成・破棄は 0 件だった。
 
@@ -355,4 +292,4 @@ Vulkan・D3D12 の最適化ビルドで開発検証を有効・無効にして�
 ベイク入出力を確認するスモーク試験で、ライトマップの収束品質は計測していない。上記の実シーン描画における
 ネイティブ検証の警告・エラーは 0 件。Bistro の 12 mip の材質について、標準描画の Vulkan・D3D12 と
 手動 Graph の Vulkan で、描画中の差し替え・全 mip のサンプル検査・元の BC 画像への復元を各 4 回確認した。
-[形式設定と再クックの手順](../guides/development.md#実行用データのcook)
+[形式設定と再クックの手順](../../examples/renderer-scenes/docs/bistro.md#実行用データのcook)

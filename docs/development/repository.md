@@ -1,0 +1,150 @@
+# クレートの責務とビルド環境
+
+<a id="crate-boundaries"></a>
+## クレートとモジュールの分け方
+
+新しいコードを置くときは、どのデータを作り、どこまでその整合性と寿命を保証するかで判断する。
+次の表は現在の責務を探すための目安である。依存先やフォルダー名の固定リストとしては使わない。
+表ではクレート名の `sashiko-` を省いている。
+
+| 主な責務 | 置き場所と境界 |
+|---|---|
+| 基盤 | `math`、`jobs`、`heap` が座標、ジョブ実行、メモリ計測を提供する。利用するゲームの都合や描画方式は呼び出し側が決める。 |
+| 個別機能 | `input`、`audio`、`physics`、`vegetation`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
+| アニメーション | `animation` は骨格と姿勢の評価、`animation-character` はキャラクター制御、`animation-motion-matching` は任意の動作検索を担当する。 |
+| 描画品質の検査 | `inspect` がゲームとの通信、`qa` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](../guides/visual-qa.md) |
+| ワールド編集 | `world-review` はレビュー・履歴・公開と調査データを扱う。`tools/sashiko-world-review` が CLI とウィンドウを実装し、プロジェクトが操作対象を渡す。 |
+| アセットと描画 | `asset` は保存形式、読込と転送、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
+| 照明 | `lighting` が光輸送計算と照明データを扱い、`lightmap-bake` がライトマップ生成を組み立てる。 |
+| 統合と観測 | `sashiko` はゲーム向けの入口と複数機能の連携を担当する。`inspect` は外部操作と観測の契約を持つ。起動オプション、素材の選択、バックエンドの選択は使うアプリに置く。 |
+
+`crates/` の通常依存・ビルド依存は外部パッケージと `crates/`・`compat/` 内で完結させる。
+`tools/`、`examples/`、`verification/`、`xtask/` をビルド時の入力にしない。
+共通テスト用のヘルパーは `dev-dependencies` に限定する。
+描画用の配布資源には `sashiko-renderer` の `standard-shaders/` と `canvas-shaders/`、
+日本語フォントには `sashiko-ui/fonts/` のフォントとライセンスを使う。
+
+### 変更時の判断
+
+- 一つの階層では同じ基準で分ける。例えば機能ごとに分けた後で生成、保存、GPU 連携のように責務を分ける。
+  短い実装は一つのファイルでよい。親は `foo.rs`、子は `foo/bar.rs` に置く。
+  テストを含めて `mod.rs` は使わず、[ワークスペース](../../Cargo.toml)の `clippy::mod_module_files` を `deny` に保つ。
+- 実装と一緒に変わる型はその実装に置く。上位の設定一式を下位に渡したくなったら、
+  下位が本当に読む入力と返す結果を特定する。複数の利用者が必要とする最小限の契約だけを共有する。
+  単独で済む計算をゲーム用の統合層へ持ち込まない。
+- 公開 API に外部ライブラリの型を出すと、その型と更新時期が利用者の契約になる。
+  呼び出し側が扱う必要のない詳細は実装側で変換する。ワークスペース全体の Cargo 置換は
+  [`compat/`](../../compat/) にまとめ、[ルート設定](../../Cargo.toml)に理由と外せる条件を書く。
+- 同じ選択や判定を複数箇所で直すときは、作成側と利用側で共用できる判断を探す。
+  検証済みの内容は変更境界まで引き継ぐ。入力の信頼性が変わる場合や実行時にしか判明しない容量、
+  同期、失敗は[検証方針](validation-policy.md)に沿って扱う。
+- 層の分け方が合わなくなったら、変更理由と新しい境界を該当の設計に反映する。
+  レビューでは必要な構成で `cargo tree --locked -e normal -p <対象>` や
+  `cargo tree --locked -e features -i <依存先>` を使い、意図しない機能の有効化や
+  試験用依存の混入がないかを確認する。ファイルの移動時は利用側、文書リンク、生成ツール、
+  CI の対象選定も合わせて確認する。
+
+## 必要なツール
+
+| 用途 | 必要なもの |
+|---|---|
+| 通常のCPUライブラリビルド | Git、rustup、Rust 1.99.0（edition 2024）、対象OSのリンカー |
+| テスト・benchmark・全target確認 | 上記に加えてCコンパイラー。Criterionの依存allocaがC helperをビルドする |
+| Vulkan featureのビルド | C++コンパイラー。vk-memが同梱VMAのC++をビルドする |
+| 実Vulkan試験 | Vulkan 1.3対応ドライバー／ローダー、Validation Layer、debug_utils、layer_settings |
+| M4のD3D12準備試験 | Windows x64、D3D12対応実GPU、Windows Graphics ToolsのDebug Layer／GBV、Vulkan比較環境 |
+| 実行環境・シェーダーの調査 | Vulkan SDK 1.4.341.1のvulkaninfo、glslc、spirv-val |
+| 依存・GPU内容の調査 | cargo-deny 0.20.2、RenderDoc 1.47。[ツールガイド](tooling.md)を参照 |
+| WindowsのCPUサンプリング・待機分析 | Python 3.11以降、WPR/WPA exporter/xperf、行解決用LLVM、収集時の管理者権限。[CPUプロファイル手順](diagnostics.md#cpu-profiling)を参照 |
+| 非管理者でのCPU zone調査 | optional `tracy` featureのビルド用C++コンパイラー、対応するTracy 0.14.1 portable tools、Python 3.11以降。[Tracy手順](diagnostics.md#tracy-profiling)を参照 |
+| 課題管理 | Beads v1.3.4。[導入・同期手順](../../.beads/README.md)を参照 |
+| Bistro素材・比較画像の共有 | Git LFS。[素材一覧とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)を参照 |
+| Bistroのruntime cook | Python/NumPy/Pillow、Clang。固定MikkTSpaceのoffline helperをビルドする。Rustの通常ビルド・描画にはClang不要 |
+
+[rust-toolchain.toml](../../rust-toolchain.toml)がRust・rustfmt・clippyを固定します。
+初回のrustupやCargoによる取得にはネットワーク接続が必要です。
+[Cargo.lock](../../Cargo.lock)も管理し、通常の確認では`--locked`を使います。
+通常のCPUライブラリビルドは開発用依存を使わず、GPU・native依存を持ちません。
+テストやbenchmarkのビルド条件はそれと区別します。
+
+### Windows
+
+rustupの`x86_64-pc-windows-msvc`を使います。
+Visual Studio 2022またはBuild Tools 2022の「C++によるデスクトップ開発」から、
+MSVC x64/x86ビルドツールとWindows SDKを用意してください。
+この構成で、CriterionのC helperとVMAのC++をビルドできます。
+MSVCが検出されない場合はDeveloper PowerShell for VS 2022で実行します。
+
+実Vulkan試験とシェーダー開発ではVulkan SDK **1.4.341.1**を使います。
+複数SDKがある環境では、固定版のパスを明示してください。
+
+```powershell
+& C:/VulkanSDK/1.4.341.1/Bin/vulkaninfoSDK.exe --summary
+& C:/VulkanSDK/1.4.341.1/Bin/glslc.exe --version
+```
+
+### Linux
+
+Ubuntu 24.04でrustupとネイティブビルドツールを用意します。
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential
+rustup show active-toolchain
+```
+
+CPU側のテスト・benchmarkにはgcc、Vulkan featureにはg++も必要です。
+CIのLinux確認ジョブではgccを明示的に用意し、Vulkanジョブではg++も追加します。
+Windowsジョブはrunner付属のMSVCを使います。
+ビルド確認とLinux実GPUでの確認は別の結果として扱います。
+
+<a id="rust-checks"></a>
+
+## ビルド・品質確認
+
+エンジンを変更したときは、リポジトリのルートから `cargo xtask list` で保守コマンドを確認します。
+`cargo xtask doctor --json` は PATH から呼び出せるツールと用途を表示します。
+[実装](../../xtask/src/main.rs) がローカルと CI で共用する検査を選び、[ci/](../../ci/) は CI の構成選択とキャッシュ再利用を扱います。
+
+| 目的 | 操作 |
+|---|---|
+| CPU 構成で形式、依存、シェーダー一覧、全ターゲットの型を確認 | `cargo xtask check` |
+| 個別の試験とベンチマーク | `cargo xtask test -p sashiko-math`、`cargo xtask bench -p sashiko-renderer-core --bench <名前>` |
+| CI 選定と保守スクリプトの試験 | `cargo xtask check ci` |
+| バイナリと承認済みのハッシュを照合 | `cargo xtask shaders verify` |
+| Windows の生成コードを照合 | `cargo xtask bindings verify` |
+| [文書](html-docs.md)の生成・リンク検査・ブラウザ確認 | `cargo xtask docs check` の後に `cargo xtask docs browser` |
+| 課題の出力先を確認 | `cargo xtask task outputs sashiko-xxxxx` |
+
+`cargo xtask verify --help` で実機検証の入口を確認できます。CPU の検査に続いて、変更範囲に対応した実機試験を選んでください。
+
+Vulkanの同期・寿命・資源更新・機能導入のレビューには
+[ベストプラクティス](vulkan-best-practices.md)を参照します。
+仕様要件、対象GPUで測る最適化候補、現行実装の契約を区別しています。
+
+単一クレート内の修正は対象を `-p` で選べます。例えば数学クレートでは次を使います。
+
+```sh
+cargo xtask test -p sashiko-math
+cargo clippy --locked -p sashiko-math --all-targets -- -D warnings
+```
+
+ワークスペース全体を確認する場合の例を以下に示します。
+
+CPU経路の確認にはVulkan SDK、ローダー、GPU、ウィンドウシステムは不要です。
+テスト・全target確認には前述のCコンパイラーが必要です。
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+cargo xtask test --workspace --no-default-features
+```
+
+Vulkan実装もビルド対象へ含めます。
+ashは実行時ロードするため、ビルドにVulkan SDKやリンクライブラリは不要です。
+以下の通常テストはVulkanローダーを読み込まず、Instanceも作成しません。
+
+```sh
+cargo clippy --locked --workspace --all-targets --no-default-features --features vulkan -- -D warnings
+cargo xtask test --workspace --no-default-features --features vulkan
+```

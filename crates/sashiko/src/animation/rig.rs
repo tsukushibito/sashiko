@@ -1,6 +1,6 @@
 //! Convert cooked skin matrices into skeleton poses at the asset boundary.
 mod palette_batch;
-use super::{AnimatedModel, AnimationClip, Clip, Transform};
+use super::{AnimatedModel, AnimationClip, Transform};
 use glam::{DMat4, Mat4};
 pub use palette_batch::{PaletteBatch, PaletteRequest};
 use sashiko_animation::{
@@ -98,37 +98,25 @@ impl AnimatedModel {
             .ok_or_else(|| format!("unknown clip {name}"))?;
         self.model
             .skeleton
-            .as_ref()
-            .ok_or("a skeleton is required for local pose evaluation")?
             .clip(source, self.timelines[name].clone())
     }
 
     /// Resolve once for all display phases that use this clip.
     pub fn prepare_animation(&self, name: &str) -> PipelineResult<PreparedAnimation> {
-        let source = self
-            .clip(name)
-            .ok_or_else(|| format!("unknown clip {name}"))?;
-        let data = if let Some(rig) = &self.model.skeleton {
-            PreparedData::Rigged(Box::new(Rigged {
-                clip: rig.clip(source, self.timelines[name].clone())?,
-                output: PaletteWorkspace {
-                    workspace: PoseWorkspace::all(&rig.skeleton),
-                    inverse_bind: rig.inverse_bind.clone(),
-                    palette: vec![Transform::IDENTITY; source.joints],
-                },
-            }))
-        } else {
-            PreparedData::Legacy {
-                descriptor: source.clip,
-                joints: source.joints,
-                poses: source.poses.to_vec(),
-            }
-        };
-        Ok(PreparedAnimation(data))
+        let rig = &self.model.skeleton;
+        Ok(PreparedAnimation {
+            clip: self.prepare_pose_clip(name)?,
+            output: PaletteWorkspace {
+                workspace: PoseWorkspace::all(&rig.skeleton),
+                inverse_bind: rig.inverse_bind.clone(),
+                palette: vec![Transform::IDENTITY; self.model.joints],
+            },
+        })
     }
 }
 
-struct Rigged {
+/// Interpolated skeletal clip and a reusable output palette.
+pub struct PreparedAnimation {
     clip: PoseClip,
     output: PaletteWorkspace,
 }
@@ -138,42 +126,15 @@ pub struct PaletteWorkspace {
     inverse_bind: Arc<[Mat4]>,
     palette: Vec<Transform>,
 }
-enum PreparedData<R> {
-    Rigged(Box<R>),
-    Legacy {
-        descriptor: Clip,
-        joints: usize,
-        poses: Vec<Transform>,
-    },
-}
-pub struct PreparedAnimation(PreparedData<Rigged>);
-
 impl PreparedAnimation {
     /// Borrow the immutable clip and its independent mesh output for stateful playback.
-    pub fn rigged(&mut self) -> Option<(&PoseClip, &mut PaletteWorkspace)> {
-        match &mut self.0 {
-            PreparedData::Rigged(rig) => Some((&rig.clip, &mut rig.output)),
-            PreparedData::Legacy { .. } => None,
-        }
+    pub fn rigged(&mut self) -> (&PoseClip, &mut PaletteWorkspace) {
+        (&self.clip, &mut self.output)
     }
     pub fn sample(&mut self, tick: u64, rate: NonZeroU32) -> PipelineResult<&[Transform]> {
-        match &mut self.0 {
-            PreparedData::Legacy {
-                descriptor,
-                joints,
-                poses,
-            } => Ok(AnimationClip {
-                clip: *descriptor,
-                joints: *joints,
-                poses,
-            }
-            .sample(tick, rate)),
-            PreparedData::Rigged(rig) => {
-                rig.clip
-                    .evaluate_at(tick, rate, &mut rig.output.workspace)?;
-                rig.output.palette()
-            }
-        }
+        self.clip
+            .evaluate_at(tick, rate, &mut self.output.workspace)?;
+        self.output.palette()
     }
 }
 impl PaletteWorkspace {
@@ -201,8 +162,7 @@ fn write_palette(
 }
 
 /// Four display times of one clip, with independently writable mesh palettes.
-pub struct PhaseAnimation(PreparedData<FourPhases>);
-struct FourPhases {
+pub struct PhaseAnimation {
     clip: PoseClip,
     batch: PoseBatch,
     inverse: Arc<[Mat4]>,
@@ -210,26 +170,14 @@ struct FourPhases {
 }
 impl PreparedAnimation {
     pub fn into_four_phases(self) -> PhaseAnimation {
-        let data = match self.0 {
-            PreparedData::Legacy {
-                descriptor,
-                joints,
-                poses,
-            } => PreparedData::Legacy {
-                descriptor,
-                joints,
-                poses,
-            },
-            PreparedData::Rigged(rig) => PreparedData::Rigged(Box::new(FourPhases {
-                batch: PoseBatch::new(&rig.output.workspace, 4),
-                palettes: std::array::from_fn(|_| {
-                    vec![Transform::IDENTITY; rig.clip.skeleton().joint_count()]
-                }),
-                inverse: rig.output.inverse_bind,
-                clip: rig.clip,
-            })),
-        };
-        PhaseAnimation(data)
+        PhaseAnimation {
+            batch: PoseBatch::new(&self.output.workspace, 4),
+            palettes: std::array::from_fn(|_| {
+                vec![Transform::IDENTITY; self.clip.skeleton().joint_count()]
+            }),
+            inverse: self.output.inverse_bind,
+            clip: self.clip,
+        }
     }
 }
 impl PhaseAnimation {
@@ -238,33 +186,15 @@ impl PhaseAnimation {
         ticks: [u64; 4],
         rate: NonZeroU32,
     ) -> PipelineResult<[&[Transform]; 4]> {
-        match &mut self.0 {
-            PreparedData::Legacy {
-                descriptor,
-                joints,
-                poses,
-            } => {
-                let clip = AnimationClip {
-                    clip: *descriptor,
-                    joints: *joints,
-                    poses,
-                };
-                Ok(ticks.map(|tick| clip.sample(tick, rate)))
-            }
-            PreparedData::Rigged(rig) => {
-                let FourPhases {
-                    clip,
-                    batch,
-                    inverse,
-                    palettes,
-                } = &mut **rig;
-                let requests = ticks.map(|t| clip.sample_at(t, rate));
-                for (out, pose) in palettes.iter_mut().zip(batch.evaluate(&requests)?) {
-                    write_palette(pose, inverse, out)?;
-                }
-                Ok(palettes.each_ref().map(Vec::as_slice))
-            }
+        let requests = ticks.map(|t| self.clip.sample_at(t, rate));
+        for (out, pose) in self
+            .palettes
+            .iter_mut()
+            .zip(self.batch.evaluate(&requests)?)
+        {
+            write_palette(pose, &self.inverse, out)?;
         }
+        Ok(self.palettes.each_ref().map(Vec::as_slice))
     }
 }
 

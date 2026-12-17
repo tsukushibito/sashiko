@@ -339,16 +339,6 @@ fn same_directions_visibility_radiance_and_integration() -> Result<()> {
 #[test]
 #[ignore = "requires Vulkan compute and Core/SyncVal"]
 fn regional_classification_rechecks_moving_fields_and_return_to_identity() -> Result<()> {
-    regional_classification(true)
-}
-
-#[test]
-#[ignore = "requires Vulkan compute and Core/SyncVal"]
-fn staggered_sdf_revisits_idle_probes_and_wakes_on_sky_change() -> Result<()> {
-    regional_classification(false)
-}
-
-fn regional_classification(reference: bool) -> Result<()> {
     // A stationary sheet and a closer shutter. The sheet also moves away
     // and returns. Keep the volume and all history live between frames.
     let sheet = quad(Vec3::Y * 0.85, Vec3::X * 2., Vec3::Z * 2.);
@@ -365,10 +355,7 @@ fn regional_classification(reference: bool) -> Result<()> {
         &materials,
     )?;
     let grid = DdgiVolume::new([-0.5; 3], [0.5; 3], [2; 3])?.with_max_ray_distance(6.)?;
-    let mut tracking = DdgiTracking::new(grid, 8, None, true)?.with_regional_history();
-    if reference {
-        tracking = tracking.with_sdf_reference_schedule();
-    }
+    let tracking = DdgiTracking::new(grid, 8, None, true)?.with_regional_history();
     let placement = DdgiPlacement::tracked(tracking, &[sheet, shutter].concat())?;
     let mut gi = PreparedDdgi::new_sdf(&world, &placement, 1)?;
     let mut rt = VulkanRuntime::new_with_validation(Default::default(), ValidationMode::Required)?;
@@ -401,26 +388,22 @@ fn regional_classification(reference: bool) -> Result<()> {
     let mut last = [0usize; 8];
     let mut skipped = false;
     let mut lighting_only = false;
-    const SWITCH: usize = 160;
-    for (frame, offsets) in [
+    // Hold each pose through a complete classification period. A skipped
+    // lane still contains the rays of an unrelated previous observation.
+    const HOLD: usize = 16;
+    const POSES: [[Option<f32>; 2]; 7] = [
         [Some(0.), None],
-        [Some(0.), None],
-        [Some(0.), Some(0.)],
         [Some(0.), Some(0.)],
         [Some(0.), Some(1.25)],
         [Some(0.), None],
         [Some(2.), None],
         [None, Some(0.)],
         [Some(0.), None],
-        [Some(0.), Some(0.)],
-    ]
-    .into_iter()
-    .chain(std::iter::repeat_n(
-        [Some(0.), None],
-        if reference { 0 } else { SWITCH + 8 - 10 },
-    ))
-    .enumerate()
-    {
+    ];
+    const SWITCH: usize = POSES.len() * HOLD + 160;
+    let mut classified = [false; 8];
+    for frame in 0..SWITCH + 8 {
+        let offsets = POSES[(frame / HOLD).min(POSES.len() - 1)];
         let mut g = pool.begin()?;
         let ids = buffers
             .iter()
@@ -507,29 +490,33 @@ fn regional_classification(reference: bool) -> Result<()> {
             // contain unrelated scratch data from an earlier frame.
             let schedule = 16 + p * 1000 + 996;
             let count = word(&records, schedule);
-            if !reference {
-                if frame == SWITCH {
-                    assert!(word(&records, schedule + 1) >= 0.17);
-                }
-                if count == -1. {
-                    assert!(frame > 0 && frame - last[p] < 16);
-                    skipped |= frame >= 128;
-                    continue;
-                }
-                last[p] = frame;
-                assert_eq!(word(&records, schedule + 2).to_bits(), frame as u32);
-                assert!(count == 0. || count.abs() == 56.);
-                if count < 0. {
-                    lighting_only |= frame >= SWITCH;
-                    continue;
-                }
+            if frame == SWITCH {
+                assert!(word(&records, schedule + 1) >= 0.17);
             }
+            if count == -1. {
+                assert!(frame > 0 && frame - last[p] < 16);
+                skipped |= frame >= 128;
+                continue;
+            }
+            last[p] = frame;
+            assert_eq!(word(&records, schedule + 2).to_bits(), frame as u32);
+            assert!(count == 0. || count.abs() == 56.);
+            if count < 0. {
+                lighting_only |= frame >= SWITCH;
+                continue;
+            }
+            classified[p] = true;
             compare_cpu(&batch[..32 * 32], &history, &triangles, p);
         }
+        if (frame + 1).is_multiple_of(HOLD) && frame < POSES.len() * HOLD {
+            assert!(
+                classified.iter().all(|&v| v),
+                "frame {frame}: {classified:?}"
+            );
+            classified.fill(false);
+        }
     }
-    if !reference {
-        assert!(skipped && lighting_only);
-    }
+    assert!(skipped && lighting_only);
     drop((pool, buffers, gi, rt));
     let report = monitor.report();
     assert!(

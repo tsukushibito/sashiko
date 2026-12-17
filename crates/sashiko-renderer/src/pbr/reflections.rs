@@ -90,76 +90,40 @@ impl ReflectionProbes {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, GraphError> {
         let invalid = || GraphError::invalid_input("invalid reflection asset");
         let (magic, data) = bytes.split_at_checked(8).ok_or_else(invalid)?;
-        if magic == b"RSPROB02" {
-            let (header, data) = data.split_at_checked(4).ok_or_else(invalid)?;
-            let format = match header[0] {
-                0 => sashiko_renderer_core::ImageFormat::Rgba32Float,
-                1 => sashiko_renderer_core::ImageFormat::Bc6hRgbUfloat,
-                _ => return Err(invalid()),
-            };
-            let count = header[2] as usize;
-            if header[3] != 0
-                || !(1..=Self::MAX_COUNT).contains(&count)
-                || !(1..=2).contains(&header[1])
-            {
-                return Err(invalid());
-            }
-            let (records, pixels) = data.split_at_checked(count * 48).ok_or_else(invalid)?;
-            let expected = format.packed_byte_len(
-                Self::WIDTH as u32,
-                (count * header[1] as usize * Self::SCENARIO_ROWS) as u32,
-            );
-            if expected != Some(pixels.len() as u64) {
-                return Err(invalid());
-            }
-            return Self::new(
-                records
-                    .as_chunks::<48>()
-                    .0
-                    .iter()
-                    .map(decode_record)
-                    .collect(),
-                header[1] as usize,
-                format,
-                pixels.to_vec(),
-            );
+        if magic != b"RSPROB02" {
+            return Err(invalid());
         }
-        let scenarios = match magic {
-            b"RSPRST01" => 1,
-            b"RSPROB01" => 2,
+        let (header, data) = data.split_at_checked(4).ok_or_else(invalid)?;
+        let format = match header[0] {
+            0 => sashiko_renderer_core::ImageFormat::Rgba32Float,
+            1 => sashiko_renderer_core::ImageFormat::Bc6hRgbUfloat,
             _ => return Err(invalid()),
         };
-        let row = Self::WIDTH * 16;
-        let stride = row * (1 + 127 * scenarios);
-        if !data.len().is_multiple_of(stride)
-            || !(1..=Self::MAX_COUNT).contains(&(data.len() / stride))
+        let count = header[2] as usize;
+        if header[3] != 0
+            || !(1..=Self::MAX_COUNT).contains(&count)
+            || !(1..=2).contains(&header[1])
         {
             return Err(invalid());
         }
-        let mut probes = Vec::new();
-        let mut pixels = Vec::new();
-        for old in data.chunks_exact(stride) {
-            probes.push(decode_record(
-                old.first_chunk().expect("validated record stride"),
-            ));
-            let mut rows = &old[row..];
-            for _ in 0..scenarios {
-                for level in 0..Self::LEVELS {
-                    let height = Self::HEIGHT >> level;
-                    let (plane, rest) = rows.split_at(row * height);
-                    rows = rest;
-                    pixels.extend_from_slice(plane);
-                    for _ in height..height.next_multiple_of(4) {
-                        pixels.extend_from_slice(&plane[plane.len() - row..]);
-                    }
-                }
-            }
+        let (records, pixels) = data.split_at_checked(count * 48).ok_or_else(invalid)?;
+        let expected = format.packed_byte_len(
+            Self::WIDTH as u32,
+            (count * header[1] as usize * Self::SCENARIO_ROWS) as u32,
+        );
+        if expected != Some(pixels.len() as u64) {
+            return Err(invalid());
         }
         Self::new(
-            probes,
-            scenarios,
-            sashiko_renderer_core::ImageFormat::Rgba32Float,
-            pixels,
+            records
+                .as_chunks::<48>()
+                .0
+                .iter()
+                .map(decode_record)
+                .collect(),
+            header[1] as usize,
+            format,
+            pixels.to_vec(),
         )
     }
     pub fn write(&self, mut writer: impl std::io::Write) -> std::io::Result<()> {
@@ -378,36 +342,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_levels_are_repacked_without_crossing_block_boundaries() {
+    fn atlas_round_trip_checks_format_and_length() {
         let desc = ReflectionProbeDesc {
             position: [-2.; 3],
             min: [-4.; 3],
             max: [1.; 3],
             blend_distance: 0.5,
         };
-        let row = ReflectionProbes::WIDTH * 16;
-        for (magic, scenarios) in [(b"RSPRST01", 1), (b"RSPROB01", 2)] {
-            let mut file = magic.to_vec();
-            file.extend(encode_record(&desc));
-            file.resize(8 + row, 0);
-            for scenario in 0..scenarios {
-                for level in 0..7 {
-                    let value = ((scenario * 7 + level + 1) as f32).to_le_bytes();
-                    file.extend(value.repeat(row * (64 >> level) / 4));
-                }
-            }
-            let probes = ReflectionProbes::from_bytes(&file).unwrap();
-            assert_eq!(probes.probes(), &[desc]);
-            for (index, plane) in probes.pixels().chunks_exact(row * 132).enumerate() {
-                assert_eq!(
-                    plane[124 * row..128 * row],
-                    ((index * 7 + 6) as f32).to_le_bytes().repeat(row)
-                );
-                assert_eq!(
-                    plane[128 * row..],
-                    ((index * 7 + 7) as f32).to_le_bytes().repeat(row)
-                );
-            }
+        for scenarios in 1..=2 {
+            let pixels = vec![0; ReflectionProbes::RAW_CAPTURE_BYTES * scenarios];
+            let probes = ReflectionProbes::new(
+                vec![desc],
+                scenarios,
+                sashiko_renderer_core::ImageFormat::Rgba32Float,
+                pixels,
+            )
+            .unwrap();
+            let mut file = vec![];
+            probes.write(&mut file).unwrap();
+            let decoded = ReflectionProbes::from_bytes(&file).unwrap();
+            assert_eq!(decoded.probes(), &[desc]);
+            assert_eq!(decoded.pixels(), probes.pixels());
+            assert!(ReflectionProbes::from_bytes(&file[1..]).is_err());
+            file[7] = 0;
+            assert!(ReflectionProbes::from_bytes(&file).is_err());
         }
     }
 

@@ -128,8 +128,6 @@ class IblTests(unittest.TestCase):
         reference = .6 + (2/3)*normals*np.array([.3,.2,.1])
         np.testing.assert_allclose(actual,reference,rtol=0,atol=1/64)
         self.assertGreater(actual[0,0]-actual[1,0],.39)
-        legacy = np.array([runtime_specular(source,normal,1.,xi,max_lod=10) for normal in normals])
-        self.assertGreater(np.max(np.abs(legacy-reference)),.39)
 
     def test_rgbe_writer_and_godot_quarter_turn_keep_source_linear(self):
         source = np.maximum(ibl.directions(32, 16), 0.) * 3.

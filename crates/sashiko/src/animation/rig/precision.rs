@@ -56,7 +56,7 @@ fn compare_every_joint_origin_palette_and_representative_vertex_to_f64() -> Pipe
     let rate = 60.try_into()?;
     for name in catalog.names() {
         let model = catalog.load(catalog.id(name).unwrap())?;
-        let rig = model.model.skeleton.as_ref().unwrap();
+        let rig = &model.model.skeleton;
         let mut max_origin = 0f64;
         let mut max_vertex = 0f64;
         let mut max_matrix = 0f64;
@@ -64,8 +64,8 @@ fn compare_every_joint_origin_palette_and_representative_vertex_to_f64() -> Pipe
             let next = if key == "walk" { "jog" } else { "walk" };
             let mut start = model.prepare_animation(key)?;
             let mut end = model.prepare_animation(next)?;
-            let (from, out) = start.rigged().unwrap();
-            let (to, _) = end.rigged().unwrap();
+            let (from, out) = start.rigged();
+            let (to, _) = end.rigged();
             let raw = model.clip(key).unwrap();
             let next_raw = model.clip(next).unwrap();
             let mut batch = PoseBatch::new(&out.workspace, 4);

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from package_files import source_primitives
 from solar import prepare as prepare_solar_lighting
 
 
@@ -26,15 +27,11 @@ def main():
     gltf = json.loads((args.directory / "gltf/section.gltf").read_bytes())
     # The scene cooker assigns one primitive ID to each first-seen mesh/slot pair.
     # Classify receivers by authored material across the whole exported section.
-    slots = {}
-    for node in gltf["nodes"]:
-        mesh = node["mesh"]
-        for slot, primitive in enumerate(gltf["meshes"][mesh]["primitives"]):
-            slots.setdefault((mesh, slot), gltf["materials"][primitive["material"]]["name"])
+    materials = [gltf["materials"][p["material"]]["name"] for _, p in source_primitives(gltf)]
     ground = {"landscape_main", "landscape_background", "damp_sand"}
     static = ("namaqualand_boulder", "namaqualand_rock", "namaqualand_cliff", "namaqualand_stone")
     recipe["lighting_bake"] = {
-        "probe_primitives": [i for i, name in enumerate(slots.values())
+        "probe_primitives": [i for i, name in enumerate(materials)
                              if name not in ground and name != "cliff_side" and not name.startswith(static)],
         **recipe.get("lighting_bake", {}),
     }

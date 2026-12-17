@@ -2,9 +2,9 @@
 
 Sashiko（刺し子）は、AI エージェントと人がゲームを共同開発するための Rust 製ゲームエンジンを目指しています。シーンやアセットを編集し、その結果を再現可能な実行・検証で確かめられることを設計の軸にします。
 
-Bistro・Sponza・Namaqualand の起動方法は[シーンビューワーのガイド](docs/guides/examples.md)を参照してください。
+[はじめての実行](docs/guides/getting-started.md)では、小さなゲームで起動と状態の検査を試せます。Bistro・Sponza・Namaqualand の起動方法は[シーンビューアーのガイド](examples/renderer-scenes/docs/viewer.md)を参照してください。
 
-短編アクション **[残響の谷](docs/guides/examples.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
+短編アクション **[残響の谷](examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
 
 ## プロジェクトを見つける
 
@@ -15,7 +15,7 @@ cargo sashiko --project examples/echoes-of-the-valley profile list --json
 cargo xtask list
 ```
 
-[ゲーム制作の入口](docs/guides/projects.md)は `cargo sashiko` です。プロジェクト内なら `--project` を省略できます。エンジンの検査や生成には [`cargo xtask`](docs/guides/development.md#repository-tasks) を使います。配布版の作り方と初版の対象範囲は [Sashiko SDK の設計](docs/design/sdk.md)を参照してください。
+[ゲーム制作の入口](docs/guides/projects.md)は `cargo sashiko` です。プロジェクト内なら `--project` を省略できます。エンジンの検査や生成には [`cargo xtask`](docs/development/tooling.md#repository-tasks) を使います。配布版の作り方と初版の対象範囲は [Sashiko SDK の設計](docs/design/sdk.md)を参照してください。
 
 ## ワークスペースの構成
 
@@ -31,21 +31,19 @@ cargo xtask list
 
 ## ゲームを作る
 
-三人称の移動・アニメーション・区画読み込みを組み合わせた[オープンワールドの往復例](docs/design/open-world-action.md)を、GPU なしで実行できます。同じ保存先で二度実行すると、橋で拾った鍵が次の起動にも引き継がれます。
+三人称の移動・アニメーション・区画読み込みを組み合わせた[オープンワールドの往復例](docs/design/open-world-action.md)を、GPU なしで実行できます。[出力先](docs/development/workflow.md#task-outputs)を設定し、同じ保存先で二度実行すると、橋で拾った鍵が次の起動にも引き継がれます。
 
-```sh
-cargo run --locked --release -p sashiko --features physics --example open_world -- task-runs/sashiko-h0nu/route
+```powershell
+cargo run --locked --release -p sashiko --features physics --example open_world -- "$taskRun/route"
 ```
-
 
 [sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
 
-[sashiko-audio](crates/sashiko-audio/src/lib.rs) は描画と独立して動きます。[音声の制作と試聴](docs/guides/tooling.md#game-audio)では、音源の取り込み、Tk エディタ、Windows・Linux・macOS と Web で同じ空間音響と動的 BGM を鳴らす手順を紹介します。
-
+[sashiko-audio](crates/sashiko-audio/src/lib.rs) は描画と独立して動きます。[音声の制作と試聴](docs/development/production-tools.md#game-audio)では、音源の取り込み、Tk エディタ、Windows・Linux・macOS と Web で同じ空間音響と動的 BGM を鳴らす手順を紹介します。
 
 ## 描画サブシステム
 
-Bistroの原本・検証済み素材と比較画像はGit LFSで共有します。
+Bistroの原本と検証済み素材はGit LFSで共有します。
 取得・ライセンス・容量は[素材ガイド](examples/renderer-scenes/assets/bistro/README.md)を参照してください。
 
 `sashiko-renderer` と `sashiko-renderer-core` は RenderGraph を中心とした 3D 描画を担当します。
@@ -58,8 +56,8 @@ WindowsのD3D12による実行を提供します。どちらも単一キュー�
 
 | 用途 | 入口 |
 | --- | --- |
-| メッシュ・材質を登録し、カメラごとに描く | `sashiko-renderer` の `ViewRenderer` に標準または独自の `ViewPipeline` を登録します。複数の方式・解像度のビューを一つのGraphに記録できます。[組み込み手順](docs/guides/tooling.md#scene-materials) |
-| 標準PBRに独自パスを組み込む | `GeometryPipeline` からHDRと必要な深度を受け取り、Bloomや独自エフェクト、SDR出力をつなぎます。[パス合成](docs/guides/tooling.md#rust-pipeline) |
+| メッシュ・材質を登録し、カメラごとに描く | `sashiko-renderer` の `ViewRenderer` に標準または独自の `ViewPipeline` を登録します。複数の方式・解像度のビューを一つのGraphに記録できます。[組み込み手順](docs/development/rendering.md#scene-materials) |
+| 標準PBRに独自パスを組み込む | `GeometryPipeline` からHDRと必要な深度を受け取り、Bloomや独自エフェクト、SDR出力をつなぎます。[パス合成](docs/development/rendering.md#rust-pipeline) |
 | 描画をエンジン独自に定義する | `sashiko_renderer_core::graph` で依存と描画を宣言し、`sashiko_renderer_core::runtime::Runtime` で準備・投入・完了確認を行います。[RenderGraphの契約](docs/design/rendergraph.md) |
 
 標準PBRはForward／Forward+の1×・4×とDeferredの1×に対応し、点光源、IBL、任意の4カスケードの影を扱います。
@@ -71,12 +69,12 @@ native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md
 独自パイプラインのクレートはバックエンドを指定せずに実装できます。起動や構成変更時に `Preparation` で容量を集約し、通常フレームで再利用します。
 
 - [ドキュメント一覧](docs/README.md)
-- [図で読むRenderGraph設計](docs/design/rendergraph-overview.md)・[HTML版の生成](docs/guides/html-docs.md)
+- [図で読むRenderGraph設計](docs/design/rendergraph-overview.md)・[HTML版の生成](docs/development/html-docs.md)
 - [Mermaidで読む型・依存・寿命の設計図集](docs/design/rendergraph-diagrams.md)
 - [Examplesの実行と選び方](docs/guides/examples.md)
-- [開発・ビルド・試験](docs/guides/development.md)
-- [開発ツール](docs/guides/tooling.md)
-- [Vulkanベストプラクティス](docs/guides/vulkan-best-practices.md)
+- [開発・ビルド・試験](docs/development/workflow.md)
+- [開発ツール](docs/development/tooling.md)
+- [Vulkanベストプラクティス](docs/development/vulkan-best-practices.md)
 - [実装方針](docs/design/implementation-policy.md)
 - [RenderGraphの契約](docs/design/rendergraph.md)
 - [Vulkan基盤の設計判断](docs/design/vulkan.md)
@@ -88,8 +86,7 @@ native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md
 cargo run --locked -p sashiko-renderer-core --no-default-features --example graph_composition
 ```
 
-
-小さなPBRシーン、ヘッドレス描画、Windows表示、Bistro・Sponza・Namaqualand の標準ビューアーは[Examplesガイド](docs/guides/examples.md)から実行できます。
+[小さな PBR シーンやヘッドレス描画](docs/development/renderer-examples.md)と、[標準ビューアーで使えるサンプル](docs/guides/examples.md)を用意しています。
 
 課題管理には [Beads](https://github.com/gastownhall/beads) を使用します。
 導入・日常操作・同期の手順は [.beads/README.md](.beads/README.md) を参照してください。

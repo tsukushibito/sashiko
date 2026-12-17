@@ -76,9 +76,7 @@ impl ReflectionStream {
             {
                 return Err("invalid reflection receiver samples".into());
             }
-            if c.radiance_depth.size != ReflectionProbes::CAPTURE_BYTES as u64
-                && c.radiance_depth.size != ReflectionProbes::RAW_CAPTURE_BYTES as u64
-            {
+            if c.radiance_depth.size != ReflectionProbes::CAPTURE_BYTES as u64 {
                 return Err("invalid reflection capture payload size".into());
             }
         }

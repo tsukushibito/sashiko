@@ -65,9 +65,9 @@ fn surface_pages() -> PipelineResult<[SurfaceLightmaps; 2]> {
     let page = &compact.pages()[0];
     let aux = page.compact().unwrap().auxiliary;
     assert_eq!(u32::from_le_bytes(aux[12..16].try_into().unwrap()) >> 2, 1);
-    let legacy = page.upload_images(false)?;
-    assert!(legacy.auxiliary.is_none());
-    let decoded = legacy.irradiance.1.into_owned();
+    let uncompressed = page.upload_images(false)?;
+    assert!(uncompressed.auxiliary.is_none());
+    let decoded = uncompressed.irradiance.1.into_owned();
     for (a, b) in texels
         .as_chunks::<16>()
         .0

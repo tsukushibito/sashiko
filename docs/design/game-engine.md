@@ -19,7 +19,7 @@ Sashiko は、少人数のチームと AI が同じシーンを編集し、同�
 
 ## 作品ごとの組み込みとエンジンの共同改修
 
-**共有エンジンと各製品ゲームは独立したリポジトリを基本とし、組み込み方と更新時期はゲーム側が選ぶ。** 開発時には LLM が両方のソースを読んで編集でき、双方の未コミット変更が次のゲーム実行に反映されることを条件とする。Git の履歴と Cargo workspace は別々に管理できる。本リポジトリ内の Survivor や訓練場は、共有 API の利用例と統合回帰を兼ねる。
+**共有エンジンと各製品ゲームは独立したリポジトリを基本とし、組み込み方と更新時期はゲーム側が選ぶ。** 開発時には LLM が両方のソースを読んで編集でき、双方の未コミット変更が次のゲーム実行に反映されることを条件とする。Git の履歴と Cargo workspace は別々に管理できる。本リポジトリ内の 「残響の谷」や Physics Labは、共有 API の利用例と統合回帰を兼ねる。
 
 | 作品の開発形態 | 組み込み方の例 | 共有するときの確認 |
 |---|---|---|
@@ -37,11 +37,11 @@ Sashiko は、少人数のチームと AI が同じシーンを編集し、同�
 3. **直して遊び直す。** 修正版では予告から命中までの要求を検証し、人に攻撃の分岐直前から操作を返す。意図して挙動を変えたときも、元ビルドでの再現、修正版の仕様合格、人の採用判断をそれぞれ記録できる。
 4. **採用した変更を残す。** 編集時に「このプレイ限り」「この配置だけ」「原型を使う全個体」の保存先を示す。セッション内の個体から配置 ID・原型 ID・正本を辿り、所有者が変更と参照を検査して確定する。派生物は原本から再生成する。セーブデータの互換性は作品の出荷契約として扱う。[ライブインスペクタ](live-inspector.md)・[アセットパイプライン](asset-pipeline.md)
 
-開発用の操作結果には対象、確定時点、成功または失敗理由を返す。製品構成から状態変更用の接続と詳細診断専用の取得・保持処理を除き、入力に必要な保証、寿命管理、容量不足や実行失敗の処理は維持する。現行のライブインスペクタでは標準入出力と tick 単位の観測を実プロセスで検証済みである。画面での個体選択と実行値を正本へ戻す操作は後続設計に含まれる。[ライブインスペクタの検証](../verification/gameplay.md#live-inspector)・[検証方針](../guides/validation-policy.md)
+開発用の操作結果には対象、確定時点、成功または失敗理由を返す。製品構成から状態変更用の接続と詳細診断専用の取得・保持処理を除き、入力に必要な保証、寿命管理、容量不足や実行失敗の処理は維持する。現行のライブインスペクタでは標準入出力と tick 単位の観測を実プロセスで検証済みである。画面での個体選択と実行値を正本へ戻す操作は後続設計に含まれる。[ライブインスペクタの検証](../verification/gameplay.md#live-inspector)・[検証方針](../development/validation-policy.md)
 
 ## 段階ごとの受け入れと投資判断
 
-最初の場面には研究施設での実験体の突進を使う。Windows の基準機、60 Hz のゲーム更新、実験体 500 体での提示間隔の目標は作品の制作計画に従う。入力と画面を実機で確認し、音が合図になる場面では音の開始も確認する。以下は設計の受け入れ条件であり、実行済みの範囲と実測値は検証記録に集約する。[Survivor の制作計画](survivor-game.md)・[現在の検証状況](../verification/current.md)
+最初の場面には研究施設での実験体の突進を使う。Windows の基準機、60 Hz のゲーム更新、実験体 500 体での提示間隔の目標は作品の制作計画に従う。入力と画面を実機で確認し、音が合図になる場面では音の開始も確認する。以下は設計の受け入れ条件であり、実行済みの範囲と実測値は検証記録に集約する。[現在の検証状況](../verification/current.md)
 
 | 段階 | 試す作業 | 合格とする証拠 |
 |---|---|---|
@@ -58,7 +58,7 @@ Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、
 
 `Pose3` は平行移動と回転を持つ。点には回転と平行移動、方向には回転を適用する。`add_box` はワールド座標の `Pose3` と剛体のローカル軸に沿った半サイズを取り、`pose` は現在のワールド姿勢を返す。箱の掃引・候補判定・重なり問い合わせは、ワールド軸に沿った `Aabb3` を受け取る。`Aabb3::from_center_half_extents` は中心と各軸の半サイズを受け取り、各成分は有限、半サイズはゼロ以上とする。数学層の `contains` と `overlaps` は境界を含む。
 
-ゲームから Rapier、Parry、glam、nalgebra への直接依存を禁止する。CI は workspace の `examples/` 配下のクレートと、`sashiko` に直接依存するクレートの Cargo マニフェストを検査する。別名・任意 feature・ターゲット別・開発用・ビルド用の依存も対象とする。外部のゲーム workspace でも、そのルートから [依存チェッカー](../../xtask/check_dependencies.py) を実行できる。
+ゲームから 物理や数学の実装クレート への直接依存を禁止する。CI は workspace の `examples/` 配下のクレートと、`sashiko` に直接依存するクレートの Cargo マニフェストを検査する。別名・任意 feature・ターゲット別・開発用・ビルド用の依存も対象とする。外部のゲーム workspace でも、そのルートから [依存チェッカー](../../xtask/check_dependencies.py) を実行できる。
 
 `PhysicsWorld::prepare` に固定刻み、重力、決定性、容量を渡す。`add_box` と `step` は `Result` を返す。`Capacity` のときは [準備容量を増やし、失敗した操作だけを再試行する](physics.md#memory)。`set_pose` と `set_translation` は即時配置、`move_platform` は次の tick に床の速度を接触へ反映する。編集後は `synchronize` で、時間を進めずに索引を更新できる。掃引・レイの命中距離は指定した変位に対する割合で、点と法線はワールド座標で返す。
 
@@ -68,7 +68,7 @@ Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、
 
 剛体・コライダーの ID には生成元のワールド識別子を含める。同じプロセスでワールドを作り直すと、その最初の剛体にも以前とは異なる ID が付く。`remove_body` は対応するコライダーも撤去する。`pose`、`set_translation`、`impulse`、`remove_body` は別ワールドまたは撤去済みの剛体 ID に `WrongWorld` を返す。復元するとハンドルが失効する。物理側の安定キーを保存し、[復元後に対応するハンドルを取り直す](physics.md#snapshot)。
 
-現行の[屋外の往復例](open-world-action.md#小規模な往復例の試し方)は、区画を公開した後でカプセルを移動させる。旧 Survivor で動的な箱を押したときの挙動と計測値は[剛体の検証記録](../verification/physics.md#physics-box)に残す。
+現行の[屋外の往復例](open-world-action.md#小規模な往復例の試し方)は、区画を公開した後でカプセルを移動させる。
 
 ### 外部ゲームで物理を有効にする
 
@@ -79,7 +79,7 @@ Sashiko の [3D 物理エンジン](physics.md)が地形、直立カプセル、
 sashiko = { path = "../sashiko/crates/sashiko", default-features = false, features = ["physics"] }
 ```
 
-ゲーム側で `cargo build` を実行して `Cargo.lock` を保存する。従来の物理用に追加した `rstar` の `[patch.crates-io]` は、他の依存が使っていなければ削除できる。Sashiko 本体のアダプターは比較ツール `verification/benchmarks/worker-budget` 向けに残している。
+ゲーム側で `cargo build` を実行して `Cargo.lock` を保存する。
 
 [一括処理を GPU に送る](physics.md#execution)場合は `vulkan` または Windows の `d3d12` も有効にする。両方をビルドして起動後に選ぶこともできる。シェーダーは検証済みのバイナリを組み込む。ゲームのビルドや実行に DXC は不要。
 
@@ -133,13 +133,13 @@ CPU Sets は単一プロセッサグループで、[EfficiencyClass](https://lea
 HighQoS はプロセスやスレッドで実行速度の制御が指定済みなら見送る。
 いずれも利用できなければ OS 自動で続行する。優先度、プロセス全体のアフィニティ、電源プラン、ワーカーの設定は変えない。
 高負荷時の競合、熱や電力制約による変化があり、一定の周波数や FPS は保証されない。
-[計測方法](../guides/tooling.md#frame-profiling)と[実機の結果](../verification/runtime.md#frame-thread)を参照。
+[計測方法](../guides/profiling.md#frame-profiling)と[実機の結果](../verification/runtime.md#frame-thread)を参照。
 
 ## 共通 CPU ジョブ
 
 ホストが所有する `JobSystem` に、参加スレッドの総数を指定する。1 ならホストだけで実行する。`scope` から戻ると、投入したすべての仕事とその子孫が完了し、結果の領域を再び借用できる。
 
-`sashiko::EngineConfig` が `jobs.parallelism` を読む。[設定例と探索順](../guides/development.md#cpu-jobs)を参照。ネイティブでは `physics` または `animation` が有効なら、起動時に `create_jobs()` でチームを作れる。`SharedJobs` に変換し、同じチームを[剛体とレイ](physics.md#execution)、アニメーション、描画へ渡す。物理ワールド単独の既定値は逐次実行。ワールドやフレームごとにワーカーを生成しない。
+`sashiko::EngineConfig` が `jobs.parallelism` を読む。[設定例と探索順](../development/testing.md#cpu-jobs)を参照。ネイティブでは `physics` または `animation` が有効なら、起動時に `create_jobs()` でチームを作れる。`SharedJobs` に変換し、同じチームを[剛体とレイ](physics.md#execution)、アニメーション、描画へ渡す。物理ワールド単独の既定値は逐次実行。ワールドやフレームごとにワーカーを生成しない。
 
 ```rust
 use sashiko::{EngineConfig, jobs::SharedJobs, physics::PhysicsWorld};
@@ -179,13 +179,11 @@ system.scope(|s| {
 
 `PhysicsWorld::set_workers` で指定したチームは、剛体の組の探索、接触の生成、島または端点を共有しない接触ごとの制約反復とレイの一括処理に使う。`PhysicsBatch::set_workers` は CPU で処理する独立箱のチームを選ぶ。既定値 `None` では呼び出し元だけで処理する。[解法の選択と制約の順序](physics.md#solver)は並列度に依存しない。
 
-大量の剛体を扱う場合は、まず一つのチームで物理と姿勢評価を順に実行し、両方の終了までを測る。並行させる場合はホストも含めて枠数をそろえ、同じチームを共有する場合と物理用・姿勢用に枠を分ける場合を比較する。[4,096 体での比較](../verification/physics.md#physics-jobs)では 4 枠で順次実行、8 枠で密集した箱と 2,048 姿勢を扱うときは物理 6 枠・姿勢 2 枠で分ける構成が最も短かった。
-
-ホスト所有の Rayon プールを Rapier 0.36.1 の `set_thread_pool` に渡す方式を Windows と Web Worker で評価した。ゲームの固定更新とワールドのステップをホストが順序付け、独立な姿勢評価と可視判定はその予算の中で並行できた。製品では現行のジョブ実装を使う。採否を決めたのは、物理を除いた定常フレームでも共有プールへの投入で Rust ヒープの確保と解放が発生した点である。試作の `Jobs::run` と具体的な Rayon 型は計測ツール内に置く。[計測結果と適用範囲](../verification/runtime.md#shared-worker-budget)
+大量の剛体を扱う場合は、まず一つのチームで物理と姿勢評価を順に実行し、両方の終了までを測る。並行させる場合はホストも含めて枠数をそろえ、同じチームを共有する場合と物理用・姿勢用に枠を分ける場合を比較する。[検証方法](../verification/physics.md#physics-jobs)
 
 Web は専用ホスト Worker と同じ共有メモリで動作する子 Worker を使用する。初期化失敗時は部分起動したチームを回収する。通常の破棄では子がループから戻り、Wasm のスタックと TLS を解放して終了する。実行中の Wasm trap はホストとそのメモリ単位で回復する。サンプルはホストに一意の名前を付け、ページが `BroadcastChannel("sashiko-jobs:" + hostName)` で子の trap を受け取る。応答の途絶はページ側の期限で検出する。
 
-借用ジョブは投入先の `scope` 内で完了する。将来、所有ジョブや依存グラフを追加する際は、依存が解決した仕事を同じワーカーに渡せる。[検証手順](../guides/development.md#cpu-jobs)
+借用ジョブは投入先の `scope` 内で完了する。将来、所有ジョブや依存グラフを追加する際は、依存が解決した仕事を同じワーカーに渡せる。[検証手順](../development/testing.md#cpu-jobs)
 
 ## ゲーム作者との境界
 
@@ -229,7 +227,7 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 ### 固定更新の入力
 
-[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](../../examples/echoes-of-the-valley/src/controls.rs)・[操作の記録と状態の照合](../guides/examples.md#valley-input-qa)
+[sashiko-input](../../crates/sashiko-input/src/lib.rs) はウィンドウ、描画、OS に依存せず、ゲームからは `sashiko::input` で使う。ホストが物理キーを USB HID usage、パッドを標準配置の `PadState` に変換する。Windows は XInput のスロットを選ぶ。ボタンは複数の割り当てを合成し、最後の入力が離れたときに解放する。`DeviceInput::sample` は次の固定更新まで保持した押下・解放を一度だけ消費する。スティックには半径方向のデッドゾーンを適用する。[残響の谷の操作](../../examples/echoes-of-the-valley/src/controls.rs)・[操作の記録と状態の照合](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
 
 マウス位置はクライアント領域の物理ピクセルで、未取得時は `None`。相対移動は `motion()`、行とピクセルを別々に累積したスクロールは `wheel()` で読む。`sample` のコールバックは読み取り専用で、終了時に `actions()` の押下・解放と両方の移動量をまとめて消費する。ドラッグを扱う UI は `PointerCapture` に対象と開始ボタンを保存し、同じボタンの解放または `Cancel` まで領域外でもその対象に送る。フォーカス喪失時は UI のキャプチャをキャンセルし、デバイス側も保留中の変化・位置・軸値を破棄する。
 
@@ -239,13 +237,13 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 予約先は次回以降の入力 tick。パッドの軸範囲、有限値、アクション、記録済みと予約分を合わせたイベント数を受付時に検査する。同一 tick は受付順。`record` は中立状態から始め、`stop` は消費済みイベントと無操作の時間を含む相対 tick 列を返す。`replay` は形式版、更新周波数、順序、時刻範囲、容量、イベント全体を確認してから予約する。再生中は追加操作を拒否し、完了・リセットで保持を解除する。デバイス列の再現には同じ初期状態、割り当て、感度設定を用いる。ゲームに渡した操作を保存する既存の自動巡回は別経路である。製品には仮想入力の列、直接指定の状態と通信を含めない。
 
-WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Survivor は単体版と同じ3Dシーン、HUD、Renderer の提示・退役処理を使う。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。[サンプルの操作](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#embedded-game)
+WinForms の `SashikoView` は UI スレッドで子 HWND に接続し、破棄前に描画セッションを閉じる。Web の `attach` は Canvas に入力リスナーを登録し、ホストからのフレーム呼び出しと標準のアニメーションループに対応する。サンプルの Web 表示は WebAssembly 内のゲーム状態から生成する Canvas 2D の俯瞰図である。
 
 <a id="camera-post"></a>
 
 ## カメラのポスト処理
 
-ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../guides/examples.md#camera-post)を参照。
+ゲームは `sashiko` の `rendering` で [`sashiko::post_process`](../../crates/sashiko-renderer/src/passes/post.rs) を利用できる。標準のカメラ表示と独自の RenderGraph で同じプログラムと設定を共有する。[残響の谷の実装](../../examples/echoes-of-the-valley/src/desktop/scene.rs)と[画質の比較方法](../../examples/echoes-of-the-valley/docs/rendering.md#camera-post)を参照。
 
 1. `PostProcessSettings` と `PostProcessVolume` を Rust で指定するか、`shader-planning` を有効にした Renderer の型へ JSON を読み込む。`PostProcessProfile::new` が有限値、レンズと露出の範囲、領域寸法を検査する。領域は優先度の小さい順、同順位なら入力順に適用する。球と軸平行ボックスの内側は重み 1、外側は表面から `blend` m まで滑らかに 0 に落とす。領域ごとに色調、露出補正、ブルーム強度を上書きできる。
 2. 準備時に `PostProcessPrograms::import` へプロファイル、形式、シェーダーの読み込み関数を渡す。`SceneAssets::with_post_programs` と `with_display_programs` を使う。GTAO、SSR、被写界深度、ブラーとフレアには透視投影・1 サンプルの深度を使う。ブラーにはさらに `with_temporal_programs` が必要で、時間的 AA が不要なら `TemporalPrograms::atmosphere_only` を選べる。
@@ -275,14 +273,14 @@ GPU の結果をゲームの判定やセーブには使わない。従来の `Ef
 
 `local` で発生済みの粒子を発生源の移動に追従させる。リボンはワールド座標の過去の位置を結び、同じ位置の連続標本は省く。各線分と各デカールは粒子枠を 1 つずつ使う。容量の既定値は再生 128 件、発生記録 128 件、粒子 4,096 個。再生枠不足なら `PlayError::Full`、発生記録・粒子枠不足なら新しい発生分を制限する。`stats()` の `rejected` と `dropped` で区別できる。`recorded_draws()` は GPU で可視数がゼロになる間接コマンドも数える。
 
-[描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](../guides/examples.md#game-vfx)・[計測結果](../verification/renderer.md#game-vfx)
+[描画と同期の設計](vulkan.md#game-vfx)・[実装例と調整](../../examples/echoes-of-the-valley/docs/rendering.md#game-vfx)・[計測結果](../verification/renderer.md#game-vfx)
 
 <a id="game-audio"></a>
 
 ## ゲームのオーディオ
 
 ゲームは `sashiko::audio`、描画のないツールやホストは `sashiko_audio` から同じ実装を呼べる。
-以下が汎用の再生・制作で扱う機能と分担である。[試聴と配布](../guides/tooling.md#game-audio)・[検証範囲](../verification/gameplay.md#game-audio)
+以下が汎用の再生・制作で扱う機能と分担である。[試聴と配布](../development/production-tools.md#game-audio)・[検証範囲](../verification/gameplay.md#game-audio)
 
 | 段階 | ゲームと制作で使う機能 |
 |---|---|
@@ -367,55 +365,6 @@ AudioWorklet は共有リングから PCM を取り出し、消費を Worker に
 常駐・圧縮常駐・ストリームの再生と破損データの拒否、Studio のオフライン書き出し、
 「残響の谷」の常駐音源を使う 1,200 tick の再生区間でのヒープ確保・再確保・解放ゼロを確認した。
 この変更では出力デバイスの連続再生とブラウザーでの実再生は再測定していない。[検証記録](../verification/current.md)
-
-## エンジンを実証するサンプルアプリ
-
-`survivor` の基準入力で、初期配置・移動・接触・強化・再挑戦をヘッドレスと実画面で比較する。実験台を動かしたケースでは、移動先・障害物の見た目・群衆の迂回に同じ配置が反映されることを確認する。500 体のシナリオは、可視数、提示間隔、GPU 時間と一緒に評価する。実測条件と未確認の利用例は[検証記録](../verification/current.md)に記す。
-
-`training-yard` はゲームの目的や入力が別でも共通 API が利用できるかを確認する。`renderer-scenes` は独自の RenderGraph を直接構築する利用者として維持する。
-
-## 研究施設で敵を追加して再生する
-
-[研究施設のシーン](https://github.com/tsukushibito/sashiko/blob/0ac5b9c30a02ee303c551a1eb5cbfd819eee11b3/assets/survivor/arena.json)を作業用にコピーする。原型は `prefabs`、原型を使う配置は `placements` にある。画面上での編集と CLI の操作は[配置・プロパティ・クリップの編集手順](https://github.com/tsukushibito/sashiko/blob/40b60449/docs/guides/examples.md#配置プロパティクリップを編集する)から確認できる。新しい種類を一つ試すには、`placements` 配列に次の要素を追加する。
-
-```json
-{
-  "id": "scout",
-  "prefab": "walker",
-  "overrides": {
-    "copies": 1,
-    "hp": 2,
-    "walk_speed": 2.5,
-    "model": "alternate",
-    "clip": "walk"
-  }
-}
-```
-
-`Subject` の配置は出現する敵の種類を表す。プレイ中は登録した種類の順に、各種類の `copies` 体ずつを繰り返して生成する。上の設定では歩行速度・耐久力・外観が異なる敵が加わる。新しい座標に置く実験台には `Bench` の原型を使い、`translation` をメートル単位の XYZ で与える。親を指定するとその座標は親から見た値になる。研究施設の実験台は床の X・Z 軸に沿った長方形を使う。
-
-研究施設の4個の点光源は `PointLight`、見下ろしカメラは `GroundCamera` の配置である。たとえばインスペクタで `lamp-nw` の `candela` を 0 にすると、その灯具の寄与が消える。実験台は等倍の `room` の子としてメートル単位で配置する。点光源には独立した親 `lighting-frame` があり、部屋の半幅・奥行きに合わせてその X・Z のスケールを変えると、4灯の間隔をまとめて調整できる。`camera` の `height` は画面の縦に収める高さ（メートル）、`pitch_degrees` は俯角、配置位置は追従の基点である。ゲームは同じ配置から準備した照明とカメラを実画面とキャプチャで使う。
-
-座標系を共有する配置には、標準の `Group` を親として使える。`lighting-frame` はこの型の一例で、どのゲームの `Registry::default()` にも登録される。
-
-別の動きを試すには、[キャラクターカタログ](../../crates/sashiko/tests/fixtures/characters/catalog.json)の対象モデルの `clips` に名前とサンプル範囲・再生速度を登録し、`Subject.clip` からその名前を参照する。たとえば `alternate` の既存歩行をゆっくり再生するクリップは `"slow_walk": {"first": 0, "frames": 80, "hz": 30, "looping": true}` と書ける。カタログのコピーを別ディレクトリに置く場合、`skin`・`color` の相対参照先も用意する。`--character-catalog` でそのカタログを指定して表示する。
-
-ゲーム固有の挙動を加えるときは、ゲームの登録処理に型・編集項目・検査関数・固定更新関数をまとめて渡す。実装例の `Marker` は公開する半径と、再生中だけ保持する進入状態を持つ。プレイヤーが半径内に入った更新でイベントを一度発生させる。[登録と動作](https://github.com/tsukushibito/sashiko/blob/40b60449/examples/survivor/src/authoring.rs)
-
-```rust
-types.register_behavior("Marker", &["radius"], Marker::validate, Marker::update)?;
-```
-
-`radius` を原型の `fields` または配置の `overrides` で編集するとゲームの判定が変わる。同じ登録表をインスペクタとゲーム実行が利用する。新しい型には別の型名を登録し、その型を使う原型と配置をシーンに加える。効果の意味と更新処理はゲームの Rust に置く。
-
-次の例は、作業用シーンで遊んだ入力を記録し、指定 tick まで GPU なしで再生する。最初のコマンドでは 120 tick 以上プレイして終了する。
-
-```powershell
-cargo run --locked --release -p survivor --bin survivor -- --arena my-lab.json --seed 506 --record my-run.json
-cargo run --locked --release -p survivor --bin survivor --no-default-features -- --headless --replay my-run.json --ticks 120
-```
-
-記録には開始シーンの原型・上書き・階層、ゲームルールの版、seed、更新ごとの入力が入る。ヘッドレス再生は記録したシーンからゲームを構築し、終了時に HP、撃破数、目印への到達回数などを JSON で出力する。
 
 ### 提示フレームの計測
 

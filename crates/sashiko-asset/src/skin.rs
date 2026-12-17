@@ -1,5 +1,5 @@
 //! Cooked model-space skinning streams. Matrices are affine, three rows by four columns.
-//! Version 1 stores sampled palettes. Version 2 adds retained parents and bind transforms.
+//! Each palette includes a parent hierarchy and model-space bind transforms.
 use crate::{MeshVertex, invalid};
 use std::io;
 
@@ -24,7 +24,7 @@ pub struct Skin<'a> {
     pub indices: Vec<u32>,
     pub joint_count: usize,
     pub frame_count: usize,
-    pub bind_joints: Option<Vec<BindJoint>>,
+    pub bind_joints: Vec<BindJoint>,
     poses: &'a [[u8; 48]],
 }
 
@@ -57,11 +57,9 @@ impl<'a> Skin<'a> {
         let (version, mut data) = input
             .split_at_checked(8)
             .ok_or_else(|| invalid("short skin header"))?;
-        let has_skeleton = match version {
-            b"SURSKIN1" => false,
-            b"SURSKIN2" => true,
-            _ => return Err(invalid("unknown skin format")),
-        };
+        if version != b"SURSKIN2" {
+            return Err(invalid("unknown skin format"));
+        }
         let counts = records::<4>(&mut data, 4)?;
         let [points, elements, joints, frames] =
             std::array::from_fn(|i| u32::from_le_bytes(counts[i]) as usize);
@@ -74,33 +72,25 @@ impl<'a> Skin<'a> {
             .checked_mul(joints)
             .ok_or_else(|| invalid("skin palette overflow"))?;
         let poses = records::<48>(&mut data, matrices)?;
-        let bind_records = if has_skeleton {
-            Some(records::<52>(&mut data, joints)?)
-        } else {
-            None
-        };
+        let bind_records = records::<52>(&mut data, joints)?;
         if !data.is_empty() {
             return Err(invalid("trailing skin data"));
         }
         let (vertices, indices) = geometry(vertex_records, index_records, joints)?;
         let bind_joints = bind_records
-            .map(|records| {
-                records
-                    .iter()
-                    .map(|record| {
-                        let parent = u32::from_le_bytes(record[..4].try_into().unwrap());
-                        let parent = (parent != u32::MAX).then_some(parent as usize);
-                        if parent.is_some_and(|id| id >= joints) {
-                            return Err(invalid("invalid bind parent"));
-                        }
-                        Ok(BindJoint {
-                            parent,
-                            transform: rows(&record[4..]),
-                        })
-                    })
-                    .collect::<io::Result<Vec<_>>>()
+            .iter()
+            .map(|record| {
+                let parent = u32::from_le_bytes(record[..4].try_into().unwrap());
+                let parent = (parent != u32::MAX).then_some(parent as usize);
+                if parent.is_some_and(|id| id >= joints) {
+                    return Err(invalid("invalid bind parent"));
+                }
+                Ok(BindJoint {
+                    parent,
+                    transform: rows(&record[4..]),
+                })
             })
-            .transpose()?;
+            .collect::<io::Result<Vec<_>>>()?;
         Ok(Self {
             vertices,
             indices,
@@ -211,39 +201,36 @@ impl SkinBinding {
 mod tests {
     use super::*;
 
-    const V1: &[u8] = include_bytes!("../tests/fixtures/skin/v1.skin");
     const V2: &[u8] = include_bytes!("../tests/fixtures/skin/v2.skin");
 
     #[test]
-    fn reads_the_cooker_fixtures_with_and_without_bind_joints() -> io::Result<()> {
-        for (bytes, rigged) in [(V1, false), (V2, true)] {
-            let skin = Skin::decode(bytes)?;
-            assert_eq!((skin.joint_count, skin.frame_count), (2, 3));
-            assert_eq!(skin.indices, [2, 0, 1]);
-            let vertex = &skin.vertices[2];
-            assert_eq!(vertex.surface.position, [0., 1., 0.]);
-            assert_eq!(vertex.surface.normal, [0., 0., 1.]);
-            assert_eq!(vertex.surface.tangent, [1., 0., 0., -1.]);
-            assert_eq!(vertex.surface.uv, [0., 1.]);
-            assert_eq!(vertex.joints, [1, 0, 0, 0]);
-            assert_eq!(vertex.weights, [0.75, 0.25, 0., 0.]);
-            assert_eq!(
-                skin.poses().map(|m| m[0][3]).collect::<Vec<_>>(),
-                [0., 1., 2., 3., 4., 5.]
-            );
-            assert_eq!(skin.bind_joints.is_some(), rigged);
-            if let Some(bind) = skin.bind_joints {
-                assert_eq!(bind[0].parent, None);
-                assert_eq!(bind[1].parent, Some(0));
-                assert_eq!(bind[1].transform[0][3], 1.);
-            }
-        }
+    fn reads_cooked_skin_and_bind_hierarchy() -> io::Result<()> {
+        let skin = Skin::decode(V2)?;
+        assert_eq!((skin.joint_count, skin.frame_count), (2, 3));
+        assert_eq!(skin.indices, [2, 0, 1]);
+        let vertex = &skin.vertices[2];
+        assert_eq!(vertex.surface.position, [0., 1., 0.]);
+        assert_eq!(vertex.surface.normal, [0., 0., 1.]);
+        assert_eq!(vertex.surface.tangent, [1., 0., 0., -1.]);
+        assert_eq!(vertex.surface.uv, [0., 1.]);
+        assert_eq!(vertex.joints, [1, 0, 0, 0]);
+        assert_eq!(vertex.weights, [0.75, 0.25, 0., 0.]);
+        assert_eq!(
+            skin.poses().map(|m| m[0][3]).collect::<Vec<_>>(),
+            [0., 1., 2., 3., 4., 5.]
+        );
+        let bind = skin.bind_joints;
+        assert_eq!(bind[0].parent, None);
+        assert_eq!(bind[1].parent, Some(0));
+        assert_eq!(bind[1].transform[0][3], 1.);
         Ok(())
     }
 
     #[test]
     fn refuses_truncated_extra_or_out_of_bounds_data() {
-        let mut extra = V1.to_vec();
+        let mut unsupported = V2.to_vec();
+        unsupported[7] = 0;
+        let mut extra = V2.to_vec();
         extra.push(0);
         let mut bad_joint = V2.to_vec();
         bad_joint[24 + 48..24 + 50].copy_from_slice(&2u16.to_le_bytes());
@@ -252,7 +239,14 @@ mod tests {
         bad_index[first_index..first_index + 4].copy_from_slice(&3u32.to_le_bytes());
         let mut huge = V2.to_vec();
         huge[16..24].fill(255);
-        for bytes in [&V2[..V2.len() - 1], &extra, &bad_joint, &bad_index, &huge] {
+        for bytes in [
+            &V2[..V2.len() - 1],
+            &unsupported,
+            &extra,
+            &bad_joint,
+            &bad_index,
+            &huge,
+        ] {
             assert!(Skin::decode(bytes).is_err());
         }
     }

@@ -22,7 +22,7 @@ class LinkedArtifactsTests(unittest.TestCase):
     def test_prose_neither_invalidates_artifacts_nor_gets_backdated(self):
         code = entry("crates/sashiko/src/lib.rs")
         snapshot = inventory(code)
-        for path in ("AGENTS.md", "docs/guides/development.md", "docs/verification/current.md"):
+        for path in ("AGENTS.md", "docs/development/workflow.md", "docs/verification/current.md"):
             self.assertEqual(inventory(code + entry(path)), snapshot)
         for path in ("docs/verification/fixture.png", "crates/sashiko/README.md",
                      ".github/workflows/ci.yml", "ci/select_checks.py"):

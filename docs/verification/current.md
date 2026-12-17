@@ -5,16 +5,16 @@
 - **ゲーム制作ツール**　[プロジェクトの発見・素材変換・実機操作](runtime.md#project-tools)で、独立した Cargo プロジェクト、配布先からの起動、谷の前後比較、D3D12・Vulkan の QA とフレーム計測、Tracy 解析を確認した。[SDK の独立配布](../design/sdk.md)は設計段階。
 
 - **Windows のゲームスレッド**　[OS 自動・HighQoS・CPU Sets の比較](runtime.md#frame-thread)では、Core i5-14600KF で谷と森林飛行をリモートから無音で自動走行した。提示間隔が 25 ms を超えたのは各 10,080 枚中 1,486 / 1 / 5 枚。[設定と適用範囲](../design/game-engine.md#frame-thread)
-- **描画品質の検査**　[「残響の谷」での実機確認](runtime.md#visual-qa)で、可視画素からの配置と LOD の特定、影と TAA 履歴の収録、区間の再生を Vulkan・D3D12 で確認した。[変更前後の比較方針](../guides/development.md#image-regression)と [1 回の歩行で下見する方法](../guides/visual-qa.md)
-- **フレーム計測**　[通常権限での収録と CPU・GPU の同期](runtime.md#frame-profiling)を「残響の谷」と広域森林の高速飛行で確認した。[CLI とタイムライン画像](../guides/tooling.md#frame-profiling)
+- **描画品質の検査**　[「残響の谷」での実機確認](runtime.md#visual-qa)で、可視画素からの配置と LOD の特定、影と TAA 履歴の収録、区間の再生を Vulkan・D3D12 で確認した。[変更前後の比較方針](../development/testing.md#image-regression)と [1 回の歩行で下見する方法](../guides/visual-qa.md)
+- **フレーム計測**　[通常権限での収録と CPU・GPU の同期](runtime.md#frame-profiling)を「残響の谷」と広域森林の高速飛行で確認した。[CLI とタイムライン画像](../guides/profiling.md#frame-profiling)
 - **処理別の容量管理**　[「残響の谷」と UI の計測](world.md#capacity-policy)で準備済みの反復更新と構成変更を分けた。Vulkan・D3D12 の通しプレイは変更前後とも完走し、配信予約の残量は 0 B。区画移動中の確保と一般 UI の再配置費用は残る。[規約と保証範囲](../design/memory.md)
-- **クレート再配置**　[統合試験](runtime.md#crate-integration)で最適化した CPU 試験と Vulkan・D3D12 の実機試験を通常・開発検証の両構成で実施した。WebGPU は Chrome で Runtime と DDGI の距離場経路を確認した。
-- **描画と表示**　[Bistro の統合受入](bistro.md#bistro-b5-acceptance)では Vulkan と D3D12 の画像を比較し、実ウィンドウで操作の再生、リサイズ、終了を確認した。
+- **クレート間の統合**　[統合試験](runtime.md#crate-integration)で最適化した CPU 試験と Vulkan・D3D12 の実機試験を通常・開発検証の両構成で実施した。WebGPU は Chrome で Runtime と DDGI の距離場経路を確認した。
+- **描画と表示**　[Bistro の入力](bistro.md#bistro-assets)を検査し、[標準昼景](scenes.md#standard-daylight)では晴天の照度とグレー板の輝度を照合した。
 - **提示間隔**　[「残響の谷」の提示間隔](world.md#valley-pacing)はアプリが提示要求の受理を確認した時刻から求めた。モニターの表示時刻は未計測。[Vulkan の表示試験](backends.md#windows-display)で一度起きた長時間停止の原因は未特定（`sashiko-1ji`）。
-- **メモリ**　[Renderer の定常フレーム](rendergraph.md#通常フレームのメモリ規約と実装)では、準備した容量内で Rust のヒープ操作と Renderer によるネイティブ資源の生成・破棄が各 0 回の区間を確認した。[区画の読み込みと表示を含むゲーム全体](physics.md#valley-replay)には CPU ヒープ操作が残る。現行 WebGPU Runtime の確保回数は、[旧ビューアー](scenes.md#webgpu-scenes)の測定からは分からない。
+- **メモリ**　[Renderer の定常フレーム](rendergraph.md#通常フレームのメモリ規約と実装)では、準備した容量内で Rust のヒープ操作と Renderer によるネイティブ資源の生成・破棄が各 0 回の区間を確認した。[区画の読み込みと表示を含むゲーム全体](world.md#capacity-policy)には CPU ヒープ操作が残る。WebGPU Runtime の確保回数は未計測。
 
 各節の件数・性能・未実施項目は、記載した版、入力、機材、構成、計測区間に限る。過去の比較値を使うときはその条件を揃える。
-実行方法は [開発ガイド](../guides/development.md)、設計上の保証と制約は [文書索引](../README.md)から参照できる。
+実行方法は [開発ガイド](../development/workflow.md)、設計上の保証と制約は [文書索引](../README.md)から参照できる。
 
 ## 分野別の検証結果
 
@@ -23,39 +23,26 @@
 | [広域描画とワールド編集](world.md) | 区画の先読み、地形の造成、提案の採否、通しプレイ、[残響の谷の DDGI と林床の受光・負荷](world.md#valley-ddgi)、[木陰の霧](world.md#valley-fog)、時間的 AA |
 | [森林 LOD](forest.md) | 谷の樹木の連続性、2 km 四方の配信と実機負荷 |
 | [樹木・草花・森林](vegetation.md) | 葉群カード、深度プリパス、VSM、体積霧、林床 |
-| [シーンの表示](scenes.md) | Bistro と Sponza の昼景、WebGPU、Namaqualand の歩行、Landscape |
-| [ゲームの統合・操作・音声](gameplay.md) | 制作 API、旧 Survivor、HUD、ライブインスペクタ、音声の合成 |
+| [シーンの表示](scenes.md) | Bistro と Sponza の昼景、Namaqualand の歩行 |
+| [ゲームの統合・操作・音声](gameplay.md) | 制作 API、HUD、ライブインスペクタ、音声の合成 |
 | [アニメーション](animation.md) | 接地、動作検索、ポーズ評価、スキニング |
 | [物理](physics.md) | 剛体、並列処理、再生の一致、CPU と GPU の切り替え |
 | [アセット](assets.md) | 仮想テクスチャ、worktree 間の共有、変換・公開・配信 |
 | [加速構造と静的ライトマップ](lightmaps.md) | BLAS と TLAS、容量指定、UV とミップ、Cycles との比較 |
 | [光源・プローブと反射](lighting.md) | 配置と遮蔽、測光、間接影、反射モデル |
-| [動的 GI](ddgi.md) | 他エンジンとの比較、バックエンド間の一致、距離場、追跡の負荷 |
+| [動的 GI](ddgi.md) | バックエンド間の一致、距離場、追跡の負荷 |
 | [DDGI と ADGI の比較](adgi.md) | 更新予算、履歴、点消灯への応答、静止時の安定性 |
 | [標準描画と画面効果](renderer.md) | ビュー、PBR、材質、シェーダー、露出、VFX |
-| [実行基盤と開発ツール](runtime.md) | クレート再配置、組み込み、CPU ジョブ、並列記録、計測環境 |
+| [実行基盤と開発ツール](runtime.md) | クレート間の統合、組み込み、CPU ジョブ、並列記録、計測環境 |
 | [RenderGraph](rendergraph.md) | 構築時間、容量、公開 API、同期、フレームメモリ |
-| [Vulkan・D3D12](backends.md) | 表示、Raster と Compute、更新と退役、旧基盤の比較値 |
-| [Bistro の統合受入](bistro.md) | アセット容量、画質、外部 Bloom、性能、実ウィンドウと組み込み |
+| [Vulkan・D3D12](backends.md) | 表示、Raster と Compute、更新と退役 |
+| [Bistro の素材と表示条件](bistro.md) | 素材の完全性、クック、照明条件 |
 
 <a id="verification-layout"></a>
 
 ## 検証ファイルの配置
 
-現行の結論・主要な数値・再現手順を分野別に更新する。再生成できる出力は[課題完了時に回収](../guides/development.md#task-outputs)する。
-以下は既存資料の配置。新たな保存は[検証資料を Git に残す基準](../guides/development.md#verification-retention)に従う。
+現行の結論・主要な数値・再現手順を分野別に更新する。再生成できる出力は[課題完了時に回収](../development/workflow.md#task-outputs)する。
 
-| 場所 | 検証対象 |
-|---|---|
-| `lighting/lightmaps/` | 静的ライトマップのベイク、UV、画質、圧縮 |
-| `lighting/ddgi/` | DDGI・ADGI の更新、再配置、時間応答 |
-| `lighting/probes/` | ベイク済みの拡散・反射プローブ、配置、SH |
-| `lighting/transport/` | 拡散反射モデル、光輸送、日光と天空の測光 |
-| `lighting/shadows/` | 太陽・矩形光源の影と接地 |
-| `scenes/` | シーン全体の固定条件と描画比較 |
-| `renderer/` | RenderGraph、描画記録、メモリ、バックエンドと表示性能 |
-| `assets/` | 素材の変換、互換性、cook、ストリーミング |
-| `display/` | カメラ表示、露出、トーンマップ、背景 |
-| `gameplay/` | ゲーム制作 API、アニメーション、UI、サンプルの統合検証 |
-
-ZIP 内のスクリプトが移動前のパスを前提とする場合は、[保存済みの検証を再実行する手順](../guides/development.md#archived-verification-replay)を参照する。
+検証を再実行する場合は、各節の入力と設定を揃え、[変更に応じた検証](../development/testing.md)と[検証資料を Git に残す基準](../development/workflow.md#verification-retention)を確認する。
+固定入力と検査プログラムは、各クレートのテスト、サンプルのレシピ、[クレート横断の検証](../../verification/README.md)で管理する。

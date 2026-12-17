@@ -1,11 +1,14 @@
 """Build the Namaqualand comparison package with source rock and terrain meshes."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import struct
 import tempfile
+
+from package_files import display_files, source_primitives
 
 
 # WalkMeshNNN in the UE reference is numbered in glTF mesh order.
@@ -24,12 +27,21 @@ CONTACT_MATERIALS = {
 def prepare(source, gltf, destination):
     if destination.exists() or destination.resolve().is_relative_to(source.resolve()):
         raise ValueError("Choose a new output package outside the source")
-    scene = json.loads((source / "scene.json").read_bytes())
+    manifest = (source / "scene.json").read_bytes()
+    scene = json.loads(manifest)
+    # attach-budget appends new drawing meshes with lightmap UVs. Only the
+    # original primitives correspond to the authored glTF and its LOD table.
+    cooked_primitives = scene["primitives"]
+    if scene.get("baked") is not None:
+        record = source / "lighting-inputs" / (hashlib.sha256(manifest).hexdigest() + ".json")
+        original = json.loads(record.read_bytes())["primitives"]
+        if cooked_primitives[:len(original)] != original:
+            raise ValueError("Baked scene does not match its lighting inputs")
+        cooked_primitives = original
     model = json.loads(gltf.read_bytes())
-    primitives = [(i, p) for i, mesh in enumerate(model["meshes"]) for p in mesh["primitives"]]
     contact = set()
     seen = set()
-    for (index, primitive), cooked in zip(primitives, scene["primitives"], strict=True):
+    for (index, primitive), cooked in zip(source_primitives(model), cooked_primitives, strict=True):
         if index not in CONTACT_MATERIALS:
             continue
         material = model["materials"][primitive["material"]]["name"]
@@ -55,6 +67,8 @@ def prepare(source, gltf, destination):
                 os.link(obj, objects / obj.name)
             except OSError:
                 shutil.copyfile(obj, objects / obj.name)
+        for file in display_files(source):
+            shutil.copyfile(file, package / file.name)
         (package / "scene.json").write_text(json.dumps(scene), encoding="utf-8")
         package.rename(destination)
 

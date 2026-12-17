@@ -34,7 +34,7 @@ NVIDIA SDK のレイ数はボリューム記述子 `probeNumRays` で構成で�
 
 初回以外で格子の原点が動かなかった段では、CPUは巡回順の更新区間を折り返し位置で最大2本に分け、スロットと更新番号の対応表を連続書込みで作る。格子が動いた段では新しく見えたセルを従来どおり優先する。広域方式のGPUは準備時に各領域の判定と各点の要求を並列に集め、各段で最後の割当時刻と同順位の打切り位置を決める。配置確定時に各点がこの境界から本数を求める。作業領域は `ray_bytes()` で取得する。ごく疎な更新枠では選択に必要な `8 × 物理スロット数` バイトが下限になる。
 
-更新する点のうち、非アクティブな点は分類だけを行う。照明レイが裏面に当たったときは距離と分布の補正重みを残して使わない反射光の計算を省く。輝度配分は累積分布を二分探索する。積分では距離とその二乗、輝度、方向区画をレイごとに一度求めて共有する。区画ごとのビット集合をレイ番号順に読み、輝度を足す順序を保つ。照度・距離タイルの縁は対応する内側のテクセルと同じスレッドが書く。[毎フレーム更新時の実測](../verification/ddgi.md#ddgi-fast)
+更新する点のうち、非アクティブな点は分類だけを行う。照明レイが裏面に当たったときは距離と分布の補正重みを残して使わない反射光の計算を省く。輝度配分は累積分布を二分探索する。積分では距離とその二乗、輝度、方向区画をレイごとに一度求めて共有する。区画ごとのビット集合をレイ番号順に読み、輝度を足す順序を保つ。照度・距離タイルの縁は対応する内側のテクセルと同じスレッドが書く。[広域更新の実測](../verification/ddgi.md#ddgi-sunfast)
 
 ### 安定したプローブの更新を間引く
 
@@ -60,7 +60,7 @@ NVIDIA SDK のレイ数はボリューム記述子 `probeNumRays` で構成で�
 
 リポジトリのルートから次を実行する。Rust、Ray Query 対応 Vulkan デバイス、Blender 4.2 の `bpy`、NumPy、Pillow が必要。通常の Python からも既設の `.tools/namaqualand-blender` を利用できる。シェーダーは生成済みの SPIR-V を同梱する。
 
-この章の作業先は[担当中の課題](../guides/development.md#task-outputs)に合わせる。以下は PowerShell の例。
+この章の作業先は[担当中の課題](../development/workflow.md#task-outputs)に合わせる。以下は PowerShell の例。
 
 ```powershell
 $main = Split-Path (git rev-parse --path-format=absolute --git-common-dir)
@@ -79,7 +79,7 @@ python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-valida
 | 減光 | フレーム0～119は強度1、120～239は0.25。2 mm角の各床パッチを16点平均する。減光前16フレームの平均輝度から目標の25%へ向かう変化量の90%に、3フレーム連続で達した最初の位置を記録する。未到達はJSONの `null` |
 | 時間計測 | GPUタイムスタンプはフレーム定数の転送と追跡・積分・受光の Graph が対象。初期構築、別投入の読み戻し、比較画像の生成を除く。各照明区間の先頭16フレームを除いて p50/p95 を集計する |
 
-`report.json` はデバイス、ドライバー、ビルドとシェーダーのハッシュ、容量、時間、誤差、減光応答を記録する。既定では初回更新を記録した後、照明を保ったまま768回更新し、そこから240フレームを観測する。`--warmup 0` で起動時も評価できる。シーン別の `frames.csv` と `response.csv` で個々のフレームを確認できる。`--seed` で採光列を指定できる。`camera_spots` は天井・左右の壁・奥壁・床の固定画素で、点灯中のフレーム80～119における材質適用後の間接光を追う。Lucy の `camera-lighting.png` は左から直接成分、全光、間接成分を同一露出で表示する。直接成分は現在フレームの受光点と光源から計算する。全光は直接光とプローブの間接光を足したもの。直接成分と全光の表示では、カメラから見える発光面自身の放射輝度も加える。床と固定視点の `*-comparison.png` は Cycles、DDGI、絶対差の4倍を並べる。固定視点の誤差画像では、対応する参照テクセルのない画素を黒にした。定量評価はカメラ画像化前の受光点で行う。[実測結果と比較画像](../verification/ddgi.md#lucy-ddgi)
+`report.json` はデバイス、ドライバー、ビルドとシェーダーのハッシュ、容量、時間、誤差、減光応答を記録する。既定では初回更新を記録した後、照明を保ったまま768回更新し、そこから240フレームを観測する。`--warmup 0` で起動時も評価できる。シーン別の `frames.csv` と `response.csv` で個々のフレームを確認できる。`--seed` で採光列を指定できる。`camera_spots` は天井・左右の壁・奥壁・床の固定画素で、点灯中のフレーム80～119における材質適用後の間接光を追う。Lucy の `camera-lighting.png` は左から直接成分、全光、間接成分を同一露出で表示する。直接成分は現在フレームの受光点と光源から計算する。全光は直接光とプローブの間接光を足したもの。直接成分と全光の表示では、カメラから見える発光面自身の放射輝度も加える。床と固定視点の `*-comparison.png` は Cycles、DDGI、絶対差の4倍を並べる。固定視点の誤差画像では、対応する参照テクセルのない画素を黒にした。定量評価はカメラ画像化前の受光点で行う。
 
 ### シーンと標準カメラから使う
 
@@ -88,7 +88,7 @@ python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-valida
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。太陽の点灯状態をシーン入力で切り替え、同じフレームで直射とプローブ更新に反映する。点光源とスポットには距離減衰、スポットには円錐の減衰、矩形には片面の発光と最近点からの範囲減衰を適用する。レイ評価専用の実験では実在する両面発光板を `DdgiPanel` で指定できる。受光点の `sample` も同じ照明を使う。
 4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
 
-追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](../guides/examples.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
+追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
 
 ### 天空光と遮蔽
 
@@ -113,7 +113,7 @@ TLAS の各三角形に対して32バイト（FP32 の vec4 を2個）を準備�
 | Lambert | 法線.xyz、0 | 拡散反射率.rgb、0 |
 | metallic-roughness | 法線.xyz、1 + 知覚的粗さ | 基本色.rgb、金属度 |
 
-PBR ヒットの直接照明は、面光源からの入射方向とプローブへの出射方向で GGX、相関 Smith 可視性、Schlick Fresnel を評価する。近接矩形の各タイルは既存の立体角と遮蔽判定を共有する。旧64本の格子で選定したヒット材質の設定を256本でも使う。細いハイライトを孤立した明点にしないよう、ヒットの GGX 分布の幅 α に tan(π/8) の下限を置いた。64レイ／点で下限を1/8にした初期の試験では中庭の1,024更新時の輝度99パーセンタイルは0.03169に達した。採用した幅では0.01439、Cycles は0.01295。履歴からの再反射には拡散色を使う。鋭い集光模様と複数回の鏡面反射には別の方向情報が必要になる。
+PBR ヒットの直接照明は、面光源からの入射方向とプローブへの出射方向で GGX、相関 Smith 可視性、Schlick Fresnel を評価する。近接矩形の各タイルは既存の立体角と遮蔽判定を共有する。細いハイライトを孤立した明点にしないよう、ヒットの GGX 分布の幅 α に tan(π/8) の下限を置いた。64レイ／点で下限を1/8にした初期の試験では中庭の1,024更新時の輝度99パーセンタイルは0.03169に達した。採用した幅では0.01439、Cycles は0.01295。履歴からの再反射には拡散色を使う。鋭い集光模様と複数回の鏡面反射には別の方向情報が必要になる。
 
 既定では受光面の粗い光沢に補間済みの照度/πを入射放射輝度の近似として使う。寄与は知覚的粗さ0.25～0.80で滑らかに立ち上げる。以下の方式も含め、画面側の金属度・視線角・粗さに応じた既存の split-sum BRDF を適用し、局所反射キャプチャのフォールバックに渡す。直接光は標準の照明パスで一度評価する。
 
@@ -133,28 +133,11 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 
 公開画像は幅2048の RGBA16F とし、各段のヘッダ16画素と全点の再配置・状態に続けて、照度8×8、距離16×16、方向別反射を使うときは放射輝度10×10のタイルを別々の行に並べる。寸法は各方式の `image_extent()` から取得する。どのタイルも外周1画素は八面体の折り返しで、受光時は有効点ごとに照度と距離を各1回の線形サンプルで読む。以前の手動補間では各4画素を読んでいた。幅の異なる画像では DDGI の寄与をゼロにする。無効点の履歴は読まず、未更新の有効点では前回の値を公開する。永続アトラスの形式は変えない。[Vulkanでの格納と同期](vulkan.md#ddgi-rough-reflections)・[実機評価と比較動画](../verification/ddgi.md#ddgi-rough-reflections)
 
-元材質の Sponza には `python verification/references/ddgi/sponza_pbr.py <Sponza.gltf> <output>` で `tri.bin` と `world.bin` を作成する。クック時に元の glTF の UV 重心で基本色を sRGB デコードし、G の粗さと B の金属度は線形で読み、各係数を掛ける。マスク判定・面順は元の比較と共通。通常の受光面にはクック済みの PBR テクスチャを使う。[Sponza の検証結果](../verification/ddgi.md#sponza-ddgi-glossy)
-
-### Sponza の履歴と更新予算の実験を再現する
-
-静止時のレイ配分、収束休止、照明変更への応答を調べた実験は完了した。
-[結果と採用判断](../verification/adgi.md)を参照。再実行には実験用シェーダーとドライバーを含む
-`c3de829c78031fabdb57e710e39fb9045f9ac9b5` のチェックアウトを使う。
-下記の手順も同じ版に固定している。Sponza の入力は担当課題の出力先に再生成する。
-
-- <a id="static180-screen"></a>[静止中の ADGI レイ予算を180フレームで比較する](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#static180-screen)
-- <a id="ddgi-task-inputs"></a>[固定入力とビルドの準備](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#ddgi-task-inputs)
-- <a id="static180-sleep"></a>[休止までに静的チェーンを短くする検証](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#static180-sleep)
-- <a id="static180-flicker"></a>[固定16サンプルの明滅をプローブの観測まで追う](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#static180-flicker)
-- <a id="static180-history"></a>[静止時の照明履歴を0〜100%で比較する](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#static180-history)
-- <a id="frame-history"></a>[各方向に届いた照明をフレームごとに1回混ぜる実験](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#frame-history)
-- <a id="sponza-evaluation"></a>[更新単位と減衰速度を比較して受光を固定する](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#sponza-evaluation)
-- <a id="sun-allocation"></a>[太陽点灯時の配分と壁のムラ](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#sun-allocation)
-- <a id="sun-hybrid"></a>[標準DDGIの照度更新で太陽ON/OFFの低予算応答を測る](https://github.com/tsukushibito/sashiko/blob/c3de829c78031fabdb57e710e39fb9045f9ac9b5/docs/design/ddgi.md#sun-hybrid)
+元材質の Sponza には `python verification/references/ddgi/sponza_pbr.py <Sponza.gltf> <output>` で `tri.bin` と `world.bin` を作成する。クック時に元の glTF の UV 重心で基本色を sRGB デコードし、G の粗さと B の金属度は線形で読み、各係数を掛ける。マスク判定・面順は元の比較と共通。通常の受光面にはクック済みの PBR テクスチャを使う。[Sponza の検証結果](../verification/ddgi.md#ddgi-rough-reflections)
 
 ### Sponza の2視点・移動・消灯を再現する
 
-[標準シーンと同じ Khronos リビジョン](../guides/examples.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[実機結果と画像](../verification/ddgi.md#sponza-ddgi)
+[標準シーンと同じ Khronos リビジョン](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[点灯と移動の応答](../verification/adgi.md#regional-history-renderer)
 
 リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
 
@@ -173,9 +156,6 @@ python -B verification/references/ddgi/sponza_report.py $run "$run/report"
 ```
 
 Vulkan 検証を有効にする実行は features を `film,development-validation` に、出力先を `$run/core-$mode` に置き換える。実機タイムスタンプは診断無効の実行を用いる。幾何の登録、BLAS/TLAS 構築、バッファ・パイプラインの準備は測定前に完了する。初期化と監査用読戻しの完了を待つのはこのオフライン評価器で、製品の描画 API は変更していない。
-
-O3DE 26.10 との比較は完了した。再現には [比較時の手順とスクリプト](https://github.com/tsukushibito/sashiko/blob/ef4b828c261115e2ddce85d0e93d7a5211025cd7/docs/design/ddgi.md#L155-L197) を同じ版で使う。
-[測定結果](../verification/ddgi.md#sponza-ddgi)には比較した格子、更新頻度、照度と計測条件を記録している。
 
 <a id="scrolling-volumes"></a>
 
@@ -198,7 +178,7 @@ O3DE 26.10 との比較は完了した。再現には [比較時の手順とス�
 - 更新してから画像を公開するフレームは `ddgi.update_programs().chain([ddgi.publication_program()])` で予約する。更新パスの予約と Graph への記録は [同じ実行計画](../../crates/sashiko-renderer/src/ddgi/plan.rs) をたどる。公開と受光点のサンプリングは独立しており、複数のカメラで同じ公開画像を使える。
 - レイ用バッファには選択後の `PreparedDdgi::ray_bytes()` を使う。自動選択の前に確保する場合は `DdgiTracking::ray_bytes()` で両経路を収められる。広域方式は全スロットの選別表を同じ領域に先に書くため、更新数が少ないときもその表の大きさを下回れない。
 
-[共有定義](../../crates/sashiko-renderer/shaders/ddgi/layout.glsl) は GLSL が直接読み、Rust は Vulkan ビルド時に同じ定数を取り込む。[バッファ容量と観測値の配置](../../crates/sashiko-renderer/src/ddgi/layout.rs) では、フレーム先頭から数える照明・格子情報と、スロット表・更新表の後から数える観測値の位置を区別する。時間差は履歴の減衰に使い、収束休止の解除判定からは除く。[動作確認](../verification/ddgi.md#ddgi-plan)
+[共有定義](../../crates/sashiko-renderer/shaders/ddgi/layout.glsl) は GLSL が直接読み、Rust は Vulkan ビルド時に同じ定数を取り込む。[バッファ容量と観測値の配置](../../crates/sashiko-renderer/src/ddgi/layout.rs) では、フレーム先頭から数える照明・格子情報と、スロット表・更新表の後から数える観測値の位置を区別する。時間差は履歴の減衰に使い、収束休止の解除判定からは除く。[公開テクスチャの比較](../verification/ddgi.md#ddgi-portable)
 
 <a id="ddgi-candidates"></a>
 
@@ -208,7 +188,7 @@ TLAS を構築したワールド空間三角形を同じ順序で `DdgiPlacement
 
 GPUはセルの8隅について、受光面の表側にあり、同じ静的TLASと現在の矩形を通して面が見えるプローブを調べる。ほかの7点が見ていない面の面積を候補ごとに合計する。候補は現在位置、元の格子点、固定方向の裏面・前面から算出した退避位置、未カバー面積の大きい上位2代表点の手前である。対向面までの距離で離隔を制限し、格子間隔で正規化した移動長を0.45以内に保つ。分類可能な候補のうち、離隔、被覆面積、現在位置、短いオフセットの順で選ぶ。候補が尽きた箇所は次の変更を待つ。
 
-ワールド格子の各軸の偶奇を組み合わせ、8更新で一巡する。新規スロット、格子端の隣接関係の変化、矩形の旧・新範囲の周辺、隣の移動・有効状態の変化を再評価する。矩形の中心と半辺2本を比較するので、輝度やサンプリングシードだけの編集では配置を動かさない。候補評価と採用は別のGraphパスに分ける。移動した点は照度・距離と適応履歴を消し、次の有効な観測までは補間に使わない。追加の配置用レイは256本の更新枠とは別に数える。カウンターは `vulkan-diagnostics` で有効になる。[実機での被覆面積・追加レイ・時間](../verification/adgi.md#ddgi-placement)
+ワールド格子の各軸の偶奇を組み合わせ、8更新で一巡する。新規スロット、格子端の隣接関係の変化、矩形の旧・新範囲の周辺、隣の移動・有効状態の変化を再評価する。矩形の中心と半辺2本を比較するので、輝度やサンプリングシードだけの編集では配置を動かさない。候補評価と採用は別のGraphパスに分ける。移動した点は照度・距離と適応履歴を消し、次の有効な観測までは補間に使わない。追加の配置用レイは256本の更新枠とは別に数える。カウンターは `vulkan-diagnostics` で有効になる。
 
 HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/ddgi/placement-search.glsl)を使う。カスケードごとに論理座標の 2×2×2 点を1グループにまとめる。端数を切り上げ、リングの物理スロットに変換する前に組を作る。奇数幅で折り返しても各組で今回の偶奇に該当するのは最大1点になる。最初の8スレッドが再評価の要否を調べ、該当する点がある組だけ128スレッドで評価する。
 
@@ -224,9 +204,9 @@ HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/dd
 - **静的な連鎖**　反対方向の表面への近さとカメラ距離を事前重みに使い、直前に確定した方向別輝度で重みを補正する。格子位置3軸と方向2軸を同時に提案し、重みの比で採否を決める。移動幅は位置1セル、角度は約0.111ラジアン。段別の更新枠が静的な連鎖の数を決める。各連鎖はフレーム間で終点を引き継ぎ、毎回先頭2ステップを捨てる。`with_adaptive_chain_samples(n)` で以降のサンプル数を1～256に設定できる（既定16）。各サンプルで正方向の入射光と逆方向の距離を別々に追跡する。
 - **動的な連鎖**　3×3×3点の各八分空間について変化重みの最大値を求める。動的な連鎖の数は静的な連鎖の1/4（端数切り上げ）。提案の位置幅を3倍、角度幅を6倍にする。選択した領域はビットで重複を除き、範囲内の有効点ごとに64本を照度キャッシュのテクセル中心に向ける。動的と判定された方向では静的連鎖のレイも中心に合わせる。1フレームの実レイ数は変化領域と遮蔽判定に依存する。
 - **方向キャッシュ**　1点につき光は8×8、距離は16×16。入射光を線形RGB各FP32、セル対角長で正規化した距離の一次・二次モーメントを各FP32で保持する。観測数は各テクセルの別ワードに格納し、上限は静的63、動的10。競合時はテクセル単位で更新を直列化し、すべての色成分に同じ重みと観測順を使う。観測済み入射光を立体角と余弦で積分し、距離を補間して既存受光側の6×6・14×14タイルに公開する。位置変更やスクロールで再利用する点の方向履歴を消す。
-- **Sashikoでの移植範囲**　原論文の単一格子に対して、Sashikoは追従格子・2段構成と面積被覆に基づく再配置を持つ。実装ではガイドの中間値にFP32を使い、描画には共通の受光タイルを使う。論文の表3の圧縮では弱い色成分が失われるため、方向キャッシュにFP32を採用した。適応状態の1点分は4,424バイト（従来1,608バイト）。比較対象は現在の256本DDGIで、論文中のQ-DDGIとは条件が異なる。試作時点の数値とソースも保存している。[FP32の中庭比較](../verification/adgi.md#ddgi-fp32-courtyard)・[32ビット形式での画質と応答](../verification/adgi.md#ddgi-paper-adgi)・[旧試作](../verification/adgi.md#ddgi-paper-adgi-prototype)
+- **Sashikoでの移植範囲**　原論文の単一格子に対して、Sashikoは追従格子・2段構成と面積被覆に基づく再配置を持つ。実装ではガイドの中間値にFP32を使い、描画には共通の受光タイルを使う。論文の表3の圧縮では弱い色成分が失われるため、方向キャッシュにFP32を採用した。適応状態の1点分は4,424バイト。比較対象は現在の256本DDGIで、論文中のQ-DDGIとは条件が異なる。[画質と応答](../verification/adgi.md)
 
-- **休止判定** は各照度ビンについて、現在のサンプル・直前の値・ブレンド後の値から変動係数を計算する。GPUで点ごとの平均を段ごとに集約し、未観測点が残るあいだは休止しない。配置できなかった点を除き各点で少なくとも16回観測し、その時点で有効な点の平均が閾値以下なら追跡と積分を休止する。試験の閾値は0.05、暗部の除算下限は1/1024。光源・空・シーン世代、格子原点、視野の変更で観測数をリセットし、最後に公開した照度を起点に更新を再開する。ADGIでは公開する照度ビンの前回値からの相対変化を段ごとに平均する。休止中も判定と画像公開は実行する。視野が連続して変わる間は休止しにくい。[RTXGIの変動係数](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)・[Sponzaの採否と計測範囲](../verification/adgi.md#adaptive-ddgi)
+- **休止判定** は各照度ビンについて、現在のサンプル・直前の値・ブレンド後の値から変動係数を計算する。GPUで点ごとの平均を段ごとに集約し、未観測点が残るあいだは休止しない。配置できなかった点を除き各点で少なくとも16回観測し、その時点で有効な点の平均が閾値以下なら追跡と積分を休止する。試験の閾値は0.05、暗部の除算下限は1/1024。光源・空・シーン世代、格子原点、視野の変更で観測数をリセットし、最後に公開した照度を起点に更新を再開する。ADGIでは公開する照度ビンの前回値からの相対変化を段ごとに平均する。休止中も判定と画像公開は実行する。視野が連続して変わる間は休止しにくい。[RTXGIの変動係数](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)・[静的チェーンの測定](../verification/adgi.md#ddgi-static180)
 
 標準描画の実装例は固定・追従の両方を扱う。[カメラと RenderGraph の接続](../../crates/sashiko-lighting/tests/ddgi_camera.rs)・[移動、薄壁、柱の実機試験](../../crates/sashiko-lighting/tests/ddgi_tracking.rs)
 
@@ -253,7 +233,7 @@ HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/dd
 | D3D12 | DXIL。DXR 1.1 と Shader Model 6.5 が揃えばインライン追跡、SDF は Shader Model 6.0 | `D3D12Runtime::supports_ray_query` で確認したシーンまたは `SdfWorld`。バッファと画像のクラス、`programs()` を `prepare_graph_working_set` に渡す |
 | WebGPU | WGSL。SDF | `wasm32-unknown-unknown` と `webgpu` feature。ハードウェア経路の準備関数は `Ok(None)` を返す。資源クラスと `programs()` を `WorkingSet` に入れてデバイスを準備する |
 
-`PreparedDdgi::new_sdf` とネイティブの `PreparedDdgi::new` は同じ実行計画から配置・追跡・積分・公開・受光点のサンプリングを組み立てる。固定格子、通常の追従格子、広域履歴と任意の粗い鏡面反射を対象にする。研究用 ADGI、variability、追跡カウンターの計測は Vulkan 専用。PBR 側の公開形式と格子の座標は共通。フレームをまたいで配置を保持し、破棄するときは Graph からエクスポートした配置バッファの登録も返す。[実行例と比較手順](../guides/development.md#ddgi-portable)
+`PreparedDdgi::new_sdf` とネイティブの `PreparedDdgi::new` は同じ実行計画から配置・追跡・積分・公開・受光点のサンプリングを組み立てる。固定格子、通常の追従格子、広域履歴と任意の粗い鏡面反射を対象にする。研究用 ADGI、variability、追跡カウンターの計測は Vulkan 専用。PBR 側の公開形式と格子の座標は共通。フレームをまたいで配置を保持し、破棄するときは Graph からエクスポートした配置バッファの登録も返す。[実行例と比較手順](../development/testing.md#ddgi-portable)
 
 D3D12 では不透明三角形を `build_ray_query_mesh` で BLAS にし、同じランタイムのメッシュ、行優先の 3×4 変換、24 bit の材質先頭番号を `D3D12RayQueryInstance` に入れて `build_ray_query_scene` で TLAS を作る。材質先頭番号とメッシュ内三角形番号の和でワールド座標の材質を参照する。最大番号に1を足した数を配置と揃える。変換に合わせて法線と配置入力も更新する。両構築 API は準備時に専用リソースを確保し、同じキューで構築、UAV バリア、フェンス完了まで待つ。常時動くメッシュを毎フレーム非同期に構築する機能は含まない。
 
@@ -288,7 +268,7 @@ SDF の再配置では、判定が1本でも未完了なら移動を確定せず
 
 #### SDF の速度優先の更新
 
-`PreparedDdgi::new_sdf` で広域履歴か粗い鏡面反射を使う場合の既定。格子、追跡の距離上限、薄い面の交差、影の判定は従来と同じ。更新する点で全方位32本と輝度配分24本の組を維持し、追加の56本は出さない。分類の32本は別枠。32本への単純削減では回廊の表示誤差が増え、費用も十分には下がらなかったため、時間方向に観測を分散する。
+`PreparedDdgi::new_sdf` で広域履歴または粗い鏡面反射を使う場合、観測を時間方向に分散する。更新する点では全方位 32 本と輝度配分 24 本の照明レイを使う。分類の 32 本は別枠で扱う。
 
 全点分の更新枠がある段では、プローブの物理スロットから更新の位相を決める。初期化、カメラの移動で入った点、再配置した点は古い履歴を消して最初の観測を優先する。分類の固定方向で符号付き距離が変わると安定回数を0に戻す。下表の上から最初に該当する周期を使う。
 
@@ -303,8 +283,6 @@ SDF の再配置では、判定が1本でも未完了なら移動を確定せず
 周期を短くした時も位相に従い、一斉更新の負荷を避ける。前回の観測から16フレーム以上離れた場合は次の機会に更新する。広域変化中に形状が安定した点は、16フレーム周期の分類時点を通過していなければ照明だけを観測する。段の更新枠が全点未満なら CPU の巡回を優先し、この間引きを重ねない。フレーム間に変化して戻った物体、照明や、移動直後の色移りを見落とすことがある。
 
 領域投票は各点の直近6フレーム内の最新観測を1票として使う。太陽の照度と環境光は光源ごとに RGB の最大成分を前フレームと比較し、小さい値が大きい値の半分未満なら即座に広域更新を始める。ゼロとの切替も含む。同じ強さでの方向・色の変更や、局所光源と色付きの物体の移動は観測から検知する。更新間隔を考慮し、広域更新時の新しい観測の重み α の下限は0.175から2秒間で二次減衰させる。分類の連続一致が32回未満の有効点ではさらに0.12以上とする。通常時は従来の方向別の可変履歴を使う。
-
-比較には配置の準備前に `DdgiTracking::with_sdf_reference_schedule()` を選ぶ。Sponza の実行例では `--raster --trace=sdf --regional-history --sdf-reference`。従来の更新周期と最大112本の照明レイに戻る。選択は履歴の初期化前に固定し、同じ履歴の途中で切り替えない。固定格子、広域履歴を使わない追従格子、HWRT の動作は変わらない。[実機での速度・画質・応答の比較](../verification/ddgi.md#ddgi-sdf-budget)
 
 既存の Sponza route fixture では以下の順で試せる。同じ出力先の `scene.sdf` を使用する。最後の指定を `--trace=auto` や `--trace=hardware` に置き換えられる。粗い鏡面は `--rough-reflections --rough-metal` を追加する。`--features film,memory-profiling` で、起動4フレームとファイル入出力を除く資源・メモリの確保と解放も記録する。
 
@@ -389,9 +367,9 @@ python -B verification/references/ddgi/verify_sdf_fallback.py target/release/exa
 3. 以前の格子を参照する全パスの後で、選択点だけをブレンドして境界テクセルを更新する。積分中は各担当テクセルの旧値だけを読み、他点の上書き済み結果を読む処理は別パスへ分ける。未選択点はその場に残る。新しい位置補正は次の追跡で適用する。
 4. 描画は更新済みの照度・距離・状態を同じ世代としてサンプルする。次の Graph へは runtime の import/export と内容 revision で渡す。全アトラスを初期化してから初回公開し、セルの観測有効性は別に管理する。
 
-AS 入力転送、BLAS 書込み → TLAS 構築 → 探索、SDF/アトラス書込み → 追跡、追跡 → ブレンド → 描画の用途と範囲を Graph に宣言する。フレーム間の読取り → 次の上書きにも実行依存を置く。AS・scratch の配置と update 条件は実デバイスで確認する。記録済み・投入中の AS、参照先 BLAS、画像、ビュー、descriptor、作業領域は全利用完了まで保持する。submit 失敗時は新世代の受理を取り消すか実行器の失敗契約に従って停止し、device loss 後の内容は破棄する。複数キュー化や履歴の複製は、追加同期・VRAMを含めた実測で選ぶ。[RenderGraph の契約](rendergraph.md)・[Vulkan の投入と退役](vulkan.md)・[同期の指針](../guides/vulkan-best-practices.md#synchronization)
+AS 入力転送、BLAS 書込み → TLAS 構築 → 探索、SDF/アトラス書込み → 追跡、追跡 → ブレンド → 描画の用途と範囲を Graph に宣言する。フレーム間の読取り → 次の上書きにも実行依存を置く。AS・scratch の配置と update 条件は実デバイスで確認する。記録済み・投入中の AS、参照先 BLAS、画像、ビュー、descriptor、作業領域は全利用完了まで保持する。submit 失敗時は新世代の受理を取り消すか実行器の失敗契約に従って停止し、device loss 後の内容は破棄する。複数キュー化や履歴の複製は、追加同期・VRAMを含めた実測で選ぶ。[RenderGraph の契約](rendergraph.md)・[Vulkan の投入と退役](vulkan.md)・[同期の指針](../development/vulkan-best-practices.md#synchronization)
 
-スロット数、GPU 作業リスト、レイ一時領域、アトラス、アップロードと retire の枠を準備時に予約する。作業超過は次回へ送り、物理容量が足りない設定は明示的な再準備か選択済みの代替経路で扱う。通常の build/compile、record、submit、poll、結果返却まで、準備済み範囲でCPUヒープの確保・再確保・解放、ネイティブ資源の作成・破棄、暗黙の待機を避ける。診断専用の走査・画像・文字列は開発構成に限定し、出荷構成も依存・容量・寿命・失敗処理を維持する。[定常フレームのメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../guides/validation-policy.md)
+スロット数、GPU 作業リスト、レイ一時領域、アトラス、アップロードと retire の枠を準備時に予約する。作業超過は次回へ送り、物理容量が足りない設定は明示的な再準備か選択済みの代替経路で扱う。通常の build/compile、record、submit、poll、結果返却まで、準備済み範囲でCPUヒープの確保・再確保・解放、ネイティブ資源の作成・破棄、暗黙の待機を避ける。診断専用の走査・画像・文字列は開発構成に限定し、出荷構成も依存・容量・寿命・失敗処理を維持する。[定常フレームのメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../development/validation-policy.md)
 
 ## 広域化後の cook・配布と責務
 

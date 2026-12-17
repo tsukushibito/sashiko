@@ -206,24 +206,7 @@ pub struct StreamImage {
     pub width: u32,
     pub height: u32,
     pub levels: u32,
-    #[serde(alias = "srgb", deserialize_with = "stream_image_format")]
     pub format: crate::ImageBlobFormat,
-}
-
-fn stream_image_format<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<crate::ImageBlobFormat, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Format(crate::ImageBlobFormat),
-        Legacy(bool),
-    }
-    Ok(match Stored::deserialize(d)? {
-        Stored::Format(format) => format,
-        Stored::Legacy(true) => crate::ImageBlobFormat::Rgba8Srgb,
-        Stored::Legacy(false) => crate::ImageBlobFormat::Rgba8,
-    })
 }
 
 impl StreamReservation {

@@ -15,7 +15,6 @@ use std::{
 struct Start {
     #[serde(flatten)]
     progress: Progress,
-    #[serde(default)]
     layout: Layout,
     #[serde(default)]
     world_revision: Option<sashiko::asset::Digest>,
@@ -83,11 +82,7 @@ impl Tour {
                 ),
             ),
             (None, Some(file)) => {
-                let tape = Replay::<Start, Input>::read(
-                    BufReader::new(File::open(file)?),
-                    || Ok(Start::default()),
-                    rate,
-                )?;
+                let tape = Replay::<Start, Input>::read(BufReader::new(File::open(file)?), rate)?;
                 if tape.initial.progress != Progress::default()
                     || tape.inputs.len() > 30000
                     || tape.inputs.iter().any(|i| {
@@ -194,8 +189,9 @@ mod tests {
         saved.restore(&mut g, false).unwrap();
         assert_eq!(g.world.layout(), &initial.layout);
         saved.restore(&mut g, true).unwrap();
-        let legacy: Start =
-            serde_json::from_value(serde_json::to_value(Progress::default()).unwrap()).unwrap();
-        assert!(legacy.layout.items().is_empty());
+        assert!(
+            serde_json::from_value::<Start>(serde_json::to_value(Progress::default()).unwrap())
+                .is_err()
+        );
     }
 }

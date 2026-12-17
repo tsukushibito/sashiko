@@ -7,7 +7,40 @@ from pathlib import Path
 import numpy as np
 
 from cycles_reference import fixture_dir, setup
-from m0_baseline import export_scene
+from m0_baseline import lucy_uv
+import bpy
+
+
+def y_up(p):
+    return (p[0], p[2], -p[1])
+
+
+def export_scene(spec, patch_size, patch_metres):
+    """Use the imported Blender mesh, including the GLB node transform."""
+    meshes = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        nodes = obj.active_material.node_tree.nodes
+        shader = nodes.get("Material Output").inputs["Surface"].links[0].from_node
+        rgb = list(shader.inputs["Color"].default_value[:3])
+        if shader.type == "BSDF_DIFFUSE":
+            diffuse, emission = rgb, [0] * 3
+        elif shader.type == "EMISSION":
+            diffuse, emission = [0] * 3, [c * shader.inputs["Strength"].default_value for c in rgb]
+        else:
+            raise ValueError(f"unsupported fixture material on {obj.name}: {shader.type}")
+        vertices = [y_up(obj.matrix_world @ vertex.co) for vertex in mesh.vertices]
+        meshes.append({"triangles": [[vertices[i] for i in t.vertices] for t in mesh.loop_triangles],
+                       "diffuse": diffuse, "emission": emission})
+        if obj.name == "Lucy":
+            meshes[-1]["bake_uv"] = lucy_uv(mesh)
+    offsets = [((i + 0.5) / patch_size - 0.5) * patch_metres for i in range(patch_size)]
+    patches = {name: [y_up((x + dx, y + dy, 0)) for dy in offsets for dx in offsets]
+               for name, (x, y) in spec["floor_probes_xy"].items()}
+    return {"meshes": meshes, "sky": spec["world_radiance"], "patches": patches}
 
 
 def charts(scene):
@@ -38,7 +71,7 @@ def charts(scene):
             points = np.array(vertices)
             axes = list(np.flatnonzero(np.abs(normal) < 0.001))
             if len(axes) != 2:
-                raise ValueError("M0 expects axis-aligned charts")
+                raise ValueError("fixture expects axis-aligned charts")
             coords = points[:, axes].copy()
             if 2 in axes:
                 coords[:, axes.index(2)] *= -1  # floor U = X, V = -Z

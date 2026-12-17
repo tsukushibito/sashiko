@@ -51,7 +51,6 @@ fn class_key(ordinal: usize) -> ReuseClass {
 }
 
 fn main() {
-    let reference = std::env::args().any(|argument| argument == "--reference");
     let samples = std::env::var("RENDERER_REUSE_SAMPLES")
         .ok()
         .map(|value| value.parse::<usize>().expect("sample count"))
@@ -100,17 +99,11 @@ fn main() {
     ];
     let reports: Vec<_> = cases
         .into_iter()
-        .map(|case| {
-            if reference {
-                run::<true>(case, samples, iterations)
-            } else {
-                run::<false>(case, samples, iterations)
-            }
-        })
+        .map(|case| run(case, samples, iterations))
         .collect();
     println!("{}", serde_json::to_string_pretty(&serde_json::json!({
         "scope": "production CPU selector, eligibility and Arc lease acquire/return; no GPU/native calls",
-            "selector": if reference { "pre-index production scan" } else { "prepared class index" },
+        "selector": "prepared class index",
         "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
         "minimum_warmup_frames": 1024,
         "minimum_warmup_ms": 100,
@@ -120,7 +113,7 @@ fn main() {
     })).unwrap());
 }
 
-fn run<const REFERENCE: bool>(case: Case, samples: usize, iterations: usize) -> serde_json::Value {
+fn run(case: Case, samples: usize, iterations: usize) -> serde_json::Value {
     let count = case.registered + case.busy + case.transient;
     let mut entries: Vec<_> = (0..count)
         .map(|index| Entry {
@@ -134,17 +127,11 @@ fn run<const REFERENCE: bool>(case: Case, samples: usize, iterations: usize) -> 
         .iter()
         .map(|entry| Arc::clone(&entry.physical))
         .collect();
-    let mut index = if REFERENCE {
-        None
-    } else {
-        Some(ReuseIndex::new(count).unwrap())
-    };
-    if let Some(index) = &mut index {
-        for (position, entry) in entries.iter().enumerate() {
-            index.install(position, entry.class);
-            if entry.registered {
-                index.remove(position);
-            }
+    let mut index = ReuseIndex::new(count).unwrap();
+    for (position, entry) in entries.iter().enumerate() {
+        index.install(position, entry.class);
+        if entry.registered {
+            index.remove(position);
         }
     }
     let mut leases = vec![None; case.transient];
@@ -154,12 +141,7 @@ fn run<const REFERENCE: bool>(case: Case, samples: usize, iterations: usize) -> 
     let warmup_started = Instant::now();
     let mut warmup_frames = 0;
     while warmup_frames < 1024 || warmup_started.elapsed().as_millis() < 100 {
-        black_box(frame::<REFERENCE>(
-            &mut index,
-            &mut entries,
-            &queries,
-            &mut leases,
-        ));
+        black_box(frame(&mut index, &mut entries, &queries, &mut leases));
         warmup_frames += 1;
     }
     let mut elapsed = Vec::with_capacity(samples);
@@ -168,12 +150,7 @@ fn run<const REFERENCE: bool>(case: Case, samples: usize, iterations: usize) -> 
         let before = HeapSnapshot::now();
         let started = Instant::now();
         for _ in 0..iterations {
-            black_box(frame::<REFERENCE>(
-                &mut index,
-                &mut entries,
-                &queries,
-                &mut leases,
-            ));
+            black_box(frame(&mut index, &mut entries, &queries, &mut leases));
         }
         let duration = started.elapsed();
         allocation.accumulate(HeapSnapshot::now().since(before));
@@ -200,36 +177,24 @@ fn run<const REFERENCE: bool>(case: Case, samples: usize, iterations: usize) -> 
     })
 }
 
-fn frame<const REFERENCE: bool>(
-    index: &mut Option<ReuseIndex<ReuseClass>>,
+fn frame(
+    index: &mut ReuseIndex<ReuseClass>,
     entries: &mut [Entry],
     queries: &[ReuseClass],
     leases: &mut [Option<Arc<()>>],
 ) -> usize {
-    if let Some(index) = index {
-        index.begin();
-    }
+    index.begin();
     let mut checksum = 0;
     for (&class, lease) in queries.iter().zip(leases.iter_mut()) {
-        let position = if REFERENCE {
-            // Preserve the former production iterator and predicate order,
-            // including its direct entry reference rather than indexed reads.
-            entries.iter().position(|entry| {
-                !entry.registered
-                    && Arc::strong_count(&entry.physical) == 1
-                    && entry.generation < u32::MAX
-                    && entry.class == class
-            })
-        } else {
-            index.as_mut().unwrap().select(class, |position| {
+        let position = index
+            .select(class, |position| {
                 let entry = &entries[position];
                 !entry.registered
                     && Arc::strong_count(&entry.physical) == 1
                     && entry.generation < u32::MAX
                     && entry.class == class
             })
-        }
-        .expect("prepared unregistered resources");
+            .expect("prepared unregistered resources");
         let entry = &mut entries[position];
         entry.generation += 1;
         *lease = Some(Arc::clone(&entry.physical));

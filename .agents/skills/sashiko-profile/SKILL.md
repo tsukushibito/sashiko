@@ -5,7 +5,7 @@ description: Sashiko の提示間隔、CPU 負荷、GPU パス、遅いフレー
 
 # Sashiko のフレーム計測
 
-[運用手順](../../../docs/guides/tooling.md#frame-profiling)を確認する。PowerShell でリポジトリ直下から `cargo sashiko --project examples/echoes-of-the-valley --json profile` に以下の操作を続ける。別のゲームでは `--project` を変え、`list` で計測プリセットを確認する。保存済み run の解析では `--project` を省ける。各コマンドは JSON を返す。
+[運用手順](../../../docs/guides/profiling.md#frame-profiling)を確認する。PowerShell でリポジトリ直下から `cargo sashiko --project examples/echoes-of-the-valley --json profile` に以下の操作を続ける。別のゲームでは `--project` を変え、`list` で計測プリセットを確認する。保存済み run の解析では `--project` を省ける。各コマンドは JSON を返す。
 
 1. 既存収録の質問なら `summary RUN`、`slow RUN`、`frame RUN N --around 1` を先に読む。RUN は manifest.json の親。再収録は不要。
 2. 新規収録では `doctor valley-tour --assets GAME` を確認する。GAME は準備済みの game ディレクトリ。素材が未準備なら `cargo sashiko --project examples/echoes-of-the-valley cook --output DIR` で準備する。森林飛行で `GAME/forest-trial.sfr` がなければ `cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- GAME` を実行する。`doctor forest-flight --assets GAME` の `inputs.input_sha256` を確認する。メインチェックアウトの `task-runs/<Beads ID>/` へ保存する。実機計測の競合を避け、`xtask/verify/exclusive_work.ps1` 内で `run forest-flight --issue ID --assets GAME --api d3d12` を実行する。通常の谷は `valley-tour`、Vulkan は `--api vulkan`。同じ条件の `--mode baseline` と比較する。主スレッドを比較する場合は `--cpu system`、`--cpu high-qos`、`--cpu cpu-sets` を使って `frame_thread` の要求・適用値を確認する。`performance-cores` はプロセス全体の比較用。

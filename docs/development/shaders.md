@@ -1,0 +1,236 @@
+# シェーダーと D3D12 バインディングの保守
+
+## SPIR-Vの検証
+
+Vulkan SDK **1.4.341.1**の`glslc`と`spirv-val`を使う。
+シェーダーの生成・変換後に、[検証スクリプト](../../xtask/shaders/validate-spirv.ps1)へ
+検証対象のファイルを明示して渡す。
+
+```powershell
+& C:/VulkanSDK/1.4.341.1/Bin/glslc.exe --target-env=vulkan1.3 --target-spv=spv1.3 -fshader-stage=compute example.comp -o target/example.spv
+& ./xtask/shaders/validate-spirv.ps1 -Path target/example.spv -Validator C:/VulkanSDK/1.4.341.1/Bin/spirv-val.exe
+```
+
+複数ファイルには`-Path @('target/a.spv', 'target/b.spv')`を指定する。
+スクリプトは`--target-env vulkan1.3`で検証し、緩和オプションを使わない。
+ファイル・toolの不足、ディレクトリの指定、validatorの失敗は非ゼロで終了する。
+ビルド処理から呼ぶ場合は、その終了コードでビルドも失敗させる。
+
+`-Validator`を省略すると、`VULKAN_SDK`、既存のWindows固定SDK、PATHの順に選ぶ。
+明示したtoolや`VULKAN_SDK`が無効な場合は、その原因を報告して失敗する。
+複数SDKが入っている環境では、上の例のように版の分かるパスを渡す。
+
+管理下のShaderと生成済みSPIR-Vは`crates/sashiko-renderer-core/shaders/`にある。
+固定compilerでの再生成・validator・binary一致確認は[開発手順](gpu-tests.md#rendergraphとヘッドレス描画)を参照する。
+通常のCPU試験やCPUだけのCriterion測定にVulkan SDKを要求しない。
+SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view/1.4.341.1/windows/spirv_toolchain.html)を参照する。
+
+## WebGPU 用 WGSL の生成と検証
+
+標準パスの WGSL はアプリの cook で選択し、描画の準備時に配布マニフェストから読み込む。共有の Web ビューアーは、開いたシーンと選択した描画方式の PBR ステージを取得する。
+再生成には Naga CLI 30.0.0 と Vulkan SDK 1.4.341.1 の `slangc`、`spirv-dis`、`spirv-as` を使う。
+
+```sh
+cargo install naga-cli --version 30.0.0 --locked
+cargo xtask shaders webgpu
+cargo xtask shaders webgpu --check
+```
+
+CI の `cargo xtask shaders webgpu --validate-packaged` は Naga だけで全 WGSL を検証し、
+変換入力と生成物の SHA-256、ネイティブ版と WGSL のステージ・バインディング座標・ワークグループ寸法を照合する。
+Bloom の検証では Bistro アセットの SPIR-V から一時ディレクトリに WGSL を生成し、同じ照合を行う。
+頂点シェーダーは固定 SPIR-V から Naga で変換し、
+Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
+標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
+Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
+`verification-assets.json` が指定する配下の `webgpu/` に生成物を置いてコミットする。
+ローカルに SDK がある場合も `cargo xtask shaders webgpu --validate-packaged --slang no-slangc-installed`
+で、CI と同様に Slang を実行せず検証できることを確認する。
+`-matrix-layout-row-major` を明示し、カスケード配列でも CPU が連続して格納した各列を HLSL の行として読む。
+ラスターパラメータは group 0・binding 255 の uniform に格納する。
+深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
+
+<a id="material-shader-build"></a>
+
+## パステンプレートと材質関数をビルドする
+
+パスの頂点・fragmentテンプレートと材質型のHLSL includeをアセット側で用意する。
+テンプレートはパス固有の`main`と入出力を定義し、必要なステージで`#include RENDERER_MATERIAL_INCLUDE`を使って材質関数を呼ぶ。
+ビルド入力はJSONで、`schema_version: 1`、名前付きの`templates`と`materials`、コンパイルする組を並べた`programs`を指定する。
+ソースと任意の`include_dirs`は入力ファイルからの相対パスで指定できる。
+
+Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビルド入力](../../examples/renderer-scenes/assets/bistro/material-programs.json)を次のようにビルドする。
+出力先には新しいディレクトリを指定する。SDKの場所は`VULKAN_SDK`または`--sdk-root`で指定できる。
+
+```powershell
+python -B xtask/shaders/build_material_programs.py --manifest examples/renderer-scenes/assets/bistro/material-programs.json --output .tools/bistro-material-programs
+```
+
+`manifest.json`はテンプレート・材質型の組と、各ステージのSPIR-V／DXIL、反射情報とhashを結ぶ。
+テンプレートや材質の変更時は該当する組をビルドし直す。実行時のresolverはその組のバイナリと、レビュー済みの
+頂点・定数・リソースのABIおよびアクセス契約を[既存の取込境界](rendering.md#runtime-shader-import)で照合してProgramを返す。
+
+標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
+[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../tools/sashiko-asset-cook/shaders/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
+
+描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
+
+標準シェーダの変更後は、固定 SDK で検証用アセットを更新してから WGSL と Rust クレート用のダイジェスト索引を再生成する。
+
+```powershell
+cargo xtask shaders standard
+cargo xtask shaders webgpu
+```
+
+PBRなどPipeline側のHLSLのみを変更した場合は、Pipelineの生成と照合を実行する。
+
+```powershell
+cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify
+```
+
+<a id="bake-shaders"></a>
+
+プローブ・反射・フィルム用の HLSL と生成物は `crates/sashiko-lighting/shaders/` の `transport/` と `film/` に分ける。表面積分のシェーダーは [sashiko-lightmap-bake](../../crates/sashiko-lightmap-bake/README.md) が管理する。
+ベイクを変更したときは次のコマンドで再生成して照合する。描画用とベイク用の生成スクリプトは固定版 DXC と SPIR-V 検証器を共有する。
+
+```powershell
+& ./xtask/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
+& ./xtask/shaders/regenerate_bake.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+```
+
+`-Verify`は一時directoryで再生成し、checkoutを書き換えずbinary・reflection・manifestを照合する。
+CIでは`python -B xtask/shaders/verify_pipeline_manifest.py`を実行し、SDKなしでHLSL、出力用HLSL・ライセンス、include、バイナリ、
+反射情報、ツールチェーン定義とRenderer側manifestのhashを照合する。描画とベイクの各クレートで資産の欠落と未登録ファイルも検出する。
+UTF-8/BOMなし・LFへ揃えたHLSLとincludeを両ターゲットで使い、同じbyte列をhashへ使う。
+両形式のentry pointは`main`、標準のshader modelは6.0、HLSLは2021、最適化は`-O3`。
+表面ベイクの Vulkan ray query 版は shader model 6.5、Vulkan 1.2 ターゲットと `SPV_KHR_ray_query` を指定して SPIR-V 1.5 を生成する。
+`BISTRO_LOCAL_LIGHTS`と`BISTRO_INSTANCING`でバリアントを選ぶ。SPIR-V 1.3の出力に
+`-spirv -fspv-target-env=vulkan1.1`を指定し、`spirv-val --target-env vulkan1.3`で実行環境の契約を確認する。
+SPIRV-CrossはSPIR-Vのreflectionに使い、DXILはDXCの内部validatorと`-dumpbin`を使う。
+PBRとGBufferの頂点clip変換は明示したFP32演算順序と`NoContraction`を保ち、DXILのfast演算やFMA等への
+縮約・再結合を生成時に拒否する。camera/ABIやfragment最適化を変えず、対象をclip演算へ限定した
+[採用理由とリスク](../design/implementation-policy.md#bistro-runtime-cook)に従う。
+更新時はshaderとRust descriptorのABI、footprintと安全性契約をレビューする。
+hash/reflectionの一致だけで未信頼shaderを安全とみなさない。
+
+`compare_runtime.py`はrunnerの`report.json`とHDR/SDR/depthを読み、固定profileと全画素・ROIの誤差を集計する。
+captureは実体解決後もreport directory内にあることを要求する。Windowsの通常/拡張長pathは
+比較用表現を正規化し、実際の読込pathを保持したまま同じ包含条件で検査する。device/volume namespaceは受け付けない。
+並行build/cook/重い試験/GPU/性能収集には`xtask/verify/exclusive_work.ps1`の共有lockを使い、
+`FileMode.CreateNew`で取得した自分のtokenだけをfinallyで解放する。他者lockを消さない。
+プロファイルとハッシュ、二 API の照合結果は[シェーダーの検証](../verification/renderer.md#material-shader-verification)へまとめる。
+
+## D3D12 bindingsの生成
+
+`d3d12` featureはWindows限定のprivate bindingsを使う。公開Graph／Engineへnative型を出さず、
+通常ビルドは[生成済みRust](../../crates/sashiko-renderer-core/src/backends/d3d12/bindings.rs)を使う。
+Device・単一DIRECT queue・buffer Graph実行もこのprivate生成型を使う。
+COM参照やnative handleを公開runtime／Graph APIへ露出させない。
+
+[生成tool](../../xtask/d3d12-bindings/Cargo.toml)は独立したCargo workspaceとlockfileを持ち、
+`windows-bindgen`、`windows-default`、間接依存の`windows-metadata`を0.100.0へ固定する。
+runtimeの`windows-core`も0.100.0。各crateのMSRVは1.95で、リポジトリのRust 1.99.0を使う。
+入力は固定`windows-default`の`Windows.Win32.winmd`、
+API一覧は[filters.txt](../../xtask/d3d12-bindings/filters.txt)を正とする。
+固定crateのchecksumは二つのlockfileに保存し、生成コードのMIT／Apache-2.0ライセンスをtoolディレクトリへ同梱する。
+
+```powershell
+& ./xtask/d3d12-bindings/regenerate.ps1
+& ./xtask/d3d12-bindings/regenerate.ps1 -Verify
+```
+
+`-Verify`は一時ファイルへ再生成し、固定Rustのrustfmt適用後に全byteのSHA-256一致を確認する。
+生成toolの取得・実行にはRustと初回のネットワーク接続が必要だが、Windows SDKは不要である。
+DXCのnative loaderは使わず、固定shaderの生成は次節のCLIを使う。
+Device・診断に加えてcommand allocator／list、Fence、buffer copy・barrier・待機に必要なAPIを
+filtersへ明示し、再生成・compile・検証を繰り返す。
+
+通常workspaceとは別に、生成toolの依存も監査する。
+
+```powershell
+& ./.tools/cargo-deny/bin/cargo-deny.exe --locked --manifest-path xtask/d3d12-bindings/Cargo.toml --config deny.toml check
+cargo fmt --manifest-path xtask/d3d12-bindings/Cargo.toml -- --check
+```
+
+`windows-link` 0.100.0と既存Vulkanの依存が使う0.2は、各crateの要求版が異なるため併存する。
+COM ABIが同じでも、他の`windows` crateの型とprivate生成型のRust型互換性は保証しない。
+初期のcommitted-resource基準と所有条件は[設計方針](../design/implementation-policy.md#161-第二バックエンドの選定と準備条件)を参照する。
+
+## D3D12の固定shader生成
+
+標準shaderとfixtureのうちtoolchain定義に列挙した管理下GLSL／SPIR-Vから、SPIRV-CrossでHLSL、DXCでDXILを生成する。
+標準PBRとBistroのshaderは[HLSLからの直接生成](#material-shader-build)を使う。
+入力のSPIR-Vは既存のVulkan基準を維持し、この手順では書き換えない。
+通常のRustビルドは管理下のbinaryを利用し、shader compilerやSDKを要求しない。
+
+```powershell
+& ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1
+& ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
+```
+
+`-Verify`は生成済みファイルを変更せず、不足・差分・tool不一致・変換失敗をエラーにする。
+先に`regenerate.ps1 -Verify`で対象SPIR-Vの再生成一致と`spirv-val`を確認する。
+[toolchain定義](../../tools/sashiko-asset-cook/shaders/dxil-toolchain.json)でWindows x64 SDKの
+glslc・spirv-val・SPIRV-Cross・DXC・dxcompiler.dllのSHA-256と、変換引数を固定する。
+SPIRV-Crossは`vulkan-sdk-1.4.341.0`、DXCは`1.9.0.5180 (e35541826)`である。
+DXCの`-WX`と通常の内部validatorを使い、`-Vd`は使わない。
+採用版は外部`dxil.dll`を探索せず、常に内部validatorを使う変更後の版である。
+[DXCのvalidator変更](https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.8.2505)と
+[CLI・reflectionの公式説明](https://github.com/microsoft/DirectXShaderCompiler/wiki/Using-dxc.exe-and-dxcompiler.dll)を参照する。
+
+[core の内蔵シェーダ](../../crates/sashiko-renderer-core/shaders/)は画面提示・ラスタ・コンピュートの機能ごとにソースとバックエンド別生成物を持つ。テストが読む反射情報と中間 HLSL はテスト用 fixture に、再生成結果のハッシュは [core の照合データ](../../xtask/shaders/core/reviewed.json) に置く。
+shader modelは6.0、entry pointは`main`、HLSLは2021、最適化は`-O3`、debug情報・include・macroはない。
+GLSLの入力hashだけはGitの改行設定に依存しないUTF-8／LFへ正規化し、binaryは全byteを比較する。
+HLSL・reflection・manifestの改行は管理下の`.gitattributes`でLFへ固定し、reflectionの行末空白は除く。
+
+[固定ABIの契約](../../crates/sashiko-renderer-core/tests/fixtures/shaders/dxil-contracts.json)には次を記録する。
+
+- Computeは8×8×1で、RGBA8 sourceは`u0`、destinationは`u1`、modeのu32は`b0`のoffset 0、4 byte。
+  読み取り専用のstorage imageも既定変換ではUAVになるため、D3D12側はRGBA8 typed UAV load/store能力を照会する。
+  型の扱いに注意が必要な`--hlsl-nonwritable-uav-texture-as-srv`は使わない。
+- Meshは28-byte頂点、MVPはoffset 0の64 byte、tintはoffset 64の16 byte。
+  HLSLの`row_major`と`mul(position, matrix)`が組になるため、CPUのcolumn-major行列bytesは転置しない。
+  cbufferの`b0`はDXCが割り当てた実reflectionで確認し、明示register指定と混同しない。
+- 両vertex shaderへ`--flip-vert-y`を指定し、Vulkanの正のviewport高さとの向きを揃える。
+  深度は両APIで0〜1のためclip-space Z補正は行わず、culling無効・通常Z・linear RGBA8を前提にする。
+- Compositeのcombined samplerはHLSLで`t0`と`s0`へ分かれるが、`texelFetch`は`Texture2D.Load`になる。
+  DXCは未使用の`s0`を除去し、実reflectionのactive bindingは`t0`だけである。
+- `uniform.comp`はlocal size 1×1×1、`std140`の`uvec4`をset 0/binding 0から読み、
+  Storageのset 1/binding 0へ書く。両blockはmember offset 0、16 byteである。
+  HLSL/DXILでは`b0/space0`と`RWByteAddressBuffer u0/space1`へ対応する。
+  `managed-abi.ps1`がSPIRV-CrossのJSON reflectionとDXC reflectionを契約へ照合し、
+  slot/type/count/offset/size/local sizeや余分な資源の不一致を生成前の検証で拒否する。
+  SDK不要の`test-managed-abi.ps1`は改変したreflection/契約が拒否されることも確認し、CIで実行する。
+  Rustのmanifest binding表も通常CPU試験で生成reflectionへ照合し、runtimeでの再reflectionを避ける。
+- `storage_read.comp`は同じlocal sizeと16-byte出力を使い、入力をreadonly `std430 uvec4`の
+  set0/binding0へ置き換える。HLSL/DXILはraw `ByteAddressBuffer t0/space0`の先頭16 byteを読み、
+  `RWByteAddressBuffer u0/space1`へ書く。共通buffer-copy ABI checkerを使い、
+  既存Uniformの照合を維持しながらreadonly/SRV register/raw read-only typeの差分を確認する。
+
+- `sampled.comp`はlocal size 1×1×1、separate texture2Dのset0/binding0、samplerのset0/binding1、
+  writeonly Storageのset1/binding0を使う。DXILでも`t0/space0`と`s1/space0`をactiveに保ち、
+  `SampleLevel`でnearest/clampを実行する。出力は`u0/space1`の16 byteで、
+  4 sampleをRGBA8へpackする。
+  生成manifest schema3は共通verifierのhashと新assetのsource/SPIR-V/HLSL/DXIL/両reflectionを保持する。
+- `sampled_float.comp`は同じimage/sampler slotとlocal sizeを使い、各sampleの全RGBAを
+  `floatBitsToUint`/`asuint`で4個のuvec4へ返す。writeonly出力はoffset 0、array stride 16、
+  block size 64で、DXILは`u0/space1`へoffset 0/16/32/48の`Store4`を行う。
+  half格納のRGBA16FをFP32で読み、16-bit shader演算型を要求しない。
+  `managed-abi.ps1`とSDK不要の改変回帰は4本のmanaged assetを確認する。
+
+利用側のCompute受入shaderは`crates/sashiko-renderer-core/tests/support/shaders/`へ置く。
+`compute_hdr_sampled.comp`はsampled画像・samplerと16-byte UniformからRGBA16F storage画像へ書き、
+`compute_hdr_storage.comp`はreadonly storage画像と16-byte StorageRead bufferから別のRGBA16F storage画像へ書く。
+両方local sizeは4×4×1で、端数invocationをguardする。既存の再生成scriptはこれらの外部配置も列挙し、
+同じ固定tool・ABI照合・hash・全件成功後の公開を使う。通常のRendererビルドへfixtureやcompiler依存を加えない。
+SPIRV-Crossの既定変換ではreadonly storage画像もUAVであり、StorageRead bufferのSRVとは区別する。
+typed画像format、mutability、group/register、local sizeとuniform/storageのbyte範囲をreflectionへ照合する。
+利用側の不変descriptorからProgramを作るunsafe取込の保証は、生成物一致だけで代替できない。
+
+変換optionの意味は[採用版SPIRV-Cross CLI](https://github.com/KhronosGroup/SPIRV-Cross/blob/vulkan-sdk-1.4.341.0/main.cpp)を参照する。
+この生成確認は静的ABI・再現性の証拠であり、それ自体では実GPUの内容一致を証明しない。
+uniformの二API buffer内容照合は[現在の検証状況](../verification/backends.md#managed-uniform)へ分けて記録する。
+sampled fixtureの二API内容照合は同じ[検証状況](../verification/backends.md#managed-uniform)へ記録する。
+一般Graph画像、非identity camera、geometry／深度、Compute／合成の二API照合は、
+生成と実機での確認を分け、[検証結果](../verification/renderer.md#material-shader-verification)へ記録する。
+4／80 byteの従来論理定数ABIや、B2のcamera／材質ABIと、runtimeのroot constants／CBVの配置・range要件を区別する。

@@ -1,6 +1,6 @@
 [book]
-title = "Sashiko — RenderGraph 設計ガイド"
-description = "現在の RenderGraph を図と具体例で理解する。宣言、依存解析、GPU 実行、同期、寿命と容量の契約。"
+title = "Sashiko ドキュメント"
+description = "ゲーム制作、エンジン開発、設計と実機検証のガイド。"
 authors = ["Sashiko contributors"]
 language = "ja"
 src = "."

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "scope": "Exact original archive, verified exterior interchange, bundled environment, and conversion/alpha/fixed-conditions/rendering comparison images. Host-only caches and tools excluded.",
+  "scope": "Original archive, verified exterior interchange and bundled environment.",
   "files": [
     {
       "path": "examples/renderer-scenes/assets/bistro/converted/BistroExterior.bin",
@@ -2046,36 +2046,6 @@
       "path": "examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip",
       "size": 894377473,
       "sha256": "0d50e3c724c6c5da19f8eb99ad3f53e36fec37ffa2df9621f9ccf0603f3934e1"
-    },
-    {
-      "path": "docs/verification/assets/bistro-alpha-preview.png",
-      "size": 730465,
-      "sha256": "ce6057c51f5d9c62ce86a839360652b23ad2e3999a299dd714ecc7b2eb8d84de"
-    },
-    {
-      "path": "docs/verification/assets/bistro-assets-preview.png",
-      "size": 3422828,
-      "sha256": "b70ffa4e9f9f0727acdf6a0c2f83dadfc86b39eace115c73a87c365db86d6a5a"
-    },
-    {
-      "path": "docs/verification/lighting/lightmaps/bistro-baked-lighting-preview.png",
-      "size": 1040253,
-      "sha256": "dc059d25cfbdc6bc3d67d1249974783ee9e02989f9ffd396637146bf727c8c5b"
-    },
-    {
-      "path": "docs/verification/scenes/bistro-conditions-preview.png",
-      "size": 1825564,
-      "sha256": "b2b531fea1fc4f648fc6b6c141dc838c5d0803691627b3e3ac224ac5b6e4cdfc"
-    },
-    {
-      "path": "docs/verification/scenes/bistro-lighting-preview.png",
-      "size": 1120448,
-      "sha256": "bfb69238600f25834bffa1d6aaa107b6c9d4e14ee741f7038e925471be5dd0f4"
-    },
-    {
-      "path": "docs/verification/lighting/probes/bistro-sponza-probe-sh-preview.png",
-      "size": 175378,
-      "sha256": "044c8e140bce186e23c8a4a75bf862a01628cb678fdf44d6ec0eab7d68f09467"
     }
   ]
 }

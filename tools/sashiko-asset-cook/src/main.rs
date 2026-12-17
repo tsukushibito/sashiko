@@ -48,7 +48,7 @@ fn read_sidecar(path: &Path) -> Result<Sidecar, Error> {
     let bytes = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let meta: Sidecar = serde_json::from_slice(&bytes)
         .map_err(|e| format!("invalid sidecar {}: {e}", path.display()))?;
-    if meta.schema != 1 || !matches!(meta.profile.as_str(), PROFILE | "pbr-rgba8-v1") {
+    if meta.schema != 1 || meta.profile != PROFILE {
         return Err(format!(
             "unsupported sidecar schema {} or profile {:?} at {}",
             meta.schema,
@@ -250,9 +250,6 @@ fn run(args: &[OsString]) -> Result<(), Error> {
         #[cfg(not(feature = "bake-vulkan"))]
         [cmd, ..] if matches!(cmd.to_str(), Some("bake-lighting" | "bake-budget" | "attach-budget")) => {
             return Err(lighting::SURFACE_REQUIREMENTS.into());
-        }
-        [cmd, ..] if cmd == "preview-lighting" => {
-            return Err("legacy preview-lighting is unsupported. Use bake-budget to inspect the atlas before attach-budget".into());
         }
         [cmd] if cmd == "scene-texture-encoder" => println!("{}", texture::Encoder::select(Default::default())?.identity()),
         [cmd] if cmd == "setup" => setup::install()?,

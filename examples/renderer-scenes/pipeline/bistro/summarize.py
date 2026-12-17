@@ -11,6 +11,25 @@ def sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_render_inputs(alpha, comparison, source_sha, gltf_sha, config_sha):
+    # Consume inspect_alpha.py and compare_conditions.py outputs directly.
+    if alpha["source_fbx"]["sha256"] != source_sha:
+        raise ValueError("Alpha inspection does not cover this source FBX")
+    materials = alpha["materials"]
+    if len(materials) != 2 or {m["name"] for m in materials} != {
+            "MASTER_Glass_Dirty_MASKED", "Paris_LiquorBottle_01_Labels"}:
+        raise ValueError("Incomplete alpha inspection")
+    for material in materials:
+        levels = material["source_dds"]["alpha_mips"]
+        if not levels or any(m["zero"] != m["texels"] or m["texels"] <= 0 for m in levels):
+            raise ValueError("Expected zero opacity in every inspected mip")
+    rendered = comparison["render_report"]
+    if rendered["config_sha256"] != config_sha:
+        raise ValueError("Conditions images were produced from another configuration")
+    if rendered["input_files_sha256"]["BistroExterior.gltf"] != gltf_sha:
+        raise ValueError("Conditions do not cover this converted glTF")
+
+
 def require_successful_checks(source_bindings, geometry, materials, validator, reproduction):
     for name, value in (("source bindings", source_bindings["passed"]),
                         ("geometry", geometry["ok"]), ("materials", materials["passed"]),
@@ -42,22 +61,15 @@ def main():
     alpha = load(args.alpha_report)
     conditions = load(args.conditions_report)
     root = Path(__file__).resolve().parents[4]
-    config_path = (root / conditions["config"]["path"]).resolve()
-    if not config_path.is_relative_to(root) or sha(config_path) != conditions["config"]["sha256"]:
-        raise ValueError("Conditions configuration differs from verified report")
-    conditions_config = load(config_path)
-    pinned = {entry["path"]: entry["sha256"] for entry in conditions_config["inputs"]}
-    rendered = conditions["comparison"]["render_report"]
-    if rendered["config_sha256"] != conditions["config"]["sha256"]:
-        raise ValueError("Conditions images were produced from another configuration")
+    config_path = root / "examples/renderer-scenes/assets/bistro/conditions.json"
+    config_sha = sha(config_path)
+    pinned = {entry["path"]: entry["sha256"] for entry in load(config_path)["inputs"]}
     gltf_sha = sha(args.export / "BistroExterior.gltf")
-    if (pinned["examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf"] != gltf_sha
-            or rendered["input_files_sha256"]["BistroExterior.gltf"] != gltf_sha):
-        raise ValueError("Conditions do not cover this converted glTF")
-    if alpha["decision"]["source_fbx_sha256"] != baseline["source_sha256"]:
-        raise ValueError("Alpha decision does not cover this source FBX")
+    if pinned["examples/renderer-scenes/assets/bistro/converted/BistroExterior.gltf"] != gltf_sha:
+        raise ValueError("Converted glTF differs from pinned input")
+    check_render_inputs(alpha, conditions, baseline["source_sha256"], gltf_sha, config_sha)
     textures = load(args.work / "logs/textures.json")
-    archive = args.work / "downloads/Bistro_v5_2.zip"
+    archive = root / "examples/renderer-scenes/assets/bistro/source/Bistro_v5_2.zip"
     source = args.work / "source/Bistro_v5_2"
     for texture in textures["textures"]:
         raw = texture.get("source_mip_levels_raw", texture["source_mip_levels"])
@@ -76,7 +88,7 @@ def main():
                   "fbx_filename": "BistroExterior.fbx", "fbx_sha256": sha(source / "BistroExterior.fbx"),
                   "modifications": "DDS base mip decoded to PNG; BC5 Z reconstruction and DX-to-GL normal green inversion; explicit PBR/alpha recipe; duplicate-face vertex separation; authored normal-preserving glTF conversion"},
         "tools": {"blender": baseline["blender"], "blender_build": baseline["blender_build"],
-                  "blender_zip_sha256": sha(args.work / "downloads/blender-4.5.16-windows-x64.zip"),
+                  "blender_zip_sha256": sha(root / ".tools/bistro/downloads/blender-4.5.16-windows-x64.zip"),
                   "python_numpy": textures["numpy"], "pillow": textures["pillow"],
                   "gltf_validator": validator["validatorVersion"],
                   "script_sha256": baseline["script_sha256"], "source_audit_sha256": baseline["source_audit_sha256"],
@@ -100,14 +112,11 @@ def main():
                    "validator": validator["issues"], "reproduction": reproduction,
                    "preview": load(args.preview_report),
                    "preview_views": load(args.views_report)},
-        "alpha_interpretation": {"issue": "sashiko-7ft.1.1.2", "report": args.alpha_report.name,
-                                 "report_sha256": sha(args.alpha_report), "decision": alpha["decision"]},
-        "render_conditions": {"issue": "sashiko-7ft.1.1", "report": args.conditions_report.name,
-                              "report_sha256": sha(args.conditions_report), "config": conditions["config"]},
-        "unresolved": [
-            {"issue": "sashiko-7ft.3", "problem": "Runtime/cook MikkTSpace generation, degenerate-input fallback and DDS/native mip policy remain required; source contains no tangents and this glTF stores base image mip only"},
-            {"issue": "sashiko-7ft.6", "problem": "Runtime image threshold calibration, GPU performance/VRAM budgets and integrated two-API acceptance remain unexecuted; fixed B0 camera/light conditions are inputs, not proof of runtime correctness"},
-        ],
+        "alpha_inspection": {"report": args.alpha_report.name, "report_sha256": sha(args.alpha_report),
+                             "materials": [m["name"] for m in alpha["materials"]]},
+        "render_conditions": {"report": args.conditions_report.name,
+                              "report_sha256": sha(args.conditions_report),
+                              "config": {"path": config_path.relative_to(root).as_posix(), "sha256": config_sha}},
         "not_executed": ["Renderer Bistro implementation", "Vulkan/D3D12 image or window acceptance",
                          "GPU performance/VRAM capacity", "All original DDS mip pixels in glTF", "Proof of original artist alpha-mode intent"],
     }

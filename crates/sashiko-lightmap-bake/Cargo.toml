@@ -24,9 +24,5 @@ serde_json = "1"
 workspace = true
 
 [[example]]
-name = "fixed_atlas"
-required-features = ["vulkan"]
-
-[[example]]
 name = "budget_atlas"
 required-features = ["vulkan"]

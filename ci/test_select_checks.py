@@ -11,12 +11,20 @@ from select_checks import ALL, DUAL, LINUX, WINDOWS, changed, impact, select
 class SelectionTests(unittest.TestCase):
     def test_documents_do_not_hide_fixtures(self):
         for path in ("AGENTS.md", ".agents/skills/sashiko-job-wakeup/SKILL.md",
-                     "docs/tmp/design.pdf", "docs/design/vulkan.md", "docs/guides/ci.md",
+                     "docs/design/design.pdf", "docs/design/vulkan.md",
+                     "docs/development/ci.md", "docs/guides/projects.md",
+                     "examples/physics-lab/README.md", "examples/animation-lab/README.md",
+                     "examples/echoes-of-the-valley/docs/play.md",
+                     "examples/renderer-scenes/docs/viewer.md",
                      "docs/verification/current.md", "docs/README.md"):
             self.assertEqual(impact(path), {"docs"})
-        for path in ("docs/verification/data.json", "docs/verification/bistro-preview.png",
+        for path in ("docs/verification/data.json", "docs/development/fixture.png",
                      "crates/example/README.md", ".agents/skills/example/tool.py"):
             self.assertEqual(impact(path), ALL)
+
+        self.assertIn("asset", impact("examples/renderer-scenes/assets/bistro/README.md"))
+        self.assertIn("rust", impact("examples/renderer-scenes/docs/fixture.json"))
+        self.assertIn("rust", impact("examples/echoes-of-the-valley/profile/sugi-poses.json"))
 
     def test_policy_and_code_use_the_union_of_checks(self):
         policy = impact("AGENTS.md")
@@ -30,7 +38,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_project_and_capture_owners_select_their_contracts(self):
         for path in ("tools/sashiko-profile/frame_capture.py", "tools/sashiko-profile/tracy/controller.py",
-                     "tools/sashiko-qa/visual_diff.py", "examples/renderer-scenes/pipeline/bistro/import_report.py"):
+                     "tools/sashiko-qa/visual_diff.py", "examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py"):
             self.assertIn("asset", impact(path))
         self.assertTrue({"asset", "cpu"} <= impact("tools/sashiko-profile/cpu_profile/host_policy.py"))
         for path in ("examples/audio-demo/verify_studio.py", "examples/jobs-web/build.py"):
@@ -137,7 +145,7 @@ class SelectionTests(unittest.TestCase):
                 src = Path("crates/sashiko-physics/src/portable.rs")
                 src.parent.mkdir(parents=True)
                 src.write_text("fn example() {}", encoding="utf8")
-                docs = Path("docs/tmp/design.pdf")
+                docs = Path("docs/design/design.pdf")
                 docs.parent.mkdir(parents=True)
                 subprocess.run(["git", "add", "."], check=True)
                 subprocess.run(["git", "commit", "-qm", "base"], check=True)

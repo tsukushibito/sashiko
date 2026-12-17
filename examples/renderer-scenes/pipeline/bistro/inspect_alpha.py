@@ -243,7 +243,7 @@ def inspect(source, audit_path, gltf_path, *, root, archive=None, prepared=None)
             "source_fbx": fbx_record, "source_audit": file_record(audit_path),
             "source_documents": documents, "materials": materials,
             "unchanged_payloads": {**manifest_result, "manifest": file_record(root / "examples/renderer-scenes/assets/bistro/manifest.json"),
-                                   "meaning": "Every shared source/converted/environment/comparison-preview payload matches the current manifest"},
+                                   "meaning": "Every shared source/converted/environment payload matches the current manifest"},
             "not_executed": ["Original Falcor executable rendering", "Renderer/native GPU rendering",
                              "Artist-intent confirmation", "Final runtime camera/lighting selection"]}
 
@@ -253,13 +253,13 @@ def main():
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--audit", required=True, type=Path)
     parser.add_argument("--gltf", required=True, type=Path)
-    parser.add_argument("--root", type=Path, help="Repository with hydrated manifest payloads; defaults to glTF's repository")
+    parser.add_argument("--root", type=Path, help="Repository with hydrated manifest payloads; defaults to this checkout")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--prepared", type=Path, help="Optional existing prepared PNG directory to compare")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     report = inspect(args.source, args.audit, args.gltf,
-                     root=args.root or args.gltf.resolve().parents[3], archive=args.archive, prepared=args.prepared)
+                     root=args.root or Path(__file__).resolve().parents[4], archive=args.archive, prepared=args.prepared)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
     print(json.dumps({"report": str(args.output), "materials": len(report["materials"]),

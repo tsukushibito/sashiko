@@ -1,8 +1,7 @@
 //! Reviewed DDGI program definitions. Only used while preparing a volume.
 use super::{
     DdgiPass, DdgiPlacement, DdgiTracking, FRAME_BYTES, RECEIVER_BYTES, SdfWorld,
-    plan::MAX_BINDINGS,
-    tracking::{History as Mode, SdfSchedule},
+    plan::MAX_BINDINGS, tracking::History as Mode,
 };
 use crate::core::{
     ImageFormat,
@@ -209,9 +208,7 @@ impl Kernel {
         let observed = p.tracking.is_some_and(DdgiTracking::observes);
         let regional = p.tracking.is_some_and(DdgiTracking::regional);
         let glossy = p.tracking.is_some_and(DdgiTracking::rough_reflections);
-        let stagger = p.sdf()
-            && p.tracking
-                .is_some_and(|c| c.regional() && c.sdf_schedule == SdfSchedule::Staggered);
+        let stagger = p.sdf() && regional;
         let frame = (Frame, if tracked { Read } else { BindingType::Uniform });
         let header = (Header, BindingType::Uniform);
         let per_slot = Fixed([p.probes.div_ceil(64), 1, 1]);

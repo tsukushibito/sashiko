@@ -286,7 +286,6 @@ pub struct SurfaceLightmapIndex {
 }
 impl SurfaceLightmapIndex {
     pub const MAGIC: &[u8; 8] = b"RSURF004";
-    const RAW_MAGIC: &[u8; 8] = b"RSURF003";
     pub fn new(
         scenarios: usize,
         pages: Vec<SurfacePageRecord>,
@@ -332,13 +331,7 @@ impl SurfaceLightmapIndex {
         &self.probe_sha256
     }
     pub fn to_bytes(&self) -> Vec<u8> {
-        let compact = self.pages.iter().any(|p| p.compact);
-        let mut bytes = if compact {
-            Self::MAGIC
-        } else {
-            Self::RAW_MAGIC
-        }
-        .to_vec();
+        let mut bytes = Self::MAGIC.to_vec();
         bytes.extend((self.scenarios as u32).to_le_bytes());
         bytes.extend((self.pages.len() as u32).to_le_bytes());
         bytes.extend(self.probe_sha256);
@@ -350,10 +343,8 @@ impl SurfaceLightmapIndex {
             ] {
                 bytes.extend(v.to_le_bytes());
             }
-            if compact {
-                bytes.extend(u32::from(record.compact).to_le_bytes());
-                bytes.extend(record.byte_len.to_le_bytes());
-            }
+            bytes.extend(u32::from(record.compact).to_le_bytes());
+            bytes.extend(record.byte_len.to_le_bytes());
             bytes.extend(record.sha256);
             for id in &record.placements {
                 bytes.extend(id.to_le_bytes());
@@ -363,14 +354,13 @@ impl SurfaceLightmapIndex {
     }
     pub fn from_bytes(mut data: &[u8]) -> Result<Self, GraphError> {
         let magic = take(&mut data, 8)?;
-        let version4 = magic == Self::MAGIC;
-        if !version4 && magic != Self::RAW_MAGIC {
+        if magic != Self::MAGIC {
             return Err(invalid());
         }
         let scenarios = word(&mut data)? as usize;
         let count = word(&mut data)? as usize;
         let probe_sha256 = take(&mut data, 32)?.try_into().unwrap();
-        let record_size = if version4 { 56 } else { 44 };
+        let record_size = 56;
         if count > data.len() / record_size {
             return Err(invalid());
         }
@@ -378,24 +368,12 @@ impl SurfaceLightmapIndex {
         for _ in 0..count {
             let extent = [word(&mut data)?, word(&mut data)?];
             let members = word(&mut data)? as usize;
-            let (compact, byte_len) = if version4 {
-                let format = word(&mut data)?;
-                if format > 1 {
-                    return Err(invalid());
-                }
-                (
-                    format != 0,
-                    u64::from_le_bytes(take(&mut data, 8)?.try_into().unwrap()),
-                )
-            } else {
-                (
-                    false,
-                    u64::from(extent[0])
-                        .checked_mul(u64::from(extent[1]))
-                        .and_then(|n| n.checked_mul(16))
-                        .ok_or_else(invalid)?,
-                )
+            let compact = match word(&mut data)? {
+                0 => false,
+                1 => true,
+                _ => return Err(invalid()),
             };
+            let byte_len = u64::from_le_bytes(take(&mut data, 8)?.try_into().unwrap());
             let sha256 = take(&mut data, 32)?.try_into().unwrap();
             if members > data.len() / 4 {
                 return Err(invalid());
@@ -518,7 +496,11 @@ mod tests {
         let (second, second_bytes) = page(9, 2.);
         let second_hash = *second.sha256();
         let index = SurfaceLightmapIndex::new(1, vec![first, second], [0; 32]).unwrap();
-        let index = SurfaceLightmapIndex::from_bytes(&index.to_bytes()).unwrap();
+        let mut encoded = index.to_bytes();
+        assert!(encoded.starts_with(SurfaceLightmapIndex::MAGIC));
+        let index = SurfaceLightmapIndex::from_bytes(&encoded).unwrap();
+        encoded[7] = 0;
+        assert!(SurfaceLightmapIndex::from_bytes(&encoded).is_err());
         let pointer = second_bytes.as_ptr();
         let mut payload = Some(second_bytes);
         let partial = index
@@ -565,6 +547,6 @@ mod tests {
         assert!(SurfaceLightmapIndex::new(1, vec![record.clone(), record], [0; 32]).is_err());
         bytes[16..20].copy_from_slice(&1000.0_f32.to_le_bytes());
         assert!(SurfacePageRecord::from_texels(1, [5, 4], vec![4], &bytes).is_err());
-        assert!(SurfaceLightmapIndex::from_bytes(b"RSURF002").is_err());
+        assert!(SurfaceLightmapIndex::from_bytes(SurfaceLightmapIndex::MAGIC).is_err());
     }
 }

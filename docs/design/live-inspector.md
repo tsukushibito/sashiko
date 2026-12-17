@@ -2,14 +2,13 @@
 
 プレイ中に開かなかった扉を画面で選ぶ。開発者はその個体を LLM に渡し、「どの鍵を要求し、実際にどの鍵が渡されたか」を調べられる。扉が既に消えていても、記録があれば解錠を拒否した時点の事実に戻れる。この操作を、画面のあるゲーム、実機、ヘッドレス実行で共通にする。
 
-**初版はゲーム自身が常駐し、一つの標準入出力接続で NDJSON 要求を受ける。** 起動時に接続相手が確定するため、セッション探索や要求ごとのプロセス生成を省ける。固定更新境界の読み取り、スナップショット、イベントの待機・購読、停止・固定 tick 送りを、独立したヘッドレスゲームで利用できる。観測 API は ECS と配列の両方から実装できる。[実行とプロトコル v1](../guides/development.md#live-inspector)・[初版の検証](../verification/gameplay.md#live-inspector)
+**初版はゲーム自身が常駐し、一つの標準入出力接続で NDJSON 要求を受ける。** 起動時に接続相手が確定するため、セッション探索や要求ごとのプロセス生成を省ける。固定更新境界の読み取り、スナップショット、イベントの待機・購読、停止・固定 tick 送りを、独立したヘッドレスゲームで利用できる。観測 API は ECS と配列の両方から実装できる。[実行とプロトコル v1](../development/inspector.md#live-inspector)・[初版の検証](../verification/gameplay.md#live-inspector)
 
-ホストは開発用セッションに限り `World::input` から専用の `VirtualInput` を公開できる。登録した場合だけ `hello` で入力操作を列挙する。`World::step` は毎回一つの入力を確定し、更新に失敗した場合はそのセッションから未確定の状態やイベントを返さない。複数回の `step` でも各更新後に待機条件を解決し、停止条件に達した時刻で応答する。静止画の取得は停止中のジョブとして受理し、完了または失敗まで進行を抑止する。[仮想入力プロトコル](../guides/development.md#input-inspector)
+ホストは開発用セッションに限り `World::input` から専用の `VirtualInput` を公開できる。登録した場合だけ `hello` で入力操作を列挙する。`World::step` は毎回一つの入力を確定し、更新に失敗した場合はそのセッションから未確定の状態やイベントを返さない。複数回の `step` でも各更新後に待機条件を解決し、停止条件に達した時刻で応答する。静止画の取得は停止中のジョブとして受理し、完了または失敗まで進行を抑止する。[仮想入力プロトコル](../development/inspector.md#input-inspector)
 
 Rust ホストは `Session::watch` で購読し、`Session::cancel` で終了を要求する。`Session::poll` がその購読の終了通知を返すと、同じ ID と購読枠を再利用できる。NDJSON の `cancel` も同じ終了処理を通る。解除後もワールド・tick・ジャーナルの保持期間は引き継がれる。
 
-Survivor の開発構成では、表示済みフレームを右クリックするとプレイヤーまたは敵の ID が標準エラーに出る。
-NDJSON の `selected` から同じ選択を読み取れる。別プロセスからの後付け接続、実行値の編集・保存は後続の設計である。
+実行中の観測と記録には[インスペクタの操作手順](../development/inspector.md)を参照。別プロセスからの後付け接続、実行値の編集と保存は設計段階にある。
 
 ## 先行エンジンから採る判断
 
@@ -36,7 +35,7 @@ NDJSON の `selected` から同じ選択を読み取れる。別プロセスか�
 音声の診断を公開するホストは `live-inspector` と `audio-metrics` を選び、`World::audio` で `Some(self.audio.report())` を返す。
 `hello` の `operations` に `audio` があれば、`{"id":"mix","op":"audio"}` で発音、所有者、バス、ピーク、処理時間、容量と不足回数を取得できる。
 オプトインしていないホストへの要求は `AUDIO_UNAVAILABLE` で終わる。ミキサーは固定更新と独立して進むため、採取時刻には応答の `stats.clock` を使う。
-[制作ツールと計測方法](../guides/tooling.md#game-audio)を参照する。
+[制作ツールと計測方法](../development/production-tools.md#game-audio)を参照する。
 
 ゲーム側が実装する境界は、対象の検索、項目の記述、確定時点での値の読み取り、イベントの発行、許可した編集の適用である。読み取りは副作用を持たず、選択中の値だけを呼び出し側のバッファへ書く。標準の数値・列挙・参照・配列は登録情報から UI を生成する。長い配列は範囲指定で読み、カスタム表示にも CLI で取得できる構造化表現を用意する。
 
@@ -44,7 +43,7 @@ ECS なら個体ハンドルと登録コンポーネントから記述・読み�
 
 ## 後付け接続用 CLI の設計例
 
-以下は将来のローカル IPC クライアントの操作案である。初版で実行する場合は[常駐 NDJSON の例](../guides/development.md#live-inspector)を使う。後付け接続では最初にセッションとワールドを選ぶ。GUI で選んだ場合はセッション・ワールド・個体 ID をまとめてコピーできる。
+以下は将来のローカル IPC クライアントの操作案である。初版で実行する場合は[常駐 NDJSON の例](../development/inspector.md#live-inspector)を使う。後付け接続では最初にセッションとワールドを選ぶ。GUI で選んだ場合はセッション・ワールド・個体 ID をまとめてコピーできる。
 
 ```sh
 sashiko inspect sessions
@@ -105,7 +104,7 @@ sashiko inspect read --session play-1 --world game --snapshot snap-91 --object p
 4. フィールド条件は tick 境界で、瞬間的な判断はゲームが発行したイベントで評価する。条件付き停止は該当 tick を完了してから停止し、当たったイベントと停止時点を返す。`pause` 中も要求処理・描画を継続し、`step` は一更新、`resume` は連続更新へ戻す。制御権は一度に一クライアントに与え、切断時にホストが回収できるようにする。
 5. 履歴は記録開始以降のデータを対象とする。消滅した個体は記録済みの最終値と消滅時点を参照できる。切断後はセッション ID と最終カーソルで再購読し、保持範囲を超えたら欠落区間を返す。過去画面から進めるのは記録の閲覧であり、ゲームを過去から再実行する場合は別セッションとして起動する。
 
-負荷が上限に達したら、要求の縮小または再試行が可能な容量エラーを返す。クライアントの遅延でゲーム更新を待たせない。診断用のバッファを準備時に確保し、通常更新で増設しない。出荷構成では収集コード、診断専用の型記述・文字列・保持領域、接続口、通信依存をビルドから外す。最適化した開発構成でも観測できるようにする。[フレームメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../guides/validation-policy.md)
+負荷が上限に達したら、要求の縮小または再試行が可能な容量エラーを返す。クライアントの遅延でゲーム更新を待たせない。診断用のバッファを準備時に確保し、通常更新で増設しない。出荷構成では収集コード、診断専用の型記述・文字列・保持領域、接続口、通信依存をビルドから外す。最適化した開発構成でも観測できるようにする。[フレームメモリ方針](implementation-policy.md#steady-state-memory)・[検証方針](../development/validation-policy.md)
 
 <a id="valley-media"></a>
 
@@ -140,7 +139,7 @@ frame 引数は session 内の通し ID。返却する `frame` は実際の描�
 MP4 には ALAC で格納し、再デコード後の全サンプル、表示時刻、長さを元の入力区間と照合する。
 区間内の画面は最終 tick の状態を表し、MP4 内ではその区間の先頭から表示する。
 
-[クライアントの実行方法](../guides/examples.md#valley-input-qa)
+[クライアントの実行方法](../../examples/echoes-of-the-valley/docs/inspection.md#valley-input-qa)
 
 ### 直前の映像、ゲーム音、操作とイベント
 
@@ -169,156 +168,6 @@ MP4 には ALAC で格納し、再デコード後の全サンプル、表示時�
   操作・イベントの欠落は `TRACE_EXPIRED` とする。どれも部分的な結果を成功として返さない。
 - `media.clear` は採取していない停止中に履歴を消去する。入力記録は独立に継続する。
   終了時は全領域を解放する。プロセスが異常終了してもこの履歴の復旧ファイルは残らない。
-
-## 開発時の採取ジョブと報告の交換形式
-
-以下の Survivor 固有の操作と録画は旧サンプルでの実装記録。現在の入力・映像取得には[谷の固定 tick 収録](#valley-media)を使う。
-
-ホストは接続時の `hello` で、対象 view、採取段階、静止画・動画などの利用可能な操作を返す。
-未対応の操作を要求すると `UNSUPPORTED`、有界の受付枠が埋まっていれば `CAPACITY` を返す。
-受理した要求には session 内で一意の job ID を返す。クライアントはその ID で進捗と終端の結果を
-取得する。保存・符号化中も接続は他の要求を扱う。永続的な報告を選んだホストは、画像や動画を報告ディレクトリのファイルで渡す。
-
-交換形式 v1 は `sashiko_inspect::report::Manifest` に定義する。専用ディレクトリに
-最初に `manifest.json` を `outcome.state=recording` で公開する。書き手が強制終了した場合は
-この状態が残る。正常終了は `complete`、利用できる部分と欠落を伴う終了は `partial`、
-失敗は `failed` と理由を記す。書き手は成果物を閉じてから一時ファイルを rename して索引を
-更新する。読者は一時ファイルを開かない。各ファイルは用途と報告内の相対パスで指定する。
-版、session、world、job、build、asset 識別子、実行設定、要求時の tick を報告に保持する。
-64 bit の frame・tick・単調時計の経過 ns は十進文字列で交換する。
-
-たとえば tick 40 で保存を要求し、描画せずに tick 41 と 42 が進み、次の描画 90 と 91 が
-ともに tick 42 を使った場合、`requested_tick="40"`、両画像の `tick="42"`、異なる
-`frame` を記録する。tick 41 の入力やイベントは tick 履歴から参照する。描画のない tick は
-画像の取りこぼしに数えない。描画 92 が読出し枠の枯渇で採れなければ
-`{"unit":"frame","first":"92","last":"92","reason":"capacity"}` を gaps に残す。
-各画像は view、出力寸法、段階（例 `final_srgb_ui`）、セッション開始からの経過 ns、
-元 tick と直前 tick の補間係数（補間しないときは null）を持つ。再提示だけの試行は
-同じ描画を参照する。これにより表示順、固定更新、非同期ファイル保存の完了順を識別できる。
-
-Survivor の `diagnostics` 構成では、描画なしの報告も作成・照合できる。
-
-```sh
-cargo run -p survivor --features diagnostics -- --headless --ticks 120 --record-report report-120
-cargo run -p survivor --features diagnostics -- --headless --verify-report report-120
-```
-
-報告は新しいディレクトリに作る。`replay.json` に tick 0 のアリーナ、シナリオ、乱数 seed、
-ルール版と以降の入力を含める。`ticks.ndjson` は確定状態、ゲームイベント、群衆・弾・
-ドロップ・乱数列・アニメーションなどの指紋を更新順に持つ。検証は記録時の physics worker 数で
-先頭から再生し、最初の状態差の tick と比較値を返す。公開状態とゲーム側の指紋を照合する
-範囲に、物理エンジン内部のキャッシュは含めない。開始データの不足・改変を識別し、
-成功時も記録時と再生時の実行ファイルの SHA-256 を返す。
-
-Windows では `cargo run -p survivor --features diagnostics -- --debug-dir reports` で
-プレイし、**F8** で次の描画を保存する。PNG はゲームの HUD を含む。OS のウィンドウ枠は含まない。
-実行時の出力フォルダは標準エラーに表示する。`--inspect-stdio` も指定すると、同じゲームに
-下記の NDJSON を送れる。応答の job 値を `job` 操作に渡すと、待機、GPU 読出し、書込中、
-完了、失敗を識別できる。取得中も `find`、`read`、`watch`、`pause`、`step` が使える。
-
-```json
-{"id":"1","op":"hello"}
-{"id":"2","op":"capture","request":{"action":"report"}}
-{"id":"3","op":"job","job":"<session>/j1"}
-```
-
-報告はセッションと受付 ID ごとの新規ディレクトリに保存する。入力・状態は tick 0 から
-最大 216,000 更新（固定長の計測実行では指定フレーム数）を保持する。枯渇後に終了状態を再生
-できなければ欠落を記録する。画面なしで PNG も生成する場合は `--headless --ticks 120
---backend vulkan --width 640 --height 360 --record-report report-120` を指定する。
-
-**F9** で無音録画を開始・停止する。NDJSON では `capture` の request に
-`{"action":"start_video","extent":[640,360],"fps":30}` または `{"action":"stop_video"}` を
-渡す。停止ジョブの結果に報告ディレクトリが入る。Matroska の FFV1 動画と
-`frames.ndjson` でデコード順、PTS、採取元 frame、tick、時刻、リサイズ前後の寸法を追える。
-表示を出力寸法へ最近傍で縮尺変換する。PTS の単位は指定 fps の逆数で、欠落の理由と
-区間を manifest に記録する。符号化が遅い場合も準備した RGB バッファ三枠の範囲で続行する。
-
-符号化は開発者の Python、PyAV、NumPy を子プロセスとして利用する。
-`SASHIKO_VIDEO_PYTHON` で Python の場所を指定できる。診断起動時の FFV1 能力照会に
-失敗すると、hello は静止画の操作を提供し、動画の要求は `UNSUPPORTED` を返す。
-ゲームの出荷物に Python・PyAV・FFmpeg バイナリを同梱しない。
-[PyAV の符号化 API](https://pyav.org/docs/stable/cookbook/numpy.html)・[FFmpeg の配布条件](https://ffmpeg.org/legal.html)
-
-`python tools/sashiko-cli/python/timeline.py show REPORT --frame N` で、その描画の元 tick、
-入力、ゲームイベント、tick 終了時のスナップショットを読む。`--tick N` なら描画しなかった
-更新も指定できる。引数を省くと全更新を時系列で出力する。被ダメージでは判断時の HP・
-突進フラグ・敵 ID と終了時の位置を表示する。記録対象外は `NOT_CAPTURED`、終了時に
-加害個体が消えていれば `OBJECT_GONE` になる。保存された投影は期限切れにならない。
-期限つきライブスナップショットの read は満了後に `SNAPSHOT_EXPIRED` を返す。
-
-同じ標準入出力接続を保つには `python tools/sashiko-cli/python/timeline.py live -- survivor
---debug-dir reports --inspect-stdio` で起動する。F8 の保存先を `open DIR` で開き、
-`frame N` → `read actor` でその実行中の個体を調べる。`find`、`wait`、`watch`、
-`pause`、`step`、`resume` と生の NDJSON 要求にも対応する。異なる session や world で
-過去のハンドルを再利用しない。
-
-画面ピックは表示成功時の view、フレーム番号、元 tick と、ゲームが提供する個体の選択範囲を
-一緒に公開する。Survivor は身体の投影楕円を使い、重なりはカメラに近い個体を選ぶ。
-選択範囲はモデルの輪郭や背景とのピクセル単位の遮蔽を表すものではない。
-`pick` の `pointer` に view、point、viewport（表示領域の左・上・幅・高さ）を指定する。
-`frame` を指定した過去フレームの期限切れは `FRAME_EXPIRED`、空背景は `empty`。
-resize 時は次の表示成功まで選択範囲を失効させる。選択済み個体が消滅した後の
-`selected` は元の ID と `OBJECT_GONE` を返す。
-
-### フレーム性能とトレース
-
-ウィンドウの報告には直近 1,024 件の表示通知を保存する。`performance.ndjson` には
-通しフレーム、tick と更新回数、表示間隔、更新・シーン同期と描画の CPU 時間、
-寸法、個体数、録画・履歴・読み戻し状態が入る。プロセスと GPU のメモリは表示
-60 回ごとに観測する。ビューアは観測元フレームを返す。起動直後や未取得の指標は
-欠測のまま扱う。`timeline.py show REPORT --slowest` で最長の表示間隔を調べ、
-`--frame 40` のように個々のフレームを開ける。CPU の時系列は同梱の
-`cpu-trace.json` を Chrome Trace Event 形式のビューアで開く。
-
-`--metrics FILE --frames N --gpu-profile` を併用すると、終了時に出力先の親へ
-同じ session の native CSV と索引を保存する。ビューアはウォームアップを補正した
-表示通番で Graph・present の GPU 時間と CPU フェーズを照合する。報告を移すときは
-必要な session の CSV と索引を親ディレクトリに添える。GPU 値はコマンド区間の
-経過時間であり、画面に光が出る時刻との対応は測っていない。
-
-Windows CPU トレースには manifest の PID、QPC の生値・周波数・採取前後の
-session 経過時間を使う。精度の上限はこの採取幅とカウンターの分解能で決まる。
-任意の `tracy` 構成でコレクターを接続すると `survivor.diagnostic.draw` の zone
-にフレーム番号が入り、表示時には session・frame・tick のメッセージが残る。
-`--debug-stall-at 40` は frame 40 の描画直前に 90 ms の遅延を一度追加する。
-
-### 前後クリップ
-
-`--debug-dir reports --clip-history` で 160×90・10 fps の RGB 履歴を準備する。
-F10 または `{"action":"clip","trigger":"test_failure"}` の要求で、最初のトリガーを
-含む 100 ms 枠を中心に前 50 枠、後 20 枠を採る。プレイヤーへのダメージ、報告の
-書き込み失敗もトリガーになる。`--clip-frame-ms 50` を追加すると表示間隔が 50 ms
-を超えたときに採取する。同じ区間への要求は最初のジョブを指す `linked` を返し、
-終了時刻を延長せず、原因別の件数と最初・最後の tick と時刻を記録する。
-
-画素履歴は 71 枠（3,067,200 バイト）。書き出し時に対象枠を一度複製し、一つの
-ワーカーが FFV1 とフレーム対応表を保存する。その間も履歴を更新する。新たな
-書き出しを受け付けられない場合はジョブが失敗理由を返す。起動前、描画なし、
-読み戻し待ち、途中終了の不足は manifest の `clip_sample` の区間に残る。映像が
-一枚もなくてもトリガー・入力・イベントの報告を保存する。
-
-### 表示レイヤーと深度
-
-Survivor の `--debug-dir` 実行で `hello.diagnostics` にビュー、採取段階、切替可能な
-レイヤーが出る。たとえば次の要求を送り、ジョブが `applied` になった後に F8 で
-保存すると、HUD を消した状態で、プレイヤーと最寄りの敵の衝突半径が緑で映る。
-
-```json
-{"id":"1","op":"capture","request":{"action":"set_layers","layers":{"hud":false,"collision":true,"velocity":true,"ai":true}}}
-```
-
-水色はプレイヤーの直近の固定更新での速度を 0.25 秒分に換算した線、紫は最寄りの
-敵からプレイヤーへの目標線。ゲームは `sashiko::ui::debug::DebugDraw` にカテゴリ付きの
-線・楕円・ラベルを渡す。HUD と合わせて準備済みの 256 描画を使用し、長い線は点線で
-表す。表示設定は次の変更まで続き、PNG と動画の各フレームに設定が残る。
-
-`{"action":"report","view":"main","stage":"scene_depth_d32"}` では、シーン描画後、
-合成前の正規化デバイス深度を採る。`depth.f32le` は上から順に並ぶ D32 の
-リトルエンディアン生値で、行末パディングはない。`frame.png` は 0〜1 を 8 ビット
-グレーにした確認用画像。Survivor は単一サンプルの main ビューを公開する。
-4× MSAA のシーン深度は描画時に破棄されるため、Renderer は取得要求を拒否する。
-深度の録画は提供していない。
 
 ## 実行中の編集と制作元への保存
 

@@ -11,8 +11,7 @@ import tempfile
 
 import numpy as np
 
-from restore_near_csm import references
-from package_files import display_files
+from package_files import display_files, references
 
 
 def object_path(store, digest):

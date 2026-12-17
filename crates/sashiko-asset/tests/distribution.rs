@@ -10,6 +10,26 @@ use std::{
     },
 };
 
+#[test]
+fn streamed_images_require_an_explicit_format() {
+    use sashiko_asset::{ImageBlobFormat, scene::StreamImage};
+    let image = StreamImage {
+        width: 16,
+        height: 8,
+        levels: 4,
+        format: ImageBlobFormat::Rgba8Srgb,
+    };
+    let mut value = serde_json::to_value(image).unwrap();
+    let restored: StreamImage = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(restored.format, ImageBlobFormat::Rgba8Srgb);
+    value["format"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<StreamImage>(value.clone()).is_err());
+    value.as_object_mut().unwrap().remove("format");
+    assert!(serde_json::from_value::<StreamImage>(value.clone()).is_err());
+    value["srgb"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<StreamImage>(value).is_err());
+}
+
 fn image(value: u8) -> ImageBlob {
     ImageBlob {
         width: 1,

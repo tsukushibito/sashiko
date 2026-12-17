@@ -4,10 +4,7 @@ RenderGraphは、**何を読み、何を書き、何を結果として残すか*
 必要な処理とその順序を求め、GPUへ安全に実行するための計画へつなぐ仕組みです。
 利用側の描画意図、CPU上の依存解析、backend固有の同期・資源管理を分けて扱います。
 
-基本実行モデルは実装確認点[`adb51d1`](https://github.com/tsukushibito/sashiko/tree/adb51d17e3c1f43b380163a444f750ee9ff9edf5)に基づき、
-入力接続の分離（`sashiko-7ft.2.7.2`）を反映しています。
 詳細な契約は[RenderGraph設計](rendergraph.md)、実行した確認の範囲は[現在の検証状況](../verification/current.md)を参照してください。
-後続のB1計画を、実装済みの機能としては扱いません。
 型の所有・compile・native実行等を詳しく追うには[設計図集](rendergraph-diagrams.md)を参照してください。
 
 ## 1. 宣言からGPU実行へ
@@ -111,7 +108,7 @@ compileは概ね次の処理を行います。
 
 未初期化readはculling前に検出します。結果に使わないpassでも不正なreadはエラーです。
 一方、除去される部分だけの循環を追加で診断するかは開発用検証の設定によります。
-処理の根拠は[共通解析](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/analysis.rs)にあります。
+処理の根拠は[共通解析](../../crates/sashiko-renderer-core/src/graph/analysis.rs)にあります。
 
 ## 4. 内容・GPU状態・完了は別の情報
 
@@ -128,7 +125,7 @@ backendは生き残った実操作からstage/access/layoutを導きます。
 Vulkanのbuffer barrierは現在、全bufferを対象とする保守的な粒度です。
 論理Graphがbyte範囲を細かく解析することと、native barrierの粒度は一致する必要がありません。
 readbackのHOST_READ依存や、非coherent memoryのinvalidateも実行側の責務です。
-詳細は[Vulkanの同期方針](../guides/vulkan-best-practices.md#synchronization)を参照してください。
+詳細は[Vulkanの同期方針](../development/vulkan-best-practices.md#synchronization)を参照してください。
 
 ## 5. 資源の範囲とAttachment
 
@@ -289,7 +286,7 @@ native OOMと設定済みpoolの空き不足は別の失敗です。
 `release`という名前だけで検証が消えるわけではありません。
 製品にもproducer解析、未初期化拒否、culling、live hazard、容量・所有、
 native同期・完了・失敗処理を残します。診断文字列はGPU資源の所有や完了tokenではありません。
-詳細な選択と実行コマンドは[検証方針](../guides/validation-policy.md)と[開発手順](../guides/development.md)に従います。
+詳細な選択と実行コマンドは[検証方針](../development/validation-policy.md)と[開発手順](../development/workflow.md)に従います。
 
 ## 10. メモリの設計目標と確認できた範囲
 
@@ -313,19 +310,19 @@ CPUだけの試験はnative dispatch対応やnative allocationゼロの証拠に
 
 | 確かめたいこと | 固定した実装への入口 |
 |---|---|
-| facade・Graph identity・明示依存 | [`graph.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph.rs) |
-| 準備済みslotと再利用 | [`graph/storage.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/storage.rs) |
-| builderの検査・途中失敗の巻き戻し | [`graph/builder.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/builder.rs) |
-| compileと不変plan | [`graph/compile.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/compile.rs) |
-| owned RasterとProgram契約 | [`program/raster.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/program/raster.rs) |
-| shader stageとbindingの契約 | [`program.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/program.rs) |
-| owned bindingとshader footprint | [`graph/dispatch.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/dispatch.rs) |
-| attachmentの所有と限定lowering形 | [`graph/attachments.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/src/graph/attachments.rs) |
-| 公開APIを使うCPU回帰 | [`tests/graph_api.rs`](https://github.com/tsukushibito/sashiko/blob/adb51d17e3c1f43b380163a444f750ee9ff9edf5/crates/renderer-core/tests/graph_api.rs) |
+| facade・Graph identity・明示依存 | [`graph.rs`](../../crates/sashiko-renderer-core/src/graph.rs) |
+| 準備済みslotと再利用 | [`graph/storage.rs`](../../crates/sashiko-renderer-core/src/graph/storage.rs) |
+| builderの検査・途中失敗の巻き戻し | [`graph/builder.rs`](../../crates/sashiko-renderer-core/src/graph/builder.rs) |
+| compileと不変plan | [`graph/compile.rs`](../../crates/sashiko-renderer-core/src/graph/compile.rs) |
+| owned RasterとProgram契約 | [`program/raster.rs`](../../crates/sashiko-renderer-core/src/program/raster.rs) |
+| shader stageとbindingの契約 | [`program.rs`](../../crates/sashiko-renderer-core/src/program.rs) |
+| owned bindingとshader footprint | [`graph/dispatch.rs`](../../crates/sashiko-renderer-core/src/graph/dispatch.rs) |
+| attachmentの所有と限定lowering形 | [`graph/attachments.rs`](../../crates/sashiko-renderer-core/src/graph/attachments.rs) |
+| 公開APIを使うCPU回帰 | [`tests/graph_api.rs`](../../crates/sashiko-renderer-core/tests/graph_api.rs) |
 
 利用側の独自Program、bindingとattachment由来のアクセス、Raster・Computeは[共通契約](rendergraph.md)に従って二APIへ接続します。
 標準グラフの定義を再利用してもframeごとの描画対象は変更できます。基本は入力から各frameのGraphを構築・compileし、
 不変のCompiledGraphへdraw列を後から差し込む機能の実装とは区別します。
 利用側のBistro例は、cook済みのgeometry/materialとPBR shaderを同じGraphへ接続します。
-[実行手順](../guides/development.md#bistro-pbr)と[現在の検証](../verification/bistro.md#bistro-pbr)で範囲を確認できます。
+[実行手順](../../examples/renderer-scenes/docs/bistro.md#bistro-pbr)と[二 API の描画試験](../verification/runtime.md#crate-integration)で範囲を確認できます。
 複数 queue と物理 aliasing を評価する条件は [Bistro の受入範囲と拡張条件](implementation-policy.md#bistro-roadmap)を参照してください。

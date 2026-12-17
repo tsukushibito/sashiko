@@ -1,5 +1,5 @@
 use super::*;
-use crate::jobs::SharedJobs;
+use crate::{animation::Clip, jobs::SharedJobs};
 use sashiko_animation::PoseSample;
 
 /// A recorded mesh palette, or an index in the supplied slice of resolved local poses.
@@ -25,7 +25,7 @@ struct Group {
     error: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 impl AnimatedModel {
-    /// Set sample_capacity to zero for direct-only evaluation, including legacy skins.
+    /// Set sample_capacity to zero for direct-only evaluation.
     pub fn prepare_palette_batch(
         &self,
         names: &[&str],
@@ -48,11 +48,7 @@ impl AnimatedModel {
         let mut groups = Vec::new();
         let mut inverse = None;
         if sample_capacity > 0 {
-            let rig = self
-                .model
-                .skeleton
-                .as_ref()
-                .ok_or("a skeleton is required for composed palettes")?;
+            let rig = &self.model.skeleton;
             let layout = PoseWorkspace::all(&rig.skeleton);
             inverse = Some(rig.inverse_bind.clone());
             for start in (0..sample_capacity).step_by(4) {
@@ -185,7 +181,7 @@ mod tests {
         let catalog = CharacterCatalog::open(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
         )?;
-        let mut model = catalog.load(catalog.id("primary").unwrap())?;
+        let model = catalog.load(catalog.id("primary").unwrap())?;
         let clip = model.prepare_pose_clip("walk")?;
         let capacity = 20;
         let requests: Vec<_> = (0..capacity)
@@ -227,8 +223,6 @@ mod tests {
                 assert!(matrix(*a).abs_diff_eq(matrix(*b), 2e-4));
             }
         }
-        model.model.skeleton = None;
-        assert!(model.prepare_palette_batch(&["walk"], 1, 1).is_err());
         Ok(())
     }
     #[test]
@@ -236,7 +230,7 @@ mod tests {
         let catalog = CharacterCatalog::open(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/characters/catalog.json"),
         )?;
-        let mut model = catalog.load(catalog.id("primary").unwrap())?;
+        let model = catalog.load(catalog.id("primary").unwrap())?;
         let rate = 60.try_into()?;
         let inline = JobSystem::inline().into();
         let shared = JobSystem::new(4.try_into()?)?.into();
@@ -245,54 +239,37 @@ mod tests {
             clip: (i / 3) % 2,
             tick: (i * 13) as u64,
         });
-        for legacy in [false, true] {
-            if legacy {
-                model.model.skeleton = None;
-            }
-            let mut batch = model.prepare_palette_batch(&names, requests.len(), 0)?;
-            assert!(
-                batch
-                    .evaluate(&[requests[0]; 68], &[], rate, &shared)
-                    .is_err()
-            );
-            assert!(
-                batch
-                    .evaluate(
-                        &[PaletteRequest::Frame { clip: 2, tick: 0 }],
-                        &[],
-                        rate,
-                        &shared
-                    )
-                    .is_err()
-            );
-            for n in [67, 0, 1, 2, 3, 4, 17, 66] {
-                let input = &requests[..n];
-                let reference: Vec<_> = batch
-                    .evaluate(input, &[], rate, &inline)?
-                    .map(<[_]>::to_vec)
-                    .collect();
-                let actual = batch.evaluate(input, &[], rate, &shared)?;
-                assert_eq!(actual.len(), n);
-                for ((palette, expected), r) in actual.zip(&reference).zip(input) {
-                    assert_eq!(palette, expected);
-                    let PaletteRequest::Frame { clip, tick } = *r else {
-                        unreachable!()
-                    };
-                    let cooked = model.clip(names[clip]).unwrap().sample(tick, rate);
-                    if legacy {
-                        assert_eq!(palette, cooked);
-                    }
-                    assert_eq!(palette.len(), cooked.len());
-                    for (a, b) in palette.iter().zip(cooked) {
-                        assert!(
-                            a.columns()
-                                .into_iter()
-                                .flatten()
-                                .zip(b.columns().into_iter().flatten())
-                                .all(|(a, b)| (a - b).abs() < 2e-4)
-                        );
-                    }
-                }
+        let mut batch = model.prepare_palette_batch(&names, requests.len(), 0)?;
+        assert!(
+            batch
+                .evaluate(&[requests[0]; 68], &[], rate, &shared)
+                .is_err()
+        );
+        assert!(
+            batch
+                .evaluate(
+                    &[PaletteRequest::Frame { clip: 2, tick: 0 }],
+                    &[],
+                    rate,
+                    &shared
+                )
+                .is_err()
+        );
+        for n in [67, 0, 1, 2, 3, 4, 17, 66] {
+            let input = &requests[..n];
+            let reference: Vec<_> = batch
+                .evaluate(input, &[], rate, &inline)?
+                .map(<[_]>::to_vec)
+                .collect();
+            let actual = batch.evaluate(input, &[], rate, &shared)?;
+            assert_eq!(actual.len(), n);
+            for ((palette, expected), r) in actual.zip(&reference).zip(input) {
+                assert_eq!(palette, expected);
+                let PaletteRequest::Frame { clip, tick } = *r else {
+                    unreachable!()
+                };
+                let cooked = model.clip(names[clip]).unwrap().sample(tick, rate);
+                assert_eq!(palette, cooked);
             }
         }
         Ok(())

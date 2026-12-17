@@ -1,11 +1,10 @@
-//! Native comparison against the retired Rapier configuration.
+//! Stress the production rigid-body solver and verify deterministic final states.
 //! Arguments are dynamic box count, participants, trials and scene.
 //! Add `settle` to a scatter or drop scene to track ground penetration and sleep.
 //! Add `pools` with `--features physics-rayon` to compare schedulers.
 //! Enable `physics-heap` separately to count the allocator calls during each push interval.
-//! A zero budget compares the defaults. Otherwise both use the given budget.
+//! A budget of zero or one runs on the calling thread.
 //! cargo run -p sashiko-worker-budget --release --example rigid_bodies -- 256 4 10 locked
-use rapier3d::prelude as r;
 use sashiko_jobs::SharedJobs;
 use sashiko_math::{Pose3, Vec3};
 use sashiko_physics::{Bodies, BodyId, BodyKind, PhysicsCapacity, PhysicsConfig, PhysicsWorld};
@@ -39,109 +38,39 @@ enum Scene {
     },
 }
 
-trait Simulation {
-    type Id: Copy;
-    fn insert(&mut self, pos: Vec3, half: Vec3, kind: BodyKind) -> Self::Id;
-    fn step(&mut self);
-    fn impulse(&mut self, id: Self::Id, impulse: Vec3);
-    fn override_motion(&mut self, edits: &[(Self::Id, Vec3, Vec3)]);
-    fn position(&self, id: Self::Id) -> Vec3;
-    fn bottom_and_sleep(&self, id: Self::Id, half: Vec3) -> (f32, bool);
-    fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3);
-}
+struct Simulation(PhysicsWorld);
 
-impl Simulation for PhysicsWorld {
-    type Id = BodyId;
+impl Simulation {
     fn insert(&mut self, pos: Vec3, half: Vec3, kind: BodyKind) -> BodyId {
-        self.add_box(Pose3::from_translation(pos), half, kind)
+        self.0
+            .add_box(Pose3::from_translation(pos), half, kind)
             .unwrap()
             .0
     }
     fn step(&mut self) {
-        self.step().unwrap();
+        self.0.step().unwrap();
     }
     fn impulse(&mut self, id: BodyId, impulse: Vec3) {
-        self.impulse(id, impulse).unwrap();
+        self.0.impulse(id, impulse).unwrap();
     }
     fn override_motion(&mut self, edits: &[(BodyId, Vec3, Vec3)]) {
-        self.set_velocities(edits).unwrap();
+        self.0.set_velocities(edits).unwrap();
     }
     fn position(&self, id: BodyId) -> Vec3 {
-        self.pose(id).unwrap().translation
+        self.0.pose(id).unwrap().translation
     }
     fn bottom_and_sleep(&self, id: BodyId, half: Vec3) -> (f32, bool) {
-        let pose = self.pose(id).unwrap();
+        let pose = self.0.pose(id).unwrap();
         let radius = |v| pose.transform_vector(v).y().abs();
         let bottom = pose.translation.y()
             - radius(Vec3::X * half.x())
             - radius(Vec3::Y * half.y())
             - radius(Vec3::Z * half.z());
-        (bottom, self.sleeping(id).unwrap())
+        (bottom, self.0.sleeping(id).unwrap())
     }
     fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3) {
-        let hit = black_box(self.ray(origin, delta, Bodies::All).unwrap());
+        let hit = black_box(self.0.ray(origin, delta, Bodies::All).unwrap());
         (hit.point, hit.normal)
-    }
-}
-
-impl Simulation for r::PhysicsWorld {
-    type Id = r::RigidBodyHandle;
-    fn insert(&mut self, pos: Vec3, half: Vec3, kind: BodyKind) -> Self::Id {
-        let body = match kind {
-            BodyKind::Fixed => r::RigidBodyBuilder::fixed(),
-            BodyKind::Dynamic {
-                lock_rotation: true,
-            } => r::RigidBodyBuilder::dynamic().lock_rotations(),
-            BodyKind::Dynamic {
-                lock_rotation: false,
-            } => r::RigidBodyBuilder::dynamic(),
-        };
-        self.insert(
-            body.translation(r::Vector::from_array(pos.to_array())),
-            r::ColliderBuilder::cuboid(half.x(), half.y(), half.z()),
-        )
-        .0
-    }
-    fn step(&mut self) {
-        self.step();
-    }
-    fn impulse(&mut self, id: Self::Id, impulse: Vec3) {
-        self.bodies[id].apply_impulse(r::Vector::from_array(impulse.to_array()), true);
-    }
-    fn override_motion(&mut self, edits: &[(Self::Id, Vec3, Vec3)]) {
-        for &(id, linear, angular) in edits {
-            let body = &mut self.bodies[id];
-            body.set_linvel(r::Vector::from_array(linear.to_array()), true);
-            body.set_angvel(r::Vector::from_array(angular.to_array()), true);
-        }
-    }
-    fn position(&self, id: Self::Id) -> Vec3 {
-        self.bodies[id].translation().to_array().into()
-    }
-    fn bottom_and_sleep(&self, id: Self::Id, half: Vec3) -> (f32, bool) {
-        let body = &self.bodies[id];
-        let radius = |v: Vec3| {
-            (*body.rotation() * r::Vector::from_array(v.to_array()))
-                .y
-                .abs()
-        };
-        let bottom = body.translation().y
-            - radius(Vec3::X * half.x())
-            - radius(Vec3::Y * half.y())
-            - radius(Vec3::Z * half.z());
-        (bottom, body.is_sleeping())
-    }
-    fn probe(&self, origin: Vec3, delta: Vec3) -> (Vec3, Vec3) {
-        let ray = r::Ray::new(
-            r::Vector::from_array(origin.to_array()),
-            r::Vector::from_array(delta.to_array()),
-        );
-        let (id, hit) = self
-            .cast_ray_and_get_normal(&ray, 1., true, r::QueryFilter::default())
-            .unwrap();
-        let point = origin + delta * hit.time_of_impact;
-        black_box((id, hit.normal, hit.time_of_impact, point));
-        (point, hit.normal.to_array().into())
     }
 }
 
@@ -201,7 +130,7 @@ fn scatter_half(i: usize, cuboids: bool) -> Vec3 {
 // Keep the pose and sleep scans out of both the normal timing mode and the
 // accumulated simulation time. Different engines can take different numbers
 // of steps to settle after the last impulse, or hit the horizon still awake.
-fn settle<S: Simulation>(world: &mut S, bodies: &[(S::Id, Vec3, Vec3)], cuboids: bool) {
+fn settle(world: &mut Simulation, bodies: &[(BodyId, Vec3, Vec3)], cuboids: bool) {
     let mut penetration = 0f32;
     let mut peak = 0;
     let mut total = std::time::Duration::ZERO;
@@ -245,7 +174,7 @@ fn settle<S: Simulation>(world: &mut S, bodies: &[(S::Id, Vec3, Vec3)], cuboids:
 // A falling pile has no initial interval at rest, so leave the three
 // static measurements empty rather than reporting zero time.
 fn scatter(
-    world: &mut impl Simulation,
+    world: &mut Simulation,
     n: usize,
     layers: usize,
     spacing: f32,
@@ -319,7 +248,7 @@ fn scatter(
     push.report(dx, height_change);
 }
 
-fn measure(world: &mut impl Simulation, n: usize, scene: Scene, settling: bool) {
+fn measure(world: &mut Simulation, n: usize, scene: Scene, settling: bool) {
     if let Scene::Scatter {
         layers,
         spacing,
@@ -523,8 +452,6 @@ fn main() {
         ),
     };
     assert!((1..=65536).contains(&n) && runs > 0);
-    // Zero reproduces the prior default configuration (Rapier global
-    // parallelism and a serial Sashiko caller). Positive counts match budgets.
     let (pools, settling) = match args.next().as_deref() {
         Some("pools") => (true, false),
         Some("settle") if matches!(scene, Scene::Scatter { .. }) => (false, true),
@@ -534,12 +461,6 @@ fn main() {
     assert!(args.next().is_none() && (!pools || threads > 1));
     let jobs = workers(threads, false);
     let dedicated = if pools { workers(threads, true) } else { None };
-    if threads > 0 && !pools {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build_global()
-            .unwrap();
-    }
     if settling {
         println!("trial,engine,ticks,active,max_penetration_m,peak_tick,push_ns,coast_ns");
     } else {
@@ -552,40 +473,33 @@ fn main() {
     }
     let mut reference = None;
     for trial in 0..runs {
-        for turn in 0..2 {
-            let alternate = (trial + turn) % 2 == 0;
-            if alternate && !pools {
-                let mut world = r::PhysicsWorld::new();
-                world.gravity = r::Vector::new(0., -9.81, 0.);
-                world.integration_parameters.dt = 1. / 60.;
-                print!("{trial},rapier,");
-                measure(&mut world, n, scene, settling);
+        for turn in 0..=usize::from(pools) {
+            let alternate = pools && (trial + turn) % 2 == 0;
+            let mut world = PhysicsWorld::prepare(PhysicsConfig {
+                capacity: PhysicsCapacity {
+                    bodies: n + 1,
+                    pairs: n * 8,
+                    contacts: n * 6,
+                    joints: 0,
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            if alternate {
+                world.set_workers(dedicated.clone());
+                print!("{trial},dedicated,");
             } else {
-                let mut world = PhysicsWorld::prepare(PhysicsConfig {
-                    capacity: PhysicsCapacity {
-                        bodies: n + 1,
-                        pairs: n * 8,
-                        contacts: n * 6,
-                        joints: 0,
-                    },
-                    ..Default::default()
-                })
-                .unwrap();
-                if alternate {
-                    world.set_workers(dedicated.clone());
-                    print!("{trial},dedicated,");
-                } else {
-                    world.set_workers(jobs.clone());
-                    print!("{trial},sashiko,");
-                }
-                measure(&mut world, n, scene, settling);
-                let hash = world.state_hash();
-                assert_eq!(
-                    *reference.get_or_insert(hash),
-                    hash,
-                    "different final states in trial {trial}"
-                );
+                world.set_workers(jobs.clone());
+                print!("{trial},sashiko,");
             }
+            let mut simulation = Simulation(world);
+            measure(&mut simulation, n, scene, settling);
+            let hash = simulation.0.state_hash();
+            assert_eq!(
+                *reference.get_or_insert(hash),
+                hash,
+                "different final states in trial {trial}"
+            );
         }
     }
 }

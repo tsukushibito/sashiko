@@ -4,7 +4,6 @@ use super::ReflectionProbes;
 use crate::pbr::bc6h;
 use half::f16;
 use sashiko_renderer_core::{ImageFormat, graph::GraphError};
-use std::borrow::Cow;
 
 const MAGIC: &[u8; 8] = b"RSPCAP01";
 const HEADER: usize = MAGIC.len() + 4;
@@ -67,13 +66,8 @@ impl ReflectionProbes {
         Ok(out)
     }
 
-    /// Pixels for the interleaved streaming atlas. Legacy RGBA32F is borrowed.
-    pub fn decode_capture(bytes: &[u8]) -> Result<Cow<'_, [u8]>, GraphError> {
-        if bytes.len() == Self::RAW_CAPTURE_BYTES {
-            return positive_floats(bytes)
-                .then_some(Cow::Borrowed(bytes))
-                .ok_or_else(invalid);
-        }
+    /// Expand a compressed capture into the interleaved streaming atlas.
+    pub fn decode_capture(bytes: &[u8]) -> Result<Vec<u8>, GraphError> {
         if bytes.len() != Self::CAPTURE_BYTES || !bytes.starts_with(MAGIC) {
             return Err(invalid());
         }
@@ -107,7 +101,7 @@ impl ReflectionProbes {
                 }
             }
         }
-        Ok(Cow::Owned(out))
+        Ok(out)
     }
 }
 
@@ -135,10 +129,7 @@ mod tests {
                 pixels.extend_from_slice(&c.to_le_bytes());
             }
         }
-        assert!(matches!(
-            ReflectionProbes::decode_capture(&pixels).unwrap(),
-            Cow::Borrowed(_)
-        ));
+        assert!(ReflectionProbes::decode_capture(&pixels).is_err());
         let atlas = ReflectionProbes::new(vec![desc], 1, ImageFormat::Rgba32Float, pixels).unwrap();
         let depths: Vec<_> = (0..DEPTH_TEXELS).map(|i| i as f32 * 1.1234567).collect();
         let mut encoded = atlas.encode_capture(&depths).unwrap();

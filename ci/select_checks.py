@@ -34,15 +34,22 @@ CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
 def is_prose(p):
     """These paths are documentation only, never Cargo inputs or fixtures."""
     return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md",
-                             ".beads/README.md", ".beads/PRIME.md"}
+                             ".beads/README.md", ".beads/PRIME.md",
+                             "examples/physics-lab/README.md", "examples/animation-lab/README.md"}
+            or (p.suffix == ".md" and p.parts[:-1] in {
+                ("examples", "echoes-of-the-valley", "docs"),
+                ("examples", "renderer-scenes", "docs"),
+            })
             or (p.suffix == ".md" and p.parts[:-1] == ("docs", "verification"))
             or (len(p.parts) == 4 and p.parts[:2] == (".agents", "skills") and p.name == "SKILL.md")
-            or (p.suffix == ".md" and p.parts[:2] in {("docs", "design"), ("docs", "guides")}))
+            or (p.suffix == ".md" and p.parts[:2] in {
+                ("docs", "design"), ("docs", "guides"), ("docs", "development"),
+            }))
 
 
 def impact(path):
     p = PurePosixPath(path)
-    if is_prose(p) or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "tmp")):
+    if is_prose(p) or (p.suffix == ".pdf" and p.parts[:2] == ("docs", "design")):
         return {"docs"}
     if path.startswith(("xtask/docs/", "docs/theme/")) or path in {"docs/book.toml", "docs/SUMMARY.md"}:
         return {"docs"}

@@ -1,6 +1,6 @@
 # 森林のクックと広域描画
 
-樹木の表示範囲は地形や衝突の配信区画から独立している。遠景にある木にも少なくとも一つの表現を割り当てる。ゲームは木の種類や山ごとの切替距離を用意しない。[原型の準備](../guides/tooling.md#vegetation)・[残響の谷での使い方](../guides/examples.md#world-drawing)・[実機検証](../verification/forest.md)
+樹木の表示範囲は地形や衝突の配信区画から独立している。遠景にある木にも少なくとも一つの表現を割り当てる。ゲームは木の種類や山ごとの切替距離を用意しない。[原型の準備](../development/production-tools.md#vegetation)・[残響の谷での使い方](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[実機検証](../verification/forest.md)
 
 ## 原型のクック
 

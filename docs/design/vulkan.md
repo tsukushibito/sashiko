@@ -2,11 +2,11 @@
 
 現在のVulkan基盤とGraph実行で有効な契約と、その判断理由をまとめる。
 全体の構成と判断基準は[実装方針](implementation-policy.md)、
-実行コマンドは[開発手順](../guides/development.md)、
+実行コマンドは[開発手順](../development/workflow.md)、
 確認済みの環境・結果・制限は[最新の検証状況](../verification/current.md)を参照する。
 
 一般的な実装・レビューの根拠と、M2以降の機能導入時に確認する条件は
-[Vulkanベストプラクティス](../guides/vulkan-best-practices.md)へまとめる。
+[Vulkanベストプラクティス](../development/vulkan-best-practices.md)へまとめる。
 同ガイドの後続機能は、この文書の現行実装に追加済みとは扱わない。
 
 ## 地表の仮想ページと PBR
@@ -217,13 +217,13 @@ HWRT と SDF は [更新計画とバッファ配置](ddgi.md#ddgi-plan) を共�
 
 [Sphere Tracing の歩進と交差判定](ddgi.md#ddgi-sdf)は同じワールド用 SSBO で実行する。密なセルの子区画の表は [距離場の生成時](asset-pipeline.md#asset-ddgi-sdf) に作り、ロード時に範囲を検査する。姿勢の転送で変わるのはローカル空間への変換だけで、表は不変。シェーダーは参照前にバッファの残量と子区画の範囲を確認し、不正なら未完了として扱う。全域を細分化すると空のセルの記憶量も増えるため、候補の多いセルに限定した。起動時に転送するバイト数は増えるが、フレーム中の転送、追加のリソース・同期、サブグループ機能は不要。費用と効果は [RTX 3060 の実測](../verification/ddgi.md#ddgi-sdf)を参照。
 
-[速度優先の SDF](ddgi.md#sdf-update-schedule) は広域履歴の準備、領域集計、配置確定の3本の SPIR-V を準備時に選択する。追跡、積分、公開には比較用と同じバイナリを使う。各段の集計は1ワークグループ、タイマーと光源記録の書き手は先頭の1スレッドに限る。追加レイの割当を行わないため、従来は採択の境界に使った `clockState.zw` に太陽と環境光の前回の最大成分を保持する。新旧の状態を混用せず、初回の更新では以前の値を読まない。追跡と積分は同じスロットの観測フラグを読み、見送る場合は両方で作業領域の参照を省く。Graph の転送順序、依存、記述子、作業領域の上限は従来と共通。先に全点を更新する場合と比べて時間方向の誤差が増えるため、[速度と画質の計測結果](../verification/ddgi.md#ddgi-sdf-budget)を用途に応じて参照する。
+[SDF の分散更新](ddgi.md#sdf-update-schedule)では広域履歴の準備、領域集計、配置確定の 3 本の SPIR-V を選択する。照明は全方位 32 本と輝度配分 24 本。各段の集計は 1 ワークグループで行い、先頭スレッドが `clockState.zw` に太陽と環境光の前回の最大成分を記録する。初回は以前の値を読まない。追跡と積分は同じ観測フラグに従い、見送る場合は両方で作業領域の参照を省く。[実機検証](../verification/ddgi.md#ddgi-sdf-budget)
 
 SDF の配置判定は各軸の格子点数を2で割って切り上げ、Z にカスケード数を掛けてディスパッチする。128スレッドの共有領域に方向別の交点と表面の可視判定を一時保存する。要求と候補の有無をグループで共有してから一様に分岐し、全員が同じバリアを通る。サブグループ幅に依存しない。配置先の決定と反映は従来の別ディスパッチを維持し、隣の候補を評価中に古いアトラスを書き換えない。分類の照合値はレイ用バッファを経て、積分時に対応する履歴の所有スレッドが書く。既存の Graph 依存関係内で完結し、追加のディスクリプタ、転送、CPU の GPU 完了待ちを必要としない。照明まで一律に再利用すると変化に追従できないため、照明と影の追跡は継続する。
 
 ## DDGI Ray Query のシーンと寿命
 
-ウィンドウを伴う場合は `VulkanConfig::window_ray_query` を指定すると、`Runtime::for_window` が表示用に選んだアダプターで同じ拡張と機能を照合する。対応時だけデバイスと VMA のアドレス利用を有効にし、実際の結果を `ray_query_enabled()` で返す。非対応でも GPU の選択順は変えない。[残響の谷](../guides/examples.md#valley-ddgi)はこのデバイスで静的な加速構造を構築し、`WindowRenderer::prepare_scene_with_passes` で追加のプログラムと資源を再構成後も保持する。永続バッファの初期転送には `WindowRenderer::upload_buffer` の独立した Graph を使う。インデックスの検証用に転送元が保持されても描画とストリーミングの枠を占有しない。
+ウィンドウを伴う場合は `VulkanConfig::window_ray_query` を指定すると、`Runtime::for_window` が表示用に選んだアダプターで同じ拡張と機能を照合する。対応時だけデバイスと VMA のアドレス利用を有効にし、実際の結果を `ray_query_enabled()` で返す。非対応でも GPU の選択順は変えない。[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)はこのデバイスで静的な加速構造を構築し、`WindowRenderer::prepare_scene_with_passes` で追加のプログラムと資源を再構成後も保持する。永続バッファの初期転送には `WindowRenderer::upload_buffer` の独立した Graph を使う。インデックスの検証用に転送元が保持されても描画とストリーミングの枠を占有しない。
 
 標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。追跡・再配置・受光のComputeシェーダーはset 0のbinding 15からTLASを読む。`PreparedDdgi::set_scene`は同じDevice・同じ材質レコード数の構築済みTLASを選ぶ。パイプラインはそのまま使う。各Graphパスは追加時のシーンを捕捉し、各dispatchの専有descriptor setにTLASを書き込む。Graphと実行中のdescriptor arenaがTLAS・BLAS・メモリの寿命を保証する。以前のGraphを再投入した場合も、そのGraphが捕捉したシーンを参照する。instance custom indexはメッシュの材質レコード開始位置で、これにBLAS内の三角形番号を加える。シーン作成者はこの和の上限と、構築後のAS書込みが同一キュー上のCompute読取りから可視であることを保証する。[KhronosのAS descriptor規約](https://docs.vulkan.org/refpages/latest/refpages/source/VkWriteDescriptorSetAccelerationStructureKHR.html)
 
@@ -243,17 +243,17 @@ TLAS の入力は共有 BLAS でも配置ごとに行列・記録位置・マス
 
 固定格子と追従格子では、再配置の候補評価、採用、照明レイ追跡、積分をGraph上で順に実行する。候補評価は同一世代の TLAS と前回のアトラスを読み、各スロットの提案を書き込む。採用パスが移動した点のタイルを失効させ、隣接点の再評価をアトミックに要求する。読み戻しやキュー待ちを挟まず、移動先で得た観測だけを新しい位置に公開する。配置用バッファはアトラスと同じ寿命を持ち、投入を取り消したGraphは次の更新に影響しない。[配置と資源の準備](ddgi.md#受光面の被覆による再配置)
 
-フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、公開用 RGBA16F ストレージ画像への書込みとラスターパスでのサンプリング、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)・[実機検証](../verification/ddgi.md#lucy-ddgi)
+フレームごとのレイ結果、照度と距離の履歴、受光点はサイズを指定したバッファ binding として Graph に宣言する。追跡後の積分、積分後の受光、公開用 RGBA16F ストレージ画像への書込みとラスターパスでのサンプリング、別 Graph での読み戻し、次フレームの上書きの各依存を既存の lowering が処理する。履歴はゼロ初期化の上で import/export し、投入後の revision を次フレームで取得する。動くシーンの AS 更新や複数キューでの所有権移動には別の資源宣言が必要になる。[評価条件](ddgi.md#lucy-evaluation)
 
 カメラ追従時は、フレーム入力にセルの失効フラグと更新対象の双方向対応表を加える。同一バッファの全体を追跡系の SSBO、ヘッダを受光・公開時の UBO として宣言する。準備パスは履歴 SSBO の失効・配置を書き、追跡が読んでコンパクトなレイ列を書き、積分が選択した物理セルに書き戻す。積分シェーダーは逆引きも照合し、外部から任意のバッファが渡されても複数ワークグループが同じテクセルへ同時に書けないようにしている。各パス間、次フレーム、公開後のラスターパスの同期は Graph に宣言したアクセスから導出する。
 
 [広域履歴](ddgi.md#regional-history)では準備パスが前回の収束状態を読み、レイバッファの先頭に物理スロット当たり8バイトの選択情報を書く。選択パスはその連続領域を読み、収束状態の段別ヘッダを更新する。`clockState` の先頭は経過秒、残る3語はα下限と割当境界に使う。配置確定パスが各スロットに結果を反映し、失効時には履歴ごと消去する。Graphに準備時の書込み、選択時の読取り、追跡時の上書きと収束状態の依存を宣言する。更新プログラム列にもこの順序と追加のSSBO binding計3個を反映する。従来の8パスと同じキューで、CPU待ちや新しいバッファは増やさない。レイバッファは更新枠当たり8192バイトの合計と選択情報の大きい方を確保する。
 
-選択は段ごと、追跡は更新する点ごとに128スレッドのワークグループを使う。サブグループ幅に依存しない。追跡の幅はRTX 3060で96と128を比較し、追加レイが集中する点灯時の時間を優先した。他機種での最適値は未確認。積分の共有ビット集合には整数のアトミック操作とワークグループ内のバリアを使う。タイル境界のコピーは各書込み先を単一のスレッドに割り当て、同じdispatchのSSBO書込みを別スレッドから読み返す必要をなくした。[実測と検証範囲](../verification/ddgi.md#ddgi-fast)
+選択は段ごと、追跡は更新する点ごとに128スレッドのワークグループを使う。サブグループ幅に依存しない。追跡の幅はRTX 3060で96と128を比較し、追加レイが集中する点灯時の時間を優先した。他機種での最適値は未確認。積分の共有ビット集合には整数のアトミック操作とワークグループ内のバリアを使う。タイル境界のコピーは各書込み先を単一のスレッドに割り当て、同じdispatchのSSBO書込みを別スレッドから読み返す必要をなくした。[広域更新の実測](../verification/ddgi.md#ddgi-sunfast)
 
 広域履歴の積分では、照度の方向ごとに既存のレイ走査で重み付き輝度の最大値を求め、RGB積算値から求めた合計輝度と比較する。[局所の履歴更新の補正](../verification/ddgi.md#ddgi-local-history)は同じスレッドで行い、履歴の配置、ディスクリプタ、パス間の同期、共有メモリの容量は変えない。
 
-固定・追従・適応モードの GLSL から `python xtask/shaders/build_ddgi.py` で SPIR-V を再生成・検証し、レビュー済みハッシュと照合する。共通モードでは同時に DXIL と WGSL を生成する。[ツールと手順](../guides/development.md#ddgi-portable)を参照。Ray Query は Vulkan 1.2、配置初期化・積分・公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は配置後に探索レイ、変化の平滑化、動的領域の集約、静的な連鎖、動的方向の選択と追跡、公開タイルへの変換を別々の Graph dispatch で実行する。同一の方向テクセルを複数レーンが更新できるため、観測数ワードの上位ビットを32ビット比較交換で取得し、同じ観測のFP32成分をまとめて更新する。共有SSBOにはcoherentを指定し、取得後と解放前にバッファのメモリバリアを置く。取得したレーンは再試行の分岐に戻る前に必ずロックを解放する。前回確定したガイド用輝度と公開タイルは追跡中に書き換えない。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[実機試験](../verification/adgi.md#adaptive-ddgi)
+固定・追従・適応モードの GLSL から `python xtask/shaders/build_ddgi.py` で SPIR-V を再生成・検証し、レビュー済みハッシュと照合する。共通モードでは同時に DXIL と WGSL を生成する。[ツールと手順](../development/testing.md#ddgi-portable)を参照。Ray Query は Vulkan 1.2、配置初期化・積分・公開・収束集約・更新先選択は Vulkan 1.1 の SPIR-V を使う。変更をレビューした後に `--update-manifest` でハッシュを更新する。適応更新は配置後に探索レイ、変化の平滑化、動的領域の集約、静的な連鎖、動的方向の選択と追跡、公開タイルへの変換を別々の Graph dispatch で実行する。同一の方向テクセルを複数レーンが更新できるため、観測数ワードの上位ビットを32ビット比較交換で取得し、同じ観測のFP32成分をまとめて更新する。共有SSBOにはcoherentを指定し、取得後と解放前にバッファのメモリバリアを置く。取得したレーンは再試行の分岐に戻る前に必ずロックを解放する。前回確定したガイド用輝度と公開タイルは追跡中に書き換えない。状態バッファの寿命は照度アトラスに揃え、Graph の read/write 宣言から GPU 内の可視性を確立する。[更新方式と制約](ddgi.md#adaptive-ddgi)・[静的チェーンの測定](../verification/adgi.md#ddgi-static180)
 
 広域履歴で全点を更新できる段はフレーム入力の `nearRing.w` / `farRing.w` に間引き許可を記す。準備パスは選択情報の空きビットに有効点の形状が安定したかを記録する。選択パスは既存の走査で安定点を数え、ワークグループ共有の集計値を1語追加して[段ごとの追加レイ枠](ddgi.md#regional-history)を求める。配置確定時に、各点の `schedule.x` に今回の処理を書く。追跡・積分はワークグループ内で同じ分岐を選ぶ。
 
@@ -266,7 +266,7 @@ TLAS の入力は共有 BLAS でも配置ごとに行列・記録位置・マス
 
 `schedule.z` は直近の観測フレームで、照明だけの更新でも進む。無効点は照明の有効フラグを消しておき、前フレームの有効な観測だけを集計する。`schedule.w` は分類時の連続一致回数で、照明だけの更新では進まない。前回観測と今回の間に分類予定のフレームを通過した場合、今回必ず分類する。フレーム番号が飛んでも分類を先送りし続けない。
 
-固定32本の距離は既存の短期平均の先頭32個のw成分に保持する。各距離を読み書きするレーンはその短期平均のRGBを更新するレーンと同じである。固定レイと照度方向の対応は保存場所を共有するためだけに使う。バッファ容量、Graphのアクセス、dispatch数とキュー間同期の要件は変わらない。追加のCPU判定は段ごとの更新枠と点数の比較だけで、フレーム内の新しい確保や読み戻しを必要としない。[静止時の実測と制約](../verification/ddgi.md#ddgi-idle)
+固定32本の距離は既存の短期平均の先頭32個のw成分に保持する。各距離を読み書きするレーンはその短期平均のRGBを更新するレーンと同じである。固定レイと照度方向の対応は保存場所を共有するためだけに使う。バッファ容量、Graphのアクセス、dispatch数とキュー間同期の要件は変わらない。追加のCPU判定は段ごとの更新枠と点数の比較だけで、フレーム内の新しい確保や読み戻しを必要としない。[点消灯後の更新費用](../verification/ddgi.md#ddgi-sunfast)
 
 <a id="ddgi-rough-reflections"></a>
 
@@ -284,7 +284,7 @@ TLAS の入力は共有 BLAS でも配置ごとに行列・記録位置・マス
 
 ## オフラインの拡散照明ベイク
 
-新しい表面ベイカーは既存の同期 Ray Query 実行器に専用の拡散輸送カーネルを渡す。不透明三角形の BLAS 順序とシーンバッファのレコード順序を揃え、1ワークグループの読み戻しを直接光と間接光の2レコードに割り当てる。信頼する SPIR-V とシーン ABI の対応は新ベイカー内部で保証し、GPU 資源とコマンドの寿命は実行器が所有する。[M1 の輸送設計](lightmap-baker.md)・[実機検証](../verification/lightmaps.md#m1-lightmap)
+表面ベイカーは既存の同期 Ray Query 実行器に専用の拡散輸送カーネルを渡す。不透明三角形の BLAS 順序とシーンバッファのレコード順序を揃え、1ワークグループの読み戻しを直接光と間接光の2レコードに割り当てる。信頼する SPIR-V とシーン ABI の対応はベイカー内部で保証し、GPU 資源とコマンドの寿命は実行器が所有する。[表面ベイクの設計](lightmap-baker.md)・[実機検証](../verification/lightmaps.md#cycles-lightmap-reference)
 
 Ray Query の輸送シーンは structured buffer に格納し、三角形数と不透明三角形数をヘッダー内の uint32 ビット列で渡す。構築前にストレージバッファの範囲、加速構造の上限、各バッファのサイズ制限を照合する。これにより全域の遮蔽物を保って照明を積分できる。テクスチャ経由のソフトウェア探索は従来の浮動小数点ヘッダーを使う。[全域ベイクの時間と画像差](../verification/current.md)。
 
@@ -294,9 +294,9 @@ Ray Query の輸送シーンは structured buffer に格納し、三角形数と
 
 反射キャプチャは同じ同期 Ray Query 実行器にシーンを一度転送し、全キャプチャで BLAS・TLAS を共有する。1ワークグループが経緯度マップの1画素を担当し、8レーンの放射輝度をサンプル順に加算する。初回ヒット距離はボックス対角長を上限とする。入力は32バイト、出力は32バイトの既存バッチ契約で、先頭の vec4 に RGB と深度を格納する。GPU 書き込みからホスト読み取りへのバリアとフェンス完了を経て読み戻し、CPU で粗さフィルタと BC6H 符号化を行う。クッカーの auto は初期化できない環境で CPU に戻り、GPU 実行中のエラーは呼び出し元に返す。[Sponza 実測](../verification/lighting.md#sponza-reflection-ray-query)
 
-`sashiko-lighting/shaders/` はプローブ L1・L2 と反射・可視性・フィルム用 HLSL、SPIR-V・DXIL と反射情報を所有する。表面の光輸送は `sashiko-lightmap-bake/shaders/` にある Vulkan Ray Query カーネルが担う。[再生成と照合](../guides/tooling.md#bake-shaders)
+`sashiko-lighting/shaders/` はプローブ L1・L2 と反射・可視性・フィルム用 HLSL、SPIR-V・DXIL と反射情報を所有する。表面の光輸送は `sashiko-lightmap-bake/shaders/` にある Vulkan Ray Query カーネルが担う。[再生成と照合](../development/shaders.md#bake-shaders)
 
-`sashiko-lighting` は両バックエンド共通の管理下 Compute を使用する。読み取り専用のシーン・BVH は完全な RGBA32F 画像ビューに一度アップロードし、各バッチの受光点と出力には範囲指定した別バッファを使う。1 グループが 1 個の受光点と最大 2 条件を処理する。3 条件以上は同じシーン画像を保持して時刻を 2 個ずつ dispatch し、固定長の応答を CPU 側で一つのアトラスに格納する。Graph に upload・dispatch・readback を宣言し、転送と計算の同期を通常の lowering に任せる。CPU が結果を読む前と、アップロードした入力を再利用する前に完了を確認する。ベイク終了時に検証レポートを確認する。これはオフライン処理で、描画中の待機やネイティブ資源作成を追加しない。[実機検証](../verification/lighting.md#bistro-baked-lighting)
+`sashiko-lighting` は両バックエンド共通の管理下 Compute を使用する。読み取り専用のシーン・BVH は完全な RGBA32F 画像ビューに一度アップロードし、各バッチの受光点と出力には範囲指定した別バッファを使う。1 グループが 1 個の受光点と最大 2 条件を処理する。3 条件以上は同じシーン画像を保持して時刻を 2 個ずつ dispatch し、固定長の応答を CPU 側で一つのアトラスに格納する。Graph に upload・dispatch・readback を宣言し、転送と計算の同期を通常の lowering に任せる。CPU が結果を読む前と、アップロードした入力を再利用する前に完了を確認する。ベイク終了時に検証レポートを確認する。これはオフライン処理で、描画中の待機やネイティブ資源作成を追加しない。[標準昼景の測光](../verification/scenes.md#standard-daylight)
 
 プローブの SH 次数をベイク開始時に選び、同じ HLSL から生成した L1・L2 の Compute と、それぞれに対応するバッファ範囲・dispatch 契約を組にする。1 受光点・最大 2 条件の出力は、可視距離を含めて L1 が 160 バイト、L2 が 320 バイト。描画シェーダーはアトラスのタグから係数数を選ぶ。HDR 環境のプローブ輸送は CPU と同じ全球・天空の混合 PDF を使い、各シナリオで実際に追跡した方向に SH を射影する。既存の画像 binding、キュー同期、画像寿命の契約を使う。[形式と補間](implementation-policy.md)・[次数別の検証](../verification/lighting.md#probe-sh-order)
 
@@ -306,11 +306,11 @@ Ray Query の輸送シーンは structured buffer に格納し、三角形数と
 
 `scene-film` の被覆率撮影は同じベイク用 Vulkan device と同期キューを使う。原形状の頂点・UV・index・線形アルファを転送し、共有メッシュごとに1個の indexed BLAS、全配置を収める1個の TLAS を構築する。各 instance は元の配置変換とプリミティブIDを持つ。マスクを持つ面は候補交点の重心座標で原寸のアルファを補間する。不透明な配置は Vulkan の `FORCE_OPAQUE` を使い、マスクを読む処理を省く。
 
-BLAS のビルド前に入力バッファの転送を同期し、TLAS のビルドと探索で使用する BLAS を完了まで保持する。バッチごとにフェンスを待ち、結果をCPUへ公開する。これは独立したオフライン撮影で、ウィンドウの通常フレームには組み込まない。[撮影手順](../guides/examples.md#landscape-の原画と比較する)
+BLAS のビルド前に入力バッファの転送を同期し、TLAS のビルドと探索で使用する BLAS を完了まで保持する。バッチごとにフェンスを待ち、結果をCPUへ公開する。これは独立したオフライン撮影で、ウィンドウの通常フレームには組み込まない。
 
 静止画の放射輝度を求める場合は、同じ BLAS・TLAS 構築経路に法線、元解像度の物理材質と等面積 HDR 光源を渡す。空の輝度で方向を選ぶサンプルと、材質の反射・透過で方向を選ぶサンプルを、それぞれの立体角に対する確率密度で重み付けする。空の累積分布には原寸のテクセルを使い、ストレージバッファの範囲を超える場合に限り等立体角の区画へ集約する。アルファは一次レイ、影、間接光の候補交点で評価する。材質には RGB の拡散反射・透過、変位による法線、誘電体の反射・屈折、GGX と拡散下地によるコーティング近似を使う。最大散乱回数は5回。
 
-1ワークグループが1画素の最大64個の開口・フィルターサンプルを積算する。区画の原点を元フィルムの画素に戻して乱数とレイを生成するため、クロップしてもサンプリング座標は同じになる。dispatch ごとに計算書き込みからホスト読み出しを同期し、フェンス完了後に部分和を読み戻す。CPU は部分和を倍精度で合算し、ISO と白色点を最後に一度適用する。参照画像は比較ツールだけが読み込む。[実機の測定](../verification/scenes.md#landscape)
+1ワークグループが1画素の最大64個の開口・フィルターサンプルを積算する。区画の原点を元フィルムの画素に戻して乱数とレイを生成するため、クロップしてもサンプリング座標は同じになる。dispatch ごとに計算書き込みからホスト読み出しを同期し、フェンス完了後に部分和を読み戻す。CPU は部分和を倍精度で合算し、ISO と白色点を最後に一度適用する。参照画像は比較ツールだけが読み込む。
 
 ## 実装境界
 
@@ -400,7 +400,7 @@ Indexed Indirect Drawでは、照会で対応した場合に `multiDrawIndirect`
 
 ベイク用バッファは Device を保持する VMA allocator が所有する。ビルド用 scratch のサイズと整列を Device から取得し、ビルド後の依存関係を barrier で表す。キューをロックして submit し、fence の完了後に readback の invalidate、入力の再利用、資源の破棄を行う。タイムスタンプの有効ビットと period は対象キューと Device の値を使う。単一キューの同期投入で Bistro の目標を達成したため、複数バッチの非同期投入は採用していない。[Khronos の Ray Query サンプル](https://docs.vulkan.org/samples/latest/samples/extensions/ray_queries/README.html)
 
-表面ベイクの任意計測では、単一キューの同期投入を保ったまま、GPUタイムスタンプ、ホストの記録・投入、フェンス待ち、受光点の転送を計測する。同じ工程内で前のフェンスから復帰して次の投入を始めるまでの区間はCPU準備を含む。Sponzaの密度選定は予備バッチを最大8,192点とした。Bistro先頭ページで最も長かったCPU側の三角形探索を次の検証対象とする。[比較結果](../verification/lighting/lightmaps/surface-pilot-profile.json)
+表面ベイクの任意計測では、単一キューの同期投入を保ったまま、GPUタイムスタンプ、ホストの記録・投入、フェンス待ち、受光点の転送を計測する。同じ工程内で前のフェンスから復帰して次の投入を始めるまでの区間はCPU準備を含む。Sponzaの密度選定は予備バッチを最大8,192点とした。Bistro先頭ページで最も長かったCPU側の三角形探索を次の検証対象とする。
 
 適合候補は専用GPU、内蔵GPU、仮想GPU、その他、CPU型の順で自動選択し、同順位は列挙順とする。
 CPU型も最後の候補として利用できるが、その選択をログに残す。
@@ -425,7 +425,7 @@ debug_utilsのDevice用関数テーブルは一度保持し、Queueも作成時�
 
 ## 検証と診断
 
-製品・開発・性能・障害調査の分類は[検証方針](../guides/validation-policy.md)に従う。
+製品・開発・性能・障害調査の分類は[検証方針](../development/validation-policy.md)に従う。
 製品構成は既定feature空からbackendだけを選び、Validation Layersと診断拡張へ依存しない。
 最適化と独立した`development-validation`は、Graphの追加再検査と`vulkan-diagnostics`を有効にする。
 
@@ -439,7 +439,7 @@ offではそれらの専用構築・保持をコンパイル除外し、明示`R
 releaseかどうかでこの選択を変えない。外部loader設定によるLayer注入は別の確認事項であり、
 診断を組み込まない実行から「Layerが存在しなかった」と断定しない。
 Graph入力の保証・同期・寿命・容量・native失敗は維持する。
-[適用と残る保証処理](../guides/validation-policy.md#current)を参照する。
+[適用と残る保証処理](../development/validation-policy.md#current)を参照する。
 
 `tracing`のsubscriber・出力先・表示レベルは利用側が設定する。
 ライブラリはglobal subscriberを設置せず、初期化時の`Dispatch`を保持して別スレッドのcallbackにも使う。
@@ -581,7 +581,7 @@ VMAの配置は実測のbufferImageGranularityを満たしており、原因をa
 標準表示パスは HLSL から固定版 DXC で SPIR-V を生成する。Core の GLSL とともに生成済み SPIR-V を保持し、通常のRustビルドへshaderコンパイラーを要求しない。
 固定SDKでVulkan 1.3をtargetにし、SPIR-V 1.3を明示する。
 Deviceで有効にしていない`maintenance4`の`LocalSizeId`へ暗黙に依存しない。
-再生成とbinary一致確認は[開発手順](../guides/development.md)に従う。
+再生成とbinary一致確認は[開発手順](../development/workflow.md)に従う。
 Vulkanの準備では、要求した各ProgramがSPIR-Vを持つことをネイティブpipelineの生成前に確認する。
 Rasterのfragmentなしは深度専用パスの一形態であり、Vulkan用バイナリ一式の有無と独立に扱う。
 通常フレームでは、対応形式を確認した準備済みpipelineを使う。
@@ -700,7 +700,7 @@ D32 readbackはDEPTH aspectとTRANSFER_SRC_OPTIMALを使う。画像copyは同ex
 利用側の多段Computeも同じ公開`dispatch`で接続し、標準専用のloweringやnative実行分岐を追加しない。
 三経路の混合構成ではRaster／Compute双方のProgram、画像class、vertex/indexとprovenanceを明示準備し、
 Graph由来のattachment→sampled／storage→copy依存、実Fence完了とCPU結果返却までの所有を維持する。
-実GPUのstrict／shippingと全frameメモリの実行範囲は[検証記録](../verification/rendergraph.md#公開三経路のconsumer移行と混合compute受入)に記す。
+実GPUのstrict／shippingと全frameメモリの実行範囲は[検証記録](../verification/rendergraph.md#通常フレームのメモリ規約と実装)に記す。
 `sashiko_renderer::techniques::unlit::snapshot`の便利経路はVulkanEngineの公開入力接続・出力選択とunlit Forwardを組み合わせる。
 両crateで同じGraphの同期と実行資源の寿命管理を使う。
 prepassedのshader深度writeを止めてもGraphのattachment accessは保守的read/writeのままとし、
@@ -711,7 +711,7 @@ RGBA8／RGBA16Fの値を同descriptionの別画像へ保存する場合は、同
 最初の半解像度passはclampした4 tapから個別に明部を抽出し、従来のRGBA16Fへの丸めを各tapに適用してから平均する。
 抽出結果をFP32の演算でbinary16の表現値へ0方向に丸める。RTX 3060のVulkan／D3D12で旧passの格納値から得た結果と照合した。
 Vulkanは画像形式への変換と`PackHalf2x16`の丸め方向を実装に委ねており、旧passとのバイト一致の確認範囲は実測した環境である。
-[画像形式の浮動小数点変換](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-floating-point-format-conversions)・
+[画像形式の浮動小数点変換](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-floating-point-format-conversions)
 [SPIR-V演算の精度](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html#spirvenv-precision-operation)。
 フル解像度の抽出画像を経由せず、半解像度、1/4解像度、blur、合成の4 dispatchで元のalphaを保持する。
 共通PBR照明は環境光強度が0なら環境画像とBRDF LUTのsampleを省く。既存のbinding ABIとGraphのsample範囲宣言は維持する。
@@ -778,7 +778,7 @@ attachment・descriptor・inline定数には既存の準備・同期・所有規
 
 GraphWorkはdraw列・全物理資源・不変Programを完了まで保持し、pending中のasset更新・削除でも上書きしない。
 clear/store・draw順・depth/tint・共有Vertex/Index・後半drawの失敗・pending所有と、
-共有/異なる多数meshの比較結果を[現在の検証状況](../verification/backends.md#draw-listの本実装と比較計測)へ記録する。
+共有/異なる多数meshの比較結果を[描画数と並列記録の検証](../verification/runtime.md#raster-jobs)へ記録する。
 
 <a id="game-vfx"></a>
 
@@ -826,11 +826,11 @@ root bufferに対応するraw／structured ABIを使い、typed buffer、push co
 静的な `from_trusted_descriptor` は共有メモリを使わない。ロード時に所有する `from_trusted_owned_descriptor` では、既存 DDGI が使うレイの共有と履歴の上書き前の同期を維持するため、固定長でアラインメント込み16 KiB以下かつ対象デバイスの上限内の Workgroup メモリを許可する。たとえば標準積分のレイ配列は vec4 × 256 × 2 で8 KiB。別の全体バッファに分割すると追加の転送と dispatch が必要になる。読み出し前の初期化、末尾の無効なレーンを含む一様なバリア到達、競合のないアクセスを生成物の変更ごとに確認する。取り込み側の安全契約であり、通常のフレーム処理には検査を追加しない。
 [Vulkan の上限](https://docs.vulkan.org/spec/latest/chapters/limits.html)・[WebGPU の上限](https://www.w3.org/TR/webgpu/#limits)・[共通シェーダーの実行時 ABI](ddgi.md#ddgi-portable)
 生成条件とRust側ABIは固定ツールの反射結果に照合する。パイプラインの準備・完了後回収とABIの事前照合は
-[VulkanガイドのShader・ABIとPipelineの方針](../guides/vulkan-best-practices.md#shaderspir-vcpugpu-abi)に従う。
+[VulkanガイドのShader・ABIとPipelineの方針](../development/vulkan-best-practices.md#shaderspir-vcpugpu-abi)に従う。
 
 深度比較用のGraphスロットは単一サンプルD32のViewと比較有効なサンプラを要求する。太陽VSMはLESS_OR_EQUAL、min/mag線形、LOD 0でDrefを使う。Vulkan 1.3のサンプル可能なD32は深度比較に対応する。通常の線形フィルタbitがないアダプタでは、比較結果の補間ウェイトが実装依存になり得るため、境界画質を実機で検証する。[Vulkanの形式能力](https://docs.vulkan.org/spec/latest/chapters/formats.html)
 
-太陽VSMの各PCFタップは、幾何法線から求めた受光面の深度勾配と、解決したページのテクセル幅を使って比較深度を求める。線形比較で共有する深度は補間対象4テクセルの中心のうち最も光源に近い受光面深度に合わせる。光にほぼ平行な面では勾配の分母の絶対値を0.05以上に保つ。親ページを使うときも同じ計算をそのページの幅で行う。物理アトラスの比較は従来どおり9回。[日向と遮蔽の比較](../verification/scenes.md#namaqualand-hill-fixes)
+太陽VSMの各PCFタップは、幾何法線から求めた受光面の深度勾配と、解決したページのテクセル幅を使って比較深度を求める。線形比較で共有する深度は補間対象4テクセルの中心のうち最も光源に近い受光面深度に合わせる。光にほぼ平行な面では勾配の分母の絶対値を0.05以上に保つ。親ページを使うときも同じ計算をそのページの幅で行う。物理アトラスの比較は従来どおり9回。[太陽 VSM の検証](../verification/scenes.md#vsm-walk)
 
 `SamplerDescriptor` のU/V、min/mag、mipを独立にVkSamplerへ写す。mipを使わずmin/magが異なる場合、
 nearest mipと最大LOD 0.25を指定する。縮小時にもminFilterを選べ、参照レベルはViewの先頭に保たれる。
@@ -980,12 +980,12 @@ descriptor表は空classも保持し、変更で新しいdescriptorが入ると�
 class表とbitmapのmetadataは初期化で予約する。代償は常駐metadataの増加であり、
 多数classが交錯する場合のbitmap比較と、明示作成上限時のoldest探索は線形のまま残る。
 木nodeと回転規則を増やす案より小さな所有状態を選び、CPU比較の入力・結果と限界は
-[現在の検証](../verification/runtime.md#runtime-review-improvements)に記録する。GPU速度の改善は主張しない。
+[現在の検証](../verification/rendergraph.md#d3d12-の再利用候補の探索)に記録する。GPU速度の改善は主張しない。
 
 再利用は旧内容の初期化状態とCPU provenanceを消し、実際のlayout・layout遷移のstage・access・writer scopeは保持する。
 `delete`もkeyを直ちに失効させ、その内容の初期化/provenanceを解放する。既に記録した命令が必要な
 native参照・staging・planは別leaseでGPU完了まで保持し、削除済みproofだけがGraph slotを留め続ける進行性の循環を避ける。
-新しいnative資源とViewの作成・命名がすべて成功してから置換し、失敗時には既存entryのallocation・
+新しいnative資源とViewの作成・命名がすべて成功してから置換し、失敗時には既存entryのallocation
 世代・予定状態を維持する。OOM時に暗黙のevictionや再試行を加えない。
 
 これは空きentryを直ちに異なる作成条件で置換する方式に比べ、交互の寸法でnative作成を繰り返す問題を
@@ -1272,8 +1272,8 @@ CPU時間、GPU時間、完了までのlatency、throughputを区別し、描画
 ### 外部CPUトレースとの対応
 
 CPUの実行箇所と待機の調査には、保存した最適化済みEXEとmatching PDBを使う任意のWPR収集を設ける。
-手順・artifact identity・CLIは[ツールガイド](../guides/tooling.md#cpu-profiling)、
-可変16-byte copy chainの同条件負荷は[開発手順](../guides/development.md#cpu-profile-workload)に従う。
+手順・artifact identity・CLIは[ツールガイド](../development/diagnostics.md#cpu-profiling)、
+可変16-byte copy chainの同条件負荷は[開発手順](../development/performance.md#cpu-profile-workload)に従う。
 この経路はRendererの公開APIや通常submitへETW依存や毎frameの計測を追加しない。
 
 `profile_workload`の任意handshakeでは準備/warmup後に外部collectorが所有WPR sessionを開始し、
@@ -1293,7 +1293,7 @@ matching EXE/PDBによるinline/source帰属を確認する。未知symbolや端
 `tracy` featureを明示した場合は、これと独立に非管理者の手動CPU zoneを採取できる。
 Graph begin/compile/解析、Vulkanのprepare・pass/draw準備・descriptor具体化、
 record・pass/barrier・draw batch等のhost範囲へprivateなzoneを置く。
-Graph構築のpass内overlapとexact-read圧縮、Vulkanのprepare prelude内のimport revision照合・
+Graph構築のpass内overlapとexact-read圧縮、Vulkanのprepare prelude内のimport revision照合
 resource lease取得と、その後のcanonical snapshot copyにも独立zoneを置く。
 これらは既存のnative CPU prepare計測範囲を変更せず、Graph/APIの保証や寿命処理も省略しない。
 既定offでzone専用コード・metadata・依存を除外し、通常submitのnative呼出し・同期・寿命・検証は変えない。
@@ -1305,7 +1305,7 @@ traceに含まれるROI後のreadback/teardownは解析で除外し、frame mark
 Tracy zoneのinclusive/selfはhostの経過時間であり、OS charged CPU、WPRのsampling weight、
 GraphのGPU timestampや表示latencyとは別である。長いnative wrapper zoneは呼出しを囲む費用で、
 driver内の関数帰属を確認したことにはならない。CPU/QPC/TracyとGPUの絶対時刻対応も新たに導入しない。
-固定client/toolと収集・費用比較は[Tracy手順](../guides/tooling.md#tracy-profiling)を参照する。
+固定client/toolと収集・費用比較は[Tracy手順](../development/diagnostics.md#tracy-profiling)を参照する。
 
 ### Graphの任意計測
 
@@ -1394,7 +1394,7 @@ usageはdriverの推定、budgetは変動する目安であり、物理pageの�
 `vkGetPhysicalDeviceMemoryProperties2`への直接照会とし、VMAの`EXT_MEMORY_BUDGET` flagは使わない。
 統計のためにallocatorのbudget方針や通常frameの更新処理を変更しない選択である。
 `bufferImageGranularity`と`nonCoherentAtomSize`も記録するが、両者を同じalignmentとして扱わない。
-[Bistroの常駐・更新受入](implementation-policy.md#bistro-residency)で実測結果を扱う。
+[Bistro の GPU への転送](../verification/assets.md#bistro-gpu-batches)で実測結果を扱う。
 製品・性能用のLayer設定は`new_with_validation`で明示でき、既定値は`development-validation`の有無で選ぶ。
 要求したmodeとLayerから実際に観測した設定、未確認の情報を区別して記録する。
 
@@ -1406,7 +1406,6 @@ usageはdriverの推定、budgetは変動する目安であり、物理pageの�
 - [VMAのメモリmapping](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/memory_mapping.html)
 - [VMA Virtual allocator](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/virtual_allocator.html)
 - [Command資源の再利用](https://docs.vulkan.org/samples/latest/samples/performance/command_buffer_usage/README.html)
-
 
 ### ライトマップ用の副頂点ストリーム
 
@@ -1426,4 +1425,4 @@ CPU は画面を縦横 16 分割し、各タイルの開始位置・件数、候
 
 Forward+ の Half 合成では、タイル化したローカルライトの表を候補テクスチャ末尾の予約行へ Graph でコピーする。照明シェーダーが両方を同じ binding で読むため、カスケードと矩形ライト影を含めてもフラグメントのサンプル対象を WebGPU の基本上限 16 枚に収められる。
 
-ビュー単位の既定は Full。Half は単一サンプルのビューで縦横を半分（端数切り上げ）にし、ライトマップ受影面の可視率、1024 倍した深度の整数部・小数部、幾何法線を RGBA16F に書く。D32 深度で手前の受影面を選ぶ。フル解像度で深度・法線の合う近傍を補間し、近傍がない場合や可視率の差が大きい場合はその画素を直接評価する。Off と、有効候補が 0 件のビューでは表の転送と追加パスを省く。4× MSAA の Half 指定はビュー作成時にエラーを返す。[使用例](https://github.com/tsukushibito/sashiko/blob/e85755ec/docs/guides/examples.md#動く物体でベイク済みの間接光を遮る)
+ビュー単位の既定は Full。Half は単一サンプルのビューで縦横を半分（端数切り上げ）にし、ライトマップ受影面の可視率、1024 倍した深度の整数部・小数部、幾何法線を RGBA16F に書く。D32 深度で手前の受影面を選ぶ。フル解像度で深度・法線の合う近傍を補間し、近傍がない場合や可視率の差が大きい場合はその画素を直接評価する。Off と、有効候補が 0 件のビューでは表の転送と追加パスを省く。4× MSAA の Half 指定はビュー作成時にエラーを返す。

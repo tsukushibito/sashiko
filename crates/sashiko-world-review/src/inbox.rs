@@ -606,7 +606,7 @@ impl Review {
         format!(
             "「{}」のワールドレビュー（コピー時 r{}）の最新版を確認してください。\n\
              & '{}' show '{}'\n\
-             docs/guides/examples.md#review-proposals を参照し、waiting と rework の指示にだけ修正案を作り、\
+             examples/echoes-of-the-valley/docs/review.md#review-proposals を参照し、waiting と rework の指示にだけ修正案を作り、\
              比較結果と影響範囲を報告してください。他の案は残し、採否と一括確定は私が明示したときに行ってください。",
             self.data.title,
             self.data.revision,

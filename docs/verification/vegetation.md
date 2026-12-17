@@ -8,7 +8,7 @@
 
 ## 樹木の成長、形と配信
 
-`sashiko-9meb`、`sashiko-tbsp`。生成器第 2 版の比較条件。谷では[第 6 版の影用メッシュ](#tree-shadow-cost)を使う。[生成器の設計](../design/open-world-action.md#vegetation)・[実行方法](../guides/tooling.md#vegetation)。Windows x64、release、組込み樹種の 24 年目。各樹種と開放地・林縁・林内の 9 通りで `compare --seed 42 --count 20` を実行した。同じ 180 組に対して方式だけを切り替えた計 720 本。シードごとに前段の出力を使い回さず根から成長させた。
+`sashiko-9meb`、`sashiko-tbsp`。生成器第 2 版の比較条件。谷では[第 6 版の影用メッシュ](#tree-shadow-cost)を使う。[生成器の設計](../design/open-world-action.md#vegetation)・[実行方法](../development/production-tools.md#vegetation)。Windows x64、release、組込み樹種の 24 年目。各樹種と開放地・林縁・林内の 9 通りで `compare --seed 42 --count 20` を実行した。同じ 180 組に対して方式だけを切り替えた計 720 本。シードごとに前段の出力を使い回さず根から成長させた。
 
 | 有効にした処理 | 平均節数 | 平均樹冠半径 m | 接触数 / 本 | 成長 ms | 成長と 3 LOD 生成 ms | メッシュ MiB |
 |---|---:|---:|---:|---:|---:|---:|
@@ -35,15 +35,13 @@
 
 林縁のスギの同一個体。幹を保ちながら隣木側の下枝が減り、開放側へ枝葉が偏るかを判定する比較図。上段が枝幹、下段が葉付きで、列は表の 4 条件の順。
 
-![林縁での空間・日照・荷重の効果](gameplay/vegetation-preview.png)
-
 シード 42 の 9 条件を 512×512 px の正投影で方位 0 と 1.2 rad から比較した。葉面積で簡略化した結果、LOD 0 に対する投影画素数の比は LOD 1 で 0.989～1.018、LOD 2 で 0.925～1.069。ゲーム向け 36 原型の平均三角形数は順に 25,869、11,890、3,085。比較では枝ぶりの違いと林内の疎な下枝を確認した。投影面積の一致だけでは輪郭のずれや切り替え時のちらつきは判定できない。実木や被験者による知覚評価、[ICTree](https://www.cs.purdue.edu/homes/bbenes/papers/Polasek21ToG.pdf) による採点は行っていない。
 
 <a id="leaf-cards"></a>
 
 ### 葉群カードの形と陰影
 
-`sashiko-tbsp`。比較元は `3330309b`、変更後のコードは `c8c73991`。[カードの設計](../design/open-world-action.md#leaf-cards)・[材質と G-buffer](../design/vulkan.md#leaf-cards)・[スタジオでの再現手順](../guides/tooling.md#vegetation)。Windows x64、Core i5-14600KF、GeForce RTX 3060、ドライバー 610.88。旧版のスタジオには比較用の照明と画角だけを追加した。共通の成長設定と骨格からカメラを決める。
+`sashiko-tbsp`。比較元は `3330309b`、変更後のコードは `c8c73991`。[カードの設計](../design/open-world-action.md#leaf-cards)・[材質と G-buffer](../design/vulkan.md#leaf-cards)・[スタジオでの再現手順](../development/production-tools.md#vegetation)。Windows x64、Core i5-14600KF、GeForce RTX 3060、ドライバー 610.88。旧版のスタジオには比較用の照明と画角だけを追加した。共通の成長設定と骨格からカメラを決める。
 
 組込み 3 樹種、開放地、24 年、シード 42。D3D12、1,500×920 px。4 照明で全景 3 LOD、樹冠と枝先の拡大、法線表示の計 21 枚を旧版と新しい 4 方式で撮影した。計 315 枚。新しい 4 方式では頂点の位置・UV・風の重みを共通にし、転写先に応じて接線と表裏もそろえた。「面」は転写だけを切った対照で、細部の法線と葉群の裏面処理は残る。
 
@@ -59,9 +57,7 @@
 
 ### 「残響の谷」での比較
 
-[撮影資料とカメラ設定](gameplay/vegetation-evidence.zip)にはケヤキの枝先の側光 2 枚、`walk.json` と移動中の比較動画を収録した。葉柄と枝の接続、輪郭の欠けと移動中のちらつきを次回も同じ視点で判定する。導入時の[旧比較](https://github.com/tsukushibito/sashiko/blob/3330309b9fe0cb1bfe8cfcd55d3757918b655764/docs/verification/gameplay/vegetation-evidence.zip)からカメラ入力をそのまま引き継いだ。
-
-- 両版でゲーム素材を準備し、`cargo build --release --locked -p echoes-of-the-valley --features review` でビルドする。`game/world` があるフォルダーに ZIP を展開し、そこから実行ファイルに `--assets game --review-session walk.json` を渡す。出力は新規の `walk`。D3D12、片側 1,024×576、左が旧版、右が改善版。tick 1,320 から 2 ずつ進む 96 視点を 24 fps で並べた。全フレームを復号し、96 組の視点、露出、投影、地形の版 `cbe87679…`、手置き 0 件、散布 190 件を含むフレーム情報の一致を確認した。ショットごとに LOD 履歴を初期化する。
+カメラの再生には[谷のレビューと計測手順](../../examples/echoes-of-the-valley/docs/rendering.md)を使う。
 - 両版で同じ散布木を 512 画素以上選択できる 1,049 組で、木ごとに選択マスクを 8 近傍で分けた。最大の連結成分以外で 80 画素以上の領域は 643 → 593 個。10 画素以上まで広げると 2,642 → 2,518 個で、面積比は 1.63 → 1.67%。細い枝の消失、手前の物体による遮蔽と画面端も含む。大きな分離は減ったが、浮いて見える房は解消しきれていない。
 - ゲームでの描画は 36 原型のうち 21 原型を準備した。素材一式は 229 ファイル 92,032,688 B から 232 ファイル 91,068,100 B へ。メッシュは 59.76 → 54.84 MiB。3 樹種に 512² の RGBA 詳細画像をミップ込みで計約 4 MiB 追加した。ゲーム本体のワールドデータとは別の素材なので、比較時は版ごとに作り直す。
 
@@ -122,7 +118,7 @@ foreach ($api in "d3d12", "vulkan") {
 
 ## 「残響の谷」の森林密度と深度プリパス
 
-`sashiko-5bxe`、`sashiko-ioj0`、`sashiko-kn8r`、`sashiko-ga59`。[木の生成と配信](../design/open-world-action.md#vegetation)・[標準の描画順](../design/rendergraph.md#standard-depth)・[比較用の引数](../guides/examples.md#world-drawing)。
+`sashiko-5bxe`、`sashiko-ioj0`、`sashiko-kn8r`、`sashiko-ga59`。[木の生成と配信](../design/open-world-action.md#vegetation)・[標準の描画順](../design/rendergraph.md#standard-depth)・[比較用の引数](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)。
 
 ### 樹木の予算と形
 
@@ -143,7 +139,7 @@ foreach ($api in "d3d12", "vulkan") {
 
 計測対象は `4e438a41`。Windows x64、Core i5-14600KF（論理 CPU 0～11）、GeForce RTX 3060、ドライバー 610.88、1920×1080、60 Hz。release、`review,memory-profiling`、ネイティブ検証なし。等倍の時間的 AA、標準の影・ポスト処理・草の GPU 視錐台判定、音声なし。記録済みの同じ入力でキャンプから林に入り、`--skip 705 --stride 1 --frames 840` の先頭 120 フレームを除く 720 フレームを採った。通常提示と `--gpu-profile` は別々に走らせた。撮影、他のビルドが重なった試行、開発用検証はタイミング集計から除いた。
 
-[回帰比較用の入力と散布条件](gameplay/forest-route.zip)を使うと同じ経路を比較できる。配布版の配置は変えていない。数値のフォルダーは各密度のテスト用ワールドで、草地・岩場・森林だけを増やした。100 m 四方の最大本数、全 25 区画の本数、終点の周囲 3 × 3 区画にある本数は生成木を数えた。画面に映る本数や描画命令数とは異なる。
+を使うと同じ経路を比較できる。配布版の配置は変えていない。数値のフォルダーは各密度のテスト用ワールドで、草地・岩場・森林だけを増やした。100 m 四方の最大本数、全 25 区画の本数、終点の周囲 3 × 3 区画にある本数は生成木を数えた。画面に映る本数や描画命令数とは異なる。
 
 | 最大本数/ha | 全体 | 終点周囲 | 最小間隔 m | `fir` / `tree` の設定密度（本/m²） |
 |---:|---:|---:|---:|---|
@@ -152,7 +148,7 @@ foreach ($api in "d3d12", "vulkan") {
 | 423 | 2,771 | 2,123 | 2.60 | 0.07150 / 0.03850 |
 | 595 | 3,917 | 2,992 | 2.25 | 0.10400 / 0.05600 |
 
-テスト用の 3 設定では両規則の候補を 0.25 本/m² として群生指定を外した。再現時は[素材を用意](../guides/examples.md#echoes-of-the-valley)した別の作業コピーで、比較するフォルダーの内容を `examples/echoes-of-the-valley/world/` に置く。配布設定では元のソースを使う。以下では `$assets` がそのコピー専用の素材フォルダー、`$out` が ZIP の展開先。入力のワールド識別子だけを有効な世代に合わせる。
+テスト用の 3 設定では両規則の候補を 0.25 本/m² として群生指定を外した。再現時は[素材を用意](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)した別の作業コピーで、比較するフォルダーの内容を `examples/echoes-of-the-valley/world/` に置く。配布設定では元のソースを使う。以下では `$assets` がそのコピー専用の素材フォルダー、`$out` が ZIP の展開先。入力のワールド識別子だけを有効な世代に合わせる。
 
 ```powershell
 cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-review -- prepare --assets "$assets"
@@ -244,7 +240,7 @@ Vulkan では両方に `--vulkan` を付ける。表の提示間隔は通常走�
 - Windows 用 ZIP とテストに使った谷のメッシュ、テクスチャ、樹木カタログ 259 ファイルをバイト単位で照合した。旧版のフォルダーを `--ui-only --offline` で更新する経路も確認した。ローカル専用の主人公は ZIP に含めない。樹形スタジオの配布版から `generate` で 3 樹種を再生成し、glTF やテクスチャなど計 51 ファイルが検証済みの出力と一致した。両 ZIP で深度用の 5 シェーダーを両 API について確認し、全ファイルのハッシュを照合した。
 - スキャンの端点、近・中景の UV の継ぎ目と面の向き、両形式の合算予算、カタログ照合と空の葉群を[素材不要の試験](../../examples/echoes-of-the-valley/pipeline/test_trees.py)でも確認した。`python -B -m unittest discover -s examples/echoes-of-the-valley/pipeline` で実行できる。
 - 高密度の森で D3D12 Debug Layer + GBV と Vulkan Core + SyncVal を有効にしてそれぞれ 200 フレームを描いた。どちらも警告・エラーは 0 件。Renderer の実機試験は通常版 63 件、開発用検証版 61 件。計時専用の 2 件は通常版だけで実行した。対象は材質、ライトマップ、カメラ、ローカル照明、影、仮想テクスチャ、パイプライン、モーション、ワールド描画。[材質の混在試験](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)では、アルファと LOD のディザーで抜ける画素は奥の色と深度、残る画素は手前の色と深度になることを読み戻して確認した。
-- 配布用ワールドを使う編集画面の統合試験 `integrated_review` が両 API で成功した。樹形スタジオの [`--study`](../guides/tooling.md#vegetation) は開放地、24 年、seed 42、`hybrid`。D3D12 で 3 樹種、Vulkan でケヤキを撮影した。21 枚ずつの全景、枝先、樹冠内部、法線画像で側光と逆光、LOD の変化を確認した。静止とカメラ回転を各 64 フレーム測る `steady_preview` は両 API の通常版、開発用検証版とも、Rust の確保・再確保・解放、VMA のホスト操作、ネイティブ資源の生成・破棄が各 0 回。
+- 配布用ワールドを使う編集画面の統合試験 `integrated_review` が両 API で成功した。樹形スタジオの [`--study`](../development/production-tools.md#vegetation) は開放地、24 年、seed 42、`hybrid`。D3D12 で 3 樹種、Vulkan でケヤキを撮影した。21 枚ずつの全景、枝先、樹冠内部、法線画像で側光と逆光、LOD の変化を確認した。静止とカメラ回転を各 64 フレーム測る `steady_preview` は両 API の通常版、開発用検証版とも、Rust の確保・再確保・解放、VMA のホスト操作、ネイティブ資源の生成・破棄が各 0 回。
 
 <a id="sugi-stand"></a>
 
@@ -259,14 +255,14 @@ Vulkan では両方に `--vulkan` を付ける。表の提示間隔は通常走�
 | 林内 | 871 | 1,019 | 22.96 | 28.45 | 12.72 | 11.68 | 44.8% |
 | 過密林 | 340 | 1,496 | 22.13 | 25.35 | 15.42 | 14.63 | 29.9% |
 
-- [通常のワールド生成](../guides/examples.md#echoes-of-the-valley)で得た `9b6b71df460d` の全 25 区画を集計。成木 1,679 本に加え、若木 310 本、シダ 7,735 群。最も配置の多い区画は草・花を除き 2,395 件。周囲の本数は半径 10 m 内の上層木から求めた尺度補正前の値。配置本数以外は各群の中央値。
+- [通常のワールド生成](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)で得た `9b6b71df460d` の全 25 区画を集計。成木 1,679 本に加え、若木 310 本、シダ 7,735 群。最も配置の多い区画は草・花を除き 2,395 件。周囲の本数は半径 10 m 内の上層木から求めた尺度補正前の値。配置本数以外は各群の中央値。
 - [成長試験](../../crates/sashiko-vegetation/tests/growth.rs)と同じく樹高は骨格の頂端、生枝下高は生きた一次枝の最も低い付け根を使い、配置尺度を掛けた。胸高直径は配置後の LOD 0 の幹と地上 1.2 m の水平面との交線から、木のローカル X/Z の幅を平均した。枝葉下端は枯れ枝の区画を除くカード頂点の最小高。透明な余白を含み、実際の最下葉とは差がある。
 - シード 43 の林内用を基準尺度 3 で測ると、直径は地上 0.1 m で 40.5 cm、1.2 m で 29.5 cm、10 m で 20.8 cm。先細りを入れる前は 1.2 m で 29.1 cm、10 m で 29.2 cm だった。第 5 版の新しい 16 原型は 1 本の幹・枝・葉を合わせて近景 9,321～9,767、中景 4,469～4,683、遠景 1,496～1,554 三角形。[書き出し試験](../../tools/sashiko-vegetation-studio/tests/commands.rs)は通常木を含む全 52 原型の高さ、各 LOD の実ファイルと上限を照合する。
-- [樹形スタジオ](../guides/tooling.md#vegetation)でシード 43 を指定し、4 樹形を枝葉ありと骨格で比較した。谷では同じ視点で樹皮色を比較し、日なたで灰褐色と赤褐色が混じること、暗い林内で枝の折れ跡と林床の起伏が見えることを確認した。下草は既存のスギの葉を細く曲げた近似。実行速度の再計測は行っていない。以下にある別の森の計測値を、この配置のフレーム時間として扱わない。
+- [樹形スタジオ](../development/production-tools.md#vegetation)でシード 43 を指定し、4 樹形を枝葉ありと骨格で比較した。谷では同じ視点で樹皮色を比較し、日なたで灰褐色と赤褐色が混じること、暗い林内で枝の折れ跡と林床の起伏が見えることを確認した。下草は既存のスギの葉を細く曲げた近似。実行速度の再計測は行っていない。以下にある別の森の計測値を、この配置のフレーム時間として扱わない。
 - Windows x64 の `development-validation` 有効な Release で谷の静止画を D3D12 で 12 視点、Vulkan でそのうち 3 視点を撮影。両 API でワールドレビューの統合試験（編集・比較・公開）と樹形スタジオの `--exercise` が成功し、検証の警告・エラーは 0 件。配置済みの木は 52 原型のうち 37 原型と 15 枚のマップを使用した。
 - オフラインで第 4 版のデータの複製を更新し、樹木の全 328 ファイルが新規生成時とバイト単位で一致した。配布用の実行ファイルで 4 樹形を書き出し、谷の通常版と手元の旅人入りの両方で `--headless --tour` が 41 地域を経て帰還した。
 
-[ワールドレビュー](../guides/examples.md#world-review)の新規案件で、次の視点を `capture` に渡すと再撮影できる。`$run` は通常の生成手順で `game` を置いた作業フォルダーを指す。最初は日向と日陰の境、次は樹冠の下からの視点。
+[ワールドレビュー](../../examples/echoes-of-the-valley/docs/review.md#world-review)の新規案件で、次の視点を `capture` に渡すと再撮影できる。`$run` は通常の生成手順で `game` を置いた作業フォルダーを指す。最初は日向と日陰の境、次は樹冠の下からの視点。
 
 ```powershell
 cargo build --release --locked -p echoes-of-the-valley --features review --bin valley-review
@@ -288,7 +284,7 @@ $r = & $tool capture $r.path --revision $r.revision --backend d3d12 --viewpoint 
 
 `sashiko-v0p7`、基準 `707ac34b`、ワールド `9b6b71df460dc8cc140d3288bbd95d1baa0379ebc4775a82ef95f1a8ab63e17d`。
 Windows x64、GeForce RTX 3060、610.88、Release、`review`、固定露出、FXAA、視錐台判定、深度プリパスあり。
-影は 1 段 1536²、4 段、距離 92 m。[実行手順](../guides/examples.md#gpu-passes)のとおり、
+影は 1 段 1536²、4 段、距離 92 m。[実行手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)のとおり、
 前回の動画の 240 視点を再生した。時刻は 240～838 tick、垂直画角 58 度。
 画像・深度の CPU 読み戻しは行わず、視点間の履歴を保持する。
 720p は各 API 3 周、1080p は同じ経路で `extent` を 1920×1080 に替えて 2 周。
@@ -336,7 +332,7 @@ CPU は Runtime の準備、記録、投入、完了処理であり、ゲーム�
 #### スギ林の太陽光を Virtual Shadow Maps に切り替えた比較
 
 `sashiko-w8z9`、基準 `1612871a`。[スギ林のパス別計測](#sugi-gpu)と同じ機材、資産、視点、露出、FXAA、影の距離 92 m。
-[再現手順](../guides/examples.md#gpu-passes)に従って同一ビルドで再測定した。
+[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)に従って同一ビルドで再測定した。
 CPU は Core i5-14600KF、Rust 1.99.0、Vulkan SDK 1.4.341.1。Release の計測では開発用検証を無効にし、提示ごとに完了を待った。
 CSM は 1536² × 4 段。VSM は既定のバイアス 0、8 レベル、4096² の D32 アトラス、物理ページ 961 枚。
 ページの大きさは有効領域 128² に各辺 2 テクセルの余白を加えた 132²。
@@ -389,7 +385,7 @@ Vulkan は各視点で検証なしの PNG と一致した。移動中のちら�
 
 #### 生成木の影用メッシュ、光源順と VSM の局所判定
 
-`sashiko-n3t0`、基準 `7ddde759`。[上の比較](#sugi-vsm)と同じ RTX 3060、1080p、スギ林の [240 視点](scenes/valley-sugi-poses.json)、FXAA、影距離 92 m。
+`sashiko-n3t0`、基準 `7ddde759`。[上の比較](#sugi-vsm)と同じ RTX 3060、1080p、スギ林の 、FXAA、影距離 92 m。
 生成器第 6 版で樹木資産を再準備し、表示用の 312 メッシュは第 5 版とバイト単位で一致した。
 追加した 52 原型の[影用メッシュ](../design/open-world-action.md#tree-shadows)は各 374～512 三角形で、メッシュファイルの総量は 1,915,444 B。配布用の読み取り処理で全原型を確認し、スキャン木の 6 メッシュと生成木の 15 テクスチャも従来と一致した。
 通常木と林分用スギ、手置きの生成木に適用し、スキャン木は変更していない。
@@ -397,7 +393,7 @@ Vulkan は各視点で検証なしの PNG と一致した。移動中のちら�
 標準は **4 段 CSM、全距離で不透明な影用メッシュ、光源順の並べ替えなし**。
 60 FPS までの余裕を優先し、両 API で Graph の p95 が 14 ms 以内に収まることを目安にした。
 追加の並べ替え・カリングでは影の平均を 3% 以上短縮し、Graph の p95 や CPU 負荷も悪化しないか確認した。
-[再現手順](../guides/examples.md#gpu-passes)の `--gpu-passes` で各条件 2 周、480 フレームを集計した。単位は ms。
+[再現手順](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)の `--gpu-passes` で各条件 2 周、480 フレームを集計した。単位は ms。
 各フレームで全パスと末尾の合計が Graph の計測値と一致した。提示間隔は別に測った。
 
 **共通の変更**
@@ -481,11 +477,11 @@ CSM の簡易モデルで光源順を有効にすると Graph の描画数が平
 
 #### スギ林の体積霧と光の筋
 
-`sashiko-lbp7`、新しい草花を含む `96a5f36d`。[標準 Renderer の組み込み方](../guides/tooling.md#froxel)・[残響の谷の実行手順](../guides/examples.md#valley-froxel)・[格子と合成](../design/open-world-action.md#froxel)・[VSM のページ割当](../design/vulkan.md#froxel-vsm)。
+`sashiko-lbp7`、新しい草花を含む `96a5f36d`。[標準 Renderer の組み込み方](../development/rendering.md#froxel)・[残響の谷の実行手順](../../examples/echoes-of-the-valley/docs/rendering.md#valley-froxel)・[格子と合成](../design/open-world-action.md#froxel)・[VSM のページ割当](../design/vulkan.md#froxel-vsm)。
 Windows x64、GeForce RTX 3060 12 GB、ドライバー 610.88。最適化ビルド（`review,memory-profiling`）、開発用検証なし。
 ワールド `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775`、1080p、EV −13、FXAA、雲あり、視錐台判定、深度プリパス、木の影用メッシュは `proxy`、影の距離 92 m。霧の範囲は 100 m、非対称性パラメータ g は 0.83。オフでは従来の解析的な高さ霧と雲を使う。
 
-[スギ林の 240 視点](scenes/valley-sugi-poses.json)を `--review-session` と `--gpu-passes` で再生した。
+を `--review-session` と `--gpu-passes` で再生した。
 地形の安定後に 16 回更新し、視点間の履歴を保って 1 視点につき 1 フレーム。CSM は 4 段 1536²。
 並行作業と実機の使用時間を分け、API ごとに順を変えて各 3 周（各条件 720 フレーム）。単位は ms。p95 は全標本の 95% 順位。
 「専用」は格子用のアップロード、深度縮小、媒質と照明、積算、不透明面と空の合成の合計。
@@ -513,10 +509,6 @@ Windows x64、GeForce RTX 3060 12 GB、ドライバー 610.88。最適化ビル�
 - レビュー時に深度の縮小を変更した。8×8 のタイル群で境界を含む 9×9 領域の最大値を共有し、2×2 画素ずつ gather する。開発途中の Balanced の各 1 周で、深度パスの中央値は Vulkan 0.239 → 0.041 ms、D3D12 0.251 → 0.041 ms。前後で速度生成の省略も行ったため、Graph 全体の差を深度処理だけの改善には含めない。
 
 **画質の比較**
-
-![林内 1 の同一視点で、左は従来の解析的な霧、右は Balanced の体積霧](scenes/valley-froxel.jpg)
-
-林内 1 の Vulkan・CSM の比較画面。左がオフ、右が Balanced。樹冠の隙間を通る直射光の筋と、木陰に残る霧の見え方を確認するため、代表例を 1 枚だけ残した。
 
 同じ経路の 1、60、120、180、240 番目と、逆光の林内 5 視点を撮影。林内の `eye` は下表の値を使い、`yaw=0.914`、`pitch=0.48`、`tick=240`、`fov_y=58` を共通にする。各視点で地形が安定してから履歴を蓄積して撮影する。最初の視点でも読み込み待ちの長さが標本位置に影響しないよう、静止画の要求中は安定するまで履歴の開始位相をそろえた。自由移動中は再投影を続け、視点復元・比較対象の切替では履歴を破棄する。
 
@@ -658,7 +650,7 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 
 ### 第 4 版の生成、編集、描画準備
 
-`sashiko-ga59`。変更前は `997e1579`、変更後は `d90437bf`、歩行処理 `6a76577d` を取り込んだ版は `564697ba`。前節の Windows x64 実機と[同じ入力](gameplay/forest-route.zip)を使用した。
+`sashiko-ga59`。変更前は `997e1579`、変更後は `d90437bf`、歩行処理 `6a76577d` を取り込んだ版は `564697ba`。前節の Windows x64 実機とを使用した。
 
 - `valley` で再生成した 36 原型の 216 メッシュと枝葉の全ミップのアルファ 4,194,303 画素は第 3 版と完全に一致した。色は各段階で sRGB を線形光に戻し、2 × 2 の平均を取り、再符号化して 8 bit に丸める計算と比較した。枝葉はアルファで重み付けし、閾値 0.33 以上を集計した。64 × 64 での平均輝度の差は、第 3 版の樹皮が −8.77～−3.44%、枝葉が −8.89～−4.71%。第 4 版では各樹種とも小数第 2 位まで 0.00%。
 - 谷の幹も片面に統一した。幹と枝だけを 350 px/m で正射影し、両面の場合の被覆に対する差を調べた。全 36 原型 × 3 段 × 方位 60° 刻み × 仰角 −0.24、0、0.24 rad。接地部の投影を下端から根元の 28 px 上まで除くと、被覆の減少は各仰角の中央値 0.04%、最大 0.32% 未満。開いた根元を下から見た場合は差が大きくなる。これは枝の形の比較で、照明と影は含まない。
@@ -669,7 +661,7 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 - 樹形スタジオの `steady_preview` は静止、カメラ回転、LOD と葉の表示切替を各 64 フレーム計測した。両 API の検証あり・なしで Rust の確保・ゼロ初期化確保・再確保・解放、VMA ホスト操作、Renderer のネイティブ資源生成・破棄はすべて 0 回。記述子プールのリセットは別に数えた。切替試験にはパネルの再配置、字形追加、木の再生成、検査用形状の更新は含めない。
 - 区画常駐後の `--skip 1545 --stride 1 --frames 660 --memory-start 400` でも同じ各項目は両 API で 0 回。260 フレームで記述子プールのリセットが D3D12 1,040 回、Vulkan 1,300 回。移動中の `--skip 705 --stride 1 --frames 840 --memory-start 120` ではアプリ全体で Rust の確保 368、ゼロ初期化確保 9、再確保 27、解放 135 回。VMA ホスト操作とネイティブ資源の生成・破棄は 0 回。配信中の課題は `sashiko-h0nu.6.5` に残る。ドライバー内部の操作は含まない。
 - 開発用の検証ありで、最大密度の森の移動を 200 フレーム、樹形スタジオの編集を 52 フレームずつ実行した。D3D12 Debug Layer + GBV と Vulkan Core + SyncVal とも警告・エラーは 0 件。編集画面の統合試験 `integrated_review` とカメラ・選択の復元試験 `restored_cameras_and_editable_subjects` にも両 API で成功した。
-- [更新手順](../guides/examples.md#echoes-of-the-valley)に従って旧カタログと旧画像を含むフォルダーを更新し、2 回目は樹木の再生成がないことを確認した。Windows 配布用 ZIP のメッシュ・テクスチャ・カタログ 259 ファイルと、Studio の配布版で `generate` した 3 樹種の glTF など 51 ファイルは検証時と同一だった。標準のワールドと最大密度のワールドで `--headless --tour` がいずれも 15,705 tick、延べ 41 区画で帰還した。
+- [更新手順](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)に従って旧カタログと旧画像を含むフォルダーを更新し、2 回目は樹木の再生成がないことを確認した。Windows 配布用 ZIP のメッシュ・テクスチャ・カタログ 259 ファイルと、Studio の配布版で `generate` した 3 樹種の glTF など 51 ファイルは検証時と同一だった。標準のワールドと最大密度のワールドで `--headless --tour` がいずれも 15,705 tick、延べ 41 区画で帰還した。
 
 ### 密林での比較
 
@@ -698,7 +690,7 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 5 種すべてのシードを 9999、単株と群落の指定を谷の逆にした編集素材からも、谷の指定で 20 原型を生成できた。
 草の広がりを 0.8 m にすると、編集用の生成は成功し、谷への書き出しは割り当てたシード 42 で風を含む半径が 5.19 m と上限の 5 m を超えたため停止した。既存ファイルのハッシュはすべて不変だった。
 
-2026-12-16、`sashiko-1gao`。Windows x64、GeForce RTX 3060。[生成と配置の設計](../design/open-world-action.md#ground-cover)・[設定と画像の再生成](../guides/tooling.md#ground-cover)
+2026-12-16、`sashiko-1gao`。Windows x64、GeForce RTX 3060。[生成と配置の設計](../design/open-world-action.md#ground-cover)・[設定と画像の再生成](../development/production-tools.md#ground-cover)
 
 **形の確認**　シード 42 の単株を実物写真と見比べた。CPU の 2 視点 × 3 LOD に加え、Studio の Vulkan 表示で標準光・順光・側光・逆光、部分拡大と法線を確認した。写真は輪郭、茎と葉の接続、色の目安として使った。種類と生育条件を一致させた測色や分布の再現は行っていない。
 
@@ -712,7 +704,7 @@ D3D12 Balanced の Graph 全体の p95 は 1.440 → 1.577 ms に増えた。変
 
 **配置の確認**　`valley::world::authoring::recook_routes_then_walk_and_restore_the_original_world` で道と川を加えた版の優勢バイオームごとに、描画と同じ採否判定を通した。演出の花を除き、イネ科・シダ・ササ・黄花・青花の順に森林は 2,444 / 6,629 / 2,562 / 22 / 25、草原は 13,206 / 769 / 413 / 607 / 217 配置。最初の 3 種は群落数、花は株数。編集を戻すとワールドのハッシュが一致した。[阿蘇の草原](https://www.env.go.jp/park/aso/effort/aso_2/index.html)と比べて試作では地表の空きが広かったため、イネ科を 1 配置 42 株にした。極端な接写では葉の曲がりに角が残り、遠景で細い茎が消えることがある。
 
-**GPU の比較**　ドライバー 610.88、1920×1080、release、FXAA、縦画角 58 度。基準は `6ae1dc93`、草花は `261ee366`。各版の既定の描画とワールドを使う。草の比較モードの既定変更、配置、原型、影も含む差である。旅人を表示しない[レビュー計測](../guides/examples.md#gpu-passes)で読み込み安定後に 16 フレーム進め、[スギ林](scenes/valley-sugi-poses.json)、林床、草原の各 240 視点を旧→新→新→旧の順に実行した。各条件 480 フレーム。木は `--tree-shadow proxy`。VSM は `--vsm --vsm-meshlets cull --vsm-meshlet-target both` を追加した。各フレームでパスと末尾の合計を Graph と照合した。
+**GPU の比較**　ドライバー 610.88、1920×1080、release、FXAA、縦画角 58 度。基準は `6ae1dc93`、草花は `261ee366`。各版の既定の描画とワールドを使う。草の比較モードの既定変更、配置、原型、影も含む差である。旅人を表示しない[レビュー計測](../../examples/echoes-of-the-valley/docs/rendering.md#gpu-passes)で読み込み安定後に 16 フレーム進め、[スギ林](../../examples/echoes-of-the-valley/profile/sugi-poses.json)、林床、草原の各 240 視点を旧→新→新→旧の順に実行した。各条件 480 フレーム。木は `--tree-shadow proxy`。VSM は `--vsm --vsm-meshlets cull --vsm-meshlet-target both` を追加した。各フレームでパスと末尾の合計を Graph と照合した。
 
 `--gpu-passes` の単位は ms。内訳は変更後の平均で、影は CSM の 4 段または VSM の受光面の投影からテーブルの梱包まで。超過は変更後の Graph が 1/60 秒を超えた回数。フレームごとの完了待ちがあるため提示 FPS とは分ける。
 
@@ -749,6 +741,6 @@ Studio は両 API で `SASHIKO_VEGETATION_API` を `vulkan` または `d3d12`、
 **配布物と再現性**　生成ライブラリ、Studio、谷の Rust テストは通常のデバッグ構成と開発検証を含むリリース構成でそれぞれ 133 件、素材準備の Python テストは 10 件が通った。Windows 配布版で次を確認した。
 
 - ZIP 内と展開先のファイルを `sashiko-package.json` と照合した。Studio 589 件、谷 1,221 件の SHA-256 が一致した。撮影に使った 68 メッシュ、4 枚のテクスチャ、草花の目録、ワールドの版は谷の配布物と一致した。
-- [CLI で書き出した](../guides/tooling.md#ground-cover) 5 種の設計を再読込した。シード 42 でイネ科・シダ・ササは群落、野花は単株、青花の花弁は 5 枚に変更。glTF は表示用 15 点と影用 2 点で、頂点、法線、接線、UV、索引、材質と別ファイルの風の重みを照合した。
+- [CLI で書き出した](../development/production-tools.md#ground-cover) 5 種の設計を再読込した。シード 42 でイネ科・シダ・ササは群落、野花は単株、青花の花弁は 5 枚に変更。glTF は表示用 15 点と影用 2 点で、頂点、法線、接線、UV、索引、材質と別ファイルの風の重みを照合した。
 - 配布版の `--headless --tour --mute` は 15,705 tick、延べ 41 区画で帰還した。最終資産で [カメラと編集対象の復元](world.md#world-review)を D3D12 と Vulkan で確認した。
 - 谷の編集画面の `integrated_review` は開発検証ありの Vulkan で地形とバイオームの変更、比較、確定まで成功した。開発検証ありの D3D12 は UI の撮影要求を提出する前に 100 秒の制限に達した。Studio のメモリ計測機能も含むビルドでバイオーム表示と起動時に各 1 回、谷だけを `--features review,qa,development-validation` でビルドした場合も起動時に発生した。最後の試行は最初の 1 フレームだけで 155 秒を要した。[以前にも初回の時間超過](world.md#world-review)があり、草花の変更との因果関係は未確認。同じ最終資産・同じ制限で `--features review` の通常版 D3D12 は 15 画面の撮影と確定まで成功した。開発検証での時間超過は別に追跡する。

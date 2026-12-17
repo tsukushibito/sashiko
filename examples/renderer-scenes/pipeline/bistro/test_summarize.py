@@ -6,10 +6,24 @@ import sys
 import tempfile
 import unittest
 
-from summarize import require_successful_checks
+from summarize import check_render_inputs, require_successful_checks
 
 
 class SummaryPublicationTests(unittest.TestCase):
+    def test_reproduced_alpha_and_conditions_match_the_same_inputs(self):
+        alpha = {"source_fbx": {"sha256": "fbx"}, "materials": [
+            {"name": name, "source_dds": {"alpha_mips": [{"zero": 4, "texels": 4}]}}
+            for name in ("MASTER_Glass_Dirty_MASKED", "Paris_LiquorBottle_01_Labels")]}
+        comparison = {"render_report": {"config_sha256": "config",
+                                         "input_files_sha256": {"BistroExterior.gltf": "model"}}}
+        check_render_inputs(alpha, comparison, "fbx", "model", "config")
+        for hashes in (("bad", "model", "config"), ("fbx", "bad", "config"), ("fbx", "model", "bad")):
+            with self.assertRaises(ValueError):
+                check_render_inputs(alpha, comparison, *hashes)
+        alpha["materials"][1]["source_dds"]["alpha_mips"][0]["zero"] = 3
+        with self.assertRaises(ValueError):
+            check_render_inputs(alpha, comparison, "fbx", "model", "config")
+
     def test_successful_checks_accept_complete_validator_evidence(self):
         require_successful_checks({"passed": True}, {"ok": True}, {"passed": True},
                                   {"issues": {"numErrors": 0, "truncated": False}}, {"passed": True})

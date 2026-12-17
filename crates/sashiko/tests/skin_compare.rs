@@ -1,4 +1,4 @@
-//! Same indexed Survivor model, palette, target and draw count on both GPU paths.
+//! Same indexed character model, palette, target and draw count on both GPU paths.
 #![cfg(all(
     windows,
     feature = "animation",

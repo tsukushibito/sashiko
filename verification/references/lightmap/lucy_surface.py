@@ -1,6 +1,5 @@
 """Compare different packed UVs at the same triangle points on Stanford Lucy."""
 import hashlib
-import json
 
 import numpy as np
 
@@ -43,13 +42,7 @@ class LucySurface:
             raise ValueError("no covered Lucy surface receivers")
 
     def coordinates(self, backend, folder, meta):
-        if backend == "sashiko":
-            triangles = np.full(self.uv.shape, np.nan)
-            for chart in json.loads((folder / "mapping.json").read_bytes()):
-                if chart["mesh"] == self.mesh:
-                    first = chart["first_triangle"]
-                    triangles[first:first+len(chart["uv"])] = chart["uv"]
-        elif backend == "glim":
+        if backend == "glim":
             triangles = np.load(folder / "lucy-uv.npy").reshape(self.uv.shape)
         else:
             rect = np.array(meta["lucy_mapping"]["rect"])
@@ -59,7 +52,7 @@ class LucySurface:
         return (triangles[self.ids] * self.weights).sum(axis=1)
 
     def compare(self, folder, signals):
-        indirect = signals["indirect"] if "indirect" in signals else signals["full"] - signals["direct"]
+        indirect = signals["full"] - signals["direct"]
         delta = indirect - self.reference
         image = np.full((*self.mask.shape, 3), np.nan, dtype="<f4")
         image[self.mask] = delta

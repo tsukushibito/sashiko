@@ -1,0 +1,23 @@
+# ゲームを配布する
+
+[プロジェクト設定](projects.md)の `package` が対象の配布形式を決めます。実行前に素材の再配布条件と同梱するライセンスを確認します。個人用の素材、セーブ、検査や計測の記録は含めません。
+
+## Windows の配布物
+
+```powershell
+$release = cargo sashiko --project examples/animation-lab package --output "$taskRun/lab" --json | ConvertFrom-Json
+if ($LASTEXITCODE) { throw "Package failed" }
+$release.artifact
+cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release" --json
+```
+
+出力先には新しいディレクトリを使います。上のレシピは素材準備、Release ビルド、同梱内容の検査と ZIP 作成を行います。配布前に別の場所へ展開し、開発用のデータや環境変数を参照せずに起動できることを確認します。
+
+## ブラウザー向けの出力
+
+```powershell
+cargo sashiko --project examples/jobs-web package --output "$taskRun/jobs-web"
+python -B examples/jobs-web/serve.py "$taskRun/jobs-web"
+```
+
+このレシピでは出力先が配布ディレクトリです。共有メモリを使う構成には対応する HTTP ヘッダーが必要です。専用サーバーとツールの準備は [ブラウザーのジョブ試験](../development/testing.md#cpu-jobs) を参照してください。

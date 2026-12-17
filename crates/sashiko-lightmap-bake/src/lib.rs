@@ -1,13 +1,9 @@
 //! Offline static diffuse lightmap baking for Sashiko.
 #[cfg(feature = "vulkan")]
-mod atlas;
-#[cfg(feature = "vulkan")]
-pub use atlas::{Chart, Layout};
-#[cfg(feature = "vulkan")]
 mod transport;
 pub use sashiko_lighting::SurfaceSample;
 #[cfg(feature = "vulkan")]
-pub use transport::{Lightmap as UniformLightmap, bake_uniform, sample_points};
+pub use transport::sample_points;
 #[cfg(feature = "vulkan")]
 mod budget;
 #[cfg(feature = "vulkan")]

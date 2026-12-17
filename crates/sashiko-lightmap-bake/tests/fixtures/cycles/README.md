@@ -2,16 +2,18 @@
 
 ## 現在の検証室 · Stanford Lucy
 
-既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/lightmaps.md#lucy-lightmap)
+既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/lightmaps.md#budget-lightmap)
 
-リポジトリ直下で Blender 4.2.0 の Python を使う。1行目で Cycles の参照値と全面画像を再生成し、2行目で Sashiko と Glim を比較する。
+[課題別の出力先](../../../../../docs/development/workflow.md#task-outputs)から `$taskRun` を用意します。Blender 4.2.0 用の Python 3.11 環境で Cycles の参照値と全面画像を再生成できます。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/cycles_reference.py task-runs/sashiko-xxxxx/reference --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/compare_bakers.py task-runs/sashiko-xxxxx --backend m1 --samples 4096 --density 32
+python -m venv .tools/namaqualand-blender
+$python = ".tools/namaqualand-blender/Scripts/python.exe"
+& $python -m pip install bpy==4.2.0 numpy==1.26.4 Pillow==11.1.0
+& $python -B verification/references/lightmap/cycles_reference.py "$taskRun/reference" --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json
 ```
 
-床は左右の色移り、台座付近、開けた正面の4パッチと64×64の全面を評価する。彫刻は128×128の専用UVに焼いた間接光を使う。参照テクセルの中心が三角形内部にあり、Cyclesで被覆された点を、その三角形の重心座標で各ベイカーの出力UVへ写す。`report.json` の `lucy_surface` はその点での RGB MAE と最大チャンネル誤差の P95。`lucy-surface-minus-cycles.npy` は符号付き差分で、評価外は NaN。彫刻の誤差は今後の密度配分を比較するベースラインで、床用の合否閾値は適用しない。プレビューだけ露出+1・デノイズありのカメラ画像を使う。[床パッチ参照](lucy/reference.json)・[床 EXR](lucy/lucy-room-indirect.exr)・[彫刻 EXR](lucy/lucy-surface-indirect.exr)
+床は左右の色移り、台座付近、開けた正面の4パッチと64×64の全面を評価する。彫刻は128×128の専用UVに焼いた間接光を使う。参照テクセルの中心が三角形内部にあり、Cyclesで被覆された点を、その三角形の重心座標で各ベイカーの出力UVへ写す。`report.json` の `sculpture` はその点での RGB MAE と最大チャンネル誤差の P95。`sculpture-minus-cycles.npy` は符号付き差分で、評価外は NaN。彫刻の誤差は今後の密度配分を比較するベースラインで、床用の合否閾値は適用しない。プレビューだけ露出+1・デノイズありのカメラ画像を使う。[床パッチ参照](lucy/reference.json)・[床 EXR](lucy/lucy-room-indirect.exr)・[彫刻 EXR](lucy/lucy-surface-indirect.exr)
 
 Lucy のスキャンは Stanford University Computer Graphics Laboratory、簡略メッシュは Microsoft RenderFormer の `examples/objects/lucy/11k.obj`。固定コミットの OBJ を gzip で同梱し、展開した原本の SHA-256 を取込時に照合する。研究用の検証素材として使用し、商用利用は Stanford の許可条件に従う。[スキャンの出典・使用条件](https://graphics.stanford.edu/data/3Dscanrep/)・[使用した OBJ](https://github.com/microsoft/renderformer/blob/eec6a9b8d592303def45e458dd4ebd09d6572abc/examples/objects/lucy/11k.obj)
 
@@ -19,10 +21,10 @@ Lucy のスキャンは Stanford University Computer Graphics Laboratory、簡�
 
 ## 容量指定のライトマップを測る
 
-Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。次のコマンドは新しい出力ディレクトリを作り、同一入力で面積比例配分と適応配分を順にベイクする。Glim は保存済みの同容量結果を参照する。
+Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。次のコマンドは新しい出力ディレクトリを作り、同一入力で面積比例配分と適応配分を順にベイクする。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/budget_compare.py task-runs/sashiko-xxxxx/lucy --budget 699048 --samples 4096
+.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/budget_compare.py $taskRun/lucy --budget 699048 --samples 4096
 ```
 
 開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/lightmaps.md#budget-lightmap)
@@ -30,98 +32,10 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 比較図の左端は Cycles の拡散間接光（`DiffInd`）と拡散色（`DiffCol`）を線形 RGB で掛けたカメラ画像。既存の固定カメラで CPU 2,048サンプル/画素、シード17、デノイズ無効とし、Standard・sRGB・露出+1 EV で保存する。
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/cycles_indirect_camera.py task-runs/sashiko-xxxxx/cycles-indirect.png
+.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/cycles_indirect_camera.py $taskRun/cycles-indirect.png
 ```
 
-### 保存済みのチャート・サンプリング比較
-
-以下の比較に付属するスクリプトは、整理前の検証データの配置で実行する。[旧コミットを使う手順](../../../../../docs/guides/development.md#archived-verification-replay)で作業用の checkout を用意し、各比較のアーカイブと入力を取得する。
-
-<a id="lightmap-chart-density"></a>
-
-### チャート内で行・列の密度を変える実験を再現する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-chart-density)
-
-<a id="lightmap-density-pilot"></a>
-
-### 保存した輸送データで密度候補を再採点する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-density-pilot)
-
-<a id="lightmap-surface-mips"></a>
-
-### 表面積と補間を考慮したミップを実機で比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-surface-mips)
-
-<a id="lightmap-smooth-density"></a>
-
-### 同じ行数を割り当てて密度の切り替え方を比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-smooth-density)
-
-<a id="lightmap-camera-padding"></a>
-
-### 4シードのカメラ参照で再採点し、余白を変えて実ページを比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-camera-padding)
-
-<a id="lightmap-four-texel-mips"></a>
-
-### 4テクセル間隔で BC6H の全段・基底のみ・LOD 2上限を比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-four-texel-mips)
-
-<a id="lightmap-chart-cuts"></a>
-
-### 分割方法を変えたときの壁の縦線と像を比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#lightmap-chart-cuts)
-
-<a id="hardware-lightmap-edge"></a>
-
-### 奥壁・天井のエッジを通常の GPU サンプラーで追跡する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#hardware-lightmap-edge)
-
-<a id="chart-boundaries"></a>
-
-### チャート境界のデノイズ・縮小表示を再検証する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#chart-boundaries)
-
-<a id="chart-merge"></a>
-
-### 隣接チャートの結合と暗部・ミップを再検証する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#chart-merge)
-
-<a id="uv-allocation"></a>
-
-### 配置変更と空きの再配分を検証する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#uv-allocation)
-
-<a id="denoise-study"></a>
-
-### デノイズ前後を比較する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#denoise-study)
-
-<a id="seed-study"></a>
-
-### 本ベイクのシード依存性を再検証する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#seed-study)
-
-<a id="receiver-study"></a>
-
-### 床の追加サンプル配分と彫刻の面評価を再検証する
-
-[当時の再現手順](https://github.com/tsukushibito/sashiko/blob/278116ebc8cce5492c8dc4aadbb783dd9b264e06/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#receiver-study)
-
-## 箱を使った M0・M1 の回帰シーン
+## 平面と箱の回帰シーン
 
 [シーン定義](scenes.json)は Blender の右手 Z-up 座標（m）を使う。glTF の Y-up 座標へは `(x, z, -y)` で変換する。床の法線は Blender の +Z。すべての反射面は粗さ 0 の Diffuse BSDF（Lambert）で、RGB は線形 Rec.709。室内は正面を開け、天井直下に両面発光の正方形を置く。室内の環境放射輝度はゼロとする。
 
@@ -136,7 +50,7 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 
 ```powershell
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
-$output = "task-runs/sashiko-xxxxx/regenerated"
+$output = "$taskRun/regenerated"
 $reference = "crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json"
 & $python -B verification/references/lightmap/cycles_reference.py $output --room box --compare $reference
 ```
@@ -149,35 +63,14 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 
 2,048 samples/texel、最大・拡散バウンスともに8。適応サンプリング、輝度クランプ、デノイズは無効。各色成分のシード平均からの偏差、平面の解析値との差、再生成した平均と保存値の差に `0.002 + 0.04 × |基準値|` を許容する。これはこの参照データの再現判定幅である。実シーンの画質や Sashiko の実装精度には別の受け入れ条件を設ける。
 
-## M0 の旧ベイカーとの比較記録と床全面のライトマップ
-
-Cycles の5パッチを再ベイクして固定参照値と照合し、両シーンの床全面の拡散間接光を出力する。保存済みの旧 CPU 実測値は過去の比較記録として保持する。
+## 実機で直接光と間接光を検査する
 
 ```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/cycles_reference.py task-runs/sashiko-xxxxx/m0 --room box --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json
+& $python -B verification/references/lightmap/budget_compare.py "$taskRun/box" --room box --validation
+& $python -B verification/references/lightmap/budget_compare.py "$taskRun/plane" --room plane --validation
 ```
 
-保存済みの旧 CPU 測定は、Blender が読み込んだワールド座標と材質から各 2 mm 四方のパッチを 4×4 に分割したセルの中心で照度を求め、π で割った結果である。
-
-旧 CPU 方式では固定サンプル列を使い、16,384 と 65,536 rays/受光点を測定した。[保存済みの測定値](legacy-comparison.json)には、両サンプル数の値と差、Cycles の平均とシード間の最大偏差が含まれる。
-
-床全面の参照画像は 64×64 の RGBA 32-bit float OpenEXR。RGB は受光側アルベドを除いた線形の拡散間接光 `E/π`、A は被覆（全床で1）。2 m 四方の床を UV [0,1]² に対応させ、U は Blender の +X、V は +Y に増加する。4シード各 2,048 samples/texel の平均を ZIP 可逆圧縮で保存する。再生成時には全画素の読み戻し一致と被覆を検査し、5か所で床テクセルと小パッチの値を照合する。床1テクセルは 31.25 mm 幅なので、小パッチと比較する検査には絶対 0.006 ＋相対 5% を使う。[一様環境の床 EXR](uniform-plane-indirect.exr)・[室内の床 EXR](diffuse-room-indirect.exr)
-
-<a id="m1"></a>
-
-## M1 の再測定
-
-上記の Blender Python 環境と、下記手順で配置した Glim を使う。次の1コマンドで新ベイカーを release ビルドし、両シーンの測定、Cycles との照合、Glim との比較を実行する。
-
-```powershell
-.tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/compare_bakers.py task-runs/sashiko-xxxxx --room box --backend m1 --samples 4096 --density 32
-```
-
-`--backend sashiko --validation` を同じ設定で指定すると、Vulkan 開発検証を必須にして新ベイカーのみを測る。新ベイカーは同一実行で直接・間接の2ページを出力する。時間は両方の書き出しと UV 対応表までを含み、比較用 RGBA16F 変換は別計測。容量の比較には1照明成分の全ミップを使う。生の各ページは小端の RGB32F、行0が V=0。`mapping.json` はメッシュ番号と先頭三角形番号に対応する各頂点のページ UV を保持する。
-
-輸送単体は各 2 mm パッチの16受光点を別プロセスで直接評価する。完成ページでは同じ座標を双線形補間する。4,096 paths/texel・32 texels/m の受入では両方の直接・間接 RGB を Cycles に対し絶対0.002＋相対4%で判定する。間接光の64×64床全面では RGB 平均絶対誤差 ≤ 0.004、画素ごとの最大チャンネル絶対誤差の P95 ≤ 0.012 を要求する。結果と符号付き誤差画像は各実行ディレクトリに保存する。[実機結果](../../../../../docs/verification/lightmaps.md#m1-lightmap)
-
-シェーダーを変更した場合は Vulkan SDK 1.4.341.1 の `glslangValidator -V --target-env vulkan1.2 -Os crates/sashiko-lightmap-bake/shaders/diffuse.comp -o crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で再生成し、`spirv-val --target-env vulkan1.2 crates/sashiko-lightmap-bake/shaders/diffuse.comp.spv` で検査する。
+既定の 699,048 B、4,096 paths/texel で面積配分と適応配分を検査します。`SceneBaker` で得た描画メッシュを介して両信号を双線形補間し、別に `sample_points` で同じ受光点を直接評価します。各 2 mm 四方の 16 点平均は Cycles 基準に対し絶対 0.002 と相対 4% の和まで許容します。間接光の 64×64 床面では RGB 平均絶対誤差 0.004 以下、最大チャンネル誤差の p95 は 0.012 以下です。[実測](../../../../../docs/verification/lightmaps.md#cycles-lightmap-reference)
 
 <a id="external-bakers"></a>
 
@@ -188,16 +81,16 @@ Windows x64、Python 3.11 と上記の Blender 環境を使う。Glim 0.15.1 は
 ```powershell
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
 & $python -B verification/references/lightmap/setup_compare.py
-& $python -B verification/references/lightmap/compare_bakers.py task-runs/sashiko-xxxxx --room box --samples 128 --density 32
-& $python -B verification/references/lightmap/compare_bakers.py task-runs/sashiko-xxxxx --room box --samples 1024 --density 32
-& $python -B verification/references/lightmap/compare_bakers.py task-runs/sashiko-xxxxx --room box --samples 1024 --density 64
+& $python -B verification/references/lightmap/compare_bakers.py $taskRun --room box --samples 128 --density 32
+& $python -B verification/references/lightmap/compare_bakers.py $taskRun --room box --samples 1024 --density 32
+& $python -B verification/references/lightmap/compare_bakers.py $taskRun --room box --samples 1024 --density 64
 ```
 
 各回の出力は新規の `comparison-*/` に保存する。`--backend glim` または `--backend godot` で片方を再測定できる。両方を実行する場合は同じ GPU 名を要求し、各パスの時間を順番に計測する。測定中は同じ GPU で別のベンチマークを実行しない。
 
-- **入力と配置**　M0 と同じ Blender メッシュを三角形化し、平面チャート・面積・反射率・発光・空を共通入力にする。Godot には面の実寸と `--density`（texels/m）からサイズヒントを与える。Glim には全受光面積と密度から求めた正方形の辺を次の2の冪に切り上げて渡し、ネイティブの UV パッカーで配置する。実際の床密度は各出力のページ寸法と UV 矩形から分かる。
+- **入力と配置**　Cycles と同じ Blender メッシュを三角形化し、平面チャート・面積・反射率・発光・空を共通入力にする。Godot には面の実寸と `--density`（texels/m）からサイズヒントを与える。Glim には全受光面積と密度から求めた正方形の辺を次の2の冪に切り上げて渡し、ネイティブの UV パッカーで配置する。実際の床密度は各出力のページ寸法と UV 矩形から分かる。
 - **光輸送**　非方向性、8 バウンス、デノイズ無効。Glim の直接光・発光・間接光のサンプル設定と Godot の Low 品質の ray count に指定値を渡す。両者の実際のレイ本数は異なる。通常材質と、反射率だけをゼロにした材質で個別に焼き、その差から拡散間接光を求める。この差には両パスの推定誤差が入る。
-- **画質**　各ベイカーの圧縮前の線形 EXR を共通の RGBA16F に変換する。実際の床スライスと UV 矩形を使い、ベースミップを双線形補間する。M0 の5パッチは各16点で平均し、床全面は64×64のテクセル中心で Cycles の間接光と比較する。`report.json` は RGB の平均絶対誤差と、画素ごとの最大チャンネル絶対誤差の P95 を記録する。`indirect-minus-cycles.npy` は下端が先頭行の符号付き RGB 差分。解析平面と箱の影で出力単位・読み取り位置の取り違えを検出する。
+- **画質**　各ベイカーの圧縮前の線形 EXR を共通の RGBA16F に変換する。実際の床スライスと UV 矩形を使い、ベースミップを双線形補間する。Cycles の5パッチは各16点で平均し、床全面は64×64のテクセル中心で Cycles の間接光と比較する。`report.json` は RGB の平均絶対誤差と、画素ごとの最大チャンネル絶対誤差の P95 を記録する。`indirect-minus-cycles.npy` は下端が先頭行の符号付き RGB 差分。解析平面と箱の影で出力単位・読み取り位置の取り違えを検出する。
 - **時間**　`prepare_and_bake_seconds` は共通入力を渡した後の各ツール固有の準備からネイティブ出力まで。`bake_seconds` はそのうち Glim の `app_run`、Godot の Bake Lightmaps 操作にかかった秒数。Godot はエディターのテクスチャインポートも行う。通常材質の `full` を1回分の出力時間とし、校正用の `direct`、起動・終了を含む `process_seconds`、比較用の形式変換は別々に記録する。共通シーンの変換やパッケージ取得は計測外。
 - **容量**　`atlas.rgba16f` は各ページのレベル0から1×1までを順に格納した実データ。`atlas_rgba16f_full_mip_bytes` は全ページ・全ミップの合計バイト。GPU メモリのアラインメント、ネイティブ圧縮形式、UV メタデータ、プローブ等の容量はこの指標の範囲外。完成品の圧縮効率を調べるときは圧縮・復号後の誤差と容量を別途測る。
 

@@ -10,8 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from restore_near_csm import references
-from package_files import display_files
+from package_files import display_files, references
 
 
 def digest(path):

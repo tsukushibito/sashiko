@@ -141,7 +141,7 @@ pub struct ObjectBytes {
     bytes: OnceLock<Result<Vec<u8>, SharedError>>,
     decoded: OnceLock<Result<Decoded, SharedError>>,
     #[cfg(feature = "renderer")]
-    reflection_pixels: OnceLock<Result<Option<Vec<u8>>, SharedError>>,
+    reflection_pixels: OnceLock<Result<Vec<u8>, SharedError>>,
 }
 
 impl ObjectBytes {
@@ -154,19 +154,15 @@ impl ObjectBytes {
             .get_or_init(|| {
                 let pixels = ReflectionProbes::decode_capture(self)
                     .map_err(|e| SharedError::from(invalid(e.to_string())))?;
-                let owned = match pixels {
-                    std::borrow::Cow::Borrowed(_) => None,
-                    std::borrow::Cow::Owned(v) => Some(v),
-                };
                 #[cfg(feature = "metrics")]
-                if let (Some(pixels), Some(shared)) = (&owned, self.shared.upgrade()) {
+                if let Some(shared) = self.shared.upgrade() {
                     shared.metrics.retain(pixels.capacity() as u64);
                 }
-                Ok(owned)
+                Ok(pixels)
             })
             .as_ref()
             .map_err(SharedError::to_io)?;
-        Ok(decoded.as_deref().unwrap_or(self))
+        Ok(decoded)
     }
 
     fn decode(&self) -> io::Result<&Decoded> {
@@ -248,7 +244,7 @@ impl Drop for ObjectBytes {
                 #[cfg(feature = "renderer")]
                 let parsed = parsed
                     + match self.reflection_pixels.get() {
-                        Some(Ok(Some(v))) => v.capacity() as u64,
+                        Some(Ok(v)) => v.capacity() as u64,
                         _ => 0,
                     };
                 shared.metrics.live.fetch_sub(raw + parsed, Relaxed);

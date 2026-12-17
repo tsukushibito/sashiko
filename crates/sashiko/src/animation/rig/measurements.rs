@@ -47,20 +47,20 @@ fn measure_animation() -> PipelineResult<()> {
                 model.prepare_animation(if clip_name == "walk" { "jog" } else { "walk" })?;
             let mut phases = model.prepare_animation(clip_name)?.into_four_phases();
             let label = format!("{name},{clip_name},4");
-            measure(&format!("{label},survivor_scalar"), |tick| {
+            measure(&format!("{label},palette_scalar"), |tick| {
                 for offset in [0, 13, 26, 39] {
                     black_box(prepared.sample(tick + offset, rate).unwrap());
                 }
             });
-            measure(&format!("{label},survivor_batch"), |tick| {
+            measure(&format!("{label},palette_batch"), |tick| {
                 black_box(
                     phases
                         .sample([tick, tick + 13, tick + 26, tick + 39], rate)
                         .unwrap(),
                 );
             });
-            let (clip, output) = prepared.rigged().unwrap();
-            let (target, _) = other.rigged().unwrap();
+            let (clip, output) = prepared.rigged();
+            let (target, _) = other.rigged();
             let mut meshes = Meshes::new(MeshCapacity {
                 meshes: 1,
                 retired_mesh_versions: 0,

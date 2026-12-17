@@ -1,17 +1,8 @@
-use super::{Layout, Mesh, Result};
+use super::{Mesh, Result};
 use glam::Vec3;
 use sashiko_lighting::OpaqueSurfaceKernel;
 
 const SHADER: &[u8] = include_bytes!("../shaders/diffuse.comp.spv");
-
-pub struct Lightmap {
-    pub layout: Layout,
-    /// Row-major linear RGB E/pi for each atlas texel. Row zero is V=0.
-    pub direct: Vec<[f32; 3]>,
-    pub indirect: Vec<[f32; 3]>,
-    pub device: String,
-    pub driver: String,
-}
 
 pub(crate) fn kernel(meshes: &[Mesh], sky: [f32; 3], samples: u32) -> Result<OpaqueSurfaceKernel> {
     if !(1..=4096).contains(&samples) || sky.iter().any(|&x| !x.is_finite() || x < 0.) {
@@ -106,58 +97,6 @@ pub fn sample_points(
         .collect())
 }
 
-/// Generate a uniform-density UV atlas and trace fixed path counts per texel.
-/// Receiver albedo is excluded from both signals; later hits use their material.
-pub fn bake_uniform(
-    meshes: &[Mesh],
-    sky: [f32; 3],
-    samples: u32,
-    density: u32,
-) -> Result<Lightmap> {
-    let layout = Layout::new(meshes, density)?;
-    let mut kernel = kernel(meshes, sky, samples)?;
-    let device = kernel.execution().device.clone();
-    let driver = kernel.execution().driver.clone();
-    let [width, height] = layout.size;
-    let mut direct = vec![[0.; 3]; width * height];
-    let mut indirect = direct.clone();
-    for chart in &layout.charts {
-        let [w, h] = chart.size;
-        let [x, y] = chart.origin;
-        for start in (0..w * h).step_by(256) {
-            let points: Vec<_> = (start..(start + 256).min(w * h))
-                .map(|i| chart.receiver(i % w, i / w))
-                .collect();
-            for (i, [d, b]) in (start..).zip(kernel.sample(&points)?) {
-                let dst = (y + i / w) * width + x + i % w;
-                if d.iter().chain(&b).any(|v| !v.is_finite()) {
-                    return Err("nonfinite lightmap result".into());
-                }
-                direct[dst] = [d[0], d[1], d[2]];
-                indirect[dst] = [b[0], b[1], b[2]];
-            }
-        }
-        for page in [&mut direct, &mut indirect] {
-            for row in y..y + h {
-                page[row * width + x - 1] = page[row * width + x];
-                page[row * width + x + w] = page[row * width + x + w - 1];
-            }
-            for (source, target) in [(y, y - 1), (y + h - 1, y + h)] {
-                let start = source * width + x - 1;
-                page.copy_within(start..start + w + 2, target * width + x - 1);
-            }
-        }
-    }
-    kernel.finish()?;
-    Ok(Lightmap {
-        layout,
-        direct,
-        indirect,
-        device,
-        driver,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,10 +109,18 @@ mod tests {
             emission: [0.; 3],
         };
         let sky = [0.25, 0.5, 1.];
-        let result = bake_uniform(&[mesh], sky, 65, 2).unwrap();
-        let [x, y] = result.layout.charts[0].origin;
-        let i = y * result.layout.size[0] + x;
-        assert_eq!(result.direct[i], sky);
-        assert_eq!(result.indirect[i], [0.; 3]);
+        let meshes = [mesh];
+        let mut baker = crate::SceneBaker::diffuse(&meshes, sky, 65).unwrap();
+        let page = baker
+            .bake(&meshes, crate::BakeOptions::new(4096, 65))
+            .unwrap();
+        baker.finish().unwrap();
+        let [x, y, w, h] = page.chart_rects[0];
+        let direct = page.static_direct.unwrap();
+        for row in y..y + h {
+            let i = row * page.size[0] + x;
+            assert!(direct[i..i + w].iter().all(|v| *v == sky));
+            assert!(page.rgba16f[i..i + w].iter().all(|v| v[..3] == [0; 3]));
+        }
     }
 }

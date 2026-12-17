@@ -10,10 +10,46 @@ from zipfile import ZipFile
 
 from package_files import display_files
 from package_windows import build
+from prepare_contact_reference import prepare as prepare_contact
 from prepare_stream import prepare
 
 
 class ScenePackageTests(unittest.TestCase):
+    @patch("prepare_contact_reference.CONTACT_MATERIALS", {1: "rock"})
+    def test_contact_uses_original_primitives_in_node_order_after_baking(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            (source / "objects").mkdir(parents=True)
+            (source / "lighting-inputs").mkdir()
+            (source / "display.json").write_text('{"curve":"neutral"}')
+            raw = struct.pack("<8sII", b"RMESH001", 3, 3)
+            rock = {"hash": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
+            (source / "objects" / rock["hash"]).write_bytes(raw)
+            model = {"scenes": [{"nodes": [1, 0, 2]}], "nodes": [{"mesh": 0}, {"mesh": 1}, {"mesh": 1}],
+                     "meshes": [{"primitives": [{}]}, {"primitives": [{"indices": 0, "material": 0}]}],
+                     "materials": [{"name": "rock"}], "accessors": [{"count": 3}]}
+            gltf = root / "section.gltf"
+            gltf.write_text(json.dumps(model))
+            original = [{"mesh": rock}, {"mesh": {"hash": "grass"}}]
+            drawing = {"mesh": {"hash": "drawing"}}
+            scene = {"primitives": original + [drawing], "baked": {"mesh_uvs": {}},
+                     "mesh_lods": [{"source": p["mesh"]} for p in original]}
+            manifest = json.dumps(scene).encode()
+            (source / "scene.json").write_bytes(manifest)
+            record = source / "lighting-inputs" / (hashlib.sha256(manifest).hexdigest() + ".json")
+            record.write_text(json.dumps({"primitives": original}))
+            out = root / "aligned"
+            prepare_contact(source, gltf, out)
+            aligned = json.loads((out / "scene.json").read_bytes())
+            self.assertEqual(aligned["mesh_lods"], [scene["mesh_lods"][1]])
+            self.assertEqual(aligned["primitives"], scene["primitives"])
+            self.assertTrue((out / "display.json").exists())
+            record.write_text(json.dumps({"primitives": original[::-1]}))
+            with self.assertRaisesRegex(ValueError, "lighting inputs"):
+                prepare_contact(source, gltf, root / "invalid")
+            self.assertFalse((root / "invalid").exists())
+
     def test_stream_and_zip_preserve_display_and_full_texture_class(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

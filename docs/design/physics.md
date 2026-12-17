@@ -1,6 +1,6 @@
 # Sashiko 独自の 3D 物理エンジン
 
-[`sashiko-physics`](../../crates/sashiko-physics/src/lib.rs) はゲームの移動、衝突問い合わせ、相互作用する箱を CPU で解く。大量のレイと独立して動く箱には、CPU と GPU を切り替えられる `PhysicsBatch` を使う。描画デバイスのない環境でもゲームを再生できる。Rapier は[比較ツール](../../verification/benchmarks/worker-budget/Cargo.toml)だけに残している。
+[`sashiko-physics`](../../crates/sashiko-physics/src/lib.rs) はゲームの移動、衝突問い合わせ、相互作用する箱を CPU で解く。大量のレイと独立して動く箱には、CPU と GPU を切り替えられる `PhysicsBatch` を使う。描画デバイスのない環境でもゲームを再生できる。
 
 | やりたいこと | 使う API | 確認する条件 |
 |---|---|---|
@@ -181,13 +181,13 @@ CPU では候補を剛体の安定キーと三角形番号で並べる。同距�
 
 初期化、メッシュの構築と最後の参照の解放、履歴枠の作成、外部バイト列の読み込み、ジョブチームの交換、実行先と容量の変更は準備・変更境界に置く。通常 tick でメッシュを出し入れする場合は `PreparedStaticMesh` を保持して `install` する。`add_static_mesh` はその場で索引を構築する。
 
-形状と資産は作成・更新時に確認する。[検証方針](../guides/validation-policy.md)に従い、製品でも世代、容量、同期、完了と失敗処理を維持する。GPU は[既存の Vulkan 方針](vulkan.md)と[実装指針](../guides/vulkan-best-practices.md)に沿って領域を事前準備し、転送、演算、読み戻しと CPU 利用の完了後に再利用する。開発検証とメモリ計測は独立に有効化する。追加の方針例外はない。
+形状と資産は作成・更新時に確認する。[検証方針](../development/validation-policy.md)に従い、製品でも世代、容量、同期、完了と失敗処理を維持する。GPU は[既存の Vulkan 方針](vulkan.md)と[実装指針](../development/vulkan-best-practices.md)に沿って領域を事前準備し、転送、演算、読み戻しと CPU 利用の完了後に再利用する。開発検証とメモリ計測は独立に有効化する。追加の方針例外はない。
 
 <a id="acceptance"></a>
 
 ## 受け入れと再現手順
 
-[現在の検証結果と限界](../verification/physics.md#physics)に従って、物理単体、[屋外の往復](open-world-action.md#小規模な往復例の試し方)、ゲーム全体を分けて測る。旧実装との比較では接地や進行を確認し、位置と法線の差を残す。独自実装の決定性試験では許容差を使わない。
+[現在の検証結果と限界](../verification/physics.md#physics)に従って、物理単体、[屋外の往復](open-world-action.md#小規模な往復例の試し方)、ゲーム全体を分けて測る。決定性試験では許容差を使わない。
 
 ```sh
 cargo test --locked -p sashiko-physics --no-default-features
@@ -199,37 +199,11 @@ node crates/sashiko-physics/examples/check_replay.mjs target/release/examples/ph
 
 最後のコマンドは Windows の例。ほかの OS では実行ファイルの `.exe` を外し、`CARGO_TARGET_DIR` を変更した場合は両方のパスを合わせる。対象の Rust ターゲットと Node.js が必要。[共通の入力](../../crates/sashiko-physics/fixtures/replay.rs)で各 tick を比較し、Wasm が出力した途中保存からネイティブで後半を再生する。期待値を変えるときは最初の差を調べ、互換性が変わる場合に規則の版を更新する。
 
-[剛体の比較ツール](../../verification/benchmarks/worker-budget/examples/rigid_bodies.rs)はネイティブの最適化ビルドで動かす。引数は動的な箱の総数、並列度、試行数、場面。並列度 1 は双方を 1 にし、0 は移行時の既定設定（Rapier は Rayon の既定値、Sashiko は逐次）を使う。正の値はホストを含む Sashiko の人数と Rapier の Rayon スレッド数に指定する。毎試行で測定順を反転し、CSV に両者の結果を出す。
+[剛体の負荷試験](../../verification/benchmarks/worker-budget/examples/rigid_bodies.rs)は動的な箱の総数、並列度、試行数、場面を指定する。検査区間は[剛体と並列ジョブ](../verification/physics.md#physics-rigid-bodies)を参照。
 
 ```sh
 cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies -- 4096 4 10 locked
 ```
-
-測定機の命令セットに合わせて両エンジンをビルドする場合は、コマンドの実行時に `RUSTFLAGS="-C target-cpu=native"` を指定する。次の例は AVX2 対応 CPU で、Rapier の並列構成に `simd8` を加えた場合も測る。どちらも同じ測定機で実行する。
-
-```sh
-RUSTFLAGS="-C target-cpu=native" cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies -- 4096 4 10 cuboids
-RUSTFLAGS="-C target-cpu=native" cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies --features rapier3d/simd8 -- 4096 4 10 cuboids
-```
-
-[4 論理 CPU に固定した測定](../verification/physics.md#physics-rigid-bodies)では、Windows 上で子プロセスに論理 CPU 0・2・4・6 のマスクを継承させた。固定は測定時だけ行う。CPU 構成が異なる場合は利用可能なマスクを選び直す。たとえば次のように同じ実行ファイルで落下中の直方体を測れる。
-
-```powershell
-cargo build --locked --release -p sashiko-worker-budget --example rigid_bodies
-if ($LASTEXITCODE -ne 0) { throw "build failed" }
-$process = [System.Diagnostics.Process]::GetCurrentProcess()
-$mask = $process.ProcessorAffinity
-try {
-    $process.ProcessorAffinity = [IntPtr]0x55
-    & .\target\release\examples\rigid_bodies.exe 4096 4 10 cuboids
-} finally {
-    $process.ProcessorAffinity = $mask
-}
-```
-
-`locked` は回転固定、`free` は回転自由の単層。`stack` と `tumble` はそれぞれ回転固定・回転自由の二段積み。`stack8`、`tumble4`、`tumble8` は数字で段数を指定する。`oblique` は回転自由の二段を斜めに押す。`mixed` は回転固定の二段と単層を交互に置く。`sparse` は回転固定で 16 行おきに押す。`airborne` は加力の測定開始直前に 16 体おきに上向きの力積 9 を 1 回与える。箱は 1 m 角、列の間隔は 2 m。回転固定の `close` は 1.3 m、`packed` は 1 m で隣り合う箱が接する。重力は 9.81 m/s²、60 Hz、240 tick の予熱後に静止 90 tick、鉛直レイ 256 本を 90 回、対象すべてに毎 tick 水平力積 0.12 を与えて 90 tick。方向は +X、`oblique` は (0.8, 0, 0.6)。静止は区間の平均、レイと加力は中央値と p95 をナノ秒で出す。測定の外で面の高さと法線、変位と有限性を確認する。崩れる積み箱では、移動後に初期の高さを維持することは求めない。
-
-`velocity` は `locked` と同じ配置で速度を直接指定する。毎 tick の更新直前に全箱の線速度を (2, 0, 0) m/s、角速度を 0 に上書きする。事前に用意した配列から Sashiko は `set_velocities` を 1 回呼び、Rapier は各箱に `set_linvel` と `set_angvel` を適用する。この場面では CSV の `push` 欄が速度指定と更新の合計を表す。
 
 方向の異なる力積での比較には次の 6 場面を使う。すべて回転自由で、各箱に固定シードで選んだ水平方向の力積 0.12 を 90 tick 与える。終了時に有限性、床からの高さと移動を確認する。静止時とレイの欄は空欄にする。
 
@@ -260,7 +234,7 @@ cargo run --locked --release -p sashiko-worker-budget --example physics_overlap 
 
 `sequential` は 1 人のホストが同じチームで物理と姿勢を順に処理する。`shared` は 2 人のホストがチームを共有し、`split6_2` なら物理 6 人・姿勢 2 人の独立したチームを同時に使う。物理と姿勢の分割比は 3 対 1、1 対 1、1 対 3。試行ごとに実行順を入れ替える。90 tick にわたって毎回、両方の処理が完了するまでの時間を測り、中央値と p95 を出す。最後に物理の指紋と姿勢の末端位置を照合する。
 
-[実機試験](../../crates/sashiko-physics/tests/compute.rs)は通常の CPU 試験から分離している。次は両 API を搭載した Windows の PowerShell での例。必要なドライバーと検証機能は[開発手順](../guides/development.md)に従う。単一 API の環境では対象 feature だけを選ぶ。
+[実機試験](../../crates/sashiko-physics/tests/compute.rs)は通常の CPU 試験から分離している。次は両 API を搭載した Windows の PowerShell での例。必要なドライバーと検証機能は[開発手順](../development/workflow.md)に従う。単一 API の環境では対象 feature だけを選ぶ。
 
 ```powershell
 $env:VK_LAYER_VALIDATE_SYNC = "1"
