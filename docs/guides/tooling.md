@@ -32,8 +32,8 @@
 `cpu_profile/host_policy.py` はフレーム計測と描画ベンチマークで共有する。
 制御した CPU での比較は、対象プロセスのアフィニティと HighQoS の両方を読み戻せた場合に限る。
 Windows Server 2022 などで読み戻しに失敗した場合は、子プロセスを再開せずに計測を中止する。
-旧 Bistro の B3・B5、Sponza の旧ビューアー用比較は当時の実行形式に依存する。
-DDGI の `static180` と `paper_adgi` は[研究結果](../verification/adgi.md)を再現するための専用実験である。
+旧 Bistro の B3・B5 と Sponza の専用検証は[旧実行形式を含む版](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/docs/guides/development.md)（`e85755ec`）で再現する。
+DDGI の完了済み実験は[固定版の手順](../design/ddgi.md#static180-screen)を使う。
 新しい検証では共通の記録と解析を使い、シーン固有の入力や独立した参照計算を分ける。
 
 <a id="vegetation"></a>
@@ -1186,9 +1186,6 @@ hash/reflectionの一致だけで未信頼shaderを安全とみなさない。
 `compare_runtime.py`はrunnerの`report.json`とHDR/SDR/depthを読み、固定profileと全画素・ROIの誤差を集計する。
 captureは実体解決後もreport directory内にあることを要求する。Windowsの通常/拡張長pathは
 比較用表現を正規化し、実際の読込pathを保持したまま同じ包含条件で検査する。device/volume namespaceは受け付けない。
-旧 Bistro 専用の `measure_runtime.py` は通常releaseの保存済みEXEを逐次実行し、native詳細CPU timerとGPU timestampを
-一緒に切り替えたoff/onを分ける。非収集の`native_phase_totals_ns`は`null`であり、query単独の費用を分離した計測とは扱わない。
-これらの計測にWPRや管理者実行は不要であり、ETWの収集手順とは独立する。
 並行build/cook/重い試験/GPU/性能収集には`tools/bistro/exclusive_work.ps1`の共有lockを使い、
 `FileMode.CreateNew`で取得した自分のtokenだけをfinallyで解放する。他者lockを消さない。
 実行したprofile/hash・レビュー修正・二APIの内容照合と計測値は[現行検証](../verification/bistro.md#bistro-pbr)へまとめる。
@@ -1400,8 +1397,7 @@ Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で
 READY と DONE の両方で収録 ID を照合する。対象の正常終了とコレクターの保存完了を待つ。
 `zones` の自己時間には待ちや中断も含まれる。計装の費用は同条件の通常実行と分けて記録する。
 
-`tools/tracy/profile.py` は旧 Bistro の専用プロトコルと保存済みビルドを扱う。
-現行の `scene-viewer` にはこのプロトコルがない。シーンの撮影には[標準ビューアー](examples.md#standard-daylight)を使う。
+旧 Bistro の [Tracy 収録手順](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/docs/guides/tooling.md#tracy-profiling) は `e85755ec` の実行形式専用。シーンの撮影には[標準ビューアー](examples.md#standard-daylight)を使う。
 [旧 Bistro の計測記録](../verification/bistro.md)も参照。
 
 <a id="cpu-profiling"></a>

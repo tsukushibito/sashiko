@@ -188,7 +188,7 @@ def trace(command, folder, policy, frames, timeout):
             evidence, [export, "-u", "-s", "\t", *flags, result["trace"]["path"]], native, name, timeout
         )
     controller.write_json(native / "export.json", evidence)
-    workspace = Workspace(native, prefix="sashiko")
+    workspace = Workspace(native)
     try:
         report = _analyze(
             workspace, native / "inclusive.stdout.txt", native / "self.stdout.txt", frames, nonce

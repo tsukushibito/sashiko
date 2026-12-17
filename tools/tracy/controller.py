@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+from cpu_profile import host_policy
 from cpu_profile.identity import sha256
 from tracy.windows import hidden_console, owned_listener, require_nonadmin
 
@@ -22,10 +23,6 @@ def utc():
 
 def write_json(path, value):
     Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-
-
-def load(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def file_identity(path):
@@ -95,25 +92,25 @@ def require_available_local_port():
         probe.bind(("127.0.0.1", 8086))
 
 
-def capture_window(plan, policy):
-    """Use the same owned console and shutdown protocol for a WindowGame."""
+def validate_plan(plan):
+    """Check target and tool identities before launching the connected session."""
     for record in (plan["binary"], *plan["tools"].values()):
         verify_file(record)
     if plan["mode"] != "connected" or plan["command"][0] != plan["binary"]["path"]:
         raise ValueError("Expected a connected frame capture of the verified executable")
-    return capture_session(plan, ("SASHIKO_READY", "SASHIKO_DONE"), check_window, policy=policy)
 
 
 def check_window(response, plan, *, ready):
     if response.get("capture_id") != plan["target_environment"]["SASHIKO_CAPTURE_ID"]:
-        raise ValueError("Window capture nonce mismatch")
+        boundary = "READY" if ready else "DONE"
+        raise ValueError(f"Window capture nonce mismatch at {boundary}")
 
 
-def capture_session(plan, labels, check, *, policy=None, verify_result=None):
+def capture_window(plan, policy):
+    validate_plan(plan)
+    labels = ("SASHIKO_READY", "SASHIKO_DONE")
     if sys.platform != "win32":
         raise ValueError("Capture requires Windows; analysis and planning are portable")
-    for record in plan.get("controller_scripts", {}).values():
-        verify_file(record)
     output = Path(plan["output"])
     output.mkdir(parents=True, exist_ok=False)
     write_json(output / "plan.json", plan)
@@ -142,75 +139,69 @@ def capture_session(plan, labels, check, *, policy=None, verify_result=None):
 
     try:
         result["tokens"]["controller"] = require_nonadmin()
-        if plan["mode"] == "connected":
-            result["capture_help"] = run_logged([plan["tools"]["capture"]["path"]], output, "capture-help", 15, (1,))
-            help_text = (output / "capture-help.stdout.txt").read_text(encoding="utf-8", errors="replace")
-            if "tracy-capture " + TRACY_VERSION not in help_text:
-                raise ValueError("Capture help does not identify matched Tracy " + TRACY_VERSION)
+        result["capture_help"] = run_logged([plan["tools"]["capture"]["path"]], output, "capture-help", 15, (1,))
+        help_text = (output / "capture-help.stdout.txt").read_text(encoding="utf-8", errors="replace")
+        if "tracy-capture " + TRACY_VERSION not in help_text:
+            raise ValueError("Capture help does not identify matched Tracy " + TRACY_VERSION)
         require_available_local_port()
         # Start no instrumented target before proving caller is non-elevated.
         with (output / "target.stderr.txt").open("wb") as stderr:
             target = subprocess.Popen(plan["command"], cwd=plan["cwd"], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=stderr, text=True, encoding="utf-8", errors="replace",
                                       env=dict(os.environ, **plan["target_environment"]),
-                                      creationflags=subprocess.CREATE_NO_WINDOW | (4 if policy is not None and policy["mode"] != "system" else 0))
-            if policy is not None:
-                from cpu_profile import host_policy
-                result["cpu_policy"] = host_policy.apply(target.pid, policy)
+                                      creationflags=subprocess.CREATE_NO_WINDOW | (4 if policy["mode"] != "system" else 0))
+            result["cpu_policy"] = host_policy.apply(target.pid, policy)
             result["tokens"]["target"] = require_nonadmin(target.pid, handle=target._handle)
             target_events = watch(target, "target", labels)
-            if plan["mode"] == "connected":
-                ready = wait_event(target, target_events, labels[0], guard)
-                check(ready, plan, ready=True)
-                result["events"]["ready"] = ready
-                result["listener"] = owned_listener(target.pid)
-                specification = {"command": plan["capture_command"], "cwd": plan["cwd"],
-                                 "stdout": str(output / "collector.stdout.txt"), "stderr": str(output / "collector.stderr.txt"),
-                                 "readiness_timeout_seconds": 30,
-                                 "flush_timeout_seconds": plan["flush_timeout_seconds"]}
-                write_json(output / "broker-spec.json", specification)
-                with (output / "broker.stderr.txt").open("wb") as broker_stderr:
-                    broker = subprocess.Popen([sys.executable, str(Path(__file__).with_name("windows.py")), str(output / "broker-spec.json")],
-                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=broker_stderr, text=True, encoding="utf-8", **hidden_console())
-                    broker_events = watch(broker, "broker", ("BROKER_READY", "BROKER_DONE"))
-                    started_broker = wait_event(broker, broker_events, "BROKER_READY", guard)
-                    result["tokens"].update({"capture": started_broker["capture"], "broker": started_broker["broker"]})
-                    send(target, "GO")
-                    done = wait_event(target, target_events, labels[1], guard)
-                    check(done, plan, ready=False)
-                    result["events"]["done"] = done
-                    # Native normal shutdown is the actual transport barrier.
-                    # Frame marks use the serial queue and can overtake pending
-                    # per-thread ZoneEnd events; they do not prove a drained ROI.
-                    send(target, "END")
-                    result["events"]["target_end_released_utc"] = utc()
-                    send(broker, "FINISH")
-                    stopped = wait_event(broker, broker_events, "BROKER_DONE", guard)
-                    if (stopped.get("returncode") != 0 or stopped.get("natural_client_termination") is not True
-                            or stopped.get("collector_stop_requested") is not False
-                            or broker.wait(timeout=10) != 0):
-                        raise RuntimeError("Capture failed to complete through natural client termination")
-                    broker.stdin.close()
-                    broker = None
-                    trace = file_identity(output / "capture.tracy")
-                    if trace["size_bytes"] < 16:
-                        raise ValueError("Capture did not produce a complete nonempty trace")
-                    result["trace"] = trace
-                    result["events"]["capture_flushed_utc"] = utc()
-                    result["events"]["native_client_termination_observed"] = True
-                    result["events"]["collector_stop_requested"] = False
-                    result["collector_stdout_scope"] = "Rendered final snapshot of the owned hidden console after natural client shutdown and trace save. No unrelated console is read."
-                    result["trace_scope"] = "Includes measured ROI plus post-ROI verification/readback and teardown. Analysis requires a complete nonce-bound measurement root and selects only its nested zones."
+            ready = wait_event(target, target_events, labels[0], guard)
+            check_window(ready, plan, ready=True)
+            result["events"]["ready"] = ready
+            result["listener"] = owned_listener(target.pid)
+            specification = {"command": plan["capture_command"], "cwd": plan["cwd"],
+                             "stdout": str(output / "collector.stdout.txt"), "stderr": str(output / "collector.stderr.txt"),
+                             "readiness_timeout_seconds": 30,
+                             "flush_timeout_seconds": plan["flush_timeout_seconds"]}
+            write_json(output / "broker-spec.json", specification)
+            with (output / "broker.stderr.txt").open("wb") as broker_stderr:
+                broker = subprocess.Popen([sys.executable, str(Path(__file__).with_name("windows.py")), str(output / "broker-spec.json")],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=broker_stderr, text=True, encoding="utf-8", **hidden_console())
+                broker_events = watch(broker, "broker", ("BROKER_READY", "BROKER_DONE"))
+                started_broker = wait_event(broker, broker_events, "BROKER_READY", guard)
+                result["tokens"].update({"capture": started_broker["capture"], "broker": started_broker["broker"]})
+                send(target, "GO")
+                done = wait_event(target, target_events, labels[1], guard)
+                check_window(done, plan, ready=False)
+                result["events"]["done"] = done
+                # Native normal shutdown is the actual transport barrier.
+                # Frame marks use the serial queue and can overtake pending
+                # per-thread ZoneEnd events; they do not prove a drained ROI.
+                send(target, "END")
+                result["events"]["target_end_released_utc"] = utc()
+                send(broker, "FINISH")
+                stopped = wait_event(broker, broker_events, "BROKER_DONE", guard)
+                if (stopped.get("returncode") != 0 or stopped.get("natural_client_termination") is not True
+                        or stopped.get("collector_stop_requested") is not False
+                        or broker.wait(timeout=10) != 0):
+                    raise RuntimeError("Capture failed to complete through natural client termination")
+                broker.stdin.close()
+                broker = None
+                trace = file_identity(output / "capture.tracy")
+                if trace["size_bytes"] < 16:
+                    raise ValueError("Capture did not produce a complete nonempty trace")
+                result["trace"] = trace
+                result["events"]["capture_flushed_utc"] = utc()
+                result["events"]["native_client_termination_observed"] = True
+                result["events"]["collector_stop_requested"] = False
+                result["collector_stdout_scope"] = "Rendered final snapshot of the owned hidden console after natural client shutdown and trace save. No unrelated console is read."
+                result["trace_scope"] = "Includes measured ROI plus post-ROI verification/readback and teardown. Analysis requires a complete nonce-bound measurement root and selects only its nested zones."
             while target.poll() is None:
                 guard()
                 time.sleep(0.05)
             if target.wait() != 0:
                 raise RuntimeError("Tracy target failed; see retained logs")
-            if verify_result is not None:
-                verify_result(output, plan, result)
             if "panicked at" in (output / "target.stderr.txt").read_text(encoding="utf-8", errors="replace"):
                 raise ValueError("Target emitted a Rust panic")
-            result.update(status="passed", capture_completed=plan["mode"] == "connected")
+            result.update(status="passed", capture_completed=True)
     except BaseException as error:
         result.update(status="failed", failure=f"{type(error).__name__}: {error}")
         raise

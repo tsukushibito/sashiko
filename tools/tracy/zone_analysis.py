@@ -54,8 +54,8 @@ def read_zones(path):
 
 class Workspace:
     """Disposable single-connection database; no journal, mmap or RAM temp store."""
-    def __init__(self, directory, prefix="bistro"):
-        self.kinds = {prefix + "." + key: i for i, key in enumerate(("measurement", "frame", "capture_identity"), 1)}
+    def __init__(self, directory):
+        self.kinds = {"sashiko." + key: i for i, key in enumerate(("measurement", "frame", "capture_identity"), 1)}
         self.path = Path(directory) / "zones.sqlite"
         self.db = sqlite3.connect(self.path)
         for pragma in ("journal_mode=OFF", "synchronous=OFF", "temp_store=FILE", "mmap_size=0",
@@ -367,7 +367,7 @@ SEMANTICS = {
     "time_unit": "ns",
     "inclusive": "Elapsed zone wall span including nested children, waits and descheduling; never sum nested inclusive costs.",
     "self": "Elapsed zone wall span less direct child spans from matched csvexport -u -e; not charged CPU or sampling evidence.",
-    "frame_zone": "bistro.frame CPU iteration zone; excludes final drain, inter-iteration gaps, load, warmup, post-ROI readback and shutdown. Separate runner frame_wall_ns retains its documented latency scope.",
+    "frame_zone": "sashiko.frame spans update through presentation. It includes waits and excludes gaps between frames.",
     "coverage": "Completed exported positive-duration explicit zones only. csvexport omits incomplete/non-positive spans, so coverage of omitted zones elsewhere is unknown. Closed measurement/frame zones, nonce and nested self arithmetic are verified. Uninstrumented driver, OS and Rust work has no independent function attribution; no scheduler/running/ready/blocked evidence.",
     "percentiles": "Linear interpolation over individual complete instances, including all raw frame zones; per-call zone percentiles are not per-frame percentiles.",
     "thread_identifiers": "Identifiers printed by csvexport's ZoneThreadData::Thread(); thread counts concern exported zones, not all process threads or an independently verified mapping to Windows TIDs.",

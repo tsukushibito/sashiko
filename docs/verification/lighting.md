@@ -342,7 +342,7 @@ Bistro のひさし上面は、3 帯 × 18 画素の平均局所重みが全帯�
 | renderer 視点 | 49.5% → 96.0% | 0% → 53.8% | 0% → 70.6% |
 | gallery 視点 | 8.0% → 47.8% | 0% → 9.5% | 0% → 55.6% |
 
-Sponza の区分は評価時にカメラと深度から復元したワールド座標で決めた。側廊の地上視点にはグローバル反射が広く残る。各シーンで両方式に同じベイク済み拡散 GI を使用し、Sponza の拡散 GI は昼条件で 64 rays/sample とした。Vulkan Forward の AA 無効、beauty・鏡面成分・重みの全 18 キャプチャで検証警告とエラーは 0。比較ペアの深度ハッシュは一致した。[比較スクリプト](../../tools/bistro/compare_probe_placement.py) · [配置手順](../guides/examples.md)
+Sponza の区分は評価時にカメラと深度から復元したワールド座標で決めた。側廊の地上視点にはグローバル反射が広く残る。各シーンで両方式に同じベイク済み拡散 GI を使用し、Sponza の拡散 GI は昼条件で 64 rays/sample とした。Vulkan Forward の AA 無効、beauty・鏡面成分・重みの全 18 キャプチャで検証警告とエラーは 0。比較ペアの深度ハッシュは一致した。[比較スクリプト](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/tools/bistro/compare_probe_placement.py) · [配置手順](../guides/examples.md)
 
 ![左は floor、右は remedy。上から Bistro 全景、ひさし上面、Sponza のアトリウム視点と側廊視点。](lighting/probes/reflection-placement.jpg)
 
@@ -382,7 +382,7 @@ RTX 3060、Vulkan、Forward で同じ2灯を「消灯」「点灯・影なし」
 
 2灯の D32 アトラスは2048×1536、12 MiB。VMA のデバイスローカル割り当て量は、準備した投影バッファを含めて12,588,032バイト増えた。静止・移動の両計測区間でRustの確保・再確保・解放とRendererが発行したネイティブ資源生成・破棄はすべて0。GPU時間はこの撮影条件の観測値で、影パス単独の時間や他機種の予測値ではない。
 
-再現には標準の `renderer-scenes` バイナリ、同じSponza cook、アトリウムのIBL、およびそのcookと `o3de-atrium` の組み合わせで作成したGI・反射資産を使用する。[比較スクリプト](../../tools/sponza/compare_rect_shadows.py) は2ビューの完成画像・直接光画像を原寸PNGで保存し、側廊1%以下、中央通路の変化5%以内を検査する。ベイカーでも `--look o3de-atrium` を選べる。
+再現には旧版 `e85755ec` の `renderer-scenes` バイナリ、同じSponza cook、アトリウムのIBL、およびそのcookと `o3de-atrium` の組み合わせで作成したGI・反射資産を使用する。[比較スクリプト](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/tools/sponza/compare_rect_shadows.py) は2ビューの完成画像・直接光画像を原寸PNGで保存し、側廊1%以下、中央通路の変化5%以内を検査する。ベイカーでも `--look o3de-atrium` を選べる。
 
 ```text
 python tools/sponza/compare_rect_shadows.py --binary target/release/renderer-scenes.exe --manifest COOK/manifest.json --ibl-manifest IBL/manifest.json --baked-lighting light.gi --reflection-probes light.reflections --output captures
@@ -473,6 +473,8 @@ RGB は表示画像の領域平均（0–255）。日陰の床では、矩形な
 **測定条件。** 昼の `o3de-atrium`、同じクック済み形状・矩形ライト・空・2バウンス輸送を使用。CPU ベイカーで1組の光線から9個の RGB 係数を計算し、先頭4個を一次に使った。既存キャプチャから復元した深度・法線・セル・プローブ位置・可視性を固定。受光点参照も実験時のベイカーで計算した。過去のアトラスで八隅の補間を再現した際の GPU キャプチャとの RGB MAE は中庭のプローブ面で 0.0000212。最大チャンネル差が0.001を超えた407画素も集計に含めた。最も差の大きい画素では可視性重みがほぼゼロで、深度復元のわずかな差が結果に影響する。今回の測定は保存済みシーンを用いた CPU 再評価と部分画像の再合成。L2 のネイティブ描画・GPU 時間は未測定。[領域別の数値と入力ハッシュ](lighting/probes/sponza-sh-quality.json)
 
 #### 再現手順
+
+この節は [旧ベイカーと比較スクリプトを含む版](https://github.com/tsukushibito/sashiko/blob/e85755ec81154eb9e6dd0fb9b95d52d603bd5fa6/tools/sponza/compare_probe_sh.py)（`e85755ec`）で実行する。
 
 2026-11-25 の統合時に、保存した入力から 128・8,192 本の領域比較と角度積分を再計算し、128 本の照度図と合成図が掲載 PNG とバイト一致した。ベイカー・Bistro のライブラリテストは計 115 件成功。今回の統合では GPU 描画を再測定していない。
 

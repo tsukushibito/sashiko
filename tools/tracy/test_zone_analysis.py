@@ -11,7 +11,7 @@ NONCE = "a" * 32
 
 
 def zone(name, start, duration, *, line=1, value="", thread=7):
-    return [name, "bistro.rs", line, start, duration, thread, value]
+    return [name, "sashiko.rs", line, start, duration, thread, value]
 
 
 class ZoneTests(unittest.TestCase):
@@ -19,11 +19,11 @@ class ZoneTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
-        self.inclusive = [zone("bistro.capture_identity", 0, 1, value=NONCE),
-                          zone("bistro.measurement", 100, 1000),
-                          zone("bistro.frame", 100, 100), zone("bistro.frame", 300, 200),
+        self.inclusive = [zone("sashiko.capture_identity", 0, 1, value=NONCE),
+                          zone("sashiko.measurement", 100, 1000),
+                          zone("sashiko.frame", 100, 100), zone("sashiko.frame", 300, 200),
                           zone("phase", 110, 40, line=2), zone("phase", 320, 120, line=2),
-                          zone("bistro.final_drain", 900, 100)]
+                          zone("sashiko.final_drain", 900, 100)]
         self.self_rows = [row.copy() for row in self.inclusive]
         for row, duration in zip(self.self_rows, (1, 600, 60, 80, 40, 120, 100)):
             row[4] = duration
@@ -51,7 +51,7 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual(zones["phase"]["calls_per_frame"], 1)
         self.assertEqual(zones["phase"]["inclusive_ns_per_frame"], 80)
         self.assertEqual(zones["phase"]["per_frame_aggregation"]["inclusive_p95_ns"], 116)
-        self.assertIsNone(zones["bistro.final_drain"]["per_frame_aggregation"])
+        self.assertIsNone(zones["sashiko.final_drain"]["per_frame_aggregation"])
         self.assertTrue(result["parent_edges"])
 
     def test_missing_frames_and_wrong_nonce_reject_foreign_or_partial_trace(self):
@@ -96,11 +96,11 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual(phase["per_frame_aggregation"]["inclusive_p95_ns"], 38)
 
     def test_equal_interval_ancestors_do_not_invent_the_immediate_parent_of_shorter_children(self):
-        self.inclusive = [zone("bistro.capture_identity", 0, 1, value=NONCE),
-                          zone("bistro.measurement", 100, 1000), zone("bistro.frame", 100, 100),
+        self.inclusive = [zone("sashiko.capture_identity", 0, 1, value=NONCE),
+                          zone("sashiko.measurement", 100, 1000), zone("sashiko.frame", 100, 100),
                           zone("B", 100, 100), zone("A", 100, 100),
                           zone("C", 100, 50), zone("D", 150, 50),
-                          zone("bistro.frame", 300, 200), zone("bistro.final_drain", 900, 100)]
+                          zone("sashiko.frame", 300, 200), zone("sashiko.final_drain", 900, 100)]
         self.self_rows = [row.copy() for row in self.inclusive]
         for row, duration in zip(self.self_rows, (1, 600, 0, 0, 0, 50, 50, 200, 100)):
             row[4] = duration
@@ -118,11 +118,11 @@ class ZoneTests(unittest.TestCase):
             with path.open("w", encoding="utf-8", newline="") as stream:
                 writer = csv.writer(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
                 writer.writerow(HEADER)
-                writer.writerow(zone("bistro.capture_identity", 0, 1, value=NONCE))
-                writer.writerow(zone("bistro.measurement", 100, frames * (1000 - frame_ns) if exclusive else frames * 1000))
+                writer.writerow(zone("sashiko.capture_identity", 0, 1, value=NONCE))
+                writer.writerow(zone("sashiko.measurement", 100, frames * (1000 - frame_ns) if exclusive else frames * 1000))
                 for frame in range(frames):
                     start = 100 + frame * 1000
-                    writer.writerow(zone("bistro.frame", start, frame_ns - draws if exclusive else frame_ns))
+                    writer.writerow(zone("sashiko.frame", start, frame_ns - draws if exclusive else frame_ns))
                     for draw in range(draws):
                         writer.writerow(zone("draw." + str(draw % sites), start + draw * 2, 1, line=draw % sites + 2))
         tracemalloc.start()

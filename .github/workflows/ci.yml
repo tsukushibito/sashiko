@@ -136,7 +136,7 @@ jobs:
       - name: Test character maps and comparison metrics with synthetic inputs
         run: python -B tools/renderer-scenes/faceworks/test_cook.py
       - run: python -B -m unittest discover -s tools/bistro -p 'test_*.py'
-      - name: Test Tracy planning, identity, and disk-backed zone analysis without GPU access
+      - name: Test WindowGame Tracy capture identity and disk-backed zone analysis without GPU access
         run: python -B -m unittest discover -s tools/tracy -p 'test_*.py'
       - name: Check the skin writer against runtime fixtures
         run: python -B -m unittest discover -s tools/sashiko-asset-cook -p 'test_skin.py'
