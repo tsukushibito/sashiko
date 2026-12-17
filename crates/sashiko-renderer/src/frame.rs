@@ -57,6 +57,8 @@ pub struct WindowCapture<'a> {
     /// D32 at its native scene extent, from the same submission as the color.
     /// Present only for the paired capture planes.
     pub scene_depth: Option<([u32; 2], &'a [u8])>,
+    #[cfg(feature = "quality-capture")]
+    pub quality: Option<crate::quality::QualityCapture<'a>>,
 }
 
 #[cfg(feature = "window-capture")]
@@ -65,6 +67,10 @@ pub enum CapturePlane {
     DisplayColor,
     SceneDepth,
     DisplayAndDepth,
+    /// Paired display and native depth with additional opaque, CSM and temporal planes.
+    /// Requires the native Forward AO recipe and a temporal history.
+    #[cfg(feature = "quality-capture")]
+    Quality,
     /// Native scene pixels after its display pass and before the surface UI.
     SceneColorAndDepth,
 }
@@ -445,6 +451,18 @@ impl Renderer {
                 plan.reserve_readback(READBACK, readback_size)?;
                 if paired {
                     plan.reserve_readback(PAIRED_DEPTH, depth)?;
+                }
+                #[cfg(feature = "quality-capture")]
+                if config.shader_assets.quality_capture {
+                    window::quality::reserve(
+                        &mut plan,
+                        [depth.width, depth.height],
+                        camera.extent,
+                        config
+                            .shadows
+                            .ok_or("capture requires sun shadow maps")?
+                            .resolution,
+                    )?;
                 }
             }
         }

@@ -56,6 +56,7 @@
   - [Bistro の統合受入と性能](verification/bistro.md)
 - [Examplesの実行と選び方](guides/examples.md)
 - [開発・ビルド・試験](guides/development.md)
+- [画素から描画品質を調べる](guides/visual-qa.md)
 - [開発ツール](guides/tooling.md)
 - [HTML 文書の生成と選定理由](guides/html-docs.md)
 

@@ -416,6 +416,8 @@ impl PreparedScene {
             },
         )?;
         Ok(SceneImages {
+            #[cfg(feature = "quality-capture")]
+            quality: None,
             hdr,
             depth,
             shadows: shadow_images,

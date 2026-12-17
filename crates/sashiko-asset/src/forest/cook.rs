@@ -26,6 +26,25 @@ struct Compiler<'a> {
 }
 
 impl Domain {
+    fn child(self, quadrant: usize) -> Self {
+        let half = self.side * 0.5;
+        let [x, z] = self.origin;
+        Self {
+            origin: [
+                x + (quadrant % 2) as f32 * half,
+                z + (quadrant / 2) as f32 * half,
+            ],
+            side: half,
+        }
+    }
+    // Separate strata on cliffs so elevated and valley-floor crowns
+    // don't turn into a single vertical wall.
+    fn group_key(self, t: Instance) -> (u8, u8, i32) {
+        let bin = self.side / 4.;
+        let x = ((t.root[0] - self.origin[0]) / bin).min(3.) as u8;
+        let z = ((t.root[2] - self.origin[1]) / bin).min(3.) as u8;
+        (x, z, (t.root[1] / bin.max(5.)).floor() as i32)
+    }
     /// All transforms are in metres, with yaw measured from +X towards +Z.
     /// The slice order has no effect on page membership or output bytes.
     pub fn cook(
@@ -160,6 +179,80 @@ impl Group {
     }
 }
 
+impl Archive {
+    /// Visit the original leaf placements of each merged stand. This
+    /// intentionally reads the entire archive for offline inspection. Use
+    /// the same domain as the cook. Never infer ownership from the ID of
+    /// the representative crown alone.
+    pub fn visit_stands(
+        &mut self,
+        domain: Domain,
+        mut visit: impl FnMut(Instance, &[Instance]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if !(0.001..=1e7).contains(&domain.side) || domain.origin.iter().any(|x| !x.is_finite()) {
+            return Err(invalid("invalid forest domain"));
+        }
+        self.stand_leaves(domain, self.root(), &mut visit)?;
+        Ok(())
+    }
+
+    fn stand_leaves(
+        &mut self,
+        domain: Domain,
+        index: usize,
+        visit: &mut impl FnMut(Instance, &[Instance]) -> io::Result<()>,
+    ) -> io::Result<Vec<Instance>> {
+        let mut page = Vec::new();
+        self.load(index, &mut Vec::new(), &mut page)?;
+        let node = &self.nodes()[index];
+        if node.is_leaf() {
+            if page.iter().any(|t| t.members != 1) {
+                return Err(invalid("aggregate on a leaf page"));
+            }
+            return Ok(page);
+        }
+        let mut leaves = Vec::new();
+        for (q, child) in node.children.into_iter().enumerate() {
+            if let Some(i) = child {
+                leaves.extend(self.stand_leaves(domain.child(q), i as usize, visit)?);
+            }
+        }
+        let mut groups = BTreeMap::new();
+        for &t in &leaves {
+            groups
+                .entry(domain.group_key(t))
+                .or_insert_with(Vec::new)
+                .push(t);
+        }
+        // Keep the archive order, including sparse groups that retain
+        // individual billboards. Validate the fit before publishing a link.
+        let mut entries = page.into_iter();
+        for members in groups.into_values() {
+            let mut group = Group::new(members[0]);
+            if members.len() <= group.sparse.len() {
+                for member in members {
+                    if entries.next() != Some(member) {
+                        return Err(invalid("unexpected forest member"));
+                    }
+                }
+            } else {
+                for &member in &members {
+                    group.include(member, self.prototypes()[member.prototype as usize]);
+                }
+                let stand = group.fit(self.prototypes());
+                if entries.next() != Some(stand) {
+                    return Err(invalid("stand does not match leaves"));
+                }
+                visit(stand, &members)?;
+            }
+        }
+        if entries.next().is_some() {
+            return Err(invalid("unmatched forest stand"));
+        }
+        Ok(leaves)
+    }
+}
+
 impl Compiler<'_> {
     fn node(&mut self, domain: Domain, trees: &mut [Instance], depth: u32) -> io::Result<usize> {
         let mut children = [None; 4];
@@ -198,10 +291,7 @@ impl Compiler<'_> {
             for (q, child) in children.iter_mut().enumerate() {
                 let end = start + trees[start..].partition_point(|t| quadrant(t) == q);
                 if end > start {
-                    let sub = Domain {
-                        origin: [x + (q % 2) as f32 * half, z + (q / 2) as f32 * half],
-                        side: half,
-                    };
+                    let sub = domain.child(q);
                     let index = self.node(sub, &mut trees[start..end], depth + 1)?;
                     *child = Some(index as u32);
                     fingerprint.update([q as u8]);
@@ -233,13 +323,8 @@ impl Compiler<'_> {
             if leaf {
                 t.encode(&mut page);
             } else {
-                let x = ((t.root[0] - domain.origin[0]) / bin).min(3.) as u8;
-                let z = ((t.root[2] - domain.origin[1]) / bin).min(3.) as u8;
-                // Separate strata on cliffs so elevated and valley-floor
-                // crowns don't turn into a single vertical wall.
-                let key = (x, z, (t.root[1] / bin.max(5.)).floor() as i32);
                 groups
-                    .entry(key)
+                    .entry(domain.group_key(t))
                     .or_insert_with(|| Group::new(t))
                     .include(t, p);
             }

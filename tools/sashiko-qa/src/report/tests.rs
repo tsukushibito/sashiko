@@ -1,0 +1,93 @@
+use super::*;
+use sashiko_qa::{Check, Info, Recorder, Run, Scenario};
+
+struct Temp(PathBuf);
+impl Drop for Temp {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn fixture(mutator: impl FnOnce(&mut [Vec<u8>])) -> Result<Temp> {
+    let path = std::env::temp_dir().join(format!("qa-report-{}", pipe::id()?));
+    fs::create_dir(&path)?;
+    let dir = Temp(path);
+    let run = Run {
+        api: "test".into(),
+        session: "test".into(),
+        build: "build".into(),
+        machine: Value::Null,
+        executable_sha256: "exe".into(),
+        assets_sha256: "assets".into(),
+        shaders_sha256: "shaders".into(),
+        scenario: Scenario {
+            checks: vec![Check::Values],
+            extent: [2, 1],
+            save: vec![[1, 1]],
+            warmup: 0,
+            frames: 1,
+            ..Default::default()
+        },
+    };
+    write_json(&dir.0.join("run.json"), &run)?;
+    let mut r = Recorder::new(&dir.0, run)?;
+    let info = Info {
+        frame: 1,
+        tick: 1,
+        clock: "1".into(),
+        scene: [2, 1],
+        display: [2, 1],
+        shadow: [1, 1],
+        history: [2, 1],
+        has_previous: false,
+        view_projection: [[0.; 4]; 4],
+        eye: [0.; 3],
+        jitter: [0.; 2],
+        previous_jitter: [0.; 2],
+        exposure: 1.,
+        reused: [false; 4],
+        state: json!({}),
+    };
+    let mut data = Plane::ALL.map(|p| {
+        vec![
+            0;
+            p.extent(&info)
+                .map_or(0, |[w, h]| (w * h) as usize * p.bytes())
+        ]
+    });
+    mutator(&mut data);
+    r.push(Frame::copy(info, vec![], |p| &data[p as usize])?, None)?;
+    r.finish(None)?;
+    Ok(dir)
+}
+
+#[test]
+fn matching_colors_do_not_hide_changed_shadow_data() -> Result<()> {
+    let a = fixture(|_| {})?;
+    let b = fixture(|d| d[Plane::Shadow1 as usize].copy_from_slice(&0.5f32.to_le_bytes()))?;
+    assert_eq!(compare(&a.0, &a.0, None)?["verdict"], "PASS");
+    let result = compare(&a.0, &b.0, None)?;
+    assert_eq!(result["changed_color"], 0);
+    assert_eq!(result["changed_evidence"], 1);
+    assert_eq!(result["frames"][0]["changed_planes"], json!(["shadow1"]));
+    assert_eq!(result["verdict"], "REVIEW");
+    let c = fixture(|d| d[Plane::Color as usize][0] = 255)?;
+    let diff = compare(&a.0, &c.0, None)?;
+    assert_eq!(diff["frames"][0]["changed_pixels"], 1);
+    assert!(Path::new(diff["frames"][0]["absolute_srgb_x8"].as_str().unwrap()).is_file());
+    Ok(())
+}
+
+#[test]
+fn read_only_reports_use_the_recorded_grids_and_reject_missing_frames() -> Result<()> {
+    let a = fixture(|_| {})?;
+    assert_eq!(summary(&a.0)?["saved_count"], 1);
+    let result = inspect(&a.0, 1, "color", Some([1, 0]), None, 2, None)?;
+    assert_eq!(result["context"]["frames"], json!([1]));
+    assert_eq!(result["sample"]["pixel"], json!([1, 0]));
+    assert!(inspect(&a.0, 1, "previous", None, None, 0, None).is_err());
+    assert!(inspect(&a.0, 2, "depth", None, None, 0, None).is_err());
+    assert_eq!(analyze(&a.0)?["scanned"], 1);
+    assert_eq!(issues(&a.0, 10, 0)?["issues"], json!([]));
+    Ok(())
+}

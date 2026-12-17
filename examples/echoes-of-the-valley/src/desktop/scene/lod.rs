@@ -79,6 +79,8 @@ impl Instance {
 }
 
 pub(super) struct LodView<'a> {
+    #[cfg(feature = "visual-qa")]
+    pub(super) parts: Option<&'a quality::Parts>,
     pub(super) game: &'a Game,
     pub(super) focus: Vec3,
     pub(super) scale: f32,
@@ -107,6 +109,8 @@ impl<'a> LodView<'a> {
         };
         Self {
             game,
+            #[cfg(feature = "visual-qa")]
+            parts: None,
             focus,
             scale: if high { 1.45 } else { 1. },
             #[cfg(feature = "review")]

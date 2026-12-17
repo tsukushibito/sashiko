@@ -97,12 +97,72 @@ pub(crate) fn bake(
             members: 1,
         });
     }
+    domain().cook(revision, prototypes, &forest, previous)
+}
+
+fn domain() -> Domain {
     let g = super::grid();
     Domain {
         origin: g.origin.map(|v| v as f32),
         side: f32::from(g.region_m) * f32::from(g.dimensions[0]),
     }
-    .cook(revision, prototypes, &forest, previous)
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn open(folder: &Path, layout: &Layout, revision: Digest) -> io::Result<Archive> {
+    let path = path(folder, revision);
+    if layout.original() && path.try_exists()? {
+        Archive::open(&path, revision)
+    } else {
+        // A staged review or an editor layout may have no companion file.
+        let data = bake(layout, revision, &prototypes(folder)?, None)?;
+        Archive::from_bytes(data.bytes, revision)
+    }
+}
+
+#[cfg(feature = "visual-qa")]
+pub(crate) fn object(t: Instance) -> String {
+    let source = if t.authored { "authored" } else { "generated" };
+    if t.members == 1 {
+        return format!("forest/{source}/{}", t.id);
+    }
+    // A representative can recur at different spatial resolutions.
+    let shape = t
+        .root
+        .into_iter()
+        .chain(t.scale)
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    format!(
+        "forest/stand/{source}/{}/{}/{}",
+        t.id,
+        t.members,
+        Digest::of(&shape)
+    )
+}
+
+#[cfg(feature = "visual-qa")]
+pub(crate) fn sources(folder: &Path, layout: &Layout, out: &Path) -> sashiko_qa::Result<()> {
+    let revision = layout
+        .landscape
+        .as_ref()
+        .map_or_else(|| Digest::of(&[]), |s| s.revision);
+    let mut archive = open(folder, layout, revision)?;
+    let mut groups = sashiko_qa::Groups::new();
+    archive.visit_stands(domain(), |stand, leaves| {
+        let placements=leaves.iter().map(|&t|serde_json::json!({
+            "object":object(t),"prototype":t.prototype,"root":t.root,"scale":t.scale,"yaw":t.yaw
+        })).collect::<Vec<_>>();
+        let entry = groups
+            .entry(object(stand))
+            .or_insert_with(|| placements.clone());
+        if *entry != placements {
+            return Err(io::Error::other("ambiguous forest stand"));
+        }
+        Ok(())
+    })?;
+    sashiko_qa::write_json(&out.join("groups.json"), &groups)?;
+    Ok(())
 }
 
 #[cfg(feature = "review-cli")]

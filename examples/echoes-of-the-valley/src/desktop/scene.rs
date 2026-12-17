@@ -57,6 +57,8 @@ mod effects;
 mod grove;
 mod landscape;
 mod post;
+#[cfg(feature = "visual-qa")]
+mod quality;
 mod stream;
 pub use post::Post;
 #[cfg(feature = "capture")]
@@ -408,6 +410,8 @@ impl Library {
 }
 
 pub struct View {
+    #[cfg(feature = "visual-qa")]
+    parts: Option<quality::Parts>,
     #[cfg(feature = "review")]
     pub review: Option<Review>,
     grove: Option<grove::Grove>,
@@ -761,6 +765,8 @@ impl View {
             prepared.len() + instances + stream::SLOTS + (MAX_PLACEMENTS + 1) * 3,
         );
         let mut world = Self {
+            #[cfg(feature = "visual-qa")]
+            parts: None,
             instances,
             #[cfg(feature = "review")]
             review,
@@ -900,6 +906,15 @@ impl View {
             #[cfg(feature = "review")]
             self.review.is_some(),
         );
+        #[cfg(feature = "visual-qa")]
+        let view = {
+            let mut v = view;
+            v.parts = self.parts.as_ref();
+            if let Some(p) = v.parts {
+                p.borrow_mut().clear();
+            }
+            v
+        };
         let v = &mut self.visible;
         v.clear();
         #[cfg(feature = "review")]
@@ -920,6 +935,8 @@ impl View {
                     .and_then(|s| s.alternate[i])
                     .unwrap_or(object);
                 v.push(object);
+                #[cfg(feature = "visual-qa")]
+                view.terrain(v, v.len() - 1, cell(i), None);
             }
         }
         if terrain_only {
@@ -939,11 +956,36 @@ impl View {
             .as_ref()
             .is_some_and(|land| land.is_diagnostic())
         {
+            #[cfg(feature = "visual-qa")]
+            let start = v.len();
             v.extend(water);
+            #[cfg(feature = "visual-qa")]
+            view.tag(
+                v,
+                start,
+                || ("water".into(), "river surface".into()),
+                |_| None,
+                None,
+            );
         }
         for &item in g.world.layout().items() {
             if !matches!(item.prop, Prop::Tree | Prop::Fir) && g.world.active(id(item.position())) {
+                #[cfg(feature = "visual-qa")]
+                let start = v.len();
                 self.palette.draw(g.world.layout(), item, v);
+                #[cfg(feature = "visual-qa")]
+                view.tag(
+                    v,
+                    start,
+                    || {
+                        (
+                            format!("layout/{}/{}", item.x, item.z),
+                            format!("layout {:?} at {},{}", item.prop, item.x, item.z),
+                        )
+                    },
+                    |_| Some(0),
+                    None,
+                );
             }
         }
         #[cfg(feature = "editor")]
@@ -971,7 +1013,26 @@ impl View {
             v.push(marker);
         }
         for item in &self.landscape[25..] {
+            #[cfg(feature = "visual-qa")]
+            let start = v.len();
             view.append(item, v);
+            #[cfg(feature = "visual-qa")]
+            view.tag(
+                v,
+                start,
+                || {
+                    (
+                        format!(
+                            "landmark/{:08x}/{:08x}",
+                            item.pos.x().to_bits(),
+                            item.pos.z().to_bits()
+                        ),
+                        format!("landscape landmark {:?}", item.pos),
+                    )
+                },
+                |_| Some(0),
+                None,
+            );
         }
         self.cover.draw_placements(
             &view,
@@ -988,8 +1049,22 @@ impl View {
             self.review.as_mut(),
         )?;
         if let Some(actors) = &mut self.actors {
+            #[cfg(feature = "visual-qa")]
+            let start = v.len();
             actors.animate(g, &mut self.lib.meshes, v)?;
+            #[cfg(feature = "visual-qa")]
+            for i in start..v.len() {
+                view.tag(
+                    &v[..=i],
+                    i,
+                    || (format!("cast/{}", i - start), "animated cast slot".into()),
+                    |_| None,
+                    None,
+                );
+            }
         }
+        #[cfg(feature = "visual-qa")]
+        view.finish_tags(v)?;
         Ok(())
     }
     pub fn draw(

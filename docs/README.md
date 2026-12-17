@@ -32,6 +32,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | オープンワールドの開発計画を確認し、3 区画の往復を試したい | [Phase 1〜7 と実行手順](design/open-world-action.md)・[区画の再訪、メモリと時間的 AA の検証](verification/world.md#open-world) |
 | Codex から入力を送り、同じ tick の状態や画面を確認する | [固定更新と割り当て](design/game-engine.md#fixed-input)・[操作プロトコル](guides/development.md#input-inspector)・[「残響の谷」の実行例](guides/examples.md#valley-input-qa)・[照合結果](verification/world.md#valley-input-qa) |
 | ゲームの映像・音声で操作を選び、直前の区間を確認する | [対話プレイと自動 QA](guides/examples.md#valley-media-qa)・[固定 tick の履歴と消去](design/live-inspector.md#valley-media)・[実機での照合](verification/world.md#valley-input-qa) |
+| 画面に見える木の LOD、影、TAA の履歴を調べるには | [画素から描画品質を調べる](guides/visual-qa.md)・[実機検証](verification/runtime.md#visual-qa) |
 | プレイ中の個体を人と LLM が同じ時点で調べるには | [ライブインスペクタの設計](design/live-inspector.md) |
 | 地形・手置き・生成物を確認し、Codex に画像で修正を依頼する | [ワールドレビューの使い方](guides/examples.md#world-review)・[造成と道・川の指示](guides/examples.md#terrain-routes)・[外観と SDF 文字](design/gui-framework.md#studio)・[区画原本と一括確定](design/open-world-action.md#world-review)・[採用分と次回起動の検証](verification/world.md#world-review) |
 
@@ -129,6 +130,7 @@ RenderGraph は[図で読む設計ガイド](design/rendergraph-overview.md)か�
 | 研究提案・未採用 | [ライトマップを用いた差分 GI（PDF）](design/differential-gi.pdf) | 動的物体による間接光の遮蔽と色移りを扱う。単一物体での比較方法と、複数物体の GPU 試作へ進む条件を示す。 |
 | 利用手順 | [Examples](guides/examples.md) | 各ターゲットの前提、入門コマンド、比較・計測の導線 |
 | 利用手順 | [開発手順](guides/development.md) | 環境構築、Bistro素材と再現条件の準備、ビルド、試験、性能測定 |
+| 利用手順 | [描画品質の検査](guides/visual-qa.md) | シナリオ、対話操作、画素選択と追跡、区間再収録、比較 |
 | 利用手順 | [開発ツール](guides/tooling.md) | 依存監査、D3D12 bindings生成、SPIR-V／DXIL検証、[外部シェーダー取込](guides/tooling.md#runtime-shader-import)、[Rustのパイプライン構築](guides/tooling.md#rust-pipeline)、[Bistro cook・shader・比較](guides/tooling.md#bistro-tools)、[Tracy zone](guides/tooling.md#tracy-profiling)・[WPR CPUプロファイル](guides/tooling.md#cpu-profiling)、RenderDoc |
 | 利用手順 | [HTML文書](guides/html-docs.md) | フレームワーク比較とmdBook選定、ビルド、閲覧、配布・更新 |
 | 設計 | [Sashiko 独自の 3D 物理エンジン](design/physics.md) | CPU の移動と剛体、GPU 一括処理との切り替え、決定性、保存形式、容量不足からの再試行 |

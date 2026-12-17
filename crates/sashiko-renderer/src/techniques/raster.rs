@@ -27,6 +27,8 @@ pub fn add_scene_passes(
         opaque_draws,
         transparent_draws,
         0,
+        #[cfg(feature = "quality-capture")]
+        None,
         None,
         None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         None,
@@ -47,6 +49,7 @@ pub(super) fn add_forward_passes(
     opaque_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     transparent_draws: impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>,
     surfaces: usize,
+    #[cfg(feature = "quality-capture")] quality: Option<[ImageHandle; 2]>,
     post: Option<crate::passes::post::PostProcessFrame<'_>>,
     extra: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     world: Option<crate::world::Draw<'_>>,
@@ -105,6 +108,35 @@ pub(super) fn add_forward_passes(
         },
         surfaces,
     )?;
+    let colors = planes.colors();
+    #[cfg(feature = "quality-capture")]
+    let targets;
+    #[cfg(feature = "quality-capture")]
+    let colors = if let Some([token, sun]) = quality {
+        let [hdr, normal, diffuse] = colors else {
+            return Err(GraphError::invalid_input(
+                "capture requires two auxiliary surfaces",
+            ));
+        };
+        targets = [
+            *hdr,
+            *normal,
+            *diffuse,
+            Attachment {
+                view: graph.image_view(token, 0, 0)?,
+                load: LoadOp::Clear([0.; 4]),
+                store: StoreOp::Store,
+            },
+            Attachment {
+                view: graph.image_view(sun, 0, 0)?,
+                load: LoadOp::Clear([1., 0., 0., 0.]),
+                store: StoreOp::Store,
+            },
+        ];
+        &targets[..]
+    } else {
+        colors
+    };
     graph.raster(
         if opaque_resolve.is_some() {
             "scene_opaque_resolve"
@@ -113,7 +145,7 @@ pub(super) fn add_forward_passes(
         },
         RasterAttachments {
             color_resolves: opaque_resolve.as_slice(),
-            colors: planes.colors(),
+            colors,
             depth: Some(Attachment {
                 store,
                 ..opaque_depth

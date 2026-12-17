@@ -213,6 +213,9 @@ impl<'a> PbrDrawInput<'a> {
 /// Graph-local HDR and shadow images and the uploaded camera buffer.
 #[derive(Clone, Copy, Debug)]
 pub struct SceneImages {
+    /// Frame-local token and direct sun response for the opaque surface.
+    #[cfg(feature = "quality-capture")]
+    pub quality: Option<[ImageHandle; 2]>,
     pub hdr: ImageHandle,
     /// Single-sample D32 at 1×. The 4× path resolves only color.
     pub depth: Option<ImageHandle>,

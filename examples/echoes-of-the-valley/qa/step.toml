@@ -1,0 +1,39 @@
+# The first tick enters play. Reset temporal history on a camera cut and
+# restore the game camera after a short walk. Keep the frames on both sides.
+game = "valley"
+route = "play"
+extent = [640, 360]
+warmup = 1
+frames = 9
+save = [[2, 5], [7, 9]]
+around = 2
+limit_mib = 1024
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = true }
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = false }
+
+[[actions]]
+kind = "input"
+tick = 3
+command = { op = "input.key", key = "W", down = true }
+
+[[actions]]
+kind = "camera"
+tick = 4
+pose = { eye = [0.0, 2.0, 198.0], forward = [0.0, -0.2, -1.0], cut = true }
+
+[[actions]]
+kind = "input"
+tick = 7
+command = { op = "input.key", key = "W", down = false }
+
+[[actions]]
+kind = "camera"
+tick = 8

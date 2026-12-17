@@ -22,9 +22,22 @@ fn main() {
     let modules: BTreeMap<String, [Value; 3]> =
         serde_json::from_value(manifest("src/shader_assets/digests.json")).unwrap();
     let mut code = String::from("match (name, format) {\n");
+    let mut qa = String::from("match (name, format) {\n");
+    let capture = env::var_os("CARGO_FEATURE_QUALITY_CAPTURE").is_some();
     for (name, hashes) in modules {
+        if name.starts_with("qa_") && !capture {
+            continue;
+        }
         for (variant, hash) in ["SpirV", "Dxil", "Wgsl"].into_iter().zip(hashes) {
             if let Some(hex) = hash.as_str() {
+                if name.starts_with("qa_") {
+                    let (backend, extension) = match variant {
+                        "SpirV" => ("vulkan", "spv"),
+                        "Dxil" => ("d3d12", "dxil"),
+                        _ => panic!("unsupported QA backend"),
+                    };
+                    qa.push_str(&format!("({name:?}, ShaderFormat::{variant}) => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/quality-shaders/{backend}/{name}.{extension}\")) as &[u8]),\n"));
+                }
                 assert_eq!(hex.len(), 64);
                 let digest: Vec<_> = (0..64)
                     .step_by(2)
@@ -35,6 +48,14 @@ fn main() {
                 ));
             }
         }
+    }
+    if capture {
+        qa.push_str("_ => None,\n}\n");
+        fs::write(
+            Path::new(&env::var_os("OUT_DIR").unwrap()).join("quality_shaders.rs"),
+            qa,
+        )
+        .unwrap();
     }
     code.push_str("_ => None,\n}\n");
     fs::write(

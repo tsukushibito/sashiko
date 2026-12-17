@@ -13,6 +13,41 @@ fn prototype() -> Prototype {
     }
 }
 
+#[test]
+fn stand_members_are_exact_even_when_representatives_recur_at_multiple_scales() -> io::Result<()> {
+    let rev = Digest::of(b"forest");
+    let mut source = trees();
+    source[0].authored = true;
+    let bytes = DOMAIN.cook(rev, &[prototype()], &source, None)?.bytes;
+    let mut archive = Archive::from_bytes(bytes, rev)?;
+    let mut root_members = Vec::new();
+    let mut visited = 0;
+    archive.visit_stands(DOMAIN, |stand, leaves| {
+        assert_eq!(stand.members as usize, leaves.len());
+        assert!(leaves.contains(&source[stand.id as usize]));
+        if leaves.len() == 256 {
+            root_members.extend_from_slice(leaves);
+        }
+        visited += 1;
+        Ok(())
+    })?;
+    assert!(visited > 16);
+    root_members.sort_by_key(|t| t.id);
+    assert_eq!(root_members, source);
+    assert!(
+        archive
+            .visit_stands(
+                Domain {
+                    side: 32.,
+                    ..DOMAIN
+                },
+                |_, _| Ok(())
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
 fn trees() -> Vec<Instance> {
     (0..4096)
         .map(|i| Instance {

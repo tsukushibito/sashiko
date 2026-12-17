@@ -183,6 +183,7 @@ impl Model {
         &self,
         history: &mut [ScreenLod; 2],
         root: Root,
+        #[cfg(feature = "visual-qa")] placement: Option<u64>,
         view: &LodView<'_>,
         visible: &mut Vec<RenderObject>,
     ) {
@@ -210,6 +211,29 @@ impl Model {
                     layer.transform(wind),
                     pos,
                 ));
+                #[cfg(feature = "visual-qa")]
+                view.tag(
+                    visible,
+                    visible.len() - 1,
+                    || {
+                        let object = placement.map_or_else(
+                            || {
+                                format!(
+                                    "flower/{:08x}/{:08x}",
+                                    pos.x().to_bits(),
+                                    pos.z().to_bits()
+                                )
+                            },
+                            |id| format!("ground/{id}"),
+                        );
+                        (
+                            object,
+                            format!("{kind:?} placement={placement:?} root={pos:?}"),
+                        )
+                    },
+                    |_| Some(layer.level as u8),
+                    None,
+                );
             }
         }
         if let Some(shadow) = proxy {
@@ -219,6 +243,8 @@ impl Model {
 }
 
 pub(super) struct Plant {
+    #[cfg(feature = "visual-qa")]
+    placement: Option<u64>,
     root: Root,
     variant: usize,
     history: [ScreenLod; 2],
@@ -231,6 +257,8 @@ impl Plant {
             HerbKind::BlueFlower
         };
         Self {
+            #[cfg(feature = "visual-qa")]
+            placement: None,
             root: Root {
                 pos,
                 scale,
@@ -260,7 +288,14 @@ impl Plant {
         } else {
             &foliage.0[index]
         };
-        model.draw(&mut self.history, self.root, view, visible);
+        model.draw(
+            &mut self.history,
+            self.root,
+            #[cfg(feature = "visual-qa")]
+            self.placement,
+            view,
+            visible,
+        );
     }
     fn key(&self) -> [i32; 2] {
         [self.root.pos.x(), self.root.pos.z()].map(|x| (x / BIN_M as f32).floor() as i32)
@@ -309,6 +344,8 @@ impl Beds {
                 let pos = Vec3::new(x, layout.height(x, z), z);
                 let root = Root::aligned(layout, pos, site.scale, g.yaw, site.kind, site.far);
                 plants.push(Plant {
+                    #[cfg(feature = "visual-qa")]
+                    placement: Some(g.id),
                     root,
                     variant: g.id as usize % VARIANTS,
                     history: Default::default(),

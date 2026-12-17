@@ -1,8 +1,34 @@
 # 実行基盤・並列処理と開発ツールの検証
 
-[クレート再配置](#crate-integration)の統合試験に加え、[共通 Runtime](#shared-runtime-and-standard-output)、[標準描画の並列化](#standard-renderer-jobs)、[共有ワーカー](#shared-worker-budget)の個別計測を収録した。
+[描画品質の検査](#visual-qa)と[クレート再配置](#crate-integration)の統合試験に加え、[共通 Runtime](#shared-runtime-and-standard-output)、[標準描画の並列化](#standard-renderer-jobs)、[共有ワーカー](#shared-worker-budget)の個別計測を収録した。
 [CPU の調査環境](#cpu-stack-profiling)には、収集にかかる時間や計測が結果に及ぼす影響も記録した。
 Survivor を使った測定はサンプル撤去前の記録。
+
+<a id="visual-qa"></a>
+
+## 「残響の谷」の画素と時間履歴の検査
+
+`sashiko-0uyo` では `6235c87d` を基準に、Windows x64、GeForce RTX 3060、Vulkan と D3D12 の release ビルドで確認した。[収録と調査の手順](../guides/visual-qa.md)と [検査の定義](../design/live-inspector.md#visual-qa)を参照。通常のプレイ用データに `visual-qa` を有効にした実行ファイルを組み合わせた。ゲームの時計は 60 Hz。撮影や検査を含む処理時間をプレイ時のフレーム時間としては使えない。
+
+### 撮影条件
+
+[素材の準備](../guides/examples.md#echoes-of-the-valley)に従って `python -B tools/echoes/prepare.py $taskRun` を実行する。実測時の `doctor` の素材 SHA-256 は `ab45cf9146ca71695a30205890dd6d36b19332ba1f2474536674eaf81892f023`。ワールドのハッシュは `20e9f2b4e45cf7c463305b22e20d342cccec8772a3071987d626eaac31c29775`。使用した機器と外部シェーダーは `device.json` と `run.json` で確認できる。
+
+通常解像度では 1920×1080、等倍 TAA、4 分割の太陽影は各 1536×1536、ポスト処理は balanced。下表の条件は `run` の引数で、両 API とも準備 120 枚を含めて先頭から検査した。指定した区間に加え、確認候補の前後各 2 枚を保存した。
+
+### 画素から分かったこと
+
+- 森林の Vulkan 144 枚目では 2,060,988 画素が物体を覆い、前回と同じ配置に対応した 1,894,697 画素のうち 173,881 画素で LOD が変わった。`inspect` で (595, 539) を選ぶと `forest/generated/2653979738770411452` の幹、LOD 0、太陽光の可視率 0、カスケード 0、TAA 重み 0.889 を取得できた。`texel --view shadow0 --pixel 768,768` の深度は 0.62795。
+- 地形の Vulkan 156 枚目の (1404, 591) は `terrain/0/4`、LOD 0。TAA は (1404, 592) の動きを使い、`depth_rejection`、`recovered`、`divergence` が立ち、実効重みは 0.720。棄却のフラグだけから最終的な採用量は決められない。
+- LOD 往復の Vulkan 153 枚目に残像候補が出た。(941, 430) では `ground/1668157636010672415` のシダが見え、動きの参照点 (941, 431) は別の配置 `ground/5121208023194972261` だった。履歴重みは 0.916。確認候補の位置と条件を絞るための結果で、意図した演出やコンテンツ全体の合否は判定していない。
+
+### 描画への影響
+
+[ウィンドウ収録の試験](../../crates/sashiko-renderer/tests/window_capture/quality.rs)では、霧と太陽影を有効にして手前の 2 物体に相補的な LOD 被覆を指定し、背後の物体、動き、カット、リサイズ時の読み戻しを調べた。両 API で通常の色・深度と品質収録時の色・深度が全画素で一致した。開発用検証を無効にした準備後の 6 描画ずつでは、回収まで Rust のヒープ操作、VMA ホスト操作、描画リソースの作成がすべて 0。検査ホストの画像保持、解析、PNG、ファイル書き出しは測定外。
+
+```powershell
+cargo test --locked --release -p sashiko-renderer --features quality-capture,vulkan,d3d12,memory-profiling --test window_capture -- --ignored --test-threads=1 --nocapture
+```
 
 <a id="crate-integration"></a>
 

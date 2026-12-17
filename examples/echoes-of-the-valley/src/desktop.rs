@@ -30,6 +30,8 @@ mod gpu;
 mod hud;
 #[cfg(all(feature = "qa", feature = "capture"))]
 mod inspection;
+#[cfg(feature = "visual-qa")]
+mod quality;
 mod resolution;
 #[cfg(feature = "review")]
 pub(crate) mod review;
@@ -149,6 +151,8 @@ impl Profile {
 }
 
 struct Session {
+    #[cfg(feature = "visual-qa")]
+    quality: Option<sashiko_qa::Controller>,
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
     budget: Option<resolution::Budget>,
@@ -663,6 +667,15 @@ fn report(samples: &mut [f64]) {
         samples[n - 1]
     );
 }
+#[cfg(all(feature = "qa", feature = "capture"))]
+fn close_inspection(mut session: Session) -> Result<()> {
+    session.finish_capture()?;
+    session.view.drain(&mut session.renderer)?;
+    let mut rt = session.renderer.into_runtime()?;
+    session.view.close(&mut rt)?;
+    validation(rt)
+}
+
 fn validation(rt: sashiko_renderer::core::runtime::Runtime) -> Result<()> {
     let strict = cfg!(feature = "development-validation");
     if let Some(vk) = rt.as_vulkan() {
@@ -695,6 +708,23 @@ pub fn run() -> Result<()> {
     #[cfg(not(feature = "capture"))]
     if has("--gpu-passes") {
         return Err("build with --features capture for pass profiling".into());
+    }
+    if has("--visual-qa") {
+        if !cfg!(feature = "visual-qa") || !has("--inspect-stdio") || arg("--visual-qa").is_none() {
+            return Err(
+                "use an isolated visual-qa build with --inspect-stdio and a fresh run".into(),
+            );
+        }
+        let mut arguments = args.iter().skip(1);
+        while let Some(flag) = arguments.next() {
+            match flag.to_str() {
+                Some("--assets" | "--visual-qa") => {
+                    arguments.next().ok_or("missing QA path")?;
+                }
+                Some("--inspect-stdio" | "--mute" | "--vulkan") => (),
+                _ => return Err("only isolated QA startup flags are permitted".into()),
+            }
+        }
     }
     if has("--forest-tour") && (!cfg!(feature = "capture") || has("--review-session")) {
         return Err("--forest-tour needs capture and a standalone play session".into());
@@ -770,7 +800,30 @@ pub fn run() -> Result<()> {
     if has("--local-traveller") {
         crate::Traveller::prepare_local(&root)?;
     }
-    play(root, resolution::Settings::parse(&args)?, has, arg)
+    #[cfg(feature = "visual-qa")]
+    if let Some(path) = arg("--visual-qa") {
+        let mut driver = quality::Driver::open(PathBuf::from(path), has("--vulkan"))?;
+        loop {
+            play(
+                root.clone(),
+                resolution::Settings::parse(&args)?,
+                has,
+                arg,
+                Some(&mut driver),
+            )?;
+            if !driver.restarting() {
+                return driver.close();
+            }
+        }
+    }
+    play(
+        root,
+        resolution::Settings::parse(&args)?,
+        has,
+        arg,
+        #[cfg(feature = "visual-qa")]
+        None,
+    )
 }
 
 fn is_forest_trial(world: Option<&str>) -> bool {
@@ -784,6 +837,7 @@ fn play(
     mut reconstruction: resolution::Settings,
     has: impl Fn(&str) -> bool,
     arg: impl Fn(&str) -> Option<std::ffi::OsString>,
+    #[cfg(feature = "visual-qa")] mut driver: Option<&mut quality::Driver>,
 ) -> Result<()> {
     let auto = has("--tour") || has("--replay") || has("--record");
     let forest_tour = reconstruction.forest_tour;
@@ -856,7 +910,7 @@ fn play(
                     .into(),
             );
         }
-        if has("--qa-media") {
+        if has("--qa-media") || has("--visual-qa") {
             if has("--qa-dir") {
                 return Err("in-memory media does not use --qa-dir".into());
             }
@@ -920,6 +974,10 @@ fn play(
     if inspection || arg("--shot").is_some() {
         window_config.capture = Some(sashiko_renderer::CapturePlane::DisplayColor);
     }
+    #[cfg(feature = "visual-qa")]
+    if driver.is_some() {
+        window_config.capture = Some(sashiko_renderer::CapturePlane::Quality);
+    }
     let backend = if has("--vulkan") {
         window_config.presentation.max_frames = 1;
         RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
@@ -953,17 +1011,27 @@ fn play(
     } else {
         controls
     };
-    let host = WindowHost::open(
-        "残響の谷    /    ECHOES OF THE VALLEY",
-        match (has("--small"), has("--4k")) {
-            (false, false) => [1920, 1080],
-            (true, false) => [1280, 720],
-            (false, true) => [3840, 2160],
-            (true, true) => return Err("--small conflicts with --4k".into()),
-        },
-        controls,
-        Duration::from_secs(20),
-    )?;
+    let extent = match (has("--small"), has("--4k")) {
+        (false, false) => [1920, 1080],
+        (true, false) => [1280, 720],
+        (false, true) => [3840, 2160],
+        (true, true) => return Err("--small conflicts with --4k".into()),
+    };
+    #[cfg(feature = "visual-qa")]
+    let extent = driver.as_ref().map_or(extent, |d| d.extent());
+    #[cfg(feature = "visual-qa")]
+    let retained = driver.as_mut().and_then(|d| d.host.take());
+    #[cfg(not(feature = "visual-qa"))]
+    let retained = None;
+    let host = match retained {
+        Some(host) => host,
+        None => WindowHost::open(
+            "残響の谷    /    ECHOES OF THE VALLEY",
+            extent,
+            controls,
+            Duration::from_secs(20),
+        )?,
+    };
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
     use crate::streaming::Streams;
@@ -1122,7 +1190,9 @@ fn play(
         }
     };
     #[cfg(all(feature = "qa", feature = "capture"))]
-    let (sound, media) = if data.is_none() {
+    let (sound, media) = if has("--visual-qa") {
+        (None, None)
+    } else if data.is_none() {
         let (sound, renderer) = if has("--mute") {
             (None, None)
         } else {
@@ -1136,6 +1206,8 @@ fn play(
     #[cfg(not(all(feature = "qa", feature = "capture")))]
     let sound = live_audio();
     let mut session = Session {
+        #[cfg(feature = "visual-qa")]
+        quality: None,
         budget: reconstruction.budget,
         native,
         renderer,
@@ -1221,12 +1293,14 @@ fn play(
     }
     #[cfg(all(feature = "qa", feature = "capture"))]
     if inspection {
+        #[cfg(feature = "visual-qa")]
+        if let Some(driver) = driver {
+            let result = driver.run(host, &mut session, &root);
+            let controller = session.quality.take();
+            return driver.complete(controller, result.and(close_inspection(session)));
+        }
         let result = inspection::run(host, &mut session, data.as_deref());
-        session.finish_capture()?;
-        session.view.drain(&mut session.renderer)?;
-        let mut rt = session.renderer.into_runtime()?;
-        session.view.close(&mut rt)?;
-        validation(rt)?;
+        close_inspection(session)?;
         return result;
     }
     #[cfg(feature = "frame-profiling")]

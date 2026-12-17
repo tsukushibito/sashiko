@@ -34,6 +34,7 @@
 | 基盤 | `math`、`jobs`、`heap` が座標、ジョブ実行、メモリ計測を提供する。利用するゲームの都合や描画方式は呼び出し側が決める。 |
 | 個別機能 | `input`、`audio`、`physics`、`vegetation`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
 | アニメーション | `animation` は骨格と姿勢の評価、`animation-character` はキャラクター制御、`animation-motion-matching` は任意の動作検索を担当する。 |
+| 描画品質の検査 | `inspect` がゲームとの通信、`qa` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](visual-qa.md) |
 | アセットと描画 | `asset` は保存形式、読込と転送、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
 | 照明 | `lighting` が光輸送計算と照明データを扱い、`lightmap-bake` がライトマップ生成を組み立てる。 |
 | 統合と観測 | `sashiko` はゲーム向けの入口と複数機能の連携を担当する。`inspect` は外部操作と観測の契約を持つ。起動オプション、素材の選択、バックエンドの選択は使うアプリに置く。 |

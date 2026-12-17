@@ -16,6 +16,9 @@ pub(crate) struct Request {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Operation {
     Hello,
+    Quality {
+        request: Value,
+    },
     Audio,
     #[serde(rename = "media.read")]
     MediaRead {

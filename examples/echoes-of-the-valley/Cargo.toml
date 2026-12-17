@@ -16,6 +16,7 @@ review-cli = ["sashiko/world-cook", "dep:sashiko-world-review"]
 review-studio = ["review-cli", "sashiko-world-review/studio"]
 review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review/desktop"]
 qa = ["sashiko/live-inspector"]
+visual-qa = ["qa", "capture", "dep:sashiko-qa", "sashiko-renderer/quality-capture"]
 audio-review = ["sashiko/audio", "dep:hound"]
 desktop = ["sashiko/forest", "dep:sashiko-lighting", "sashiko-vegetation/renderer", "dep:windows-sys", "sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
@@ -39,6 +40,7 @@ serde_json = "1"
 sashiko-heap.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+sashiko-qa = { version = "0.1.0", path = "../../crates/sashiko-qa", optional = true }
 sashiko-lighting = { version = "0.1.0", path = "../../crates/sashiko-lighting", optional = true, features = ["vulkan"] }
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", optional = true, default-features = false }
 windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_WindowsAndMessaging"] }

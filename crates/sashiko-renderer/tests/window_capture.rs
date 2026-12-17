@@ -5,6 +5,10 @@
     any(feature = "vulkan", feature = "d3d12")
 ))]
 
+#[cfg(feature = "quality-capture")]
+#[path = "window_capture/quality.rs"]
+mod quality;
+
 #[path = "../examples/support/validation.rs"]
 mod validation;
 
@@ -170,6 +174,8 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
         #[cfg(feature = "d3d12")]
         RuntimeConfig::D3D12(Default::default()),
     ] {
+        #[cfg(feature = "quality-capture")]
+        quality::exercise(&mut events, backend)?;
         for (samples, plane, initial_capture) in [
             (SampleCount::X4, CapturePlane::DisplayColor, true),
             (SampleCount::X4, CapturePlane::DisplayColor, false),

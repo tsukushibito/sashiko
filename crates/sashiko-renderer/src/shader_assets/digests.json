@@ -759,6 +759,51 @@
     "2532ede144b40a34c054d69dfbb69a716b1c0b91197425dd8e454258e5600107",
     "2a7dabd5434d908de12b9b6db39124193359b275af89e5ae846fb283bd8ee0ee"
   ],
+  "qa_ao_pbr.frag": [
+    "07d1bdf2e815376ab3b2617ac7666a92cca50f78278edecdbc8233936ae6c732",
+    "a394ad0f015e5ad5819fd2b729475a54c01f2dfad84c7f6156884ed3bf4fc8dc",
+    null
+  ],
+  "qa_ao_pbr_all_lights.frag": [
+    "21642e24bfe09651674b6ef94f5012c7a2fdfac08f04ac205d73e49e6b96f5df",
+    "1ffebfa11f9ee1b9f177ea3124a1a56b36453b34ddcf2683b67f0debe63ce0f8",
+    null
+  ],
+  "qa_ao_pbr_all_lights_transformed.frag": [
+    "c9c85374fbe3621c339e7488225d12222f557c8db06a2e743bdd4b1e383e5218",
+    "50d8fd029ea5099a9e805739434cf84c603e9c66b2fda01568d1078b9271690c",
+    null
+  ],
+  "qa_ao_pbr_forward_plus.frag": [
+    "cc40582d0397eb65873df29a6c3405929784e6c34bbe8ba40812f169a84d1f74",
+    "60b2f043c056028b9e86d331e2825dcd3ba47ecf2c00c7cc9f69903b1d37fdb7",
+    null
+  ],
+  "qa_ao_pbr_forward_plus_transformed.frag": [
+    "66c1e96b75af21f8e1fe4811d87dd09da288037fa11df45a12e4062509173607",
+    "93e87aea72691bf49986ba8ea3469f0d308664eca0700f1409b65f3f36c2ed87",
+    null
+  ],
+  "qa_ao_pbr_transformed.frag": [
+    "2dc17d64f0571bffbe0352cd221457fcfe0100df5b4af72e208f3514394d48dd",
+    "6eb0f4b8c60ace6b32fbb3e89db445950cc07ccdf1ed971c869a62e8de27a7a8",
+    null
+  ],
+  "qa_pbr_transformed.vert": [
+    "4958cf280aea210d38fe3abb7d206ca7ec3195a6aadeed067badef27e8e17b1d",
+    "6508592f4d6489464ac37613e77f78ea58b34b68bf5481447f4bbb2c0add82f6",
+    null
+  ],
+  "qa_pbr_transformed_small.vert": [
+    "d1f3c09b0da543f494959ab96554c5cc9c21b560d310ba3d4d3e5a21041e07ee",
+    "dded1c5758869b3482c9bc087433a4c4fea1b2ddf7d9d454ed0b2cc5e45284c2",
+    null
+  ],
+  "qa_temporal_resolve.comp": [
+    "c21d6a97ff21c7d1645a2f580cf842f62a2bfbdd4d7a80b3f18dffb566693030",
+    "4502fcca04386984e3057f226579838c4f000e32b283c8457c3c4165f91bf9f6",
+    null
+  ],
   "receiver_pbr_indirect_shadow.frag": [
     "5ff4c2a62fd7f76c0786a6d9bd92a51c5388d74fe4a8cf5cacd8c5c8940efd74",
     "abda9816b3311f5c64f516ccd0494d003629f7eb867dd57921e22e7d429668b8",

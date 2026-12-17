@@ -95,6 +95,9 @@ float virtual_compare(float2 uv, float reference) {
 }
 #include "virtual_shadow_lookup.hlsli"
 
+#ifdef SASHIKO_QUALITY
+static float4 quality_sun = float4(1., 0., 0., 0.);
+#endif
 float sun_visibility(float3 position, float3 geometric_normal, float3 light) {
     if (!(camera.environment.w > 0.0)) { return 1.0; }
     if (camera.shadow_splits.w < 0.0) {
@@ -119,6 +122,9 @@ float sun_visibility(float3 position, float3 geometric_normal, float3 light) {
         float next = cascade < 3u ? cascade_visibility(cascade + 1u, position, geometric_normal, light) : 1.0;
         visible = lerp(visible, next, weight);
     }
+#ifdef SASHIKO_QUALITY
+    quality_sun = float4(visible, float(cascade), weight, 1.);
+#endif
     return visible;
 }
 
@@ -145,6 +151,10 @@ struct ShadedPixel {
     float4 hdr : SV_Target0;
     float4 normal : SV_Target1;
     float4 diffuse : SV_Target2;
+#ifdef SASHIKO_QUALITY
+    float4 token : SV_Target3;
+    float4 sun : SV_Target4;
+#endif
 #if POST_SURFACE == 2
     float4 specular : SV_Target3;
 #endif
@@ -158,6 +168,10 @@ ShadedPixel shaded_pixel(float4 hdr,Surface s){
     o.hdr=hdr;
     o.normal=float4(s.normal,s.roughness);
     o.diffuse=float4(clamp(post_diffuse*gain,0.,65504.),s.occlusion);
+#ifdef SASHIKO_QUALITY
+    o.token=0.;
+    o.sun=quality_sun;
+#endif
 #if POST_SURFACE == 2
     o.specular=float4(clamp(post_specular*gain,0.,65504.),post_response);
 #endif

@@ -97,7 +97,14 @@ float4 main(PixelInput input) : SV_Target0 {
     float2 fog_uv_at_pixel = clip.xy/max(clip.w,1.e-6)*0.5+0.5;
     hdr.rgb = fog_surface(hdr.rgb,fog_uv_at_pixel,clip.w,false);
 #endif
-#ifdef POST_SURFACE
+#ifdef SASHIKO_QUALITY
+    ShadedPixel out_pixel = shaded_pixel(hdr,surface);
+#ifdef BISTRO_TRANSFORMED_DIRECTIONS
+    uint index = input.lightmap_slot;
+    out_pixel.token = float4(uint4(index, index >> 8, index >> 16, index >> 24) & 255u) / 255.;
+#endif
+    return out_pixel;
+#elif defined(POST_SURFACE)
     return shaded_pixel(hdr,surface);
 #else
     return hdr;
