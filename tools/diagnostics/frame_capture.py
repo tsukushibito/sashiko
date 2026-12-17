@@ -82,6 +82,30 @@ def hardware():
         return []
 
 
+def forest_hash(assets):
+    # This fixture is generated separately and is not shipped with the game.
+    if not assets:
+        return None
+    path = assets / "forest-trial.sfr"
+    if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(assets.resolve()):
+        return None
+    return digest(path)
+
+
+def capture_inputs(assets, preset):
+    if not (assets / "package.json").is_file():
+        raise ValueError("Missing game/package.json. Run tools/echoes/prepare.py first")
+    trial = None
+    if preset == "forest-flight":
+        trial = forest_hash(assets)
+        if not trial:
+            raise ValueError(
+                "Missing forest-trial.sfr. Run cargo run --locked --release -p echoes-of-the-valley "
+                f'--features review-cli --bin valley-forest -- "{assets}"'
+            )
+    return dict(assets=assets_hash(assets), forest_trial_sha256=trial)
+
+
 def doctor(assets):
     try:
         verify_tools()
@@ -96,6 +120,7 @@ def doctor(assets):
         "adapters": hardware(),
         "tracy": tracy,
         "assets": str(assets) if assets and (assets / "package.json").is_file() else None,
+        "forest_trial_sha256": forest_hash(assets),
         "presets": ["valley-tour", "forest-flight"],
         "modes": list(FEATURE),
         "calibration": "probed on the selected runtime during run",
@@ -241,6 +266,8 @@ def launch(args):
         raise ValueError("Stall must be within a profiled run")
     if args.memory and (args.warmup == 0 or args.mode == "tracy"):
         raise ValueError("Use a separate memory run with positive warmup")
+    assets = args.assets.resolve()
+    inputs = capture_inputs(assets, args.preset)
     folder = args.output
     if folder is None:
         if not args.issue or Path(args.issue).name != args.issue or not args.issue.startswith("sashiko-"):
@@ -250,7 +277,6 @@ def launch(args):
         )
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=False)
-    assets = args.assets.resolve()
     process_policy, thread_policy = cpu_policies(args.cpu)
     policy = plan(process_policy)
     if args.mode == "tracy":
@@ -266,7 +292,7 @@ def launch(args):
         warmup=args.warmup,
         vsync=not args.no_vsync,
         cpu=args.cpu,
-        assets=assets_hash(assets),
+        **inputs,
         assets_path=str(assets),
         command_binary=str(exe),
         exe_sha256=digest(exe),

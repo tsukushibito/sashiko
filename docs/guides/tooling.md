@@ -1300,12 +1300,19 @@ Windows で通常権限のまま、[残響の谷の起動用データ](examples.
 デスクトップセッションでゲームが自動走行・終了する。ホストでの GUI 操作や ETW 収集は不要。
 Python 3.11、Rust MSVC と、画像を作る場合は Pillow と日本語フォント（メイリオなど）を使う。
 `doctor` で準備状態を確認する。以下の `$id` は担当の Beads ID、`$game` は `tools/echoes/prepare.py` の出力先の下の `game`。
-`prepare.py` は配布と同じ入力一覧を `game/package.json` に出力する。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B tools/echoes/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
+通常の谷は `prepare.py` が出力する `game/package.json` を使う。既に準備したデータにこの一覧がない場合は、同じ課題内で `python -B tools/echoes/prepare.py (Split-Path $game) --offline --ui-only` を実行する。
+[広域森林の高速飛行](examples.md#forest-trial)には、配布データとは別に `forest-trial.sfr` が必要。下の例では、未生成なら同じ課題の素材から用意する。
+`doctor` の `assets` と `forest_trial_sha256` でそれぞれの有無を確認できる。森林飛行の記録だけに後者のハッシュを含めて比較する。
 CLI は新しい出力先をメインチェックアウトの `task-runs/<ID>/` に作り、標準出力に JSON を返す。
 
 ```powershell
 $tool = "tools/diagnostics/frames.py"
-python -B $tool doctor --assets $game
+$ready = python -B $tool doctor --assets $game | ConvertFrom-Json
+if (!$ready.assets) { throw "Prepare the game assets first" }
+if (!$ready.forest_trial_sha256) {
+    cargo run --locked --release -p echoes-of-the-valley --features review-cli --bin valley-forest -- $game
+    if ($LASTEXITCODE) { throw "Forest preparation failed" }
+}
 $env:SASHIKO_VALLEY_ASSETS = $game
 $env:SASHIKO_ISSUE = $id
 & tools/bistro/exclusive_work.ps1 -Issue $id -Work {

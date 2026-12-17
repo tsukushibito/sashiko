@@ -69,6 +69,33 @@ class FrameTests(unittest.TestCase):
         )
         data.index(self.path, self.meta)
 
+    def test_forest_trial_is_required_and_identified_only_for_flight(self):
+        source = self.path.resolve()
+        with self.assertRaisesRegex(ValueError, "prepare.py"):
+            capture.capture_inputs(source, "valley-tour")
+        (source / "package.json").write_text('{"files":[]}', encoding="utf8")
+        game = capture.capture_inputs(source, "valley-tour")
+        archive = source / "forest-trial.sfr"
+        for empty in (False, True):
+            if empty:
+                archive.touch()
+            with self.assertRaisesRegex(ValueError, "valley-forest"):
+                capture.capture_inputs(source, "forest-flight")
+        archive.write_bytes(b"first")
+        before = capture.capture_inputs(source, "forest-flight")
+        self.assertEqual(before["forest_trial_sha256"], capture.digest(archive))
+        self.meta.update(before)
+        self.write([record(i) for i in (1, 2, 3)])
+        archive.write_bytes(b"second")
+        self.assertEqual(game, capture.capture_inputs(source, "valley-tour"))
+        later = self.path / "later"
+        later.mkdir()
+        self.meta.update(capture.capture_inputs(source, "forest-flight"))
+        (later / "frames.ndjson").write_bytes((self.path / "frames.ndjson").read_bytes())
+        data.index(later, self.meta)
+        diff = data.compare(self.path, later)["conditions_changed"]
+        self.assertEqual(diff, {"forest_trial_sha256": [before["forest_trial_sha256"], capture.digest(archive)]})
+
     def test_processor_samples_include_zero_and_exclude_warmup_and_retries(self):
         rows = [record(i) for i in (1, 2, 3)]
         for r, n in zip(rows, [5, 0, 65]):

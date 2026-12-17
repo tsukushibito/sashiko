@@ -402,6 +402,7 @@ def compare(before, after):
             "cpu",
             "frame_thread",
             "assets",
+            "forest_trial_sha256",
             "adapters",
             "stall_at",
             "memory",

@@ -732,6 +732,8 @@ Windows の実画面では `cargo run --locked --release -p echoes-of-the-valley
 
 初期区画の転送が進むか確認するには、`capture` ビルドを `--small --frames 250 --check-camp` で起動します。タイトル画面を動かさずに待ち、周囲 6 区画と共用の花モデルが揃わなければ失敗します。Vulkan は `--vulkan` を追加してください。
 
+<a id="forest-trial"></a>
+
 #### 広域の森林を試す
 
 通常の準備で、ゲーム用のワールドと一緒に[森林の階層](../design/forest.md)も生成されます。木の配置を変更して公開すると、影響を受ける区画とその上位のページが更新されます。
