@@ -1037,7 +1037,9 @@ recipe経由では `DisplaySdr::export_for_display` でGraphに画像を指定�
 
 VSync ON／OFFは同期する／しないという要求であり、未対応のモードへ黙ってfallbackしない。
 OFFはVulkanのIMMEDIATE、D3D12のtearing対応を要求する。OS compositorやdriverの実表示は別に扱う。
-枠不足は型付き`CapacityExhausted`、nativeの一時的な非readyは`NotReady`として返す。
+新しい提示に使える枠がすべて処理中のときは、時間計測の有無にかかわらず `NotReady` を返す。
+完了した計測結果の返却が必要な場合は、`CapacityExhausted` の `TimingSamples / ReleaseResults` で区別する。
+その他の容量不足も型付きで返し、呼び出し側は資源ごとの回復条件を確認する。
 closeのtimeoutを完了扱いにせず、未完了のsource・command・Window所有を保持する。
 
 sourceのowner・内容revision・全域初期化・format・extentは表示へ接続する境界で確認する。

@@ -1364,7 +1364,8 @@ WebGPU は詳細計測に対応していない。
 表示側は独立した`Presenter::set_profiling(bool)`で有効にし、`profiling_enabled()`で要求を確認する。
 有効化はtimestamp能力と固定容量を確認する準備境界であり、Graph計測を暗黙に有効にしない。
 `take_profile()`は完了済みの`PresentationMetrics`をFIFOで一件ずつ返す。
-pendingと未消費sampleの合計は`max_frames`以内とし、満杯ならacquire前に容量不足を返す。
+まず提示枠が再利用できるかを調べ、空きがなければ `NotReady` を返す。
+空きがあっても pending と未消費 sample の合計が `max_frames` に達している場合は acquire 前に計測容量の不足を返す。
 利用側はpollとともにsampleを消費し、暗黙に計測結果を捨てたり領域を増やしたりしない。
 
 表示sampleはsource準備、acquire、record、submit、present API、退役のCPU区間と、
