@@ -4,7 +4,7 @@ use super::{
     Image,
     relief::{Grid, light},
 };
-use sashiko_vegetation::Vec3;
+use sashiko_vegetation_cook::Vec3;
 
 /// The pinned sugi source is very red. Weather exposed fibres towards a
 /// grey brown, retaining more of the warm colour in recessed streaks.

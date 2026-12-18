@@ -2,7 +2,7 @@
 use super::{Geometry, TreeAsset, reduction, sides, sweep_level};
 use crate::{Error, Mesh, tree::TreeSkeleton};
 
-pub const SHADOW_TRIANGLES: usize = 512;
+pub use sashiko_vegetation::tree::SHADOW_TRIANGLES;
 const FAR: usize = 2;
 
 /// Cook the visible tree and a sun caster from the same shoot clusters.

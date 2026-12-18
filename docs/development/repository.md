@@ -13,7 +13,8 @@
 | 地形 | [`terrain`](../../crates/sashiko-terrain/) が格子・差分標高・補間・法線・遠景メッシュと LOD 遷移を担う。ゲームが地形関数、区画寸法と遷移速度を与え、`physics` が衝突形状を作る。 |
 | 区画配信 | [`streaming`](../../crates/sashiko-streaming/) が要求・取消・公開、先読み、CPU メモリと処理量の予約、容量変更を扱う。ゲームが優先順位や同時保持数を決め、描画資源の寿命は描画側が管理する。 |
 | 屋外環境 | [`environment`](../design/environment.md) が固定時刻での太陽・天候・風を評価する。時計をいつ進めるかはゲームが決め、描画側が前回表示分を保持する。 |
-| 個別機能 | `input`、`audio`、`physics`、`vegetation`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
+| 植生 | [`vegetation`](../../crates/sashiko-vegetation/) がカタログ、原型と森林の常駐・描画を扱う。[`vegetation-cook`](../../tools/crates/sashiko-vegetation-cook/) が成長、メッシュの生成・簡略化と遠景の焼き込みを行う。 |
+| 個別機能 | `input`、`audio`、`physics`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
 | アニメーション | `animation` は骨格と姿勢の評価、`animation-character` はキャラクター制御、`animation-motion-matching` は任意の動作検索を担当する。 |
 | 描画品質の検査 | `inspect` がゲーム内の観測と入力、`inspector-core` が通信・操作・記録、`qa-core` がフレームの検査・記録・再生条件を担当する。`tools/sashiko-qa` が CLI、個別のゲームが経路と描画データを提供する。[収録と調査](../guides/visual-qa.md) |
 | 制作 | [`authoring`](../../tools/crates/sashiko-authoring/) がシーン編集、取り消しとクリップの試聴を、[`world-cook`](../../tools/crates/sashiko-world-cook/) が地形・経路の編集、植生分布と区画の生成を担う。`asset` に読込側と共通の形式・検査と `world-encode` の書込処理を置く。 |

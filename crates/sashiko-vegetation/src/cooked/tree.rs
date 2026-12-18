@@ -1,8 +1,7 @@
 //! Stable, dense prototype order used by the cooker and game.
 use super::{SEEDS, VARIANTS};
-use crate::Error;
 use crate::tree::{
-    Design, GENERATOR_VERSION, Habitat, Preset, SHADOW_TRIANGLES, SugiStand, TRIANGLE_BUDGETS,
+    GENERATOR_VERSION, Habitat, Preset, SHADOW_TRIANGLES, SugiStand, TRIANGLE_BUDGETS,
 };
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -54,16 +53,6 @@ impl PrototypeId {
             || Habitat::ALL[(self.0 / VARIANTS) % Habitat::ALL.len()],
             SugiStand::habitat,
         )
-    }
-
-    pub fn design(self) -> Result<Design, Error> {
-        let mut d = match self.stand() {
-            Some(stand) => stand.design()?,
-            None => self.species().design()?,
-        };
-        d.environment.habitat = self.habitat();
-        d.growth.seed = self.seed();
-        Ok(d)
     }
 
     pub fn seed(self) -> u64 {
@@ -153,9 +142,7 @@ mod tests {
                 assert_eq!(id.stand(), Some(stand));
                 assert_eq!(id.species(), Preset::Sugi);
                 assert_eq!(id.habitat(), stand.habitat());
-                let mut d = Design::preset(stand.name()).unwrap();
-                d.growth.seed = seed;
-                assert_eq!(id.design().unwrap(), d);
+                assert_eq!(id.seed(), seed);
             }
         }
         // Python packaging must decide which files are safe to include before

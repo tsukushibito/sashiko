@@ -5,7 +5,7 @@ use super::{
     texture::{Maps, herb::HerbMaps},
 };
 use sashiko_authoring::EditHistory;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     cook::{Canopy, CookedTree, TreeSource, cook_tree},
     herb::{self, HerbAsset, HerbSkeleton},
     tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton},
@@ -89,7 +89,7 @@ impl PreviewCache {
                 let plant = herb::grow(&d)?;
                 let asset = herb::build_asset(&plant)?;
                 if cancelled() {
-                    return Err(sashiko_vegetation::Error::Cancelled.into());
+                    return Err(sashiko_vegetation_cook::Error::Cancelled.into());
                 }
                 let maps = HerbMaps::bake(&[&asset]);
                 return Ok(Preview::Herb(Box::new(HerbPreview { plant, asset, maps })));
@@ -98,7 +98,7 @@ impl PreviewCache {
         };
         let (tree, asset) = self.builder.build(&design, &cancelled)?;
         if cancelled() {
-            return Err(sashiko_vegetation::Error::Cancelled.into());
+            return Err(sashiko_vegetation_cook::Error::Cancelled.into());
         }
         let key = &design.species.material;
         let maps = match &self.maps {
@@ -353,7 +353,7 @@ pub(crate) mod tests {
         let Document::Tree(mut d) = s.document().clone() else {
             unreachable!()
         };
-        d.species.leaf_normals = sashiko_vegetation::tree::LeafNormals::Face;
+        d.species.leaf_normals = sashiko_vegetation_cook::tree::LeafNormals::Face;
         assert!(s.change(Document::Tree(d.clone()), false)?);
         settle(&mut s)?;
         let next = s.current()?.tree().unwrap();

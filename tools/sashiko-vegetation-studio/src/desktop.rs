@@ -21,7 +21,7 @@ use sashiko_renderer::{
         runtime::{Runtime, RuntimeConfig},
     },
 };
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Vec3,
     herb::HerbKind,
     tree::{Bud, LeafNormals, Preset},

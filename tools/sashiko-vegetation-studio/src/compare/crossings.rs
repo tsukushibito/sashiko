@@ -1,4 +1,4 @@
-use sashiko_vegetation::{Vec3, tree::Segment};
+use sashiko_vegetation_cook::{Vec3, tree::Segment};
 use std::collections::HashMap;
 
 /// Contacts between disjoint axes, approximating internodes as capsules.

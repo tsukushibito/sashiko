@@ -13,7 +13,7 @@ use clap::{Arg, Command, value_parser};
 use document::Document;
 #[cfg(all(feature = "desktop", windows))]
 use document::read_file;
-use sashiko_vegetation::tree::{LeafNormals, build_asset, grow};
+use sashiko_vegetation_cook::tree::{LeafNormals, build_asset, grow};
 use std::{fs, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -47,7 +47,7 @@ fn command() -> Command {
                     .long("habitat")
                     .value_parser(["open", "edge", "forest"]),
             );
-        for field in sashiko_vegetation::herb::Parameter::ALL {
+        for field in sashiko_vegetation_cook::herb::Parameter::ALL {
             cmd = cmd.arg(
                 Arg::new(field.name())
                     .long(field.name())

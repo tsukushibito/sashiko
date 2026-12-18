@@ -1,7 +1,8 @@
 mod scan;
 use crate::{Result, texture::Maps};
-use sashiko_vegetation::cook::{TreeSource, cook_tree};
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::cook::{TreeSource, cook_tree};
+use sashiko_vegetation_cook::{
     Mesh, cooked,
     herb::{self, HerbAsset, HerbDesign},
     tree::{Design, GENERATOR_VERSION, Preset, TreeAsset, build_asset_with_shadow, grow},

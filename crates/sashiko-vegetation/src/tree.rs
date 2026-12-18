@@ -1,108 +1,82 @@
-//! Tree growth, branch skeletons and levels of detail.
-mod growth;
-mod light;
-mod mesh;
-mod preset;
-mod stand;
-
-pub use growth::{grow, grow_with_cancel};
-pub use mesh::{
-    Level, SHADOW_TRIANGLES, STEM_V, TRIANGLE_BUDGETS, TreeAsset, TreeBuilder, TrunkCollider,
-    build_asset, build_asset_with_shadow,
-};
-pub use preset::{
-    Curve, GrowthConfig, GrowthEnvironment, Habitat, LeafNormals, Obstacle, Preset, Simulation,
-    SpeciesPreset, StemForm, limits,
-};
-pub use stand::SugiStand;
-
-use crate::{Error, Vec3};
+//! Stable tree identities and geometry budgets used in the catalog.
 use serde::{Deserialize, Serialize};
-
 /// Bump when the same document produces a different asset.
 pub const GENERATOR_VERSION: u32 = 7;
 
-/// A bud at the end of a yearly growth segment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Bud {
-    Growing,
-    Dormant,
-    Spent,
-    Dead,
+pub const SHADOW_TRIANGLES: usize = 512;
+pub const TRIANGLE_BUDGETS: [usize; 3] = [10_000, 4_800, 1_600];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Habitat {
+    Open,
+    Edge,
+    Forest,
 }
 
-/// One internode. The root starts at the origin. All other starts are
-/// the tip of an earlier segment and share its position exactly.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Segment {
-    pub parent: Option<usize>,
-    pub tip: Vec3,
-    pub radius: f32,
-    pub order: u8,
-    pub year: u16,
-    pub bud: Bud,
-    pub exposure: f32,
-    pub id: u64,
-}
-
-impl Segment {
-    fn start(&self, segments: &[Segment]) -> Vec3 {
-        self.parent.map_or(Vec3::ZERO, |i| segments[i].tip)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TreeSkeleton {
-    segments: std::sync::Arc<[Segment]>,
-    species: SpeciesPreset,
-    config: GrowthConfig,
-}
-
-impl TreeSkeleton {
-    pub fn segments(&self) -> &[Segment] {
-        &self.segments
-    }
-    pub fn species(&self) -> &SpeciesPreset {
-        &self.species
-    }
-    pub fn config(&self) -> GrowthConfig {
-        self.config
-    }
-    /// Iterate over (base, segment) pairs in parent-before-child order.
-    pub fn axes(&self) -> impl ExactSizeIterator<Item = (Vec3, &Segment)> {
-        self.segments.iter().map(|s| (self.start(s), s))
-    }
-
-    fn start(&self, segment: &Segment) -> Vec3 {
-        segment.start(&self.segments)
-    }
-}
-
-/// One saved design shared between the editor and batch generation.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Design {
-    pub version: u32,
-    pub species: SpeciesPreset,
-    pub environment: GrowthEnvironment,
-    pub growth: GrowthConfig,
-}
-
-impl Design {
-    /// Load an editable embedded [preset](Preset) by its configuration key.
-    pub fn preset(name: &str) -> Result<Self, Error> {
-        if let Some(stand) = SugiStand::ALL.into_iter().find(|s| s.name() == name) {
-            return stand.design();
+impl Habitat {
+    pub const ALL: [Self; 3] = [Self::Open, Self::Edge, Self::Forest];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Edge => "edge",
+            Self::Forest => "forest",
         }
-        Preset::find(name).ok_or(Error::UnknownPreset)?.design()
+    }
+}
+
+/// Built-in starting points for an editable design. This order is also
+/// part of the cooked catalog. A custom design need not match a preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Sugi,
+    Keyaki,
+    Akamatsu,
+}
+
+impl Preset {
+    pub const ALL: [Self; 3] = [Self::Sugi, Self::Keyaki, Self::Akamatsu];
+
+    pub fn find(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.name() == name)
     }
 
-    pub fn validate(&self) -> Result<(), Error> {
-        if self.version != 1 {
-            return Err(Error::Invalid("version"));
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sugi => "sugi",
+            Self::Keyaki => "keyaki",
+            Self::Akamatsu => "akamatsu",
         }
-        self.species.validate()?;
-        self.environment.validate()?;
-        self.growth.validate()
+    }
+}
+/// The clearing is an exposed tree. Margin, closed canopy and crowded
+/// stand follow progressively shorter live crowns. See the stand data in
+/// docs/design/open-world-action.md for the calibration and its limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SugiStand {
+    Clearing,
+    Margin,
+    Closed,
+    Dense,
+}
+
+impl SugiStand {
+    pub const ALL: [Self; 4] = [Self::Clearing, Self::Margin, Self::Closed, Self::Dense];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clearing => "sugi-clearing",
+            Self::Margin => "sugi-margin",
+            Self::Closed => "sugi-closed",
+            Self::Dense => "sugi-dense",
+        }
+    }
+
+    pub fn habitat(self) -> Habitat {
+        match self {
+            Self::Clearing => Habitat::Open,
+            Self::Margin => Habitat::Edge,
+            Self::Closed | Self::Dense => Habitat::Forest,
+        }
     }
 }

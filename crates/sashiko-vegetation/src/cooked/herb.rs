@@ -1,7 +1,7 @@
 //! The game and offline tool agree on fixed model names and bounded sizes.
 //! No file name supplied by a cooked asset is used to open another asset.
 use super::{SEEDS, VARIANTS};
-use crate::herb::{GENERATOR_VERSION, HerbAsset, HerbKind};
+use crate::herb::{GENERATOR_VERSION, HerbKind};
 use serde::{Deserialize, Serialize};
 use std::io;
 
@@ -32,7 +32,7 @@ pub fn limits(kind: HerbKind) -> [usize; 4] {
     }
 }
 
-fn key(kind: HerbKind, variant: usize) -> String {
+pub fn key(kind: HerbKind, variant: usize) -> String {
     format!("herb-{}-{variant}", kind.name())
 }
 
@@ -47,36 +47,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// A valley variant must be grown with its assigned seed and layout.
-    pub fn new(asset: &HerbAsset, variant: usize) -> io::Result<Self> {
-        let kind = asset.kind();
-        if asset.is_patch() != uses_patch(kind) {
-            let required = if uses_patch(kind) {
-                "a patch"
-            } else {
-                "a single plant"
-            };
-            return Err(io::Error::other(format!(
-                "{} seed {} requires {required} in the valley",
-                kind.name(),
-                asset.seed()
-            )));
-        }
-        let mut sizes = [[0; 2]; 4];
-        for (size, mesh) in sizes.iter_mut().zip(asset.lods.iter().chain(&asset.shadow)) {
-            *size = [mesh.vertices.len(), mesh.indices.len()];
-        }
-        let entry = Self {
-            key: key(kind, variant),
-            seed: asset.seed(),
-            radius: asset.radius,
-            sizes,
-        };
-        entry.validate(kind, variant)?;
-        Ok(entry)
-    }
-
-    fn validate(&self, kind: HerbKind, variant: usize) -> io::Result<()> {
+    pub fn validate(&self, kind: HerbKind, variant: usize) -> io::Result<()> {
         let name = kind.name();
         let seed = self.seed;
         let Some(&expected) = SEEDS.get(variant) else {

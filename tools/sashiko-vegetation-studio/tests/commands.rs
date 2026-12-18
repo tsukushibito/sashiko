@@ -1,4 +1,5 @@
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{
     cooked::{
         self, herb as herbs,
         tree::{Catalog, PrototypeId},
@@ -97,7 +98,7 @@ fn generated_gltf_and_wind_streams_agree_with_the_document() {
     assert_eq!(read("preset.json")["species"]["leaf_normals"], "branch");
     let doc = read("tree.json");
     let data = fs::read(out.join(doc["cooked"].as_str().unwrap())).unwrap();
-    let model = sashiko_vegetation::cook::CookedTree::decode(&data).unwrap();
+    let model = sashiko_vegetation_cook::cook::CookedTree::decode(&data).unwrap();
     assert_eq!(model.canopy.relief.indices.len(), 256 * 3);
     assert_eq!(doc["generator"], tree::GENERATOR_VERSION);
     let levels = doc["levels"].as_array().unwrap();
@@ -187,7 +188,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     for (id, prototype) in PrototypeId::all().zip(&catalog.prototypes) {
         let key = id.key();
         let canopy = fs::read(pack.join(format!("{key}.canopy"))).unwrap();
-        let canopy = sashiko_vegetation::cook::Canopy::decode(&canopy).unwrap();
+        let canopy = sashiko_vegetation_cook::cook::Canopy::decode(&canopy).unwrap();
         assert_eq!(canopy.relief.indices.len(), 256 * 3);
         let shadow = fs::read(pack.join(format!("{key}-shadow.mesh"))).unwrap();
         let indices = u32::from_le_bytes(shadow[4..8].try_into().unwrap()) as usize;
@@ -261,7 +262,7 @@ fn valley_pack_matches_the_runtime_catalog_and_buffer_layouts() {
     fern.patch = true;
     let model = herb::build_asset(&herb::grow(&fern).unwrap()).unwrap();
     let entry = &ground.prototypes[cooked::VARIANTS * fern.herb as usize];
-    assert_eq!(entry.sizes, herbs::Entry::new(&model, 0).unwrap().sizes);
+    assert_eq!(entry.sizes, herb::catalog_entry(&model, 0).unwrap().sizes);
     assert_eq!(entry.radius, model.radius);
     let mut plant_meshes = 0;
     for plant in ground.prototypes {

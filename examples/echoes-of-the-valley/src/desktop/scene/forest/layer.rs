@@ -3,7 +3,9 @@
 use super::super::*;
 use super::Contribution;
 use crate::valley::world::forest as cook;
-use sashiko::forest::{Archive, Atlas, Canopy, Forest, Model, Prototype, ViewLayout, Visibility};
+use sashiko::vegetation::forest::{
+    Archive, Atlas, Canopy, Forest, Model, Prototype, ViewLayout, Visibility,
+};
 use sashiko_renderer::pbr::AtlasTile;
 use std::io;
 
@@ -172,7 +174,7 @@ impl Layer {
         palette: &landscape::Palette,
         prepared: &mut Vec<RenderObject>,
     ) -> Result<()> {
-        let cards = sashiko::forest::Cards::register(&mut lib.meshes)?;
+        let cards = sashiko::vegetation::forest::Cards::register(&mut lib.meshes)?;
         let mat = lib.materials.insert_pbr(Canopy::material(
             MAPS.map(|name| lib.maps.images[name].snapshot().clone().into()),
             None,
@@ -197,7 +199,8 @@ impl Layer {
                 prepared.extend(model.views);
                 prepared.extend(model.stands);
             }
-            let radius = sashiko::forest::Placement::model_radius(prototype, near.radius);
+            let radius =
+                sashiko::vegetation::forest::Placement::model_radius(prototype, near.radius);
             self.models[index] = Some(Registered {
                 model,
                 prototype,
@@ -229,7 +232,7 @@ impl Layer {
             .ok_or("unknown forest revision")?;
         version.refresh(layout, &self.models)?;
         let m = camera.camera.clip_from_world();
-        let v = sashiko::forest::View {
+        let v = sashiko::vegetation::forest::View {
             eye: camera.camera.eye().into(),
             forward: Vec3::new(m[0][3], m[1][3], m[2][3]).normalize_or_zero(),
             focal_pixels: view.focal,

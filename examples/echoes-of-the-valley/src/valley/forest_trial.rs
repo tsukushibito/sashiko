@@ -111,8 +111,8 @@ impl Trial {
         self,
         folder: &std::path::Path,
         fov: f32,
-    ) -> std::io::Result<sashiko::forest::Forest> {
-        use sashiko::forest::{Archive, Forest, View};
+    ) -> std::io::Result<sashiko::vegetation::forest::Forest> {
+        use sashiko::vegetation::forest::{Archive, Forest, View};
         use std::io::{self, Read, Seek};
         let file = std::fs::File::open(folder.join(ARCHIVE))?;
         if !self.faults {

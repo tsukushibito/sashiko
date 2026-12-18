@@ -4,7 +4,8 @@ use crate::{
     studio::{Preview, Studio},
 };
 use sashiko_ui::Rect;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{
     Vec3,
     herb::HerbKind,
     tree::{Habitat, LeafNormals, Preset, Simulation, SugiStand},
@@ -485,7 +486,7 @@ mod tests {
             std::env::temp_dir().join(format!("forest-reference-{}.tree", std::process::id()));
         let original = e.studio.preview.clone();
         let t = original.tree().unwrap();
-        use sashiko_vegetation::cook::{TreeSource, cook_tree};
+        use sashiko_vegetation_cook::cook::{TreeSource, cook_tree};
         let cooked = cook_tree(TreeSource::Generated(&t.asset, t.maps.surfaces()))?;
         fs::write(&path, cooked.encode())?;
         e.open(path.clone())?;
@@ -530,7 +531,7 @@ mod tests {
 
     #[test]
     fn edit_patch_and_undo_back_to_tree() -> Result<()> {
-        use sashiko_vegetation::herb::Parameter;
+        use sashiko_vegetation_cook::herb::Parameter;
         let mut e = Editor::new(fixture()?, PathBuf::new());
         let original = e.studio.document().clone();
         press(&mut e, Action::Herb(HerbKind::Fern))?;

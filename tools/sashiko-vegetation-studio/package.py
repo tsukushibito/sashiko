@@ -20,7 +20,7 @@ def prepare(assets):
     assets.mkdir()
     materials = STUDIO / "materials"
     shutil.copytree(materials, assets / "materials")
-    shutil.copytree(ROOT / "crates/sashiko-vegetation/presets", assets / "presets")
+    shutil.copytree(ROOT / "tools/crates/sashiko-vegetation-cook/presets", assets / "presets")
     for name in ("NotoSansJP-Regular.otf", "LICENSE_OFL.txt"):
         shutil.copy2(ROOT / "crates/sashiko-ui/fonts" / name, assets)
     desktop_package.shaders(assets, "vegetation")

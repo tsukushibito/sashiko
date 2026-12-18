@@ -58,7 +58,7 @@ pub fn foliage_material([base, detail]: [MaterialTexture; 2]) -> LeafCluster {
     LeafCluster::new(base, detail, ALPHA_CUTOFF as f32)
 }
 
-impl crate::cook::Canopy {
+impl crate::model::Canopy {
     /// Per-view atlas mips end before neighbouring tiles could bleed.
     pub fn descriptions() -> [ImageDesc; 2] {
         let w = Self::SIDE as u32;

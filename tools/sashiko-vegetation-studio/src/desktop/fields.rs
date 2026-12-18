@@ -1,6 +1,6 @@
 //! Sliders, editable numbers and curve handles share the same quantization.
 use crate::Document;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Vec3,
     herb::{HerbDesign, HerbKind, Parameter},
     tree::limits,

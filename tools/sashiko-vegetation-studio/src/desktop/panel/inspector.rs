@@ -7,7 +7,7 @@ use crate::{
     Document,
     desktop::fields::{self, Field, herb_fields},
 };
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     herb::HerbKind,
     tree::{Habitat, Preset, Simulation, SugiStand},
 };

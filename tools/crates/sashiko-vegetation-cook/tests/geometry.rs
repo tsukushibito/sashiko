@@ -1,4 +1,5 @@
-use sashiko_vegetation::{Vec3, cooked, tree::*};
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{Vec3, cooked, tree::*};
 
 #[test]
 fn mesh_integrity_and_lod_reduction() {

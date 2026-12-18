@@ -6,7 +6,7 @@
 
 ## 樹木と草花を生成して編集する
 
-[樹形スタジオ](../../tools/sashiko-vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../crates/sashiko-vegetation/presets/sugi.json)、[ケヤキ](../../crates/sashiko-vegetation/presets/keyaki.json)、[アカマツ](../../crates/sashiko-vegetation/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
+[樹形スタジオ](../../tools/sashiko-vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../tools/crates/sashiko-vegetation-cook/presets/sugi.json)、[ケヤキ](../../tools/crates/sashiko-vegetation-cook/presets/keyaki.json)、[アカマツ](../../tools/crates/sashiko-vegetation-cook/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
 
 ### Windows で編集する
 
@@ -59,7 +59,7 @@ foreach ($kind in "grass", "fern", "sasa", "yellow-flower", "blue-flower") {
 }
 ```
 
-- [設計 JSON](../../crates/sashiko-vegetation/presets/fern.json) と同名の CLI 引数で上書きできます。`height`、`spread`、`width` は m 単位の形状パラメーターです。実際の高さは成熟度や反りでも変わります。`arch`、`twist`、`maturity`、`senescence` は 0～1、開花度 `bloom` と花弁数 `petals` は野花だけに使います。[種ごとの範囲](../../crates/sashiko-vegetation/src/herb/parameter.rs)は編集画面と共通です。
+- [設計 JSON](../../tools/crates/sashiko-vegetation-cook/presets/fern.json) と同名の CLI 引数で上書きできます。`height`、`spread`、`width` は m 単位の形状パラメーターです。実際の高さは成熟度や反りでも変わります。`arch`、`twist`、`maturity`、`senescence` は 0～1、開花度 `bloom` と花弁数 `petals` は野花だけに使います。[種ごとの範囲](../../tools/crates/sashiko-vegetation-cook/src/herb/parameter.rs)は編集画面と共通です。
 - `compare` は GPU を使わず、シードごとの `<種類>-<シード>.png` に低い視点と斜め上から見た 3 段階の形を並べます。最終的な陰影と透過光は `edit --study` で確認します。
 - `generate` は `preset.json`、高さと各ファイルを示す `herb.json`、`herb-0.gltf`～`herb-2.gltf`、バッファ、色・法線・ORM の PNG、シダとササだけに `herb-shadow.gltf` も出力します。各 `.wind` は glTF の頂点順に、正規化した高さを h として h² と h をリトルエンディアンの float32 で記録します。
 - 谷に反映するには [素材の準備](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を済ませてゲームを閉じ、`& $veg valley --herb-design "$run/design/design.json" --out "$run/game"` を実行します。種類ごとに 1 回ずつ `--herb-design` を追加できます。未指定の種類は既定値に戻ります。谷はシード 42～45 と草・シダ・ササの群落、野花の単株を使います。設定ファイルは別に保管し、`prepare.py` を再実行したら上書きを再適用してください。
@@ -103,7 +103,7 @@ $veg = "target/release/vegetation.exe"
 - `generate` は全段階を収めた `model.tree` のほかに、 `tree-0.gltf` ～ `tree-2.gltf` と外部バッファ、樹皮色・法線・ORM・枝葉の PNG、実際に使った `preset.json` と `tree.json` を保存します。外部ファイルを同じディレクトリに保ってください。`.wind` はプリミティブ順の頂点ごとに幹と枝の揺れの重みをリトルエンディアンの float32 で 2 個格納します。葉の接線と法線マップ `twigs-normal.png`、遮蔽を含む `twigs-orm.png` も出力します。一般の glTF ビューアーでは木は静止し、両面材質の裏面反転と太陽光の透過の差で Sashiko と見え方が変わります。
 - `batch` は連続シードを `tree-100/` などの個別フォルダーへ出力します。`--count` は 1～1,024、シードは符号なし 64 ビットです。範囲のオーバーフローを出力前に拒否します。
 - `compare` は各シードの 4 方式を `metrics.json` に記録します。先頭シードの `front.png` と `side.png` は上段が枝幹、下段が葉付きで、左から樹形規則、空間競合、日照競合、荷重まで加えた順です。`lod-front.png` と `lod-side.png` は最終方式の 3 段階、`coverage.json` は各視点で葉を含む投影画素数です。[測定結果と解釈](../verification/vegetation.md#vegetation)
-- `valley --out <ディレクトリ>` は[「残響の谷」](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。[生成器](../../crates/sashiko-vegetation/src/tree.rs)は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。カタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
+- `valley --out <ディレクトリ>` は[「残響の谷」](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)専用の共有原型を生成します。ゲーム全体を準備するときは `examples/echoes-of-the-valley/pipeline/prepare.py` が呼び出します。[生成器](../../tools/crates/sashiko-vegetation-cook/src/tree.rs)は通常の 36 原型とスギ林の 16 原型に、各 1 個の[影用メッシュ](../design/open-world-action.md#tree-shadows)も出力します。カタログ・メッシュ・テクスチャをまとめて再生成してください。設計 JSON とワールド原本はそのまま使えます。
 
 JSON の `environment.obstacles` には例えば `[{"center":[1.5,2.0,0.0],"radius":0.8}]` のように球を最大 32 個指定できます。単位は m、上向きは +Y です。障害物は枝の軸と光線に作用します。材質を差し替える場合は `--materials` で別フォルダーを指定し、`species.material` に対応する `<名前>_bark.png` と `<名前>_twigs.png` を置きます。各辺 128～4,096 px の正方形で、樹皮は RGB または RGBA、枝葉は透過を持つ RGBA を使います。枝葉の 2×2 アトラスには左上から行順に枝葉 2 種、小枝、枯れ枝を入れます。各枝の根元を下辺中央にそろえ、下端から 3～5% の位置まで葉柄を連続させてください。余白を付けた各区画の上から 95% の行で中央付近の葉柄を検出して位置を合わせます。同じ場所に `SHA256SUMS` があるときはファイルの内容を照合します。
 
@@ -120,10 +120,10 @@ cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- 
 
 ### Rust で組み込む
 
-[ライブラリ](../../crates/sashiko-vegetation/src/lib.rs)の `tree` と `herb` は描画とファイル入出力に依存しません。谷で使う保存形式は `cooked` にまとめています。以下は `Result` を返す関数内の例です。
+[ライブラリ](../../tools/crates/sashiko-vegetation-cook/src/lib.rs)の `tree` と `herb` は描画とファイル入出力に依存しません。谷で使う保存形式は `cooked` にまとめています。以下は `Result` を返す関数内の例です。
 
 ```rust
-use sashiko_vegetation::tree::{Design, Habitat, build_asset, grow};
+use sashiko_vegetation_cook::tree::{Design, Habitat, build_asset, grow};
 
 let mut d = Design::preset("keyaki")?;
 d.growth.seed = 103;
@@ -135,7 +135,7 @@ let model = build_asset(&tree)?;
 草花では成長後の器官を `grow`、メッシュと影を `build_asset` で生成します。
 
 ```rust
-use sashiko_vegetation::herb::{HerbDesign, build_asset, grow};
+use sashiko_vegetation_cook::herb::{HerbDesign, build_asset, grow};
 
 let mut d = HerbDesign::preset("sasa")?;
 d.patch = true;

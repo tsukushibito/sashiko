@@ -7,7 +7,7 @@ pub mod cli;
 mod config;
 pub use config::{EngineConfig, FrameThreadPolicy};
 #[cfg(feature = "forest")]
-pub mod forest;
+pub use sashiko_vegetation as vegetation;
 pub mod gameplay;
 pub use sashiko_environment as environment;
 pub use sashiko_input as input;

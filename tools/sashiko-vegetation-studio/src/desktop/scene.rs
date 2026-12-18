@@ -34,7 +34,7 @@ use sashiko_ui_renderer::{
     atlas::GlyphAtlas,
     surface::{Surface, SurfaceRenderer, native_program},
 };
-use sashiko_vegetation::{Vec3, cooked::TreeMap};
+use sashiko_vegetation_cook::{Vec3, cooked::TreeMap};
 use std::{
     fs,
     sync::Arc,
@@ -131,7 +131,7 @@ impl Scene {
         let mut meshes = Meshes::new(MeshCapacity {
             // The .tree format admits 256 material parts. Also keep the
             // editable tree, shared cameras and up to four diagnostic groups.
-            meshes: 1 + 3 * (256 + 2) + 1 + sashiko::forest::Cards::MESHES + 4,
+            meshes: 1 + 3 * (256 + 2) + 1 + sashiko::vegetation::forest::Cards::MESHES + 4,
             retired_mesh_versions: 3 * (256 + 2) + 1 + 4,
         })?;
         let mut materials = Materials::default();
@@ -229,7 +229,7 @@ impl Scene {
             return Ok(());
         }
         let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
-        desc.extend(sashiko::forest::Canopy::descriptions().repeat(2));
+        desc.extend(sashiko::vegetation::forest::Canopy::descriptions().repeat(2));
         desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
         desc.extend(self.imported.iter().flatten().copied());
         desc.extend(images.repeat(2));
@@ -297,7 +297,7 @@ impl Scene {
             Vec3::ZERO
         };
         if matches!(e.mode, Mode::Tree | Mode::Bare | Mode::Normals) {
-            let view = sashiko::forest::View::new(
+            let view = sashiko::vegetation::forest::View::new(
                 camera.camera.eye().into(),
                 e.orbit.axes().0,
                 camera.extent[1],

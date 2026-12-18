@@ -2,7 +2,7 @@
 //! by equipment. Tree captures need only the base colour and coverage.
 use super::{Result, Source, TexturePolicy};
 use sashiko_asset::MeshBlob;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Mesh, Vertex,
     cook::{Surface, TreeSource, cook_tree},
 };

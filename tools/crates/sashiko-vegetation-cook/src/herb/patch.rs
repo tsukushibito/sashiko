@@ -7,15 +7,7 @@ use super::{
 use crate::{Mesh, mix, unit};
 use std::sync::Arc;
 
-const TUFTS: usize = 7;
-const GROUPS: usize = 6;
-pub(super) const GRASSES: usize = GROUPS * TUFTS;
-pub(super) const LIMITS: [usize; 4] = [
-    TUFTS * GROUPS * HerbKind::Grass.budgets()[0],
-    TUFTS * GROUPS * 4,
-    GROUPS * 4,
-    0,
-];
+use sashiko_vegetation::herb::{GROUPS, TUFTS};
 
 pub(super) fn build(plant: &HerbSkeleton) -> Result<HerbAsset, Error> {
     let clump = mesh::single(plant)?;

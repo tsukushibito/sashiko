@@ -1,4 +1,6 @@
 use super::Design;
+use super::{Habitat, Preset};
+use crate::Recipe;
 use crate::{Error, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
@@ -170,25 +172,6 @@ impl SpeciesPreset {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Habitat {
-    Open,
-    Edge,
-    Forest,
-}
-
-impl Habitat {
-    pub const ALL: [Self; 3] = [Self::Open, Self::Edge, Self::Forest];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Edge => "edge",
-            Self::Forest => "forest",
-        }
-    }
-}
-
 /// A fixed spherical obstruction in metres (e.g. a boulder or garden wall).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -274,31 +257,9 @@ impl GrowthConfig {
     }
 }
 
-/// Built-in starting points for an editable design. This order is also
-/// part of the cooked catalog. A custom design need not match a preset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Preset {
-    Sugi,
-    Keyaki,
-    Akamatsu,
-}
-
-impl Preset {
-    pub const ALL: [Self; 3] = [Self::Sugi, Self::Keyaki, Self::Akamatsu];
-
-    pub fn find(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.name() == name)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Sugi => "sugi",
-            Self::Keyaki => "keyaki",
-            Self::Akamatsu => "akamatsu",
-        }
-    }
-
-    pub fn design(self) -> Result<Design, Error> {
+impl Recipe for Preset {
+    type Design = Design;
+    fn design(self) -> Result<Design, Error> {
         let source = match self {
             Self::Sugi => include_str!("../../presets/sugi.json"),
             Self::Keyaki => include_str!("../../presets/keyaki.json"),

@@ -10,21 +10,18 @@ mod draw;
 mod register;
 mod stream;
 
+pub use crate::model::{Canopy, CookedTree, Part, Surface, ViewLayout};
 pub use atlas::Atlas;
 pub use draw::{Detail, Draw, Level, Model, Placement, Visibility};
 pub use register::{Cards, Registered, decode_tree};
 pub use sashiko_asset::forest::{Archive, Domain, Instance, Prototype};
-pub use sashiko_vegetation::cook::{
-    Canopy, CookedTree, Part, Surface, TreeSource, ViewLayout, cook_tree,
-};
 
-use crate::{
-    math::Vec3,
-    streaming::capacity::Capacity,
-    streaming::{StreamCost, StreamMemory, StreamPool, StreamReservation},
-};
+use crate::Vec3;
 use sashiko_asset::forest::{Node, STRIDE};
 use sashiko_renderer::model::ScreenLod;
+use sashiko_streaming::{
+    StreamCost, StreamMemory, StreamPool, StreamReservation, capacity::Capacity,
+};
 use std::{collections::BinaryHeap, io};
 use stream::Worker;
 

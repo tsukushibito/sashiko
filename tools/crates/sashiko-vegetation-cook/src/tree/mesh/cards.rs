@@ -1,6 +1,6 @@
 //! A shoot is a spray of leaves and its stem, not an individual blade.
 //! Keep the masked footprint in UV space when trimming transparent corners.
-use super::{Canopy, STEM_V, Sweep, wind};
+use super::{Canopy, STEM_V, Sweep, TreeMesh, wind};
 use crate::{
     Error, Mesh, Vec3, Vertex,
     geometry::{radial, tangent_frame},

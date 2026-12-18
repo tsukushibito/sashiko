@@ -1,16 +1,14 @@
-//! Deterministic herbaceous plants. All geometry is in metres, Y up.
-//! A design grows once. The same organs drive the mesh, atlas and shadow.
-mod growth;
-mod mesh;
-mod parameter;
-mod patch;
-
-pub use growth::{HerbSkeleton, grow};
-pub use mesh::{HerbAsset, Projection, build_asset};
-pub use parameter::Parameter;
-
-use crate::{Error, Vec3};
+//! Ground cover identities, geometry budgets and atlas coordinates.
 use serde::{Deserialize, Serialize};
+pub const TUFTS: usize = 7;
+pub const GROUPS: usize = 6;
+const GRASSES: usize = GROUPS * TUFTS;
+const LIMITS: [usize; 4] = [
+    TUFTS * GROUPS * HerbKind::Grass.budgets()[0],
+    TUFTS * GROUPS * 4,
+    GROUPS * 4,
+    0,
+];
 
 /// Bump when the same recipe produces a different asset.
 pub const GENERATOR_VERSION: u32 = 3;
@@ -45,7 +43,7 @@ impl HerbKind {
     /// Number of individual plants in the clustered preview.
     pub const fn clumps(self) -> usize {
         match self {
-            Self::Grass => patch::GRASSES,
+            Self::Grass => GRASSES,
             Self::Fern => 3,
             Self::Sasa => 5,
             _ => 3,
@@ -82,7 +80,7 @@ impl HerbKind {
             Self::BlueFlower => 6,
         }
     }
-    const fn petals(self) -> [f32; 2] {
+    pub const fn petals(self) -> [f32; 2] {
         match self {
             Self::BlueFlower => [3., 6.],
             Self::YellowFlower => [6., 18.],
@@ -92,61 +90,10 @@ impl HerbKind {
     /// Geometry ceilings for several plants sharing one instance.
     pub fn patch_budgets(self) -> [usize; 4] {
         if self == Self::Grass {
-            patch::LIMITS
+            LIMITS
         } else {
             self.budgets().map(|n| n * self.clumps())
         }
-    }
-    pub fn design(self) -> Result<HerbDesign, Error> {
-        let source = match self {
-            Self::Grass => include_str!("../presets/grass.json"),
-            Self::Fern => include_str!("../presets/fern.json"),
-            Self::Sasa => include_str!("../presets/sasa.json"),
-            Self::YellowFlower => include_str!("../presets/yellow-flower.json"),
-            Self::BlueFlower => include_str!("../presets/blue-flower.json"),
-        };
-        let d: HerbDesign =
-            serde_json::from_str(source).map_err(|_| Error::Invalid("bundled herb preset"))?;
-        if d.herb != self {
-            return Err(Error::Invalid("bundled herb kind"));
-        }
-        Ok(d)
-    }
-}
-
-/// One editable recipe. Shape controls are expressed in metres or unit ratios.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HerbDesign {
-    pub herb: HerbKind,
-    pub seed: u64,
-    /// Grow several clumps in one instanced prototype.
-    #[serde(default)]
-    pub patch: bool,
-    pub height: f32,
-    pub spread: f32,
-    pub width: f32,
-    pub shoots: u8,
-    pub petals: u8,
-    pub arch: f32,
-    pub maturity: f32,
-    pub senescence: f32,
-    pub bloom: f32,
-    pub twist: f32,
-}
-impl HerbDesign {
-    pub fn preset(name: &str) -> Result<Self, Error> {
-        HerbKind::ALL
-            .into_iter()
-            .find(|k| k.name() == name)
-            .ok_or(Error::UnknownPreset)?
-            .design()
-    }
-    pub fn validate(&self) -> Result<(), Error> {
-        for p in Parameter::ALL {
-            p.check(self.herb, p.read(self))?;
-        }
-        Ok(())
     }
 }
 

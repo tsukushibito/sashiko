@@ -3,7 +3,7 @@ mod crossings;
 mod sheet;
 
 use crate::{Result, texture::Maps};
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Vec3,
     tree::{Bud, Design, Simulation, build_asset, grow},
 };

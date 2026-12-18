@@ -1,4 +1,5 @@
-use sashiko_vegetation::{Error, Vec3, cooked, tree::*};
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{Error, Vec3, cooked, tree::*};
 
 fn design(index: usize) -> Design {
     Preset::ALL[index].design().unwrap()

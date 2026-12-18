@@ -3,7 +3,8 @@ use crate::{
     raster::Panel,
     texture::{self, herb::HerbMaps},
 };
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{
     Vec3,
     cooked::{self, herb as catalog},
     herb::{self, HerbAsset, HerbDesign, HerbKind, build_asset, grow},
@@ -101,7 +102,9 @@ impl Valley {
             for (variant, seed) in cooked::SEEDS.into_iter().enumerate() {
                 d.seed = seed;
                 let asset = build_asset(&grow(&d)?)?;
-                prototypes.push(catalog::Entry::new(&asset, variant)?);
+                prototypes.push(sashiko_vegetation_cook::herb::catalog_entry(
+                    &asset, variant,
+                )?);
                 models.push(asset);
             }
         }

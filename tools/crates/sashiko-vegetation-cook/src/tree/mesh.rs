@@ -45,7 +45,7 @@ pub struct TreeAsset {
 pub const STEM_V: f32 = 0.95;
 
 /// Combined wood and foliage triangle limits for near, middle and far meshes.
-pub const TRIANGLE_BUDGETS: [usize; 3] = [10_000, 4_800, 1_600];
+pub use sashiko_vegetation::tree::TRIANGLE_BUDGETS;
 
 impl Level {
     pub fn triangles(&self) -> usize {
@@ -454,7 +454,11 @@ impl Sweep<'_> {
     }
 }
 
-impl Mesh {
+trait TreeMesh {
+    fn check_space(&self, count: usize) -> Result<(), Error>;
+    fn triangle(&mut self, a: u32, b: u32, c: u32) -> Result<(), Error>;
+}
+impl TreeMesh for Mesh {
     fn check_space(&self, count: usize) -> Result<(), Error> {
         if self.vertices.len() + count > 1_000_000 {
             Err(Error::Capacity("vertices"))

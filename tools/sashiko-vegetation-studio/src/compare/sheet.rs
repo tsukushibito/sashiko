@@ -4,7 +4,7 @@ use crate::{
     raster::Panel,
     texture::{Maps, save_png},
 };
-use sashiko_vegetation::{Vec3, tree::Level};
+use sashiko_vegetation_cook::{Vec3, tree::Level};
 use std::path::Path;
 
 const SIDE: usize = 512;

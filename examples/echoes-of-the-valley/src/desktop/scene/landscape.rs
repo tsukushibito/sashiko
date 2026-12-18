@@ -237,7 +237,7 @@ impl TreeSet {
         let count = self.ids().count();
         (count + 1) * (TRIANGLE_BUDGETS.len() * catalog::PARTS.len() + 1)
             + count
-            + sashiko::forest::Cards::MESHES
+            + sashiko::vegetation::forest::Cards::MESHES
     }
 
     fn species(&self) -> impl Iterator<Item = Preset> {
@@ -543,7 +543,7 @@ mod tests {
         let empty = TreeSet::new(std::iter::empty());
         // Six near parts and a relief per model plus the procedural
         // shadow. The engine shares both card layouts across all models.
-        let shared = sashiko::forest::Cards::MESHES;
+        let shared = sashiko::vegetation::forest::Cards::MESHES;
         assert_eq!(empty.mesh_count(), 2 * 7 + 1 + shared);
         assert_eq!(empty.textures().count(), 5);
         let edge = PrototypeId::new(Preset::Keyaki, Habitat::Edge, 1);

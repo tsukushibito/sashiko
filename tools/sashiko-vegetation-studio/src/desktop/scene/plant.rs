@@ -3,12 +3,12 @@
 use super::super::geometry;
 use super::{ManagedImage, Materials, Meshes, RenderObject, Result, WindowRenderer, upload};
 use crate::studio::Preview;
-use sashiko::forest::{
+use sashiko::vegetation::forest::{
     Canopy, Cards, Detail, History, Instance, Model, Prototype, View, ViewLayout,
 };
 use sashiko_renderer::material::{MaterialHandle, PbrMaterial};
-use sashiko_vegetation::Vec3;
-use sashiko_vegetation::{cooked, tree::TRIANGLE_BUDGETS};
+use sashiko_vegetation_cook::Vec3;
+use sashiko_vegetation_cook::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -16,7 +16,7 @@ pub(super) struct Plant {
     loaded: Option<Arc<Preview>>,
     cards: Option<Cards>,
     tree: Option<(Model, Prototype)>,
-    placement: Option<sashiko::forest::Placement>,
+    placement: Option<sashiko::vegetation::forest::Placement>,
     history: History,
     atlas: Vec<ManagedImage>,
     images: Vec<ManagedImage>,
@@ -233,7 +233,9 @@ impl Plant {
                 ..Instance::default()
             };
             if self.placement.as_ref().is_none_or(|p| p.instance != tree) {
-                self.placement = Some(sashiko::forest::Placement::new(tree, *prototype)?);
+                self.placement = Some(sashiko::vegetation::forest::Placement::new(
+                    tree, *prototype,
+                )?);
             }
             self.history
                 .single(self.placement.as_ref().unwrap(), view, level, |d| {

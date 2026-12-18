@@ -320,7 +320,7 @@ mod tests {
         let output = tmp.0.join("comparison.tree");
         gltf::tree::run(&source, &output)?;
         let bytes = fs::read(&output)?;
-        let tree = sashiko_vegetation::cook::CookedTree::decode(&bytes)?;
+        let tree = sashiko_vegetation::model::CookedTree::decode(&bytes)?;
         assert_eq!(tree.parts[0].levels[0].indices.len(), 6);
         assert!(tree.parts[0].surface.rgba.len() > 4);
         assert_eq!(tree.parts[0].surface.cutoff, Some(0.5));

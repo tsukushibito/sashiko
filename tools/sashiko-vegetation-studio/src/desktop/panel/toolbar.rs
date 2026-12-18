@@ -176,7 +176,7 @@ impl Panel {
                 MUTED,
                 true,
             )?;
-            for (i, (n, label)) in sashiko_vegetation::tree::LeafNormals::ALL
+            for (i, (n, label)) in sashiko_vegetation_cook::tree::LeafNormals::ALL
                 .into_iter()
                 .zip(["面", "枝", "樹冠", "混合"])
                 .enumerate()

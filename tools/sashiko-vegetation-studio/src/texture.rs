@@ -7,7 +7,7 @@ mod leaf;
 mod relief;
 use crate::Result;
 use sashiko_asset::mip::{self, Filter};
-use sashiko_vegetation::cooked::TreeMap;
+use sashiko_vegetation_cook::cooked::TreeMap;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -16,7 +16,7 @@ use std::{
 };
 
 /// Single cutoff for exported materials, preview, software sheets and mip coverage.
-pub use sashiko_vegetation::cooked::ALPHA_CUTOFF as TWIG_CUTOFF;
+pub use sashiko_vegetation_cook::cooked::ALPHA_CUTOFF as TWIG_CUTOFF;
 pub const TWIG_ALPHA: u8 = (TWIG_CUTOFF * 255.).ceil() as u8;
 
 pub struct Maps {
@@ -167,7 +167,7 @@ impl Maps {
     /// Projected opaque fraction of each trimmed card in the cooked atlas.
     pub fn shadow_coverage(&self) -> [f32; 4] {
         let cell = self.twigs.side / 2;
-        let height = (cell as f32 * sashiko_vegetation::tree::STEM_V).round() as usize;
+        let height = (cell as f32 * sashiko_vegetation_cook::tree::STEM_V).round() as usize;
         std::array::from_fn(|i| {
             let start = i % 2 * cell + i / 2 * cell * self.twigs.side;
             let count = (0..height)
@@ -201,8 +201,8 @@ impl Maps {
         })
     }
 
-    pub fn surfaces(&self) -> [sashiko_vegetation::cook::Surface; 2] {
-        let surface = |image: &Image, cutoff| sashiko_vegetation::cook::Surface {
+    pub fn surfaces(&self) -> [sashiko_vegetation_cook::cook::Surface; 2] {
+        let surface = |image: &Image, cutoff| sashiko_vegetation_cook::cook::Surface {
             extent: [image.side as u32; 2],
             rgba: image.pixels.as_flattened().into(),
             factor: [1.; 4],

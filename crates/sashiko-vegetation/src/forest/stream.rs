@@ -2,9 +2,9 @@
 //! There can be only one request for a given immutable page. Cancellation
 //! returns its credit after the worker has returned the slot.
 use super::{Archive, Forest, History, Page, STRIDE};
-use crate::{
-    streaming::capacity::{Importance, Outcome},
-    streaming::{StreamBudget, StreamCost},
+use sashiko_streaming::{
+    StreamBudget, StreamCost,
+    capacity::{Importance, Outcome},
 };
 use std::{
     io,

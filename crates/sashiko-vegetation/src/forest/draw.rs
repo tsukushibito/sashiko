@@ -1,10 +1,10 @@
 use super::{Canopy, Forest, History, Instance, Prototype, STEPS, Vec3, View};
+use crate::model::VIEW_COUNT;
 use sashiko_renderer::{
     model::LodSelection,
     pbr::{AtlasTile, Transform},
     scene::{IndirectShadowSource, MotionId, RenderObject},
 };
-use sashiko_vegetation::cook::VIEW_COUNT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Level {

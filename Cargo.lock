@@ -2364,6 +2364,7 @@ dependencies = [
  "sashiko-material",
  "sashiko-renderer",
  "sashiko-vegetation",
+ "sashiko-vegetation-cook",
  "serde",
  "serde_json",
  "sha2",
@@ -2692,8 +2693,21 @@ dependencies = [
 name = "sashiko-vegetation"
 version = "0.1.0"
 dependencies = [
+ "sashiko-asset",
+ "sashiko-heap",
  "sashiko-math",
  "sashiko-renderer",
+ "sashiko-streaming",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sashiko-vegetation-cook"
+version = "0.1.0"
+dependencies = [
+ "sashiko-asset",
+ "sashiko-vegetation",
  "serde",
  "serde_json",
 ]
@@ -2711,6 +2725,7 @@ dependencies = [
  "sashiko-ui",
  "sashiko-ui-renderer",
  "sashiko-vegetation",
+ "sashiko-vegetation-cook",
  "serde",
  "serde_json",
  "sha2",

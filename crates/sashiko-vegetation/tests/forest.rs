@@ -1,8 +1,9 @@
-#![cfg(feature = "forest")]
+#![cfg(feature = "renderer")]
 //! One process-wide allocation counter. Exercise both sides of the bounded
 //! worker handoff, including eviction, after the worker's first wakeup.
-use sashiko::{asset::Digest, forest::*, math::Vec3};
+use sashiko_asset::Digest;
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
+use sashiko_vegetation::{Vec3, forest::*};
 
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);

@@ -1,4 +1,5 @@
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::Recipe;
+use sashiko_vegetation_cook::{
     cooked::{self, herb as catalog},
     herb::{self, HerbDesign, HerbKind, build_asset, grow},
 };
@@ -58,7 +59,10 @@ fn invalid_plants_do_not_enter_growth() {
 
 #[test]
 fn valley_contract_covers_each_kind_and_variant() {
-    let mut spec: serde_json::Value = serde_json::from_str(include_str!("../herbs.json")).unwrap();
+    let mut spec: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../crates/sashiko-vegetation/herbs.json"
+    ))
+    .unwrap();
     let radius = spec.as_object_mut().unwrap().remove("radius_m").unwrap();
     assert_eq!(
         serde_json::from_value::<[f32; 2]>(radius).unwrap(),
@@ -83,7 +87,7 @@ fn valley_contract_covers_each_kind_and_variant() {
         for (variant, seed) in cooked::SEEDS.into_iter().enumerate() {
             d.seed = seed;
             let asset = build_asset(&grow(&d).unwrap()).unwrap();
-            let entry = catalog::Entry::new(&asset, variant).unwrap();
+            let entry = sashiko_vegetation_cook::herb::catalog_entry(&asset, variant).unwrap();
             for (m, limit) in asset.lods.iter().zip(catalog::limits(kind)) {
                 assert!(m.indices.len() <= limit * 3);
                 assert!(

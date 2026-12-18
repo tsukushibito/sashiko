@@ -4,6 +4,7 @@ use super::{
     Archive, Budget, Canopy, CookedTree, Draw, Forest, Model, Prototype, View, ViewLayout,
     Visibility,
 };
+use crate::{Mesh, model::VIEW_COUNT};
 use sashiko_renderer::{
     PipelineResult as Result,
     core::graph::ImageDesc,
@@ -11,7 +12,6 @@ use sashiko_renderer::{
     mesh::{MeshHandle, Meshes},
     scene::RenderObject,
 };
-use sashiko_vegetation::{Mesh, cook::VIEW_COUNT};
 
 /// Decode a standalone `.tree` and derive the same identity for both
 /// [super::Domain::cook] and [Registered::new] from its complete contents.

@@ -1,7 +1,7 @@
 //! Adapt the scan's existing position/normal/UV streams and chart-preserving
 //! levels. The original glTF also references maps the game does not ship.
 use crate::Result;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Mesh, Vec3, Vertex,
     cook::{Part, Surface, TreeSource, cook_tree},
 };

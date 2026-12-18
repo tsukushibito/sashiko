@@ -3,7 +3,7 @@
 use super::{Result, editor::Mode};
 use crate::studio::Preview;
 use sashiko_renderer::{material::graph as ir, mesh::MeshData, pbr::PbrVertex};
-use sashiko_vegetation::{Mesh, Vec3};
+use sashiko_vegetation_cook::{Mesh, Vec3};
 
 pub const EXPOSURE: [(&str, u32); 4] = [
     ("0–25", 0x5660aa),

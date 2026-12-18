@@ -4,8 +4,8 @@ use super::{Digest, Layout};
 use crate::valley::{Prop, cell, trees};
 use sashiko::asset::forest::{Archive, Cook, Domain, Instance, Prototype};
 use sashiko_vegetation::{
-    cook::Canopy,
     cooked::tree::{self as catalog, PrototypeId},
+    model::Canopy,
 };
 use std::{
     fs, io,

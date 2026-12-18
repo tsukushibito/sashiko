@@ -1,44 +1,17 @@
 //! Editable Japanese cedar recipes for a temperate stand. These start from
 //! the same sugi design as an isolated tree. They change growth, not the
 //! positions of vertices on a finished model.
-use super::{Curve, Design, Habitat, Preset, Segment, StemForm};
+use super::{Curve, Design, Preset, Segment, StemForm};
 use crate::Error;
 
-/// The clearing is an exposed tree. Margin, closed canopy and crowded
-/// stand follow progressively shorter live crowns. See the stand data in
-/// docs/design/open-world-action.md for the calibration and its limits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SugiStand {
-    Clearing,
-    Margin,
-    Closed,
-    Dense,
-}
-
-impl SugiStand {
-    pub const ALL: [Self; 4] = [Self::Clearing, Self::Margin, Self::Closed, Self::Dense];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Clearing => "sugi-clearing",
-            Self::Margin => "sugi-margin",
-            Self::Closed => "sugi-closed",
-            Self::Dense => "sugi-dense",
-        }
-    }
-
-    pub fn habitat(self) -> Habitat {
-        match self {
-            Self::Clearing => Habitat::Open,
-            Self::Margin => Habitat::Edge,
-            Self::Closed | Self::Dense => Habitat::Forest,
-        }
-    }
-
+use super::SugiStand;
+use crate::Recipe;
+impl Recipe for SugiStand {
+    type Design = Design;
     /// Simulation years are growth steps, not empirical stand ages. The
     /// first retained whorl is set in years because the extension curve is
     /// non-linear. Pipe thickness compensates for fewer surviving shoots.
-    pub fn design(self) -> Result<Design, Error> {
+    fn design(self) -> Result<Design, Error> {
         let mut d = Preset::Sugi.design()?;
         let (spacing, first, lateral, pipe, span, angle) = match self {
             Self::Clearing => (7., 8, 0.40, 0.0042, 0.72, 81.),

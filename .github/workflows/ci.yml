@@ -548,7 +548,7 @@ jobs:
         run: cargo test --locked -p sashiko-renderer-core --example windowed --no-default-features --features vulkan,d3d12,presentation
       - name: Check native World Review and vegetation studio input, composition and GPU test targets
         if: runner.os == 'Windows' && matrix.backend == 'vulkan,d3d12,presentation'
-        run: cargo clippy --locked --no-default-features --all-targets -p echoes-of-the-valley -p sashiko-world-review-core -p sashiko-authoring -p sashiko-world-cook -p sashiko-world-review-tools -p sashiko-ui-renderer -p sashiko-vegetation-studio -p sashiko-vegetation --features echoes-of-the-valley/review,echoes-of-the-valley/qa,sashiko-vegetation-studio/capture -- -D warnings
+        run: cargo clippy --locked --no-default-features --all-targets -p echoes-of-the-valley -p sashiko-world-review-core -p sashiko-authoring -p sashiko-world-cook -p sashiko-world-review-tools -p sashiko-ui-renderer -p sashiko-vegetation-studio -p sashiko-vegetation -p sashiko-vegetation-cook --features echoes-of-the-valley/review,echoes-of-the-valley/qa,sashiko-vegetation-studio/capture -- -D warnings
       - name: Exercise the CPU Graph composition examples
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         shell: pwsh

@@ -1,6 +1,6 @@
 //! Shared document boundary for the CLI and the interactive editor.
 use crate::Result;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Error,
     herb::{HerbDesign, Parameter},
     tree::{Design, Habitat, LeafNormals},

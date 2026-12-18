@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_tree_remains_represented_across_the_old_cutoff_and_into_the_distance() {
-        use sashiko::forest::View;
+        use sashiko::vegetation::forest::View;
         let view = View::new(Vec3::ZERO, Vec3::Z, 1080, 58_f32.to_radians());
         let mut history = Default::default();
         for distance in [144., 145., 146., 200., 500., 1000.] {

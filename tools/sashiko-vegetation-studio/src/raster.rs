@@ -1,5 +1,5 @@
 use crate::texture::Image;
-use sashiko_vegetation::{Vec3, Vertex};
+use sashiko_vegetation_cook::{Vec3, Vertex};
 
 pub(crate) struct Panel<'a> {
     pub pixels: &'a mut [[u8; 4]],

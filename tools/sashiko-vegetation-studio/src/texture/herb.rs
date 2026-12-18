@@ -1,7 +1,7 @@
 //! Authored in organ coordinates. No external photography enters the atlas.
 use super::{Filter, Image, Result, leaf};
 use crate::raster::Panel;
-use sashiko_vegetation::{
+use sashiko_vegetation_cook::{
     Vec3,
     cooked::TreeMap,
     herb::{HerbAsset, HerbKind, Tile},
@@ -333,7 +333,8 @@ fn fern(tile: Tile, x: f32, t: f32, grain: f32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_vegetation::herb::{build_asset, grow};
+    use sashiko_vegetation_cook::Recipe;
+    use sashiko_vegetation_cook::herb::{build_asset, grow};
 
     #[test]
     fn middle_distance_keeps_the_edited_petals_of_each_flower() {
