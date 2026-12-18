@@ -47,7 +47,7 @@ pub fn run(mode: &str, n: usize) -> Result<(), Box<dyn Error>> {
         }
         #[cfg(feature = "live-inspector")]
         "--measure-observed" => {
-            let mut session = sashiko::inspect::Session::new(Game::new());
+            let mut session = sashiko_inspector_core::Session::new(Game::new());
             session.watch("bench", "unlock_denied")?;
             sample(n, session.journal_bytes(), || {
                 session.step().expect("door update is infallible");

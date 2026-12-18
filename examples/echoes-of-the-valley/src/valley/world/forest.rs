@@ -142,13 +142,13 @@ pub(crate) fn object(t: Instance) -> String {
 }
 
 #[cfg(feature = "visual-qa")]
-pub(crate) fn sources(folder: &Path, layout: &Layout, out: &Path) -> sashiko_qa::Result<()> {
+pub(crate) fn sources(folder: &Path, layout: &Layout, out: &Path) -> sashiko_qa_core::Result<()> {
     let revision = layout
         .landscape
         .as_ref()
         .map_or_else(|| Digest::of(&[]), |s| s.revision);
     let mut archive = open(folder, layout, revision)?;
-    let mut groups = sashiko_qa::Groups::new();
+    let mut groups = sashiko_qa_core::Groups::new();
     archive.visit_stands(domain(), |stand, leaves| {
         let placements=leaves.iter().map(|&t|serde_json::json!({
             "object":object(t),"prototype":t.prototype,"root":t.root,"scale":t.scale,"yaw":t.yaw
@@ -161,7 +161,7 @@ pub(crate) fn sources(folder: &Path, layout: &Layout, out: &Path) -> sashiko_qa:
         }
         Ok(())
     })?;
-    sashiko_qa::write_json(&out.join("groups.json"), &groups)?;
+    sashiko_qa_core::write_json(&out.join("groups.json"), &groups)?;
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 //! One session, sampled at project-selected checkpoints. Retain previews only.
 use super::{Config, Game, Host, launch_error, output};
-use sashiko_qa::{Request, Result, Scenario, samples, write_json};
+use sashiko_qa_core::{Request, Result, Scenario, samples, write_json};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};

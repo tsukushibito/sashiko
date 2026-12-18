@@ -684,8 +684,9 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-heap",
+ "sashiko-inspector-core",
  "sashiko-lighting",
- "sashiko-qa",
+ "sashiko-qa-core",
  "sashiko-renderer",
  "sashiko-vegetation",
  "sashiko-world-review-core",
@@ -850,7 +851,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "sashiko",
- "sashiko-qa",
+ "sashiko-inspector-core",
+ "sashiko-qa-core",
  "sashiko-renderer",
  "serde_json",
  "toml",
@@ -1087,6 +1089,7 @@ version = "0.1.0"
 dependencies = [
  "sashiko",
  "sashiko-heap",
+ "sashiko-inspector-core",
  "serde",
 ]
 
@@ -2387,6 +2390,7 @@ version = "0.1.0"
 dependencies = [
  "sashiko-audio",
  "sashiko-inspect",
+ "sashiko-inspector-core",
  "sashiko-math",
  "serde_json",
  "wasm-bindgen",
@@ -2439,8 +2443,18 @@ dependencies = [
 name = "sashiko-inspect"
 version = "0.1.0"
 dependencies = [
+ "sashiko-input",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sashiko-inspector-core"
+version = "0.1.0"
+dependencies = [
  "base64",
  "sashiko-input",
+ "sashiko-inspect",
  "serde",
  "serde_json",
 ]
@@ -2532,27 +2546,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "sashiko-qa"
+name = "sashiko-qa-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "sashiko-qa-core",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sashiko-qa-core"
 version = "0.1.0"
 dependencies = [
  "half",
  "png",
  "sashiko-inspect",
+ "sashiko-inspector-core",
  "serde",
  "serde_json",
  "sha2",
-]
-
-[[package]]
-name = "sashiko-qa-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "sashiko-qa",
- "serde",
- "serde_json",
- "toml",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

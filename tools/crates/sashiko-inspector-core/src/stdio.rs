@@ -1,6 +1,7 @@
+use crate::Session;
 use crate::protocol::{Request, answer};
 use crate::session::Delivery;
-use crate::{Session, World};
+use sashiko_inspect::World;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};

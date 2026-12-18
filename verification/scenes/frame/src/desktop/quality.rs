@@ -2,10 +2,9 @@ use super::{
     CapturePlane, Controls, Result, RuntimeConfig, Scene, Stage, WAIT, WindowHost, WindowRenderer,
 };
 use crate::scene::ROUTES;
-use sashiko::inspect::{
-    Journal, Object, ObjectId, QualityPort, Schema, Session, StdioPort, Value, World,
-};
-use sashiko_qa::{Controller, HostCapabilities, Info, Part, Plane};
+use sashiko::inspect::{Journal, Object, ObjectId, QualityPort, Schema, Value, World};
+use sashiko_inspector_core::{Session, StdioPort};
+use sashiko_qa_core::{Controller, HostCapabilities, Info, Part, Plane};
 use sashiko_renderer::{WindowCapture, core::PresentOutcome};
 use serde_json::json;
 use std::{
@@ -30,7 +29,7 @@ impl World for Playback {
     fn read(&self, _: ObjectId, _: &str) -> Option<Value<'_>> {
         None
     }
-    fn step(&mut self, _: &mut Journal<()>) -> std::result::Result<(), &'static str> {
+    fn step(&mut self, _: &mut dyn Journal<()>) -> std::result::Result<(), &'static str> {
         self.0.begin().map_err(|_| "QA_STEP")?;
         Ok(())
     }
@@ -163,7 +162,7 @@ fn drive(
 }
 
 pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<()> {
-    let mut run = sashiko_qa::run_spec(root).map_err(|e| e.to_string())?;
+    let mut run = sashiko_qa_core::run_spec(root).map_err(|e| e.to_string())?;
     if run.scenario.game != "frame-scene"
         || run.api != backend.shader_format().asset_directory()
         || run.technique.is_some()
@@ -185,7 +184,8 @@ pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<
     };
     run.machine["validation"] = json!(cfg!(feature = "development-validation"));
     run.machine["settings"] = json!({"tick_hz":60, "shadow_size":64});
-    sashiko_qa::write_json(&root.join("device.json"), &run.machine).map_err(|e| e.to_string())?;
+    sashiko_qa_core::write_json(&root.join("device.json"), &run.machine)
+        .map_err(|e| e.to_string())?;
     let ctrl = Controller::new(
         root,
         run,

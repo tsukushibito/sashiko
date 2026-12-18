@@ -155,7 +155,7 @@ impl Profile {
 
 struct Session {
     #[cfg(feature = "visual-qa")]
-    quality: Option<sashiko_qa::Controller>,
+    quality: Option<sashiko_qa_core::Controller>,
     native: Arc<NativeWindow>,
     renderer: WindowRenderer,
     budget: Option<resolution::Budget>,

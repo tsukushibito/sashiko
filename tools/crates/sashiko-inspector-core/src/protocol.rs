@@ -36,7 +36,7 @@ pub(crate) enum Operation {
     #[serde(rename = "media.clear")]
     MediaClear,
     Pick {
-        pointer: crate::picking::Pointer,
+        pointer: sashiko_inspect::picking::Pointer,
     },
     Selected,
     Capture {
@@ -92,7 +92,7 @@ pub(crate) enum Operation {
     },
     Resume,
     #[serde(untagged)]
-    Input(crate::input::Command),
+    Input(sashiko_inspect::input::Command),
 }
 
 fn one() -> u32 {
@@ -133,5 +133,21 @@ pub(crate) fn answer(id: Value, result: Result<Value>) -> Value {
 pub(crate) struct Record<F> {
     pub sequence: u64,
     pub tick: u64,
-    pub event: crate::Event<F>,
+    pub event: sashiko_inspect::Event<F>,
 }
+
+pub(crate) const OPERATIONS: &[&str] = &[
+    "input.devices",
+    "input.bindings",
+    "input.key",
+    "input.mouse",
+    "input.cursor",
+    "input.motion",
+    "input.wheel",
+    "input.gamepad",
+    "input.action",
+    "input.reset",
+    "input.record",
+    "input.stop",
+    "input.replay",
+];

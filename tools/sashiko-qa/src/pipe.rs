@@ -1,6 +1,6 @@
 //! One local controller per host. Only small control messages cross the pipe.
 //! The game has no listener and never receives paths from an attached client.
-use sashiko_qa::{Request, Result};
+use sashiko_qa_core::{Request, Result};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},

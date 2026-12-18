@@ -3,7 +3,7 @@
 mod tests;
 
 use crate::pipe;
-use sashiko_qa::{
+use sashiko_qa_core::{
     Analyzer, Frame, Picture, Plane, Result, Summary, Verdict, read_json, run_spec, write_json,
 };
 use serde_json::{Value, json};
@@ -83,7 +83,7 @@ pub fn timeline(
     let summary = Summary::load(root)?;
     let warmup = run_spec(root)?.scenario.warmup;
     let to = to.unwrap_or(summary.checked);
-    if from == 0 || from > to || to > summary.checked || to > sashiko_qa::MAX_TICKS {
+    if from == 0 || from > to || to > summary.checked || to > sashiko_qa_core::MAX_TICKS {
         return Err("expected a range inside 1..=checked".into());
     }
     if !(1..=64).contains(&limit) {
@@ -92,7 +92,7 @@ pub fn timeline(
     let saved: std::collections::BTreeSet<_> = summary.saved.into_iter().collect();
     let missing: std::collections::BTreeSet<_> = summary.missing.into_iter().collect();
     let mut rows: Vec<(f64, Value)> = Vec::with_capacity(limit + 1);
-    let mut samples = sashiko_qa::samples(root)?;
+    let mut samples = sashiko_qa_core::samples(root)?;
     let mut next = None;
     for frame in 1..=to {
         let s = samples.next().ok_or("incomplete QA timeline")??;
@@ -147,7 +147,7 @@ pub fn issues(root: &Path, limit: usize, offset: usize) -> Result<Value> {
     )?;
     let start = offset.min(total);
     let end = start.saturating_add(limit.min(200)).min(total);
-    let mut records = sashiko_qa::issues(root)?;
+    let mut records = sashiko_qa_core::issues(root)?;
     let mut page = Vec::with_capacity(end - start);
     for i in 0..end {
         let item = records.next().ok_or("incomplete QA issue log")??;
@@ -265,7 +265,11 @@ pub fn analyze(root: &Path) -> Result<Value> {
         last = Some(frame);
     }
     if summary.saved.is_empty()
-        || pairs == 0 && run.scenario.checks.contains(&sashiko_qa::Check::Stability)
+        || pairs == 0
+            && run
+                .scenario
+                .checks
+                .contains(&sashiko_qa_core::Check::Stability)
     {
         verdict = verdict.max(Verdict::Unverified)
     }
@@ -326,8 +330,8 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
     let (a, b) = (run_spec(before)?, run_spec(after)?);
     let (sa, sb) = (checked_summary(before)?.0, checked_summary(after)?.0);
     let history_until = sa.checked.min(sb.checked);
-    let inputs = |root: &Path| -> Result<Vec<sashiko_qa::Action>> {
-        let s: sashiko_qa::Scenario = read_json(&root.join("replay.json"))?;
+    let inputs = |root: &Path| -> Result<Vec<sashiko_qa_core::Action>> {
+        let s: sashiko_qa_core::Scenario = read_json(&root.join("replay.json"))?;
         s.validate()?;
         Ok(s.actions
             .into_iter()
@@ -406,7 +410,7 @@ pub fn compare(before: &Path, after: &Path, output: Option<&Path>) -> Result<Val
         changed_placements += usize::from(placement_changed);
         changed_evidence += usize::from(!planes.is_empty() || placement_changed || state_changed);
         let mut row = json!({"frame":n,"changed_pixels":count,"max_linear_u8":max,
-            "mean_linear_u8":sum as f64/(3*sashiko_qa::pixels(x.info().display)?) as f64,
+            "mean_linear_u8":sum as f64/(3*sashiko_qa_core::pixels(x.info().display)?) as f64,
             "peak_pixel":peak,"changed_planes":planes,"differences":differences,
             "placement_table_changed":placement_changed,"changed_object_pixels":changed_object_pixels(&x, &y),
             "state_changed":state_changed});

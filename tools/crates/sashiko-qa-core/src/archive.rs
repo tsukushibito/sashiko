@@ -1,6 +1,6 @@
 //! One directory per run. Only a successfully flushed frame is indexed.
 use crate::{Frame, Info, Part, Plane, Result, Run, frame::pixels};
-use sashiko_inspect::report::Manifest;
+use sashiko_inspector_core::report::Manifest;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{

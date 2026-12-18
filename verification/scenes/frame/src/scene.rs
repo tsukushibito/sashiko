@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(qa.len(), ROUTES.len());
         assert_eq!(profile.len(), ROUTES.len());
         for &route in ROUTES {
-            let s: sashiko_qa::Scenario =
+            let s: sashiko_qa_core::Scenario =
                 toml::from_str(&read(qa[route].as_str().unwrap())).unwrap();
             s.validate().unwrap();
             assert_eq!(s.game, project["name"].as_str().unwrap());

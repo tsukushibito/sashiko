@@ -16,7 +16,6 @@ members = [
     "crates/sashiko-material",
     "crates/sashiko-math",
     "crates/sashiko-physics",
-    "crates/sashiko-qa",
     "crates/sashiko-renderer",
     "crates/sashiko-renderer-core",
     "crates/sashiko-ui",
@@ -26,6 +25,8 @@ members = [
 
     "examples/echoes-of-the-valley",
 
+    "tools/crates/sashiko-inspector-core",
+    "tools/crates/sashiko-qa-core",
     "tools/crates/sashiko-world-review-core",
 
     "tools/sashiko-asset-cook",

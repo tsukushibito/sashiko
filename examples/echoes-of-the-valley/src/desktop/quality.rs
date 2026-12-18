@@ -2,11 +2,9 @@
 //! submission has retired. A paused host pumps OS events and IPC only.
 use super::{Controls, Result, Session, VERTICAL_FOV, ViewId, WindowGame, WindowHost};
 use crate::qa::Playback;
-use sashiko::{
-    inspect::{Session as Inspector, StdioPort, World},
-    math::Vec3,
-};
-use sashiko_qa::{Controller, Frame, Info, Plane, Run};
+use sashiko::{inspect::World, math::Vec3};
+use sashiko_inspector_core::{Session as Inspector, StdioPort};
+use sashiko_qa_core::{Controller, Frame, Info, Plane, Run};
 use sashiko_renderer::core::PresentOutcome;
 use serde_json::json;
 use std::{
@@ -227,7 +225,7 @@ pub(super) struct Driver {
 }
 impl Driver {
     pub(super) fn open(base: PathBuf, vulkan: bool) -> Result<Self> {
-        let run = sashiko_qa::run_spec(&base).map_err(|e| e.to_string())?;
+        let run = sashiko_qa_core::run_spec(&base).map_err(|e| e.to_string())?;
         if run.scenario.game != "valley" || run.api != if vulkan { "vulkan" } else { "d3d12" } {
             return Err("wrong QA game or backend".into());
         }
@@ -294,7 +292,7 @@ impl Driver {
         } else {
             let path = self.base.join(format!("recapture-{:04}", self.sequence));
             std::fs::create_dir(&path)?;
-            sashiko_qa::write_json(&path.join("run.json"), &run).map_err(|e| e.to_string())?;
+            sashiko_qa_core::write_json(&path.join("run.json"), &run).map_err(|e| e.to_string())?;
             path
         };
         if game.size != run.scenario.extent {
@@ -324,12 +322,12 @@ impl Driver {
             "material_lod": self.material_lod()?.as_str(),
             "tick_hz": 60, "display_clock": "tick"
         });
-        sashiko_qa::write_json(&root.join("device.json"), &run.machine)
+        sashiko_qa_core::write_json(&root.join("device.json"), &run.machine)
             .map_err(|e| e.to_string())?;
         crate::valley::world::forest::sources(assets, game.app.game.world.layout(), &root)
             .map_err(|e| e.to_string())?;
         let end = run.scenario.end();
-        let capabilities = sashiko_qa::HostCapabilities {
+        let capabilities = sashiko_qa_core::HostCapabilities {
             routes: &["play", "weather"],
             input: true,
             camera: true,
@@ -337,7 +335,7 @@ impl Driver {
         };
         let mut ctrl = Controller::new(&root, run, capabilities).map_err(|e| e.to_string())?;
         if self.sequence != 0 {
-            sashiko_qa::write_json(&root.join("capabilities.json"), &ctrl.capabilities())
+            sashiko_qa_core::write_json(&root.join("capabilities.json"), &ctrl.capabilities())
                 .map_err(|e| e.to_string())?;
             ctrl.command(json!({"op":"step","ticks":end}))?;
         }

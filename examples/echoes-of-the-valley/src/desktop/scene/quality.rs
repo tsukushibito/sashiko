@@ -1,7 +1,7 @@
 //! Record exact draw membership as the host emits the scene, before sorting,
 //! culling and instance batching. A stand is a group, never its first tree.
 use super::{LodView, RenderObject, Result, View};
-use sashiko_qa::Part;
+use sashiko_qa_core::Part;
 use std::cell::RefCell;
 
 pub(super) type Parts = RefCell<Vec<Part>>;

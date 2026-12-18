@@ -1,17 +1,17 @@
 //! Optional, storage-independent inspection at completed simulation ticks.
 pub mod input;
-pub mod jobs;
+mod layers;
 pub mod media;
 pub mod picking;
-mod protocol;
-pub mod report;
-mod session;
-mod stdio;
 
+pub use layers::RenderLayers;
 use serde::Serialize;
 
-pub use session::{Journal, Notification, Session};
-pub use stdio::{StdioPort, serve_stdio};
+/// Receives facts at the instant a game makes a decision. Storage and
+/// subscription policy belong to the caller driving the fixed tick.
+pub trait Journal<F> {
+    fn emit(&mut self, event: Event<F>);
+}
 
 /// The game assigns IDs that are never reused within this world instance.
 pub type ObjectId = u64;
@@ -70,7 +70,7 @@ pub enum Value<'a> {
 }
 
 impl Value<'_> {
-    fn kind(&self) -> Kind {
+    pub fn kind(&self) -> Kind {
         match self {
             Self::Bool(_) => Kind::Bool,
             Self::Number(_) => Kind::Number,
@@ -118,7 +118,7 @@ pub trait World {
     fn read(&self, id: ObjectId, field: &str) -> Option<Value<'_>>;
     /// Apply exactly one complete update. The host drives presentation separately.
     /// A failed update terminates the session. Never expose partial state.
-    fn step(&mut self, events: &mut Journal<Self::Facts>) -> Result<(), &'static str>;
+    fn step(&mut self, events: &mut dyn Journal<Self::Facts>) -> Result<(), &'static str>;
 }
 
 #[derive(Clone, Copy, Serialize)]

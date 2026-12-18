@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(2)
         .is_some_and(|v| v == "--inspect-stdio")
     {
-        return Ok(sashiko_inspect::serve_stdio(
+        return Ok(sashiko_inspector_core::serve_stdio(
             inspection::Performance::new(scene),
             Duration::from_millis(16),
         )?);

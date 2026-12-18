@@ -22,8 +22,8 @@ impl Game {
 
     fn update(
         &mut self,
-        #[cfg(feature = "live-inspector")] mut journal: Option<
-            &mut sashiko::inspect::Journal<inspection::Facts>,
+        #[cfg(feature = "live-inspector")] journal: Option<
+            &mut dyn sashiko::inspect::Journal<inspection::Facts>,
         >,
     ) {
         self.tick += 1;
@@ -31,14 +31,14 @@ impl Game {
             1 | 2 => {
                 self.open = self.held_basement_key;
                 #[cfg(feature = "live-inspector")]
-                if let Some(journal) = journal.as_mut() {
+                if let Some(journal) = journal {
                     self.record_decision(journal)
                 }
                 self.held_basement_key = true;
             }
             3 => {
                 #[cfg(feature = "live-inspector")]
-                if let Some(journal) = journal.as_mut() {
+                if let Some(journal) = journal {
                     self.record_lifetime(journal, "despawn");
                 }
                 self.door = 0;
@@ -48,7 +48,7 @@ impl Game {
                 self.open = false;
                 self.held_basement_key = false;
                 #[cfg(feature = "live-inspector")]
-                if let Some(journal) = journal.as_mut() {
+                if let Some(journal) = journal {
                     self.record_lifetime(journal, "spawn");
                 }
             }
@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         [flag, n] if flag == "--ticks" => n.parse()?,
         #[cfg(feature = "live-inspector")]
         [flag] if flag == "--inspect-stdio" => {
-            return Ok(sashiko::inspect::serve_stdio(
+            return Ok(sashiko_inspector_core::serve_stdio(
                 game,
                 std::time::Duration::from_millis(16),
             )?);

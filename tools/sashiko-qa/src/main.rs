@@ -1,6 +1,6 @@
 //! One JSON reply per command. Diagnostics and child stderr never enter stdout.
 use clap::{Args, Parser, Subcommand};
-use sashiko_qa::{Request, Result};
+use sashiko_qa_core::{Request, Result};
 use serde_json::{Value, json};
 use std::{path::PathBuf, process::ExitCode};
 
@@ -357,7 +357,7 @@ fn perform(cli: Cli) -> Result<Value> {
             limit,
         } => {
             if let Some(run) = run {
-                return sashiko_qa::members(&run, &object, offset, limit);
+                return sashiko_qa_core::members(&run, &object, offset, limit);
             }
             Request::Members {
                 object,
@@ -398,7 +398,7 @@ fn perform(cli: Cli) -> Result<Value> {
             let pose = if reset {
                 None
             } else {
-                Some(sashiko_qa::Camera {
+                Some(sashiko_qa_core::Camera {
                     eye: eye.ok_or("--eye and --forward, or --reset")?,
                     forward: forward.unwrap(),
                     cut,

@@ -33,7 +33,7 @@ pub struct FrameStamp {
     pub extent: [u32; 2],
     pub stage: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layers: Option<crate::jobs::RenderLayers>,
+    pub layers: Option<sashiko_inspect::RenderLayers>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

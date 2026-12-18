@@ -53,7 +53,7 @@ impl World for Performance {
     fn read(&self, id: ObjectId, field: &str) -> Option<Value<'_>> {
         (id == 1 && field == "section").then(|| Value::Number(self.scene.section() as f64))
     }
-    fn step(&mut self, _: &mut Journal<()>) -> Result<(), &'static str> {
+    fn step(&mut self, _: &mut dyn Journal<()>) -> Result<(), &'static str> {
         if self.error.is_none()
             && let Err(err) = self.scene.update()
         {

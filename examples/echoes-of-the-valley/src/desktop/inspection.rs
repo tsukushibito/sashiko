@@ -6,7 +6,7 @@ use crate::{
     qa::{self, Host, Playback},
 };
 use sashiko::audio::{AudioRenderer, Frame, RATE};
-use sashiko::inspect::{
+use sashiko_inspector_core::{
     Session as Inspector, StdioPort,
     jobs::{Action, Capabilities, Jobs, Status},
     media::{AUDIO_RATE, MAX_SAMPLES, Media, SAMPLES_PER_TICK, Sequence},

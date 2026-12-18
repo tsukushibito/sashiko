@@ -8,11 +8,10 @@ use sashiko::{
     input::automation::VirtualInput,
     inspect::{
         Event, EventSchema, Field, Journal, Kind, Object, ObjectId, Schema, Value, World,
-        input::InputPort,
-        media::{Media, Source},
-        serve_stdio,
+        input::InputPort, media::Source,
     },
 };
+use sashiko_inspector_core::{media::Media, serve_stdio};
 use std::{
     error::Error,
     time::{Duration, Instant},
@@ -201,7 +200,7 @@ impl<H: Host> World for Playback<H> {
             _ => return None,
         })
     }
-    fn step(&mut self, journal: &mut Journal<()>) -> Result<(), &'static str> {
+    fn step(&mut self, journal: &mut dyn Journal<()>) -> Result<(), &'static str> {
         let page = self.host.menu().page;
         let rolling = self.host.game().motion.rolling();
         let sensitivity = self.host.menu().settings.sensitivity;

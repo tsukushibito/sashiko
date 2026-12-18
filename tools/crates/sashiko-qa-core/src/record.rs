@@ -2,7 +2,7 @@ use crate::{
     Analyzer, Frame, Issue, Result, Run, Sample, Verdict,
     archive::{self, Stored},
 };
-use sashiko_inspect::report::{FrameStamp, Gap, Manifest, Outcome};
+use sashiko_inspector_core::report::{FrameStamp, Gap, Manifest, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{

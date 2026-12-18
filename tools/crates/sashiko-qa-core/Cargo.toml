@@ -1,5 +1,5 @@
 [package]
-name = "sashiko-qa"
+name = "sashiko-qa-core"
 version = "0.1.0"
 description = "Fixed-tick quality checks and portable frame evidence"
 edition.workspace = true
@@ -7,7 +7,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-sashiko-inspect = { version = "0.1.0", path = "../sashiko-inspect" }
+sashiko-inspector-core = { version = "0.1.0", path = "../sashiko-inspector-core" }
+sashiko-inspect = { version = "0.1.0", path = "../../../crates/sashiko-inspect" }
 half = "2.7.1"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }

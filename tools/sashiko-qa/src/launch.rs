@@ -3,7 +3,7 @@
 use super::{Config, ScenarioArgs, pipe, report};
 #[cfg(test)]
 mod tests;
-use sashiko_qa::{
+use sashiko_qa_core::{
     Action, Request, Result, Run, Scenario, VIEWS, digest, read_json, run_spec, write_json,
 };
 use serde_json::{Value, json};
@@ -26,8 +26,8 @@ pub use quick::quick;
 
 pub fn list() -> Value {
     json!({"required":["game","route"],"defaults":Scenario::default(),"views":VIEWS,"actions":["input","camera","track"],
-        "backends":["d3d12","vulkan"],"history_reasons":sashiko_qa::TAA_FLAGS,
-        "metrics":sashiko_qa::Metrics::default(),"coordinates":"top-left scene pixel","version":1})
+        "backends":["d3d12","vulkan"],"history_reasons":sashiko_qa_core::TAA_FLAGS,
+        "metrics":sashiko_qa_core::Metrics::default(),"coordinates":"top-left scene pixel","version":1})
 }
 
 fn scenario(a: ScenarioArgs) -> Result<Scenario> {
@@ -233,7 +233,7 @@ pub fn replay(
     extent: Option<[u32; 2]>,
 ) -> Result<Value> {
     let previous = run_spec(run)?;
-    let summary = sashiko_qa::Summary::load(run)?;
+    let summary = sashiko_qa_core::Summary::load(run)?;
     let s: Scenario = read_json(&run.join("replay.json"))?;
     let mut interval = if let Some((from, frames)) = range {
         s.interval(from, frames)?

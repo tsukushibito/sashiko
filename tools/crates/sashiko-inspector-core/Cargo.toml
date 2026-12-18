@@ -1,0 +1,17 @@
+[package]
+name = "sashiko-inspector-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Live inspection sessions, NDJSON transport, recordings and capture jobs"
+
+[dependencies]
+sashiko-inspect = { version = "0.1.0", path = "../../../crates/sashiko-inspect" }
+sashiko-input = { version = "0.1.0", path = "../../../crates/sashiko-input", features = ["automation"] }
+base64 = "0.22.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

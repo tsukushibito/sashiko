@@ -1,5 +1,5 @@
 use super::*;
-use sashiko_qa::{Check, Info, Recorder, Run, Scenario};
+use sashiko_qa_core::{Check, Info, Recorder, Run, Scenario};
 
 struct Temp(PathBuf);
 impl Drop for Temp {
@@ -95,7 +95,7 @@ fn coverage_gaps_remain_visible_without_hiding_failures() -> Result<()> {
 #[test]
 fn timeline_can_rank_and_page_unsaved_ticks_without_loading_images() -> Result<()> {
     let a = fixture(|_| {})?;
-    let mut s = sashiko_qa::samples(&a.0)?.next().unwrap()?;
+    let mut s = sashiko_qa_core::samples(&a.0)?.next().unwrap()?;
     let mut lines = vec![];
     for (n, count) in [(1, 0), (2, 6), (3, 4), (4, 6)] {
         s.info.frame = n;
@@ -184,7 +184,7 @@ fn a_material_transition_can_renumber_draws_without_changing_visible_objects() -
     let draw = |token: u32, object: &str| {
         let mut identity = [0; 8];
         identity[..4].copy_from_slice(&token.to_le_bytes());
-        let part = sashiko_qa::Part {
+        let part = sashiko_qa_core::Part {
             token,
             object: object.into(),
             source: "rock".into(),

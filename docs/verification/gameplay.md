@@ -114,6 +114,13 @@ Windows の Vulkan・D3D12 で同じ `gui-hud-terminal` を実行した。固定
 
 ## ライブインスペクタ
 
+観測 API と検査セッションを分離した後、Windows x64 の開発ビルドで `inspector-door` の
+通常版と `live-inspector,memory-profiling` 版を `--ticks 69` で照合した。
+両方とも扉の ID は 70、閉鎖、地下室の鍵を保持する状態で一致した。
+同じ検査版で `--measure-observed 100000` を実行し、準備後の 10 万 tick で
+割り当て・再割り当て・解放はそれぞれ 0 回、イベント履歴は 5,632 バイトだった。
+計測には外部との通信を含めていない。
+
 Windows の実機で `cargo test --locked -p sashiko-renderer --features vulkan,d3d12,presentation,window-capture,development-validation --test window_capture -- --ignored`
 を実行。Vulkan と D3D12 の両方で 4× MSAA シーンに上下別色の HUD を合成し、表示元からの
 RGBA8 読出し、使用中の枠への要求拒否、resize 後の旧画像取得、未消費のままの終了を確認した。

@@ -7,10 +7,11 @@ rust-version.workspace = true
 publish = false
 
 [features]
-live-inspector = ["sashiko/live-inspector", "dep:serde"]
+live-inspector = ["dep:sashiko-inspector-core", "sashiko/live-inspector", "dep:serde"]
 memory-profiling = ["dep:sashiko-heap"]
 
 [dependencies]
+sashiko-inspector-core = { version = "0.1.0", path = "../../../tools/crates/sashiko-inspector-core", optional = true }
 sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 sashiko-heap = { workspace = true, optional = true }

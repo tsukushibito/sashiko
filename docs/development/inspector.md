@@ -79,10 +79,11 @@ cargo run --quiet --release --locked -p inspector-door --features live-inspector
 
 ### ビルドと受け入れ
 
-`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../verification/hosts/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
+`live-inspector` は最適化や Renderer の開発用検証とは独立した Cargo feature である。通常版は同じコミット・アセットでこの feature を外す。検査版でも `--inspect-stdio` を省略した実行はセッションを開かない。通信、セッション、記録は開発用の [inspector-core](../../tools/crates/sashiko-inspector-core/) が担当する。ゲームを組み込むときは `sashiko::inspect::World` に検索・スキーマ・読取・単一 tick の更新を実装する。個体 ID はゲームがセッション内で再割当を防ぎ、判断理由はルールが実際にそれを決めた箇所で記録する。[ゲームとの接続例](../../verification/hosts/inspector-door/src/inspection.rs)・[観測 API](../../crates/sashiko-inspect/src/lib.rs)
 
 ```sh
 cargo xtask test -p sashiko-inspect
+cargo xtask test -p sashiko-inspector-core
 cargo build --release --locked -p inspector-door --features live-inspector
 python -B verification/hosts/inspector-door/verify.py target/release/inspector-door
 cargo run --quiet --release --locked -p inspector-door --features memory-profiling -- --measure 100000

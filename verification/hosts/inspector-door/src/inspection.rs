@@ -79,7 +79,7 @@ impl Game {
             "garden"
         }
     }
-    pub(super) fn record_decision(&self, journal: &mut Journal<Facts>) {
+    pub(super) fn record_decision(&self, journal: &mut dyn Journal<Facts>) {
         journal.emit(Event {
             kind: if self.open {
                 "unlocked"
@@ -94,7 +94,7 @@ impl Game {
             },
         });
     }
-    pub(super) fn record_lifetime(&self, journal: &mut Journal<Facts>, kind: &'static str) {
+    pub(super) fn record_lifetime(&self, journal: &mut dyn Journal<Facts>, kind: &'static str) {
         journal.emit(Event {
             kind,
             subject: self.door,
@@ -151,7 +151,7 @@ impl World for Game {
             _ => None,
         }
     }
-    fn step(&mut self, journal: &mut Journal<Facts>) -> Result<(), &'static str> {
+    fn step(&mut self, journal: &mut dyn Journal<Facts>) -> Result<(), &'static str> {
         self.update(Some(journal));
         Ok(())
     }

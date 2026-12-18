@@ -1,6 +1,6 @@
 use crate::jobs::Action;
 use crate::protocol::{Filter, Operation, Projection, Record, Request, Result, answer};
-use crate::{Event, ObjectId, Value as FieldValue, World};
+use sashiko_inspect::{Event, Journal, ObjectId, Value as FieldValue, World};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ const MAX_FIELDS: usize = 64;
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Fixed-capacity history. Events copy the game's facts before the game changes again.
-pub struct Journal<'a, F> {
+struct Recorder<'a, F> {
     history: &'a mut History<F>,
     subscriptions: &'a mut [Subscription<F>],
 }
@@ -25,8 +25,8 @@ struct History<F> {
     tick: u64,
 }
 
-impl<F: Copy> Journal<'_, F> {
-    pub fn emit(&mut self, event: Event<F>) {
+impl<F: Copy> Journal<F> for Recorder<'_, F> {
+    fn emit(&mut self, event: Event<F>) {
         let history = &mut self.history;
         history.sequence = history
             .sequence
@@ -136,7 +136,7 @@ impl<W: World> Session<W> {
     pub fn world(&self) -> &W {
         &self.world
     }
-    pub fn pick(&mut self, pointer: &crate::picking::Pointer) -> Result<Value> {
+    pub fn pick(&mut self, pointer: &sashiko_inspect::picking::Pointer) -> Result<Value> {
         let view = self.world.displayed().ok_or("UNSUPPORTED")?;
         self.selected = view.pick(pointer)?.map(|id| (id, view.descriptor()));
         Ok(self.selection())
@@ -264,7 +264,7 @@ impl<W: World> Session<W> {
 
     fn commit_tick(&mut self) -> Result<()> {
         self.journal.tick = self.journal.tick.checked_add(1).ok_or("CAPACITY")?;
-        if let Err(reason) = self.world.step(&mut Journal {
+        if let Err(reason) = self.world.step(&mut Recorder {
             history: &mut self.journal,
             subscriptions: &mut self.subscriptions,
         }) {
@@ -531,7 +531,7 @@ impl<W: World> Session<W> {
                     "pause", "step", "resume",
                 ];
                 if self.world.input().is_some() {
-                    operations.extend_from_slice(crate::input::OPERATIONS);
+                    operations.extend_from_slice(crate::protocol::OPERATIONS);
                 }
                 if self.jobs.is_some() {
                     operations.extend(["capture", "job"]);

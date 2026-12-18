@@ -1,9 +1,7 @@
 use half::f16;
-use sashiko_inspect::{
-    QualityPort,
-    report::{Manifest, Outcome},
-};
-use sashiko_qa::{
+use sashiko_inspect::QualityPort;
+use sashiko_inspector_core::report::{Manifest, Outcome};
+use sashiko_qa_core::{
     Analyzer, Check, Controller, Frame, HostCapabilities, Info, Part, Plane, Recorder, Run,
     Scenario, VIEWS, Verdict, issues, read_json, write_json,
 };
@@ -353,7 +351,7 @@ fn stores_only_requested_frames_and_event_context_once() {
     assert_eq!(s.verdict, Verdict::Fail);
     let found = issues(&tmp.0)
         .unwrap()
-        .collect::<sashiko_qa::Result<Vec<_>>>()
+        .collect::<sashiko_qa_core::Result<Vec<_>>>()
         .unwrap();
     assert!(
         found
@@ -444,7 +442,7 @@ fn commands_cannot_mutate_an_inflight_tick_and_replay_is_complete() {
     assert_eq!(replay.end(), 2);
     assert_eq!(replay.save, [[1, 2]]);
     assert!(
-        matches!(&replay.actions[2],sashiko_qa::Action::Track{object:Some(id),..} if id=="tree/1")
+        matches!(&replay.actions[2],sashiko_qa_core::Action::Track{object:Some(id),..} if id=="tree/1")
     );
     assert_eq!(replay.actions[1].tick(), 2);
     let log = fs::read_to_string(tmp.0.join("operations.ndjson")).unwrap();

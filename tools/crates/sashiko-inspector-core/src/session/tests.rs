@@ -1,6 +1,6 @@
 use super::*;
 use crate::jobs::Jobs;
-use crate::{EventSchema, Field, Kind, Object, Schema};
+use sashiko_inspect::{EventSchema, Field, Kind, Object, Schema};
 use std::collections::BTreeMap;
 
 struct Row {
@@ -9,7 +9,7 @@ struct Row {
 }
 
 trait Storage {
-    fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+    fn quality(&mut self) -> Option<&mut dyn sashiko_inspect::QualityPort> {
         None
     }
     fn new() -> Self;
@@ -60,7 +60,7 @@ impl Storage for Components {
 struct Arena<S>(S);
 impl<S: Storage> World for Arena<S> {
     type Facts = ();
-    fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+    fn quality(&mut self) -> Option<&mut dyn sashiko_inspect::QualityPort> {
         self.0.quality()
     }
     fn audio(&self) -> Option<Value> {
@@ -118,7 +118,7 @@ impl<S: Storage> World for Arena<S> {
         });
         hp
     }
-    fn step(&mut self, events: &mut Journal<()>) -> Result<()> {
+    fn step(&mut self, events: &mut dyn Journal<()>) -> Result<()> {
         events.emit(Event {
             kind: "removed",
             subject: 1,
@@ -139,11 +139,11 @@ fn quality_host_owns_steps_and_only_exposes_its_control_port() {
         }
         fn visit(&self, _: &mut dyn FnMut(u64, f64)) {}
         fn replace_first(&mut self) {}
-        fn quality(&mut self) -> Option<&mut dyn crate::QualityPort> {
+        fn quality(&mut self) -> Option<&mut dyn sashiko_inspect::QualityPort> {
             Some(self)
         }
     }
-    impl crate::QualityPort for Probe {
+    impl sashiko_inspect::QualityPort for Probe {
         fn capabilities(&self) -> Value {
             json!({"version":1,"routes":["fixture"]})
         }
@@ -299,7 +299,7 @@ fn armed_wait_pins_a_transient_event_before_the_ring_wraps() {
     )
     .unwrap();
     s.request(request, Instant::now()).unwrap();
-    let mut journal = Journal {
+    let mut journal = Recorder {
         history: &mut s.journal,
         subscriptions: &mut s.subscriptions,
     };
