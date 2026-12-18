@@ -89,7 +89,6 @@ mod cpu {
     #[test]
     fn color_resolve_and_depth_readback_follow_the_technique() {
         for (technique, samples, view) in [
-            (Technique::Forward, SampleCount::X4, ViewFixture::Centered),
             (
                 Technique::ForwardPlus,
                 SampleCount::X4,
@@ -216,11 +215,7 @@ mod gpu {
         });
 
     fn late_point_light_matches_single_light(api: Api) {
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             for placement in [
                 Placement::Single,
                 Placement::Mirrored {
@@ -285,7 +280,7 @@ mod gpu {
             render(
                 api,
                 Settings {
-                    technique: Technique::Forward,
+                    technique: Technique::ForwardPlus,
                     sun_lux: lux,
                     frame_lights: lights,
                     ..Settings::new(SampleCount::X1)
@@ -360,11 +355,7 @@ mod gpu {
             DiffuseModel::Eon,
         ] {
             let mut baseline: Option<Vec<u8>> = None;
-            for technique in [
-                Technique::Forward,
-                Technique::ForwardPlus,
-                Technique::VisibilityBuffer,
-            ] {
+            for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
                 let frames = render(
                     api,
                     Settings {
@@ -422,11 +413,7 @@ mod gpu {
         )
         .unwrap();
         let lights = [LocalLight::shadowed_rect(rect)];
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             let frames = render(
                 api,
                 Settings {
@@ -506,11 +493,7 @@ mod gpu {
         };
         let front = [light(-0.25)];
         let back = [light(0.25)];
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             let frames = render(
                 api,
                 Settings {
@@ -549,13 +532,8 @@ mod gpu {
     }
 
     fn compare(api: Api) {
-        let mut forward_red = 0;
         let mut tiled_red = 0;
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             for samples in [SampleCount::X1, SampleCount::X4] {
                 if !technique.supports_samples(samples) {
                     continue;
@@ -574,9 +552,8 @@ mod gpu {
                 );
                 if samples == SampleCount::X1 {
                     match technique {
-                        Technique::Forward => forward_red = red,
                         Technique::ForwardPlus => {
-                            assert!(red > forward_red);
+                            assert!(red > 0);
                             tiled_red = red;
                         }
                         Technique::VisibilityBuffer => assert_eq!(red, tiled_red),
@@ -607,7 +584,7 @@ mod gpu {
                 (2.9_f32 / 9.9) * (10.0 / 3.0),
             ),
         ] {
-            for technique in [Technique::Forward, Technique::VisibilityBuffer] {
+            for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
                 let settings = Settings {
                     technique,
                     view,
@@ -727,12 +704,12 @@ mod gpu {
             };
             render(api, settings, false, Bloom::Off, &[]).unwrap()
         };
-        let individual = capture(Technique::Forward, Placement::Individual);
-        let instanced = capture(Technique::Forward, Placement::Instanced);
+        let individual = capture(Technique::ForwardPlus, Placement::Individual);
+        let instanced = capture(Technique::ForwardPlus, Placement::Instanced);
         let output = &instanced[0].output;
         assert_eq!(individual[0].output, *output);
         assert_eq!(
-            capture(Technique::Forward, Placement::PagedInstanced)[0].output,
+            capture(Technique::ForwardPlus, Placement::PagedInstanced)[0].output,
             *output
         );
 
@@ -800,11 +777,7 @@ mod gpu {
     }
 
     fn mirrored_model_draws_match_baked_geometry(api: Api) {
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             for blend in [false, true] {
                 let capture = |baked| {
                     let settings = Settings {
@@ -853,11 +826,7 @@ mod gpu {
             wrap_u: AddressMode::MirroredRepeat,
             ..repeat
         };
-        for technique in [
-            Technique::Forward,
-            Technique::ForwardPlus,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             let capture = |base, emission| {
                 render(
                     api,

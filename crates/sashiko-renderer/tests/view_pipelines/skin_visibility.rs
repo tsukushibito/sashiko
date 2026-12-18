@@ -82,7 +82,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     });
     let mut group = CameraGroup::custom(camera, move |_, limits, definitions| {
         let mut standard = StandardPipeline::new(
-            sashiko_renderer::techniques::GeometryPrograms::Forward,
+            sashiko_renderer::techniques::GeometryPrograms::Standard,
             cfg,
             limits,
             definitions,

@@ -1,5 +1,5 @@
 //! Draw a small offscreen scene with typed PBR vertices and material defaults.
-//! Select Forward, Forward+ or Visibility Buffer with --technique.
+//! Select Forward+ or Visibility Buffer with --technique.
 //! The public-recipe setup and Graph construction are in support/pbr_scene.rs.
 //! Use `--copy-hdr` to compose a custom Graph pass before SDR conversion.
 //! Use `--bloom` to add Bloom and `--reuse-shadows` to draw two frames using
@@ -46,14 +46,14 @@ mod cli {
         let mut output = None;
         let mut copy_hdr = false;
         let mut samples = SampleCount::X1;
-        let mut technique = Technique::Forward;
+        let mut technique = Technique::ForwardPlus;
         let mut bloom = Bloom::Off;
         let mut reuse_shadows = false;
         while let Some(argument) = args.next() {
             match argument.to_str() {
                 Some("--help" | "-h") => {
                     println!(
-                        "pbr_forward [--api vulkan|d3d12] [--technique forward|forward-plus|visibility-buffer] [--msaa 1|4] [--copy-hdr] [--bloom] [--reuse-shadows] [--output FILE.ppm]"
+                        "pbr_forward [--api vulkan|d3d12] [--technique forward-plus|visibility-buffer] [--msaa 1|4] [--copy-hdr] [--bloom] [--reuse-shadows] [--output FILE.ppm]"
                     );
                     return Ok(());
                 }

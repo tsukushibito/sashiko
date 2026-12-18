@@ -78,7 +78,6 @@ impl PreparedLights {
         prep: &mut Preparation,
         config: &PbrConfig,
         limits: SceneLimits,
-        technique: TransformTechnique,
         tier: Option<InstanceTier>,
         culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
@@ -88,53 +87,37 @@ impl PreparedLights {
         };
         let layout =
             crate::passes::pbr::forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
-        let tiled = matches!(technique, TransformTechnique::ForwardPlus);
-        let lit = if tiled {
-            TransformTechnique::ForwardPlus
-        } else {
-            TransformTechnique::AllLights
-        };
         let world = ForwardPrograms {
-            opaque: raster_program(tiled, false),
-            blend: raster_program(tiled, true),
+            opaque: raster_program(false),
+            blend: raster_program(true),
             shadow: shadow_program(),
         };
         let mut programs = ScenePrograms::new(
             world,
-            tier.map(|tier| (tier, lit)),
+            tier.map(|tier| (tier, TransformTechnique::Tiled)),
             limits.max_character_draws > 0,
         );
-        let mask = if tiled {
-            Some((
-                layout.tile_mask_desc(config.extent[0], config.extent[1])?,
-                culling.ok_or_else(|| {
-                    GraphError::invalid_input("missing Forward+ tile culling shader")
-                })?,
-            ))
-        } else {
-            None
-        };
+        let mask = layout.tile_mask_desc(config.extent[0], config.extent[1])?;
+        let culling = culling
+            .ok_or_else(|| GraphError::invalid_input("missing Forward+ tile culling shader"))?;
         let raster = programs.raster_requests(config, false, limits, true)?;
-        let compute = mask.as_ref().map(|(_, program)| program.program().clone());
         prep.reserve_image(layout.image_desc(), 1)?;
-        if let Some((desc, _)) = &mask {
-            prep.reserve_image(*desc, 1)?;
-        }
+        prep.reserve_image(mask, 1)?;
         prep.add_requirements(
             GraphRequirements {
-                resources: 1 + usize::from(tiled),
-                passes: 1 + usize::from(tiled),
-                compute_dispatches: usize::from(tiled),
-                accesses: 1 + 3 * usize::from(tiled),
-                bindings: 3 * usize::from(tiled),
-                name_bytes: "local lightslocal light update".len()
-                    + usize::from(tiled) * ("tile light masks".len() + CULL_PASS.len()),
+                resources: 2,
+                passes: 2,
+                compute_dispatches: 1,
+                accesses: 4,
+                bindings: 3,
+                name_bytes: "local lightslocal light updatetile light masks".len()
+                    + CULL_PASS.len(),
                 upload_bytes: layout.byte_len(),
                 ..Default::default()
             },
             WorkingSet {
                 raster: &raster,
-                compute: compute.as_slice(),
+                compute: std::slice::from_ref(culling.program()),
                 ..Default::default()
             },
         )?;
@@ -146,7 +129,7 @@ impl PreparedLights {
         Ok(Self {
             layout,
             bytes,
-            mask,
+            mask: (mask, culling),
             programs,
         })
     }
@@ -157,17 +140,14 @@ fn prepare_depth(
     config: &PbrConfig,
     limits: SceneLimits,
     tier: Option<InstanceTier>,
-    technique: Option<TransformTechnique>,
+    mode: DrawMode,
 ) -> Result<Option<DepthPrograms>, GraphError> {
     if !config.depth_prepass {
         return Ok(None);
     }
-    if !matches!(
-        technique,
-        Some(TransformTechnique::Forward | TransformTechnique::ForwardPlus)
-    ) {
+    if mode == DrawMode::Direct {
         return Err(GraphError::invalid_input(
-            "camera depth prepass requires standard Forward or Forward+",
+            "camera depth prepass requires built-in programs",
         ));
     }
     let assets = &config.shader_assets;
@@ -228,19 +208,14 @@ impl PreparedScene {
         limits: SceneLimits,
         programs: ForwardPrograms,
         mode: DrawMode,
-        model_technique: Option<TransformTechnique>,
         culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
         let tier = InstanceTier::for_limit(limits.max_transforms)?;
-        if tier.is_some() && model_technique.is_none() {
+        if tier.is_some() && mode == DrawMode::Direct {
             return Err(GraphError::invalid_input(
                 "custom PBR Programs support only world-space indexed draws",
             ));
         }
-        let fallback_technique = model_technique.map(|technique| match technique {
-            TransformTechnique::ForwardPlus => TransformTechnique::Forward,
-            other => other,
-        });
         if limits.max_character_draws > 0 {
             if config.samples != SampleCount::X1
                 || tier.is_none()
@@ -254,7 +229,7 @@ impl PreparedScene {
         }
         let mut programs = ScenePrograms::new(
             programs,
-            tier.zip(fallback_technique),
+            tier.map(|tier| (tier, TransformTechnique::Sun)),
             limits.max_character_draws > 0,
         );
         let [width, height] = config.extent;
@@ -266,24 +241,25 @@ impl PreparedScene {
             &config,
             limits,
             tier,
-            model_technique,
+            mode,
             &mut preparation,
         )?;
-        let prepass = prepare_depth(&mut preparation, &config, limits, tier, model_technique)?;
+        let prepass = prepare_depth(&mut preparation, &config, limits, tier, mode)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
         } else {
             0
         };
         let local_lights = if limits.max_local_lights > 0 {
-            let technique = model_technique.ok_or_else(|| {
-                GraphError::invalid_input("custom Forward shader ABI does not bind local lights")
-            })?;
+            if mode == DrawMode::Direct {
+                return Err(GraphError::invalid_input(
+                    "custom raster shader ABI does not bind local lights",
+                ));
+            }
             Some(PreparedLights::new(
                 &mut preparation,
                 &config,
                 limits,
-                technique,
                 tier,
                 culling,
             )?)
@@ -292,7 +268,7 @@ impl PreparedScene {
         };
         let light_tail = local_lights
             .as_ref()
-            .filter(|state| state.mask.is_some() && config.samples == SampleCount::X1)
+            .filter(|_| config.samples == SampleCount::X1)
             .map(|state| state.layout.image_desc());
         let shadow_workspace = (limits.max_indirect_shadow_capsules > 0)
             .then(|| {
@@ -375,7 +351,7 @@ impl PreparedScene {
             &config,
             render_shadows || rect_count > 0,
             limits,
-            model_technique.is_some(),
+            mode == DrawMode::Indirect,
         )?;
         let cascades: usize = if render_shadows { CASCADE_COUNT } else { 0 };
         let casters = if render_shadows || rect_count > 0 {

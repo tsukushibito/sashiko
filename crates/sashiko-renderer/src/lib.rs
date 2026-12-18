@@ -36,8 +36,7 @@
 //!
 //! | Recipe | Samples | Opaque and masked | Shadow casters | Transparent | Programs |
 //! | --- | --- | --- | --- | --- | --- |
-//! | [`techniques::forward::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
-//! | [`techniques::forward::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
+//! | [`techniques::forward_plus::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
 //! | [`techniques::forward_plus::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
 //!
 //! Set [`pbr::SceneLimits::max_transforms`] to the required transform capacity.

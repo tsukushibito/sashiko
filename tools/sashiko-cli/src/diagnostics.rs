@@ -82,7 +82,7 @@ pub fn qa(p: Option<&Project>, mut args: Vec<OsString>, json: bool) -> Response 
         && matches!(op.as_str(), "run" | "open" | "quick" | "doctor")
     {
         return usage("cargo sashiko --project DIR qa doctor [NAME] --assets DIR [--api d3d12|vulkan]
-cargo sashiko --project DIR qa quick --assets DIR --output NEW_DIR [--technique forward|forward-plus|visibility-buffer]
+cargo sashiko --project DIR qa quick --assets DIR --output NEW_DIR [--technique forward-plus|visibility-buffer]
 cargo sashiko --project DIR qa run|open [NAME] --assets DIR --output NEW_DIR [--warmup N] [--frames N] [--save A,B] [--only] [--limit-mib N]
 Use qa list for scenarios. Supply --scenario FILE instead of a name, --issue ID instead of --output, or --exe FILE to use a trusted host.",json);
     }

@@ -32,7 +32,7 @@ fn read_planes(
     config.shadows = load.settings().direct_shadows();
     let mut group = CameraGroup::standard(
         camera,
-        GeometryPrograms::Forward,
+        GeometryPrograms::Standard,
         config.with_shader_assets(
             sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
                 sashiko_renderer::shader_assets::ShaderFormat::SpirV,

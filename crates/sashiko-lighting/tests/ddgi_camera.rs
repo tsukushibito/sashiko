@@ -26,19 +26,19 @@ const VIEW: [u32; 2] = [24, 16];
 #[test]
 #[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
 fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
-    for technique in [Technique::Forward, Technique::ForwardPlus] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         compare(technique, false, Surface::Diffuse)?;
         compare(technique, true, Surface::Diffuse)?;
     }
     // A black dielectric hit can return light only through its gloss; a
     // fully metallic receiver can see it only through scene reflection.
-    compare(Technique::Forward, true, Surface::Metal)
+    compare(Technique::ForwardPlus, true, Surface::Metal)
 }
 
 #[test]
 #[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
 fn rough_metal_samples_the_reflected_direction_in_both_cascades() -> PipelineResult<()> {
-    for technique in [Technique::Forward, Technique::ForwardPlus] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         compare(technique, true, Surface::Directional)?;
     }
     Ok(())

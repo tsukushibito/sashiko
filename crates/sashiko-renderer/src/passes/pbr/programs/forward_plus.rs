@@ -1,4 +1,4 @@
-//! Forward+ and all-light reference raster programs.
+//! Forward+ raster programs with per-tile local light masks.
 
 mod culling;
 
@@ -26,16 +26,14 @@ pub use culling::{LocalLight, LocalLightLayout, TILE_SIZE, active_tile_count, ap
 )]
 pub fn raster_bindings(
     lights: ImageView,
-    tiles: Option<ImageView>,
+    tiles: ImageView,
     shadow_atlas: Option<ImageView>,
-) -> impl Iterator<Item = Binding> {
+) -> [Binding; 3] {
     [
-        Some(light_binding(lights)),
-        tiles.map(tile_binding),
-        Some(atlas_binding(shadow_atlas.unwrap_or(lights))),
+        light_binding(lights),
+        tile_binding(tiles),
+        atlas_binding(shadow_atlas.unwrap_or(lights)),
     ]
-    .into_iter()
-    .flatten()
 }
 
 pub(crate) fn atlas_binding(view: ImageView) -> Binding {
@@ -71,25 +69,6 @@ const fn pbr_bytes<const N: usize>() -> [u64; N] {
     bytes
 }
 
-const REFERENCE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    bindings: &pbr_bindings::<23>(),
-    binding_bytes: &pbr_bytes::<23>(),
-    ..super::OPAQUE_LAYOUT
-};
-pub(in crate::passes::pbr) static REFERENCE_OPAQUE: RasterProgramDescriptor =
-    RasterProgramDescriptor {
-        shaders: raster_assets!(
-            raster: ("pbr.vert", "pbr_all_lights.frag"),
-            inline_constants: None,
-            nonfiltering: &[],
-        ),
-        ..REFERENCE_LAYOUT
-    };
-static REFERENCE_BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
-    blend: BLEND.blend,
-    depth: BLEND.depth,
-    ..REFERENCE_OPAQUE
-};
 const TILED_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     bindings: &pbr_bindings::<24>(),
     binding_bytes: &pbr_bytes::<24>(),
@@ -109,17 +88,12 @@ static TILED_BLEND: RasterProgramDescriptor = RasterProgramDescriptor {
     ..TILED_OPAQUE
 };
 
-pub(super) const fn layout(tiled: bool, blend: bool) -> &'static RasterProgramDescriptor<'static> {
-    match (tiled, blend) {
-        (false, false) => &REFERENCE_OPAQUE,
-        (false, true) => &REFERENCE_BLEND,
-        (true, false) => &TILED_OPAQUE,
-        (true, true) => &TILED_BLEND,
-    }
+pub(super) const fn layout(blend: bool) -> &'static RasterProgramDescriptor<'static> {
+    if blend { &TILED_BLEND } else { &TILED_OPAQUE }
 }
 
-pub const fn raster_program(tiled: bool, blend: bool) -> ManagedRasterProgram {
-    let descriptor = layout(tiled, blend);
+pub const fn raster_program(blend: bool) -> ManagedRasterProgram {
+    let descriptor = layout(blend);
     // SAFETY: These PBR fragment variants only add read-only images. The
     // shaders clamp decoded headers, light indices, mask words and tile
     // coordinates to the sampled views before loading.
@@ -133,45 +107,31 @@ mod tests {
     #[test]
     #[ignore = "requires cargo xtask shaders cook"]
     fn cooked_shader_raster_reflection_agrees_on_light_data_and_tile_mask_slots() {
-        for (tiled, spirv, dxil) in [
-            (
-                false,
-                &crate::shader_assets::reflection("pbr_all_lights.frag.spirv-reflection.json"),
-                &crate::shader_assets::reflection("pbr_all_lights.frag.reflection.txt"),
-            ),
-            (
-                true,
-                &crate::shader_assets::reflection("pbr_forward_plus.frag.spirv-reflection.json"),
-                &crate::shader_assets::reflection("pbr_forward_plus.frag.reflection.txt"),
-            ),
-        ] {
-            let module: serde_json::Value = serde_json::from_str(spirv).unwrap();
-            let images = module["separate_images"].as_array().unwrap();
-            let program = raster_program(tiled, false);
-            let slots = &program.bindings()[OPAQUE.bindings.len()..];
-            let light = images
-                .iter()
-                .find(|image| image["name"] == "local_lights")
-                .unwrap();
-            assert_eq!(light["binding"], slots[0].binding);
-            assert_eq!(light["set"], slots[0].group);
-            assert_eq!(light["type"], "texture2D");
-            assert!(dxil.split_whitespace().any(|word| word == "t2"));
-            let mask = module["separate_images"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|image| image["name"] == "tile_masks");
-            if tiled {
-                let mask = mask.unwrap();
-                assert_eq!(mask["binding"], slots[1].binding);
-                assert_eq!(mask["set"], slots[1].group);
-                assert_eq!(mask["type"], "texture2D");
-                assert_eq!(slots[1].kind, BindingType::SampledImage);
-            } else {
-                assert!(mask.is_none());
-            }
-            assert_eq!(dxil.split_whitespace().any(|word| word == "t3"), tiled);
-        }
+        let spirv =
+            &crate::shader_assets::reflection("pbr_forward_plus.frag.spirv-reflection.json");
+        let dxil = &crate::shader_assets::reflection("pbr_forward_plus.frag.reflection.txt");
+        let module: serde_json::Value = serde_json::from_str(spirv).unwrap();
+        let images = module["separate_images"].as_array().unwrap();
+        let program = raster_program(false);
+        let slots = &program.bindings()[OPAQUE.bindings.len()..];
+        let light = images
+            .iter()
+            .find(|image| image["name"] == "local_lights")
+            .unwrap();
+        assert_eq!(light["binding"], slots[0].binding);
+        assert_eq!(light["set"], slots[0].group);
+        assert_eq!(light["type"], "texture2D");
+        assert!(dxil.split_whitespace().any(|word| word == "t2"));
+        let mask = module["separate_images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|image| image["name"] == "tile_masks");
+        let mask = mask.unwrap();
+        assert_eq!(mask["binding"], slots[1].binding);
+        assert_eq!(mask["set"], slots[1].group);
+        assert_eq!(mask["type"], "texture2D");
+        assert_eq!(slots[1].kind, BindingType::SampledImage);
+        assert!(dxil.split_whitespace().any(|word| word == "t3"));
     }
 }

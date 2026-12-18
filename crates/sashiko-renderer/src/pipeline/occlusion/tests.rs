@@ -31,7 +31,11 @@ fn requires_single_sample_forward_plus_prepass() {
         ..StandardConfig::new(EXTENT)
     };
     for (programs, prepass, samples) in [
-        (GeometryPrograms::Forward, true, SampleCount::X1),
+        (
+            GeometryPrograms::VisibilityBuffer(None),
+            true,
+            SampleCount::X1,
+        ),
         (GeometryPrograms::ForwardPlus(None), false, SampleCount::X1),
         (GeometryPrograms::ForwardPlus(None), true, SampleCount::X4),
     ] {

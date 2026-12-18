@@ -165,7 +165,6 @@ def check(reader, expected):
                        "froxel_depth.comp", "froxel_inject.comp", "froxel_integrate.comp",
                        "froxel_composite.comp", "froxel_demand.comp", "froxel_budget.comp",
                        "froxel_pbr.frag", "froxel_pbr_transformed.frag",
-                       "froxel_pbr_all_lights.frag", "froxel_pbr_all_lights_transformed.frag",
                        "froxel_pbr_forward_plus.frag", "froxel_pbr_forward_plus_transformed.frag",
                        "froxel_vfx.frag", "froxel_vfx_additive.frag",
                        "object_motion.vert", "object_motion.frag", "bloom_downsample.comp",

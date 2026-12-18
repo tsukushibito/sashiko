@@ -279,16 +279,7 @@ pub struct Settings<'a> {
 
 impl<'a> Settings<'a> {
     fn local_lights(self) -> &'a [LocalLight] {
-        self.frame_lights.first().copied().unwrap_or(
-            if matches!(
-                self.technique,
-                Technique::ForwardPlus | Technique::VisibilityBuffer
-            ) {
-                &*POINT_LIGHTS
-            } else {
-                &[]
-            },
-        )
+        self.frame_lights.first().copied().unwrap_or(&*POINT_LIGHTS)
     }
 
     pub fn new(samples: SampleCount) -> Self {
@@ -297,7 +288,7 @@ impl<'a> Settings<'a> {
             frame_lights: &[],
             #[cfg(test)]
             blockers: &[],
-            technique: Technique::Forward,
+            technique: Technique::ForwardPlus,
             samples,
             placement: Placement::Single,
             view: ViewFixture::Centered,

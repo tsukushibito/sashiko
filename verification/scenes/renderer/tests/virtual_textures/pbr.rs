@@ -405,8 +405,8 @@ fn compare(
 #[ignore = "requires Vulkan"]
 fn vulkan_pbr() -> PipelineResult<()> {
     for (technique, encoding) in [
-        (Technique::Forward, ImageBlobFormat::Rgba8Srgb),
-        (Technique::Forward, ImageBlobFormat::Bc1Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Rgba8Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Bc1Srgb),
         (Technique::ForwardPlus, ImageBlobFormat::Bc3Srgb),
     ] {
         compare(
@@ -423,8 +423,8 @@ fn vulkan_pbr() -> PipelineResult<()> {
 #[ignore = "requires D3D12"]
 fn d3d12_pbr() -> PipelineResult<()> {
     for (technique, encoding) in [
-        (Technique::Forward, ImageBlobFormat::Rgba8Srgb),
-        (Technique::Forward, ImageBlobFormat::Bc1Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Rgba8Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Bc1Srgb),
         (Technique::ForwardPlus, ImageBlobFormat::Bc3Srgb),
     ] {
         compare(

@@ -8,7 +8,7 @@ use sashiko_renderer_core::{
 use crate::{
     passes::{output::OutputImages, pbr::forward_plus::TileCulling},
     pbr::{Bounds, Environment, PreparedView, SceneLimits, Sun, ViewInput},
-    techniques::{FrameImages, PbrConfig, PbrDrawInput, SceneImages, forward, forward_plus},
+    techniques::{FrameImages, PbrConfig, PbrDrawInput, SceneImages, forward_plus},
 };
 
 /// Select the standard PBR technique at preparation time.
@@ -19,7 +19,6 @@ use crate::{
     serde(rename_all = "snake_case")
 )]
 pub enum Technique {
-    Forward,
     #[default]
     ForwardPlus,
     /// Native single-sample visibility IDs, compute shading and forward overlays.
@@ -30,10 +29,9 @@ impl std::str::FromStr for Technique {
     type Err = &'static str;
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
-            "forward" => Ok(Self::Forward),
             "forward-plus" => Ok(Self::ForwardPlus),
             "visibility-buffer" => Ok(Self::VisibilityBuffer),
-            _ => Err("expected forward, forward-plus or visibility-buffer"),
+            _ => Err("expected forward-plus or visibility-buffer"),
         }
     }
 }
@@ -41,14 +39,13 @@ impl Technique {
     /// Stable command-line spelling for examples and capture reports.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Forward => "forward",
             Self::ForwardPlus => "forward-plus",
             Self::VisibilityBuffer => "visibility-buffer",
         }
     }
     pub const fn supports_samples(self, samples: SampleCount) -> bool {
         match self {
-            Self::Forward | Self::ForwardPlus => true,
+            Self::ForwardPlus => true,
             Self::VisibilityBuffer => matches!(samples, SampleCount::X1),
         }
     }
@@ -59,12 +56,10 @@ impl Technique {
     }
 }
 
-/// A standard PBR recipe with a common frame API. Construct it from a
-/// [`GeometryPrograms`], or supply a specialized Forward recipe via its variant.
-pub enum GeometryPipeline {
-    Forward(forward::Prepared),
-    ForwardPlus(forward::Prepared),
-    VisibilityBuffer(forward::Prepared),
+/// Both techniques share the raster drawing and output stages.
+pub struct GeometryPipeline {
+    technique: Technique,
+    recipe: forward_plus::Prepared,
 }
 
 /// Programs selected by the application for one standard geometry technique.
@@ -74,19 +69,19 @@ pub enum GeometryPrograms {
     /// Standalone geometry recipes default to Forward+. Explicit variants stay exact.
     #[default]
     Standard,
-    Forward,
     ForwardPlus(Option<TileCulling>),
     VisibilityBuffer(Option<TileCulling>),
 }
 
 impl GeometryPrograms {
     pub fn metadata(technique: Technique, point_lights: bool) -> Self {
+        Self::for_technique(technique, point_lights.then(TileCulling::metadata))
+    }
+
+    fn for_technique(technique: Technique, culling: Option<TileCulling>) -> Self {
         match technique {
-            Technique::Forward => Self::Forward,
-            Technique::ForwardPlus => Self::ForwardPlus(point_lights.then(TileCulling::metadata)),
-            Technique::VisibilityBuffer => {
-                Self::VisibilityBuffer(point_lights.then(TileCulling::metadata))
-            }
+            Technique::ForwardPlus => Self::ForwardPlus(culling),
+            Technique::VisibilityBuffer => Self::VisibilityBuffer(culling),
         }
     }
 
@@ -96,19 +91,12 @@ impl GeometryPrograms {
         point_lights: bool,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, Box<dyn std::error::Error>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Ok(match technique {
-            Technique::Forward => Self::Forward,
-            Technique::ForwardPlus => Self::ForwardPlus(if point_lights {
-                Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
-            } else {
-                None
-            }),
-            Technique::VisibilityBuffer => Self::VisibilityBuffer(if point_lights {
-                Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
-            } else {
-                None
-            }),
-        })
+        let culling = if point_lights {
+            Some(TileCulling::import(format, &read(TileCulling::MODULE)?)?)
+        } else {
+            None
+        };
+        Ok(Self::for_technique(technique, culling))
     }
 }
 
@@ -118,59 +106,43 @@ impl GeometryPipeline {
         config: PbrConfig,
         limits: SceneLimits,
     ) -> Result<Self, GraphError> {
-        match programs {
-            GeometryPrograms::Standard => {
-                let culling = (limits.max_local_lights > 0)
+        let (technique, culling) = match programs {
+            GeometryPrograms::Standard => (
+                Technique::ForwardPlus,
+                (limits.max_local_lights > 0)
                     .then(|| config.shader_assets.tile_culling())
-                    .transpose()?;
-                forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)
+                    .transpose()?,
+            ),
+            GeometryPrograms::ForwardPlus(culling) => (Technique::ForwardPlus, culling),
+            GeometryPrograms::VisibilityBuffer(culling) => (Technique::VisibilityBuffer, culling),
+        };
+        let mut config = config;
+        if technique == Technique::VisibilityBuffer {
+            if !technique.supports_samples(config.samples) {
+                return Err(GraphError::invalid_input(
+                    "Visibility Buffer requires one sample",
+                ));
             }
-            GeometryPrograms::Forward => forward::prepare(config, limits).map(Self::Forward),
-            GeometryPrograms::ForwardPlus(culling) => {
-                forward_plus::prepare(config, limits, culling).map(Self::ForwardPlus)
-            }
-            GeometryPrograms::VisibilityBuffer(culling) => {
-                if config.samples != SampleCount::X1 {
-                    return Err(GraphError::invalid_input(
-                        "Visibility Buffer requires one sample",
-                    ));
-                }
-                let mut recipe = forward_plus::prepare(
-                    PbrConfig {
-                        depth_prepass: false,
-                        ..config
-                    },
-                    limits,
-                    culling,
-                )?;
-                recipe.common.enable_visibility()?;
-                Ok(Self::VisibilityBuffer(recipe))
-            }
+            config.depth_prepass = false;
         }
-    }
-
-    fn common(&self) -> &super::scene::PreparedScene {
-        match self {
-            Self::Forward(recipe) => &recipe.common,
-            Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => &recipe.common,
+        let mut recipe = forward_plus::prepare_with_culling(config, limits, culling)?;
+        if technique == Technique::VisibilityBuffer {
+            recipe.common.enable_visibility()?;
         }
+        Ok(Self { technique, recipe })
     }
 
     /// Allocate per-view rectangle history from this recipe's prepared light capacity.
     pub fn rect_shadow_history(&self) -> crate::pbr::RectShadowHistory {
-        crate::pbr::RectShadowHistory::new(self.common().limits.max_shadowed_rect_lights)
+        crate::pbr::RectShadowHistory::new(self.recipe.common.limits.max_shadowed_rect_lights)
     }
 
     pub const fn technique(&self) -> Technique {
-        match self {
-            Self::Forward(_) => Technique::Forward,
-            Self::ForwardPlus(_) => Technique::ForwardPlus,
-            Self::VisibilityBuffer(_) => Technique::VisibilityBuffer,
-        }
+        self.technique
     }
 
     pub fn preparation(&self) -> &Preparation {
-        self.common().preparation()
+        self.recipe.common.preparation()
     }
 
     pub fn prepare_view(
@@ -180,7 +152,9 @@ impl GeometryPipeline {
         bounds: impl Into<Option<Bounds>>,
         environment: Environment,
     ) -> Result<PreparedView, GraphError> {
-        self.common().prepare_view(view, sun, bounds, environment)
+        self.recipe
+            .common
+            .prepare_view(view, sun, bounds, environment)
     }
 
     /// Collect contributing world-space proxies into this view's tile lists.
@@ -195,11 +169,7 @@ impl GeometryPipeline {
         if !(0.0..=1.0).contains(&blend) {
             return Err(GraphError::invalid_input("invalid indirect shadow blend"));
         }
-        let recipe = match self {
-            GeometryPipeline::Forward(recipe)
-            | GeometryPipeline::ForwardPlus(recipe)
-            | GeometryPipeline::VisibilityBuffer(recipe) => &mut recipe.common,
-        };
+        let recipe = &mut self.recipe.common;
         if capsules.is_empty() || view.shadow_mode == crate::pbr::IndirectShadowMode::Off {
             view.shadow_view = None;
             #[cfg(feature = "memory-profiling")]
@@ -219,7 +189,8 @@ impl GeometryPipeline {
     }
     #[cfg(feature = "memory-profiling")]
     pub fn indirect_shadow_stats(&self) -> crate::pbr::ShadowTileStats {
-        self.common()
+        self.recipe
+            .common
             .shadow_workspace
             .as_ref()
             .map(|workspace| workspace.stats)
@@ -231,11 +202,7 @@ impl GeometryPipeline {
         graph: &mut Graph,
         frame: PbrDrawInput<'_>,
     ) -> Result<SceneImages, GraphError> {
-        match self {
-            Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
-                recipe.add_scene(graph, frame)
-            }
-        }
+        self.recipe.add_scene(graph, frame)
     }
 
     /// Declare the standard output stage after scene rendering and any
@@ -246,7 +213,7 @@ impl GeometryPipeline {
         hdr: ImageHandle,
         exposure: f32,
     ) -> Result<OutputImages, GraphError> {
-        self.common().add_output(graph, hdr, exposure)
+        self.recipe.common.add_output(graph, hdr, exposure)
     }
 
     /// Declare scene drawing and the standard output stage. Discard the
@@ -257,10 +224,6 @@ impl GeometryPipeline {
         frame: PbrDrawInput<'_>,
         exposure: f32,
     ) -> Result<FrameImages, GraphError> {
-        match self {
-            Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
-                recipe.add_scene_and_sdr_output(graph, frame, exposure)
-            }
-        }
+        self.recipe.add_scene_and_sdr_output(graph, frame, exposure)
     }
 }

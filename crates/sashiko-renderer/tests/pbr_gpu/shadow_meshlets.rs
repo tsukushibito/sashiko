@@ -99,7 +99,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     )?);
     let setup = RendererSetup::new(CameraGroup::standard(
         view,
-        GeometryPrograms::Forward,
+        GeometryPrograms::Standard,
         config,
     ));
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;

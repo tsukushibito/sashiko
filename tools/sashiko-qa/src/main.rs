@@ -34,7 +34,7 @@ struct Config {
     #[arg(long,global=true,value_parser=["vulkan","d3d12"])]
     api: Option<String>,
     /// Geometry technique for hosts providing surface capture.
-    #[arg(long,global=true,value_parser=["forward","forward-plus","visibility-buffer"])]
+    #[arg(long,global=true,value_parser=["forward-plus","visibility-buffer"])]
     technique: Option<String>,
     /// Select the cooked material levels, independently of mesh detail.
     #[arg(long, global = true, value_parser = ["auto", "full", "distant"])]

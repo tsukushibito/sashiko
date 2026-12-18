@@ -96,7 +96,7 @@ pub(super) fn measure(
     });
     let format = cfg.shader_format();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sashiko-renderer/standard-shaders");
-    let prog = GeometryPrograms::import(Technique::Forward, format, true, |m| {
+    let prog = GeometryPrograms::import(Technique::ForwardPlus, format, true, |m| {
         Ok(fs::read(
             dir.join(format.asset_directory())
                 .join(format!("{m}.{}", format.extension())),

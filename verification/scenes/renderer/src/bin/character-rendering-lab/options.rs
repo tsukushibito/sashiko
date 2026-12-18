@@ -16,7 +16,7 @@ pub(super) enum Mode {
 }
 
 const USAGE: &str = "character-rendering-lab --assets DIR --output DIR
-    [--api vulkan|d3d12] [--technique forward|forward-plus|visibility-buffer]
+    [--api vulkan|d3d12] [--technique forward-plus|visibility-buffer]
     [--width 1920] [--shot PREFIX] [--variant pbr|skin|extended]
     [--lamp] [--no-shadows] [--mask]
     [--preview | --bench [--warmup 120] [--frames 600] [--repeats 3]]
@@ -80,7 +80,7 @@ impl Options {
     fn parse_from(mut values: impl Iterator<Item = String>) -> PipelineResult<Self> {
         let mut assets = None;
         let mut output = None;
-        let mut technique = Technique::Forward;
+        let mut technique = Technique::ForwardPlus;
         let mut api = String::from("vulkan");
         let mut filter = String::new();
         let mut extent = [1920, 1080];

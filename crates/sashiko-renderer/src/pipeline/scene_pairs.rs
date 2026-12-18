@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn incremental_registration_and_frame_scene_lifetime() -> Result<(), Box<dyn Error>> {
-        let pipeline = StandardPipeline::forward(
+        let pipeline = StandardPipeline::forward_plus(
             [8, 8],
             SceneLimits {
                 max_indirect_shadow_capsules: 0,

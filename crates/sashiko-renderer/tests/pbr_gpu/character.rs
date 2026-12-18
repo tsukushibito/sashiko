@@ -205,11 +205,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
 }
 
 fn suite(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         check(backend, technique)?;
     }
     Ok(())

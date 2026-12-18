@@ -58,19 +58,18 @@ impl CompiledPrograms {
         config: &PbrConfig,
         limits: SceneLimits,
         tier: Option<InstanceTier>,
-        technique: Option<TransformTechnique>,
+        mode: crate::techniques::scene::DrawMode,
         preparation: &mut Preparation,
     ) -> Result<Self, GraphError> {
         let assets = &config.shader_assets;
         if assets.material_templates().is_empty() {
             return Ok(Self::default());
         }
-        let Some(technique) = technique else {
+        if mode == crate::techniques::scene::DrawMode::Direct {
             return Err(GraphError::invalid_input(
                 "graph material requires standard geometry programs",
             ));
         };
-        let tiled = matches!(technique, TransformTechnique::ForwardPlus);
         for sampler in assets.material_samplers() {
             preparation.reserve_sampler(*sampler);
         }
@@ -98,7 +97,7 @@ impl CompiledPrograms {
                 if !transparent && (config.shadows.is_some() || limits.max_shadowed_rect_lights > 0)
                 {
                     let base = model.map_or_else(pbr::shadow_program, |tier| {
-                        pbr::transformed_programs(tier, TransformTechnique::Forward).shadow
+                        pbr::transformed_programs(tier, TransformTechnique::Sun).shadow
                     });
                     add(Pass::Shadow, base, SampleCount::X1)?;
                 }
@@ -112,12 +111,10 @@ impl CompiledPrograms {
                     .take(1 + usize::from(limits.max_local_lights > 0))
                 {
                     let base = if let Some(tier) = model {
-                        let method = if !local {
-                            TransformTechnique::Forward
-                        } else if tiled {
-                            TransformTechnique::ForwardPlus
+                        let method = if local {
+                            TransformTechnique::Tiled
                         } else {
-                            TransformTechnique::AllLights
+                            TransformTechnique::Sun
                         };
                         let family = pbr::transformed_programs(tier, method);
                         if transparent {
@@ -126,7 +123,7 @@ impl CompiledPrograms {
                             family.opaque
                         }
                     } else if local {
-                        pbr::forward_plus::raster_program(tiled, transparent)
+                        pbr::forward_plus::raster_program(transparent)
                     } else if transparent {
                         pbr::blend_program()
                     } else {

@@ -139,7 +139,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         StandardConfig {
             technique,
             shader_assets: shaders.clone(),
-            depth_prepass: technique != Technique::Forward,
+            depth_prepass: true,
             two_pass_occlusion: technique == Technique::ForwardPlus,
             batch_instances: true,
             front_to_back: true,
@@ -641,7 +641,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             }
         }
     }
-    if technique == Technique::Forward {
+    if technique == Technique::ForwardPlus {
         let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(pbr::Transform::new([
             [0.5, 0., 0., 0.],
             [0., 0.5, 0., 0.],
@@ -705,7 +705,7 @@ fn draw_after_resize(
     };
     let mut prep = Preparation::new(n);
     let next = scene.prepare_pipeline(
-        StandardPipeline::forward(view.extent, limits, shaders)?,
+        StandardPipeline::forward_plus(view.extent, limits, shaders)?,
         view.extent,
         n,
         None,
@@ -743,11 +743,7 @@ fn draw_after_resize(
 #[test]
 #[ignore = "requires real Vulkan GPU"]
 fn vulkan_mixed_materials() -> Result<()> {
-    for t in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for t in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         check(RuntimeConfig::Vulkan(Default::default()), t)?
     }
     Ok(())
@@ -756,11 +752,7 @@ fn vulkan_mixed_materials() -> Result<()> {
 #[test]
 #[ignore = "requires real D3D12 GPU"]
 fn d3d12_mixed_materials() -> Result<()> {
-    for t in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for t in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         check(RuntimeConfig::D3D12(Default::default()), t)?
     }
     Ok(())

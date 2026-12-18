@@ -371,6 +371,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn removed_techniques_are_rejected_at_input() {
+        for name in ["forward", "deferred"] {
+            assert!(name.parse::<Technique>().is_err());
+            assert!(serde_json::from_value::<Technique>(serde_json::Value::from(name)).is_err());
+        }
+    }
+
+    #[test]
     fn techniques_only_pull_their_own_lighting_and_transform_variants() {
         let geometry = |technique, local_lights, max_transforms| GeometrySettings {
             techniques: vec![technique],
@@ -384,13 +392,13 @@ mod tests {
             characters: false,
         };
         let mut settings = ShaderSettings {
-            geometry: vec![geometry(Technique::Forward, false, 16)],
+            geometry: vec![geometry(Technique::ForwardPlus, false, 16)],
             ..Default::default()
         };
         let forward = resolve(ShaderFormat::Wgsl, [&settings]).unwrap();
         assert!(forward.contains_key("pbr_transformed_small.vert"));
         assert!(!forward.contains_key(TileCulling::MODULE));
-        assert!(!forward.contains_key("deferred_local_lights.frag"));
+        assert!(!forward.contains_key("pbr_forward_plus.frag"));
         settings
             .geometry
             .extend([geometry(Technique::ForwardPlus, true, 256)]);
@@ -503,7 +511,7 @@ mod tests {
         settings.geometry[0].depth_prepass = false;
         assert!(resolve(ShaderFormat::SpirV, [&settings]).is_err());
         settings.geometry[0].depth_prepass = true;
-        settings.geometry[0].techniques = vec![Technique::Forward];
+        settings.geometry[0].techniques = vec![Technique::VisibilityBuffer];
         assert!(resolve(ShaderFormat::Dxil, [&settings]).is_err());
     }
 

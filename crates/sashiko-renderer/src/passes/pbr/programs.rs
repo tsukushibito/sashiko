@@ -221,7 +221,6 @@ pub enum ForwardPass {
     Blend,
     Shadow,
     Instanced,
-    AllLights { blend: bool },
     Tiled { blend: bool },
 }
 
@@ -241,8 +240,7 @@ impl ForwardPass {
             Self::Blend => &BLEND,
             Self::Shadow => &SHADOW,
             Self::Instanced => &INSTANCING_LAYOUT,
-            Self::AllLights { blend } => forward_plus::layout(false, blend),
-            Self::Tiled { blend } => forward_plus::layout(true, blend),
+            Self::Tiled { blend } => forward_plus::layout(blend),
         }
     }
 
@@ -339,19 +337,14 @@ pub(crate) fn after_depth(plain: &ManagedRasterProgram) -> ManagedRasterProgram 
     use super::transforms::{character_full, character_small, full, small};
     static VARIANTS: &[OpaqueVariants] = &[
         opaque_variants!(OPAQUE),
-        opaque_variants!(forward_plus::REFERENCE_OPAQUE),
         opaque_variants!(forward_plus::TILED_OPAQUE),
         opaque_variants!(small::FORWARD),
-        opaque_variants!(small::ALL_LIGHTS),
         opaque_variants!(small::FORWARD_PLUS),
         opaque_variants!(full::FORWARD),
-        opaque_variants!(full::ALL_LIGHTS),
         opaque_variants!(full::FORWARD_PLUS),
         opaque_variants!(character_small::SUN),
-        opaque_variants!(character_small::ALL),
         opaque_variants!(character_small::TILED),
         opaque_variants!(character_full::SUN),
-        opaque_variants!(character_full::ALL),
         opaque_variants!(character_full::TILED),
     ];
     let loaded = VARIANTS
@@ -571,15 +564,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             4
         ),
         variants!(
-            forward_plus::REFERENCE_OPAQUE,
-            "pbr_lightmap.vert",
-            "pbr_all_lights.frag",
-            "pbr_lightmap.vert",
-            "pbr_all_lights_indirect_shadow.frag",
-            "receiver_pbr_indirect_shadow.frag",
-            4
-        ),
-        variants!(
             forward_plus::TILED_OPAQUE,
             "pbr_lightmap.vert",
             "pbr_forward_plus.frag",
@@ -598,15 +582,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transforms::small::ALL_LIGHTS,
-            "pbr_lightmap_transformed_small.vert",
-            "pbr_all_lights_transformed.frag",
-            "pbr_lightmap_transformed_small.vert",
-            "pbr_all_lights_transformed_indirect_shadow.frag",
-            "receiver_pbr_transformed_indirect_shadow.frag",
-            8
-        ),
-        variants!(
             super::transforms::small::FORWARD_PLUS,
             "pbr_lightmap_transformed_small.vert",
             "pbr_forward_plus_transformed.frag",
@@ -621,15 +596,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             "pbr_transformed.frag",
             "pbr_lightmap_transformed.vert",
             "pbr_transformed_indirect_shadow.frag",
-            "receiver_pbr_transformed_indirect_shadow.frag",
-            8
-        ),
-        variants!(
-            super::transforms::full::ALL_LIGHTS,
-            "pbr_lightmap_transformed.vert",
-            "pbr_all_lights_transformed.frag",
-            "pbr_lightmap_transformed.vert",
-            "pbr_all_lights_transformed_indirect_shadow.frag",
             "receiver_pbr_transformed_indirect_shadow.frag",
             8
         ),
@@ -694,7 +660,7 @@ mod tests {
 
     #[test]
     fn tiled_half_resolution_resolve_fits_portable_fragment_texture_limit() {
-        let base = forward_plus::raster_program(true, false);
+        let base = forward_plus::raster_program(false);
         let resolve = lightmapped_program(
             &base,
             false,
@@ -821,9 +787,8 @@ mod tests {
             opaque_program(),
             blend_program(),
             ForwardPass::Instanced.metadata(),
-            forward_plus::raster_program(false, false),
-            forward_plus::raster_program(true, false),
-            forward_plus::raster_program(true, true),
+            forward_plus::raster_program(false),
+            forward_plus::raster_program(true),
         ] {
             let material_pairs: Vec<_> = program
                 .sampling_pairs()

@@ -8,7 +8,7 @@
       "settings": {
         "geometry": [
           {
-            "techniques": ["forward", "forward_plus"],
+            "techniques": ["forward_plus"],
             "max_transforms": 16,
             "shadows": true,
             "lightmaps": false

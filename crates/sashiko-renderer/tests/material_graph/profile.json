@@ -11,7 +11,7 @@
         "virtual_shadow_meshlets": true,
         "geometry": [
           {
-            "techniques": ["forward", "forward_plus", "visibility_buffer"],
+            "techniques": ["forward_plus", "visibility_buffer"],
             "local_lights": true,
             "max_transforms": 16,
             "shadows": true,

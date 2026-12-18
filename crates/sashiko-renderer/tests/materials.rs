@@ -132,7 +132,7 @@ fn standard_shadow_setup_reports_unsupported_virtual_casters()
             config.shadows = Some(Default::default());
             let setup = RendererSetup::new(CameraGroup::standard(
                 camera,
-                GeometryPrograms::Forward,
+                GeometryPrograms::Standard,
                 config,
             ));
             let mut object = RenderObject::new(mesh, material);
@@ -209,7 +209,9 @@ fn rejects_incompatible_abis_and_scene_modes_at_preparation() {
         max_local_lights: 0,
         max_shadow_casters: 0,
     };
-    assert!(StandardPipeline::new(GeometryPrograms::Forward, config, limits, &[tinted()]).is_err());
+    assert!(
+        StandardPipeline::new(GeometryPrograms::Standard, config, limits, &[tinted()]).is_err()
+    );
 }
 
 #[test]
@@ -233,10 +235,7 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
         max_shadow_casters: 2,
     };
     let config = StandardConfig::new([64; 2]);
-    for (technique, local) in [
-        (Technique::Forward, "character_all_lights.frag"),
-        (Technique::ForwardPlus, "character_forward_plus.frag"),
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         for lights in [false, true] {
             let programs = GeometryPrograms::metadata(technique, lights);
             let limits = pbr::SceneLimits {
@@ -262,7 +261,11 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
             let actors = StandardPipeline::new(programs, config.clone(), limits, &[]).unwrap();
             let modules = PbrShaderAssets::default().raster_modules(actors.preparation());
             assert!(modules.contains("character_small.vert"));
-            assert!(modules.contains(if lights { local } else { "character.frag" }));
+            assert!(modules.contains(if lights {
+                "character_forward_plus.frag"
+            } else {
+                "character.frag"
+            }));
         }
     }
     let mut msaa = config.clone();
@@ -274,7 +277,7 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
         panic!("must reject before loading any character stage")
     }));
     for unsupported in [msaa, virtual_sun, unsupported] {
-        let error = StandardPipeline::new(GeometryPrograms::Forward, unsupported, limits, &[])
+        let error = StandardPipeline::new(GeometryPrograms::Standard, unsupported, limits, &[])
             .err()
             .expect("unsupported configuration accepted");
         assert!(error.to_string().contains("character"), "{error}");

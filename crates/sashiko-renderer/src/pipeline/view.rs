@@ -240,14 +240,14 @@ impl StandardPipeline {
         Ok(())
     }
 
-    /// Standard Forward view without MSAA or shadows.
-    pub fn forward(
+    /// Forward+ view without MSAA or shadows.
+    pub fn forward_plus(
         extent: [u32; 2],
         limits: SceneLimits,
         shaders: crate::passes::pbr::PbrShaderAssets,
     ) -> Result<Self, GraphError> {
         Self::new(
-            super::GeometryPrograms::Forward,
+            super::GeometryPrograms::Standard,
             StandardConfig::new(extent).with_shader_assets(shaders),
             limits,
             &[],

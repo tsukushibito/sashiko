@@ -128,7 +128,7 @@ pub(super) enum DrawMode {
 struct PreparedLights {
     layout: crate::passes::pbr::forward_plus::LocalLightLayout,
     bytes: Vec<u8>,
-    mask: Option<(ImageDesc, TileCulling)>,
+    mask: (ImageDesc, TileCulling),
     programs: ScenePrograms,
 }
 
@@ -227,9 +227,7 @@ impl PreparedScene {
                 |i| frame.rect_target.map_or(i, |t| t.slot(i)),
             )?;
             if frame.fog.is_some() {
-                state
-                    .layout
-                    .set_tiled(&mut state.bytes, state.mask.is_some());
+                state.layout.set_tiled(&mut state.bytes);
             }
         }
         let transform_end = self.check_frame(graph, &frame)?;
@@ -356,19 +354,13 @@ impl PreparedScene {
         if !frame.lights.as_slice().is_empty() {
             let state = self.local_lights.as_ref().expect("checked at entry");
             let view = state.layout.upload(graph, &state.bytes)?;
-            let mask = if let Some((desc, program)) = &state.mask {
-                let target = graph.image("tile light masks", *desc)?;
-                let tiles = graph.image_view(target, 0, 0)?;
-                crate::passes::pbr::forward_plus::append_culling(
-                    program, graph, camera, view, tiles,
-                )?;
-                fog_mask = Some(tiles);
-                tiled_light_source = Some((view, state.layout.image_desc()));
-                Some(tiles)
-            } else {
-                None
-            };
-            for binding in crate::passes::pbr::forward_plus::raster_bindings(view, mask, atlas) {
+            let (desc, program) = &state.mask;
+            let target = graph.image("tile light masks", *desc)?;
+            let tiles = graph.image_view(target, 0, 0)?;
+            crate::passes::pbr::forward_plus::append_culling(program, graph, camera, view, tiles)?;
+            fog_mask = Some(tiles);
+            tiled_light_source = Some((view, state.layout.image_desc()));
+            for binding in crate::passes::pbr::forward_plus::raster_bindings(view, tiles, atlas) {
                 extended[count] = binding;
                 count += 1;
             }

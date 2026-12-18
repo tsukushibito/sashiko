@@ -1,7 +1,6 @@
 //! Compose Graph passes into prepared rendering techniques.
 //!
-//! Forward and Forward+ share target preparation and raster recording.
-pub mod forward;
+//! Forward+ and visibility shading share a raster stage.
 pub mod forward_plus;
 pub mod unlit;
 

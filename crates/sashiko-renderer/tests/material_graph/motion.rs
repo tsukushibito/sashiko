@@ -8,7 +8,7 @@ use sashiko_renderer::{
 };
 
 pub(super) fn run(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [Technique::Forward, Technique::VisibilityBuffer] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         animate(backend, technique)?;
     }
     Ok(())

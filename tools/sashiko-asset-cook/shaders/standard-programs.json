@@ -735,27 +735,6 @@
       "group": "standard",
       "native_only": true
     },
-    "qa_ao_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "POST_SURFACE=1",
-        "SASHIKO_QUALITY=1"
-      ],
-      "group": "standard",
-      "native_only": true
-    },
-    "qa_ao_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "POST_SURFACE=1",
-        "SASHIKO_QUALITY=1"
-      ],
-      "group": "standard",
-      "native_only": true
-    },
     "qa_ao_pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -954,15 +933,6 @@
       "group": "standard",
       "native_only": true
     },
-    "froxel_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "FROXEL_BLEND=1"
-      ],
-      "group": "standard",
-      "native_only": true
-    },
     "froxel_pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -975,16 +945,6 @@
     "froxel_pbr_transformed.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "FROXEL_BLEND=1"
-      ],
-      "group": "standard",
-      "native_only": true
-    },
-    "froxel_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "FROXEL_BLEND=1"
       ],
@@ -1074,13 +1034,6 @@
       "defines": [],
       "group": "standard"
     },
-    "pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1"
-      ],
-      "group": "standard"
-    },
     "pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1137,14 +1090,6 @@
     "character.frag": {
       "source": "forward/character.frag.hlsl",
       "defines": [],
-      "group": "standard",
-      "native_only": true
-    },
-    "character_all_lights.frag": {
-      "source": "forward/character.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1"
-      ],
       "group": "standard",
       "native_only": true
     },
@@ -1216,14 +1161,6 @@
       ],
       "group": "standard"
     },
-    "pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1"
-      ],
-      "group": "standard"
-    },
     "shadow_transformed.frag": {
       "source": "shadow/shadow.frag.hlsl",
       "defines": [
@@ -1249,23 +1186,6 @@
     "half_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1"
-      ],
-      "group": "standard"
-    },
-    "pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1"
-      ],
-      "group": "standard"
-    },
-    "half_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1"
       ],
@@ -1318,25 +1238,6 @@
       "source": "forward/pbr.frag.hlsl",
       "defines": [
         "BISTRO_LOCAL_LIGHTS=2",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1"
-      ],
-      "group": "standard"
-    },
-    "pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1"
-      ],
-      "group": "standard"
-    },
-    "half_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1"
@@ -1507,14 +1408,6 @@
       ],
       "group": "standard"
     },
-    "compact_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
     "compact_pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1540,15 +1433,6 @@
       ],
       "group": "standard"
     },
-    "compact_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
     "compact_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1562,15 +1446,6 @@
       "defines": [
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1"
       ],
       "group": "standard"
@@ -1590,16 +1465,6 @@
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1"
       ],
       "group": "standard"
@@ -1673,14 +1538,6 @@
       ],
       "group": "standard"
     },
-    "ao_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
     "ao_pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1706,15 +1563,6 @@
       ],
       "group": "standard"
     },
-    "ao_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
     "ao_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1726,25 +1574,6 @@
     "ao_half_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_half_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
         "POST_SURFACE=1"
@@ -1810,39 +1639,9 @@
       ],
       "group": "standard"
     },
-    "ao_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_half_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
     "ao_compact_pbr.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_compact_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=1"
       ],
@@ -1876,16 +1675,6 @@
       ],
       "group": "standard"
     },
-    "ao_compact_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
     "ao_compact_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1900,16 +1689,6 @@
       "defines": [
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_compact_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=1"
       ],
@@ -1931,17 +1710,6 @@
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_compact_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=1"
       ],
@@ -2049,14 +1817,6 @@
       ],
       "group": "standard"
     },
-    "reflect_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
     "reflect_pbr_forward_plus.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -2082,15 +1842,6 @@
       ],
       "group": "standard"
     },
-    "reflect_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
     "reflect_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -2102,25 +1853,6 @@
     "reflect_half_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_half_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
         "POST_SURFACE=2"
@@ -2186,39 +1918,9 @@
       ],
       "group": "standard"
     },
-    "reflect_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_half_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
     "reflect_compact_pbr.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_compact_pbr_all_lights.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=2"
       ],
@@ -2252,16 +1954,6 @@
       ],
       "group": "standard"
     },
-    "reflect_compact_pbr_all_lights_transformed.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
     "reflect_compact_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -2276,16 +1968,6 @@
       "defines": [
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_compact_pbr_all_lights_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=2"
       ],
@@ -2307,17 +1989,6 @@
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_compact_pbr_all_lights_transformed_indirect_shadow.frag": {
-      "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
         "COMPACT_LIGHTMAP=1",
         "POST_SURFACE=2"
       ],

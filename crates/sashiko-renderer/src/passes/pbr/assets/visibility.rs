@@ -314,7 +314,7 @@ pub(crate) fn shade(
 
 fn shade_slots(p: Planes, v: Variant, layout: Option<ArgumentLayout>) -> Vec<BindingLayout> {
     let base = if v.tiled {
-        pbr::forward_plus::raster_program(true, false)
+        pbr::forward_plus::raster_program(false)
     } else {
         pbr::opaque_program()
     };

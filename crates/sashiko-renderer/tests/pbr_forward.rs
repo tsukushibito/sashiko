@@ -14,7 +14,7 @@ use sashiko_renderer::{
     techniques::{
         CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, PbrDrawInput, SunShadows,
         Technique,
-        forward::{Prepared, prepare, prepare_with_programs},
+        forward_plus::{Prepared, prepare, prepare_with_programs},
     },
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation, ResourceClass};
@@ -305,11 +305,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         sashiko_renderer::pbr::PointLight::from_candela([0.0, 0.0, 1.0], 2.0, [1.0; 3], 1.0)
             .unwrap(),
     ); 65];
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         let mut prepared = GeometryPipeline::new(
             GeometryPrograms::metadata(technique, true),
             config(),
@@ -345,13 +341,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
             .unwrap();
         let graph = graph.compile().unwrap();
         let names = || graph.ordered_pass_names();
-        assert_eq!(
-            names().any(|name| name == "Forward+ tile light masks"),
-            matches!(
-                technique,
-                Technique::ForwardPlus | Technique::VisibilityBuffer
-            ),
-        );
+        assert!(names().any(|name| name == "Forward+ tile light masks"));
         assert_eq!(
             names().filter(|name| *name == "pbr camera upload").count(),
             1

@@ -40,7 +40,7 @@ pub fn standard(
     definitions: &[MaterialDefinition],
 ) -> Result<StandardPipeline, Box<dyn Error>> {
     Ok(StandardPipeline::new(
-        GeometryPrograms::Forward,
+        GeometryPrograms::Standard,
         StandardConfig::new(extent).with_shader_assets(output_assets::pbr(backend)),
         limits,
         definitions,

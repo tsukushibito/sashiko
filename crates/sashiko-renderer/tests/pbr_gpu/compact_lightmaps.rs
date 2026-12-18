@@ -232,11 +232,7 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
 #[test]
 #[ignore = "requires a Vulkan GPU with native BC6H sampling"]
 fn vulkan_compact_lightmaps() -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         compare(RuntimeConfig::Vulkan(Default::default()), technique)?;
     }
     Ok(())
@@ -246,11 +242,7 @@ fn vulkan_compact_lightmaps() -> PipelineResult<()> {
 #[test]
 #[ignore = "requires a D3D12 GPU with native BC6H sampling"]
 fn d3d12_compact_lightmaps() -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         compare(RuntimeConfig::D3D12(Default::default()), technique)?;
     }
     Ok(())

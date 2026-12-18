@@ -7,17 +7,13 @@ use sashiko_renderer_core::program::{
 
 use crate::pbr::instances::{InstanceTier, TRANSFORM_BINDING};
 
-use super::programs::{
-    BLEND, OPAQUE, SHADOW,
-    forward_plus::{REFERENCE_OPAQUE, TILED_OPAQUE},
-};
+use super::programs::{BLEND, OPAQUE, SHADOW, forward_plus::TILED_OPAQUE};
 use super::{ForwardPrograms, raster_assets};
 
 #[derive(Clone, Copy)]
 pub(crate) enum TransformTechnique {
-    Forward,
-    ForwardPlus,
-    AllLights,
+    Sun,
+    Tiled,
 }
 
 const fn transform_binding(tier: InstanceTier) -> BindingLayout {
@@ -72,20 +68,6 @@ macro_rules! tier_programs {
                     blend: BLEND.blend,
                     depth: BLEND.depth,
                     ..FORWARD
-                };
-            pub(in crate::passes::pbr) static ALL_LIGHTS: RasterProgramDescriptor = descriptor!(
-                REFERENCE_OPAQUE,
-                24,
-                $tier,
-                $vertex,
-                "pbr_all_lights_transformed",
-                4
-            );
-            pub(in crate::passes::pbr) static ALL_LIGHTS_BLEND: RasterProgramDescriptor =
-                RasterProgramDescriptor {
-                    blend: BLEND.blend,
-                    depth: BLEND.depth,
-                    ..ALL_LIGHTS
                 };
             pub(in crate::passes::pbr) static FORWARD_PLUS: RasterProgramDescriptor = descriptor!(
                 TILED_OPAQUE,
@@ -142,14 +124,6 @@ macro_rules! character_programs {
             use super::*;
             pub(in crate::passes::pbr) static SUN: RasterProgramDescriptor =
                 descriptor!(OPAQUE, 22, $tier, $vertex, "character", 32);
-            pub(in crate::passes::pbr) static ALL: RasterProgramDescriptor = descriptor!(
-                REFERENCE_OPAQUE,
-                24,
-                $tier,
-                $vertex,
-                "character_all_lights",
-                32
-            );
             pub(in crate::passes::pbr) static TILED: RasterProgramDescriptor = descriptor!(
                 TILED_OPAQUE,
                 25,
@@ -168,22 +142,13 @@ pub(crate) fn character_program(
     tier: InstanceTier,
     technique: TransformTechnique,
 ) -> ManagedRasterProgram {
-    let [sun, all, tiled] = match tier {
-        InstanceTier::Small => [
-            &character_small::SUN,
-            &character_small::ALL,
-            &character_small::TILED,
-        ],
-        InstanceTier::Full => [
-            &character_full::SUN,
-            &character_full::ALL,
-            &character_full::TILED,
-        ],
+    let [sun, tiled] = match tier {
+        InstanceTier::Small => [&character_small::SUN, &character_small::TILED],
+        InstanceTier::Full => [&character_full::SUN, &character_full::TILED],
     };
     import(match technique {
-        TransformTechnique::Forward => sun,
-        TransformTechnique::AllLights => all,
-        TransformTechnique::ForwardPlus => tiled,
+        TransformTechnique::Sun => sun,
+        TransformTechnique::Tiled => tiled,
     })
 }
 
@@ -193,26 +158,16 @@ pub(crate) fn transformed_programs(
 ) -> ForwardPrograms {
     let (opaque, blend, shadow) = match tier {
         InstanceTier::Small => match technique {
-            TransformTechnique::Forward => {
-                (&small::FORWARD, &small::FORWARD_BLEND, &small::CASCADE)
-            }
-            TransformTechnique::AllLights => (
-                &small::ALL_LIGHTS,
-                &small::ALL_LIGHTS_BLEND,
-                &small::CASCADE,
-            ),
-            TransformTechnique::ForwardPlus => (
+            TransformTechnique::Sun => (&small::FORWARD, &small::FORWARD_BLEND, &small::CASCADE),
+            TransformTechnique::Tiled => (
                 &small::FORWARD_PLUS,
                 &small::FORWARD_PLUS_BLEND,
                 &small::CASCADE,
             ),
         },
         InstanceTier::Full => match technique {
-            TransformTechnique::Forward => (&full::FORWARD, &full::FORWARD_BLEND, &full::CASCADE),
-            TransformTechnique::AllLights => {
-                (&full::ALL_LIGHTS, &full::ALL_LIGHTS_BLEND, &full::CASCADE)
-            }
-            TransformTechnique::ForwardPlus => (
+            TransformTechnique::Sun => (&full::FORWARD, &full::FORWARD_BLEND, &full::CASCADE),
+            TransformTechnique::Tiled => (
                 &full::FORWARD_PLUS,
                 &full::FORWARD_PLUS_BLEND,
                 &full::CASCADE,
@@ -337,7 +292,7 @@ mod tests {
             (InstanceTier::Small, reflection!("character_small.vert")),
             (InstanceTier::Full, reflection!("character.vert")),
         ] {
-            let program = character_program(tier, TransformTechnique::ForwardPlus);
+            let program = character_program(tier, TransformTechnique::Tiled);
             assert_eq!(program.parameter_size(), 32);
             assert_eq!(program.parameter_layout().stages, ShaderStages::VERTEX);
             assert_eq!(program.bindings().last(), Some(&transform_binding(tier)));
@@ -372,7 +327,7 @@ mod tests {
     fn cooked_shader_transformed_vertex_programs_match_reflection() {
         for (program, spirv, dxil, offsets, tier) in [
             (
-                transformed_programs(InstanceTier::Small, TransformTechnique::ForwardPlus).opaque,
+                transformed_programs(InstanceTier::Small, TransformTechnique::Tiled).opaque,
                 &crate::shader_assets::reflection(
                     "pbr_transformed_small.vert.spirv-reflection.json",
                 ),

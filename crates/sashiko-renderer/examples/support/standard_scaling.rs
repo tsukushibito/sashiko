@@ -569,7 +569,7 @@ pub fn run() -> PipelineResult<()> {
     let scene_profiling = o.profile;
     let scene_jobs = shared.clone();
     let mut group = CameraGroup::custom(camera(0, &o)?, move |_, limits, defs| {
-        let mut pipeline = StandardPipeline::new(GeometryPrograms::Forward, config, limits, defs)?;
+        let mut pipeline = StandardPipeline::new(GeometryPrograms::Standard, config, limits, defs)?;
         pipeline.set_scene_profiling(scene_profiling);
         if enable_scene {
             pipeline.set_scene_jobs(scene_jobs.unwrap(), NonZeroUsize::MIN);

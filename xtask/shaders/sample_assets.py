@@ -26,7 +26,6 @@ REFLECTION = {
     "output/tone_neutral.frag",
     "pbr.frag",
     "pbr.vert",
-    "pbr_all_lights.frag",
     "pbr_forward_plus.frag",
     "pbr_forward_plus_transformed.frag",
     "pbr_transformed.vert",

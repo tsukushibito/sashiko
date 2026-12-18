@@ -25,10 +25,10 @@ mod validation;
 /// Full-screen, uniform emissive receivers make the expected EV independent of
 /// a particular histogram implementation. The red HUD patch is display-linear.
 fn response(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [sashiko_renderer::techniques::Technique::Forward] {
-        check_camera(backend, technique)?;
-    }
-    Ok(())
+    check_camera(
+        backend,
+        sashiko_renderer::techniques::Technique::ForwardPlus,
+    )
 }
 
 fn check_camera(
@@ -235,11 +235,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         pbr::Transform,
         techniques::Technique,
     };
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         let extent = [64, 64];
         let camera = CameraView {
             id: ViewId(0),
@@ -321,7 +317,6 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         let temporal = if upscale {
             use temporal::TemporalQuality;
             let quality = match technique {
-                Technique::Forward => TemporalQuality::High,
                 Technique::ForwardPlus => TemporalQuality::Balanced,
                 Technique::VisibilityBuffer => TemporalQuality::High,
             };
@@ -332,7 +327,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 &read(temporal::MODULE)?,
             )?
             .with_quality(quality);
-            if technique == Technique::Forward {
+            if technique == Technique::ForwardPlus {
                 programs.with_supersampled_history(format, &read(temporal::DOWNSAMPLE_MODULE)?)?
             } else {
                 programs

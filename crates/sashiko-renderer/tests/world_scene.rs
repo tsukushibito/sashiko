@@ -141,7 +141,7 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
     assert!(covered > 0);
     // Approach the threshold from the detailed side. A cut must invalidate even
     // invisible entries. Bulk uploads must leave the unchanged tree alone.
-    if technique == Technique::Forward {
+    if technique == Technique::ForwardPlus {
         let threshold = TREE.half_width * SIDE as f32 * 0.5;
         let mut reference = None;
         for mode in [Visibility::Cpu, Visibility::Frustum, Visibility::HiZ] {
@@ -213,11 +213,7 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
     validation::check_validation(rt)
 }
 fn compare(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::VisibilityBuffer,
-    ] {
+    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
         exercise(backend, technique)?;
     }
     Ok(())
