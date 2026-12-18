@@ -149,7 +149,10 @@ impl ShaderPrograms {
         Ok(())
     }
 
-    fn raster_layouts(&self) -> [Option<RasterLayout>; RASTER_VARIANT_COUNT] {
+    fn raster_layouts(
+        &self,
+        requests: &[RasterPipelineRequest],
+    ) -> [Option<RasterLayout>; RASTER_VARIANT_COUNT] {
         std::array::from_fn(|key| {
             self.rasters[key]
                 .get()
@@ -181,7 +184,9 @@ impl ShaderPrograms {
                             .unwrap_or(key),
                         layouts: program.raster_layouts,
                         groups: program.raster_groups,
-                        copies: self.bindings.copies(program.raster_asset.bindings().len()),
+                        copies: self
+                            .bindings
+                            .copies(program.raster_asset.bindings(), requests),
                         descriptors,
                     }
                 })
@@ -266,7 +271,8 @@ impl ShaderPrograms {
                     .map_err(|_| RuntimeError::invalid("Raster unexpectedly published"))?;
             }
         }
-        self.bindings.prepare(&self.owner, self.raster_layouts())
+        self.bindings
+            .prepare(&self.owner, self.raster_layouts(&requests))
     }
 
     pub(super) fn select_raster_program(

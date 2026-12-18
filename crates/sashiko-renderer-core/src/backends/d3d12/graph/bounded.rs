@@ -461,6 +461,8 @@ fn requirements_inner(
                                 ),
                             )
                         })?;
+                    #[cfg(feature = "d3d12-diagnostics")]
+                    pipeline.first_bind.request();
                     last_pipeline = Some(pipeline);
                     for draw in graph.data().raster_draws(&batch.draws) {
                         super::raster::check_buffer_bindings(
@@ -582,6 +584,18 @@ pub(super) fn prepare(
     let owner = Arc::clone(work.owner());
     if let Some(storage) = &mut work.slot_mut().raster {
         storage.bind_views(&owner);
+    }
+    #[cfg(feature = "d3d12-diagnostics")]
+    if let Some(warmup) = &pool.warmup
+        && pool
+            .raster_programs
+            .iter()
+            .any(|p| p.first_bind.requested())
+    {
+        warmup
+            .lock()
+            .map_err(|_| D3D12RuntimeError::invalid("GBV worker lock poisoned"))?
+            .prepare(&owner, &pool.raster_programs)?;
     }
     let list = work.slot().list.clone();
     let readback = work.result().map(|result| result.buffer.raw().clone());

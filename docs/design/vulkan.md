@@ -649,6 +649,16 @@ RasterのD32 depth対応を含む形式・ABI上限を、その種類のnative�
 descriptor arenaは同時実行数とGraph内binding数に上限を持ち、
 必要なlayoutとsetを準備境界でまとめて作成する。GPU完了または未投入キャンセルを確認してから
 既存setの内容を更新して再利用し、通常frameでsetのallocate/freeやpool resetによる暗黙freeを行わない。
+Raster は `RasterPipelineRequest::binding_sets` に1実行で使う空でない不変 binding 範囲の上限を宣言する。
+同じ範囲を共有する draw はまとめて1回と数える。構造体リテラルで従来の Graph 全体の上限を使う場合は
+`None` を指定する。型付きの pass 予約では draw 数または明示した共有数から求める。
+同一 Program と sample 数の並行利用は加算し、排他的な選択肢は最大値を取る。
+同一 layout の宣言を合算し、1件でも `None` なら layout 個別の制限を設けない。
+depth の有無による PSO の違いは重複計上しない。宣言の合計、Graph の operand 数を layout 幅で割った値、
+全体の binding 上限の最小値を取り、有効な layout ごとに最低1組を確保する。各組には group 数だけ set が要る。
+個別上限を超えたときは提出前に `Descriptors / Prepare` と上限・必要数を返す。全体上限では
+`Reconfigure` を返す。準備の世代切替、旧世代の保持と回収は従来の契約に従う。
+
 容量・cache・lease操作は`program/bindings.rs`のinline BindingPoolへ閉じる。
 leaseは`Arc<ShaderPrograms>`を保持し、最後のownerのDropはcached descriptor poolを
 不変Program/layoutより先に解放する。module分離によるallocation・Arc・lockの追加はない。

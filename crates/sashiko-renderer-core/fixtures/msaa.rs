@@ -180,6 +180,7 @@ pub fn run() {
     let requests = [
         program.clone().into(),
         RasterPipelineRequest {
+            binding_sets: None,
             program,
             sample_count: SampleCount::X4,
         },

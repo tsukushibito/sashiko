@@ -165,14 +165,7 @@ impl Preparation {
         for &sampler in working_set.samplers {
             self.reserve_sampler(sampler);
         }
-        for requested in working_set.raster {
-            if !self.raster.iter().any(|current| {
-                current.sample_count == requested.sample_count
-                    && current.program.same(&requested.program)
-            }) {
-                self.raster.push(requested.clone());
-            }
-        }
+        self.merge_raster(working_set.raster, usize::saturating_add);
         for requested in working_set.compute {
             if !self
                 .compute
@@ -183,6 +176,28 @@ impl Preparation {
             }
         }
         Ok(())
+    }
+
+    // Saturation is conservative: Vulkan intersects this bound with the
+    // independent draw and operand limits before converting to native counts.
+    fn merge_raster(
+        &mut self,
+        requests: &[RasterPipelineRequest],
+        combine: fn(usize, usize) -> usize,
+    ) {
+        for request in requests {
+            if let Some(current) = self.raster.iter_mut().find(|current| {
+                current.sample_count == request.sample_count
+                    && current.program.same(&request.program)
+            }) {
+                current.binding_sets = current
+                    .binding_sets
+                    .zip(request.binding_sets)
+                    .map(|(a, b)| combine(a, b));
+            } else {
+                self.raster.push(request.clone());
+            }
+        }
     }
 
     pub fn add_graph_requirements(
@@ -326,9 +341,10 @@ impl Preparation {
                     Ok(left.max(right))
                 })?;
             }
+            shared.merge_raster(&alternative.raster, usize::max);
             shared.add_working_set(WorkingSet {
                 resources: &[],
-                raster: &alternative.raster,
+                raster: &[],
                 compute: &alternative.compute,
                 samplers: &alternative.samplers,
             })?;
@@ -468,6 +484,7 @@ mod tests {
             program.clone().into(),
             program.clone().into(),
             RasterPipelineRequest {
+                binding_sets: None,
                 program,
                 sample_count: SampleCount::X4,
             },
@@ -522,6 +539,7 @@ mod tests {
                     WorkingSet {
                         resources: &[],
                         raster: &[RasterPipelineRequest {
+                            binding_sets: None,
                             program: raster.clone(),
                             sample_count: samples,
                         }],

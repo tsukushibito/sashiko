@@ -223,6 +223,7 @@ impl RasterPassBudget {
     ) -> Result<(), GraphError> {
         let slots = program.bindings();
         let request = RasterPipelineRequest {
+            binding_sets: Some(sets),
             program: program.clone(),
             sample_count: self.samples,
         };

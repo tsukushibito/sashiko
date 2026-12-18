@@ -605,6 +605,7 @@ mod tests {
         assert!(supports_compact_surface_pages(&plan));
         plan.add_working_set(sashiko_renderer_core::capacity::WorkingSet {
             raster: &[sashiko_renderer_core::program::RasterPipelineRequest {
+                binding_sets: None,
                 program: resolve,
                 sample_count: sashiko_renderer_core::graph::SampleCount::X1,
             }],

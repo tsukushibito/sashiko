@@ -63,6 +63,7 @@ impl Prepared {
         let cover = if assets.world {
             let cover = abi::Cover::new(assets, planes)?;
             raster.push(RasterPipelineRequest {
+                binding_sets: Some(capacity),
                 program: cover.coverage.clone(),
                 sample_count: SampleCount::X1,
             });
@@ -93,6 +94,7 @@ impl Prepared {
                 };
                 max_id = max_id.max(program.bindings().len());
                 raster.push(RasterPipelineRequest {
+                    binding_sets: Some(capacity),
                     program: program.clone(),
                     sample_count: SampleCount::X1,
                 });

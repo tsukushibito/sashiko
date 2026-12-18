@@ -399,6 +399,8 @@ pub(super) struct FramePool {
     pub(super) registry: Mutex<super::registry::Registry>,
     capacity: D3D12FrameCapacity,
     buffer_classes: Vec<D3D12BufferClass>,
+    #[cfg(feature = "d3d12-diagnostics")]
+    pub(super) warmup: Option<Mutex<super::warmup::Warmup>>,
     pub(super) raster_programs: Vec<RasterPipeline>,
     pub(super) clear_programs: Option<ClearPrograms>,
     pub(super) compute_programs: Vec<super::program::ComputePipeline>,
@@ -498,6 +500,8 @@ impl FramePool {
             registry: Mutex::new(registry),
             capacity,
             buffer_classes: classes.to_vec(),
+            #[cfg(feature = "d3d12-diagnostics")]
+            warmup: None,
             raster_programs: Vec::new(),
             clear_programs: None,
             compute_programs: Vec::new(),
@@ -701,37 +705,58 @@ impl FramePool {
                     ),
                 )
             })?;
-        let mut raster_images = 0;
-        for RasterPipelineRequest {
-            program,
-            sample_count,
-        } in programs
-        {
-            raster_images = raster_images.max(
-                program
+        let raster_images = programs
+            .iter()
+            .map(|request| {
+                request
+                    .program
                     .bindings()
                     .iter()
                     .filter(|slot| {
                         slot.kind.descriptor_class() == crate::program::BindingType::SampledImage
                     })
-                    .count(),
-            );
-            for depth in [false, true] {
-                if program.requires_depth() && !depth {
-                    continue;
-                }
-                if !pool_mut
-                    .raster_programs
-                    .iter()
-                    .any(|pipeline| pipeline.matches(program.identity(), depth, *sample_count))
-                {
-                    pool_mut.raster_programs.push(RasterPipeline::new(
-                        &pool_mut.owner,
+                    .count()
+            })
+            .max()
+            .unwrap_or(0);
+        let variants = programs
+            .iter()
+            .enumerate()
+            .filter(|(i, request)| {
+                !programs[..*i].iter().any(|earlier| {
+                    earlier.program.identity() == request.program.identity()
+                        && earlier.sample_count == request.sample_count
+                })
+            })
+            .flat_map(|(_, request)| {
+                let program = &request.program;
+                [false, true].into_iter().filter_map(move |depth| {
+                    (depth || !program.requires_depth()).then_some((
                         program,
                         depth,
-                        *sample_count,
-                    )?);
-                }
+                        request.sample_count,
+                    ))
+                })
+            });
+        #[cfg(feature = "d3d12-diagnostics")]
+        if let Some(mut warmup) =
+            super::warmup::Warmup::new(&pool_mut.owner, variants.clone().count())?
+        {
+            warmup.create(
+                &pool_mut.owner,
+                variants.clone(),
+                &mut pool_mut.raster_programs,
+            )?;
+            pool_mut.warmup = Some(Mutex::new(warmup));
+        }
+        if pool_mut.raster_programs.is_empty() {
+            for (program, depth, samples) in variants {
+                pool_mut.raster_programs.push(RasterPipeline::new(
+                    &pool_mut.owner,
+                    program,
+                    depth,
+                    samples,
+                )?);
             }
         }
         pool_mut

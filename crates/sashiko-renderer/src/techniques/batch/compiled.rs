@@ -80,8 +80,25 @@ impl CompiledPrograms {
                     let program =
                         assets.material_program(t, base, pass.material_pass(model.is_some()))?;
                     max_slots = max_slots.max(program.bindings().len());
-                    // Preparation deduplicates PSOs across the whole working set.
+                    // All templates in this pass share the same material/page
+                    // caches. Charge each compatible layout once per pass.
+                    let shared = programs.iter().any(|((_, transformed, stage), previous)| {
+                        *transformed == model.is_some()
+                            && *stage == pass
+                            && previous.bindings() == program.bindings()
+                    });
                     requests.push(RasterPipelineRequest {
+                        binding_sets: Some(match pass {
+                            _ if shared => 0,
+                            Pass::Lightmap { .. } => limits.max_lightmapped_draws,
+                            _ => crate::techniques::scene::material_sets(
+                                config,
+                                limits,
+                                model,
+                                pass == Pass::Shadow,
+                                pass == Pass::Depth,
+                            ),
+                        }),
                         program: program.clone(),
                         sample_count,
                     });

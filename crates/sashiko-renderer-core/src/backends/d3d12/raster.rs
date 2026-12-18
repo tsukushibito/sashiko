@@ -143,6 +143,8 @@ fn blend(state: BlendState) -> D3D12_RENDER_TARGET_BLEND_DESC {
 /// FramePool retains the Device after all pipelines and slot leases. These
 /// immutable free-threaded COM objects remain live through recording and GPU use.
 pub(super) struct RasterPipeline {
+    #[cfg(feature = "d3d12-diagnostics")]
+    pub(super) first_bind: super::warmup::FirstBind,
     pub(super) pipeline: NativeObject<ID3D12PipelineState>,
     pub(super) signature: NativeObject<ID3D12RootSignature>,
     pub(super) managed: ManagedRasterProgram,
@@ -531,6 +533,8 @@ impl RasterPipeline {
         // clone after the synchronous call on both success and failure paths.
         unsafe { ManuallyDrop::drop(&mut desc.pRootSignature) };
         Ok(Self {
+            #[cfg(feature = "d3d12-diagnostics")]
+            first_bind: Default::default(),
             pipeline: pipeline?,
             signature,
             managed: managed.clone(),
@@ -598,6 +602,32 @@ mod tests {
                 .expect("reviewed fullscreen color/depth clear program");
             assert!(!pipeline.matches(program.identity(), depth, SampleCount::X1));
             drop(pipeline);
+        }
+        #[cfg(feature = "d3d12-diagnostics")]
+        {
+            use super::super::warmup::Warmup;
+            let warmup = Warmup::new(&owner, 2).unwrap();
+            if !strict {
+                assert!(warmup.is_none());
+            } else if let Some(mut warmup) = warmup {
+                let mesh = ManagedRasterProgram::mesh();
+                let variants = [false, true]
+                    .into_iter()
+                    .map(|depth| (&mesh, depth, SampleCount::X1));
+                let mut pipelines = Vec::new();
+                warmup.create(&owner, variants, &mut pipelines).unwrap();
+                for (i, pipeline) in pipelines.iter().enumerate() {
+                    assert!(pipeline.matches(mesh.identity(), i == 1, SampleCount::X1));
+                    pipeline.first_bind.request();
+                    assert!(pipeline.first_bind.requested());
+                }
+                warmup.prepare(&owner, &pipelines).unwrap();
+                for pipeline in &pipelines {
+                    pipeline.first_bind.request();
+                    assert!(!pipeline.first_bind.requested());
+                }
+                warmup.prepare(&owner, &pipelines).unwrap();
+            }
         }
         drop(owner);
         let report = monitor.snapshot();

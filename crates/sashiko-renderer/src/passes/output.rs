@@ -482,8 +482,10 @@ impl PreparedOutput {
         let sdr = ImageDesc::rgba8(width, height);
         let count = preparation.frames_in_flight().get();
         let resources = [display_linear, sdr].map(|desc| ResourceClass::Image { desc, count });
-        let tone_map = programs.tone_pipeline();
-        let write_sdr = programs.sdr_pipeline();
+        let mut tone_map = programs.tone_pipeline();
+        let mut write_sdr = programs.sdr_pipeline();
+        tone_map.binding_sets = Some(1);
+        write_sdr.binding_sets = Some(1);
         preparation.add_requirements(
             GraphRequirements {
                 resources: 2,

@@ -1369,6 +1369,13 @@ producer から取得する。DXGI producer は同一プロセスで共有され
 `development-validation`は`d3d12-diagnostics`も有効にし、native検証の既定を
 `D3D12ValidationMode::Required`にする。追加検証なしの既定は`Disabled`である。
 独立した`d3d12-diagnostics`なしの明示`Required`は対応外として拒否する。
+GBV が実際に有効な場合、初回 `SetPipelineState` の CPU 処理を独立した DIRECT list に分ける。
+FramePool は利用可能な論理 CPU 数、graphics PSO 数、8 の最小値を並列度とし、
+各参加者に専用の allocator と list を準備する。並列度が1のとき、またはワーカーを
+確保できないときは通常の直列記録を使う。PSO 作成結果は要求順に格納する。
+Graph の事前検査で使用する PSO を印付け、未準備のものを大きな pixel shader から並行して初期設定する。
+この list は閉じて提出しない。実際の記録・提出・GPU 検証は元の list で行う。
+専用 list の reset または close に失敗したらそのプールで再利用しない。
 診断なし構成ではDebug Layer／GBV設定、InfoQueue、callback、診断専用の履歴をコンパイル除外する。
 nativeエラーと元の原因、実完了、Device removal、資源保持は製品構成にも残す。
 monitorは診断状態だけを保持し、Deviceやqueueの寿命を延ばさない。

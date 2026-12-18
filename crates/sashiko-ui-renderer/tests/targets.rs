@@ -31,6 +31,7 @@ fn check_targets(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>
             samplers: &[],
             resources: &[ResourceClass::Image { desc, count: 2 }],
             raster: &[RasterPipelineRequest {
+                binding_sets: None,
                 program: program.clone(),
                 sample_count: SampleCount::X1,
             }],

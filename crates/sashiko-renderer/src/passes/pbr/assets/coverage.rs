@@ -42,20 +42,24 @@ impl CoveragePrograms {
         Ok(Self(variants))
     }
 
-    pub(crate) fn reserve(&self, prep: &mut Preparation) -> Result<(), GraphError> {
+    pub(crate) fn reserve(&self, prep: &mut Preparation, sets: usize) -> Result<(), GraphError> {
+        // A draw selects exactly one projection. Templates with identical
+        // layouts draw from the same per-pass quota.
+        let mut requests = Vec::<RasterPipelineRequest>::new();
         for program in self.0.values() {
-            prep.add_requirements(
-                Default::default(),
-                WorkingSet {
-                    raster: &[RasterPipelineRequest {
-                        program: program.clone(),
-                        sample_count: SampleCount::X1,
-                    }],
-                    ..Default::default()
-                },
-            )?;
+            let shared = requests
+                .iter()
+                .any(|r| r.program.bindings() == program.bindings());
+            requests.push(RasterPipelineRequest {
+                binding_sets: Some(if shared { 0 } else { sets }),
+                program: program.clone(),
+                sample_count: SampleCount::X1,
+            });
         }
-        Ok(())
+        prep.add_working_set(WorkingSet {
+            raster: &requests,
+            ..Default::default()
+        })
     }
 
     pub(crate) fn widest(&self) -> Option<&ManagedRasterProgram> {

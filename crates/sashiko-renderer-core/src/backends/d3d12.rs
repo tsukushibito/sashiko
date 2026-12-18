@@ -21,6 +21,8 @@ mod raster;
 mod raster_clear;
 mod raster_storage;
 mod registry;
+#[cfg(feature = "d3d12-diagnostics")]
+mod warmup;
 pub use registry::D3D12ExternalDevice;
 mod resources;
 mod sampler;

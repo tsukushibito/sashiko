@@ -205,14 +205,24 @@ impl GeometryProgram {
         for _ in 0..2 {
             p.add_graph_requirements(GraphRequirements::imports(POSE, self.limit, 1)?)?;
         }
-        self.coverage.reserve(p)?;
+        self.coverage.reserve(p, self.limit)?;
+        if self.coverage.widest().is_some() {
+            // The widest projection budgets all draw operands. Unprojected
+            // objects reuse just one range per page, within the same draws.
+            p.add_working_set(sashiko_renderer_core::capacity::WorkingSet {
+                raster: &[sashiko_renderer_core::program::RasterPipelineRequest {
+                    binding_sets: Some(pages),
+                    ..self.program.clone().into()
+                }],
+                ..Default::default()
+            })?;
+        }
         p.reserve_raster_pass(NAME, SampleCount::X1, |pass| {
             pass.attachment()?;
             pass.attachment()?;
             if let Some(widest) = self.coverage.widest() {
                 // Per-object opacity can require a distinct binding set.
-                pass.draws(widest, self.limit)?;
-                pass.draws_sharing_bindings(&self.program, 0, 0)
+                pass.draws(widest, self.limit)
             } else {
                 pass.draws_sharing_bindings(&self.program, self.limit, pages)
             }

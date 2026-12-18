@@ -37,30 +37,50 @@ impl ScenePrograms {
                 *character = crate::passes::pbr::after_depth(character);
             }
             *character = imports.resolve(character.clone())?;
-            raster.push(pipeline(character.clone(), SampleCount::X1));
+            raster.push(pipeline(
+                character.clone(),
+                SampleCount::X1,
+                limits.max_character_draws,
+            ));
         }
         for (model, programs) in std::iter::once(&mut self.world)
             .chain(self.model.iter_mut())
             .enumerate()
         {
+            let tier = if model == 0 {
+                None
+            } else {
+                InstanceTier::for_limit(limits.max_transforms)?
+            };
             let base = programs.opaque.clone();
             if config.depth_prepass {
                 programs.opaque = crate::passes::pbr::after_depth(&base);
             }
-            for (program, count) in [
-                (&mut programs.opaque, samples),
-                (&mut programs.blend, samples),
+            for (program, count, shadow) in [
+                (&mut programs.opaque, samples, false),
+                (&mut programs.blend, samples, false),
             ]
             .into_iter()
-            .chain(include_shadows.then_some((&mut programs.shadow, SampleCount::X1)))
-            {
+            .chain(include_shadows.then_some((
+                &mut programs.shadow,
+                SampleCount::X1,
+                true,
+            ))) {
                 *program = imports.resolve(program.clone())?;
-                raster.push(pipeline(program.clone(), count));
+                raster.push(pipeline(
+                    program.clone(),
+                    count,
+                    material_sets(config, limits, tier, shadow, false),
+                ));
             }
             for variant in LightmapVariant::variants(model != 0, limits, samples) {
                 if let Some(template) = variant.program(&base, config.depth_prepass) {
                     let program = imports.resolve(template)?;
-                    raster.push(pipeline(program.clone(), samples));
+                    raster.push(pipeline(
+                        program.clone(),
+                        samples,
+                        limits.max_lightmapped_draws,
+                    ));
                     self.surfaces[model][usize::from(variant.packed)][variant.stage as usize]
                         [usize::from(variant.compact)] = Some(program);
                 }
@@ -154,7 +174,20 @@ fn prepare_depth(
     let pairs = limits.max_materials.saturating_mul(1 + pages).min(draws);
     let raster = std::iter::once(&world)
         .chain(&model)
-        .map(|p| pipeline(p.clone(), config.samples))
+        .enumerate()
+        .map(|(i, p)| {
+            pipeline(
+                p.clone(),
+                config.samples,
+                material_sets(
+                    config,
+                    limits,
+                    if i == 0 { None } else { tier },
+                    false,
+                    true,
+                ),
+            )
+        })
         .collect::<Vec<_>>();
     let requirements = GraphRequirements {
         passes: 1,
@@ -180,6 +213,31 @@ fn prepare_depth(
         },
     )?;
     Ok(Some(DepthPrograms { world, model }))
+}
+
+/// Batch caches one immutable range per material, per transform page.
+/// Cascades reuse that cache. Each rectangular-light face and the recovered
+/// depth pass starts a fresh cache with its own view or visibility inputs.
+pub(in crate::techniques) fn material_sets(
+    config: &PbrConfig,
+    limits: SceneLimits,
+    model: Option<InstanceTier>,
+    shadow: bool,
+    depth: bool,
+) -> usize {
+    let pages = camera_pages(config, limits, model).max(1);
+    let pairs = limits.max_materials.saturating_mul(pages);
+    if shadow {
+        let views = limits
+            .max_shadowed_rect_lights
+            .saturating_mul(crate::pbr::rect_shadows::FACES)
+            .saturating_add(usize::from(config.shadows.is_some()));
+        pairs.saturating_mul(views)
+    } else {
+        pairs
+            .min(limits.max_draws)
+            .saturating_mul(1 + usize::from(depth && config.shader_assets.two_pass_occlusion))
+    }
 }
 
 fn camera_pages(config: &PbrConfig, limits: SceneLimits, tier: Option<InstanceTier>) -> usize {
@@ -525,8 +583,13 @@ impl PreparedScene {
     }
 }
 
-fn pipeline(program: ManagedRasterProgram, sample_count: SampleCount) -> RasterPipelineRequest {
+fn pipeline(
+    program: ManagedRasterProgram,
+    sample_count: SampleCount,
+    sets: usize,
+) -> RasterPipelineRequest {
     RasterPipelineRequest {
+        binding_sets: Some(sets),
         program,
         sample_count,
     }

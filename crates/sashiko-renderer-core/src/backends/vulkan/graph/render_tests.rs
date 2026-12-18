@@ -438,86 +438,98 @@ fn vulkan_owned_raster_descriptor_capacity_recovery() {
         let read = graph.readback_image("HDR result", target).unwrap();
         (graph.compile().unwrap(), read)
     }
-    let strict = cfg!(feature = "vulkan-diagnostics");
-    let mut runtime = VulkanRuntime::new_with_validation(
-        RuntimeConfig {
-            max_shader_bindings: 1,
-            ..RuntimeConfig::default()
-        },
-        if strict {
-            super::super::ValidationMode::Required
-        } else {
-            super::super::ValidationMode::Disabled
-        },
-    )
-    .unwrap();
-    assert_ne!(
-        runtime.owner.device.device_type(),
-        vk::PhysicalDeviceType::CPU
-    );
-    let monitor = runtime.validation_monitor();
-    runtime
-        .prepare_working_set(
-            FrameCapacity::default(),
-            &[
-                ResourceClass::Buffer {
-                    desc: BufferDesc { size: 112 },
-                    count: 1,
-                },
-                ResourceClass::Buffer {
-                    desc: BufferDesc { size: 24 },
-                    count: 1,
-                },
-                ResourceClass::Buffer {
-                    desc: BufferDesc { size: 16 },
-                    count: 1,
-                },
-                ResourceClass::Image {
-                    desc: ImageDesc::rgba8(2, 2),
-                    count: 1,
-                },
-                ResourceClass::Image {
-                    desc: ImageDesc::rgba16_float(4, 4),
-                    count: 1,
-                },
-            ],
+    use crate::capacity::CapacityRecovery;
+    for (max_shader_bindings, binding_sets, recovery) in [
+        (1, None, CapacityRecovery::Reconfigure),
+        (2, Some(1), CapacityRecovery::Prepare),
+    ] {
+        let strict = cfg!(feature = "vulkan-diagnostics");
+        let mut runtime = VulkanRuntime::new_with_validation(
+            RuntimeConfig {
+                max_shader_bindings,
+                ..RuntimeConfig::default()
+            },
+            if strict {
+                super::super::ValidationMode::Required
+            } else {
+                super::super::ValidationMode::Disabled
+            },
         )
         .unwrap();
-    runtime
-        .prepare_raster_programs(&[ManagedRasterProgram::textured_mesh_hdr()])
-        .unwrap();
-    runtime
-        .prepare_samplers(&[SamplerDescriptor::NearestClamp])
-        .unwrap();
-    let (too_many, _) = plan(true, [255, 0, 0, 255]);
-    assert_eq!(
-        runtime.submit(&too_many).err().unwrap().kind(),
-        RuntimeErrorKind::CapacityExhausted
-    );
-    let stats = runtime.stats();
-    assert_eq!(
-        (stats.upload_live_ranges, stats.readback_live_ranges),
-        (0, 0)
-    );
-    // Two draws sharing one immutable set fit capacity one. Repeat with new
-    // Graph identities and contents to verify retired work does not reuse old
-    // validation or descriptors, including after the rejected preparation.
-    for (color, expected) in [
-        ([255, 0, 0, 255], [0u8, 60, 0, 0, 0, 0, 0, 60]),
-        ([0, 255, 0, 255], [0u8, 0, 0, 60, 0, 0, 0, 60]),
-        ([255, 0, 0, 255], [0u8, 60, 0, 0, 0, 0, 0, 60]),
-    ] {
-        let (valid, read) = plan(false, color);
-        let mut pending = runtime.submit(&valid).unwrap();
-        let mut result = pending.wait(WAIT).unwrap().expect("actual completion");
-        assert_eq!(result.test_readback(read).unwrap(), expected.repeat(16));
-    }
-    drop(runtime);
-    let report = monitor.report();
-    assert!(report.is_clean(), "teardown diagnostics: {report:?}");
-    if strict {
-        assert_eq!(report.core_validation, Some(true));
-        assert_eq!(report.synchronization_validation, Some(true));
+        assert_ne!(
+            runtime.owner.device.device_type(),
+            vk::PhysicalDeviceType::CPU
+        );
+        let monitor = runtime.validation_monitor();
+        runtime
+            .prepare_working_set(
+                FrameCapacity::default(),
+                &[
+                    ResourceClass::Buffer {
+                        desc: BufferDesc { size: 112 },
+                        count: 1,
+                    },
+                    ResourceClass::Buffer {
+                        desc: BufferDesc { size: 24 },
+                        count: 1,
+                    },
+                    ResourceClass::Buffer {
+                        desc: BufferDesc { size: 16 },
+                        count: 1,
+                    },
+                    ResourceClass::Image {
+                        desc: ImageDesc::rgba8(2, 2),
+                        count: 1,
+                    },
+                    ResourceClass::Image {
+                        desc: ImageDesc::rgba16_float(4, 4),
+                        count: 1,
+                    },
+                ],
+            )
+            .unwrap();
+        runtime
+            .prepare_raster_programs(&[crate::program::RasterPipelineRequest {
+                binding_sets,
+                ..ManagedRasterProgram::textured_mesh_hdr().into()
+            }])
+            .unwrap();
+        runtime
+            .prepare_samplers(&[SamplerDescriptor::NearestClamp])
+            .unwrap();
+        let (too_many, _) = plan(true, [255, 0, 0, 255]);
+        let error = runtime.submit(&too_many).err().unwrap();
+        assert_eq!(error.kind(), RuntimeErrorKind::CapacityExhausted);
+        let capacity = error.capacity().unwrap();
+        assert_eq!(capacity.recovery, recovery);
+        if binding_sets.is_some() {
+            assert_eq!((capacity.limit, capacity.required), (Some(1), Some(2)));
+        }
+        let stats = runtime.stats();
+        assert_eq!(
+            (stats.upload_live_ranges, stats.readback_live_ranges),
+            (0, 0)
+        );
+        // Two draws sharing one immutable set fit capacity one. Repeat with new
+        // Graph identities and contents to verify retired work does not reuse old
+        // validation or descriptors, including after the rejected preparation.
+        for (color, expected) in [
+            ([255, 0, 0, 255], [0u8, 60, 0, 0, 0, 0, 0, 60]),
+            ([0, 255, 0, 255], [0u8, 0, 0, 60, 0, 0, 0, 60]),
+            ([255, 0, 0, 255], [0u8, 60, 0, 0, 0, 0, 0, 60]),
+        ] {
+            let (valid, read) = plan(false, color);
+            let mut pending = runtime.submit(&valid).unwrap();
+            let mut result = pending.wait(WAIT).unwrap().expect("actual completion");
+            assert_eq!(result.test_readback(read).unwrap(), expected.repeat(16));
+        }
+        drop(runtime);
+        let report = monitor.report();
+        assert!(report.is_clean(), "teardown diagnostics: {report:?}");
+        if strict {
+            assert_eq!(report.core_validation, Some(true));
+            assert_eq!(report.synchronization_validation, Some(true));
+        }
     }
 }
 

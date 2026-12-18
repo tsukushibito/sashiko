@@ -26,6 +26,7 @@ fn nested_canvas(config: RuntimeConfig) -> Result<(), Box<dyn std::error::Error>
             resources: &[icon_desc, preview_desc, screen_desc]
                 .map(|desc| ResourceClass::Image { desc, count: 1 }),
             raster: &[RasterPipelineRequest {
+                binding_sets: None,
                 program: image.clone(),
                 sample_count: SampleCount::X1,
             }],

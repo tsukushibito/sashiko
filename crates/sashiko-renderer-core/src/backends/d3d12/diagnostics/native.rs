@@ -124,6 +124,9 @@ impl D3D12ValidationMonitor {
     pub(in super::super) fn new() -> Self {
         Self::default()
     }
+    pub(in super::super) fn gpu_validation(&self) -> bool {
+        self.state.history().counters.gpu_based_validation_enabled
+    }
     pub fn snapshot(&self) -> D3D12ValidationReport {
         let history = self.state.history();
         D3D12ValidationReport {

@@ -56,7 +56,7 @@ impl VirtualShadowPrograms {
         max_draws: usize,
     ) -> Result<(), GraphError> {
         projection::reserve(prep)?;
-        self.receivers.reserve(prep)?;
+        self.receivers.reserve(prep, max_draws)?;
         prep.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.transient_attachment(IMAGE, ImageDesc::depth32(extent[0], extent[1]))?;
             pass.draws(&self.camera_depth, max_draws)

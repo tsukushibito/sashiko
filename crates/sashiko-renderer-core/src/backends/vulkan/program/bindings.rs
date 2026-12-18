@@ -218,9 +218,22 @@ impl BindingPool {
 
     // Each new operand range of this layout occupies its full width in the Graph.
     // All programs sharing the layout consume this common range budget.
-    pub(super) fn copies(&self, width: usize) -> u32 {
-        let ranges = self.max_operands / width;
-        (self.max_bindings as usize).min(ranges.max(1)) as u32
+    pub(super) fn copies(
+        &self,
+        layout: &[BindingLayout],
+        requests: &[super::RasterPipelineRequest],
+    ) -> u32 {
+        // Count each request once, even if both depth variants are present.
+        // One unbounded contributor needs the entire layout budget.
+        let declared = requests
+            .iter()
+            .filter(|request| request.program.bindings() == layout)
+            .try_fold(0usize, |total, request| {
+                Some(total.saturating_add(request.binding_sets?))
+            })
+            .unwrap_or(usize::MAX);
+        let ranges = self.max_operands / layout.len();
+        (self.max_bindings as usize).min(ranges.min(declared).max(1)) as u32
     }
 
     pub(super) fn prepare(
@@ -366,19 +379,18 @@ impl ShaderBindings {
         }
         let arena = self.arena.as_ref().expect("live descriptor lease");
         let key = arena.pool_indices[key];
-        let sets = *arena.raster[key]
-            .get(self.raster_used[key])
-            .ok_or_else(|| {
-                RuntimeError::capacity_with(
-                    "Raster descriptor layout is not prepared",
-                    RuntimeCapacityError::new(
-                        RuntimeCapacityKind::Descriptors,
-                        CapacityRecovery::Prepare,
-                        None,
-                        None,
-                    ),
-                )
-            })?;
+        let pool = &arena.raster[key];
+        let sets = *pool.get(self.raster_used[key]).ok_or_else(|| {
+            RuntimeError::capacity_with(
+                "Raster descriptor layout capacity exhausted",
+                RuntimeCapacityError::new(
+                    RuntimeCapacityKind::Descriptors,
+                    CapacityRecovery::Prepare,
+                    Some(pool.len() as u64),
+                    Some(self.raster_used[key] as u64 + 1),
+                ),
+            )
+        })?;
         self.raster_used[key] += 1;
         self.used += 1;
         let mut slots = [None; crate::program::MAX_RASTER_BINDINGS];
@@ -476,5 +488,56 @@ impl Drop for ShaderBindings {
         // cancellation or retirement; old commands are never resubmitted.
         // A subsequent lease may update each set once before its next recording.
         cache.idle.push(arena);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::{ManagedRasterProgram, RasterPipelineRequest};
+
+    #[test]
+    fn shared_layout_respects_concurrent_and_alternative_ranges() {
+        use crate::capacity::{Preparation, WorkingSet};
+        use std::num::NonZeroUsize;
+        let program = ManagedRasterProgram::textured_mesh();
+        let layout = program.bindings();
+        let pool = BindingPool::new(3, 24, 12 * layout.len()).unwrap();
+        let plan = |count| {
+            let mut plan = Preparation::new(NonZeroUsize::MIN);
+            plan.add_working_set(WorkingSet {
+                raster: &[RasterPipelineRequest {
+                    binding_sets: Some(count),
+                    ..program.clone().into()
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+            plan
+        };
+        let mut combined = plan(2);
+        combined.add_alternatives(&[&plan(3), &plan(5)]).unwrap();
+        let copies = |p: &Preparation| pool.copies(layout, p.working_set().raster);
+        assert_eq!(copies(&combined), 7);
+        let mut alias = RasterPipelineRequest::from(ManagedRasterProgram::textured_mesh_hdr());
+        assert_eq!(layout, alias.program.bindings());
+        alias.binding_sets = Some(3);
+        combined
+            .add_working_set(WorkingSet {
+                raster: &[alias],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(copies(&combined), 10);
+        combined
+            .add_working_set(WorkingSet {
+                raster: &[program.clone().into()],
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(copies(&combined), 12);
+        let mut saturated = plan(usize::MAX);
+        saturated.add_working_set(plan(1).working_set()).unwrap();
+        assert_eq!(copies(&saturated), 12);
     }
 }

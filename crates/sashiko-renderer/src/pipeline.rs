@@ -280,6 +280,7 @@ impl StandardPipeline {
             ManagedRasterProgram::mesh_hdr()
         };
         let mut raster = vec![sashiko_renderer_core::program::RasterPipelineRequest {
+            binding_sets: None,
             program: unlit.clone(),
             sample_count: config.samples,
         }];
@@ -294,6 +295,7 @@ impl StandardPipeline {
                 ..Default::default()
             })?;
             raster.push(sashiko_renderer_core::program::RasterPipelineRequest {
+                binding_sets: None,
                 program: depth,
                 sample_count: config.samples,
             });

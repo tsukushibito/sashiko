@@ -93,9 +93,9 @@ impl VirtualShadowPrograms {
                 + PASS.len(),
             ..Default::default()
         })?;
-        self.casters.coverage.reserve(preparation)?;
-        if let Some((_, p)) = self.meshlets.as_deref() {
-            p.coverage.reserve(preparation)?;
+        self.casters.coverage.reserve(preparation, max_casters)?;
+        if let Some((options, p)) = self.meshlets.as_deref() {
+            p.coverage.reserve(preparation, options.max_groups)?;
         }
         preparation.reserve_raster_pass(PASS, SampleCount::X1, |pass| {
             pass.attachment()?;

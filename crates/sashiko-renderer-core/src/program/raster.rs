@@ -326,6 +326,10 @@ struct OwnedRasterProgram {
 /// A raster pipeline variant to prepare before frame processing.
 #[derive(Clone)]
 pub struct RasterPipelineRequest {
+    /// Upper bound on distinct nonempty Graph binding ranges for this request
+    /// per execution. Vulkan pools the sums across identical layouts. None
+    /// allows the full Graph budget for that layout.
+    pub binding_sets: Option<usize>,
     pub program: ManagedRasterProgram,
     pub sample_count: crate::graph::SampleCount,
 }
@@ -333,6 +337,7 @@ pub struct RasterPipelineRequest {
 impl From<ManagedRasterProgram> for RasterPipelineRequest {
     fn from(program: ManagedRasterProgram) -> Self {
         Self {
+            binding_sets: None,
             program,
             sample_count: crate::graph::SampleCount::X1,
         }

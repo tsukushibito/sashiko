@@ -2,6 +2,7 @@
 
 mod inputs;
 mod prepare;
+pub(super) use prepare::material_sets;
 mod shadows;
 
 use sashiko_renderer_core::capacity::Preparation;
