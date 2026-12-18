@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 import math
+import statistics
+import struct
 from pathlib import Path
 
 
@@ -22,6 +24,8 @@ def outdoor(route, rows):
     elif route == "env-weather":
         ok = (mid["rain"] > 14 and first["cloud"] < mid["cloud"]
               and mid["direct_lux"] < first["direct_lux"] and states[48]["fog"] > first["fog"])
+    elif route == "env-rain":
+        return rain(states)
     elif route == "env-night":
         ok = (first["direct_lux"] == 0 < mid["direct_lux"]
               and rows[31]["info"]["exposure"] > rows[15]["info"]["exposure"])
@@ -47,22 +51,147 @@ def outdoor(route, rows):
             "max_sky_lux": max(s["sky_lux"] for s in states)}
 
 
-def star_footprint(folder, frame, extent):
-    """Connected bright cores in the unobstructed upper third of the sky."""
+def capture(folder, frame, extent):
+    """Read the complete QA v1 record and verify the hash before inspecting a plane."""
     stem = folder / "frames" / f"{frame:06}"
     index = json.loads(stem.with_suffix(".json").read_bytes())
     info = index["info"]
     if (index["version"] != 1 or info["frame"] != frame or extent not in ([640, 360], [1280, 720])
             or any(info[k] != extent for k in ("display", "scene", "history"))
             or info["shadow"] != [512, 512]):
-        raise ValueError("unexpected sky capture header")
+        raise ValueError("unexpected outdoor capture header")
     w, h = extent
     # QA frame v1 stores linear RGBA8 first, followed by scene, history and shadows.
     size = w * h * (68 if info["has_previous"] else 56) + 16 * 512 * 512
     with stem.with_suffix(".bin").open("rb") as stream:
         raw = stream.read(size + 1)
     if len(raw) != size or hashlib.sha256(raw).hexdigest() != index["sha256"]:
-        raise ValueError("damaged sky capture")
+        raise ValueError("damaged outdoor capture")
+    return index, raw
+
+
+def rain(states):
+    """The weather clock accelerates independently of the real-time impacts."""
+    s = [state["storm"] for state in states]
+    for i, (state, sample) in enumerate(zip(states, s)):
+        if (state["cut"] != (i == 0) or sample["ssr"] or sample["faults"] or sample["rejected"]
+                or sample["shelter"] != 0 or not 0 <= sample["pool_mm"] <= 2
+                or len(sample["receivers"]) != 6 or len(sample["gains"]) != 2
+                or not all(0 <= x <= 1 for x in [sample["film"], sample["rms"],
+                                                 *sample["gains"], *sample["receivers"]])):
+            raise ValueError(f"invalid precipitation or audio at frame {i + 1}")
+    if not (states[16]["rain"] == states[112]["rain"] == 0 < states[32]["rain"] < states[64]["rain"]
+            and states[16]["direct_lux"] > states[64]["direct_lux"]
+            and s[16]["film"] == 0 < s[32]["film"] < s[64]["film"] == 1
+            and s[32]["pool_mm"] == 0 < s[64]["pool_mm"] < s[112]["pool_mm"]
+            and s[32]["receivers"][0] < s[32]["receivers"][1] < s[32]["receivers"][4]
+            and min(s[64]["receivers"]) == 1 and max(s[224]["receivers"]) == 0
+            and s[112]["drops"] > 0 and s[172]["drops"] == s[172]["splashes"] == 0
+            and s[172]["ripples"] > 0 == s[204]["ripples"]
+            and s[172]["pool_mm"] == s[204]["pool_mm"] > s[224]["pool_mm"] > 0
+            and s[240]["pool_mm"] == s[240]["film"] == 0):
+        raise ValueError("missing onset, delayed impact, persistence or drying")
+    if not (s[16]["rms"] == s[240]["rms"] == 0 < s[32]["rms"] < s[64]["rms"]
+            and s[64]["gains"][0] > 0.9 and s[64]["gains"][1] > 0.1
+            and s[112]["gains"][0] == 0 < s[112]["gains"][1]
+            and all(r["rms"] > 0 for r in s[32:205])):
+        raise ValueError("rain or wind audio missing")
+    peaks = {k: max(r[k] for r in s) for k in ("drops", "hits", "splashes", "ripples", "rms")}
+    if any(peaks[k] < limit for k, limit in (("drops", 250), ("hits", 4), ("splashes", 40),
+                                            ("ripples", 10))):
+        raise ValueError(f"weak or missing storm signal: {peaks}")
+    return {"peak": peaks}
+
+
+def rain_receivers(folder):
+    """Compare the same visible objects in near-matched light on either side of the storm."""
+    w, h = 640, 360
+    names = ("stone", "leaves", "grass", "white")
+
+    def samples(frame):
+        index, raw = capture(folder, frame, [w, h])
+        info = index["info"]
+        sky = info["state"]["sky_lux"]
+        scale = info["exposure"] * sky
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError("invalid reference lighting")
+        lookup = {p["token"]: p["object"] for p in index["parts"] if p["object"] in names}
+        result = {name: {} for name in names}
+        for i in range(w * h):
+            name = lookup.get(struct.unpack_from("<I", raw, 24 * w * h + 4 * i)[0] & 0xffffff)
+            if name:
+                rgb = struct.unpack_from("<eee", raw, 4 * w * h + 8 * i)
+                result[name][i] = sum(rgb) / scale
+        return result
+
+    wet, dry = samples(29), samples(211)
+    medians = {}
+    for name in names:
+        a, b = wet[name], dry[name]
+        ratios = [a[i] / b[i] for i in a.keys() & b.keys() if b[i] > 0]
+        if len(ratios) < 500:
+            raise ValueError(f"insufficient shared surface for {name}")
+        medians[name] = statistics.median(ratios)
+    if not (0.97 < medians["white"] < 1.03 and
+            all(0.7 < medians[name] < 0.96 for name in ("stone", "leaves", "grass"))):
+        raise ValueError(f"unexpected rain receiver shading: {medians}")
+    return medians
+
+
+def rain_pixels(folder):
+    """Compare linear scene colors on actual ground pixels, removing pre-exposure."""
+    w, h = 640, 360
+    # Color, scene (half RGBA), depth and motion precede the 32-bit IDs.
+    def ground(frame, boxes):
+        index, raw = capture(folder, frame, [w, h])
+        info = index["info"]
+        token = next(p["token"] for p in index["parts"] if p["object"] == "ground")
+        regions = []
+        for x0, y0, x1, y1 in boxes:
+            values = {}
+            for y in range(y0, y1):
+                for i in range(y * w + x0, y * w + x1):
+                    if struct.unpack_from("<I", raw, 24 * w * h + 4 * i)[0] & 0xffffff == token:
+                        rgb = struct.unpack_from("<eee", raw, 4 * w * h + 8 * i)
+                        values[i] = tuple(c / info["exposure"] for c in rgb)
+            if len(values) < (x1 - x0) * (y1 - y0) // 2:
+                raise ValueError(f"ground obscured at frame {frame}")
+            regions.append(values)
+        return info, regions
+
+    # The band and weather clock are frozen and there are no more sprites.
+    # Matched jitter makes it possible to compare the ring signal against a
+    # quiet patch of wet soil. Read the opaque plane before temporal resolve.
+    boxes = [(40, 225, 211, 285), (425, 224, 596, 285), (20, 307, 169, 350)]
+    a, rings = ground(173, boxes)
+    b, still = ground(205, boxes)
+    if (a["jitter"] != b["jitter"] or a["eye"] != b["eye"]
+            or a["state"]["time"]["weather"] != b["state"]["time"]["weather"]):
+        raise ValueError("unmatched water observations")
+    changed = []
+    for p, q in zip(rings, still):
+        changed.append(sum(max(abs(u - v) for u, v in zip(p[i], q[i])) > 30 for i in p.keys() & q.keys()))
+    if changed[0] + changed[1] < 12 + 4 * changed[2]:
+        raise ValueError(f"no localized ripple signal: {changed}")
+
+    # Sunny before/after holds. A drying puddle stays dark after surrounding
+    # soil has recovered. All three frames use the same sample jitter.
+    brightness = []
+    for frame in (17, 225, 241):
+        _, patches = ground(frame, [(118, 232, 183, 261), (54, 309, 95, 320)])
+        brightness.append([statistics.median(map(sum, region.values())) for region in patches])
+    first, wet, last = brightness
+    if not (wet[0] < first[0] * 0.65 and 0.9 < wet[1] / first[1] < 1.1
+            and all(0.97 < after / before < 1.03 for before, after in zip(first, last))):
+        raise ValueError(f"unexpected wet/dry shading: {brightness}")
+    return {"ripple_pixels": changed, "wet_dry_ratio": wet[0] / first[0],
+            "receiver_ratios": rain_receivers(folder)}
+
+
+def star_footprint(folder, frame, extent):
+    """Connected bright cores in the unobstructed upper third of the sky."""
+    _, raw = capture(folder, frame, extent)
+    w, h = extent
     bright = {(i % w, i // w) for i in range(w * (h // 3))
               if max(raw[4 * i:4 * i + 3]) >= 80}
     regions = [[], [], []]
@@ -89,6 +218,8 @@ def check(folder):
     summary = read("summary.json")
     rows = [json.loads(line) for line in (folder / "samples.ndjson").read_bytes().splitlines()]
     count = 65 if scenario["route"].startswith("env-") else 8
+    if scenario["route"] == "env-rain":
+        count = 241
     if (scenario["game"] != "frame-scene" or scenario["warmup"] or scenario["frames"] != count
             or [r["info"]["frame"] for r in rows] != list(range(1, count + 1))
             or summary["checked"] != count or summary["missing"]
@@ -103,6 +234,8 @@ def check(folder):
             raise ValueError(f"empty render at frame {info['frame']}")
     if route.startswith("env-"):
         signal = outdoor(route, rows)
+        if route == "env-rain":
+            signal.update(rain_pixels(folder))
         if route in ("env-stars", "env-galaxy"):
             extent = scenario["extent"]
             if route == "env-stars" and any(n for n, _ in star_footprint(folder, 1, extent)):

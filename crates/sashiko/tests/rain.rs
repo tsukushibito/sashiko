@@ -1,0 +1,251 @@
+#![cfg(all(feature = "rendering", feature = "vfx"))]
+
+use sashiko::{
+    environment::{
+        Environment, Keyframe, SECOND, Snapshot, Time, Weather,
+        water::{Receiver, Response, WaterGrid},
+    },
+    math::{Vec2, Vec3},
+    rain::{Patch, Puddles, Rain, WetMaterial},
+    vfx::Kind,
+};
+use sashiko_heap::{CountingAllocator, HeapSnapshot};
+use sashiko_renderer::material::Materials;
+
+#[global_allocator]
+static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
+
+fn forecast(rain_mm_h: f32) -> Snapshot {
+    Environment::new(
+        Default::default(),
+        [Keyframe {
+            at: 0,
+            weather: Weather {
+                rain_mm_h,
+                wind: Vec2::new(3., 0.),
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap()
+    .snapshot(Time::default())
+}
+
+const PATCH: Patch = Patch {
+    center: Vec2::ZERO,
+    size: Vec2::new(4., 4.),
+};
+
+#[test]
+#[ignore = "fixed-step rain cost on an idle host"]
+fn rain_tick_cost() {
+    use std::{hint::black_box, time::Instant};
+    let mut rain = Rain::new(PATCH, 6.7, 42).unwrap();
+    let weather = forecast(24.);
+    let mut times = Vec::with_capacity(2400);
+    for tick in 0..2520 {
+        let start = Instant::now();
+        rain.tick(
+            black_box(&weather),
+            1000.,
+            |a, b| (b.y() <= 0.).then(|| a + (b - a) * (a.y() / (a.y() - b.y()))),
+            |hit| {
+                black_box(hit);
+            },
+        )
+        .unwrap();
+        let ns = start.elapsed().as_nanos();
+        if tick >= 120 {
+            times.push(ns);
+        }
+    }
+    times.sort_unstable();
+    println!(
+        "rain_tick ns p50={} p95={} p99={} {:?}",
+        times[1200],
+        times[2280],
+        times[2376],
+        rain.stats()
+    );
+}
+
+#[test]
+#[ignore = "CPU cost of rasterizing film, puddles and overlapping rings"]
+fn rain_maps_cost() {
+    use std::{hint::black_box, time::Instant};
+    let mut materials = Materials::default();
+    let patch = Patch {
+        center: Vec2::new(0., -0.5),
+        size: Vec2::new(15.5, 11.5),
+    };
+    let surface = WetMaterial {
+        dry: [0.5; 3],
+        wet: [0.2; 3],
+        dry_roughness: 0.7,
+        wet_roughness: 0.3,
+    };
+    let mut puddles = Puddles::new(&mut materials, surface, patch, [512, 384], 96).unwrap();
+    let mut storm = forecast(24.);
+    let mut water = WaterGrid::new(&storm, Vec2::new(-7.8, -6.5), 0.4, [40, 31], |p| {
+        let mut r = Receiver::open(Response::SOIL);
+        r.basin_mm = (0.18 - 0.02 * p.dot(p)).max(0.);
+        (0., r)
+    })
+    .unwrap();
+    storm.time.weather = SECOND * 120;
+    water.advance(&storm).unwrap();
+    let mut times = Vec::with_capacity(1200);
+    for i in 0..1320 {
+        let angle = i as f32 * 0.35;
+        puddles.tick();
+        assert!(puddles.impact(Vec2::new(angle.sin(), angle.cos()), &water));
+        let start = Instant::now();
+        puddles
+            .update(black_box(&mut materials), black_box(&water))
+            .unwrap();
+        let ns = start.elapsed().as_nanos();
+        if i >= 120 {
+            times.push(ns);
+        }
+    }
+    times.sort_unstable();
+    let mut hash = 0_u64;
+    for name in ["water", "ripples"] {
+        for pixel in materials
+            .frame_pixels_mut(puddles.material(), name)
+            .unwrap()
+        {
+            hash = hash
+                .wrapping_mul(31)
+                .wrapping_add(u32::from_le_bytes(*pixel) as u64);
+        }
+    }
+    println!(
+        "rain_maps ns p50={} p95={} p99={} checksum={hash}",
+        times[599], times[1139], times[1187]
+    );
+}
+
+// Keep the counting interval isolated in its own test executable.
+#[test]
+fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
+    let mut materials = Materials::default();
+    let surface = WetMaterial {
+        dry: [0.5; 3],
+        wet: [0.2; 3],
+        dry_roughness: 0.7,
+        wet_roughness: 0.3,
+    };
+    let mut puddles = Puddles::new(&mut materials, surface, PATCH, [128, 128], 2).unwrap();
+    let h = puddles.material();
+    let rock = surface.create(&mut materials).unwrap();
+    let mut storm = forecast(24.);
+    let dry = forecast(0.);
+    let mut water = WaterGrid::new(&storm, Vec2::new(-2., -2.), 1., [5, 5], |_| {
+        (
+            0.,
+            Receiver {
+                basin_mm: 2.,
+                ..Receiver::open(Response::SOIL)
+            },
+        )
+    })
+    .unwrap();
+    let mut rain = Rain::new(PATCH, 6., 24).unwrap();
+    assert!(Rain::new(PATCH, f32::NAN, 24).is_err());
+    assert_eq!(Rain::atlas().len(), 64 * 32 * 4);
+
+    let before = HeapSnapshot::now();
+    assert!(!puddles.impact(Vec2::ZERO, &water));
+    storm.time.weather = 3600 * SECOND;
+    water.advance(&storm).unwrap();
+    WetMaterial::set(&mut materials, rock, water.wetness(Vec2::ZERO).unwrap()).unwrap();
+    assert!(!puddles.impact(Vec2::new(3., 0.), &water));
+    assert!(puddles.impact(Vec2::ZERO, &water));
+    assert!(puddles.impact(Vec2::new(-2., 2.), &water));
+    assert!(!puddles.impact(Vec2::ZERO, &water));
+    for _ in 0..12 {
+        puddles.tick();
+    }
+    puddles.update(&mut materials, &water).unwrap();
+    assert!(
+        materials
+            .frame_pixels_mut(h, "water")
+            .unwrap()
+            .iter()
+            .all(|p| p[..2] == [255; 2])
+    );
+    let waves = materials.frame_pixels_mut(h, "ripples").unwrap();
+    let tilted = |p: &&[u8; 4]| p[..2] != [128; 2];
+    assert!(waves.iter().filter(tilted).count() > 32);
+    assert_eq!(waves[64 * 128 + 64][..2], [128; 2]);
+    for _ in 12..36 {
+        puddles.tick();
+    }
+    puddles.update(&mut materials, &water).unwrap();
+    assert_eq!(puddles.active_rings(), 0);
+    assert_eq!(
+        materials
+            .frame_pixels_mut(h, "ripples")
+            .unwrap()
+            .iter()
+            .filter(tilted)
+            .count(),
+        0
+    );
+
+    let mut expected = None;
+    for _ in 0..2 {
+        rain.reset();
+        let mut impacts = 0;
+        // Flat roof. Verify direction, one swept hit per drop, and no
+        // segments below the contact plane, including the last segment.
+        let mut hits = Vec3::ZERO;
+        for i in 0..120 {
+            rain.tick(
+                if i < 40 { &storm } else { &dry },
+                1000.,
+                |a, b| {
+                    assert!(b.y() < a.y() && b.x() > a.x());
+                    (b.y() <= 3.).then(|| a + (b - a) * ((a.y() - 3.) / (a.y() - b.y())))
+                },
+                |p| {
+                    assert!((p.y() - 3.).abs() < 1e-5);
+                    hits += p;
+                    impacts += 1;
+                },
+            )
+            .unwrap();
+            for batch in rain.layer().world.batches() {
+                if batch.emitter.kind == Kind::Ribbon {
+                    assert!(batch.position[1] > batch.end[1] && batch.end[1] >= 2.99999);
+                }
+            }
+        }
+        assert_eq!(impacts, 40 * 12);
+        assert_eq!(*expected.get_or_insert(hits), hits);
+        assert_eq!(rain.stats(), Default::default());
+        assert_eq!(rain.layer().world.stats(), Default::default());
+    }
+
+    // Worst-case burst. All trajectories end on the same accepted tick.
+    rain.reset();
+    for _ in 0..60 {
+        rain.tick(&storm, 1., |_, _| None, |_| unreachable!())
+            .unwrap();
+    }
+    let full = rain.stats().falling;
+    assert_eq!(full, 720);
+    rain.tick(&storm, 1., |_, end| Some(end), |_| ()).unwrap();
+    let stats = rain.stats();
+    assert_eq!(
+        (stats.hits, stats.splashing, stats.rejected),
+        (full, full, 0)
+    );
+    for _ in 0..72 {
+        rain.tick(&dry, 1., |_, _| None, |_| unreachable!())
+            .unwrap();
+    }
+    assert_eq!(rain.layer().world.stats(), Default::default());
+    assert_eq!(HeapSnapshot::now().since(before), HeapSnapshot::default());
+}

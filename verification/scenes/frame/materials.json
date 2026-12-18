@@ -5,6 +5,31 @@
       "coverage": { "double_sided": true },
       "nodes": [{ "op": "surface", "material": {} }],
       "output": 0
+    },
+    "rain_receiver": {
+      "version": 1,
+      "coverage": { "double_sided": true },
+      "nodes": [
+        { "op": "surface", "material": {} },
+        { "op": "surface", "material": {} },
+        { "op": "blend", "a": 0, "b": 1, "weight": { "parameter": "film", "scope": "instance", "default": 0 } }
+      ],
+      "output": 2
+    },
+    "rain_ground": {
+      "version": 1,
+      "coverage": { "double_sided": true },
+      "nodes": [
+        { "op": "surface", "material": {} },
+        { "op": "surface", "material": {} },
+        { "op": "blend", "a": 0, "b": 1, "weight": { "texture": { "image": "water", "sampler": { "u": "clamp", "v": "clamp", "mip": null } }, "channel": "r", "factor": { "fixed": 1 } } },
+        { "op": "surface", "material": {
+          "ior": 1.333,
+          "normal": { "texture": { "image": "ripples", "sampler": { "u": "clamp", "v": "clamp", "mip": null } }, "encoding": "xy" }
+        } },
+        { "op": "blend", "a": 2, "b": 3, "weight": { "texture": { "image": "water", "sampler": { "u": "clamp", "v": "clamp", "mip": null } }, "channel": "g", "factor": { "fixed": 1 } } }
+      ],
+      "output": 4
     }
   },
   "targets": [{
@@ -29,6 +54,17 @@
       }],
       "temporal": { "object_motion": true },
       "post": { "base": { "gtao": 0.5 } }
+    }
+  }, {
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "shadows": true
+      }],
+      "temporal": { "object_motion": true },
+      "post": { "base": { "gtao": 0.5, "ssr": 1.0 } }
     }
   }]
 }

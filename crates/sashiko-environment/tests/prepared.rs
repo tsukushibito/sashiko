@@ -43,6 +43,18 @@ fn update_query_and_retire_without_heap_requests() {
     )
     .unwrap();
     let mut previous = WindField::default();
+    let points = [Vec3::X, Vec3::ZERO, Vec3::new(-270., 40., 12.)];
+    let fixed = PreparedPoints::new(&e.snapshot(Time::default()), &points);
+    let mut grid = water::WaterGrid::new(
+        &e.snapshot(Time::default()),
+        Vec2::ZERO,
+        0.5,
+        [5, 4],
+        |_| (0., water::Receiver::open(water::Response::SOIL)),
+    )
+    .unwrap();
+    let mut saved = [0.; 20];
+    let mut samples = [Sample::default(); 3];
     let plan = sky::Sky {
         moons: vec![sky::Moon::default()],
         ..Default::default()
@@ -54,6 +66,14 @@ fn update_query_and_retire_without_heap_requests() {
         let snapshot = e.snapshot(Time::default().after(tick, Pace::REALTIME_60HZ));
         black_box(plan.at(&snapshot));
         black_box(snapshot.sample(Vec3::X * tick as f32));
+        snapshot.sample_many(&points, &mut samples).unwrap();
+        black_box(&samples);
+        fixed.sample_into(&snapshot, &mut samples).unwrap();
+        black_box(&samples);
+        grid.advance(&snapshot).unwrap();
+        let time = grid.save(&mut saved).unwrap();
+        grid.restore(time, &saved).unwrap();
+        black_box(grid.wetness(Vec2::new(0.5, 0.1)));
         black_box((
             snapshot.wind.uniforms(),
             previous.uniforms(),

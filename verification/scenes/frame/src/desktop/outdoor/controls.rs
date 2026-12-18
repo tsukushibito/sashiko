@@ -53,7 +53,41 @@ pub(crate) fn interactive(
                             _ => 1,
                         }
                     }
-                    KeyC => state.camera = (state.camera + 1) % 4,
+                    KeyC => {
+                        state.camera = (state.camera + 1) % if lab.storm.is_some() { 6 } else { 4 }
+                    }
+                    KeyD | KeyY | KeyX | KeyN | KeyO | KeyU if lab.storm.is_some() => {
+                        let storm = lab.storm.as_mut().unwrap();
+                        match k {
+                            KeyD => {
+                                storm.intensity = match storm.intensity as u32 {
+                                    0 => 3.,
+                                    3 => 10.,
+                                    10 => 18.,
+                                    18 => 24.,
+                                    _ => 0.,
+                                };
+                                state.cloud = Some(if storm.intensity == 0. {
+                                    0.
+                                } else {
+                                    0.65 + storm.intensity * 0.01
+                                });
+                            }
+                            KeyY => {
+                                storm.speed = match storm.speed {
+                                    1 => 60,
+                                    60 => 600,
+                                    600 => 3600,
+                                    _ => 1,
+                                }
+                            }
+                            KeyX => storm.reset(state.time),
+                            KeyN => storm.sound.enabled[0] = !storm.sound.enabled[0],
+                            KeyO => storm.sound.enabled[1] = !storm.sound.enabled[1],
+                            KeyU if !options.no_ssr => storm.ssr = !storm.ssr,
+                            _ => (),
+                        }
+                    }
                     KeyW => {
                         state.wind = Some(match state.wind.unwrap_or(-1.) as i32 {
                             0 => 5.,
@@ -107,12 +141,20 @@ pub(crate) fn interactive(
                 }
                 if state.wind.is_some() || state.cloud.is_some() || state.fog.is_some() {
                     let mut w = lab.snapshot.background;
+                    if let Some(storm) = &lab.storm {
+                        w.rain_mm_h = storm.intensity;
+                    }
                     if let Some(x) = state.wind {
                         w.wind = Vec2::new(x, 0.);
-                        w.gust_mps = 0.
+                        w.gust_mps = 0.;
+                        w.turbulence_mps = 0.;
                     }
                     if let Some(x) = state.cloud {
-                        w.cloud_cover = x
+                        w.cloud_cover = x;
+                        if lab.storm.is_some() {
+                            w.humidity = 0.46 + 0.49 * x;
+                            w.temperature_c = 26. - 9. * x;
+                        }
                     }
                     if let Some(x) = state.fog {
                         w.extinction_per_m = x
@@ -132,8 +174,31 @@ pub(crate) fn interactive(
             if tick == 1 || state.cut || tick.is_multiple_of(15) {
                 use std::fmt::Write;
                 title.clear();
-                title.push_str("Sashiko sky");
-                if hud {
+                title.push_str("Sashiko");
+                if hud && let Some(storm) = &lab.storm {
+                    let p = storm.probe();
+                    let audio = storm.sound.levels;
+                    let time = state.time.solar / SECOND;
+                    write!(
+                        &mut title,
+                        " rain  {:02}:{:02} | {:.0} mm/h x{} | wind {:.1} m/s | film {:.0}% pool {:.2} mm | {} R {:.0}% W {:.0}% | {}",
+                        time / 3600 % 24,
+                        time / 60 % 60,
+                        storm.intensity,
+                        if paused { 0 } else { storm.speed },
+                        lab.snapshot.wind.sample(Vec3::ZERO).x(),
+                        100. * p.film,
+                        p.pool_mm,
+                        if storm.sound.live() {
+                            "audio"
+                        } else {
+                            "offline"
+                        },
+                        100. * audio[0],
+                        100. * audio[1],
+                        if storm.ssr { "SSR" } else { "IBL" }
+                    )?;
+                } else if hud {
                     let time = state.time.solar / SECOND;
                     let l = lab.light;
                     let moon = l.moons[selected];
@@ -170,11 +235,16 @@ pub(crate) fn interactive(
                 let dt = clock.elapsed().as_secs_f64().min(0.1);
                 clock = Instant::now();
                 if !paused {
-                    let time = &mut stage.lab.as_mut().unwrap().state.time;
+                    let lab = stage.lab.as_mut().unwrap();
+                    let time = &mut lab.state.time;
                     let step = (dt * SECOND as f64).round() as u64;
                     time.solar = time.solar.saturating_add(step * rate);
                     time.wind = time.wind.saturating_add(step);
-                    time.weather = (time.weather + step) % (65 * SECOND / 60);
+                    time.weather = if let Some(storm) = &lab.storm {
+                        time.weather.saturating_add(step * storm.speed)
+                    } else {
+                        (time.weather + step) % (65 * SECOND / 60)
+                    };
                 }
                 tick = tick.saturating_add(1);
             }

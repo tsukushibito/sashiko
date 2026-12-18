@@ -12,7 +12,7 @@
 | 基盤 | `math`、`jobs`、`heap` が座標、ジョブ実行、メモリ計測を提供する。利用するゲームの都合や描画方式は呼び出し側が決める。 |
 | 地形 | [`terrain`](../../crates/sashiko-terrain/) が格子・差分標高・補間・法線・遠景メッシュと LOD 遷移を担う。ゲームが地形関数、区画寸法と遷移速度を与え、`physics` が衝突形状を作る。 |
 | 区画配信 | [`streaming`](../../crates/sashiko-streaming/) が要求・取消・公開、先読み、CPU メモリと処理量の予約、容量変更を扱う。ゲームが優先順位や同時保持数を決め、描画資源の寿命は描画側が管理する。 |
-| 屋外環境 | [`environment`](../design/environment.md) が固定時刻での太陽・天候・風を評価する。時計をいつ進めるかはゲームが決め、描画側が前回表示分を保持する。 |
+| 屋外環境 | [`environment`](../design/environment.md) が太陽・天候・風と受け面の水量を計算する。ゲームは時計と衝突判定を担当し、`sashiko::rain` が濡れと雨粒を描画につなぐ。 |
 | 植生 | [`vegetation`](../../crates/sashiko-vegetation/) がカタログ、原型と森林の常駐・描画を扱う。[`vegetation-cook`](../../tools/crates/sashiko-vegetation-cook/) が成長、メッシュの生成・簡略化と遠景の焼き込みを行う。 |
 | 個別機能 | `input`、`audio`、`physics`、`vfx`、`ui` は各機能の状態と更新を所有する。特定の入出力先や GPU を必要とする処理は接続部分にまとめ、単独で動かす構成を保つ。 |
 | アニメーション | `animation` は骨格と姿勢の評価、`animation-character` はキャラクター制御、`animation-motion-matching` は任意の動作検索を担当する。 |

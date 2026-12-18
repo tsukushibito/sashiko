@@ -50,6 +50,7 @@ impl<'a, R: BorrowMut<Runtime>> RendererBuild<'a, R> {
                 jobs: None,
                 scene_jobs: None,
                 limits: plan.limits,
+                frame_maps: plan.frame_maps,
                 definitions: plan.definitions,
                 transfers: super::candidate::Transfers::new(runtime.borrow_mut().limits().frames),
                 configured: plan.preparation,

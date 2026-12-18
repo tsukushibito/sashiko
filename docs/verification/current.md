@@ -8,6 +8,8 @@
 
 - **[昼夜と夜空](runtime.md#env-scene)**　軽量シーンの9経路を D3D12 と Vulkan で各585枚収録。欠落・FAIL はなく、各97件の REVIEW を記録。月なしの自動露出、二つの月、星の点像、天の川と DDGI を確認しました。谷の実機調整は別作業です。[操作](../guides/examples.md#env-scene)
 
+- **[雨と水面・環境音](runtime.md#rain-scene)**　[軽量シーン](../guides/examples.md#rain-scene)で D3D12・Vulkan 各 241 枚、欠落・FAIL は 0、REVIEW は各 49 件。雨粒・飛沫、地面・岩・葉・草の濡れ、反射と波紋、乾燥を確認した。雨音と風音はオフラインミキサーで測定。谷での確認は別作業。
+
 - **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
 
 - **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](../../examples/echoes-of-the-valley/docs/play.md)
@@ -17,7 +19,7 @@
 - **Windows のゲームスレッド**　[OS 自動・HighQoS・CPU Sets の比較](runtime.md#frame-thread)では、Core i5-14600KF で谷と森林飛行をリモートから無音で自動走行した。提示間隔が 25 ms を超えたのは各 10,080 枚中 1,486 / 1 / 5 枚。[設定と適用範囲](../design/game-engine.md#frame-thread)
 - **描画品質の検査**　[「残響の谷」での実機確認](runtime.md#visual-qa)で、可視画素からの配置と LOD の特定、影と TAA 履歴の収録、区間の再生を Vulkan・D3D12 で確認した。[変更前後の比較方針](../development/testing.md#image-regression)と [1 回の歩行で下見する方法](../guides/visual-qa.md)
 - **フレーム計測**　[通常権限での収録と CPU・GPU の同期](runtime.md#frame-profiling)を「残響の谷」と広域森林の高速飛行で確認した。[CLI とタイムライン画像](../guides/profiling.md#frame-profiling)
-- **時刻・天候・風**　[「残響の谷」の一日と費用](world.md#valley-weather)で 7,201 枚を収録し、指定時刻からの再現と Vulkan・D3D12 の風による動きを確認した。1,000 地点の照会は p95 が 316.5 µs で、短縮を後続課題に分けた。
+- **時刻・天候・風**　[「残響の谷」の一日と費用](world.md#valley-weather)で 7,201 枚を収録し、指定時刻からの再現と Vulkan・D3D12 の風による動きを確認した。[共通 CPU の固定 1,000 地点](runtime.md#prepared-wind)は照会の p95 中央値が 314.95 → 83.45 µs。谷の森林更新での効果は未計測。
 - **処理別の容量管理**　[「残響の谷」と UI の計測](world.md#capacity-policy)で準備済みの反復更新と構成変更を分けた。Vulkan・D3D12 の通しプレイは変更前後とも完走し、配信予約の残量は 0 B。区画移動中の確保と一般 UI の再配置費用は残る。[規約と保証範囲](../design/memory.md)
 - **クレート間の統合**　[制作機能の分離と比較結果](runtime.md#crate-integration)。独立ゲームを実行し、谷の通常版・計測版には制作クレートが入らないことを確認した。再編前後の操作記録と両 API のカメラ切り替え画像が一致。固定キャンプの定常 240 枚ではヒープ操作と描画資源の生成・破棄が 0 回。Vulkan 起動時の大きなメモリ使用量は別に調査中。
 - **描画と表示**　[Bistro の入力](bistro.md#bistro-assets)を検査し、[標準昼景](scenes.md#standard-daylight)では晴天の照度とグレー板の輝度を照合した。

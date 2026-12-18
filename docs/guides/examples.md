@@ -79,12 +79,13 @@ cargo sashiko --project $project run --assets $assets -- --scene env-moons --sky
 
 `--sky` には編集する TOML の絶対パスを指定します。省略時や数字キーではクック済みのコピーを使います。月はそれぞれ異なる `id` を付け、主月以外に `primary = false` を指定してください。`texture` は TOML からの相対パスで 512×512 の PNG を選べます。RGB を線形反射率として読み、アルファは使いません。設定に誤りがあると元の空を保ちます。[各パラメーターと照度](../design/environment.md#sky)
 
-固定シナリオでは次の名前を `qa run` と `profile run` の両方に指定できます。QA は各 65 枚、天の川だけ 1280×720、ほかは 640×360 です。手動での起動時は同じ初期状態から自由に時刻を進めます。
+固定シナリオでは次の名前を `qa run` と `profile run` の両方に指定できます。QA は降雨が 241 枚、ほかは 65 枚です。天の川は 1280×720、ほかは 640×360 で収録します。手動での起動時は自由に時刻を進められます。
 
 | シナリオ | 確認する変化 |
 |---|---|
 | `env-cycle` | 低い朝日、正午、日没、薄明、夜、翌朝。時刻を飛ばすと履歴を破棄 |
 | `env-weather`、`env-wind` | 原点を通る降水帯・雲量・霧と照度、静穏・突風・風向反転。雨粒と濡れは対象外 |
+| `env-rain` | 降り始め、強雨、着水と飛沫、濡れ、止んだ後の波紋と乾燥、雨音と風音 |
 | `env-night` | 月なしで自動上限 +4 と +9、月ありで自動上限 +9 と固定 +4 EV |
 | `env-moon`、`env-moons` | 新月から満月を経て新月、二つ目の月の大きさ |
 | `env-stars`、`env-galaxy` | 点の密度 0〜100%、天の川と星の回転 |
@@ -98,6 +99,39 @@ cargo sashiko qa issues $out
 ```
 
 計測用に `stars-0`、`stars-1000`、`stars-10000`、`stars-65536`（天の川と個別配置を除く）、`env-fxaa`（昼夜の FXAA）も選べます。[検証結果](../verification/runtime.md#env-scene)
+
+<a id="rain-scene"></a>
+
+### 雨を降らせて濡れと音を確認する
+
+手動では正午、雨量 18 mm/h、天候時計 60 倍で始まります。タイトルに水膜の飽和度、水深、雨音と風音の利得、反射の方式が出ます。機器がないときや `--mute` を付けたときは、音声をメモリ上だけで合成します。
+
+```powershell
+cargo sashiko --project $project run --assets $assets -- --scene env-rain
+```
+
+| キー | 雨のシーンでの操作 |
+|---|---|
+| D | 雨量を 0 / 3 / 10 / 18 / 24 mm/h の順に切り替え、雲量も変える |
+| Y | 天候時計を 1 / 60 / 600 / 3600 倍に変更。雨粒と波紋は実時間で動く |
+| X | 地面と受け面を乾かし、雨粒・飛沫・波紋を消す |
+| N、O | 雨音、風音をそれぞれオン・オフ |
+| U | 環境マップに画面空間反射を重ねるかどうかを切替。`--no-ssr` 指定時は環境マップのみ |
+| C | 水面の前、小屋の下など 6 視点を巡回 |
+
+水がたまったら D で雨を止め、Y で乾燥を早めます。岩と葉、土の色の戻り方、水たまりに残る波紋、屋根の下の乾いた部分を見比べてください。W で風向を変えると、新しく生じた雨筋の傾きが変わります。
+
+自動検査では乾いた状態から同じ 241 枚を再生します。音声の出力、着水、遮蔽、乾燥に加えて、日照が近い 29 枚目と 211 枚目の岩・葉・草の濡れ、波紋が静まる前後の地面の画素を調べます。品質収録では識別子と日照の記録先を使うため、反射には環境マップを使います。通常描画の画面空間反射は次の 2 回の収録で比較できます。出力先は毎回新しいディレクトリを指定します。
+
+```powershell
+$out = "$taskRun/rain"
+cargo sashiko --project $project qa run env-rain --assets $assets --api d3d12 --output $out --json
+python -B verification/scenes/frame/check.py $out
+cargo sashiko --project $project run --assets $assets -- --scene env-rain --rain-captures "$taskRun/ssr"
+cargo sashiko --project $project run --assets $assets -- --scene env-rain --rain-captures "$taskRun/ibl" --no-ssr
+```
+
+通常描画は 1280×720 の PNG を保存します。`090.png` は雨中、`173.png` は最後の飛沫が消えた直後、`205.png` は水面が静まった状態、`241.png` は乾燥後です。[計算方法](../design/environment.md#rain)と[測定結果](../verification/runtime.md#rain-scene)
 
 ### フレーム時間を測りたいとき
 

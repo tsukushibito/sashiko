@@ -177,6 +177,26 @@ fn override_returns_to_the_underlying_track() {
 }
 
 #[test]
+fn ambience_tracks_local_speed_rain_and_shelter() {
+    let mut s = Sample::default();
+    assert_eq!(s.ambience(1.), Ambience::default());
+    s.velocity = Vec3::new(3., 0., 4.);
+    s.weather.rain_mm_h = 6.;
+    let open = s.ambience(1.);
+    assert_eq!(
+        open,
+        Ambience {
+            rain: 0.5,
+            wind: 5. / 12.
+        }
+    );
+    assert!(s.ambience(0.).rain < open.rain && s.ambience(0.).wind < open.wind);
+    s.weather.rain_mm_h = 180.;
+    s.velocity = -Vec3::X * 20.;
+    assert_eq!(s.ambience(1.), Ambience { rain: 1., wind: 1. });
+}
+
+#[test]
 fn visibility_has_no_infinite_recorded_distance() {
     let mut w = Weather {
         extinction_per_m: 0.,

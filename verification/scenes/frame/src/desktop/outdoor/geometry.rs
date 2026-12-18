@@ -8,6 +8,7 @@ pub(crate) const LABELS: [&str; 13] = [
     "trunks", "leaves", "grass",
 ];
 pub(crate) struct Geometry {
+    pub puddles: Option<sashiko::rain::Puddles>,
     pub triangles: Vec<[[f32; 3]; 3]>,
     pub records: Vec<u8>,
     pub receivers: usize,
@@ -47,6 +48,7 @@ pub(crate) fn create(
     meshes: &mut Meshes,
     materials: &mut Materials,
     objects: &mut Vec<RenderObject>,
+    rain: bool,
 ) -> Result<Geometry> {
     let mut shapes: [Shape; 13] = Default::default();
     shapes[0].block([0., -0.32, -20.], [62., 0.32, 64.]);
@@ -72,6 +74,10 @@ pub(crate) fn create(
         let t = i as f32;
         shapes[3].ball([2.6 * t.sin(), 0.1, -4. - t * 1.3], [0.55, 0.4, 0.6], 3);
     }
+    if rain {
+        shapes[3].ball([-2.1, 0.15, 0.95], [0.74, 0.6, 0.52], 8);
+        shapes[3].ball([3.55, 0.12, 0.12], [0.6, 0.55, 0.54], 7);
+    }
     shapes[4].block([-4., 1.4, -3.], [2., 1.4, 0.22]);
     shapes[4].block([-4., 2.9, -1.6], [2.3, 0.14, 2.1]);
     for x in [-5.8, -2.2] {
@@ -82,6 +88,14 @@ pub(crate) fn create(
     }
     for i in 0..2 {
         shapes[8 + i].ball([1.55 + i as f32 * 1.18, 0.54, 1.3], [0.54; 3], 14);
+    }
+    if rain {
+        // A striped gauge next to the basin gives SSR a nearby, unambiguous
+        // target. Keep the color references dry, like the swatches on the path.
+        for i in 0..5 {
+            shapes[if i % 2 == 0 { 9 } else { 6 }]
+                .block([3.52, 0.11 + 0.22 * i as f32, 1.65], [0.13, 0.11, 0.09]);
+        }
     }
     for (x, z, h) in [
         (4., -2., 4.),
@@ -102,6 +116,12 @@ pub(crate) fn create(
             0.,
             4. - (f * 13.6).cos().abs() * 9.,
         );
+        if rain
+            && (rain::basin(Vec2::new(root.x(), root.z())) > 0.03
+                || rain::covered(Vec2::new(root.x(), root.z())))
+        {
+            continue;
+        }
         shapes[12].0.push([
             root - Vec3::X * 0.035,
             root + Vec3::X * 0.035,
@@ -109,7 +129,11 @@ pub(crate) fn create(
         ]);
     }
     let colors = [
-        [0.135, 0.19, 0.07],
+        if rain {
+            [0.26, 0.194, 0.12]
+        } else {
+            [0.135, 0.19, 0.07]
+        },
         [0.065, 0.11, 0.08],
         [0.35, 0.28, 0.17],
         [0.22; 3],
@@ -124,6 +148,7 @@ pub(crate) fn create(
         [0.16, 0.31, 0.04],
     ];
     let mut geometry = Geometry {
+        puddles: None,
         triangles: vec![],
         records: vec![],
         receivers: 0,
@@ -145,7 +170,11 @@ pub(crate) fn create(
                     point.to_array(),
                     n.to_array(),
                     [tangent.x(), tangent.y(), tangent.z(), 1.],
-                    [0.; 2],
+                    if i == 0 && rain {
+                        rain::GROUND.uv(Vec2::new(point.x(), point.z()))
+                    } else {
+                        [0.; 2]
+                    },
                 )?);
             }
             if i != 12 && i != 1 {
@@ -170,12 +199,26 @@ pub(crate) fn create(
                 double_sided: true,
                 ..Default::default()
             });
-        objects.push(
-            RenderObject::new(mesh, materials.create_pbr(mat, &[])?).with_motion(MotionId {
-                instance: i as u64,
-                generation: 0,
-            }),
-        );
+        let handle = if rain && i == 0 {
+            let p = sashiko::rain::Puddles::new(
+                materials,
+                rain::surface(i, colors[i]),
+                rain::GROUND,
+                [512, 384],
+                256,
+            )?;
+            let handle = p.material();
+            geometry.puddles = Some(p);
+            handle
+        } else if rain && rain::RECEIVERS.contains(&i) {
+            rain::surface(i, colors[i]).create(materials)?
+        } else {
+            materials.create_pbr(mat, &[])?
+        };
+        objects.push(RenderObject::new(mesh, handle).with_motion(MotionId {
+            instance: i as u64,
+            generation: 0,
+        }));
     }
     Ok(geometry)
 }

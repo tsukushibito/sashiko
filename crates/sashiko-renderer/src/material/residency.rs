@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// revision that still needs uploading contributes to the transfer budget.
 #[derive(Default)]
 pub(crate) struct MaterialReservations {
+    frame_maps: Vec<ImageDesc>,
     blocks: BTreeMap<usize, usize>,
     uploads: usize,
     bytes: usize,
@@ -19,6 +20,13 @@ pub(crate) struct MaterialReservations {
 
 impl MaterialReservations {
     pub(crate) fn include(&mut self, material: &PbrMaterial) -> Result<(), GraphError> {
+        if let PbrSource::Compiled(c) = &material.source {
+            for (map, _) in &c.maps {
+                if let TextureImage::Frame(desc, _) = map.image {
+                    self.frame_maps.push(desc);
+                }
+            }
+        }
         if let Some(size) = material.reservation_size() {
             // Already registered revisions keep their leases. Mutable blocks
             // belong to the pipeline's transient working set.
@@ -28,6 +36,29 @@ impl MaterialReservations {
                 .ok_or_else(|| GraphError::invalid_input("material upload capacity overflow"))?;
             self.uploads += 1;
             *self.blocks.entry(size).or_default() += 1;
+        }
+        Ok(())
+    }
+
+    /// The number and size of per-view transfers are part of the working
+    /// set, independent of the material order, handles and pixel contents.
+    pub(crate) fn take_frame_layout(&mut self) -> Vec<ImageDesc> {
+        self.frame_maps
+            .sort_unstable_by_key(|desc| (desc.width, desc.height));
+        std::mem::take(&mut self.frame_maps)
+    }
+
+    /// One resolution per visible material per view, shared across its draws.
+    pub(crate) fn reserve_frame_maps(&self, prep: &mut Preparation) -> crate::PipelineResult<()> {
+        for &desc in &self.frame_maps {
+            prep.reserve_transient_image(FRAME_MAP, desc)?;
+            prep.add_graph_requirements(GraphRequirements {
+                passes: 1,
+                accesses: 1,
+                name_bytes: FRAME_MAP.len(),
+                upload_bytes: usize::try_from(crate::pipeline::transfer_footprint(desc)?)?,
+                ..Default::default()
+            })?;
         }
         Ok(())
     }
@@ -111,7 +142,9 @@ impl MaterialCheckpoint {
                     }
                     if let PbrSource::Compiled(c) = &p.source {
                         for (image, _) in &c.maps {
-                            runtime.refresh_image(image.snapshot().key())?;
+                            if let Some(image) = image.snapshot() {
+                                runtime.refresh_image(image.key())?;
+                            }
                         }
                     }
                     if let Some(resident) = p.resident_arguments() {
@@ -127,7 +160,8 @@ impl MaterialCheckpoint {
                         .into_iter()
                         .flatten()
                         {
-                            runtime.refresh_image(image.snapshot().key())?;
+                            runtime
+                                .refresh_image(image.snapshot().expect("typed texture").key())?;
                         }
                     }
                 }

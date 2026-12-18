@@ -317,14 +317,11 @@ pub struct VfxWorld {
     serial: u64,
     slots: Vec<Option<Playing>>,
     births: Vec<Birth>,
-    /// Last sample for each active ribbon, including stationary segments.
-    tracks: Vec<Track>,
+    /// Stable range per instance, in the order of the effect's ribbon
+    /// emitters. Delayed and stationary ribbons keep their own history.
+    tracks: Vec<Option<Point>>,
+    ribbons_per_slot: usize,
     stats: VfxStats,
-}
-struct Track {
-    slot: usize,
-    source: usize,
-    point: Point,
 }
 fn offset(a: Point, b: Point) -> Point {
     std::array::from_fn(|i| a[i] + b[i])
@@ -363,7 +360,8 @@ impl VfxWorld {
                 .take(capacity.instances)
                 .collect(),
             births: Vec::with_capacity(capacity.batches),
-            tracks: Vec::with_capacity(capacity.instances * ribbons),
+            tracks: vec![None; capacity.instances * ribbons],
+            ribbons_per_slot: ribbons,
             stats: VfxStats::default(),
         }
     }
@@ -515,7 +513,7 @@ impl VfxWorld {
     }
     pub fn clear(&mut self) {
         self.slots.fill_with(|| None);
-        self.tracks.clear();
+        self.tracks.fill(None);
         self.births.clear();
         self.stats = VfxStats::default();
     }
@@ -525,7 +523,8 @@ impl VfxWorld {
             .is_some_and(|s| !s.emitting && s.live == 0)
         {
             self.stats.playing -= 1;
-            self.tracks.retain(|r| r.slot != i);
+            let start = i * self.ribbons_per_slot;
+            self.tracks[start..start + self.ribbons_per_slot].fill(None);
             self.slots[i] = None;
         }
     }
@@ -533,8 +532,11 @@ impl VfxWorld {
         let s = self.slots[i].as_mut().unwrap();
         let age = self.clock - s.start;
         s.emitting = false;
+        let mut track = i * self.ribbons_per_slot;
         for source in s.sources.clone() {
             let e = &self.library.sources[source].emitter;
+            let ribbon = track;
+            track += usize::from(e.kind == Kind::Ribbon);
             let Some(elapsed) = age.checked_sub(e.delay as u64) else {
                 s.emitting = true;
                 continue;
@@ -545,22 +547,13 @@ impl VfxWorld {
             }
             let end = offset(s.position, e.offset);
             let position = if e.kind == Kind::Ribbon {
-                let Some(last) = self
-                    .tracks
-                    .iter_mut()
-                    .find(|t| t.slot == i && t.source == source)
-                else {
-                    self.tracks.push(Track {
-                        slot: i,
-                        source,
-                        point: end,
-                    });
+                let Some(last) = self.tracks[ribbon].replace(end) else {
                     continue;
                 };
-                if end == last.point {
+                if end == last {
                     continue;
                 }
-                std::mem::replace(&mut last.point, end)
+                last
             } else {
                 end
             };
@@ -796,6 +789,50 @@ mod tests {
         assert!(!a.set_transform(other, [1.; 3]));
         assert!(!b.stop(h));
     }
+    #[test]
+    fn delayed_ribbons_keep_their_own_track_across_slot_reuse() {
+        let ribbon = |delay, offset| Emitter {
+            kind: Kind::Ribbon,
+            interval: 1,
+            lifetime: 1,
+            delay,
+            offset: [offset, 0., 0.],
+            ..basic()
+        };
+        let lib = library(vec![ribbon(1, 10.), ribbon(0, 0.)]).unwrap();
+        let mut w = VfxWorld::new(
+            Arc::new(lib),
+            VfxCapacity {
+                instances: 2,
+                ..Default::default()
+            },
+            60.try_into().unwrap(),
+        );
+        let a = w.play("play", 1, [0.; 3], 1).unwrap();
+        let b = w.play("play", 2, [5.; 3], 2).unwrap();
+        w.set_transform(a, [1.; 3]);
+        w.set_transform(b, [6.; 3]);
+        w.tick();
+        assert_eq!(
+            w.batches().map(|b| b.position[0]).collect::<Vec<_>>(),
+            [0., 5.]
+        );
+        w.cancel_owner(1);
+        let c = w.play("play", 3, [30.; 3], 3).unwrap();
+        w.set_transform(c, [31.; 3]);
+        w.set_transform(b, [7.; 3]);
+        w.tick();
+        assert_eq!(
+            w.batches()
+                .map(|b| (b.position[0], b.end[0]))
+                .collect::<Vec<_>>(),
+            [(30., 31.), (16., 17.), (6., 7.)]
+        );
+        w.clear();
+        w.play("play", 4, [20.; 3], 4).unwrap();
+        assert_eq!(w.batches().len(), 0);
+    }
+
     #[test]
     fn moving_trail_retains_its_previous_point_until_cancelled() {
         let mut w = world(

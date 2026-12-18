@@ -11,9 +11,12 @@ use sashiko_renderer::{
     pbr::DdgiView,
 };
 use serde_json::json;
+mod ambience;
 mod assets;
 mod controls;
 mod geometry;
+mod rain;
+pub(super) const RAIN_FRAMES: u32 = rain::FRAMES;
 pub(super) use controls::interactive;
 pub(crate) use geometry::LABELS;
 pub(super) use geometry::create;
@@ -25,6 +28,8 @@ pub(super) fn camera(index: u8) -> Result<ViewInput> {
         1 => (0., 1.7, 7., 22_f32),
         2 => (-3.8, 1.4, 5., -6.),
         3 => (0., 1.5, 6., 53.),
+        4 => (0., 1.32, 7., -9.),
+        5 => (-4., 1.45, -2.25, -14.),
         _ => (0., 1.65, 7., 3.),
     };
     let (s, c) = pitch.to_radians().sin_cos();
@@ -33,16 +38,23 @@ pub(super) fn camera(index: u8) -> Result<ViewInput> {
     let far = 240.;
     let a = far / (far - near);
     let b = -a * near;
-    let w = c * z - s * y;
+    // From the shelter look out through its open front, towards the pools.
+    let facing = if index == 5 { -1. } else { 1. };
+    let w = facing * c * z - s * y;
     Ok(ViewInput::new(
         [
-            [f * 9. / 16., 0., 0., 0.],
+            [facing * f * 9. / 16., 0., 0., 0.],
             [0., -f * c, s * a, s],
-            [0., -f * s, -c * a, -c],
-            [-x * f * 9. / 16., f * (c * y + s * z), w * a + b, w],
+            [0., -facing * f * s, -facing * c * a, -facing * c],
+            [
+                -facing * x * f * 9. / 16.,
+                f * (c * y + facing * s * z),
+                w * a + b,
+                w,
+            ],
         ],
         [x, y, z],
-        [0., s.into(), (-c).into()],
+        [0., s.into(), (-facing * c).into()],
         [near, far],
         Projection::Perspective,
     )?)
@@ -139,6 +151,14 @@ fn scenario(route: &str, n: u32) -> State {
         cut: i == 0,
     };
     match route {
+        "env-rain" => {
+            let step = (n - 1) % rain::FRAMES;
+            s.time.weather = rain::time(step);
+            s.time.wind = u64::from(step) * SECOND / 60;
+            s.camera = 4;
+            s.speed = 6.;
+            s.cut = step == 0;
+        }
         "env-cycle" => {
             // First eight frames isolate low sun. Later holds reset exposure
             // on large time jumps, independent of wall time and presentation.
@@ -199,6 +219,7 @@ fn scenario(route: &str, n: u32) -> State {
 }
 
 pub(super) struct Lab {
+    storm: Option<rain::Storm>,
     maps: assets::Maps,
     environment: Environment,
     state: State,
@@ -215,11 +236,12 @@ impl Lab {
         renderer: &mut WindowRenderer,
         route: &'static str,
         file: &Path,
-        geo: geometry::Geometry,
+        mut geo: geometry::Geometry,
         assets: SceneAssets<'_>,
         options: &Options,
+        quality: bool,
     ) -> Result<Self> {
-        let maps = assets::Maps::new(renderer, file, options.star_count)?;
+        let maps = assets::Maps::new(renderer, file, options.star_count, &geo)?;
         let probes = if route == "env-gi" && WindowProbes::supported(renderer)? {
             let volume = DdgiVolume::new([-10., -4., -10.], [10., 4., 10.], [8, 4, 8])?;
             let tracking = DdgiTracking::new(volume, 64, None, true)?.with_rough_reflections();
@@ -234,11 +256,21 @@ impl Lab {
         } else {
             None
         };
-        let environment = weather(route)?;
+        let environment = if route == "env-rain" {
+            rain::forecast(options.interactive)?
+        } else {
+            weather(route)?
+        };
         let state = scenario(route, 1);
         let snapshot = environment.snapshot(state.time);
         let light = maps.sky.at(&snapshot);
+        let storm = geo
+            .puddles
+            .take()
+            .map(|p| rain::Storm::new(&snapshot, p, &geo, options, quality))
+            .transpose()?;
         Ok(Self {
+            storm,
             maps,
             environment,
             state,
@@ -258,6 +290,7 @@ impl Lab {
         n: u32,
         quality: bool,
         objects: &mut [RenderObject],
+        materials: &mut Materials,
         post: &mut PostProcessProfile,
     ) -> Result<Sun> {
         self.tick = n;
@@ -283,6 +316,13 @@ impl Lab {
         };
         light.show_bands = s.galaxy;
         self.light = light;
+        if let Some(storm) = &mut self.storm {
+            let _rain = sashiko::profiling::zone("rain_update");
+            if !self.interactive && s.cut {
+                storm.reset(s.time);
+            }
+            storm.update(&self.snapshot, &light, materials, objects, s.camera)?;
+        }
         let sun = Sun::from_lux(
             light.light_direction.to_array(),
             light.light_color,
@@ -290,6 +330,11 @@ impl Lab {
         )?;
         self.maps.ibl.nits_per_unit = light.sky_lux;
         let exposure = PostProcessSettings {
+            quality: if self.storm.is_some() {
+                sashiko_renderer::passes::post::PostProcessQuality::High
+            } else {
+                Default::default()
+            },
             auto_exposure: s.exposure != 0,
             exposure_ev: s.fixed,
             adaptation: [
@@ -299,6 +344,11 @@ impl Lab {
                 1.5 * s.speed,
             ],
             gtao: 0.5,
+            ssr: if self.storm.as_ref().is_some_and(|r| r.ssr) {
+                1.
+            } else {
+                0.
+            },
             ..Default::default()
         };
         if s.cut {
@@ -351,13 +401,25 @@ impl Lab {
                 DdgiView::Shaded,
             );
         }
-        Ok(frame.draw_scene(scene, 1.)?)
+        if let (Some(storm), Some(atlas)) = (&mut self.storm, &self.maps.rain) {
+            let graph = frame.graph();
+            let texture = graph.import_image("VFX atlas", atlas.snapshot())?;
+            let view = graph.image_view(texture, 0, 0)?;
+            frame.draw_scene_vfx(scene, 1., storm.drops.layer(), view)?;
+        } else {
+            frame.draw_scene(scene, 1.)?;
+        }
+        Ok(())
     }
     pub(super) fn observation(&self) -> serde_json::Value {
         let l = self.light;
         let w = self.snapshot.sample(Vec3::ZERO);
         let s = self.state;
-        json!({"time":s.time,"solar_deg":l.sun.direction.y().asin().to_degrees(),"sun":l.sun.direction.to_array(),"direct_lux":l.direct_lux,"sky_lux":l.sky_lux,"cloud":w.weather.cloud_cover,"rain":w.weather.rain_mm_h,"fog":w.weather.extinction_per_m,"wind":w.velocity.to_array(),"moons":l.moons.map(|m|[m.direction.y(),m.diameter_rad,m.illuminated]),"stars":self.maps.sky.settings().stars.count,"density":l.density,"angle":l.star_angle,"exposure_mode":s.exposure,"ddgi":s.gi&&self.probes.is_some(),"cut":s.cut})
+        let mut info = json!({"time":s.time,"solar_deg":l.sun.direction.y().asin().to_degrees(),"sun":l.sun.direction.to_array(),"direct_lux":l.direct_lux,"sky_lux":l.sky_lux,"cloud":w.weather.cloud_cover,"rain":w.weather.rain_mm_h,"fog":w.weather.extinction_per_m,"wind":w.velocity.to_array(),"moons":l.moons.map(|m|[m.direction.y(),m.diameter_rad,m.illuminated]),"stars":self.maps.sky.settings().stars.count,"density":l.density,"angle":l.star_angle,"exposure_mode":s.exposure,"ddgi":s.gi&&self.probes.is_some(),"cut":s.cut});
+        if let Some(storm) = &self.storm {
+            info["storm"] = storm.observation();
+        }
+        info
     }
     pub(super) fn close(mut self, rt: &mut sashiko_renderer::core::runtime::Runtime) -> Result<()> {
         if let Some(p) = self.probes.take() {

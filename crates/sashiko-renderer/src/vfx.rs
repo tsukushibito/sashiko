@@ -178,7 +178,7 @@ fn screen_camera([w, h]: [u32; 2]) -> Result<Camera, GraphError> {
     Ok(c)
 }
 
-fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, out: &mut [u8]) {
+fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, light: f32, out: &mut [u8]) {
     let e = b.emitter;
     let v = |[x, y, z]: [f32; 3], w| [x, y, z, w];
     let mix = |a: f32, z: f32| a + (z - a) * b.fraction;
@@ -207,7 +207,9 @@ fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, out: &mut [u8]) {
             },
             mix(e.size[0], e.size[1]),
         ),
-        std::array::from_fn(|i| mix(e.color[0][i], e.color[1][i])),
+        std::array::from_fn(|i| {
+            mix(e.color[0][i], e.color[1][i]) * if i == 3 { 1. } else { light }
+        }),
         rect,
         [e.stretch, e.softness, e.depth, b.age * e.scroll],
     ];
@@ -231,6 +233,7 @@ struct Page {
 /// on every checkout, never carried across submissions.
 pub struct VfxLayer {
     pub world: VfxWorld,
+    radiance_scale: f32,
     runs: Box<[u8]>,
     batch: IndexedInstanceBatch,
     chunks: Vec<Page>,
@@ -240,10 +243,19 @@ impl VfxLayer {
         let n = pages(world.capacity());
         Ok(Self {
             world,
+            radiance_scale: 1.,
             runs: vec![0; RUNS as usize].into_boxed_slice(),
             batch: IndexedInstanceBatch::new(BINS)?,
             chunks: Vec::with_capacity(n),
         })
+    }
+    /// Scale linear RGB only. The default keeps authored radiance unchanged.
+    pub fn set_radiance_scale(&mut self, scale: f32) -> Result<(), GraphError> {
+        if !(0.0..=65504.).contains(&scale) {
+            return Err(GraphError::invalid_input("invalid effect radiance scale"));
+        }
+        self.radiance_scale = scale;
+        Ok(())
     }
     pub fn recorded_pages(&self) -> usize {
         self.chunks.len()
@@ -375,6 +387,7 @@ impl VfxLayer {
                     index,
                     index + n,
                     offset,
+                    self.radiance_scale,
                     &mut self.runs[count * STRIDE..(count + 1) * STRIDE],
                 );
                 offset += n;

@@ -2,6 +2,9 @@ use crate::{SECOND, Time, Weather, weather::smooth};
 use sashiko_math::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
+mod prepared;
+pub use prepared::PreparedPoints;
+
 /// A travelling train of crests. Its travel is independent of instantaneous
 /// wind speed, so a change of heading never teleports existing gusts.
 #[derive(Clone, Copy, Debug)]
@@ -143,20 +146,35 @@ impl WindField {
     #[inline]
     pub fn sample(&self, p: Vec3) -> Vec3 {
         let xz = Vec2::new(p.x(), p.z());
-        let [x, z, gust, noise] = self.mean;
+        let [_, _, gust, noise] = self.mean;
         let [dx, dz, k, phase] = self.wave;
-        let d = Vec2::new(dx, dz);
-        let crest = 0.5 + 0.5 * (d.dot(xz) * k + phase).cos();
-        let [a, b, c, shear] = self.eddies;
-        let u = (p.x() * 0.31 + p.z() * 0.18 + a).sin();
-        let v = (p.z() * 0.53 - p.x() * 0.24 + b).sin();
-        let swirl = (p.y() * 0.35 + p.x() * 1.7 + p.z() * 1.3 + c).sin();
+        let [a, b, c, _] = self.eddies;
+        let wave = if gust == 0. {
+            0.
+        } else {
+            (Vec2::new(dx, dz).dot(xz) * k + phase).cos()
+        };
+        let [u, v, swirl] = if noise == 0. {
+            [0.; 3]
+        } else {
+            let [x, y, z] = eddy_offsets(p);
+            [(x + a).sin(), (y + b).sin(), (z + c).sin()]
+        };
+        self.velocity(p, [wave, u, v, swirl])
+    }
+
+    #[inline]
+    fn velocity(&self, p: Vec3, [wave, u, v, swirl]: [f32; 4]) -> Vec3 {
+        let [x, z, gust, noise] = self.mean;
+        let [dx, dz, ..] = self.wave;
+        let crest = 0.5 + 0.5 * wave;
         let mut flow = Vec2::new(x, z)
-            + d * (gust * crest.powi(4))
+            + Vec2::new(dx, dz) * (gust * crest.powi(4))
             + Vec2::new(u + swirl * 0.25, v - swirl * 0.25) * noise;
-        flow = flow * (1. + shear * (p.y() * 0.01).clamp(0., 1.));
+        flow = flow * (1. + self.eddies[3] * (p.y() * 0.01).clamp(0., 1.));
         let [cx, cz, scale, enabled] = self.basin;
         if enabled != 0. {
+            let xz = Vec2::new(p.x(), p.z());
             let weight = smooth(1. - xz.distance_squared(Vec2::new(cx, cz)) * scale);
             let [tx, tz, along, across] = self.channel;
             let axis = Vec2::new(tx, tz);
@@ -181,4 +199,13 @@ impl WindField {
         let v = Vec2::new(velocity.x(), velocity.z());
         v / v.dot(v).max(100.).sqrt()
     }
+}
+
+#[inline]
+fn eddy_offsets(p: Vec3) -> [f32; 3] {
+    [
+        p.x() * 0.31 + p.z() * 0.18,
+        p.z() * 0.53 - p.x() * 0.24,
+        p.y() * 0.35 + p.x() * 1.7 + p.z() * 1.3,
+    ]
 }

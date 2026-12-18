@@ -37,9 +37,6 @@ impl World for Playback {
 
 fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> Result<()> {
     let n = ctrl.next_frame();
-    if capture.tag != u64::from(n) {
-        return Err("capture tick mismatch".into());
-    }
     let (extent, depth) = capture.scene_depth.ok_or("missing scene depth")?;
     let a = capture.quality.ok_or("missing quality planes")?;
     let parts = stage
@@ -114,6 +111,119 @@ fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> R
     ctrl.complete(frame).map_err(|e| e.to_string().into())
 }
 
+/// Quality capture uses both auxiliary AO planes. The normal reflection
+/// recipe needs a third one, so measure its displayed result independently.
+pub(super) fn rain_captures(
+    output: &Path,
+    assets: &Path,
+    backend: RuntimeConfig,
+    options: &super::Options,
+) -> Result<()> {
+    std::fs::create_dir(output)?;
+    let (mut host, mut renderer, mut stage) = super::open(
+        assets,
+        backend,
+        Scene::Environment("env-rain"),
+        [1280, 720],
+        false,
+        options,
+    )?;
+    let srgb = std::array::from_fn::<_, 256, _>(|i| {
+        let x = i as f32 / 255.;
+        let y = if x <= 0.0031308 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        };
+        (255. * y).round() as u8
+    });
+    for n in 1..=super::outdoor::RAIN_FRAMES {
+        stage.update(&mut renderer, n, false)?;
+        let save = matches!(
+            n,
+            17 | 33 | 65 | 66 | 90 | 113 | 135 | 161 | 173 | 205 | 225 | 241
+        );
+        present(
+            &mut host,
+            &mut renderer,
+            &mut stage,
+            n,
+            save.then_some(CapturePlane::DisplayColor),
+            |_, capture| {
+                let [w, h] = capture.extent;
+                let file = std::fs::File::create(output.join(format!("{n:03}.png")))?;
+                let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+                encoder.set_color(png::ColorType::Rgb);
+                let rgb: Vec<_> = capture
+                    .bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .flat_map(|p| p[..3].iter().map(|&x| srgb[x as usize]))
+                    .collect();
+                encoder.write_header()?.write_image_data(&rgb)?;
+                Ok(())
+            },
+        )?;
+        // Make the previous exposure measurement available at every step,
+        // including those without PNG output. Timing runs never take this path.
+        if !renderer.wait_idle(WAIT)? {
+            return Err("display capture did not retire".into());
+        }
+    }
+    stage.finish(renderer)
+}
+
+// Keep the simulation tick, capture tag and submission paired even if
+// presentation or the readback needs more than one poll.
+fn present(
+    host: &mut WindowHost<Controls>,
+    renderer: &mut WindowRenderer,
+    stage: &mut Stage,
+    n: u32,
+    plane: Option<CapturePlane>,
+    record: impl FnOnce(&Stage, WindowCapture<'_>) -> Result<()>,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut submitted = false;
+    let mut presented = false;
+    loop {
+        host.pump(Duration::ZERO);
+        if start.elapsed() > WAIT || host.closed() {
+            return Err("capture interrupted or timed out".into());
+        }
+        if !presented {
+            let outcome = if submitted {
+                renderer.draw(|_| Err("unexpected second submission".into()))?
+            } else {
+                let draw = |frame: &mut super::Frame<'_>| {
+                    stage.draw(frame)?;
+                    submitted = true;
+                    Ok(())
+                };
+                if let Some(plane) = plane {
+                    renderer.draw_with_capture(n.into(), plane, draw)?
+                } else {
+                    renderer.draw(draw)?
+                }
+            };
+            match outcome {
+                PresentOutcome::Presented { .. } if plane.is_none() => return Ok(()),
+                PresentOutcome::Presented { .. } => presented = true,
+                PresentOutcome::RecreateRequired => return Err("capture surface changed".into()),
+                _ => (),
+            }
+        }
+        if presented && let Some(capture) = renderer.take_capture()? {
+            if capture.tag != u64::from(n) {
+                return Err("capture tick mismatch".into());
+            }
+            return record(stage, capture);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn drive(
     mut host: WindowHost<Controls>,
     renderer: &mut WindowRenderer,
@@ -140,37 +250,14 @@ fn drive(
             return Err("inspector tick mismatch".into());
         }
         stage.update(renderer, n, true)?;
-        let start = Instant::now();
-        let mut submitted = false;
-        let mut presented = false;
-        loop {
-            if start.elapsed() > WAIT || host.closed() {
-                return Err("QA interrupted or timed out".into());
-            }
-            host.pump(Duration::ZERO);
-            if !presented {
-                // Retry pending presentation without consuming another tick or readback slot.
-                let outcome = if submitted {
-                    renderer.draw(|_| Err("unexpected second submission".into()))?
-                } else {
-                    renderer.draw_with_capture(n.into(), CapturePlane::Quality, |frame| {
-                        stage.draw(frame)?;
-                        submitted = true;
-                        Ok(())
-                    })?
-                };
-                match outcome {
-                    PresentOutcome::Presented { .. } => presented = true,
-                    PresentOutcome::RecreateRequired => return Err("QA surface changed".into()),
-                    _ => (),
-                }
-            }
-            if presented && let Some(capture) = renderer.take_capture()? {
-                record(&mut session.world_mut().0, stage, capture)?;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        present(
+            &mut host,
+            renderer,
+            stage,
+            n,
+            Some(CapturePlane::Quality),
+            |stage, capture| record(&mut session.world_mut().0, stage, capture),
+        )?;
     }
     Ok(())
 }

@@ -15,6 +15,7 @@ pub const ROUTES: &[&str] = &[
     "shadow",
     "env-cycle",
     "env-weather",
+    "env-rain",
     "env-night",
     "env-moon",
     "env-moons",

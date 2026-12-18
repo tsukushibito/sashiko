@@ -36,8 +36,6 @@ struct Args {
     visual_qa: Option<PathBuf>,
     #[arg(long, requires = "visual_qa")]
     inspect_stdio: bool,
-    #[arg(long)]
-    mute: bool,
     #[command(flatten)]
     measurement: profile::Options,
 }
@@ -73,6 +71,13 @@ pub fn run() -> Result<()> {
     };
     if let Some(root) = args.visual_qa {
         quality::run(&root, &args.assets, backend)
+    } else if let Some(out) = &args.measurement.options.rain_captures {
+        if args.measurement.scene != Some(Scene::Environment("env-rain"))
+            || args.measurement.frames.is_some()
+        {
+            return Err("--rain-captures requires --scene env-rain without profiling".into());
+        }
+        quality::rain_captures(out, &args.assets, backend, &args.measurement.options)
     } else if args.measurement.frames.is_none() {
         outdoor::interactive(
             args.measurement
@@ -89,6 +94,14 @@ pub fn run() -> Result<()> {
 
 #[derive(Default, clap::Args)]
 struct Options {
+    /// Record normal display pixels with the requested reflection path.
+    #[arg(long, conflicts_with_all = ["visual_qa","frames","frame_profile","frame_intervals"])]
+    rain_captures: Option<PathBuf>,
+    #[arg(long)]
+    mute: bool,
+    /// Compare against environment reflections without screen-space tracing.
+    #[arg(long)]
+    no_ssr: bool,
     #[arg(long)]
     sky: Option<PathBuf>,
     #[arg(long)]
@@ -152,6 +165,7 @@ fn open(
     }
     window.set_resizable(false);
     let env = matches!(scene, Scene::Environment(_));
+    let rain = scene == Scene::Environment("env-rain");
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: if env { outdoor::LABELS.len() } else { 1 },
         retired_mesh_versions: 0,
@@ -159,7 +173,12 @@ fn open(
     let mut materials = Materials::default();
     let mut objects = Vec::new();
     let geometry = if env {
-        Some(outdoor::create(&mut meshes, &mut materials, &mut objects)?)
+        Some(outdoor::create(
+            &mut meshes,
+            &mut materials,
+            &mut objects,
+            rain,
+        )?)
     } else {
         let vertices = [[-1., -1., 0.], [-1., 1., 0.], [1., -1., 0.], [1., 1., 0.]]
             .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
@@ -198,6 +217,11 @@ fn open(
             auto_exposure: env,
             // The diagnostic object and sun planes extend the opaque AO surfaces.
             gtao: 0.5,
+            ssr: if rain && !quality && !options.no_ssr {
+                1.
+            } else {
+                0.
+            },
             ..Default::default()
         },
         vec![],
@@ -237,8 +261,8 @@ fn open(
         &read(OutputFragment::ToneNeutral.module())?,
         &read(OutputFragment::Sdr(output).module())?,
     )?;
-    // SAFETY: The frame profile fixes one opaque two-sided graph. Its
-    // independently reviewed hashes authorize the inventory and every stage.
+    // SAFETY: The reviewed inventory pins all three opaque two-sided graphs
+    // and the exact AO, quality and reflection stage binaries for both APIs.
     let pbr = unsafe {
         sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
             fmt,
@@ -254,9 +278,30 @@ fn open(
         ..Default::default()
     });
     let mut wc = WindowRendererConfig::new(2usize.try_into()?);
-    wc.capture = quality.then_some(CapturePlane::Quality);
+    wc.capture = if options.rain_captures.is_some() {
+        Some(CapturePlane::DisplayColor)
+    } else {
+        quality.then_some(CapturePlane::Quality)
+    };
     if matches!(backend, RuntimeConfig::Vulkan(_)) {
         wc.presentation.max_frames = 1;
+    }
+    let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
+        .with_pbr_shaders(pbr)
+        .with_output_programs(programs)
+        .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
+        .with_temporal_programs(temporal)
+        .with_froxel_programs(FroxelPrograms::import(
+            FroxelSettings::default().with_capacity(1, 0)?,
+            fmt,
+            read,
+        )?)
+        .with_post_programs(PostProcessPrograms::import(&post, fmt, read)?);
+    if rain {
+        let fx =
+            sashiko::vfx::VfxPrograms::import(fmt, read, Some(sashiko::rain::Rain::CAPACITY), &[])?
+                .with_froxel(fmt, read)?;
+        scene_assets = scene_assets.with_vfx_programs(fx);
     }
     let mut renderer = WindowRenderer::new_configured(
         window,
@@ -265,23 +310,13 @@ fn open(
             id: ViewId(0),
             extent,
             camera: if env {
-                outdoor::camera(0)?
+                outdoor::camera(if rain { 4 } else { 0 })?
             } else {
                 camera(0.)?
             },
         },
         config,
-        SceneAssets::new(&mut meshes, &mut materials, &objects)
-            .with_pbr_shaders(pbr)
-            .with_output_programs(programs)
-            .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
-            .with_temporal_programs(temporal)
-            .with_froxel_programs(FroxelPrograms::import(
-                FroxelSettings::default().with_capacity(1, 0)?,
-                fmt,
-                read,
-            )?)
-            .with_post_programs(PostProcessPrograms::import(&post, fmt, read)?),
+        scene_assets,
         wc,
         |_| Ok(()),
     )?;
@@ -294,6 +329,7 @@ fn open(
             geo,
             SceneAssets::new(&mut meshes, &mut materials, &objects),
             options,
+            quality,
         )?))
     } else {
         None
@@ -325,7 +361,14 @@ impl Stage {
     }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, quality: bool) -> Result<()> {
         if let Some(lab) = &mut self.lab {
-            self.sun = lab.update(renderer, tick, quality, &mut self.objects, &mut self.post)?;
+            self.sun = lab.update(
+                renderer,
+                tick,
+                quality,
+                &mut self.objects,
+                &mut self.materials,
+                &mut self.post,
+            )?;
             return Ok(());
         }
         let Sample {

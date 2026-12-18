@@ -19,7 +19,7 @@ pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialArguments, Materia
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::{MaterialCheckpoint, MaterialReservations};
 pub use sashiko_material as graph;
-use sashiko_renderer_core::graph::{Graph, GraphError, ImageView, ImportImage};
+use sashiko_renderer_core::graph::{Graph, GraphError, ImageDesc, ImageView, ImportImage};
 use sashiko_renderer_core::program::SamplerDescriptor;
 use std::{
     collections::HashMap,
@@ -67,22 +67,55 @@ pub struct MaterialTexture {
 enum TextureImage {
     Fixed(ImportImage),
     Atlas(StreamingImage, u8),
+    Frame(ImageDesc, Box<[[u8; 4]]>),
 }
+
+const FRAME_MAP: &str = "material frame map";
 
 impl MaterialTexture {
     fn is_leaf_detail(&self) -> bool {
         use sashiko_renderer_core::ImageFormat::*;
         matches!(
-            self.snapshot().desc().format,
+            self.desc().format,
             Rgba8Unorm | Rgba16Float | Rgba32Float | Bc3RgbaUnorm | Bc7RgbaUnorm
         )
     }
 
-    fn snapshot(&self) -> ImportImage {
+    fn snapshot(&self) -> Option<ImportImage> {
         match &self.image {
-            TextureImage::Fixed(image) => image.clone(),
-            TextureImage::Atlas(atlas, _) => atlas.snapshot(),
+            TextureImage::Fixed(image) => Some(image.clone()),
+            TextureImage::Atlas(atlas, _) => Some(atlas.snapshot()),
+            TextureImage::Frame(..) => None,
         }
+    }
+
+    fn desc(&self) -> ImageDesc {
+        match &self.image {
+            TextureImage::Fixed(image) => image.desc(),
+            TextureImage::Atlas(atlas, _) => atlas.snapshot().desc(),
+            TextureImage::Frame(desc, _) => *desc,
+        }
+    }
+
+    /// Single-level, linear RGBA8 data owned by one material binding.
+    /// Edit with Materials::frame_pixels_mut before recording. Each view
+    /// uploads a snapshot to a transient image in its own graph.
+    pub fn frame_rgba8([w, h]: [u32; 2]) -> Result<Self, GraphError> {
+        let desc = ImageDesc::rgba8(w, h);
+        let count = desc
+            .byte_len()
+            .and_then(|n| usize::try_from(n / 4).ok())
+            .filter(|&n| n != 0)
+            .ok_or_else(|| GraphError::invalid_input("invalid material frame extent"))?;
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(count)
+            .map_err(|_| GraphError::invalid_input("material map too large"))?;
+        pixels.resize(count, [0; 4]);
+        Ok(Self {
+            image: TextureImage::Frame(desc, pixels.into_boxed_slice()),
+            mips: 0..1,
+        })
     }
 
     pub fn new(image: ImportImage, mips: std::ops::Range<u32>) -> Result<Self, GraphError> {
@@ -95,7 +128,9 @@ impl MaterialTexture {
     }
 
     fn validate(&self) -> Result<(), GraphError> {
-        let image = self.snapshot();
+        let Some(image) = self.snapshot() else {
+            return Ok(());
+        };
         definition::check_texture(&image)?;
         if !image.contains_mips(self.mips.clone()) {
             return Err(GraphError::invalid_input(
@@ -138,7 +173,16 @@ impl MaterialTexture {
     }
 
     fn view(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
-        let image = graph.import_image("material texture", &self.snapshot())?;
+        let image = if let TextureImage::Frame(desc, pixels) = &self.image {
+            let image = graph.image(FRAME_MAP, *desc)?;
+            graph.upload_image(FRAME_MAP, image, pixels.as_flattened())?;
+            image
+        } else {
+            graph.import_image(
+                "material texture",
+                &self.snapshot().expect("registered map"),
+            )?
+        };
         graph.sampled_image_view(image, self.mips.start, self.mips.end - self.mips.start)
     }
 }
@@ -298,7 +342,8 @@ impl PbrMaterial {
         if let PbrSource::Compiled(c) = &self.source {
             return (self.mode.alpha() == AlphaMode::Mask
                 && c.instance.template().coverage().maps != 0)
-                .then(|| c.maps[0].0.snapshot());
+                .then(|| c.maps[0].0.snapshot())
+                .flatten();
         }
         if let PbrSource::Special(s) = &self.source
             && self.mode == MaterialMode::LeafCluster
@@ -307,7 +352,7 @@ impl PbrMaterial {
                 .textures
                 .base_color
                 .as_ref()
-                .map(MaterialTexture::snapshot);
+                .and_then(MaterialTexture::snapshot);
         }
         None
     }
@@ -330,7 +375,7 @@ impl PbrMaterial {
         .flatten()
         {
             texture.validate()?;
-            if matches!(texture.image, TextureImage::Atlas(..)) {
+            if !matches!(texture.image, TextureImage::Fixed(_)) {
                 return Err(GraphError::invalid_input(
                     "typed surface requires ordinary textures",
                 ));

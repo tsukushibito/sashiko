@@ -5,6 +5,7 @@
 mod celestial;
 mod clock;
 pub mod sky;
+pub mod water;
 mod weather;
 mod wind;
 
@@ -14,7 +15,7 @@ pub use clock::{DAY, Pace, SECOND, Time};
 use sashiko_math::{Vec2, Vec3};
 use weather::smooth;
 pub use weather::{Front, RainBand, Region, Weather};
-pub use wind::{Channel, Gust, WindField, WindSettings, WindSource};
+pub use wind::{Channel, Gust, PreparedPoints, WindField, WindSettings, WindSource};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Keyframe {
@@ -62,12 +63,31 @@ pub struct Snapshot {
     region: Option<Region>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Sample {
     /// Local atmospheric and surface conditions, including the regional wind inputs.
     pub weather: Weather,
     /// Wind after gusts, turbulence, height, terrain and local sources, m/s.
     pub velocity: Vec3,
+}
+
+/// Linear mix targets at the listener. The host selects sources, smoothing and buses.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ambience {
+    pub rain: f32,
+    pub wind: f32,
+}
+
+impl Sample {
+    /// Open sky is 1. A sheltered listener still hears nearby rain and wind.
+    pub fn ambience(&self, exposure: f32) -> Ambience {
+        let open = exposure.clamp(0., 1.);
+        Ambience {
+            rain: (self.weather.rain_mm_h / 24.).clamp(0., 1.).sqrt() * (0.26 + 0.74 * open),
+            wind: (self.velocity.dot(self.velocity).sqrt() / 12.).clamp(0., 1.)
+                * (0.15 + 0.85 * open),
+        }
+    }
 }
 
 impl Environment {
@@ -138,13 +158,34 @@ impl Environment {
 }
 
 impl Snapshot {
+    /// Local weather without evaluating wind gusts, eddies or terrain deflection.
+    #[inline]
+    pub fn weather_at(&self, position: Vec3) -> Weather {
+        self.background.local(position, self.region, self.front)
+    }
+
     /// Right-handed Y-up world positions, in metres. No camera or tile origin.
     #[inline]
     pub fn sample(&self, position: Vec3) -> Sample {
         Sample {
-            weather: self.background.local(position, self.region, self.front),
+            weather: self.weather_at(position),
             velocity: self.wind.sample(position),
         }
+    }
+
+    /// Sample absolute positions in order. A length mismatch leaves the output untouched.
+    pub fn sample_many(
+        &self,
+        positions: &[Vec3],
+        output: &mut [Sample],
+    ) -> Result<(), &'static str> {
+        if positions.len() != output.len() {
+            return Err("one output per position required");
+        }
+        for (&p, value) in positions.iter().zip(output) {
+            *value = self.sample(p);
+        }
+        Ok(())
     }
 }
 

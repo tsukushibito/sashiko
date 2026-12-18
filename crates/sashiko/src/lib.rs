@@ -18,6 +18,8 @@ pub use sashiko_environment as environment;
 pub use sashiko_input as input;
 pub use sashiko_math as math;
 pub use sashiko_streaming as streaming;
+#[cfg(feature = "rendering")]
+pub mod rain;
 
 #[cfg(feature = "animation")]
 pub mod animation;

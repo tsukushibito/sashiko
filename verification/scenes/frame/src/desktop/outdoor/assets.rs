@@ -6,6 +6,7 @@ use sashiko_renderer::{
 use sky::{Atlas, PreparedSky, Sky};
 use std::io::BufReader;
 use std::time::Instant;
+mod reflection;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +14,7 @@ struct Recipe {
     sky: Sky,
 }
 pub(super) struct Maps {
+    pub rain: Option<ManagedImage>,
     pub sky: PreparedSky,
     pub atlas: ManagedImage,
     pub ibl: EnvironmentMaps,
@@ -71,16 +73,28 @@ fn atlas_desc() -> ImageDesc {
     ImageDesc::rgba8(w, h)
 }
 impl Maps {
-    pub fn new(renderer: &mut WindowRenderer, file: &Path, count: Option<usize>) -> Result<Self> {
+    pub fn new(
+        renderer: &mut WindowRenderer,
+        file: &Path,
+        count: Option<usize>,
+        geo: &geometry::Geometry,
+    ) -> Result<Self> {
         let (sky, pixels) = read(file, count)?;
         let map = ImageDesc::rgba16_float(4, 4);
+        let [w, h] = sashiko::rain::Rain::ATLAS;
+        let drops = ImageDesc::rgba8(w, h);
+        let rain = geo.puddles.is_some();
+        let (probe, brdf) = if rain {
+            (reflection::PROBE, reflection::LUT)
+        } else {
+            (map, map)
+        };
+        let mut textures = vec![atlas_desc(), atlas_desc(), map, probe, brdf];
+        if rain {
+            textures.push(drops);
+        }
         if renderer
-            .replace_asset_reservations(
-                "sky lab",
-                &[],
-                &[atlas_desc(), atlas_desc(), map, map, map],
-                &[Default::default()],
-            )?
+            .replace_asset_reservations("sky lab", &[], &textures, &[Default::default()])?
             .is_pending()
         {
             return Err("sky preparation requires idle window".into());
@@ -106,17 +120,29 @@ impl Maps {
             upload(renderer, map, &bytes)
         };
         let diffuse = texture(renderer, [1., 0.72, 0.28, 0.], false)?;
-        let spec = texture(renderer, [0.32, 0.32, 0.035, 0.035], false)?;
-        let lut = texture(renderer, [0.; 4], true)?;
+        let (spec, lut) = if rain {
+            (
+                upload(renderer, probe, &reflection::scene(geo))?,
+                upload(renderer, brdf, &reflection::brdf())?,
+            )
+        } else {
+            (
+                texture(renderer, [0.32, 0.32, 0.035, 0.035], false)?,
+                texture(renderer, [0.; 4], true)?,
+            )
+        };
         let ibl = EnvironmentMaps {
             irradiance: diffuse.snapshot().clone(),
             reflection: spec.snapshot().clone(),
             brdf_lut: lut.snapshot().clone(),
             nits_per_unit: 1.,
             yaw_radians: 0.,
-            max_prefilter_lod: 0,
+            max_prefilter_lod: probe.mip_levels - 1,
         };
         Ok(Self {
+            rain: rain
+                .then(|| upload(renderer, drops, &sashiko::rain::Rain::atlas()))
+                .transpose()?,
             sky,
             atlas,
             ibl,

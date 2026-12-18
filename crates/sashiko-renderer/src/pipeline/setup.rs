@@ -616,6 +616,7 @@ impl RendererSetup {
                 &templates,
             )?;
             for camera in &group.cameras {
+                uniforms.reserve_frame_maps(&mut preparation)?;
                 driver.register_view(id, camera)?;
             }
             groups.push(id);
@@ -625,9 +626,11 @@ impl RendererSetup {
             .reserve_selection(&mut preparation, meshes.iter().copied())?;
         assets.reserve_poses(&mut preparation)?;
         uniforms.additional(extra_sizes, self.additional_objects)?;
+        let frame_maps = uniforms.take_frame_layout();
         uniforms.reserve(&mut preparation, 0)?;
         Ok(PreparedSetup {
             assets,
+            frame_maps,
             meshes,
             materials,
             driver,
@@ -660,6 +663,7 @@ impl RendererSetup {
 /// CPU preparation. Compose engine passes and assets here before creating or updating a runtime.
 pub struct PreparedSetup<'a> {
     assets: SceneAssets<'a>,
+    frame_maps: Vec<ImageDesc>,
     meshes: Vec<MeshHandle>,
     materials: BTreeSet<MaterialHandle>,
     driver: ViewRenderer,

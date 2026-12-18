@@ -162,15 +162,24 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
     host.run(&mut game, Some(end), WAIT)?;
     #[cfg(feature = "memory-profiling")]
     {
-        println!(
-            "frame {}..last presentation {:?}",
-            warmup,
-            game.samples[1].since(game.samples[0])
-        );
+        let steady = game.samples[1].since(game.samples[0]);
+        let before_drain = Snapshot::now();
+        if !game.renderer.wait_idle(WAIT)? {
+            return Err("memory profile drain timed out".into());
+        }
+        let drain = Snapshot::now().since(before_drain);
+        println!("frame {}..last presentation {:?}", warmup, steady);
+        println!("renderer drain {drain:?}");
         println!(
             "renderer memory {}",
             sashiko::profiling::renderer_memory(game.renderer.runtime_info())?
         );
+        if args.memory_start.is_some()
+            && scene == Scene::Environment("env-rain")
+            && !(steady.is_allocation_free() && drain.is_allocation_free())
+        {
+            return Err("rain profile exceeded its prepared memory budget".into());
+        }
     }
     policy.set(sashiko::FrameThreadPolicy::System)?;
     if let (Some(trace), Some(path)) = (game.profiler, args.frame_profile) {

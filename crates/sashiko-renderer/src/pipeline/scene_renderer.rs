@@ -53,6 +53,7 @@ pub struct SceneRenderer<R: BorrowMut<Runtime> = Runtime> {
     pub(super) jobs: Option<SharedJobs>,
     pub(super) scene_jobs: Option<(SharedJobs, NonZeroUsize)>,
     pub(crate) limits: SceneLimits,
+    pub(crate) frame_maps: Vec<ImageDesc>,
     pub(crate) definitions: Vec<MaterialDefinition>,
     pub(super) driver: ViewRenderer,
     pub(super) pool: GraphPool,
@@ -198,6 +199,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         std::mem::swap(&mut self.configured, &mut next.configured);
         std::mem::swap(&mut self.definitions, &mut next.definitions);
         self.limits = next.limits;
+        std::mem::swap(&mut self.frame_maps, &mut next.frame_maps);
         self.mesh_budget = next.mesh_budget;
         drop(next);
         self.collect_retired_views()

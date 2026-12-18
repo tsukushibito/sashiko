@@ -486,7 +486,20 @@ impl PbrMaterial {
         for (i, binding) in template.maps().iter().enumerate() {
             let image = resolve(binding)?;
             image.validate()?;
-            MaterialTexture::check_format(image.snapshot().desc().format, binding)?;
+            MaterialTexture::check_format(image.desc().format, binding)?;
+            if matches!(image.image, TextureImage::Frame(..))
+                && (i < template.coverage().maps
+                    || template
+                        .maps()
+                        .iter()
+                        .filter(|m| m.texture.image == binding.texture.image)
+                        .count()
+                        != 1)
+            {
+                return Err(GraphError::invalid_input(
+                    "frame map requires one surface-only binding",
+                ));
+            }
             if let TextureImage::Atlas(_, tag) = &image.image {
                 tags[i / 6] |= u32::from(*tag) << (i % 6 * 5);
             }
@@ -645,6 +658,37 @@ impl Materials {
         Ok(())
     }
 
+    /// The extent and format are fixed at preparation. No GPU handles or
+    /// previously recorded frame data are exposed to the caller.
+    pub fn frame_pixels_mut(
+        &mut self,
+        handle: MaterialHandle,
+        name: &str,
+    ) -> Result<&mut [[u8; 4]], GraphError> {
+        let c = self.graph_mut(handle)?;
+        let map = c
+            .instance
+            .template()
+            .maps()
+            .iter()
+            .zip(&mut c.maps)
+            .find(|(binding, _)| binding.texture.image == name);
+        if let Some((
+            _,
+            (
+                MaterialTexture {
+                    image: TextureImage::Frame(_, pixels),
+                    ..
+                },
+                _,
+            ),
+        )) = map
+        {
+            return Ok(pixels);
+        }
+        Err(GraphError::invalid_input("missing material frame map"))
+    }
+
     /// Changing a value neither allocates nor changes the shader selection.
     /// An explicitly shared snapshot must be released before the edit.
     pub fn set_parameter(
@@ -675,6 +719,68 @@ impl Materials {
 mod tests {
     use super::*;
     use ir::{Coverage, Material, MaterialGraph, Scalar};
+
+    #[test]
+    fn frame_maps_are_exclusive_surface_inputs_with_fixed_storage() {
+        use sashiko_renderer_core::graph::{GraphCapacity, GraphPool};
+        let binding = || MaterialTexture::frame_rgba8([7, 3]).unwrap();
+        assert!(MaterialTexture::frame_rgba8([0, 1]).is_err());
+        assert!(MaterialTexture::frame_rgba8([u32::MAX; 2]).is_err());
+        let mask = |texture| Scalar::Map {
+            texture,
+            channel: ir::Channel::R,
+            factor: ir::Factor::Fixed { fixed: 1. },
+        };
+        let surface = Material::dielectric().roughness(mask(ir::texture("depth")));
+        let cutout = surface.clone().with_coverage(Coverage {
+            mode: ir::AlphaMode::Mask,
+            opacity: mask(ir::texture("depth")),
+            ..Default::default()
+        });
+        assert!(PbrMaterial::bind(cutout, &[("depth", binding())]).is_err());
+        let mut other = ir::texture("depth");
+        other.sampler.u = ir::Address::Clamp;
+        let repeated = surface.clone().metallic(mask(other));
+        assert!(PbrMaterial::bind(repeated, &[("depth", binding())]).is_err());
+
+        let mut materials = Materials::default();
+        let h = materials
+            .create_pbr(surface, &[("depth", binding())])
+            .unwrap();
+        let revision = materials.revision(h).unwrap();
+        assert!(materials.frame_pixels_mut(h, "absent").is_err());
+        assert!(materials.set_image(h, "depth", binding()).is_err());
+        let snapshot = materials.snapshot(h).unwrap();
+        assert!(materials.frame_pixels_mut(h, "depth").is_err());
+        drop(snapshot);
+        let pixels = materials.frame_pixels_mut(h, "depth").unwrap();
+        assert_eq!(pixels, &[[0; 4]; 21]);
+        pixels.fill([255, 0, 0, 255]);
+        let independent = materials.duplicate(h).unwrap();
+        let mut pool = GraphPool::new(
+            GraphCapacity {
+                upload_bytes: 4096,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let mut graph = pool.begin().unwrap();
+        let MaterialInstance::Pbr(pbr) = materials.get(h).unwrap() else {
+            panic!()
+        };
+        let frame = pbr.resolve(&mut graph, "frame", None).unwrap();
+        assert_eq!(frame.compiled().unwrap().maps.len(), 1);
+        materials.frame_pixels_mut(h, "depth").unwrap().fill([0; 4]);
+        assert_eq!(
+            materials.frame_pixels_mut(independent, "depth").unwrap(),
+            &[[255, 0, 0, 255]; 21]
+        );
+        assert_eq!(materials.revision(h).unwrap(), revision);
+        graph.compile().unwrap();
+        materials.remove(h).unwrap();
+        assert!(materials.frame_pixels_mut(h, "depth").is_err());
+    }
 
     #[test]
     fn untextured_material_needs_no_image_or_sampler() {
