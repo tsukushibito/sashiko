@@ -1,6 +1,4 @@
-#![cfg(feature = "desktop")]
-
-use sashiko_renderer::material::graph::MaterialGraph;
+use sashiko_material::MaterialGraph;
 use serde_json::Value;
 
 #[test]

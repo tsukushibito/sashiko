@@ -25,6 +25,7 @@
 
 | 検証対象 | ここで確認する保証 | 入口 |
 |---|---|---|
+| 独立したゲーム | 制作ツールと検証クレートがない環境で、地形の読み込みと移動を実行し、デスクトップ構成も検査する | [検証スクリプト](hosts/standalone/verify.py) と [最小ゲーム](hosts/standalone/main.rs)。依存取得後に `python -B verification/hosts/standalone/verify.py "<課題の出力先>/外部 game"` を新しいディレクトリで実行 |
 | 外部インスペクター | 製品版が要求を受け付けず、開発版ではプロセス間の操作、状態観測、異常な要求からの回復ができる | [検証用ゲームと独立したクライアント](hosts/inspector-door/verify.py) |
 | シーン編集 | 保存・再読込、同時編集の拒否、Rust ホストによるクリップ評価と画面の整合性 | [検証用ホストとシーン](hosts/scene-editor/verify.py) |
 | 入力と計測 | 複数の実機試験で同じ時刻・カメラ条件を使う | [開発用の共通ヘルパー](fixtures/verification-support/) |

@@ -37,6 +37,16 @@ class Boundaries(unittest.TestCase):
             r'const E: &str = include_str!(r"..\..\..\tools\app\file");')
         self.assertEqual(len(list(violations(self.metadata))), 2)
 
+    def test_multiline_includes_check_both_source_and_manifest_paths(self):
+        source = self.engine / "src/nested"
+        source.mkdir()
+        (source / "asset.rs").write_text(
+            'const A: &[u8] = include_bytes!(\n    "../../../../tools/app/a"\n);\n'
+            'const B: &str = include_str!(concat!(\n    env!("CARGO_MANIFEST_DIR"),\n'
+            '    "/../../verification/fixtures/b"\n));\n'
+            'const C: &str = include_str!("../../shaders/local");\n')
+        self.assertEqual(len(list(violations(self.metadata))), 2)
+
     def test_cpu_library_cannot_pull_renderer_through_a_shared_helper(self):
         crates = self.root / "crates"
         edge = {"name": "gpu", "path": str(crates / "sashiko-renderer-core"),

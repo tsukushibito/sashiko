@@ -9,6 +9,7 @@
 /xtask/shaders/**/*.json text eol=lf
 /tools/sashiko-asset-cook/shaders/*.json text eol=lf
 /crates/sashiko-renderer/src/shader_assets/*.json text eol=lf
+/crates/sashiko-renderer/tests/material_graph/materials-*.review text eol=lf
 /crates/sashiko-renderer/tests/fixtures/reflection/** text eol=lf
 /crates/sashiko-renderer-core/tests/fixtures/shaders/** text eol=lf
 /crates/sashiko-renderer-core/fixtures/shaders/dxil/*.hlsl text eol=lf

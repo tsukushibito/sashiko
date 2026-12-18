@@ -31,7 +31,7 @@ RWTexture2D<unorm float4> next_statistics : register(u1, space1);
 [[vk::ext_decorate(25)]]
 #endif
 RWTexture2D<float4> decision : register(u2, space1);
-// Matches sashiko_qa::TAA_FLAGS. FP16 represents all ten bits exactly.
+// Matches sashiko_qa_core::TAA_FLAGS. FP16 represents all ten bits exactly.
 static uint quality_flags = 0u;
 static float quality_weight = 0.;
 static int2 quality_tap = 0;

@@ -43,6 +43,7 @@ serde_json = "1"
 serde_json = "1"
 
 [dev-dependencies]
+sashiko-material.workspace = true
 sashiko-world-cook = { version = "0.1.0", path = "../../tools/crates/sashiko-world-cook" }
 sashiko-heap.workspace = true
 

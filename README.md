@@ -22,13 +22,16 @@ cargo xtask list
 
 | 配置 | 役割 |
 |---|---|
-| `crates/` | ゲーム向け API、ランタイム、描画・物理・音声・素材・計測・検証のライブラリ |
-| `tools/` | プロジェクト CLI、素材制作、QA、プロファイル、エディタと各スタジオ |
+| [`crates/`](crates/) | ゲーム向け API とランタイム。描画、物理、地形、区画読み込み、音声、ゲーム内で使う任意の計測・検査機能 |
+| [`tools/crates/`](tools/crates/) | 編集、生成、ベイク、レビュー、QA・検査結果の解析に使う共通ライブラリ |
+| [`tools/`](tools/) 直下 | プロジェクト CLI、素材変換、QA、プロファイル、エディタと各スタジオ |
 | `examples/` | サンプルゲーム「残響の谷」とその素材・シナリオ・起動手順 |
 | `hosts/` | Web と WinForms のホスト統合 |
 | [`verification/`](verification/README.md) | 機能別の検証シーン・ホストと固定入力、ベンチマーク、独立した参照計算 |
 | `xtask/` と `ci/` | リポジトリの開発作業と CI の制御 |
 | `compat/` | ワークスペースの依存差し替え |
+
+[クレートの責務と依存関係](docs/development/repository.md#crate-boundaries)は `cargo xtask check deps` で検査できます。「残響の谷」は同じ Cargo パッケージのまま、編集・レビュー・QA を選んだときに対応する制作機能を組み込みます。
 
 ## ゲームを作る
 
@@ -38,7 +41,7 @@ cargo xtask list
 cargo run --locked --release -p sashiko --features physics --example open_world -- "$taskRun/route"
 ```
 
-[sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
+[sashiko クレート](crates/sashiko/src/lib.rs)は固定更新、入力とリプレイ、シーンと原型、アニメーション、空間検索、HUD、音声、セーブを提供します。[地形](crates/sashiko-terrain/)と[区画読み込み](crates/sashiko-streaming/)を使う[最小ゲーム](verification/hosts/standalone/main.rs)では、描画機能を有効にせずに地形を読み込み、移動して区画を解放します。GPU なしで固定更新を使う最小例は `cargo run --locked -p sashiko --example fixed_game` で実行できます。
 
 [sashiko-audio](crates/sashiko-audio/src/lib.rs) は描画と独立して動きます。[音声の制作と試聴](docs/development/production-tools.md#game-audio)では、音源の取り込み、Tk エディタ、Windows・Linux・macOS と Web で同じ空間音響と動的 BGM を鳴らす手順を紹介します。
 

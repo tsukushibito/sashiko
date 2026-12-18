@@ -190,7 +190,7 @@ MP4 には ALAC で格納し、再デコード後の全サンプル、表示時�
 
 ## 描画品質の観測
 
-[CLI の操作手順](../guides/visual-qa.md)と [実機で確認した範囲](../verification/runtime.md#visual-qa)を参照。`sashiko-inspect` が `World::quality` でアダプターを取得できる場合、`hello` はゲーム名、経路、画面の種類、利用できる操作を返す。専用セッションでは書き換えを `quality` の仮想入力、カメラ、観測対象、記録条件に限定する。一般のワールド編集や通常の進行コマンドは使えない。
+[CLI の操作手順](../guides/visual-qa.md)と [実機で確認した範囲](../verification/runtime.md#visual-qa)を参照。`sashiko-inspector-core` が `sashiko-inspect` の `World::quality` でアダプターを取得できる場合、`hello` はゲーム名、経路、画面の種類、利用できる操作を返す。専用セッションでは書き換えを `quality` の仮想入力、カメラ、観測対象、記録条件に限定する。一般のワールド編集や通常の進行コマンドは使えない。
 
 ### ゲームを追加する
 

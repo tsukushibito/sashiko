@@ -307,6 +307,27 @@ mod tests {
     }
 
     #[test]
+    fn version_one_layout_preserves_placed_props_and_centimetre_offsets() {
+        let data = serde_json::json!({
+            "items": [{"prop":"Boulder", "x":46, "z":190, "scale":3, "turn":1}],
+            "terrain": [[[23, 95], 125]]
+        });
+        assert_eq!(Layout::VERSION, 1);
+        let layout: Layout = serde_json::from_value(data.clone()).unwrap();
+        layout.validate().unwrap();
+        let rock = Placed {
+            x: 46,
+            z: 190,
+            turn: 1,
+            ..ROCK
+        };
+        assert_eq!(layout.items(), &[rock]);
+        let base = Layout::default().position(rock);
+        assert_eq!(layout.position(rock), base + Vec3::Y * 1.25);
+        assert_eq!(serde_json::to_value(&layout).unwrap(), data);
+    }
+
+    #[test]
     fn sculpting_rejects_protected_noncanonical_or_out_of_range_saved_points() {
         let blank: Layout = serde_json::from_str(r#"{"items":[]}"#).unwrap();
         assert_eq!(blank, Layout::default());

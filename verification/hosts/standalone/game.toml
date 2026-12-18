@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "trail"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+sashiko = { path = "../engine/crates/sashiko", default-features = false, features = ["terrain", "vegetation"] }
+
+[features]
+desktop = [
+    "sashiko/forest", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12",
+    "sashiko/animation", "sashiko/audio-output", "sashiko/physics", "sashiko/vfx",
+]

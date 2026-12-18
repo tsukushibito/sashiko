@@ -26,14 +26,14 @@ def engine_sources(root, manifest):
         for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
             if line.lstrip().startswith("//"):
                 continue
-            # Cargo evaluates build scripts relative to the package. Embedded
-            # paths are source-relative unless joined to CARGO_MANIFEST_DIR.
-            literals = PATH.findall(re.sub(r"\\+", "/", line))
-            for literal in literals:
-                embedded = "#[path" in line or "include" in line
-                base = source.parent if embedded and "CARGO_MANIFEST_DIR" not in line else package
-                path = (base / literal.lstrip("/")).resolve()
-                if any(path.is_relative_to(root / folder) for folder in EXTERNAL):
+            # A literal can sit on its own line in include_*!, #[path] or
+            # concat!(env!("CARGO_MANIFEST_DIR"), ...). Check both Rust's
+            # source-relative and Cargo's package-relative origins.
+            for literal in PATH.findall(re.sub(r"\\+", "/", line)):
+                candidates = {(base / literal.lstrip("/")).resolve()
+                              for base in (package, source.parent)}
+                if any(path.is_relative_to(root / folder)
+                       for path in candidates for folder in EXTERNAL):
                     yield f"{source}:{number}: external engine input {literal}"
 
 

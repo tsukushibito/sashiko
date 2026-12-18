@@ -279,7 +279,7 @@ python -B tools/sashiko-editor/scene.py $sceneFile --inspector $inspectorExe gui
 Tk と CLI は同じ `target/release/audio-studio`（Windows は `.exe`）を使う。`CARGO_TARGET_DIR` が設定されていれば Tk はその下の `release` を探す。
 実行ファイルに UTF-8 の JSON を 1 行 1 件ずつ標準入力から渡せる。各行に `result` または `error` が返る。
 数値や真偽値の型を誤った行には `error` が返る。接続を保ったまま次の行で修正した操作を送れる。
-`tools/sashiko-audio-studio/src/` の `protocol.rs` が操作と入力素材を定義し、`session.rs` が試聴と設定、`offline.rs` が波形と書き出しを扱う。
+`tools/sashiko-audio-studio/src/` の `protocol.rs` が操作と入力素材を定義し、`session.rs` が試聴と設定を扱う。[wave.rs](../../tools/sashiko-audio-studio/src/wave.rs) は WAV の読み込みと区間編集、`offline.rs` はミックス後の波形の集計と書き出しを担当する。
 `tools/sashiko-editor/audio/` の `client.py` がこの通信を受け持つ。素材、波形、ミキサーの操作はそれぞれ `assets.py`、`waveform.py`、`mixer.py` にある。
 
 ```json

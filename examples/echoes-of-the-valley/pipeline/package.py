@@ -200,13 +200,14 @@ def build(folder, offline, with_editor=False):
         exe = TARGET / "release/echoes-of-the-valley.exe"
         package_game.package(recipe, exe, stage)
         if with_editor:
-            # Editor enables only the desktop dependency set. Stage the ordinary
-            # executable first because Cargo writes both variants to the same path.
+            # Stage the ordinary executable before Cargo overwrites the shared path.
             editor_cmd = cmd.copy()
             editor_cmd[editor_cmd.index("--features") + 1] = "editor"
             subprocess.run(editor_cmd, check=True, cwd=ROOT)
             shutil.copyfile(exe, stage / "valley-editor.exe")
-        desktop_package.bundle(stage, archive, GAME, "desktop", check)
+        # The editor feature includes desktop and the optional authoring libraries.
+        features = "editor" if with_editor else "desktop"
+        desktop_package.bundle(stage, archive, GAME, features, check)
         stage.rename(app)
 
 

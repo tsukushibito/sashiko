@@ -686,6 +686,7 @@ dependencies = [
  "sashiko-authoring",
  "sashiko-heap",
  "sashiko-inspector-core",
+ "sashiko-material",
  "sashiko-qa-core",
  "sashiko-renderer",
  "sashiko-world-cook",

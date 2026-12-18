@@ -12,6 +12,14 @@ cargo xtask shaders materials
 cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release" --json
 ```
 
+「残響の谷」は既定で通常版の `echoes-of-the-valley.exe` を同梱します。[配置エディタ](../../examples/echoes-of-the-valley/docs/review.md)も配布する場合は、別の出力先で次を実行します。
+
+```powershell
+cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release-editor" --json -- --with-editor
+```
+
+同じゲームの Cargo パッケージから `desktop` と `editor` を順にビルドし、編集用の `valley-editor.exe` を追加します。通常版の実行ファイルには編集機能が入りません。同梱通知は編集機能を含めて収集します。
+
 パッケージ作成だけを試すには、変換済みのキャラクターを使う Animation Lab でも確認できます。
 
 ```powershell

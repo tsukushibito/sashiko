@@ -164,7 +164,7 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 
 ### 描画への影響
 
-通常プレイ用の `desktop`、画面収録用の `capture`、従来の検査用の `qa,capture` と `visual-qa` を `cargo tree -p echoes-of-the-valley -e normal --format '{p} {f}' --features <構成>` で比較した。`sashiko-qa` と `sashiko-renderer/quality-capture` を含んだのは `visual-qa` だけだった。機能を有効にしない `capture` ビルドで、変更前後の `--assets GAME --user NEW_PATH --mute --tour --frames 4 --shot FILE.png --at 1` を照合した。Vulkan では `--vulkan` を加えた。各 API 内で先頭画像の SHA-256 は一致した。
+通常プレイ用の `desktop`、画面収録用の `capture`、従来の検査用の `qa,capture` と `visual-qa` を `cargo tree -p echoes-of-the-valley -e normal --format '{p} {f}' --features <構成>` で比較した。画質検査ライブラリ（現 `sashiko-qa-core`）と `sashiko-renderer/quality-capture` を含んだのは `visual-qa` だけだった。機能を有効にしない `capture` ビルドで、変更前後の `--assets GAME --user NEW_PATH --mute --tour --frames 4 --shot FILE.png --at 1` を照合した。Vulkan では `--vulkan` を加えた。各 API 内で先頭画像の SHA-256 は一致した。
 
 `echoes-of-the-valley/visual-qa` だけの構成と、`echoes-of-the-valley/development-validation` を追加した構成で、カット試験をそれぞれ実行した。両 API とも 10 枚で `PASS`。開発用検証ありでは、終了時に Vulkan の Core と同期検証、D3D12 の Debug Layer、GPU-Based Validation と破棄の確認が有効で、警告・エラーがないことを監視結果から確認した。通常構成ではネイティブ検証を無効指定した。外部からの検証レイヤー注入の有無は未確認。
 
@@ -180,14 +180,111 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 
 ### 谷の比較条件（`sashiko-v9xs`）
 
-再編前の谷は岩の遠景用プログラムが未収録で、追加すると Raster の初期容量を超えた。
-[近景と遠景の検査](../../examples/echoes-of-the-valley/tests/materials.rs)を加えた。各 API の既存 155 ステージは同一で、通常・画質検査用に計 24 ステージずつ追加した。
+再編前の谷では岩の自動 LOD に必要なプログラムが足りず、追加すると Raster の初期容量を超えた。
+[近景と遠景の検査](../../examples/echoes-of-the-valley/tests/materials.rs)は CPU だけで実行できる。`cargo test --locked -p echoes-of-the-valley --no-default-features --test materials` と、`--features desktop` を追加した場合の両方で確認した。各 API の既存 155 ステージは同一で、通常・画質検査用に計 24 ステージずつ追加した。
 Vulkan で Forward+ と Visibility Buffer を起動すると準備中に最大 80 件を使った。固定枠を 64 から 96 に変更し、開発検証を有効にして上限超過時の巻き戻しを実機で確認した。
 
-Windows、GeForce RTX 3060、上記の修正を含む再編前の谷で、`cargo sashiko --project examples/echoes-of-the-valley` に続けて次を実行した。
+基準版はこの起動修正を加えた `7517799b`、比較対象は再編を統合した `37a55482` を起点に検証を進めた作業ツリー。Windows 11 x64、GeForce RTX 3060、同じ谷のクック結果を使用した。D3D12 の play、occlusion、weather は再編側の `checkout_dirty` が真。シナリオ、GPU、ドライバー、描画設定、素材とシェーダーのハッシュは両版で一致した。以降の `qa` と `profile` は `cargo sashiko --project examples/echoes-of-the-valley` に続けて、各回別の出力先を指定する。
 
-- `qa run step --assets <game> --api <api> --output <dir>` は各 API で 10 件合格、欠落 0。保存した `frames/*.png` 7 枚をファイル名順に連結した SHA-256 は Vulkan が `b5c71d57185c1992ed0072a9ffeb3e6a1ff88662ebbf0a77a42839b7fd3feb40`、D3D12 が `00df6ae7f5aa3f5090277c3bac55b168b9ccd432877608404d4c78e3e2adc4a5`。
-- `profile run valley-tour --assets <game> --api d3d12 --frames 240 --warmup 60 --output <dir>` は 180 件同期、60.0 fps、GPU 平均 10.78 ms、p95 11.86 ms。通常の desktop release 実行ファイルは 13,132,288 B。いずれも比較用の単一測定。
+#### 依存関係とビルド
+
+[依存境界](../development/repository.md#crate-boundaries)を `cargo xtask check deps` で検査した。
+`cargo tree --locked -e normal,build -p echoes-of-the-valley --features <構成>` で 21 構成を確認。既定、desktop、capture、計測、開発検証など 14 構成で制作クレートは 0 件。editor は 2 件、review-cli・review-studio・review は各 3 件、qa は 1 件、visual-qa は 2 件。audio-review はゲーム固有の WAV 出力を使う。
+[最小ゲーム](../../verification/hosts/standalone/main.rs)は空白と日本語を含む課題の出力先で別ワークスペースに分けた。[検証スクリプト](../../verification/hosts/standalone/verify.py)でランタイム側全体の検査、ゲームからの地形読み込み・移動・解放、デスクトップ構成の検査をオフラインで実行した。配布 SDK のインストールは対象外。
+[3 区画の往復例](../../crates/sashiko/examples/open_world.rs)も同じ保存先で 2 回実行し、いずれも帰還した。鍵の新規取得は初回に 1 個、再起動後は 0 個だった。
+
+Windows の release 試験と同じ `vulkan,d3d12,presentation,development-validation,graph-diagnostics` で `cargo tree --no-default-features --format "{p}|{f}"` の出力を比較した。レンダラー側だけ `sashiko-renderer/shader-inventory` を補い、分割後の 2 件と 49 件の各パッケージで一括実行時と同じ機能が有効になった。
+
+`cargo build --locked --offline --release -p echoes-of-the-valley --bin echoes-of-the-valley --features desktop` の初回と直後の再実行。依存は取得済みで、版ごとに空の `CARGO_TARGET_DIR` を指定した。各 1 回の観測で、ビルド時間にはホスト側の負荷も影響する。
+
+| 計測 | 基準版 | 再編後 |
+|---|---:|---:|
+| 初回 | 33.48 秒 | 29.68 秒 |
+| 再実行 | 0.18 秒 | 0.17 秒 |
+| 通常版の実行ファイル | 13,132,800 B | 13,006,336 B |
+
+[シェーダーの照合](../development/shaders.md#sample-cook)では、標準プログラムの登録済み 250 件のバイナリハッシュと WebGPU の出力が一致した。時間方向の解決処理にある QA 定数の参照先を直したため、HLSL のソースと WebGPU の入力ハッシュだけを更新した。クックした材質はネイティブの各 API で renderer 307、frame 18、谷 179、植生 40 ステージ。[合成材質](../../crates/sashiko-renderer/tests/material_graph/)は Vulkan と D3D12 各 50、WebGPU 22 ステージ。照合ファイルは Windows でも LF で保持する。
+
+#### 操作記録と画面
+
+`SaveSlot` で `Progress`（橋を解放、地点 4）と [Layout](../../examples/echoes-of-the-valley/src/valley/layout.rs) を両版で保存し、互いの版で読み込んだ。地形は (50, 190) を中心に半径 8 m、強さ 2 m の盛り上げ、配置物は低木と岩の 2 件。進行データ 190 B と地形 45 点を含む配置データ 3,734 B がそれぞれバイト単位で一致した。相手の版の保存先を `--headless --user <dir> --layout --record <file>` で指定した場合も、全目標を達成して帰還し、入力記録は同一だった。
+
+- 谷の `--headless --assets <game> --record <file> --weather day --weather-at 09:35 --weather-speed 11 --weather-seed 1703` と、相手の版が保存した `--replay <file>` を実行した。全 4 回で 15,705 tick に全目標を達成して帰還し、41 区画を公開。進行記録と入力ファイルが一致した。入力の SHA-256 は `1b2724347b088789adcfe3f45b276279bc6e99edf536732dd4e6e29c46f7b3e1`。
+- `--probe-world` で区画境界を含む 6 地点の標高と配置を照合した。天候 8 設定に対し `--weather-at 13:20 --weather-seed 4071 --probe-weather 25 2 184` の出力が風速・気温・湿度を含めて一致した。
+
+`qa run <シナリオ> --assets <game> --api <api> --output <dir>` の結果。両版で失敗と欠落はすべて 0 件。再編前後の同じ API で、保存した計 49 組の PNG がバイト単位で一致した。
+
+| シナリオ | API | 検査フレーム | 保存枚数 | 判定 | 確認候補の内訳 |
+|---|---|---:|---:|---|---|
+| step | Vulkan | 10 | 7 | PASS | なし |
+| step | D3D12 | 10 | 7 | PASS | なし |
+| play | D3D12 | 60 | 6 | REVIEW | 再投影後の深度 2 |
+| occlusion | D3D12 | 40 | 22 | REVIEW | 再投影後の深度 5、色 5 |
+| [weather](../../examples/echoes-of-the-valley/qa/weather.toml) | D3D12 | 7,201 | 7 | REVIEW | 再投影後の深度 1,798、日照の変化 2、色 1 |
+
+play は既定の 1 GiB では 15 枚目を保存できず、play と occlusion の比較には両版とも `--limit-mib 3072` を使用した。weather は途中でウィンドウのサイズが変わった試行を除外し、最初から撮り直した。weather の全 7,201 フレームで表示・描画・履歴が 640×360、履歴の初期化は 1 枚目のみ。
+単独の収録で `REVIEW` となった 3 シナリオを、再編後の `qa compare <基準版の収録> <再編後の収録>` で比較すると、すべて `PASS` だった。保存した 35 組で色、検査面、配置表、オブジェクトの画素に差はなく、比較のスキップも 0 件。指摘内容は全件一致した。フレーム記録の差は `submitted_ms` のみ。
+
+`frames/*.png` をファイル名順に連結した SHA-256 を使うと再照合できる。
+
+- Vulkan step は `b5c71d57185c1992ed0072a9ffeb3e6a1ff88662ebbf0a77a42839b7fd3feb40`。
+- D3D12 step は `00df6ae7f5aa3f5090277c3bac55b168b9ccd432877608404d4c78e3e2adc4a5`。
+- D3D12 play は `9d33aa36b83d0d242f38def2a8fcaad31581f80e4180f88eb5d768dc9b5aca77`。
+- D3D12 occlusion は `d1462755903f12c5e3da7ad23ef213dcfd193689092fffa36c5069a92d012565`。
+- D3D12 weather は `bb730e64545e42397508cf54a236d136315d24ffede945861c371a142fd690ca`。
+
+#### 配布と起動
+
+[谷のパッケージ作成](../guides/packaging.md)を、取得済みの入力で `--offline` を付けて実行した。通常の ZIP は 204,881,138 B、`--with-editor` は 210,487,843 B。別々に展開して各ファイルを `sashiko-package.json` と照合した。アプリ本体、素材、同梱通知など共通の 1,704 件は同一で、追加されたのは `valley-editor.exe` だけ。開発用の環境変数を外し、両方の実行ファイルで基準版の記録を `--headless --replay` で再生して 15,705 tick での帰還を確認した。
+
+展開先のゲームに `--tour`、配置エディタに `--editor`、両方に `--user <dir> --small --mute --frames 120` を指定して起動と終了を確認。通常版は `--editor` と `--inspect-stdio` を拒否した。開発環境の `run --assets <game> --json -- --user <dir> --frames 120 --tour --small --mute` は 120 tick、地形 6 区画の設置まで実行した。
+
+#### ワークスペースと実機
+
+Windows で `cargo test --locked --release --tests --workspace --no-default-features --features vulkan,d3d12,memory-profiling` を実行し、1,264 件が合格した。`development-validation,graph-diagnostics` を加えると 1,278 件が合格した。いずれも失敗 0、対象外 295 件。テスト内で別プロセスから呼ぶ `package_reader` は重複計上していない。
+谷の `editor` で 82 件、`qa` と `review-studio` は編集・検査用のライブラリや CLI を含めて 102 件が合格した。配置の取り消し・やり直しと再読み込み、地形の境界を含む。`qa,review-studio` の [review 統合試験](../../examples/echoes-of-the-valley/tests/review.rs) 16 件で部分採用、競合、公開中の旧版保持、中断からの復旧を検査した。[シーン編集ホスト](../../verification/hosts/scene-editor/verify.py) の検査も合格した。
+
+Vulkan と D3D12 は `SASHIKO_MATERIAL_FIXTURE` に[合成材質を用意](../development/shaders.md#sample-cook)し、上の 2 構成で `-- --ignored --test-threads=1 --nocapture` を指定した。各構成で `sashiko-renderer` の `material_graph` 6 件（材質・動き・静止画）、`acceleration` 6 件（更新、DDGI、規模別の記録）、`sashiko-renderer-core` の [frame_memory](../../crates/sashiko-renderer-core/tests/frame_memory.rs) 4 件、計 32 件が合格した。定常区間は各構成で CPU 24 回、両 API のバッファと Vulkan の画像が各 48 回。回収までのヒープ操作と描画資源の生成・破棄はいずれも 0 件だった。
+
+谷の [カメラ復帰と選択](../../examples/echoes-of-the-valley/tests/review_gpu.rs) は `SASHIKO_REVIEW_ASSETS` にゲーム素材、`SASHIKO_REVIEW_OUTPUT` に新規の出力先を指定し、`cargo test --locked --release --no-default-features -p echoes-of-the-valley --features review,development-validation,memory-profiling --test review_gpu -- --ignored --test-threads=1` で実行。Vulkan、D3D12 で 12 枚ずつ撮影した。最初の視点で岩・木・地形の選択と遠景の編集制限を検査し、カメラを戻した 4 組で色と選択表の一致を確認した。再編前後の同一 API で比較すると、全 24 組の `color.png`、`selection.bin`、`frame.json` がバイト単位で一致した。
+
+両 API の選択表を比べると、両版とも `0007` の (734, 382) だけ木の縁で選択対象が異なった。D3D12 は `tree-01`、Vulkan は地形で、格納した地面の深度は同一。
+
+[編集画面の実機試験](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) は上のコマンドで `--test review_gpu` を `--lib <試験名>` に置き換え、`SASHIKO_REVIEW_API` に `d3d12` または `vulkan` を指定した。開発検証とメモリ計測ありの D3D12 で `integrated_review` は初回描画に基準版 307.93 秒、再編後 275.66 秒かかった。各 1 回で、いずれも撮影要求の提出前に 100 秒の制限を超えた。[以前の記録](vegetation.md#froxel)と同じく、初回描画の切り分けは `sashiko-okc7` で扱う。
+
+開発検証とメモリ計測ありの Vulkan では、標準の谷（樹木 2,094 本）の `integrated_review` 初回撮影中に Windows のコミット余力が 3,200 MiB を下回り、監視側で試験プロセスを停止した。停止を判断した標本で余力 3,174 MiB、プロセス専用メモリ 16,665 MiB。約 100 ms ごとの監視で、ピークは未確認。この条件での編集画面の一連の試験は未完了。
+
+D3D12 は通常構成（`--features review`）で `integrated_review`、`terrain_review`、`froxel_review` がすべて合格した。最初の試験の初回描画は 49.53 秒。それぞれ 15、15、2 枚を保存し、編集案の比較・確定、地形や道の断面、水面の前後比較、公開した経路の読み直し、霧ありの画角変更・リサイズと撮影を確認した。
+
+WebGPU は Chrome 159.0.8154.58、NVIDIA Ampere（フォールバック無効）。`cargo xtask verify webgpu --channel chrome`、`--material-fixture <dir>`、`--ddgi` をそれぞれ通常構成と `--development-validation` で実行。各構成で Runtime 4 件、材質と DDGI 距離場が各 1 件、計 12 件が合格した。
+
+#### 計測とメモリ
+
+`capture,frame-profiling,memory-profiling` の release 版で `profile run valley-tour --exe <exe> --assets <game> --api <api> --frames 240 --warmup 60 --memory --output <dir>` を実行。各回 180 枚の CPU と GPU 時刻が対応した。移動中は読み込みも行う。
+
+| API | 版 | fps | GPU 平均 / p95 (ms) | 提示間隔 p95 (ms) | 登録済み資源の論理サイズ (B) |
+|---|---|---:|---:|---:|---:|
+| D3D12 | 基準版 | 59.67 | 11.23 / 12.53 | 17.11 | 420,489,248 |
+| D3D12 | 再編後 | 59.66 | 11.92 / 13.35 | 17.28 | 420,489,248 |
+| Vulkan | 基準版 | 56.16 | 11.53 / 12.73 | 31.63 | 420,489,248 |
+| Vulkan | 再編後 | 59.67 | 11.37 / 12.47 | 16.98 | 420,489,248 |
+
+表は各 1 回。D3D12 は基準版から測定し、両版で全 180 枚がフォーカスあり。Vulkan は再編後から測定し、再編後は全枚フォーカスあり、基準版は全枚なしのため、提示間隔や fps の差を再編の効果と判定できない。Rust の確保・解放は両版とも D3D12 で 132・38 回、Vulkan で 66・19 回。Vulkan の VMA ブロックは両版とも 81 個、1,681,040,384 B。
+
+D3D12 では両版の開始順を入れ替えながら 3 組を追加した。全試行で 180 枚ともフォーカスがなく、初回の表とは分けて集計した。以下は各回の統計量の中央値と最小～最大。初回の GPU 平均時間の差は 3 組で一貫して再現しなかった。
+
+| D3D12 | 基準版 | 再編後 |
+|---|---:|---:|
+| GPU 平均 (ms) | 10.84（10.79～11.43） | 10.86（10.76～11.19） |
+| GPU p95 (ms) | 11.95（11.87～12.70） | 11.95（11.86～12.35） |
+| 提示間隔 p95 (ms) | 39.53（38.21～39.92） | 37.47（32.90～38.90） |
+| fps | 40.91（38.74～46.89） | 49.45（41.36～55.96） |
+
+追加の 6 回で Rust の確保・解放は各 66・19 回、登録済み資源は各 420,489,248 B。初回分を含む全 10 回で 1920×1080、240 tick、地形 6 区画の設置と終点が一致した。区画の読み込みエラーは 0 件。
+
+定常時は別に `--small --frames 720 --memory-start 480 --check-camp --mute` で 1280×720 のキャンプを固定し、Vulkan は `--vulkan` を追加した。API 名を終了時の記録で照合した。最後の 240 枚は全 4 回で Rust・VMA のヒープ操作とネイティブ資源の生成・破棄・メモリや記述子の確保・解放が 0 回。再利用のためのリセットは D3D12 で 960 回、Vulkan で 1,200 回。
+
+この結果は起動時やプロセス全体の使用量に対する保証ではない。再編後の Vulkan ではカウンター取得後に Windows のプロセス専用メモリが約 30.7 GB に達し、終了処理中に試験を停止した。起動時の再調査では `--frames 240 --memory-start 180` とし、250 ms ごとに確認。16 GiB 超で止めた時点で基準版 19,040 MiB、再編後 18,981 MiB。ピークは未確定。初期化時の記述子予約とメモリの内訳は `sashiko-oz2v` で追跡する。
 
 ### 基盤の構成とバックエンド
 
