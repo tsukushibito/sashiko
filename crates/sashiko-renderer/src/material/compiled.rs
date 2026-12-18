@@ -660,7 +660,7 @@ mod tests {
         let bytes = ArgumentLayout::for_template(&fixed, MaterialProjection::Surface)
             .unwrap()
             .bytes;
-        assert_ne!(bytes, super::super::MATERIAL_BYTES);
+        assert_ne!(bytes, super::super::SPECIAL_ARGUMENT_BYTES);
         let pending = PbrMaterial::pending(&fixed).unwrap();
         assert_eq!(pending.reservation_size(), Some(bytes));
         assert!(pending.upload_size().is_none());

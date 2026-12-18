@@ -7,9 +7,12 @@ use crate::streaming::{AMBIENT, DRAW, FLOOR, MIB};
 const WEIGHTS: usize = PAGE_SIDE as usize * PAGE_SIDE as usize * 8;
 pub(super) const IO: u64 = (8 + DIFFUSE + SPECULAR + WEIGHTS) as u64;
 const _: () = assert!(SHADOW_GRID_SIZE[0] <= 2601 * 2 && SHADOW_GRID_SIZE[1] <= 15000 * 2);
-const GPU: u64 =
-    (2601 * 2 * VERTEX_BYTES + 15000 * 2 * 4 + MATERIAL_BYTES + WEIGHTS + DIFFUSE + SPECULAR)
-        as u64;
+const GPU: u64 = (2601 * 2 * VERTEX_BYTES
+    + 15000 * 2 * 4
+    + SPECIAL_ARGUMENT_BYTES
+    + WEIGHTS
+    + DIFFUSE
+    + SPECULAR) as u64;
 // The existing 2 MiB host allowance covers the persistent prop list
 // and another MiB of patch assembly scratch and landmark flowers.
 pub(in crate::desktop::scene) const PLACEMENT_BYTES: usize = MIB as usize;

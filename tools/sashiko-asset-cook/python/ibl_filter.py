@@ -146,7 +146,7 @@ def prefilter(pixels, width=1024, height=512, samples=1024, chunk=64, max_lod=MA
 
 
 def brdf_values(nov, roughness, xi):
-    """Split-sum A,B using the same correlated Smith visibility as Forward."""
+    """Split-sum A,B using the same correlated Smith visibility as the PBR shader."""
     nov = np.asarray(nov, dtype=np.float64).reshape(-1)
     require(np.isfinite(nov).all() and ((nov > 0) & (nov <= 1)).all(), "Require 0 < NoV <= 1")
     half = importance_ggx(xi, roughness)

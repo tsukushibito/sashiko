@@ -113,7 +113,7 @@ fn film_and_scaled_scene_depth_keep_their_native_readback_layouts() -> PipelineR
             config,
             SceneAssets::new(&mut meshes, &mut materials, &[])
                 .with_frame_canvas(frame_canvas::load(backend, true, true)?)
-                .with_pbr_shaders(output_assets::pbr(backend))
+                .with_pbr_shaders(output_assets::pbr(backend)?)
                 .with_output_programs(output_assets::load(
                     backend,
                     sashiko_renderer::passes::output::SdrOutput::capture(false),
@@ -235,7 +235,7 @@ fn captured_presenter_input_survives_resize_and_slot_pressure() -> PipelineResul
                     .with_render_scale(initial)
                     .with_render_scale_options(&[full])
                     .with_display_programs(display::neutral(backend)?)
-                    .with_pbr_shaders(output_assets::pbr(backend))
+                    .with_pbr_shaders(output_assets::pbr(backend)?)
                     .with_output_programs(output_assets::load(
                         backend,
                         sashiko_renderer::passes::output::SdrOutput::display(false),

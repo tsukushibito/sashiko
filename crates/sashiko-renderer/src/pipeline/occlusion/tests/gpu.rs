@@ -26,10 +26,20 @@ fn rear_depth(i: usize) -> f32 {
 
 fn check(mut config: RuntimeConfig) -> Result<()> {
     let [w, h] = EXTENT;
-    let shaders = PbrShaderAssets::from_directory(
-        config.shader_format(),
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders"),
-    );
+    let mut shaders = PbrShaderAssets::fixture(config.shader_format())?;
+    let surface = |mode, emission: [f32; 3]| {
+        graph::Material::dielectric()
+            .base_color([0.; 3])
+            .emission_nits(emission)
+            .with_coverage(graph::Coverage {
+                mode,
+                double_sided: true,
+                ..Default::default()
+            })
+    };
+    let front = surface(AlphaMode::Mask, [1., 0., 0.]);
+    let back = surface(AlphaMode::Opaque, [0., 1., 0.]);
+    shaders.register_graphs([front.clone(), back.clone()])?;
     let pipeline = StandardPipeline::new(
         GeometryPrograms::Standard,
         StandardConfig {
@@ -42,19 +52,8 @@ fn check(mut config: RuntimeConfig) -> Result<()> {
         &[],
     )?;
     let mut materials = Materials::default();
-    let mut surface = |mode, emission: [f32; 3]| {
-        let g = graph::Material::dielectric()
-            .base_color([0.; 3])
-            .emission_nits(emission)
-            .with_coverage(graph::Coverage {
-                mode,
-                double_sided: true,
-                ..Default::default()
-            });
-        materials.create_pbr(g, &[])
-    };
-    let front = surface(AlphaMode::Mask, [1., 0., 0.])?;
-    let back = surface(AlphaMode::Opaque, [0., 1., 0.])?;
+    let front = materials.create_pbr(front, &[])?;
+    let back = materials.create_pbr(back, &[])?;
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: 1,
         retired_mesh_versions: 1,

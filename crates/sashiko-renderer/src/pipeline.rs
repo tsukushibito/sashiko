@@ -2,8 +2,7 @@
 use crate::{
     PipelineResult,
     material::{
-        AlphaMode, GraphMaterial, MaterialDefinition, MaterialHandle, MaterialInstance,
-        MaterialUniform, Materials,
+        AlphaMode, GraphMaterial, MaterialDefinition, MaterialHandle, MaterialInstance, Materials,
     },
     mesh::Mesh,
     pbr::{
@@ -189,7 +188,7 @@ impl StandardPipeline {
     ) -> Result<Self, GraphError> {
         if !definitions.is_empty() && config.samples != SampleCount::X1 {
             return Err(GraphError::invalid_input(
-                "custom materials support Forward 1x indexed draws only",
+                "custom materials support Forward+ 1x indexed draws only",
             ));
         }
         let programs = match programs {
@@ -344,24 +343,25 @@ impl StandardPipeline {
             })
             .max()
             .unwrap_or(0);
+        // A resident argument buffer plus imported resources. CompiledPrograms
+        // reserves the variable graph maps. Typed surfaces need up to four views.
         let resources = count(mats, 1 + (2 * bindings).max(4))?;
         // Distinct static meshes and pages can require two more imports per
         // placement. Shared imports are deduplicated by the graph.
         let surface_imports = count(limits.max_lightmapped_draws, 2)?;
-        preparation.reserve_buffer(MaterialUniform::DESC, mats)?;
         preparation.add_requirements(
             GraphRequirements {
                 resources: resources
                     .checked_add(count(max, 2)?)
                     .and_then(|n| n.checked_add(surface_imports))
                     .ok_or_else(overflow)?,
+                initial_ranges: resources,
                 passes: mats,
                 accesses: count(draws, bindings)?
                     .checked_add(mats)
                     .ok_or_else(overflow)?,
                 bindings: count(mats, 2 * bindings)?,
                 raster_constant_words: count(draws, 32)?,
-                upload_bytes: count(mats, crate::material::MATERIAL_BYTES)?,
                 name_bytes: count(resources, 40)?
                     .checked_add(count(max, 25)?)
                     .and_then(|n| {

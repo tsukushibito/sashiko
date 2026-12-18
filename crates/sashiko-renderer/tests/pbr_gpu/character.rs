@@ -3,7 +3,6 @@ use sashiko_renderer::{
     PipelineResult,
     material::{AlphaMode, CharacterControls, EyeParams, Materials, SkinParams, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{self, LocalLight, PointLight, Transform},
     pipeline::{
         AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig,
@@ -91,8 +90,8 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
                 .join(format!("{name}.{}", format.extension())),
         )?)
     })?;
-    let mut config = StandardConfig::new(view.extent)
-        .with_shader_assets(PbrShaderAssets::from_directory(format, root));
+    let mut config =
+        StandardConfig::new(view.extent).with_shader_assets(super::procedural::load(format, root)?);
     config.two_pass_occlusion = technique == Technique::ForwardPlus;
     config.shadows = Some(pbr::ShadowSettings {
         resolution: 64,

@@ -44,6 +44,7 @@ impl<'a> ReviewedMaterials<'a> {
 type VariantKey = (ShaderKey, MaterialPass, usize, usize, bool, bool);
 pub(super) struct Registry {
     templates: Vec<MaterialTemplate>,
+    keys: BTreeSet<crate::material::RasterMaterialKey>,
     argument_sizes: Vec<usize>,
     samplers: Vec<SamplerDescriptor>,
     digests: Arc<HashMap<Box<str>, [u8; 32]>>,
@@ -55,6 +56,17 @@ fn invalid() -> GraphError {
 }
 
 impl PbrShaderAssets {
+    #[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
+    pub(crate) fn fixture(format: ShaderFormat) -> Result<Self, GraphError> {
+        // SAFETY: Only the output of the reviewed procedural fixture is authorized.
+        unsafe {
+            Self::from_reviewed_directory(
+                format,
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders"),
+                include_str!("../../../../tests/material_graph/procedural.sha256"),
+            )
+        }
+    }
     /// Open a local shader package with an application-owned pin file.
     /// Each entry is a backend name and the SHA-256 of its full review.
     /// Scene setup registers the templates of the supplied materials. For
@@ -162,6 +174,18 @@ impl PbrShaderAssets {
                 "missing pre-cooked material inventory: install ReviewedMaterials before preparing the scene",
             ));
         }
+        if let Some(registered) = &self.compiled
+            && templates.iter().all(|t| {
+                registered.keys.contains(&t.into())
+                    && t.maps().iter().all(|map| {
+                        registered
+                            .samplers
+                            .contains(&crate::material::graph_sampler(map.texture.sampler))
+                    })
+            })
+        {
+            return Ok(());
+        }
         let digests = self
             .compiled
             .as_ref()
@@ -170,6 +194,12 @@ impl PbrShaderAssets {
         let all = self.material_templates().iter().chain(templates);
         self.compiled = Some(Arc::new(Self::registry(digests, all)?));
         Ok(())
+    }
+
+    pub(crate) fn has_template(&self, t: &MaterialTemplate) -> bool {
+        self.compiled
+            .as_ref()
+            .is_some_and(|r| r.keys.contains(&t.into()))
     }
 
     fn registry<'a>(
@@ -195,13 +225,15 @@ impl PbrShaderAssets {
         }
         Ok(Registry {
             templates: unique,
+            keys: seen,
             argument_sizes: argument_sizes.into_iter().collect(),
             samplers,
             digests,
             variants: Mutex::default(),
         })
     }
-    pub(crate) fn material_argument_sizes(&self) -> &[usize] {
+    /// Unique buffer sizes for manual reservation of resident material instances.
+    pub fn material_argument_sizes(&self) -> &[usize] {
         self.compiled
             .as_ref()
             .map_or(&[], |r| r.argument_sizes.as_slice())
@@ -298,14 +330,16 @@ impl PbrShaderAssets {
         let (vertex, fragment);
         let shaders = if let Some(library) = &self.library {
             let format = library.stages.format();
-            let read = |name: &str| (library.read)(name).map_err(GraphError::invalid_input);
+            let vertex_name = Self::vertex_name(stages.vertex, extra);
             let reviewed = |name: &str| self.reviewed_material_stage(name);
-            vertex = if let Some(name) = variant.vertex_module(stages.vertex) {
+            vertex = if let Some(name) = variant.vertex_module(vertex_name) {
                 reviewed(&name)?
             } else {
-                let data = read(stages.vertex)?;
-                crate::shader_assets::verify(format, stages.vertex, &data)
-                    .map_err(|e| GraphError::invalid_input(format!("{}: {e}", stages.vertex)))?;
+                let data = library
+                    .raster_stage(vertex_name)
+                    .map_err(GraphError::invalid_input)?;
+                crate::shader_assets::verify(format, vertex_name, &data)
+                    .map_err(|e| GraphError::invalid_input(format!("{vertex_name}: {e}")))?;
                 data
             };
             if format == ShaderFormat::Wgsl {
@@ -379,7 +413,7 @@ impl PbrShaderAssets {
         let colors = if extra == 0 {
             template.color_outputs
         } else {
-            &[ImageFormat::Rgba16Float; 4][..=extra]
+            Self::surface_outputs(extra)
         };
         let desc = RasterProgramDescriptor {
             vertex_attributes: &attributes,

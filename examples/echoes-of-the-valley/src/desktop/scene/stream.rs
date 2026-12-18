@@ -12,7 +12,7 @@ use sashiko::regions::{
 use sashiko_renderer::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
-    material::MATERIAL_BYTES,
+    material::SPECIAL_ARGUMENT_BYTES,
     pbr::PbrVertex,
     pipeline::{AssetCandidate, RetireAssets, UploadBudget},
 };
@@ -63,7 +63,7 @@ pub(super) fn reserve_images(descs: &mut Vec<ImageDesc>, virtual_terrain: bool) 
 pub(super) fn buffers(plan: &WorldAssets<'_>, virtual_terrain: bool) -> Vec<BufferDesc> {
     let mut buffers = vec![
         BufferDesc {
-            size: MATERIAL_BYTES as u64
+            size: SPECIAL_ARGUMENT_BYTES as u64
         };
         CELLS + 8
     ];

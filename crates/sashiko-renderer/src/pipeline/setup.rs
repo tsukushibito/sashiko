@@ -67,6 +67,27 @@ pub struct SceneAssets<'a> {
     pub(crate) frame_programs: FramePrograms,
 }
 impl<'a> SceneAssets<'a> {
+    fn material_handles(&self) -> impl Iterator<Item = MaterialHandle> + '_ {
+        self.objects
+            .iter()
+            .map(|o| o.material)
+            .chain(self.extra_materials.iter().copied())
+    }
+
+    pub(crate) fn templates(&self) -> Result<Vec<sashiko_material::MaterialTemplate>, GraphError> {
+        let mut seen = HashSet::new();
+        let mut templates = Vec::new();
+        for handle in self.material_handles() {
+            if let MaterialInstance::Pbr(p) = self.materials.get(handle)?
+                && let Some(t) = p.template()
+                && seen.insert(crate::material::RasterMaterialKey::from(t))
+            {
+                templates.push(t.clone());
+            }
+        }
+        Ok(templates)
+    }
+
     pub fn new(
         meshes: &'a mut Meshes,
         materials: &'a mut Materials,
@@ -308,7 +329,7 @@ impl CameraGroup {
     ) -> Self {
         let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
         let argument_sizes = config.shader_assets.material_argument_sizes().to_vec();
-        let mut group = Self::group(camera, move |_, limits, definitions, templates| {
+        let mut group = Self::custom(camera, move |_, limits, definitions, templates| {
             let mut config = config;
             config.shader_assets.register_templates(templates)?;
             Ok(StandardPipeline::with_extents(
@@ -324,16 +345,9 @@ impl CameraGroup {
         group
     }
 
-    /// The factory receives the dimensions, scene-derived limits and custom material definitions.
+    /// Factory receives the dimensions, scene limits, custom definitions
+    /// and unique PBR templates, including preloaded material LODs.
     pub fn custom<P: ViewPipeline + 'static>(
-        camera: CameraView,
-        make: impl FnOnce([u32; 2], SceneLimits, &[MaterialDefinition]) -> PipelineResult<P> + 'static,
-    ) -> Self {
-        Self::group(camera, move |extent, limits, definitions, _| {
-            make(extent, limits, definitions)
-        })
-    }
-    fn group<P: ViewPipeline + 'static>(
         camera: CameraView,
         make: impl FnOnce(
             [u32; 2],
@@ -479,12 +493,7 @@ impl RendererSetup {
                     .ok_or("geometry size overflow")?;
             }
         }
-        for material in assets
-            .objects
-            .iter()
-            .map(|o| o.material)
-            .chain(assets.extra_materials.iter().copied())
-        {
+        for material in assets.material_handles() {
             let instance = assets.materials.get(material)?;
             if materials.insert(material) {
                 match instance {
@@ -561,10 +570,6 @@ impl RendererSetup {
                 .ok_or("light capacity overflow")?,
         };
         let mut preparation = Preparation::new(self.frames_in_flight);
-        // A frame can import one factors buffer and four resident texture
-        // chains for each standard material, including textures assigned
-        // after startup. Repeated use of an image is deduplicated by Graph.
-        let material_slots = limits.max_materials;
         // A lightmapped draw can introduce both a page and its compact lookup image.
         preparation.add_graph_requirements(GraphRequirements::imports(
             "material texture",
@@ -574,17 +579,6 @@ impl RendererSetup {
                 .ok_or("lightmap import capacity overflow")?,
             1,
         )?)?;
-        preparation.add_graph_requirements(
-            GraphRequirements::imports("material factors", material_slots, 1)?.checked_add(
-                GraphRequirements::imports(
-                    "material texture",
-                    material_slots
-                        .checked_mul(4)
-                        .ok_or("material import capacity overflow")?,
-                    1,
-                )?,
-            )?,
-        )?;
         for &material in &materials {
             assets
                 .materials
@@ -595,6 +589,8 @@ impl RendererSetup {
         let mut groups = Vec::new();
         let mut extra_sizes = BTreeSet::new();
         if self.additional_objects != 0 {
+            // Extra objects can also carry typed leaf, terrain or character resources.
+            extra_sizes.insert(crate::material::SPECIAL_ARGUMENT_BYTES);
             for t in &templates {
                 extra_sizes.insert(
                     crate::material::ArgumentLayout::for_template(

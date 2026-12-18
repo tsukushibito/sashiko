@@ -136,11 +136,26 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
                 .join(format!("{name}.{}", format.extension())),
         )?)
     })?;
-    let shaders = sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
+    let mut shaders = super::procedural::load(
         format,
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../crates/sashiko-renderer/standard-shaders"),
-    );
+    )?;
+    let tex = graph::texture("paint");
+    let regular = graph::Material::dielectric()
+        .base_color(tex.clone().color([1.; 3]))
+        .with_coverage(graph::Coverage {
+            mode: AlphaMode::Mask,
+            opacity: tex.scaled(graph::Channel::A, 1.),
+            double_sided: true,
+            ..Default::default()
+        });
+    shaders.register_graphs([
+        brick(AlphaMode::Opaque, 1.),
+        brick(AlphaMode::Blend, 0.5),
+        brick(AlphaMode::Mask, 1.),
+        regular.clone(),
+    ])?;
     let mut standard = StandardPipeline::new(
         programs,
         StandardConfig {
@@ -197,6 +212,16 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
     let mut scene = ViewRenderer::new();
     let group = scene.prepare_pipeline(standard, [32, 16], NonZeroUsize::MIN, None, &mut prep)?;
     meshes.reserve(&mut prep)?;
+    // The low-level pipeline has no SceneAssets from which to infer leases.
+    for size in shaders.material_argument_sizes() {
+        prep.reserve_buffer(BufferDesc { size: *size as u64 }, 8)?;
+    }
+    prep.reserve_buffer(
+        BufferDesc {
+            size: sashiko_renderer::material::SPECIAL_ARGUMENT_BYTES as u64,
+        },
+        1,
+    )?;
     let offset_desc = BufferDesc { size: 16 };
     let map_desc = sashiko_renderer_core::graph::ImageDesc::rgba8(1, 1);
     prep.reserve_buffer(offset_desc, 1)?;
@@ -276,15 +301,6 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         )
         .material()?,
     );
-    let tex = graph::texture("paint");
-    let regular = graph::Material::dielectric()
-        .base_color(tex.clone().color([1.; 3]))
-        .with_coverage(graph::Coverage {
-            mode: AlphaMode::Mask,
-            opacity: tex.scaled(graph::Channel::A, 1.),
-            double_sided: true,
-            ..Default::default()
-        });
     let regular = materials.create_pbr(regular, &[("paint", yellow.clone().into())])?;
     materials.prepare_samplers(
         &mut runtime,
@@ -655,12 +671,10 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         }
     }
     if technique == Technique::ForwardPlus {
-        let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(pbr::Transform::new([
-            [0.5, 0., 0., 0.],
-            [0., 0.5, 0., 0.],
-            [0., 0., 1., 0.5],
-        ])?);
-        let floor_rgb = &bytes[(32 * 8 + 1) * 8..][..6];
+        let floor_quad = RenderObject::new(pbr_mesh, floor).with_transform(
+            pbr::Transform::new([[0.5, 0., 0., 0.], [0., 0.5, 0., 0.], [0., 0., 1., 0.5]])?
+                .with_atlas_tile(pbr::AtlasTile::new(2, 1, 1)?),
+        );
         draw_after_resize(
             shaders.clone(),
             &mut scene,
@@ -668,7 +682,6 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             &mut pool,
             SceneInput::new(&meshes, &materials, &[floor_quad]),
             view,
-            floor_rgb,
         )?;
     }
     scene.clear(&mut runtime)?;
@@ -695,7 +708,6 @@ fn draw_after_resize(
     pool: &mut GraphPool,
     input: SceneInput<'_>,
     previous_view: CameraView,
-    floor_rgb: &[u8],
 ) -> Result<()> {
     let old_group = scene.pipeline_for_view(previous_view.id)?;
     let view = CameraView {
@@ -747,7 +759,8 @@ fn draw_after_resize(
         .ok_or("resized frame timed out")?;
     let mut pixels = [0; 23 * 13 * 8];
     completed.readback_into(read, &mut pixels)?;
-    assert_eq!(&pixels[(23 * 6 + 11) * 8..][..6], floor_rgb);
+    // The selected opaque atlas cell emits exactly one unit of red.
+    assert_eq!(pixel_rgb(&pixels, 23 * 6 + 11), [1., 0., 0.]);
     assert_eq!(&pixels[..6], &[0; 6]);
     drop((completed, pending));
     Ok(())

@@ -52,12 +52,12 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let mut main = CameraGroup::standard(
         camera,
         GeometryPrograms::Standard,
-        StandardConfig::new(size).with_shader_assets(super::views::output_assets::pbr(api)),
+        StandardConfig::new(size).with_shader_assets(super::views::output_assets::pbr(api)?),
     );
     main.output = Some(programs.clone());
     let mut setup = RendererSetup::new(main);
-    let mut group = CameraGroup::custom(minimap, move |extent, limits, defs| {
-        super::toon_pipeline::prepare(api, extent, limits, defs)
+    let mut group = CameraGroup::custom(minimap, move |extent, limits, defs, templates| {
+        super::toon_pipeline::prepare(api, extent, limits, defs, templates)
     });
     group.output = Some(programs.clone());
     setup.add_group(group);
@@ -107,14 +107,14 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let n = limits.frames_in_flight;
     let mut prep = sashiko_renderer_core::capacity::Preparation::new(n);
     let standard = driver.prepare_pipeline(
-        StandardPipeline::forward_plus(size, limits, super::views::output_assets::pbr(api))?,
+        StandardPipeline::forward_plus(size, limits, super::views::output_assets::pbr(api)?)?,
         size,
         n,
         Some(programs.clone()),
         &mut prep,
     )?;
     let toon = driver.prepare_pipeline(
-        super::toon_pipeline::prepare(api, minimap_size, limits, &[])?,
+        super::toon_pipeline::prepare(api, minimap_size, limits, &[], &[])?,
         minimap_size,
         n,
         Some(programs),

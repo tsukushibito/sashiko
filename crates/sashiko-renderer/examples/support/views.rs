@@ -38,10 +38,13 @@ pub fn standard(
     extent: [u32; 2],
     limits: SceneLimits,
     definitions: &[MaterialDefinition],
+    templates: &[ir::MaterialTemplate],
 ) -> Result<StandardPipeline, Box<dyn Error>> {
+    let mut shaders = output_assets::pbr(backend)?;
+    shaders.register_templates(templates)?;
     Ok(StandardPipeline::new(
         GeometryPrograms::Standard,
-        StandardConfig::new(extent).with_shader_assets(output_assets::pbr(backend)),
+        StandardConfig::new(extent).with_shader_assets(shaders),
         limits,
         definitions,
     )?)
@@ -54,6 +57,7 @@ pub fn run<P: ViewPipeline + 'static>(
         [u32; 2],
         SceneLimits,
         &[MaterialDefinition],
+        &[ir::MaterialTemplate],
     ) -> Result<P, Box<dyn Error>>
     + Copy
     + 'static,
@@ -75,6 +79,7 @@ pub fn run_on<P: ViewPipeline + 'static>(
         [u32; 2],
         SceneLimits,
         &[MaterialDefinition],
+        &[ir::MaterialTemplate],
     ) -> Result<P, Box<dyn Error>>
     + Copy
     + 'static,
@@ -192,8 +197,8 @@ pub fn run_on<P: ViewPipeline + 'static>(
         views.push(view);
     }
     let setup = |views: &[CameraView]| -> Result<RendererSetup, Box<dyn Error>> {
-        let mut group = CameraGroup::custom(views[0], move |extent, limits, defs| {
-            make(api, extent, limits, defs)
+        let mut group = CameraGroup::custom(views[0], move |extent, limits, defs, templates| {
+            make(api, extent, limits, defs, templates)
         });
         group.output = Some(output_assets::load(
             api,

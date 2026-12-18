@@ -16,11 +16,33 @@ use std::{num::NonZeroUsize, time::Duration};
 #[path = "virtual_shadow/timing.rs"]
 mod timing;
 
+#[path = "../examples/support/procedural.rs"]
+mod procedural;
+use sashiko_renderer::material::{AlphaMode, MaterialArguments, graph as ir};
+
+fn surface(mode: AlphaMode, double_sided: bool, cutoff: f32) -> MaterialArguments {
+    let g = ir::Material::dielectric().with_coverage(ir::Coverage {
+        mode,
+        double_sided,
+        cutoff,
+        opacity: ir::texture("coverage").channel(ir::Channel::A),
+    });
+    MaterialArguments::new(&g.compile().unwrap().instantiate()).unwrap()
+}
+
+fn templates() -> impl Iterator<Item = MaterialArguments> {
+    [AlphaMode::Opaque, AlphaMode::Mask]
+        .into_iter()
+        .flat_map(|mode| [false, true].map(|double| surface(mode, double, 0.5)))
+}
+
 fn shaders(config: RuntimeConfig) -> virtual_shadow::VirtualShadowPrograms {
     let format = config.shader_format();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sashiko-renderer/standard-shaders")
-        .join(format.asset_directory());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
+    let mut assets = procedural::load(format, &root).unwrap();
+    let layouts: Vec<_> = templates().map(|a| a.template().clone()).collect();
+    assets.register_templates(&layouts).unwrap();
+    let root = root.join(format.asset_directory());
     virtual_shadow::VirtualShadowPrograms::import::<Box<dyn std::error::Error>>(
         format,
         true,
@@ -31,6 +53,8 @@ fn shaders(config: RuntimeConfig) -> virtual_shadow::VirtualShadowPrograms {
             )?)
         },
     )
+    .unwrap()
+    .with_materials(&assets)
     .unwrap()
 }
 
@@ -66,7 +90,15 @@ fn check_requests(mut config: RuntimeConfig) {
     programs.reserve_visibility(&mut prep, [1, 1]).unwrap();
     prep.reserve_transient_image("coverage", ImageDesc::rgba8(2, 1))
         .unwrap();
-    for size in [4 * 48, 24, 64, 64] {
+    let sizes: std::collections::BTreeSet<_> = templates()
+        .map(|a| a.desc().size)
+        .chain([surface(AlphaMode::Blend, true, 0.5).desc().size])
+        .collect();
+    for size in sizes {
+        prep.reserve_buffer(sashiko_renderer_core::graph::BufferDesc { size }, 2)
+            .unwrap();
+    }
+    for size in [4 * 48, 24] {
         prep.reserve_buffer(sashiko_renderer_core::graph::BufferDesc { size }, 1)
             .unwrap();
     }
@@ -433,10 +465,7 @@ fn check_casters(
     sun: Sun,
     bounds: Bounds,
 ) {
-    use sashiko_renderer::{
-        material::{AlphaMode, MaterialArguments, graph as ir},
-        pbr::{AtlasTile, Transform},
-    };
+    use sashiko_renderer::pbr::{AtlasTile, Transform};
     use sashiko_renderer_core::graph::BufferDesc;
     // An opaque square or an alpha-tested leaf covers the receiver. Reversing
     // its winding tests single-sided, double-sided, and mirrored placements.
@@ -545,15 +574,6 @@ fn check_casters(
             )
             .unwrap();
         let texture = graph.image_view(texture, 0, 0).unwrap();
-        let surface = |mode, double_sided, cutoff| {
-            let g = ir::Material::dielectric().with_coverage(ir::Coverage {
-                mode,
-                double_sided,
-                cutoff,
-                opacity: ir::texture("coverage").channel(ir::Channel::A),
-            });
-            MaterialArguments::new(&g.compile().unwrap().instantiate()).unwrap()
-        };
         let bind = |graph: &mut sashiko_renderer_core::graph::Graph,
                     name: &str,
                     arguments: MaterialArguments| {

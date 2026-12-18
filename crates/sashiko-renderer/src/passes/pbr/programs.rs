@@ -18,7 +18,7 @@ use sashiko_renderer_core::program::{
 };
 
 use crate::{
-    material::MATERIAL_BYTES,
+    material::SPECIAL_ARGUMENT_BYTES,
     pbr::{PbrVertex, VIEW_BYTES},
 };
 
@@ -40,7 +40,7 @@ pub(super) const MATERIAL: BindingLayout = BindingLayout {
     group: 0,
     binding: 1,
     kind: BindingType::Uniform,
-    min_size: MATERIAL_BYTES as u64,
+    min_size: SPECIAL_ARGUMENT_BYTES as u64,
     stages: ShaderStages::FRAGMENT,
 };
 pub(super) const fn image(group: u32, binding: u32) -> BindingLayout {
@@ -111,7 +111,7 @@ const OPAQUE_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
     ],
     binding_bytes: &[
         VIEW_BYTES as u64,
-        MATERIAL_BYTES as u64,
+        SPECIAL_ARGUMENT_BYTES as u64,
         0,
         0,
         0,
@@ -191,7 +191,7 @@ const SHADOW_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
         image(1, 0),
         sampler(1, 4),
     ],
-    binding_bytes: &[VIEW_BYTES as u64, MATERIAL_BYTES as u64, 0, 0],
+    binding_bytes: &[VIEW_BYTES as u64, SPECIAL_ARGUMENT_BYTES as u64, 0, 0],
     sampling_pairs: &[pair(1, 0, 4)],
     blend: BlendState::Replace,
     depth: DepthState::Required {
@@ -885,7 +885,7 @@ mod tests {
         assert_eq!(members[0]["offset"], 0);
         assert!(fragment.get("outputs").is_none());
         assert!(fragment.get("push_constants").is_none());
-        assert_eq!(fragment["ubos"][0]["block_size"], MATERIAL_BYTES);
+        assert_eq!(fragment["ubos"][0]["block_size"], SPECIAL_ARGUMENT_BYTES);
         assert_eq!(fragment["separate_images"][0]["set"], 1);
         assert_eq!(fragment["separate_images"][0]["binding"], 0);
         assert_eq!(fragment["separate_samplers"][0]["binding"], 4);

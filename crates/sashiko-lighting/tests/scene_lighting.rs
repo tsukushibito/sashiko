@@ -145,7 +145,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
         backend,
         view,
         SceneAssets::new(&mut meshes, &mut materials, &objects)
-            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_pbr_shaders(output_assets::pbr(backend)?)
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),

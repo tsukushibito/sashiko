@@ -1,3 +1,5 @@
+#[path = "procedural.rs"]
+mod procedural;
 use sashiko_renderer::{
     PipelineResult,
     core::runtime::RuntimeConfig,
@@ -34,6 +36,9 @@ pub(super) fn root() -> std::path::PathBuf {
 }
 
 #[allow(dead_code, reason = "shared by standalone examples and GPU fixtures")]
-pub fn pbr(config: RuntimeConfig) -> sashiko_renderer::passes::pbr::PbrShaderAssets {
-    sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(config.shader_format(), root())
+pub fn pbr(
+    config: RuntimeConfig,
+) -> Result<sashiko_renderer::passes::pbr::PbrShaderAssets, sashiko_renderer::core::graph::GraphError>
+{
+    procedural::load(config.shader_format(), root())
 }

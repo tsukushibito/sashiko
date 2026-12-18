@@ -1,4 +1,6 @@
-//! Separately time a complete offscreen Forward frame without the sample observer.
+//! Separately time a complete offscreen Forward+ frame without the sample observer.
+#[path = "../../../sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use super::*;
 use glam::{Mat4, Vec3};
 use sashiko_renderer::{
@@ -9,7 +11,6 @@ use sashiko_renderer::{
     },
     material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
     scene::RenderObject,
@@ -106,7 +107,7 @@ pub(super) fn measure(
     let group = CameraGroup::standard(
         camera(timeline[0][..3].try_into()?, 0)?,
         prog,
-        StandardConfig::new(VIEW).with_shader_assets(PbrShaderAssets::from_directory(format, dir)),
+        StandardConfig::new(VIEW).with_shader_assets(procedural::load(format, dir)?),
     );
     let make_light = |x| {
         RectLight::from_lumens(

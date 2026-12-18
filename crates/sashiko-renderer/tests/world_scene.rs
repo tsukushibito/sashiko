@@ -81,7 +81,7 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
         )?)
     };
     let assets = SceneAssets::new(&mut meshes, &mut mats, &glass)
-        .with_pbr_shaders(output_assets::pbr(backend))
+        .with_pbr_shaders(output_assets::pbr(backend)?)
         .with_output_programs(output_assets::load(backend, SdrOutput::capture(false))?)
         .with_frame_canvas(shaders::load(backend, false, true)?)
         .with_world_programs(WorldPrograms::import(format, read)?);

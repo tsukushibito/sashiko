@@ -7,6 +7,10 @@ mod scene;
 #[path = "../examples/support/pbr_runtime.rs"]
 mod runtime;
 
+#[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+#[path = "../examples/support/procedural.rs"]
+mod procedural;
+
 #[cfg(all(
     feature = "memory-profiling",
     any(feature = "vulkan", all(windows, feature = "d3d12"))

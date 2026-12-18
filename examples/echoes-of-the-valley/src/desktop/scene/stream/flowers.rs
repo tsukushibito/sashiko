@@ -21,7 +21,7 @@ const FILE_BYTES: u64 =
     (2 * 12 + PIXELS + herbs::FLOWER_MESHES * 8 + MAX * (sashiko_vegetation::cooked::STRIDE + 4))
         as u64;
 const MESH: u64 = (MAX * (VERTEX_BYTES + 4)) as u64;
-pub(super) const DEVICE: u64 = MESH + (PIXELS + MATERIAL_BYTES) as u64;
+pub(super) const DEVICE: u64 = MESH + (PIXELS + SPECIAL_ARGUMENT_BYTES) as u64;
 const LOAD: StreamMemory = StreamMemory::new(FLOWER_LIMIT.cpu_bytes, DEVICE);
 const _: () = assert!(DEVICE <= FLOWER_LIMIT.gpu_bytes && FILE_BYTES + MESH < LOAD.cpu_bytes);
 pub(super) fn reserve_images(images: &mut Vec<ImageDesc>) {

@@ -23,7 +23,7 @@ pub struct PbrShaderAssets {
     library: Option<Arc<Library>>,
     compiled: Option<Arc<compiled::Registry>>,
     pub(crate) surfaces: usize,
-    #[cfg(feature = "quality-capture")]
+    #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
     pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
     pub(crate) world: bool,
@@ -120,7 +120,7 @@ impl PbrShaderAssets {
             if let Some(assets) = template.shaders.raster_assets() {
                 let (extra, fog) = self.variant(&template, Self::surface_fragment(assets.fragment));
                 visit(
-                    assets.vertex,
+                    Self::vertex_name(assets.vertex, extra),
                     Self::fragment_name(assets.fragment, extra, fog),
                     template.bindings,
                     fog,
@@ -151,12 +151,37 @@ impl PbrShaderAssets {
         let fog = self.fog
             && template.blend == sashiko_renderer_core::program::BlendState::Alpha
             && surface;
+        #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
+        let extra = if self.quality_capture && extra == 2 {
+            4
+        } else {
+            extra
+        };
         (extra, fog)
+    }
+
+    fn vertex_name(vertex: &'static str, extra: usize) -> &'static str {
+        match (extra, vertex) {
+            (4, "pbr_transformed.vert") => "qa_pbr_transformed.vert",
+            (4, "pbr_transformed_small.vert") => "qa_pbr_transformed_small.vert",
+            _ => vertex,
+        }
+    }
+
+    fn surface_outputs(extra: usize) -> &'static [ImageFormat] {
+        use ImageFormat::{Rgba8Unorm, Rgba16Float as Hdr};
+        // Quality captures add an RGBA8 object ID and a linear sun sample.
+        if extra == 4 {
+            &[Hdr, Hdr, Hdr, Rgba8Unorm, Hdr]
+        } else {
+            &[Hdr; 4][..=extra]
+        }
     }
 
     pub(super) fn fragment_name(fragment: &str, extra: usize, fog: bool) -> String {
         match extra {
             2 => format!("ao_{fragment}"),
+            4 => format!("qa_ao_{fragment}"),
             3 => format!("reflect_{fragment}"),
             _ if fog => format!("froxel_{fragment}"),
             _ => fragment.to_owned(),
@@ -199,7 +224,7 @@ impl PbrShaderAssets {
         ))
     }
     // Call only for this crate's own reviewed templates. User-supplied graphics programs
-    // pass through the custom Forward route without named-stage resolution.
+    // use their own program definitions without named-stage resolution.
     pub(crate) fn resolve(
         &self,
         program: ManagedRasterProgram,
@@ -214,15 +239,7 @@ impl PbrShaderAssets {
             return Ok(program);
         };
         let (extra, fog) = self.variant(template, Self::surface_fragment(assets.fragment));
-        #[cfg(feature = "quality-capture")]
-        let diagnostic = self.quality_capture && extra == 2;
-        #[cfg(not(feature = "quality-capture"))]
-        let diagnostic = false;
-        let key = (
-            std::ptr::from_ref(template).addr(),
-            if diagnostic { 4 } else { extra },
-            fog,
-        );
+        let key = (std::ptr::from_ref(template).addr(), extra, fog);
         let cache = || {
             library
                 .programs
@@ -233,79 +250,51 @@ impl PbrShaderAssets {
             return Ok(program.clone());
         }
         let name = Self::fragment_name(assets.fragment, extra, fog);
-        #[cfg(feature = "quality-capture")]
-        if diagnostic {
-            use sashiko_renderer_core::program::RasterStageAssets;
-            // Only these reviewed standard Forward AO recipes have matching
-            // capture counterparts. A missing variant fails preparation.
-            let vertex = match assets.vertex {
-                "pbr_transformed.vert" => "qa_pbr_transformed.vert",
-                "pbr_transformed_small.vert" => "qa_pbr_transformed_small.vert",
-                vertex => vertex,
-            };
-            let stages = RasterStageAssets { vertex, ..*assets };
-            let load = |module: &str| match crate::quality::shader(library.stages.format(), module)
-            {
-                Some(bytes) => Ok(bytes.to_vec()),
-                None => (library.read)(module),
-            };
-            let resolved =
-                library
-                    .stages
-                    .import(&load, &stages, &format!("qa_{name}"), |shaders| {
-                        // SAFETY: Digest-checked QA variants retain the standard vertex,
-                        // bindings, prepass and first three HDR outputs. Only targets
-                        // 3 (RGBA8 UNORM token) and 4 (FP16 sun sample) are appended.
-                        unsafe {
-                            ManagedRasterProgram::from_trusted_owned_descriptor(
-                                RasterProgramDescriptor {
-                                    color_outputs: &[
-                                        ImageFormat::Rgba16Float,
-                                        ImageFormat::Rgba16Float,
-                                        ImageFormat::Rgba16Float,
-                                        ImageFormat::Rgba8Unorm,
-                                        ImageFormat::Rgba16Float,
-                                    ],
-                                    shaders,
-                                    ..*template
-                                },
-                            )
-                        }
-                    })?;
-            return Ok(cache()?.entry(key).or_insert(resolved).clone());
-        }
-        let resolved = library
-            .stages
-            .import(library.read.as_ref(), assets, &name, |shaders| {
-                if fog {
-                    fog_blend(
-                        false,
-                        RasterProgramDescriptor {
-                            shaders,
-                            ..*template
-                        },
-                    )
-                } else if extra == 0 {
-                    // SAFETY: the reviewed stages match the unmodified standard template.
-                    unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
-                } else {
-                    // SAFETY: the AO/reflect variants only add the selected HDR outputs.
-                    unsafe {
-                        ManagedRasterProgram::from_trusted_owned_descriptor(
-                            RasterProgramDescriptor {
-                                color_outputs: &[ImageFormat::Rgba16Float; 4][..=extra],
-                                shaders,
-                                ..*template
-                            },
-                        )
-                    }
+        let stages = sashiko_renderer_core::program::RasterStageAssets {
+            vertex: Self::vertex_name(assets.vertex, extra),
+            ..*assets
+        };
+        let load = |name: &str| library.raster_stage(name);
+        let resolved = library.stages.import(&load, &stages, &name, |shaders| {
+            if fog {
+                fog_blend(
+                    false,
+                    RasterProgramDescriptor {
+                        shaders,
+                        ..*template
+                    },
+                )
+            } else if extra == 0 {
+                // SAFETY: the reviewed stages match the unmodified standard template.
+                unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
+            } else {
+                // SAFETY: The reviewed AO/reflection/QA variants preserve
+                // the vertex ABI, bindings and depth state. Their extra
+                // color outputs match surface_outputs below.
+                unsafe {
+                    ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
+                        color_outputs: Self::surface_outputs(extra),
+                        shaders,
+                        ..*template
+                    })
                 }
-            })?;
+            }
+        })?;
         Ok(cache()?.entry(key).or_insert(resolved).clone())
     }
 }
 
-// Only called after verifying the corresponding froxel_pbr* fragment.
+impl Library {
+    fn raster_stage(&self, name: &str) -> Result<Vec<u8>, String> {
+        #[cfg(feature = "quality-capture")]
+        if let Some(bytes) = crate::quality::shader(self.stages.format(), name) {
+            return Ok(bytes.to_vec());
+        }
+        (self.read)(name)
+    }
+}
+
+// Executable programs require the matching reviewed froxel_pbr* fragment.
 // Append the two resources in the order used by the scene binding builder.
 fn fog_blend(
     planning: bool,

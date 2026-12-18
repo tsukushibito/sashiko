@@ -42,7 +42,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     let unrelated = materials.duplicate(material)?;
     let original = materials.snapshot(material)?;
     let objects = [RenderObject::new(mesh, material)];
-    let shaders = super::views::output_assets::pbr(backend);
+    let shaders = super::views::output_assets::pbr(backend)?;
     let setup = || {
         let mut setup = RendererSetup::standard(camera, shaders.clone());
         setup.mesh_upload_bytes = 16;
@@ -122,7 +122,9 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
         .wait()?;
     let incompatible = RendererSetup::new(sashiko_renderer::pipeline::CameraGroup::custom(
         camera,
-        move |extent, limits, defs| super::toon_pipeline::prepare(backend, extent, limits, defs),
+        move |extent, limits, defs, templates| {
+            super::toon_pipeline::prepare(backend, extent, limits, defs, templates)
+        },
     ))
     .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     let rejected = renderer.replace_working_set(incompatible).unwrap_err();

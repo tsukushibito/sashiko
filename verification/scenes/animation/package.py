@@ -49,12 +49,12 @@ def prepare(assets):
     shutil.copyfile(MODELS / "CREDITS.txt", folder / "CREDITS.txt")
     for filename in ("NotoSansJP-Regular.otf", "LICENSE_OFL.txt"):
         shutil.copyfile(ROOT / "crates/sashiko-ui/fonts" / filename, assets / filename)
-    desktop_package.shaders(assets)
+    desktop_package.shaders(assets, "renderer")
     recipe = assets / "package.json"
     recipe.write_text(json.dumps({
         "version": 1, "mount": "motion-lab",
         "files": ["characters/*", "NotoSansJP-Regular.otf", "LICENSE_OFL.txt",
-                  *desktop_package.SHADERS],
+                  *desktop_package.shader_files(assets, "renderer")],
     }), encoding="utf-8")
     return recipe
 

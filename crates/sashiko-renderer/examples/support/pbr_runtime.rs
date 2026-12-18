@@ -1,6 +1,8 @@
 use std::{error::Error, num::NonZeroUsize, time::Duration};
 #[path = "bloom_assets.rs"]
 mod bloom_assets;
+#[path = "procedural.rs"]
+mod procedural;
 
 use sashiko_renderer::{
     passes::bloom::Bloom,
@@ -86,10 +88,7 @@ pub fn render_configured(
     let triangle = Triangle::for_view(bloom != Bloom::Off, settings.placement, settings.view)?;
     let (mut config, limits) = scene::configuration(NonZeroUsize::new(frames).unwrap(), settings);
     let format = api.config().shader_format();
-    config.shader_assets =
-        sashiko_renderer::passes::pbr::PbrShaderAssets::new(format, move |name| {
-            bloom_assets::read(format, name).map_err(|e| e.to_string())
-        });
+    config.shader_assets = procedural::load(format, bloom_assets::root())?;
     triangle.register(&mut config, settings)?;
     use sashiko_renderer::passes::output::{OutputFragment, OutputPrograms, SdrOutput};
     let output = SdrOutput::capture(false);

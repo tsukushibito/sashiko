@@ -267,6 +267,23 @@ impl MaterialGraph {
         });
         self
     }
+    /// Read the named procedural structures in an authoring document. A
+    /// project can keep its target settings beside this shared material table.
+    pub fn named_from_json(bytes: &[u8]) -> Result<std::collections::BTreeMap<String, Self>> {
+        #[derive(Deserialize)]
+        struct Library {
+            materials: std::collections::BTreeMap<String, MaterialGraph>,
+        }
+        let library: Library =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))?;
+        for (name, graph) in &library.materials {
+            graph
+                .validate()
+                .map_err(|e| crate::MaterialError(format!("{name}: {e}")))?;
+        }
+        Ok(library.materials)
+    }
+
     pub fn from_json(bytes: &[u8]) -> Result<Self> {
         let graph: Self = serde_json::from_slice(bytes)?;
         graph.validate()?;

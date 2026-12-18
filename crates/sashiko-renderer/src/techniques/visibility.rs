@@ -74,7 +74,7 @@ pub(super) struct Frame<'a> {
 
 pub(super) fn reconstructible(draw: &Draw) -> bool {
     // IndexedIndirectArgs deliberately hides its GPU-written index ranges.
-    // Preserve its exact command and depth contract in the Forward overlay.
+    // Preserve its exact command and depth contract in the raster overlay.
     matches!(
         draw,
         Draw::WorldSpaceIndexed(_) | Draw::Instanced { .. } | Draw::Lightmapped { .. }

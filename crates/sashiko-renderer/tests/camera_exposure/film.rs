@@ -51,7 +51,7 @@ fn check(backend: RuntimeConfig) -> PipelineResult<()> {
         });
         let assets = SceneAssets::new(&mut meshes, &mut materials, &[])
             .with_frame_canvas(frame_canvas::load(backend, true, true)?)
-            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_pbr_shaders(output_assets::pbr(backend)?)
             .with_output_programs(output_assets::load(backend, SdrOutput::capture(false))?)
             .with_display_programs(display::neutral(backend)?)
             .with_film_program(FilmProgram::import(format, &read(FilmProgram::MODULE)?)?)

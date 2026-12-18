@@ -1,3 +1,5 @@
+#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use super::{Player, Result, hud::Hud, stage};
 use crate::{
     Resources,
@@ -14,12 +16,9 @@ use sashiko_renderer::{
     },
     material::{AlphaMode, Materials, graph as ir},
     mesh::{MeshCapacity, Meshes, SkinPoseId},
-    passes::{
-        output::{
-            CameraDisplay, DisplayPrograms, ExposureMode, OutputFragment, OutputPrograms,
-            SdrOutput, ToneCurve,
-        },
-        pbr::PbrShaderAssets,
+    passes::output::{
+        CameraDisplay, DisplayPrograms, ExposureMode, OutputFragment, OutputPrograms, SdrOutput,
+        ToneCurve,
     },
     pbr::{Bounds, LocalLight, PointLight, ShadowSettings, Sun, Transform},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
@@ -133,7 +132,7 @@ impl Scene {
             )
         };
         let mut config = StandardConfig::new(camera.extent);
-        config.shader_assets = PbrShaderAssets::from_directory(format, dir.clone());
+        config.shader_assets = procedural::load(format, dir.clone())?;
         config.clear_color = [0.027, 0.043, 0.071, 1.];
         config.fxaa = true;
         config.display = Some(CameraDisplay {

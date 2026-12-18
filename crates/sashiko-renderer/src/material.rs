@@ -29,7 +29,7 @@ use std::{
 };
 pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
-pub use uniform::{MATERIAL_BYTES, MaterialUniform, ResidentMaterialUniform};
+pub use uniform::{MaterialUniform, ResidentMaterialUniform, SPECIAL_ARGUMENT_BYTES};
 pub use variant::{MaterialPass, MaterialVariant};
 
 pub use sashiko_material::{AlphaMode, DiffuseModel, NormalEncoding};
@@ -183,7 +183,7 @@ impl LeafCluster {
                 "invalid leaf atlas, cutoff, tint or fill",
             ));
         }
-        let mut bytes = [0; MATERIAL_BYTES];
+        let mut bytes = [0; SPECIAL_ARGUMENT_BYTES];
         let words = self
             .tint
             .into_iter()
@@ -314,7 +314,7 @@ impl PbrMaterial {
     }
 
     fn special(
-        bytes: [u8; MATERIAL_BYTES],
+        bytes: [u8; SPECIAL_ARGUMENT_BYTES],
         mode: MaterialMode,
         textures: MaterialTextures<Option<MaterialTexture>>,
     ) -> Result<Self, GraphError> {

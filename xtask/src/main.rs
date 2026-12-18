@@ -175,6 +175,11 @@ const TASKS: &[Task] = &[
         &[&["python", "-B", "xtask/shaders/cook_samples.py"]],
     ),
     task(
+        "shaders materials",
+        "Cook reviewed procedural PBR materials or pass --verify",
+        &[&["python", "-B", "xtask/shaders/materials.py"]],
+    ),
+    task(
         "shaders standard",
         "Rebuild standard shaders or pass --verify",
         &[&["python", "-B", "xtask/shaders/regenerate_standard.py"]],

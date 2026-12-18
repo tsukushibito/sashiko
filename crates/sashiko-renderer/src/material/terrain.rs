@@ -62,7 +62,7 @@ impl Materials {
                 "invalid terrain atlas or virtual page",
             ));
         }
-        let mut bytes = [0; super::MATERIAL_BYTES];
+        let mut bytes = [0; super::SPECIAL_ARGUMENT_BYTES];
         let side = p.width as f32;
         let constants = page_uv
             .into_iter()

@@ -1,3 +1,5 @@
+#[path = "../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use crate::scene::{Sample, Scene};
 use clap::Parser;
 use sashiko::window::{KeyCode, WindowControls, WindowHost};
@@ -9,7 +11,6 @@ use sashiko_renderer::{
     passes::{
         froxel::{FroxelPrograms, FroxelSettings},
         output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
-        pbr::PbrShaderAssets,
         post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
         temporal,
     },
@@ -195,7 +196,7 @@ fn open(
         },
         config,
         SceneAssets::new(&mut meshes, &mut materials, &objects)
-            .with_pbr_shaders(PbrShaderAssets::from_directory(fmt, shaders))
+            .with_pbr_shaders(procedural::load(fmt, shaders)?)
             .with_output_programs(programs)
             .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
             .with_temporal_programs(temporal)

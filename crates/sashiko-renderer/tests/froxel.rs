@@ -66,7 +66,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             .emission_nits(emission)
             .with_coverage(graph::Coverage {
                 double_sided: true,
-                mode: mode,
+                mode,
                 opacity: graph::Scalar::from(alpha),
                 ..Default::default()
             });
@@ -79,7 +79,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let far = quad(9., AlphaMode::Blend, 0.5, [0.6, 0., 0.])?;
     let wall = quad(6., AlphaMode::Mask, 1., [0., 0.4, 0.])?.with_transform(Transform::IDENTITY);
     let objects = [near, far, wall];
-    // Exercise both the base and all-lights/tiled blend programs without
+    // Exercise both the sun-only and tiled blend programs without
     // adding light energy to the measured pixels.
     let lights = [LocalLight::Point(PointLight::from_candela(
         [100.; 3], 1., [1.; 3], 1.,
@@ -88,7 +88,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let half = RenderScale::percent(50)?;
     let assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
         .with_lights(&lights)
-        .with_pbr_shaders(output_assets::pbr(backend))
+        .with_pbr_shaders(output_assets::pbr(backend)?)
         .with_output_programs(output_assets::load(backend, SdrOutput::capture(false))?)
         .with_frame_canvas(canvas::load(backend, true, false)?)
         .with_render_scale_options(&[half])

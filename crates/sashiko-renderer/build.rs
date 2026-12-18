@@ -29,34 +29,35 @@ fn main() {
     let mut code = String::from("match (name, format) {\n");
     let mut qa = String::from("match (name, format) {\n");
     let capture = env::var_os("CARGO_FEATURE_QUALITY_CAPTURE").is_some();
+    // The offline cook needs QA digests for every target without linking a backend.
+    let planning = env::var_os("CARGO_FEATURE_SHADER_PLANNING").is_some();
     for (name, record) in modules {
         let hashes = [
             Some(record["spv"].as_str().unwrap()),
             Some(record["dxil"].as_str().unwrap()),
             webgpu.get(name).map(|hash| hash.as_str().unwrap()),
         ];
-        if name.starts_with("qa_") && !capture {
+        if name.starts_with("qa_") && !capture && !planning {
             continue;
         }
         for (variant, hash) in ["SpirV", "Dxil", "Wgsl"].into_iter().zip(hashes) {
             if let Some(hex) = hash {
-                if name.starts_with("qa_") {
+                if capture && name.starts_with("qa_") {
                     let (backend, extension) = match variant {
                         "SpirV" => ("vulkan", "spv"),
                         "Dxil" => ("d3d12", "dxil"),
                         _ => panic!("unsupported QA backend"),
                     };
                     if env::var_os(format!("CARGO_FEATURE_{}", backend.to_ascii_uppercase()))
-                        .is_none()
+                        .is_some()
                     {
-                        continue;
+                        let path = format!("quality-shaders/{backend}/{name}.{extension}");
+                        assert!(
+                            Path::new(&path).is_file(),
+                            "missing {path}, run cargo xtask shaders cook --backend {backend} before building quality-capture"
+                        );
+                        qa.push_str(&format!("({name:?}, ShaderFormat::{variant}) => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/quality-shaders/{backend}/{name}.{extension}\")) as &[u8]),\n"));
                     }
-                    let path = format!("quality-shaders/{backend}/{name}.{extension}");
-                    assert!(
-                        Path::new(&path).is_file(),
-                        "missing {path}, run cargo xtask shaders cook --backend {backend} before building quality-capture"
-                    );
-                    qa.push_str(&format!("({name:?}, ShaderFormat::{variant}) => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/quality-shaders/{backend}/{name}.{extension}\")) as &[u8]),\n"));
                 }
                 assert_eq!(hex.len(), 64);
                 let digest: Vec<_> = (0..64)

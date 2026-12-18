@@ -582,7 +582,18 @@ impl View {
         }
         config.shadows = Some(shadow_settings);
         config.shadow_front_to_back = reconstruction.shadows.sort;
-        config.shader_assets = PbrShaderAssets::from_directory(format, shaders.clone());
+        // SAFETY: This application pins the reviewed compiler output independently of the runtime files.
+        config.shader_assets = unsafe {
+            PbrShaderAssets::from_reviewed_directory(
+                format,
+                &shaders,
+                include_str!("../../pipeline/materials.sha256"),
+            )
+        }?;
+        config.shader_assets.register_graphs(
+            ir::MaterialGraph::named_from_json(include_bytes!("../../pipeline/materials.json"))?
+                .into_values(),
+        )?;
         let lut = std::fs::read(folder.join("agx-base.rgba16f"))?;
         let canvas = FrameCanvas::import(
             format,

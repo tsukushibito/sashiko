@@ -11,14 +11,18 @@ pub fn load(config: &RuntimeConfig, mode: Bloom) -> Result<BloomPrograms, Box<dy
 }
 
 pub fn read(format: ShaderFormat, name: &str) -> Result<Vec<u8>, Box<dyn Error>> {
-    let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../crates/sashiko-renderer/standard-shaders")
-        });
+    let root = root();
     let path = root
         .join(format.asset_directory())
         .join(format!("{name}.{}", format.extension()));
     std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()).into())
+}
+
+pub(super) fn root() -> PathBuf {
+    std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/sashiko-renderer/standard-shaders")
+        })
 }

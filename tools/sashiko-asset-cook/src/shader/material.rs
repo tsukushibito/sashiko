@@ -241,7 +241,7 @@ pub(super) struct Jobs {
 
 pub(super) fn prepare(
     format: ShaderFormat,
-    targets: Vec<super::Target>,
+    targets: Vec<super::Selection>,
     files: &[&Path],
     scenes: &[&Path],
 ) -> Result<Jobs, Error> {

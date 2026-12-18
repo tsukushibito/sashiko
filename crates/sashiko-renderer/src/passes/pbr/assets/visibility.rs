@@ -32,7 +32,7 @@ pub(crate) const RESOLVE: &str = "visibility resolve";
 pub(crate) struct Planes(pub(crate) usize);
 impl Planes {
     pub(crate) fn for_assets(assets: &PbrShaderAssets) -> Self {
-        #[cfg(feature = "quality-capture")]
+        #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
         if assets.quality_capture {
             return Self(5);
         }

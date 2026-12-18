@@ -274,7 +274,7 @@ impl WindowRenderer {
         };
         let mut plan = Renderer::prepare(
             camera,
-            config.clone(),
+            &mut config,
             scene_extent,
             assets,
             destination.clone(),

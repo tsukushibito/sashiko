@@ -68,7 +68,7 @@ pub enum CapturePlane {
     SceneDepth,
     DisplayAndDepth,
     /// Paired display and native depth with additional opaque, CSM and temporal planes.
-    /// Requires the native Forward AO recipe and a temporal history.
+    /// Requires the native Forward+ AO recipe and a temporal history.
     #[cfg(feature = "quality-capture")]
     Quality,
     /// Native scene pixels after its display pass and before the surface UI.
@@ -285,7 +285,7 @@ impl Renderer {
     }
     fn prepare<'a>(
         camera: CameraView,
-        mut config: StandardConfig,
+        config: &mut StandardConfig,
         scene_extent: Option<[u32; 2]>,
         assets: SceneAssets<'a>,
         destination: FrameDestination,
@@ -302,9 +302,14 @@ impl Renderer {
             ..camera
         };
         config.extent = scene.extent;
-        if let Some(shaders) = &programs.pbr {
-            config.shader_assets = shaders.clone();
+        if let Some(shaders) = programs.pbr.take() {
+            config.shader_assets = shaders;
         }
+        // Retain the registered layouts across view changes, including frames
+        // where a streamed object is absent. Motion uses the same registry.
+        config
+            .shader_assets
+            .register_templates(&assets.templates()?)?;
         if let Some(temporal) = programs.temporal.as_mut() {
             temporal.prepare_materials(&config.shader_assets)?;
         }
@@ -534,7 +539,7 @@ impl Renderer {
     pub fn headless_with_programs(
         backend: RuntimeConfig,
         camera: CameraView,
-        config: StandardConfig,
+        mut config: StandardConfig,
         programs: GeometryPrograms,
         mut assets: SceneAssets<'_>,
         frames_in_flight: NonZeroUsize,
@@ -545,7 +550,7 @@ impl Renderer {
         let destination = FrameDestination::Capture(programs);
         let mut plan = Self::prepare(
             camera,
-            config.clone(),
+            &mut config,
             None,
             assets,
             destination.clone(),
@@ -739,7 +744,12 @@ impl Renderer {
                 continue;
             }
             match assets.materials.get(material)? {
-                MaterialInstance::Pbr(p) => uniforms.include(p)?,
+                MaterialInstance::Pbr(p) => {
+                    uniforms.include(p)?;
+                    new_program |= p
+                        .template()
+                        .is_some_and(|t| !self.config.shader_assets.has_template(t));
+                }
                 MaterialInstance::Custom(m) => {
                     new_program |= !self.drawing.definitions.contains(m.definition())
                 }

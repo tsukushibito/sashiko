@@ -1,4 +1,6 @@
 #![cfg(feature = "vulkan")]
+#[path = "../../sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use sashiko_renderer::{
     PipelineResult,
     core::{
@@ -13,7 +15,6 @@ use sashiko_renderer::{
     },
     material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
     pipeline::*,
     scene::RenderObject,
@@ -115,7 +116,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
                 .join(format!("{module}.{}", format.extension())),
         )?)
     })?;
-    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let shaders = procedural::load(format, directory)?;
     let group = CameraGroup::standard(
         camera,
         programs,

@@ -60,7 +60,7 @@ fn check_camera(
         backend,
         camera,
         SceneAssets::new(&mut meshes, &mut mats, &[])
-            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_pbr_shaders(output_assets::pbr(backend)?)
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),
@@ -112,7 +112,7 @@ fn check_camera(
         config.clone(),
         programs,
         SceneAssets::new(&mut meshes, &mut mats, &objects)
-            .with_pbr_shaders(output_assets::pbr(backend))
+            .with_pbr_shaders(output_assets::pbr(backend)?)
             .with_output_programs(output_assets::load(
                 backend,
                 sashiko_renderer::passes::output::SdrOutput::capture(false),
@@ -377,7 +377,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
             config,
             programs,
             SceneAssets::new(&mut meshes, &mut mats, &objects)
-                .with_pbr_shaders(output_assets::pbr(backend))
+                .with_pbr_shaders(output_assets::pbr(backend)?)
                 .with_output_programs(output_assets::load(
                     backend,
                     sashiko_renderer::passes::output::SdrOutput::capture(false),

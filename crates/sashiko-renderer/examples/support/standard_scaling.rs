@@ -570,7 +570,7 @@ pub fn run() -> PipelineResult<()> {
         None
     };
     let mut backend = backend(&o.api)?;
-    let mut config = StandardConfig::new(o.extent).with_shader_assets(output_assets::pbr(backend));
+    let mut config = StandardConfig::new(o.extent).with_shader_assets(output_assets::pbr(backend)?);
     if o.workload.shadow() {
         config.shadows = Some(ShadowSettings {
             resolution: MAP,
@@ -581,7 +581,8 @@ pub fn run() -> PipelineResult<()> {
     let enable_scene = o.scene;
     let scene_profiling = o.profile;
     let scene_jobs = shared.clone();
-    let mut group = CameraGroup::custom(camera(0, &o)?, move |_, limits, defs| {
+    let mut group = CameraGroup::custom(camera(0, &o)?, move |_, limits, defs, templates| {
+        config.shader_assets.register_templates(templates)?;
         let mut pipeline = StandardPipeline::new(GeometryPrograms::Standard, config, limits, defs)?;
         pipeline.set_scene_profiling(scene_profiling);
         if enable_scene {

@@ -19,13 +19,9 @@ impl Prepared {
         }
         let assets = &config.shader_assets;
         let planes = Planes::for_assets(assets);
-        if planes.0 == 5
-            && (assets.surfaces != 2
-                || limits.max_lightmapped_draws > 0
-                || !assets.material_templates().is_empty())
-        {
+        if planes.0 == 5 && (assets.surfaces != 2 || limits.max_lightmapped_draws > 0) {
             return Err(GraphError::invalid_input(
-                "visibility QA requires standard AO surfaces without lightmaps",
+                "visibility QA requires AO surfaces without lightmaps",
             ));
         }
         let size = u64::from(width) * u64::from(height) * planes.stride();
@@ -115,7 +111,7 @@ impl Prepared {
                 shading.insert((key, variant), program);
             }
         }
-        // Original Forward reservations cover overlays and postprocess.
+        // Raster reservations cover overlays and postprocess.
         // One ID command and at most one dispatch per page-split draw.
         let bindings = capacity * (max_id + max_shade);
         prep.add_requirements(

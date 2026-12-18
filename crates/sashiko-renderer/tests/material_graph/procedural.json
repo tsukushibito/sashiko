@@ -1,0 +1,1136 @@
+{
+  "materials": {
+    "plain": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "emission": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "emission_two_sided": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "glass": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend",
+        "opacity": 0.5
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "matte": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "cutout": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": 1,
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "cutout_emission": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": 1,
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "masked_emission": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask"
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "mask": {
+      "version": 1,
+      "coverage": {
+        "mode": "mask"
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "one_sided_glass": {
+      "version": 1,
+      "coverage": {
+        "mode": "blend",
+        "opacity": 0.5
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "blend": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend",
+        "opacity": 0.5
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "paint": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "paint_blend": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend",
+        "opacity": 0.5
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "occlusion_blend": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend"
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "cutout_one_side": {
+      "version": 1,
+      "coverage": {
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "cutout_two_sides": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "diffuse_burley2012": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "diffuse_model": "burley2012",
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "diffuse_chan2018": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "diffuse_model": "chan2018",
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "diffuse_eon": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "diffuse_model": "eon",
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "sampled_emission": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "emission"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "texture": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "orm": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              }
+            },
+            "ao": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "r"
+            },
+            "roughness": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "g"
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "normal_xyz": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "normal": {
+              "texture": {
+                "image": "normal"
+              }
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "normal_xy": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "encoding": "xy"
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "normal_xy_direct_x": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "encoding": "xy_direct_x"
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "skin": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 0.1
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "hair": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "hair_blend": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "actor": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "hair_variant": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "fog_wall": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": 1
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    }
+  },
+  "targets": [
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ],
+        "temporal": {
+          "object_motion": true
+        },
+        "virtual_shadows": true,
+        "virtual_shadow_meshlets": true
+      },
+      "materials": [
+        "plain",
+        "emission",
+        "emission_two_sided",
+        "glass",
+        "matte"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ]
+      },
+      "materials": [
+        "cutout",
+        "cutout_emission",
+        "masked_emission",
+        "mask",
+        "one_sided_glass",
+        "blend",
+        "paint",
+        "paint_blend",
+        "occlusion_blend"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          }
+        ],
+        "virtual_shadows": true
+      },
+      "materials": [
+        "cutout_one_side",
+        "cutout_two_sides"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          }
+        ]
+      },
+      "materials": [
+        "diffuse_burley2012",
+        "diffuse_chan2018",
+        "diffuse_eon",
+        "sampled_emission"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true,
+            "lightmaps": true,
+            "indirect_shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true,
+            "lightmaps": true,
+            "indirect_shadows": true
+          }
+        ]
+      },
+      "materials": [
+        "matte",
+        "texture",
+        "orm"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          }
+        ]
+      },
+      "materials": [
+        "normal_xyz",
+        "normal_xy",
+        "normal_xy_direct_x"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          }
+        ],
+        "temporal": {
+          "object_motion": true
+        }
+      },
+      "materials": [
+        "skin",
+        "hair",
+        "hair_blend"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ],
+        "temporal": {
+          "object_motion": true
+        }
+      },
+      "materials": [
+        "actor",
+        "hair_variant",
+        "emission_two_sided"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ],
+        "froxel": {},
+        "temporal": {
+          "object_motion": true
+        }
+      },
+      "materials": [
+        "emission_two_sided",
+        "glass",
+        "fog_wall"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ],
+        "post": {
+          "base": {
+            "ssr": 0.5
+          }
+        },
+        "temporal": {
+          "object_motion": true
+        }
+      },
+      "materials": [
+        "emission_two_sided",
+        "emission",
+        "matte"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "local_lights": true,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "local_lights": true,
+            "shadows": true
+          }
+        ],
+        "quality_capture": true,
+        "post": {
+          "base": {
+            "gtao": 0.5
+          }
+        }
+      },
+      "materials": [
+        "emission_two_sided"
+      ]
+    }
+  ]
+}

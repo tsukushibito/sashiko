@@ -1,3 +1,5 @@
+#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use super::*;
 use sashiko_asset::{
     ImageBlobFormat, MaterialSlot,
@@ -8,7 +10,6 @@ use sashiko_renderer::{
     core::graph::ImageDesc,
     material::{Materials, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{PbrVertex, Projection, Sun, SurfaceLightmapIndex, SurfacePageRecord, ViewInput},
     pipeline::*,
     scene::RenderObject,
@@ -262,7 +263,7 @@ fn compare(
         })?;
         FeedbackRaster::new(program, VIEW, 8, 1)?
     };
-    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let shaders = procedural::load(format, directory)?;
     let group = CameraGroup::standard(
         camera,
         programs,

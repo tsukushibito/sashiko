@@ -3,10 +3,7 @@ use sashiko_renderer::{
     PipelineResult,
     material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes, ShadowPartition},
-    passes::{
-        pbr::PbrShaderAssets,
-        virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
-    },
+    passes::virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
     pbr,
     pipeline::{CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
@@ -80,7 +77,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let format = api.shader_format();
     let mut config = StandardConfig::new(view.extent)
-        .with_shader_assets(PbrShaderAssets::from_directory(format, &root));
+        .with_shader_assets(super::procedural::load(format, &root)?);
     config.shadows = Some(pbr::ShadowSettings {
         distance: 2.,
         ..Default::default()

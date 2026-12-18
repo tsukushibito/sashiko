@@ -128,7 +128,7 @@ impl<const N: usize> MapFrame<N> {
 }
 
 impl ShadowFrame {
-    /// Select this cascade for the standard PBR Forward recipe.
+    /// Select this cascade for the Forward+ recipe.
     ///
     /// Panics if `cascade` is outside `0..CASCADE_COUNT`.
     pub fn source<'a>(&self, cascade: usize, casters: &'a [Draw]) -> ShadowSource<'a> {

@@ -19,6 +19,8 @@ __pycache__/
 
 # Local sample and verification shaders. Run cargo xtask shaders cook.
 /crates/sashiko-renderer/standard-shaders/
+/examples/echoes-of-the-valley/material-shaders/
+/tools/sashiko-vegetation-studio/material-shaders/
 /crates/sashiko-renderer/quality-shaders/
 /crates/sashiko-renderer/canvas-shaders/
 /crates/sashiko-renderer/tests/fixtures/shaders/

@@ -225,13 +225,18 @@ mod candidate_gpu {
             meshes.create(mesh()?)?,
             materials.create_pbr(graph::Material::dielectric(), &[])?,
         );
-        let mut setup = RendererSetup::standard(camera(9)?, output_assets::pbr(backend));
+        let mut setup = RendererSetup::standard(camera(9)?, output_assets::pbr(backend)?);
         setup.frames_in_flight = NonZeroUsize::new(2).unwrap();
         let objects = [old];
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
         plan.reserve_mesh_replacement(old.mesh)?;
-        plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
+        plan.preparation_mut().reserve_buffer(
+            sashiko_renderer::material::PbrMaterial::resident_layout(
+                &graph::MaterialGraph::from(graph::Material::dielectric()).compile()?,
+            )?
+            .unwrap(),
+            1,
+        )?;
         let mut renderer = plan.build(backend)?;
         let group = renderer.parts_mut().0.pipeline_for_view(ViewId(9))?;
         let new = RenderObject::new(
@@ -363,13 +368,18 @@ mod candidate_gpu {
             meshes.create(triangle()?)?,
             materials.create_pbr(graph::Material::dielectric(), &[])?,
         );
-        let mut setup = RendererSetup::standard(camera(1)?, output_assets::pbr(backend));
+        let mut setup = RendererSetup::standard(camera(1)?, output_assets::pbr(backend)?);
         setup.frames_in_flight = NonZeroUsize::MIN;
         let initial = [old];
         let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &initial))?;
         plan.reserve_mesh_replacement(old.mesh)?;
-        plan.preparation_mut()
-            .reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
+        plan.preparation_mut().reserve_buffer(
+            sashiko_renderer::material::PbrMaterial::resident_layout(
+                &graph::MaterialGraph::from(graph::Material::dielectric()).compile()?,
+            )?
+            .unwrap(),
+            1,
+        )?;
         plan.fit_backend(&mut backend)?;
         let limits = plan.runtime_limits(RuntimeLimits {
             frames: 1,

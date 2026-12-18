@@ -1,0 +1,248 @@
+{
+  "materials": {
+    "floor": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "overlay": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "bark": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 1
+            },
+            "roughness": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "g"
+            },
+            "ao": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "r"
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "branches": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "leaves": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": 1,
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "canopy": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 0.75
+            },
+            "emission_nits": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        }
+      ],
+      "output": 0
+    }
+  },
+  "targets": [
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ]
+      }
+    }
+  ]
+}

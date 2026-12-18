@@ -7,6 +7,7 @@ import subprocess
 import zipfile
 
 import package_game
+import material_package as materials
 
 ROOT = Path(__file__).resolve().parents[3]
 # Standard Forward+ uses the shadow mask fragment program for world-space
@@ -15,14 +16,19 @@ CAMERA_DEPTH_SHADERS = (
     "depth.vert", "shadow.frag", "depth_transformed.vert",
     "depth_transformed_small.vert", "depth_transformed.frag",
 )
-SHADERS = [
-    f"shaders/{api}/{sub}*.{suffix}"
-    for api, suffix in (("d3d12", "dxil"), ("vulkan", "spv"))
-    for sub in ("", "output/")
-]
 
 
-def shaders(assets):
+def shader_files(assets, project="renderer"):
+    for relative, _, _ in _shared_stages():
+        yield f"shaders/{relative.as_posix()}"
+    for api in materials.NATIVE:
+        review, _, modules = materials.inventory(assets / "shaders", api, materials.pin(project, api))
+        yield f"shaders/{review}"
+        for name in modules:
+            yield f"shaders/{api}/{name}.{materials.SUFFIX[api]}"
+
+
+def _shared_stages():
     renderer = Path("crates/sashiko-renderer")
     sources = {renderer / "standard-shaders", renderer / "canvas-shaders"}
     layout = json.loads((ROOT / "tools/sashiko-asset-cook/shaders/sample-layout.json").read_bytes())
@@ -36,15 +42,25 @@ def shaders(assets):
             raise ValueError(f"Invalid shader path: {name}")
         for backend, ext in (("d3d12", "dxil"), ("vulkan", "spv")):
             relative = Path(backend) / f"{name}.{ext}"
-            source = ROOT / owner / relative
-            if not source.is_file():
-                raise FileNotFoundError(f"Missing {source}. Run cargo xtask shaders cook first.")
-            data = source.read_bytes()
-            if hashlib.sha256(data).hexdigest() != review[name][ext]:
-                raise ValueError(f"Stale {source}. Run cargo xtask shaders cook first.")
-            dest = assets / "shaders" / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
+            yield relative, ROOT / owner / relative, review[name][ext]
+
+
+def shaders(assets, project="renderer"):
+    for relative, source, expected in _shared_stages():
+        if not source.is_file():
+            raise FileNotFoundError(f"Missing {source}. Run cargo xtask shaders cook first.")
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Stale {source}. Run cargo xtask shaders cook first.")
+        dest = assets / "shaders" / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    for api in materials.NATIVE:
+        try:
+            materials.verify(materials.PROJECTS[project][1], api, materials.pin(project, api),
+                             assets / "shaders")
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{error}. Run cargo xtask shaders materials --project {project}.") from error
 
 
 def notices(destination, game, features):

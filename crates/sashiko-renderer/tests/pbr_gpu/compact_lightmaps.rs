@@ -2,7 +2,6 @@ use sashiko_renderer::{
     PipelineResult,
     material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{
         PbrVertex, Projection, SurfaceLightmapIndex, SurfaceLightmaps, SurfacePageRecord, ViewInput,
     },
@@ -133,7 +132,7 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
                 .join(format!("{module}.{}", format.extension())),
         )?)
     })?;
-    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let shaders = super::procedural::load(format, directory)?;
     let group = CameraGroup::standard(
         camera,
         programs,

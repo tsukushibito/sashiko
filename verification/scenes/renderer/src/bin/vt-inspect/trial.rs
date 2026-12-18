@@ -1,5 +1,7 @@
 //! Single-view, headless wall time. Never wait for an individual page upload.
 //! A completed view supplies the demand set for the *next* frame.
+#[path = "../../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use super::{
     Args, DIVISOR, SCREEN, TIMEOUT,
     report::{Results, Trace},
@@ -15,10 +17,7 @@ use sashiko_renderer::{
         graph::ImageDesc,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::{
-        pbr::PbrShaderAssets,
-        vt::{FeedbackDraw, FeedbackProgram, FeedbackRaster},
-    },
+    passes::vt::{FeedbackDraw, FeedbackProgram, FeedbackRaster},
     pipeline::*,
     scene::RenderObject,
 };
@@ -68,7 +67,7 @@ pub fn run(
     } else {
         None
     };
-    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let shaders = procedural::load(format, directory)?;
     let mut builder = RendererSetup::standard(scene.camera(0, opts.frames)?, shaders);
     builder.frames_in_flight = FRAMES;
     builder.mesh_upload_bytes = 8 << 20;

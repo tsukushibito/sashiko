@@ -443,7 +443,7 @@ def write_recipe(assets):
                   "brdf.hdr16", "reflection.hdr16", "sky-light.hdr16", "agx-base.rgba16f", "alphabet.txt",
                   *[f"{kind}-{i:02}.tile" for kind in REGION_TILES for i in range(25)],
                   "LICENSE_OFL.txt", "sources.json", "CREDITS.txt", "vfx.json", "postprocess.json",
-                  *desktop_package.SHADERS, *["world/" + name for name in world_files]]
+                  *desktop_package.shader_files(assets, "valley"), *["world/" + name for name in world_files]]
     }), encoding="utf-8")
 
 
@@ -451,7 +451,7 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
     cache = folder / "source"
     out = folder / "game"
     out.mkdir(parents=True, exist_ok=True)
-    desktop_package.shaders(out)
+    desktop_package.shaders(out, "valley")
     if not ui_only:
         fetch(cache, offline)
         cook(cache, out)

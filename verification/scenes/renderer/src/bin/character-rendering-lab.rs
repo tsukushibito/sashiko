@@ -12,6 +12,8 @@ mod validation {
     include!("../../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
+#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
+mod procedural;
 use assets::Studio;
 use options::{Mode, Options};
 use sashiko::math::Vec3;
@@ -22,7 +24,6 @@ use sashiko_renderer::{
         graph::{ImageDesc, PassHandle},
         runtime::FrameId,
     },
-    passes::pbr::PbrShaderAssets,
     pbr::{Bounds, ShadowSettings, Sun},
     pipeline::{CameraGroup, RendererSetup, SceneInput, SceneRenderer, StandardConfig},
     techniques::GeometryPrograms,
@@ -149,7 +150,7 @@ fn build(
             )?)
         },
     )?;
-    let shaders = PbrShaderAssets::from_directory(format, root);
+    let shaders = procedural::load(format, root)?;
     let mut config = StandardConfig::new(options.extent).with_shader_assets(shaders);
     config.clear_color = [assets::CHARCOAL, assets::CHARCOAL, assets::CHARCOAL, 1.];
     config.shadows = options.shadows.then_some(ShadowSettings {

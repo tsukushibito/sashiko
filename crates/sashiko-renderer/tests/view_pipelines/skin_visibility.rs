@@ -75,12 +75,13 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     )?;
     let objects = [hidden, shared, shadow];
     let mut cfg =
-        StandardConfig::new(extent).with_shader_assets(super::views::output_assets::pbr(api));
+        StandardConfig::new(extent).with_shader_assets(super::views::output_assets::pbr(api)?);
     cfg.shadows = Some(ShadowSettings {
         resolution: 32,
         ..Default::default()
     });
-    let mut group = CameraGroup::custom(camera, move |_, limits, definitions| {
+    let mut group = CameraGroup::custom(camera, move |_, limits, definitions, templates| {
+        cfg.shader_assets.register_templates(templates)?;
         let mut standard = StandardPipeline::new(
             sashiko_renderer::techniques::GeometryPrograms::Standard,
             cfg,

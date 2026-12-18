@@ -4,7 +4,6 @@ use sashiko_renderer::{
     PipelineResult,
     material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
-    passes::pbr::PbrShaderAssets,
     pbr::{PbrVertex, Projection, Transform, ViewInput},
     pipeline::{CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig},
     scene::RenderObject,
@@ -61,11 +60,10 @@ fn exercise(backend: RuntimeConfig) -> PipelineResult<()> {
             RenderObject::new(mesh, materials.create_pbr(params, &[])?).with_transform(transform),
         );
     }
-    let mut cfg =
-        StandardConfig::new(view.extent).with_shader_assets(PbrShaderAssets::from_directory(
-            backend.shader_format(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders"),
-        ));
+    let mut cfg = StandardConfig::new(view.extent).with_shader_assets(super::procedural::load(
+        backend.shader_format(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders"),
+    )?);
     cfg.technique = Technique::VisibilityBuffer;
     cfg.front_to_back = false;
     cfg.shadows = None;

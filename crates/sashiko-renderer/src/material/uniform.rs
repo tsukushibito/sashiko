@@ -12,9 +12,7 @@ use sashiko_renderer_core::{
 use super::{AlphaMode, MaterialMode};
 
 /// Argument size reserved for terrain, leaf and character programs.
-pub const MATERIAL_BYTES: usize = 64;
-
-const SIZE: u64 = MATERIAL_BYTES as u64;
+pub const SPECIAL_ARGUMENT_BYTES: usize = 64;
 
 /// PBR material constants uploaded into the current Graph. The buffer and its
 /// alpha classification originate from the same checked CPU input.
@@ -31,9 +29,6 @@ impl MaterialUniform {
     pub const fn buffer(self) -> BufferHandle {
         self.buffer
     }
-
-    /// Buffer class used for material uploads and resident registrations.
-    pub const DESC: BufferDesc = BufferDesc { size: SIZE };
 
     pub(super) fn append_arguments(
         graph: &mut Graph,

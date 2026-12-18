@@ -30,7 +30,7 @@ impl FramePrograms {
                 || self.world.is_some()
             {
                 return Err(
-                    "quality capture requires Forward AO, CSM and standard scene objects".into(),
+                    "quality capture requires Forward+ AO, CSM and standard scene objects".into(),
                 );
             }
             let [w, h] = render;
@@ -231,9 +231,10 @@ impl Renderer {
             ViewChange::Reconfigure(camera) => (*camera, self.scene_extent),
             ViewChange::SceneExtent(extent) => (self.camera, extent),
         };
+        let mut config = self.config.clone();
         let mut plan = Self::prepare(
             camera,
-            self.config.clone(),
+            &mut config,
             scene_extent,
             assets,
             self.destination.clone(),
@@ -250,6 +251,7 @@ impl Renderer {
                 .as_ref()
                 .is_err_and(|error| error.is::<crate::pipeline::RetiredViewError>())
         {
+            self.config = config;
             if let Some(host) = replacement {
                 self.host = host;
             }

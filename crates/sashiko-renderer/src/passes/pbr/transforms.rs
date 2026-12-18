@@ -195,7 +195,7 @@ pub(crate) fn model_depth_program(tier: InstanceTier) -> ManagedRasterProgram {
     })
 }
 
-/// Forward PBR Program with one 1,024-record transform page at the bound offset.
+/// Transformed PBR program with one 1,024-record transform page at the bound offset.
 pub const fn transformed_opaque_program() -> ManagedRasterProgram {
     import(&full::FORWARD)
 }
@@ -284,7 +284,10 @@ mod tests {
             .iter()
             .find(|u| u["set"] == 0 && u["binding"] == 1)
             .unwrap();
-        assert_eq!(uniform["block_size"], crate::material::MATERIAL_BYTES);
+        assert_eq!(
+            uniform["block_size"],
+            crate::material::SPECIAL_ARGUMENT_BYTES
+        );
         let fields = &fs["types"][uniform["type"].as_str().unwrap()]["members"];
         assert_eq!(fields[3]["offset"], 48);
         assert_eq!(fields[3]["type"], "uvec4");

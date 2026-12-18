@@ -32,6 +32,7 @@ pub fn prepare(
     _: [u32; 2],
     limits: SceneLimits,
     _: &[MaterialDefinition],
+    _: &[sashiko_renderer::material::graph::MaterialTemplate],
 ) -> PipelineResult<ToonPipeline> {
     Ok(ToonPipeline {
         program: super::views::toon::toon(backend, false)?.forward().clone(),

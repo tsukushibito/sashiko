@@ -54,18 +54,25 @@ fn backend(name: &str) -> Result<ShaderFormat, String> {
 #[serde(deny_unknown_fields)]
 struct Profile {
     targets: Vec<Target>,
+    #[serde(default)]
+    materials: BTreeMap<String, sashiko_material::MaterialGraph>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Target {
     backends: Vec<String>,
     settings: ShaderSettings,
-    /// Named procedural structures are only used with this target's passes.
-    #[serde(default)]
+    /// Omit to register every structure in this profile.
+    materials: Option<Vec<String>>,
+}
+
+struct Selection {
+    settings: ShaderSettings,
     materials: BTreeMap<String, sashiko_material::MaterialGraph>,
 }
 
-fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Target>, Error> {
+fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Selection>, Error> {
     let mut settings = Vec::new();
     for file in files {
         let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -79,7 +86,23 @@ fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Target>, E
                 matches |= backend(name)? == format;
             }
             if matches {
-                settings.push(target);
+                let materials = match target.materials {
+                    None => profile.materials.clone(),
+                    Some(names) => {
+                        let mut selected = BTreeMap::new();
+                        for name in names {
+                            let graph = profile.materials.get(&name).ok_or_else(|| {
+                                format!("{}: unknown material {name}", file.display())
+                            })?;
+                            selected.insert(name, graph.clone());
+                        }
+                        selected
+                    }
+                };
+                settings.push(Selection {
+                    settings: target.settings,
+                    materials,
+                });
             }
         }
         if settings.len() == start {

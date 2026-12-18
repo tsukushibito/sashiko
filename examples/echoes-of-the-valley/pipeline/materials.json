@@ -1,0 +1,434 @@
+{
+  "materials": {
+    "tree_proxy": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    },
+    "solid": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "paint": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "paint_normal": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 0.65
+            },
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "cutout": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "cutout_normal": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 0.65
+            },
+            "emission_nits": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "output": 0
+    },
+    "canopy": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "mask",
+        "opacity": {
+          "texture": {
+            "image": "base"
+          },
+          "factor": {
+            "fixed": 1
+          },
+          "channel": "a"
+        }
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": {
+                "fixed": [
+                  1,
+                  1,
+                  1
+                ]
+              }
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 0.75
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "bark": {
+      "version": 1,
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "base"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "normal": {
+              "texture": {
+                "image": "normal"
+              },
+              "scale": 1
+            },
+            "roughness": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "g"
+            },
+            "ao": {
+              "texture": {
+                "image": "orm"
+              },
+              "factor": {
+                "fixed": 1
+              },
+              "channel": "r"
+            }
+          }
+        }
+      ],
+      "output": 0
+    },
+    "water": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true,
+        "mode": "blend",
+        "opacity": 0.62
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {}
+        }
+      ],
+      "output": 0
+    }
+  },
+  "targets": [
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ],
+        "virtual_shadows": true,
+        "virtual_shadow_meshlets": true,
+        "temporal": {
+          "object_motion": true
+        }
+      }
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ],
+        "post": {
+          "base": {
+            "gtao": 0.5
+          }
+        },
+        "froxel": {}
+      }
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ],
+        "post": {
+          "base": {
+            "ssr": 0.5
+          }
+        }
+      },
+      "materials": [
+        "tree_proxy",
+        "solid",
+        "paint",
+        "paint_normal",
+        "cutout",
+        "cutout_normal",
+        "canopy",
+        "bark"
+      ]
+    },
+    {
+      "backends": [
+        "vulkan",
+        "d3d12"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 16,
+            "shadows": true
+          },
+          {
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
+            "max_transforms": 1024,
+            "shadows": true
+          }
+        ],
+        "post": {
+          "base": {
+            "gtao": 0.5
+          }
+        },
+        "quality_capture": true
+      },
+      "materials": [
+        "tree_proxy",
+        "solid",
+        "paint",
+        "paint_normal",
+        "cutout",
+        "cutout_normal",
+        "canopy",
+        "bark"
+      ]
+    }
+  ]
+}

@@ -105,7 +105,18 @@ impl Scene {
             )
         };
         let mut config = StandardConfig::new(camera.extent);
-        config.shader_assets = PbrShaderAssets::from_directory(format, resources.shaders.clone());
+        // SAFETY: This application pins the reviewed compiler output independently of the runtime files.
+        config.shader_assets = unsafe {
+            PbrShaderAssets::from_reviewed_directory(
+                format,
+                &resources.shaders,
+                include_str!("../../materials.sha256"),
+            )
+        }?;
+        config.shader_assets.register_graphs(
+            ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?
+                .into_values(),
+        )?;
         config.clear_color = [0.82, 0.88, 0.84, 1.];
         config.fxaa = false;
         config.display = Some(CameraDisplay {

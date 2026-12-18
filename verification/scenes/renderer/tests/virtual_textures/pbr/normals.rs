@@ -93,7 +93,7 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../crates/sashiko-renderer/standard-shaders");
-    let shaders = PbrShaderAssets::from_directory(format, directory);
+    let shaders = procedural::load(format, directory)?;
     let mut setup = RendererSetup::standard(camera, shaders).prepare(SceneAssets::new(
         &mut meshes,
         &mut materials,

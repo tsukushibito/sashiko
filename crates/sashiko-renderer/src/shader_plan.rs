@@ -37,7 +37,7 @@ pub struct GeometrySettings {
     pub indirect_shadows: bool,
     #[serde(default)]
     pub shadows: bool,
-    /// Match standard Forward preparation unless the application explicitly opts out.
+    /// Match Forward+ preparation unless the application explicitly opts out.
     #[serde(default = "default_depth_prepass")]
     pub depth_prepass: bool,
     /// Native Forward+ camera Hi-Z, independent of the optional world layer.
@@ -189,6 +189,8 @@ pub struct ShaderSettings {
     pub vfx: Option<VfxProfile>,
     pub temporal: Option<TemporalProfile>,
     pub post: Option<PostProfile>,
+    /// Native verification views with the object-ID and sun diagnostics.
+    pub quality_capture: bool,
     pub world: Option<WorldProfile>,
     pub canvas: CanvasProfile,
     pub bloom: Bloom,
@@ -231,6 +233,17 @@ impl ShaderSettings {
             let (surfaces, names) = profile.modules();
             variants.set_surfaces(surfaces);
             modules.add(names);
+        }
+        if self.quality_capture {
+            if format == ShaderFormat::Wgsl
+                || variants.surfaces != 2
+                || self.geometry.iter().any(|g| g.lightmaps)
+            {
+                return Err(GraphError::invalid_input(
+                    "quality capture requires native AO surfaces without lightmaps",
+                ));
+            }
+            variants.quality_capture = true;
         }
         for geometry in &self.geometry {
             if format == ShaderFormat::Wgsl

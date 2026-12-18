@@ -82,7 +82,7 @@ struct Layout {
     parameters: Vec<Parameter>,
 }
 impl MaterialDefinition {
-    /// Register a compiled indexed Forward program. The optional shadow variant
+    /// Register a compiled indexed raster program. The optional shadow variant
     /// uses the same material layout and receives the cascade clip-from-model matrix.
     pub fn new(
         forward: ManagedRasterProgram,
@@ -99,7 +99,7 @@ impl MaterialDefinition {
             || (desc.blend == BlendState::Replace) == blend
         {
             return Err(GraphError::invalid_input(
-                "material Forward program requires indexed HDR, depth and matching alpha state",
+                "material raster program requires indexed HDR, depth and matching alpha state",
             ));
         }
         if !blend

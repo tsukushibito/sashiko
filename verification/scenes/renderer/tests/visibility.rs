@@ -22,6 +22,7 @@ use std::time::Duration;
 /// Read the actual alpha-tested camera and cascade depth and the solid picking
 /// IDs from a freshly prepared view, so previous shadow history cannot mask a miss.
 fn read_planes(
+    root: &std::path::Path,
     mut load: SceneLoad,
     camera: CameraView,
     ids: &[u32],
@@ -30,16 +31,25 @@ fn read_planes(
     let dim = load.settings().shadow_resolution;
     let mut config = StandardConfig::new(camera.extent);
     config.shadows = load.settings().direct_shadows();
+    use sashiko_renderer::{
+        passes::pbr::{PbrShaderAssets, ReviewedMaterials},
+        shader_assets::ShaderFormat,
+    };
+    let format = ShaderFormat::SpirV;
+    let package = sashiko_asset::scene::SceneShaders::open(&root.join("shaders"), format)?;
+    let inventory = package.material_inventory()?;
+    let pin = option_env!("SASHIKO_MATERIALS_VULKAN_SHA256")
+        .ok_or("build the test with the reviewed SASHIKO_MATERIALS_VULKAN_SHA256")?;
+    // SAFETY: The test build pins the reviewed inventory independently of the scene.
+    let approved = unsafe { ReviewedMaterials::pinned(pin, &inventory) }?;
+    let shaders = PbrShaderAssets::new(format, move |name| {
+        package.read(name).map_err(|e| e.to_string())
+    })
+    .with_materials(approved, &[])?;
     let mut group = CameraGroup::standard(
         camera,
         GeometryPrograms::Standard,
-        config.with_shader_assets(
-            sashiko_renderer::passes::pbr::PbrShaderAssets::from_directory(
-                sashiko_renderer::shader_assets::ShaderFormat::SpirV,
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../crates/sashiko-renderer/standard-shaders"),
-            ),
-        ),
+        config.with_shader_assets(shaders),
     );
     group.output = None;
     let max = ids.len();
@@ -149,9 +159,9 @@ fn fixed_selection_preserves_real_depth_ids_and_offscreen_shadows() -> PipelineR
         .filter_map(|(&id, &keep)| keep.then_some(id))
         .collect();
     assert!(offscreen > 0 && selected.len() < ids.len());
-    let baseline = read_planes(all, camera, &ids)?;
+    let baseline = read_planes(&path, all, camera, &ids)?;
     let subset = SceneLoad::for_views(&path, "view-0", &[camera])?;
-    let actual = read_planes(subset, camera, &selected)?;
+    let actual = read_planes(&path, subset, camera, &selected)?;
     let mut occupied = Vec::new();
     for (i, (a, b)) in baseline.iter().zip(actual).enumerate() {
         assert_eq!(a.len(), b.len());
