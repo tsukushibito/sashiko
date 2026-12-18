@@ -135,6 +135,19 @@ impl<'a, R: BorrowMut<Runtime>> RendererBuild<'a, R> {
         self.finish()
     }
 
+    /// Yield until the build's own WebGPU submissions complete. Other
+    /// frames on a shared device stay available to their original owners.
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32", target_os = "unknown"))]
+    pub async fn wait_webgpu(mut self) -> PipelineResult<SceneRenderer<R>> {
+        while self.poll()?.is_pending() {
+            if let Some(id) = self.pending {
+                drop(self.runtime().wait_for_webgpu_frame(id).await?);
+                self.pending = None;
+            }
+        }
+        self.finish()
+    }
+
     /// Publish the staged asset versions and release the scene borrow after poll returns Ready.
     pub fn finish(mut self) -> PipelineResult<SceneRenderer<R>> {
         if !matches!(self.stage, Stage::Ready) {

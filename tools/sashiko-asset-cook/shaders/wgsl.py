@@ -58,11 +58,7 @@ def generate(module, directory, args, recipe, *, source_folder=None):
         Path(recipe[name]["source"]).name in ("pbr.frag.hlsl", "toon.frag.hlsl")
     ):
         shader = recipe[name]
-        # The CPU writes columns as consecutive HLSL rows. Set the default
-        # explicitly for matrix arrays as well as individual row_major members.
-        run([args.slang, STANDARD / shader["source"], *includes, "-entry", "main", "-stage", "fragment",
-             "-target", "wgsl", "-matrix-layout-row-major", "-D__spirv__=1",
-             *["-D" + d for d in shader["defines"]], "-o", out])
+        fragment(args.slang, STANDARD / shader["source"], includes, shader["defines"], out)
     elif name == "frustum_visibility.comp":
         run([args.slang, STANDARD / recipe[name]["source"], *includes, "-entry", "main",
              "-stage", "compute", "-target", "wgsl", "-matrix-layout-row-major", "-o", out])
@@ -82,6 +78,17 @@ def generate(module, directory, args, recipe, *, source_folder=None):
         run([args.naga, adjusted, out])
     else:
         run([args.naga, module, out])
+    return normalize(out)
+
+
+def fragment(slang, source, includes, defines, out):
+    # CPU columns are stored as consecutive HLSL rows, including matrix arrays.
+    run([slang, source, *includes, "-entry", "main", "-stage", "fragment",
+         "-target", "wgsl", "-matrix-layout-row-major", "-D__spirv__=1",
+         *["-D" + d for d in defines], "-o", out])
+
+
+def normalize(out):
     source = out.read_text(encoding="utf-8")
     # Slang 2026.1 emits a float texture for the Dref operand and a scalar
     # swizzle for its Load. WGSL requires a depth texture for this shadow map.
@@ -135,3 +142,21 @@ def shader_interface(module):
     if has_inline:
         slots.add((0, 255))
     return stage, local_size, slots
+
+def material(work, naga, slang, source, defines):
+    """Same pinned translation and interface checks for a specialized stage."""
+    check_tools(naga, slang)
+    native = work / "module.spv"
+    (work / "module").replace(native)
+    out = work / "module.wgsl"
+    if source == "pbr.frag.hlsl":
+        fragment(slang, work / source, ["-I", work], defines, out)
+    else:
+        run([naga, native, out])
+    normalize(out)
+    validate(native, out, work, naga)
+
+
+if __name__ == "__main__":
+    import sys
+    material(Path(sys.argv[1]), *sys.argv[2:5], sys.argv[5:])

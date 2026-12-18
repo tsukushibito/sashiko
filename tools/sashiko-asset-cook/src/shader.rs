@@ -5,7 +5,7 @@ mod package;
 use crate::{Error, store::Scratch};
 use sashiko_renderer::{
     shader_assets::ShaderFormat,
-    shader_plan::{ShaderSettings, resolve},
+    shader_plan::{ShaderSettings, plan},
 };
 use serde::Deserialize;
 use std::{
@@ -17,7 +17,7 @@ use std::{
 };
 
 type ModuleMap = BTreeMap<String, String>;
-const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook)]";
+const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook or material)]";
 
 // An installed tool resolves its own resources before any checkout fallback.
 fn shader_cooker() -> Result<PathBuf, Error> {
@@ -98,6 +98,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let mut materials = Vec::new();
     let mut scenes = Vec::new();
     let mut sdk = None;
+    let mut naga = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
     let mut compiler_flags = Vec::new();
@@ -109,6 +110,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             Some("--material") if specialize => materials.push(value),
             Some("--scene") if specialize => scenes.push(value),
             Some("--sdk") if operation == "material" && sdk.is_none() => sdk = Some(value),
+            Some("--naga") if operation == "material" && naga.is_none() => naga = Some(value),
             Some("--backend") if format.is_none() => {
                 format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
             }
@@ -128,35 +130,30 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         return Err(USAGE.into());
     }
     let format = format.ok_or(USAGE)?;
-    if specialize && ((materials.is_empty() && scenes.is_empty()) || format == ShaderFormat::Wgsl) {
-        return Err(
-            "graph material cook requires --material or --scene and a native backend (vulkan or d3d12)".into(),
-        );
+    if specialize && materials.is_empty() && scenes.is_empty() {
+        return Err("material cook requires --material or --scene".into());
     }
     let settings = read_profiles(&profiles, format)?;
-    let manifest = resolve(format, &settings)?;
+    let plan = plan(format, &settings)?;
+    let manifest = &plan.modules;
     match operation {
-        "material-plan" => material::plan(&manifest, &materials, &scenes)?,
+        "material-plan" => material::plan(&plan, &materials, &scenes)?,
         "material" => material::cook(
-            &manifest,
+            &plan,
             &materials,
             &scenes,
             format,
             output.ok_or(USAGE)?,
             sdk,
+            naga,
         )?,
-        "plan" => println!("{}", serde_json::to_string_pretty(&manifest)?),
-        "package" => package::write(
-            format,
-            &manifest,
-            source.ok_or(USAGE)?,
-            output.ok_or(USAGE)?,
-        )?,
+        "plan" => println!("{}", serde_json::to_string_pretty(manifest)?),
+        "package" => package::write(format, manifest, source.ok_or(USAGE)?, output.ok_or(USAGE)?)?,
         "cook" => {
             let output = output.ok_or(USAGE)?;
             let scratch = Scratch::new(&std::env::temp_dir())?;
             let plan = scratch.0.join("plan.json");
-            fs::write(&plan, serde_json::to_vec(&manifest)?)?;
+            fs::write(&plan, serde_json::to_vec(manifest)?)?;
             let script = shader_cooker()?;
             let python = std::env::var_os("PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
@@ -175,7 +172,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             if !status.success() {
                 return Err(format!("{} exited with {status}", script.display()).into());
             }
-            package::write(format, &manifest, &scratch.0, output)?;
+            package::write(format, manifest, &scratch.0, output)?;
         }
         _ => return Err(USAGE.into()),
     }

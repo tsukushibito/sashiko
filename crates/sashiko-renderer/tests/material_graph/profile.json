@@ -6,16 +6,38 @@
         "d3d12"
       ],
       "settings": {
-        "temporal": { "object_motion": true },
+        "temporal": {
+          "object_motion": true
+        },
         "virtual_shadows": true,
         "virtual_shadow_meshlets": true,
         "geometry": [
           {
-            "techniques": ["forward_plus", "visibility_buffer"],
+            "techniques": [
+              "forward_plus",
+              "visibility_buffer"
+            ],
             "local_lights": true,
             "max_transforms": 16,
             "shadows": true,
             "lightmaps": false
+          }
+        ]
+      }
+    },
+    {
+      "backends": [
+        "webgpu"
+      ],
+      "settings": {
+        "geometry": [
+          {
+            "techniques": [
+              "forward_plus"
+            ],
+            "max_transforms": 16,
+            "local_lights": false,
+            "shadows": true
           }
         ]
       }

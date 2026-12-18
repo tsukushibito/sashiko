@@ -1,10 +1,11 @@
 //! Offline specialization of the typed surface IR, with no user-supplied shader text.
+mod compiler;
 mod emit;
-mod native;
 mod reflect;
-use super::{Error, ModuleMap, ShaderFormat};
+use super::{Error, ShaderFormat};
 use sashiko_material::{AlphaMode, MaterialGraph};
 use sashiko_renderer::material::{MaterialPass, MaterialVariant};
+use sashiko_renderer::shader_plan::ShaderPlan;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -121,7 +122,7 @@ struct Job {
 fn templates(
     files: &[&Path],
     scenes: &[&Path],
-) -> Result<Vec<sashiko_material::MaterialTemplate>, Error> {
+) -> Result<Vec<(String, sashiko_material::MaterialTemplate)>, Error> {
     use sashiko_asset::{ObjectStore, scene::ScenePackage};
     let mut graph_templates = BTreeMap::new();
     for directory in scenes {
@@ -133,11 +134,14 @@ fn templates(
                 continue;
             }
             let bytes = store.load(&part.material)?;
-            for t in bytes.material_lods()?.templates() {
+            for (level, t) in bytes.material_lods()?.templates().enumerate() {
                 if t.standard_surface().is_none() {
-                    graph_templates
-                        .entry(t.shader_key())
-                        .or_insert_with(|| t.clone());
+                    graph_templates.entry(t.shader_key()).or_insert_with(|| {
+                        (
+                            format!("{} {:?} LOD {level}", directory.display(), part.material),
+                            t.clone(),
+                        )
+                    });
                 }
             }
         }
@@ -152,10 +156,10 @@ fn templates(
                 .and_then(|g| g.plan_lods()?.compile())
                 .map_err(|e| format!("{}: {e}", file.display()))?
         };
-        for t in levels.templates() {
+        for (level, t) in levels.templates().enumerate() {
             graph_templates
                 .entry(t.shader_key())
-                .or_insert_with(|| t.clone());
+                .or_insert_with(|| (format!("{} LOD {level}", file.display()), t.clone()));
         }
     }
     Ok(graph_templates.into_values().collect())
@@ -163,12 +167,13 @@ fn templates(
 
 fn jobs(
     catalog: &Catalog,
-    modules: &ModuleMap,
+    modules: &ShaderPlan,
     files: &[&Path],
     scenes: &[&Path],
 ) -> Result<BTreeMap<String, Job>, Error> {
     let mut jobs = BTreeMap::new();
     let entries: Vec<_> = modules
+        .modules
         .keys()
         .filter_map(|name| Some((name, catalog.modules.get(name)?.material_entry()?)))
         .collect();
@@ -179,7 +184,7 @@ fn jobs(
     if templates.is_empty() {
         return Ok(jobs);
     }
-    for t in templates {
+    for (label, t) in templates {
         let transparent = t.coverage().mode == AlphaMode::Blend;
         let mut projections = [None, None];
         for &(name, entry) in &entries {
@@ -191,7 +196,9 @@ fn jobs(
             }
             let receiver = (receivers && entry.lightmap_vertex).then_some(MaterialPass::Receiver);
             for pass in std::iter::once(entry.pass).chain(receiver) {
-                let variant = pass.variant(&t)?;
+                let variant = pass
+                    .variant(&t)
+                    .map_err(|e| format!("material {label}: {e}"))?;
                 let dest = match entry.stage {
                     Stage::Vertex => {
                         let Some(path) = variant.vertex_module(name) else {
@@ -199,7 +206,12 @@ fn jobs(
                         };
                         path
                     }
-                    _ => variant.module(name),
+                    _ => {
+                        modules
+                            .check_material(name, variant)
+                            .map_err(|e| format!("material {label}: {e}"))?;
+                        variant.module(name)
+                    }
                 };
                 if let std::collections::btree_map::Entry::Vacant(slot) = jobs.entry(dest) {
                     let include = if entry.stage == Stage::Vertex {
@@ -231,21 +243,22 @@ fn catalog() -> Result<Catalog, Error> {
     let path = super::shader_cooker()?.with_file_name("standard-programs.json");
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
-pub(super) fn plan(modules: &ModuleMap, files: &[&Path], scenes: &[&Path]) -> Result<(), Error> {
+pub(super) fn plan(modules: &ShaderPlan, files: &[&Path], scenes: &[&Path]) -> Result<(), Error> {
     let jobs = jobs(&catalog()?, modules, files, scenes)?;
     let names: BTreeMap<_, _> = jobs.iter().map(|(name, job)| (name, &job.source)).collect();
     println!("{}", serde_json::to_string_pretty(&names)?);
     Ok(())
 }
 pub(super) fn cook(
-    modules: &ModuleMap,
+    modules: &ShaderPlan,
     files: &[&Path],
     scenes: &[&Path],
     format: ShaderFormat,
     output: &Path,
     sdk: Option<&Path>,
+    naga: Option<&Path>,
 ) -> Result<(), Error> {
     let catalog = catalog()?;
     let jobs = jobs(&catalog, modules, files, scenes)?;
-    native::compile(&catalog, jobs, format, output, sdk)
+    compiler::compile(&catalog, jobs, format, output, sdk, naga)
 }

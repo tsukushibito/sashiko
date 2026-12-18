@@ -70,7 +70,7 @@ fn application_imports_freshly_cooked_shader() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn material_plan_shares_reachable_projections_and_rejects_webgpu() -> Result<(), Box<dyn Error>> {
+fn material_plan_shares_reachable_projections_on_all_backends() -> Result<(), Box<dyn Error>> {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer/tests/material_graph");
     let plan = |api: &str, copies: usize| {
@@ -104,7 +104,57 @@ fn material_plan_shares_reachable_projections_and_rejects_webgpu() -> Result<(),
             .values()
             .any(|m| m == "shadow_transformed_small.vert")
     );
-    assert!(!plan("webgpu", 1)?.status.success());
+    let web = plan("webgpu", 1)?;
+    assert!(
+        web.status.success(),
+        "{}",
+        String::from_utf8_lossy(&web.stderr)
+    );
+    assert_eq!(web.stdout, plan("webgpu", 2)?.stdout);
+    let web_modules: BTreeMap<String, String> = serde_json::from_slice(&web.stdout)?;
+    let review = fs::read_to_string(fixture.join("materials-webgpu.review"))?;
+    assert!(
+        web_modules.keys().map(String::as_str).eq(review
+            .lines()
+            .skip(1)
+            .map(|line| line.split_ascii_whitespace().nth(1).unwrap()))
+    );
+    assert!(web_modules.len() < modules.len());
     assert!(!plan("vulkan", 0)?.status.success());
+    Ok(())
+}
+
+#[test]
+fn webgpu_plan_reports_the_material_and_whole_fragment_budget() -> Result<(), Box<dyn Error>> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/sashiko-renderer/tests/material_graph");
+    let profile = std::env::temp_dir().join(format!(
+        "material-budget-{:016x}.json",
+        getrandom::u64().map_err(std::io::Error::other)?
+    ));
+    fs::write(
+        &profile,
+        r#"{"targets":[{"backends":["webgpu"],"settings":{"geometry":[{"techniques":["forward_plus"],"local_lights":true}]}}]}"#,
+    )?;
+    let result = tool()
+        .args(["material-plan", "--backend", "webgpu", "--profile"])
+        .arg(&profile)
+        .arg("--material")
+        .arg(fixture.join("paint.material.json"))
+        .output()?;
+    fs::remove_file(profile)?;
+    assert!(!result.status.success());
+    let message = String::from_utf8_lossy(&result.stderr);
+    for part in [
+        "paint.material.json LOD 0",
+        "material 6",
+        "lighting/lightmaps/fog 4",
+        "shadows and lookup tables 5",
+        "light tiles 2",
+        "total 17, limit 16",
+        "5 or fewer",
+    ] {
+        assert!(message.contains(part), "{message}");
+    }
     Ok(())
 }

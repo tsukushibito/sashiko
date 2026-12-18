@@ -27,15 +27,54 @@ fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+struct Browser {
+    conversion: PathBuf,
+    slang: PathBuf,
+    naga: PathBuf,
+}
+
+impl Browser {
+    /// Translate the validated module, or its exact HLSL input for stages
+    /// requiring Slang. The converter checks the WGSL ABI against SPIR-V.
+    fn translate(
+        &self,
+        work: &Path,
+        job: &Job,
+        source: &Path,
+        defines: &[&str],
+    ) -> Result<Vec<u8>, Error> {
+        let python = std::env::var_os("PYTHON").unwrap_or_else(|| "python".into());
+        let status = Command::new(python)
+            .arg("-B")
+            .arg(&self.conversion)
+            .arg(work)
+            .arg(&self.naga)
+            .arg(&self.slang)
+            .arg(source)
+            .args(defines)
+            .status()?;
+        if !status.success() {
+            return Err(format!("WGSL translation failed for {}", job.source).into());
+        }
+        Ok(fs::read(work.join("module.wgsl"))?)
+    }
+}
+
 struct Compiler {
     dxc: PathBuf,
     validator: PathBuf,
     cross: PathBuf,
     args: Vec<String>,
+    browser: Option<Browser>,
     projection: Option<std::sync::Arc<str>>,
 }
 impl Compiler {
-    fn new(catalog: &Catalog, sdk: Option<&Path>, work: &Path) -> Result<Self, Error> {
+    fn new(
+        catalog: &Catalog,
+        sdk: Option<&Path>,
+        work: &Path,
+        browser: Option<&Path>,
+    ) -> Result<Self, Error> {
         let cooker = super::super::shader_cooker()?;
         let renderer = cooker
             .ancestors()
@@ -99,6 +138,11 @@ impl Compiler {
             validator: sdk.join("spirv-val.exe"),
             cross: sdk.join("spirv-cross.exe"),
             args: lock.dxc_arguments,
+            browser: browser.map(|naga| Browser {
+                conversion: cooker.with_file_name("wgsl.py"),
+                slang: sdk.join("slangc.exe"),
+                naga: naga.to_owned(),
+            }),
             projection: None,
         })
     }
@@ -127,28 +171,28 @@ impl Compiler {
             .args(&self.args)
             .arg("-T")
             .arg(recipe.profile.as_deref().unwrap_or(stage));
-        for d in &recipe.defines {
+        let mut defines: Vec<&str> = recipe.defines.iter().map(String::as_str).collect();
+        let variant = job.variant;
+        for (cond, name) in [
+            (variant.layout.uv1, "SASHIKO_UV1=1"),
+            (!variant.layout.uv0, "SASHIKO_NO_UV0=1"),
+            (variant.layout.omit_tangent, "SASHIKO_NO_TANGENT=1"),
+            (variant.pass == MaterialPass::Receiver, "SASHIKO_RECEIVER=1"),
+            (
+                variant.pass == MaterialPass::Motion,
+                "SASHIKO_MOTION_COVERAGE=1",
+            ),
+            (variant.omit_parity, "SASHIKO_NO_PARITY=1"),
+        ] {
+            if cond {
+                defines.push(name);
+            }
+        }
+        for d in &defines {
             cmd.arg("-D").arg(d);
         }
-        if job.variant.layout.uv1 {
-            cmd.args(["-D", "SASHIKO_UV1=1"]);
-        }
-        if !job.variant.layout.uv0 {
-            cmd.args(["-D", "SASHIKO_NO_UV0=1"]);
-        }
-        if job.variant.layout.omit_tangent {
-            cmd.args(["-D", "SASHIKO_NO_TANGENT=1"]);
-        }
-        if job.variant.pass == MaterialPass::Receiver {
-            cmd.args(["-D", "SASHIKO_RECEIVER=1"]);
-        }
-        if job.variant.pass == MaterialPass::Motion {
-            cmd.args(["-D", "SASHIKO_MOTION_COVERAGE=1"]);
-        }
-        if job.variant.omit_parity {
-            cmd.args(["-D", "SASHIKO_NO_PARITY=1"]);
-        }
-        cmd.arg(Path::new(&recipe.source).file_name().unwrap());
+        let source = Path::new(&recipe.source).file_name().unwrap();
+        cmd.arg(source);
         if format == ShaderFormat::SpirV {
             cmd.args(&group.spirv_arguments);
         }
@@ -182,6 +226,9 @@ impl Compiler {
             reflect::check(job.variant.layout, format, &reflection.stdout)
                 .map_err(|e| format!("{} material interface: {e}", job.source))?;
         }
+        if let Some(web) = &self.browser {
+            return web.translate(work, job, Path::new(source), &defines);
+        }
         Ok(fs::read(work.join("module"))?)
     }
 }
@@ -192,14 +239,23 @@ pub(super) fn compile(
     format: ShaderFormat,
     output: &Path,
     sdk: Option<&Path>,
+    naga: Option<&Path>,
 ) -> Result<(), Error> {
     let backend = format.asset_directory();
     let scratch = Scratch::new(output)?;
-    let mut compiler = Compiler::new(catalog, sdk, &scratch.0)?;
+    let browser = (format == ShaderFormat::Wgsl).then(|| naga.unwrap_or_else(|| Path::new("naga")));
+    let native = if browser.is_some() {
+        ShaderFormat::SpirV
+    } else {
+        format
+    };
+    let mut compiler = Compiler::new(catalog, sdk, &scratch.0, browser)?;
     let mut approvals = String::from("SASHIKO_MATERIAL_SHADERS_1\n");
     let mut stages = Vec::new();
     for (name, job) in jobs {
-        let bytes = compiler.run(catalog, &job, format, &scratch.0)?;
+        let bytes = compiler
+            .run(catalog, &job, native, &scratch.0)
+            .map_err(|e| format!("{name}: {e}"))?;
         writeln!(approvals, "{backend} {name} {}", digest(&bytes))?;
         stages.push((name, bytes));
     }

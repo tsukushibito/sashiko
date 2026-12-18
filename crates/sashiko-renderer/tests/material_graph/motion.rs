@@ -3,8 +3,10 @@ use super::*;
 use sashiko_renderer::{
     Renderer,
     material::PbrMaterial,
+    mesh::{MeshCapacity, MeshData, Meshes},
     passes::{output::SdrOutput, temporal},
     scene::MotionId,
+    view::{CameraView, ViewId},
 };
 
 pub(super) fn run(backend: RuntimeConfig) -> PipelineResult<()> {

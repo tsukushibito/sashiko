@@ -2568,6 +2568,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "tracy-client",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
  "web-time",
  "winit",
 ]

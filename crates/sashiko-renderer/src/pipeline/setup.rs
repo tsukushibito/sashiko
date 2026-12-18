@@ -757,6 +757,32 @@ impl<'a> PreparedSetup<'a> {
     pub fn build(self, backend: RuntimeConfig) -> PipelineResult<SceneRenderer> {
         self.begin_build(backend)?.wait()
     }
+    /// Build on a browser-owned device, yielding to the event loop for each
+    /// startup transfer. Keep the canvas alive while drawing to it.
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32", target_os = "unknown"))]
+    pub async fn build_webgpu(
+        self,
+        target: &sashiko_renderer_core::webgpu::CanvasTarget,
+        config: sashiko_renderer_core::runtime::WebGpuConfig,
+    ) -> PipelineResult<SceneRenderer> {
+        let mut backend = RuntimeConfig::WebGpu(config);
+        self.fit_backend(&mut backend)?;
+        let config = match backend {
+            RuntimeConfig::WebGpu(config) => config,
+            #[cfg(feature = "vulkan")]
+            RuntimeConfig::Vulkan(_) => unreachable!(),
+        };
+        let runtime = Runtime::from_webgpu_device(
+            target.device(),
+            target.queue(),
+            config,
+            self.owned_runtime_limits()?,
+            self.preparation.working_set(),
+        )
+        .await?;
+        self.begin_with_runtime(runtime)?.wait_webgpu().await
+    }
+
     /// The host first includes this preparation in its complete working set.
     /// Accepts either owned Runtime or an exclusive borrow. Never replaces the host working set.
     pub fn begin_with_runtime<R: BorrowMut<Runtime>>(

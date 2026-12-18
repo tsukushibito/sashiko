@@ -62,15 +62,11 @@ impl PbrShaderAssets {
         approved: ReviewedMaterials<'_>,
         templates: &[MaterialTemplate],
     ) -> Result<Self, GraphError> {
-        let library = self.library.as_ref().ok_or_else(|| {
-            GraphError::invalid_input("material shaders require a native shader source")
-        })?;
+        let library = self
+            .library
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("material shaders require a shader source"))?;
         let format = library.stages.format();
-        if format == ShaderFormat::Wgsl {
-            return Err(GraphError::invalid_input(
-                "WebGPU does not support generated native material stages",
-            ));
-        }
         let mut lines = approved.0.lines();
         if lines.next() != Some("SASHIKO_MATERIAL_SHADERS_1") {
             return Err(invalid());
@@ -229,6 +225,9 @@ impl PbrShaderAssets {
             data
         };
         let module = Self::fragment_name(stages.fragment, extra, fog);
+        if format == ShaderFormat::Wgsl {
+            layout.check_webgpu(&module, template.bindings, fog)?;
+        }
         let fragment = reviewed(&variant.module(&module))?;
         let shaders = crate::shader_assets::raster_binaries(
             format,
@@ -343,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_target_and_corrupt_or_absent_modules_fail_closed() {
+    fn corrupt_or_absent_modules_fail_closed() {
         let t = sashiko_material::MaterialGraph::from(sashiko_material::Material::metal())
             .compile()
             .unwrap();
@@ -352,7 +351,10 @@ mod tests {
         let empty = ReviewedMaterials("SASHIKO_MATERIAL_SHADERS_1\n");
         assert!(
             PbrShaderAssets::new(ShaderFormat::Wgsl, no_read)
-                .with_materials(empty, templates)
+                .with_materials(
+                    ReviewedMaterials("SASHIKO_MATERIAL_SHADERS_1\nvulkan materials/a bad"),
+                    templates
+                )
                 .is_err()
         );
         let assets = || PbrShaderAssets::new(ShaderFormat::SpirV, |_| Ok(vec![]));

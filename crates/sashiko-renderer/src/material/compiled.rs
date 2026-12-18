@@ -38,7 +38,7 @@ impl ArgumentLayout {
         };
         if maps > MAX_MATERIAL_MAPS {
             return Err(GraphError::invalid_input(format!(
-                "surface needs {maps} unique samples, native layout supports {MAX_MATERIAL_MAPS}"
+                "surface needs {maps} unique samples, material layout supports {MAX_MATERIAL_MAPS}"
             )));
         }
         let bytes = 16 * (1 + floats.div_ceil(4));
@@ -60,6 +60,58 @@ impl ArgumentLayout {
             omit_tangent: projection == MaterialProjection::Receiver
                 || projection == MaterialProjection::Surface && template.normal_uv_set().is_none(),
         })
+    }
+
+    /// Check the entire fragment interface before compiling or registering the
+    /// stage. A driver may strip unused bindings, but its layout still counts.
+    pub(crate) fn check_webgpu(
+        self,
+        module: &str,
+        base: &[BindingLayout],
+        fog: bool,
+    ) -> Result<(), GraphError> {
+        use BindingType::*;
+        let mut textures = [0usize; 4];
+        let mut samplers = 0;
+        let mut uniforms = usize::from(fog);
+        let mut storage = 0;
+        for binding in base {
+            if !binding.stages.contains(ShaderStages::FRAGMENT)
+                || binding.group == 1
+                || (self.projection == MaterialProjection::Receiver && binding.group >= 2)
+            {
+                continue;
+            }
+            match binding.kind.descriptor_class() {
+                SampledImage => textures[binding.group as usize] += 1,
+                Sampler => samplers += 1,
+                Uniform => uniforms += 1,
+                StorageRead | StorageWrite | StorageReadWrite => storage += 1,
+                _ => {}
+            }
+        }
+        textures[1] = self.maps;
+        textures[2] += usize::from(fog);
+        let total = textures.iter().sum::<usize>();
+        if total > 16 {
+            return Err(GraphError::invalid_input(format!(
+                "{module}: WebGPU sampled textures: material {}, lighting/lightmaps/fog {}, shadows and lookup tables {}, light tiles {}; total {total}, limit 16. Reduce the material to {} or fewer sampled textures.",
+                self.maps,
+                textures[2],
+                textures[3],
+                textures[0],
+                16usize.saturating_sub(total - self.maps)
+            )));
+        }
+        if samplers + self.maps > 16 || uniforms > 12 || storage > 8 {
+            return Err(GraphError::invalid_input(format!(
+                "{module}: WebGPU fragment bindings: samplers {} (material {}, scene {}, limit 16), uniform buffers {uniforms}/12, storage buffers {storage}/8",
+                samplers + self.maps,
+                self.maps,
+                samplers
+            )));
+        }
+        Ok(())
     }
 
     pub const fn sampler_slot(index: usize) -> u32 {

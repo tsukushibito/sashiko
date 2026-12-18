@@ -103,15 +103,30 @@ impl PbrShaderAssets {
     /// can share a base fragment, so choose variants before deduplication.
     pub fn raster_modules(&self, plan: &Preparation) -> BTreeSet<String> {
         let mut modules = BTreeSet::new();
+        self.visit_raster_modules(plan, |vertex, fragment, _, _| {
+            modules.insert(vertex.to_owned());
+            modules.insert(fragment);
+        });
+        modules
+    }
+
+    pub(crate) fn visit_raster_modules(
+        &self,
+        plan: &Preparation,
+        mut visit: impl FnMut(&str, String, &[sashiko_renderer_core::program::BindingLayout], bool),
+    ) {
         for request in plan.working_set().raster {
             let template = request.program.descriptor();
             if let Some(assets) = template.shaders.raster_assets() {
                 let (extra, fog) = self.variant(&template, Self::surface_fragment(assets.fragment));
-                modules.insert(assets.vertex.to_owned());
-                modules.insert(Self::fragment_name(assets.fragment, extra, fog));
+                visit(
+                    assets.vertex,
+                    Self::fragment_name(assets.fragment, extra, fog),
+                    template.bindings,
+                    fog,
+                );
             }
         }
-        modules
     }
 
     // Only standard descriptors enter through a logical stage name. Generated

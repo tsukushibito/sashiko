@@ -154,9 +154,10 @@ impl Programs {
                     "SASHIKO_MATERIALS_D3D12_SHA256",
                     option_env!("SASHIKO_MATERIALS_D3D12_SHA256"),
                 ),
-                ShaderFormat::Wgsl => {
-                    return Err("generated scene materials require a native backend".into());
-                }
+                ShaderFormat::Wgsl => (
+                    "SASHIKO_MATERIALS_WEBGPU_SHA256",
+                    option_env!("SASHIKO_MATERIALS_WEBGPU_SHA256"),
+                ),
             };
             let pin = pin.ok_or_else(|| {
                 format!("review the generated shader inventory and build scene-viewer with {key}")

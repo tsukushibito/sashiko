@@ -1,5 +1,5 @@
 {
-  "input_sha256": "375747727c36c369c91318fd8b40bfcc429572e61a8ed80136f348e5bcebfdc2",
+  "input_sha256": "0c68ab2ff940ceb62f7133095fd751d7b432bbfa7203a17e110605e7889eff04",
   "wgsl_sha256": "b339ce462048eccf737b57334efdd8623b546bb047c40dd1634cceb05fffd48d",
   "standard_modules": {
     "ao_compact_half_pbr_indirect_shadow.frag": "a0e4f0e8e3470e01c753a31c495770b4f75517bc8b9db06fcc9fff920e83627c",

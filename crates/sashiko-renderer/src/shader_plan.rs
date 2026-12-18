@@ -1,4 +1,5 @@
 //! Offline resolution of application-selected standard shader variants.
+use crate::core::program::BindingLayout;
 use crate::{
     canvas::CanvasFragment,
     core::graph::{GraphError, SampleCount},
@@ -105,7 +106,13 @@ impl GeometrySettings {
                 },
                 limits,
             )?;
-            modules.add(variants.raster_modules(pipeline.preparation()));
+            variants.visit_raster_modules(
+                pipeline.preparation(),
+                |vertex, fragment, bindings, fog| {
+                    modules.add([vertex]);
+                    modules.fragment(fragment, bindings, fog);
+                },
+            );
         }
         Ok(())
     }
@@ -193,11 +200,20 @@ pub struct ShaderSettings {
 }
 
 #[derive(Default)]
-struct Modules(BTreeSet<String>);
+struct Modules {
+    names: BTreeSet<String>,
+    fragments: BTreeMap<String, (Vec<BindingLayout>, bool)>,
+}
 
 impl Modules {
     fn add(&mut self, names: impl IntoIterator<Item = impl Into<String>>) {
-        self.0.extend(names.into_iter().map(Into::into));
+        self.names.extend(names.into_iter().map(Into::into));
+    }
+    fn fragment(&mut self, name: String, bindings: &[BindingLayout], fog: bool) {
+        self.fragments
+            .entry(name.clone())
+            .or_insert_with(|| (bindings.to_vec(), fog));
+        self.names.insert(name);
     }
 }
 
@@ -241,7 +257,8 @@ impl ShaderSettings {
         }
         for pass in &self.forward_passes {
             let (vertex, fragment) = pass.modules();
-            modules.add([vertex, fragment]);
+            modules.add([vertex]);
+            modules.fragment(fragment.to_owned(), pass.metadata().bindings(), false);
         }
         if self.virtual_shadows {
             modules.add(VirtualShadowPrograms::modules(
@@ -341,17 +358,53 @@ pub fn resolve<'a>(
     format: ShaderFormat,
     settings: impl IntoIterator<Item = &'a ShaderSettings>,
 ) -> Result<BTreeMap<String, String>, GraphError> {
+    Ok(plan(format, settings)?.modules)
+}
+
+/// Reachable modules and the actual raster layouts used by this profile.
+pub struct ShaderPlan {
+    pub modules: BTreeMap<String, String>,
+    format: ShaderFormat,
+    fragments: BTreeMap<String, (Vec<BindingLayout>, bool)>,
+}
+
+impl ShaderPlan {
+    pub fn check_material(
+        &self,
+        name: &str,
+        variant: crate::material::MaterialVariant,
+    ) -> Result<(), GraphError> {
+        if self.format == ShaderFormat::Wgsl {
+            // Coverage-only motion and shadow stages have no scene textures.
+            let (bindings, fog) = self
+                .fragments
+                .get(name)
+                .map(|(b, f)| (b.as_slice(), *f))
+                .unwrap_or_default();
+            variant.layout.check_webgpu(name, bindings, fog)?;
+        }
+        Ok(())
+    }
+}
+
+pub fn plan<'a>(
+    format: ShaderFormat,
+    settings: impl IntoIterator<Item = &'a ShaderSettings>,
+) -> Result<ShaderPlan, GraphError> {
     let mut modules = Modules::default();
     for settings in settings {
         settings.collect(format, &mut modules)?;
     }
-    let Modules(modules) = modules;
+    let Modules {
+        names: modules,
+        fragments,
+    } = modules;
     if modules.is_empty() {
         return Err(GraphError::invalid_input(
             "shader profile selected no modules",
         ));
     }
-    modules
+    let modules = modules
         .into_iter()
         .map(|name| {
             if reviewed_digest(format, &name).is_none() {
@@ -363,7 +416,12 @@ pub fn resolve<'a>(
             let path = format!("{name}.{}", format.extension());
             Ok((name, path))
         })
-        .collect()
+        .collect::<Result<_, GraphError>>()?;
+    Ok(ShaderPlan {
+        modules,
+        fragments,
+        format,
+    })
 }
 
 #[cfg(test)]
