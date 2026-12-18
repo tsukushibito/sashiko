@@ -203,7 +203,7 @@ Forward+ の線形 HDR の最大差は両 API とも 0 だった。
 塗膜、摩耗、奥の無地の面を確認した。Vulkan と D3D12 の各 54 モジュールについて、
 予定した名前、リフレクションと SHA-256 を照合した。塗装面の被覆判定は画像 1 組と
 b1 の先頭 48 B、色は 6 組と 176 B を参照する。
-[標準ビューアーの材質見本](../../examples/renderer-scenes/docs/viewer.md#material-inventory)は
+[標準ビューアーの材質見本](../../verification/scenes/renderer/docs/viewer.md#material-inventory)は
 `cargo sashiko` の `materials` ターゲットで各 API 48 モジュールをクックし、
 `shader material-plan` の選択、全バイナリのハッシュ、両 API の LOD 判定の一致を確認した。
 
@@ -256,7 +256,7 @@ EON の補正表を共通化した後、`python -B verification/references/diffu
 [拡張材質のテスト](../../tools/sashiko-asset-cook/tests/materials.rs)の `inputs` と同じ
 glTF を作成し、`SASHIKO_TEXTURE_ENCODER=cpu` と
 [レシピ](../../tools/sashiko-asset-cook/tests/materials/recipe.json)でクックした。
-[標準ビューアー](../../examples/renderer-scenes/docs/viewer.md#material-inventory)に
+[標準ビューアー](../../verification/scenes/renderer/docs/viewer.md#material-inventory)に
 [プロファイル](../../tools/sashiko-asset-cook/tests/materials/profile.json)と審査済み一覧を設定し、
 `scene-viewer --api <api> <scene> front --capture-1080p <png>` で撮影した。
 1920×1080 の RGB は同一 API の厳格と製品で全画素一致。Vulkan と D3D12 の差は
@@ -349,7 +349,7 @@ Vulkan、D3D12 ごとに上の塗装・背景用の 2 材質を 54 モジュー�
 
 ## 材質 LOD の画質、描画負荷とメモリ
 
-`sashiko-xs7n.6`。[比較手順](../../examples/renderer-scenes/docs/viewer.md#material-lod-gallery)で
+`sashiko-xs7n.6`。[比較手順](../../verification/scenes/renderer/docs/viewer.md#material-lod-gallery)で
 6 材質と台座をクックし、[採否の条件](../design/materials.md#material-lod)と
 [実機試験](../../verification/benchmarks/renderer/material_lod.py)を照合した。
 RTX 3060、1920×1080、Vulkan と D3D12、各 4 方式、各 3 視点の計 24 ケース。
@@ -560,13 +560,13 @@ native 資源生成・破棄は 0 件。全 Bistro 素材を使った速度比�
 ## FaceWorks の肌と眼球
 
 `sashiko-h0nu.7.1` から `sashiko-h0nu.7.7`。Windows x64、GeForce RTX 3060、1920×1080、1×、固定露出。
-[取得・撮影と再計測](../../examples/renderer-scenes/docs/faceworks.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/character.rs)
+[取得・撮影と再計測](../../verification/scenes/renderer/docs/faceworks.md#character-rendering-lab)・[材質の設計と適用範囲](../design/asset-pipeline.md#character-materials)・[実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/character.rs)
 
 ### 同じ照明と構図での比較
 
 NVIDIA FaceWorks `1624b67e` の D3D11 サンプルをローカルで撮影用に変更した。散乱と深部散乱を有効にし、メートルとセンチメートルを変換してカメラ、太陽、一定の環境光と表示変換をそろえた。参照版を再ビルドして撮り直した HDR、PNG 各48枚と条件表の SHA-256 はすべて一致した。モデルや画像は個別に取得・生成する。
 
-Digital Ira 28 枚、Lee Perry-Smith 20 枚。正面、斜め、横顔、耳と会話距離、Ira では眼球の正面と斜めも使い、各構図で主光、側光、逆光、環境光のみを比較した。下表は Sashiko の Vulkan Forward と D3D11 の差。前景はどちらか一方でも背景の灰色から外れた画素。各画像の誤差を線形 RGB と輝度 Y で求め、SSIM は共通の表示変換後の輝度から求めた。いずれも画像ごとの値の単純平均。[集計コードと部位ごとの評価範囲](../../examples/renderer-scenes/pipeline/faceworks/evaluate.py)
+Digital Ira 28 枚、Lee Perry-Smith 20 枚。正面、斜め、横顔、耳と会話距離、Ira では眼球の正面と斜めも使い、各構図で主光、側光、逆光、環境光のみを比較した。下表は Sashiko の Vulkan Forward と D3D11 の差。前景はどちらか一方でも背景の灰色から外れた画素。各画像の誤差を線形 RGB と輝度 Y で求め、SSIM は共通の表示変換後の輝度から求めた。いずれも画像ごとの値の単純平均。[集計コードと部位ごとの評価範囲](../../verification/scenes/renderer/pipeline/faceworks/evaluate.py)
 
 | 方式 | 全画面 RGB MAE | 全画面 SSIM | 前景 RGB MAE | 前景 RGB RMSE | 前景 Y MAE | 前景 SSIM |
 |---|---:|---:|---:|---:|---:|---:|
@@ -581,7 +581,7 @@ Digital Ira 28 枚、Lee Perry-Smith 20 枚。正面、斜め、横顔、耳と�
 
 ### 描画方式と実機検証
 
-Vulkan と D3D12 の各 Forward、Forward+、Deferred を実行した。Deferred の人物部分は深度を共有して前方描画する。各 API 用に 23 モジュールを選んだ[配布用プロファイル](../../examples/renderer-scenes/shader-profiles/character-rendering-lab.json)で、拡張の全 48 条件は同じ API 内の 3 方式で一致。Vulkan Forward を基準にした D3D12 の平均 RGB MAE は 0.000000475。逆光で差が大きく、最大の画像別 MAE は 0.000001810、単一チャンネルの最大差は 0.13672。全 99,532,800 画素中、いずれかのチャンネルで 0.01 を超えたのは 53 画素だった。
+Vulkan と D3D12 の各 Forward、Forward+、Deferred を実行した。Deferred の人物部分は深度を共有して前方描画する。各 API 用に 23 モジュールを選んだ[配布用プロファイル](../../verification/scenes/renderer/shader-profiles/character-rendering-lab.json)で、拡張の全 48 条件は同じ API 内の 3 方式で一致。Vulkan Forward を基準にした D3D12 の平均 RGB MAE は 0.000000475。逆光で差が大きく、最大の画像別 MAE は 0.000001810、単一チャンネルの最大差は 0.13672。全 99,532,800 画素中、いずれかのチャンネルで 0.01 を超えたのは 53 画素だった。
 
 点光源を加えた正面の 6 構成では、開発時検証の有効・無効で HDR が一致した。Vulkan のコア・同期検証と D3D12 のデバッグレイヤー・GPU ベース検証で終了時も含め警告・エラーは 0 件。影なし・まつ毛マスクの斜め眼球接写でも 6 構成を撮影できた。合成シーンでは、左右反転した目の描画、瞳孔の変化、局所光、肌・目と前後の半透明の色と深度を両検証構成で確認した。標準 PBR と独自材質の混在、常駐材質の更新も検証無効のリリースで再確認した。
 
@@ -591,7 +591,7 @@ CI は合成データの変換・比較と撮影ツールの CPU テストを実
 
 ### 処理時間と定常フレームのメモリ
 
-以下の表は `64ea7850` の[計測コード](../../examples/renderer-scenes/src/bin/character-rendering-lab/benchmark.rs)と[集計](../../examples/renderer-scenes/pipeline/faceworks/performance.py)を使用。リリース、開発時検証なし、`memory-profiling` あり。フレームを最大 2 個並行して実行した。ドライバーの報告値は Vulkan `2559967232`、D3D12 `9007199255790656`。カスケード影、一定の環境光と動く太陽を使い、カメラ・視線・瞳孔も動かした。局所光なし。Forward+ のタイル内の光源数が増えた場合の負荷は測っていない。同じ GPU 上でアセット変換が並行していた再計測はこの表に含めていない。
+以下の表は `64ea7850` の[計測コード](../../verification/scenes/renderer/src/bin/character-rendering-lab/benchmark.rs)と[集計](../../verification/scenes/renderer/pipeline/faceworks/performance.py)を使用。リリース、開発時検証なし、`memory-profiling` あり。フレームを最大 2 個並行して実行した。ドライバーの報告値は Vulkan `2559967232`、D3D12 `9007199255790656`。カスケード影、一定の環境光と動く太陽を使い、カメラ・視線・瞳孔も動かした。局所光なし。Forward+ のタイル内の光源数が増えた場合の負荷は測っていない。同じ GPU 上でアセット変換が並行していた再計測はこの表に含めていない。
 
 API と描画方式の組ごとに 15 条件を 3 周し、各回 120 フレームの慣らしの後に 600 フレームを測定した。各行の値は各条件 1,800 フレームをまとめた分位点で、単位は ms。GPU はタイムスタンプで測定した。接写は顔全体が画面に収まる距離で、眼球単体の拡大ではない。会話距離と 3 人の列は拡張の中央値。
 
@@ -753,7 +753,7 @@ Namaqualand の視点 A（1920×1080）では自動露出が +2.4297 EV、線形
 
 Vulkan と D3D12 の実機テストは一様な発光面を使い、18% グレー、明暗両方向の速度、固定と解除、補正、カメラカット、暗転の履歴保持、上下限、HUD の色を確認した。Chrome WebGPU（NVIDIA Ampere）では同じ WGSL の測光・順応・表示パスを実行した。7 色×7 段の HDR 入力に対する AgX の出力を Blender 4.5 設定の OpenColorIO 2.4.2 と照合し、8-bit sRGB の最大誤差は 0.086 階調だった。
 
-30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[歩行経路から露出レポートを生成する手順](../../examples/renderer-scenes/docs/namaqualand.md#display-route)
+30 秒の歩行を 30 fps で記録した。900 時刻の自動露出は Vulkan Forward で −1.17〜+2.89 EV、同じ時刻の D3D12 との差は最大 0.008 EV。岩の前で空を見上げ、足元へ戻す別経路では、1 フレームの変化は −0.1001〜+0.0334 EV の範囲内だった。画面端の小さな発光体を 18% グレーに重ねるテストでも露出を保持し、+1 EV を指定した中央画素は予測どおり sRGB 153（±1）になった。[歩行経路から露出レポートを生成する手順](../../verification/scenes/renderer/docs/namaqualand.md#display-route)
 
 RTX 3060（610.88）で、Neutral と撮影経路を共通にして測光の有無だけを切り替えた。表は歩行経路の 90 姿勢（3 Hz）、先頭 5 サンプルを除いた Graph 全体の GPU 時間（中央値 / p95、ms）。両条件とも画面コピーを含み、露出値の読み戻しは無効。各条件 1 周のため、中央値の小差には周回間のばらつきが含まれる。
 

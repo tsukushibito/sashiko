@@ -313,7 +313,7 @@ cargo xtask test --release -p echoes-of-the-valley --features desktop,memory-pro
 
 色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../vfx.json)に保存してください。定義を変更した場合は `cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../pipeline/prepare.py)が手続き的に生成します。
 
-[検証シーン](../../renderer-scenes/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
+[検証シーン](../../../verification/scenes/renderer/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
 
 ```powershell
 cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene,d3d12,memory-profiling --bin vfx -- --particles 10000 --shot "$run/vfx.png"

@@ -14,11 +14,11 @@ from build import (BuildError, RELEASE_DEFAULTS, check_artifact, check_configura
 class BuildTests(unittest.TestCase):
     def test_renderer_bistro_embedded_inputs_are_bound_to_the_build_source(self):
         snapshot = source_snapshot("renderer-scenes")
-        for name in ("examples/renderer-scenes/Cargo.toml",
-                     "examples/renderer-scenes/src/bin/scene-viewer.rs",
+        for name in ("verification/scenes/renderer/Cargo.toml",
+                     "verification/scenes/renderer/src/bin/scene-viewer.rs",
                      "verification/fixtures/example-support/Cargo.toml",
-                     "examples/renderer-scenes/assets/bistro/conditions.json",
-                     "examples/renderer-scenes/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
+                     "verification/scenes/renderer/assets/bistro/conditions.json",
+                     "verification/scenes/renderer/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
                      "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
                      "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",

@@ -34,11 +34,11 @@ CONDITIONAL = re.compile(rb"\b(?:target_\w+|unix|windows|wasm32)\b|"
 def is_prose(p):
     """These paths are documentation only, never Cargo inputs or fixtures."""
     return (p.as_posix() in {"AGENTS.md", "README.md", "docs/README.md",
-                             ".beads/README.md", ".beads/PRIME.md",
-                             "examples/physics-lab/README.md", "examples/animation-lab/README.md"}
+                             ".beads/README.md", ".beads/PRIME.md", "verification/README.md",
+                             "verification/scenes/physics/README.md", "verification/scenes/animation/README.md"}
             or (p.suffix == ".md" and p.parts[:-1] in {
                 ("examples", "echoes-of-the-valley", "docs"),
-                ("examples", "renderer-scenes", "docs"),
+                ("verification", "scenes", "renderer", "docs"),
             })
             or (p.suffix == ".md" and p.parts[:-1] == ("docs", "verification"))
             or (len(p.parts) == 4 and p.parts[:2] == (".agents", "skills") and p.name == "SKILL.md")
@@ -60,10 +60,13 @@ def impact(path):
         for root in (core + api, core + "backends/" + api):
             if path == root + ".rs" or path.startswith(root + "/"):
                 return {"rust", api}
-    if path.startswith(("examples/renderer-scenes/pipeline/bistro/", "examples/renderer-scenes/pipeline/bistro-validator/")):
+    if path.startswith(("verification/scenes/renderer/pipeline/bistro/", "verification/scenes/renderer/pipeline/bistro-validator/")):
         return {"asset"}
-    if path.startswith("examples/renderer-scenes/"):
+    if path.startswith("verification/scenes/renderer/"):
         return {"rust", "asset", "vulkan", "d3d12", "presentation"}
+    if path.startswith("verification/scenes/frame/"):
+        # Recipe/timeline tests on CPU, native QA host with the cooked shaders.
+        return {"rust", "cpu", "asset"}
     if path.startswith(("xtask/shaders/", "crates/sashiko-renderer/shaders/",
                         "crates/sashiko-lighting/shaders/")):
         return {"rust", "asset", "vulkan", "d3d12", "presentation", "webgpu"}
@@ -83,7 +86,7 @@ def impact(path):
         return {"rust", "vulkan", "d3d12"}
     if path.startswith(("crates/sashiko-physics/examples/", "crates/sashiko-physics/fixtures/")):
         return {"rust", "webgpu", "workers"}
-    if path.startswith(("examples/jobs-web/", "crates/sashiko-animation/")):
+    if path.startswith(("verification/hosts/jobs-web/", "crates/sashiko-animation/")):
         return {"rust", "workers", "cpu"}
     if path.startswith(("examples/echoes-of-the-valley/inspect/", "tools/sashiko-editor/", "verification/hosts/",
                         "crates/sashiko-inspect/")):

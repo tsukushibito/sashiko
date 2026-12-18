@@ -136,7 +136,7 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 
 ### Sponza の2視点・移動・消灯を再現する
 
-[標準シーンと同じ Khronos リビジョン](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[点灯と移動の応答](../verification/adgi.md#regional-history-renderer)
+[標準シーンと同じ Khronos リビジョン](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[点灯と移動の応答](../verification/adgi.md#regional-history-renderer)
 
 リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
 

@@ -1,0 +1,30 @@
+[package]
+name = "sashiko-audio-demo"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[features]
+native = ["sashiko-audio/output","sashiko-audio/metrics"]
+inspect = ["native", "dep:sashiko-inspect"]
+
+[dependencies]
+sashiko-audio = { path = "../../../crates/sashiko-audio", version = "0.1.0" }
+sashiko-math = { path = "../../../crates/sashiko-math", version = "0.1.0" }
+serde_json = "1"
+sashiko-inspect = { path = "../../../crates/sashiko-inspect", version = "0.1.0", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+
+[[bin]]
+name = "audio-demo"
+path = "src/main.rs"
+required-features = ["native"]
+
+[lints]
+workspace = true

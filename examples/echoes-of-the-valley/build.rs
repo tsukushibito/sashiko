@@ -3,7 +3,7 @@
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    let path = "../characters/valley.json";
+    let path = "characters/valley.json";
     println!("cargo:rerun-if-changed={path}");
     let set: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -28,7 +28,7 @@ fn main() {
             if kind == "smesh" {
                 source.push_str("#[cfg(any(test, all(windows, feature = \"desktop\")))]\n");
             }
-            writeln!(source, r#""{key}" => Ok(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../characters/{key}"))),"#).unwrap();
+            writeln!(source, r#""{key}" => Ok(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/characters/{key}"))),"#).unwrap();
         }
     }
     source.push_str("_=> Err(std::io::ErrorKind::NotFound.into())} }");

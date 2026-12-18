@@ -6,7 +6,7 @@
 
 - [Sashiko を始める](guides/getting-started.md)
 - [ゲームプロジェクトと CLI](guides/projects.md)
-- [サンプルを選ぶ](guides/examples.md)
+- [サンプルゲームと機能別の検証](guides/examples.md)
 - [ゲームの素材を準備する](guides/assets.md)
 - [画素から描画品質を調べる](guides/visual-qa.md)
 - [ゲームの性能を調べる](guides/profiling.md)

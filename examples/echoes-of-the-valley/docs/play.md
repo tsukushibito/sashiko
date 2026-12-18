@@ -60,15 +60,15 @@ cargo sashiko --project $project run --assets "$run/game"
 
 #### モデルと動作を再生成する場合
 
-通常のプレイ、ヘッドレス検証と ZIP の作成は[変換済みのデータ](../../characters/valley.json)を使います。原本から作り直す場合のみ次を実行します。Git LFS から[UAL1 と UAL2 の GLB](../../characters/source/quaternius/) を取得します。変換時に両方の GLB と 100STYLE の BVH 7 本 を [SHA-256 一覧](../../../tools/sashiko-asset-cook/python/motion/sources.json)と照合します。
+通常のプレイ、ヘッドレス検証と ZIP の作成は[変換済みのデータ](../characters/valley.json)を使います。原本から作り直す場合のみ次を実行します。Git LFS から[UAL1 と UAL2 の GLB](../characters/source/quaternius/) を取得します。変換時に両方の GLB と 100STYLE の BVH 7 本 を [SHA-256 一覧](../../../tools/sashiko-asset-cook/python/motion/sources.json)と照合します。
 
 ```powershell
-git lfs pull --include="examples/characters/source/quaternius/UAL*_Standard.glb" --exclude=""
+git lfs pull --include="examples/echoes-of-the-valley/characters/source/quaternius/UAL*_Standard.glb" --exclude=""
 python -m pip install -r tools/sashiko-asset-cook/python/motion/requirements.txt
 python -B tools/sashiko-asset-cook/python/motion/cook.py "$run/source" "$run/character" --targets valley --fetch
 ```
 
-`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/characters` に反映して再ビルドします。パレットを変更したときは `cargo sashiko --project examples/echoes-of-the-valley cook --output $run` も再実行します。[動作の作り方](../../../docs/design/animation.md)と[待機・停止の検証](../../../docs/verification/animation.md#valley-ual2)を参照してください。
+`$run/character` の `valley.json`、その参照先と `valley.png` を `examples/echoes-of-the-valley/characters` に反映して再ビルドします。パレットを変更したときは `cargo sashiko --project examples/echoes-of-the-valley cook --output $run` も再実行します。[動作の作り方](../../../docs/design/animation.md)と[待機・停止の検証](../../../docs/verification/animation.md#valley-ual2)を参照してください。
 
 #### 手元の Erika Archer と比較する場合
 

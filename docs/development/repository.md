@@ -60,7 +60,7 @@
 | WindowsのCPUサンプリング・待機分析 | Python 3.11以降、WPR/WPA exporter/xperf、行解決用LLVM、収集時の管理者権限。[CPUプロファイル手順](diagnostics.md#cpu-profiling)を参照 |
 | 非管理者でのCPU zone調査 | optional `tracy` featureのビルド用C++コンパイラー、対応するTracy 0.14.1 portable tools、Python 3.11以降。[Tracy手順](diagnostics.md#tracy-profiling)を参照 |
 | 課題管理 | Beads v1.3.4。[導入・同期手順](../../.beads/README.md)を参照 |
-| Bistro の原本・変換済み素材の共有 | Git LFS。[素材一覧とライセンス](../../examples/renderer-scenes/assets/bistro/README.md)を参照 |
+| Bistro の原本・変換済み素材の共有 | Git LFS。[素材一覧とライセンス](../../verification/scenes/renderer/assets/bistro/README.md)を参照 |
 | Bistroのruntime cook | Python/NumPy/Pillow、Clang。固定MikkTSpaceのoffline helperをビルドする。Rustの通常ビルド・描画にはClang不要 |
 
 [rust-toolchain.toml](../../rust-toolchain.toml)がRust・rustfmt・clippyを固定します。

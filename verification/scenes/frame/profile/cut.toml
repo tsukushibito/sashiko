@@ -1,0 +1,2 @@
+label = "カメラカット"
+args = ["--scene", "cut"]

@@ -1,0 +1,69 @@
+[package]
+name = "renderer-scenes"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+default-run = "scene-viewer"
+description = "Reference scene applications for Lucy, Sponza, Bistro and Namaqualand"
+
+[features]
+character-lab = ["vulkan", "dep:sashiko", "sashiko-asset/renderer", "dep:serde", "dep:half", "dep:png"]
+post-scene = ["vulkan", "dep:png", "dep:half"]
+vfx-scene = ["vulkan", "dep:sashiko-vfx", "sashiko-renderer/vfx", "dep:png", "dep:half"]
+scene-viewer = ["presentation", "sashiko-asset/renderer", "sashiko-renderer/window-capture", "dep:png", "dep:exr", "dep:serde"]
+scene-film = ["scene-viewer", "vulkan", "sashiko-lighting/film"]
+scene-stream-metrics = ["scene-viewer", "sashiko-asset/metrics"]
+default = ["scene-viewer", "vulkan"]
+vulkan = ["sashiko-renderer/vulkan", "sashiko-lighting?/vulkan"]
+d3d12 = ["sashiko-renderer/d3d12", "sashiko-lighting?/d3d12"]
+development-validation = ["sashiko-renderer/development-validation", "sashiko-lighting?/development-validation"]
+vulkan-diagnostics = ["sashiko-renderer/vulkan-diagnostics"]
+d3d12-diagnostics = ["sashiko-renderer/d3d12-diagnostics"]
+graph-diagnostics = ["sashiko-renderer/graph-diagnostics"]
+memory-profiling = ["sashiko-renderer/memory-profiling"]
+presentation = ["sashiko-renderer/presentation", "dep:winit"]
+tracy = ["sashiko-renderer/tracy"]
+
+[[bin]]
+name = "character-rendering-lab"
+path = "src/bin/character-rendering-lab.rs"
+required-features = ["character-lab"]
+
+[[bin]]
+name = "scene-viewer"
+path = "src/bin/scene-viewer.rs"
+required-features = ["scene-viewer"]
+
+[[bin]]
+name = "vt-inspect"
+path = "src/bin/vt-inspect/main.rs"
+required-features = ["scene-stream-metrics"]
+
+[[bin]]
+name = "post"
+path = "src/bin/post.rs"
+required-features = ["post-scene"]
+
+[[bin]]
+name = "vfx"
+path = "src/bin/vfx.rs"
+required-features = ["vfx-scene"]
+
+[dependencies]
+sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false, features = ["rendering"], optional = true }
+sashiko-vfx = { version = "0.1.0", path = "../../../crates/sashiko-vfx", optional = true }
+half = { version = "2.7.1", optional = true }
+sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", optional = true }
+png = { version = "0.18", optional = true }
+exr = { version = "1.7", optional = true, default-features = false }
+sashiko-lighting = { version = "0.1.0", path = "../../../crates/sashiko-lighting", optional = true }
+sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer", default-features = false }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", optional = true, default-features = false, features = ["rwh_06"] }
+
+[lints]
+workspace = true

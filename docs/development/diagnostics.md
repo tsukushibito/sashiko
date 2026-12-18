@@ -61,7 +61,7 @@ helperは専用のCargo出力領域を作り、実行ファイル、対応する
 manifestにはCargoパッケージとexample、source/lock/toolchain、要求・実効feature、観測したCargo profile、EXE/PDBのhashとGUID/ageを含める。
 `--package sashiko-renderer`を選ぶと両crateのソースを記録する。
 `scene-viewer` は、`renderer-scenes`と依存パッケージ（Renderer、Pipeline、サンプル補助）のソースをビルド記録に含める。
-BistroのRustレシピと固定条件`examples/renderer-scenes/assets/bistro/conditions.json`もsource hashの対象になる。
+BistroのRustレシピと固定条件`verification/scenes/renderer/assets/bistro/conditions.json`もsource hashの対象になる。
 capture/export/行解決は保存したbytesを再検証し、後のCargo buildで置換される`target/`のEXEを直接使わない。
 
 既定のパッケージは`sashiko-renderer-core`、exampleは`windowed`、featuresは`vulkan,d3d12,presentation`であるため、

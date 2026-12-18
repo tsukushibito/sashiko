@@ -1,0 +1,93 @@
+version = 1
+# This application also consumes the repository's shared scene tools and shaders.
+input_root = "../../.."
+
+[steps.scene]
+command = ["{python}", "{input}/verification/scenes/renderer/pipeline/prepare_standard.py", "bistro", "{out}", "--scene-only", "--cook", "{cook}", "--cache", "{conversion_cache}"]
+inputs = ["verification/scenes/renderer/pipeline/prepare_standard.py", "verification/scenes/renderer/pipeline/daylight.py", "verification/scenes/renderer/pipeline/daylight-fit.json", "verification/scenes/renderer/assets/bistro/conditions.json", "verification/scenes/renderer/assets/bistro/converted/**"]
+toolchain = ["{python}", "-c", "import subprocess, sys, numpy; print(sys.version, numpy.__version__); print('scene-texture-encoder=' + subprocess.check_output([sys.argv[1], 'scene-texture-encoder'], encoding='utf-8').strip())", "{cook}"]
+env = ["SASHIKO_TEXTURE_ENCODER", "WGPU_BACKEND"]
+outputs = ["scene/scene.json", "scene/objects"]
+
+[steps.lighting]
+command = ["{python}", "{input}/verification/scenes/renderer/pipeline/bake_standard.py", "{cook}", "{deps}/base", "{input}/verification/scenes/renderer/assets/bistro/budget.json", "{out}"]
+dependencies = { "base/scene.json" = "scene:scene/scene.json", "base/objects" = "scene:scene/objects" }
+inputs = ["verification/scenes/renderer/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "verification/scenes/renderer/assets/bistro/budget.json"]
+toolchain = ["{python}", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "--toolchain", "verification/scenes/renderer/assets/bistro/budget.json"]
+env = ["SASHIKO_BAKE_BACKEND", "OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
+outputs = ["scene/scene.json", "scene/objects"]
+
+[steps.shaders]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/bistro.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+inputs = [
+  "verification/scenes/renderer/shader-profiles/bistro.json",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-material/tables/eon_balance.lut",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
+]
+env = ["VULKAN_SDK"]
+outputs = ["shaders"]
+
+[steps.display]
+command = ["{python}", "{input}/tools/sashiko-asset-cook/shaders/pack_agx.py", "--package", "{out}"]
+inputs = ["tools/sashiko-asset-cook/shaders/pack_agx.py"]
+env = ["SASHIKO_AGX_CUBE"]
+outputs = ["agx-base.rgba16f", "display.json"]
+
+[targets.bistro]
+files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display:agx-base.rgba16f", "scene.json" = "lighting:scene/scene.json", objects = "lighting:scene/objects", shaders = "shaders:shaders" }
+
+[steps.lucy]
+toolchain = ["{python}", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "--toolchain", "verification/scenes/renderer/assets/lucy/budget.json"]
+env = ["OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
+command = ["{python}", "{input}/verification/scenes/renderer/pipeline/prepare_lucy.py", "{out}", "--cook", "{cook}", "--bake"]
+inputs = ["verification/scenes/renderer/pipeline/prepare_lucy.py", "verification/scenes/renderer/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "verification/scenes/renderer/assets/lucy/**", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
+outputs = ["scene/scene.json", "scene/objects"]
+
+[steps.lucy_shaders]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/lucy.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+inputs = [
+  "verification/scenes/renderer/shader-profiles/lucy.json",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-material/tables/eon_balance.lut",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
+]
+env = ["VULKAN_SDK"]
+outputs = ["shaders"]
+
+[targets.lucy]
+files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display:agx-base.rgba16f", "scene.json" = "lucy:scene/scene.json", objects = "lucy:scene/objects", shaders = "lucy_shaders:shaders" }
+
+[steps.materials]
+command = ["{python}", "-B", "{input}/verification/scenes/renderer/pipeline/materials/prepare.py", "{cook}", "{profile}", "{out}"]
+inputs = [
+  "verification/scenes/renderer/pipeline/materials/*.py",
+  "verification/scenes/renderer/assets/materials/*.material.json",
+  "verification/scenes/renderer/shader-profiles/materials.json",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-material/tables/eon_balance.lut",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
+]
+toolchain = ["{python}", "-c", "import sys, numpy, PIL; print(sys.version, numpy.__version__, PIL.__version__)"]
+env = ["VULKAN_SDK"]
+outputs = ["scene/scene.json", "scene/objects", "shaders", "material-report.json"]
+
+[targets.materials]
+files = { "scene.json" = "materials:scene/scene.json", objects = "materials:scene/objects", shaders = "materials:shaders", "material-report.json" = "materials:material-report.json" }

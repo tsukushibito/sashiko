@@ -44,6 +44,8 @@ result and continue the task.
   denied. See [crate boundaries](docs/development/repository.md#crate-boundaries)
   and [test placement](docs/development/testing.md#testing-policy).
 - Select [checks by impact](docs/development/testing.md#verification-scope).
+  Prefer focused tests or [small scenes](verification/README.md) for engine
+  changes. Use the sample game when its content or integration matters.
   Preserve required real-GPU acceptance. Before changing CI or a script it
   runs, establish a baseline and follow the [CI timing policy](docs/development/ci.md#ci-performance).
 
@@ -72,7 +74,7 @@ Apply the relevant sections for each affected area, including during review.
   a parent's. Recreate inputs from pinned sources and recipes on a cache miss.
   Use [`cargo sashiko`](docs/guides/projects.md) for project operations and
   [`cargo xtask`](docs/development/tooling.md#repository-tasks) for checkout tasks.
-  Keep production tools in `tools/`, project recipes with their examples,
+  Keep production tools in `tools/`, project recipes with their projects,
   cross-crate acceptance in `verification/` and third-party installs in `.tools/`.
 - Reuse the checkout's Cargo `target/`. Isolate builds only when required
   under `target/isolated/<beads-id>/` in the main checkout or in the task's

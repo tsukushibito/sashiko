@@ -31,7 +31,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// List operations and project recipes, or discover workspace examples.
-    List,
+    List {
+        /// Discover verification projects across the workspace.
+        #[arg(long)]
+        verification: bool,
+    },
     /// Check project files and local prerequisites without launching a game.
     Doctor,
     /// Prepare assets with the project's graph or custom preparer.
@@ -105,7 +109,7 @@ struct PackageArgs {
     args: Vec<OsString>,
 }
 
-fn catalog(selected: Option<&project::Project>) -> Result<Value> {
+fn catalog(selected: Option<&project::Project>, verification: bool) -> Result<Value> {
     let commands: Vec<_> = Cli::command()
         .get_subcommands()
         .map(|s| {
@@ -117,7 +121,12 @@ fn catalog(selected: Option<&project::Project>) -> Result<Value> {
     let projects = if let Some(p) = selected {
         vec![p.describe()]
     } else {
-        project::examples(&process::root())?
+        let area = if verification {
+            "verification"
+        } else {
+            "examples"
+        };
+        project::workspace_projects(&process::root(), area)?
     };
     Ok(json!({"version":1,"commands":commands,"projects":projects}))
 }
@@ -131,7 +140,7 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
     };
     use Action::*;
     let value = match cli.action {
-        List => catalog(project.as_ref())?,
+        List { verification } => catalog(project.as_ref(), verification)?,
         Doctor => process::doctor(project.as_ref())?,
         Cook(opts) => production::cook(p()?, opts, cli.json)?,
         Package(opts) => production::package(p()?, opts, cli.json)?,
@@ -234,6 +243,7 @@ fn main() -> ExitCode {
             );
         }
         println!("Use --project DIR, or enter the project directory. Try qa list or profile list.");
+        println!("Use list --verification to find focused checks in the workspace.");
     } else if !value.is_null() {
         println!("{}", serde_json::to_string_pretty(&value).unwrap());
     }

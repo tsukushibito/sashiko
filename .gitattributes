@@ -37,24 +37,24 @@
 /examples/echoes-of-the-valley/sound/banks/*.zip filter=lfs diff=lfs merge=lfs -text
 
 # Authoring source only. Play and CI use the cooked character assets.
-/examples/characters/source/quaternius/UAL1_Standard.glb filter=lfs diff=lfs merge=lfs -text
-/examples/characters/source/quaternius/UAL2_Standard.glb filter=lfs diff=lfs merge=lfs -text
+/examples/echoes-of-the-valley/characters/source/quaternius/UAL1_Standard.glb filter=lfs diff=lfs merge=lfs -text
+/examples/echoes-of-the-valley/characters/source/quaternius/UAL2_Standard.glb filter=lfs diff=lfs merge=lfs -text
 
 # Bistro source, verified interchange assets and bundled environment.
-/examples/renderer-scenes/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
+/verification/scenes/renderer/assets/bistro/source/*.zip filter=lfs diff=lfs merge=lfs -text
 # Preserve upstream text bytes, including its original whitespace.
-/examples/renderer-scenes/assets/bistro/source/*.txt -text -whitespace
-/examples/renderer-scenes/assets/bistro/converted/** filter=lfs diff=lfs merge=lfs -text
-/examples/renderer-scenes/assets/bistro/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
+/verification/scenes/renderer/assets/bistro/source/*.txt -text -whitespace
+/verification/scenes/renderer/assets/bistro/converted/** filter=lfs diff=lfs merge=lfs -text
+/verification/scenes/renderer/assets/bistro/environment/*.hdr filter=lfs diff=lfs merge=lfs -text
 
 # Preserve bytes hashed by the fixed-conditions render record on every OS.
-/examples/renderer-scenes/assets/bistro/conditions.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
-/examples/renderer-scenes/pipeline/bistro/*conditions*.py text eol=lf
-/examples/renderer-scenes/pipeline/bistro/cook.py text eol=lf
-/examples/renderer-scenes/pipeline/bistro/mikk.py text eol=lf
+/verification/scenes/renderer/assets/bistro/conditions.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+/verification/scenes/renderer/pipeline/bistro/*conditions*.py text eol=lf
+/verification/scenes/renderer/pipeline/bistro/cook.py text eol=lf
+/verification/scenes/renderer/pipeline/bistro/mikk.py text eol=lf
 # Vendored upstream byte hashes and original license/whitespace are preserved.
-/examples/renderer-scenes/pipeline/bistro/mikktspace/mikktspace.[ch] -text -whitespace linguist-vendored=true
-/examples/renderer-scenes/pipeline/bistro/mikktspace/bridge.c text eol=lf
+/verification/scenes/renderer/pipeline/bistro/mikktspace/mikktspace.[ch] -text -whitespace linguist-vendored=true
+/verification/scenes/renderer/pipeline/bistro/mikktspace/bridge.c text eol=lf
 
 # The documentation bundle, license and digest are reproduced byte-for-byte.
 /docs/theme/vendor/* text eol=lf
@@ -71,8 +71,12 @@
 # Cooked texels and joint palettes have byte-exact sizes and content.
 /crates/sashiko/tests/fixtures/characters/*.rgba binary
 /crates/sashiko/tests/fixtures/characters/*.skin binary
-/examples/characters/*.sclip binary
-/examples/characters/*.smesh binary
-/examples/characters/*.srig -text
-/examples/characters/*.json text eol=lf
+/examples/echoes-of-the-valley/characters/*.sclip binary
+/verification/fixtures/characters/*.sclip binary
+/examples/echoes-of-the-valley/characters/*.smesh binary
+/verification/fixtures/characters/*.smesh binary
+/examples/echoes-of-the-valley/characters/*.srig -text
+/verification/fixtures/characters/*.srig -text
+/examples/echoes-of-the-valley/characters/*.json text eol=lf
+/verification/fixtures/characters/*.json text eol=lf
 /tools/sashiko-asset-cook/python/motion/*.py text eol=lf

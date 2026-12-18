@@ -4,7 +4,9 @@
 
 保存済みの収録は、収録ディレクトリを `RUN` に指定して `cargo sashiko profile summary RUN` で読めます。ゲームの起動やプロジェクト指定は不要です。
 
-新しく収録する場合は、[プロジェクト一覧](projects.md)で `profile` に対応するゲームを確認します。
+描画機能を単独で測る場合は、`cargo sashiko list --verification` で[同じ動作を反復する小さなシーン](examples.md#frame-scene)を選べます。ゲームの素材は不要です。ゲーム全体の負荷や実際のプレイに依存する問題は、対象ゲームで計測します。
+
+新しく収録する場合は、[プロジェクト一覧](projects.md)で `profile` に対応するプロジェクトを確認します。
 `DIR` はプロジェクトのパス、`GAME` はそのゲーム用に準備した素材ディレクトリ、`OUT` は新しい出力先です。
 `NAME` には、`list --json` が返す `project.presets` から選んだプリセット名を指定します。
 

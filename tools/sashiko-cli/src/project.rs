@@ -250,7 +250,7 @@ impl Project {
 
 /// The workspace member list is the discovery boundary. Do not walk generated
 /// files, sibling worktrees, vendored projects or the user's home directory.
-pub fn examples(root: &Path) -> Result<Vec<Value>> {
+pub fn workspace_projects(root: &Path, area: &str) -> Result<Vec<Value>> {
     let cargo: toml::Value = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
     let mut projects = Vec::new();
     for member in cargo["workspace"]["members"]
@@ -258,7 +258,7 @@ pub fn examples(root: &Path) -> Result<Vec<Value>> {
         .ok_or("expected workspace members")?
     {
         let dir = Path::new(member.as_str().ok_or("invalid workspace member")?);
-        if dir.starts_with("examples") && root.join(dir).join(FILE).is_file() {
+        if dir.starts_with(area) && root.join(dir).join(FILE).is_file() {
             projects.push(Project::load(&root.join(dir).join(FILE))?.describe());
         }
     }

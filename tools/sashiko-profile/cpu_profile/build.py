@@ -133,11 +133,11 @@ def source_snapshot(package="sashiko-renderer-core"):
     if package == "renderer-scenes":
         # Bind compiled inputs without hashing the multi-gigabyte scene payloads.
         sources.extend([
-            "examples/renderer-scenes/Cargo.toml", "examples/renderer-scenes/src",
-            "examples/renderer-scenes/shader-profiles", "crates/sashiko-asset",
-            "examples/renderer-scenes/assets/namaqualand/walk.json",
-            "examples/renderer-scenes/assets/bistro/conditions.json",
-            "examples/renderer-scenes/assets/sponza/conditions.json", "examples/renderer-scenes/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
+            "verification/scenes/renderer/Cargo.toml", "verification/scenes/renderer/src",
+            "verification/scenes/renderer/shader-profiles", "crates/sashiko-asset",
+            "verification/scenes/renderer/assets/namaqualand/walk.json",
+            "verification/scenes/renderer/assets/bistro/conditions.json",
+            "verification/scenes/renderer/assets/sponza/conditions.json", "verification/scenes/renderer/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
         ])
     names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
                 "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", *sources,

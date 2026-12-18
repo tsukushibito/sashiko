@@ -1,0 +1,2 @@
+label = "移動する光源と影"
+args = ["--scene", "shadow"]

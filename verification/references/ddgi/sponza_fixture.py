@@ -152,7 +152,7 @@ def prepare(source, out, spp):
         tree.nodes.new("CompositorNodeComposite").inputs["Image"],
     )
     views = json.loads(
-        (ROOT / "examples/renderer-scenes/assets/sponza/conditions.json").read_bytes()
+        (ROOT / "verification/scenes/renderer/assets/sponza/conditions.json").read_bytes()
     )["views"]
     a, b = views
     fov = np.deg2rad(a["vertical_fov_degrees"])

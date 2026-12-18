@@ -13,17 +13,18 @@ class SelectionTests(unittest.TestCase):
         for path in ("AGENTS.md", ".agents/skills/sashiko-job-wakeup/SKILL.md",
                      "docs/design/design.pdf", "docs/design/vulkan.md",
                      "docs/development/ci.md", "docs/guides/projects.md",
-                     "examples/physics-lab/README.md", "examples/animation-lab/README.md",
+                     "verification/README.md", "verification/scenes/physics/README.md",
+                     "verification/scenes/animation/README.md",
                      "examples/echoes-of-the-valley/docs/play.md",
-                     "examples/renderer-scenes/docs/viewer.md",
+                     "verification/scenes/renderer/docs/viewer.md",
                      "docs/verification/current.md", "docs/README.md"):
             self.assertEqual(impact(path), {"docs"})
         for path in ("docs/verification/data.json", "docs/development/fixture.png",
                      "crates/example/README.md", ".agents/skills/example/tool.py"):
             self.assertEqual(impact(path), ALL)
 
-        self.assertIn("asset", impact("examples/renderer-scenes/assets/bistro/README.md"))
-        self.assertIn("rust", impact("examples/renderer-scenes/docs/fixture.json"))
+        self.assertIn("asset", impact("verification/scenes/renderer/assets/bistro/README.md"))
+        self.assertIn("rust", impact("verification/scenes/renderer/docs/fixture.json"))
         self.assertIn("rust", impact("examples/echoes-of-the-valley/profile/sugi-poses.json"))
 
     def test_policy_and_code_use_the_union_of_checks(self):
@@ -38,11 +39,15 @@ class SelectionTests(unittest.TestCase):
 
     def test_project_and_capture_owners_select_their_contracts(self):
         for path in ("tools/sashiko-profile/frame_capture.py", "tools/sashiko-profile/tracy/controller.py",
-                     "tools/sashiko-qa/visual_diff.py", "examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py"):
+                     "tools/sashiko-qa/visual_diff.py", "verification/scenes/renderer/pipeline/bistro/verify_lfs_assets.py"):
             self.assertIn("asset", impact(path))
         self.assertTrue({"asset", "cpu"} <= impact("tools/sashiko-profile/cpu_profile/host_policy.py"))
-        for path in ("examples/audio-demo/verify_studio.py", "examples/jobs-web/build.py"):
+        for path in ("verification/scenes/audio/verify_studio.py", "verification/hosts/jobs-web/build.py"):
             self.assertIn("workers", impact(path))
+        for path in ("verification/scenes/frame/src/desktop.rs", "verification/scenes/frame/qa/cut.toml"):
+            self.assertEqual(impact(path), {"rust", "cpu", "asset"})
+        self.assertTrue({"asset", "vulkan", "d3d12", "presentation"} <=
+                        impact("verification/scenes/renderer/src/bin/post.rs"))
 
     def test_full_matrix_preserves_backend_coverage(self):
         result = select(ALL)
@@ -115,7 +120,7 @@ class SelectionTests(unittest.TestCase):
             ("crates/sashiko-lighting/src/probes.rs", ("cpu_release", "backend", "asset", "webgpu")),
             ("crates/sashiko-lighting/shaders/transport/bake_transport.comp.hlsl", ("asset", "backend")),
             ("crates/sashiko-lightmap-bake/src/budget.rs", ("rust", "backend", "asset")),
-            ("examples/renderer-scenes/src/main.rs", ("rust", "backend", "asset")),
+            ("verification/scenes/renderer/src/main.rs", ("rust", "backend", "asset")),
         ]:
             with self.subTest(path=path):
                 self.assertTrue(all(select(impact(path))[k] for k in outputs))

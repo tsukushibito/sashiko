@@ -2,7 +2,7 @@
 
 Sashiko（刺し子）は、AI エージェントと人がゲームを共同開発するための Rust 製ゲームエンジンを目指しています。シーンやアセットを編集し、その結果を再現可能な実行・検証で確かめられることを設計の軸にします。
 
-[はじめての実行](docs/guides/getting-started.md)では、小さなゲームで起動と状態の検査を試せます。Bistro・Sponza・Namaqualand の起動方法は[シーンビューアーのガイド](examples/renderer-scenes/docs/viewer.md)を参照してください。
+[はじめての実行](docs/guides/getting-started.md)では、小さなゲームで起動と状態の検査を試せます。Bistro・Sponza・Namaqualand の起動方法は[シーンビューアーのガイド](verification/scenes/renderer/docs/viewer.md)を参照してください。
 
 短編アクション **[残響の谷](examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)** では、二つの花道から好きな方を選び、音の謎を解き、石の守護者の封印を解いて帰還します。Windows 版の作成と GPU を使わない通しプレイの両方を試せます。
 
@@ -10,12 +10,13 @@ Sashiko（刺し子）は、AI エージェントと人がゲームを共同開�
 
 ```sh
 cargo sashiko list
+cargo sashiko list --verification
 cargo sashiko --project examples/echoes-of-the-valley doctor --json
 cargo sashiko --project examples/echoes-of-the-valley profile list --json
 cargo xtask list
 ```
 
-[ゲーム制作の入口](docs/guides/projects.md)は `cargo sashiko` です。プロジェクト内なら `--project` を省略できます。エンジンの検査や生成には [`cargo xtask`](docs/development/tooling.md#repository-tasks) を使います。配布版の作り方と初版の対象範囲は [Sashiko SDK の設計](docs/design/sdk.md)を参照してください。
+[ゲーム制作の入口](docs/guides/projects.md)は `cargo sashiko` です。ルートの `list` でサンプルゲームを、`list --verification` で検証用のプロジェクトを探せます。描画機能を個別に調べるときは[小さなシーン](docs/guides/examples.md#frame-scene)を使うと、ゲーム素材の準備を省けます。プロジェクト内なら `--project` を省略できます。リポジトリの検査や生成には [`cargo xtask`](docs/development/tooling.md#repository-tasks) を使います。配布版の作り方と初版の対象範囲は [Sashiko SDK の設計](docs/design/sdk.md)を参照してください。
 
 ## ワークスペースの構成
 
@@ -23,9 +24,9 @@ cargo xtask list
 |---|---|
 | `crates/` | ゲーム向け API、ランタイム、描画・物理・音声・素材・計測・検証のライブラリ |
 | `tools/` | プロジェクト CLI、素材制作、QA、プロファイル、エディタと各スタジオ |
-| `examples/` | ゲームとサンプル、その素材・シナリオ・起動手順 |
+| `examples/` | サンプルゲーム「残響の谷」とその素材・シナリオ・起動手順 |
 | `hosts/` | Web と WinForms のホスト統合 |
-| [`verification/`](verification/README.md) | 外部からの受入試験、ベンチマーク、独立した参照計算 |
+| [`verification/`](verification/README.md) | 機能別の検証シーン・ホストと固定入力、ベンチマーク、独立した参照計算 |
 | `xtask/` と `ci/` | リポジトリの開発作業と CI の制御 |
 | `compat/` | ワークスペースの依存差し替え |
 
@@ -44,7 +45,7 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 ## 描画サブシステム
 
 Bistroの原本と検証済み素材はGit LFSで共有します。
-取得・ライセンス・容量は[素材ガイド](examples/renderer-scenes/assets/bistro/README.md)を参照してください。
+取得・ライセンス・容量は[素材ガイド](verification/scenes/renderer/assets/bistro/README.md)を参照してください。
 
 `sashiko-renderer` と `sashiko-renderer-core` は RenderGraph を中心とした 3D 描画を担当します。
 GPUに依存しないRenderGraphの宣言・解析と、Vulkan 1.3（ash / vk-mem）および
@@ -71,7 +72,7 @@ native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md
 - [ドキュメント一覧](docs/README.md)
 - [図で読むRenderGraph設計](docs/design/rendergraph-overview.md)・[HTML版の生成](docs/development/html-docs.md)
 - [Mermaidで読む型・依存・寿命の設計図集](docs/design/rendergraph-diagrams.md)
-- [Examplesの実行と選び方](docs/guides/examples.md)
+- [サンプルゲームと機能別の検証](docs/guides/examples.md)
 - [開発・ビルド・試験](docs/development/workflow.md)
 - [開発ツール](docs/development/tooling.md)
 - [Vulkanベストプラクティス](docs/development/vulkan-best-practices.md)
@@ -86,7 +87,7 @@ native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md
 cargo run --locked -p sashiko-renderer-core --no-default-features --example graph_composition
 ```
 
-[小さな PBR シーンやヘッドレス描画](docs/development/renderer-examples.md)と、[標準ビューアーで使えるサンプル](docs/guides/examples.md)を用意しています。
+[小さな PBR シーンやヘッドレス描画](docs/development/renderer-examples.md)と、[標準ビューアーで使える検証シーン](docs/guides/examples.md#character-rendering-lab)を用意しています。
 
 課題管理には [Beads](https://github.com/gastownhall/beads) を使用します。
 導入・日常操作・同期の手順は [.beads/README.md](.beads/README.md) を参照してください。

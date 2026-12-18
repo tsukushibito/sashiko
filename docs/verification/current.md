@@ -2,6 +2,8 @@
 
 ## 確認済みの範囲と制限
 
+- **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
+
 - **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](../../examples/echoes-of-the-valley/docs/play.md)
 
 - **ゲーム制作ツール**　[プロジェクトの発見・素材変換・実機操作](runtime.md#project-tools)で、独立した Cargo プロジェクト、配布先からの起動、谷の前後比較、D3D12・Vulkan の QA とフレーム計測、Tracy 解析を確認した。[SDK の独立配布](../design/sdk.md)は設計段階。

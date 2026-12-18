@@ -7,7 +7,8 @@ use std::{collections::HashMap, io, sync::Arc};
 fn selected_captures_follow_distinct_human_and_quadruped_rest_lengths()
 -> Result<(), Box<dyn std::error::Error>> {
     use glam::{Mat4, Vec3};
-    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/characters");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../verification/fixtures/characters");
     let mut library = AnimationLibrary::new(150_000);
     for (name, count, gait, joint) in [
         ("traveller", 53, "walk", "foot_l"),

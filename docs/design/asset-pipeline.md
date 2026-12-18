@@ -6,7 +6,7 @@
 
 ## worktree で共有するプロジェクトパッケージ
 
-アプリは `sashiko-assets.toml` に、変換ステップとゲームが開く論理パスを宣言する。開発ツールが現在の worktree の入力を解決し、ゲームには完成した一世代のディレクトリを渡す。別 clone は独立する。[Bistro の宣言](../../examples/renderer-scenes/sashiko-assets.toml)・[起動と配布](../development/asset-tools.md#project-packages)
+アプリは `sashiko-assets.toml` に、変換ステップとゲームが開く論理パスを宣言する。開発ツールが現在の worktree の入力を解決し、ゲームには完成した一世代のディレクトリを渡す。別 clone は独立する。[Bistro の宣言](../../verification/scenes/renderer/sashiko-assets.toml)・[起動と配布](../development/asset-tools.md#project-packages)
 
 | データ | 保存場所と寿命 |
 |---|---|
@@ -42,9 +42,9 @@ SDF1 の先頭番号の最上位ビットが1なら、候補列の先頭64ワー
 
 ### シーン共通の資産
 
-`sashiko-asset-cook scene` は glTF の選択シーンを走査して、メッシュの各プリミティブをローカル空間で一度 cook し、ノード階層を合成した配置行列を別に保存する。公開する `scene.json` の版は 2。配置行列は列優先、単位はメートル。プリミティブは装備カタログと同じメッシュ・材質・画像 blob をハッシュと長さで参照する。環境は線形 RGBA16F の拡散・鏡面・BRDF マップ、ミップ数、輝度と方位を持つ。ビュー名、姿勢、画角、太陽、空の背景色、影の品質はパッケージから復元する。各オブジェクトを先に格納し、最後にマニフェストを原子的に置き換える。ロード時は ObjectStore が内容を照合し、同一メッシュ・材質・画像を配置間で共有する。GPU 資源は描画コンテキストの準備時に用意し、ホストは完了を待って解放する。[利用手順](../../examples/renderer-scenes/docs/viewer.md)
+`sashiko-asset-cook scene` は glTF の選択シーンを走査して、メッシュの各プリミティブをローカル空間で一度 cook し、ノード階層を合成した配置行列を別に保存する。公開する `scene.json` の版は 2。配置行列は列優先、単位はメートル。プリミティブは装備カタログと同じメッシュ・材質・画像 blob をハッシュと長さで参照する。環境は線形 RGBA16F の拡散・鏡面・BRDF マップ、ミップ数、輝度と方位を持つ。ビュー名、姿勢、画角、太陽、空の背景色、影の品質はパッケージから復元する。各オブジェクトを先に格納し、最後にマニフェストを原子的に置き換える。ロード時は ObjectStore が内容を照合し、同一メッシュ・材質・画像を配置間で共有する。GPU 資源は描画コンテキストの準備時に用意し、ホストは完了を待って解放する。[利用手順](../../verification/scenes/renderer/docs/viewer.md)
 
-glTF のシーン設定で、同じプリミティブ番号・配置変換を持つ簡略版と、像の直径の切替値を指定できる。切替値は材質ごとに上書きできる。cook で配置をプリミティブ順にまとめ、共有メッシュのハッシュで詳細版と簡略版を結ぶ。読み込み時に両方の GPU メッシュと材質の組を準備する。区画ビューアーでは配置のワールド境界を囲む球の直径、視点までの距離、垂直画角、描画高から像の直径を近似し、切替距離の前後に各5%のヒステリシスを設け、カメラと太陽の影に同じ形状を渡す。等面積 HDR を `backdrop` に指定すると、既定では同じ入力から拡散・鏡面用のマップを生成する。表示と照明に異なる画像を使うレシピでは `lighting_sky` に照明側の等面積 HDR を指定する。各画像の線形放射輝度は RGBA16F の値に `scale`（既定1）を掛けて復元する。照明用の生画像はクック時に畳み込み、ランタイムは生成済みマップを使う。`bake-lighting` はレシピで更新した空と指向光を再ベイク用の入力にも保存する。[変換と表示](../../examples/renderer-scenes/docs/namaqualand.md#namaqualand)
+glTF のシーン設定で、同じプリミティブ番号・配置変換を持つ簡略版と、像の直径の切替値を指定できる。切替値は材質ごとに上書きできる。cook で配置をプリミティブ順にまとめ、共有メッシュのハッシュで詳細版と簡略版を結ぶ。読み込み時に両方の GPU メッシュと材質の組を準備する。区画ビューアーでは配置のワールド境界を囲む球の直径、視点までの距離、垂直画角、描画高から像の直径を近似し、切替距離の前後に各5%のヒステリシスを設け、カメラと太陽の影に同じ形状を渡す。等面積 HDR を `backdrop` に指定すると、既定では同じ入力から拡散・鏡面用のマップを生成する。表示と照明に異なる画像を使うレシピでは `lighting_sky` に照明側の等面積 HDR を指定する。各画像の線形放射輝度は RGBA16F の値に `scale`（既定1）を掛けて復元する。照明用の生画像はクック時に畳み込み、ランタイムは生成済みマップを使う。`bake-lighting` はレシピで更新した空と指向光を再ベイク用の入力にも保存する。[変換と表示](../../verification/scenes/renderer/docs/namaqualand.md#namaqualand)
 
 シーンクッカーは BC1・BC3・BC5 の圧縮にハードウェアアダプターを優先する。対応する計算バックエンドは D3D12、Metal、OpenGL。各画像の全ミップを同じ GPU 送信に含め、圧縮済みオブジェクトは画像ごとに保存する。アダプターや圧縮パイプラインを作れなければ CPU を使う。自動選択で GPU 圧縮が途中で失敗した場合は画像一式を CPU の変換キーで解決し直し、成功した結果を公開する。画像の変換キーにはエンコーダー、GPU 使用時にはバックエンド・デバイス・ドライバーの識別情報を含む。メッシュと材質はエンコーダーを切り替えても再利用できる。
 
@@ -80,7 +80,7 @@ CPU では二つの間隔での支持面探索、各面の遮蔽分類、床ご�
 
 [`SceneLoad`](../../crates/sashiko-asset/src/scene/display/load.rs) はパッケージを読み、メッシュと材質、初期カメラ、転送を含むフレーム枠数を用意する。`open` は移動できるシーン全体、`for_views` は指定したカメラ群に必要な配置と影を対象とする。後者でカメラ群を変えるときは選択からやり直す。
 
-ウィンドウ、描画 API、出力形式、露出、シェーダーの組み立ては[アプリ](../../examples/renderer-scenes/src/bin/scene_viewer/setup.rs)が担当する。アプリは `SceneLoad::assets` を借りて描画環境を作り、同じデバイスで `upload` を一度実行して、転送後の `DisplayScene::assets` を登録する。固定常駐時には初期転送用の材質データをここで手放す。配信時は基準材質をハンドルで引けるようにし、不変の画像参照から初期化時に判定した差分を使う。
+ウィンドウ、描画 API、出力形式、露出、シェーダーの組み立ては[アプリ](../../verification/scenes/renderer/src/bin/scene_viewer/setup.rs)が担当する。アプリは `SceneLoad::assets` を借りて描画環境を作り、同じデバイスで `upload` を一度実行して、転送後の `DisplayScene::assets` を登録する。固定常駐時には初期転送用の材質データをここで手放す。配信時は基準材質をハンドルで引けるようにし、不変の画像参照から初期化時に判定した差分を使う。
 
 [`DisplayScene`](../../crates/sashiko-asset/src/scene/display.rs) が登録した画像の所有権を保持し、描画側は対象フレームの入力を借りる。終了時は描画・提示の完了後にランタイムを取り出し、`DisplayScene::release` で配信作業と転送の完了を待って登録を解放する。[Vulkan の資源寿命](vulkan.md)と[検証方針](../development/validation-policy.md)は API 選択をアプリに移しても変わらない。
 
@@ -92,7 +92,7 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 ホストは描画前に `DisplayScene::advance_streaming` を呼ぶ。読み込みワーカーがハッシュ・サイズ・頂点境界を確認し、描画側は一回につき一つの転送を進める。詳細画像が転送枠を超える場合は mip を圧縮ブロック境界で分割し、元の解像度まで複数回で転送する。常駐予算に収まらない原型には最低詳細版を使用する。メッシュも分割転送する。視点、投影、選択モードが一定で常駐状態にも変化がなければ、配置の再走査と並べ替えを省く。全転送の完了と描画登録の成功後に配置を切り替える。破損時には最低詳細で描画を続け、3秒後から再試行する。旋回で不要になった未公開版を取り消し、使用済み資源の解放は描画と転送の完了を追跡する。ウィンドウの描画済みフレームも転送前に待ち時間ゼロで回収する。静止画の撮影では同じ選択を完了まで進める。
 
-`max_resident` と `resident_bytes` は追加常駐できる原型数とペイロードの予算で、最低詳細・環境・ベイク済み照明・アロケーターの余白は別に必要になる。`transfer_bytes` は1回の進行で使用できる転送量。VSMの影専用形状はこのシーンの常駐データに含む。固定常駐版を使う既存のマニフェストも読み込める。[変換手順](../../examples/renderer-scenes/docs/namaqualand.md#namaqualand)
+`max_resident` と `resident_bytes` は追加常駐できる原型数とペイロードの予算で、最低詳細・環境・ベイク済み照明・アロケーターの余白は別に必要になる。`transfer_bytes` は1回の進行で使用できる転送量。VSMの影専用形状はこのシーンの常駐データに含む。固定常駐版を使う既存のマニフェストも読み込める。[変換手順](../../verification/scenes/renderer/docs/namaqualand.md#namaqualand)
 
 ## 既存エンジンから採る判断
 
@@ -230,7 +230,7 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
 要求 Mip と供給 Mip を同じ配色で表示できる。代替表示では緑が要求通り、黄が親、
 赤が最粗ページ。常駐表示では青が処理中、紫が更新待ち、赤が未常駐。
 `usage` は占有枠、予約容量、予算と待ち件数を返す。
-[比較ツールの実行方法](../../examples/renderer-scenes/docs/viewer.md#vt-inspect)・[用途別の実測と選び方](../verification/assets.md#vt-evaluation)
+[比較ツールの実行方法](../../verification/scenes/renderer/docs/viewer.md#vt-inspect)・[用途別の実測と選び方](../verification/assets.md#vt-evaluation)
 
 ### ID、版、依存の粒度
 
@@ -255,7 +255,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 ## リポジトリ内の配置
 
-参照アプリの制作入力、カメラ・照明条件、出典は `examples/renderer-scenes/assets/<シーン名>/` で管理する。標準プログラムの HLSL は Renderer の `shaders/` に置く。アプリのプロファイルで選択したプログラムをクックし、承認済みのハッシュと照合して配布パッケージへ収録する。[サンプル用の事前クック](../development/shaders.md#sample-cook)では `standard-shaders/` などをローカルに作る。
+参照アプリの制作入力、カメラ・照明条件、出典は `verification/scenes/renderer/assets/<シーン名>/` で管理する。標準プログラムの HLSL は Renderer の `shaders/` に置く。アプリのプロファイルで選択したプログラムをクックし、承認済みのハッシュと照合して配布パッケージへ収録する。[サンプル用の事前クック](../development/shaders.md#sample-cook)では `standard-shaders/` などをローカルに作る。
 
 標準シェーダーを読み込むときは、[形式とモジュール名に対応する SHA-256](../../crates/sashiko-renderer/src/shader_assets.rs) をバイト列と照合する。クッカーは照合で得た値を配布目録に使う。PBR のステージは形式ごとの[キャッシュ](../../crates/sashiko-renderer/src/shader_assets/cache.rs)が照合済みの不変なバイト列を保持する。並行して同じステージを読み込んだ場合も、読み込んだ各バイト列を公開前に一度ずつ照合する。照合に失敗した入力は登録せず、再試行時には読み直す。入力元を切り替えるときはキャッシュを持つシェーダー資産を作り直す。
 
@@ -315,7 +315,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 **待ち時間の合否。** 基準機と代表プロジェクトで、標準操作による「worktree の checkout 開始から最初の操作可能フレームまで」と「編集中の画像の保存から、その変更が最初にプレビューに表示されるまで」を繰り返し測り、それぞれの p95 を求める。基準測定で機材、ゲームのビルド状態、キャッシュ状態、反復数を記録し、二つの操作ごとに許容秒数と規模拡大時の許容増加率を定める。同じ条件で、起動時の利用集合と編集の影響範囲を固定し、資産総数を 10 倍にした測定を行う。各操作が事前に定めた両方の上限を満たすことを合格とする。
 
-最初はローカルディスク上のストアで段階 1・2 を成立させる。Bistro の LFS 資産は約 1.78 GB あるため、原本の全展開を見逃さないための実データにも使える。次に永続依存索引・分割カタログと回収の競合を段階 3・4 で実証する。端末間で同じ変換が多ければ CI から成果物を公開し、各端末から読み取れるようにする。リモートの読み書き権限はプロジェクトごとに分け、信頼した書き手のレシピ対応表と取得バイトのハッシュを検証する。索引の分割幅、大型オブジェクトの分割・パック化、リモートの導入は、代表プロジェクトの計測値から決める。[Bistro の容量と LFS 運用](../../examples/renderer-scenes/assets/bistro/README.md)
+最初はローカルディスク上のストアで段階 1・2 を成立させる。Bistro の LFS 資産は約 1.78 GB あるため、原本の全展開を見逃さないための実データにも使える。次に永続依存索引・分割カタログと回収の競合を段階 3・4 で実証する。端末間で同じ変換が多ければ CI から成果物を公開し、各端末から読み取れるようにする。リモートの読み書き権限はプロジェクトごとに分け、信頼した書き手のレシピ対応表と取得バイトのハッシュを検証する。索引の分割幅、大型オブジェクトの分割・パック化、リモートの導入は、代表プロジェクトの計測値から決める。[Bistro の容量と LFS 運用](../../verification/scenes/renderer/assets/bistro/README.md)
 
 ## 実行中のロードとホットリロード
 
@@ -344,7 +344,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 ### 実装状況と受け入れ手順
 
-[Bistro の cook](../../examples/renderer-scenes/pipeline/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。
+[Bistro の cook](../../verification/scenes/renderer/pipeline/bistro/cook.py) は配置を焼いた頂点・インデックスと、用途別の画像・サンプラーを生成する。静的照明は表面とプローブの実行条件を別々に記録し、世代索引から必要な照明ページを選んで読み込める。
 
 標準 Renderer では、起動時の `prepare_assets` とプレイ中の [AssetCandidate](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs) が同じ転送・公開処理を使う。プレイ中は変更対象だけを候補に含め、`poll_candidate` に `&mut UploadBudget` を渡す。受け付けたバイト数と送信数を引いた残額が返る。途中で後続の送信が容量不足になった場合も、同じ更新内の再試行にはその残額を使う。完了後に `commit_candidate` で全ビューへ反映し、最後の利用者が手放した資源を同時に退役させる。要求が古くなった場合は `cancel_candidate` を呼ぶ。ホストが Runtime を直接扱う間は自分のフレーム ID を指定して `wait_for_frame(id, Duration::ZERO)` を使い、アセット転送の完了は `poll_candidate` または `collect_assets` に回収させる。ウィンドウ描画で[論理予約](open-world-action.md#stream-memory)を返す際は、対象を次の描画から外した時点で `WindowRenderer::pending_draws()` の末尾を記録する。転送を回収し、その ID が受理順の列を離れてから予約を返す。後続の描画の完了や新たな GPU 待機は不要。表示側が参照するのは描画済みのフレーム画像で、実際のデバイス資源の再利用には従来どおり各所有者の解放と最終利用の完了が必要になる。画像の常駐 mip 範囲を広げる手順は [AssetPreparation](../../crates/sashiko-renderer/src/pipeline/setup/candidate.rs)、検証範囲は[検証記録](../verification/assets.md#asset-preparation)に示す。
 
@@ -378,9 +378,9 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 | 肌 | アルベド、sRGB | 接空間法線と曲率、線形 | 事前積分した RGB 拡散表、線形 | 深部散乱色、sRGB と垂直入射時の反射率、線形 |
 | 眼球 | 強膜、sRGB | 接空間法線、線形 | まぶたからの距離で作った遮蔽係数、線形 | 虹彩、sRGB |
 
-[変換処理](../../examples/renderer-scenes/pipeline/faceworks/cook.py)では、UV の継ぎ目で同じ位置にある頂点をまとめ、辺長と法線差から求めた曲率を平滑化する。法線テクスチャの α に `sqrt(clamp(曲率 / 500 m⁻¹, 0, 1))` を入れる。`metres_per_uv` は形状の面積と UV 面積の比の平方根。通常のゲームモデルは実寸に揃え、等方スケールを使う。非一様な拡縮や UV 密度の局所的な違いまでは補償しない。
+[変換処理](../../verification/scenes/renderer/pipeline/faceworks/cook.py)では、UV の継ぎ目で同じ位置にある頂点をまとめ、辺長と法線差から求めた曲率を平滑化する。法線テクスチャの α に `sqrt(clamp(曲率 / 500 m⁻¹, 0, 1))` を入れる。`metres_per_uv` は形状の面積と UV 面積の比の平方根。通常のゲームモデルは実寸に揃え、等方スケールを使う。非一様な拡縮や UV 密度の局所的な違いまでは補償しない。
 
-[拡散表](../../examples/renderer-scenes/pipeline/faceworks/optics.py)の上半分は円筒上の入射余弦と半径に対する散乱距離の比、下半分はシャドウの可視率とぼかしの強さを引く。拡散成分には細部法線と低周波法線を色別に混ぜ、鏡面成分には細部法線で粗さの異なる二つの GGX ローブを使う。太陽光では既存のカスケード深度から 5×5 点の深度モーメントと逆光側の 5 点の深度差を評価する。遮蔽物までの距離を厚さとして使う近似のため、別物体が密着すると誤差が出る。深部散乱には深度と散乱色の両方が要る。既定値は拡散半径 2.7 mm、透過半径 6 mm。局所光と環境光には既存の照明関数を使い、個々の局所光の厚さは求めない。
+[拡散表](../../verification/scenes/renderer/pipeline/faceworks/optics.py)の上半分は円筒上の入射余弦と半径に対する散乱距離の比、下半分はシャドウの可視率とぼかしの強さを引く。拡散成分には細部法線と低周波法線を色別に混ぜ、鏡面成分には細部法線で粗さの異なる二つの GGX ローブを使う。太陽光では既存のカスケード深度から 5×5 点の深度モーメントと逆光側の 5 点の深度差を評価する。遮蔽物までの距離を厚さとして使う近似のため、別物体が密着すると誤差が出る。深部散乱には深度と散乱色の両方が要る。既定値は拡散半径 2.7 mm、透過半径 6 mm。局所光と環境光には既存の照明関数を使い、個々の局所光の厚さは求めない。
 
 眼球は左右別に球を当てはめて中心を決める。眼球正面をモデルの +Z、虹彩の中心を UV (0.5, 0.5) とする。強膜と虹彩を同一の不透明描画で合成し、角膜に相当する鏡面反射を加える。視線と正面方向の屈折光線の差で、奥行きのある虹彩の位置を近似する。背景色の読み戻しは不要。頭部を正面投影した 35 mm 四方の遮蔽マップは、眼球の追加回転を考慮した頭部座標で引く。まぶたを動かす場合はこの静的な遮蔽を作り直すか無効にする。眉・まつ毛には標準 PBR の半透明またはマスクを使う。
 
@@ -391,7 +391,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 - `RenderObject::character` の瞳孔と眼球回転は `with_eye` で検査・正規化し、変換番号と効果の切り替えを含む 32 バイトを描画単位で渡す。複数人で材質を共有しても、視線変更で材質の再作成は起きない。収集した描画は上限内で再利用し、実行中に容量を拡張しない。
 - Vulkan / D3D12 の Forward、Forward+、Deferred、Visibility Buffer の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Deferred と Visibility Buffer でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
 
-[材質 API](../development/rendering.md#character-materials)・[モデルと撮影条件](../../examples/renderer-scenes/docs/faceworks.md#character-rendering-lab)・[実機検証](../verification/renderer.md#character-rendering-lab)
+[材質 API](../development/rendering.md#character-materials)・[モデルと撮影条件](../../verification/scenes/renderer/docs/faceworks.md#character-rendering-lab)・[実機検証](../verification/renderer.md#character-rendering-lab)
 
 ## 標準PBR材質の直接拡散反射
 
@@ -423,4 +423,4 @@ EONでは不透明・非金属・吸収ゼロの白い試験面（線形ベー�
 
 Rustでは `MaterialFactors::{diffuse_model,diffuse_roughness}` を設定する。材質の64バイトABIの末尾の32ビットのbit 0–1がモデル、bit 2が粗さ指定の有無、bit 8–23がUNORM16粗さ。予約ビットは0とし、クック・材質取り込み時に検査する。描画時のヒープ確保や新規パイプラインを方式別に必要としない。Deferredでは既存のRGBA16F 3枚にモデルと実効粗さ用のRGBA8を1枚追加する。追加の論理ストレージは4 B/画素、書き込みと読み出しの合計は全画面で8 B/画素（4Kで66.4 MB/フレーム）。実際のVRAM帯域はタイル化・圧縮・可視率に依存する。
 
-Namaqualandでは `examples/renderer-scenes/pipeline/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)
+Namaqualandでは `verification/scenes/renderer/pipeline/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)

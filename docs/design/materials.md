@@ -222,7 +222,7 @@ UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 
 | `{"mode":"manual","distant":{…}}` | `LodPolicy::manual(graph)` | 作者が指定した遠景グラフ。自動判定の数値基準を適用しない |
 | `{"mode":"disabled"}` | `Disabled` | 距離に関係なく元の材質を使う |
 
-[剝げた塗装の例](../../examples/renderer-scenes/assets/materials/paint.material.json)では、
+[剝げた塗装の例](../../verification/scenes/renderer/assets/materials/paint.material.json)では、
 塗膜と露出した金属を混ぜるマスクを残して両方の法線マップを省く。遠景版から別の遠景版は指定できない。
 二つの版で被覆式、カットオフ、両面指定を同じにし、発光とそれを減衰させる層や合成経路を保つ。
 遠景版は元の画像、解釈、UV、サンプラーの組の部分集合だけを使える。半透明や名前付きの可変入力を
@@ -268,7 +268,7 @@ UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 
   を指定できる。遠景を強制しても、採用した遠景版がない配置は変わらない。
   `material_lod_stats` は遠景版のある配置を近景、遷移中、遠景、別世代に分けて数える。
 
-[六つの材質を比較する手順](../../examples/renderer-scenes/docs/viewer.md#material-lod-gallery)と
+[六つの材質を比較する手順](../../verification/scenes/renderer/docs/viewer.md#material-lod-gallery)と
 [実機での測定](../verification/renderer.md#material-lod-measurements)を参照。
 
 ## アセットとベイク

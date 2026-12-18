@@ -8,7 +8,7 @@
 |---|---|
 | 開発環境を用意し、最初のゲームを動かす | [導入](guides/getting-started.md) |
 | ゲームの設定と使えるコマンドを調べる | [プロジェクトと CLI](guides/projects.md) |
-| 物理、アニメーション、残響の谷、描画シーンを試す | [サンプル](guides/examples.md) |
+| 残響の谷を遊ぶ、エンジンの機能を一つずつ試す | [サンプルゲームと機能別の検証](guides/examples.md) |
 | 素材を取得・変換し、ゲームに渡す | [素材の準備](guides/assets.md) |
 | 同じ操作を再生し、描画の差を調べる | [画質検査](guides/visual-qa.md) |
 | 遅いフレームを特定し、条件を揃えて比べる | [性能計測](guides/profiling.md) |

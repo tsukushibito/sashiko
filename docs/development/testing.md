@@ -6,6 +6,7 @@
 
 変更した振る舞いと影響を受ける利用側から、必要な確認を選びます。
 複数のクレートを使う受入試験と独立した参照計算は [verification/](../../verification/README.md) にまとめています。
+エンジンの変更は、対象の挙動を再現できる小さな試験から選びます。描画の時系列が必要なら [機能別のシーン](../guides/examples.md#frame-scene)を一つ選んで起動できます。ゲーム固有の素材、操作や組み合わせに依存する場合は、そのゲームで確認します。
 同じ入力・構成を [CI](ci.md#ci-coverage) が検査する場合は、ローカルでは変更箇所の再現と CI が扱わない条件に集中できます。
 各機能の受入条件は維持します。特に、CPU 試験やソフトウェア描画の成功だけでは実機の受入を判定できません。
 
@@ -23,12 +24,12 @@
 
 ## 共有 GPU を使う試験
 
-ほかの計測と重なるとフレーム時間やメモリ使用量が変わります。メインチェックアウトと各 worktree で実機を共有するときは、[課題の出力先](workflow.md#task-outputs)を設定し、[谷の素材](../guides/assets.md#残響の谷)を準備してから、次のように実行します。
+ほかの計測と重なるとフレーム時間やメモリ使用量が変わります。メインチェックアウトと各 worktree で実機を共有するときは、[課題の出力先](workflow.md#task-outputs)を設定してから次のように実行します。例では[カメラカットの準備](../guides/examples.md#frame-scene)で得た `$assets` を使います。
 
 ```powershell
 $id = Split-Path -Leaf $taskRun
 & ./xtask/verify/exclusive_work.ps1 -Issue $id -Work {
-    cargo sashiko --project examples/echoes-of-the-valley qa quick --assets $game --output "$taskRun/scan" --json
+    cargo sashiko --project verification/scenes/frame qa run cut --assets $assets --output "$taskRun/cut" --json
 }
 ```
 
@@ -127,20 +128,20 @@ cargo run --locked --release -p sashiko-worker-budget --example rigid_bodies --f
 cargo run --locked --release -p sashiko-worker-budget --example physics_overlap -- 4096 8 2048 crowd 10
 ```
 
-ブラウザのサンプルは同じ Rust 処理を二通りの Wasm にビルドする。共有メモリ版だけに固定 nightly と atomics 用の標準ライブラリを使う。リポジトリのルートで次を実行する。`wasm-bindgen-cli` は Cargo.lock の版に合わせる。
+ブラウザの検証ホストは同じ Rust 処理を二通りの Wasm にビルドする。共有メモリ版だけに固定 nightly と atomics 用の標準ライブラリを使う。リポジトリのルートで次を実行する。`wasm-bindgen-cli` は Cargo.lock の版に合わせる。
 
 ```sh
 rustup target add wasm32-unknown-unknown
 rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src --target wasm32-unknown-unknown
 cargo install --locked wasm-bindgen-cli --version 0.2.130
-cargo sashiko --project examples/jobs-web package --output "$taskRun/jobs-web"
+cargo sashiko --project verification/hosts/jobs-web package --output "$taskRun/jobs-web"
 python -m pip install playwright==1.65.0
 python -m playwright install chromium --no-shell
-python -B examples/jobs-web/verify.py "$taskRun/jobs-web"
-python -B examples/jobs-web/serve.py "$taskRun/jobs-web"
+python -B verification/hosts/jobs-web/verify.py "$taskRun/jobs-web"
+python -B verification/hosts/jobs-web/serve.py "$taskRun/jobs-web"
 ```
 
-ブラウザで Rayon も検証するときは `build.py` と `verify.py` の両方に `--experimental-rayon` を追加する。逐次版・既定の共有メモリ版に加え、検証用 Wasm で両バックエンドを明示的に選択し、姿勢行列、Worker 数、部分起動失敗、終了・再生成を検査する。
+ブラウザで Rayon も検証するときは `package` の末尾に `-- --experimental-rayon` を、`verify.py` に `--experimental-rayon` を追加する。逐次版・既定の共有メモリ版に加え、検証用 Wasm で両バックエンドを明示的に選択し、姿勢行列、Worker 数、部分起動失敗、終了・再生成を検査する。
 
 ローカル配信時は表示された URL を開き、Start host、Run batch を順に押す。ページの入力欄は計算中も編集できる。Stop host で親 Worker とその子 Worker を終了する。配信先では HTTPS（開発時は localhost）を使い、文書と Worker スクリプトに `Cross-Origin-Opener-Policy: same-origin` と `Cross-Origin-Embedder-Policy: require-corp` を付け、サンプル資産を同一オリジンで配信する。分離ヘッダーを付けない配信では逐次版を選ぶ。「Require parallel execution」を指定すると要件不足を初期化エラーとして表示する。
 

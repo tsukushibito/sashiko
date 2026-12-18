@@ -8,12 +8,13 @@ Rust のバージョンは `rust-toolchain.toml` で指定します。Windows �
 
 ```sh
 cargo sashiko list
+cargo sashiko list --verification
 cargo sashiko --project verification/hosts/inspector-door doctor --json
 cargo sashiko --project verification/hosts/inspector-door run -- --ticks 69
 cargo sashiko --project verification/hosts/inspector-door inspect --json
 ```
 
-最後のコマンドは検査用にゲームを起動し、 `hello` を送ります。応答が読めれば、GPU や外部素材の準備に進む前に操作を試せます。表示を試す場合は Windows で [Physics Lab](../../examples/physics-lab/README.md#physics-lab) を起動します。
+最後のコマンドは検査用にゲームを起動し、 `hello` を送ります。応答が読めれば、GPU や外部素材の準備に進む前に操作を試せます。表示を試す場合は Windows で [Physics Lab](../../verification/scenes/physics/README.md#physics-lab) を起動します。
 
 ## 出力を分ける
 
@@ -21,6 +22,6 @@ cargo sashiko --project verification/hosts/inspector-door inspect --json
 
 ## 次に読む
 
-- [サンプルを選ぶ](examples.md)と、対応する操作や必要な入力を確認できます。
+- [サンプルゲームと機能別の検証](examples.md)で、対応する操作や必要な入力を確認できます。
 - [プロジェクト設定](projects.md)にゲームの起動方法と制作ツールを登録します。
 - [素材の準備](assets.md)、[画質検査](visual-qa.md)、[フレーム計測](profiling.md)、[ゲームの配布](packaging.md)は同じ設定から実行できます。

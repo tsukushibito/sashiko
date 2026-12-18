@@ -6,7 +6,7 @@
 
 ## 人型・四足型の変換、接地と固定目標への補正
 
-[Motion Lab の起動と再生成](../../examples/animation-lab/README.md#animation-lab)・[骨格とクリップの共有](../design/animation.md#animation-library)・[素材の出典と変更点](../../examples/characters/CREDITS.txt)。Windows 11、Core i5-14600KF、GeForce RTX 3060、Rust 1.99.0。時刻は 60 Hz の固定 tick で扱う。
+[Motion Lab の起動と再生成](../../verification/scenes/animation/README.md#animation-lab)・[骨格とクリップの共有](../design/animation.md#animation-library)・[素材の出典と変更点](../../verification/fixtures/characters/CREDITS.txt)。Windows 11、Core i5-14600KF、GeForce RTX 3060、Rust 1.99.0。時刻は 60 Hz の固定 tick で扱う。
 
 ### 残響の谷の主人公
 
@@ -16,7 +16,7 @@
 
 `sashiko-24xe` では、通常版・配置エディター・ヘッドレスで共通の [UAL2 Standard の男性マネキン](https://quaternius.com/packs/universalanimationlibrary2.html) に [UAL1 Standard](https://quaternius.com/packs/universalanimationlibrary.html) の基本動作を組み合わせた。`sashiko-0zhp` から骨格、メッシュ、色画像と 44 動作は変わらず、7 動作を交換した。女性マネキンは同じ骨格を共有し、確認した女性用 GLB に独自の動作はない。[起動と再生成](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)・[変換と接地](../design/animation.md)・[実行時の制御](../design/open-world-action.md)。
 
-- [制作原本](../../examples/characters/source/quaternius/)の `UAL1_Standard.glb` は 7,618,436 B、`UAL2_Standard.glb` は 8,091,444 B。スキンに寄与しない最上位関節を外すと、名前・順序・親・基準位置が一致する 64 関節を使える。13,744 三角形と 32 × 32 の色画像は UAL2 から取った。両 GLB と BVH 7 本からオフラインで再生成し、空のキャッシュと再実行の両方で、骨格、メッシュ、51 動作、画像、一覧の 55 ファイルがバイト単位で一致した。
+- [制作原本](../../examples/echoes-of-the-valley/characters/source/quaternius/)の `UAL1_Standard.glb` は 7,618,436 B、`UAL2_Standard.glb` は 8,091,444 B。スキンに寄与しない最上位関節を外すと、名前・順序・親・基準位置が一致する 64 関節を使える。13,744 三角形と 32 × 32 の色画像は UAL2 から取った。両 GLB と BVH 7 本からオフラインで再生成し、空のキャッシュと再実行の両方で、骨格、メッシュ、51 動作、画像、一覧の 55 ファイルがバイト単位で一致した。
 - [選択した動作](../../tools/sashiko-asset-cook/python/motion/recipes.json)のうち、UAL1 は待機・前進 3 種・離陸・下降・着地の 7 本。UAL2 はスライドと共鳴の 2 本。100STYLE は横移動・後退 6 本と発進・停止・旋回 36 本。歩行の 66 サンプルでかかとの接地は左 0、右 33、前足部は左 8、右 41。ジョグは歩幅の短縮で膝の曲がる向きが反転したため、大腿の左右軸から膝の方向を決めるようにした。[変換試験](../../tools/sashiko-asset-cook/python/motion/test_motion.py)で着地前のつま先、脚の長さを保つ歩幅の調整、左右の位相と継ぎ目を検証する。
 - 平地で 72 tick 静止後に 1.3 m/s で歩いた。107〜250 tick の各時刻で `stroll` をゲームと同じ位相で補間し、足首と足指の付け根の下の靴底の高さを比べた。かかとから前足部に移るときに差が初めて 1 mm 以下になったのは、補正前も IK 後も左 156 / 221、右 124 / 189 tick。[歩行の回帰試験](../../examples/echoes-of-the-valley/src/traveller/tests.rs)では、かかとだけが支持している間に IK で前足部が元の姿勢より 2 mm を超えて早く下がらないことを検査する。
 - 平地で 580 tick 待機し、骨盤から首への前傾は平均 8.22°、範囲 6.60〜9.74°。腰の高さの変化幅は 13.1 mm。150 tick で一周する。1.3 m/s の定常歩行では前傾 10.85〜12.39°。1.3 / 3.3 / 6.2 m/s で 186 / 156 / 132 tick 前進して入力を離した。120 tick 後の足首の前後差はそれぞれ 95.0 / 95.9 / 97.0 mm、最後の 30 tick の足首の各軸の変化は 0.001 mm 未満。[停止姿勢の試験](../../examples/echoes-of-the-valley/src/traveller/tests.rs)で元の構えと停止後の足幅、重心、靴の向きを比較する。
@@ -209,7 +209,7 @@ FBX の一括取り込みと BVH の区間選択後の座標変換を導入し�
 
 ### 準備時間と共有の効果
 
-[ライブラリ計測](../../examples/animation-lab/benches/library.rs)では `recipes.json` の `idle` を複製し、`range` を `[1256+i, 1376+i]`（i は 0〜99）に変更して `primary` にだけ出力した。100STYLE の同じ待機記録から一部が重なる別々の 2 秒を抽出したもの。100 本の異なる SHA-256、各 62 関節 × 120 フレーム、合計 744,000 サンプル。骨格とクリップは 4,068,695 B、展開後の `LocalPose` 配列は 35,712,000 B。
+[ライブラリ計測](../../verification/scenes/animation/benches/library.rs)では `recipes.json` の `idle` を複製し、`range` を `[1256+i, 1376+i]`（i は 0〜99）に変更して `primary` にだけ出力した。100STYLE の同じ待機記録から一部が重なる別々の 2 秒を抽出したもの。100 本の異なる SHA-256、各 62 関節 × 120 フレーム、合計 744,000 サンプル。骨格とクリップは 4,068,695 B、展開後の `LocalPose` 配列は 35,712,000 B。
 
 メモリ上のバイト列を使い、31 回の p50 / p95 の各値を 5 組の中央値にした。初回は JSON 解析、ハッシュ照合と展開を含み、共有時は解析済みのマニフェストを使う。ファイル I/O、メッシュ、制作時変換を除く。要求量は通常確保・ゼロ初期化確保・再確保の要求バイト数の合計で、ピーク常駐量とは異なる。
 

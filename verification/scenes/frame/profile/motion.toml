@@ -1,0 +1,2 @@
+label = "物体の移動"
+args = ["--scene", "motion"]

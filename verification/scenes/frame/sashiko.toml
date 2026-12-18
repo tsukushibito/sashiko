@@ -1,0 +1,26 @@
+version = 1
+name = "frame-scene"
+
+[cook]
+script = "prepare.py"
+
+[qa]
+features = ["native"]
+embedded = true
+default = "cut"
+
+[qa.scenarios]
+motion = "qa/motion.toml"
+cut = "qa/cut.toml"
+lod = "qa/lod.toml"
+shadow = "qa/shadow.toml"
+
+[profile.modes]
+frame = ["native"]
+baseline = ["native"]
+
+[profile.presets]
+motion = "profile/motion.toml"
+cut = "profile/cut.toml"
+lod = "profile/lod.toml"
+shadow = "profile/shadow.toml"

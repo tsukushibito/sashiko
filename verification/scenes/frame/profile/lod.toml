@@ -1,0 +1,2 @@
+label = "LOD の切り替え"
+args = ["--scene", "lod"]

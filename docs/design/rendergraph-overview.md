@@ -324,5 +324,5 @@ CPUだけの試験はnative dispatch対応やnative allocationゼロの証拠に
 標準グラフの定義を再利用してもframeごとの描画対象は変更できます。基本は入力から各frameのGraphを構築・compileし、
 不変のCompiledGraphへdraw列を後から差し込む機能の実装とは区別します。
 利用側のBistro例は、cook済みのgeometry/materialとPBR shaderを同じGraphへ接続します。
-[実行手順](../../examples/renderer-scenes/docs/bistro.md#bistro-pbr)と[二 API の描画試験](../verification/runtime.md#crate-integration)で範囲を確認できます。
+[実行手順](../../verification/scenes/renderer/docs/bistro.md#bistro-pbr)と[二 API の描画試験](../verification/runtime.md#crate-integration)で範囲を確認できます。
 複数 queue と物理 aliasing を評価する条件は [Bistro の受入範囲と拡張条件](implementation-policy.md#bistro-roadmap)を参照してください。

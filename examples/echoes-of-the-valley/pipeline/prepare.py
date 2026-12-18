@@ -469,7 +469,7 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
     region_air(out)
     sound.prepare(GAME / "sound/banks", out)
     # The bundled model uses a flat palette. Mip filtering would mix unrelated swatches.
-    with Image.open(ROOT / "examples/characters/valley.png") as image:
+    with Image.open(GAME / "characters/valley.png") as image:
         texture(out, "mannequin", image.convert("RGBA"), mips=False)
     if mixamo_fbx is not None:
         subprocess.run([

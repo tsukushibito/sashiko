@@ -13,7 +13,7 @@ Windows と wasm32 で 240 tick の記録と途中保存した 140,114 バイト
 
 ### Physics Lab の表示と再生
 
-[Physics Lab](../../examples/physics-lab/README.md#physics-lab) の一斉落下（256 体）を Windows で実行した。CPU のみの `--scene rain --ticks 180` と、D3D12・Vulkan の `--scene rain --frames 181` で 180 tick 目の状態ハッシュはすべて `c149156f5ec4d58f`。開発検証を無効にした release の `desktop,memory-profiling` では 20 枚目の提示完了から 181 枚目までに、どちらも Rust ヒープ 4 種、VMA ホスト 3 種、計測対象のネイティブ生成・破棄とメモリ・記述子の確保・解放はすべて 0 回。再利用のためのリセットは D3D12 で 644 回、Vulkan で 805 回。初期化、手動入力、リサイズ、撮影、ドライバー内部はこの測定に含まない。
+[Physics Lab](../../verification/scenes/physics/README.md#physics-lab) の一斉落下（256 体）を Windows で実行した。CPU のみの `--scene rain --ticks 180` と、D3D12・Vulkan の `--scene rain --frames 181` で 180 tick 目の状態ハッシュはすべて `c149156f5ec4d58f`。開発検証を無効にした release の `desktop,memory-profiling` では 20 枚目の提示完了から 181 枚目までに、どちらも Rust ヒープ 4 種、VMA ホスト 3 種、計測対象のネイティブ生成・破棄とメモリ・記述子の確保・解放はすべて 0 回。再利用のためのリセットは D3D12 で 644 回、Vulkan で 805 回。初期化、手動入力、リサイズ、撮影、ドライバー内部はこの測定に含まない。
 
 表示には既存の WindowRenderer と提示枠 1 個を使用。撮影時の再準備に依存しないよう、最初の準備で床と目盛りを含む最大 315 個の表示に必要な枠を確保した。開発検証を有効にした別の release で一斉落下の 42〜57 tick を両 API で提示し、最終状態は一致、検証の警告・エラーは 0 件。積み箱の崩れとドミノの連鎖を静止画で確認した。
 

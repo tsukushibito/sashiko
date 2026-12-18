@@ -684,7 +684,7 @@ mod tests {
     #[test]
     fn shipped_scene_recipes_use_scene_baker_settings() {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/renderer-scenes/assets");
+            .join("../../verification/scenes/renderer/assets");
         for file in [
             "sponza/bake.json",
             "bistro/bake.json",

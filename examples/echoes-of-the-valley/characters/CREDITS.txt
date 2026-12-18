@@ -1,0 +1,26 @@
+Echoes of the Valley character
+
+Valley uses Universal Animation Library Standard (with contributions by
+Gonzalo Furnier) and Universal Animation Library 2 Standard by Quaternius.
+Both are CC0 1.0 Universal. The two original Unreal-Godot GLBs are under
+source/quaternius. UAL2 supplies the male mannequin, slide and interaction.
+We adapted the UAL1 idle stance, forward strides, jump and landing for
+the same rig and used its hand poses for motion capture without fingers.
+https://quaternius.com/packs/universalanimationlibrary.html
+https://quaternius.com/packs/universalanimationlibrary2.html
+
+The 100STYLE Dataset - Ian Mason. CC BY 4.0 International.
+https://www.ianxmason.com/100style/
+Ian Mason, Sebastian Starke and Taku Komura (2022), doi:10.1145/3522618.
+Neutral ID, FW, FR, BW, SW, BR, SR and TR1 recordings were
+trimmed, centered, mirrored where applicable, retargeted to the human rigs, looped where appropriate
+and annotated. We added relaxed finger poses and extracted root motion.
+
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Source URLs and SHA-256 digests are pinned in
+tools/sashiko-asset-cook/python/motion/sources.json.
+Clip selections and conversion settings are in recipes.json alongside it.

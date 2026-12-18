@@ -1,0 +1,7 @@
+game = "frame-scene"
+route = "motion"
+extent = [256, 160]
+frames = 8
+save = [[2, 3]]
+around = 1
+limit_mib = 48

@@ -3,16 +3,46 @@
 [描画品質の検査](#visual-qa)と[クレート再配置](#crate-integration)の統合試験に加え、[共通 Runtime](#shared-runtime-and-standard-output)、[標準描画の並列化](#standard-renderer-jobs)、[物理と姿勢評価の並列処理](physics.md#physics-jobs)の個別計測を収録した。
 [CPU の調査環境](#cpu-stack-profiling)には、収集にかかる時間や計測が結果に及ぼす影響も記録した。
 
+<a id="frame-scene"></a>
+
+## 機能別のシーンの独立実行
+
+`sashiko-coem`、Windows x64、GeForce RTX 3060。[手順](../guides/examples.md#frame-scene)の `cargo sashiko list` で「残響の谷」だけを、`list --verification` で 7 件のプロジェクトを検出した。谷の下からも検証一覧に切り替えられる。既存のキャラクター入力をゲーム用と検証用に分け、移設前後で LFS の全 421 件のポインターが同一であることと、Bistro の実データのハッシュを確認した。
+
+### 準備から結果を読むまで
+
+PowerShell の経過時間。両方とも新しい出力先にシェーダーを配置し、Release 版 `frame-scene` を `--exe` で指定した。`run` は起動・収録・終了を含む。各行は独立した 1 回の実測で、時間の合否基準には使わない。ゲームの素材取得、変換、起動は行っていない。
+
+| D3D12 の操作 | `cook` | `run` | `summary` | 合計 |
+|---|---:|---:|---:|---:|
+| `qa run cut`、256×160、8 枚 | 1.21 秒 | 4.42 秒 | 1.43 秒 | 7.08 秒 |
+| `profile run motion --frames 36 --warmup 8 --no-vsync` | 1.58 秒 | 15.04 秒 | 1.53 秒 | 18.15 秒 |
+
+共通シェーダーと実行ファイルは準備済み。初回の `cargo xtask shaders cook` は両 API 合わせて 119.67 秒。Rust の初回ビルド、検証レイヤーを有効にしたときの起動時間は表に含めていない。独立した `profile` 収録は両 API で準備後の 28 枚すべてで CPU・GPU 時刻が対応した。`baseline` では同じ枚数の提示間隔を取得した。短い入力で計測経路が動作することを確認したもので、ゲームの性能を推定する結果ではない。
+
+### 実機の観測範囲
+
+D3D12 と Vulkan で通常版と `native,development-validation` 版の各 4 経路を単独実行した。各 8 枚、未収録・FAIL なし。開発検証版はデバイス破棄後に各 API の検証結果を確認した。[記録の検査](../../verification/scenes/frame/check.py)は対象の変化を消した入力や、カット時に履歴を再利用した入力を拒否した。
+
+| 経路 | 共通の観測値 | QA の判定 |
+|---|---|---|
+| `cut` | 4、5、6 枚目の履歴再利用は 40,960、0、40,960 画素。D3D12 の通常版でこの 3 枚を再生し、色、検査用の各面、配置の差は 0 | PASS |
+| `lod` | 画素の所属の変化は 1 枚あたり最大 5,018 画素 | PASS |
+| `motion` | 最大移動量 15.80 px。板が折り返す 6 枚目に背景の色差を検出 | REVIEW 1 件 |
+| `shadow` | 直射光の平均変化は最大 0.0141。影が移動する背景に 6～8 枚目でちらつき、6 枚目で残像の候補を検出 | REVIEW 4 件 |
+
+移動と影は保存した画像と指摘位置を照合した。意図した変化がある境界に指摘があり、通常版と開発検証版の指摘は一致した。これらの指摘を一律に許容する設定は加えていない。
+
 <a id="project-tools"></a>
 
 ## プロジェクトの発見・素材変換・実機操作
 
 `sashiko-k29c` の統合確認。基準は `218cf96a`、移行後は `8c525d64` のプロジェクト設定と統合 CLI。Windows x64、Rust 1.99.0 MSVC、Python 3.11.9、GeForce RTX 3060、ドライバー 32.0.16.1088 を使用した。手順は[ゲームプロジェクトと CLI](../guides/projects.md)。配布 SDK を独立環境へインストールする受入は今後の作業。
 
-- `cargo sashiko list --json` でサンプル 6 件を検出。谷の `src/` からの自動選択と、別プロジェクトへの明示指定を確認した。`inspector-door` の通常実行で 69 tick 後に地下室の鍵を所持。`inspect --json` は初期停止状態を返し、同じ標準入出力接続で `hello`、`step` を送ると 2 tick へ進んだ。
+- 谷の `src/` からの自動選択と、別プロジェクトへの明示指定を確認した。`inspector-door` の通常実行で 69 tick 後に地下室の鍵を所持。`inspect --json` は初期停止状態を返し、同じ標準入出力接続で `hello`、`step` を送ると 2 tick へ進んだ。
 - 音声デモを `cook` して `audio/tone.json` を確認。Animation Lab の `package` は Windows 用の ZIP（34,431,961 B）を作成し、ステージングした実行形式による `--check` と内容検査に合格した。
 - 谷では固定した `source/` を出力先へ複製し、`cargo sashiko --project examples/echoes-of-the-valley package --output DIR --json -- --offline` を実行。Windows 用 ZIP（197,106,957 B）のマニフェストと各ファイルのハッシュ、全 1,317 項目の CRC を照合し、実行形式が `echoes-of-the-valley.exe` だけであることを確認した。
-- `examples/jobs-web` の `package` に `-- --experimental-rayon` を渡し、`python examples/jobs-web/verify.py DIR --experimental-rayon --channel chrome` で確認。Workers と Rayon の計算結果が一致し、並列版と単一スレッド版の最終チェックサムはいずれも `3771654336`。
+- `verification/hosts/jobs-web` の `package` に `-- --experimental-rayon` を渡し、`python verification/hosts/jobs-web/verify.py DIR --experimental-rayon --channel chrome` で確認。Workers と Rayon の計算結果が一致し、並列版と単一スレッド版の最終チェックサムはいずれも `3771654336`。
 - 日本語と空白を含む作業ディレクトリに、独立した `[workspace]` を持つ小さな Cargo プロジェクトを作成。`GIT_CEILING_DIRECTORIES` を親に設定し、Git がルートを検出しないことを確認した。`CARGO_NET_OFFLINE=true` で、テキスト 1 件と `package.json` を出力する 1 ステップのグラフを使用。`cook` の実行ステップ数は初回 1、同じ入力で 0、内容変更後 1。`run` から初回のデータを、`package` が作ったディレクトリの実行形式から変更後のデータを読み出せた。ツールのビルドには Sashiko のチェックアウトを使用した。
 
 ### 描画品質の移行確認
@@ -160,7 +190,7 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 - 同一 Raster パス内で連続する同じ Program の適合判定を再利用する変更後、通常・開発検証・native 診断付き開発検証の release 実機試験で、全画面描画、Compute、Raster、MSAA、バッチ、深度読み出し、カスタム描画、管理画像を計 42 件確認した。連続使用中の Program 変更、矩形の切替、不適合からの復帰は別途 CPU 上で確認した。
 - 通常構成と開発検証構成の release で、HUD を全画面に 2 回重ねた後、線形撮影の全画素を既知の RGBA16F 値と照合した。Vulkan・D3D12 とも原寸と 50% 縮小で一致した。連続撮影とカメラ切替を含む表示の露出、風の位相、撮影中に差し替えた植生ブロックの次回表示時の移動無効化も確認した。
 - `scene-viewer` を開発検証付きで実行した。Bistro の `bistro-corner`（AgX、自動露出）と Sponza の `gallery`（FXAA 無効）の 1920 × 1080 画像は、Vulkan と D3D12 それぞれで変更前の `b38e2c8f` と PNG がバイト単位で一致した。Bistro の露出情報も一致し、Sponza は各 API で 5 フレーム提示した。
-- [可視性試験](../../examples/renderer-scenes/tests/visibility.rs)は Sponza の `gallery` を `view-0` に指定した。Vulkan で 103 配置から画面外の影の投影元 84 件を含む 93 配置を選び、配置 ID、深度、4 段の影が全件描画と一致した。仮想テクスチャは両 API 合計 10 件が通った。
+- [可視性試験](../../verification/scenes/renderer/tests/visibility.rs)は Sponza の `gallery` を `view-0` に指定した。Vulkan で 103 配置から画面外の影の投影元 84 件を含む 93 配置を選び、配置 ID、深度、4 段の影が全件描画と一致した。仮想テクスチャは両 API 合計 10 件が通った。
 - WebGPU は Windows の Chrome 159（NVIDIA Ampere）で通常構成・開発検証構成の Runtime 4 件と DDGI 距離場 1 件をそれぞれ実行した。三角形 2 枚のシーンで Vulkan と D3D12 の DDGI 出力を比較した。距離場とハードウェアレイトレーシングの両方式で、照度と放射輝度の相対 L1 は 0、距離の相対 L1 は 2 × 10⁻⁷ 未満だった。
 - 同じ Sponza の三角形 246,999 枚から間隔 0.125 m の距離場を生成し、[DDGI の実機比較](../development/testing.md#ddgi-portable)を実行した。Vulkan に対する相対 L1 の最大値（照度、距離、放射輝度の 3 項目）は D3D12 のハードウェアレイトレーシングで 0.201%、距離場で 0.393%。WebGPU の距離場は通常・開発検証とも 0.301% で、いずれも既存基準の 1% 未満だった。
 

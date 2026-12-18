@@ -4,7 +4,9 @@
 
 保存済みの収録は、収録ディレクトリを `RUN` に指定して `cargo sashiko qa summary RUN` で読めます。ゲームの起動やプロジェクト指定は不要です。
 
-新しく収録する場合は、[プロジェクト一覧](projects.md)で `qa` に対応するゲームを確認します。
+描画機能を単独で確認する場合は、`cargo sashiko list --verification` から[目的に合うシーン](examples.md#frame-scene)を選べます。物体の移動、カメラカット、LOD、影の検査にゲームの素材は不要です。
+
+新しく収録する場合は、[プロジェクト一覧](projects.md)で `qa` に対応するプロジェクトを確認します。
 `DIR` はプロジェクトのパス、`GAME` はそのゲーム用に準備した素材ディレクトリ、`OUT` は新しい出力先です。
 `NAME` には、`list --json` が返す `project.scenarios` から選んだシナリオ名を指定します。
 

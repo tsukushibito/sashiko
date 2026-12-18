@@ -127,7 +127,7 @@ foreach ($api in "vulkan", "d3d12") {
 標準プログラムに収まる材質は除き、残ったテンプレートを構造ごとに列挙する。
 出力の `materials-<api>.review` を配布する場合は、審査済みのファイル全体の SHA-256 を
 アプリに組み込み、`ReviewedMaterials::pinned` で読み込み時に照合する。
-[標準ビューアーの手順](../../examples/renderer-scenes/docs/viewer.md#material-inventory)を参照。
+[標準ビューアーの手順](../../verification/scenes/renderer/docs/viewer.md#material-inventory)を参照。
 
 材質の実機試験は 64×32 の専用シーンを使う。塗膜、切り抜き、UV1、点光源と矩形光源を
 同じ視点の静止画で検査する。クックした一覧を照合してから次を[専有実行](testing.md#shared-gpu)する。
@@ -152,11 +152,11 @@ cargo xtask test --release -p sashiko-renderer --no-default-features --features 
 ビルド入力はJSONで、`schema_version: 1`、名前付きの`templates`と`materials`、コンパイルする組を並べた`programs`を指定する。
 ソースと任意の`include_dirs`は入力ファイルからの相対パスで指定できる。
 
-Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビルド入力](../../examples/renderer-scenes/assets/bistro/material-programs.json)を次のようにビルドする。
+Python 3.11以降と固定版Vulkan SDKを使い、たとえば[Bistroのビルド入力](../../verification/scenes/renderer/assets/bistro/material-programs.json)を次のようにビルドする。
 出力先には新しいディレクトリを指定する。SDKの場所は`VULKAN_SDK`または`--sdk-root`で指定できる。
 
 ```powershell
-python -B xtask/shaders/build_material_programs.py --manifest examples/renderer-scenes/assets/bistro/material-programs.json --output .tools/bistro-material-programs
+python -B xtask/shaders/build_material_programs.py --manifest verification/scenes/renderer/assets/bistro/material-programs.json --output .tools/bistro-material-programs
 ```
 
 `manifest.json`はテンプレート・材質型の組と、各ステージのSPIR-V／DXIL、反射情報とhashを結ぶ。

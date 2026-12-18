@@ -80,11 +80,9 @@ fn shared_target_lists_examples_from_the_invoking_workspace() {
 fn workspace_and_nested_discovery_are_consistent() {
     let a = request(&repo(), &["list"], true);
     let projects = a["projects"].as_array().unwrap();
-    assert!(projects.len() >= 6);
-    let example = projects
-        .iter()
-        .find(|v| v["name"] == "echoes-of-the-valley")
-        .unwrap();
+    assert_eq!(projects.len(), 1);
+    let example = &projects[0];
+    assert_eq!(example["name"], "echoes-of-the-valley");
     assert_eq!(example["qa"]["default"], "play");
     assert!(example["profile"]["presets"]["forest-flight"].is_string());
     let sub = repo().join("examples/echoes-of-the-valley/src");
@@ -93,11 +91,23 @@ fn workspace_and_nested_discovery_are_consistent() {
     assert_eq!(b["projects"][0]["name"], example["name"]);
     let c = request(
         &sub,
-        &["list", "--project", "../../physics-lab/sashiko.toml"],
+        &[
+            "list",
+            "--project",
+            "../../../verification/scenes/physics/sashiko.toml",
+        ],
         true,
     );
     assert_eq!(c["projects"][0]["name"], "physics-lab");
     assert!(c["projects"][0]["qa"].is_null());
+    let verification = request(&sub, &["list", "--verification"], true);
+    let checks = verification["projects"].as_array().unwrap();
+    assert!(!checks.iter().any(|v| v["name"] == example["name"]));
+    assert!(checks.iter().any(|v| v["name"] == c["projects"][0]["name"]));
+    let frame = checks.iter().find(|v| v["name"] == "frame-scene").unwrap();
+    assert_eq!(frame["qa"]["default"], "cut");
+    assert!(frame["profile"]["presets"]["cut"].is_string());
+    request(&sub, &["list", "--project", "..", "--verification"], false);
 }
 
 #[test]

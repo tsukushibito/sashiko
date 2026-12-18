@@ -30,8 +30,9 @@ cargo xtask docs browser
 | 樹木と草花の生成、比較、編集と glTF 出力 | [樹形スタジオ](production-tools.md#vegetation)の `tools/sashiko-vegetation-studio/` |
 | 音源の取り込み、編集、配布と試聴 | [音声ツール](production-tools.md#game-audio)の `tools/sashiko-audio-studio/` と `tools/sashiko-editor/` |
 | ワールドの編集・レビュー | `tools/sashiko-world-review/` |
-| シーン別の素材作成・照合 | [renderer-scenes のパイプライン](../../examples/renderer-scenes/pipeline/)に昼光、Bistro、Sponza、Namaqualand、FaceWorks と glTF 検査をまとめる |
-| ゲーム固有の準備・操作 | [谷の素材](../../examples/echoes-of-the-valley/pipeline/)と[入力検査](../../examples/echoes-of-the-valley/inspect/)、[音声](../../examples/audio-demo/)、[Web ジョブ](../../examples/jobs-web/) |
+| シーン別の素材作成・照合 | [renderer-scenes のパイプライン](../../verification/scenes/renderer/pipeline/)に昼光、Bistro、Sponza、Namaqualand、FaceWorks と glTF 検査をまとめる |
+| ゲーム固有の準備・操作 | [谷の素材](../../examples/echoes-of-the-valley/pipeline/)と[入力検査](../../examples/echoes-of-the-valley/inspect/) |
+| 機能別の検証 | `cargo sashiko list --verification` で[シーンとホスト](../../verification/README.md)を検索。各プロジェクトが変換や実行の手順を持つ |
 | 計測・診断 | `tools/sashiko-profile/`（フレーム、CPU、Tracy）、`tools/sashiko-qa/`（操作・画像比較） |
 | エンジンの検証 | [外部ホスト・参照計算・ベンチマーク](../../verification/README.md) |
 | 配布・開発作業 | `tools/sashiko-cli/python/package_game.py`、`cargo xtask list`（シェーダー再生成、文書検査など）、`ci/` |

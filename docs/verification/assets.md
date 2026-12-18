@@ -20,7 +20,7 @@ cargo xtask test --release -p sashiko -p sashiko-lighting -p sashiko-renderer --
 ## 汎用の仮想テクスチャと配信方式の選択
 
 `sashiko-bb82`、計測版 `609bec49`、Windows x64、GeForce RTX 3060、610.88。
-[比較の再現手順](../../examples/renderer-scenes/docs/viewer.md#vt-inspect)・[資産の設定とクック](../design/asset-pipeline.md#virtual-textures)・[ページの公開と同期](../design/vulkan.md#vt-streaming)
+[比較の再現手順](../../verification/scenes/renderer/docs/viewer.md#vt-inspect)・[資産の設定とクック](../design/asset-pipeline.md#virtual-textures)・[ページの公開と同期](../design/vulkan.md#vt-streaming)
 
 **固有画像を持つ広い地形と、多数の照度マップの一部が見える場面に VT を使う**。
 繰り返し使う小さな材質は固定常駐のままで要求をすべて満たし、転送も省けた。
@@ -91,7 +91,7 @@ Bistro の計 738 枠を 41 枚に 18 枠ずつ割り振ると、終盤は両 AP
 
 ### 境界、失敗時の表示とゲーム側の回帰
 
-- [公開 API の実機テスト](../../examples/renderer-scenes/tests/virtual_textures.rs)を両 API で
+- [公開 API の実機テスト](../../verification/scenes/renderer/tests/virtual_textures.rs)を両 API で
   開発用検証の有無それぞれ 10 件実行した。検証ありでは Vulkan の Core・同期検証、
   D3D12 の Debug Layer・GPU Based Validation を有効にして警告・エラー 0。
   常駐枠 3、上限 65,540 B、10 ページの転送と 8 回の追い出しを画像から確認した。
@@ -104,7 +104,7 @@ Bistro の計 738 枠を 41 枚に 18 枠ずつ割り振ると、終盤は両 AP
   別途 [要求パスの実機テスト](../../crates/sashiko-renderer/tests/pbr_gpu/vt_feedback.rs)
   で 481×241 の端数を含む UV を照合した。標準シェーダーの ABI、ダイジェスト、
   WGSL 204 モジュールも検査した。WebGPU・Metal の実機での VT 配信は未検証。
-- [BC5 仮想法線](../../examples/renderer-scenes/tests/virtual_textures/pbr/normals.rs) は
+- [BC5 仮想法線](../../verification/scenes/renderer/tests/virtual_textures/pbr/normals.rs) は
   既定の材質に直接設定すると Z 成分が復元されず、基準が 0.9199 の画素が両 API で 0 になる
   問題を再現した。材質生成時に BC5 の XY を選ぶ修正後、最粗と詳細の両段階で通常の非圧縮
   XY 法線の照明結果と 240² 全点を照合した。既定と Y 反転の両方で HDR の赤成分の差は 0.003 未満。
@@ -131,7 +131,7 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 ## プロジェクトパッケージの worktree 間共有
 
-2026-11-30、Windows、GeForce RTX 3060（610.88）、Vulkan。コミット `7fbfc634` の Bistro 昼光ターゲットを、同じ release クッカーで検証した。新しい worktree は `GIT_LFS_SKIP_SMUDGE=1` で作成し、ビューアーを別の Cargo 出力先へビルドした。二つ目の起動では LFS の接続先を到達不能に設定した。[宣言](../../examples/renderer-scenes/sashiko-assets.toml)・[再現手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
+2026-11-30、Windows、GeForce RTX 3060（610.88）、Vulkan。コミット `7fbfc634` の Bistro 昼光ターゲットを、同じ release クッカーで検証した。新しい worktree は `GIT_LFS_SKIP_SMUDGE=1` で作成し、ビューアーを別の Cargo 出力先へビルドした。二つ目の起動では LFS の接続先を到達不能に設定した。[宣言](../../verification/scenes/renderer/sashiko-assets.toml)・[再現手順](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)
 
 | 操作 | 実行したステップ | LFS 原本の展開 | 成果物書き込み | JSON 管理情報の書き込み |
 |---|---|---:|---:|---:|
@@ -149,7 +149,7 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 ### 開発起動時の Bistro シーン入力の準備
 
-`scene-viewer` の開発用プロジェクトで `bistro` ターゲットが要求する `scene` ステップを計測した。Windows、Core i5-14600KF、RTX 3060、D3D12 画像圧縮、20論理CPU。実際のプロジェクト宣言、同一のrelease変換器・追跡済み入力を使い、計測ごとに独立した空のストアを渡した。入力準備は Git blob の展開と LFS 407件のコピー・検証、変換は `prepare_standard.py bistro --scene-only` 子プロセス、登録はステップの出力ファイルをストアに登録する呼び出しの合計。ステップ全体は入力の探索や出力列挙も含む。GI ベイク、シェーダー、表示準備、ビューアー起動はこの表の対象外。[開発起動の手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)・[プロジェクト宣言](../../examples/renderer-scenes/sashiko-assets.toml)
+`scene-viewer` の開発用プロジェクトで `bistro` ターゲットが要求する `scene` ステップを計測した。Windows、Core i5-14600KF、RTX 3060、D3D12 画像圧縮、20論理CPU。実際のプロジェクト宣言、同一のrelease変換器・追跡済み入力を使い、計測ごとに独立した空のストアを渡した。入力準備は Git blob の展開と LFS 407件のコピー・検証、変換は `prepare_standard.py bistro --scene-only` 子プロセス、登録はステップの出力ファイルをストアに登録する呼び出しの合計。ステップ全体は入力の探索や出力列挙も含む。GI ベイク、シェーダー、表示準備、ビューアー起動はこの表の対象外。[開発起動の手順](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)・[プロジェクト宣言](../../verification/scenes/renderer/sashiko-assets.toml)
 
 | 実行順 | Git 入力の展開方式 | 入力準備（秒） | 変換（秒） | 登録（秒） | scene ステップ（秒） |
 |---:|---|---:|---:|---:|---:|
@@ -164,7 +164,7 @@ cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-vali
 
 ### Bistro の GI ベイク前のシーンクック
 
-Bistro Exterior、100,000 lx、Windows x64、Core i5-14600KF（14 コア・20 論理 CPU）、32 GiB、GeForce RTX 3060（12 GiB、610.88）で release クッカーを測定した。下表は `scene` プロセスの起動から終了まで。初回は空の出力先と変換キャッシュを毎回用意した。OS のファイルキャッシュは消去していない。照明変更では太陽と空の輝度倍率を半分にした。[準備と計測の手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
+Bistro Exterior、100,000 lx、Windows x64、Core i5-14600KF（14 コア・20 論理 CPU）、32 GiB、GeForce RTX 3060（12 GiB、610.88）で release クッカーを測定した。下表は `scene` プロセスの起動から終了まで。初回は空の出力先と変換キャッシュを毎回用意した。OS のファイルキャッシュは消去していない。照明変更では太陽と空の輝度倍率を半分にした。[準備と計測の手順](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)
 
 | 条件 | 変更前 | GPU 優先（D3D12、20 ワーカー） |
 |---|---:|---:|
@@ -193,7 +193,7 @@ CPU 並列数の表はキャッシュ導入版での計測。既定はプロセ�
 
 #### 総サイズによる GPU バッチ圧縮
 
-Bistro Exterior（GI ベイク前）、Core i5-14600KF、RTX 3060、D3D12、20 画像ワーカーで、毎回シーン出力と変換キャッシュを空にして 203 件の画像を変換した。各条件を 3 回ずつ、実行順を入れ替えて測定した。表は各指標の中央値。シーン秒はプロセス起動から終了まで、画像秒はキャッシュ処理・GPU 初期化・全ワーカー完了を含む実経過時間。読み戻し待ちは GPU 送信後のホスト側待ち時間の合計、ピークメモリは Windows のプロセスワーキングセットである。[設定手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
+Bistro Exterior（GI ベイク前）、Core i5-14600KF、RTX 3060、D3D12、20 画像ワーカーで、毎回シーン出力と変換キャッシュを空にして 203 件の画像を変換した。各条件を 3 回ずつ、実行順を入れ替えて測定した。表は各指標の中央値。シーン秒はプロセス起動から終了まで、画像秒はキャッシュ処理・GPU 初期化・全ワーカー完了を含む実経過時間。読み戻し待ちは GPU 送信後のホスト側待ち時間の合計、ピークメモリは Windows のプロセスワーキングセットである。[設定手順](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)
 
 | バッチ条件 | シーン秒 | 画像秒 | GPU 送信回数 | 読み戻し待ち（秒） | ピークメモリ（MiB） |
 |---|---:|---:|---:|---:|---:|
@@ -238,7 +238,7 @@ release 実行ファイル `3b7ef45e970468aded4db325774eee6a00f6ea496eecd859f71b
 
 #### Bistro のメッシュ・材質・配置にかかる時間
 
-Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッチ予算128 MiB。上記と同じ Bistro Exterior の glTF と昼光レシピを使い、release クッカーで GI ベイク前の `scene` を計測した。空のシーン出力と変換キャッシュで1回、同じ出力・キャッシュで直後に1回を1組とし、3組を順に実行した。OS のファイルキャッシュは保持した。表は各指標の中央値で、同一実行の合計値は計測 JSON に記録した。[計測手順](../../examples/renderer-scenes/docs/viewer.md#standard-daylight)
+Windows x64、Core i5-14600KF、RTX 3060、D3D12、画像ワーカー20、バッチ予算128 MiB。上記と同じ Bistro Exterior の glTF と昼光レシピを使い、release クッカーで GI ベイク前の `scene` を計測した。空のシーン出力と変換キャッシュで1回、同じ出力・キャッシュで直後に1回を1組とし、3組を順に実行した。OS のファイルキャッシュは保持した。表は各指標の中央値で、同一実行の合計値は計測 JSON に記録した。[計測手順](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)
 
 | 工程 | 初回（秒） | 直後の再クック（秒） |
 |---|---:|---:|
@@ -292,4 +292,4 @@ Vulkan・D3D12 の最適化ビルドで開発検証を有効・無効にして�
 ベイク入出力を確認するスモーク試験で、ライトマップの収束品質は計測していない。上記の実シーン描画における
 ネイティブ検証の警告・エラーは 0 件。Bistro の 12 mip の材質について、標準描画の Vulkan・D3D12 と
 手動 Graph の Vulkan で、描画中の差し替え・全 mip のサンプル検査・元の BC 画像への復元を各 4 回確認した。
-[形式設定と再クックの手順](../../examples/renderer-scenes/docs/bistro.md#実行用データのcook)
+[形式設定と再クックの手順](../../verification/scenes/renderer/docs/bistro.md#実行用データのcook)

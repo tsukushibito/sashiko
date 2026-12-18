@@ -4,14 +4,19 @@
 
 ## Windows の配布物
 
-以下のサンプルでは、[標準シェーダー](../development/shaders.md#sample-cook)を両 API 向けに用意してから配布物を作ります。
+[標準シェーダー](../development/shaders.md#sample-cook)を両 API 向けに用意してから、配布するプロジェクトを選びます。
 
 ```powershell
 cargo xtask shaders cook
-$release = cargo sashiko --project examples/animation-lab package --output "$taskRun/lab" --json | ConvertFrom-Json
+cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release" --json
+```
+
+パッケージ作成だけを試すには、変換済みのキャラクターを使う Animation Lab でも確認できます。
+
+```powershell
+$release = cargo sashiko --project verification/scenes/animation package --output "$taskRun/lab" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Package failed" }
 $release.artifact
-cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release" --json
 ```
 
 出力先には新しいディレクトリを使います。上のレシピは素材準備、Release ビルド、同梱内容の検査と ZIP 作成を行います。配布前に別の場所へ展開し、開発用のデータや環境変数を参照せずに起動できることを確認します。
@@ -19,8 +24,8 @@ cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun
 ## ブラウザー向けの出力
 
 ```powershell
-cargo sashiko --project examples/jobs-web package --output "$taskRun/jobs-web"
-python -B examples/jobs-web/serve.py "$taskRun/jobs-web"
+cargo sashiko --project verification/hosts/jobs-web package --output "$taskRun/jobs-web"
+python -B verification/hosts/jobs-web/serve.py "$taskRun/jobs-web"
 ```
 
 このレシピでは出力先が配布ディレクトリです。共有メモリを使う構成には対応する HTTP ヘッダーが必要です。専用サーバーとツールの準備は [ブラウザーのジョブ試験](../development/testing.md#cpu-jobs) を参照してください。

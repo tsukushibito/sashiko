@@ -114,7 +114,8 @@ fn real_strides_maintain_stance_and_report_unreachable_drops_without_stretch() -
 }
 
 fn actor(name: &str, legs: &[&str]) -> Result<(MotionSet, FootPlacement<ColliderId>)> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/characters");
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../verification/fixtures/characters");
     let set = AnimationLibrary::new(50_000).open(&folder.join(format!("{name}.json")), &[])?;
     let chains = legs
         .iter()

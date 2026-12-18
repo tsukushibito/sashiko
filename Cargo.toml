@@ -25,12 +25,7 @@ members = [
     "crates/sashiko-vfx",
     "crates/sashiko-world-review",
 
-    "examples/animation-lab",
-    "examples/audio-demo",
     "examples/echoes-of-the-valley",
-    "examples/jobs-web",
-    "examples/physics-lab",
-    "examples/renderer-scenes",
 
     "tools/sashiko-asset-cook",
     "tools/sashiko-audio-studio",
@@ -42,7 +37,13 @@ members = [
     "verification/benchmarks/worker-budget",
     "verification/fixtures/example-support",
     "verification/hosts/inspector-door",
+    "verification/hosts/jobs-web",
     "verification/hosts/scene-editor",
+    "verification/scenes/animation",
+    "verification/scenes/audio",
+    "verification/scenes/frame",
+    "verification/scenes/physics",
+    "verification/scenes/renderer",
     "xtask",
 ]
 resolver = "3"

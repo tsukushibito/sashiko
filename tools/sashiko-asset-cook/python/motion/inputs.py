@@ -20,7 +20,7 @@ SOURCES = json.loads((HERE / "sources.json").read_text("utf8"))
 HUMAN = {k for k in SOURCES if k.endswith(".zip")}
 ROOT = (HERE / "../../../..").resolve()
 PRIMARY = ROOT / "crates/sashiko/tests/fixtures/characters/primary"
-ORIGINALS = ROOT / "examples/characters/source"
+ORIGINALS = ROOT / "examples/echoes-of-the-valley/characters/source"
 
 
 def digest(path):

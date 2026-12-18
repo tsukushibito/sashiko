@@ -159,10 +159,10 @@ Python 3.11 と `tools/sashiko-audio-studio/requirements.txt` で指定した Py
 ```powershell
 $work = $taskRun
 python -m pip install -r tools/sashiko-audio-studio/requirements.txt
-$demo = cargo sashiko --project examples/audio-demo cook --output "$work/audio-demo" --json | ConvertFrom-Json
+$demo = cargo sashiko --project verification/scenes/audio cook --output "$work/audio-demo" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Audio preparation failed" }
-cargo sashiko --project examples/audio-demo inspect --assets $demo.assets --json
-cargo sashiko --project examples/audio-demo run --assets $demo.assets
+cargo sashiko --project verification/scenes/audio inspect --assets $demo.assets --json
+cargo sashiko --project verification/scenes/audio run --assets $demo.assets
 ```
 
 12 秒間、音源とリスナーが移動する。遮蔽と部屋の響きが変わり、ベースに重なるパートが 120 BPM の小節ごとに切り替わる。
@@ -234,7 +234,7 @@ cargo xtask test --release -p echoes-of-the-valley --features audio-review,memor
 
 ```powershell
 python -B tools/sashiko-audio-studio/cook.py music.ogg "$work/audio" field --region 48000 192000
-cargo run --locked --release -p sashiko-asset-cook -- export --project examples/audio-demo/sashiko-assets.toml --target demo --output "$work/dist"
+cargo run --locked --release -p sashiko-asset-cook -- export --project verification/scenes/audio/sashiko-assets.toml --target demo --output "$work/dist"
 ```
 
 最初のコマンドは自分の音源を変換する。モノラルかステレオの WAV、Ogg Vorbis、Opus、MP3 を受け付ける。
@@ -298,14 +298,14 @@ Tk と CLI は同じ `target/release/audio-studio`（Windows は `.exe`）を使
 rustup target add wasm32-unknown-unknown
 python -m pip install playwright==1.65.0
 python -m playwright install chromium --no-shell
-python -B examples/audio-demo/browser.py "$work/web" --codecs
-python -B examples/audio-demo/browser.py "$work/web" --skip-build --serve
+python -B verification/scenes/audio/browser.py "$work/web" --codecs
+python -B verification/scenes/audio/browser.py "$work/web" --skip-build --serve
 ```
 
 `Cargo.lock` と同じ版の `wasm-bindgen` CLI を PATH に置く。自動試験は Chromium のボタン操作で AudioContext を開始し、ループ、信号、バッファ不足、停止と再開を確認する。
 最後のコマンドは手動試聴用で、`http://127.0.0.1:8081/` を開く。配信先では HTTPS または localhost、`Cross-Origin-Opener-Policy: same-origin` と `Cross-Origin-Embedder-Policy: require-corp`、
 FLAC の HTTP Range 要求に対する 206 応答が必要。Worker が 1,536 フレームを先行生成し、AudioWorklet が SharedArrayBuffer から取り出す。
-既存のゲームに組み込む際は `crates/sashiko-audio/web` と `examples/audio-demo/web/worker.js`、`examples/audio-demo/src/web.rs` を参照する。
+既存のゲームに組み込む際は `crates/sashiko-audio/web` と `verification/scenes/audio/web/worker.js`、`verification/scenes/audio/src/web.rs` を参照する。
 
 ```powershell
 $env:AUDIO_TEST = "$work/audio"
@@ -314,7 +314,7 @@ cargo xtask test -p sashiko-audio --release --all-features --test acceptance -- 
 ```
 
 最後の試験には既定の出力機器とデモ素材が必要で、10 分間再生して再接続する。短い確認では環境変数 `AUDIO_SECONDS` に秒数を指定できる。
-Windows では `python -B examples/audio-demo/verify_studio.py target/release/audio-studio.exe "$work" --device` で
+Windows では `python -B verification/scenes/audio/verify_studio.py target/release/audio-studio.exe "$work" --device` で
 一時的な素材を作り、Tk での試聴、ループ変更、差し替え、保存と書き出しまで検査できる。`--device` を外すと機器がない環境でも CLI を検査できる。
 
 ### Git を使わないプロジェクトの cook

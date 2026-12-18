@@ -6,6 +6,7 @@ Sashiko のソースを取得し、[Rust と必要な外部ツール](../develop
 
 ```sh
 cargo sashiko list
+cargo sashiko list --verification
 cargo sashiko qa --help
 cargo sashiko profile --help
 ```
@@ -17,7 +18,8 @@ cargo sashiko profile --help
 | [画質検査](visual-qa.md) | `cargo sashiko --project DIR qa list --json` | `cargo sashiko qa summary RUN` |
 | [性能計測](profiling.md) | `cargo sashiko --project DIR profile list --json` | `cargo sashiko profile summary RUN` |
 
-- `list` はワークスペースのサンプルと、各プロジェクトが提供する操作を表示します。`--json` を付けると `commands` に各操作の説明、`projects` に各ゲームの `root`、`operations`、QA のシナリオ、計測プリセットが入ります。
+- ルートの `list` は `examples/` のゲームを、プロジェクト内の `list` はそのプロジェクトを表示します。`list --verification` では現在のプロジェクトにかかわらず、`verification/` のうち `sashiko.toml` を持つワークスペースメンバーを表示します。`--project` との併用はできません。
+- `--json` を付けると `commands` に各操作の説明、`projects` に各プロジェクトの `root`、`operations`、QA のシナリオ、計測プリセットが入ります。
 - `--project` はプロジェクトのディレクトリまたは設定ファイルのパスです。指定しなければ呼び出したディレクトリから上へ `sashiko.toml` を探します。指定したパスが誤っている場合はエラーになります。別リポジトリのゲームには、Sashiko 側から `--project` で場所を渡します。
 - `cargo sashiko --project DIR doctor --json` は設定、参照先、Cargo と Python の検出結果を返します。素材、シェーダー、GPU、計測環境は対応する `qa doctor`、`profile doctor`、実機の起動で確認します。Python の実行形式は `PYTHON` で指定できます。
 - `--json` の標準出力は 1 操作につき JSON 1 件です。ビルドや変換のログは標準エラーに出します。配列の結果は `items` に入ります。終了コードと `ok`、操作固有の `verdict` や `conditions_changed` を確認します。CLI の引数解析に失敗した場合も JSON でエラーを返します。Cargo 自体の起動失敗はこの契約の外です。
@@ -41,7 +43,11 @@ cargo sashiko --project verification/hosts/inspector-door inspect --json
 {"id":"2","op":"step","ticks":2}
 ```
 
-## 素材作成から描画品質の調査まで
+## 描画機能を個別に調べる
+
+物体の移動、カメラカット、LOD、影には、[検証用プロジェクトの手順](examples.md#frame-scene)を使えます。ゲームを起動せず、同じ入力で画質検査と計測を別々に実行できます。
+
+## 残響の谷の素材作成から描画品質の調査まで
 
 PowerShell 7 で [作業ディレクトリ](getting-started.md#出力を分ける)の `$taskRun` を用意します。[谷の素材とライセンス](../../examples/echoes-of-the-valley/docs/play.md#echoes-of-the-valley)を確認し、必要な Git LFS ファイルと Python 依存を取得します。初回の素材準備にはネットワークを使います。
 
@@ -83,7 +89,7 @@ cargo sashiko profile timeline "$taskRun/frames" --json
 ## ゲームの配布物を作る
 
 ```powershell
-cargo sashiko --project examples/animation-lab package --output "$taskRun/lab" --json
+cargo sashiko --project verification/scenes/animation package --output "$taskRun/lab" --json
 cargo sashiko --project $project package --output "$taskRun/release" --json
 ```
 
@@ -116,7 +122,7 @@ backends = ["d3d12", "vulkan"]
 | 項目 | 契約 |
 |---|---|
 | `run`、`inspect` | `features` はゲームの Cargo 機能、`args` は引数の配列。`{assets}` という要素を `--assets` の絶対パスに置換します。実行時の作業ディレクトリはプロジェクトのルートです。 |
-| `cook.target` | [素材グラフ](../design/asset-pipeline.md)は `sashiko-assets.toml` で管理します。`--target` と `--profile` で選択できます。`result` は出力内の素材ディレクトリです。[音声デモの例](../../examples/audio-demo/sashiko.toml)があります。 |
+| `cook.target` | [素材グラフ](../design/asset-pipeline.md)は `sashiko-assets.toml` で管理します。`--target` と `--profile` で選択できます。`result` は出力内の素材ディレクトリです。[音声デモの例](../../verification/scenes/audio/sashiko.toml)があります。 |
 | `package.features` | `--assets DIR` 内の `package.json` が列挙したファイルとゲームをコピーし、ハッシュ付きの `sashiko-package.json` を作ります。`backends` はレシピの `backend_files` を選びます。 |
 | `cook.script`、`package.script` | 独自の準備が必要な場合、プロジェクト相対の Python ファイルを指定します。固定引数 `args`、出力ディレクトリ、追加引数の順に渡し、`result` が出力内に存在することを確認します。 |
 | `qa` | `features`、`default`、`scenarios` の名前と TOML の対応を宣言します。`quick`、`tape` は任意です。ホストは QA の検査・保存・再生プロトコルに対応する必要があります。 |

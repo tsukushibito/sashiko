@@ -1,5 +1,13 @@
 # 描画 API のサンプルと専用ビルド
 
+物体の移動、カメラカット、LOD、影を画像や計測結果で追うときは[機能別の検証](../guides/examples.md#frame-scene)を使えます。
+ポスト処理とエフェクトには、[共通シェーダー](shaders.md#sample-cook)だけで動く個別の検証があります。[課題別の出力先](workflow.md#task-outputs)を設定し、対象を一つ選んで実行します。下の例は Vulkan 用です。Windows で D3D12 を使う場合は feature に `d3d12` を加え、`--` の後に `--d3d12` を追加します。
+
+```powershell
+cargo run --locked --release -p renderer-scenes --no-default-features --features post-scene --bin post -- --shot "$taskRun/post.png"
+cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene --bin vfx -- --shot "$taskRun/vfx.png"
+```
+
 ## メッシュと材質からビューを描く
 
 標準描画の例は、初回とシェーダー更新時に[使用する API のシェーダーをクック](shaders.md#sample-cook)してから起動する。
@@ -147,7 +155,7 @@ cargo build --locked --release -p renderer-scenes --bin scene-viewer --no-defaul
 ```
 
 `scene-film` が追加するレイトレーシング撮影には Vulkan が必要です。
-[固定カメラの可視性試験](../../examples/renderer-scenes/tests/visibility.rs)は `SASHIKO_VISIBILITY_PACKAGE` にクック済みシーンのディレクトリを指定して実行します。
+[固定カメラの可視性試験](../../verification/scenes/renderer/tests/visibility.rs)は `SASHIKO_VISIBILITY_PACKAGE` にクック済みシーンのディレクトリを指定して実行します。
 `view-0` の 3840 × 2160 画像から左上 (930, 1340) の 128 × 128 領域を使います。
 画面外から影を落とす配置と、描画から除ける配置の両方があるシーンを選んでください。
 Sponza の回廊を使う場合は試験用コピーの `scene.json` で

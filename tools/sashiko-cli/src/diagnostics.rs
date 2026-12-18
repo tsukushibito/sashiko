@@ -227,6 +227,12 @@ Use --issue ID instead of --output for repository work. See profile list for pro
 }
 
 pub fn project_for(action: &crate::Action, selected: Option<&Path>) -> Result<Option<Project>> {
+    if matches!(action, crate::Action::List { verification: true }) {
+        if selected.is_some() {
+            return Err("list --verification cannot be combined with --project".into());
+        }
+        return Ok(None);
+    }
     if selected.is_none() {
         match action {
             crate::Action::Qa { args }

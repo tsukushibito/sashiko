@@ -450,7 +450,7 @@ fn check(captures: &[Capture], actual: &[Vec<u8>], backend: &str) {
             // Native texture filtering has implementation precision limits:
             // https://docs.vulkan.org/spec/latest/chapters/textures.html#textures-texel-filtering
             // This fixed fixture's <=1 half-ULP bound on [0,1] is stricter than
-            // examples/renderer-scenes/pipeline/bistro/compare_runtime.py's established 1/1024 absolute
+            // verification/scenes/renderer/pipeline/bistro/compare_runtime.py's established 1/1024 absolute
             // fixture bound. It is a target-hardware regression threshold, not
             // an API-wide filtering precision guarantee. The pilot observed
             // 0.75 stored as 0x39ff; its internal source is not established.
