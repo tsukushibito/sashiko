@@ -10,6 +10,7 @@ Windows ではリポジトリのルートから次のコマンドで起動しま
 
 ```powershell
 cargo xtask shaders cook
+cargo xtask shaders materials --project renderer
 cargo sashiko --project verification/scenes/physics run
 ```
 

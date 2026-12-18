@@ -27,7 +27,7 @@ Amazon Lumberyard Bistro（Amazon Lumberyard、2017年）、NVIDIA Open Research
 元DDSの全mipをPNGへ収録したとは扱わない。使用中2材質は[alphaの確定方針](../../../../../docs/design/implementation-policy.md#bistro-alpha)に従い、
 元alphaを保持して不透明化しない。元DDSの全mipでalpha 0を確認し、窓・瓶の近景比較とFalcor一次ソースを記録した。
 mesh/materialは保持する。このglTFは検証用の中間形式であり、利用側の
-[runtime cookとForward PBR](../../docs/bistro.md#bistro-pbr)へ入力する。
+[runtime cookとPBR](../../docs/bistro.md#bistro-pbr)へ入力する。
 cookは正規化したnormalからMikkTSpace tangentを生成し、元DDSの全mipを読み戻す。
 405画像の3,529 mipは展開後RGBA8で5,011,178,404 byteとなるため、生成物と実行時の準備容量は
 このLFS配布量とは別に扱う。cook生成物は担当課題の作業場所に置き、原本・中間形式を上書きしない。

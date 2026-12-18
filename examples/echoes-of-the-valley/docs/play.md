@@ -42,6 +42,7 @@ Windows の Rust MSVC、Python 3.11 x64 と[シェーダーのクック環境](.
 $run = Join-Path $taskRun "valley"
 git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf" --exclude=""
 cargo xtask shaders cook
+cargo xtask shaders materials --project valley
 python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
 
 $project = "examples/echoes-of-the-valley"

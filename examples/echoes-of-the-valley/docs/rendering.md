@@ -6,8 +6,8 @@
 
 ### 標準描画の方式を選ぶ
 
-通常の表示、ツアー、ワールド比較には `--technique forward`、`forward-plus`（既定）、
-`deferred`、[`visibility-buffer`](../../../docs/design/materials.md#visibility-buffer) を使えます。
+通常の表示、ツアー、ワールド比較には `--technique forward-plus`（既定）と
+[`--technique visibility-buffer`](../../../docs/design/materials.md#visibility-buffer) を使えます。
 Visibility Buffer は D3D12 と Vulkan の 1× 専用です。API、描画方式、出力先を変えて別々に記録します。
 
 ```powershell
@@ -17,7 +17,7 @@ cargo sashiko --project $project profile run valley-visibility --assets "$run/ga
 ```
 
 `valley-visibility` は `valley-tour` と同じ歩行、同じストライドです。描画方式が違うので比較時に
-プリセットの差を確認してください。一般の間接描画は同じ深度への Forward 合成を使います。
+プリセットの差を確認してください。一般の間接描画は同じ深度へのラスタライズを使います。
 森林の GPU 配置カードは専用の可視面記録と計算シェーダーで処理します。
 
 <a id="boulder-material"></a>
@@ -169,7 +169,7 @@ $poses = foreach ($i in 0..239) {
 
 #### 体積霧と木漏れ日を比較する
 
-Windows 版の「残響の谷」は通常プレイと `--forest-tour` で `--froxel balanced` を使います。樹冠や地形がつくる影を霧の中の直射光にも反映し、[DDGI](play.md#valley-ddgi) が有効なら霧への間接光もプローブから求めます。非対応機や `--no-ddgi` では環境マップを使います。対応する描画方式は Vulkan・D3D12 の標準 Forward、Forward+、Deferred です。
+Windows 版の「残響の谷」は通常プレイと `--forest-tour` で `--froxel balanced` を使います。樹冠や地形がつくる影を霧の中の直射光にも反映し、[DDGI](play.md#valley-ddgi) が有効なら霧への間接光もプローブから求めます。非対応機や `--no-ddgi` では環境マップを使います。対応する描画方式は Vulkan・D3D12 のForward+ と Visibility Buffer です。
 
 `--froxel off` で従来の高さに応じた大気と雲に戻ります。表面の DDGI には影響しません。[林内の撮影例](play.md#valley-ddgi)の `forest.png` と `forest-height.png` で[木陰の霧の違い](../../../docs/verification/world.md#valley-fog)を確認できます。レビュー用の `--review-session` と広域の森林負荷試験（`--world forest`、`--world forest-faults`）では、体積霧を明示的に指定したときだけ有効にします。表面光を切り分ける `--ddgi-view` では大気と雲も外します。
 

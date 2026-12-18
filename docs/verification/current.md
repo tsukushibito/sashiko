@@ -2,6 +2,10 @@
 
 ## 確認済みの範囲と制限
 
+現在の描画方式は Forward+ と Visibility Buffer です。各検証記録で Forward 単独と Deferred を挙げている箇所は、廃止前にそれらの方式で得た測定値です。
+
+- **合成材質**　[固定視点の色・深度と事前クック](renderer.md#合成材質の評価)を Vulkan、D3D12、Chrome の WebGPU で確認しました。ネイティブの両方式は移行前後で 128 ファイルが一致しました。ブラウザーは Forward+ で塗装材質の画像と値を差し替え、CPU 参照と照合しています。
+
 - **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
 
 - **谷の描画準備**　[主スレッドを含む 1・2・4・8 本の比較](runtime.md#valley-render-jobs)では、区画ごとの LOD、カメラと影の可視判定、描画順の決定を分担し、合流までの経過時間を D3D12・Vulkan で測った。[起動引数](../../examples/echoes-of-the-valley/docs/play.md)

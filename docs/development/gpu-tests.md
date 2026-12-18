@@ -26,6 +26,7 @@ native実行は`Graph::dispatch`と、実行前のCompute Program準備を使う
 
 ```powershell
 cargo xtask shaders cook
+cargo xtask shaders materials --project renderer
 ./xtask/shaders/core/test-managed-abi.ps1
 ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ./xtask/d3d12-bindings/regenerate.ps1 -Verify
@@ -203,9 +204,9 @@ backend内の試験では未投入キャンセル・作成失敗の後始末、F
 [公開API試験](../../crates/sashiko-renderer-core/tests/raster_graph.rs)は同じowned Graphの複数draw、color-only、
 depth付きcolor、depth-only、draw別Uniform/画像/samplerとRGBA16Fを二APIで逐次実行します。
 公開標準パスによる同geometry prepass後のLoad／等深度描画／depth非更新と、
-標準forwardの0 draw clear・二段画像copyのpost・HDR出力copyも同じfixtureで確認します。
+非照明の forwardの0 draw clear・二段画像copyのpost・HDR出力copyも同じfixtureで確認します。
 さらに[標準構成fixture](../../crates/sashiko-renderer-core/fixtures/standard_fixture.rs)で、
-標準forward直接、identity post、利用側多段Computeのpost、標準パスと同じComputeの直接合成を比較します。
+非照明の forward直接、identity post、利用側多段Computeのpost、標準パスと同じComputeの直接合成を比較します。
 3×7のRGBA16Fに既存の利用側sampled乗算／storage加算shaderを接続し、
 無効・乗算→加算・加算→乗算・追加加算、draw数0／1／4／2と定数を変えます。
 同じ入力のrecipeと直接合成は同じ全画素byteを要求し、使わないpost枝は通常のcullingへ任せます。
@@ -246,7 +247,7 @@ cargo xtask test --release -p sashiko-renderer-core --no-default-features --feat
 この試験は`RasterProgramDescriptor`の静的取込を使います。外部ファイルから読み込む場合は
 [実行時の取込手順](rendering.md#runtime-shader-import)を参照してください。
 24-byte頂点、32-byteのVS／FS inline定数、三groupの疎なUniform／StorageRead／画像／sampler bindingを使い、
-標準forward直接・postの独自Raster交換・標準opaque＋独自半透明＋標準出力copyを同じ入力で比較します。
+非照明の forward直接・postの独自Raster交換・標準opaque＋独自半透明＋標準出力copyを同じ入力で比較します。
 straight／premultiplied alpha・加算・置換、draw順、depth testとwriteなしを独立の全画素期待値で照合します。
 標準meshの定数は`RasterParameters::new(...).unwrap().into()`、独自定数は
 `RasterConstants::new(&words)`を使います。後者は有限値の意味検証を行わず、trusted shaderは全許容word値で範囲安全である必要があります。
@@ -443,7 +444,7 @@ mesh inputは読み取り専用で直接exportできません。必要な変更�
 出力handleから必要な消費方法を選び、同formatの別画像に保存する場合は`Graph::copy_image`を使います。
 API例・Load/Store・任意depth・色／深度規約は[標準部品の契約](../design/rendergraph.md#公開標準パスと標準グラフ)を参照してください。
 同geometry prepass後には`OpaqueDepth::Prepassed`とdepth Loadを使い、`mesh_prepassed`／`mesh_hdr_prepassed`も明示準備します。
-`sashiko_renderer::techniques::unlit::snapshot::build_vulkan`も公開forwardを呼び、
+`sashiko_renderer::techniques::unlit::snapshot::build_vulkan`も公開の非照明用 forwardを呼び、
 custom passは描画後の同寸linear RGBA8画像にGraph操作を追加する構築時の拡張です。
 返した画像を直接exportし、無変換の全画面copyを追加しません。
 出力はconsumer投入後に`release_output`で解放します。callerがimportした出力の登録は維持します。

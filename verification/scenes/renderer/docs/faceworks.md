@@ -36,14 +36,14 @@ python -B "$tools/reference.py" "$work" --build
 ### 操作と設定の復元
 
 ```powershell
-python -B "$tools/studio.py" "$work" --lab "$lab" --width 960 --api vulkan --technique forward
+python -B "$tools/studio.py" "$work" --lab "$lab" --width 960 --api vulkan --technique forward-plus
 ```
 
 プリセットでモデル、カメラと照明を選ぶ。左ドラッグで周回、右ドラッグで平行移動、ホイールで距離を変える。主光源の方位・高さ・強度と環境光を変更できる。`Gaze X°`、`Gaze Y°`、`Pupil` は視線と瞳孔に対応する。`Converge on target` を有効にすると、指定した距離の一点に左右別の角度で視線を合わせる。
 
 | 表示 | 使い方 |
 |---|---|
-| `A` | `pbr` は標準材質、`skin` は肌と眼球の基本方式、`extended` は角膜屈折とまぶたの遮蔽を追加 |
+| `A` | `pbr` は通常の合成材質、`skin` は肌と眼球の基本方式、`extended` は角膜屈折とまぶたの遮蔽を追加 |
 | `Skin diffusion` / `Sclera diffusion` | 肌と白目の散乱と影のぼかしを部位ごとに切り替える |
 | `B` | PBR、事前に撮影した NVIDIA、基本方式のいずれか。NVIDIA はプリセットの位置と照明を保つ |
 | `Split` / `Difference` | 左 B・右 A の境界を動かす。差分は表示 RGB の絶対差を 4 倍にしたもの |
@@ -72,13 +72,13 @@ python -B "$tools/evaluate.py" "$work" final-pbr final-skin final-extended --out
 
 `$work/review.html` を開くと、参照画像と各方式の PNG を切り替えて比較できる。同じフォルダーにある画像を読み込むため、HTML と各撮影フォルダーは一緒に保管する。
 
-`--shot ira-eye-key` のように名前の先頭で絞り込める。`--api` は `vulkan` または `d3d12`、`--technique` は `forward`、`forward-plus`、`deferred` を指定する。`--mask` で眉とまつ毛を半透明からマスクに変更する。`--lamp` は局所光を 1 個加え、`--no-shadows` は太陽の影を無効にする。
+`--shot ira-eye-key` のように名前の先頭で絞り込める。`--api` は `vulkan` または `d3d12`、`--technique` は `forward-plus` または `visibility-buffer` を指定する。`--mask` で眉とまつ毛を半透明からマスクに変更する。`--lamp` は局所光を 1 個加え、`--no-shadows` は太陽の影を無効にする。
 
 ### 実機の計測と回帰試験
 
 ```powershell
 foreach ($api in "vulkan","d3d12") {
-    foreach ($mode in "forward","forward-plus","deferred") {
+    foreach ($mode in "forward-plus","visibility-buffer") {
         $dest = Join-Path $work "perf-$api-$mode"
         & $lab --assets "$work/assets" --output $dest --api $api --technique $mode --bench
         if ($LASTEXITCODE -ne 0) { throw "計測失敗 $api $mode" }

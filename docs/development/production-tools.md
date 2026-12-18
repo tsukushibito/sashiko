@@ -16,6 +16,7 @@
 $run = Join-Path $taskRun "valley"
 git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"
 cargo xtask shaders cook
+cargo xtask shaders materials --project vegetation
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 

@@ -41,7 +41,7 @@
 
 ### 葉群カードの形と陰影
 
-`sashiko-tbsp`。比較元は `3330309b`、変更後のコードは `c8c73991`。[カードの設計](../design/open-world-action.md#leaf-cards)・[材質と G-buffer](../design/vulkan.md#leaf-cards)・[スタジオでの再現手順](../development/production-tools.md#vegetation)。Windows x64、Core i5-14600KF、GeForce RTX 3060、ドライバー 610.88。旧版のスタジオには比較用の照明と画角だけを追加した。共通の成長設定と骨格からカメラを決める。
+`sashiko-tbsp`。比較元は `3330309b`、変更後のコードは `c8c73991`。[カードの設計](../design/open-world-action.md#leaf-cards)・[葉群の材質と照明](../design/vulkan.md#leaf-cards)・[スタジオでの再現手順](../development/production-tools.md#vegetation)。Windows x64、Core i5-14600KF、GeForce RTX 3060、ドライバー 610.88。旧版のスタジオには比較用の照明と画角だけを追加した。共通の成長設定と骨格からカメラを決める。
 
 組込み 3 樹種、開放地、24 年、シード 42。D3D12、1,500×920 px。4 照明で全景 3 LOD、樹冠と枝先の拡大、法線表示の計 21 枚を旧版と新しい 4 方式で撮影した。計 315 枚。新しい 4 方式では頂点の位置・UV・風の重みを共通にし、転写先に応じて接線と表裏もそろえた。「面」は転写だけを切った対照で、細部の法線と葉群の裏面処理は残る。
 
@@ -101,7 +101,7 @@ GPU 中央値の差は丸め前で D3D12 +0.086 ms、Vulkan +0.022 ms。p95 は�
 ### ツールと描画の受け入れ試験
 
 - 植生、スタジオ、ワールドレビュー、谷の 4 パッケージで release 試験 84 件が通過した。Renderer のライブラリ、`pbr_forward`、`pbr_gpu`、`pbr_material` は実機向けの除外分を除く 124 件が通過した。
-- 開発検証付きの実機で [常駐材質の取り込み](../../crates/sashiko-renderer/tests/pbr_material.rs)と [Forward・Deferred の両面比較](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)を実行。葉群の逆巻き、通常両面材質の反転と透過光の差を読み戻した。スタジオ 52 フレームと谷の 450 フレームも実行し、D3D12 Debug Layer と GPU-based validation、Vulkan Core と同期検証の警告とエラーは 0 件。ネイティブの再生成照合と配布 WGSL 204 本の検査も通過した。WebGPU 実機、他の GPU と全実機テストの網羅は対象外。
+- 開発検証付きの実機で [常駐材質の取り込み](../../crates/sashiko-renderer/tests/pbr_material.rs)と [両面比較の試験](../../crates/sashiko-renderer/tests/pbr_gpu/mixed.rs)を実行。葉群の逆巻き、通常両面材質の反転と透過光の差を読み戻した。スタジオ 52 フレームと谷の 450 フレームも実行し、D3D12 Debug Layer と GPU-based validation、Vulkan Core と同期検証の警告とエラーは 0 件。ネイティブの再生成照合と配布 WGSL 204 本の検査も通過した。WebGPU 実機、他の GPU と全実機テストの網羅は対象外。
 - 谷でカメラ復元と編集対象の選択 `restored_cameras_and_editable_subjects`、編集から公開までの `integrated_review`、地形編集の `terrain_review` が両 API で通過した。Vulkan の `integrated_review` は初回に公開を確定する段階で `conflict in I001`（Windows エラー 5、アクセス拒否）が発生。同じ実行ファイルで出力先を新規にして再試行すると通った。原因は未特定。
 - 3 樹種 × 3 LOD の glTF を `sashiko-asset-cook` で再取り込みした。Windows 配布版を日本語と空白を含むパスで起動し、両 API の編集操作 52 フレームと 21 枚の固定撮影を確認した。ケヤキの D3D12 画像 21 枚が作業版と一致。シード 78・枝法線の `preset.json` から再生成した 17 ファイルも全バイト一致した。
 - Windows 配布 ZIP と展開先をマニフェストの SHA-256 と照合した。スタジオ 576 ファイル、配置エディター同梱の谷は 926 ファイル。谷の樹木素材 232 ファイルは生成物と一致した。谷の配布版を新規ユーザー領域で両 API とも実行し、`--tour --stride 16 --mute` は 970 フレームで帰還した。配置エディターは `--small --frames 240 --mute` で起動と描画を確認した。こちらは読み込み完了を判定しない。

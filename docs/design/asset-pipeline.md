@@ -132,8 +132,8 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 `Primitive.images` と高精細版の画像列は `MaterialTemplate::maps()` と同じ順序で必要な参照だけを持つ。
 同じ画像の異なる UV やサンプラーは独立した参照になる。画像の内容が同じ場合はオブジェクトストアで共有する。
 `MaterialSlot` は画像の変換方針や固定機能での用途を表す。
-通常の PBR と等価な場合は `StandardProjection` が既存の標準プログラムを選ぶ。
-それ以外は [シーンのシェーダーをクック](../development/shaders.md#合成材質をコンパイルする)する。
+単色や画像を使う面も含め、描画に使う全構造と採用した材質 LOD を対象に
+[シーンのシェーダーをクック](../development/shaders.md#合成材質をコンパイルする)する。
 
 カタログを開くときは `Catalog::decode` が SHA-256、形式版、装備 ID の一意性、装備ごとの primitive の存在を確認する。ランタイムは検査済みの世代を保持する。プレビュー用のスナップショットが不正な世代を指すときは再構築し、直前の世代への復帰時にもそのカタログを検査する。GC は保護対象のカタログをすべて検査してから参照をたどる。読み取れない保護対象が一つでもあれば成果物を削除する前に終了する。
 
@@ -203,8 +203,8 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
   `TilePack::open` へ渡す。各ページのハッシュは読出し時に照合する。
   128×128 のうち周囲 4 texel は隣の内容を持つ。RGBA8、BC1、BC3、BC5 に対応し、
   BC の繰り返し軸は最粗ページまで 4 の倍数が必要。端数があれば RGBA8 を選ぶ。
-  BC5 の仮想法線を `PbrParams` に設定すると、材質生成時に XY から正の Z を復元する
-  形式を選ぶ。Y が逆向きの画像には `NormalEncoding::XyDirectX` を明示する。
+  BC5 の仮想法線は `NormalEncoding::Xy` を選ぶ。サンプルした XY から正の Z を復元する。
+  Y が逆向きの画像には `NormalEncoding::XyDirectX` を指定する。
 - `LightmapTiles` は表裏が同じ単一キーの UV2 領域を切り出す。共有する配置には同じ
   テクスチャを割り当てる。照度は線形で縮小し、空の方向マスクは代表テクセルから取る。
   マスクの各ビットはシェーダーで空の方向ごとに評価してから補間する。
@@ -389,7 +389,7 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 - 各材質の入力値とマップを作成・更新時に検査し、既存の 64 バイトの材質定数と 4 枚の画像を共有・更新する。末尾の 4 ワードは不透明、片面、種類、マップの有無。肌・眼球の区分は登録時に確定し、影描画は通常のモデル描画と共有する。材質を差し替えたら、通常の材質と同様に GPU への反映と描画の再登録を行う。
 - 準備時に `SceneLimits::max_character_draws` が正の場合だけ、変換テーブルの大きさと局所光の有無に合わせて専用プログラムと作業領域を確保する。`RendererSetup` は登録するオブジェクトと追加インスタンスから算出する。新しい種類の材質が準備済み容量を超える場合は再構成する。
 - `RenderObject::character` の瞳孔と眼球回転は `with_eye` で検査・正規化し、変換番号と効果の切り替えを含む 32 バイトを描画単位で渡す。複数人で材質を共有しても、視線変更で材質の再作成は起きない。収集した描画は上限内で再利用し、実行中に容量を拡張しない。
-- Vulkan / D3D12 の Forward、Forward+、Deferred、Visibility Buffer の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Deferred と Visibility Buffer でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
+- Vulkan / D3D12 の Forward+ と Visibility Buffer の 1× で、共有 HDR と深度に不透明な人物を描いてから半透明を合成する。Visibility Buffer でも人物部分は順方向に描く。WebGPU、4× MSAA、仮想シャドウ、人物へのベイク済みライトマップ、追加のサーフェス出力を必要とする構成には対応しない。標準の影はカスケードまたは無効を選ぶ。
 
 [材質 API](../development/rendering.md#character-materials)・[モデルと撮影条件](../../verification/scenes/renderer/docs/faceworks.md#character-rendering-lab)・[実機検証](../verification/renderer.md#character-rendering-lab)
 
@@ -421,6 +421,6 @@ EONでは不透明・非金属・吸収ゼロの白い試験面（線形ベー�
 
 `roughness` は0～1の拡散専用値で、省略すると各ピクセルでテクスチャと係数から求めた粗さを使う。鏡面反射は全方式で同じGGX。太陽・点・スポット・片面矩形光源に対応する。矩形のLambertは従来の解析積分、他の3方式は4×4小領域に分けた余弦重み付き立体角による積分を使う。環境の拡散照度・ライトマップは従来の照度×拡散色/πを使う。ベイク済み照度から入射方向ごとの拡散ローブは復元できない。
 
-Rustでは `MaterialFactors::{diffuse_model,diffuse_roughness}` を設定する。材質の64バイトABIの末尾の32ビットのbit 0–1がモデル、bit 2が粗さ指定の有無、bit 8–23がUNORM16粗さ。予約ビットは0とし、クック・材質取り込み時に検査する。描画時のヒープ確保や新規パイプラインを方式別に必要としない。Deferredでは既存のRGBA16F 3枚にモデルと実効粗さ用のRGBA8を1枚追加する。追加の論理ストレージは4 B/画素、書き込みと読み出しの合計は全画面で8 B/画素（4Kで66.4 MB/フレーム）。実際のVRAM帯域はタイル化・圧縮・可視率に依存する。
+Rust では `sashiko_material::Material` の `diffuse_model` と `diffuse_roughness` を設定する。拡散モデルはグラフの構造に含まれ、粗さは定数、画像、名前付きの値を選べる。実行中にモデルを切り替える場合は、使用する構造をすべて事前にクックする。
 
 Namaqualandでは `verification/scenes/renderer/pipeline/namaqualand/prepare.py --ue-comparison` でUE5比較用のクックレシピを作成できる。[Burley 2012](https://disneyanimation.com/publications/physically-based-shading-at-disney/)・[Chan 2018](https://research.activision.com/publications/archives/material-advances-in-call-of-dutywwii)・[EON](https://jcgt.org/published/0014/01/01/)・[計測結果](../verification/lighting.md#拡散反射モデルの比較)

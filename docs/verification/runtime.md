@@ -301,7 +301,7 @@ Vulkanの作業セットは資源とProgramを一括で確定する。成功時�
 | Bistro資源差し替え | 小fixtureの`--resource-checks`を両API・両構成で実行。pending中の材質差し替え、容量不足後の再試行、通常frameメモリを確認 |
 | CPU・静的検査 | workspaceのCPU試験は既定275、最適化済み両API製品486、全feature507件が成功。単独／両APIとGPU featureなしの全target Clippy、fmt、warnings拒否のRustdocを確認。固定SDKで標準出力・Bistro・全画面fixtureのshader再生成とABI照合を確認 |
 
-描画の比較は現在のForwardとDeferredの色変換を対象とし、GPUの描画完了とWindowsの表示処理の退役を別に確認した。
+描画の比較は計測当時の Forward と Deferredの色変換を対象とし、GPUの描画完了とWindowsの表示処理の退役を別に確認した。
 最終解放後のnative診断はwarningとerrorが0だった。通常フレームの資源計測は既存の観測範囲に従い、driver内部の確保は観測対象外である。
 実行ログ、比較元・実行バイナリ、利用した各reportと生画像は`.tools/api-unification/`に保存した。
 

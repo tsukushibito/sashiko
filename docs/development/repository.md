@@ -113,7 +113,7 @@ Windowsジョブはrunner付属のMSVCを使います。
 | CPU 構成で形式、依存、シェーダー一覧、全ターゲットの型を確認 | `cargo xtask check` |
 | 個別の試験とベンチマーク | `cargo xtask test -p sashiko-math`、`cargo xtask bench -p sashiko-renderer-core --bench <名前>` |
 | CI 選定と保守スクリプトの試験 | `cargo xtask check ci` |
-| サンプル用シェーダーと試験用の反射情報を用意 | `cargo xtask shaders cook` |
+| サンプル用シェーダーと試験用の反射情報を用意 | `cargo xtask shaders cook` と `cargo xtask shaders materials` |
 | クック済みの両ネイティブ形式と承認済みのハッシュを照合 | `cargo xtask shaders verify` |
 | Windows の生成コードを照合 | `cargo xtask bindings verify` |
 | [文書](html-docs.md)の生成・リンク検査・ブラウザ確認 | `cargo xtask docs check` の後に `cargo xtask docs browser` |

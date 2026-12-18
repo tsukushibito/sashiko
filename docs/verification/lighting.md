@@ -500,7 +500,7 @@ MetalRoughSpheresはEd Mackey / Analytical Graphics, Inc.（2017、CC BY 4.0）�
 
 ### 再実行
 
-Python 3.11、NumPy 1.26.4、SciPy 1.15.3、Pillow 11.1.0を使用。[作業場所](../development/workflow.md#task-outputs)の `$taskRun/diffuse/` に、上の配布元から取得した `MetalRoughSpheres.glb`、`CompareNormal.glb` と MERL 公式の `BRDFDatabase.zip` を置く。以下はWindowsのリポジトリルートでの例。packageの各カメラは `scene-viewer --api API PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT.rgba16f forward|deferred [TIMED_FRAMES]` で再撮影できる。
+Python 3.11、NumPy 1.26.4、SciPy 1.15.3、Pillow 11.1.0を使用。[作業場所](../development/workflow.md#task-outputs)の `$taskRun/diffuse/` に、上の配布元から取得した `MetalRoughSpheres.glb`、`CompareNormal.glb` と MERL 公式の `BRDFDatabase.zip` を置く。以下はWindowsのリポジトリルートでの例。packageの各カメラは `scene-viewer --api API PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT.rgba16f forward-plus|visibility-buffer [TIMED_FRAMES]` で再撮影できる。
 
 ```powershell
 cargo build --release -p sashiko-asset-cook

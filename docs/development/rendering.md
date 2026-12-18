@@ -19,16 +19,21 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 
 配布時に既存の生成物から取り込む場合は `shader package --profile shader-profile.json --backend vulkan --source cooked/shaders --output dist/shaders` を使う。`--source` はバックエンド別ディレクトリを含む親を指す。この操作はコンパイラ不要で、再配置時は同じバックエンドの旧マニフェストで管理していた不要ファイルを除去する。実行時はマニフェストのパスを `shader_assets::asset_path` で解決し、対象パスの `import` に内容を渡す。
 
+材質を使う場合は `shader cook` に `--scene <クック済みのシーン>` または `--material <材質>` を追加する。
+共通パスを `shader package` で収録する場合は `shader material` で材質のステージも作る。
+`materials-<api>.review` と `<api>/materials/` を同じルートに置き、
+[審査とハッシュの固定](shaders.md#合成材質をコンパイルする)を済ませてからアプリをビルドする。
+
 複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影・人物材質の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[ビューアーと撮影ツールの設定例](../../verification/scenes/renderer/shader-profiles)
 
-同じ描画方式でも、霧や補助出力で PBR のフラグメントが変わる。各 `settings` には一緒に準備する機能を記述し、霧あり・なしや GTAO・SSR を切り替えて再準備する場合は、組み合わせごとに `targets` を追加する。たとえば次の設定では Forward+ と Deferred の両方で、霧を合成する半透明材質と SSR 用の出力を準備する。
+同じ描画方式でも、霧や補助出力で PBR のフラグメントが変わる。各 `settings` には一緒に準備する機能を記述し、霧あり・なしや GTAO・SSR を切り替えて再準備する場合は、組み合わせごとに `targets` を追加する。たとえば次の設定では Forward+ と Visibility Buffer の両方で、霧を合成する半透明材質と SSR 用の出力を準備する。
 
 ```json
 {
   "targets": [{
     "backends": ["vulkan", "d3d12"],
     "settings": {
-      "geometry": [{"techniques": ["forward_plus", "deferred"], "max_transforms": 32, "local_lights": true, "shadows": true}],
+      "geometry": [{"techniques": ["forward_plus", "visibility_buffer"], "max_transforms": 32, "local_lights": true, "shadows": true}],
       "virtual_shadows": true,
       "virtual_shadow_meshlets": true,
       "froxel": {"page_budget": 0},
@@ -185,19 +190,25 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 ### エンジンのシーンとカメラから描画する
 
-`sashiko_renderer::material::Materials` をシーンと一緒に保持する。単色の材質は作成時に色を渡せばよい。
+シーンに `sashiko_renderer::material::Materials` を持たせる。
+下の例は色をインスタンスごとに変えられる塗装を作る。あらかじめ同じ構造のグラフを
+[クック](shaders.md#合成材質をコンパイルする)し、`SceneAssets::with_pbr_shaders` で登録する。
+画像やパラメーターを持たない単色の面なら `graph::Material::dielectric().base_color([0.8, 0.04, 0.02])` でよい。
 同じハンドルを複数の描画に渡すと、そのハンドルへの更新が次に構築する Graph から全描画に反映される。
 
 ```rust
-use sashiko_renderer::material::{Materials, PbrParams, UnlitParams};
+use sashiko_renderer::material::{Materials, UnlitParams, graph};
+use graph::{Color, Scope};
 
 let mut materials = Materials::default();
-let red_paint = materials.create_pbr(PbrParams::color([0.8, 0.04, 0.02, 1.0]))?;
+let paint = graph::Material::dielectric()
+    .base_color(Color::parameter("tint", Scope::Instance, [0.8, 0.04, 0.02]));
+let red_paint = materials.create_pbr(paint, &[])?;
 let marker = materials.create_unlit(UnlitParams { color: [1.0, 0.8, 0.1, 1.0] })?;
 
 // このメッシュだけ青い塗装に変える。
 let blue_paint = materials.duplicate(red_paint)?;
-materials.update_pbr(blue_paint, PbrParams::color([0.03, 0.1, 0.8, 1.0]))?;
+materials.set_parameter(blue_paint, Scope::Instance, "tint", &[0.03, 0.1, 0.8])?;
 ```
 
 アプリケーションがシーン、階層、アニメーションを所有する。描画時には、メッシュと材質のハンドルと
@@ -308,16 +319,15 @@ left.character = CharacterControls::default().with_eye(0.5, local_eye_rotation_x
 当該Graphのテクスチャ・サンプラーと合わせて `material::GraphMaterial` を組み立てる。
 
 `GeometryPipeline::new(programs, config, scene_limits)` に選択した描画方式の `GeometryPrograms` を渡す。
-Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_limits.max_local_lights > 0, read)`
-でアプリのシェーダーを読み込む。
+局所光源を使う場合は `GeometryPrograms::import(technique, format, true, read)` でタイル選択のプログラムも読み込む。
 描画寸法・出力条件と、同時フレーム・材質・描画・各カスケードのキャスターの上限を渡す。
-`Technique` で使用できるサンプル数、深度、G-bufferの有無を確認できる。
+描画方式とサンプル数の対応は[描画リストの表](#照明方式と描画リストを選ぶ)を参照。
 標準のウィンドウと `GeometryPrograms::Standard` のビューでは
 `StandardConfig::technique`（既定は `Technique::ForwardPlus`）を指定する。
 [`Technique::VisibilityBuffer`](../design/materials.md#visibility-buffer) はネイティブの 1× で使える。
 通常形状のカメラ深度を ID と同時に作るので、`depth_prepass` を追加する必要はない。
 
-標準 4 方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
+両方式で局所光源を使うには `SceneLimits::max_local_lights` にビュー当たりの上限を指定する。
 フレームの光源は `techniques::PbrDrawInput::with_lights(&lights)` で渡す。複数のビューで共有する場合は `pbr::LocalLights::new(&lights)` を一度作って `frame.lights` に代入できる。上限0では局所光源の資源を予約せず、空の入力では転送やタイル判定を省く。
 
 <a id="photometric-units"></a>
@@ -332,7 +342,7 @@ Deferred では `GeometryPrograms::import(Technique::Deferred, format, scene_lim
 | `PointLight::from_candela` / `from_lumens` | 等方点光源の光度（cd）または全光束（lm）。1 cd は全方向で 4π lm |
 | `RectLight::from_lumens` | 片面から出る全光束（lm）。面積 A の一様なランバート面の輝度は lm/(π A) |
 | `EnvironmentMaps::nits_per_unit` | 元の環境画像の白 (1, 1, 1) に対応する輝度（cd/m²）。絶対輝度の HDRI は 1、相対 HDRI は撮影時の校正値を使う |
-| `MaterialFactors::with_emission_nits` | 発光テクスチャが白の部分の輝度（cd/m²）。`emissive_nits` には校正済み RGB を直接指定できる |
+| `graph::Material::emission_nits` | 線形 RGB の輝度（cd/m²）。画像を使う場合は白に相当する値を乗数として指定する |
 
 ```rust
 use sashiko_renderer::pbr::{LocalLight, PointLight, Sun};
@@ -349,7 +359,7 @@ let lighting = sashiko_lighting::Lighting::environment_map(sky_map, nits_per_uni
 
 点光源は正対面に I/r² lx を与える。ゲーム描画では 0.1 m 未満の発散を抑え、指定した到達距離まで滑らかに減衰させる。ベイカーにも同じ距離則が適用され、静的な遮蔽物は反射光に影を落とす。絶対値の入ったライトマップや局所プローブには HDRI の校正倍率を重ねない。露出とトーンマッピングはこれらの光を加算した後に適用する。Sponza と Bistro の標準昼光は直射法線照度 100,000 lx で校正し、空の方向分布と色は各シーンの太陽高度から求める。[標準昼光の設定](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)
 
-ゲーム側の標準経路では、点光源と矩形光源を同じスライスに入れ、`SceneInput::with_lights` でビューに渡す。
+点光源と矩形光源を同じスライスに入れ、`SceneInput::with_lights` でビューに渡す。
 初期化時に `SceneAssets::with_lights` へ同じスライスを渡すと、その件数が自動で予約される。
 次は Sponza の中庭で使った下向きの面光源。長さの単位はメートルで、半辺の外積が発光面の表を向く。
 
@@ -389,7 +399,8 @@ use sashiko_renderer::techniques::{GeometryPipeline, GeometryPrograms};
 
 let mut preparation = Preparation::new(scene_limits.frames_in_flight);
 let defaults = config.defaults().prepare(&mut preparation)?;
-let recipe = GeometryPipeline::new(GeometryPrograms::Forward, config, scene_limits)?;
+let programs = GeometryPrograms::import(technique, format, scene_limits.max_local_lights > 0, read)?;
+let recipe = GeometryPipeline::new(programs, config, scene_limits)?;
 let requests = recipe.preparation();
 preparation.add_requirements(requests.graph_requirements(), requests.working_set())?;
 ```
@@ -398,18 +409,17 @@ Runtime作成後に`defaults.initialize`を一度呼び、アプリのフレー�
 各Graphには`DefaultResources::import`で共有画像を取り込む。`Defaults::Unshadowed`は独自の材質と環境画像を用意する場合に、影を無効にした深度だけを登録する。
 既定画像を使い終えたら`DefaultResources::clear`で登録を解除する。
 
-`PbrVertex`をエンコードし、`MaterialUniform::upload`で`MaterialFactors`をアップロードする。
-`GraphMaterial::new`へ係数と、`MaterialTextures`の名前付きベースカラー・法線・ORM・発光ビューを渡す。
-`MaterialTextures<Option<ImageView>>` で省略したマップは `textures.resolve(defaults.material_textures())?` で補える。`DefaultViews::environment` で IBL の寄与を無効にできる。
-標準材質では、ベースカラー・法線・ORM・発光の各マップに独立したサンプラーを指定できる。各マップの既定は `LinearRepeat`。登録材質には `PbrParams::samplers`、Graph へ直接渡す材質には `GraphMaterial::with_samplers` を使う。全マップを同じ設定にする場合は `MaterialSamplers::uniform` でまとめて指定する。
-登録済みの標準材質では、未指定マップのサンプルを省くフラグも引数に含む。
-`with_samplers` は画像とフラグを維持し、標準以外のレイアウトではエラーを返す。
-独自の画像と組み合わせる場合は `MaterialUniform::upload` で係数を用意する。
+低水準の描画でも [合成材質](../design/materials.md) のテンプレートを使う。
+`config.shader_assets.register_templates(&templates)?` で準備前に構造を登録する。
+インスタンスを `MaterialArguments::new(&instance)?` に渡し、`resolve` にテンプレートの
+`maps()` と同じ順序で画像ビューを渡す。サンプラーはグラフで指定する。
+マップのない面では空スライスを渡す。使用しないスロットの画像を用意する必要はない。
+登録画像を使う場合は `PbrMaterial::bind` と `PbrShaderAssets::resolve_material` を使える。
 [材質 LOD のあるペア](../design/materials.md#material-lod)は `Materials::create_lods` で登録する。
 
-マスク材質の影もベースカラーと同じサンプラーと mip 範囲でアルファを読む。部分常駐する登録画像は `MaterialTexture::new(snapshot, mips)` で初期化済みの連続範囲を指定し、昇格時に材質を更新する。
+マスク材質の影も被覆の評価と同じサンプラーと mip 範囲でアルファを読む。部分常駐する登録画像は `MaterialTexture::new(snapshot, mips)` で初期化済みの連続範囲を指定し、昇格時に `rebind_mips` で更新する。
 高水準のセットアップは選択した材質のサンプラーを準備する。ホストが Runtime を管理する場合は、登録材質なら `Materials::prepare_samplers`、Graph へ直接渡す設定なら `Preparation::reserve_sampler` をロード時や変更時に使う。
-同じ係数から得たアルファ分類に従い、Opaque／Maskは不透明・影リストへ、Blendは奥から手前に並べた半透明リストへ入れる。
+材質テンプレートのアルファ分類に従い、Opaque／Maskは不透明・影リストへ、Blendは奥から手前に並べた半透明リストへ入れる。
 毎フレーム、アプリ側でカメラを更新し、最終的なビュー投影行列と視点・投影情報を`pbr::ViewInput`で渡す。
 `prepare_view`でその入力と太陽光・シーンの範囲・環境照明を組み合わせ、`techniques::PbrDrawInput::new`に
 Graph内の材質、不透明・半透明・影を落とす描画の各スライス、既定画像のビューを渡す。
@@ -418,8 +428,8 @@ Graph内の材質、不透明・半透明・影を落とす描画の各スライ
 `External`では呼び出し側が渡したバッファへレシピが更新を書き込み、`PreUploaded`では可視判定などの前に
 呼び出し側がビューのバイト列をアップロードする。
 `add_scene_and_sdr_output(graph, frame, exposure)` は指定した露出でSDR出力まで追加し、
-HDR・SDRと利用できるシーン深度、G-bufferを返す。
-深度は1×で単一サンプルD32、4×では`None`となる。G-bufferはDeferredで得られる。4カスケードのシャドウマップは双方で単一サンプルD32を使う。
+HDR・SDR と利用できるシーン深度を返す。
+深度は 1× で単一サンプル D32、4× では `None` となる。4 カスケードのシャドウマップはどちらも単一サンプル D32 を使う。
 HDRを加工したい場合は`draw_hdr`で照明済みのHDRを受け取り、同じGraphに独自パスを追加して、
 その出力を`write_output`へ渡す。`output: None`で準備すればHDR専用になり、標準の出力画像とProgramを予約しない。
 出力未準備や不正な露出は`add_scene_and_sdr_output`がGraphへの追記前に拒否する。
@@ -434,7 +444,7 @@ Graphへのレシピ追加が途中で失敗した場合は、そのフレーム
 
 #### 標準 Renderer で体積霧を使う
 
-Vulkan と D3D12 の Forward、Forward+、Deferred、Visibility Buffer に共通の機能。透視投影・単一サンプルのビューを使う。
+Vulkan と D3D12 の Forward+ と Visibility Buffer に共通の機能。透視投影・単一サンプルのビューを使う。
 初期化時に [FroxelPrograms](../../crates/sashiko-renderer/src/passes/froxel/programs.rs) を取り込む。
 `read` は実行 API の標準シェーダーをモジュール名から読む関数で、`assets` は通常の `SceneAssets`。
 次の例では局所霧を最大 8 個、VSM を使うときの追加ページを最大 120 枚にする。
@@ -507,20 +517,14 @@ Runtimeが投入を受理した時点で履歴が反映される。アプリが�
 
 #### 照明方式と描画リストを選ぶ
 
-| レシピ | MSAA | 不透明・マスク | 影 | 半透明 | Program |
-| --- | --- | --- | --- | --- | --- |
-| Forward | 1×／4× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced | 組み込み |
-| Forward（カスタム Program） | 1× | Indexed | Indexed | Indexed | Forward ABI |
-| Forward+ | 1×／4× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced | 組み込み |
-| Deferred | 1× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced | 組み込み |
-| Visibility Buffer | 1× | Indexed／Instanced、Indirect は Forward 合成 | Indexed／Instanced | Indexed／Instanced | 組み込み |
+| 方式 | MSAA | 不透明・マスク | 影 | 半透明 |
+| --- | --- | --- | --- | --- |
+| Forward+ | 1×／4× | Indexed／Indirect／Instanced | Indexed／Instanced | Indexed／Instanced |
+| Visibility Buffer | ネイティブ 1× | Indexed／Instanced、汎用 Indirect はラスタライズ | Indexed／Instanced | Indexed／Instanced |
 
-- Forwardは各画素で局所光源を順に評価する。Forward+ と Visibility Buffer は16×16画素のタイルごとに候補を絞る。
-  タイル数の上限は65,536で、タイルごとのマスク容量は準備した局所光源数に応じて増える。
-  DeferredはG-buffer照明と後段の半透明合成で局所光源を評価する。独自Programを渡す `prepare_with_programs` のForward ABIでは `max_local_lights` を0にする。
-- `techniques::deferred`は1×のG-bufferにベースカラー／メタリック、法線／粗さ、発光／AO、RGBA8の拡散モデル／拡散粗さとD32深度を保持する。
-  照明後に、アプリが並べた半透明描画をHDRに合成する。
-- 標準の 4 方式では、`SceneLimits::max_transforms`を正の値にするとモデル空間の`Draw::Instanced`と
+- どちらも 16×16 画素のタイルごとに局所光源の候補を絞る。入力が空ならタイル選択を省略する。
+  タイル数の上限は 65,536 で、タイルごとのマスク容量は準備した局所光源数に応じて増える。
+- 両方式とも、`SceneLimits::max_transforms` を正の値にするとモデル空間の `Draw::Instanced` と
   `Draw::TransformedIndirect`を利用できる。通常のIndexedとIndirectはワールド空間のまま使える。
   変換数は構成時に予約する。64件以下は単一の小テーブル、それ以上は1,024件単位のページを使う。
   複数ページをまたぐインスタンス範囲は順序を保って分割する。直接レシピを使う場合は

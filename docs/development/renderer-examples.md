@@ -14,6 +14,7 @@ cargo run --locked --release -p renderer-scenes --no-default-features --features
 
 ```powershell
 cargo xtask shaders cook --backend vulkan
+cargo xtask shaders materials --project renderer --backend vulkan
 cargo run --locked --release -p sashiko-renderer --features vulkan --example textured_view -- vulkan
 ```
 
@@ -49,10 +50,9 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 `pbr_forward`はサンプル内で用意した小さなシーンを、公開レシピでオフスクリーン描画します。
 型付きPBR頂点を使い、テクスチャを省略した材質を太陽光で照らします。
-同じシーンを `--technique forward`（このサンプルの既定）、`forward-plus`、`deferred`、
+同じシーンを `--technique forward-plus`（既定）と
 [`visibility-buffer`](../design/materials.md#visibility-buffer) で描き分けられます。
-サンプルの Forward+ と Visibility Buffer は同じ点光源を 1 灯追加します。標準レシピの
-4 方式ともビューごとの点光源入力に対応します。Deferred と Visibility Buffer は 1× 専用です。
+両方式とも同じ点光源を 1 灯追加します。Forward+ は 1×／4×、Visibility Buffer は 1× で使えます。
 
 [低水準の初期化](../../crates/sashiko-renderer/examples/support/pbr_runtime.rs)では、
 準備した描画と後処理に合わせて `Preparation::runtime_limits` と
@@ -67,7 +67,6 @@ cargo run --locked -p sashiko-renderer --no-default-features --example rust_pipe
 
 ```sh
 cargo run --locked -p sashiko-renderer --no-default-features --features vulkan --example pbr_forward -- --api vulkan
-cargo run --locked -p sashiko-renderer --no-default-features --features vulkan --example pbr_forward -- --api vulkan --technique deferred
 cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique visibility-buffer
 cargo run --locked -p sashiko-renderer --no-default-features --features d3d12 --example pbr_forward -- --api d3d12 --technique forward-plus --msaa 4 --bloom --reuse-shadows --output pbr-forward-plus.ppm
 ```
@@ -126,7 +125,7 @@ cargo build --locked --release -p sashiko-renderer-core --no-default-features --
 | --- | --- | --- |
 | `graph_composition` | 利用側のRasterパスの合成と不要分岐の除去 | CPU。追加feature不要 |
 | `rust_pipeline` | [準備APIとパス合成](rendering.md#rust-pipeline)、標準レシピへの独自パスの接続 | CPU。追加feature不要 |
-| `pbr_forward` | [標準 PBR Forward](rendering.md#pbr-forward-recipe)で型付き頂点・既定の材質テクスチャ・1×／4×・Bloom・シャドウ再利用・独自HDRパスの接続を確認 | `vulkan`またはWindowsの`d3d12` |
+| `pbr_forward` | [PBR Forward+](rendering.md#pbr-forward-recipe)で型付き頂点・画像なしの合成材質・1×／4×・Bloom・シャドウ再利用・独自HDRパスの接続を確認 | `vulkan`またはWindowsの`d3d12` |
 | `headless` | offscreen描画とPPMへの書き出し | `vulkan` |
 | `windowed` | Windowsの表示ループ、標準／独自Graph、カメラ操作 | Windows、`presentation` と `vulkan` または `d3d12` |
 | `scene-viewer` | パッケージ済みシーンの表示と撮影 | Vulkan または Windows の D3D12 |
@@ -171,7 +170,7 @@ cargo xtask test --release -p renderer-scenes --no-default-features --features s
 
 シーンビューアの既定の 3D ウィンドウは、自動露出、補正 0 EV、Khronos PBR Neutral で起動する。シーンビューアの `E` は現在の露出を固定・解除し、`[` と `]` は補正を 1/3 EV ずつ変える。`F12` で画像と同名の `.display.json` を保存する。撮影時の測光方式・固定状態・補正・実効倍率と、同じ露出を再現する固定 EV が入る。
 
-標準材質はシーン色を RGBA16F に格納する前に露出を掛ける。自動露出の範囲は −24〜+4 EV。線形フィルムの撮影・測光は格納倍率 1 で描画する。既存のシーンパッケージを使う場合は、標準シェーダーを更新してから開く。
+PBR 材質はシーン色を RGBA16F に格納する前に露出を掛ける。自動露出の範囲は −24〜+4 EV。線形フィルムの撮影・測光は格納倍率 1 で描画する。既存のシーンパッケージを使う場合は、標準シェーダーを更新してから開く。
 
 パッケージ直下の `display.json` でプロジェクトの表示を指定できる。次の例は AgX で自動測光する。固定するときは `"fixed_ev": 1.0` のように倍率の対数を指定する。+1 EV は倍率 2 に相当する。エンジンからはカメラの `StandardConfig.display` に `CameraDisplay` を渡す。
 
@@ -187,5 +186,5 @@ scene-viewer PACKAGE a --display-capture game.png
 scene-viewer PACKAGE a --display-capture game.display.json reproduced.png
 ```
 
-線形 RGBA16F の測光画像は `scene-viewer --api vulkan PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT forward|deferred [TIMED_FRAMES [DISPLAY_RECIPE.json]]` で保存できます。
-比較撮影には`--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward|deferred recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、フレーム別の露出レポートを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/renderer.md#camera-display)
+線形 RGBA16F の測光画像は `scene-viewer --api vulkan PACKAGE VIEW --meter WIDTH HEIGHT OUTPUT forward-plus|visibility-buffer [TIMED_FRAMES [DISPLAY_RECIPE.json]]` で保存できます。
+比較撮影には`--capture`、物理量には `--film` または `scene-viewer` の `--meter` を使える。歩行中の露出と GPU 時間は `--display-route route.json fps forward-plus|visibility-buffer recipe.json report.json` で採取できる。GPU 時間だけを比較するときは同じ引数の `--timing-route` を使い、フレーム別の露出レポートを省く。`--display-route-rgba route.json fps` は同じ経路のゲーム表示を動画エンコーダーに渡す。各フレームの時刻と順応の経過時間は指定した fps で決まる。[実機検証](../verification/renderer.md#camera-display)

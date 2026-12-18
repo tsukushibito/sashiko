@@ -105,7 +105,7 @@ let mut renderer = plan.begin_with_runtime(&mut runtime)?.wait()?;
 `check_object` で対応材質・頂点レイアウトを確認する。`record` 内では `object.import_mesh(graph, scene.meshes)` で
 そのオブジェクトの頂点・インデックス範囲を取り込む。一つのメッシュを材質ごとに分けて描くには
 `RenderObject::with_index_range` を使う。戻り値は同寸の単一サンプルのシーンリニアRec.709 RGBA16Fと、任意の単一サンプルD32。
-標準DeferredのG-bufferを使う独自パスは `draw_view_with_gbuffer` のコールバックで照明前に追加する。
+独自の処理はビューが返した HDR と必要な深度を入力にする。
 [外部の Toon 実装](../../crates/sashiko-renderer/examples/support/toon_pipeline.rs)と
 [共通の描画ループ](../../crates/sashiko-renderer/examples/support/views.rs)を参照。
 
@@ -139,7 +139,7 @@ Unlit は頂点色、材質色、オブジェクトの tint を乗算する。
 旧版を参照するGraphを投入または破棄した後に、`meshes.collect_gpu` と `materials.collect_gpu` で旧版の登録を回収する。
 終了時は `renderer.clear`、`meshes.release_gpu`、`materials.clear` で各所有者の登録を解放する。
 
-標準の材質処理に独自シェーダーを加える場合、独自Programの描画条件は1×のindexed Forwardとなる。DeferredとVisibility Bufferのビューでは照明計算後に共通の深度へ描く。
+独自の材質プログラムは 1× の indexed 描画で使う。Visibility Buffer のビューでは照明計算後に共通の深度へ描く。
 影を描く定義には同じ頂点・材質入力を受け取る深度Programを指定する。テクスチャとサンプラーは `Parameter::Binding` で宣言する。
 独自の定数ブロックには `Value::Uniform`、読み取り専用の構造化データには `Value::StorageRead` を使う。
 GPU 常駐の PBR 係数とテクスチャを使う場合は `PbrMaterial::resident` で接続できる。

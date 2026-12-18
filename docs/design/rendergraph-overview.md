@@ -31,7 +31,7 @@ Graphのprivateな保証境界を通します。任意の生CommandBufferを受�
 描画を強制せず構築を始められます。`Graph::raster`のクロージャ内で`RasterPass::draw`に
 `SnapshotInputs::draws()`を渡し、出力を利用側で選びます。
 `sashiko_renderer::{passes, techniques}`で[標準部品を提供](rendergraph.md#公開標準パスと標準グラフ)します。
-発光や照明を扱うPBR Forward、頂点色を描くunlit Forward、公開パスの直接合成を選べます。
+発光や照明を扱うPBR の Forward+ と Visibility Buffer、頂点色を描くunlit Forward、公開パスの直接合成を選べます。
 `sashiko_renderer::techniques::unlit::snapshot`の便利APIは、メッシュの入力接続と同じ公開レシピを組み合わせます。
 
 ## 2. 小さなGraphを作ってみる

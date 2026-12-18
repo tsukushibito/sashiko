@@ -12,6 +12,7 @@
 
 ```powershell
 cargo xtask shaders cook
+cargo xtask shaders materials --project valley
 $project = "examples/echoes-of-the-valley"
 $prepared = cargo sashiko --project $project cook --output "$taskRun/valley" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Asset preparation failed" }

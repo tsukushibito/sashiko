@@ -10,13 +10,23 @@ Windows x64 の Vulkan SDK 1.4.341.1 と Python 3.11 を用意します。SDK �
 ```powershell
 $env:VULKAN_SDK = "C:/VulkanSDK/1.4.341.1"
 cargo xtask shaders cook
+cargo xtask shaders materials
 ```
 
-既定で Vulkan と D3D12 の両方を用意します。片方だけを使う場合は `--backend vulkan` または `--backend d3d12` を付けます。
-WebGPU には Naga CLI 30.0.0 も必要です。`--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
-`--jobs N` で並列数を指定できます。承認した SHA-256 と一致するファイルは再利用します。
+両コマンドとも既定で Vulkan と D3D12 を用意します。片方だけを使う場合はそれぞれに
+`--backend vulkan` または `--backend d3d12` を付けます。
 
-- `standard-shaders/`、`canvas-shaders/`、`quality-shaders/` とレンダラーの試験用バイナリ・反射情報はローカルに生成します。Git や LFS に追加しません。
+- `shaders cook` は共通のシェーダーを作ります。`--jobs N` で並列数を指定でき、承認された SHA-256 と
+  一致するファイルは再利用します。WebGPU には Naga CLI 30.0.0 も必要です。
+  `--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
+- `shaders materials` は各アプリのプロファイルに登録した構造をクックします。
+  `--project frame`（機能別の検証）、`--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
+  `--project vegetation`（植生ツール）で対象を絞れます。
+  `--verify` はコンパイラーを起動せず、現在の計画、アプリの承認値とローカルの全ファイルを照合します。
+  実行時ディレクトリを入れ替える場合、API ごとの `materials/` と
+  ルートの `materials-<api>.review` も一緒に配置します。
+
+- `standard-shaders/`、`material-shaders/`、`canvas-shaders/`、`quality-shaders/` と試験用バイナリ・反射情報はローカルに生成します。Git や LFS に追加しません。
 - `quality-capture` 付きでビルドする場合は、先に有効なネイティブ API の分をクックします。
 - `renderer-scenes` の `bistro`、`lucy`、`materials` は `cargo sashiko … cook` がプロファイルの選択分を直接生成します。別途この手順を実行する必要はありません。
 - 配布物には使用するクック済みファイルを同梱します。利用者の環境や通常の Cargo ビルドでシェーダーコンパイラーは起動しません。
@@ -84,7 +94,8 @@ Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の
 ## 合成材質をコンパイルする
 
 [型付きサーフェス](../design/materials.md)の入力はプログラムごとの HLSL を含まない。
-アプリのプロファイルと使用するグラフを指定し、対象プログラムを確認してからビルドする。
+登録したグラフと対象パスの組み合わせを計画し、同じ構造は共有する。値や画像ごとに
+プログラムを用意する必要はない。実行中に使う構造はアセットまたはプロファイルに含める。
 次の例で `$out` には当該作業の出力ディレクトリを指定する。複数の材質は `--material` を繰り返す。
 
 ```powershell
@@ -92,15 +103,18 @@ $dir = "crates/sashiko-renderer/tests/material_graph"
 $inputs = @("--profile", "$dir/profile.json", "--material", "$dir/paint.material.json",
             "--material", "$dir/plain.material.json")
 cargo build --locked -p sashiko-asset-cook
-foreach ($api in "vulkan", "d3d12") {
+foreach ($api in "vulkan", "d3d12", "webgpu") {
     target/debug/sashiko-asset-cook shader material-plan @inputs --backend $api
     target/debug/sashiko-asset-cook shader material @inputs --backend $api --output $out
 }
 ```
 
-標準シェーダーのパッケージと同じルートに置く。クックは固定版 SDK の DXC に
+共通シェーダーのパッケージと同じルートに置く。クックは固定版 SDK の DXC に
 `-HV 2021` と `-WX` を渡し、SPIR-V は spirv-val と SPIRV-Cross、DXIL は内部検証器と
-`-dumpbin` で検査する。レビュー対象は生成器、パスの HLSL、入力グラフ、リフレクション結果、
+`-dumpbin` で検査する。WebGPU は同じグラフから生成した HLSL と検証済み SPIR-V を使い、
+[既存の変換器](#webgpu-用-wgsl-の生成と検証)で WGSL を作る。PBR フラグメントには SDK 付属の
+`slangc`、その他の対象ステージには Naga を使い、変換後のバインドを検証する。
+レビュー対象は生成器、パスの HLSL、入力グラフ、リフレクション結果、
 出力した `materials-<api>.review` のプログラム名と SHA-256。配布先でレビュー結果を更新しない。
 審査後にアプリ側に保存したリストだけを `include_str!` で取り込み、`ReviewedMaterials::new` の
 安全契約を満たす。[実行例](../../crates/sashiko-renderer/tests/material_graph.rs)はチェックイン済みの一覧と
@@ -114,7 +128,7 @@ foreach ($api in "vulkan", "d3d12") {
    `.rgba`。後者は幅、高さ、mip 数の 32 ビット符号なし整数 3 個をリトルエンディアンで置き、
    大きいレベルから順に RGBA8 画素を続ける。色の解釈は入力ポートに従う。
 2. `shader material-plan` と `shader material` の双方に `--material <file.rmat>` を渡す。
-   明示したファイルは標準材質相当のものも含めて専用プログラムを要求する。
+   `shader cook` に同じ引数を渡すと共通ステージと材質の両方を生成する。
    `--material <file.material.json>` も使えるが、画像を評価できないのでテクスチャを使う
    自動 LOD は生成しない。
 3. glTF の `scene` クックでは画像の変換と材質の判定が含まれる。
@@ -122,9 +136,14 @@ foreach ($api in "vulkan", "d3d12") {
    判定理由、コスト、誤差、マップの対応、採用した版のキーを JSON で確認できる。
    このレポートにシェーダーを承認する効力はない。
 
-クック済みのシーンでは `--material` の代わりに `--scene <ディレクトリ>` を指定できる。
-近景と採用した遠景の両方が対象になる。
-標準プログラムに収まる材質は除き、残ったテンプレートを構造ごとに列挙する。
+クック済みのシーンでは `--scene <ディレクトリ>` を指定する。近景と採用した遠景の両方が対象になる。
+プロシージャルな材質はプロファイルの `materials` に名前とグラフを定義する。
+`targets[].materials` に名前の配列を指定すると、その設定で使う構造に絞れる。省略すると同じファイルの
+全構造を対象にする。[植生ツールの例](../../tools/sashiko-vegetation-studio/materials.json)のように、
+実行側も `MaterialGraph::named_from_json` と `PbrShaderAssets::register_graphs` で同じ入力を登録できる。
+WebGPU の画像数が上限を超える場合は[内訳](../design/materials.md#描画方式とプログラム選択)に従い、
+画像をまとめるか減らし、もう一度計画を確認する。
+
 出力の `materials-<api>.review` を配布する場合は、審査済みのファイル全体の SHA-256 を
 アプリに組み込み、`ReviewedMaterials::pinned` で読み込み時に照合する。
 [標準ビューアーの手順](../../verification/scenes/renderer/docs/viewer.md#material-inventory)を参照。
@@ -135,9 +154,12 @@ foreach ($api in "vulkan", "d3d12") {
 ```powershell
 $env:SASHIKO_MATERIAL_FIXTURE = $out
 cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph _still -- --ignored --test-threads=1
+cargo xtask verify webgpu --channel chrome --development-validation --material-fixture $out
 ```
 
-製品構成では `development-validation` を外す。描画方式間の整合性に関わる変更では
+Chrome の試験は WebGPU の共通ステージも事前にクックする。ローカルライトなしの Forward+ で
+画像差し替えと塗膜の値を変えた 2 状態を描き、色と深度を CPU と比較する。
+製品構成では `development-validation` を外す。ネイティブの方式間の比較では
 `_still` を `_material` に替え、同じシーンを各方式と仮想影で確認する。
 全画素を比較する場合は `SASHIKO_MATERIAL_CAPTURE` に作成済みの課題専用ディレクトリを指定する。
 各条件の色（RGBA16F）と深度（D32F）は左上から行順のリトルエンディアンで、
@@ -199,7 +221,7 @@ UTF-8/BOMなし・LFへ揃えたHLSLとincludeを両ターゲットで使い、�
 `BISTRO_LOCAL_LIGHTS`と`BISTRO_INSTANCING`でバリアントを選ぶ。SPIR-V 1.3の出力に
 `-spirv -fspv-target-env=vulkan1.1`を指定し、`spirv-val --target-env vulkan1.3`で実行環境の契約を確認する。
 SPIRV-CrossはSPIR-Vのreflectionに使い、DXILはDXCの内部validatorと`-dumpbin`を使う。
-PBRとGBufferの頂点clip変換は明示したFP32演算順序と`NoContraction`を保ち、DXILのfast演算やFMA等への
+PBR の色・深度パスの頂点clip変換は明示したFP32演算順序と`NoContraction`を保ち、DXILのfast演算やFMA等への
 縮約・再結合を生成時に拒否する。camera/ABIやfragment最適化を変えず、対象をclip演算へ限定した
 [採用理由とリスク](../design/implementation-policy.md#bistro-runtime-cook)に従う。
 更新時はshaderとRust descriptorのABI、footprintと安全性契約をレビューする。

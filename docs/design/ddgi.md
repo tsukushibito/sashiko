@@ -85,7 +85,7 @@ python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-valida
 1. ワールド空間の最小・最大座標（m）と各軸のプローブ数を `DdgiVolume::new` に渡す。各軸2～256点、合計65,535点までで、実際の容量は準備時に確保する。既定の追跡距離は最長辺の2倍。`with_max_ray_distance` で変更できる。外層の内寄せと受光バイアスには、各軸の「辺長÷点数」の最小値の10%を使う。範囲外の点へのプローブからの寄与はゼロ。固定ボリュームの移動・リサイズや静的形状の差し替えは再準備境界で行い、履歴を初期化する。
 2. 固定の不透明三角形から TLAS を作り、同じ順序の法線と[ヒット材質](#ddgi-material-response)を確保する。標準カメラと同じ太陽と局所光の列を `DdgiLighting::from_lights` に渡す。平行光の方向と照度、点光源の位置・光度・範囲、スポットの軸・内外角、矩形の発光面・輝度・範囲を各ヒットで評価する。ヒット点から光源への遮蔽は静的TLASと矩形で調べる。局所光と明示的な両面パネルを合わせて8個まで受け付け、超過時は記録前にエラーを返す。太陽1灯と `DdgiSky` は別枠。プローブ配置は矩形の幾何変化を追跡し、照明の変更は収束判定を解除する。
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。太陽の点灯状態をシーン入力で切り替え、同じフレームで直射とプローブ更新に反映する。点光源とスポットには距離減衰、スポットには円錐の減衰、矩形には片面の発光と最近点からの範囲減衰を適用する。レイ評価専用の実験では実在する両面発光板を `DdgiPanel` で指定できる。受光点の `sample` も同じ照明を使う。
-4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward、Forward+、Deferred、Visibility Buffer はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
+4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward+ と Visibility Buffer はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
 
 追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
 
@@ -120,7 +120,7 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 
 ### 粗い鏡面反射に方向別の放射輝度を使う
 
-`DdgiTracking::with_rough_reflections()` は[広域履歴](#regional-history)を選び、受光面の視線に応じて反射を変える。設定後の `image_extent()` で描画用画像を確保する。標準カメラの Forward、Forward+、Deferred、Visibility Buffer に共通。例の `sponza_ddgi` では `--raster --rough-metal` を共通にして、`--regional-history` と `--rough-reflections` を切り替える。`--rough-metal` はカメラに見える材質だけを金属度1、粗さ0.45、基本色0.8にする検証用指定。
+`DdgiTracking::with_rough_reflections()` は[広域履歴](#regional-history)を選び、受光面の視線に応じて反射を変える。設定後の `image_extent()` で描画用画像を確保する。標準カメラの Forward+ と Visibility Buffer に共通。例の `sponza_ddgi` では `--raster --rough-metal` を共通にして、`--regional-history` と `--rough-reflections` を切り替える。`--rough-metal` はカメラに見える材質だけを金属度1、粗さ0.45、基本色0.8にする検証用指定。
 
 [Flaxの方向別放射輝度](https://github.com/FlaxEngine/FlaxEngine/blob/d7a1470866e70aa7e0db77e5d546fec68b806818/Source/Shaders/GI/DDGI.shader#L797-L813)を参考に、プローブから飛ばしたレイの結果を拡散と鏡面の両方で使う。分類用32本を除いた同じ56本または112本から、八面体上の8×8方向に放射輝度を推定する。64方向なら積分の64スレッドが各1方向を担当でき、既存の距離履歴の空き領域に収まる。角度分解能の最適値を保証するものではない。
 
@@ -136,7 +136,7 @@ PBR ヒットの直接照明は、面光源からの入射方向とプローブ�
 
 ### Sponza の2視点・移動・消灯を再現する
 
-[標準シーンと同じ Khronos リビジョン](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価と標準 Forward の全体時間は別の実行で測る。[点灯と移動の応答](../verification/adgi.md#regional-history-renderer)
+[標準シーンと同じ Khronos リビジョン](../../verification/scenes/renderer/docs/viewer.md#standard-daylight)の `Models/Sponza/glTF/Sponza.gltf` を使う。不透明形状だけを読み、モデルのメートル換算、フラット法線、拡散反射率、面光源の寸法・位置を共通化する。標準視点 `gallery` を119フレームまで保持し、60フレームで `renderer` へ移動する。フレーム300で X = −4.739024 m の灯を消し、もう一方は点灯を保つ。参照は各カメラ位置・光源状態で静止収束させた Cycles。観測用受光点の評価とForward+ の全体時間は別の実行で測る。[点灯と移動の応答](../verification/adgi.md#regional-history-renderer)
 
 リポジトリルートから PowerShell で次を実行する。`$gltf` は取得した glTF の絶対パス。`$run` は検証用出力先で、既存の `bpy` 4.2、NumPy、Pillow と Rust を使う。スクリプトは未加工の Sponza と SDK を Git に追加しない。
 
@@ -316,7 +316,7 @@ python -B verification/references/ddgi/verify_sdf_fallback.py target/release/exa
 - **積分。** 照明レイは球面上の方向列を更新ごとに回転させる。最初は一様サンプルとし、方向ごとの余弦積分を照度 E として保持する。一様な空の輝度 L で E = πL になることを単位試験に使う。距離は方向別の一次・二次モーメントを八面体マップに持つ。段ごとの最大距離で正規化してから二乗し、分散は丸め誤差で負にならないようにする。境界テクセルも更新し、隣の点のタイルとの混色を防ぐ。
 - **多重反射。** ヒット面を Lambert 近似する初期モデルでは、前回の間接照度にその面の拡散反射率を掛けて π で割る。現行の SDF も交点でこの項を評価する。将来 Surface Atlas を使う場合は再照明時に含め、追跡時は保存済みの出射輝度を読む。双方で同じ照明世代を明示し、アトラスの再照明が遅れた面の年齢を追跡する。自発光だけの面、白色の小室、消灯後の残光で二重加算と発散を検出する。
 - **受光。** 周囲8点から、面法線方向の照度と、各点からバイアス済み受光位置に向かう方向の距離モーメントを引く。三線形重み、面の向き、距離分散による可視性、有効性で重み付けし、正規化する。境界は重なった二段の有効照度を混ぜる。観測不足なら粗い段・ベイクを順に使い、既知の遮蔽で全候補が消えた室内には無条件の天空を足さない。バイアスはワールド尺度・格子間隔に合わせ、薄壁の裏へ押し出さない範囲を試験する。
-- **標準PBRとの合成。** Forward、Forward+、Deferred、Visibility Buffer は同じ拡散照度を読む。有効なDDGIとフォールバックの重みの和を1とし、同じ空・反射光を含むライトマップ、既存SH、拡散IBLとの重複を防ぐ。`E/π` のベイクページは共通の単位へ変換する。直射・鏡面反射・可視面の自発光は既存の評価を使う。DDGI の追跡形状に含めた物体のカプセル間接影は、その DDGI 成分への再適用を省く。[既存のベイクと単位](lightmap-baker.md)・[標準PBRの照明合成](../../crates/sashiko-renderer/shaders/lighting/pbr_lighting.hlsli)
+- **標準PBRとの合成。** Forward+ と Visibility Buffer は同じ拡散照度を読む。有効なDDGIとフォールバックの重みの和を1とし、同じ空・反射光を含むライトマップ、既存SH、拡散IBLとの重複を防ぐ。`E/π` のベイクページは共通の単位へ変換する。直射・鏡面反射・可視面の自発光は既存の評価を使う。DDGI の追跡形状に含めた物体のカプセル間接影は、その DDGI 成分への再適用を省く。[既存のベイクと単位](lightmap-baker.md)・[標準PBRの照明合成](../../crates/sashiko-renderer/shaders/lighting/pbr_lighting.hlsli)
 
 ## 経路別の実装
 

@@ -61,7 +61,7 @@ WindowsのD3D12による実行を提供します。どちらも単一キュー�
 | 標準PBRに独自パスを組み込む | `GeometryPipeline` からHDRと必要な深度を受け取り、Bloomや独自エフェクト、SDR出力をつなぎます。[パス合成](docs/development/rendering.md#rust-pipeline) |
 | 描画をエンジン独自に定義する | `sashiko_renderer_core::graph` で依存と描画を宣言し、`sashiko_renderer_core::runtime::Runtime` で準備・投入・完了確認を行います。[RenderGraphの契約](docs/design/rendergraph.md) |
 
-標準PBRはForward／Forward+の1×・4×とDeferredの1×に対応し、点光源、IBL、任意の4カスケードの影を扱います。
+PBR は合成材質を使い、Forward+（既定、1×・4×）とネイティブ向けの Visibility Buffer（1×）を選べます。WebGPU は Forward+ です。[材質の設計](docs/design/materials.md)と[事前クック](docs/development/shaders.md#sample-cook)を参照してください。
 `renderer-scenes`の`renderer-scenes`は標準レシピ、`renderer-scenes-graph`は公開Graph APIの実例です。
 native実行のmip/layer等の制約は[対応範囲](docs/design/rendergraph.md#対応範囲と処理の境界)、
 実行済みの確認と未確認範囲は[検証状況](docs/verification/current.md)を参照してください。

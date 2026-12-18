@@ -6,10 +6,10 @@
 
 <a id="material-inventory"></a>
 
-## 合成材質を使うシーン
+## 材質のシェーダーを用意する
 
 [シーンのレシピ](../../../../docs/design/asset-pipeline.md#gltf材質テクスチャのクック設定)からシーンを作成し、
-標準パスの `shader cook` と同じプロファイルで材質をクックします。
+共通パスと材質をまとめてクックします。`cargo sashiko` のシーンクック後は承認値の照合に進みます。
 `$scene` はクック済みのシーンディレクトリ、`$profile` はアプリのシェーダープロファイルです。
 
 ```powershell
@@ -17,7 +17,7 @@ cargo build --locked -p sashiko-asset-cook
 $tool = "target/debug/sashiko-asset-cook.exe"
 foreach ($api in "vulkan", "d3d12") {
     & $tool shader material-plan --profile $profile --scene $scene --backend $api
-    & $tool shader material --profile $profile --scene $scene --backend $api --output "$scene/shaders"
+    & $tool shader cook --profile $profile --scene $scene --backend $api --output "$scene/shaders"
 }
 ```
 
@@ -26,7 +26,7 @@ foreach ($api in "vulkan", "d3d12") {
 `SASHIKO_MATERIALS_VULKAN_SHA256` と `SASHIKO_MATERIALS_D3D12_SHA256` に設定して
 `scene-viewer` をビルドします。対象 API だけ設定できます。配布した実行ファイルはこの値と
 一致する一覧に記載されたシェーダーを個別に照合します。実行時に環境変数を変更しても許可対象は変わりません。
-専用プログラムが不要なシーンでは、この手順を省略できます。
+プロファイルに材質の構造や描画設定を追加したときは、再クックして一覧を更新します。
 
 <a id="material-lod-gallery"></a>
 ## 六つの材質を比較する
@@ -49,13 +49,13 @@ foreach ($api in "vulkan", "d3d12") {
 [自動判定の条件](../../../../docs/design/materials.md#material-lod)を参照してください。
 
 この例の `shader-profiles/materials.json` と上の入力について確認したプログラム一覧は
-各 API で 48 モジュールです。次のハッシュはこの組に限ります。一致しない場合は
+Vulkan と D3D12 で各 56 モジュール、WebGPU で 39 モジュールです。次のハッシュはこの組に限ります。一致しない場合は
 [照合手順](#material-inventory)に戻り、生成器、各ステージ、引数、バイナリを再確認します。
 配布物から読んだ値を自動でビルドに渡さないでください。
 
 ```powershell
-$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "e204022369c26db3013fbbc5232fb285c2140b9953906c59e489145fd6bf9906"
-$env:SASHIKO_MATERIALS_D3D12_SHA256 = "4cfd7743ba20662d22d3c45705a1ca4f3c761cbe76756aead617c3b833646ab9"
+$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "a76b7949a0d2b557a28266977a0db8ded7f6e5eb81cc8102b123491a2aa3bad1"
+$env:SASHIKO_MATERIALS_D3D12_SHA256 = "213227f74455ecd752ddeae7eed61f5276e8bacc7ca3f53c2ba55f0a0e96cb00"
 cargo build --locked --release -p renderer-scenes --bin scene-viewer --features d3d12,memory-profiling
 $viewer = "target/release/scene-viewer.exe"
 & $viewer --api d3d12 --technique visibility-buffer --material-lod auto "$taskRun/studio-d3d12" materials --capture-1080p "$taskRun/materials.png"
@@ -80,7 +80,7 @@ python verification/benchmarks/renderer/material_lod.py --viewer $viewer --vulka
 通常の `--meter` では最後の 1 枚です。標準出力の JSON に各フレームの時間、
 描画数、配置数と、計測区間の資源操作、準備済みのパイプライン数を記録します。
 
-[一括比較](../../../benchmarks/renderer/material_lod.py)では全 4 方式と 3 視点で
+[一括比較](../../../benchmarks/renderer/material_lod.py)では両方式と 3 視点で
 同じ計測を繰り返し、`summary.json` にフレーム時間と画素差をまとめます。
 `--views transition --samples 9` で遷移だけを短く検査できます。開発検証版の
 ビルドでは `--features` に `development-validation` を追加します。
@@ -143,11 +143,11 @@ python -B verification/scenes/renderer/pipeline/prepare_standard.py bistro "$out
 
 各出力の `scene` を開く。Bistro の視点名は `bistro-corner` と `street`、Sponza は `gallery` と `renderer`。静止画は 1920×1080 で、同名の `.display.json` に撮影時の露出が残る。
 
-Bistro と Sponza のネイティブ版は Forward、Forward+、Deferred、[Visibility Buffer](../../../../docs/design/materials.md#visibility-buffer) を宣言する。共通 Web ビューアーは従来の描画方式と影の検査モードを含める。Namaqualand の Windows 配布では、配布シーンの FXAA・仮想影・表示カーブをプロファイルに反映する。AgX を使う配布物には LUT も同梱する。[ビューアーのプロファイル](../shader-profiles)・[アプリ用シェーダの cook](../../../../docs/development/rendering.md#shader-profiles)
+Bistro と Sponza のネイティブ版は Forward+ と [Visibility Buffer](../../../../docs/design/materials.md#visibility-buffer) を宣言する。共通 Web ビューアーはForward+ を使う。Namaqualand の Windows 配布では、配布シーンの FXAA・仮想影・表示カーブをプロファイルに反映する。AgX を使う配布物には LUT も同梱する。[ビューアーのプロファイル](../shader-profiles)・[アプリ用シェーダの cook](../../../../docs/development/rendering.md#shader-profiles)
 
 ネイティブのウィンドウ、経路の歩行、ベンチマーク、静止画と RGBA 連番では、
 `--api vulkan` または `--api d3d12` の後、パッケージの前に
-`--technique forward|forward-plus|deferred|visibility-buffer` を指定できる。
+`--technique forward-plus|visibility-buffer` を指定できる。
 `--meter`、`--timing-route`、`--display-route` は各コマンドの位置引数で同じ方式を選ぶ。
 `--visibility` は可視性の診断。描画方式の切り替えには使わない。
 
@@ -156,8 +156,9 @@ Bistro と Sponza のネイティブ版は Forward、Forward+、Deferred、[Visi
 ```powershell
 $profile = "verification/scenes/renderer/shader-profiles/bistro.json"
 & $cook shader plan --profile $profile --backend vulkan
-& $cook shader cook --profile $profile --backend vulkan --output "$out/bistro/scene/shaders"
+& $cook shader cook --profile $profile --scene "$out/bistro/scene" --backend vulkan --output "$out/bistro/scene/shaders"
 ```
+出力した一覧を[照合](#material-inventory)し、対象パッケージと API ごとの承認値を指定してビューアーをビルドする。
 
 ```powershell
 $viewer = "target/release/scene-viewer.exe"

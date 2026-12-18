@@ -173,7 +173,7 @@ Renderer追加検証・専用診断をコンパイル除外しnative検証を無
 
 <a id="bistro-pbr"></a>
 
-## Bistroのruntime cook・Forward PBR・計測
+## Bistroのruntime cook・PBR・計測
 
 通常の表示は[標準ビューアー](viewer.md#standard-daylight)を使います。以下は元 DDS と中間形式の対応、接線、アルファ、圧縮結果を詳しく調べるときの手順です。
 

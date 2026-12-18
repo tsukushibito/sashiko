@@ -8,6 +8,7 @@
 
 ```powershell
 cargo xtask shaders cook
+cargo xtask shaders materials
 cargo sashiko --project examples/echoes-of-the-valley package --output "$taskRun/release" --json
 ```
 

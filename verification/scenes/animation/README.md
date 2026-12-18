@@ -13,6 +13,7 @@ Windows 版の ZIP は `cargo sashiko --project verification/scenes/animation pa
 ```powershell
 cargo run --locked --release -p animation-lab -- --check
 cargo xtask shaders cook
+cargo xtask shaders materials --project renderer
 cargo sashiko --project verification/scenes/animation run
 cargo sashiko --project verification/scenes/animation run -- --human --bones
 cargo sashiko --project verification/scenes/animation run -- --warp --clip 1

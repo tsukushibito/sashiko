@@ -31,11 +31,20 @@ npm install --prefix .tools/namaqualand-meshopt meshoptimizer@0.23.0
 ```powershell
 & $python verification/scenes/renderer/pipeline/namaqualand/export.py "$source/Namaqualand.blend" "$task/gltf"
 & $python verification/scenes/renderer/pipeline/namaqualand/prepare.py $task "$source/textures/rogland_sunset_8k.hdr" .tools/namaqualand-meshopt/node_modules/meshoptimizer
-cargo build --locked --release -p sashiko-asset-cook -p renderer-scenes --features sashiko-asset-cook/bake-vulkan,renderer-scenes/scene-viewer,renderer-scenes/d3d12,renderer-scenes/vulkan --bin sashiko-asset-cook --bin scene-viewer
+cargo build --locked --release -p sashiko-asset-cook --features bake-vulkan
 $cook = "target/release/sashiko-asset-cook.exe"
 & $cook scene "$task/gltf/section.gltf" "$task/scene-only.json" "$task/package"
 & $cook bake-budget "$task/package" "$task/budget.json" "$task/atlas"
 & $cook attach-budget "$task/package" "$task/atlas"
+python -B verification/scenes/renderer/pipeline/namaqualand/shaders.py "$task/package"
+```
+
+[照合手順](viewer.md#material-inventory)に従い、両 API の一覧を審査して
+`SASHIKO_MATERIALS_VULKAN_SHA256` と `SASHIKO_MATERIALS_D3D12_SHA256` を設定する。
+同じ値を配布用 ZIP の作成時にも使う。
+
+```powershell
+cargo build --locked --release -p renderer-scenes --features scene-viewer,d3d12,vulkan --bin scene-viewer
 target/release/scene-viewer.exe "$task/package" rock --walk-route verification/scenes/renderer/assets/namaqualand/walk.json
 ```
 
@@ -70,7 +79,7 @@ $exposures = @{}
 '{"curve":"neutral","compensation_ev":0}' | Set-Content -Encoding utf8NoBOM $recipe
 foreach ($api in "vulkan","d3d12") {
     $report = "$task/exposure-$api.json"
-    & $viewer --api $api "$task/package" rock --display-route $route 30 forward $recipe $report
+    & $viewer --api $api "$task/package" rock --display-route $route 30 forward-plus $recipe $report
     if ($LASTEXITCODE) { throw "Exposure capture failed ($api)" }
     $frames = Get-Content -Raw $report | ConvertFrom-Json
     if ($frames.Count -ne 900 -or $null -in $frames.base_ev) { throw "Incomplete exposure data" }
@@ -100,6 +109,8 @@ python -B verification/scenes/renderer/pipeline/namaqualand/package_windows.py "
 
 ```powershell
 python -B verification/scenes/renderer/pipeline/namaqualand/prepare_stream.py "$task/package" "$taskRun/stream" --route verification/scenes/renderer/assets/namaqualand/walk.json
+python -B verification/scenes/renderer/pipeline/namaqualand/shaders.py "$taskRun/stream"
+# 一覧が変わった場合は再審査してビューアーを再ビルドする。
 target/release/scene-viewer.exe --api d3d12 "$taskRun/stream" rock --walk-route verification/scenes/renderer/assets/namaqualand/walk.json
 ```
 
