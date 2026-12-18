@@ -1,5 +1,6 @@
 use crate::Error;
 use sashiko_asset::{BlobRef, ImageBlobFormat, ObjectStore, scene::ScenePackage};
+use sashiko_asset_renderer::RenderImage;
 use sashiko_lighting::{BakeMaterial, Texture};
 use sashiko_material::{MapBinding, SampleKind};
 use std::collections::HashMap;

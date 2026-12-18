@@ -4,8 +4,7 @@
 use super::GraphError;
 use sashiko_material::MaterialTemplate;
 
-/// Twelve color/linear/normal pairs leave space for scene, local and shadow inputs.
-pub const MAX_MATERIAL_MAPS: usize = 12;
+pub use sashiko_material::MAX_MATERIAL_MAPS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialProjection {
@@ -36,17 +35,8 @@ impl ArgumentLayout {
         } else {
             (template.maps().len(), template.defaults().len())
         };
-        if maps > MAX_MATERIAL_MAPS {
-            return Err(GraphError::invalid_input(format!(
-                "surface needs {maps} unique samples, material layout supports {MAX_MATERIAL_MAPS}"
-            )));
-        }
-        let bytes = 16 * (1 + floats.div_ceil(4));
-        if bytes > 65536 {
-            return Err(GraphError::invalid_input(
-                "material arguments exceed the 64 KiB constant buffer range",
-            ));
-        }
+        let bytes = sashiko_material::argument_bytes(maps, floats)
+            .map_err(|e| GraphError::invalid_input(e.0))?;
         Ok(Self {
             projection,
             maps,

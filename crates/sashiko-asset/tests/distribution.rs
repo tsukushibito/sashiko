@@ -145,7 +145,7 @@ fn second_uv_requires_a_complete_finite_stream() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(feature = "renderer")]
+#[cfg(feature = "material")]
 #[test]
 fn runtime_retains_each_lowered_level_once_and_rejects_legacy_blobs() -> io::Result<()> {
     use sashiko_asset::MaterialBlob;

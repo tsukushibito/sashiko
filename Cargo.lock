@@ -2199,6 +2199,7 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-asset",
+ "sashiko-asset-renderer",
  "sashiko-lighting",
  "sashiko-renderer",
  "serde",
@@ -2335,10 +2336,7 @@ dependencies = [
 name = "sashiko-asset"
 version = "0.1.0"
 dependencies = [
- "glam",
- "half",
  "sashiko-material",
- "sashiko-renderer",
  "serde",
  "serde_json",
  "sha2",
@@ -2360,6 +2358,7 @@ dependencies = [
  "pollster",
  "rayon",
  "sashiko-asset",
+ "sashiko-asset-renderer",
  "sashiko-lighting",
  "sashiko-lightmap-bake",
  "sashiko-material",
@@ -2370,6 +2369,19 @@ dependencies = [
  "sha2",
  "texpresso",
  "wgpu",
+]
+
+[[package]]
+name = "sashiko-asset-renderer"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "half",
+ "sashiko-asset",
+ "sashiko-material",
+ "sashiko-renderer",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2504,6 +2516,7 @@ dependencies = [
  "half",
  "rayon",
  "sashiko-asset",
+ "sashiko-asset-renderer",
  "sashiko-material",
  "sashiko-renderer",
  "sha2",

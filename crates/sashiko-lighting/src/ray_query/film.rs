@@ -3,10 +3,8 @@ use super::{
     Acceleration, Buffer, Commands, Device, Memory, Pipeline, Result, Usage, barrier, geometry,
 };
 use ash::vk;
-use sashiko_asset::{
-    ObjectStore,
-    scene::{FilmRay, ScenePackage},
-};
+use sashiko_asset::{ObjectStore, scene::ScenePackage};
+use sashiko_asset_renderer::scene::FilmRay;
 use sashiko_renderer::core::vulkan::{ValidationMode, ValidationMonitor, VulkanRuntime};
 use std::{path::Path, sync::Arc};
 mod camera;

@@ -1,5 +1,5 @@
 use super::{FILM_FILTER_BINS, FilmTracer, PIXELS_PER_DISPATCH, Result};
-use sashiko_asset::scene::{FilmProjection, FilmRay};
+use sashiko_asset_renderer::scene::{FilmProjection, FilmRay};
 use std::num::NonZeroU32;
 
 /// Shared reconstruction filter and shifted Halton coordinates for visibility

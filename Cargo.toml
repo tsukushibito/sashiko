@@ -5,6 +5,7 @@ members = [
     "crates/sashiko-animation-character",
     "crates/sashiko-animation-motion-matching",
     "crates/sashiko-asset",
+    "crates/sashiko-asset-renderer",
     "crates/sashiko-audio",
     "crates/sashiko-environment",
     "crates/sashiko-heap",

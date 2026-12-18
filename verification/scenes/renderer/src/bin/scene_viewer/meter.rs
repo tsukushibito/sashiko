@@ -2,7 +2,7 @@ use super::{
     MaterialLodMode, Technique, Viewer,
     setup::{self, Display},
 };
-use sashiko_asset::scene::SceneLoad;
+use sashiko_asset_renderer::scene::SceneLoad;
 use std::{ffi::OsString, path::Path, time::Duration};
 
 #[path = "../shared/measure.rs"]

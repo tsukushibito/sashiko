@@ -3,18 +3,8 @@
 //! be chained and share the caller's generation, upload and retirement gate.
 mod atlas;
 mod layers;
-pub use layers::{LayerStack, RuntimeLayer};
-#[cfg(feature = "renderer")]
-mod lightmap;
-#[cfg(feature = "renderer")]
-pub use lightmap::{LightmapFlags, LightmapTiles};
-#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
-mod stream;
 pub use atlas::AtlasLayout;
-#[cfg(all(feature = "renderer", feature = "metrics", not(target_arch = "wasm32")))]
-pub use stream::{CacheUsage, Coverage, DebugView};
-#[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
-pub use stream::{StreamStats, TextureChoice, TextureId, VirtualPlan, VirtualTextures};
+pub use layers::{LayerStack, RuntimeLayer};
 mod pack;
 pub use pack::{ImageTiles, TilePack};
 mod policy;
@@ -194,6 +184,9 @@ impl PageLayout {
             mip: span.ilog2() as u8,
             xy: [0, 0],
         }
+    }
+    pub fn page_dimensions(self, mip: u8) -> Option<[usize; 2]> {
+        (mip <= self.root().mip).then(|| self.dims(mip))
     }
     fn dims(self, mip: u8) -> [usize; 2] {
         self.tiles.map(|n| usize::from(n).div_ceil(1usize << mip))

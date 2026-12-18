@@ -1,4 +1,5 @@
-use sashiko_asset::scene::SceneLoad;
+use sashiko_asset_renderer::scene::SceneLoad;
+use sashiko_asset_renderer::scene::{RenderCamera, RenderSettings};
 use sashiko_renderer::model::MaterialLodMode;
 use sashiko_renderer::{PipelineResult, core::runtime::RuntimeConfig, techniques::Technique};
 use setup::Display;
@@ -114,10 +115,8 @@ fn write_capture(file: File, extent: [u32; 2], rgba: &[u8]) -> PipelineResult<()
 }
 
 fn visibility(package: &Path, name: &str) -> PipelineResult<()> {
-    use sashiko_asset::{
-        ObjectStore,
-        scene::{ScenePackage, SceneSpatialIndex},
-    };
+    use sashiko_asset::{ObjectStore, scene::ScenePackage};
+    use sashiko_asset_renderer::scene::SceneSpatialIndex;
     let scene = ScenePackage::open(package)?;
     let index = SceneSpatialIndex::new(&scene, &ObjectStore::new(package), 8.)?;
     let pose = scene.view(name)?.camera([3840, 2160], [0.02, 1500.])?;

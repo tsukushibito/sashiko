@@ -12,9 +12,8 @@ mod validation {
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
-use sashiko_asset::vt::{
-    AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy, VirtualPlan, VirtualTextures,
-};
+use sashiko_asset::vt::{AtlasLayout, PageKey, PageLayout, PageProducer, TexturePolicy};
+use sashiko_asset_renderer::vt::{VirtualPlan, VirtualTextures};
 use sashiko_renderer::{
     PipelineResult,
     core::{

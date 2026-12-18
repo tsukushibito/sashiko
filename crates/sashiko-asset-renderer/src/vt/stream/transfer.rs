@@ -15,7 +15,7 @@ fn patch(
     key: PageKey,
     value: u16,
 ) -> PipelineResult<usize> {
-    let (edge, stride) = atlas.pages.format().block();
+    let (edge, stride) = atlas.pages().format().block();
     graph.upload_image_region(
         "VT mapping",
         image,
@@ -145,7 +145,7 @@ impl VirtualTextures {
                 self.free.push(self.ready.swap_remove(count).bytes);
                 continue;
             }
-            let l = asset.atlas.pages;
+            let l = asset.atlas.pages();
             let victim = pool.table.replacement(ticket);
             let size = l.bytes() + usize::from(victim.is_some()) * l.format().block().1;
             if *bytes + size as u64 > self.budget {

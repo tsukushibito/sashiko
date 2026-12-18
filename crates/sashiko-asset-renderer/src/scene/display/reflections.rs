@@ -1,4 +1,5 @@
 use super::{PerspectiveView, load::upload};
+use crate::scene::RenderCamera;
 use crate::{
     ObjectBytes, ObjectStore,
     scene::{ReflectionCapture, ReflectionCatalog},
@@ -143,7 +144,9 @@ impl ReflectionStream {
         let mut objects = Vec::with_capacity(ids.len());
         for &id in ids {
             let object = store.load(&catalog.captures[id].radiance_depth)?;
-            bytes.extend_from_slice(object.reflection_pixels()?);
+            bytes.extend_from_slice(object.reflection_pixels(|bytes| {
+                ReflectionProbes::decode_capture(bytes).map_err(|e| crate::invalid(e.to_string()))
+            })?);
             objects.push(object);
         }
         Ok(CapturePixels {

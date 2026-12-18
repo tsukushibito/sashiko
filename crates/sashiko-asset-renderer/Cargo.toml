@@ -1,0 +1,23 @@
+[package]
+name = "sashiko-asset-renderer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Renderer conversion, scene registration and virtual texture transfers for cooked assets"
+
+[features]
+default = []
+metrics = ["sashiko-asset/metrics"]
+
+[dependencies]
+sashiko-asset = { version = "0.1.0", path = "../sashiko-asset", features = ["material", "reflection-cache"] }
+sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", default-features = false }
+sashiko-material.workspace = true
+glam = "0.30"
+half = "2.7.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

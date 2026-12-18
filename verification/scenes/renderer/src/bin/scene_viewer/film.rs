@@ -2,10 +2,9 @@ use super::{
     RuntimeConfig,
     setup::{self, Display},
 };
-use sashiko_asset::{
-    ObjectStore,
-    scene::{FilmProjection, SceneLoad, ScenePackage, SkyRadiance},
-};
+use sashiko_asset::{ObjectStore, scene::ScenePackage};
+use sashiko_asset_renderer::scene::RenderCamera;
+use sashiko_asset_renderer::scene::{FilmProjection, SceneLoad, SkyRadiance};
 use sashiko_renderer::PipelineResult;
 use std::{fs::File, io::BufWriter, num::NonZeroU32, path::Path, time::Duration};
 

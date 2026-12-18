@@ -1,12 +1,11 @@
 //! Imported extensions and authored surfaces use the same ordered map table.
+use sashiko_asset_renderer::RenderImage;
 #[path = "support/project.rs"]
 #[allow(dead_code)]
 mod project;
 use project::{Project, Result};
-use sashiko_asset::{
-    ObjectStore,
-    scene::{SceneLoad, ScenePackage},
-};
+use sashiko_asset::{ObjectStore, scene::ScenePackage};
+use sashiko_asset_renderer::scene::SceneLoad;
 use sashiko_material::{Channel, Operation, SampleKind};
 use serde_json::{Value, json};
 use std::{

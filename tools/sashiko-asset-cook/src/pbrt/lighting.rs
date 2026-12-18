@@ -4,8 +4,9 @@ use exr::prelude::f16;
 use glam::{DVec3, Mat3, Mat4, Vec3};
 use sashiko_asset::{
     BlobRef, ObjectStore,
-    scene::{Environment, EnvironmentImage, InfiniteSky, SkyRadiance},
+    scene::{Environment, EnvironmentImage, InfiniteSky},
 };
+use sashiko_asset_renderer::scene::SkyRadiance;
 use std::{
     f32::consts::{PI, TAU},
     path::Path,

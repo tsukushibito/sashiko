@@ -19,8 +19,7 @@ impl PageTicket {
     pub fn key(self) -> PageKey {
         self.address.key
     }
-    #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
-    pub(super) fn member(self) -> usize {
+    pub fn member(self) -> usize {
         usize::from(self.address.member)
     }
     pub fn slot(self) -> u16 {
@@ -184,7 +183,7 @@ impl PageTable {
     pub fn new(layout: PageLayout, capacity: u16) -> io::Result<Self> {
         Self::shared(&[layout], capacity)
     }
-    pub(super) fn shared(layouts: &[PageLayout], capacity: u16) -> io::Result<Self> {
+    pub fn shared(layouts: &[PageLayout], capacity: u16) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         if layouts.is_empty() || layouts.len() > usize::from(capacity) || layouts.len() > 4095 {
             return Err(invalid("invalid VT pool or pinned root count"));
@@ -222,30 +221,38 @@ impl PageTable {
             sorted: false,
         })
     }
-    pub(super) fn view(&self, member: u16) -> PageView<'_> {
+    /// Select one directory in a shared physical pool.
+    pub fn view(&self, member: u16) -> io::Result<PageView<'_>> {
+        let dir = self
+            .directories
+            .get(usize::from(member))
+            .ok_or_else(|| invalid("unknown VT directory"))?;
+        Ok(PageView { table: self, dir })
+    }
+    fn primary(&self) -> PageView<'_> {
         PageView {
             table: self,
-            dir: &self.directories[usize::from(member)],
+            dir: &self.directories[0],
         }
     }
     pub fn layout(&self) -> PageLayout {
-        self.view(0).layout()
+        self.primary().layout()
     }
     pub fn capacity(&self) -> usize {
         self.slots.len()
     }
-    #[cfg(all(feature = "renderer", feature = "metrics", not(target_arch = "wasm32")))]
-    pub(super) fn occupancy(&self) -> usize {
+    #[cfg(feature = "metrics")]
+    pub fn occupancy(&self) -> usize {
         self.slots.iter().filter(|s| s.published.is_some()).count()
     }
     pub fn resident(&self) -> impl Iterator<Item = (PageKey, u16)> + '_ {
-        self.view(0).resident()
+        self.primary().resident()
     }
     pub fn lookup(&self, key: PageKey) -> Option<(PageKey, u16)> {
-        self.view(0).lookup(key)
+        self.primary().lookup(key)
     }
     pub fn status(&self, key: PageKey) -> io::Result<PageUse> {
-        self.view(0).status(key)
+        self.primary().status(key)
     }
 
     /// Start a new demand set. Previous visibility is retained for LRU.
@@ -264,8 +271,8 @@ impl PageTable {
     pub fn request(&mut self, key: PageKey, weight: u32) -> io::Result<()> {
         self.request_in(0, key, weight)
     }
-    pub(super) fn request_in(&mut self, member: u16, key: PageKey, weight: u32) -> io::Result<()> {
-        let page = self.directories[usize::from(member)].address(key)?;
+    pub fn request_in(&mut self, member: u16, key: PageKey, weight: u32) -> io::Result<()> {
+        let page = self.view(member)?.dir.address(key)?;
         self.vote(page, weight);
         Ok(())
     }
@@ -389,8 +396,7 @@ impl PageTable {
     fn replaced(&self, t: PageTicket) -> Option<Address> {
         self.slot(t)?.published.filter(|&page| page != t.address)
     }
-    #[cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
-    pub(super) fn replacement(&self, t: PageTicket) -> Option<(usize, PageKey)> {
+    pub fn replacement(&self, t: PageTicket) -> Option<(usize, PageKey)> {
         self.replaced(t).map(|a| (usize::from(a.member), a.key))
     }
     pub fn ready_to_upload(&self, t: PageTicket) -> bool {
@@ -593,19 +599,21 @@ mod tests {
         t.request_in(1, key, 2)?;
         let first = t.reserve().unwrap();
         assert!(t.submitted(first) && t.completed(first));
-        assert_eq!(t.view(0).lookup(key), Some((key, 2)));
-        assert_eq!(t.view(1).lookup(key), Some((b.root(), 1)));
+        assert_eq!(t.view(0)?.lookup(key), Some((key, 2)));
+        assert_eq!(t.view(1)?.lookup(key), Some((b.root(), 1)));
         t.begin_requests();
+        assert!(t.view(2).is_err());
+        assert!(t.request_in(2, key, 7).is_err());
         t.request_in(1, key, 7)?;
         let next = t.reserve().unwrap();
         assert_eq!(t.replaced(next).unwrap().member, 0);
         assert!(t.submitted(next));
-        assert_eq!(t.view(0).lookup(key), Some((a.root(), 0)));
-        assert_eq!(t.view(1).lookup(key), Some((b.root(), 1)));
+        assert_eq!(t.view(0)?.lookup(key), Some((a.root(), 0)));
+        assert_eq!(t.view(1)?.lookup(key), Some((b.root(), 1)));
         assert!(t.completed(next));
-        assert_eq!(t.view(1).lookup(key), Some((key, 2)));
-        assert_eq!(t.view(0).resident().count(), 1);
-        assert_eq!(t.view(1).resident().count(), 2);
+        assert_eq!(t.view(1)?.lookup(key), Some((key, 2)));
+        assert_eq!(t.view(0)?.resident().count(), 1);
+        assert_eq!(t.view(1)?.resident().count(), 2);
         Ok(())
     }
 

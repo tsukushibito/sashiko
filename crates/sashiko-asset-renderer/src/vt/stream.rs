@@ -1,5 +1,6 @@
 //! Budgeted native streaming. Resources and provider lifetimes are scoped
 //! to a plan. A stopped stream can be replaced at a setup boundary.
+use crate::TextureFormat;
 #[cfg(feature = "metrics")]
 mod metrics;
 #[cfg(feature = "metrics")]
@@ -91,10 +92,13 @@ struct Image {
     atlas: AtlasLayout,
 }
 
-impl AtlasLayout {
-    pub fn image_desc(self) -> ImageDesc {
+pub trait RenderAtlas {
+    fn image_desc(self) -> ImageDesc;
+}
+impl RenderAtlas for AtlasLayout {
+    fn image_desc(self) -> ImageDesc {
         let [w, h] = self.extent();
-        match self.pages.format() {
+        match self.pages().format() {
             PageFormat::Image(f) => f.descriptor(w, h, 1),
             PageFormat::Lightmap => ImageDesc::rgba32_float(w, h),
         }
@@ -191,7 +195,7 @@ impl VirtualPlan {
             .resident
             .checked_add(atlas.bytes() as u64)
             .ok_or_else(|| invalid("VT budget overflow"))?;
-        let transfer = atlas.pages.bytes() + atlas.pages.format().block().1;
+        let transfer = atlas.pages().bytes() + atlas.pages().format().block().1;
         if next > self.policy.resident_bytes || transfer as u64 > self.policy.transfer_bytes {
             return Err(invalid("insufficient VT atlas or transfer budget"));
         }
@@ -218,7 +222,7 @@ impl VirtualPlan {
             .entries
             .iter()
             .map(|e| {
-                let l = e.atlas.pages;
+                let l = e.atlas.pages();
                 (l.bytes() + 2 * l.format().block().1) as u64
             })
             .max()
@@ -234,7 +238,7 @@ impl VirtualPlan {
             .entries
             .iter()
             .map(|e| {
-                let l = e.atlas.pages;
+                let l = e.atlas.pages();
                 let (edge, bytes) = l.format().block();
                 let pitch = usize::from(l.side()) / edge * bytes;
                 256usize.div_ceil(pitch)
@@ -290,8 +294,8 @@ impl VirtualPlan {
             let first = range.start;
             let images = &self.entries[range];
             let atlas = images[0].atlas;
-            let layouts = images.iter().map(|e| e.atlas.pages).collect::<Vec<_>>();
-            let table = PageTable::shared(&layouts, atlas.slots)?;
+            let layouts = images.iter().map(|e| e.atlas.pages()).collect::<Vec<_>>();
+            let table = PageTable::shared(&layouts, atlas.slots())?;
             let mut bytes = vec![0; atlas.bytes()];
             for entry in images {
                 entry
@@ -309,7 +313,7 @@ impl VirtualPlan {
                     break image;
                 }
             };
-            max_page = max_page.max(atlas.pages.bytes());
+            max_page = max_page.max(atlas.pages().bytes());
             pools.push(Pool {
                 first,
                 table,
@@ -389,7 +393,7 @@ impl VirtualTextures {
     }
     pub fn table(&self, id: TextureId) -> io::Result<PageView<'_>> {
         let entry = &self.images[self.index(id)?];
-        Ok(self.pools[entry.pool].table.view(entry.atlas.member))
+        self.pools[entry.pool].table.view(entry.atlas.member())
     }
     pub fn snapshot(&self, id: TextureId) -> io::Result<&ImportImage> {
         Ok(self.pools[self.images[self.index(id)?].pool]
@@ -398,7 +402,7 @@ impl VirtualTextures {
     }
     pub fn material_texture(&self, id: TextureId) -> PipelineResult<MaterialTexture> {
         let image = &self.images[self.index(id)?];
-        let l = image.atlas.pages;
+        let l = image.atlas.pages();
         if (l.side(), l.gutter(), l.plane_count()) != (128, 4, 1) {
             return Err("incompatible virtual material layout".into());
         }
@@ -415,13 +419,13 @@ impl VirtualTextures {
         flags: super::LightmapFlags,
     ) -> PipelineResult<()> {
         let image = &self.images[self.index(id)?];
-        if image.atlas.pages.format() != PageFormat::Lightmap {
+        if image.atlas.pages().format() != PageFormat::Lightmap {
             return Err("expected a streamed surface lightmap".into());
         }
         Ok(lighting.add_virtual_surface(
             self.pools[image.pool].live.clone(),
             placements,
-            image.atlas.directory,
+            image.atlas.directory(),
             flags.rough_reflections,
             flags.directional_sky,
         )?)
@@ -471,17 +475,14 @@ impl VirtualTextures {
         let entry = &self.images[i];
         self.pools[entry.pool]
             .table
-            .request_in(entry.atlas.member, page, priority)
+            .request_in(entry.atlas.member(), page, priority)
     }
     /// Reject a mismatched or out-of-range feedback address before it can
     /// index CPU state. Caller associates the completion with this plan.
     pub fn address(&self, sample: FeedbackSample) -> Option<(TextureId, PageKey)> {
         let i = usize::from(sample.owner).checked_sub(1)?;
-        let l = self.images.get(i)?.atlas.pages;
-        if sample.mip > l.root().mip {
-            return None;
-        }
-        let [w, h] = l.dims(sample.mip);
+        let l = self.images.get(i)?.atlas.pages();
+        let [w, h] = l.page_dimensions(sample.mip)?;
         let n = usize::from(sample.index);
         if n >= w * h {
             return None;
@@ -535,7 +536,7 @@ impl VirtualTextures {
                     ticket,
                     source: image.source.clone(),
                     bytes: self.free.pop().unwrap(),
-                    payload: image.atlas.pages.bytes(),
+                    payload: image.atlas.pages().bytes(),
                     failed: false,
                 };
                 self.worker.submit(job)?;

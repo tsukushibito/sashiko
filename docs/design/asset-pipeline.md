@@ -78,11 +78,11 @@ CPU では二つの間隔での支持面探索、各面の遮蔽分類、床ご�
 
 ### シーンの読み込みと描画環境
 
-[`SceneLoad`](../../crates/sashiko-asset/src/scene/display/load.rs) はパッケージを読み、メッシュと材質、初期カメラ、転送を含むフレーム枠数を用意する。`open` は移動できるシーン全体、`for_views` は指定したカメラ群に必要な配置と影を対象とする。後者でカメラ群を変えるときは選択からやり直す。
+[`SceneLoad`](../../crates/sashiko-asset-renderer/src/scene/display/load.rs) はパッケージを読み、メッシュと材質、初期カメラ、転送を含むフレーム枠数を用意する。`open` は移動できるシーン全体、`for_views` は指定したカメラ群に必要な配置と影を対象とする。後者でカメラ群を変えるときは選択からやり直す。
 
 ウィンドウ、描画 API、出力形式、露出、シェーダーの組み立ては[アプリ](../../verification/scenes/renderer/src/bin/scene_viewer/setup.rs)が担当する。アプリは `SceneLoad::assets` を借りて描画環境を作り、同じデバイスで `upload` を一度実行して、転送後の `DisplayScene::assets` を登録する。固定常駐時には初期転送用の材質データをここで手放す。配信時は基準材質をハンドルで引けるようにし、不変の画像参照から初期化時に判定した差分を使う。
 
-[`DisplayScene`](../../crates/sashiko-asset/src/scene/display.rs) が登録した画像の所有権を保持し、描画側は対象フレームの入力を借りる。終了時は描画・提示の完了後にランタイムを取り出し、`DisplayScene::release` で配信作業と転送の完了を待って登録を解放する。[Vulkan の資源寿命](vulkan.md)と[検証方針](../development/validation-policy.md)は API 選択をアプリに移しても変わらない。
+[`DisplayScene`](../../crates/sashiko-asset-renderer/src/scene/display.rs) が登録した画像の所有権を保持し、描画側は対象フレームの入力を借りる。終了時は描画・提示の完了後にランタイムを取り出し、`DisplayScene::release` で配信作業と転送の完了を待って登録を解放する。[Vulkan の資源寿命](vulkan.md)と[検証方針](../development/validation-policy.md)は API 選択をアプリに移しても変わらない。
 
 ### 屋外シーンの段階的な読み込み
 
@@ -121,7 +121,7 @@ cook は名前付き視点と任意の経路から必要になりやすいバッ
 
 例えば、制作側は同じ画像の sRGB 用途と法線用途を区別して mip と圧縮形式を生成する。ロード側は対応形式を実機で確認して候補を選択する。必要なテクスチャ形式を扱えない場合は、宣言済みの代替か、対象 ID と理由を伴う失敗を返す。シェーダーも対象別バイナリと binding ABI を用意する。配布ハッシュはバイトの同一性を検証するために使い、プログラムのアクセス範囲などは既存の[外部シェーダー契約](implementation-policy.md#external-shader-assets)に従う。
 
-装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。標準 Renderer 向けに `sashiko-asset` を直接使う場合は `renderer` feature を指定する。`sashiko` から使う場合は `asset` と `rendering` の両方を有効にすると `sashiko-asset/renderer` も有効になる。カタログとシーンは版 2。旧形式を使うパッケージは原本から再クックする。
+装備の配布形式は `sashiko-asset` が所有する。既定構成で ID、カタログ、オブジェクトストア、メッシュと画像を読み取れる。材質を読むときは `material` を有効にする。`sashiko` で `asset` と `rendering` を併用する場合もこの読込を使う。描画に変換する側は [`sashiko-asset-renderer`](../../crates/sashiko-asset-renderer/src/lib.rs) の `RenderMesh`、`RenderImage`、`scene::RenderCamera` を使う。カタログとシーンは版 2。旧形式を使うパッケージは原本から再クックする。
 
 | オブジェクト | データ |
 | --- | --- |

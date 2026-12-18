@@ -3,6 +3,7 @@ use crate::{
     ImageBlob, ObjectStore,
     scene::{SceneStreaming, StreamDetail},
 };
+use crate::{RenderImage, RenderMesh, TextureFormat, scene::spatial::RenderDetail};
 use glam::Vec3;
 use sashiko_material::MaterialTemplate;
 use sashiko_renderer::{

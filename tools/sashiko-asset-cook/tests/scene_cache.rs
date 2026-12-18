@@ -3,6 +3,7 @@
 mod project;
 
 use project::{Project, Result};
+use sashiko_asset_renderer::scene::RenderDdgi;
 use serde_json::{Value, json};
 use std::{
     fs,

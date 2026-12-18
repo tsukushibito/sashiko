@@ -4,19 +4,6 @@ use crate::{BlobRef, Primitive, invalid};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-#[cfg(feature = "renderer")]
-mod display;
-#[cfg(feature = "renderer")]
-pub use display::{DisplayScene, MaterialLodStats, SceneLoad, SceneShaders};
-#[cfg(feature = "renderer")]
-mod optics;
-#[cfg(feature = "renderer")]
-pub use optics::{FilmProjection, FilmRay, FilmRayBasis, SkyRadiance};
-#[cfg(feature = "renderer")]
-mod spatial;
-#[cfg(feature = "renderer")]
-pub use spatial::{PlacementVisibility, SceneSpatialIndex};
-
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PerspectiveView {
@@ -96,23 +83,8 @@ pub struct SceneDdgi {
     pub sdf: BlobRef,
 }
 
-#[cfg(feature = "renderer")]
 impl SceneDdgi {
-    pub fn load_sdf(
-        &self,
-        store: &crate::ObjectStore,
-    ) -> io::Result<sashiko_renderer::ddgi_sdf::SdfGrid> {
-        let grid = sashiko_renderer::ddgi_sdf::SdfGrid::decode(store.load(&self.sdf)?.to_vec())?;
-        if grid.triangles().len() as u64 != self.triangles.size / 36 {
-            return Err(invalid("DDGI field geometry count"));
-        }
-        Ok(grid)
-    }
-
-    pub fn load_triangles(
-        &self,
-        store: &crate::ObjectStore,
-    ) -> io::Result<Vec<sashiko_renderer::ddgi_sdf::Triangle>> {
+    pub fn load_triangles(&self, store: &crate::ObjectStore) -> io::Result<Vec<[[f32; 3]; 3]>> {
         let bytes = store.load(&self.triangles)?;
         let (chunks, tail) = bytes.as_chunks::<36>();
         if !tail.is_empty() || chunks.is_empty() {
@@ -210,7 +182,7 @@ pub struct StreamImage {
 }
 
 impl StreamReservation {
-    fn fits(&self, bytes: u64, slots: usize) -> bool {
+    pub fn fits(&self, bytes: u64, slots: usize) -> bool {
         if self.buffers.len() > slots.saturating_mul(4)
             || self.images.len() > slots.saturating_mul(12)
         {

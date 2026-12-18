@@ -1,5 +1,6 @@
 use super::ScenePackage;
 use crate::ObjectStore;
+use crate::RenderMesh;
 use glam::Vec3;
 use sashiko_renderer::{
     PipelineResult,
@@ -7,9 +8,15 @@ use sashiko_renderer::{
 };
 use std::collections::HashMap;
 
-impl super::SceneSettings {
+pub trait RenderSettings {
     /// Convert the package's directional illuminance to the renderer's convention.
-    pub fn sun(&self) -> PipelineResult<Sun> {
+    fn sun(&self) -> PipelineResult<Sun>;
+    /// Authored shadow settings, including those for a currently disabled sun.
+    fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings;
+    fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings>;
+}
+impl RenderSettings for super::SceneSettings {
+    fn sun(&self) -> PipelineResult<Sun> {
         Ok(Sun::from_lux(
             self.sun_direction,
             self.sun_color,
@@ -17,8 +24,7 @@ impl super::SceneSettings {
         )?)
     }
 
-    /// Authored shadow settings, including those for a currently disabled sun.
-    pub fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings {
+    fn shadow_settings(&self) -> sashiko_renderer::pbr::ShadowSettings {
         let defaults = sashiko_renderer::pbr::ShadowSettings::default();
         sashiko_renderer::pbr::ShadowSettings {
             resolution: self.shadow_resolution,
@@ -29,22 +35,28 @@ impl super::SceneSettings {
         }
     }
 
-    pub fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings> {
+    fn direct_shadows(&self) -> Option<sashiko_renderer::pbr::ShadowSettings> {
         (self.sun_lux > 0.).then(|| self.shadow_settings())
     }
 }
 
-impl super::Placement {
-    pub(super) fn transform(&self) -> PipelineResult<Transform> {
+pub(super) trait RenderPlacement {
+    fn transform(&self) -> PipelineResult<Transform>;
+}
+impl RenderPlacement for super::Placement {
+    fn transform(&self) -> PipelineResult<Transform> {
         Ok(Transform::new(std::array::from_fn(|r| {
             self.transform.map(|col| col[r])
         }))?)
     }
 }
 
-impl super::StreamDetail {
+pub(super) trait RenderDetail {
     /// Spatial selection and drawing must cull both revisions with the same envelope.
-    pub(super) fn bounds_for(&self, fallback: Bounds) -> PipelineResult<Bounds> {
+    fn bounds_for(&self, fallback: Bounds) -> PipelineResult<Bounds>;
+}
+impl RenderDetail for super::StreamDetail {
+    fn bounds_for(&self, fallback: Bounds) -> PipelineResult<Bounds> {
         let [lo, hi] = self.bounds;
         if (0..3).any(|i| lo[i] > fallback.min()[i] || hi[i] < fallback.max()[i]) {
             return Err("stream bounds exclude fallback geometry".into());

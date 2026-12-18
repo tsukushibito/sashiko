@@ -1,5 +1,6 @@
 //! Tie a cooked scene to the viewer's backend, output and camera programs.
-use sashiko_asset::scene::{DisplayScene, SceneLoad, SceneShaders};
+use sashiko_asset_renderer::scene::RenderSettings;
+use sashiko_asset_renderer::scene::{DisplayScene, SceneLoad, SceneShaders};
 use sashiko_renderer::{
     Frame, PipelineResult, Renderer,
     core::runtime::{Runtime, RuntimeConfig},

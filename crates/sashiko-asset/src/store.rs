@@ -69,7 +69,7 @@ impl ObjectStore {
                     hash: reference.hash,
                     bytes: OnceLock::new(),
                     decoded: OnceLock::new(),
-                    #[cfg(feature = "renderer")]
+                    #[cfg(feature = "reflection-cache")]
                     reflection_pixels: OnceLock::new(),
                 });
                 *entry = Arc::downgrade(&owner);
@@ -117,12 +117,12 @@ impl SharedError {
     }
 }
 
-#[cfg(feature = "renderer")]
+#[cfg(feature = "material")]
 use sashiko_material::{MaterialLods, MaterialTemplate};
 
 enum Decoded {
     Mesh(MeshBlob),
-    #[cfg(feature = "renderer")]
+    #[cfg(feature = "material")]
     Material(MaterialLods),
     Image(ImageBlob),
 }
@@ -134,7 +134,7 @@ impl Decoded {
                 (m.vertices.capacity() * size_of::<crate::MeshVertex>()
                     + m.indices.capacity() * size_of::<u32>()) as u64
             }
-            #[cfg(feature = "renderer")]
+            #[cfg(feature = "material")]
             Self::Material(template) => template.retained_bytes() as u64,
             Self::Image(i) => i.pixels.capacity() as u64,
         }
@@ -146,20 +146,23 @@ pub struct ObjectBytes {
     hash: Digest,
     bytes: OnceLock<Result<Vec<u8>, SharedError>>,
     decoded: OnceLock<Result<Decoded, SharedError>>,
-    #[cfg(feature = "renderer")]
+    #[cfg(feature = "reflection-cache")]
     reflection_pixels: OnceLock<Result<Vec<u8>, SharedError>>,
 }
 
 impl ObjectBytes {
     /// Decode once per immutable capture lease, including across resident-set changes.
-    #[cfg(feature = "renderer")]
-    pub(crate) fn reflection_pixels(&self) -> io::Result<&[u8]> {
-        use sashiko_renderer::pbr::ReflectionProbes;
+    #[cfg(feature = "reflection-cache")]
+    /// Supply the same decoder for every lease. The first result, including
+    /// decoding errors, is shared until the object is released.
+    pub fn reflection_pixels(
+        &self,
+        decode: impl FnOnce(&[u8]) -> io::Result<Vec<u8>>,
+    ) -> io::Result<&[u8]> {
         let decoded = self
             .reflection_pixels
             .get_or_init(|| {
-                let pixels = ReflectionProbes::decode_capture(self)
-                    .map_err(|e| SharedError::from(invalid(e.to_string())))?;
+                let pixels = decode(self).map_err(SharedError::from)?;
                 #[cfg(feature = "metrics")]
                 if let Some(shared) = self.shared.upgrade() {
                     shared.metrics.retain(pixels.capacity() as u64);
@@ -181,11 +184,11 @@ impl ObjectBytes {
                 } else if self.starts_with(crate::blob::IMAGE) {
                     ImageBlob::decode(self).map(Decoded::Image)
                 } else {
-                    #[cfg(feature = "renderer")]
+                    #[cfg(feature = "material")]
                     {
                         crate::MaterialBlob::decode(self).map(|m| Decoded::Material(m.into_lods()))
                     }
-                    #[cfg(not(feature = "renderer"))]
+                    #[cfg(not(feature = "material"))]
                     {
                         Err(invalid("expected mesh or image object"))
                     }
@@ -211,12 +214,12 @@ impl ObjectBytes {
             _ => Err(invalid("expected image object")),
         }
     }
-    #[cfg(feature = "renderer")]
+    #[cfg(feature = "material")]
     pub fn material(&self) -> io::Result<&MaterialTemplate> {
         Ok(self.material_lods()?.full())
     }
 
-    #[cfg(feature = "renderer")]
+    #[cfg(feature = "material")]
     pub fn material_lods(&self) -> io::Result<&MaterialLods> {
         match self.decode()? {
             Decoded::Material(m) => Ok(m),
@@ -254,7 +257,7 @@ impl Drop for ObjectBytes {
                     .get()
                     .and_then(|r| r.as_ref().ok())
                     .map_or(0, Decoded::bytes);
-                #[cfg(feature = "renderer")]
+                #[cfg(feature = "reflection-cache")]
                 let parsed = parsed
                     + match self.reflection_pixels.get() {
                         Some(Ok(v)) => v.capacity() as u64,

@@ -1,10 +1,9 @@
 //! Compare full and fixed-camera scene selection using only public APIs.
 #![cfg(all(feature = "scene-viewer", feature = "vulkan"))]
 
-use sashiko_asset::{
-    ObjectStore,
-    scene::{FilmProjection, SceneLoad, ScenePackage, SceneSpatialIndex},
-};
+use sashiko_asset::{ObjectStore, scene::ScenePackage};
+use sashiko_asset_renderer::scene::{FilmProjection, SceneLoad, SceneSpatialIndex};
+use sashiko_asset_renderer::scene::{RenderCamera, RenderSettings};
 use sashiko_renderer::{
     PipelineResult,
     core::{
@@ -36,7 +35,7 @@ fn read_planes(
         shader_assets::ShaderFormat,
     };
     let format = ShaderFormat::SpirV;
-    let package = sashiko_asset::scene::SceneShaders::open(&root.join("shaders"), format)?;
+    let package = sashiko_asset_renderer::scene::SceneShaders::open(&root.join("shaders"), format)?;
     let inventory = package.material_inventory()?;
     let pin = option_env!("SASHIKO_MATERIALS_VULKAN_SHA256")
         .ok_or("build the test with the reviewed SASHIKO_MATERIALS_VULKAN_SHA256")?;

@@ -5,9 +5,8 @@ use super::{
     Args, TIMEOUT,
     workload::{Asset, Level, Workload},
 };
-use sashiko_asset::vt::{
-    Residency, Source, TextureChoice, TexturePolicy, VirtualPlan, VirtualTextures,
-};
+use sashiko_asset::vt::{Residency, Source, TexturePolicy};
+use sashiko_asset_renderer::vt::{TextureChoice, VirtualPlan, VirtualTextures};
 use sashiko_renderer::{
     PipelineResult,
     core::{

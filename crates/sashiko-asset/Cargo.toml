@@ -10,13 +10,11 @@ description = "Immutable cooked equipment catalogs and shared offline asset read
 world-encode = []
 image-cook = []
 metrics = []
-renderer = ["dep:sashiko-material", "dep:sashiko-renderer", "dep:glam", "dep:half"]
+material = ["dep:sashiko-material"]
+reflection-cache = []
 
 [dependencies]
-glam = { version = "0.30", optional = true }
-half = {version = "2.7.1", optional = true}
 sashiko-material = { workspace = true, optional = true }
-sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", default-features = false, optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"

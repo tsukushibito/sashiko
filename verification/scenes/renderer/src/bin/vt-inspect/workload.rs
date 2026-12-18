@@ -3,10 +3,11 @@ use super::{Args, SCREEN};
 use sashiko_asset::{
     Digest, ImageBlob, ImageBlobFormat, MaterialSlot, ObjectStore,
     scene::{PerspectiveView, ScenePackage},
-    vt::{
-        AtlasLayout, ImageTiles, LightmapFlags, LightmapTiles, PageLayout, PageProducer, TilePack,
-    },
+    vt::{AtlasLayout, ImageTiles, PageLayout, PageProducer, TilePack},
 };
+use sashiko_asset_renderer::RenderImage;
+use sashiko_asset_renderer::scene::RenderCamera;
+use sashiko_asset_renderer::vt::{LightmapFlags, LightmapTiles};
 use sashiko_renderer::{
     PipelineResult,
     core::graph::ImageDesc,

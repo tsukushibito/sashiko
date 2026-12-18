@@ -1,6 +1,7 @@
 //! Standalone project material cook and the shared glTF mip assessment.
 use crate::{Error, lighting::materials::linear_mip, store};
 use sashiko_asset::{ImageBlob, ImageBlobFormat, MaterialBlob};
+use sashiko_asset_renderer::RenderImage;
 use sashiko_lighting::Texture;
 use sashiko_material::{MATERIAL_LOD_PIXELS, MapBinding, MaterialGraph, SampleKind, Sampler};
 use std::{fs, path::Path};

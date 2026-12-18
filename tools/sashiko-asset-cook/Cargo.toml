@@ -10,6 +10,7 @@ description = "Offline cook and publication of static equipment assets"
 bake-vulkan = ["sashiko-lighting/vulkan", "dep:sashiko-lightmap-bake", "sashiko-lightmap-bake/vulkan"]
 
 [dependencies]
+sashiko-asset-renderer = { version = "0.1.0", path = "../../crates/sashiko-asset-renderer" }
 sashiko-material.workspace = true
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
 rayon = "1.12"
@@ -17,7 +18,7 @@ sashiko-lightmap-bake = { version = "0.1.0", path = "../../crates/sashiko-lightm
 sashiko-lighting = { version = "0.1.0", path = "../../crates/sashiko-lighting" }
 half = "2.7.1"
 bevy_mikktspace = "1.0.0"
-sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["renderer", "image-cook"] }
+sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["material", "image-cook"] }
 sashiko-renderer = { version = "0.1.0", path = "../../crates/sashiko-renderer", default-features = false, features = ["shader-planning"] }
 getrandom = "0.4.3"
 glam = "0.30"

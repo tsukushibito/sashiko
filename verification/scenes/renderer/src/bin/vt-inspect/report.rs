@@ -2,7 +2,8 @@
 //! completion of one headless view and submitted feedback work. PNG output
 //! and coverage analysis never contribute to the reported frame times.
 use super::{Args, FEEDBACK, FEEDBACK_BYTES, SCREEN, residency::Bindings, workload::Workload};
-use sashiko_asset::vt::{Coverage, DebugView, Residency};
+use sashiko_asset::vt::Residency;
+use sashiko_asset_renderer::vt::{Coverage, DebugView};
 use sashiko_renderer::{
     PipelineResult,
     passes::vt::{FeedbackRaster, FeedbackSample},

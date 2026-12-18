@@ -153,7 +153,10 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BlobRef, scene::PerspectiveView};
+    use crate::{
+        BlobRef,
+        scene::{PerspectiveView, RenderCamera},
+    };
 
     #[test]
     fn visible_receivers_distinguish_overlapping_influence_boxes() {

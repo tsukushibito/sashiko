@@ -6,6 +6,7 @@ use sashiko_asset::{
     BlobRef, Primitive,
     scene::{Environment, EnvironmentImage, Placement, ScenePackage, SceneSettings},
 };
+use sashiko_asset_renderer::scene::RenderCamera;
 use std::{collections::HashMap, fs, path::Path};
 use std::{ffi::OsString, time::Instant};
 

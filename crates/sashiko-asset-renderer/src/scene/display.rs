@@ -76,8 +76,11 @@ impl SceneShaders {
     }
 }
 
-impl PerspectiveView {
-    pub fn camera(&self, extent: [u32; 2], clip: [f32; 2]) -> PipelineResult<CameraView> {
+pub trait RenderCamera {
+    fn camera(&self, extent: [u32; 2], clip: [f32; 2]) -> PipelineResult<CameraView>;
+}
+impl RenderCamera for PerspectiveView {
+    fn camera(&self, extent: [u32; 2], clip: [f32; 2]) -> PipelineResult<CameraView> {
         let eye = Vec3::from(self.position);
         let direction = Vec3::from(self.forward)
             .try_normalize()

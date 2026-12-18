@@ -2,7 +2,9 @@ use super::{
     Technique, Viewer,
     setup::{self, Display},
 };
-use sashiko_asset::scene::{PerspectiveView, SceneLoad};
+use sashiko_asset::scene::PerspectiveView;
+use sashiko_asset_renderer::scene::RenderCamera;
+use sashiko_asset_renderer::scene::SceneLoad;
 use sashiko_renderer::PipelineResult;
 use std::{
     fs,

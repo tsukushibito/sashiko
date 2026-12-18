@@ -10,10 +10,10 @@ const LIMIT: usize = 16384;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AtlasLayout {
-    pub(crate) pages: PageLayout,
-    pub(crate) slots: u16,
-    pub(super) member: u16,
-    pub(super) directory: u32,
+    pages: PageLayout,
+    slots: u16,
+    member: u16,
+    directory: u32,
     columns: usize,
     extent: [usize; 2],
 }
@@ -31,8 +31,7 @@ impl AtlasLayout {
 
     /// Independent directories in the same physical texture. Root pages
     /// occupy the first N slots, which are never eviction candidates.
-    #[cfg(any(test, all(feature = "renderer", not(target_arch = "wasm32"))))]
-    pub(super) fn lightmaps(layouts: &[PageLayout], slots: u16) -> io::Result<Vec<Self>> {
+    pub fn lightmaps(layouts: &[PageLayout], slots: u16) -> io::Result<Vec<Self>> {
         if layouts.is_empty()
             || layouts.len() > usize::from(slots)
             || layouts.len() > 4095
@@ -85,6 +84,12 @@ impl AtlasLayout {
             columns,
             extent,
         })
+    }
+    pub fn member(self) -> u16 {
+        self.member
+    }
+    pub fn directory(self) -> u32 {
+        self.directory
     }
     pub fn slots(self) -> u16 {
         self.slots
@@ -150,11 +155,7 @@ impl AtlasLayout {
         self.initialize_member(source, &mut bytes)?;
         Ok(bytes)
     }
-    pub(super) fn initialize_member(
-        self,
-        source: &dyn PageProducer,
-        bytes: &mut [u8],
-    ) -> io::Result<()> {
+    pub fn initialize_member(self, source: &dyn PageProducer, bytes: &mut [u8]) -> io::Result<()> {
         let l = self.pages;
         if source.layout() != l || self.bytes() != bytes.len() {
             return Err(invalid("VT source changed layout"));

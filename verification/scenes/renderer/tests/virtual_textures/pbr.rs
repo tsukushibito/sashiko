@@ -3,8 +3,9 @@ mod procedural;
 use super::*;
 use sashiko_asset::{
     ImageBlobFormat, MaterialSlot,
-    vt::{LightmapTiles, PageFormat, Residency, TextureChoice},
+    vt::{PageFormat, Residency},
 };
+use sashiko_asset_renderer::vt::{LightmapTiles, TextureChoice};
 use sashiko_renderer::{
     PipelineResult,
     core::graph::ImageDesc,
@@ -343,7 +344,7 @@ fn compare(
         done.readback_into(read, &mut hdr)?;
         #[cfg(feature = "scene-stream-metrics")]
         {
-            use sashiko_asset::vt::DebugView::*;
+            use sashiko_asset_renderer::vt::DebugView::*;
             assert_eq!(feedback.read(&mut done, requests)?.count(), 900);
             let mut rgba = vec![0; feedback.readback_bytes()];
             for mode in [RequestedMip, SuppliedMip, Fallback, Residency] {

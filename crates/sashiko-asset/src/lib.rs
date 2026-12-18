@@ -7,15 +7,15 @@ pub mod mip;
 pub mod motion;
 mod package;
 pub use package::AssetPackage;
-#[cfg(feature = "renderer")]
-mod renderer;
+#[cfg(feature = "material")]
+mod material;
 pub mod scene;
 pub mod skin;
 mod store;
 pub mod vt;
 pub mod world;
-#[cfg(feature = "renderer")]
-pub use renderer::MaterialBlob;
+#[cfg(feature = "material")]
+pub use material::MaterialBlob;
 
 pub use blob::{ImageBlob, ImageBlobFormat, MeshBlob, MeshVertex};
 pub use catalog::{

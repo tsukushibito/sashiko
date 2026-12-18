@@ -1,5 +1,7 @@
 use super::{Technique, Viewer, route::Route, setup};
-use sashiko_asset::scene::{DisplayScene, PerspectiveView, SceneLoad};
+use sashiko_asset::scene::PerspectiveView;
+use sashiko_asset_renderer::scene::RenderCamera;
+use sashiko_asset_renderer::scene::{DisplayScene, SceneLoad};
 use sashiko_renderer::{PipelineResult, WindowRenderer, core::PresentOutcome};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use winit::{

@@ -7,6 +7,10 @@ use crate::{
         ScenePackage, SceneReflections, SceneSettings, spatial,
     },
 };
+use crate::{
+    RenderImage, RenderMesh,
+    scene::{RenderCamera, RenderSettings, spatial::RenderPlacement},
+};
 use glam::{Mat4, Vec3};
 use sashiko_material::{MaterialLods, MaterialTemplate};
 use sashiko_renderer::{
@@ -109,7 +113,7 @@ impl SceneLoad {
         let bake = scene
             .baked
             .as_ref()
-            .map(|b| b.lighting(&store))
+            .map(|b| lighting(b, &store))
             .transpose()?;
         if let Some((surfaces, _)) = &bake
             && scene
@@ -531,39 +535,37 @@ pub(super) fn mesh_data(
     Ok(mesh.with_lightmap_uvs(&uvs)?)
 }
 
-impl SceneBake {
-    fn lighting(
-        &self,
-        store: &ObjectStore,
-    ) -> PipelineResult<(SurfaceLightmaps, Option<ReflectionProbes>)> {
-        use sashiko_renderer::pbr::SurfaceLightmapIndex;
-        let index = SurfaceLightmapIndex::from_bytes(&store.load(&self.index)?[..])?;
-        let diffuse = store.load(&self.diffuse)?;
-        let pages: HashMap<_, _> = self.pages.iter().map(|p| (p.hash, p)).collect();
-        let required: std::collections::HashSet<_> = index
-            .pages()
-            .iter()
-            .map(|page| crate::Digest::from_sha256(*page.sha256()))
-            .collect();
-        if pages.len() != self.pages.len() || pages.len() != required.len() {
-            return Err("surface page references do not match the baked index".into());
-        }
-        let surfaces = index.load(0..index.page_count(), Some(&diffuse), |hash| {
-            let page = pages
-                .get(&crate::Digest::from_sha256(*hash))
-                .ok_or("missing surface page")?;
-            Ok(store.load(page)?.to_vec())
-        })?;
-        Ok((
-            surfaces,
-            match &self.reflections {
-                SceneReflections::Atlas(blob) => {
-                    Some(ReflectionProbes::from_bytes(&store.load(blob)?)?)
-                }
-                SceneReflections::Catalog(_) => None,
-            },
-        ))
+fn lighting(
+    bake: &SceneBake,
+    store: &ObjectStore,
+) -> PipelineResult<(SurfaceLightmaps, Option<ReflectionProbes>)> {
+    use sashiko_renderer::pbr::SurfaceLightmapIndex;
+    let index = SurfaceLightmapIndex::from_bytes(&store.load(&bake.index)?[..])?;
+    let diffuse = store.load(&bake.diffuse)?;
+    let pages: HashMap<_, _> = bake.pages.iter().map(|p| (p.hash, p)).collect();
+    let required: std::collections::HashSet<_> = index
+        .pages()
+        .iter()
+        .map(|page| crate::Digest::from_sha256(*page.sha256()))
+        .collect();
+    if pages.len() != bake.pages.len() || pages.len() != required.len() {
+        return Err("surface page references do not match the baked index".into());
     }
+    let surfaces = index.load(0..index.page_count(), Some(&diffuse), |hash| {
+        let page = pages
+            .get(&crate::Digest::from_sha256(*hash))
+            .ok_or("missing surface page")?;
+        Ok(store.load(page)?.to_vec())
+    })?;
+    Ok((
+        surfaces,
+        match &bake.reflections {
+            SceneReflections::Atlas(blob) => {
+                Some(ReflectionProbes::from_bytes(&store.load(blob)?)?)
+            }
+            SceneReflections::Catalog(_) => None,
+        },
+    ))
 }
 
 pub(super) fn upload(

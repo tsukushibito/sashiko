@@ -18,6 +18,7 @@ use assets::Studio;
 use options::{Mode, Options};
 use sashiko::math::Vec3;
 use sashiko_asset::{AssetPackage, scene::PerspectiveView};
+use sashiko_asset_renderer::scene::RenderCamera;
 use sashiko_renderer::{
     PipelineResult,
     core::{
