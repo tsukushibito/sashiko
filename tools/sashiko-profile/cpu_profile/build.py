@@ -128,8 +128,8 @@ def profile_settings(root, name):
 def source_snapshot(package="sashiko-renderer-core"):
     # sashiko-renderer-core examples use renderer as a dev-dependency.
     sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer"]
-    if package in ("sashiko-renderer-core", "renderer-scenes"):
-        sources.append("verification/fixtures/example-support")
+    if package in ("sashiko-renderer-core", "sashiko-renderer", "renderer-scenes"):
+        sources.append("verification/fixtures/verification-support")
     if package == "effects-scenes":
         sources.extend(["verification/scenes/effects/Cargo.toml", "verification/scenes/effects/src",
                         "crates/sashiko-vfx"])

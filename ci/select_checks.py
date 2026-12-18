@@ -64,6 +64,8 @@ def impact(path):
         return {"asset"}
     if path.startswith("verification/scenes/renderer/"):
         return {"rust", "asset", "vulkan", "d3d12", "presentation"}
+    if path.startswith("verification/scenes/effects/src/"):
+        return {"rust", "effects"}
     if path.startswith("verification/scenes/frame/"):
         # Recipe/timeline tests on CPU, native QA host with the cooked shaders.
         return {"rust", "cpu", "asset"}
@@ -102,9 +104,11 @@ def impact(path):
 
 
 def select(areas):
+    # Both effects binaries require Vulkan; D3D12 is an additional Windows option.
+    effects = {(LINUX, "vulkan"), (WINDOWS, DUAL)} if "effects" in areas else set()
     configs = [{"os": os_name, "backend": backend}
                for os_name, backends in CONFIGS.items() for backend in backends
-               if areas.intersection(backend.split(","))
+               if (os_name, backend) in effects or areas.intersection(backend.split(","))
                or (os_name == LINUX and backend == "vulkan" and "presentation" in areas)]
     # Share the checkout, compiler and release dependencies between modes.
     # Dual presentation already runs both in windows-workspace-tests.

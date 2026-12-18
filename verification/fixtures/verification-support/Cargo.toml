@@ -1,5 +1,5 @@
 [package]
-name = "sashiko-example-support"
+name = "sashiko-verification-support"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

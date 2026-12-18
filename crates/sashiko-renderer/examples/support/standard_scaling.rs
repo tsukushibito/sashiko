@@ -676,7 +676,7 @@ pub fn run() -> PipelineResult<()> {
     }
     measure(&mut renderer, &mut scene, &o, o.warmup, &mut output)?;
     #[cfg(windows)]
-    let process_start = sashiko_example_support::clock::Boundary::capture()?;
+    let process_start = sashiko_verification_support::clock::Boundary::capture()?;
     #[cfg(all(feature = "scheduler-metrics", not(target_arch = "wasm32")))]
     let join_wait = || {
         shared
@@ -687,8 +687,10 @@ pub fn run() -> PipelineResult<()> {
     let initial_wait = join_wait();
     let (wall, samples, memory) = measure(&mut renderer, &mut scene, &o, o.frames, &mut output)?;
     #[cfg(windows)]
-    let cpu = sashiko_example_support::clock::Boundary::capture()?
-        .difference(process_start, sashiko_example_support::clock::frequency()?)?;
+    let cpu = sashiko_verification_support::clock::Boundary::capture()?.difference(
+        process_start,
+        sashiko_verification_support::clock::frequency()?,
+    )?;
     #[cfg(not(windows))]
     let cpu = Value::Null;
     #[cfg(all(feature = "scheduler-metrics", not(target_arch = "wasm32")))]

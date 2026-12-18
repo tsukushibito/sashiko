@@ -2423,13 +2423,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sashiko-example-support"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "sashiko-heap"
 version = "0.1.0"
 
@@ -2569,10 +2562,10 @@ dependencies = [
  "half",
  "raw-window-handle",
  "sashiko-environment",
- "sashiko-example-support",
  "sashiko-jobs",
  "sashiko-material",
  "sashiko-renderer-core",
+ "sashiko-verification-support",
  "sashiko-vfx",
  "serde",
  "serde_json",
@@ -2593,10 +2586,10 @@ dependencies = [
  "ash",
  "criterion",
  "raw-window-handle",
- "sashiko-example-support",
  "sashiko-heap",
  "sashiko-jobs",
  "sashiko-renderer",
+ "sashiko-verification-support",
  "serde_json",
  "sha2",
  "tracing",
@@ -2662,6 +2655,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "winit",
+]
+
+[[package]]
+name = "sashiko-verification-support"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

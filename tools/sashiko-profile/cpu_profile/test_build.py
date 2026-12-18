@@ -31,7 +31,7 @@ class BuildTests(unittest.TestCase):
         snapshot = source_snapshot("renderer-scenes")
         for name in ("verification/scenes/renderer/Cargo.toml",
                      "verification/scenes/renderer/src/bin/scene-viewer.rs",
-                     "verification/fixtures/example-support/Cargo.toml",
+                     "verification/fixtures/verification-support/Cargo.toml",
                      "verification/scenes/renderer/assets/bistro/conditions.json",
                      "verification/scenes/renderer/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
@@ -46,6 +46,7 @@ class BuildTests(unittest.TestCase):
     def test_pipeline_archive_binds_the_workload_and_renderer_dependency(self):
         snapshot = source_snapshot("sashiko-renderer")
         self.assertIn("crates/sashiko-renderer/Cargo.toml", snapshot)
+        self.assertIn("verification/fixtures/verification-support/Cargo.toml", snapshot)
         self.assertIn("crates/sashiko-renderer-core/Cargo.toml", snapshot)
 
     def test_renderer_example_archive_binds_its_pipeline_dependency(self):

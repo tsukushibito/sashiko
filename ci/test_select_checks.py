@@ -47,7 +47,18 @@ class SelectionTests(unittest.TestCase):
         for path in ("verification/scenes/frame/src/desktop.rs", "verification/scenes/frame/qa/cut.toml"):
             self.assertEqual(impact(path), {"rust", "cpu", "asset"})
         self.assertTrue({"asset", "vulkan", "d3d12", "presentation"} <=
-                        impact("verification/scenes/renderer/src/bin/post.rs"))
+                        impact("verification/scenes/renderer/src/bin/scene-viewer.rs"))
+
+    def test_offscreen_effects_select_existing_native_lanes(self):
+        for source in ("post.rs", "vfx.rs", "shared/capture.rs"):
+            areas = impact("verification/scenes/effects/src/bin/" + source)
+            result = select(areas)
+            self.assertTrue(result["rust"])
+            self.assertFalse(result["asset"])
+            self.assertEqual({(r["os"], r["backend"]) for r in result["check_matrix"]["include"]},
+                             {(LINUX, "vulkan"), (WINDOWS, DUAL)})
+            self.assertEqual(select(areas | ALL), select(ALL))
+        self.assertEqual(impact("verification/scenes/effects/Cargo.toml"), ALL)
 
     def test_full_matrix_preserves_backend_coverage(self):
         result = select(ALL)

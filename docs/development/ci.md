@@ -8,6 +8,7 @@
 
 | 変更の例 | 実行する検証 |
 |---|---|
+| `verification/scenes/effects/src/` だけの変更 | 共通の Rust 検査に加え、Linux の Vulkan、Windows の Vulkan＋D3D12 で `post` と `vfx` を Clippy の対象にします。アセット変換や表示専用のジョブは追加しません。 |
 | `verification/scenes/frame/` のソースやシナリオ | CPU で経路とレシピをテストし、Windows の `cooked-shaders` でシェーダーの配置と検査・計測ホストのビルドを確認します。画素と GPU の時間は実機で確認します。 |
 | ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、`.beads/README.md`・`.beads/PRIME.md`、制作ガイド・開発手順・設計と `docs/verification/` 直下の Markdown、谷と描画シーンの `docs/` 直下の Markdown、`verification/` と Physics Lab、Animation Lab の README、文書索引、設計 PDF | 文書ジョブで mdBook の HTML、ローカルリンク・画像、Mermaid と Chromium の描画を検査します。テスト用の固定入力や検証用アセットは別途判定します。 |
 | 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |

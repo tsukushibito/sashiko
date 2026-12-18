@@ -8,9 +8,9 @@
 #[path = "support/window_backend.rs"]
 mod window_backend;
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
-use sashiko_example_support::window_camera;
+use sashiko_verification_support::window_camera;
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
-use sashiko_example_support::window_input;
+use sashiko_verification_support::window_input;
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
 #[path = "support/window_scene.rs"]
 mod window_scene;

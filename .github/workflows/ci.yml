@@ -467,6 +467,10 @@ jobs:
             cargo clippy --locked --workspace --all-targets @featureArgs -- -D warnings
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Lint procedural post and VFX binaries without presentation
+        if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12'
+        shell: pwsh
+        run: cargo clippy --locked -p effects-scenes --all-targets --features "post-scene,vfx-scene,$env:BACKEND" -- -D warnings
       - name: Run workspace tests on Linux CPU
         if: runner.os == 'Linux' && matrix.backend == 'cpu'
         run: cargo test --config ci/linux-test.toml --locked --workspace --tests --no-default-features
