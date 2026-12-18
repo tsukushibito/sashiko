@@ -36,6 +36,13 @@ name = "bevy_mikktspace"
 version = "=1.0.0"
 allow = ["Zlib"]
 
+# Naga's offline SPIR-V frontend uses petgraph and hashbrown 0.15.
+# This release carries the same Zlib license as foldhash 0.2 below.
+[[licenses.exceptions]]
+name = "foldhash"
+version = "=0.1.5"
+allow = ["Zlib"]
+
 # hashbrown in the browser GPU dependency graph uses this Zlib-licensed hasher.
 [[licenses.exceptions]]
 name = "foldhash"

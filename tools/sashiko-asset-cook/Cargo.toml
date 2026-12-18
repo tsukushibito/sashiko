@@ -10,7 +10,7 @@ description = "Offline cook and publication of static equipment assets"
 bake-vulkan = ["sashiko-lighting/vulkan", "dep:sashiko-lightmap-bake", "sashiko-lightmap-bake/vulkan"]
 
 [dependencies]
-sashiko-wgsl = { path = "../crates/sashiko-wgsl" }
+sashiko-wgsl = { version = "0.1.0", path = "../crates/sashiko-wgsl" }
 sashiko-material-cook = { version = "0.1.0", path = "../crates/sashiko-material-cook", features = ["shader-plan"] }
 sashiko-vegetation-cook = { version = "0.1.0", path = "../crates/sashiko-vegetation-cook" }
 sashiko-asset-renderer = { version = "0.1.0", path = "../../crates/sashiko-asset-renderer" }
