@@ -284,7 +284,6 @@ fn doctor(machine: bool) {
         ("mdbook", "HTML documentation"),
         ("mdbook-mermaid", "documentation diagrams"),
         ("npm", "Mermaid bundle checks"),
-        ("naga", "WebGPU regeneration"),
         ("bd", "task output cleanup"),
     ] {
         let result = Command::new(program(name)).arg("--version").output();

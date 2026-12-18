@@ -1,0 +1,16 @@
+[package]
+name = "sashiko-wgsl"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Offline WebGPU shader translation and interface checks"
+
+[dependencies]
+naga = { version = "=30.0.2", features = ["spv-in", "spv-out", "wgsl-in", "wgsl-out"] }
+rspirv = "0.13"
+anyhow = "1"
+regex = "1"
+
+[lints]
+workspace = true

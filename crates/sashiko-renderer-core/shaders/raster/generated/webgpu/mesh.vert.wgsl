@@ -16,7 +16,8 @@ struct VertexOutput {
 }
 
 var<private> global: type_4 = type_4(vec4<f32>(0f, 0f, 0f, 1f), 1f, array<f32, 1>(), array<f32, 1>());
-@group(0) @binding(255) var<uniform> global_1: type_8;
+@group(0) @binding(255)
+var<uniform> global_1: type_8;
 var<private> global_2: vec3<f32>;
 var<private> global_3: vec4<f32>;
 var<private> global_4: vec4<f32>;

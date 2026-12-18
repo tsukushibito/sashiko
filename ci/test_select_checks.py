@@ -127,6 +127,7 @@ class SelectionTests(unittest.TestCase):
             ("crates/sashiko-physics/examples/check_replay.mjs", ("rust", "webgpu", "workers")),
             ("crates/sashiko-physics/fixtures/replay.rs", ("rust", "webgpu", "workers")),
             ("crates/sashiko-animation/src/lib.rs", ("rust", "workers")),
+            ("tools/crates/sashiko-wgsl/src/lib.rs", ("rust", "asset", "webgpu")),
             ("tools/sashiko-asset-cook/src/main.rs", ("rust", "asset")),
             ("crates/sashiko-asset-renderer/src/scene/display.rs", ("cpu_release", "backend", "asset", "webgpu")),
             ("tools/crates/sashiko-lighting/src/probes.rs", ("cpu_release", "backend", "asset", "webgpu")),

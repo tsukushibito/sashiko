@@ -33,6 +33,7 @@ members = [
     "tools/crates/sashiko-material-cook",
     "tools/crates/sashiko-qa-core",
     "tools/crates/sashiko-vegetation-cook",
+    "tools/crates/sashiko-wgsl",
     "tools/crates/sashiko-world-cook",
     "tools/crates/sashiko-world-review-core",
 

@@ -8,18 +8,19 @@ from pathlib import Path
 import sys
 import tempfile
 
+import wgsl
 from sample_assets import browser_owner, owners_for
 
 ROOT = Path(__file__).resolve().parents[2]
 COOK = ROOT / "tools/sashiko-asset-cook/shaders"
 sys.path.insert(0, str(COOK))
-from wgsl import CORE, STANDARD, MANIFEST, check_tools, generate, standard_programs, validate
+from cook import STANDARD, MANIFEST, reviewed_programs
+
+CORE = ROOT / "crates/sashiko-renderer-core/shaders"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--naga", default="naga")
-    parser.add_argument("--slang", default="slangc")
     parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="regenerate and compare every module")
@@ -28,9 +29,8 @@ def main():
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    check_tools(args.naga, None if args.validate_packaged else args.slang)
-    catalog = standard_programs()
-    recipe = {Path(name).name: record for name, record in catalog["modules"].items()}
+    tool = wgsl.build()
+    catalog, _, _ = reviewed_programs()
     owners = owners_for(ROOT)
     modules = [module for module in sorted(CORE.glob("*/generated/vulkan/*.spv")) if module.name != "composite.frag.spv"]
     native_paths = {}
@@ -43,7 +43,8 @@ def main():
         native_paths[module] = ROOT / owners[name] / "vulkan" / (name + ".spv")
         packaged_paths[module] = ROOT / browser_owner(owners[name]) / "webgpu" / (name + ".wgsl")
     reviewed = MANIFEST.with_name("standard-reviewed.json")
-    inputs = [Path(__file__).resolve(), COOK / "wgsl.py", reviewed, COOK / "standard-programs.json",
+    inputs = [Path(__file__).resolve(), Path(wgsl.__file__), wgsl.CRATE / "Cargo.toml",
+              *wgsl.CRATE.glob("src/**/*.rs"), reviewed, COOK / "standard-programs.json",
               *modules, *(STANDARD / path for path in json.loads(reviewed.read_bytes())["sources"])]
     outputs = [
         module.with_suffix(".wgsl") if module in native_paths
@@ -60,10 +61,8 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             if args.validate_packaged:
-                return validate(native, source, work, args.naga)
-            folder = STANDARD if module in native_paths else module.parent
-            data = generate(native, work, args, recipe, source_folder=folder)
-            validate(native, work / dest.name, work, args.naga)
+                return wgsl.validate(tool, native, source)
+            data = wgsl.generate(tool, native, work / dest.name, work)
             if args.check:
                 if not source.is_file() or source.read_bytes().replace(b"\r\n", b"\n") != data:
                     raise SystemExit(f"stale WGSL: {source.relative_to(ROOT)}")

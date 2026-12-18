@@ -30,7 +30,8 @@ inputs = [
   "tools/sashiko-asset-cook/shaders/standard-programs.json",
   "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
   "tools/sashiko-asset-cook/shaders/cook.py",
-  "tools/sashiko-asset-cook/shaders/wgsl.py"
+  "tools/crates/sashiko-wgsl/Cargo.toml",
+  "tools/crates/sashiko-wgsl/src/**/*.rs"
 ]
 env = ["VULKAN_SDK"]
 outputs = ["shaders"]
@@ -64,7 +65,8 @@ inputs = [
   "tools/sashiko-asset-cook/shaders/standard-programs.json",
   "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
   "tools/sashiko-asset-cook/shaders/cook.py",
-  "tools/sashiko-asset-cook/shaders/wgsl.py"
+  "tools/crates/sashiko-wgsl/Cargo.toml",
+  "tools/crates/sashiko-wgsl/src/**/*.rs"
 ]
 env = ["VULKAN_SDK"]
 outputs = ["shaders"]
@@ -86,7 +88,8 @@ inputs = [
   "tools/sashiko-asset-cook/shaders/standard-programs.json",
   "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
   "tools/sashiko-asset-cook/shaders/cook.py",
-  "tools/sashiko-asset-cook/shaders/wgsl.py"
+  "tools/crates/sashiko-wgsl/Cargo.toml",
+  "tools/crates/sashiko-wgsl/src/**/*.rs"
 ]
 toolchain = ["{python}", "-c", "import sys, numpy, PIL; print(sys.version, numpy.__version__, PIL.__version__)"]
 env = ["VULKAN_SDK"]

@@ -8,12 +8,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from types import SimpleNamespace
-
-import wgsl
 
 
-STANDARD = wgsl.STANDARD
+ROOT = Path(__file__).resolve().parents[3]
+STANDARD = ROOT / "crates/sashiko-renderer/shaders"
+REVIEWS = STANDARD.parent / "src/shader_assets"
+MANIFEST = REVIEWS / "webgpu-manifest.json"
 LOCK = Path(__file__).with_name("dxil-toolchain.json")
 STAGES = {"vert": "vs_6_0", "frag": "ps_6_0", "comp": "cs_6_0"}
 
@@ -34,7 +34,7 @@ def reviewed_programs():
     catalog_path = Path(__file__).with_name("standard-programs.json")
     catalog_bytes = catalog_path.read_text(encoding="utf-8").encode()
     catalog = json.loads(catalog_bytes)
-    reviewed = json.loads((wgsl.REVIEWS / "standard-reviewed.json").read_bytes())
+    reviewed = json.loads((REVIEWS / "standard-reviewed.json").read_bytes())
     if digest(catalog_bytes) != reviewed["programs_sha256"]:
         raise ValueError("standard shader recipes differ from review")
     lock_bytes = LOCK.read_bytes()
@@ -47,10 +47,10 @@ def reviewed_programs():
 
 @cache
 def browser_programs():
-    return json.loads(wgsl.MANIFEST.read_bytes())["standard_modules"]
+    return json.loads(MANIFEST.read_bytes())["standard_modules"]
 
 
-def cook(module, backend, output, sdk, naga="naga"):
+def cook(module, backend, output, sdk, bridge=None):
     catalog, reviewed, lock = reviewed_programs()
     if module not in catalog["modules"]:
         raise ValueError(f"unknown standard shader: {module}")
@@ -78,8 +78,9 @@ def cook(module, backend, output, sdk, naga="naga"):
     if destination.is_file() and digest(destination.read_bytes()) == expected:
         return
     if backend == "webgpu":
-        slang = sdk / "Bin/slangc.exe"
-        wgsl.check_tools(naga, slang)
+        if bridge is None:
+            raise ValueError("WebGPU cook requires the workspace WGSL bridge")
+        validator = checked_tool(sdk / "Bin/spirv-val.exe", lock["files"]["spirv-val.exe"])
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
             work = Path(temp)
@@ -88,12 +89,10 @@ def cook(module, backend, output, sdk, naga="naga"):
             if not native.is_file() or digest(native.read_bytes()) != reviewed["modules"][module]["spv"]:
                 cook(module, "vulkan", work, sdk)
                 native = work / native_path
-            args = SimpleNamespace(naga=naga, slang=slang)
-            data = wgsl.generate(native, work, args, {relative.name: recipe}, source_folder=STANDARD)
-            if digest(data) != expected:
-                raise ValueError(f"compiled {module} differs from reviewed WGSL")
             result = work / (relative.name + ".wgsl")
-            wgsl.validate(native, result, work, naga)
+            bridge(native, result, work, validator)
+            if digest(result.read_bytes()) != expected:
+                raise ValueError(f"compiled {module} differs from reviewed WGSL")
             result.replace(destination)
         return
     compiler = sdk / "Bin/dxc.exe"
@@ -120,8 +119,7 @@ def cook(module, backend, output, sdk, naga="naga"):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("d3d12", "vulkan", "webgpu"), required=True)
-    parser.add_argument("--naga", default="naga")
+    parser.add_argument("--backend", choices=("d3d12", "vulkan"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
     parser.add_argument("--plan", type=Path, help="JSON module map emitted by sashiko-asset-cook shader plan")
@@ -141,7 +139,7 @@ def main():
             parser.error(f"invalid shader plan for {args.backend}")
         modules = list(plan)
     for module in dict.fromkeys(modules):
-        cook(module, args.backend, args.output, args.sdk, args.naga)
+        cook(module, args.backend, args.output, args.sdk)
 
 
 if __name__ == "__main__":

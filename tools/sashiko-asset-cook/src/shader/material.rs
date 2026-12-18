@@ -290,8 +290,7 @@ impl Jobs {
         format: ShaderFormat,
         output: &Path,
         sdk: Option<&Path>,
-        naga: Option<&Path>,
     ) -> Result<(), Error> {
-        compiler::compile(&self.catalog, self.stages, format, output, sdk, naga)
+        compiler::compile(&self.catalog, self.stages, format, output, sdk)
     }
 }

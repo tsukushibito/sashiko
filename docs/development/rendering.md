@@ -15,7 +15,7 @@ sashiko-asset-cook shader plan --profile shader-profile.json --backend vulkan
 sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --output dist/shaders
 ```
 
-`plan` はモジュール名と相対パスの一覧を標準出力に返す。`cook` は Sashiko の HLSL と固定ツールチェーンから選択分を生成し、照合済みファイルと `dist/shaders/vulkan/manifest.json` を配置する。Python と Vulkan SDK を使い、WebGPU には固定版の Naga も必要。SDK と Naga は `--sdk` と `--naga` で指定できる。別の場所にインストールした cook ツールには、対応する Sashiko ソースツリーの `tools/sashiko-asset-cook/shaders/cook.py` を `SASHIKO_SHADER_COOK` で指定できる。
+`plan` はモジュール名と相対パスの一覧を標準出力に返す。`cook` は Sashiko の HLSL と固定ツールチェーンから選択分を生成し、照合済みファイルと `dist/shaders/vulkan/manifest.json` を配置する。Python と Vulkan SDK を使う。SDK は `--sdk` で指定できる。WebGPU 変換はクックツールに含まれる。別の場所にインストールした cook ツールには、対応する Sashiko ソースツリーの `tools/sashiko-asset-cook/shaders/cook.py` を `SASHIKO_SHADER_COOK` で指定できる。
 
 配布時に既存の生成物から取り込む場合は `shader package --profile shader-profile.json --backend vulkan --source cooked/shaders --output dist/shaders` を使う。`--source` はバックエンド別ディレクトリを含む親を指す。この操作はコンパイラ不要で、再配置時は同じバックエンドの旧マニフェストで管理していた不要ファイルを除去する。実行時はマニフェストのパスを `shader_assets::asset_path` で解決し、対象パスの `import` に内容を渡す。
 

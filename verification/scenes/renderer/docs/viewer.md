@@ -54,6 +54,7 @@ Vulkan と D3D12 で各 56 モジュール、WebGPU で 39 モジュールです
 配布物から読んだ値を自動でビルドに渡さないでください。
 
 ```powershell
+$env:SASHIKO_MATERIALS_WEBGPU_SHA256 = "cc76468b039bdec496baef8aae2c524a9f4e351bc5f4b681951a38c16f877850"
 $env:SASHIKO_MATERIALS_VULKAN_SHA256 = "a76b7949a0d2b557a28266977a0db8ded7f6e5eb81cc8102b123491a2aa3bad1"
 $env:SASHIKO_MATERIALS_D3D12_SHA256 = "213227f74455ecd752ddeae7eed61f5276e8bacc7ca3f53c2ba55f0a0e96cb00"
 cargo build --locked --release -p renderer-scenes --bin scene-viewer --features d3d12,memory-profiling

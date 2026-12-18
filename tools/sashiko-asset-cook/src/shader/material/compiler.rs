@@ -28,46 +28,12 @@ fn digest(data: &[u8]) -> String {
 }
 
 #[derive(Clone)]
-struct Browser {
-    conversion: PathBuf,
-    slang: PathBuf,
-    naga: PathBuf,
-}
-
-impl Browser {
-    /// Translate the validated module, or its exact HLSL input for stages
-    /// requiring Slang. The converter checks the WGSL ABI against SPIR-V.
-    fn translate(
-        &self,
-        work: &Path,
-        job: &Job,
-        source: &Path,
-        defines: &[&str],
-    ) -> Result<Vec<u8>, Error> {
-        let python = std::env::var_os("PYTHON").unwrap_or_else(|| "python".into());
-        let status = Command::new(python)
-            .arg("-B")
-            .arg(&self.conversion)
-            .arg(work)
-            .arg(&self.naga)
-            .arg(&self.slang)
-            .arg(source)
-            .args(defines)
-            .status()?;
-        if !status.success() {
-            return Err(format!("WGSL translation failed for {}", job.source).into());
-        }
-        Ok(fs::read(work.join("module.wgsl"))?)
-    }
-}
-
-#[derive(Clone)]
 struct Compiler {
     dxc: PathBuf,
     validator: PathBuf,
     cross: PathBuf,
     args: Vec<String>,
-    browser: Option<Browser>,
+    browser: bool,
     projection: Option<std::sync::Arc<str>>,
 }
 impl Compiler {
@@ -75,7 +41,7 @@ impl Compiler {
         catalog: &Catalog,
         sdk: Option<&Path>,
         directories: &[Scratch],
-        browser: Option<&Path>,
+        browser: bool,
     ) -> Result<Self, Error> {
         let cooker = super::super::shader_cooker()?;
         let renderer = cooker
@@ -142,11 +108,7 @@ impl Compiler {
             validator: sdk.join("spirv-val.exe"),
             cross: sdk.join("spirv-cross.exe"),
             args: lock.dxc_arguments,
-            browser: browser.map(|naga| Browser {
-                conversion: cooker.with_file_name("wgsl.py"),
-                slang: sdk.join("slangc.exe"),
-                naga: naga.to_owned(),
-            }),
+            browser,
             projection: None,
         })
     }
@@ -230,10 +192,18 @@ impl Compiler {
             reflect::check(job.variant.layout, format, &reflection.stdout)
                 .map_err(|e| format!("{} material interface: {e}", job.source))?;
         }
-        if let Some(web) = &self.browser {
-            return web.translate(work, job, Path::new(source), &defines);
+        let bytes = fs::read(work.join("module"))?;
+        if self.browser {
+            return Ok(sashiko_wgsl::translate(
+                &bytes,
+                sashiko_wgsl::Profile::Standard,
+                &self.validator,
+                work,
+            )
+            .map_err(|e| format!("{}: {e:#}", job.source))?
+            .into_bytes());
         }
-        Ok(fs::read(work.join("module"))?)
+        Ok(bytes)
     }
 }
 
@@ -243,7 +213,6 @@ pub(super) fn compile(
     format: ShaderFormat,
     output: &Path,
     sdk: Option<&Path>,
-    naga: Option<&Path>,
 ) -> Result<(), Error> {
     let backend = format.asset_directory();
     // Match the standard cook's upper bound. Each worker owns the generated
@@ -255,12 +224,8 @@ pub(super) fn compile(
     let directories = (0..workers)
         .map(|_| Scratch::new(output))
         .collect::<Result<Vec<_>, _>>()?;
-    let browser = (format == ShaderFormat::Wgsl).then(|| naga.unwrap_or_else(|| Path::new("naga")));
-    let native = if browser.is_some() {
-        ShaderFormat::SpirV
-    } else {
-        format
-    };
+    let browser = format == ShaderFormat::Wgsl;
+    let native = if browser { ShaderFormat::SpirV } else { format };
     let compiler = Compiler::new(catalog, sdk, &directories, browser)?;
     let queue = std::sync::Mutex::new(Some(jobs.into_iter()));
     let stages = std::thread::scope(|scope| {

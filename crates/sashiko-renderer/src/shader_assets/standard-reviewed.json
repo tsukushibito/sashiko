@@ -36,7 +36,7 @@
     "material/material_sampling.hlsli": "1b2ecd2a5fbd8f0fbb7ad905a8fa82c3f4cd8a41a9b08c74f932f8bdbe572610",
     "material/sampling.hlsli": "1add2fa39cb41b9eede7deb73708e2e8cae7cf1ccd42eeeed2463669f439bbea",
     "material/surface.hlsli": "2baef073ee0019a2402553bc8b4146232f36eb27de50de97e021710faa06008e",
-    "material/uv_gradient.hlsli": "ff617b254c8fcec50466aea89a3117c9df8345f4de1fbe72575a6f999b04fb42",
+    "material/uv_gradient.hlsli": "22702c5bafa5cce84cded37ec62883d861291a6a89b97e5734c0e7cb2e218d19",
     "material/virtual_texture.hlsli": "44518a4040b7dd91bac69c2a2c83ac2afd0a8078d5d79f82d4018dfb81179e0a",
     "material/vt_feedback.frag.hlsl": "d413cbf18c3938e3ad5076b42edf03b8b5f1491ec25f12669fe9e57ce9b8e925",
     "material/vt_feedback.vert.hlsl": "23e89f40b5113bc1f2a79363d3d9944e172ce47979dd3198745e79935e65192c",

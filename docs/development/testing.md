@@ -241,7 +241,7 @@ Windows の D3D12 待機の回帰は `cargo xtask test --release -p sashiko-rend
 
 ### DDGI を Vulkan・D3D12・WebGPU で比較する
 
-通常のビルドでは Git に登録したシェーダーを使う。再生成には Windows x64 の Vulkan SDK 1.4.341.1 の glslangValidator、spirv-val、SPIRV-Cross、DXC と naga-cli 30.0.0 を使う。`cargo xtask shaders ddgi` で共通 GLSL から再生成し、ハッシュを照合する。PATH 外の Naga は `--naga <実行ファイル>` で指定できる。入力と出力をレビューして更新する場合に限り `--update-manifest` を指定し、`python -B xtask/shaders/verify_pipeline_manifest.py --sources-only` でも照合する。
+通常のビルドでは Git に登録したシェーダーを使う。再生成には Windows x64 の Vulkan SDK 1.4.341.1 の glslangValidator、spirv-val、SPIRV-Cross、DXC と共通の Rust 製 WGSL 変換器 を使う。`cargo xtask shaders ddgi` で共通 GLSL から再生成し、ハッシュを照合する。入力と出力をレビューして更新する場合に限り `--update-manifest` を指定し、`python -B xtask/shaders/verify_pipeline_manifest.py --sources-only` でも照合する。
 
 次の実機テストは2枚の三角形で作った面、2段の追従格子、広域履歴、粗い鏡面反射を使う。Windows では Vulkan と D3D12 の双方で同じ GPU を使える構成を選ぶ。DXR 非対応機で SDF だけを試す場合はテスト名に `native_sdf` を指定する。ブラウザは上の WebGPU と同じ準備が必要。実行時にはハードウェアアダプターを確認する。
 

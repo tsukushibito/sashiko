@@ -15,7 +15,7 @@ use std::{
 };
 
 type ModuleMap = BTreeMap<String, String>;
-const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR --naga EXE (cook or material)]";
+const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR (cook or material)]";
 
 // An installed tool resolves its own resources before any checkout fallback.
 fn shader_cooker() -> Result<PathBuf, Error> {
@@ -123,7 +123,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let mut materials = Vec::new();
     let mut scenes = Vec::new();
     let mut sdk = None;
-    let mut naga = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
     let (pairs, remainder) = flags.as_chunks::<2>();
@@ -135,9 +134,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             Some("--scene") if with_inputs => scenes.push(value),
             Some("--sdk") if matches!(operation, "material" | "cook") && sdk.is_none() => {
                 sdk = Some(value)
-            }
-            Some("--naga") if matches!(operation, "material" | "cook") && naga.is_none() => {
-                naga = Some(value)
             }
             Some("--backend") if format.is_none() => {
                 format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
@@ -160,7 +156,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         let jobs = material::prepare(format, targets, &materials, &scenes)?;
         return match operation {
             "material-plan" => jobs.print(),
-            _ => jobs.cook(format, output.ok_or(USAGE)?, sdk, naga),
+            _ => jobs.cook(format, output.ok_or(USAGE)?, sdk),
         };
     }
     let plan = plan(format, targets.iter().map(|t| &t.settings))?;
@@ -179,14 +175,22 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 .then(|| material::prepare(format, targets, &materials, &scenes))
                 .transpose()?;
             let mut compiler_flags = Vec::new();
-            for (flag, path) in [("--sdk", sdk), ("--naga", naga)] {
-                if let Some(path) = path {
-                    compiler_flags.extend([std::ffi::OsStr::new(flag), path.as_os_str()]);
-                }
+            if let Some(path) = sdk {
+                compiler_flags.extend([std::ffi::OsStr::new("--sdk"), path.as_os_str()]);
             }
+            // The selection stays WebGPU-specific. Only DXC's output format changes.
+            let native = if format == ShaderFormat::Wgsl {
+                ShaderFormat::SpirV
+            } else {
+                format
+            };
+            let inputs: ModuleMap = manifest
+                .keys()
+                .map(|name| (name.clone(), format!("{name}.{}", native.extension())))
+                .collect();
             let scratch = Scratch::new(&std::env::temp_dir())?;
             let plan = scratch.0.join("plan.json");
-            fs::write(&plan, serde_json::to_vec(manifest)?)?;
+            fs::write(&plan, serde_json::to_vec(&inputs)?)?;
             let script = shader_cooker()?;
             let python = std::env::var_os("PYTHON")
                 .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
@@ -194,7 +198,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 .arg("-B")
                 .arg(&script)
                 .arg("--backend")
-                .arg(format.asset_directory())
+                .arg(native.asset_directory())
                 .arg("--plan")
                 .arg(plan)
                 .arg("--output")
@@ -205,9 +209,30 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             if !status.success() {
                 return Err(format!("{} exited with {status}", script.display()).into());
             }
+            if format == ShaderFormat::Wgsl {
+                let sdk = sdk
+                    .map(Path::to_owned)
+                    .or_else(|| std::env::var_os("VULKAN_SDK").map(PathBuf::from))
+                    .ok_or("missing Vulkan SDK")?;
+                let validator = sdk.join("Bin/spirv-val.exe");
+                for (name, relative) in manifest {
+                    let bytes =
+                        fs::read(scratch.0.join(native.asset_directory()).join(&inputs[name]))?;
+                    let dest = scratch.0.join(format.asset_directory()).join(relative);
+                    let source = sashiko_wgsl::translate(
+                        &bytes,
+                        sashiko_wgsl::Profile::standard(name),
+                        &validator,
+                        &scratch.0,
+                    )
+                    .map_err(|e| format!("{name}: {e:#}"))?;
+                    fs::create_dir_all(dest.parent().ok_or("missing shader directory")?)?;
+                    fs::write(dest, source)?;
+                }
+            }
             package::write(format, manifest, &scratch.0, output)?;
             if let Some(jobs) = jobs {
-                jobs.cook(format, output, sdk, naga)?;
+                jobs.cook(format, output, sdk)?;
             }
         }
         _ => return Err(USAGE.into()),

@@ -17,7 +17,7 @@ cargo xtask shaders materials
 `--backend vulkan` または `--backend d3d12` を付けます。
 
 - `shaders cook` は共通のシェーダーを作ります。`--jobs N` で並列数を指定でき、承認された SHA-256 と
-  一致するファイルは再利用します。WebGPU には Naga CLI 30.0.0 も必要です。
+  一致するファイルは再利用します。WebGPU の変換器はクックツールに含まれます。
   `--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
 - `shaders materials` は各アプリのプロファイルに登録した構造をクックします。
   `--project frame`（機能別の検証）、`--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
@@ -73,27 +73,24 @@ SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view
 ## WebGPU 用 WGSL の生成と検証
 
 標準パスの WGSL はアプリの cook で選択し、描画の準備時に配布マニフェストから読み込む。共有の Web ビューアーは、開いたシーンと選択した描画方式の PBR ステージを取得する。
-再生成には Naga CLI 30.0.0 と Vulkan SDK 1.4.341.1 の `slangc`、`spirv-dis`、`spirv-as` を使う。
+[sashiko-wgsl](../../tools/crates/sashiko-wgsl/) が Naga 30.0.2 を Rust ライブラリとして使用する。
+新規クックには固定版 Vulkan SDK 1.4.341.1 を用意する。WGSL 変換ツールの個別インストールは不要。
+クック済みの共通ステージと Core の検証だけなら SDK も不要。
 
 ```sh
-cargo install naga-cli --version 30.0.0 --locked
 cargo xtask shaders cook --backend all
 cargo xtask shaders webgpu --validate-packaged
 ```
 
-CI の `cargo xtask shaders webgpu --validate-packaged` は Naga だけで全 WGSL を検証し、
-変換入力と生成物の SHA-256、ネイティブ版と WGSL のステージ・バインディング座標・ワークグループ寸法を照合する。
-頂点シェーダーは固定 SPIR-V から Naga で変換し、
-Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
-標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
-固定版 Slang は HLSL の `ddx_coarse` と `ddy_coarse` を WGSL に変換できないため、
-[材質の UV 勾配](../design/materials.md#テクスチャの勾配)に限って
-`__SLANG__` 分岐から WGSL の `dpdxCoarse` と `dpdyCoarse` を直接出力する。
-Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
-[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に出力し、[承認したハッシュ](../../crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json)と照合する。
-ローカルに SDK がある場合も `cargo xtask shaders webgpu --validate-packaged --slang no-slangc-installed`
-で、CI と同様に Slang を実行せず検証できることを確認する。
-`-matrix-layout-row-major` を明示し、カスケード配列でも CPU が連続して格納した各列を HLSL の行として読む。
+共通ステージと合成材質には DXC の SPIR-V を使う。DDGI は従来どおり GLSL から
+`DDGI_WGSL` を指定してコンパイルし、変換後にワークグループの一様性と浮動小数点定数を補正する。
+WebGPU 用のコピーだけで深度画像型、有限値判定、書き込み専用バッファ、プッシュ定数を調整する。
+ワールド空間のデカールは座標の微分を条件分岐の前に移す。調整後は `spirv-val` を通す。
+頂点の Y は Naga が一度変換し、UV の粗い勾配は `dpdxCoarse` と `dpdyCoarse` に対応する。
+
+WGSL を再解析して SPIR-V に戻し、元のステージ、バインディング座標、ワークグループ寸法と照合する。
+共通ステージは[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に置く。
+`--validate-packaged` では変換入力と出力の[承認ハッシュ](../../crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json)も検証する。
 ラスターパラメータは group 0・binding 255 の uniform に格納する。
 深度テクスチャの手動比較には、unfilterable-float と nearest sampler を組み合わせる。
 
@@ -118,8 +115,7 @@ foreach ($api in "vulkan", "d3d12", "webgpu") {
 共通シェーダーのパッケージと同じルートに置く。クックは固定版 SDK の DXC に
 `-HV 2021` と `-WX` を渡し、SPIR-V は spirv-val と SPIRV-Cross、DXIL は内部検証器と
 `-dumpbin` で検査する。WebGPU は同じグラフから生成した HLSL と検証済み SPIR-V を使い、
-[既存の変換器](#webgpu-用-wgsl-の生成と検証)で WGSL を作る。PBR フラグメントには SDK 付属の
-`slangc`、その他の対象ステージには Naga を使い、変換後のバインドを検証する。
+[共通の変換器](#webgpu-用-wgsl-の生成と検証)で WGSL を生成し、変換後のバインドを検証する。
 レビュー対象は生成器、パスの HLSL、入力グラフ、リフレクション結果、
 出力した `materials-<api>.review` のプログラム名と SHA-256。配布先でレビュー結果を更新しない。
 審査後にアプリ側に保存したリストだけを `include_str!` で取り込み、`ReviewedMaterials::new` の

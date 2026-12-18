@@ -1,6 +1,7 @@
 """Build and validate embedded DDGI kernels, and verify their reviewed inventory."""
 
 import argparse
+import wgsl as bridge
 import hashlib
 import json
 from pathlib import Path
@@ -40,7 +41,7 @@ def dxil(module, scratch, ray_query):
     return path.name
 
 
-def wgsl(stage, defs, module, scratch, naga):
+def wgsl(stage, defs, module, scratch, tool):
     # WGSL has read_write storage, scalar atomics and no isinf/isnan.
     spv = scratch / "browser.spv"
     path = module.with_suffix(".wgsl")
@@ -48,32 +49,9 @@ def wgsl(stage, defs, module, scratch, naga):
                     *defs, "-DDDGI_WGSL=1", stage + ".comp", "-o", spv],
                    cwd=module.parent, check=True)
     subprocess.run(["spirv-val", spv], check=True)
-    subprocess.run([naga, spv, path], check=True)
-    # Preserve uniform workgroup builtins across Naga's private-variable
-    # entry wrapper. Private copies remain for helpers without barriers.
-    source = path.read_text(encoding="utf-8")
-    head, separator, body = source.partition("fn main_1() {")
-    if not separator:
-        raise ValueError(f"{path}: unexpected Naga entry point")
-    main, wrapper = body.split("@compute")
-    builtins = [v for v in ("gl_WorkGroupID", "gl_NumWorkGroups")
-                if v + "_1" in main]
-    for v in builtins:
-        main = main.replace(v + "_1", v + "Arg")
-    params = ", ".join(v + "Arg: vec3<u32>" for v in builtins)
-    wrapper = wrapper.replace("main_1();", f"main_1({', '.join(builtins)});")
-    source = head + f"fn main_1({params}) {{" + main + "@compute" + wrapper
-    if "fn ddgiUniform" in source:
-        source, count = re.subn(
-            r"workgroupBarrier\(\);\s*let (\w+) = ddgiDecision;\s*(\w+ = \1;)\s*workgroupBarrier\(\);",
-            r"let \1 = workgroupUniformLoad(&ddgiDecision); \2", source)
-        if count != 1:
-            raise ValueError(f"{path}: missing workgroup decision")
-    # Naga prints FLT_MAX rounded just above the WGSL literal range.
-    source = source.replace("340282350000000000000000000000000000000f", "0x1.fffffep+127f")
-    source = "\n".join(line.rstrip() for line in source.splitlines()) + "\n"
-    path.write_text(source, encoding="utf-8", newline="\n")
-    subprocess.run([naga, path], check=True)
+    result = scratch / path.name
+    bridge.generate(tool, spv, result, scratch, mode="ddgi")
+    path.write_bytes(result.read_bytes())
     return path.name
 
 
@@ -84,10 +62,8 @@ def main():
         action="store_true",
         help="write hashes after reviewing source and ABI changes",
     )
-    parser.add_argument("--naga", default="naga")
     args = parser.parse_args()
-    if subprocess.check_output([args.naga, "--version"], text=True).strip() != "30.0.0":
-        parser.error("naga-cli 30.0.0 required")
+    tool = bridge.build()
     tools = Path(__file__).resolve().parent
     shaders = tools.parents[1] / "crates/sashiko-renderer/shaders/ddgi"
     variants = {
@@ -201,7 +177,7 @@ def main():
                 scratch = Path(tmp)
                 files.add(dxil(shaders / output, scratch, traces))
                 if not traces and stage != "as-surfaces" and (stage != "blend" or prefix.startswith("sdf")):
-                    files.add(wgsl(stage, defs, shaders / output, scratch, args.naga))
+                    files.add(wgsl(stage, defs, shaders / output, scratch, tool))
     inventory = {}
     for name in sorted(files):
         path = shaders / name

@@ -1,5 +1,7 @@
 """Cook the local shader inputs for samples, captures and renderer tests."""
 import argparse
+from functools import partial
+import wgsl
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -48,7 +50,6 @@ def main():
     parser.add_argument("--backend", choices=("native", "vulkan", "d3d12", "webgpu", "all"), default="native")
     parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("--naga", default="naga")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -61,11 +62,12 @@ def main():
         raise ValueError(f"unknown ABI fixture modules: {sorted(missing)}")
     native = ("vulkan", "d3d12")
     backends = {"native": native, "all": (*native, "webgpu")}.get(args.backend, (args.backend,))
+    bridge = partial(wgsl.generate, wgsl.build()) if "webgpu" in backends else None
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for backend in backends:
             def prepare(name):
                 output = ROOT / (browser_owner(owners[name]) if backend == "webgpu" else owners[name])
-                cook(name, backend, output, sdk, args.naga)
+                cook(name, backend, output, sdk, bridge)
                 if backend != "webgpu" and name in REFLECTION:
                     reflect(name, backend, output, sdk)
 

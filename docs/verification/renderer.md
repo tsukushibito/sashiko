@@ -14,15 +14,23 @@
 310 モジュールのうち SPIR-V は 126 本、DXIL は 15 本のフラグメントシェーダーが変化した。
 SPIR-V の変更分はすべて `OpDPdxCoarse` と `OpDPdyCoarse` を含み、リフレクションは変更前と一致した。
 `depth_transformed.frag` と `pbr_forward_plus_transformed.frag` の DXIL に差はなかった。
-全 209 本の WGSL のインターフェースを Naga 30.0.0 で照合し、変更した 107 本を
-Chrome 159 の WebGPU で `createShaderModule` と `getCompilationInfo` により検査した。
-ブラウザ上の画素比較は行っていない。
+現在の WebGPU 向け出力では、粗い微分命令の組を 98 モジュールで確認した。
 
 Windows、GeForce RTX 3060 で[合成材質の実機試験](../development/shaders.md#合成材質をコンパイルする)
 を実行した。Vulkan と D3D12 の描画とモーションは、検証有効構成と製品構成で計 8 件とも成功した。
 固定シーンの中央行で x = 2、8、24、48 の深度は順に 1、0.55、0.35、0.35 との差が
 `1e-5` 未満だった。切り抜き越しの背景と UV1 による塗装の違いを確認し、各描画方式と
 Visibility Buffer の比較対象の色は成分ごとの差が 0.002 以内だった。速度は未計測。
+
+### WGSL 変換の一本化
+
+[クックと検証](../development/shaders.md#webgpu-用-wgsl-の生成と検証)で Naga 30.0.2 を使い、
+共通 144、Core 10、DDGI 21、[合成材質の試験](#material-shader-verification) 22、
+[材質見本](../../verification/scenes/renderer/docs/viewer.md#material-lod-gallery) 39 の計 236 モジュールを検査した。
+調整後の SPIR-V と変換前後のインターフェースを検証し、Chrome 159 の WebGPU（NVIDIA Ampere）で
+各 WGSL の `createShaderModule` と `getCompilationInfo` を実行した。エラー、警告ともに 0 件。
+64×32 の Forward+ 合成材質試験では深度と HDR の CPU 参照値、濡れと画像の切り替えを確認した。
+ネイティブの共通ステージは Vulkan と D3D12 で各 247 件が従来の承認ハッシュと一致した。
 
 <a id="two-pass-occlusion"></a>
 
