@@ -3,8 +3,8 @@
 //! returns its credit after the worker has returned the slot.
 use super::{Archive, Forest, History, Page, STRIDE};
 use crate::{
-    capacity::{Importance, Outcome},
-    regions::{StreamBudget, StreamCost},
+    streaming::capacity::{Importance, Outcome},
+    streaming::{StreamBudget, StreamCost},
 };
 use std::{
     io,

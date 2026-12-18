@@ -1,6 +1,6 @@
 //! Shared clump meshes. A patch contains roots and small visibility bins only.
 use super::*;
-use sashiko::regions::RegionId;
+use sashiko::streaming::RegionId;
 use sashiko_renderer::model::ScreenLod;
 use sashiko_vegetation::{
     cooked::{

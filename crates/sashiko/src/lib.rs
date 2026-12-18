@@ -1,6 +1,5 @@
 //! Game runtime interfaces shared by Sashiko applications.
 pub mod app;
-pub mod capacity;
 #[cfg(feature = "rendering")]
 pub mod capture;
 #[cfg(feature = "cli")]
@@ -12,7 +11,6 @@ pub mod forest;
 pub mod gameplay;
 pub use sashiko_environment as environment;
 pub use sashiko_input as input;
-pub mod regions;
 #[cfg(feature = "live-inspector")]
 pub use sashiko_inspect as inspect;
 #[cfg(any(feature = "animation", feature = "physics"))]
@@ -20,6 +18,7 @@ pub use sashiko_jobs as jobs;
 pub use sashiko_math as math;
 #[cfg(feature = "physics")]
 pub use sashiko_physics as physics;
+pub use sashiko_streaming as streaming;
 #[cfg(all(
     windows,
     feature = "presentation",

@@ -322,8 +322,8 @@ feature統合後の実構成を確認し、
 4. 実機ではゲームごとに場面、機材、ビルド、入力、予熱、計測窓を固定します。変更前に複数回走らせ、目標と許容幅を決めてから実行順を入れ替えて比較します。静止、区画移動、急反転、枯渇と回復を分け、提示間隔の p95・p99・最大値、しきい値超過件数と終了時の予約残量を照合します。単発の超過は記録して再測定し、許容幅を超える悪化が再現すれば受け入れを保留して調査します。
 
 ```sh
-cargo xtask test --release -p sashiko --test capacity
-cargo xtask test --release -p sashiko --features capacity-diagnostics --lib
+cargo xtask test --release -p sashiko-streaming --test capacity
+cargo xtask test --release -p sashiko-streaming --features capacity-diagnostics --lib
 cargo xtask test --release -p sashiko-ui --test heap -- --nocapture
 cargo xtask test --release -p sashiko-vfx --lib
 ```

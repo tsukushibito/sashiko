@@ -5,7 +5,7 @@ use crate::streaming::{
 };
 use sashiko::{
     audio::{AudioClip, AudioController, AudioError, BusId, ClipId, Play, VoiceId},
-    regions::{RegionId, RegionLoader, Regions, StreamMemory},
+    streaming::{RegionId, RegionLoader, Regions, StreamMemory},
 };
 
 const FADE: u32 = 12000;

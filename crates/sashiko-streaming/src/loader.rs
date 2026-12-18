@@ -97,7 +97,7 @@ impl<T: Send + 'static, P: Send + 'static> RegionLoader<T, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::regions::{PublishError, Regions};
+    use crate::{PublishError, Regions};
 
     #[test]
     fn old_result_holds_credit_but_cannot_replace_revisited_cell() {

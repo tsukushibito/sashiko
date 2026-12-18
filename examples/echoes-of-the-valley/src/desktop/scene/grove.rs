@@ -1,7 +1,7 @@
 //! Each terrain address owns one block of clustered ground cover.
 //! Four near plants share one HLOD pivot and one distant silhouette.
 use super::*;
-use sashiko::regions::RegionId;
+use sashiko::streaming::RegionId;
 use sashiko::world::{BLOCK_SIZE, Cluster, Material, Plant, Visibility, WorldPage, WorldView};
 
 pub(super) const ANCHORS: usize = BLOCK_SIZE / 5;

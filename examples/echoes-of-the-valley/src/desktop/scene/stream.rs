@@ -5,8 +5,8 @@ use super::*;
 use crate::streaming::{
     CELLS, DRAW_IO as IO_SLOTS, FLOOR, Kind, Lease, Loaded, Stage, Streams, tile_bytes,
 };
-use sashiko::capacity::{Importance, Outcome, Pending};
-use sashiko::regions::{
+use sashiko::streaming::capacity::{Importance, Outcome, Pending};
+use sashiko::streaming::{
     RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
 };
 use sashiko_renderer::{

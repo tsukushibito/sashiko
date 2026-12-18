@@ -1,4 +1,4 @@
-use crate::{math::Vec3, regions::RegionId};
+use crate::{math::Vec3, streaming::RegionId};
 use std::collections::{HashMap, hash_map::Entry};
 
 /// Authored walkable surface, already inset for the agent's clearance.

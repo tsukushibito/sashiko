@@ -1,0 +1,21 @@
+[package]
+name = "sashiko-streaming"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Bounded region streaming, prefetch, memory reservations and capacity decisions"
+
+[features]
+default = []
+capacity-diagnostics = []
+
+[dependencies]
+sashiko-math = { version = "0.1.0", path = "../sashiko-math" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+sashiko-heap.workspace = true
+
+[lints]
+workspace = true

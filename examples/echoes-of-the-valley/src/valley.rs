@@ -1,13 +1,13 @@
 //! World-space metres. The dry river cuts across the eastern shrine.
 use crate::streaming::{CELLS, Lease, Stage, Streams};
 use sashiko::{
-    capacity::{Capacity, ChangeError},
     math::{Pose3, Vec3},
     physics::{
         BodyId, BodyKind, ColliderId, HeightGrid, PhysicsCapacity, PhysicsConfig, PhysicsError,
         PhysicsWorld, PreparedStaticMesh,
     },
-    regions::{PublishError, RegionId, RegionLoader, Regions},
+    streaming::capacity::{Capacity, ChangeError},
+    streaming::{PublishError, RegionId, RegionLoader, Regions},
 };
 use std::sync::Arc;
 
@@ -304,7 +304,7 @@ pub enum LayoutError {
 impl std::fmt::Display for LayoutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Busy => sashiko::regions::StreamReserveError::Busy.fmt(f),
+            Self::Busy => sashiko::streaming::StreamReserveError::Busy.fmt(f),
             Self::Physics(e) => write!(f, "failed to reserve valley collision storage: {e}"),
         }
     }
@@ -386,9 +386,9 @@ impl Tile {
 pub struct Valley {
     pub physics: PhysicsWorld,
     #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
-    layout_changes: sashiko::capacity::ChangeMonitor,
+    layout_changes: sashiko::streaming::capacity::ChangeMonitor,
     #[cfg(all(feature = "capacity-diagnostics", not(target_arch = "wasm32")))]
-    publications: sashiko::capacity::ChangeMonitor,
+    publications: sashiko::streaming::capacity::ChangeMonitor,
     regions: Regions<Tile>,
     layout: Arc<Layout>,
     streams: Streams,
@@ -574,10 +574,10 @@ impl Valley {
     }
     /// Predicted position four seconds ahead, in units of one 100 m cell.
     /// The cone only affects ordering. Never drop an off-camera floor.
-    pub fn priority(&self, p: Vec3) -> sashiko::regions::Prefetch {
+    pub fn priority(&self, p: Vec3) -> sashiko::streaming::Prefetch {
         let r = id(p);
         let center = Vec3::new((r.x - 2) as f32 * 100., 0., (r.z - 2) as f32 * 100.);
-        sashiko::regions::Prefetch {
+        sashiko::streaming::Prefetch {
             offset: (p - center) * 0.01,
             lookahead: self.velocity * 0.04,
             forward: self.forward,

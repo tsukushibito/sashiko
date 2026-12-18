@@ -19,9 +19,9 @@ pub use sashiko_vegetation::cook::{
 };
 
 use crate::{
-    capacity::Capacity,
     math::Vec3,
-    regions::{StreamCost, StreamMemory, StreamPool, StreamReservation},
+    streaming::capacity::Capacity,
+    streaming::{StreamCost, StreamMemory, StreamPool, StreamReservation},
 };
 use sashiko_asset::forest::{Node, STRIDE};
 use sashiko_renderer::model::ScreenLod;

@@ -1,10 +1,11 @@
 //! Bounded hand-off between asynchronous region loaders and the fixed-tick world.
 //! A request can travel to workers. Only the simulation thread owns the table.
 //! Keep the previous floor active until the destination has been published.
-use crate::math::Vec3;
+use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod capacity;
 mod loader;
 mod memory;
 mod scheduling;

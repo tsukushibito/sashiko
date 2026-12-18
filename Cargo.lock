@@ -2294,6 +2294,7 @@ dependencies = [
  "sashiko-math",
  "sashiko-physics",
  "sashiko-renderer",
+ "sashiko-streaming",
  "sashiko-vegetation",
  "sashiko-vfx",
  "serde",
@@ -2630,6 +2631,15 @@ dependencies = [
  "windows-core 0.100.0",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "sashiko-streaming"
+version = "0.1.0"
+dependencies = [
+ "sashiko-heap",
+ "sashiko-math",
+ "serde",
 ]
 
 [[package]]

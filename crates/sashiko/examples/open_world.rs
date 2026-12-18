@@ -13,9 +13,9 @@ use sashiko::{
         Bodies, BodyId, BodyKind, CapsuleMotor, PhysicsCapacity, PhysicsConfig, PhysicsError,
         PhysicsWorld,
     },
-    regions::{RegionId, Regions, Request},
     save::{SaveData, SaveSlot},
     space::{NavMesh, OrbitCamera, WalkTriangle},
+    streaming::{RegionId, Regions, Request},
 };
 use sashiko_renderer::{
     passes::temporal::{SurfacePoint, TemporalJitter},

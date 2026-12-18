@@ -1,8 +1,8 @@
 //! Capture-only reproducible checkpoint changes and shutdown accounting.
 use super::*;
 use crate::streaming::Streams;
-use sashiko::regions::StreamMemory;
 use sashiko::save::SaveData;
+use sashiko::streaming::StreamMemory;
 use serde_json::{Value, json};
 
 /// A repeatable eye-level pass through the shaded cedar stand. Hold the

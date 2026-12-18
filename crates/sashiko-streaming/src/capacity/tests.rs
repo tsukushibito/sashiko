@@ -1,5 +1,5 @@
 use super::*;
-use crate::regions::{StreamMemory, StreamPool};
+use crate::{StreamMemory, StreamPool};
 
 #[test]
 fn explicit_preparation_checks_both_limits_and_reuses_a_successful_grow() {

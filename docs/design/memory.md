@@ -26,7 +26,7 @@
 
 ## 構成変更でだけ拡張する
 
-[高水準 API](../../crates/sashiko/src/capacity.rs) で使う `Capacity` は、初期予約量 `initial`、
+[高水準 API](../../crates/sashiko-streaming/src/capacity.rs) で使う `Capacity` は、初期予約量 `initial`、
 変更後の上限 `limit`、新旧を同時に持てる上限 `peak_limit` を同じ単位で受け取る。
 バイト予算と件数制限を併用する場合は両方を満たす。個数だけから実際のメモリ使用量は決められない。
 
@@ -42,7 +42,7 @@
 ## 一時的な空き待ちと時間目標
 
 ゲームは `Importance` を指定する。低水準 API は不足した資源と回復条件を返し続ける。
-[StreamBudget::admit](../../crates/sashiko/src/regions/scheduling.rs) は全項目をまとめて判定する。
+[StreamBudget::admit](../../crates/sashiko-streaming/src/scheduling.rs) は全項目をまとめて判定する。
 受理時だけ残量を引く。満額でも入らない要求は `ExceedsLimit` として扱い、要求を分割するか条件を見直す。
 
 | 重要度 | その回の空きが足りない場合 | 見積時間だけが残り時間を超える場合 |
@@ -52,7 +52,7 @@
 | 省略可能 `Optional` | `Skipped`。その回の機会を破棄する | 後から再生しない |
 
 時間目標を超える許可は必須の構成変更に限る。メモリ、I/O、転送量、機器の制約、同期と寿命の条件は常に守る。
-[StreamPool](../../crates/sashiko/src/regions/memory.rs) の予約は更新をまたぐ。時間や転送量の補充で予約は戻らない。
+[StreamPool](../../crates/sashiko-streaming/src/memory.rs) の予約は更新をまたぐ。時間や転送量の補充で予約は戻らない。
 描画の回復手段は [GPU の完了確認、結果返却、所有者による参照解放](../development/gpu-tests.md#runtime-capacity)を区別する。
 呼び出し元の参照をエンジンだけで解放できない場合は必要な操作を伝える。
 

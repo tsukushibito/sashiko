@@ -18,6 +18,7 @@ members = [
     "crates/sashiko-physics",
     "crates/sashiko-renderer",
     "crates/sashiko-renderer-core",
+    "crates/sashiko-streaming",
     "crates/sashiko-ui",
     "crates/sashiko-ui-renderer",
     "crates/sashiko-vegetation",

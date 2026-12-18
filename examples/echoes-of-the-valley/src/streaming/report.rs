@@ -1,6 +1,6 @@
 //! Capture-only counters. No file access, allocation or sleeping under the lock.
 use super::{Kind, Stage};
-use sashiko::regions::StreamMemory;
+use sashiko::streaming::StreamMemory;
 use serde::Serialize;
 use std::{
     sync::{Arc, Mutex},

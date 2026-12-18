@@ -8,8 +8,8 @@ use crate::{
 };
 use sashiko::{
     App,
-    capacity::{Importance, Outcome, Pending},
     save::{SaveSlot, user_directory},
+    streaming::capacity::{Importance, Outcome, Pending},
     window::{CursorGrabMode, NativeWindow, Presentation, WindowGame, WindowHost},
 };
 use sashiko_renderer::{

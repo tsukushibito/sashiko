@@ -128,7 +128,7 @@ impl Palette {
     }
 }
 
-pub(super) fn landmarks(r: sashiko::regions::RegionId, surface: &Surface) -> Vec<herbs::Plant> {
+pub(super) fn landmarks(r: sashiko::streaming::RegionId, surface: &Surface) -> Vec<herbs::Plant> {
     let mut seed = 6318u32;
     let mut random = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn cancelling_io_cannot_return_its_memory_or_install_a_stale_reply() {
-        use crate::regions::{RegionId, RegionLoader, Regions};
+        use crate::{RegionId, RegionLoader, Regions};
         use std::time::{Duration, Instant};
 
         let cost = StreamMemory::new(8, 4);

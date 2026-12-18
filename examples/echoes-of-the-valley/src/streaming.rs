@@ -1,5 +1,5 @@
 //! The game's streaming policy. Device pools and permanent scenery are separate.
-use sashiko::regions::{
+use sashiko::streaming::{
     StreamMemory, StreamPool, StreamReservation, StreamReserveError, StreamUsage,
 };
 
@@ -106,8 +106,8 @@ impl<T> Loaded<T> {
     /// Never publish a stale reply, or cancel a newer request for the same cell.
     pub fn accept<U>(
         self,
-        regions: &mut sashiko::regions::Regions<U>,
-        request: sashiko::regions::Request,
+        regions: &mut sashiko::streaming::Regions<U>,
+        request: sashiko::streaming::Request,
     ) -> Option<(T, Lease)> {
         match self {
             Self::Complete(data, lease) if regions.loading(request) => Some((data, lease)),
@@ -215,7 +215,7 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn interrupted_reply_does_not_cancel_a_new_visit() {
-        use sashiko::regions::{RegionId, Regions};
+        use sashiko::streaming::{RegionId, Regions};
         let streams = Streams::new();
         streams.diagnostics.configure(0, true);
         let mut slots = Regions::<Lease>::new(1);

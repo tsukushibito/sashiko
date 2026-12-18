@@ -20,7 +20,7 @@ audio-metrics = ["audio", "sashiko-audio/metrics"]
 rendering = ["dep:sashiko-renderer", "sashiko-renderer/shader-planning", "sashiko-asset?/renderer"]
 physics = ["dep:sashiko-physics", "dep:sashiko-jobs"]
 live-inspector = ["dep:sashiko-inspect", "windows-sys?/Win32_System_Performance"]
-capacity-diagnostics = []
+capacity-diagnostics = ["sashiko-streaming/capacity-diagnostics"]
 memory-profiling = ["sashiko-renderer?/memory-profiling", "sashiko-physics?/memory-profiling"]
 development-validation = ["sashiko-renderer?/development-validation", "sashiko-physics?/development-validation"]
 cli = ["dep:clap"]
@@ -36,6 +36,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Input_X
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [dependencies]
+sashiko-streaming = { version = "0.1.0", path = "../sashiko-streaming" }
 sashiko-environment.workspace = true
 tracy-client = { workspace = true, optional = true }
 sashiko-vegetation = { path = "../sashiko-vegetation", version = "0.1.0", optional = true }

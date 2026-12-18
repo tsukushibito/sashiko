@@ -1,9 +1,9 @@
 //! One test in its own executable for process-wide accounting.
-use sashiko::{
-    capacity::{Capacity, Importance, Outcome, Pending},
-    regions::{StreamBudget, StreamCost, StreamMemory, StreamPool, StreamReserveError},
-};
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
+use sashiko_streaming::{
+    StreamBudget, StreamCost, StreamMemory, StreamPool, StreamReserveError,
+    capacity::{Capacity, Importance, Outcome, Pending},
+};
 
 #[global_allocator]
 static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);

@@ -50,7 +50,7 @@ impl LodView<'_> {
         &self,
         objects: &[RenderObject],
         first: usize,
-        region: sashiko::regions::RegionId,
+        region: sashiko::streaming::RegionId,
         morph: Option<u8>,
     ) {
         let (x, z) = (region.x, region.z);

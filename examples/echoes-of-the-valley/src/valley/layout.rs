@@ -373,7 +373,7 @@ mod tests {
         next.sculpt([50., 190.], 8., 3., Brush::Lower).unwrap();
         // Enough room for just one side of the seam must change neither side.
         use crate::streaming::{COLLISION, Kind};
-        use sashiko::regions::StreamMemory;
+        use sashiko::streaming::StreamMemory;
         let usage = valley.streams().usage();
         let old = valley.physics.config().capacity.bodies;
         let constrained = Capacity {
