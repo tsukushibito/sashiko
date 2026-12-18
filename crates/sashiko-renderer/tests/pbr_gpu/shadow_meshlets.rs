@@ -1,7 +1,7 @@
 //! Exercise the grouped indirect ABI with actual shadow receivers on both backends.
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes, ShadowPartition},
     passes::{
         pbr::PbrShaderAssets,
@@ -61,9 +61,13 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         ShadowPartition::Labels(&labels),
     )?)?;
     let mut materials = Materials::default();
-    let mut params = PbrParams::color([1.; 4]);
-    params.factors.double_sided = true;
-    let matte = materials.create_pbr(params)?;
+    let params = graph::Material::dielectric()
+        .base_color([1.; 3])
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+    let matte = materials.create_pbr(params, &[])?;
     let mut objects = [receiver, whole, grouped, grouped].map(|id| RenderObject::new(id, matte));
     objects[0].casts_shadow = false;
     for caster in &mut objects[1..] {

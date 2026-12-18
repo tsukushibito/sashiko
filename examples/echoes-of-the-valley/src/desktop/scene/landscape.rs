@@ -2,7 +2,7 @@ use super::*;
 use sashiko_vegetation::{
     cooked::{
         TreeMap,
-        renderer::tree_materials,
+        renderer::{bark_material, foliage_material},
         tree::{self as catalog, PrototypeId},
     },
     tree::{Preset, TRIANGLE_BUDGETS},
@@ -260,23 +260,26 @@ impl TreeSet {
     ) -> Result<[Option<Prototype>; catalog::COUNT]> {
         let mut models = [None; catalog::COUNT];
         let caster = if let Some(level) = options.tree_proxy_from {
-            let mut opaque = PbrParams::color([1.; 4]);
-            opaque.factors.double_sided = true;
-            Some((lib.materials.create_pbr(opaque)?, level))
+            let opaque = ir::Material::dielectric().with_coverage(ir::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
+            Some((lib.materials.create_pbr(opaque, &[])?, level))
         } else {
             None
         };
         for species in self.species() {
-            let [wood, leaves] = tree_materials(|kind| {
+            let images = TreeMap::ALL.map(|kind| {
                 lib.maps.images[&kind.name(species.name())]
                     .snapshot()
                     .clone()
-                    .into()
             });
-            let foliage = lib.materials.create_pbr(leaves)?;
+            let map = |kind: TreeMap| images[kind as usize].clone().into();
+            let leaves = foliage_material(TreeMap::FOLIAGE.map(map));
+            let foliage = lib.materials.insert_pbr(leaves.material()?);
             // Linear reflectance multipliers for neutral, weathered and
             // reddish bark. Every variant shares the same texture handles.
-            const BARK: [[f32; 4]; 3] = [[1.; 4], [0.61, 0.76, 0.84, 1.], [0.77, 0.57, 0.51, 1.]];
+            const BARK: [[f32; 3]; 3] = [[1.; 3], [0.61, 0.76, 0.84], [0.77, 0.57, 0.51]];
             let mut bark = [None; BARK.len()];
             for id in self.ids().filter(|id| id.species() == species) {
                 let shade = match (id.stand(), id.seed() % 4) {
@@ -287,9 +290,8 @@ impl TreeSet {
                 let trunk = match bark[shade] {
                     Some(handle) => handle,
                     None => {
-                        let mut params = wood.clone();
-                        params.factors.base_color = BARK[shade];
-                        *bark[shade].insert(lib.materials.create_pbr(params)?)
+                        let wood = bark_material(map, BARK[shade], None)?;
+                        *bark[shade].insert(lib.materials.insert_pbr(wood))
                     }
                 };
                 let parts = [(catalog::PARTS[0], trunk), (catalog::PARTS[1], foliage)];

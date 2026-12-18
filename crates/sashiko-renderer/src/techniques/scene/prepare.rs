@@ -9,7 +9,7 @@ use sashiko_renderer_core::{
 
 impl ScenePrograms {
     fn new(
-        world: ForwardPrograms,
+        world: RasterTemplates,
         model: Option<(InstanceTier, TransformTechnique)>,
         characters: bool,
     ) -> Self {
@@ -28,7 +28,6 @@ impl ScenePrograms {
         config: &PbrConfig,
         include_shadows: bool,
         limits: SceneLimits,
-        standard: bool,
     ) -> Result<Vec<RasterPipelineRequest>, GraphError> {
         let samples = config.samples;
         let imports = &config.shader_assets;
@@ -55,9 +54,7 @@ impl ScenePrograms {
             .into_iter()
             .chain(include_shadows.then_some((&mut programs.shadow, SampleCount::X1)))
             {
-                if standard {
-                    *program = imports.resolve(program.clone())?;
-                }
+                *program = imports.resolve(program.clone())?;
                 raster.push(pipeline(program.clone(), count));
             }
             for variant in LightmapVariant::variants(model != 0, limits, samples) {
@@ -87,7 +84,7 @@ impl PreparedLights {
         };
         let layout =
             crate::passes::pbr::forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
-        let world = ForwardPrograms {
+        let world = RasterTemplates {
             opaque: raster_program(false),
             blend: raster_program(true),
             shadow: shadow_program(),
@@ -100,7 +97,7 @@ impl PreparedLights {
         let mask = layout.tile_mask_desc(config.extent[0], config.extent[1])?;
         let culling = culling
             .ok_or_else(|| GraphError::invalid_input("missing Forward+ tile culling shader"))?;
-        let raster = programs.raster_requests(config, false, limits, true)?;
+        let raster = programs.raster_requests(config, false, limits)?;
         prep.reserve_image(layout.image_desc(), 1)?;
         prep.reserve_image(mask, 1)?;
         prep.add_requirements(
@@ -140,15 +137,9 @@ fn prepare_depth(
     config: &PbrConfig,
     limits: SceneLimits,
     tier: Option<InstanceTier>,
-    mode: DrawMode,
 ) -> Result<Option<DepthPrograms>, GraphError> {
     if !config.depth_prepass {
         return Ok(None);
-    }
-    if mode == DrawMode::Direct {
-        return Err(GraphError::invalid_input(
-            "camera depth prepass requires built-in programs",
-        ));
     }
     let assets = &config.shader_assets;
     let world = assets.resolve(crate::passes::pbr::world_depth_program())?;
@@ -206,16 +197,9 @@ impl PreparedScene {
     pub(in crate::techniques) fn new(
         mut config: PbrConfig,
         limits: SceneLimits,
-        programs: ForwardPrograms,
-        mode: DrawMode,
         culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
         let tier = InstanceTier::for_limit(limits.max_transforms)?;
-        if tier.is_some() && mode == DrawMode::Direct {
-            return Err(GraphError::invalid_input(
-                "custom PBR Programs support only world-space indexed draws",
-            ));
-        }
         if limits.max_character_draws > 0 {
             if config.samples != SampleCount::X1
                 || tier.is_none()
@@ -228,7 +212,7 @@ impl PreparedScene {
             config.shader_assets.check_character_support()?;
         }
         let mut programs = ScenePrograms::new(
-            programs,
+            RasterTemplates::default(),
             tier.map(|tier| (tier, TransformTechnique::Sun)),
             limits.max_character_draws > 0,
         );
@@ -241,21 +225,15 @@ impl PreparedScene {
             &config,
             limits,
             tier,
-            mode,
             &mut preparation,
         )?;
-        let prepass = prepare_depth(&mut preparation, &config, limits, tier, mode)?;
+        let prepass = prepare_depth(&mut preparation, &config, limits, tier)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
         } else {
             0
         };
         let local_lights = if limits.max_local_lights > 0 {
-            if mode == DrawMode::Direct {
-                return Err(GraphError::invalid_input(
-                    "custom raster shader ABI does not bind local lights",
-                ));
-            }
             Some(PreparedLights::new(
                 &mut preparation,
                 &config,
@@ -347,12 +325,7 @@ impl PreparedScene {
             preparation.reserve_image(crate::pbr::rect_shadows::atlas_desc(rect_count)?, 1)?;
             preparation.reserve_buffer(camera_desc(), rect_faces)?;
         }
-        let raster = programs.raster_requests(
-            &config,
-            render_shadows || rect_count > 0,
-            limits,
-            mode == DrawMode::Indirect,
-        )?;
+        let raster = programs.raster_requests(&config, render_shadows || rect_count > 0, limits)?;
         let cascades: usize = if render_shadows { CASCADE_COUNT } else { 0 };
         let casters = if render_shadows || rect_count > 0 {
             limits.max_shadow_casters
@@ -398,7 +371,7 @@ impl PreparedScene {
             + usize::from(limits.max_lightmapped_draws > 0)
             + usize::from(shadow_workspace.is_some())
             + usize::from(shadow_workspace.is_some() && !msaa)
-            + usize::from(mode == DrawMode::Indirect);
+            + 1;
         let shadow_accesses = programs
             .model
             .as_ref()
@@ -515,7 +488,6 @@ impl PreparedScene {
             visibility: None,
             shadow_workspace,
             local_lights,
-            mode,
             instances,
             characters: Vec::with_capacity(limits.max_character_draws),
             opaque: Batch::prepare(

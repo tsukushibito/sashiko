@@ -1,8 +1,8 @@
-//! Character surfaces use the standard four maps and 64-byte material slot.
+//! Character surfaces use a dedicated four-slot texture layout and 64-byte argument block.
 //! The first two flag words stay opaque and single-sided for the shadow pass.
 use super::{
-    AlphaMode, GraphError, MaterialHandle, MaterialMode, MaterialTexture, MaterialTextures,
-    Materials, PbrMaterial, PbrSource,
+    GraphError, MaterialHandle, MaterialMode, MaterialTexture, MaterialTextures, Materials,
+    PbrMaterial,
 };
 
 /// Skin inputs in model metres. Normal RGB stores a tangent-space direction,
@@ -170,14 +170,7 @@ impl PbrMaterial {
         ) {
             *destination = value.to_le_bytes();
         }
-        let mut surface = Self::from_source(
-            PbrSource::Inline(bytes),
-            MaterialMode::Standard(AlphaMode::Opaque),
-            maps,
-            Default::default(),
-        )?;
-        surface.character = true;
-        Ok(surface)
+        Self::special(bytes, MaterialMode::Character, maps)
     }
 }
 
@@ -266,24 +259,24 @@ impl EyeParams {
 
 impl Materials {
     pub fn create_skin(&mut self, params: SkinParams) -> Result<MaterialHandle, GraphError> {
-        Ok(self.create_resident_pbr(params.material()?))
+        Ok(self.insert_pbr(params.material()?))
     }
     pub fn update_skin(
         &mut self,
         handle: MaterialHandle,
         params: SkinParams,
     ) -> Result<(), GraphError> {
-        self.update_resident_pbr(handle, params.material()?)
+        self.replace_pbr(handle, params.material()?)
     }
     pub fn create_eye(&mut self, params: EyeParams) -> Result<MaterialHandle, GraphError> {
-        Ok(self.create_resident_pbr(params.material()?))
+        Ok(self.insert_pbr(params.material()?))
     }
     pub fn update_eye(
         &mut self,
         handle: MaterialHandle,
         params: EyeParams,
     ) -> Result<(), GraphError> {
-        self.update_resident_pbr(handle, params.material()?)
+        self.replace_pbr(handle, params.material()?)
     }
 }
 
@@ -351,7 +344,9 @@ mod tests {
             &original,
             &materials.snapshot(copy).unwrap()
         ));
-        assert!(matches!(materials.get(copy).unwrap(), MaterialInstance::Pbr(m) if m.character));
+        assert!(
+            matches!(materials.get(copy).unwrap(), MaterialInstance::Pbr(m) if m.is_character())
+        );
         materials.remove(eye).unwrap();
         assert!(materials.update_eye(eye, EyeParams::default()).is_err());
     }
@@ -364,10 +359,8 @@ mod tests {
             (skin.clone().material().unwrap(), 1, skin.diffusion_radius),
             (eye.clone().material().unwrap(), 2, eye.iris_source_radius),
         ] {
-            assert_eq!(material.mode.alpha(), AlphaMode::Opaque);
-            let PbrSource::Inline(bytes) = material.source else {
-                panic!()
-            };
+            assert_eq!(material.mode.alpha(), super::super::AlphaMode::Opaque);
+            let bytes = material.upload_bytes().unwrap();
             let words = bytes
                 .as_chunks::<4>()
                 .0

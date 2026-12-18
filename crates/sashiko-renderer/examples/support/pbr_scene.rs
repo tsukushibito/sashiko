@@ -1,7 +1,4 @@
-use sashiko_renderer::material::{
-    GraphMaterial, MATERIAL_BYTES, MaterialFactors, MaterialHandle, MaterialInstance, Materials,
-    PbrParams,
-};
+use sashiko_renderer::material::{GraphMaterial, MaterialArguments, graph as ir};
 use std::num::NonZeroUsize;
 
 #[cfg(test)]
@@ -9,9 +6,9 @@ use sashiko_renderer::{material::AlphaMode, pbr::Transform};
 use sashiko_renderer::{
     passes::bloom::{BloomPrograms, PreparedBloom},
     pbr::{
-        Bounds, CASCADE_COUNT, DefaultResources, DefaultViews, Defaults, Draw, IndexedDraw,
-        LocalLight, PbrVertex, PreparedDefaults, Projection, SceneLimits, ShadowHistory,
-        ShadowSettings, ShadowUpdates, Sun, ViewInput,
+        Bounds, CASCADE_COUNT, DefaultResources, Defaults, Draw, IndexedDraw, LocalLight,
+        PbrVertex, PreparedDefaults, Projection, SceneLimits, ShadowHistory, ShadowSettings,
+        ShadowUpdates, Sun, ViewInput,
     },
     techniques::{CameraStorage, PbrConfig, PbrDrawInput, SunShadows},
 };
@@ -31,8 +28,9 @@ pub const COPY_PASS: &str = "application HDR copy";
 
 pub struct Triangle {
     geometry: GeometryData,
-    materials: Materials,
-    material: MaterialHandle,
+    material: MaterialArguments,
+    #[cfg(test)]
+    pub(super) cutout: MaterialArguments,
     view: ViewFixture,
 }
 
@@ -83,55 +81,88 @@ impl Triangle {
             *bytes = PbrVertex::new(view.orient(position), normal, tangent, uv)?.encode();
         }
         let indices = if baked_mirror { [0, 2, 1] } else { [0, 1, 2] };
-        let material = MaterialFactors {
-            base_color: [0.75, 0.015, 0.009, 1.0],
-            #[cfg(test)]
-            diffuse_model: match placement {
-                Placement::Diffuse(model) => model,
-                _ => Default::default(),
-            },
-            emissive_nits: [if glowing { 2.0 } else { 0.0 }, 0.0, 0.0],
-            #[cfg(test)]
-            alpha_mode: if matches!(view, ViewFixture::LeftHandedPerspective { .. }) {
-                AlphaMode::Mask
-            } else {
-                AlphaMode::Opaque
-            },
-            #[cfg(test)]
-            double_sided: matches!(
-                view,
-                ViewFixture::LeftHandedPerspective { double_sided: true }
-            ),
-            ..MaterialFactors::default()
-        };
+        let surface = ir::Material::dielectric()
+            .base_color([0.75, 0.015, 0.009])
+            .emission_nits([if glowing { 2. } else { 0. }, 0., 0.]);
+        let coverage = ir::Coverage::default();
         #[cfg(test)]
-        let material = if matches!(placement, Placement::Mirrored { blend: true, .. }) {
-            MaterialFactors {
-                base_color: [0.75, 0.015, 0.009, 0.5],
-                alpha_mode: AlphaMode::Blend,
-                ..material
+        let (surface, coverage) = {
+            let (mut surface, mut coverage) = (surface, coverage);
+            if let ViewFixture::LeftHandedPerspective { double_sided } = view {
+                coverage.mode = AlphaMode::Mask;
+                coverage.double_sided = double_sided;
             }
-        } else {
-            material
+            match placement {
+                Placement::Diffuse(model) => surface.diffuse_model = model,
+                Placement::Mirrored { blend: true, .. } => {
+                    coverage.mode = AlphaMode::Blend;
+                    coverage.opacity = 0.5.into();
+                }
+                Placement::SampleMaps { base, emission } => {
+                    let mut color = ir::texture("base");
+                    color.sampler = base;
+                    let mut light = ir::texture("emission");
+                    light.sampler = emission;
+                    coverage = ir::Coverage {
+                        mode: AlphaMode::Mask,
+                        double_sided: true,
+                        opacity: color.clone().channel(ir::Channel::A),
+                        ..Default::default()
+                    };
+                    surface = surface
+                        .base_color(color.color([0.; 3]))
+                        .emission_nits(light.color([2.; 3]));
+                }
+                _ => {}
+            }
+            (surface, coverage)
         };
-        let mut materials = Materials::default();
-        let material = materials.create_pbr(PbrParams {
-            factors: material,
-            ..Default::default()
-        })?;
+        let arguments = |g: ir::MaterialGraph| {
+            let t = g.compile().map_err(|e| GraphError::invalid_input(e.0))?;
+            MaterialArguments::new(&t.instantiate())
+        };
+        let material = arguments(surface.with_coverage(coverage))?;
+        #[cfg(test)]
+        let cutout = {
+            let mut stripes = ir::texture("stripes");
+            stripes.sampler = nearest_clamp();
+            arguments(ir::Material::dielectric().with_coverage(ir::Coverage {
+                mode: AlphaMode::Mask,
+                opacity: stripes.channel(ir::Channel::A),
+                ..Default::default()
+            }))?
+        };
         Ok(Self {
-            materials,
+            #[cfg(test)]
+            cutout,
             geometry: GeometryData::new(PbrVertex::STRIDE, &vertices, &indices)?,
             material,
             view,
         })
     }
 
+    pub(super) fn register(
+        &self,
+        config: &mut PbrConfig,
+        _settings: Settings,
+    ) -> Result<(), GraphError> {
+        config
+            .shader_assets
+            .register_templates(std::slice::from_ref(self.material.template()))?;
+        #[cfg(test)]
+        if _settings.blockers.iter().any(|b| b.cutout) {
+            config
+                .shader_assets
+                .register_templates(std::slice::from_ref(self.cutout.template()))?;
+        }
+        Ok(())
+    }
+
     fn buffer_descs(&self) -> [BufferDesc; 3] {
         [
             self.geometry.vertex_byte_len(),
             self.geometry.index_byte_len(),
-            MATERIAL_BYTES as u64,
+            self.material.desc().size,
         ]
         .map(|size| BufferDesc { size })
     }
@@ -150,7 +181,6 @@ impl Triangle {
     fn upload(
         &self,
         graph: &mut Graph,
-        defaults: &DefaultViews,
         _placement: Placement,
     ) -> Result<(IndexedDraw, [GraphMaterial; 1]), GraphError> {
         let [vertex_desc, index_desc, _] = self.buffer_descs();
@@ -168,48 +198,34 @@ impl Triangle {
             material: 0,
         };
         #[cfg(test)]
-        if let Placement::SampleMaps { base, emission } = _placement {
-            use sashiko_renderer::material::{MaterialSamplers, MaterialUniform};
+        if let Placement::SampleMaps { .. } = _placement {
             let image = graph.image("masked emission strip", ImageDesc::rgba8(2, 1))?;
             graph.upload_image("upload strip", image, &[255, 0, 0, 0, 0, 255, 0, 255])?;
-            let mut textures = defaults.material_textures().expect("standard map defaults");
-            textures.base_color = graph.image_view(image, 0, 0)?;
-            textures.emissive = textures.base_color;
-            let factors = MaterialUniform::upload(
-                graph,
-                "masked emission factors",
-                MaterialFactors {
-                    base_color: [0., 0., 0., 1.],
-                    emissive_nits: [2.; 3],
-                    alpha_mode: AlphaMode::Mask,
-                    double_sided: true,
-                    ..Default::default()
-                },
-            )?;
+            let view = graph.image_view(image, 0, 0)?;
             return Ok((
                 indexed,
-                [GraphMaterial::sampled(
-                    factors,
-                    textures,
-                    MaterialSamplers {
-                        base_color: base,
-                        emissive: emission,
-                        ..Default::default()
-                    },
-                )],
+                [self
+                    .material
+                    .resolve(graph, "masked emission factors", &[view, view])?],
             ));
         }
-        let MaterialInstance::Pbr(material) = self.materials.get(self.material)? else {
-            unreachable!("triangle uses PBR")
-        };
         Ok((
             indexed,
-            [material.resolve(
-                graph,
-                "triangle material factors",
-                defaults.material_textures(),
-            )?],
+            [self
+                .material
+                .resolve(graph, "triangle material factors", &[])?],
         ))
+    }
+}
+
+#[cfg(test)]
+pub fn nearest_clamp() -> ir::Sampler {
+    ir::Sampler {
+        u: ir::Address::Clamp,
+        v: ir::Address::Clamp,
+        mag: ir::Filter::Nearest,
+        min: ir::Filter::Nearest,
+        mip: Some(ir::Filter::Nearest),
     }
 }
 
@@ -224,8 +240,8 @@ pub enum Placement {
     Diffuse(sashiko_renderer::material::DiffuseModel),
     #[cfg(test)]
     SampleMaps {
-        base: sashiko_renderer_core::program::SamplerDescriptor,
-        emission: sashiko_renderer_core::program::SamplerDescriptor,
+        base: ir::Sampler,
+        emission: ir::Sampler,
     },
     #[cfg(test)]
     Individual,
@@ -463,6 +479,8 @@ pub fn configuration(
 pub fn prepare(frames_in_flight: NonZeroUsize, settings: Settings) -> Result<Prepared, GraphError> {
     use sashiko_renderer::passes::output::{OutputPrograms, SdrOutput};
     let (mut config, limits) = configuration(frames_in_flight, settings);
+    Triangle::for_view(false, settings.placement, settings.view)?
+        .register(&mut config, settings)?;
     config.output = Some(OutputPrograms::metadata(SdrOutput::capture(false)));
     let shaders = sashiko_renderer::techniques::GeometryPrograms::metadata(
         settings.technique,
@@ -525,7 +543,7 @@ pub fn build_graph(
         Some(defaults) => defaults.import(&mut graph)?,
         None => post.defaults.selection().upload(&mut graph)?,
     };
-    let (indexed, materials) = triangle.upload(&mut graph, &defaults, placement)?;
+    let (indexed, materials) = triangle.upload(&mut graph, placement)?;
     let single = [Draw::WorldSpaceIndexed(indexed)];
     #[cfg(test)]
     let (test_draws, transforms) = placed_draws(indexed, placement)?;
@@ -574,25 +592,12 @@ pub fn build_graph(
                     texture,
                     &[255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 255],
                 )?;
-                let factors = sashiko_renderer::material::MaterialUniform::upload(
-                    &mut graph,
-                    "masked caster",
-                    MaterialFactors {
-                        alpha_mode: AlphaMode::Mask,
-                        ..Default::default()
-                    },
-                )?;
-                let mut maps = materials[0].standard_maps()?.0;
-                maps.base_color = graph.image_view(texture, 0, 0)?;
+                let view = graph.image_view(texture, 0, 0)?;
                 cutout_materials = [
                     materials[0],
-                    GraphMaterial::sampled(
-                        factors,
-                        maps,
-                        sashiko_renderer::material::MaterialSamplers::uniform(
-                            sashiko_renderer_core::program::SamplerDescriptor::NearestClamp,
-                        ),
-                    ),
+                    triangle
+                        .cutout
+                        .resolve(&mut graph, "masked caster", &[view])?,
                 ];
                 geometry.material = 1;
                 &cutout_materials[..]

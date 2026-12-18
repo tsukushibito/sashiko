@@ -10,11 +10,11 @@ mod streaming;
 mod terrain;
 mod uniform;
 mod variant;
-pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
+pub use bindings::{GraphMaterial, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
 pub(crate) use compiled::RasterMaterialKey;
 pub use compiled::graph_sampler;
-pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
+pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialArguments, MaterialProjection};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
 pub(crate) use residency::{MaterialCheckpoint, MaterialReservations};
 pub use sashiko_material as graph;
@@ -29,26 +29,26 @@ use std::{
 };
 pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
-pub use uniform::{
-    DiffuseModel, MATERIAL_BYTES, MaterialFactors, MaterialUniform, NormalEncoding,
-    ResidentMaterialUniform,
-};
+pub use uniform::{MATERIAL_BYTES, MaterialUniform, ResidentMaterialUniform};
 pub use variant::{MaterialPass, MaterialVariant};
 
-pub use sashiko_material::AlphaMode;
+pub use sashiko_material::{AlphaMode, DiffuseModel, NormalEncoding};
 
 /// Retain the texture contract through uniform uploads and resident snapshots.
 /// This is CPU metadata only. Character and terrain use their own flag words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MaterialMode {
-    Standard(AlphaMode),
+    Graph(AlphaMode),
+    Terrain,
+    Character,
     LeafCluster,
 }
 
 impl MaterialMode {
     pub(crate) const fn alpha(self) -> AlphaMode {
         match self {
-            Self::Standard(alpha) => alpha,
+            Self::Graph(alpha) => alpha,
+            Self::Terrain | Self::Character => AlphaMode::Opaque,
             Self::LeafCluster => AlphaMode::Mask,
         }
     }
@@ -104,11 +104,13 @@ impl MaterialTexture {
         Ok(())
     }
 
-    /// The same authored map must work on both standard and generated paths.
-    fn check_binding(&self, binding: &sashiko_material::MapBinding) -> Result<(), GraphError> {
+    /// Validate the actual image against the typed input port.
+    fn check_format(
+        format: crate::core::ImageFormat,
+        binding: &sashiko_material::MapBinding,
+    ) -> Result<(), GraphError> {
         use sashiko_material::SampleKind;
         use sashiko_renderer_core::ImageFormat::*;
-        let format = self.snapshot().desc().format;
         if format == Bc5RgUnorm && (binding.needs_normal_z || binding.kind != SampleKind::Normal) {
             return Err(GraphError::invalid_input(
                 "BC5 requires a two-channel normal map",
@@ -149,43 +151,58 @@ impl From<ImportImage> for MaterialTexture {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct PbrParams {
-    pub factors: MaterialFactors,
-    pub textures: MaterialTextures<Option<MaterialTexture>>,
-    pub samplers: MaterialSamplers,
+/// Masked, two-sided leaf cards with an outward canopy normal. RGBA detail
+/// stores tangent XY, occlusion and back-light transmission.
+pub struct LeafCluster {
+    pub color: MaterialTexture,
+    pub detail: MaterialTexture,
+    pub cutoff: f32,
+    pub tint: [f32; 4],
+    pub fill_nits: [f32; 3],
 }
 
-impl PbrParams {
-    /// Alpha-tested leaf clusters. UVs and tangents must match both atlases.
-    /// Detail is linear RGBA (normal X/Y, occlusion, transmission).
-    pub fn leaf_cluster(base: MaterialTexture, detail: MaterialTexture, cutoff: f32) -> Self {
-        let mut params = Self {
-            factors: MaterialFactors {
-                alpha_mode: AlphaMode::Mask,
-                double_sided: true,
-                leaf_cluster: true,
-                normal_encoding: NormalEncoding::Xy,
-                roughness: 0.84,
-                alpha_cutoff: cutoff,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        params.textures.base_color = Some(base);
-        params.textures.normal = Some(detail);
-        params
+impl LeafCluster {
+    pub fn new(color: MaterialTexture, detail: MaterialTexture, cutoff: f32) -> Self {
+        Self {
+            color,
+            detail,
+            cutoff,
+            tint: [1.; 4],
+            fill_nits: [0.; 3],
+        }
     }
 
-    /// Start with the standard dielectric and override its linear base color.
-    pub fn color(base_color: [f32; 4]) -> Self {
-        Self {
-            factors: MaterialFactors {
-                base_color,
+    pub fn material(self) -> Result<PbrMaterial, GraphError> {
+        if !self.detail.is_leaf_detail()
+            || !self.cutoff.is_finite()
+            || self.cutoff < 0.
+            || self.tint.iter().any(|v| !(0.0..=1.0).contains(v))
+            || self.fill_nits.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
+            return Err(GraphError::invalid_input(
+                "invalid leaf atlas, cutoff, tint or fill",
+            ));
+        }
+        let mut bytes = [0; MATERIAL_BYTES];
+        let words = self
+            .tint
+            .into_iter()
+            .chain(self.fill_nits)
+            .chain([1., 0., 0.84, 1., self.cutoff])
+            .map(f32::to_bits)
+            .chain([1, 1, 1, 0]);
+        for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *out = word.to_le_bytes();
+        }
+        PbrMaterial::special(
+            bytes,
+            MaterialMode::LeafCluster,
+            MaterialTextures {
+                base_color: Some(self.color),
+                normal: Some(self.detail),
                 ..Default::default()
             },
-            ..Default::default()
-        }
+        )
     }
 }
 
@@ -215,21 +232,23 @@ impl MaterialHandle {
 
 #[derive(Clone, Debug)]
 pub struct PbrMaterial {
-    pub(crate) character: bool,
     source: PbrSource,
-    textures: MaterialTextures<Option<MaterialTexture>>,
-    samplers: MaterialSamplers,
     mode: MaterialMode,
 }
+#[derive(Clone, Debug)]
+struct SpecialSurface {
+    textures: MaterialTextures<Option<MaterialTexture>>,
+    arguments: compiled::Arguments,
+}
+
 #[derive(Clone, Debug)]
 enum PbrSource {
     PendingGraph {
         template: graph::MaterialTemplate,
         resident_bytes: Option<usize>,
     },
-    Inline([u8; MATERIAL_BYTES]),
+    Special(Box<SpecialSurface>),
     Compiled(Box<compiled::Compiled>),
-    Imported(ResidentArguments),
 }
 
 #[derive(Clone, Debug)]
@@ -243,7 +262,10 @@ impl PbrMaterial {
     /// immutable blocks participate in the asset upload transaction.
     fn upload_bytes(&self) -> Option<&[u8]> {
         match &self.source {
-            PbrSource::Inline(bytes) => Some(bytes),
+            PbrSource::Special(s) => match &s.arguments {
+                compiled::Arguments::Inline(bytes) => Some(bytes),
+                _ => None,
+            },
             PbrSource::Compiled(c) => c.upload_bytes(),
             _ => None,
         }
@@ -255,7 +277,10 @@ impl PbrMaterial {
 
     fn resident_arguments(&self) -> Option<&ResidentArguments> {
         match &self.source {
-            PbrSource::Imported(resident) => Some(resident),
+            PbrSource::Special(s) => match &s.arguments {
+                compiled::Arguments::Resident(resident) => Some(resident),
+                _ => None,
+            },
             PbrSource::Compiled(c) => match &c.arguments {
                 compiled::Arguments::Resident(resident) => Some(resident),
                 compiled::Arguments::Inline(_) => None,
@@ -273,118 +298,53 @@ impl PbrMaterial {
                 && c.instance.template().coverage().maps != 0)
                 .then(|| c.maps[0].0.snapshot());
         }
-        self.textures
-            .base_color
-            .as_ref()
-            .filter(|_| self.mode.alpha() == AlphaMode::Mask)
-            .map(MaterialTexture::snapshot)
+        if let PbrSource::Special(s) = &self.source
+            && self.mode == MaterialMode::LeafCluster
+        {
+            return s
+                .textures
+                .base_color
+                .as_ref()
+                .map(MaterialTexture::snapshot);
+        }
+        None
+    }
+    pub(crate) fn is_character(&self) -> bool {
+        self.mode == MaterialMode::Character
     }
 
-    fn new(mut params: PbrParams) -> Result<Self, GraphError> {
-        // A BC5 atlas carries just XY. Match the glTF cooker's default
-        // reconstruction while preserving explicit DirectX orientation.
-        if params.factors.normal_encoding == NormalEncoding::Xyz
-            && params
-                .textures
-                .normal
-                .as_ref()
-                .is_some_and(MaterialTexture::is_virtual_bc5)
-        {
-            params.factors.normal_encoding = NormalEncoding::Xy;
-        }
-        let mut encoded = params.factors.encode()?;
-        // The upper nibble of flags.w's low byte records absent standard
-        // maps. A zero nibble (also used by user-provided uniforms) samples
-        // every binding. These flags are independent of virtual texture tags.
-        let maps = &params.textures;
-        encoded[60] |= (u8::from(maps.base_color.is_none()) << 4)
-            | (u8::from(maps.normal.is_none()) << 5)
-            | (u8::from(maps.orm.is_none()) << 6)
-            | (u8::from(maps.emissive.is_none()) << 7);
-        Self::from_source(
-            PbrSource::Inline(encoded),
-            params.factors.mode(),
-            params.textures,
-            params.samplers,
-        )
-    }
-    fn from_source(
-        mut source: PbrSource,
+    fn special(
+        bytes: [u8; MATERIAL_BYTES],
         mode: MaterialMode,
         textures: MaterialTextures<Option<MaterialTexture>>,
-        samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
-        if mode == MaterialMode::LeafCluster
-            && (textures.base_color.is_none()
-                || textures.normal.as_ref().is_none_or(|t| !t.is_leaf_detail())
-                || textures.orm.is_some()
-                || textures.emissive.is_some())
-        {
-            return Err(GraphError::invalid_input(
-                "leaf clusters require only color and linear RGBA detail atlases",
-            ));
-        }
-        for (slot, texture) in [
+        for texture in [
             &textures.base_color,
             &textures.normal,
             &textures.orm,
             &textures.emissive,
         ]
         .into_iter()
-        .enumerate()
+        .flatten()
         {
-            let Some(texture) = texture else { continue };
             texture.validate()?;
-            if let TextureImage::Atlas(_, tag) = &texture.image {
-                let PbrSource::Inline(bytes) = &mut source else {
-                    return Err(GraphError::invalid_input(
-                        "virtual images require PbrParams",
-                    ));
-                };
-                // Low byte retains the normal encoding. The other bits hold
-                // four independent atlas formats and wrap modes.
-                let mut flags = u32::from_le_bytes(bytes[56..60].try_into().unwrap());
-                flags |= u32::from(*tag) << (8 + 5 * slot);
-                bytes[56..60].copy_from_slice(&flags.to_le_bytes());
+            if matches!(texture.image, TextureImage::Atlas(..)) {
+                return Err(GraphError::invalid_input(
+                    "typed surface requires ordinary textures",
+                ));
             }
         }
         Ok(Self {
-            character: false,
-            source,
+            source: PbrSource::Special(Box::new(SpecialSurface {
+                textures,
+                arguments: compiled::Arguments::Inline(bytes.to_vec()),
+            })),
             mode,
-            textures,
-            samplers,
         })
     }
-    /// Keep a snapshot of an accepted resident uniform and its four texture maps.
-    /// The asset owner retains their runtime registrations while building future frames.
-    /// For leaf clusters the normal binding carries detail, and ORM and emission are unused.
-    pub fn resident(
-        uniform: &ResidentMaterialUniform,
-        textures: MaterialTextures<impl Into<MaterialTexture>>,
-        samplers: MaterialSamplers,
-    ) -> Result<Self, GraphError> {
-        Self::from_source(
-            PbrSource::Imported(ResidentArguments {
-                buffer: Arc::new(uniform.snapshot()?.clone()),
-                uploaded_by: None,
-            }),
-            uniform.mode,
-            MaterialTextures {
-                base_color: Some(textures.base_color.into()),
-                normal: Some(textures.normal.into()),
-                orm: (uniform.mode != MaterialMode::LeafCluster).then(|| textures.orm.into()),
-                emissive: (uniform.mode != MaterialMode::LeafCluster)
-                    .then(|| textures.emissive.into()),
-            },
-            samplers,
-        )
-    }
-    /// Import this revision in a graph. Omitted maps have neutral values.
-    /// Supply DefaultViews::material_textures for their unused descriptors.
-    /// For graph-local images use MaterialUniform::upload and GraphMaterial::sampled.
-    /// When using a prepared PBR recipe, use `PbrShaderAssets::resolve_material`
-    /// to share its transient argument buffer class across graph layouts.
+
+    /// Resolve this instance in the current frame. Only the typed leaf and
+    /// character resources need default views for unused descriptor slots.
     pub fn resolve(
         &self,
         graph: &mut Graph,
@@ -401,29 +361,27 @@ impl PbrMaterial {
         defaults: Option<MaterialTextures>,
         argument_capacity: usize,
     ) -> Result<GraphMaterial, GraphError> {
-        let uniform = match &self.source {
+        let special = match &self.source {
             PbrSource::PendingGraph { .. } => {
                 return Err(GraphError::invalid_input(
                     "material images have not been uploaded",
                 ));
             }
             PbrSource::Compiled(c) => return c.resolve(graph, name, self.mode, argument_capacity),
-            PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
-            PbrSource::Imported(args) => {
-                MaterialUniform::import_snapshot(graph, name, &args.buffer, self.mode)?
-            }
+            PbrSource::Special(s) => s,
         };
+        let uniform = special.arguments.resolve(graph, name, self.mode, 0)?;
         let mut import =
             |image: &Option<MaterialTexture>| image.as_ref().map(|map| map.view(graph)).transpose();
         let textures = MaterialTextures {
-            base_color: import(&self.textures.base_color)?,
-            normal: import(&self.textures.normal)?,
-            orm: import(&self.textures.orm)?,
-            emissive: import(&self.textures.emissive)?,
+            base_color: import(&special.textures.base_color)?,
+            normal: import(&special.textures.normal)?,
+            orm: import(&special.textures.orm)?,
+            emissive: import(&special.textures.emissive)?,
         }
         .resolve(defaults)
         .ok_or_else(|| GraphError::invalid_input("missing material texture defaults"))?;
-        Ok(GraphMaterial::sampled(uniform, textures, self.samplers))
+        Ok(GraphMaterial::special(uniform, textures))
     }
 }
 pub(crate) fn texture_view(
@@ -463,10 +421,7 @@ impl MaterialInstance {
                     }
                     return;
                 }
-                let maps = material.samplers;
-                for sampler in [maps.base_color, maps.normal, maps.orm, maps.emissive] {
-                    visit(sampler);
-                }
+                visit(SamplerDescriptor::LinearRepeat);
             }
             Self::Custom(material) => {
                 for parameter in material.definition().parameters() {
@@ -541,50 +496,29 @@ impl Materials {
         rev.id = rev.id.checked_add(1).expect("material revisions exhausted");
         rev.lod_caster = None;
     }
-    pub fn create_pbr(&mut self, params: PbrParams) -> Result<MaterialHandle, GraphError> {
-        Ok(self.insert(Arc::new(MaterialInstance::Pbr(PbrMaterial::new(params)?))))
+    /// Compile the typed CPU description at an asset boundary and bind the
+    /// images it names. GPU programs must already have been cooked.
+    pub fn create_pbr(
+        &mut self,
+        graph: impl Into<graph::MaterialGraph>,
+        images: &[(&str, MaterialTexture)],
+    ) -> Result<MaterialHandle, GraphError> {
+        let p = PbrMaterial::bind(graph, images)?;
+        Ok(self.insert_pbr(p))
     }
-    /// Rebind conventional mip chains without invalidating a prepared uniform.
-    /// A live snapshot pins this revision. Retry after its last consumer or
-    /// create a separate material at an asset change boundary.
-    pub fn rebind_mips(
+    pub fn update_pbr(
         &mut self,
         handle: MaterialHandle,
-        replacements: MaterialTextures<Option<MaterialTexture>>,
+        graph: impl Into<graph::MaterialGraph>,
+        images: &[(&str, MaterialTexture)],
     ) -> Result<(), GraphError> {
-        let entry = self.entries.get_mut(&handle).ok_or_else(invalid_handle)?;
-        let MaterialInstance::Pbr(material) = Arc::get_mut(entry)
-            .ok_or_else(|| GraphError::invalid_input("material revision is still shared"))?
-        else {
-            return Err(GraphError::invalid_input("expected PBR material"));
-        };
-        let maps = &mut material.textures;
-        let updates = [
-            (&mut maps.base_color, replacements.base_color),
-            (&mut maps.normal, replacements.normal),
-            (&mut maps.orm, replacements.orm),
-            (&mut maps.emissive, replacements.emissive),
-        ];
-        for (old, new) in &updates {
-            let Some(new) = new else { continue };
-            let Some(old) = old.as_ref() else {
-                return Err(GraphError::invalid_input("missing mip chain"));
-            };
-            old.check_replacement(new)?;
-        }
-        for (old, new) in updates {
-            if new.is_some() {
-                *old = new;
-            }
-        }
-        self.bump_revision(handle);
-        Ok(())
+        self.replace_pbr(handle, PbrMaterial::bind(graph, images)?)
     }
 
-    pub fn create_resident_pbr(&mut self, pbr: PbrMaterial) -> MaterialHandle {
+    pub fn insert_pbr(&mut self, pbr: PbrMaterial) -> MaterialHandle {
         self.insert(Arc::new(MaterialInstance::Pbr(pbr)))
     }
-    pub fn update_resident_pbr(
+    pub fn replace_pbr(
         &mut self,
         handle: MaterialHandle,
         pbr: PbrMaterial,
@@ -641,13 +575,6 @@ impl Materials {
             .remove(&handle)
             .map(|_| ())
             .ok_or_else(invalid_handle)
-    }
-    pub fn update_pbr(
-        &mut self,
-        handle: MaterialHandle,
-        params: PbrParams,
-    ) -> Result<(), GraphError> {
-        self.update_resident_pbr(handle, PbrMaterial::new(params)?)
     }
     pub fn update_unlit(
         &mut self,

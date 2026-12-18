@@ -10,7 +10,7 @@ mod validation;
 use sashiko_renderer::{
     PipelineResult, Renderer,
     core::runtime::RuntimeConfig,
-    material::{AlphaMode, Materials, PbrParams},
+    material::{AlphaMode, Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::output::SdrOutput,
     pbr::{PbrVertex, Projection, Sun, ViewInput},
@@ -55,11 +55,16 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
         retired_mesh_versions: 0,
     })?;
     let mut mats = Materials::default();
-    let mut p = PbrParams::color([0., 0., 0., 0.5]);
-    p.factors.alpha_mode = AlphaMode::Blend;
-    p.factors.double_sided = true;
-    p.factors.emissive_nits = [1., 0., 0.];
-    let red = mats.create_pbr(p)?;
+    let p = graph::Material::dielectric()
+        .base_color([0., 0., 0.])
+        .emission_nits([1., 0., 0.])
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            mode: AlphaMode::Blend,
+            opacity: graph::Scalar::from(0.5),
+            ..Default::default()
+        });
+    let red = mats.create_pbr(p, &[])?;
     let mut glass = |z| -> PipelineResult<_> {
         let vertices = [[-1., -1., z], [1., -1., z], [1., 1., z], [-1., 1., z]]
             .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());

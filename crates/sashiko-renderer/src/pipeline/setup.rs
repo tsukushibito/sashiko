@@ -444,7 +444,7 @@ impl RendererSetup {
             let instance = assets.materials.get(object.material)?;
             if let MaterialInstance::Pbr(material) = instance {
                 pbr_objects += 1;
-                if material.character {
+                if material.is_character() {
                     if virtual_sun || object.placement().is_some() {
                         return Err("character materials require dynamic lighting and cascaded or disabled sun shadows".into());
                     }

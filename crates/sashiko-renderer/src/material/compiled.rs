@@ -182,7 +182,7 @@ impl From<&MaterialTemplate> for RasterMaterialKey {
 pub(crate) struct Resolved {
     pub key: RasterMaterialKey,
     pub maps: SampledImages,
-    coverage_maps: usize,
+    pub(super) coverage_maps: usize,
 }
 impl Resolved {
     pub fn map_count(self, coverage_only: bool) -> usize {
@@ -231,6 +231,109 @@ pub fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
     }
 }
 
+fn encode_lanes(bytes: &mut [u8], instance: &ir::MaterialInstance, range: std::ops::Range<usize>) {
+    let lanes = bytes[16..].as_chunks_mut::<4>().0;
+    for (value, dst) in instance.values()[range.clone()]
+        .iter()
+        .zip(&mut lanes[range])
+    {
+        dst.copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn encode(instance: &ir::MaterialInstance, layout: ArgumentLayout, tags: [u32; 4]) -> Vec<u8> {
+    let mut bytes = vec![0; layout.bytes];
+    bytes[..16].copy_from_slice(tags.map(u32::to_le_bytes).as_flattened());
+    encode_lanes(&mut bytes, instance, 0..instance.values().len());
+    bytes
+}
+
+/// Prepared values for passes that provide their own graph-local image views.
+/// Uses the same template, map order, samplers and argument ABI as a scene instance.
+#[derive(Debug, Clone)]
+pub struct MaterialArguments {
+    template: MaterialTemplate,
+    bytes: Vec<u8>,
+}
+
+impl MaterialArguments {
+    pub fn new(instance: &ir::MaterialInstance) -> Result<Self, GraphError> {
+        let t = instance.template();
+        let layout = ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
+        Ok(Self {
+            template: t.clone(),
+            bytes: encode(instance, layout, [0; 4]),
+        })
+    }
+    pub fn template(&self) -> &MaterialTemplate {
+        &self.template
+    }
+    pub fn desc(&self) -> crate::core::graph::BufferDesc {
+        crate::core::graph::BufferDesc {
+            size: self.bytes.len() as u64,
+        }
+    }
+    pub fn upload(&self, graph: &mut Graph, name: &str) -> Result<MaterialUniform, GraphError> {
+        MaterialUniform::append_arguments(
+            graph,
+            name,
+            &self.bytes,
+            self.bytes.len(),
+            MaterialMode::Graph(self.template.coverage().mode),
+        )
+    }
+    pub fn resolve(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        views: &[crate::core::graph::ImageView],
+    ) -> Result<GraphMaterial, GraphError> {
+        let t = &self.template;
+        if views.len() != t.maps().len() {
+            return Err(GraphError::invalid_input(
+                "material view count differs from template",
+            ));
+        }
+        let maps = if let Some(first) = views.first() {
+            let mut pairs = [(*first, SamplerDescriptor::LinearRepeat); MAX_MATERIAL_MAPS];
+            for ((out, view), binding) in pairs.iter_mut().zip(views).zip(t.maps()) {
+                MaterialTexture::check_format(graph.image_desc(view.image())?.format, binding)?;
+                *out = (*view, graph_sampler(binding.texture.sampler));
+            }
+            graph.sampled_images(&pairs[..views.len()])?
+        } else {
+            graph.sampled_images(&[])?
+        };
+        Ok(GraphMaterial::from_graph(
+            self.upload(graph, name)?,
+            Resolved {
+                key: t.into(),
+                maps,
+                coverage_maps: t.coverage().maps,
+            },
+        ))
+    }
+}
+
+impl Arguments {
+    pub(super) fn resolve(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        mode: MaterialMode,
+        capacity: usize,
+    ) -> Result<MaterialUniform, GraphError> {
+        match self {
+            Self::Resident(args) => {
+                MaterialUniform::import_snapshot(graph, name, &args.buffer, mode)
+            }
+            Self::Inline(bytes) => {
+                MaterialUniform::append_arguments(graph, name, bytes, capacity, mode)
+            }
+        }
+    }
+}
+
 impl Compiled {
     pub(super) fn upload_bytes(&self) -> Option<&[u8]> {
         match &self.arguments {
@@ -245,13 +348,7 @@ impl Compiled {
         let Arguments::Inline(bytes) = &mut self.arguments else {
             unreachable!("only immutable templates can have resident arguments")
         };
-        let lanes = bytes[16..].as_chunks_mut::<4>().0;
-        for (value, dst) in self.instance.values()[range.clone()]
-            .iter()
-            .zip(&mut lanes[range])
-        {
-            dst.copy_from_slice(&value.to_le_bytes());
-        }
+        encode_lanes(bytes, &self.instance, range);
     }
     pub(super) fn resolve(
         &self,
@@ -260,14 +357,7 @@ impl Compiled {
         mode: MaterialMode,
         capacity: usize,
     ) -> Result<GraphMaterial, GraphError> {
-        let factors = match &self.arguments {
-            Arguments::Resident(args) => {
-                MaterialUniform::import_snapshot(graph, name, &args.buffer, mode)?
-            }
-            Arguments::Inline(bytes) => {
-                MaterialUniform::append_arguments(graph, name, bytes, capacity, mode)?
-            }
-        };
+        let factors = self.arguments.resolve(graph, name, mode, capacity)?;
         let maps = if let Some(((first, sampler), rest)) = self.maps.split_first() {
             let mut views = [(first.view(graph)?, *sampler); MAX_MATERIAL_MAPS];
             for (dst, (image, sampler)) in views[1..].iter_mut().zip(rest) {
@@ -315,10 +405,7 @@ impl PbrMaterial {
                 template: template.clone(),
                 resident_bytes: Self::resident_layout(template)?.map(|d| d.size as usize),
             },
-            mode: MaterialMode::Standard(template.coverage().mode),
-            character: false,
-            textures: Default::default(),
-            samplers: Default::default(),
+            mode: MaterialMode::Graph(template.coverage().mode),
         })
     }
     /// Instantiate the default values with the ordered map table from the cook.
@@ -351,6 +438,45 @@ impl PbrMaterial {
             _ => 0,
         }
     }
+    /// Bind a procedural graph by image name. Only the template and values
+    /// are lowered here. Shader code is never generated by the renderer.
+    pub fn bind(
+        graph: impl Into<ir::MaterialGraph>,
+        images: &[(&str, MaterialTexture)],
+    ) -> Result<Self, GraphError> {
+        let t = graph
+            .into()
+            .compile()
+            .map_err(|e| GraphError::invalid_input(e.0))?;
+        Self::bind_template(&t, images)
+    }
+
+    fn bind_template(
+        t: &MaterialTemplate,
+        images: &[(&str, MaterialTexture)],
+    ) -> Result<Self, GraphError> {
+        for (i, (name, _)) in images.iter().enumerate() {
+            if !t.maps().iter().any(|b| b.texture.image == *name)
+                || images[..i].iter().any(|(n, _)| n == name)
+            {
+                return Err(GraphError::invalid_input(format!(
+                    "unknown or duplicate material image {name}"
+                )));
+            }
+        }
+        Self::from_graph(t.instantiate(), |binding| {
+            images
+                .iter()
+                .find(|(name, _)| *name == binding.texture.image)
+                .map(|(_, image)| image.clone())
+                .ok_or_else(|| {
+                    GraphError::invalid_input(format!(
+                        "missing material image {}",
+                        binding.texture.image
+                    ))
+                })
+        })
+    }
     /// Resolve each unique sampled resource exactly once at an asset boundary.
     /// Keep registrations alive until their last submitted consumer retires.
     pub fn from_graph(
@@ -359,32 +485,27 @@ impl PbrMaterial {
     ) -> Result<Self, GraphError> {
         let template = instance.template();
         let layout = ArgumentLayout::for_template(template, MaterialProjection::Surface)?;
-        let mode = MaterialMode::Standard(template.coverage().mode);
+        let mode = MaterialMode::Graph(template.coverage().mode);
         let mut tags = [0u32; 4];
         let mut maps = Vec::with_capacity(layout.maps);
         for (i, binding) in template.maps().iter().enumerate() {
             let image = resolve(binding)?;
             image.validate()?;
-            image.check_binding(binding)?;
+            MaterialTexture::check_format(image.snapshot().desc().format, binding)?;
             if let TextureImage::Atlas(_, tag) = &image.image {
                 tags[i / 6] |= u32::from(*tag) << (i % 6 * 5);
             }
             maps.push((image, graph_sampler(binding.texture.sampler)));
         }
-        let mut bytes = vec![0u8; layout.bytes];
-        bytes[..16].copy_from_slice(tags.map(u32::to_le_bytes).as_flattened());
-        let mut compiled = Compiled {
+        let bytes = encode(&instance, layout, tags);
+        let compiled = Compiled {
             instance,
             maps,
             arguments: Arguments::Inline(bytes),
             coverage_revision: 0,
         };
-        compiled.encode(0..compiled.instance.values().len());
         Ok(Self {
-            character: false,
             source: PbrSource::Compiled(Box::new(compiled)),
-            textures: Default::default(),
-            samplers: Default::default(),
             mode,
         })
     }
@@ -398,6 +519,35 @@ impl PbrMaterial {
 }
 
 impl Materials {
+    /// Reserve a template before uploading the images named by a procedural material.
+    pub fn reserve_pbr(
+        &mut self,
+        graph: impl Into<ir::MaterialGraph>,
+    ) -> Result<MaterialHandle, GraphError> {
+        let t = graph
+            .into()
+            .compile()
+            .map_err(|e| GraphError::invalid_input(e.0))?;
+        Ok(self.insert_pbr(PbrMaterial::pending(&t)?))
+    }
+
+    /// Complete a pending material without rebuilding its graph or changing its handle.
+    pub fn bind_pbr(
+        &mut self,
+        handle: MaterialHandle,
+        images: &[(&str, MaterialTexture)],
+    ) -> Result<(), GraphError> {
+        let MaterialInstance::Pbr(PbrMaterial {
+            source: PbrSource::PendingGraph { template, .. },
+            ..
+        }) = self.get(handle)?
+        else {
+            return Err(GraphError::invalid_input("expected a pending material"));
+        };
+        let bound = PbrMaterial::bind_template(template, images)?;
+        self.replace_pbr(handle, bound)
+    }
+
     pub fn create_graph(
         &mut self,
         instance: ir::MaterialInstance,
@@ -426,7 +576,7 @@ impl Materials {
 
     /// Update the initialized mip range of one ordinary graph texture. The
     /// caller retains the previous registration while earlier frames retire.
-    pub fn rebind_graph_mips(
+    pub fn rebind_mips(
         &mut self,
         handle: MaterialHandle,
         slot: usize,
@@ -492,8 +642,7 @@ mod tests {
         let material = PbrMaterial::from_graph(t.instantiate(), |_| unreachable!()).unwrap();
         let frame = material.resolve(&mut graph, "solid", None).unwrap();
         assert!(frame.compiled().unwrap().maps.is_empty());
-        assert!(frame.standard_maps().is_err());
-        assert!(frame.with_samplers(Default::default()).is_err());
+        assert_eq!(frame.alpha_mode(), ir::AlphaMode::Opaque);
     }
 
     #[test]

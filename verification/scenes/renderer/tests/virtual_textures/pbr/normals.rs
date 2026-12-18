@@ -67,10 +67,16 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
     .into_iter()
     .enumerate()
     {
-        let mut params = PbrParams::color([1.; 4]);
-        params.factors.double_sided = true;
-        params.factors.normal_encoding = encoding;
-        params.textures.normal = Some(if i < 2 {
+        let params = ir::Material::dielectric()
+            .normal(ir::NormalMap {
+                encoding,
+                ..ir::texture("normal").into()
+            })
+            .with_coverage(ir::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
+        let map = if i < 2 {
             let texel = [128, if i == 0 { 64 } else { 191 }, 0, 255];
             let (frame, image) = rt.upload_texture(&mut pool, "normal", fixed, &texel)?;
             rt.wait_for_frame(frame, TIMEOUT)?.ok_or("normal timeout")?;
@@ -79,8 +85,11 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
             map
         } else {
             normal.clone()
-        });
-        objects.push(RenderObject::new(mesh, materials.create_pbr(params)?));
+        };
+        objects.push(RenderObject::new(
+            mesh,
+            materials.create_pbr(params, &[("normal", map)])?,
+        ));
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../crates/sashiko-renderer/standard-shaders");

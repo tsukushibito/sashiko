@@ -27,6 +27,7 @@ fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+#[derive(Clone)]
 struct Browser {
     conversion: PathBuf,
     slang: PathBuf,
@@ -60,6 +61,7 @@ impl Browser {
     }
 }
 
+#[derive(Clone)]
 struct Compiler {
     dxc: PathBuf,
     validator: PathBuf,
@@ -72,7 +74,7 @@ impl Compiler {
     fn new(
         catalog: &Catalog,
         sdk: Option<&Path>,
-        work: &Path,
+        directories: &[Scratch],
         browser: Option<&Path>,
     ) -> Result<Self, Error> {
         let cooker = super::super::shader_cooker()?;
@@ -127,10 +129,12 @@ impl Compiler {
                     return Err(format!("ambiguous include {name}").into());
                 }
                 Some(_) => continue,
-                None => fs::write(
-                    work.join(filename),
-                    text(&root.join(name), &review.sources[name])?,
-                )?,
+                None => {
+                    let source = text(&root.join(name), &review.sources[name])?;
+                    for work in directories {
+                        fs::write(work.0.join(filename), source.as_bytes())?;
+                    }
+                }
             }
         }
         Ok(Self {
@@ -242,25 +246,59 @@ pub(super) fn compile(
     naga: Option<&Path>,
 ) -> Result<(), Error> {
     let backend = format.asset_directory();
-    let scratch = Scratch::new(output)?;
+    // Match the standard cook's upper bound. Each worker owns the generated
+    // include and compiler outputs. Validate the toolchain and sources once.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(6)
+        .min(jobs.len());
+    let directories = (0..workers)
+        .map(|_| Scratch::new(output))
+        .collect::<Result<Vec<_>, _>>()?;
     let browser = (format == ShaderFormat::Wgsl).then(|| naga.unwrap_or_else(|| Path::new("naga")));
     let native = if browser.is_some() {
         ShaderFormat::SpirV
     } else {
         format
     };
-    let mut compiler = Compiler::new(catalog, sdk, &scratch.0, browser)?;
+    let compiler = Compiler::new(catalog, sdk, &directories, browser)?;
+    let queue = std::sync::Mutex::new(jobs.into_iter());
+    let stages = std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for work in &directories {
+            let mut compiler = compiler.clone();
+            let queue = &queue;
+            handles.push(scope.spawn(move || {
+                let mut stages = Vec::new();
+                loop {
+                    let next = queue
+                        .lock()
+                        .map_err(|_| "material cook queue poisoned".to_owned())?
+                        .next();
+                    let Some((name, job)) = next else { break };
+                    let bytes = compiler
+                        .run(catalog, &job, native, &work.0)
+                        .map_err(|e| format!("{name}: {e}"))?;
+                    stages.push((name, bytes));
+                }
+                Ok::<_, String>(stages)
+            }));
+        }
+        let mut stages = BTreeMap::new();
+        for handle in handles {
+            stages.extend(
+                handle
+                    .join()
+                    .map_err(|_| "material compiler worker panicked")??,
+            );
+        }
+        Ok::<_, Error>(stages)
+    })?;
+    // A stable order makes the review independent of worker count and scheduling.
     let mut approvals = String::from("SASHIKO_MATERIAL_SHADERS_1\n");
-    let mut stages = Vec::new();
-    for (name, job) in jobs {
-        let bytes = compiler
-            .run(catalog, &job, native, &scratch.0)
-            .map_err(|e| format!("{name}: {e}"))?;
-        writeln!(approvals, "{backend} {name} {}", digest(&bytes))?;
-        stages.push((name, bytes));
-    }
     let destination = output.join(backend);
     for (name, bytes) in &stages {
+        writeln!(approvals, "{backend} {name} {}", digest(bytes))?;
         let file = destination.join(format!("{name}.{}", format.extension()));
         fs::create_dir_all(file.parent().unwrap())?;
         fs::write(file, bytes)?;

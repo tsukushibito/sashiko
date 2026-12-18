@@ -6,7 +6,7 @@ use crate::studio::Preview;
 use sashiko::forest::{
     Canopy, Cards, Detail, History, Instance, Model, Prototype, View, ViewLayout,
 };
-use sashiko_renderer::material::{MaterialHandle, PbrParams};
+use sashiko_renderer::material::{MaterialHandle, PbrMaterial};
 use sashiko_vegetation::Vec3;
 use sashiko_vegetation::{cooked, tree::TRIANGLE_BUDGETS};
 use std::sync::Arc;
@@ -24,15 +24,14 @@ pub(super) struct Plant {
     levels: [[Option<RenderObject>; 2]; TRIANGLE_BUDGETS.len()],
 }
 
-fn parameters(images: &[ManagedImage]) -> [PbrParams; 2] {
-    let [mut wood, mut leaves] =
-        cooked::renderer::tree_materials(|map| images[map as usize].snapshot().clone().into());
+fn parameters(images: &[ManagedImage]) -> Result<[PbrMaterial; 2]> {
+    let texture = |map: cooked::TreeMap| images[map as usize].snapshot().clone().into();
     // No sky probe in the isolated preview. Add fill independently of
     // the directional transmission response.
-    wood.textures.emissive = wood.textures.base_color.clone();
-    wood.factors.emissive_nits = [0.18, 0.20, 0.24];
-    leaves.factors.emissive_nits = [0.46, 0.51, 0.44];
-    [wood, leaves]
+    let wood = cooked::renderer::bark_material(texture, [1.; 3], Some([0.18, 0.20, 0.24]))?;
+    let mut leaves = cooked::renderer::foliage_material(cooked::TreeMap::FOLIAGE.map(texture));
+    leaves.fill_nits = [0.46, 0.51, 0.44];
+    Ok([wood, leaves.material()?])
 }
 
 impl Plant {
@@ -80,15 +79,12 @@ impl Plant {
             Ok(texture)
         };
         if let Preview::Imported(tree) = preview.as_ref() {
-            let model = self.cards.as_ref().unwrap().register_with(
+            let model = self.cards.as_ref().unwrap().register_with_fill(
                 tree,
                 meshes,
+                materials,
                 &mut texture,
-                |mut p| {
-                    p.textures.emissive = p.textures.base_color.clone();
-                    p.factors.emissive_nits = [0.36, 0.40, 0.37];
-                    Ok(materials.create_pbr(p)?)
-                },
+                Some([0.36, 0.40, 0.37]),
             )?;
             self.tree = Some((model, bounds(&tree.canopy)));
             self.loaded = Some(preview.clone());
@@ -97,13 +93,13 @@ impl Plant {
         let distant = if let Preview::Tree(t) = preview.as_ref() {
             let c = &t.canopy;
             let [color, normal] = Canopy::descriptions();
-            let mut params =
-                Canopy::material([texture(color, &c.color)?, texture(normal, &c.normal_depth)?]);
-            params.textures.emissive = params.textures.base_color.clone();
-            params.factors.emissive_nits = [0.36, 0.40, 0.37];
+            let params = Canopy::material(
+                [texture(color, &c.color)?, texture(normal, &c.normal_depth)?],
+                Some([0.36, 0.40, 0.37]),
+            )?;
             Some((
                 meshes.create(c.relief.render_mesh()?)?,
-                materials.create_pbr(params)?,
+                materials.insert_pbr(params),
                 bounds(c),
             ))
         } else {
@@ -122,7 +118,7 @@ impl Plant {
                     for (map, layer) in TreeMap::ALL.into_iter().zip(t.maps.layers()) {
                         images.push(upload(renderer, map.description(), &layer.mips())?);
                     }
-                    parameters(&images).map(Some)
+                    parameters(&images)?.map(Some)
                 }
                 Preview::Herb(h) => {
                     for (map, bytes) in TreeMap::FOLIAGE
@@ -134,14 +130,14 @@ impl Plant {
                     let mut leaf = cooked::renderer::foliage_material(std::array::from_fn(|i| {
                         images[i].snapshot().clone().into()
                     }));
-                    leaf.factors.emissive_nits = [0.38, 0.43, 0.37];
-                    [None, Some(leaf)]
+                    leaf.fill_nits = [0.38, 0.43, 0.37];
+                    [None, Some(leaf.material()?)]
                 }
             };
             for (slot, param) in self.materials.iter_mut().zip(params) {
                 match (*slot, param) {
-                    (Some(h), Some(p)) => materials.update_pbr(h, p)?,
-                    (None, Some(p)) => *slot = Some(materials.create_pbr(p)?),
+                    (Some(h), Some(p)) => materials.replace_pbr(h, p)?,
+                    (None, Some(p)) => *slot = Some(materials.insert_pbr(p)),
                     (Some(h), None) => {
                         materials.remove(h)?;
                         *slot = None;

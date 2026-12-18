@@ -6,7 +6,7 @@ use sashiko_asset::{
 use sashiko_renderer::{
     PipelineResult,
     core::graph::ImageDesc,
-    material::{Materials, PbrParams},
+    material::{Materials, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{PbrVertex, Projection, Sun, SurfaceLightmapIndex, SurfacePageRecord, ViewInput},
@@ -196,14 +196,12 @@ fn compare(
 
     let (mut meshes, mesh, camera) = quad()?;
     let mut materials = Materials::default();
-    let mut params = PbrParams::color([1.; 4]);
-    params.factors.double_sided = true;
-    params.textures.base_color = Some(color.bind(
+    let base = color.bind(
         MaterialSlot::BaseColor,
         Some(&stream),
         1,
         |_| unreachable!(),
-    )?);
+    )?;
     let mut owners = Vec::new();
     let mut conventional = |mode: TextureChoice, slot, desc: ImageDesc, texel: &[u8], level| {
         mode.bind(slot, None, 1, |first| {
@@ -222,15 +220,26 @@ fn compare(
             Ok(token)
         })
     };
-    params.textures.normal = Some(conventional(
+    let normal = conventional(
         normal,
         MaterialSlot::Normal,
         detail,
         &[128, 128, 255, 255],
         1,
-    )?);
-    params.textures.orm = Some(conventional(orm, MaterialSlot::Orm, fixed, &[255; 4], 0)?);
-    let material = materials.create_pbr(params)?;
+    )?;
+    let orm = conventional(orm, MaterialSlot::Orm, fixed, &[255; 4], 0)?;
+    let packed = ir::texture("orm");
+    let mut surface = ir::Material::dielectric()
+        .base_color(ir::texture("base"))
+        .normal(ir::texture("normal"))
+        .roughness(packed.clone().channel(ir::Channel::G));
+    surface.ao = packed.channel(ir::Channel::R);
+    let params = surface.with_coverage(ir::Coverage {
+        double_sided: true,
+        ..Default::default()
+    });
+    let material =
+        materials.create_pbr(params, &[("base", base), ("normal", normal), ("orm", orm)])?;
     let objects = [RenderObject::new(mesh, material).with_lightmap(11)];
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../crates/sashiko-renderer/standard-shaders");

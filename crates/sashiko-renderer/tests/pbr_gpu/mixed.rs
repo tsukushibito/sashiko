@@ -1,8 +1,5 @@
 use sashiko_renderer::{
-    material::{
-        AlphaMode, MaterialDefinition, MaterialFactors, MaterialUniform, Materials, Parameter,
-        PbrParams, UnlitParams, Value,
-    },
+    material::{AlphaMode, MaterialDefinition, Materials, Parameter, UnlitParams, Value, graph},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     model::LodSelection,
     pbr,
@@ -103,18 +100,28 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         ],
     )?;
     let mut materials = Materials::default();
-    let brick = |alpha_mode, alpha| PbrParams {
-        factors: MaterialFactors {
-            base_color: [0., 0., 0., alpha],
-            emissive_nits: [1., 0., 0.],
-            double_sided: true,
-            alpha_mode,
-            ..Default::default()
-        },
-        ..Default::default()
+    let brick = |mode, alpha: f32| {
+        let (base, opacity) = if mode == AlphaMode::Mask {
+            let tex = graph::texture("paint");
+            (
+                tex.clone().color([0.; 3]),
+                tex.scaled(graph::Channel::A, alpha),
+            )
+        } else {
+            ([0.; 3].into(), alpha.into())
+        };
+        graph::Material::dielectric()
+            .base_color(base)
+            .emission_nits([1., 0., 0.])
+            .with_coverage(graph::Coverage {
+                mode,
+                opacity,
+                double_sided: true,
+                ..Default::default()
+            })
     };
-    let floor = materials.create_pbr(brick(AlphaMode::Opaque, 1.))?;
-    let glass = materials.create_pbr(brick(AlphaMode::Blend, 0.5))?;
+    let floor = materials.create_pbr(brick(AlphaMode::Opaque, 1.), &[])?;
+    let glass = materials.create_pbr(brick(AlphaMode::Blend, 0.5), &[])?;
     let unlit = materials.create_unlit(UnlitParams {
         color: [0., 0., 1., 1.],
     })?;
@@ -249,9 +256,11 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             .ok_or("texture upload timed out")?,
     );
     drop((pending, plan));
-    let mut masked = brick(AlphaMode::Mask, 1.);
-    masked.textures.base_color = Some(cyan.clone().into());
-    materials.update_pbr(floor, masked)?;
+    materials.update_pbr(
+        floor,
+        brick(AlphaMode::Mask, 1.),
+        &[("paint", cyan.clone().into())],
+    )?;
     let swatch = materials.create_custom(
         &textured,
         &[
@@ -259,16 +268,24 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             ("albedo", Value::Texture(cyan.clone())),
         ],
     )?;
-    let cluster = materials.create_pbr(PbrParams::leaf_cluster(
-        yellow.clone().into(),
-        leaf_detail.clone().into(),
-        0.33,
-    ))?;
-    let mut regular = PbrParams::color([1.; 4]);
-    regular.factors.double_sided = true;
-    regular.factors.alpha_mode = AlphaMode::Mask;
-    regular.textures.base_color = Some(yellow.clone().into());
-    let regular = materials.create_pbr(regular)?;
+    let cluster = materials.insert_pbr(
+        sashiko_renderer::material::LeafCluster::new(
+            yellow.clone().into(),
+            leaf_detail.clone().into(),
+            0.33,
+        )
+        .material()?,
+    );
+    let tex = graph::texture("paint");
+    let regular = graph::Material::dielectric()
+        .base_color(tex.clone().color([1.; 3]))
+        .with_coverage(graph::Coverage {
+            mode: AlphaMode::Mask,
+            opacity: tex.scaled(graph::Channel::A, 1.),
+            double_sided: true,
+            ..Default::default()
+        });
+    let regular = materials.create_pbr(regular, &[("paint", yellow.clone().into())])?;
     materials.prepare_samplers(
         &mut runtime,
         [floor, glass, unlit, green, blue, swatch, regular, cluster],
@@ -481,9 +498,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         if let Some(image) = modified {
             let updated = submission.export_image(image)?;
             assert_ne!(updated.revision(), cyan.revision());
-            let mut masked = brick(AlphaMode::Mask, 1.);
-            masked.textures.base_color = Some(updated.into());
-            materials.update_pbr(floor, masked)?;
+            materials.rebind_mips(floor, 0, updated.into())?;
         }
         drop(
             runtime
@@ -558,15 +573,13 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             (1., Some((0, 1)), false),
         ] {
             let mut mask = brick(AlphaMode::Mask, alpha);
-            mask.factors.alpha_cutoff = 0.33;
-            let tile = if let Some((x, y)) = cell {
-                mask.textures.base_color = Some(atlas.clone().into());
-                pbr::AtlasTile::new(2, x, y)?
+            mask.coverage.cutoff = 0.33;
+            let (image, tile) = if let Some((x, y)) = cell {
+                (atlas.clone(), pbr::AtlasTile::new(2, x, y)?)
             } else {
-                mask.textures.base_color = Some(yellow.clone().into());
-                pbr::AtlasTile::FULL
+                (yellow.clone(), pbr::AtlasTile::FULL)
             };
-            materials.update_pbr(floor, mask)?;
+            materials.update_pbr(floor, mask, &[("paint", image.into())])?;
             // Every sample below waits for its frame before editing again.
             // Reclaim superseded uniforms within the same material budget.
             materials.collect_gpu(&mut runtime)?;
@@ -764,9 +777,15 @@ fn residency(config: RuntimeConfig) -> Result<()> {
     let mut materials = Materials::default();
     let mut handles = Vec::new();
     for i in 0..100 {
-        handles.push(materials.create_pbr(PbrParams::color([i as f32 / 100., 0., 0., 1.]))?);
+        handles.push(materials.create_pbr(
+            graph::Material::dielectric().base_color([i as f32 / 100., 0., 0.]),
+            &[],
+        )?);
     }
-    let desc = MaterialUniform::DESC;
+    let desc = sashiko_renderer::material::PbrMaterial::resident_layout(
+        &graph::MaterialGraph::from(graph::Material::dielectric()).compile()?,
+    )?
+    .unwrap();
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     prep.reserve_buffer(desc, 101)?;
     let mut runtime = Runtime::new(
@@ -799,7 +818,11 @@ fn residency(config: RuntimeConfig) -> Result<()> {
         1,
     )?;
     let keep = materials.snapshot(handles[25])?;
-    materials.update_pbr(handles[25], PbrParams::color([0., 1., 0., 1.]))?;
+    materials.update_pbr(
+        handles[25],
+        graph::Material::dielectric().base_color([0., 1., 0.]),
+        &[],
+    )?;
     let id = materials
         .prepare_gpu(&mut runtime, &mut single)?
         .expect("changed factors upload");

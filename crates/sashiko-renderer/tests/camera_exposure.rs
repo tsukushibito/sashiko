@@ -11,7 +11,7 @@ use sashiko_renderer::{
     PipelineResult, Renderer,
     canvas::{Layer, Paint},
     core::{graph::RasterRect, runtime::RuntimeConfig},
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Projection, ViewInput},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
@@ -70,10 +70,14 @@ fn check_camera(
     validation::check_validation(reference.into_runtime()?)?;
     let mut objects = Vec::new();
     for y in [0.18, 1.44, 0.01125, 0., 128.] {
-        let mut p = PbrParams::color([0., 0., 0., 1.]);
-        p.factors.double_sided = true;
-        p.factors.emissive_nits = [y; 3];
-        objects.push(RenderObject::new(mesh, mats.create_pbr(p)?));
+        let p = graph::Material::dielectric()
+            .base_color([0., 0., 0.])
+            .emission_nits([y; 3])
+            .with_coverage(graph::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
+        objects.push(RenderObject::new(mesh, mats.create_pbr(p, &[])?));
     }
     // A bright triangle covers roughly two percent of the image at the edge.
     let edge_vertices = [[0.55, 0.55, 0.1], [0.55, 1., 0.1], [1., 0.55, 0.1]]
@@ -82,10 +86,14 @@ fn check_camera(
     objects.push(objects[0]);
     objects.push(RenderObject::new(edge, objects[4].material));
     for y in [262144.0, 0.25] {
-        let mut p = PbrParams::color([0., 0., 0., 1.]);
-        p.factors.double_sided = true;
-        p.factors.emissive_nits = [y; 3];
-        objects.push(RenderObject::new(mesh, mats.create_pbr(p)?));
+        let p = graph::Material::dielectric()
+            .base_color([0., 0., 0.])
+            .emission_nits([y; 3])
+            .with_coverage(graph::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
+        objects.push(RenderObject::new(mesh, mats.create_pbr(p, &[])?));
     }
     let mut config = StandardConfig::new(extent);
     config.display = Some(Default::default());
@@ -260,15 +268,19 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         let mut mats = Materials::default();
         let mut objects = Vec::new();
         for (id, lo, hi, y) in [(0, -4., 0., 0.), (1, 0., 4., 1.)] {
-            let mut params = PbrParams::color([0., 0., 0., 1.]);
-            params.factors.double_sided = true;
-            params.factors.emissive_nits = [y; 3];
+            let params = graph::Material::dielectric()
+                .base_color([0., 0., 0.])
+                .emission_nits([y; 3])
+                .with_coverage(graph::Coverage {
+                    double_sided: true,
+                    ..Default::default()
+                });
             let positions = [[lo, -2., 1.5], [lo, 2., 1.5], [hi, -2., 1.5], [hi, 2., 1.5]];
             let vertices = positions
                 .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
             let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
             objects.push(
-                RenderObject::new(mesh, mats.create_pbr(params)?).with_motion(
+                RenderObject::new(mesh, mats.create_pbr(params, &[])?).with_motion(
                     sashiko_renderer::scene::MotionId {
                         instance: id,
                         generation: 0,

@@ -73,16 +73,15 @@ impl Materials {
         for (dest, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(constants) {
             *dest = word.to_le_bytes();
         }
-        let material = PbrMaterial::from_source(
-            PbrSource::Inline(bytes),
-            MaterialMode::Standard(AlphaMode::Opaque),
+        let material = PbrMaterial::special(
+            bytes,
+            MaterialMode::Terrain,
             MaterialTextures {
                 base_color: Some(albedo.into()),
                 normal: Some(normal_roughness.into()),
                 orm: Some(page.into()),
                 emissive: Some(root.into()),
             },
-            MaterialSamplers::default(),
         )?;
         Ok(self.insert(Arc::new(MaterialInstance::Pbr(material))))
     }

@@ -1,7 +1,7 @@
 use sashiko_renderer::{
     material::{
-        AlphaMode, MaterialDefinition, MaterialInstance, Materials, Parameter, PbrParams,
-        UnlitParams, Value,
+        AlphaMode, MaterialDefinition, MaterialInstance, Materials, Parameter, UnlitParams, Value,
+        graph,
     },
     pbr,
     pipeline::{StandardConfig, StandardPipeline},
@@ -50,7 +50,9 @@ fn revisions_are_shared_until_edited_and_survive_removal() {
     assert!(materials.get(handle).is_err());
     assert!(matches!(&*first,MaterialInstance::Unlit(p) if p.color==[1.;4]));
     assert!(Materials::default().get(copy).is_err());
-    let pbr = materials.create_pbr(PbrParams::default()).unwrap();
+    let pbr = materials
+        .create_pbr(graph::Material::dielectric(), &[])
+        .unwrap();
     assert_eq!(materials.get(pbr).unwrap().alpha_mode(), AlphaMode::Opaque);
 }
 #[test]

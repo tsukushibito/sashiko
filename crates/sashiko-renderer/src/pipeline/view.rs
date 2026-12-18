@@ -208,7 +208,7 @@ impl StandardPipeline {
                     crate::pbr::PbrVertex::UV1_STRIDE,
                 );
             }
-            MaterialInstance::Pbr(_) => crate::passes::pbr::ForwardPass::Opaque.metadata(),
+            MaterialInstance::Pbr(_) => crate::passes::pbr::opaque_program(),
             MaterialInstance::Unlit(_) => self.unlit.clone(),
             MaterialInstance::Custom(material) => material.definition().forward().clone(),
         };

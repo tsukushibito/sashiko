@@ -14,7 +14,7 @@ use sashiko_renderer::{
         graph::ImageDesc,
         runtime::{ManagedImage, Runtime, RuntimeConfig},
     },
-    material::{Materials, PbrParams},
+    material::{Materials, graph as ir},
     mesh::{MeshCapacity, Meshes},
     passes::{
         output::{
@@ -162,11 +162,12 @@ impl Scene {
             cfg,
             |_| Ok(()),
         )?;
-        let mut floor = PbrParams::color([0.21, 0.26, 0.23, 1.]);
-        floor.factors.emissive_nits = [0.42, 0.46, 0.43];
+        let floor = ir::Material::dielectric()
+            .base_color([0.21, 0.26, 0.23])
+            .emission_nits([0.42, 0.46, 0.43]);
         let ground = RenderObject::new(
             meshes.create(geometry::floor()?)?,
-            materials.create_pbr(floor)?,
+            materials.create_pbr(floor, &[])?,
         );
         Ok((
             Self {
@@ -221,14 +222,8 @@ impl Scene {
         desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
         desc.extend(self.imported.iter().flatten().copied());
         desc.extend(images.repeat(2));
-        let s = PbrParams::default().samplers;
         if renderer
-            .replace_asset_reservations(
-                "vegetation",
-                &[],
-                &desc,
-                &[s.base_color, s.normal, s.orm, s.emissive],
-            )?
+            .replace_asset_reservations("vegetation", &[], &desc, &[Default::default()])?
             .is_pending()
         {
             return Err("unexpected pending reservation after preview retirement".into());
@@ -271,7 +266,7 @@ impl Scene {
                 for (mesh, material) in view.parts(p)? {
                     self.lines.push(RenderObject::new(
                         self.meshes.create(mesh)?,
-                        self.materials.create_pbr(material)?,
+                        self.materials.create_pbr(material, &[])?,
                     ));
                 }
             }

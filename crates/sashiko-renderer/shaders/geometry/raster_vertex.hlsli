@@ -33,7 +33,7 @@ ConstantBuffer<SurfacePlacement> surface_placement : register(b7, space0);
 float4 project_scene(float4x4 matrix_columns, float3 world) {
     // Nearby world-space geometry can cancel large MVP terms. Use the
     // same separate FP32 products and additions for clip and depth in
-    // both APIs, including the Forward and G-buffer paths.
+    // both APIs, including the Forward+ and visibility paths.
     precise float4 x = matrix_columns[0] * world.x;
     precise float4 y = matrix_columns[1] * world.y;
     precise float4 z = matrix_columns[2] * world.z;

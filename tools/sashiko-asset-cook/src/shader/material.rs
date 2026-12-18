@@ -162,13 +162,12 @@ fn templates(
     Ok(graph_templates.into_values().collect())
 }
 
-fn jobs(
+fn append(
     catalog: &Catalog,
     modules: &ShaderPlan,
-    files: &[&Path],
-    scenes: &[&Path],
-) -> Result<BTreeMap<String, Job>, Error> {
-    let mut jobs = BTreeMap::new();
+    templates: impl IntoIterator<Item = (String, sashiko_material::MaterialTemplate)>,
+    jobs: &mut BTreeMap<String, Job>,
+) -> Result<(), Error> {
     let entries: Vec<_> = modules
         .modules
         .keys()
@@ -177,10 +176,6 @@ fn jobs(
     let receivers = entries
         .iter()
         .any(|(_, e)| e.pass == MaterialPass::Receiver);
-    let templates = templates(files, scenes)?;
-    if templates.is_empty() {
-        return Ok(jobs);
-    }
     for (label, t) in templates {
         let transparent = t.coverage().mode == AlphaMode::Blend;
         let mut projections = [None, None];
@@ -231,31 +226,71 @@ fn jobs(
             }
         }
     }
-    if jobs.is_empty() {
-        return Err("profile contains no compatible material stages".into());
-    }
-    Ok(jobs)
+    Ok(())
 }
+
 fn catalog() -> Result<Catalog, Error> {
     let path = super::shader_cooker()?.with_file_name("standard-programs.json");
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
-pub(super) fn plan(modules: &ShaderPlan, files: &[&Path], scenes: &[&Path]) -> Result<(), Error> {
-    let jobs = jobs(&catalog()?, modules, files, scenes)?;
-    let names: BTreeMap<_, _> = jobs.iter().map(|(name, job)| (name, &job.source)).collect();
-    println!("{}", serde_json::to_string_pretty(&names)?);
-    Ok(())
+
+pub(super) struct Jobs {
+    catalog: Catalog,
+    stages: BTreeMap<String, Job>,
 }
-pub(super) fn cook(
-    modules: &ShaderPlan,
+
+pub(super) fn prepare(
+    format: ShaderFormat,
+    targets: Vec<super::Target>,
     files: &[&Path],
     scenes: &[&Path],
-    format: ShaderFormat,
-    output: &Path,
-    sdk: Option<&Path>,
-    naga: Option<&Path>,
-) -> Result<(), Error> {
+) -> Result<Jobs, Error> {
     let catalog = catalog()?;
-    let jobs = jobs(&catalog, modules, files, scenes)?;
-    compiler::compile(&catalog, jobs, format, output, sdk, naga)
+    let mut stages = BTreeMap::new();
+    if !files.is_empty() || !scenes.is_empty() {
+        let modules = super::plan(format, targets.iter().map(|t| &t.settings))?;
+        append(&catalog, &modules, templates(files, scenes)?, &mut stages)?;
+    } else if targets.iter().all(|t| t.materials.is_empty()) {
+        return Err("material cook requires --material, --scene or a target with materials".into());
+    }
+    for target in targets.into_iter().filter(|t| !t.materials.is_empty()) {
+        let modules = super::plan(format, [&target.settings])?;
+        for (name, graph) in target.materials {
+            let levels = graph
+                .plan_lods()
+                .and_then(|plan| plan.compile())
+                .map_err(|e| format!("material {name}: {e}"))?;
+            let entries = levels
+                .templates()
+                .enumerate()
+                .map(|(lod, t)| (format!("{name} LOD {lod}"), t.clone()));
+            append(&catalog, &modules, entries, &mut stages)?;
+        }
+    }
+    if stages.is_empty() {
+        return Err("profile contains no compatible material stages".into());
+    }
+    Ok(Jobs { catalog, stages })
+}
+
+impl Jobs {
+    pub(super) fn print(&self) -> Result<(), Error> {
+        let names: BTreeMap<_, _> = self
+            .stages
+            .iter()
+            .map(|(name, job)| (name, &job.source))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&names)?);
+        Ok(())
+    }
+
+    pub(super) fn cook(
+        self,
+        format: ShaderFormat,
+        output: &Path,
+        sdk: Option<&Path>,
+        naga: Option<&Path>,
+    ) -> Result<(), Error> {
+        compiler::compile(&self.catalog, self.stages, format, output, sdk, naga)
+    }
 }

@@ -5,26 +5,19 @@
 
 use sashiko_renderer_core::{
     capacity::Preparation,
-    graph::{Graph, GraphError, ImageHandle, SampleCount},
-    program::ManagedRasterProgram,
+    graph::{Graph, GraphError, ImageHandle},
 };
 
 use crate::{
-    passes::{
-        output::OutputImages,
-        pbr::{ForwardPass, ForwardPrograms, forward_plus::TileCulling},
-    },
+    passes::{output::OutputImages, pbr::forward_plus::TileCulling},
     pbr::{Bounds, Environment, PreparedView, SceneLimits, Sun, ViewInput},
-    techniques::{
-        FrameImages, PbrDrawInput, SceneImages,
-        scene::{DrawMode, PreparedScene},
-    },
+    techniques::{FrameImages, PbrDrawInput, SceneImages, scene::PreparedScene},
 };
 
 use super::PbrConfig;
 pub use super::raster::add_scene_passes;
 
-/// Prepared Forward programs, frame capacity and PBR scratch.
+/// Prepared Forward+ programs, frame capacity and PBR scratch.
 pub struct Prepared {
     pub(super) common: PreparedScene,
 }
@@ -42,58 +35,8 @@ pub(super) fn prepare_with_culling(
     culling: Option<TileCulling>,
 ) -> Result<Prepared, GraphError> {
     Ok(Prepared {
-        common: PreparedScene::new(
-            config,
-            limits,
-            ForwardPrograms::default(),
-            DrawMode::Indirect,
-            culling,
-        )?,
+        common: PreparedScene::new(config, limits, culling)?,
     })
-}
-
-/// Prepare raster-only 1× with custom programs for ordinary indexed draws.
-pub fn prepare_with_programs(
-    config: PbrConfig,
-    limits: SceneLimits,
-    programs: ForwardPrograms,
-) -> Result<Prepared, GraphError> {
-    if config.samples != SampleCount::X1 {
-        return Err(GraphError::invalid_input("custom PBR programs require 1×"));
-    }
-    for (actual, pass) in [
-        (&programs.opaque, ForwardPass::Opaque),
-        (&programs.blend, ForwardPass::Blend),
-        (&programs.shadow, ForwardPass::Shadow),
-    ] {
-        validate_program(actual, &pass.metadata())?;
-    }
-    Ok(Prepared {
-        common: PreparedScene::new(config, limits, programs, DrawMode::Direct, None)?,
-    })
-}
-
-fn validate_program(
-    actual: &ManagedRasterProgram,
-    expected: &ManagedRasterProgram,
-) -> Result<(), GraphError> {
-    let actual = actual.descriptor();
-    let expected = expected.descriptor();
-    if actual.vertex_stride != expected.vertex_stride
-        || actual.vertex_attributes != expected.vertex_attributes
-        || actual.parameters != expected.parameters
-        || actual.bindings != expected.bindings
-        || actual.binding_bytes != expected.binding_bytes
-        || actual.sampling_pairs != expected.sampling_pairs
-        || actual.color_outputs != expected.color_outputs
-        || actual.blend != expected.blend
-        || actual.depth != expected.depth
-    {
-        return Err(GraphError::invalid_input(
-            "Program ABI is incompatible with its PBR raster role",
-        ));
-    }
-    Ok(())
 }
 
 impl Prepared {

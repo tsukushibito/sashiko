@@ -14,7 +14,7 @@ use sashiko_renderer_core::program::{ManagedRasterProgram, SamplerDescriptor};
 use crate::{
     passes::{
         output::{Exposure, OutputImages, PreparedOutput},
-        pbr::{ForwardPrograms, forward_plus::TileCulling},
+        pbr::{RasterTemplates, forward_plus::TileCulling},
     },
     pbr::indirect_shadow::{IndirectShadowMode, ShadowStage},
 };
@@ -32,8 +32,8 @@ use crate::pipeline::occlusion::Geometry;
 
 pub(super) struct ScenePrograms {
     character: Option<ManagedRasterProgram>,
-    world: ForwardPrograms,
-    model: Option<ForwardPrograms>,
+    world: RasterTemplates,
+    model: Option<RasterTemplates>,
     surfaces: Surfaces,
 }
 
@@ -119,12 +119,6 @@ impl ScenePrograms {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DrawMode {
-    Direct,
-    Indirect,
-}
-
 struct PreparedLights {
     layout: crate::passes::pbr::forward_plus::LocalLightLayout,
     bytes: Vec<u8>,
@@ -141,7 +135,6 @@ pub(super) struct PreparedScene {
     output: Option<PreparedOutput>,
     programs: ScenePrograms,
     local_lights: Option<PreparedLights>,
-    mode: DrawMode,
     pub(super) shadow_workspace: Option<crate::pbr::indirect_shadow::Workspace>,
     instances: Option<PreparedInstances>,
     characters: Vec<RasterDraw>,

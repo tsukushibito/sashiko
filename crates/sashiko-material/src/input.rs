@@ -137,6 +137,24 @@ impl Texture {
         Ok(())
     }
 
+    /// RGB modulated by a value stored in the instance arguments.
+    pub fn color(self, factor: Rgb) -> Color {
+        Input::Map {
+            texture: self,
+            channel: Channel::R,
+            factor: Factor::Value(factor),
+        }
+    }
+
+    /// A sampled channel modulated by a value in the instance arguments.
+    pub fn scaled(self, channel: Channel, factor: f32) -> Scalar {
+        Input::Map {
+            texture: self,
+            channel,
+            factor: Factor::Value(factor),
+        }
+    }
+
     pub fn channel(self, channel: Channel) -> Scalar {
         Scalar::Map {
             texture: self,

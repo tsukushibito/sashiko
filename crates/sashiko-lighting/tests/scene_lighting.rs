@@ -5,7 +5,7 @@ mod output_assets;
 use sashiko_renderer::{
     PipelineResult, Renderer,
     core::runtime::RuntimeConfig,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{BakedLighting, PbrVertex, Projection, ViewInput},
     pipeline::*,
@@ -114,20 +114,27 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
             .with_shadow_proxies(proxies)?,
     )?;
     let mut materials = Materials::default();
-    let mut metal = PbrParams::color([1.; 4]);
-    metal.factors.double_sided = true;
-    metal.factors.metallic = 1.;
-    let mut matte = PbrParams::color([1.; 4]);
-    matte.factors.double_sided = true;
-    matte.factors.normal_scale = 0.;
-    let matte = materials.create_pbr(matte)?;
+    let metal = graph::Material::dielectric()
+        .base_color([1.; 3])
+        .metallic(1.)
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+    let matte = graph::Material::dielectric()
+        .base_color([1.; 3])
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+    let matte = materials.create_pbr(matte, &[])?;
     let translated = sashiko_renderer::pbr::Transform::new([
         [1., 0., 0., 0.03],
         [0., 1., 0., 0.],
         [0., 0., 1., 0.],
     ])?;
     let objects = [
-        RenderObject::new(mesh, materials.create_pbr(metal)?),
+        RenderObject::new(mesh, materials.create_pbr(metal, &[])?),
         RenderObject::new(mesh, matte),
         RenderObject::new(mesh, matte).with_lightmap(40),
         RenderObject::new(mesh, matte)

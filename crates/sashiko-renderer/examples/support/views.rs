@@ -8,7 +8,7 @@ pub(crate) mod toon;
 #[path = "validation.rs"]
 pub(crate) mod validation;
 use sashiko_renderer::{
-    material::{AlphaMode, MaterialDefinition, Materials, PbrParams, UnlitParams, Value},
+    material::{AlphaMode, MaterialDefinition, Materials, UnlitParams, Value, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     passes::bloom::Bloom,
     pbr::{Bounds, PbrVertex, Projection, SceneLimits, Sun, Transform, ViewInput},
@@ -135,16 +135,30 @@ pub fn run_on<P: ViewPipeline + 'static>(
     let resize = example != Example::MixedPost;
     let texture_desc = ImageDesc::rgba8_srgb(2, 2);
     let red = [1., 0.2, 0.1, 1.];
+    let paint = |[r, g, b, a]: [f32; 4], mode| {
+        ir::Material::dielectric()
+            .base_color(ir::texture("paint").color([r, g, b]))
+            .with_coverage(ir::Coverage {
+                mode,
+                opacity: if mode == AlphaMode::Blend {
+                    a.into()
+                } else {
+                    ir::Scalar::fixed(1.)
+                },
+                double_sided: true,
+                ..Default::default()
+            })
+    };
     let material = if example == Example::TwoViews {
         materials.create_unlit(UnlitParams { color: red })?
     } else {
-        materials.create_pbr(PbrParams::color(red))?
+        materials.reserve_pbr(paint(red, AlphaMode::Opaque))?
     };
     let mut objects = vec![RenderObject::new(model, material)];
     objects.extend(extra);
     let glass_color = [0.2, 0.5, 1., 0.5];
     let glass = if example == Example::MixedPost {
-        let handle = materials.create_pbr(PbrParams::color(glass_color))?;
+        let handle = materials.reserve_pbr(paint(glass_color, AlphaMode::Blend))?;
         objects.push(
             RenderObject::new(model, handle).with_transform(Transform::new([
                 [0.6, 0., 0., 0.],
@@ -226,18 +240,11 @@ pub fn run_on<P: ViewPipeline + 'static>(
             .wait_for_frame(upload, Duration::from_secs(15))?
             .ok_or("texture upload timed out")?,
     );
-    let paint = |color| {
-        let mut params = PbrParams::color(color);
-        params.factors.double_sided = true;
-        params.textures.base_color = Some(texture.snapshot().clone().into());
-        params
-    };
+    let images = [("paint", texture.snapshot().clone().into())];
     if example != Example::TwoViews {
-        materials.update_pbr(material, paint(red))?;
+        materials.bind_pbr(material, &images)?;
         if let Some(handle) = glass {
-            let mut params = paint(glass_color);
-            params.factors.alpha_mode = AlphaMode::Blend;
-            materials.update_pbr(handle, params)?;
+            materials.bind_pbr(handle, &images)?;
         }
         materials.collect_gpu(renderer.runtime())?;
         renderer.prepare_assets(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
@@ -304,7 +311,7 @@ pub fn run_on<P: ViewPipeline + 'static>(
             if example == Example::TwoViews {
                 materials.update_unlit(material, UnlitParams { color: green })?;
             } else {
-                materials.update_pbr(material, paint(green))?;
+                materials.update_pbr(material, paint(green, AlphaMode::Opaque), &images)?;
             }
         }
         let sent = frame.submit()?;

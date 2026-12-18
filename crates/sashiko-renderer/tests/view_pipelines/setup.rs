@@ -1,7 +1,7 @@
 //! The host keeps ownership of its scheduler and asset registries throughout cancellable setup.
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{PbrVertex, Projection, ViewInput},
     pipeline::{RendererSetup, SceneAssets},
@@ -38,7 +38,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     });
     let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2])?)?;
     let mut materials = Materials::default();
-    let material = materials.create_pbr(PbrParams::color([1.; 4]))?;
+    let material = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let unrelated = materials.duplicate(material)?;
     let original = materials.snapshot(material)?;
     let objects = [RenderObject::new(mesh, material)];

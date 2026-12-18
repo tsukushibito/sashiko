@@ -2,7 +2,6 @@ use super::{ImageRole, Result};
 use crate::texture::{ImageRecipe, TexturePolicy};
 use sashiko_asset::{BlobRef, MaterialBlob, MaterialSlot, ObjectStore};
 use sashiko_material::{self as ir, Channel, Factor, Input, Layer, Texture};
-use sashiko_renderer::material::MaterialFactors;
 use serde::Deserialize;
 mod ports;
 use ports::{Info, Ports};
@@ -153,8 +152,6 @@ impl SourceMaterial {
             images: Vec::new(),
         };
         let pbr = source.pbr_metallic_roughness();
-        let mut diffuse = MaterialFactors::default();
-        policy.diffuse.apply(model, source.index(), &mut diffuse);
         let [r, g, b, a] = pbr.base_color_factor();
         let base = ports.map(
             raw.pbr_metallic_roughness.base_color_texture,
@@ -182,10 +179,9 @@ impl SourceMaterial {
                 ports.map(raw.emissive_texture, MaterialSlot::Emissive)?,
                 Channel::R,
             ),
-            diffuse_model: diffuse.diffuse_model,
-            diffuse_roughness: diffuse.diffuse_roughness.map(Into::into),
             ..Default::default()
         };
+        policy.diffuse.apply(model, source.index(), &mut m);
         if let Some(map) = ports.map(raw.occlusion_texture, MaterialSlot::Orm)? {
             m.ao = map.channel(Channel::R);
             m.ao_strength = source

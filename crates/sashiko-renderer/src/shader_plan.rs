@@ -8,7 +8,7 @@ use crate::{
         bloom::Bloom,
         froxel::{FroxelPrograms, FroxelSettings, MAX_FOG_VOLUMES},
         output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
-        pbr::{ForwardPass, PbrShaderAssets, forward_plus::TileCulling},
+        pbr::{PbrShaderAssets, forward_plus::TileCulling},
         picking::PickPrograms,
         post::{PostProcessProfile, PostProcessSettings, PostProcessVolume},
         temporal::{self, TemporalPrograms},
@@ -176,8 +176,6 @@ pub struct CanvasProfile {
 #[serde(default, deny_unknown_fields)]
 pub struct ShaderSettings {
     pub geometry: Vec<GeometrySettings>,
-    /// Standalone ForwardPass imports, independent of the scene recipe.
-    pub forward_passes: Vec<ForwardPass>,
     pub neutral_tone_map: bool,
     pub display_fxaa: Vec<bool>,
     pub capture_fxaa: Vec<bool>,
@@ -254,11 +252,6 @@ impl ShaderSettings {
                 modules.add(crate::passes::pbr::occlusion::MODULES);
             }
             geometry.collect(modules, &variants)?;
-        }
-        for pass in &self.forward_passes {
-            let (vertex, fragment) = pass.modules();
-            modules.add([vertex]);
-            modules.fragment(fragment.to_owned(), pass.metadata().bindings(), false);
         }
         if self.virtual_shadows {
             modules.add(VirtualShadowPrograms::modules(

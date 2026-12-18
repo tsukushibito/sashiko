@@ -299,7 +299,7 @@ impl CasterChanges {
 mod tests {
     use super::*;
     use crate::{
-        material::PbrParams,
+        material::graph,
         mesh::{MeshCapacity, MeshData, Meshes},
         pbr::PbrVertex,
     };
@@ -347,7 +347,7 @@ mod tests {
         );
         assert!(original == observe(&materials, &object)?);
         let far = RenderObject::new(mesh, distant);
-        materials.update_pbr(distant, PbrParams::default())?;
+        materials.update_pbr(distant, graph::Material::dielectric(), &[])?;
         assert!(original != observe(&materials, &far)?);
         assert!(original == observe(&materials, &object)?);
         materials.update_lods(full, Some(distant), &levels, &[])?;
@@ -367,7 +367,7 @@ mod tests {
         let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
         let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
         let mut materials = Materials::default();
-        let mat = materials.create_pbr(PbrParams::default())?;
+        let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
         let mut pool = GraphPool::new(Default::default(), 1)?;
         let mut graph = pool.begin()?;
         let object = RenderObject::new(mesh, mat);

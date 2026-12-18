@@ -173,9 +173,10 @@ impl Layer {
         prepared: &mut Vec<RenderObject>,
     ) -> Result<()> {
         let cards = sashiko::forest::Cards::register(&mut lib.meshes)?;
-        let mat = lib.materials.create_pbr(Canopy::material(
+        let mat = lib.materials.insert_pbr(Canopy::material(
             MAPS.map(|name| lib.maps.images[name].snapshot().clone().into()),
-        ))?;
+            None,
+        )?);
         let mut prepared_layouts = [false; 2];
         for (index, prototype, data, tile) in std::mem::take(&mut lib.maps.canopies) {
             let near = palette.tree(index);

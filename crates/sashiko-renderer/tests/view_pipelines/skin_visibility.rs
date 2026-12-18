@@ -1,7 +1,7 @@
 //! Standard camera and shadow consumers select resident mesh LODs independently.
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{JointWeights, MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::*,
@@ -33,7 +33,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         retired_mesh_versions: 0,
     })?;
     let mut materials = Materials::default();
-    let mat = materials.create_pbr(PbrParams::default())?;
+    let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let format = api.shader_format();
     let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer/tests/fixtures/shaders")

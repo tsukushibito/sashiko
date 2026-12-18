@@ -421,7 +421,8 @@ impl StandardPipeline {
                 index_count: mesh.index_count,
                 material,
             };
-            let character = matches!(instance, MaterialInstance::Pbr(surface) if surface.character);
+            let character =
+                matches!(instance, MaterialInstance::Pbr(surface) if surface.is_character());
             if character && draw.lightmap.is_some() {
                 return Err(GraphError::invalid_input(
                     "character surfaces do not use baked lightmaps",

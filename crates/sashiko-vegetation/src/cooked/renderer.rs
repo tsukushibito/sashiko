@@ -1,8 +1,8 @@
 //! Convert cooked textures to renderer descriptors and shared PBR recipes.
 use super::{ALPHA_CUTOFF, BARK_NORMAL_SCALE, TreeMap};
 use sashiko_renderer::{
-    core::graph::ImageDesc,
-    material::{MaterialTexture, PbrParams},
+    core::graph::{GraphError, ImageDesc},
+    material::{LeafCluster, MaterialTexture, PbrMaterial, graph as ir},
 };
 
 impl TreeMap {
@@ -18,23 +18,44 @@ impl TreeMap {
     }
 }
 
-/// The studio and game share the material recipe. Preview-only ambient fill
-/// and the lifetime of texture resources belong to the caller.
-pub fn tree_materials(texture: impl Fn(TreeMap) -> MaterialTexture) -> [PbrParams; 2] {
-    let mut bark = PbrParams::color([1.; 4]);
-    bark.textures.base_color = Some(texture(TreeMap::Bark));
-    bark.textures.normal = Some(texture(TreeMap::BarkNormal));
-    bark.textures.orm = Some(texture(TreeMap::BarkOrm));
-    bark.factors.roughness = 1.;
-    bark.factors.normal_scale = BARK_NORMAL_SCALE as f32;
-    let leaves = foliage_material(TreeMap::FOLIAGE.map(texture));
-    [bark, leaves]
+/// Keep the same structural recipe for every bark tint. Preview lighting
+/// optionally reuses the albedo sample for ambient fill.
+pub fn bark(tint: [f32; 3], fill: Option<[f32; 3]>) -> ir::Material {
+    let color = ir::texture("bark");
+    let orm = ir::texture("orm");
+    let mut surface = ir::Material::dielectric()
+        .base_color(color.clone().color(tint))
+        .normal(ir::NormalMap {
+            scale: ir::Factor::Value(BARK_NORMAL_SCALE as f32),
+            ..ir::texture("normal").into()
+        })
+        .roughness(orm.clone().channel(ir::Channel::G));
+    surface.ao = orm.channel(ir::Channel::R);
+    if let Some(nits) = fill {
+        surface.emission_nits = color.color(nits);
+    }
+    surface
+}
+
+pub fn bark_material(
+    texture: impl Fn(TreeMap) -> MaterialTexture,
+    tint: [f32; 3],
+    fill: Option<[f32; 3]>,
+) -> Result<PbrMaterial, GraphError> {
+    PbrMaterial::bind(
+        bark(tint, fill),
+        &[
+            ("bark", texture(TreeMap::Bark)),
+            ("normal", texture(TreeMap::BarkNormal)),
+            ("orm", texture(TreeMap::BarkOrm)),
+        ],
+    )
 }
 
 /// A masked two-sided leaf cluster. Vertex normals describe the whole
 /// cluster while individual leaves keep their baked relief and transmission.
-pub fn foliage_material([base, detail]: [MaterialTexture; 2]) -> PbrParams {
-    PbrParams::leaf_cluster(base, detail, ALPHA_CUTOFF as f32)
+pub fn foliage_material([base, detail]: [MaterialTexture; 2]) -> LeafCluster {
+    LeafCluster::new(base, detail, ALPHA_CUTOFF as f32)
 }
 
 impl crate::cook::Canopy {
@@ -47,16 +68,31 @@ impl crate::cook::Canopy {
         })
     }
 
-    pub fn material([base, normal]: [MaterialTexture; 2]) -> PbrParams {
-        let mut p = PbrParams::color([1.; 4]);
-        p.textures.base_color = Some(base);
-        p.textures.normal = Some(normal);
-        p.factors.double_sided = true;
-        p.factors.roughness = 0.84;
-        p.factors.normal_scale = 0.75;
-        p.factors.alpha_mode = sashiko_renderer::material::AlphaMode::Mask;
-        p.factors.alpha_cutoff = ALPHA_CUTOFF as f32;
-        p
+    pub fn surface(fill: Option<[f32; 3]>) -> ir::MaterialGraph {
+        let base = ir::texture("color");
+        let mut surface = ir::Material::dielectric()
+            .base_color(base.clone())
+            .roughness(0.84)
+            .normal(ir::NormalMap {
+                scale: ir::Factor::Value(0.75),
+                ..ir::texture("normal").into()
+            });
+        if let Some(nits) = fill {
+            surface.emission_nits = base.clone().color(nits);
+        }
+        surface.with_coverage(ir::Coverage {
+            double_sided: true,
+            mode: ir::AlphaMode::Mask,
+            opacity: base.channel(ir::Channel::A),
+            cutoff: ALPHA_CUTOFF as f32,
+        })
+    }
+
+    pub fn material(
+        [base, normal]: [MaterialTexture; 2],
+        fill: Option<[f32; 3]>,
+    ) -> Result<PbrMaterial, GraphError> {
+        PbrMaterial::bind(Self::surface(fill), &[("color", base), ("normal", normal)])
     }
 }
 

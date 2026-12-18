@@ -1,9 +1,7 @@
 //! Self-contained coverage for native character surfaces in the standard scene.
 use sashiko_renderer::{
     PipelineResult,
-    material::{
-        AlphaMode, CharacterControls, EyeParams, MaterialFactors, Materials, PbrParams, SkinParams,
-    },
+    material::{AlphaMode, CharacterControls, EyeParams, Materials, SkinParams, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{self, LocalLight, PointLight, Transform},
@@ -53,18 +51,19 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
         ..Default::default()
     })?;
     let eye = materials.create_eye(EyeParams::default())?;
-    let colored = |emissive_nits, alpha, alpha_mode| PbrParams {
-        factors: MaterialFactors {
-            emissive_nits,
-            base_color: [0., 0., 0., alpha],
-            double_sided: true,
-            alpha_mode,
-            ..Default::default()
-        },
-        ..Default::default()
+    let colored = |emission: [f32; 3], alpha: f32, mode| {
+        graph::Material::dielectric()
+            .base_color([0.; 3])
+            .emission_nits(emission)
+            .with_coverage(graph::Coverage {
+                mode,
+                opacity: alpha.into(),
+                double_sided: true,
+                ..Default::default()
+            })
     };
-    let back = materials.create_pbr(colored([0., 0., 2.], 1., AlphaMode::Opaque))?;
-    let glass = materials.create_pbr(colored([0., 2., 0.], 0.5, AlphaMode::Blend))?;
+    let back = materials.create_pbr(colored([0., 0., 2.], 1., AlphaMode::Opaque), &[])?;
+    let glass = materials.create_pbr(colored([0., 2., 0.], 0.5, AlphaMode::Blend), &[])?;
     let object = |material, w, x, z| -> PipelineResult<_> {
         let mut part = RenderObject::new(mesh, material);
         part.transform = Transform::new([[w, 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., z]])?;

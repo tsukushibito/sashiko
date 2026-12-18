@@ -48,9 +48,6 @@ impl<T: Copy> MaterialTextures<Option<T>> {
     }
 }
 
-/// Sampling state for each material map. Masked shadows use the base-color sampler.
-pub type MaterialSamplers = MaterialTextures<SamplerDescriptor>;
-
 /// Graph-local factors and texture views. The alpha mode comes from the same
 /// upload that supplies the shader factors.
 #[derive(Clone, Copy, Debug)]
@@ -61,30 +58,19 @@ pub struct GraphMaterial {
 
 #[derive(Clone, Copy, Debug)]
 enum Inputs {
-    Standard(MaterialTextures, MaterialSamplers),
+    Special(MaterialTextures),
     Compiled(super::compiled::Resolved),
 }
 
 impl GraphMaterial {
-    /// Use linear filtering and repeat addressing on all standard maps.
-    pub const fn new(factors: MaterialUniform, textures: MaterialTextures) -> Self {
-        Self::sampled(
-            factors,
-            textures,
-            MaterialSamplers::uniform(SamplerDescriptor::LinearRepeat),
-        )
-    }
-    /// Bind explicit views to a standalone standard uniform. Resolved library
-    /// materials retain their own map presence, atlas tags and argument layout.
-    pub const fn sampled(
-        factors: MaterialUniform,
-        textures: MaterialTextures,
-        samplers: MaterialSamplers,
-    ) -> Self {
+    pub(super) const fn special(factors: MaterialUniform, textures: MaterialTextures) -> Self {
         Self {
             factors,
-            inputs: Inputs::Standard(textures, samplers),
+            inputs: Inputs::Special(textures),
         }
+    }
+    pub fn uniform(&self) -> MaterialUniform {
+        self.factors
     }
     pub(super) fn from_graph(factors: MaterialUniform, surface: super::compiled::Resolved) -> Self {
         Self {
@@ -108,12 +94,6 @@ impl GraphMaterial {
             crate::pbr::PbrVertex::STRIDE
         }
     }
-    /// Override filtering and addressing without changing the resolved map set.
-    pub fn with_samplers(self, samplers: MaterialSamplers) -> Result<Self, GraphError> {
-        let (textures, _) = self.standard_maps()?;
-        Ok(Self::sampled(self.factors, textures, samplers))
-    }
-
     /// Write the material portion only. The caller owns geometry and lighting.
     /// Coverage uses the exact same prefix of the resolved arguments and views.
     pub(crate) fn write_bindings(
@@ -147,32 +127,23 @@ impl GraphMaterial {
                 }
                 Ok(1 + 2 * count)
             }
-            Inputs::Standard(maps, samplers) => {
+            Inputs::Special(maps) => {
                 bindings[1] = image(0, maps.base_color);
                 if projection == MaterialProjection::Coverage {
-                    bindings[2] = sampler(4, samplers.base_color);
+                    bindings[2] = sampler(4, SamplerDescriptor::LinearRepeat);
                     return Ok(3);
                 }
                 bindings[2..9].copy_from_slice(&[
                     image(1, maps.normal),
                     image(2, maps.orm),
                     image(3, maps.emissive),
-                    sampler(4, samplers.base_color),
-                    sampler(5, samplers.normal),
-                    sampler(6, samplers.orm),
-                    sampler(7, samplers.emissive),
+                    sampler(4, SamplerDescriptor::LinearRepeat),
+                    sampler(5, SamplerDescriptor::LinearRepeat),
+                    sampler(6, SamplerDescriptor::LinearRepeat),
+                    sampler(7, SamplerDescriptor::LinearRepeat),
                 ]);
                 Ok(9)
             }
-        }
-    }
-    /// Get the built-in map layout for passes using its fixed interface.
-    pub fn standard_maps(&self) -> Result<(MaterialTextures, MaterialSamplers), GraphError> {
-        match self.inputs {
-            Inputs::Standard(maps, samplers) => Ok((maps, samplers)),
-            Inputs::Compiled(_) => Err(GraphError::invalid_input(
-                "this pass requires standard material maps",
-            )),
         }
     }
 }

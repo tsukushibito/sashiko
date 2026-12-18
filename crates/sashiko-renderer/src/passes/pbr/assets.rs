@@ -278,10 +278,13 @@ impl PbrShaderAssets {
             .stages
             .import(library.read.as_ref(), assets, &name, |shaders| {
                 if fog {
-                    fog_blend(RasterProgramDescriptor {
-                        shaders,
-                        ..*template
-                    })
+                    fog_blend(
+                        false,
+                        RasterProgramDescriptor {
+                            shaders,
+                            ..*template
+                        },
+                    )
                 } else if extra == 0 {
                     // SAFETY: the reviewed stages match the unmodified standard template.
                     unsafe { ManagedRasterProgram::from_trusted_template(template, shaders) }
@@ -305,6 +308,7 @@ impl PbrShaderAssets {
 // Only called after verifying the corresponding froxel_pbr* fragment.
 // Append the two resources in the order used by the scene binding builder.
 fn fog_blend(
+    planning: bool,
     template: RasterProgramDescriptor<'_>,
 ) -> Result<ManagedRasterProgram, ShaderImportError> {
     use sashiko_renderer_core::program::{
@@ -337,16 +341,18 @@ fn fog_blend(
         sampler_group: 2,
         sampler_binding: 3,
     });
+    let desc = RasterProgramDescriptor {
+        bindings: &bindings,
+        binding_bytes: &bytes,
+        sampling_pairs: &pairs,
+        ..template
+    };
+    if planning {
+        return ManagedRasterProgram::for_planning(desc);
+    }
     // SAFETY: The reviewed fragment extends the original BLEND layout
     // with a fixed-size view uniform and a linearly sampled 2D integral.
     // UVs address texel centres inside a single slice, using the existing
     // environment sampler. All vertex, blend and depth state is unchanged.
-    unsafe {
-        ManagedRasterProgram::from_trusted_owned_descriptor(RasterProgramDescriptor {
-            bindings: &bindings,
-            binding_bytes: &bytes,
-            sampling_pairs: &pairs,
-            ..template
-        })
-    }
+    unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(desc) }
 }

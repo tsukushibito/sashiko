@@ -113,6 +113,16 @@ impl Material {
         self.normal = Some(v.into());
         self
     }
+    pub fn emission_nits(mut self, value: impl Into<Color>) -> Self {
+        self.emission_nits = value.into();
+        self
+    }
+    pub fn with_coverage(self, coverage: Coverage) -> MaterialGraph {
+        MaterialGraph {
+            coverage,
+            ..self.into()
+        }
+    }
     pub fn coat(self, coat: Coat) -> MaterialGraph {
         MaterialGraph::from(self).layer(Layer::Coat(coat))
     }

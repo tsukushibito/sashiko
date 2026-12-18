@@ -1,3 +1,5 @@
+// Default entry points are reserved for typed terrain and leaf resources.
+// The material compiler supplies the surface program for every graph instance.
 #include "sampling.hlsli"
 
 #ifdef BISTRO_MATERIAL_SHADOW
@@ -7,21 +9,11 @@ Texture2D<float4> base_image : register(t0, space1);
 SamplerState material_sampler : register(s4, space1);
 
 void sample_shadow_material(float2 texcoord, bool front_facing) {
-    // BLEND casts no shadow. MASK preserves its authored threshold. Texture
-    // derivatives are computed before any divergent material/face discard.
     UvGradient grad = material_uv_gradient(texcoord);
-    if (material.flags.x == 2u || (!front_facing && material.flags.y == 0u)) {
-        discard;
-    }
+    if (!front_facing && material.flags.y == 0u) discard;
     if (material.flags.x == 1u) {
-        float alpha = material.base_factor.a;
-        [branch] if ((material.flags.w & 16u) == 0u) {
-            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, grad).a;
-        }
-        alpha = saturate(alpha);
-        if (alpha < material.metallic_roughness_occlusion_cutoff.w) {
-            discard;
-        }
+        float alpha = material.base_factor.a * material_texel(base_image, material_sampler, material.flags.z >> 8u, grad).a;
+        if (saturate(alpha) < material.metallic_roughness_occlusion_cutoff.w) discard;
     }
 }
 
@@ -37,19 +29,13 @@ SamplerState normal_sampler : register(s5, space1);
 SamplerState orm_sampler : register(s6, space1);
 SamplerState emissive_sampler : register(s7, space1);
 
-// Test uniform factors so a partially emissive texture or AO mask cannot
-// switch the indirect reflection model at adjacent texels.
-#define MATERIAL_ALLOWS_LIGHTMAPPED_REFLECTION (material.metallic_roughness_occlusion_cutoff.z == 0.0 && all(material.emissive_normal_scale.rgb == 0.0))
-
-// Shader templates with a custom material need not implement this policy.
-#define BISTRO_LEAF_CARDS
+#define SASHIKO_LEAF_CARDS
 void leaf_receiver(inout Surface surface, float3 plane, float3 to_eye) {
     if (surface.leaf_cluster && dot(plane, plane) > 0.0) {
         surface.geometric_normal = dot(plane, to_eye) < 0.0 ? -plane : plane;
     }
 }
 
-// Opaque terrain uses the same four texture bindings as ordinary PBR.
 // Two stacked RGBA planes hold the eight influence channels. The second
 // page is the always-resident parent for distant pixels and missing edges.
 void sample_terrain(float2 uv, float2 dx, float2 dy,
@@ -120,33 +106,25 @@ MaterialSample sample_material(
 #else
     UvGradient grad = {texcoord, dx, dy};
 #endif
+    bool leaf = material.flags.x == 1u;
     float4 base = 1.0;
-    if ((material.flags.z & 255u) < 3u) {
-        // Uniform per draw/dispatch. Missing maps use the exact neutral texels
-        // of the standard descriptor set without issuing a texture lookup.
-        base = material.base_factor;
-        [branch] if ((material.flags.w & 16u) == 0u) {
-            base *= material_texel(base_image, material_sampler, material.flags.z >> 8u, grad);
-        }
-    }
-    float alpha = clamp(base.a, 0.0, 1.0);
-    uint alpha_mode = material.flags.x;
+    [branch] if (leaf) {
+        base = material.base_factor * material_texel(base_image, material_sampler, material.flags.z >> 8u, grad);
 #ifndef SASHIKO_COMPUTE_MATERIAL
-    if ((alpha_mode == 1u && alpha < material.metallic_roughness_occlusion_cutoff.w)
-        || (alpha_mode == 2u && alpha <= 0.0)) { discard; }
+        if (saturate(base.a) < material.metallic_roughness_occlusion_cutoff.w) discard;
 #endif
-
+    }
 #ifdef SHADOW_RECEIVER
     MaterialSample result = (MaterialSample)0;
     float3 geometric = material_geometric_normal(world_normal);
-    result.surface.leaf_cluster = (material.flags.w & 8u) != 0u;
+    result.surface.leaf_cluster = leaf;
     result.surface.geometric_normal = front_facing ? geometric : -geometric;
     return result;
 #else
-    MaterialSample result;
-    result.output_alpha = alpha_mode == 2u ? alpha : 1.0;
+    MaterialSample result = (MaterialSample)0;
+    result.output_alpha = 1.0;
     float3 mapped;
-    result.surface.leaf_cluster = (material.flags.w & 8u) != 0u;
+    result.surface.leaf_cluster = leaf;
     result.surface.transmission = 0.0;
     [branch]
     if (result.surface.leaf_cluster) {
@@ -159,39 +137,18 @@ MaterialSample sample_material(
         result.surface.occlusion = lerp(1.0, saturate(detail.z), material.metallic_roughness_occlusion_cutoff.z);
         result.surface.transmission = saturate(detail.w);
         result.surface.emissive = material.emissive_normal_scale.rgb * base.rgb * result.surface.occlusion;
-    } else if ((material.flags.z & 255u) >= 3u) {
+    } else {
         sample_terrain(texcoord, grad.dx, grad.dy, result.surface.base_color, mapped, result.surface.roughness);
         mapped.xy *= material.metallic_roughness_occlusion_cutoff.y;
         result.surface.metallic = 0.0;
         result.surface.occlusion = 1.0;
         result.surface.emissive = 0.0;
-    } else {
-        result.surface.base_color = base.rgb;
-        float3 orm = 1.0;
-        [branch] if ((material.flags.w & 64u) == 0u) {
-            orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
-        }
-        result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
-        result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
-        result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
-        mapped = float3(0.0, 0.0, 1.0);
-        [branch] if ((material.flags.w & 32u) == 0u) {
-            float3 texel = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, grad).xyz;
-            mapped = unpack_normal(texel, material.emissive_normal_scale.w, material.flags.z & 255u);
-        }
-        result.surface.emissive = material.emissive_normal_scale.rgb;
-        [branch] if ((material.flags.w & 128u) == 0u) {
-            result.surface.emissive *= material_texel(emissive_image, emissive_sampler, material.flags.z >> 23u, grad).rgb;
-        }
     }
-    result.surface.diffuse_model = material.flags.w & 3u;
-    result.surface.diffuse_roughness = (material.flags.w & 4u) != 0u
-        ? float(material.flags.w >> 8u) / 65535.0 : result.surface.roughness;
+    result.surface.diffuse_roughness = result.surface.roughness;
     MaterialFrame frame = material_frame(world_normal, world_tangent, true);
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
-    // An outward-facing canopy has the same lighting on both sides. Actual
-    // double-sided surfaces (including glTF) still reverse the mapped normal.
+    // An outward-facing canopy has the same lighting on both sides.
     result.surface.normal = (front_facing || result.surface.leaf_cluster) ? n : -n;
     return result;
 #endif

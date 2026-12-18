@@ -77,7 +77,7 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let rear = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
     let t = graph().compile()?;
     let mut materials = Materials::default();
-    let mask = materials.create_resident_pbr(PbrMaterial::pending(&t)?);
+    let mask = materials.insert_pbr(PbrMaterial::pending(&t)?);
     let blue = materials.create_graph(plain().compile()?.instantiate(), |_| unreachable!())?;
     let mut objects = [
         RenderObject::new(rear, blue).with_motion(MotionId {
@@ -122,7 +122,7 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
         textures.push(map);
     }
     let mut it = textures.iter();
-    materials.update_resident_pbr(
+    materials.replace_pbr(
         mask,
         PbrMaterial::from_graph(t.instantiate(), |_| {
             Ok(it.next().unwrap().snapshot().clone().into())

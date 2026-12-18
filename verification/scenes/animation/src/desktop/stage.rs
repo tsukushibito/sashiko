@@ -9,7 +9,7 @@ use sashiko::{
     space::OrbitView,
 };
 use sashiko_renderer::{
-    material::{Materials, PbrParams},
+    material::{Materials, graph as ir},
     mesh::{MeshData, Meshes},
     pbr::{PbrVertex, Transform},
     scene::RenderObject,
@@ -164,11 +164,15 @@ impl Stage {
         let disc = meshes.create(ring(0.001)?)?;
         let ring = meshes.create(ring(0.992)?)?;
         let mut paint = |mesh, [r, g, b]: [f32; 3], glow, shadow| -> Result<_> {
-            let mut p = PbrParams::color([r, g, b, 1.]);
-            p.factors.emissive_nits = [r * glow, g * glow, b * glow];
-            p.factors.roughness = 0.85;
-            p.factors.double_sided = true;
-            let mut object = RenderObject::new(mesh, materials.create_pbr(p)?);
+            let p = ir::Material::dielectric()
+                .base_color([r, g, b])
+                .roughness(0.85)
+                .emission_nits([r * glow, g * glow, b * glow])
+                .with_coverage(ir::Coverage {
+                    double_sided: true,
+                    ..Default::default()
+                });
+            let mut object = RenderObject::new(mesh, materials.create_pbr(p, &[])?);
             object.casts_shadow = shadow;
             prepared.push(object);
             Ok(object)

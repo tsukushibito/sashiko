@@ -1,5 +1,5 @@
 use crate::Error;
-use sashiko_renderer::material::{DiffuseModel, MaterialFactors};
+use sashiko_material::{DiffuseModel, Material};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -39,7 +39,7 @@ impl Policy {
         }
     }
 
-    pub fn apply(&self, path: &Path, index: Option<usize>, factors: &mut MaterialFactors) {
+    pub fn apply(&self, path: &Path, index: Option<usize>, factors: &mut Material) {
         factors.diffuse_model = self.default;
         factors.diffuse_roughness = None;
         if self.materials.is_empty() {
@@ -52,7 +52,7 @@ impl Policy {
             );
             if let Some(value) = self.materials.get(&key) {
                 factors.diffuse_model = value.model;
-                factors.diffuse_roughness = value.roughness;
+                factors.diffuse_roughness = value.roughness.map(Into::into);
             }
         }
     }
@@ -65,8 +65,8 @@ mod tests {
     #[test]
     fn per_material_override_preserves_specular_roughness() {
         let config: Policy = serde_json::from_str(r#"{"default":"eon","materials":{"props/stone.glb#material:2":{"model":"burley2012","roughness":0.8}}}"#).unwrap();
-        let mut factors = MaterialFactors {
-            roughness: 0.3,
+        let mut factors = Material {
+            roughness: 0.3.into(),
             ..Default::default()
         };
         let path = Path::new("props/stone.glb");
@@ -74,10 +74,10 @@ mod tests {
         assert_eq!(
             (
                 factors.diffuse_model,
-                factors.diffuse_roughness,
-                factors.roughness
+                factors.diffuse_roughness.clone(),
+                factors.roughness.clone()
             ),
-            (DiffuseModel::Burley2012, Some(0.8), 0.3)
+            (DiffuseModel::Burley2012, Some(0.8.into()), 0.3.into())
         );
         config.apply(path, Some(1), &mut factors);
         assert_eq!(

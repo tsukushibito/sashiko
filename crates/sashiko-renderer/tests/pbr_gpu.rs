@@ -146,8 +146,8 @@ mod cpu {
         for placement in [
             Placement::Individual,
             Placement::SampleMaps {
-                base: sashiko_renderer_core::program::SamplerDescriptor::LinearRepeat,
-                emission: sashiko_renderer_core::program::SamplerDescriptor::NearestClamp,
+                base: Default::default(),
+                emission: nearest_clamp(),
             },
             Placement::Instanced,
             Placement::PagedInstanced,
@@ -820,10 +820,10 @@ mod gpu {
     }
 
     fn material_map_sampling(api: Api) {
-        use sashiko_renderer_core::program::{AddressMode, SamplerDescriptor};
-        let repeat = SamplerDescriptor::LinearRepeat;
-        let mirror = SamplerDescriptor {
-            wrap_u: AddressMode::MirroredRepeat,
+        use sashiko_renderer::material::graph::{Address, Sampler};
+        let repeat = Sampler::default();
+        let mirror = Sampler {
+            u: Address::Mirror,
             ..repeat
         };
         for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {

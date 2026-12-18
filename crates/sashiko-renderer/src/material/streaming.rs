@@ -48,10 +48,6 @@ impl StreamingImage {
 // The low three bits select the format in virtual_texture.hlsli.
 const BC5: u8 = 5;
 impl MaterialTexture {
-    pub(super) fn is_virtual_bc5(&self) -> bool {
-        matches!(&self.image, super::TextureImage::Atlas(_, tag) if tag & 7 == BC5)
-    }
-
     /// Software atlas with 128² slots, a four-texel border and an embedded
     /// page directory. Addressing occurs before translation into the atlas.
     pub fn virtual_image(atlas: StreamingImage, repeat: [bool; 2]) -> Result<Self, GraphError> {

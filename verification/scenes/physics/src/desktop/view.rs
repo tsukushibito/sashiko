@@ -9,7 +9,7 @@ use sashiko_renderer::{
     Frame, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
     core::runtime::{ManagedImage, Runtime, RuntimeConfig},
-    material::{Materials, PbrParams},
+    material::{Materials, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{
         output::{
@@ -168,13 +168,14 @@ impl Stage {
         .into_iter()
         .enumerate()
         {
-            let mut params = PbrParams::color([r, g, b, 1.]);
             let glow = if i < 4 { 0.23 } else { 0.45 };
-            params.factors.emissive_nits = [r * glow, g * glow, b * glow];
-            params.factors.roughness = 0.72;
+            let params = ir::Material::dielectric()
+                .base_color([r, g, b])
+                .roughness(0.72)
+                .emission_nits([r * glow, g * glow, b * glow]);
             let mut object = RenderObject::new(
                 if i < 4 { beveled } else { square },
-                materials.create_pbr(params)?,
+                materials.create_pbr(params, &[])?,
             );
             object.casts_shadow = i < 4;
             prepared.push(object);
@@ -213,20 +214,9 @@ impl Stage {
 
         let (hud, (desc, pixels)) =
             Hud::load(&root.join("crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"))?;
-        let samplers = PbrParams::default().samplers;
         renderer.check_texture_support(desc, true)?;
         if renderer
-            .replace_asset_reservations(
-                "physics lab",
-                &[],
-                &[desc],
-                &[
-                    samplers.base_color,
-                    samplers.normal,
-                    samplers.orm,
-                    samplers.emissive,
-                ],
-            )?
+            .replace_asset_reservations("physics lab", &[], &[desc], &[Default::default()])?
             .is_pending()
         {
             return Err("unexpected pending asset reservation".into());

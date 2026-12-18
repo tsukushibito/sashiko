@@ -128,7 +128,7 @@ fn standalone_tree_identity_covers_its_full_cooked_source() {
 fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
 -> sashiko_renderer::PipelineResult<()> {
     use sashiko_renderer::{
-        material::{Materials, PbrParams},
+        material::{Materials, graph},
         mesh::{MeshCapacity, Meshes},
         pbr::AtlasTile,
         scene::RenderObject,
@@ -141,7 +141,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
         retired_mesh_versions: 1,
     })?;
     let cards = Cards::register(&mut meshes)?;
-    let material = Materials::default().create_pbr(PbrParams::default())?;
+    let material = Materials::default().create_pbr(graph::Material::dielectric(), &[])?;
     let mesh = meshes.create(ViewLayout::Square.impostor(0).render_mesh()?)?;
     let part = RenderObject::new(mesh, material);
     let model = || {

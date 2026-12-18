@@ -1,23 +1,37 @@
-use sashiko_renderer::material::{AlphaMode, MaterialFactors, MaterialUniform};
+use sashiko_renderer::material::{AlphaMode, MaterialArguments, graph as ir};
 use sashiko_renderer_core::graph::{GraphCapacity, GraphErrorKind, GraphPool};
 
+fn masked() -> MaterialArguments {
+    let t = ir::Material::dielectric()
+        .with_coverage(ir::Coverage {
+            mode: AlphaMode::Mask,
+            double_sided: true,
+            ..Default::default()
+        })
+        .compile()
+        .unwrap();
+    MaterialArguments::new(&t.instantiate()).unwrap()
+}
+
 #[test]
-fn cooked_material_rejects_invalid_modes_factors_and_padding() {
+fn rejects_invalid_values_and_view_count_before_upload() {
     let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
     let mut graph = pool.begin().unwrap();
-    let encoded = MaterialFactors::default().encode().unwrap();
-    for (offset, invalid) in [(28, f32::NAN.to_bits()), (48, 3), (52, 2), (60, 8)] {
-        let mut bytes = encoded;
-        bytes[offset..offset + 4].copy_from_slice(&invalid.to_le_bytes());
-        assert_eq!(
-            MaterialUniform::upload_encoded(&mut graph, "invalid material", &bytes)
-                .unwrap_err()
-                .kind(),
-            GraphErrorKind::InvalidInput,
-        );
-    }
-    let material = MaterialUniform::upload_encoded(&mut graph, "valid material", &encoded).unwrap();
-    assert_eq!(material.alpha_mode(), AlphaMode::Opaque);
+    let bad = ir::MaterialGraph::from(ir::Material::dielectric().roughness(f32::NAN));
+    assert!(bad.compile().is_err());
+    let t = ir::MaterialGraph::from(ir::Material::dielectric().base_color(ir::texture("paint")))
+        .compile()
+        .unwrap();
+    assert_eq!(
+        MaterialArguments::new(&t.instantiate())
+            .unwrap()
+            .resolve(&mut graph, "bad", &[])
+            .unwrap_err()
+            .kind(),
+        GraphErrorKind::InvalidInput
+    );
+    let material = masked().upload(&mut graph, "valid").unwrap();
+    assert_eq!(material.alpha_mode(), AlphaMode::Mask);
     material.export(&mut graph).unwrap();
     assert_eq!(graph.compile().unwrap().pass_count(), 1);
 }
@@ -25,7 +39,7 @@ fn cooked_material_rejects_invalid_modes_factors_and_padding() {
 #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
 mod native {
     use super::*;
-    use sashiko_renderer::material::{MaterialTextures, NormalEncoding, PbrMaterial};
+    use sashiko_renderer::material::LeafCluster;
     use sashiko_renderer_core::{
         capacity::Preparation,
         runtime::{Runtime, RuntimeConfig, RuntimeLimits},
@@ -35,9 +49,7 @@ mod native {
     fn accept_and_retire(config: RuntimeConfig) {
         let limits = RuntimeLimits::default();
         let mut preparation = Preparation::new(NonZeroUsize::MIN);
-        preparation
-            .reserve_buffer(MaterialUniform::DESC, 1)
-            .unwrap();
+        preparation.reserve_buffer(masked().desc(), 1).unwrap();
         let linear = sashiko_renderer_core::graph::ImageDesc::rgba8(1, 1);
         let srgb = sashiko_renderer_core::graph::ImageDesc {
             format: sashiko_renderer_core::ImageFormat::Rgba8Srgb,
@@ -52,14 +64,8 @@ mod native {
         }
         let mut pool = GraphPool::new(limits.graph, 3).unwrap();
         let mut graph = pool.begin().unwrap();
-        let factors = MaterialFactors {
-            alpha_mode: AlphaMode::Mask,
-            leaf_cluster: true,
-            double_sided: true,
-            normal_encoding: NormalEncoding::Xy,
-            ..MaterialFactors::default()
-        };
-        let uniform = MaterialUniform::upload(&mut graph, "material", factors).unwrap();
+        let arguments = masked();
+        let uniform = arguments.upload(&mut graph, "material").unwrap();
         uniform.export(&mut graph).unwrap();
         let [color, detail] = [srgb, linear].map(|desc| {
             let image = graph.image("atlas", desc).unwrap();
@@ -74,17 +80,8 @@ mod native {
         // A resident import must still reject a gamma-encoded detail atlas.
         let color = submitted.export_image(color).unwrap();
         let detail = submitted.export_image(detail).unwrap();
-        let surface = |normal| {
-            PbrMaterial::resident(
-                &resident,
-                MaterialTextures {
-                    base_color: color.clone(),
-                    normal,
-                    orm: color.clone(),
-                    emissive: color.clone(),
-                },
-                Default::default(),
-            )
+        let surface = |normal: sashiko_renderer_core::graph::ImportImage| {
+            LeafCluster::new(color.clone().into(), normal.into(), 0.5).material()
         };
         assert_eq!(
             surface(color.clone()).unwrap_err().kind(),
@@ -113,8 +110,16 @@ mod native {
             .wait_for_frame(submitted.id(), timeout)
             .unwrap()
             .unwrap();
-        let expected = factors.encode().unwrap();
-        let mut bytes = [0; sashiko_renderer::material::MATERIAL_BYTES];
+        let mut expected = vec![0; arguments.desc().size as usize];
+        for (dst, x) in expected[16..]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(arguments.template().defaults())
+        {
+            *dst = x.to_le_bytes();
+        }
+        let mut bytes = vec![0; expected.len()];
         completed.readback_into(readback, &mut bytes).unwrap();
         assert_eq!(bytes, expected);
         drop((completed, submitted));

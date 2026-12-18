@@ -1,5 +1,5 @@
 use sashiko_renderer::{
-    material::{Materials, PbrParams, UnlitParams},
+    material::{Materials, UnlitParams, graph},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::Transform,
     scene::{RenderObject, Scene},
@@ -19,7 +19,7 @@ fn mixed_scene_and_host_extraction_can_borrow_the_same_subset()
     let mesh = meshes.create(MeshData::unlit(&vertices, &[0, 1, 2])?)?;
     let mut materials = Materials::default();
     let toon = materials.create_unlit(UnlitParams { color: [1.; 4] })?;
-    let standard = materials.create_pbr(PbrParams::color([1.; 4]))?;
+    let standard = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let target = RenderObject::new(mesh, toon);
     let prop = RenderObject::new(mesh, standard);
     let mut scene = Scene::default();

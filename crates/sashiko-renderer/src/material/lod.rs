@@ -58,8 +58,8 @@ impl Materials {
         maps: &[MaterialTexture],
     ) -> Result<(MaterialHandle, Option<MaterialHandle>), GraphError> {
         let pair = ResolvedLods::new(levels, maps)?;
-        let full = self.create_resident_pbr(pair.full);
-        let distant = pair.distant.map(|p| self.create_resident_pbr(p));
+        let full = self.insert_pbr(pair.full);
+        let distant = pair.distant.map(|p| self.insert_pbr(p));
         if let Some(far) = distant
             && pair.share_coverage
         {
@@ -87,9 +87,9 @@ impl Materials {
             }
         }
         let pair = ResolvedLods::new(levels, maps)?;
-        self.update_resident_pbr(full, pair.full)?;
+        self.replace_pbr(full, pair.full)?;
         if let Some((far, material)) = distant.zip(pair.distant) {
-            self.update_resident_pbr(far, material)?;
+            self.replace_pbr(far, material)?;
             if pair.share_coverage {
                 self.share_coverage(full, far);
             }

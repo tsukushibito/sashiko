@@ -70,10 +70,12 @@ impl Set {
         let masked = cooked::renderer::foliage_material(
             catalog::UNDERSTORY.map(|name| lib.maps.images[name].snapshot().clone().into()),
         );
-        let cutout = lib.materials.create_pbr(masked)?;
-        let mut proxy = PbrParams::color([1.; 4]);
-        proxy.factors.double_sided = true;
-        let caster = lib.materials.create_pbr(proxy)?;
+        let cutout = lib.materials.insert_pbr(masked.material()?);
+        let proxy = ir::Material::dielectric().with_coverage(ir::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+        let caster = lib.materials.create_pbr(proxy, &[])?;
         Self::assemble(lib, entries, models, cutout, Some(caster))
     }
     pub(super) fn assemble(

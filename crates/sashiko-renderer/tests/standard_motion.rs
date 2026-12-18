@@ -6,7 +6,7 @@ mod output_assets;
 mod shaders;
 use sashiko_renderer::{
     PipelineResult, Renderer,
-    material::{Materials, PbrParams, Value},
+    material::{Materials, Value, graph},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::{PbrVertex, Projection, Transform, ViewInput},
     pipeline::{SceneAssets, SceneInput},
@@ -123,10 +123,14 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         &[0, 1, 2],
     )?)?;
     let mut materials = Materials::default();
-    let mut params = PbrParams::color([1.; 4]);
-    params.factors.emissive_nits = [1., 0., 0.];
-    params.factors.double_sided = true;
-    let red = materials.create_pbr(params)?;
+    let params = graph::Material::dielectric()
+        .base_color([1.; 3])
+        .emission_nits([1., 0., 0.])
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+    let red = materials.create_pbr(params, &[])?;
     let green = materials.create_custom(
         &shader::toon(backend, false)?,
         &[("color", Value::Color([0., 1., 0., 1.]))],

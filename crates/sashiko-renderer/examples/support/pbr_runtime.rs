@@ -90,6 +90,7 @@ pub fn render_configured(
         sashiko_renderer::passes::pbr::PbrShaderAssets::new(format, move |name| {
             bloom_assets::read(format, name).map_err(|e| e.to_string())
         });
+    triangle.register(&mut config, settings)?;
     use sashiko_renderer::passes::output::{OutputFragment, OutputPrograms, SdrOutput};
     let output = SdrOutput::capture(false);
     config.output = Some(OutputPrograms::import(
@@ -114,9 +115,11 @@ pub fn render_configured(
             prep.reserve_image(sashiko_renderer_core::graph::ImageDesc::rgba8(2, 1), 1)?;
         }
         if settings.blockers.iter().any(|b| b.cutout) {
-            prep.reserve_sampler(sashiko_renderer_core::program::SamplerDescriptor::NearestClamp);
+            prep.reserve_sampler(sashiko_renderer::material::graph_sampler(
+                scene::nearest_clamp(),
+            ));
             prep.reserve_image(sashiko_renderer_core::graph::ImageDesc::rgba8(3, 1), 1)?;
-            prep.reserve_buffer(sashiko_renderer::material::MaterialUniform::DESC, 1)?;
+            prep.reserve_buffer(triangle.cutout.desc(), 1)?;
         }
         prep
     };
@@ -134,7 +137,8 @@ pub fn render_configured(
     configure(&mut runtime)?;
     #[cfg(test)]
     if let Placement::SampleMaps { base, emission } = settings.placement {
-        runtime.prepare_samplers(&[base, emission])?;
+        runtime
+            .prepare_samplers(&[base, emission].map(sashiko_renderer::material::graph_sampler))?;
     }
     #[cfg(feature = "vulkan")]
     if let Some(vulkan) = runtime.as_vulkan()

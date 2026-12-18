@@ -7,7 +7,7 @@ use super::{
 use sashiko_renderer::{
     PipelineResult as Result,
     core::graph::ImageDesc,
-    material::{AlphaMode, MaterialHandle, MaterialTexture, Materials, PbrParams},
+    material::{AlphaMode, MaterialHandle, MaterialTexture, Materials, graph as ir},
     mesh::{MeshHandle, Meshes},
     scene::RenderObject,
 };
@@ -190,30 +190,42 @@ impl Cards {
         materials: &mut Materials,
         upload: impl FnMut(ImageDesc, &[u8]) -> Result<MaterialTexture>,
     ) -> Result<Model> {
-        self.register_with(tree, meshes, upload, |p| Ok(materials.create_pbr(p)?))
+        self.register_with_fill(tree, meshes, materials, upload, None)
     }
 
-    /// As [Self::register_tree], with a caller-provided material factory
-    /// for e.g. the isolated preview's ambient fill.
-    pub fn register_with(
+    /// As [Self::register_tree], optionally multiplying base color by an
+    /// ambient fill for isolated previews without a sky probe.
+    pub fn register_with_fill(
         &self,
         tree: &CookedTree,
         meshes: &mut Meshes,
+        materials: &mut Materials,
         mut upload: impl FnMut(ImageDesc, &[u8]) -> Result<MaterialTexture>,
-        mut material: impl FnMut(PbrParams) -> Result<MaterialHandle>,
+        fill: Option<[f32; 3]>,
     ) -> Result<Model> {
         let mut levels = std::array::from_fn(|_| Vec::with_capacity(tree.parts.len()));
         for part in &tree.parts {
             let s = &part.surface;
             let [w, h] = s.extent;
-            let mut params = PbrParams::color(s.factor);
-            params.textures.base_color = Some(upload(ImageDesc::rgba8_srgb(w, h), &s.rgba)?);
-            params.factors.double_sided = true;
-            if let Some(cutoff) = s.cutoff {
-                params.factors.alpha_mode = AlphaMode::Mask;
-                params.factors.alpha_cutoff = cutoff;
+            let [r, g, b, a] = s.factor;
+            let color = ir::texture("color");
+            let mut surface = ir::Material::dielectric().base_color(color.clone().color([r, g, b]));
+            if let Some(nits) = fill {
+                surface.emission_nits = color.clone().color(nits);
             }
-            let material = material(params)?;
+            let mut coverage = ir::Coverage {
+                double_sided: true,
+                ..Default::default()
+            };
+            if let Some(cutoff) = s.cutoff {
+                coverage.mode = AlphaMode::Mask;
+                coverage.cutoff = cutoff;
+                coverage.opacity = color.scaled(ir::Channel::A, a);
+            }
+            let material = materials.create_pbr(
+                surface.with_coverage(coverage),
+                &[("color", upload(ImageDesc::rgba8_srgb(w, h), &s.rgba)?)],
+            )?;
             for (level, geometry) in levels.iter_mut().zip(&part.levels) {
                 level.push(RenderObject::new(
                     meshes.create(geometry.render_mesh()?)?,
@@ -222,10 +234,13 @@ impl Cards {
             }
         }
         let [base, normal] = Canopy::descriptions();
-        let atlas = material(Canopy::material([
-            upload(base, &tree.canopy.color)?,
-            upload(normal, &tree.canopy.normal_depth)?,
-        ]))?;
+        let atlas = materials.insert_pbr(Canopy::material(
+            [
+                upload(base, &tree.canopy.color)?,
+                upload(normal, &tree.canopy.normal_depth)?,
+            ],
+            fill,
+        )?);
         let relief = meshes.create(tree.canopy.relief.render_mesh()?)?;
         Ok(self.model(
             ViewLayout::for_size(tree.canopy.size),

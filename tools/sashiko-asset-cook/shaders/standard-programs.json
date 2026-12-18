@@ -1063,14 +1063,6 @@
       ],
       "group": "standard"
     },
-    "pbr_instancing.vert": {
-      "source": "forward/pbr.vert.hlsl",
-      "defines": [
-        "BISTRO_INSTANCING=1"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
     "character.vert": {
       "source": "forward/character.vert.hlsl",
       "defines": [],

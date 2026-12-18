@@ -2,7 +2,7 @@
 //! Read actual visibility after a nearer complementary pair masks the back.
 use super::*;
 use sashiko_renderer::{
-    material::PbrParams,
+    material::graph,
     mesh::MeshData,
     passes::{
         froxel::{FroxelPrograms, FroxelSettings},
@@ -56,11 +56,17 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
         let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
         let mut objects = vec![];
         for id in 0..3 {
-            let mut params = PbrParams::color([0.35, 0.5, 0.25, 1.]);
-            params.factors.double_sided = true;
-            params.factors.emissive_nits[id] = 1.;
+            let mut emission = [0.; 3];
+            emission[id] = 1.;
+            let params = graph::Material::dielectric()
+                .base_color([0.35, 0.5, 0.25])
+                .emission_nits(emission)
+                .with_coverage(graph::Coverage {
+                    double_sided: true,
+                    ..Default::default()
+                });
             let mut obj =
-                RenderObject::new(mesh, materials.create_pbr(params)?).with_motion(MotionId {
+                RenderObject::new(mesh, materials.create_pbr(params, &[])?).with_motion(MotionId {
                     instance: id as u64,
                     generation: 0,
                 });

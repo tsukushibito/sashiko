@@ -171,11 +171,7 @@ impl StandardPipeline {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::{
-        material::{MaterialFactors, PbrParams},
-        pbr::Projection,
-        view::IDENTITY,
-    };
+    use crate::{material::graph, pbr::Projection, view::IDENTITY};
     use sashiko_renderer_core::{
         graph::{BufferDesc, GraphPool, ImageDesc},
         jobs::JobSystem,
@@ -216,14 +212,14 @@ mod tests {
             }),
         )?;
         let mut materials = Materials::default();
-        let opaque = materials.create_pbr(PbrParams::default())?;
-        let glass = materials.create_pbr(PbrParams {
-            factors: MaterialFactors {
-                alpha_mode: AlphaMode::Blend,
+        let opaque = materials.create_pbr(graph::Material::dielectric(), &[])?;
+        let glass = materials.create_pbr(
+            graph::Material::dielectric().with_coverage(graph::Coverage {
+                mode: AlphaMode::Blend,
                 ..Default::default()
-            },
-            ..Default::default()
-        })?;
+            }),
+            &[],
+        )?;
         let base = Draw::new(
             Mesh {
                 bounds: Bounds::new([0., 0., 0.4], [0.1, 0.1, 0.6])?,
@@ -266,7 +262,7 @@ mod tests {
         assert!(reference.results[3].cascades.contains(&true));
         assert!(!reference.results[9].camera);
         draws[0].sort_center[0] = f32::NAN;
-        draws[63].material = materials.create_pbr(PbrParams::default())?;
+        draws[63].material = materials.create_pbr(graph::Material::dielectric(), &[])?;
         materials.remove(draws[63].material)?;
         assert_eq!(
             candidate

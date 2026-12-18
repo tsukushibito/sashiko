@@ -236,12 +236,12 @@ impl SceneLoad {
                     if template.maps().len() != part.images.len() {
                         return Err("primitive image count differs from material template".into());
                     }
-                    let id = materials.create_resident_pbr(PbrMaterial::pending(template)?);
+                    let id = materials.insert_pbr(PbrMaterial::pending(template)?);
                     let far = levels
                         .distant()
                         .map(PbrMaterial::pending)
                         .transpose()?
-                        .map(|p| materials.create_resident_pbr(p));
+                        .map(|p| materials.insert_pbr(p));
                     paints.push(Paint {
                         full: id,
                         distant: far,

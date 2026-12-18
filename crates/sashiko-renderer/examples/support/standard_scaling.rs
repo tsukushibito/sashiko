@@ -10,7 +10,7 @@ mod validation;
 use geometry::{INDICES, SEED, TRIANGLE, camera_x, placement};
 use sashiko_renderer::{
     PipelineResult,
-    material::{AlphaMode, Materials, PbrParams, UnlitParams},
+    material::{AlphaMode, Materials, UnlitParams, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes, unlit::Vertex},
     pbr::{Bounds, PbrVertex, Projection, ShadowSettings, Sun, Transform, ViewInput},
     pipeline::{
@@ -226,7 +226,12 @@ impl Scene {
             } else {
                 1
             } {
-                paint.push(materials.create_pbr(paint_params(i, options.workload))?);
+                let graph = paint_params(i, options.workload);
+                paint.push(if options.workload == Workload::Textured {
+                    materials.reserve_pbr(graph)?
+                } else {
+                    materials.create_pbr(graph, &[])?
+                });
             }
             let vertices = TRIANGLE.map(|p| {
                 PbrVertex::new(
@@ -278,21 +283,29 @@ impl Scene {
         Ok(())
     }
 }
-fn paint_params(i: usize, workload: Workload) -> PbrParams {
-    let mut p = PbrParams::color(
-        [
-            [0.85, 0.65, 0.4, 1.],
-            [0.3, 0.8, 0.7, 1.],
-            [0.5, 0.4, 0.9, 1.],
-            [0.9, 0.3, 0.4, 1.],
-        ][i],
-    );
-    p.factors.double_sided = true;
+fn paint_params(i: usize, workload: Workload) -> ir::MaterialGraph {
+    let rgb = [
+        [0.85, 0.65, 0.4],
+        [0.3, 0.8, 0.7],
+        [0.5, 0.4, 0.9],
+        [0.9, 0.3, 0.4],
+    ][i];
+    let color = if workload == Workload::Textured {
+        ir::texture("paint").color(rgb)
+    } else {
+        rgb.into()
+    };
+    let mut coverage = ir::Coverage {
+        double_sided: true,
+        ..Default::default()
+    };
     if workload == Workload::Blend && i == 1 {
-        p.factors.alpha_mode = AlphaMode::Blend;
-        p.factors.base_color[3] = 0.5;
+        coverage.mode = AlphaMode::Blend;
+        coverage.opacity = 0.5.into();
     }
-    p
+    ir::Material::dielectric()
+        .base_color(color)
+        .with_coverage(coverage)
 }
 fn backend(api: &str) -> PipelineResult<RuntimeConfig> {
     let strict = cfg!(feature = "development-validation");
@@ -624,10 +637,10 @@ pub fn run() -> PipelineResult<()> {
             .runtime()
             .wait_for_frame(id, WAIT)?
             .ok_or("texture upload timed out")?;
-        for (i, &material) in scene.paint.iter().enumerate() {
-            let mut p = paint_params(i, o.workload);
-            p.textures.base_color = Some(tex.snapshot().clone().into());
-            scene.materials.update_pbr(material, p)?;
+        for &material in &scene.paint {
+            scene
+                .materials
+                .bind_pbr(material, &[("paint", tex.snapshot().clone().into())])?;
         }
         scene.materials.collect_gpu(renderer.runtime())?;
         renderer.prepare_assets(SceneAssets::new(

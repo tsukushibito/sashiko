@@ -58,18 +58,12 @@ impl CompiledPrograms {
         config: &PbrConfig,
         limits: SceneLimits,
         tier: Option<InstanceTier>,
-        mode: crate::techniques::scene::DrawMode,
         preparation: &mut Preparation,
     ) -> Result<Self, GraphError> {
         let assets = &config.shader_assets;
         if assets.material_templates().is_empty() {
             return Ok(Self::default());
         }
-        if mode == crate::techniques::scene::DrawMode::Direct {
-            return Err(GraphError::invalid_input(
-                "graph material requires standard geometry programs",
-            ));
-        };
         for sampler in assets.material_samplers() {
             preparation.reserve_sampler(*sampler);
         }

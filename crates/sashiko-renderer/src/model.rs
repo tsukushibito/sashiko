@@ -233,7 +233,7 @@ pub fn projected_size(bounds: Bounds, transform: Transform, camera: &CameraView)
 mod tests {
     use super::*;
     use crate::{
-        material::{Materials, PbrParams},
+        material::{Materials, graph},
         mesh::{MeshCapacity, MeshData, Meshes},
         pbr::{PbrVertex, Projection, ShadowCapsule, ShadowProxy, ViewInput},
         pipeline::SceneAssets,
@@ -271,7 +271,9 @@ mod tests {
             .unwrap();
         let coarse = meshes.create(geometry()).unwrap();
         let mut materials = Materials::default();
-        let material = materials.create_pbr(PbrParams::color([1.; 4])).unwrap();
+        let material = materials
+            .create_pbr(graph::Material::dielectric(), &[])
+            .unwrap();
         let part = |mesh| ModelPart {
             mesh,
             indices: None,

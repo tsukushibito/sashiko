@@ -13,7 +13,7 @@ use sashiko_renderer::{
         graph::ImageDesc,
         runtime::{ManagedImage, Runtime, RuntimeConfig},
     },
-    material::{AlphaMode, MaterialHandle, Materials, PbrParams},
+    material::{AlphaMode, MaterialHandle, Materials, graph as ir},
     mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, SkinPoseId},
     model::MaterialLod,
     passes::{
@@ -256,13 +256,12 @@ impl Maps {
         if let Some(extent) = studio {
             sashiko_world_review_tools::desktop::Textures::reserve(&mut descs, extent);
         }
-        let s = PbrParams::default().samplers;
         if renderer
             .replace_asset_reservations(
                 "valley maps",
                 &stream::buffers(plan, virtual_terrain),
                 &descs,
-                &[s.base_color, s.normal, s.orm, s.emissive],
+                &[Default::default()],
             )?
             .is_pending()
         {
@@ -362,24 +361,36 @@ impl Library {
         })?)
     }
     fn paint(&mut self, name: &str, color: [f32; 3], glow: f32) -> Result<MaterialHandle> {
-        let [r, g, b] = color;
-        let mut p = PbrParams::color([r, g, b, 1.]);
-        p.factors.roughness = 0.84;
-        p.factors.emissive_nits = color.map(|v| v * glow);
+        let mut surface = ir::Material::dielectric()
+            .base_color(color)
+            .roughness(0.84)
+            .emission_nits(color.map(|v| v * glow));
+        let mut coverage = ir::Coverage {
+            double_sided: true,
+            ..Default::default()
+        };
+        let mut images = Vec::new();
         if !name.is_empty() {
-            let texture = self.maps.images[name].snapshot().clone();
-            p.textures.base_color = Some(texture.into());
+            let base = ir::texture("base");
+            images.push(("base", self.maps.images[name].snapshot().clone().into()));
+            surface = surface.base_color(base.clone().color(color));
             if let Some(n) = self.maps.images.get(format!("{name}-normal").as_str()) {
-                p.textures.normal = Some(n.snapshot().clone().into());
-                p.factors.normal_scale = 0.65;
+                surface = surface.normal(ir::NormalMap {
+                    scale: ir::Factor::Value(0.65),
+                    ..ir::texture("normal").into()
+                });
+                images.push(("normal", n.snapshot().clone().into()));
+            }
+            if name == "bush" || (name == "traveller" && crate::Traveller::local_folder().is_some())
+            {
+                coverage.mode = AlphaMode::Mask;
+                coverage.cutoff = 0.33;
+                coverage.opacity = base.channel(ir::Channel::A);
             }
         }
-        if name == "bush" || (name == "traveller" && crate::Traveller::local_folder().is_some()) {
-            p.factors.alpha_mode = AlphaMode::Mask;
-            p.factors.alpha_cutoff = 0.33;
-        }
-        p.factors.double_sided = true;
-        Ok(self.materials.create_pbr(p)?)
+        Ok(self
+            .materials
+            .create_pbr(surface.with_coverage(coverage), &images)?)
     }
     fn river(&mut self, layout: &Layout) -> Result<Option<RenderObject>> {
         let Some(routes) = layout.landscape.as_ref().and_then(|s| s.routes.as_deref()) else {
@@ -388,11 +399,16 @@ impl Library {
         let Some(mesh) = water(routes)? else {
             return Ok(None);
         };
-        let mut p = PbrParams::color([0.035, 0.31, 0.39, 0.62]);
-        p.factors.alpha_mode = AlphaMode::Blend;
-        p.factors.roughness = 0.32;
-        p.factors.double_sided = true;
-        let mat = self.materials.create_pbr(p)?;
+        let water = ir::Material::dielectric()
+            .base_color([0.035, 0.31, 0.39])
+            .roughness(0.32)
+            .with_coverage(ir::Coverage {
+                mode: AlphaMode::Blend,
+                opacity: 0.62.into(),
+                double_sided: true,
+                ..Default::default()
+            });
+        let mat = self.materials.create_pbr(water, &[])?;
         let mut object = self.shape(mesh, mat)?.object(Transform::IDENTITY);
         object.casts_shadow = false;
         Ok(Some(object))

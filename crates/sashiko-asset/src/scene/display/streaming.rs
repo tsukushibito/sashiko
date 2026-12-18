@@ -756,7 +756,7 @@ impl Stream {
                     Some(data) => scene.meshes.create(data)?,
                     None => base.0,
                 };
-                let mat = scene.materials.create_resident_pbr(material);
+                let mat = scene.materials.insert_pbr(material);
                 let obj = RenderObject::new(mesh, mat);
                 let candidate = match AssetCandidate::new(&scene.meshes, &scene.materials, &[obj]) {
                     Ok(candidate) => candidate,

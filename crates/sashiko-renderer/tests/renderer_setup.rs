@@ -1,6 +1,6 @@
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{LocalLight, PbrVertex, Projection, Transform, ViewInput},
     pipeline::{CameraGroup, RendererSetup, SceneAssets, StandardConfig},
@@ -33,7 +33,7 @@ fn repeated_mesh_groups_scale_with_pairs_and_pages() -> PipelineResult<()> {
     let mut materials = Materials::default();
     let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
     let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
-    let mat = materials.create_pbr(PbrParams::color([1.; 4]))?;
+    let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let objects = [RenderObject::new(mesh, mat); 2];
     let mut assets = SceneAssets::new(&mut meshes, &mut materials, &objects);
     assets.reserve_repeated_pbr_instances(2048);
@@ -65,7 +65,7 @@ fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()
             [0., 1.],
         ])?,
     )?;
-    let mat = materials.create_pbr(PbrParams::color([1.; 4]))?;
+    let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let model = Transform::new([[1., 0., 0., 1.], [0., 1., 0., 0.], [0., 0., 1., 0.]])?;
     let instance = RenderObject::new(mesh, mat).with_transform(model);
     let objects = [
@@ -223,7 +223,7 @@ mod candidate_gpu {
         let mesh = || MeshData::pbr(&[v; 3], &[0, 1, 2]);
         let old = RenderObject::new(
             meshes.create(mesh()?)?,
-            materials.create_pbr(PbrParams::color([1.; 4]))?,
+            materials.create_pbr(graph::Material::dielectric(), &[])?,
         );
         let mut setup = RendererSetup::standard(camera(9)?, output_assets::pbr(backend));
         setup.frames_in_flight = NonZeroUsize::new(2).unwrap();
@@ -236,7 +236,7 @@ mod candidate_gpu {
         let group = renderer.parts_mut().0.pipeline_for_view(ViewId(9))?;
         let new = RenderObject::new(
             meshes.create(mesh()?)?,
-            materials.create_pbr(PbrParams::color([0.5; 4]))?,
+            materials.create_pbr(graph::Material::dielectric().base_color([0.5; 3]), &[])?,
         );
         let mut change = AssetCandidate::new(&meshes, &materials, &[new])?;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -361,7 +361,7 @@ mod candidate_gpu {
         let triangle = || MeshData::pbr(&[v; 3], &[0, 1, 2]);
         let old = RenderObject::new(
             meshes.create(triangle()?)?,
-            materials.create_pbr(PbrParams::color([1.; 4]))?,
+            materials.create_pbr(graph::Material::dielectric(), &[])?,
         );
         let mut setup = RendererSetup::standard(camera(1)?, output_assets::pbr(backend));
         setup.frames_in_flight = NonZeroUsize::MIN;
@@ -379,7 +379,7 @@ mod candidate_gpu {
         let mut renderer = plan.begin_with_runtime(runtime)?.wait()?;
         let next = RenderObject::new(
             meshes.create(triangle()?)?,
-            materials.create_pbr(PbrParams::color([0.5; 4]))?,
+            materials.create_pbr(graph::Material::dielectric().base_color([0.5; 3]), &[])?,
         );
         let budget = || UploadBudget {
             bytes: 4096,

@@ -260,10 +260,10 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
                 // more of its directional contrast than the unobstructed sky's.
                 // At high roughness the blocked portion can reflect nearby geometry.
                 // Its broad incident radiance is approximated by the receiver's E/pi.
-                float3 broad = min(sky, surface.sky_visibility * surface.emissive)
-                    + (1.0 - surface.sky_visibility) * surface.emissive;
+                float3 broad = min(sky, surface.sky_visibility * surface.baked_incident)
+                    + (1.0 - surface.sky_visibility) * surface.baked_incident;
                 radiance = weights.z * lerp(sky, broad, mix)
-                    + lerp(local, min(local, (1.0 - weights.z) * surface.emissive), 0.5 * mix);
+                    + lerp(local, min(local, (1.0 - weights.z) * surface.baked_incident), 0.5 * mix);
             }
             if (weights.z < 1.0 || surface.lightmapped_reflection) {
                 indirect = indirect_diffuse * (camera.shadow_bias.w >= 1.0 ? 1.0 : environment_strength)
@@ -302,7 +302,6 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;
     if (nl != 0.0 || through != 0.0) { shadow_visibility = sun_visibility(position, receiver, l); }
-    float3 emitted = surface.lightmapped_reflection ? surface.emissive * diffuse_color : surface.emissive;
-    return direct * shadow_visibility + indirect + emitted;
+    return direct * shadow_visibility + indirect + surface.emissive;
 #endif
 }

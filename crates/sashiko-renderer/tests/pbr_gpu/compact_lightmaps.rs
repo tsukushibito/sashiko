@@ -1,6 +1,6 @@
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{
@@ -105,9 +105,13 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let mesh =
         meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
     let mut materials = Materials::default();
-    let mut white = PbrParams::color([1.; 4]);
-    white.factors.double_sided = true;
-    let material = materials.create_pbr(white)?;
+    let white = graph::Material::dielectric()
+        .base_color([1.; 3])
+        .with_coverage(graph::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+    let material = materials.create_pbr(white, &[])?;
     let objects = [RenderObject::new(mesh, material).with_lightmap(0)];
     let camera = CameraView {
         id: ViewId(0),

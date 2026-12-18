@@ -17,7 +17,7 @@ float3 detail_normal(float3 n, float3 fine, float weight) {
 }
 
 // Projection of a response for lightmaps, probes, screen-space effects and
-// the deferred inspection surface. Direct light retains the full expression.
+// auxiliary surfaces. Direct light retains the full expression.
 struct MaterialClosure {
     float3 n;
     float3 diffuse;

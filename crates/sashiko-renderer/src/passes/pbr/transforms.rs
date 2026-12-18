@@ -8,7 +8,7 @@ use sashiko_renderer_core::program::{
 use crate::pbr::instances::{InstanceTier, TRANSFORM_BINDING};
 
 use super::programs::{BLEND, OPAQUE, SHADOW, forward_plus::TILED_OPAQUE};
-use super::{ForwardPrograms, raster_assets};
+use super::{RasterTemplates, raster_assets};
 
 #[derive(Clone, Copy)]
 pub(crate) enum TransformTechnique {
@@ -155,7 +155,7 @@ pub(crate) fn character_program(
 pub(crate) fn transformed_programs(
     tier: InstanceTier,
     technique: TransformTechnique,
-) -> ForwardPrograms {
+) -> RasterTemplates {
     let (opaque, blend, shadow) = match tier {
         InstanceTier::Small => match technique {
             TransformTechnique::Sun => (&small::FORWARD, &small::FORWARD_BLEND, &small::CASCADE),
@@ -174,7 +174,7 @@ pub(crate) fn transformed_programs(
             ),
         },
     };
-    ForwardPrograms {
+    RasterTemplates {
         opaque: import(opaque),
         blend: import(blend),
         shadow: import(shadow),

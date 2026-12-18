@@ -12,7 +12,7 @@ use sashiko_renderer::{
         graph::ImageDesc,
         runtime::{ManagedImage, Runtime, RuntimeConfig},
     },
-    material::{AlphaMode, Materials, PbrParams},
+    material::{AlphaMode, Materials, graph as ir},
     mesh::{MeshCapacity, Meshes, SkinPoseId},
     passes::{
         output::{
@@ -87,19 +87,8 @@ fn upload(
         .collect::<Result<Vec<_>>>()?;
     raw.push(glyphs);
     let desc = raw.iter().map(|(d, _)| *d).collect::<Vec<_>>();
-    let samplers = PbrParams::default().samplers;
     if renderer
-        .replace_asset_reservations(
-            "motion lab",
-            &[],
-            &desc,
-            &[
-                samplers.base_color,
-                samplers.normal,
-                samplers.orm,
-                samplers.emissive,
-            ],
-        )?
+        .replace_asset_reservations("motion lab", &[], &desc, &[Default::default()])?
         .is_pending()
     {
         return Err("expected idle window at setup".into());
@@ -201,20 +190,26 @@ impl Scene {
         let mut skins = Vec::new();
         for (i, set) in bank.sets.iter().enumerate() {
             let binding = set.load_mesh(|name| fs::read(folder.join(name)))?;
-            let mut params = PbrParams::color([1.; 4]);
-            let map = images[i].snapshot();
-            params.textures.base_color = Some(map.clone().into());
-            params.textures.emissive = Some(map.clone().into());
-            params.factors.emissive_nits = [0.25, 0.27, 0.31];
-            params.factors.double_sided = true;
-            params.factors.roughness = 0.81;
+            let base = ir::texture("base");
+            let mut coverage = ir::Coverage {
+                double_sided: true,
+                ..Default::default()
+            };
             if i == 1 {
-                params.factors.alpha_mode = AlphaMode::Mask;
-                params.factors.alpha_cutoff = 0.33;
+                coverage.mode = AlphaMode::Mask;
+                coverage.opacity = base.clone().channel(ir::Channel::A);
+                coverage.cutoff = 0.33;
             }
+            let params = ir::Material::dielectric()
+                .base_color(base.clone())
+                .roughness(0.81)
+                .emission_nits(base.color([0.25, 0.27, 0.31]))
+                .with_coverage(coverage);
+            let map = images[i].snapshot().clone().into();
             let mesh = meshes.create(binding.mesh_data()?)?;
             let pose = meshes.create_pose(mesh)?;
-            let mut object = RenderObject::new(mesh, materials.create_pbr(params)?);
+            let mut object =
+                RenderObject::new(mesh, materials.create_pbr(params, &[("base", map)])?);
             object.pose = Some(pose);
             prepared.push(object);
             let palette = vec![Transform::IDENTITY; binding.palette_len()];

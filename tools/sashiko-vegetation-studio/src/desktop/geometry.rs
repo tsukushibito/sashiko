@@ -2,7 +2,7 @@
 //! polygon reduction level chosen for the two production meshes.
 use super::{Result, editor::Mode};
 use crate::studio::Preview;
-use sashiko_renderer::{material::PbrParams, mesh::MeshData, pbr::PbrVertex};
+use sashiko_renderer::{material::graph as ir, mesh::MeshData, pbr::PbrVertex};
 use sashiko_vegetation::{Mesh, Vec3};
 
 pub const EXPOSURE: [(&str, u32); 4] = [
@@ -95,7 +95,7 @@ impl Inspection {
         }
     }
 
-    pub(super) fn parts(self, p: &Preview) -> Result<Vec<(MeshData, PbrParams)>> {
+    pub(super) fn parts(self, p: &Preview) -> Result<Vec<(MeshData, ir::MaterialGraph)>> {
         let mut out = Vec::new();
         if let Self::Normals(lod) | Self::Wire(lod) = self {
             let mut lines = Lines::default();
@@ -145,19 +145,16 @@ impl Inspection {
                 }
             }
             if !lines.indices.is_empty() {
-                let mut ink = PbrParams::color([0.03, 0.8, 0.98, 1.]);
-                ink.factors.double_sided = true;
-                ink.factors.emissive_nits = if matches!(self, Self::Wire(_)) {
+                let fill = if matches!(self, Self::Wire(_)) {
                     [0.02, 0.12, 0.13]
                 } else {
                     [0.05, 1.4, 2.]
                 };
+                let ink = overlay([0.03, 0.8, 0.98], fill);
                 out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
             }
         } else if let Preview::Herb(h) = p {
-            let mut ink = PbrParams::color([0.12, 0.29, 0.09, 1.]);
-            ink.factors.double_sided = true;
-            ink.factors.emissive_nits = [0.05, 0.13, 0.06];
+            let ink = overlay([0.12, 0.29, 0.09], [0.05, 0.13, 0.06]);
             if self == Self::Proxy {
                 if let Some(shadow) = &h.asset.shadow {
                     out.push((model(shadow)?, ink));
@@ -198,12 +195,20 @@ impl Inspection {
                     color
                 };
                 let [r, g, b, _] = super::panel::rgba(rgb);
-                let mut material = PbrParams::color([r, g, b, 1.]);
-                material.factors.double_sided = true;
-                material.factors.emissive_nits = [r, g, b];
+                let material = overlay([r, g, b], [r, g, b]);
                 out.push((MeshData::pbr(&group.vertices, &group.indices)?, material));
             }
         }
         Ok(out)
     }
+}
+
+fn overlay(color: [f32; 3], fill: [f32; 3]) -> ir::MaterialGraph {
+    ir::Material::dielectric()
+        .base_color(color)
+        .emission_nits(fill)
+        .with_coverage(ir::Coverage {
+            double_sided: true,
+            ..Default::default()
+        })
 }

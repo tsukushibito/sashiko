@@ -13,7 +13,8 @@ struct Surface {
     float occlusion;
     bool leaf_cluster;
     float transmission;
-    // In this mode emissive carries the receiver's indirect irradiance / pi.
+    // Local shading state. Keep incident light separate from material emission.
+    float3 baked_incident;
     bool lightmapped_reflection;
     float sky_visibility;
 };

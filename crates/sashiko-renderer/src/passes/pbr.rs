@@ -21,12 +21,11 @@ pub(crate) use shadow::{SHADOW_PASSES, add_depth_pass};
 mod transforms;
 
 pub(crate) use programs::SHADOW;
-pub use programs::{
-    ForwardPass, INSTANCE_INLINE_BYTES, blend_program, forward_plus, opaque_program,
-    shadow_program, supports_compact_surface_pages,
-};
 pub(crate) use programs::{
     after_depth, lightmapped_program, world_depth_program, world_id_program,
+};
+pub use programs::{
+    blend_program, forward_plus, opaque_program, shadow_program, supports_compact_surface_pages,
 };
 pub(crate) use transforms::{
     TransformTechnique, character_program, model_depth_program, model_id_program,
@@ -36,15 +35,14 @@ pub use transforms::{transformed_opaque_program, transformed_shadow_program};
 
 use sashiko_renderer_core::program::ManagedRasterProgram;
 
-/// Immutable Programs already accepted through the Renderer's trust boundary.
-/// Custom Forward Programs must match the ABI of their respective roles.
-pub struct ForwardPrograms {
+/// Template programs for the sun-only and tiled Forward+ layouts.
+pub(crate) struct RasterTemplates {
     pub opaque: ManagedRasterProgram,
     pub blend: ManagedRasterProgram,
     pub shadow: ManagedRasterProgram,
 }
 
-impl Default for ForwardPrograms {
+impl Default for RasterTemplates {
     fn default() -> Self {
         Self {
             opaque: opaque_program(),

@@ -41,19 +41,14 @@ impl PreparedScene {
         )?;
         let has_model = self.instances.is_some();
         let (opaque_end, opaque_commands, surface_commands) =
-            validate_draws(frame.opaque, self.mode, has_model, frame, DrawPass::Opaque)?;
+            validate_draws(frame.opaque, has_model, frame, DrawPass::Opaque)?;
         check_limit(
             GraphCapacityKind::Draws,
             self.limits.max_lightmapped_draws,
             Some(surface_commands),
         )?;
-        let (transparent_end, transparent_commands, _) = validate_draws(
-            frame.transparent,
-            DrawMode::Direct,
-            has_model,
-            frame,
-            DrawPass::Transparent,
-        )?;
+        let (transparent_end, transparent_commands, _) =
+            validate_draws(frame.transparent, has_model, frame, DrawPass::Transparent)?;
         let characters = frame.character_draws();
         check_limit(
             GraphCapacityKind::Draws,
@@ -76,8 +71,7 @@ impl PreparedScene {
             if last_casters.is_some_and(|previous| std::ptr::eq(previous, casters)) {
                 return Ok(());
             }
-            let (end, commands, _) =
-                validate_draws(casters, DrawMode::Direct, has_model, frame, pass)?;
+            let (end, commands, _) = validate_draws(casters, has_model, frame, pass)?;
             check_limit(
                 GraphCapacityKind::Draws,
                 self.limits.max_shadow_casters,
@@ -143,7 +137,6 @@ impl DrawPass {
 
 fn validate_draws(
     draws: &[Draw],
-    mode: DrawMode,
     has_model: bool,
     frame: &PbrDrawInput<'_>,
     pass: DrawPass,
@@ -171,7 +164,7 @@ fn validate_draws(
             }
             Draw::WorldSpaceIndirect { material, .. }
             | Draw::LightmappedIndirect { material, .. }
-                if mode == DrawMode::Indirect =>
+                if matches!(pass, DrawPass::Opaque) =>
             {
                 (material, None)
             }
@@ -179,7 +172,7 @@ fn validate_draws(
                 material,
                 transform,
                 ..
-            } if has_model && mode == DrawMode::Indirect => (material, Some((transform, 1))),
+            } if has_model && matches!(pass, DrawPass::Opaque) => (material, Some((transform, 1))),
             Draw::Instanced {
                 geometry,
                 first_transform,

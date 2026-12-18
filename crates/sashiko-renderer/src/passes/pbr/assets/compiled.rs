@@ -55,6 +55,57 @@ fn invalid() -> GraphError {
 }
 
 impl PbrShaderAssets {
+    /// Open a local shader package with an application-owned pin file.
+    /// Each entry is a backend name and the SHA-256 of its full review.
+    /// Scene setup registers the templates of the supplied materials. For
+    /// later spawns, register additional structures before creating the pipeline.
+    ///
+    /// # Safety
+    /// The pins must be compiled into the application independently of the
+    /// runtime package, under the same contract as [ReviewedMaterials::new].
+    pub unsafe fn from_reviewed_directory(
+        format: ShaderFormat,
+        root: impl AsRef<std::path::Path>,
+        pins: &'static str,
+    ) -> Result<Self, GraphError> {
+        let backend = format.asset_directory();
+        let expected = pins
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find_map(|(key, pin)| (key == backend).then_some(pin.trim()))
+            .ok_or_else(|| {
+                GraphError::invalid_input(format!("no material review pin for {backend}"))
+            })?;
+        let path = root.as_ref().join(format!("materials-{backend}.review"));
+        let inventory = std::fs::read_to_string(&path).map_err(|e| {
+            GraphError::invalid_input(format!(
+                "{}: {e}. Cook the project's materials before running.",
+                path.display()
+            ))
+        })?;
+        // SAFETY: The caller supplies the reviewed pin separately. Neither
+        // the inventory nor the stages can authorize their own contents.
+        let approved = unsafe { ReviewedMaterials::pinned(expected, &inventory) }?;
+        Self::from_directory(format, root).with_materials(approved, &[])
+    }
+
+    /// Include procedural structures that are not in the initial object set.
+    /// Lower only their CPU material layouts, including all authored LODs.
+    pub fn register_graphs(
+        &mut self,
+        graphs: impl IntoIterator<Item = sashiko_material::MaterialGraph>,
+    ) -> Result<(), GraphError> {
+        let mut templates = Vec::new();
+        for graph in graphs {
+            let levels = graph
+                .plan_lods()
+                .and_then(|p| p.compile())
+                .map_err(|e| GraphError::invalid_input(e.0))?;
+            templates.extend(levels.templates().cloned());
+        }
+        self.register_templates(&templates)
+    }
+
     /// Install the reachable material templates before preparing the recipe.
     /// Multiple instances with the same code layout share all PSOs.
     pub fn with_materials(
@@ -346,9 +397,11 @@ impl PbrShaderAssets {
             ..*template
         };
         let program = if fog {
-            fog_blend(desc)
+            fog_blend(self.library.is_none(), desc)
+        } else if self.library.is_none() {
+            ManagedRasterProgram::for_planning(desc)
         } else {
-            // SAFETY: Metadata cannot execute. Executable stages match name, projection, backend and
+            // SAFETY: Executable stages match name, projection, backend and
             // pinned digest above. The only replaced resources are the bounded
             // constant lanes and statically addressed image/sampler pairs generated
             // by the reviewed compiler. UV1 is read from the checked extended stride.

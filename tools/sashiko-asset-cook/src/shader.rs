@@ -60,9 +60,12 @@ struct Profile {
 struct Target {
     backends: Vec<String>,
     settings: ShaderSettings,
+    /// Named procedural structures are only used with this target's passes.
+    #[serde(default)]
+    materials: BTreeMap<String, sashiko_material::MaterialGraph>,
 }
 
-fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<ShaderSettings>, Error> {
+fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Target>, Error> {
     let mut settings = Vec::new();
     for file in files {
         let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -72,11 +75,11 @@ fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<ShaderSett
         let start = settings.len();
         for target in profile.targets {
             let mut matches = false;
-            for name in target.backends {
-                matches |= backend(&name)? == format;
+            for name in &target.backends {
+                matches |= backend(name)? == format;
             }
             if matches {
-                settings.push(target.settings);
+                settings.push(target);
             }
         }
         if settings.len() == start {
@@ -130,23 +133,17 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         return Err(USAGE.into());
     }
     let format = format.ok_or(USAGE)?;
-    if specialize && materials.is_empty() && scenes.is_empty() {
-        return Err("material cook requires --material or --scene".into());
+    let targets = read_profiles(&profiles, format)?;
+    if specialize {
+        let jobs = material::prepare(format, targets, &materials, &scenes)?;
+        return match operation {
+            "material-plan" => jobs.print(),
+            _ => jobs.cook(format, output.ok_or(USAGE)?, sdk, naga),
+        };
     }
-    let settings = read_profiles(&profiles, format)?;
-    let plan = plan(format, &settings)?;
+    let plan = plan(format, targets.iter().map(|t| &t.settings))?;
     let manifest = &plan.modules;
     match operation {
-        "material-plan" => material::plan(&plan, &materials, &scenes)?,
-        "material" => material::cook(
-            &plan,
-            &materials,
-            &scenes,
-            format,
-            output.ok_or(USAGE)?,
-            sdk,
-            naga,
-        )?,
         "plan" => println!("{}", serde_json::to_string_pretty(manifest)?),
         "package" => package::write(format, manifest, source.ok_or(USAGE)?, output.ok_or(USAGE)?)?,
         "cook" => {

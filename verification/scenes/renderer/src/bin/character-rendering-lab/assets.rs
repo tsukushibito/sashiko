@@ -7,7 +7,8 @@ use sashiko_asset::AssetPackage;
 use sashiko_renderer::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::{
-        AlphaMode, CharacterControls, EyeParams, MaterialTexture, Materials, PbrParams, SkinParams,
+        AlphaMode, CharacterControls, EyeParams, MaterialTexture, Materials, SkinParams,
+        graph as ir,
     },
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::PbrVertex,
@@ -138,14 +139,15 @@ impl Studio {
         for (name, surface) in parts() {
             let geometry = manifest.meshes.get(name).ok_or("missing head mesh")?;
             let handle = meshes.create(geometry.load(package, name)?)?;
-            let base = RenderObject::new(handle, materials.create_pbr(paint(surface, name))?);
+            let base =
+                RenderObject::new(handle, materials.reserve_pbr(paint(surface, name, false))?);
             let mut special = base;
             special.material = match surface {
                 Surface::Skin => materials.create_skin(SkinParams::default())?,
                 Surface::Eye(_) => materials.create_eye(EyeParams::default())?,
                 Surface::Hair => {
                     special.casts_shadow = false;
-                    materials.create_pbr(blended(name))?
+                    materials.reserve_pbr(paint(surface, name, true))?
                 }
             };
             pairs.push([base, special]);
@@ -234,27 +236,33 @@ impl Studio {
     fn bind_textures(&mut self) -> PipelineResult<()> {
         for ((name, kind), [part, special]) in parts().zip(&self.parts) {
             let specialized = special.material;
-            let mut params = paint(kind, name);
             let surface = if matches!(kind, Surface::Eye(_)) {
                 "eye"
             } else {
                 name
             };
-            let map = |name: &str| -> PipelineResult<Option<MaterialTexture>> {
-                Ok(Some(
-                    self.textures
-                        .get(name)
-                        .ok_or("missing surface map")?
-                        .snapshot()
-                        .clone()
-                        .into(),
-                ))
+            let texture = |name: &str| -> PipelineResult<MaterialTexture> {
+                Ok(self
+                    .textures
+                    .get(name)
+                    .ok_or("missing surface map")?
+                    .snapshot()
+                    .clone()
+                    .into())
             };
-            params.textures.base_color = map(surface)?;
-            if !matches!(kind, Surface::Hair) {
-                params.textures.normal = map(&format!("{surface}-normal"))?;
+            let base = texture(surface)?;
+            if matches!(kind, Surface::Hair) {
+                self.materials.bind_pbr(part.material, &[("base", base)])?;
+            } else {
+                self.materials.bind_pbr(
+                    part.material,
+                    &[
+                        ("base", base),
+                        ("normal", texture(&format!("{surface}-normal"))?),
+                    ],
+                )?;
             }
-            self.materials.update_pbr(part.material, params)?;
+            let map = |name: &str| texture(name).map(Some);
             let geometry = &self.manifest.meshes[name];
             match kind {
                 Surface::Skin => self.materials.update_skin(
@@ -281,9 +289,8 @@ impl Studio {
                     },
                 )?,
                 Surface::Hair => {
-                    let mut hair = blended(name);
-                    hair.textures.base_color = map(name)?;
-                    self.materials.update_pbr(specialized, hair)?;
+                    self.materials
+                        .bind_pbr(specialized, &[("base", texture(name)?)])?;
                 }
             }
         }
@@ -392,28 +399,34 @@ fn pixel(rgb: [f32; 3]) -> Vec<u8> {
         .collect()
 }
 
-fn blended(name: &str) -> PbrParams {
-    let mut p = paint(Surface::Hair, name);
-    p.factors.alpha_mode = AlphaMode::Blend;
-    p
-}
-
-fn paint(surface: Surface, name: &str) -> PbrParams {
-    let mut p = PbrParams::default();
-    p.factors.roughness = match surface {
-        Surface::Eye(_) => {
-            p.factors.normal_scale = 0.05;
-            0.16
+fn paint(surface: Surface, name: &str, blend: bool) -> ir::MaterialGraph {
+    let color = ir::texture("base");
+    let p = ir::Material::dielectric().base_color(color.clone());
+    match surface {
+        Surface::Eye(_) | Surface::Skin => {
+            let (scale, roughness) = if matches!(surface, Surface::Skin) {
+                (1., 0.51)
+            } else {
+                (0.05, 0.16)
+            };
+            p.roughness(roughness)
+                .normal(ir::NormalMap {
+                    scale: ir::Factor::Value(scale),
+                    ..ir::texture("normal").into()
+                })
+                .into()
         }
-        Surface::Hair => {
-            p.factors.alpha_mode = AlphaMode::Mask;
-            p.factors.alpha_cutoff = if name == "brows" { 0.38 } else { 0.415 };
-            p.factors.double_sided = true;
-            0.75
-        }
-        Surface::Skin => 0.51,
-    };
-    p
+        Surface::Hair => p.roughness(0.75).with_coverage(ir::Coverage {
+            mode: if blend {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Mask
+            },
+            opacity: color.channel(ir::Channel::A),
+            cutoff: if name == "brows" { 0.38 } else { 0.415 },
+            double_sided: true,
+        }),
+    }
 }
 
 #[cfg(test)]

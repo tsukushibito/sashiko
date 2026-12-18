@@ -117,16 +117,18 @@ impl MaterialCheckpoint {
                     if let Some(resident) = p.resident_arguments() {
                         runtime.refresh_buffer(resident.buffer.key())?;
                     }
-                    for image in [
-                        &p.textures.base_color,
-                        &p.textures.normal,
-                        &p.textures.orm,
-                        &p.textures.emissive,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        runtime.refresh_image(image.snapshot().key())?;
+                    if let PbrSource::Special(s) = &p.source {
+                        for image in [
+                            &s.textures.base_color,
+                            &s.textures.normal,
+                            &s.textures.orm,
+                            &s.textures.emissive,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            runtime.refresh_image(image.snapshot().key())?;
+                        }
                     }
                 }
                 MaterialInstance::Custom(m) => {
@@ -302,7 +304,7 @@ impl Materials {
                 uploaded_by: Some(submission.id()),
             };
             match &mut material.source {
-                PbrSource::Inline(_) => material.source = PbrSource::Imported(args),
+                PbrSource::Special(s) => s.arguments = compiled::Arguments::Resident(args),
                 PbrSource::Compiled(c) => c.arguments = compiled::Arguments::Resident(args),
                 _ => unreachable!("dirty PBR revision"),
             }

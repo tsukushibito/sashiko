@@ -11,7 +11,7 @@ mod validation;
 use sashiko_renderer::{
     PipelineResult, RenderScale, Renderer,
     core::runtime::RuntimeConfig,
-    material::{AlphaMode, Materials, PbrParams},
+    material::{AlphaMode, Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{froxel::*, output::SdrOutput},
     pbr::{LocalLight, PbrVertex, PointLight, Projection, SpotLight, Transform, ViewInput},
@@ -61,14 +61,19 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     })?;
     let mut materials = Materials::default();
     let mut quad = |z: f32, mode, alpha, emission| -> PipelineResult<_> {
-        let mut p = PbrParams::color([0., 0., 0., alpha]);
-        p.factors.alpha_mode = mode;
-        p.factors.double_sided = true;
-        p.factors.emissive_nits = emission;
+        let p = graph::Material::dielectric()
+            .base_color([0., 0., 0.])
+            .emission_nits(emission)
+            .with_coverage(graph::Coverage {
+                double_sided: true,
+                mode: mode,
+                opacity: graph::Scalar::from(alpha),
+                ..Default::default()
+            });
         let vertices = [[-z, -z, z], [-z, z, z], [z, z, z], [z, -z, z]]
             .map(|pos| PbrVertex::new(pos, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
         let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 3, 0])?)?;
-        Ok(RenderObject::new(mesh, materials.create_pbr(p)?))
+        Ok(RenderObject::new(mesh, materials.create_pbr(p, &[])?))
     };
     let near = quad(2., AlphaMode::Blend, 0.5, [0.6, 0., 0.])?.with_transform(Transform::IDENTITY);
     let far = quad(9., AlphaMode::Blend, 0.5, [0.6, 0., 0.])?;

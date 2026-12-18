@@ -434,7 +434,7 @@ fn check_casters(
     bounds: Bounds,
 ) {
     use sashiko_renderer::{
-        material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
+        material::{AlphaMode, MaterialArguments, graph as ir},
         pbr::{AtlasTile, Transform},
     };
     use sashiko_renderer_core::graph::BufferDesc;
@@ -545,17 +545,22 @@ fn check_casters(
             )
             .unwrap();
         let texture = graph.image_view(texture, 0, 0).unwrap();
-        let factors = MaterialUniform::upload(
-            &mut graph,
-            "factors",
-            MaterialFactors {
-                alpha_mode: mode,
+        let surface = |mode, double_sided, cutoff| {
+            let g = ir::Material::dielectric().with_coverage(ir::Coverage {
+                mode,
                 double_sided,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let material = GraphMaterial::new(factors, MaterialTextures::uniform(texture));
+                cutoff,
+                opacity: ir::texture("coverage").channel(ir::Channel::A),
+            });
+            MaterialArguments::new(&g.compile().unwrap().instantiate()).unwrap()
+        };
+        let bind = |graph: &mut sashiko_renderer_core::graph::Graph,
+                    name: &str,
+                    arguments: MaterialArguments| {
+            let views = &[texture][..arguments.template().maps().len()];
+            arguments.resolve(graph, name, views).unwrap()
+        };
+        let material = bind(&mut graph, "factors", surface(mode, double_sided, 0.5));
         let mesh = sashiko_renderer::mesh::Mesh {
             bounds: Bounds::new([-0.02, -0.02, 1.5], [0.02, 0.02, 1.5]).unwrap(),
             vertex_stride: 48,
@@ -565,22 +570,19 @@ fn check_casters(
             index_count: 6,
         };
         let projection = sashiko_renderer::passes::camera_matrix(&mut graph, camera).unwrap();
-        let receiver_factors = MaterialUniform::upload(
+        let receiver = bind(
             &mut graph,
             "receiver surface",
-            MaterialFactors {
-                double_sided: true,
-                alpha_mode: if tile.is_some() {
+            surface(
+                if tile.is_some() {
                     AlphaMode::Mask
                 } else {
                     AlphaMode::Opaque
                 },
-                alpha_cutoff: 0.75,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let receiver = GraphMaterial::new(receiver_factors, MaterialTextures::uniform(texture));
+                true,
+                0.75,
+            ),
+        );
         let receiver_pose =
             Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -1.]]).unwrap();
         let receiver_pose = if tile.is_some() {

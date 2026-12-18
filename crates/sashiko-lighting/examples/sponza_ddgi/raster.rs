@@ -7,7 +7,7 @@ use sashiko_renderer::{
         graph::ImageDesc,
         runtime::{Runtime, RuntimeConfig, VulkanConfig},
     },
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
@@ -82,13 +82,14 @@ pub(super) fn measure(
     let mesh = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
     let mut materials = Materials::default();
     // Override only the visible receiver. Keep probe hits identical for A/B runs.
-    let mut params = PbrParams::color([0.6, 0.6, 0.6, 1.]);
-    if metal {
-        params.factors.metallic = 1.;
-        params.factors.roughness = 0.45;
-        params.factors.base_color = [0.8, 0.8, 0.8, 1.];
-    }
-    let material = materials.create_pbr(params)?;
+    let params = if metal {
+        graph::Material::metal()
+            .roughness(0.45)
+            .base_color([0.8; 3])
+    } else {
+        graph::Material::dielectric().base_color([0.6; 3])
+    };
+    let material = materials.create_pbr(params, &[])?;
     let objects = [RenderObject::new(mesh, material)];
     let mut cfg = RuntimeConfig::Vulkan(VulkanConfig {
         validation,

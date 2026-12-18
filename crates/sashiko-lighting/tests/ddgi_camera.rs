@@ -11,7 +11,7 @@ use sashiko_renderer::{
         DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPanel, DdgiPlacement, DdgiSky,
         DdgiTracking, DdgiVolume, FRAME_BYTES, PreparedDdgi,
     },
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{DdgiView, LocalLight, PbrVertex, Projection, RectLight, ViewInput},
@@ -79,13 +79,16 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         .collect::<Result<_, _>>()?;
     let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
     let mut materials = Materials::default();
-    let mut white = PbrParams::color([1.; 4]);
-    white.factors.double_sided = true;
-    if glossy {
-        white.factors.metallic = 1.;
-        white.factors.roughness = if directional { 0.45 } else { 0.8 };
+    let white = if glossy {
+        graph::Material::metal().roughness(if directional { 0.45 } else { 0.8 })
+    } else {
+        graph::Material::dielectric()
     }
-    let material = materials.create_pbr(white)?;
+    .with_coverage(graph::Coverage {
+        double_sided: true,
+        ..Default::default()
+    });
+    let material = materials.create_pbr(white, &[])?;
     let objects = [RenderObject::new(mesh, material)];
     let camera = CameraView {
         id: ViewId(0),

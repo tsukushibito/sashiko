@@ -104,7 +104,7 @@ impl MaterialLod {
 mod tests {
     use super::*;
     use crate::{
-        material::{Materials, PbrParams},
+        material::{Materials, graph},
         mesh::{MeshCapacity, MeshData, Meshes},
         pbr::PbrVertex,
         scene::MotionId,
@@ -123,7 +123,11 @@ mod tests {
             .create(MeshData::pbr(&vertices, &[0, 1, 2]).unwrap())
             .unwrap();
         let mut materials = Materials::default();
-        let mut material = || materials.create_pbr(PbrParams::color([1.; 4])).unwrap();
+        let mut material = || {
+            materials
+                .create_pbr(graph::Material::dielectric(), &[])
+                .unwrap()
+        };
         let (full, distant) = (material(), material());
         let object = RenderObject::new(mesh, full).with_lightmap(7);
         let mut lod = MaterialLod::default();

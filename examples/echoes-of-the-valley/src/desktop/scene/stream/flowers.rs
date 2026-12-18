@@ -144,7 +144,7 @@ impl Textures {
         let masked = cooked::renderer::foliage_material(
             images.each_ref().map(|i| i.snapshot().clone().into()),
         );
-        let paint = lib.materials.create_pbr(masked)?;
+        let paint = lib.materials.insert_pbr(masked.material()?);
         let set = herbs::Set::assemble(lib, entries, self.sources.meshes, paint, None)?;
         let mut lease = self.lease;
         lease.retain(StreamMemory::new(MESH, DEVICE));

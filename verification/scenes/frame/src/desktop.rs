@@ -4,7 +4,7 @@ use sashiko::window::{KeyCode, WindowControls, WindowHost};
 use sashiko_renderer::{
     CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::runtime::RuntimeConfig,
-    material::{Materials, PbrParams},
+    material::{Materials, graph as ir},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::{
         froxel::{FroxelPrograms, FroxelSettings},
@@ -125,10 +125,15 @@ fn open(
         if i == 2 && scene != Scene::Lod {
             break;
         }
-        let mut params = PbrParams::color(color);
-        params.factors.double_sided = true;
+        let [r, g, b, _] = color;
+        let params = ir::Material::dielectric()
+            .base_color([r, g, b])
+            .with_coverage(ir::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
         let mut object =
-            RenderObject::new(mesh, materials.create_pbr(params)?).with_motion(MotionId {
+            RenderObject::new(mesh, materials.create_pbr(params, &[])?).with_motion(MotionId {
                 instance: i as u64,
                 generation: 0,
             });

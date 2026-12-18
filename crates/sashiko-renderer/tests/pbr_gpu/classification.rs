@@ -2,7 +2,7 @@
 //! bin. Hidden groups must contribute zero workgroups, including on odd extents.
 use sashiko_renderer::{
     PipelineResult,
-    material::{Materials, PbrParams},
+    material::{Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     passes::pbr::PbrShaderAssets,
     pbr::{PbrVertex, Projection, Transform, ViewInput},
@@ -44,17 +44,22 @@ fn exercise(backend: RuntimeConfig) -> PipelineResult<()> {
             64 => (8. / W as f32, 0.25, [0., 1., 0.]),
             _ => (1., 0.75, [0., 0., 1.]),
         };
-        let mut params = PbrParams::color([0., 0., 0., 1.]);
-        params.factors.metallic = 1.;
-        params.factors.double_sided = true;
-        params.factors.emissive_nits = emission;
+        let params = graph::Material::dielectric()
+            .base_color([0., 0., 0.])
+            .metallic(1.)
+            .emission_nits(emission)
+            .with_coverage(graph::Coverage {
+                double_sided: true,
+                ..Default::default()
+            });
         let transform = Transform::new([
             [scale, 0., 0., 1. - scale],
             [0., 1., 0., 0.],
             [0., 0., 1., z],
         ])?;
-        objects
-            .push(RenderObject::new(mesh, materials.create_pbr(params)?).with_transform(transform));
+        objects.push(
+            RenderObject::new(mesh, materials.create_pbr(params, &[])?).with_transform(transform),
+        );
     }
     let mut cfg =
         StandardConfig::new(view.extent).with_shader_assets(PbrShaderAssets::from_directory(

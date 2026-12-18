@@ -571,7 +571,7 @@ impl ManagedRasterProgram {
     pub unsafe fn from_trusted_owned_descriptor<B: Into<Box<[u8]>>>(
         descriptor: RasterProgramDescriptor<'_, B>,
     ) -> Result<Self, ShaderImportError> {
-        Self::import_descriptor(descriptor, None, None)
+        Self::import_descriptor::<false, _>(descriptor, None, None)
     }
 
     /// Associate an imported set of stages with a reviewed static program template.
@@ -586,7 +586,7 @@ impl ManagedRasterProgram {
         template: &'static RasterProgramDescriptor<'static>,
         shaders: ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>>,
     ) -> Result<Self, ShaderImportError> {
-        Self::import_descriptor(
+        Self::import_descriptor::<false, _>(
             RasterProgramDescriptor {
                 shaders,
                 ..*template
@@ -626,7 +626,7 @@ impl ManagedRasterProgram {
         shaders: ShaderBinaries<RasterShaderStages<&[u8]>, D3D12RasterShaders<&[u8]>>,
         vertex: &[u8],
     ) -> Result<Self, ShaderImportError> {
-        Self::import_descriptor(
+        Self::import_descriptor::<false, _>(
             RasterProgramDescriptor {
                 shaders,
                 ..*template
@@ -636,7 +636,22 @@ impl ManagedRasterProgram {
         )
     }
 
-    fn import_descriptor<B: Into<Box<[u8]>>>(
+    /// Validate and retain a dynamic layout for CPU-only graph construction.
+    /// No executable shader stages are accepted through this safe entry point.
+    pub fn for_planning(
+        descriptor: RasterProgramDescriptor<'_>,
+    ) -> Result<Self, ShaderImportError> {
+        Self::import_descriptor::<true, _>(
+            RasterProgramDescriptor {
+                shaders: ShaderBinaries::metadata_only(),
+                ..descriptor
+            },
+            None,
+            None,
+        )
+    }
+
+    fn import_descriptor<const PLANNING: bool, B: Into<Box<[u8]>>>(
         descriptor: RasterProgramDescriptor<'_, B>,
         template: Option<&'static RasterProgramDescriptor<'static>>,
         clip_vertex: Option<&[u8]>,
@@ -657,7 +672,7 @@ impl ManagedRasterProgram {
                 inline_constants: dxil.inline_constants,
             },
         );
-        if shaders.is_empty() {
+        if !PLANNING && shaders.is_empty() {
             return Err(ShaderImportError::MissingBinaries);
         }
         let requires_fragment = !descriptor.color_outputs.is_empty()

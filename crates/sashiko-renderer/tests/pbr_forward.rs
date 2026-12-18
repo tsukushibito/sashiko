@@ -1,10 +1,10 @@
 use std::num::NonZeroUsize;
 
 use sashiko_renderer::{
-    material::{AlphaMode, GraphMaterial, MaterialFactors, MaterialTextures, MaterialUniform},
+    material::{AlphaMode, GraphMaterial, MaterialArguments, graph as ir},
     passes::{
         output::{OutputPrograms, SdrOutput},
-        pbr::{ForwardPrograms, add_shadow_pass},
+        pbr::add_shadow_pass,
     },
     pbr::{
         self, Bounds, CASCADE_COUNT, Defaults, Draw, Environment, IndexedDraw, PreparedView,
@@ -14,7 +14,7 @@ use sashiko_renderer::{
     techniques::{
         CameraStorage, GeometryPipeline, GeometryPrograms, PbrConfig, PbrDrawInput, SunShadows,
         Technique,
-        forward_plus::{Prepared, prepare, prepare_with_programs},
+        forward_plus::{Prepared, prepare},
     },
 };
 use sashiko_renderer_core::capacity::{GraphRequirements, Preparation, ResourceClass};
@@ -24,14 +24,38 @@ use sashiko_renderer_core::graph::{
     ImageDesc, IndexedIndirectTable, IndexedIndirectTemplate, LoadOp, RasterAttachments,
     SampleCount, StoreOp,
 };
-use sashiko_renderer_core::program::SamplerDescriptor;
 
 const EXTENT: [u32; 2] = [7, 5];
 const SHADOW_SIZE: u32 = 16;
 
+fn surface(mode: AlphaMode) -> MaterialArguments {
+    let material = if mode == AlphaMode::Opaque {
+        let mut base = ir::texture("base");
+        base.sampler.mag = ir::Filter::Nearest;
+        base.sampler.min = ir::Filter::Nearest;
+        ir::Material::dielectric()
+            .base_color(base)
+            .normal(ir::texture("normal"))
+    } else {
+        ir::Material::dielectric()
+    };
+    let t = material
+        .with_coverage(ir::Coverage {
+            mode,
+            ..Default::default()
+        })
+        .compile()
+        .unwrap();
+    MaterialArguments::new(&t.instantiate()).unwrap()
+}
+
 fn config() -> PbrConfig {
+    let mut shader_assets = sashiko_renderer::passes::pbr::PbrShaderAssets::default();
+    let templates = [AlphaMode::Opaque, AlphaMode::Mask, AlphaMode::Blend]
+        .map(|mode| surface(mode).template().clone());
+    shader_assets.register_templates(&templates).unwrap();
     PbrConfig {
-        shader_assets: Default::default(),
+        shader_assets,
         extent: EXTENT,
         clear_color: [0.1, 0.2, 0.3, 1.0],
         shadows: Some(ShadowSettings {
@@ -120,7 +144,6 @@ fn inputs(recipe: &Prepared, graph: &mut Graph) -> (PreparedView, GraphMaterial,
     geometry
         .upload_indices(graph, "upload indices", indices)
         .unwrap();
-    let factors = MaterialUniform::upload(graph, "factors", MaterialFactors::default()).unwrap();
 
     let color = graph.image("color", ImageDesc::rgba8_srgb(1, 1)).unwrap();
     graph
@@ -179,15 +202,9 @@ fn inputs(recipe: &Prepared, graph: &mut Graph) -> (PreparedView, GraphMaterial,
             },
         )
         .unwrap();
-    let material = GraphMaterial::new(
-        factors,
-        MaterialTextures {
-            base_color: color,
-            normal: linear,
-            orm: linear,
-            emissive: color,
-        },
-    );
+    let material = surface(AlphaMode::Opaque)
+        .resolve(graph, "factors", &[color, linear])
+        .unwrap();
     let draw = IndexedDraw {
         vertices,
         indices,
@@ -318,11 +335,7 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         .unwrap();
         let mut graph = pool.begin().unwrap();
         let (view, material, draw) = inputs(&recipe(), &mut graph);
-        let materials = [material
-            .with_samplers(sashiko_renderer::material::MaterialSamplers::uniform(
-                SamplerDescriptor::NearestClamp,
-            ))
-            .unwrap()];
+        let materials = [material];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let defaults = Defaults::Materials.upload(&mut graph).unwrap();
         let frame = || PbrDrawInput::new(&view, &materials, &draws, &[], &draws, defaults).unwrap();
@@ -483,18 +496,11 @@ fn maximum_frame_can_reuse_one_cascade_and_insert_an_hdr_pass() {
         )
         .unwrap();
     let redraw = graph.image("redraw target", shadow_desc).unwrap();
-    let factors = MaterialUniform::upload(
-        &mut graph,
-        "blend factors",
-        MaterialFactors {
-            alpha_mode: AlphaMode::Blend,
-            ..MaterialFactors::default()
-        },
-    )
-    .unwrap();
     let materials = [
         material,
-        GraphMaterial::new(factors, material.standard_maps().unwrap().0),
+        surface(AlphaMode::Blend)
+            .resolve(&mut graph, "blend factors", &[])
+            .unwrap(),
     ];
     let draws = [Draw::WorldSpaceIndexed(draw)];
     let transparent = [Draw::WorldSpaceIndexed(IndexedDraw {
@@ -681,16 +687,11 @@ fn material_alpha_routes_to_the_matching_pass_before_graph_mutation() {
     let mut pool = graph_pool(&recipe);
     let mut graph = pool.begin().unwrap();
     let (view, opaque, draw) = inputs(&recipe, &mut graph);
-    let encoded = MaterialFactors {
-        alpha_mode: AlphaMode::Blend,
-        ..MaterialFactors::default()
-    }
-    .encode()
-    .unwrap();
-    let factors = MaterialUniform::upload_encoded(&mut graph, "blend factors", &encoded).unwrap();
     let materials = [
         opaque,
-        GraphMaterial::new(factors, opaque.standard_maps().unwrap().0),
+        surface(AlphaMode::Blend)
+            .resolve(&mut graph, "blend factors", &[])
+            .unwrap(),
     ];
     let opaque = [Draw::WorldSpaceIndexed(draw)];
     let blended = [Draw::WorldSpaceIndexed(IndexedDraw {
@@ -787,20 +788,10 @@ fn msaa_resolves_empty_opaque_batches_and_transparent_batches_without_depth_outp
     let mut pool = graph_pool(&recipe);
     for transparent in [false, true] {
         let mut graph = pool.begin().unwrap();
-        let (view, material, draw) = inputs(&recipe, &mut graph);
-        let factors = MaterialUniform::upload(
-            &mut graph,
-            "blend factors",
-            MaterialFactors {
-                alpha_mode: AlphaMode::Blend,
-                ..MaterialFactors::default()
-            },
-        )
-        .unwrap();
-        let materials = [GraphMaterial::new(
-            factors,
-            material.standard_maps().unwrap().0,
-        )];
+        let (view, _, draw) = inputs(&recipe, &mut graph);
+        let materials = [surface(AlphaMode::Blend)
+            .resolve(&mut graph, "blend factors", &[])
+            .unwrap()];
         let draws = [Draw::WorldSpaceIndexed(draw)];
         let frame = PbrDrawInput::with_cascades(
             &view,
@@ -843,7 +834,11 @@ fn external_camera_can_be_uploaded_once_before_the_recipe() {
         limits(),
     )
     .unwrap();
-    assert_eq!(recipe.preparation().graph_requirements().upload_bytes, 0);
+    let transient = prepare(config(), limits()).unwrap();
+    assert_eq!(
+        transient.preparation().graph_requirements().upload_bytes,
+        recipe.preparation().graph_requirements().upload_bytes + VIEW_BYTES
+    );
     assert!(!recipe.preparation().working_set().resources.iter().any(
         |class| matches!(class, sashiko_renderer_core::capacity::ResourceClass::Buffer { desc, .. } if desc.size == VIEW_BYTES as u64)
     ));
@@ -889,19 +884,21 @@ fn external_camera_can_be_uploaded_once_before_the_recipe() {
 }
 
 #[test]
-fn custom_programs_validate_their_role_during_preparation() {
-    let programs = ForwardPrograms {
-        opaque: sashiko_renderer::passes::pbr::blend_program(),
-        ..ForwardPrograms::default()
-    };
-    assert_eq!(
-        prepare_with_programs(config(), limits(), programs)
-            .err()
-            .unwrap()
-            .kind(),
-        GraphErrorKind::InvalidInput
+fn shader_inventory_cannot_be_inferred_from_a_byte_source() {
+    use sashiko_renderer::{passes::pbr::PbrShaderAssets, shader_assets::ShaderFormat};
+    let mut assets = PbrShaderAssets::new(ShaderFormat::SpirV, |_| {
+        panic!("unapproved modules must not be read")
+    });
+    let paint = surface(AlphaMode::Opaque);
+    let error = assets
+        .register_templates(std::slice::from_ref(paint.template()))
+        .unwrap_err();
+    assert_eq!(error.kind(), GraphErrorKind::InvalidInput);
+    assert!(
+        error
+            .to_string()
+            .contains("missing pre-cooked material inventory")
     );
-    assert!(prepare_with_programs(config(), limits(), ForwardPrograms::default()).is_ok());
 }
 
 #[test]
@@ -925,18 +922,11 @@ fn camera_depth_splits_opaque_and_cutout_ranges_with_zero_shadow_casters() {
         let mut pool = graph_pool(&recipe);
         let mut graph = pool.begin().unwrap();
         let (view, opaque, g) = inputs(&recipe, &mut graph);
-        let mask = MaterialUniform::upload(
-            &mut graph,
-            "mask factors",
-            MaterialFactors {
-                alpha_mode: AlphaMode::Mask,
-                ..MaterialFactors::default()
-            },
-        )
-        .unwrap();
         let materials = [
             opaque,
-            GraphMaterial::new(mask, opaque.standard_maps().unwrap().0),
+            surface(AlphaMode::Mask)
+                .resolve(&mut graph, "mask factors", &[])
+                .unwrap(),
         ];
         let draws = [
             Draw::model(g, 0),
@@ -988,17 +978,10 @@ fn no_camera_prepass_for_only_blended_models() {
     .unwrap();
     let mut pool = graph_pool(&recipe);
     let mut graph = pool.begin().unwrap();
-    let (view, opaque, g) = inputs(&recipe, &mut graph);
-    let blend = MaterialUniform::upload(
-        &mut graph,
-        "blended",
-        MaterialFactors {
-            alpha_mode: AlphaMode::Blend,
-            ..MaterialFactors::default()
-        },
-    )
-    .unwrap();
-    let materials = [GraphMaterial::new(blend, opaque.standard_maps().unwrap().0)];
+    let (view, _, g) = inputs(&recipe, &mut graph);
+    let materials = [surface(AlphaMode::Blend)
+        .resolve(&mut graph, "blended", &[])
+        .unwrap()];
     let draws = [Draw::model(g, 0)];
     let mut frame = PbrDrawInput::with_cascades(&view, &materials, &[], &draws, &[]);
     frame.transforms = &[Transform::IDENTITY];

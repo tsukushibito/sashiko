@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    material::{AlphaMode, MaterialFactors, Materials, PbrParams},
+    material::{AlphaMode, Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr,
     pipeline::{SceneInput, ViewRenderer},
@@ -42,17 +42,16 @@ fn check(mut config: RuntimeConfig) -> Result<()> {
         &[],
     )?;
     let mut materials = Materials::default();
-    let mut surface = |alpha_mode, emissive_nits| {
-        materials.create_pbr(PbrParams {
-            factors: MaterialFactors {
-                base_color: [0., 0., 0., 1.],
-                alpha_mode,
+    let mut surface = |mode, emission: [f32; 3]| {
+        let g = graph::Material::dielectric()
+            .base_color([0.; 3])
+            .emission_nits(emission)
+            .with_coverage(graph::Coverage {
+                mode,
                 double_sided: true,
-                emissive_nits,
                 ..Default::default()
-            },
-            ..Default::default()
-        })
+            });
+        materials.create_pbr(g, &[])
     };
     let front = surface(AlphaMode::Mask, [1., 0., 0.])?;
     let back = surface(AlphaMode::Opaque, [0., 1., 0.])?;

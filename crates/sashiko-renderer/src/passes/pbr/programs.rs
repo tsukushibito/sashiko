@@ -209,71 +209,6 @@ pub(crate) static SHADOW: RasterProgramDescriptor = RasterProgramDescriptor {
     ),
     ..SHADOW_LAYOUT
 };
-/// Reviewed standard passes used by a direct forward material bundle.
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    feature = "shader-planning",
-    derive(serde::Deserialize),
-    serde(rename_all = "snake_case", deny_unknown_fields)
-)]
-pub enum ForwardPass {
-    Opaque,
-    Blend,
-    Shadow,
-    Instanced,
-    Tiled { blend: bool },
-}
-
-impl ForwardPass {
-    pub const fn modules(self) -> (&'static str, &'static str) {
-        let assets = self
-            .layout()
-            .shaders
-            .raster_assets()
-            .expect("reviewed standard raster template");
-        (assets.vertex, assets.fragment)
-    }
-
-    const fn layout(self) -> &'static RasterProgramDescriptor<'static> {
-        match self {
-            Self::Opaque => &OPAQUE,
-            Self::Blend => &BLEND,
-            Self::Shadow => &SHADOW,
-            Self::Instanced => &INSTANCING_LAYOUT,
-            Self::Tiled { blend } => forward_plus::layout(blend),
-        }
-    }
-
-    /// A CPU graph can reserve and inspect the pass with no shader assets.
-    pub const fn metadata(self) -> ManagedRasterProgram {
-        // SAFETY: Each reviewed layout carries no executable binaries.
-        unsafe { ManagedRasterProgram::from_trusted_descriptor(self.layout()) }
-    }
-
-    /// Import the two selected stages and associate them with their fixed pass ABI.
-    pub fn import(
-        self,
-        format: crate::shader_assets::ShaderFormat,
-        vertex: &[u8],
-        fragment: &[u8],
-    ) -> Result<ManagedRasterProgram, sashiko_renderer_core::program::ShaderImportError> {
-        let layout = self.layout();
-        let assets = layout
-            .shaders
-            .raster_assets()
-            .expect("reviewed standard raster template");
-        let shaders = crate::shader_assets::raster(
-            format,
-            self.modules(),
-            vertex,
-            fragment,
-            assets.inline_constants,
-            assets.nonfiltering,
-        )?;
-        // SAFETY: The selected stages' reviewed digests bind them to this exact immutable ABI.
-        unsafe { ManagedRasterProgram::from_trusted_template(layout, shaders) }
-    }
-}
 
 /// HDR PBR Program for opaque and alpha-mask geometry.
 pub const fn opaque_program() -> ManagedRasterProgram {
@@ -302,21 +237,6 @@ pub const fn shadow_program() -> ManagedRasterProgram {
     // rejects BLEND, one-sided back faces and authored MASK holes before depth.
     unsafe { ManagedRasterProgram::from_trusted_descriptor(&SHADOW) }
 }
-/// Inline placement data size in bytes for the placement Program.
-pub const INSTANCE_INLINE_BYTES: u32 = 68;
-
-static INSTANCING_LAYOUT: RasterProgramDescriptor = RasterProgramDescriptor {
-    shaders: raster_assets!(
-        raster: ("pbr_instancing.vert", "pbr.frag"),
-        inline_constants: Some(sashiko_renderer_core::program::D3D12InlineConstantBinding { register: 7, space: 0 }),
-        nonfiltering: &[],
-    ),
-    parameters: RasterParameterLayout {
-        size: INSTANCE_INLINE_BYTES,
-        stages: ShaderStages::VERTEX,
-    },
-    ..OPAQUE_LAYOUT
-};
 /// A prepass shares the ordinary shaders and their full binding contract.
 /// The receiver for half-resolution indirect shadows has its own cleared D32.
 macro_rules! opaque_variants {
@@ -786,7 +706,6 @@ mod tests {
         for program in [
             opaque_program(),
             blend_program(),
-            ForwardPass::Instanced.metadata(),
             forward_plus::raster_program(false),
             forward_plus::raster_program(true),
         ] {

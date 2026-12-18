@@ -15,7 +15,7 @@ use sashiko_renderer::{
         graph::{GraphPool, ImageDesc},
         runtime::{FrameId, ManagedImage, Runtime, TextureUpload},
     },
-    material::{MaterialHandle, MaterialTexture, MaterialTextures, Materials, PbrParams},
+    material::{MaterialHandle, MaterialTexture, Materials, graph as ir},
     passes::vt::FeedbackTarget,
     pipeline::{ResidentBakedLighting, SurfaceUpload},
 };
@@ -191,8 +191,7 @@ impl Bindings {
         let mut targets = Vec::new();
         let mut promotions = Vec::new();
         let mut owners = Vec::with_capacity(2);
-        let mut material = PbrParams::color([1.; 4]);
-        material.factors.double_sided = true;
+        let mut color = None;
         for (i, (asset, choice)) in scene.assets.iter().zip(choices).enumerate() {
             if let TextureChoice::Virtual(id) = choice {
                 let vt = stream.as_ref().unwrap();
@@ -200,7 +199,7 @@ impl Bindings {
                 if let Some(flags) = asset.flags {
                     vt.bind_lightmap(&mut maps, id, &[i as u32], flags)?;
                 } else {
-                    material.textures.base_color = Some(vt.material_texture(id)?);
+                    color = Some(vt.material_texture(id)?);
                 }
                 continue;
             }
@@ -217,8 +216,7 @@ impl Bindings {
                     let (frame, owner) = rt.upload_texture(&mut pool, "material", *desc, data)?;
                     rt.wait_for_frame(frame, TIMEOUT)?
                         .ok_or("initial texture timeout")?;
-                    material.textures.base_color =
-                        Some(MaterialTexture::from(owner.snapshot().clone()));
+                    color = Some(MaterialTexture::from(owner.snapshot().clone()));
                     owners.push(owner);
                 }
                 Level::Surface(page) => {
@@ -234,7 +232,16 @@ impl Bindings {
             }
         }
         let mut materials = Materials::default();
-        let handle = materials.create_pbr(material)?;
+        let mut surface = ir::Material::dielectric();
+        if color.is_some() {
+            surface = surface.base_color(ir::texture("base"));
+        }
+        let graph = surface.with_coverage(ir::Coverage {
+            double_sided: true,
+            ..Default::default()
+        });
+        let binding = color.map(|image| ("base", image));
+        let handle = materials.create_pbr(graph, binding.as_slice())?;
         Ok((
             Self {
                 materials,
@@ -284,10 +291,8 @@ impl Bindings {
                     if let Some(image) = ready.take() {
                         self.materials.rebind_mips(
                             self.handle,
-                            MaterialTextures {
-                                base_color: Some(image.snapshot().clone().into()),
-                                ..Default::default()
-                            },
+                            0,
+                            image.snapshot().clone().into(),
                         )?;
                         self.owners.push(image);
                         changed = true;
