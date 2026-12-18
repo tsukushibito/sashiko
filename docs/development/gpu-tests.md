@@ -22,9 +22,10 @@ native実行は`Graph::dispatch`と、実行前のCompute Program準備を使う
 `sampled_float_readback`はRGBA16FとD32のFP32出力を確認できる。
 資源の初期化はGraph上のupload、clear、またはProgramが保証する書き込みで行う。
 
-SDKなしのABI契約回帰は次を使う。生成条件を更新した場合は[shader再生成](tooling.md)も実行する。
+レンダラーの GPU 試験と ABI 契約の回帰試験には[事前クック](shaders.md#sample-cook)したネイティブ両形式を使う。生成条件を更新した場合は[shader再生成](tooling.md)も実行する。
 
 ```powershell
+cargo xtask shaders cook
 ./xtask/shaders/core/test-managed-abi.ps1
 ./xtask/shaders/core/regenerate-dxil.ps1 -SdkRoot C:/VulkanSDK/1.4.341.1 -Verify
 ./xtask/d3d12-bindings/regenerate.ps1 -Verify

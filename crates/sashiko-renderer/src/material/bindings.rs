@@ -1,53 +1,15 @@
 //! Standard surface maps and their graph-local bindings.
-use super::{AlphaMode, MaterialUniform};
+use super::{AlphaMode, ArgumentLayout, MaterialProjection, MaterialUniform};
 use sashiko_renderer_core::{
-    graph::{GraphError, ImageView},
+    graph::{Binding, BindingResource, Graph, GraphError, ImageView},
     program::SamplerDescriptor,
 };
 
-/// The standard material maps. Base color and emissive use sRGB views for
-/// sRGB-encoded assets. Normal and ORM use linear views. ORM stores occlusion,
-/// roughness and metallic in the red, green and blue channels.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MaterialTextures<T = ImageView> {
-    pub base_color: T,
-    pub normal: T,
-    pub orm: T,
-    pub emissive: T,
-}
+/// Standard texture roles, defaulting to graph-local image views.
+pub type MaterialTextures<T = ImageView> = sashiko_material::StandardMaps<T>;
 
 /// Sampling state for each material map. Masked shadows use the base-color sampler.
 pub type MaterialSamplers = MaterialTextures<SamplerDescriptor>;
-
-impl<T: Copy> MaterialTextures<T> {
-    pub const fn uniform(value: T) -> Self {
-        Self {
-            base_color: value,
-            normal: value,
-            orm: value,
-            emissive: value,
-        }
-    }
-}
-
-impl MaterialTextures<Option<ImageView>> {
-    /// Fill omitted material maps. Complete sets do not need defaults.
-    pub fn resolve(
-        self,
-        defaults: Option<MaterialTextures>,
-    ) -> Result<MaterialTextures, GraphError> {
-        let resolve = |view: Option<ImageView>, fallback| {
-            view.or(fallback)
-                .ok_or_else(|| GraphError::invalid_input("missing material texture defaults"))
-        };
-        Ok(MaterialTextures {
-            base_color: resolve(self.base_color, defaults.map(|d| d.base_color))?,
-            normal: resolve(self.normal, defaults.map(|d| d.normal))?,
-            orm: resolve(self.orm, defaults.map(|d| d.orm))?,
-            emissive: resolve(self.emissive, defaults.map(|d| d.emissive))?,
-        })
-    }
-}
 
 /// Graph-local factors and texture views. The alpha mode comes from the same
 /// upload that supplies the shader factors.
@@ -112,10 +74,57 @@ impl GraphMaterial {
         Ok(Self::sampled(self.factors, textures, samplers))
     }
 
-    // The material's constants may include absent bindings, atlas tags or a
-    // compiled argument block. They are not standalone MaterialFactors.
-    pub(crate) const fn factors(self) -> MaterialUniform {
-        self.factors
+    /// Write the material portion only. The caller owns geometry and lighting.
+    /// Coverage uses the exact same prefix of the resolved arguments and views.
+    pub(crate) fn write_bindings(
+        self,
+        graph: &Graph,
+        projection: MaterialProjection,
+        argument_bytes: u64,
+        bindings: &mut [Binding],
+    ) -> Result<usize, GraphError> {
+        bindings[0] = self.factors.binding(graph)?;
+        let image = |binding, view| Binding {
+            group: 1,
+            binding,
+            resource: BindingResource::ImageView(view),
+        };
+        let sampler = |binding, state| Binding {
+            group: 1,
+            binding,
+            resource: BindingResource::Sampler(state),
+        };
+        match self.inputs {
+            Inputs::Compiled(c) => {
+                if let BindingResource::Buffer { ref mut size, .. } = bindings[0].resource {
+                    *size = argument_bytes;
+                }
+                let count = c.map_count(projection != MaterialProjection::Surface);
+                for (i, (view, state)) in graph.sampled_image_pairs(c.maps)?.take(count).enumerate()
+                {
+                    bindings[1 + 2 * i] = image(i as u32, view);
+                    bindings[2 + 2 * i] = sampler(ArgumentLayout::sampler_slot(i), state);
+                }
+                Ok(1 + 2 * count)
+            }
+            Inputs::Standard(maps, samplers) => {
+                bindings[1] = image(0, maps.base_color);
+                if projection == MaterialProjection::Coverage {
+                    bindings[2] = sampler(4, samplers.base_color);
+                    return Ok(3);
+                }
+                bindings[2..9].copy_from_slice(&[
+                    image(1, maps.normal),
+                    image(2, maps.orm),
+                    image(3, maps.emissive),
+                    sampler(4, samplers.base_color),
+                    sampler(5, samplers.normal),
+                    sampler(6, samplers.orm),
+                    sampler(7, samplers.emissive),
+                ]);
+                Ok(9)
+            }
+        }
     }
     /// Get the built-in map layout for passes using its fixed interface.
     pub fn standard_maps(&self) -> Result<(MaterialTextures, MaterialSamplers), GraphError> {

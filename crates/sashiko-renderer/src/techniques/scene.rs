@@ -37,6 +37,70 @@ pub(super) struct ScenePrograms {
     surfaces: Surfaces,
 }
 
+/// The stock and generated paths must enumerate exactly the same lightmap
+/// layouts. A receiver has neither compact data nor a multisample resolve.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LightmapVariant {
+    packed: bool,
+    pub stage: ShadowStage,
+    compact: bool,
+}
+
+impl LightmapVariant {
+    pub(super) fn new(packed: bool, stage: ShadowStage, compact: bool) -> Self {
+        Self {
+            packed,
+            stage,
+            compact: compact && stage != ShadowStage::Receiver,
+        }
+    }
+
+    pub(super) fn variants(
+        model: bool,
+        limits: SceneLimits,
+        samples: SampleCount,
+    ) -> impl Iterator<Item = Self> {
+        [
+            ShadowStage::Off,
+            ShadowStage::Full,
+            ShadowStage::Receiver,
+            ShadowStage::Resolve,
+        ]
+        .into_iter()
+        .filter(move |&stage| {
+            limits.max_lightmapped_draws > 0
+                && (stage == ShadowStage::Off || limits.max_indirect_shadow_capsules > 0)
+                && (samples == SampleCount::X1
+                    || !matches!(stage, ShadowStage::Receiver | ShadowStage::Resolve))
+        })
+        .flat_map(move |stage| {
+            [false, true]
+                .into_iter()
+                .take(if model { 1 } else { 2 })
+                .flat_map(move |packed| {
+                    [false, true]
+                        .into_iter()
+                        .take(if stage == ShadowStage::Receiver { 1 } else { 2 })
+                        .map(move |compact| Self::new(packed, stage, compact))
+                })
+        })
+    }
+
+    pub(super) fn program(
+        self,
+        base: &ManagedRasterProgram,
+        prepass: bool,
+    ) -> Option<ManagedRasterProgram> {
+        crate::passes::pbr::lightmapped_program(
+            base,
+            self.packed,
+            self.stage,
+            self.compact,
+            prepass,
+        )
+    }
+}
+
 // Transform, packed vertices, shadow stage, compact surface page.
 type Surfaces = [[[[Option<ManagedRasterProgram>; 2]; 4]; 2]; 2];
 
@@ -48,8 +112,9 @@ impl ScenePrograms {
         stage: ShadowStage,
         compact: bool,
     ) -> Option<&ManagedRasterProgram> {
-        self.surfaces[usize::from(model)][usize::from(packed)][stage as usize]
-            [usize::from(compact && stage != ShadowStage::Receiver)]
+        let variant = LightmapVariant::new(packed, stage, compact);
+        self.surfaces[usize::from(model)][usize::from(variant.packed)][variant.stage as usize]
+            [usize::from(variant.compact)]
         .as_ref()
     }
 }
@@ -328,6 +393,7 @@ impl PreparedScene {
             packed_light_slot: None,
             shadow_view: frame.view.shadow_view,
             camera,
+            local_lights: point_lights.is_some(),
             lighting: if self.opaque_uses_lighting {
                 &extended[..count]
             } else {
@@ -346,6 +412,7 @@ impl PreparedScene {
             packed_light_slot: None,
             shadow_view: None,
             camera,
+            local_lights: point_lights.is_some(),
             lighting: &extended[..count],
         };
         let opaque_model = programs.model.as_ref().map(|model| &model.opaque);

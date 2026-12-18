@@ -60,44 +60,12 @@ impl ScenePrograms {
                 }
                 raster.push(pipeline(program.clone(), count));
             }
-            if limits.max_lightmapped_draws == 0 {
-                continue;
-            }
-            for packed in [false, true]
-                .into_iter()
-                .take(if model == 0 { 2 } else { 1 })
-            {
-                for stage in [
-                    ShadowStage::Off,
-                    ShadowStage::Full,
-                    ShadowStage::Receiver,
-                    ShadowStage::Resolve,
-                ] {
-                    if stage != ShadowStage::Off && limits.max_indirect_shadow_capsules == 0 {
-                        continue;
-                    }
-                    if matches!(stage, ShadowStage::Receiver | ShadowStage::Resolve)
-                        && samples != SampleCount::X1
-                    {
-                        continue;
-                    }
-                    for compact in [false, true] {
-                        if compact && stage == ShadowStage::Receiver {
-                            continue;
-                        }
-                        if let Some(template) = crate::passes::pbr::lightmapped_program(
-                            &base,
-                            packed,
-                            stage,
-                            compact,
-                            config.depth_prepass,
-                        ) {
-                            let program = imports.resolve(template)?;
-                            raster.push(pipeline(program.clone(), samples));
-                            self.surfaces[model][usize::from(packed)][stage as usize]
-                                [usize::from(compact)] = Some(program);
-                        }
-                    }
+            for variant in LightmapVariant::variants(model != 0, limits, samples) {
+                if let Some(template) = variant.program(&base, config.depth_prepass) {
+                    let program = imports.resolve(template)?;
+                    raster.push(pipeline(program.clone(), samples));
+                    self.surfaces[model][usize::from(variant.packed)][variant.stage as usize]
+                        [usize::from(variant.compact)] = Some(program);
                 }
             }
         }

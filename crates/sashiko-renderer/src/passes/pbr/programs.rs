@@ -723,7 +723,8 @@ mod tests {
 
     #[cfg(feature = "vulkan")]
     #[test]
-    fn deferred_planning_and_import_select_the_same_lightmap_variants() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_deferred_planning_and_import_select_the_same_lightmap_variants() {
         use crate::pbr::indirect_shadow::ShadowStage;
         use crate::shader_assets::ShaderFormat;
         use deferred::DeferredPrograms;
@@ -807,15 +808,17 @@ mod tests {
     }
 
     #[test]
-    fn vertex_clip_arithmetic_keeps_one_noncontracted_operation_tree() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_vertex_clip_arithmetic_keeps_one_noncontracted_operation_tree() {
         use std::collections::BTreeSet;
         // SPIR-V's fixed binary grammar: Decorate=71, FAdd=129,
         // VectorTimesScalar=142, MatrixTimesVector=145, NoContraction=42.
         // Shader generation also validates the complete module with spirv-val.
-        let words: Vec<_> = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../crates/sashiko-renderer/standard-shaders/vulkan/pbr.vert.spv"
-        ))
+        let words: Vec<_> = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("standard-shaders/vulkan/pbr.vert.spv"),
+        )
+        .unwrap()
         .as_chunks::<4>()
         .0
         .iter()
@@ -906,14 +909,15 @@ mod tests {
     }
 
     #[test]
-    fn real_shader_reflection_matches_the_host_vertex_and_binding_abi() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_real_shader_reflection_matches_the_host_vertex_and_binding_abi() {
         use std::collections::BTreeMap;
-        let vertex: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/reflection/pbr.vert.spirv-reflection.json"
+        let vertex: serde_json::Value = serde_json::from_str(&crate::shader_assets::reflection(
+            "pbr.vert.spirv-reflection.json",
         ))
         .unwrap();
-        let fragment: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/reflection/pbr.frag.spirv-reflection.json"
+        let fragment: serde_json::Value = serde_json::from_str(&crate::shader_assets::reflection(
+            "pbr.frag.spirv-reflection.json",
         ))
         .unwrap();
         let actual_inputs: BTreeMap<_, _> = vertex["inputs"]
@@ -990,11 +994,11 @@ mod tests {
         }
         for (reflection, expected) in [
             (
-                include_str!("../../../tests/fixtures/reflection/pbr.vert.reflection.txt"),
+                &crate::shader_assets::reflection("pbr.vert.reflection.txt"),
                 &["cb0"][..],
             ),
             (
-                include_str!("../../../tests/fixtures/reflection/pbr.frag.reflection.txt"),
+                &crate::shader_assets::reflection("pbr.frag.reflection.txt"),
                 &[
                     "cb0",
                     "cb1",
@@ -1039,7 +1043,9 @@ mod tests {
         }
     }
     #[test]
-    fn shadow_fragment_and_cascade_parameter_match_the_declared_depth_only_contract() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_shadow_fragment_and_cascade_parameter_match_the_declared_depth_only_contract()
+    {
         let program = shadow_program();
         assert!(program.is_depth_only());
         assert_eq!(program.parameter_size(), 4);
@@ -1049,12 +1055,12 @@ mod tests {
             program.depth(),
             DepthState::Required { write: true, .. }
         ));
-        let vertex: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/reflection/shadow.vert.spirv-reflection.json"
+        let vertex: serde_json::Value = serde_json::from_str(&crate::shader_assets::reflection(
+            "shadow.vert.spirv-reflection.json",
         ))
         .unwrap();
-        let fragment: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/reflection/shadow.frag.spirv-reflection.json"
+        let fragment: serde_json::Value = serde_json::from_str(&crate::shader_assets::reflection(
+            "shadow.frag.spirv-reflection.json",
         ))
         .unwrap();
         assert_eq!(vertex["ubos"][0]["block_size"], VIEW_BYTES);
@@ -1071,11 +1077,10 @@ mod tests {
         assert_eq!(fragment["separate_images"][0]["set"], 1);
         assert_eq!(fragment["separate_images"][0]["binding"], 0);
         assert_eq!(fragment["separate_samplers"][0]["binding"], 4);
-        let dxil = include_str!("../../../tests/fixtures/reflection/shadow.vert.reflection.txt");
+        let dxil = &crate::shader_assets::reflection("shadow.vert.reflection.txt");
         assert!(dxil.contains("cb7"));
         assert!(
-            !include_str!("../../../tests/fixtures/reflection/shadow.frag.reflection.txt")
-                .contains("SV_Target")
+            !&crate::shader_assets::reflection("shadow.frag.reflection.txt").contains("SV_Target")
         );
     }
 }

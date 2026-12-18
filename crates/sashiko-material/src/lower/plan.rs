@@ -6,7 +6,7 @@ pub(super) struct Plan {
     pub order: Vec<usize>,
     pub alias: Vec<usize>,
 }
-pub(super) fn zero<T: Copy + Default + PartialEq>(input: &Input<T>) -> bool {
+pub(crate) fn zero<T: Copy + Default + PartialEq>(input: &Input<T>) -> bool {
     matches!(input.factor(),Factor::Fixed{fixed} if *fixed==T::default())
 }
 impl Plan {

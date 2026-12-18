@@ -4,7 +4,7 @@ mod native;
 mod reflect;
 use super::{Error, ModuleMap, ShaderFormat};
 use sashiko_material::{AlphaMode, MaterialGraph};
-use sashiko_renderer::material::{ArgumentLayout, MaterialProjection};
+use sashiko_renderer::material::{MaterialPass, MaterialVariant};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -26,10 +26,95 @@ struct Recipe {
     profile: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Vertex,
+    Fragment,
+    Compute,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    stage: Stage,
+    pass: MaterialPass,
+    lightmap_vertex: bool,
+    usage: Usage,
+}
+
+#[derive(Clone, Copy)]
+enum Usage {
+    Both,
+    Opaque,
+    Blend,
+}
+
+impl Recipe {
+    fn defines(&self, key: &str) -> bool {
+        self.defines.iter().any(|d| {
+            d.split_once('=')
+                .is_some_and(|(name, value)| name == key && value != "0")
+        })
+    }
+
+    /// Interpret the trusted source and compiler defines once per catalog
+    /// entry. Logical filenames do not determine shader semantics.
+    fn material_entry(&self) -> Option<Entry> {
+        use MaterialPass::*;
+        use Stage::*;
+        let flag = |key| self.defines(key);
+        if flag("VSM_CLIP_TILE") || flag("RENDERER_GBUFFER_VERTEX") {
+            return None;
+        }
+        let (stage, pass) = match self.source.as_str() {
+            "forward/pbr.vert.hlsl" | "forward/pbr_transformed.vert.hlsl" => (Vertex, Surface),
+            "forward/pbr.frag.hlsl" if flag("SASHIKO_COMPUTE_MATERIAL") => (Compute, Surface),
+            "forward/pbr.frag.hlsl" if flag("SHADOW_RECEIVER") => (Fragment, Receiver),
+            "forward/pbr.frag.hlsl" => (Fragment, Surface),
+            "shadow/shadow.vert.hlsl" => (Vertex, Coverage),
+            "shadow/shadow_transformed.vert.hlsl" if flag("RENDERER_CAMERA_DEPTH") => {
+                (Vertex, Coverage)
+            }
+            "shadow/shadow_transformed.vert.hlsl"
+            | "shadow/virtual/camera_depth.vert.hlsl"
+            | "shadow/virtual/caster.vert.hlsl" => (Vertex, Caster),
+            "shadow/shadow.frag.hlsl"
+                if flag("BISTRO_TRANSFORMED_DIRECTIONS") && !flag("RENDERER_CAMERA_DEPTH") =>
+            {
+                (Fragment, Caster)
+            }
+            "shadow/shadow.frag.hlsl" => (Fragment, Coverage),
+            "shadow/virtual/caster.frag.hlsl" => (Fragment, Caster),
+            "post/object_motion.vert.hlsl" => (Vertex, Motion),
+            "post/object_motion.frag.hlsl" => (Fragment, Motion),
+            _ => return None,
+        };
+        let lightmap_vertex = stage == Vertex && flag("RENDERER_LIGHTMAP");
+        let usage = if flag("FROXEL_BLEND") {
+            Usage::Blend
+        } else if pass != Surface
+            || stage == Compute
+            || lightmap_vertex
+            || flag("POST_SURFACE")
+            || flag("INDIRECT_SHADOW")
+            || flag("COMPACT_LIGHTMAP")
+        {
+            Usage::Opaque
+        } else {
+            Usage::Both
+        };
+        Some(Entry {
+            stage,
+            pass,
+            lightmap_vertex,
+            usage,
+        })
+    }
+}
+
 struct Job {
     source: String,
-    layout: ArgumentLayout,
-    double_sided: bool,
+    stage: Stage,
+    variant: MaterialVariant,
     include: Option<std::sync::Arc<str>>,
 }
 
@@ -38,7 +123,6 @@ fn templates(
     scenes: &[&Path],
 ) -> Result<Vec<sashiko_material::MaterialTemplate>, Error> {
     use sashiko_asset::{ObjectStore, scene::ScenePackage};
-    use sashiko_renderer::material::StandardProjection;
     let mut graph_templates = BTreeMap::new();
     for directory in scenes {
         let scene = ScenePackage::open(directory)?;
@@ -50,7 +134,7 @@ fn templates(
             }
             let bytes = store.load(&part.material)?;
             for t in bytes.material_lods()?.templates() {
-                if StandardProjection::new(t).is_none() {
+                if t.standard_surface().is_none() {
                     graph_templates
                         .entry(t.shader_key())
                         .or_insert_with(|| t.clone());
@@ -84,7 +168,13 @@ fn jobs(
     scenes: &[&Path],
 ) -> Result<BTreeMap<String, Job>, Error> {
     let mut jobs = BTreeMap::new();
-    let receivers = modules.keys().any(|k| k.starts_with("receiver_"));
+    let entries: Vec<_> = modules
+        .keys()
+        .filter_map(|name| Some((name, catalog.modules.get(name)?.material_entry()?)))
+        .collect();
+    let receivers = entries
+        .iter()
+        .any(|(_, e)| e.pass == MaterialPass::Receiver);
     let templates = templates(files, scenes)?;
     if templates.is_empty() {
         return Ok(jobs);
@@ -92,100 +182,43 @@ fn jobs(
     for t in templates {
         let transparent = t.coverage().mode == AlphaMode::Blend;
         let mut projections = [None, None];
-        for name in modules.keys() {
-            let Some(recipe) = catalog.modules.get(name) else {
-                continue;
-            };
-            let depth = match recipe.source.as_str() {
-                "forward/pbr.frag.hlsl"
-                | "forward/pbr.vert.hlsl"
-                | "forward/pbr_transformed.vert.hlsl" => false,
-                "shadow/shadow.frag.hlsl"
-                | "shadow/shadow.vert.hlsl"
-                | "shadow/shadow_transformed.vert.hlsl"
-                | "shadow/virtual/camera_depth.vert.hlsl"
-                | "shadow/virtual/caster.vert.hlsl"
-                | "shadow/virtual/caster.frag.hlsl"
-                | "post/object_motion.vert.hlsl"
-                | "post/object_motion.frag.hlsl"
-                    if !transparent =>
-                {
-                    true
-                }
-                _ => continue,
-            };
-            let vertex = name.ends_with(".vert");
-            if transparent && name.ends_with(".comp") {
+        for &(name, entry) in &entries {
+            if matches!(
+                (transparent, entry.usage),
+                (true, Usage::Opaque) | (false, Usage::Blend)
+            ) {
                 continue;
             }
-            // Generated casters use the fragment tile guard on every Vulkan device.
-            if name.ends_with("_clipped.vert")
-                || name.starts_with("gbuffer")
-                || (transparent && vertex && name.contains("lightmap"))
-            {
-                continue;
-            }
-            // Project only stages reachable for this material's blend state.
-            if !vertex
-                && !depth
-                && (name.starts_with("froxel_") && !transparent
-                    || transparent
-                        && (name.starts_with("ao_")
-                            || name.starts_with("reflect_")
-                            || name.contains("lightmap")
-                            || name.contains("indirect_shadow")))
-            {
-                continue;
-            }
-            let projection = if depth {
-                MaterialProjection::Coverage
-            } else if name.starts_with("receiver_") {
-                MaterialProjection::Receiver
-            } else {
-                MaterialProjection::Surface
-            };
-            let coverage = projection != MaterialProjection::Surface;
-            let layout = ArgumentLayout::for_template(&t, projection)?;
-            let dest = if vertex {
-                if receivers && name.starts_with("pbr_lightmap") {
-                    let pass = ArgumentLayout::for_template(&t, MaterialProjection::Receiver)?;
-                    let path = pass
-                        .vertex_module(name, t.coverage().double_sided)
-                        .expect("receiver removes the tangent and lightmap UV");
-                    jobs.entry(path).or_insert_with(|| Job {
-                        source: name.clone(),
-                        layout: pass,
-                        double_sided: t.coverage().double_sided,
-                        include: None,
-                    });
-                }
-                let Some(module) = layout.vertex_module(name, t.coverage().double_sided) else {
-                    continue;
+            let receiver = (receivers && entry.lightmap_vertex).then_some(MaterialPass::Receiver);
+            for pass in std::iter::once(entry.pass).chain(receiver) {
+                let variant = pass.variant(&t)?;
+                let dest = match entry.stage {
+                    Stage::Vertex => {
+                        let Some(path) = variant.vertex_module(name) else {
+                            continue;
+                        };
+                        path
+                    }
+                    _ => variant.module(name),
                 };
-                module
-            } else {
-                let key = if coverage {
-                    t.coverage_key()
-                } else {
-                    t.shader_key()
-                };
-                format!("materials/{key}/{name}")
-            };
-            if let std::collections::btree_map::Entry::Vacant(slot) = jobs.entry(dest) {
-                slot.insert(Job {
-                    source: name.clone(),
-                    layout,
-                    double_sided: t.coverage().double_sided,
-                    include: if vertex {
+                if let std::collections::btree_map::Entry::Vacant(slot) = jobs.entry(dest) {
+                    let include = if entry.stage == Stage::Vertex {
                         None
                     } else {
+                        let coverage = pass != MaterialPass::Surface;
                         let projected = &mut projections[usize::from(coverage)];
                         if projected.is_none() {
                             *projected = Some(emit::include(&t, coverage)?.into());
                         }
                         projected.clone()
-                    },
-                });
+                    };
+                    slot.insert(Job {
+                        source: name.clone(),
+                        stage: entry.stage,
+                        variant,
+                        include,
+                    });
+                }
             }
         }
     }

@@ -147,3 +147,59 @@ fn reflection_is_reciprocal_and_layer_energy_is_bounded() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn normals_use_the_inverse_uv_orientation_and_share_one_active_frame() -> Result<()> {
+    let mut tile = texture("tile");
+    tile.uv.rotation = std::f32::consts::FRAC_PI_2;
+    tile.uv.scale = [-3., 2.];
+    let mat = Material::dielectric().normal(tile.clone());
+    let flat = [0.5, 0.5, 1., 1.];
+    let read = |m: Material, texel| -> Result<Rgb> {
+        let t = MaterialGraph::from(m).compile()?;
+        Ok(t.reference()
+            .evaluate(
+                &t.instantiate(),
+                [[0.; 2]; 2],
+                Directions::default(),
+                |binding, _| {
+                    if binding.texture.image == "tile" {
+                        texel
+                    } else {
+                        flat
+                    }
+                },
+            )?
+            .unwrap()
+            .normal)
+    };
+    let near = |v: Rgb, w: Rgb| {
+        assert!(
+            v.into_iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-5),
+            "{v:?} != {w:?}"
+        )
+    };
+    near(read(mat.clone(), [1., 0.5, 0.5, 1.])?, [0., -1., 0.]);
+    near(read(mat.clone(), [0.5, 1., 0.5, 1.])?, [-1., 0., 0.]);
+    let mut detail = Material::dielectric().normal(texture("base"));
+    detail.detail_normal = Some(tile.clone().into());
+    near(read(detail.clone(), [1., 0.5, 0.5, 1.])?, [0., -1., 0.]);
+
+    tile.uv.set = 1;
+    detail.detail_normal = Some(tile.clone().into());
+    assert!(MaterialGraph::from(detail.clone()).compile().is_err());
+    detail.detail_weight = Scalar::fixed(0.);
+    assert_eq!(
+        MaterialGraph::from(detail).compile()?.normal_uv_set(),
+        Some(0)
+    );
+    let layer = Coat {
+        normal: Some(tile.clone().into()),
+        ..Default::default()
+    };
+    assert!(mat.coat(layer.clone()).compile().is_err());
+    let mut base = Material::dielectric().base_color(texture("uv0"));
+    base.normal = Some(tile.into());
+    assert_eq!(base.coat(layer).compile()?.normal_uv_set(), Some(1));
+    Ok(())
+}

@@ -2,12 +2,14 @@
 
 リポジトリのルートから実行します。出力を作る場合は[作業ディレクトリ](../../../docs/development/workflow.md#task-outputs)の `$taskRun` を使います。専用機能のビルドや細かな設定は、各節のツールで行います。
 
+`cargo sashiko --project examples/renderer-scenes cook` の `materials`、`bistro`、`lucy` は、各プロファイルで選んだシェーダーも生成します。直接実行する描画デモや `shader package` でローカルの標準シェーダーを使う手順では、先に [`cargo xtask shaders cook`](../../../docs/development/shaders.md#sample-cook) を実行してください。
+
 <a id="material-inventory"></a>
 
 ## 合成材質を使うシーン
 
 [シーンのレシピ](../../../docs/design/asset-pipeline.md#gltf材質テクスチャのクック設定)からシーンを作成し、
-通常の `shader package` と同じプロファイルで材質をクックします。
+標準パスの `shader cook` と同じプロファイルで材質をクックします。
 `$scene` はクック済みのシーンディレクトリ、`$profile` はアプリのシェーダープロファイルです。
 
 ```powershell
@@ -52,8 +54,8 @@ foreach ($api in "vulkan", "d3d12") {
 配布物から読んだ値を自動でビルドに渡さないでください。
 
 ```powershell
-$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "eeda5ae65e0f418c45cd3bd82536f7ad3029978122f7cdb94dab24ace78727d9"
-$env:SASHIKO_MATERIALS_D3D12_SHA256 = "1f765a837b7e7477431a0fc4fb56c54980bfbc6cf1a1beed54942f4ff07d9f09"
+$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "e204022369c26db3013fbbc5232fb285c2140b9953906c59e489145fd6bf9906"
+$env:SASHIKO_MATERIALS_D3D12_SHA256 = "4cfd7743ba20662d22d3c45705a1ca4f3c761cbe76756aead617c3b833646ab9"
 cargo build --locked --release -p renderer-scenes --bin scene-viewer --features d3d12,memory-profiling
 $viewer = "target/release/scene-viewer.exe"
 & $viewer --api d3d12 --technique visibility-buffer --material-lod auto "$taskRun/studio-d3d12" materials --capture-1080p "$taskRun/materials.png"

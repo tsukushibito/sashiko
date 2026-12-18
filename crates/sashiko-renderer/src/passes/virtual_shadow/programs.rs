@@ -66,17 +66,20 @@ impl VirtualShadowPrograms {
         self.receivers = CoveragePrograms::prepare(
             assets,
             camera_depth::camera_depth_layout(),
+            crate::material::MaterialPass::Caster,
             (Self::CAMERA, Self::MASK),
         )?;
         self.casters.coverage = CoveragePrograms::prepare(
             assets,
             caster::caster_layout::<{ cull::Layout::WHOLE.list }>(),
+            crate::material::MaterialPass::Caster,
             (Self::CASTER, Self::FRAGMENT),
         )?;
         if let Some((_, programs)) = self.meshlets.as_deref_mut() {
             programs.coverage = CoveragePrograms::prepare(
                 assets,
                 caster::caster_layout::<{ cull::Layout::MESHLETS.list }>(),
+                crate::material::MaterialPass::Caster,
                 (Self::MESHLET, Self::FRAGMENT),
             )?;
         }

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use builder::Builder;
 pub(crate) use builder::validate_inputs;
+pub(crate) use plan::zero;
 
 /// Bitwise identity of the code and uniform ABI, independent of material data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,6 +37,17 @@ pub struct MapBinding {
     pub needs_normal_z: bool,
     /// First of two affine rows, each three consecutive floats.
     pub transform: Option<usize>,
+}
+
+impl MapBinding {
+    /// Two rows of the inverse UV orientation, packed immediately after the
+    /// affine rows only for transformed normal maps. The orientation is shared
+    /// even when multiple ports use different scales or normal encodings.
+    pub fn normal_frame(&self) -> Option<usize> {
+        self.transform
+            .filter(|_| self.kind == SampleKind::Normal)
+            .map(|start| start + 6)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +155,7 @@ pub struct CoverageProgram {
 struct Program {
     key: ShaderKey,
     vertex_uv1: bool,
+    normal_uv: Option<u8>,
     coverage_key: ShaderKey,
     coverage: CoverageProgram,
     ops: Vec<Operation>,
@@ -157,21 +170,24 @@ impl MaterialTemplate {
     pub(crate) fn lower(graph: &MaterialGraph, keep_uv1: bool) -> Result<Self> {
         let mut b = Builder::default();
         let coverage = b.coverage(&graph.coverage)?;
-        let mut ops = Vec::new();
         let plan = plan::Plan::new(graph);
+        let mut ops = Vec::with_capacity(plan.order.len());
         let mut indices = vec![0; graph.nodes.len()];
         for index in plan.order {
             let node = &graph.nodes[index];
             let input = |id: SurfaceId| indices[plan.alias[id.0]];
+            let slots = (b.values.len(), b.maps.len());
             let op = b.op(node, input)?;
-            let entry = if let Some(i) = ops.iter().position(|o| *o == op) {
-                i
-            } else {
-                let i = ops.len();
-                ops.push(op);
-                i
-            };
-            indices[index] = entry;
+            // An operation referring to a newly assigned uniform offset or
+            // map cannot equal an older one. Only shared inputs need a search.
+            if slots == (b.values.len(), b.maps.len())
+                && let Some(i) = ops.iter().position(|o| *o == op)
+            {
+                indices[index] = i;
+                continue;
+            }
+            indices[index] = ops.len();
+            ops.push(op);
         }
         // The output can only equal an earlier common expression when that
         // expression is itself the only remaining root.
@@ -186,6 +202,7 @@ impl MaterialTemplate {
         Ok(Self(Arc::new(Program {
             key: ShaderKey(Sha256::digest(bytes).into()),
             vertex_uv1: keep_uv1 || b.maps.iter().any(|m| m.texture.uv.set == 1),
+            normal_uv: b.normal_uv,
             coverage_key: ShaderKey(Sha256::digest(visibility).into()),
             ops,
             coverage,
@@ -237,6 +254,16 @@ impl MaterialTemplate {
     pub fn maps(&self) -> &[MapBinding] {
         &self.0.maps
     }
+    /// The affine rows are immutable. Read the same precomputed coefficients
+    /// as the GPU, including on every CPU visibility and transport ray.
+    pub(crate) fn texture_coords(&self, binding: &MapBinding, uv: [[f32; 2]; 2]) -> [f32; 2] {
+        let uv = uv[usize::from(binding.texture.uv.set)];
+        let Some(offset) = binding.transform else {
+            return uv;
+        };
+        let rows = self.defaults()[offset..].as_chunks::<3>().0;
+        Uv::apply_rows([rows[0], rows[1]], uv)
+    }
     pub fn parameters(&self) -> &[Parameter] {
         &self.0.parameters
     }
@@ -247,6 +274,10 @@ impl MaterialTemplate {
     /// stride affects raster pipelines but is independent of shader identity.
     pub fn requires_uv1_layout(&self) -> bool {
         self.0.vertex_uv1
+    }
+    /// UV set for generating the mesh's single tangent frame, if needed.
+    pub fn normal_uv_set(&self) -> Option<u8> {
+        self.0.normal_uv
     }
     /// Whether this shader reads the second set of texture coordinates.
     pub fn uses_uv1(&self) -> bool {

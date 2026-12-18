@@ -312,20 +312,14 @@ mod tests {
     }
 
     #[test]
-    fn transformed_forward_plus_dxil_links_position_and_mirror_at_matching_registers() {
-        let fragment = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/reflection/pbr_forward_plus_transformed.frag.reflection.txt"
-        ));
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_transformed_forward_plus_dxil_links_position_and_mirror_at_matching_registers()
+    {
+        let fragment =
+            &crate::shader_assets::reflection("pbr_forward_plus_transformed.frag.reflection.txt");
         for vertex in [
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/reflection/pbr_transformed_small.vert.reflection.txt"
-            )),
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/reflection/pbr_transformed.vert.reflection.txt"
-            )),
+            &crate::shader_assets::reflection("pbr_transformed_small.vert.reflection.txt"),
+            &crate::shader_assets::reflection("pbr_transformed.vert.reflection.txt"),
         ] {
             for (semantic, index) in [("TEXCOORD", "4"), ("SV_Position", "0")] {
                 assert_eq!(
@@ -338,20 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn character_stage_interfaces_match_the_opaque_layout_and_draw_controls() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_character_stage_interfaces_match_the_opaque_layout_and_draw_controls() {
         macro_rules! reflection {
             ($name:literal) => {
                 (
-                    include_str!(concat!(
-                        "../../../tests/fixtures/reflection/",
-                        $name,
-                        ".reflection.txt"
-                    )),
-                    serde_json::from_str::<serde_json::Value>(include_str!(concat!(
-                        "../../../tests/fixtures/reflection/",
-                        $name,
-                        ".spirv-reflection.json"
-                    )))
+                    &crate::shader_assets::reflection(concat!($name, ".reflection.txt")),
+                    serde_json::from_str::<serde_json::Value>(&crate::shader_assets::reflection(
+                        concat!($name, ".spirv-reflection.json"),
+                    ))
                     .unwrap(),
                 )
             };
@@ -402,60 +391,45 @@ mod tests {
     }
 
     #[test]
-    fn transformed_vertex_programs_match_reflection() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_transformed_vertex_programs_match_reflection() {
         for (program, spirv, dxil, offsets, tier) in [
             (
                 transformed_programs(InstanceTier::Small, TransformTechnique::ForwardPlus).opaque,
-                include_str!(
-                    "../../../tests/fixtures/reflection/pbr_transformed_small.vert.spirv-reflection.json"
+                &crate::shader_assets::reflection(
+                    "pbr_transformed_small.vert.spirv-reflection.json",
                 ),
-                include_str!(
-                    "../../../tests/fixtures/reflection/pbr_transformed_small.vert.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("pbr_transformed_small.vert.reflection.txt"),
                 &[0][..],
                 InstanceTier::Small,
             ),
             (
                 transformed_programs(InstanceTier::Small, TransformTechnique::Deferred).opaque,
-                include_str!(
-                    "../../../tests/fixtures/reflection/gbuffer_transformed_small.vert.spirv-reflection.json"
+                &crate::shader_assets::reflection(
+                    "gbuffer_transformed_small.vert.spirv-reflection.json",
                 ),
-                include_str!(
-                    "../../../tests/fixtures/reflection/gbuffer_transformed_small.vert.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("gbuffer_transformed_small.vert.reflection.txt"),
                 &[0][..],
                 InstanceTier::Small,
             ),
             (
                 transformed_opaque_program(),
-                include_str!(
-                    "../../../tests/fixtures/reflection/pbr_transformed.vert.spirv-reflection.json"
-                ),
-                include_str!(
-                    "../../../tests/fixtures/reflection/pbr_transformed.vert.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("pbr_transformed.vert.spirv-reflection.json"),
+                &crate::shader_assets::reflection("pbr_transformed.vert.reflection.txt"),
                 &[0][..],
                 InstanceTier::Full,
             ),
             (
                 model_depth_program(InstanceTier::Full),
-                include_str!(
-                    "../../../tests/fixtures/reflection/depth_transformed.vert.spirv-reflection.json"
-                ),
-                include_str!(
-                    "../../../tests/fixtures/reflection/depth_transformed.vert.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("depth_transformed.vert.spirv-reflection.json"),
+                &crate::shader_assets::reflection("depth_transformed.vert.reflection.txt"),
                 &[0][..],
                 InstanceTier::Full,
             ),
             (
                 transformed_shadow_program(),
-                include_str!(
-                    "../../../tests/fixtures/reflection/shadow_transformed.vert.spirv-reflection.json"
-                ),
-                include_str!(
-                    "../../../tests/fixtures/reflection/shadow_transformed.vert.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("shadow_transformed.vert.spirv-reflection.json"),
+                &crate::shader_assets::reflection("shadow_transformed.vert.reflection.txt"),
                 &[0, 4][..],
                 InstanceTier::Full,
             ),

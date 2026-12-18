@@ -58,7 +58,8 @@ fn import_packaged(cook: bool) -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn application_imports_verified_package() -> Result<(), Box<dyn Error>> {
+#[ignore = "requires cargo xtask shaders cook"]
+fn cooked_shader_application_imports_verified_package() -> Result<(), Box<dyn Error>> {
     import_packaged(false)
 }
 

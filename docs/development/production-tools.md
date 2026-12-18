@@ -10,11 +10,12 @@
 
 ### Windows で編集する
 
-配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC と Git LFS を準備し、次の例をリポジトリ直下で実行します。
+配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC、Git LFS と[シェーダーのクック環境](shaders.md#sample-cook)を準備し、次の例をリポジトリ直下で実行します。
 
 ```powershell
 $run = Join-Path $taskRun "valley"
-git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**,crates/sashiko-renderer/canvas-shaders/**"
+git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"
+cargo xtask shaders cook
 cargo run --release --locked -p sashiko-vegetation-studio --features desktop -- edit --preset keyaki --out "$run/design"
 ```
 

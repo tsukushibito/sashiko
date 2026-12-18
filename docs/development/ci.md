@@ -15,6 +15,9 @@
 
 全構成ではワークスペースの単体・統合テスト一式を Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。
 
+アセット検査では Linux でソースと組み込みシェーダーを照合し、Windows の `cooked-shaders` で[事前クック](shaders.md#sample-cook)後の出力を検査します。
+クック定義と承認データに一致するキャッシュがなければ、[固定版 SDK](https://vulkan.lunarg.com/sdk/home) の SHA-256 を確認し、[無人インストールのコピー専用モード](https://vulkan.lunarg.com/doc/view/1.4.341.1/windows/getting_started.html)でランナーの一時領域に展開します。キャッシュを再利用した場合も SHA-256、Naga による WGSL 検証、ABI と取り込みの試験を行います。
+
 push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
 macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
 macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。

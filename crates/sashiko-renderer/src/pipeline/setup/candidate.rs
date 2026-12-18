@@ -7,7 +7,8 @@ use sashiko_renderer_core::capacity::{
 use sashiko_renderer_core::runtime::ManagedImage;
 use std::{sync::Arc, task::Poll};
 
-/// Upper bounds per maintenance tick. A material uniform requires 64 bytes in one upload.
+/// Upper bounds per maintenance tick. A material block must fit in one
+/// upload (64 bytes for standard factors, up to 64 KiB for a graph).
 #[derive(Clone, Copy, Debug)]
 pub struct UploadBudget {
     pub bytes: u64,
@@ -555,7 +556,14 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
     }
     pub(crate) fn prepare_assets_inner(&mut self, assets: SceneAssets<'_>) -> PipelineResult<()> {
         let mut candidate = AssetCandidate::from_scene(&assets)?;
-        let bytes = self.mesh_budget.max(crate::material::MATERIAL_BYTES as u64);
+        let mut bytes = self.mesh_budget;
+        for &handle in &candidate.materials {
+            if let MaterialInstance::Pbr(p) = assets.materials.get(handle)?
+                && let Some(size) = p.upload_size()
+            {
+                bytes = bytes.max(size as u64);
+            }
+        }
         while self
             .advance_candidate(
                 &mut candidate,
@@ -635,9 +643,10 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
                     let mut remaining = budget.bytes;
                     let mut deferred = false;
                     for &handle in &c.materials {
-                        if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_prepared())
+                        if let MaterialInstance::Pbr(p) = materials.get(handle)?
+                            && let Some(size) = p.upload_size()
                         {
-                            let cost = crate::material::MATERIAL_BYTES as u64;
+                            let cost = size as u64;
                             if cost > remaining {
                                 deferred = true;
                                 break;
@@ -707,7 +716,8 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
             let runtime = self.runtime.as_mut().expect("live renderer").borrow_mut();
             meshes.check_runtime(&c.meshes, runtime)?;
             for &handle in &c.materials {
-                if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if !p.is_prepared()) {
+                if matches!(materials.get(handle)?, MaterialInstance::Pbr(p) if p.upload_size().is_some())
+                {
                     return Err("candidate material residency changed before publication".into());
                 }
             }

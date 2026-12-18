@@ -2,45 +2,14 @@
 // All texture accesses use explicit gradients in the caller.
 #ifndef SASHIKO_CLOSURE
 #define SASHIKO_CLOSURE
-#include "uv_gradient.hlsli"
-#include "virtual_texture.hlsli"
-#include "raster_abi.hlsli"
+#include "sampling.hlsli"
 
-UvGradient transform_uv(UvGradient g, float3 u, float3 v) {
-    UvGradient r;
-    r.uv = float2(dot(g.uv,u.xy)+u.z, dot(g.uv,v.xy)+v.z);
-    r.dx = float2(dot(g.dx,u.xy), dot(g.dx,v.xy));
-    r.dy = float2(dot(g.dy,u.xy), dot(g.dy,v.xy));
-    return r;
-}
 #ifndef BISTRO_MATERIAL_SHADOW
-#include "pbr_math.hlsli"
-#include "surface.hlsli"
-#include "direction_scale.hlsli"
-
-struct MaterialSample { Surface surface; float output_alpha; };
-struct MaterialFrame { float3 t; float3 b; float3 n; };
-MaterialFrame material_frame(float3 normal, float4 tangent, bool front) {
-    float3 n = unit_or(scale_extreme_direction(normal),float3(0.,0.,1.));
-    float3 t = scale_extreme_direction(tangent.xyz);
-    float3 axis = abs(n.z)<0.9 ? float3(0.,0.,1.) : float3(0.,1.,0.);
-    t = unit_or(t-n*dot(n,t),unit_or(cross(axis,n),float3(1.,0.,0.)));
-    MaterialFrame f;
-    f.t = front ? t : -t;
-    f.n = front ? n : -n;
-    f.b = cross(n,f.t)*(tangent.w < 0. ? -1. : 1.);
-    return f;
-}
-float3 material_world(MaterialFrame frame, float3 n) {
-    return unit_or(frame.t*n.x+frame.b*n.y+frame.n*n.z,frame.n);
-}
 float3 decode_material_normal(float3 texel, float scale, uint encoding) {
-    float3 n = texel*2.-1.;
-    if (encoding!=0u) {
-        if (encoding==2u) n.y=-n.y;
-        n.z=sqrt(saturate(1.-dot(n.xy,n.xy)));
-    }
-    return unit_or(float3(n.xy*scale,n.z),float3(0.,0.,1.));
+    return unit_or(unpack_normal(texel, scale, encoding), float3(0.,0.,1.));
+}
+float3 orient_normal(float3 n, float4 rows) {
+    return float3(dot(rows.xy,n.xy), dot(rows.zw,n.xy), n.z);
 }
 float3 detail_normal(float3 n, float3 fine, float weight) {
     float3 d=lerp(float3(0.,0.,1.),fine,weight);
@@ -106,36 +75,31 @@ MaterialClosure sheen_projection(MaterialClosure p, float3 tint, float r) {
     return p;
 }
 
-float material_ggx(float nl,float nv,float nh,float r) {
-    float a=max(r*r,1.e-3);
-    float a2=a*a;
-    float d=nh*nh*(a2-1.)+1.;
-    float visibility=0.5/max(1.e-6,nv*sqrt(a2+(1.-a2)*nl*nl)+nl*sqrt(a2+(1.-a2)*nv*nv));
-    return visibility*a2/max(PI*d*d,1.e-12);
-}
 float3 material_response(MaterialClosure p, float3 v, float3 l, float3 h, float vh) {
     float nl=saturate(dot(p.n,l)), nv=saturate(dot(p.n,v)), nh=saturate(dot(p.n,h));
-    float schlick=pow(1.-vh,5.);
-    float3 f=lerp(p.f0,p.f90,schlick);
-    float3 diffuse=p.model==0u ? (1.-f)*p.diffuse :
-        diffuse_response(p.model,p.diffuse_rough,p.rough,p.diffuse,p.f0,nl,nv,nh,vh,schlick);
-    return nl*(diffuse/PI + f*material_ggx(nl,nv,nh,p.rough));
+    return nl * evaluate_brdf(nl, nv, nh, vh, p.f0, p.f90, p.diffuse, p.rough, p.model, p.diffuse_rough);
+}
+float coat_transmission(float nl, float nv, float w) {
+    return lerp(1., (1.-coat_fresnel(nl)) * (1.-coat_fresnel(nv)), w);
 }
 float3 coat_response(float3 base, float3 n, float w, float r,
                      float3 v, float3 l, float3 h, float vh) {
     float nl=saturate(dot(n,l)), nv=saturate(dot(n,v)), nh=saturate(dot(n,h));
-    float transmission=lerp(1.,(1.-coat_fresnel(nl))*(1.-coat_fresnel(nv)),w);
-    return base*transmission + nl*w*coat_fresnel(vh)*material_ggx(nl,nv,nh,r);
+    return base * coat_transmission(nl,nv,w) + nl*w*ggx_specular(nl,nv,nh,r,coat_fresnel(vh));
+}
+float sheen_transmission(float nl, float nv, float3 tint) {
+    float grazing=1.-min(nl,nv);
+    return 1.-max_channel(tint)*(0.25+0.75*grazing*grazing);
+}
+float sheen_brdf(float nl, float nv, float nh, float r) {
+    float inv=rcp(max(r*r,0.001));
+    float charlie=(2.+inv)*pow(saturate(1.-nh*nh),0.5*inv)/(2.*PI);
+    return charlie * (0.25/max(1.e-6,nl+nv-nl*nv));
 }
 float3 sheen_response(float3 base, float3 n, float3 tint, float r,
                       float3 v, float3 l, float3 h) {
     float nl=saturate(dot(n,l)), nv=saturate(dot(n,v)), nh=saturate(dot(n,h));
-    float inv=rcp(max(r*r,0.001));
-    float charlie=(2.+inv)*pow(saturate(1.-nh*nh),0.5*inv)/(2.*PI);
-    float visibility=0.25/max(1.e-6,nl+nv-nl*nv);
-    float grazing=1.-min(nl,nv);
-    float transmission=1.-max_channel(tint)*(0.25+0.75*grazing*grazing);
-    return base*transmission+tint*(nl*charlie*visibility);
+    return base * sheen_transmission(nl,nv,tint) + tint*(nl*sheen_brdf(nl,nv,nh,r));
 }
 Surface project_material(MaterialClosure p, float3 geometric) {
     Surface s=(Surface)0;

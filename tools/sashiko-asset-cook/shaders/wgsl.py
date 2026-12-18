@@ -1,4 +1,5 @@
 """Translate reviewed native shader inputs and compare browser shader interfaces."""
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -8,9 +9,11 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 CORE = ROOT / "crates/sashiko-renderer-core/shaders"
 STANDARD = ROOT / "crates/sashiko-renderer/shaders"
-MANIFEST = Path(__file__).with_name("webgpu-manifest.json")
+REVIEWS = STANDARD.parent / "src/shader_assets"
+MANIFEST = REVIEWS / "webgpu-manifest.json"
 
 
+@cache
 def standard_programs():
     return json.loads(Path(__file__).with_name("standard-programs.json").read_bytes())
 
@@ -21,6 +24,22 @@ def run(args):
     if result.returncode:
         raise RuntimeError(f"{' '.join(map(str, args))}\n{result.stdout}")
     return result.stdout.strip()
+
+
+@cache
+def check_tools(naga, slang=None):
+    if run([naga, "--version"]) != "30.0.0":
+        raise ValueError("naga-cli 30.0.0 required")
+    if slang is not None and run([slang, "-version"]) != "2026.1-52-gc8ddf20bb":
+        raise ValueError("slangc from Vulkan SDK 1.4.341.1 required")
+
+
+def validate(native, source, work, naga):
+    compiled = work / "validated.spv"
+    run([naga, source, compiled])
+    native_abi, browser_abi = shader_interface(native), shader_interface(compiled)
+    if native_abi != browser_abi:
+        raise ValueError(f"{source.name}: incompatible WGSL interface: {browser_abi} != {native_abi}")
 
 
 def generate(module, directory, args, recipe, *, source_folder=None):

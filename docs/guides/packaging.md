@@ -4,7 +4,10 @@
 
 ## Windows の配布物
 
+以下のサンプルでは、[標準シェーダー](../development/shaders.md#sample-cook)を両 API 向けに用意してから配布物を作ります。
+
 ```powershell
+cargo xtask shaders cook
 $release = cargo sashiko --project examples/animation-lab package --output "$taskRun/lab" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Package failed" }
 $release.artifact

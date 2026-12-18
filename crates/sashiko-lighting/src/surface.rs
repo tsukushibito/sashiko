@@ -1,7 +1,7 @@
 //! Lowered transport surfaces. The reference projection and the compute
 //! packer consume the same template, map indices and scalar defaults.
 use crate::{BakeError, Material, Texture};
-use sashiko_renderer::material::{StandardProjection, graph as ir, graph_sampler};
+use sashiko_material as ir;
 use std::cell::RefCell;
 
 thread_local! {
@@ -28,6 +28,16 @@ impl From<Material> for BakeMaterial {
     }
 }
 
+fn graph_sample<'a>(
+    images: &'a [Option<usize>],
+    textures: &'a [Texture],
+) -> impl Fn(usize, &ir::MapBinding, [f32; 2]) -> [f32; 4] + 'a {
+    |i, binding, coord| {
+        textures[images[i].expect("validated non-normal binding")]
+            .sample(coord, binding.texture.sampler)
+    }
+}
+
 impl BakeMaterial {
     /// Keep indices aligned with the shading template. Normal maps are unused
     /// by geometric ray intersections and need no decoded CPU image.
@@ -43,17 +53,16 @@ impl BakeMaterial {
         {
             return Err(BakeError("invalid transport material texture list"));
         }
-        if let Some(stock) = StandardProjection::new(t) {
-            let f = stock.params.factors;
-            let index = |slot: Option<usize>| slot.and_then(|i| images[i]);
+        if let Some(f) = t.standard_surface() {
+            let slots = f.slots.map(|slot| slot.and_then(|i| images[i]));
             return Ok(Self(Source::Standard(
                 Material {
                     diffuse: f.base_color[..3].try_into().unwrap(),
                     emissive_nits: f.emissive_nits,
-                    samplers: stock.params.samplers,
-                    base_texture: index(stock.slots.base_color),
-                    orm_texture: index(stock.slots.orm),
-                    emission_texture: index(stock.slots.emissive),
+                    samplers: f.samplers,
+                    base_texture: slots.base_color,
+                    orm_texture: slots.orm,
+                    emission_texture: slots.emissive,
                     metallic: f.metallic,
                     roughness: f.roughness,
                     opacity: f.base_color[3],
@@ -129,6 +138,27 @@ impl BakeMaterial {
         }
         Ok(())
     }
+    /// A candidate only needs opacity. Keep opaque rays free of UV
+    /// interpolation, thread-local scratch and texture fetches.
+    pub(crate) fn covered(&self, uv: impl FnOnce() -> [[f32; 2]; 2], textures: &[Texture]) -> bool {
+        match &self.0 {
+            Source::Standard(m, _) => m.alpha_cutoff.is_none_or(|cutoff| {
+                let alpha = m.base_texture.map_or(1., |i| {
+                    textures[i].sample(uv()[0], m.samplers.base_color)[3]
+                });
+                m.opacity * alpha >= cutoff
+            }),
+            Source::Graph { instance, images } => {
+                instance.template().coverage().mode == ir::AlphaMode::Opaque
+                    || SCRATCH.with_borrow_mut(|scratch| {
+                        scratch
+                            .covered(instance, uv(), graph_sample(images, textures))
+                            .unwrap_or(false)
+                    })
+            }
+        }
+    }
+
     pub(crate) fn evaluate(&self, uv: [[f32; 2]; 2], textures: &[Texture]) -> Option<ir::Response> {
         match &self.0 {
             Source::Standard(m, strength) => {
@@ -159,10 +189,7 @@ impl BakeMaterial {
             }
             Source::Graph { instance, images } => SCRATCH
                 .with_borrow_mut(|scratch| {
-                    scratch.project(instance, uv, |i, map, coord| {
-                        textures[images[i].unwrap()]
-                            .sample(coord, graph_sampler(map.texture.sampler))
-                    })
+                    scratch.project(instance, uv, graph_sample(images, textures))
                 })
                 .ok()
                 .flatten(),

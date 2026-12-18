@@ -196,6 +196,11 @@ impl StandardPipeline {
             ));
         }
         let program = match instance {
+            MaterialInstance::Pbr(material) if material.upload_size().is_some() => {
+                return Err(GraphError::invalid_input(
+                    "prepare updated PBR materials before drawing",
+                ));
+            }
             MaterialInstance::Pbr(p) if p.requires_uv1_layout() => {
                 return input.meshes.check_vertex_layout(
                     obj.mesh,
@@ -203,14 +208,7 @@ impl StandardPipeline {
                     crate::pbr::PbrVertex::UV1_STRIDE,
                 );
             }
-            MaterialInstance::Pbr(material) if material.is_prepared() => {
-                crate::passes::pbr::ForwardPass::Opaque.metadata()
-            }
-            MaterialInstance::Pbr(_) => {
-                return Err(GraphError::invalid_input(
-                    "prepare updated PBR materials before drawing",
-                ));
-            }
+            MaterialInstance::Pbr(_) => crate::passes::pbr::ForwardPass::Opaque.metadata(),
             MaterialInstance::Unlit(_) => self.unlit.clone(),
             MaterialInstance::Custom(material) => material.definition().forward().clone(),
         };

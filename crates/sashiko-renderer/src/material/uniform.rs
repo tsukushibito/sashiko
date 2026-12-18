@@ -234,21 +234,24 @@ impl MaterialUniform {
         bytes: &[u8; MATERIAL_BYTES],
         mode: MaterialMode,
     ) -> Result<Self, GraphError> {
-        Self::append_arguments(graph, name, bytes, mode)
+        Self::append_arguments(graph, name, bytes, bytes.len(), mode)
     }
 
     pub(super) fn append_arguments(
         graph: &mut Graph,
         name: &str,
         bytes: &[u8],
+        capacity: usize,
         mode: MaterialMode,
     ) -> Result<Self, GraphError> {
-        let size = bytes.len() as u64;
+        // Transient arguments share one physical buffer class per recipe.
+        // Only the initialized logical range can be bound or read back.
+        let size = bytes.len().max(capacity) as u64;
         let buffer = graph.buffer(name, BufferDesc { size })?;
         graph.upload_buffer(name, buffer, 0, bytes)?;
         Ok(Self {
             buffer,
-            bytes: size,
+            bytes: bytes.len() as u64,
             graph: graph.graph_id(),
             mode,
         })

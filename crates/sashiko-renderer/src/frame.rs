@@ -712,7 +712,7 @@ impl Renderer {
         use std::collections::HashSet;
         let mut meshes = HashSet::new();
         let mut materials = HashSet::new();
-        let mut uniforms = 0;
+        let mut uniforms = crate::material::MaterialReservations::default();
         let mut transforms = 0;
         let mut casters = assets.preloaded_pairs;
         let mut new_program = false;
@@ -739,7 +739,7 @@ impl Renderer {
                 continue;
             }
             match assets.materials.get(material)? {
-                MaterialInstance::Pbr(_) => uniforms += 1,
+                MaterialInstance::Pbr(p) => uniforms.include(p)?,
                 MaterialInstance::Custom(m) => {
                     new_program |= !self.drawing.definitions.contains(m.definition())
                 }
@@ -779,20 +779,9 @@ impl Renderer {
             .meshes
             .reserve_selection(&mut active, meshes.into_iter())?;
         assets.reserve_poses(&mut active)?;
-        active.reserve_buffer(crate::material::MaterialUniform::DESC, uniforms)?;
+        let transfer = uniforms.reserve(&mut active, upload)?;
         assets.meshes.collect_gpu(self.drawing.runtime())?;
         assets.materials.collect_gpu(self.drawing.runtime())?;
-        let material_bytes = uniforms
-            .checked_mul(crate::material::MATERIAL_BYTES)
-            .ok_or("material upload overflow")?;
-        let transfer = upload.max(material_bytes as u64);
-        active.add_graph_requirements(sashiko_renderer_core::capacity::GraphRequirements {
-            upload_bytes: usize::try_from(transfer)?,
-            passes: uniforms,
-            resources: uniforms,
-            accesses: uniforms,
-            ..Default::default()
-        })?;
         self.drawing
             .replace_resource_reservations(active, transfer)?;
         self.drawing.prepare_assets_inner(assets)

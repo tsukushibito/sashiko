@@ -19,6 +19,27 @@ uint read_tile_mask(uint2 texel) {
 }
 #endif
 
+float3 rect_radiance(LocalLight light, float3 position, float3 n, float3 v,
+                     float3 f0, float3 diffuse_color, float roughness, uint diffuse_model, float diffuse_roughness) {
+    float3 u = light.half_width_range.xyz, h = light.half_height;
+    float3 d = light.position_radius.xyz-position;
+    if (dot(cross(u,h),d) >= 0) return 0;
+    float3 nearest = d - u*clamp(dot(d,u)/dot(u,u),-1.0,1.0)
+                       - h*clamp(dot(d,h)/dot(h,h),-1.0,1.0);
+    float range = light.half_width_range.w;
+    float radial = dot(nearest,nearest)/(range*range);
+    if (radial >= 1) return 0;
+    float window = 1-radial*radial;
+
+    RectGeometry rect = {d,u,h};
+#ifdef SASHIKO_GRAPH_LIGHTING
+    float3 response = graph_rect(rect,v);
+#else
+    float3 response = rect_surface(rect,n,v,f0,1.,diffuse_color,roughness,diffuse_model,diffuse_roughness);
+#endif
+    return light.color_intensity.rgb * window * window * response;
+}
+
 float3 evaluate_local_light(
     uint index, float3 position, float3 n, float3 v, float3 f0, float3 diffuse_color, float roughness, uint diffuse_model, float diffuse_roughness
 ) {
@@ -33,7 +54,7 @@ float3 evaluate_local_light(
     float radius = light.position_radius.w;
     if (!(radius > 0.0) || !(squared_distance < radius * radius)) { return 0.0; }
     float3 l = unit_or(delta, n);
-#ifdef SASHIKO_GRAPH
+#ifdef SASHIKO_GRAPH_LIGHTING
     float3 response = graph_direct(v,l);
 #else
     float nl = max(dot(n, l), 0.0);
@@ -42,7 +63,7 @@ float3 evaluate_local_light(
     float nv = max(dot(n, v), 0.0);
     float nh = max(dot(n, h), 0.0);
     float vh = max(dot(v, h), 0.0);
-    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
+    float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, 1.0, diffuse_color, roughness, diffuse_model, diffuse_roughness);
 #endif
     float radial = squared_distance / (radius * radius);
     float window = max(1.0 - radial * radial, 0.0);
@@ -50,7 +71,7 @@ float3 evaluate_local_light(
     if (light.half_width_range.w < 0.0)
         attenuation *= smoothstep(light.half_height.y, light.half_height.x, dot(-l,light.half_width_range.xyz));
     float3 energy = max(light.color_intensity.rgb, 0.0) * max(light.color_intensity.w, 0.0);
-#ifdef SASHIKO_GRAPH
+#ifdef SASHIKO_GRAPH_LIGHTING
     return response * energy * attenuation;
 #else
     return direct_brdf * energy * nl * attenuation;

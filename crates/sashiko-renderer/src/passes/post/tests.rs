@@ -15,7 +15,8 @@ fn load(s: PostProcessSettings) -> Result<PostProcessPrograms> {
 }
 
 #[test]
-fn independent_reservations_and_reload() -> Result<()> {
+#[ignore = "requires cargo xtask shaders cook"]
+fn cooked_shader_independent_reservations_and_reload() -> Result<()> {
     let base = PostProcessSettings::default();
     let off = PostProcessPrograms::import(
         &PostProcessProfile::new(base, vec![])?,

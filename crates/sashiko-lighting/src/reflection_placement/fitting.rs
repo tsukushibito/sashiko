@@ -358,10 +358,11 @@ impl BakeScene {
         let sample = |i: usize| -> Result<Option<Sample>, BakeError> {
             let (eye, ray) = rays[i];
             let dir = unit(ray)?;
-            let Some((hit, f0, roughness)) = self.trace_reflection_surface(eye, dir) else {
+            let Some((hit, surface)) = self.trace_surface(eye, dir) else {
                 return Ok(None);
             };
             let normal = hit.normal;
+            let roughness = surface.roughness;
             let view = dir.map(|x| -x);
             let nv = dot(normal, view);
             if hit.backface || nv <= 0. || hit.distance <= 0.01 {
@@ -373,7 +374,7 @@ impl BakeScene {
                 geometric_normal: normal,
                 shading_normal: normal,
                 view,
-                f0,
+                f0: surface.f0,
                 roughness,
             };
             let reference = self.reflection_reference(&r, light, 32)?;

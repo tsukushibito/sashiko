@@ -135,15 +135,8 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     }
     let mut settings = read_profiles(&profiles, format)?;
     if specialize {
-        // Deferred composes the full material response with the shared D32
-        // before the post stack. Its light list is the untiled Forward list.
-        use sashiko_renderer::techniques::Technique;
-        for geometry in settings.iter_mut().flat_map(|p| &mut p.geometry) {
-            if geometry.techniques.contains(&Technique::Deferred)
-                && !geometry.techniques.contains(&Technique::Forward)
-            {
-                geometry.techniques.push(Technique::Forward);
-            }
+        for profile in &mut settings {
+            profile.include_material_overlays();
         }
     }
     let manifest = resolve(format, &settings)?;

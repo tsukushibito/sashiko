@@ -11,7 +11,7 @@ use sashiko_renderer_core::program::{
 };
 
 use crate::{
-    material::GraphMaterial,
+    material::{GraphMaterial, MaterialProjection},
     pbr::{
         Draw, DrawLightmap, IndexedDraw, VIEW_BYTES,
         instances::{InstanceBuffer, PAGE_RECORDS, TRANSFORM_BINDING},
@@ -52,6 +52,7 @@ type SurfaceBindingKey = (usize, ImageView, Option<ImageView>, bool, Option<u32>
 
 pub(super) struct Batch {
     compiled: CompiledPrograms,
+    selected: Vec<Option<compiled::Selected>>,
     bindings: Vec<Option<RasterBindings>>,
     instanced_bindings: Vec<Option<RasterBindings>>,
     // Page zero is indexed directly for small scenes. Only pairs actually used
@@ -95,6 +96,7 @@ impl Batch {
             .map_err(|_| GraphError::capacity_error(GraphCapacityKind::Draws, draws, None))?;
         Ok(Self {
             compiled: compiled.clone(),
+            selected: compiled.cache(materials)?,
             bindings: bindings(materials)?,
             instanced_bindings: bindings(if pages > 0 { materials } else { 0 })?,
             paged_bindings,
@@ -104,6 +106,9 @@ impl Batch {
     }
 
     pub(super) fn reset_bindings(&mut self, material_count: usize) {
+        if !self.selected.is_empty() {
+            self.selected[..material_count].fill(None);
+        }
         self.paged_bindings.clear();
         self.surface_bindings.clear();
         self.bindings[..material_count].fill(None);
@@ -137,9 +142,12 @@ impl Batch {
             {
                 continue;
             }
-            let variant = self
-                .compiled
-                .select(stage, materials[draw.material()], draw)?;
+            let variant = self.compiled.select(
+                &mut self.selected,
+                stage,
+                materials[draw.material()],
+                draw,
+            )?;
             let program = variant.as_ref().unwrap_or(program);
             let instances =
                 instances.map(|(plain, table)| (variant.as_ref().unwrap_or(plain), table));
@@ -538,6 +546,7 @@ pub(super) enum Bindings<'a> {
         half: Option<ImageView>,
         packed_light_slot: Option<usize>,
         camera: BufferHandle,
+        local_lights: bool,
         lighting: &'a [Binding],
     },
     CameraDepth {
@@ -667,47 +676,17 @@ impl<'a> Bindings<'a> {
             | Self::CameraDepth { camera } => camera,
         };
         let camera = buffer_binding(0, camera, 0, VIEW_BYTES as u64);
-        let factors = material.factors().binding(graph)?;
         bindings[0] = camera;
-        bindings[1] = factors;
-        let scene = matches!(self, Self::Scene { .. });
-        let mut count = if let Some(c) = material.compiled() {
-            if let BindingResource::Buffer { ref mut size, .. } = bindings[1].resource {
-                *size = argument_bytes;
-            }
-            let mut count = 2;
-            for (i, (view, state)) in graph
-                .sampled_image_pairs(c.maps)?
-                .take(c.map_count(self.stage() == ShadowStage::Receiver || !scene))
-                .enumerate()
-            {
-                bindings[count] = image_binding(1, i as u32, view);
-                bindings[count + 1] =
-                    sampler_binding(1, crate::material::ArgumentLayout::sampler_slot(i), state);
-                count += 2;
-            }
-            count
-        } else {
-            let (textures, samplers) = material.standard_maps()?;
-            let base = image_binding(1, 0, textures.base_color);
-            let sampler = sampler_binding(1, 4, samplers.base_color);
-            if scene {
-                bindings[2..10].copy_from_slice(&[
-                    base,
-                    image_binding(1, 1, textures.normal),
-                    image_binding(1, 2, textures.orm),
-                    image_binding(1, 3, textures.emissive),
-                    sampler,
-                    sampler_binding(1, 5, samplers.normal),
-                    sampler_binding(1, 6, samplers.orm),
-                    sampler_binding(1, 7, samplers.emissive),
-                ]);
-                10
-            } else {
-                bindings[2..4].copy_from_slice(&[base, sampler]);
-                4
-            }
+        let projection = match self {
+            Self::Scene {
+                stage: ShadowStage::Receiver,
+                ..
+            } => MaterialProjection::Receiver,
+            Self::Scene { .. } => MaterialProjection::Surface,
+            _ => MaterialProjection::Coverage,
         };
+        let mut count =
+            1 + material.write_bindings(graph, projection, argument_bytes, &mut bindings[1..])?;
         let scene_start = count;
         if let Self::Scene { lighting, .. } = self
             && !(material.compiled().is_some() && self.stage() == ShadowStage::Receiver)

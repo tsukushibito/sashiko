@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$ShaderRoot,
     [Parameter(Mandatory, ParameterSetName='Variants')][hashtable[]]$Variants,
     [Parameter(Mandatory, ParameterSetName='Standard')][string]$StandardGroup,
+    [Parameter(ParameterSetName='Standard')][string]$StandardModules,
     [string]$SdkRoot = $env:VULKAN_SDK,
     [switch]$Verify,
     [switch]$Embedded,
@@ -16,9 +17,11 @@ if ($PSCmdlet.ParameterSetName -eq 'Standard') {
     $catalog = Get-Content (Join-Path $PSScriptRoot '../../tools/sashiko-asset-cook/shaders/standard-programs.json') -Raw | ConvertFrom-Json -AsHashtable
     if ($StandardGroup -eq 'output') { . (Join-Path $PSScriptRoot 'core/managed-abi.ps1') }
     $SpirvArguments = $catalog.groups[$StandardGroup].spirv_arguments
+    $selected = $StandardModules -split ','
     $Variants = foreach ($module in $catalog.modules.GetEnumerator()) {
         $recipe = $module.Value
         if ($recipe.group -ne $StandardGroup) { continue }
+        if ($StandardModules -and $module.Key -cnotin $selected) { continue }
         @{
             Name = [IO.Path]::GetFileName($module.Key)
             Source = [IO.Path]::GetFileName($recipe.source)

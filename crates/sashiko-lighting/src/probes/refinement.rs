@@ -366,9 +366,7 @@ impl BakeScene {
                     start[axis] = if sign < 0. { upper } else { lower };
                     let end = if sign < 0. { lower } else { upper };
                     for _ in 0..4 {
-                        let Some((hit, material)) =
-                            self.trace_probe_surface(start, ray, (end - start[axis]) * sign)
-                        else {
+                        let Some(hit) = self.trace(start, ray, (end - start[axis]) * sign) else {
                             break;
                         };
                         start[axis] += sign * hit.distance;
@@ -378,7 +376,7 @@ impl BakeScene {
                         } else {
                             start[axis].next_up()
                         };
-                        let receiver = receivers.get(material).copied().unwrap_or(false);
+                        let receiver = receivers.get(hit.material).copied().unwrap_or(false);
                         if hit.backface && !receiver {
                             continue;
                         }

@@ -120,7 +120,7 @@ impl BakeScene {
         let u = 0.5 + (ray[2].atan2(ray[0]) + map.yaw_radians) / TAU;
         let half = 0.5 / texture.height as f32;
         let v = (ray[1].clamp(-1., 1.).acos() / PI).clamp(half, 1. - half);
-        let rgba = texture.sample([u, v], crate::SamplerDescriptor::default());
+        let rgba = texture.sample([u, v], Default::default());
         std::array::from_fn(|i| light.sky_rgb_nits[i] * rgba[i])
     }
 
@@ -172,7 +172,7 @@ impl BakeScene {
                 normal
             };
             let cosine = dot(normal, direction).max(0.);
-            if cosine > 0. && self.trace(origin, direction, distance).is_none() {
+            if cosine > 0. && !self.occluded(origin, direction, distance) {
                 let scale = cosine * (1. - radial * radial).powi(2) / d2.max(0.01);
                 for (channel, intensity) in sum.iter_mut().zip(point.rgb_candela()) {
                     *channel += intensity * scale;
@@ -198,7 +198,7 @@ impl BakeScene {
             let dist = d2.sqrt();
             let l = delta.map(|c| c / dist);
             let cosine = dot(normal, l).max(0.) * (-dot(rect.normal(), l)).max(0.);
-            if cosine > 0. && self.trace(origin, l, dist).is_none() {
+            if cosine > 0. && !self.occluded(origin, l, dist) {
                 let scale = rect.area() * cosine / d2 * (1. - radial * radial).powi(2);
                 for (channel, radiance) in sum.iter_mut().zip(rect.rgb_nits()) {
                     *channel += radiance * scale;
@@ -220,7 +220,7 @@ impl BakeScene {
         let mut weight = [1.; 3];
         // Two diffuse surface reflections, with next-event estimation for sunlight.
         for bounce in 0..2 {
-            let Some(hit) = self.trace(origin, ray, f32::INFINITY) else {
+            let Some((hit, surface)) = self.trace_surface(origin, ray) else {
                 let sky = self.sky_radiance(light, ray);
                 for i in 0..3 {
                     result[i] += weight[i] * sky[i];
@@ -232,23 +232,19 @@ impl BakeScene {
                 hit.normal,
             );
             let mut cosine = dot(hit.normal, light.sun.direction()).max(0.);
-            if cosine > 0.
-                && self
-                    .trace(origin, light.sun.direction(), f32::INFINITY)
-                    .is_some()
-            {
+            if cosine > 0. && self.occluded(origin, light.sun.direction(), f32::INFINITY) {
                 cosine = 0.;
             }
             let local = self.local_illuminance(origin, hit.normal, *state ^ 0x9e3779b9);
             for i in 0..3 {
                 result[i] += weight[i]
-                    * (hit.emission[i]
-                        + hit.diffuse[i] * (light.sun.rgb_lux()[i] * cosine + local[i]) / PI);
-                weight[i] *= hit.diffuse[i] * hit.ao;
+                    * (surface.emission_nits[i]
+                        + surface.diffuse[i] * (light.sun.rgb_lux()[i] * cosine + local[i]) / PI);
+                weight[i] *= surface.diffuse[i] * surface.ao;
             }
             ray = hemisphere(hit.normal, random(state), random(state));
         }
-        if self.trace(origin, ray, f32::INFINITY).is_none() {
+        if !self.occluded(origin, ray, f32::INFINITY) {
             let sky = self.sky_radiance(light, ray);
             for i in 0..3 {
                 result[i] += weight[i] * sky[i];

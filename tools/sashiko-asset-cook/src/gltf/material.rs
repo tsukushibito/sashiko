@@ -127,11 +127,7 @@ impl SourceMaterial {
     fn new(blob: MaterialBlob, images: Vec<(usize, ImageRecipe)>) -> Self {
         let t = blob.template();
         let uv1 = t.uses_uv1();
-        let tangent_uv1 = t
-            .maps()
-            .iter()
-            .find(|m| m.kind == ir::SampleKind::Normal)
-            .is_some_and(|m| m.texture.uv.set == 1);
+        let tangent_uv1 = t.normal_uv_set() == Some(1);
         Self {
             blob,
             images,

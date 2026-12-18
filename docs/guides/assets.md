@@ -6,7 +6,10 @@
 
 [初回に必要な素材とライセンス](../../examples/echoes-of-the-valley/docs/play.md)を確認してください。固定された入力を初めて取得するときは Git LFS とネットワークを使用します。
 
+[標準シェーダーのクック環境](../development/shaders.md#sample-cook)を用意し、ゲーム素材を作る前に両 API の分を生成します。
+
 ```powershell
+cargo xtask shaders cook
 $project = "examples/echoes-of-the-valley"
 $prepared = cargo sashiko --project $project cook --output "$taskRun/valley" --json | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "Asset preparation failed" }

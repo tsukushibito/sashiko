@@ -20,8 +20,8 @@ class BuildTests(unittest.TestCase):
                      "examples/renderer-scenes/assets/bistro/conditions.json",
                      "examples/renderer-scenes/pipeline/bistro/ibl.py", "tools/sashiko-asset-cook/python/ibl_filter.py",
                      "crates/sashiko-renderer/shaders/forward/pbr.frag.hlsl",
-                     "tools/sashiko-asset-cook/shaders/webgpu-manifest.json",
-                     "tools/sashiko-asset-cook/shaders/standard-reviewed.json",
+                     "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
+                     "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
                      "crates/sashiko-renderer/src/passes/pbr/programs.rs",
                      "crates/sashiko-renderer/src/passes/visibility/program.rs"):
             with self.subTest(name=name):

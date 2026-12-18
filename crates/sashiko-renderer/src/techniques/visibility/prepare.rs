@@ -91,7 +91,7 @@ impl Prepared {
             for model in std::iter::once(None).chain(tier.map(Some)) {
                 let base = model.map_or_else(pbr::world_id_program, pbr::model_id_program);
                 let program = if let Some(t) = t {
-                    assets.material_program(t, base)?
+                    assets.material_program(t, base, crate::material::MaterialPass::Coverage)?
                 } else {
                     assets.resolve(base)?
                 };

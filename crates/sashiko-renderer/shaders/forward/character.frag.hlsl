@@ -58,7 +58,7 @@ float highlight(float3 n, SurfaceFrame f, float f0, float roughness) {
     float3 h = unit_or(f.light + f.view, n);
     float nl = saturate(dot(n, f.light));
     float3 ggx = evaluate_brdf(nl, saturate(dot(n, f.view)), saturate(dot(n, h)),
-        saturate(dot(f.view, h)), f0.xxx, 0.0, roughness, 0u, 0.0);
+        saturate(dot(f.view, h)), f0.xxx, 1.0, 0.0, roughness, 0u, 0.0);
     return ggx.r * nl * saturate(5.0 * dot(f.n, f.light));
 }
 

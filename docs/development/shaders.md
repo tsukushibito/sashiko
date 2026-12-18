@@ -1,5 +1,34 @@
 # シェーダーと D3D12 バインディングの保守
 
+<a id="sample-cook"></a>
+
+## サンプルと描画試験の事前クック
+
+ソースから標準描画サンプルを起動するときは、初回とシェーダー更新後に対象のチェックアウトでクックします。
+Windows x64 の Vulkan SDK 1.4.341.1 と Python 3.11 を用意します。SDK の場所は `VULKAN_SDK` または `--sdk` で指定できます。
+
+```powershell
+$env:VULKAN_SDK = "C:/VulkanSDK/1.4.341.1"
+cargo xtask shaders cook
+```
+
+既定で Vulkan と D3D12 の両方を用意します。片方だけを使う場合は `--backend vulkan` または `--backend d3d12` を付けます。
+WebGPU には Naga CLI 30.0.0 も必要です。`--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
+`--jobs N` で並列数を指定できます。承認した SHA-256 と一致するファイルは再利用します。
+
+- `standard-shaders/`、`canvas-shaders/`、`quality-shaders/` とレンダラーの試験用バイナリ・反射情報はローカルに生成します。Git や LFS に追加しません。
+- `quality-capture` 付きでビルドする場合は、先に有効なネイティブ API の分をクックします。
+- `renderer-scenes` の `bistro`、`lucy`、`materials` は `cargo sashiko … cook` がプロファイルの選択分を直接生成します。別途この手順を実行する必要はありません。
+- 配布物には使用するクック済みファイルを同梱します。利用者の環境や通常の Cargo ビルドでシェーダーコンパイラーは起動しません。
+
+通常の CPU 検査は `cargo xtask check` で実行できます。ネイティブ両形式をクックした後は、次のコマンドでバイナリ、反射情報、実ファイルの取り込みと再パッケージを検査できます。
+
+```powershell
+cargo xtask shaders verify
+cargo xtask shaders abi
+cargo test --locked -p sashiko-renderer -p sashiko-asset-cook --features sashiko-renderer/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
+```
+
 ## SPIR-Vの検証
 
 Vulkan SDK **1.4.341.1**の`glslc`と`spirv-val`を使う。
@@ -32,13 +61,12 @@ SDKの構成は[固定版のSPIR-V toolchain](https://vulkan.lunarg.com/doc/view
 
 ```sh
 cargo install naga-cli --version 30.0.0 --locked
-cargo xtask shaders webgpu
-cargo xtask shaders webgpu --check
+cargo xtask shaders cook --backend all
+cargo xtask shaders webgpu --validate-packaged
 ```
 
 CI の `cargo xtask shaders webgpu --validate-packaged` は Naga だけで全 WGSL を検証し、
 変換入力と生成物の SHA-256、ネイティブ版と WGSL のステージ・バインディング座標・ワークグループ寸法を照合する。
-Bloom の検証では Bistro アセットの SPIR-V から一時ディレクトリに WGSL を生成し、同じ照合を行う。
 頂点シェーダーは固定 SPIR-V から Naga で変換し、
 Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
 標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
@@ -46,7 +74,7 @@ Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PB
 [材質の UV 勾配](../design/materials.md#テクスチャの勾配)に限って
 `__SLANG__` 分岐から WGSL の `dpdxCoarse` と `dpdyCoarse` を直接出力する。
 Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
-`verification-assets.json` が指定する配下の `webgpu/` に生成物を置いてコミットする。
+[クック先](../../tools/sashiko-asset-cook/shaders/sample-layout.json)の `webgpu/` に出力し、[承認したハッシュ](../../crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json)と照合する。
 ローカルに SDK がある場合も `cargo xtask shaders webgpu --validate-packaged --slang no-slangc-installed`
 で、CI と同様に Slang を実行せず検証できることを確認する。
 `-matrix-layout-row-major` を明示し、カスケード配列でも CPU が連続して格納した各列を HLSL の行として読む。
@@ -101,9 +129,19 @@ foreach ($api in "vulkan", "d3d12") {
 アプリに組み込み、`ReviewedMaterials::pinned` で読み込み時に照合する。
 [標準ビューアーの手順](../../examples/renderer-scenes/docs/viewer.md#material-inventory)を参照。
 
-実機試験では `$env:SASHIKO_MATERIAL_FIXTURE = $out` を設定し、
-`cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph -- --ignored --test-threads=1`
-を[専有実行](testing.md#shared-gpu)する。製品構成では `development-validation` を外す。
+材質の実機試験は 64×32 の専用シーンを使う。塗膜、切り抜き、UV1、点光源と矩形光源を
+同じ視点の静止画で検査する。クックした一覧を照合してから次を[専有実行](testing.md#shared-gpu)する。
+
+```powershell
+$env:SASHIKO_MATERIAL_FIXTURE = $out
+cargo xtask test --release -p sashiko-renderer --no-default-features --features vulkan,d3d12,memory-profiling,development-validation --test material_graph _still -- --ignored --test-threads=1
+```
+
+製品構成では `development-validation` を外す。描画方式間の整合性に関わる変更では
+`_still` を `_material` に替え、同じシーンを各方式と仮想影で確認する。
+全画素を比較する場合は `SASHIKO_MATERIAL_CAPTURE` に作成済みの課題専用ディレクトリを指定する。
+各条件の色（RGBA16F）と深度（D32F）は左上から行順のリトルエンディアンで、
+`Dxil-ForwardPlus-0.rgba16`、`SpirV-ForwardPlus-0.d32` のような名前で保存される。
 
 <a id="material-shader-build"></a>
 
@@ -126,18 +164,18 @@ python -B xtask/shaders/build_material_programs.py --manifest examples/renderer-
 頂点・定数・リソースのABIおよびアクセス契約を[既存の取込境界](rendering.md#runtime-shader-import)で照合してProgramを返す。
 
 標準シェーダの HLSL は `crates/sashiko-renderer/shaders/` の描画機能別ディレクトリに置く。共有する頂点・材質・照明処理は `geometry/`、`material/`、`lighting/` に、仮想影は `shadow/virtual/`、最終出力と関連ライセンスは `post/output/` にある。
-[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../tools/sashiko-asset-cook/shaders/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
+[クック定義](../../tools/sashiko-asset-cook/shaders/standard-programs.json) が論理モジュール名をソース・コンパイル条件に対応付け、[照合データ](../../crates/sashiko-renderer/src/shader_assets/standard-reviewed.json) がソースと生成物のハッシュを記録する。クック時はアプリのプロファイルで選択したバリアントだけを処理する。配布用のバックエンド別ディレクトリには、論理名とパスの `manifest.json`、ファイルごとの SHA-256 を記録した `digests.json` が入る。
 
 描画品質を収録する `qa_` バリアントは、同じ HLSL を `SASHIKO_QUALITY=1` でコンパイルする。Vulkan と D3D12 のモジュールを `crates/sashiko-renderer/quality-shaders/` に置き、[ビルド時](../../crates/sashiko-renderer/build.rs)に `quality-capture` 付きのレンダラーに組み込む。ゲームは通常の素材とシェーダーを読み込む。追加する画像と画素の意味は [描画品質の観測](../design/live-inspector.md#visual-qa)を参照。
 
-標準シェーダの変更後は、固定 SDK で検証用アセットを更新してから WGSL と Rust クレート用のダイジェスト索引を再生成する。
+標準シェーダーの実装や生成方法を変更し、承認内容を更新するときだけ、次の順で再生成する。ソース、ツールチェーン、ABI と出力差分を確認し、照合データの変更をレビューする。
 
 ```powershell
 cargo xtask shaders standard
 cargo xtask shaders webgpu
 ```
 
-ネイティブ専用の変更でも `cargo xtask shaders webgpu` が [Rust 用のハッシュ一覧](../../crates/sashiko-renderer/src/shader_assets/digests.json)を書き出す。両コマンドが完了してからクックと実行ファイルのビルドを行う。固定 SDK の出力は次のコマンドで照合する。
+ネイティブ専用の変更も WebGPU の入力ハッシュに含まれる。Rust 用の照合コードは [build.rs](../../crates/sashiko-renderer/build.rs) が二つの承認データから Cargo の `OUT_DIR` に生成する。エンジンが直接組み込むシェーダーと承認データは Git で管理する。固定 SDK の出力は次のコマンドで照合する。
 
 ```powershell
 cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify
@@ -154,8 +192,7 @@ cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify
 ```
 
 `-Verify`は一時directoryで再生成し、checkoutを書き換えずbinary・reflection・manifestを照合する。
-CIでは`python -B xtask/shaders/verify_pipeline_manifest.py`を実行し、SDKなしでHLSL、出力用HLSL・ライセンス、include、バイナリ、
-反射情報、ツールチェーン定義とRenderer側manifestのhashを照合する。描画とベイクの各クレートで資産の欠落と未登録ファイルも検出する。
+CI の `python -B xtask/shaders/verify_pipeline_manifest.py --sources-only` は SDK なしで HLSL、ライセンス、include、ツールチェーン定義、組み込みシェーダーと承認データを照合する。Windows では全形式のクック後に同じスクリプトを引数なしで実行し、ネイティブバイナリと反射情報も検査する。
 UTF-8/BOMなし・LFへ揃えたHLSLとincludeを両ターゲットで使い、同じbyte列をhashへ使う。
 両形式のentry pointは`main`、標準のshader modelは6.0、HLSLは2021、最適化は`-O3`。
 表面ベイクの Vulkan ray query 版は shader model 6.5、Vulkan 1.2 ターゲットと `SPV_KHR_ray_query` を指定して SPIR-V 1.5 を生成する。

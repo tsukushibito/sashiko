@@ -65,6 +65,7 @@ impl MaterialTemplate {
 }
 
 struct Reader<'a> {
+    maps: &'a [MapBinding],
     texels: &'a [[f32; 4]],
     values: &'a [f32],
 }
@@ -88,7 +89,16 @@ impl Reader<'_> {
     }
     fn normal(&self, n: Option<Normal>) -> Vec3 {
         let Some(n) = n else { return Vec3::Z };
-        decode_normal(self.texels[n.map], n.encoding, self.number(n.scale))
+        let v = decode_normal(self.texels[n.map], n.encoding, self.number(n.scale));
+        let Some(i) = self.maps[n.map].normal_frame() else {
+            return v;
+        };
+        let rows = &self.values[i..];
+        Vec3::new(
+            rows[0] * v.x + rows[1] * v.y,
+            rows[2] * v.x + rows[3] * v.y,
+            v.z,
+        )
     }
 }
 
@@ -144,41 +154,59 @@ impl ProjectionScratch {
         self.run::<false>(instance, uv, Directions::default(), sample)
     }
 
-    fn run<const DIRECT: bool>(
+    /// Evaluate only the coverage prefix. Opaque surfaces need no texture
+    /// reads. Visibility rays never allocate storage for shading operations.
+    pub fn covered(
         &mut self,
         instance: &MaterialInstance,
         uv: [[f32; 2]; 2],
-        directions: Directions,
         mut sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
-    ) -> Result<Option<Response>> {
-        let template = instance.template();
-        self.texels.resize(template.maps().len(), [0.; 4]);
-        self.samples
-            .resize(template.operations().len(), Default::default());
-        let coverage = template.coverage();
-        let mut read = |texels: &mut [[f32; 4]], start: usize, end: usize| -> Result<()> {
-            for (i, (dst, binding)) in texels[start..end]
-                .iter_mut()
-                .zip(&template.maps()[start..end])
-                .enumerate()
-            {
-                if !DIRECT && binding.kind == SampleKind::Normal {
-                    continue;
-                }
-                let transform = binding.texture.uv;
-                let coords = transform.apply(uv[usize::from(transform.set)]);
-                if !coords.into_iter().all(f32::is_finite) {
-                    return reject("nonfinite UV");
-                }
-                *dst = sample(i + start, binding, coords);
-                if !dst.iter().copied().all(f32::is_finite) {
-                    return reject("nonfinite texel");
-                }
+    ) -> Result<bool> {
+        Ok(self.coverage(instance, uv, &mut sample)?.is_some())
+    }
+
+    fn read<const DIRECT: bool>(
+        &mut self,
+        template: &MaterialTemplate,
+        uv: [[f32; 2]; 2],
+        range: std::ops::Range<usize>,
+        sample: &mut impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<()> {
+        if self.texels.len() < range.end {
+            self.texels.resize(range.end, [0.; 4]);
+        }
+        for i in range {
+            let binding = &template.maps()[i];
+            if !DIRECT && binding.kind == SampleKind::Normal {
+                continue;
             }
-            Ok(())
-        };
-        read(&mut self.texels, 0, coverage.maps)?;
+            let coords = template.texture_coords(binding, uv);
+            if !coords.into_iter().all(f32::is_finite) {
+                return reject("nonfinite UV");
+            }
+            let texel = sample(i, binding, coords);
+            if !texel.into_iter().all(f32::is_finite) {
+                return reject("nonfinite texel");
+            }
+            self.texels[i] = texel;
+        }
+        Ok(())
+    }
+
+    fn coverage(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        sample: &mut impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<f32>> {
+        let template = instance.template();
+        let coverage = template.coverage();
+        if coverage.mode == AlphaMode::Opaque {
+            return Ok(Some(1.));
+        }
+        self.read::<false>(template, uv, 0..coverage.maps, sample)?;
         let input = Reader {
+            maps: template.maps(),
             texels: &self.texels,
             values: instance.values(),
         };
@@ -188,8 +216,34 @@ impl ProjectionScratch {
         {
             return Ok(None);
         }
-        read(&mut self.texels, coverage.maps, template.maps().len())?;
+        Ok(Some(if coverage.mode == AlphaMode::Blend {
+            opacity
+        } else {
+            1.
+        }))
+    }
+
+    fn run<const DIRECT: bool>(
+        &mut self,
+        instance: &MaterialInstance,
+        uv: [[f32; 2]; 2],
+        directions: Directions,
+        mut sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> [f32; 4],
+    ) -> Result<Option<Response>> {
+        let Some(alpha) = self.coverage(instance, uv, &mut sample)? else {
+            return Ok(None);
+        };
+        let template = instance.template();
+        self.read::<DIRECT>(
+            template,
+            uv,
+            template.coverage().maps..template.maps().len(),
+            &mut sample,
+        )?;
+        self.samples
+            .resize(template.operations().len(), Default::default());
         let p = Reader {
+            maps: template.maps(),
             texels: &self.texels,
             values: instance.values(),
         };
@@ -235,11 +289,7 @@ impl ProjectionScratch {
             metallic: s.metallic,
             ao: s.ao,
             emission_nits: s.emission.to_array(),
-            alpha: if coverage.mode == AlphaMode::Blend {
-                opacity
-            } else {
-                1.
-            },
+            alpha,
         }))
     }
 }

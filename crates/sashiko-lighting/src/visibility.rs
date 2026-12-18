@@ -17,8 +17,7 @@ impl BakeScene {
                 1 => [z, x, y],
                 _ => [y, z, x],
             };
-            if crate::dot(ray, job.normal) > 0. && self.trace(origin, ray, f32::INFINITY).is_none()
-            {
+            if crate::dot(ray, job.normal) > 0. && !self.occluded(origin, ray, f32::INFINITY) {
                 mask |= 1 << bit;
             }
         }

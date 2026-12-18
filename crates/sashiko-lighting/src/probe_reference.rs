@@ -21,10 +21,7 @@ impl BakeScene {
         let start = std::array::from_fn(|k| p[k] + 0.002 * n[k]);
         let delta = crate::sub(capture, start);
         let distance = dot(delta, delta).sqrt();
-        distance <= 0.002
-            || self
-                .trace(start, delta.map(|x| x / distance), distance - 0.002)
-                .is_none()
+        distance <= 0.002 || !self.occluded(start, delta.map(|x| x / distance), distance - 0.002)
     }
 
     pub fn probe_references(
@@ -53,7 +50,7 @@ impl BakeScene {
             .into_iter()
             .enumerate()
             .filter_map(|(index, (eye, dir))| {
-                let (h, f0, roughness) = self.trace_reflection_surface(eye, dir)?;
+                let (h, surface) = self.trace_surface(eye, dir)?;
                 let view = dir.map(|x| -x);
                 (!h.backface && dot(h.normal, view) > 0.).then(|| {
                     (
@@ -63,8 +60,8 @@ impl BakeScene {
                             geometric_normal: h.normal,
                             shading_normal: h.normal,
                             view,
-                            f0,
-                            roughness,
+                            f0: surface.f0,
+                            roughness: surface.roughness,
                         },
                     )
                 })

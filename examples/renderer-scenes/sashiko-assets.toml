@@ -18,8 +18,19 @@ env = ["SASHIKO_BAKE_BACKEND", "OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.shaders]
-command = ["{cook}", "shader", "package", "--profile", "{input}/examples/renderer-scenes/shader-profiles/bistro.json", "--backend", "{profile}", "--source", "{input}/crates/sashiko-renderer/standard-shaders", "--output", "{out}/shaders"]
-inputs = ["examples/renderer-scenes/shader-profiles/bistro.json", "crates/sashiko-renderer/standard-shaders/{profile}/**"]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/examples/renderer-scenes/shader-profiles/bistro.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+inputs = [
+  "examples/renderer-scenes/shader-profiles/bistro.json",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
+]
+env = ["VULKAN_SDK"]
 outputs = ["shaders"]
 
 [steps.display]
@@ -39,8 +50,19 @@ inputs = ["examples/renderer-scenes/pipeline/prepare_lucy.py", "examples/rendere
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lucy_shaders]
-command = ["{cook}", "shader", "package", "--profile", "{input}/examples/renderer-scenes/shader-profiles/lucy.json", "--backend", "{profile}", "--source", "{input}/crates/sashiko-renderer/standard-shaders", "--output", "{out}/shaders"]
-inputs = ["examples/renderer-scenes/shader-profiles/lucy.json", "crates/sashiko-renderer/standard-shaders/{profile}/**"]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/examples/renderer-scenes/shader-profiles/lucy.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+inputs = [
+  "examples/renderer-scenes/shader-profiles/lucy.json",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
+  "tools/sashiko-asset-cook/shaders/standard-programs.json",
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
+]
+env = ["VULKAN_SDK"]
 outputs = ["shaders"]
 
 [targets.lucy]
@@ -52,11 +74,13 @@ inputs = [
   "examples/renderer-scenes/pipeline/materials/*.py",
   "examples/renderer-scenes/assets/materials/*.material.json",
   "examples/renderer-scenes/shader-profiles/materials.json",
-  "crates/sashiko-renderer/standard-shaders/{profile}/**",
-  "crates/sashiko-renderer/shaders/**",
+  "crates/sashiko-renderer/shaders/**/*.hlsl",
+  "crates/sashiko-renderer/shaders/**/*.hlsli",
+  "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
   "tools/sashiko-asset-cook/shaders/standard-programs.json",
-  "tools/sashiko-asset-cook/shaders/standard-reviewed.json",
-  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json"
+  "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
+  "tools/sashiko-asset-cook/shaders/cook.py",
+  "tools/sashiko-asset-cook/shaders/wgsl.py"
 ]
 toolchain = ["{python}", "-c", "import sys, numpy, PIL; print(sys.version, numpy.__version__, PIL.__version__)"]
 env = ["VULKAN_SDK"]

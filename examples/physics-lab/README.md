@@ -6,9 +6,10 @@
 
 ## Physics Lab で剛体を動かす
 
-Windows ではリポジトリのルートから次のコマンドで起動します。箱と床は起動時に生成し、シェーダーと日本語フォントはリポジトリ内のものを使います。
+Windows ではリポジトリのルートから次のコマンドで起動します。箱と床は起動時に生成します。描画には[事前クック](../../docs/development/shaders.md#sample-cook)したシェーダーとリポジトリの日本語フォントを使います。
 
 ```powershell
+cargo xtask shaders cook
 cargo sashiko --project examples/physics-lab run
 ```
 

@@ -644,11 +644,13 @@ impl StandardPipeline {
                 match instance {
                     MaterialInstance::Pbr(p) => {
                         result.pbr = Some(self.materials.len());
-                        self.materials.push(p.resolve(
-                            graph,
-                            "material factors",
-                            defaults.material_textures(),
-                        )?);
+                        self.materials
+                            .push(self.config.shader_assets.resolve_material(
+                                graph,
+                                "material factors",
+                                p,
+                                defaults.material_textures(),
+                            )?);
                     }
                     MaterialInstance::Custom(p) => {
                         let def = p.definition();

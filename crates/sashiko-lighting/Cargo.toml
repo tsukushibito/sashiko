@@ -18,6 +18,7 @@ development-validation = ["sashiko-renderer/development-validation"]
 rayon = "1.12"
 half = { version = "2.7.1", optional = true }
 glam = "0.30"
+sashiko-material.workspace = true
 sashiko-asset = { version = "0.1.0", path = "../sashiko-asset", optional = true, features = ["renderer"] }
 ash = {workspace=true,optional=true}
 vk-mem = {workspace=true,optional=true}

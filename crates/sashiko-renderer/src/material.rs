@@ -11,13 +11,14 @@ mod streaming;
 pub use standard::StandardProjection;
 mod terrain;
 mod uniform;
+mod variant;
 pub use bindings::{GraphMaterial, MaterialSamplers, MaterialTextures};
 pub use character::{CharacterControls, EyeParams, SkinParams};
 pub(crate) use compiled::RasterMaterialKey;
 pub use compiled::graph_sampler;
 pub use compiled::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
 pub use definition::{CustomMaterial, MaterialDefinition, Parameter, Value};
-pub(crate) use residency::MaterialCheckpoint;
+pub(crate) use residency::{MaterialCheckpoint, MaterialReservations};
 pub use sashiko_material as graph;
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageView, ImportImage};
 use sashiko_renderer_core::program::SamplerDescriptor;
@@ -34,6 +35,7 @@ pub use uniform::{
     DiffuseModel, MATERIAL_BYTES, MaterialFactors, MaterialUniform, NormalEncoding,
     ResidentMaterialUniform,
 };
+pub use variant::{MaterialPass, MaterialVariant};
 
 pub use sashiko_material::AlphaMode;
 
@@ -223,23 +225,50 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 enum PbrSource {
-    Pending(graph::MaterialTemplate),
+    PendingStandard,
+    PendingGraph {
+        template: graph::MaterialTemplate,
+        resident_bytes: Option<usize>,
+    },
     Inline([u8; MATERIAL_BYTES]),
     Compiled(Box<compiled::Compiled>),
-    Imported {
-        buffer: Arc<sashiko_renderer_core::graph::ImportBuffer>,
-        uploaded_by: Option<sashiko_renderer_core::runtime::FrameId>,
-    },
+    Imported(ResidentArguments),
 }
+
+#[derive(Clone, Debug)]
+struct ResidentArguments {
+    buffer: Arc<sashiko_renderer_core::graph::ImportBuffer>,
+    uploaded_by: Option<sashiko_renderer_core::runtime::FrameId>,
+}
+
 impl PbrMaterial {
-    pub(crate) fn is_prepared(&self) -> bool {
-        !matches!(self.source, PbrSource::Inline(_))
-    }
-    pub(crate) fn uploaded_by(&self) -> Option<sashiko_renderer_core::runtime::FrameId> {
-        match self.source {
-            PbrSource::Inline(_) | PbrSource::Compiled(_) | PbrSource::Pending(_) => None,
-            PbrSource::Imported { uploaded_by, .. } => uploaded_by,
+    /// A mutable graph instance is encoded directly into the frame. Only
+    /// immutable blocks participate in the asset upload transaction.
+    fn upload_bytes(&self) -> Option<&[u8]> {
+        match &self.source {
+            PbrSource::Inline(bytes) => Some(bytes),
+            PbrSource::Compiled(c) => c.upload_bytes(),
+            _ => None,
         }
+    }
+
+    pub(crate) fn upload_size(&self) -> Option<usize> {
+        self.upload_bytes().map(<[u8]>::len)
+    }
+
+    fn resident_arguments(&self) -> Option<&ResidentArguments> {
+        match &self.source {
+            PbrSource::Imported(resident) => Some(resident),
+            PbrSource::Compiled(c) => match &c.arguments {
+                compiled::Arguments::Resident(resident) => Some(resident),
+                compiled::Arguments::Inline(_) => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn uploaded_by(&self) -> Option<sashiko_renderer_core::runtime::FrameId> {
+        self.resident_arguments()?.uploaded_by
     }
     pub(crate) fn coverage_image(&self) -> Option<ImportImage> {
         if let PbrSource::Compiled(c) = &self.source {
@@ -339,10 +368,10 @@ impl PbrMaterial {
         samplers: MaterialSamplers,
     ) -> Result<Self, GraphError> {
         Self::from_source(
-            PbrSource::Imported {
+            PbrSource::Imported(ResidentArguments {
                 buffer: Arc::new(uniform.snapshot()?.clone()),
                 uploaded_by: None,
-            },
+            }),
             uniform.mode,
             MaterialTextures {
                 base_color: Some(textures.base_color.into()),
@@ -357,22 +386,34 @@ impl PbrMaterial {
     /// Import this revision in a graph. Omitted maps have neutral values.
     /// Supply DefaultViews::material_textures for their unused descriptors.
     /// For graph-local images use MaterialUniform::upload and GraphMaterial::sampled.
+    /// When using a prepared PBR recipe, use `PbrShaderAssets::resolve_material`
+    /// to share its transient argument buffer class across graph layouts.
     pub fn resolve(
         &self,
         graph: &mut Graph,
         name: &str,
         defaults: Option<MaterialTextures>,
     ) -> Result<GraphMaterial, GraphError> {
+        self.resolve_for_draw(graph, name, defaults, 0)
+    }
+
+    pub(crate) fn resolve_for_draw(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        defaults: Option<MaterialTextures>,
+        argument_capacity: usize,
+    ) -> Result<GraphMaterial, GraphError> {
         let uniform = match &self.source {
-            PbrSource::Pending(_) => {
+            PbrSource::PendingStandard | PbrSource::PendingGraph { .. } => {
                 return Err(GraphError::invalid_input(
                     "material images have not been uploaded",
                 ));
             }
-            PbrSource::Compiled(c) => return c.resolve(graph, name, self.mode),
+            PbrSource::Compiled(c) => return c.resolve(graph, name, self.mode, argument_capacity),
             PbrSource::Inline(bytes) => MaterialUniform::append(graph, name, bytes, self.mode)?,
-            PbrSource::Imported { buffer, .. } => {
-                MaterialUniform::import_snapshot(graph, name, buffer, self.mode)?
+            PbrSource::Imported(args) => {
+                MaterialUniform::import_snapshot(graph, name, &args.buffer, self.mode)?
             }
         };
         let mut import =
@@ -383,7 +424,8 @@ impl PbrMaterial {
             orm: import(&self.textures.orm)?,
             emissive: import(&self.textures.emissive)?,
         }
-        .resolve(defaults)?;
+        .resolve(defaults)
+        .ok_or_else(|| GraphError::invalid_input("missing material texture defaults"))?;
         Ok(GraphMaterial::sampled(uniform, textures, self.samplers))
     }
 }
@@ -412,7 +454,7 @@ impl MaterialInstance {
     pub(crate) fn visit_samplers(&self, mut visit: impl FnMut(SamplerDescriptor)) {
         match self {
             Self::Pbr(material) => {
-                if let PbrSource::Pending(template) = &material.source {
+                if let PbrSource::PendingGraph { template, .. } = &material.source {
                     for map in template.maps() {
                         visit(graph_sampler(map.texture.sampler));
                     }
@@ -469,7 +511,7 @@ pub struct Materials {
 impl Materials {
     fn insert(&mut self, instance: Arc<MaterialInstance>) -> MaterialHandle {
         let handle = MaterialHandle::fresh();
-        if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if !p.is_prepared()) {
+        if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if p.upload_size().is_some()) {
             self.dirty.insert(handle);
         }
         self.entries.insert(handle, instance);
@@ -554,7 +596,7 @@ impl Materials {
         if !matches!(slot.as_ref(), MaterialInstance::Pbr(_)) {
             return Err(GraphError::invalid_input("expected PBR material"));
         }
-        if pbr.is_prepared() {
+        if pbr.upload_size().is_none() {
             self.dirty.remove(&handle);
         } else {
             self.dirty.insert(handle);

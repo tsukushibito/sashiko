@@ -2,15 +2,14 @@
 use crate::{Error, lighting::materials::linear_mip, store};
 use sashiko_asset::{ImageBlob, ImageBlobFormat, MaterialBlob};
 use sashiko_lighting::Texture;
-use sashiko_material::{MATERIAL_LOD_PIXELS, MapBinding, MaterialGraph, SampleKind};
-use sashiko_renderer::{core::program::SamplerDescriptor, material::graph_sampler};
+use sashiko_material::{MATERIAL_LOD_PIXELS, MapBinding, MaterialGraph, SampleKind, Sampler};
 use std::{fs, path::Path};
 
-type Map = (Texture, SamplerDescriptor);
+type Map = (Texture, Sampler);
 
 pub(crate) fn sampled_mip(img: &ImageBlob, binding: &MapBinding) -> Result<Map, Error> {
     img.map_desc(binding)?;
-    let mut descriptor = graph_sampler(binding.texture.sampler);
+    let mut sampler = binding.texture.sampler;
     // Evaluate the filtered footprint of one repeat over the reference size.
     // A base-only sampler must still see the original high frequency data.
     let repeat = binding
@@ -21,15 +20,15 @@ pub(crate) fn sampled_mip(img: &ImageBlob, binding: &MapBinding) -> Result<Map, 
         .map(f32::abs)
         .fold(0_f32, f32::max);
     let pixels = MATERIAL_LOD_PIXELS as f32 / repeat;
-    let side = if binding.texture.sampler.mip.is_none() {
+    let side = if sampler.mip.is_none() {
         u32::MAX
     } else {
         (pixels.round() as u32).max(1)
     };
     if img.width.max(img.height) as f32 > pixels {
-        descriptor.mag_filter = descriptor.min_filter;
+        sampler.mag = sampler.min;
     }
-    Ok((linear_mip(img, side)?, descriptor))
+    Ok((linear_mip(img, side)?, sampler))
 }
 
 pub(crate) fn assess(graph: &MaterialGraph, maps: &[Map]) -> Result<MaterialBlob, Error> {
@@ -69,7 +68,6 @@ fn image(path: &Path, kind: SampleKind) -> Result<ImageBlob, Error> {
 /// identify shared specializations. Program selection never trusts this report.
 pub(super) fn report(directory: &Path) -> Result<(), Error> {
     use sashiko_asset::{ObjectStore, scene::ScenePackage};
-    use sashiko_renderer::material::StandardProjection;
     let scene = ScenePackage::open(directory)?;
     let store = ObjectStore::new(directory);
     let mut rows = Vec::new();
@@ -82,7 +80,7 @@ pub(super) fn report(directory: &Path) -> Result<(), Error> {
                 serde_json::json!({
                     "surface": t.shader_key().to_string(),
                     "coverage": t.coverage_key().to_string(),
-                    "standard": StandardProjection::new(t).is_some(),
+                    "standard": t.standard_surface().is_some(),
                 })
             })
             .collect();

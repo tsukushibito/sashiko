@@ -2,7 +2,9 @@
 use super::*;
 use crate::{
     RenderScale,
-    material::{MaterialCheckpoint, MaterialHandle, MaterialInstance, Materials},
+    material::{
+        MaterialCheckpoint, MaterialHandle, MaterialInstance, MaterialReservations, Materials,
+    },
     mesh::{MeshCheckpoint, MeshHandle, Meshes},
     passes::{
         output::{DisplayPrograms, FilmProgram, OutputPrograms},
@@ -284,6 +286,7 @@ type Register = Box<
 /// Cameras sharing one pipeline instance, extent and output configuration.
 pub struct CameraGroup {
     virtual_sun: bool,
+    argument_sizes: Vec<usize>,
     cameras: Vec<CameraView>,
     register: Register,
     pub output: Option<OutputPrograms>,
@@ -303,6 +306,7 @@ impl CameraGroup {
         extra: Vec<[u32; 2]>,
     ) -> Self {
         let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
+        let argument_sizes = config.shader_assets.material_argument_sizes().to_vec();
         let mut group = Self::custom(camera, move |_, limits, definitions| {
             Ok(StandardPipeline::with_extents(
                 programs,
@@ -313,6 +317,7 @@ impl CameraGroup {
             )?)
         });
         group.virtual_sun = virtual_sun;
+        group.argument_sizes = argument_sizes;
         group
     }
 
@@ -323,6 +328,7 @@ impl CameraGroup {
     ) -> Self {
         Self {
             virtual_sun: false,
+            argument_sizes: Vec::new(),
             cameras: vec![camera],
             output: None,
             register: Box::new(
@@ -399,7 +405,7 @@ impl RendererSetup {
         let mut mapped = 0usize;
         let mut has_surface_mesh = false;
         let mut casters = assets.preloaded_pairs;
-        let mut uniforms = 0usize;
+        let mut uniforms = MaterialReservations::default();
         let mut mesh_bytes = 0u64;
         let virtual_sun = self.groups.iter().any(|g| g.virtual_sun);
         for object in assets.objects.iter() {
@@ -456,7 +462,7 @@ impl RendererSetup {
             let instance = assets.materials.get(material)?;
             if materials.insert(material) {
                 match instance {
-                    MaterialInstance::Pbr(p) if !p.is_prepared() => uniforms += 1,
+                    MaterialInstance::Pbr(p) => uniforms.include(p)?,
                     MaterialInstance::Custom(m)
                         if seen_definitions.insert(m.definition().clone()) =>
                     {
@@ -554,7 +560,11 @@ impl RendererSetup {
         }
         let mut driver = ViewRenderer::new();
         let mut groups = Vec::new();
+        let mut extra_sizes = BTreeSet::new();
         for group in self.groups {
+            if self.additional_objects != 0 {
+                extra_sizes.extend(group.argument_sizes);
+            }
             let id = (group.register)(
                 &mut driver,
                 group.cameras[0].extent,
@@ -573,27 +583,8 @@ impl RendererSetup {
             .meshes
             .reserve_selection(&mut preparation, meshes.iter().copied())?;
         assets.reserve_poses(&mut preparation)?;
-        preparation.add_requirements(
-            GraphRequirements {
-                resources: uniforms,
-                passes: uniforms,
-                accesses: uniforms,
-                upload_bytes: uniforms
-                    .checked_mul(crate::material::MATERIAL_BYTES)
-                    .ok_or("material upload overflow")?,
-                name_bytes: uniforms
-                    .checked_mul(2 * "material factors".len())
-                    .ok_or("material name capacity overflow")?,
-                ..Default::default()
-            },
-            WorkingSet {
-                resources: &[ResourceClass::Buffer {
-                    desc: crate::material::MaterialUniform::DESC,
-                    count: uniforms,
-                }],
-                ..Default::default()
-            },
-        )?;
+        uniforms.additional(extra_sizes, self.additional_objects)?;
+        uniforms.reserve(&mut preparation, 0)?;
         Ok(PreparedSetup {
             assets,
             meshes,

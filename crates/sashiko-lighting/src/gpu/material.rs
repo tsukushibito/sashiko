@@ -2,22 +2,22 @@
 //! Graph programs follow the pixel table. Offsets are relative to texels and
 //! split into exact 16-bit halves on the float image and storage-buffer paths.
 use super::{Result, texel};
-use crate::{BakeMaterial, Material, SamplerDescriptor, surface::Source};
-use sashiko_renderer::material::{
-    graph::{self as ir, Operation},
-    graph_sampler,
-};
+use crate::{BakeMaterial, Material, surface::Source};
+use sashiko_material::{self as ir, Operation};
 type Row = [f32; 4];
 
-fn sampler(s: SamplerDescriptor) -> u32 {
+// Samples::value and Bounce live in transport/projection.hlsli. These
+// limits belong to the transport interpreter, not to portable materials.
+const MAP_LIMIT: usize = 12;
+const LIVE_LIMIT: usize = 8;
+
+fn sampler(s: ir::Sampler) -> u32 {
     let axis = |mode| match mode {
-        crate::AddressMode::Repeat => 0u32,
-        crate::AddressMode::ClampToEdge => 1,
-        crate::AddressMode::MirroredRepeat => 2,
+        ir::Address::Repeat => 0u32,
+        ir::Address::Clamp => 1,
+        ir::Address::Mirror => 2,
     };
-    axis(s.wrap_u)
-        | (axis(s.wrap_v) << 2)
-        | (u32::from(s.mag_filter == crate::FilterMode::Nearest) << 4)
+    axis(s.u) | (axis(s.v) << 2) | (u32::from(s.mag == ir::Filter::Nearest) << 4)
 }
 
 fn standard(m: &Material, ao: f32) -> [Row; 4] {
@@ -53,7 +53,7 @@ fn registers(ops: &[Operation]) -> Result<Vec<usize>> {
             Operation::Surface(_) => (),
         }
     }
-    let mut free = [0; 8];
+    let mut free = [0; LIVE_LIMIT];
     last.into_iter()
         .enumerate()
         .map(|(i, end)| {
@@ -76,12 +76,22 @@ pub(super) fn encode(
         Source::Standard(m, strength) => return Ok(standard(m, *strength)),
         Source::Graph { instance, images } => (instance, images),
     };
-    let start = u32::try_from(pixels + data.len())?;
+    let start = u32::try_from(
+        pixels
+            .checked_add(data.len())
+            .ok_or("GPU material offset overflow")?,
+    )?;
     let t = instance.template();
+    // The shader derives the instruction start from the map count. Truncating
+    // it would interpret an affine transform as the first instruction.
+    if t.maps().len() > MAP_LIMIT {
+        return Err("GPU transport supports at most 12 material maps".into());
+    }
     let n = t.operations().len();
     if n > 0xffffff {
         return Err("GPU transport instruction count overflow".into());
     }
+    let regs = registers(t.operations())?;
     let c = t.coverage();
     let value = |v: ir::Value, width: usize| {
         let rgb = match v.factor {
@@ -95,16 +105,15 @@ pub(super) fn encode(
     };
     let scalar = |v| value(v, 1);
     let rgb = |v| value(v, 3);
-    for (binding, id) in t.maps().iter().zip(images) {
+    for (binding, image) in t.maps().iter().zip(images) {
         let uv = binding.texture.uv;
         let [x, y] = uv.rows();
-        data.push(texel(x, id.map_or(-1., |i| i as f32)));
+        data.push(texel(x, image.map_or(-1., |i| i as f32)));
         data.push(texel(
             y,
-            (sampler(graph_sampler(binding.texture.sampler)) | (u32::from(uv.set) << 5)) as f32,
+            (sampler(binding.texture.sampler) | (u32::from(uv.set) << 5)) as f32,
         ));
     }
-    let regs = registers(t.operations())?;
     for (i, op) in t.operations().iter().enumerate() {
         let out = regs[i] as f32;
         let r = |j: usize| regs[j] as f32;
@@ -156,4 +165,30 @@ pub(super) fn encode(
         ],
         [0., 0., 0., -1.],
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_map_limit_is_checked_before_appending_an_instruction_stream() {
+        let layer = |i| ir::Material::dielectric().base_color(ir::texture(format!("layer{i}")));
+        let mut graph = ir::MaterialGraph::from(layer(0));
+        for i in 1..MAP_LIMIT {
+            graph = graph.mix(layer(i), 0.5);
+        }
+        let bake = |g: &ir::MaterialGraph| {
+            let t = g.compile().unwrap();
+            BakeMaterial::from_template(&t, vec![Some(0); t.maps().len()]).unwrap()
+        };
+        let mut data = Vec::new();
+        let meta = encode(&bake(&graph), 0, &mut data).unwrap();
+        assert_eq!(meta[2][0], MAP_LIMIT as f32);
+        assert_eq!(data[2 * MAP_LIMIT], [0.; 4]);
+        let before = data.clone();
+        let too_many = bake(&graph.mix(layer(MAP_LIMIT), 0.5));
+        assert!(encode(&too_many, 0, &mut data).is_err());
+        assert_eq!(data, before);
+    }
 }

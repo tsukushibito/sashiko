@@ -147,6 +147,24 @@ fn single_alpha_sample_can_reject_before_surface() -> Result<()> {
         },
     )?;
     assert!(s.is_none());
+    let mut scratch = ProjectionScratch::default();
+    let mut calls = 0;
+    for alpha in [0.25, 0.5, 0.75] {
+        let visible = scratch.covered(&t.instantiate(), [[0.; 2]; 2], |i, map, _| {
+            calls += 1;
+            assert_eq!(i, 0);
+            assert_eq!(map.texture.image, "rgba");
+            [alpha; 4]
+        })?;
+        assert_eq!(visible, alpha >= g.coverage.cutoff);
+    }
+    assert_eq!(calls, 3);
+    g.coverage.mode = AlphaMode::Opaque;
+    assert!(scratch.covered(
+        &g.compile()?.instantiate(),
+        [[0.; 2]; 2],
+        |_, _, _| unreachable!()
+    )?);
     Ok(())
 }
 

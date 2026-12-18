@@ -354,7 +354,7 @@ fn classify_patches(scene: &BakeScene, grid: &mut Grid, spacing: f32) {
                 }
                 let mut ray = [0.; 3];
                 ray[direction / 2] = if direction % 2 == 1 { 1. } else { -1. };
-                if scene.trace(origin, ray, reach).is_some() {
+                if scene.occluded(origin, ray, reach) {
                     blocked |= 1 << direction;
                 }
             }

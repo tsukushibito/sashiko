@@ -2,10 +2,10 @@
 //! resolved arguments. No second texture import or material upload is needed.
 use super::*;
 use crate::material::RasterMaterialKey;
-use crate::material::{AlphaMode, ArgumentLayout, GraphMaterial, MaterialProjection};
+use crate::material::{AlphaMode, GraphMaterial, MaterialPass, MaterialProjection};
 use sashiko_renderer_core::{
     capacity::WorkingSet,
-    graph::{Binding, BindingResource, Graph, RasterBindings, SampleCount},
+    graph::{Binding, Graph, RasterBindings, SampleCount},
     program::{
         D3D12InlineConstantBinding, MAX_RASTER_BINDINGS, RasterPipelineRequest, RasterStageAssets,
     },
@@ -20,6 +20,7 @@ impl CoveragePrograms {
     pub(crate) fn prepare(
         assets: &PbrShaderAssets,
         template: &'static RasterProgramDescriptor<'static>,
+        pass: MaterialPass,
         (vertex, fragment): (&'static str, &'static str),
     ) -> Result<Self, GraphError> {
         let stages = RasterStageAssets {
@@ -34,8 +35,7 @@ impl CoveragePrograms {
         let mut variants = HashMap::new();
         for t in assets.material_templates() {
             if t.coverage().mode != AlphaMode::Blend {
-                let program =
-                    assets.specialize(t, template, &stages, MaterialProjection::Coverage)?;
+                let program = assets.specialize(t, template, &stages, pass)?;
                 variants.insert(RasterMaterialKey::from(t), program);
             }
         }
@@ -81,43 +81,22 @@ impl CoveragePrograms {
 
     /// The static virtual shadow pass reads at most the base map and sampler.
     /// The graph opacity input is also a single scalar or one texture channel.
-    pub(crate) fn bind(
+    pub(crate) fn bind<const N: usize>(
         graph: &mut Graph,
         program: &ManagedRasterProgram,
         material: GraphMaterial,
-        geometry: &[Binding],
+        geometry: &[Binding; N],
     ) -> Result<RasterBindings, GraphError> {
-        let mut factors = material.factors().binding(graph)?;
-        let mut bindings = [factors; MAX_RASTER_BINDINGS];
-        let mut count = 1 + geometry.len();
-        bindings[1..count].copy_from_slice(geometry);
-        let (map, sampler_slot) = if let Some(c) = material.compiled() {
-            if let BindingResource::Buffer { ref mut size, .. } = factors.resource {
-                *size = program.binding_bytes()[1];
-            }
-            bindings[0] = factors;
-            let pair = graph
-                .sampled_image_pairs(c.maps)?
-                .take(c.map_count(true))
-                .next();
-            (pair, ArgumentLayout::sampler_slot(0))
-        } else {
-            let (images, samplers) = material.standard_maps()?;
-            (Some((images.base_color, samplers.base_color)), 4)
-        };
-        if let Some((image, state)) = map {
-            bindings[count] = Binding {
-                group: 1,
-                binding: 0,
-                resource: BindingResource::ImageView(image),
-            };
-            bindings[count + 1] = Binding {
-                group: 1,
-                binding: sampler_slot,
-                resource: BindingResource::Sampler(state),
-            };
-            count += 2;
-        }
+        const { assert!(N >= 1 && N + 3 <= MAX_RASTER_BINDINGS) };
+        let mut bindings = [geometry[0]; MAX_RASTER_BINDINGS];
+        bindings[..geometry.len()].copy_from_slice(geometry);
+        let count = geometry.len()
+            + material.write_bindings(
+                graph,
+                MaterialProjection::Coverage,
+                program.binding_bytes()[1],
+                &mut bindings[geometry.len()..],
+            )?;
         graph.raster_bindings(program, &bindings[..count])
     }
 }

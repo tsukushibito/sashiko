@@ -52,10 +52,7 @@ fn proposal(
     }
     let floor = position[1] - hit.distance;
     position[1] = floor.next_up();
-    if scene
-        .trace(position, [0., 1., 0.], settings.capture_height)
-        .is_some()
-    {
+    if scene.occluded(position, [0., 1., 0.], settings.capture_height) {
         return Ok(None);
     }
     position[1] = floor + settings.capture_height;

@@ -1,12 +1,12 @@
 //! Specialize a reviewed raster template with the application-approved material
 //! fragment. Runtime assets can supply bytes, never the trust anchor.
 use super::*;
-use crate::material::{ArgumentLayout, MAX_MATERIAL_MAPS, MaterialProjection};
-use sashiko_material::{MaterialTemplate, ShaderKey};
-use sashiko_renderer_core::program::{
-    BindingLayout, BindingType, MAX_RASTER_BINDINGS, SampledImageSamplerPair, SamplerDescriptor,
-    ShaderStages,
+use crate::material::{
+    ArgumentLayout, GraphMaterial, MaterialPass, MaterialProjection, MaterialTextures, PbrMaterial,
 };
+use sashiko_material::{MaterialTemplate, ShaderKey};
+use sashiko_renderer_core::graph::Graph;
+use sashiko_renderer_core::program::{MAX_RASTER_BINDINGS, SamplerDescriptor, ShaderStages};
 use sha2::{Digest, Sha256};
 
 /// Approved module list compiled into an application after offline shader review.
@@ -41,9 +41,10 @@ impl<'a> ReviewedMaterials<'a> {
     }
 }
 
-type VariantKey = (ShaderKey, usize, usize, bool, bool);
+type VariantKey = (ShaderKey, MaterialPass, usize, usize, bool, bool);
 pub(super) struct Registry {
     templates: Vec<MaterialTemplate>,
+    argument_sizes: Vec<usize>,
     samplers: Vec<SamplerDescriptor>,
     digests: HashMap<Box<str>, [u8; 32]>,
     variants: Mutex<HashMap<VariantKey, ManagedRasterProgram>>,
@@ -98,9 +99,11 @@ impl PbrShaderAssets {
         }
         let mut seen = BTreeSet::new();
         let mut unique = Vec::new();
+        let mut argument_sizes = BTreeSet::new();
         let mut samplers = Vec::new();
         for t in templates {
-            ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
+            argument_sizes
+                .insert(ArgumentLayout::for_template(t, MaterialProjection::Surface)?.bytes);
             for binding in t.maps() {
                 let descriptor = crate::material::graph_sampler(binding.texture.sampler);
                 if !samplers.contains(&descriptor) {
@@ -113,12 +116,40 @@ impl PbrShaderAssets {
         }
         self.compiled = Some(Arc::new(Registry {
             templates: unique,
+            argument_sizes: argument_sizes.into_iter().collect(),
             samplers,
             digests,
             variants: Mutex::default(),
         }));
         Ok(self)
     }
+    pub(crate) fn material_argument_sizes(&self) -> &[usize] {
+        self.compiled
+            .as_ref()
+            .map_or(&[], |r| r.argument_sizes.as_slice())
+    }
+
+    /// Parameter names and update scopes do not affect the shader key. Any
+    /// installed shader layout can therefore have a mutable instance.
+    pub(crate) fn material_argument_capacity(&self) -> usize {
+        self.material_argument_sizes()
+            .last()
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Import a material using the buffer class reserved by this recipe.
+    /// Mutable instances share that class while binding only their own argument range.
+    pub fn resolve_material(
+        &self,
+        graph: &mut Graph,
+        name: &str,
+        material: &PbrMaterial,
+        defaults: Option<MaterialTextures>,
+    ) -> Result<GraphMaterial, GraphError> {
+        material.resolve_for_draw(graph, name, defaults, self.material_argument_capacity())
+    }
+
     pub(crate) fn material_samplers(&self) -> &[SamplerDescriptor] {
         self.compiled
             .as_ref()
@@ -149,19 +180,11 @@ impl PbrShaderAssets {
         &self,
         t: &MaterialTemplate,
         base: ManagedRasterProgram,
+        pass: MaterialPass,
     ) -> Result<ManagedRasterProgram, GraphError> {
         let template = base.static_descriptor().ok_or_else(invalid)?;
         let stages = template.shaders.raster_assets().ok_or_else(invalid)?;
-        let projection = if template.color_outputs.is_empty()
-            || template.color_outputs == [ImageFormat::Rg32Uint]
-        {
-            MaterialProjection::Coverage
-        } else if stages.fragment.starts_with("receiver_") {
-            MaterialProjection::Receiver
-        } else {
-            MaterialProjection::Surface
-        };
-        self.specialize(t, template, stages, projection)
+        self.specialize(t, template, stages, pass)
     }
 
     pub(super) fn specialize(
@@ -169,18 +192,17 @@ impl PbrShaderAssets {
         t: &MaterialTemplate,
         template: &'static RasterProgramDescriptor<'static>,
         stages: &sashiko_renderer_core::program::RasterStageAssets,
-        projection: MaterialProjection,
+        pass: MaterialPass,
     ) -> Result<ManagedRasterProgram, GraphError> {
         let registry = self.compiled.as_ref().ok_or_else(invalid)?;
         let library = self.library.as_ref().ok_or_else(invalid)?;
-        let key = if projection != MaterialProjection::Surface {
-            t.coverage_key()
-        } else {
-            t.shader_key()
-        };
-        let (extra, fog) = self.variant(template, stages.fragment);
+        let variant = pass.variant(t)?;
+        let layout = variant.layout;
+        let projection = layout.projection;
+        let (extra, fog) = self.variant(template, pass == MaterialPass::Surface);
         let cache_key = (
-            key,
+            variant.key,
+            pass,
             std::ptr::from_ref(template).addr(),
             extra,
             fog,
@@ -196,20 +218,18 @@ impl PbrShaderAssets {
             return Ok(program.clone());
         }
         let format = library.stages.format();
-        let layout = ArgumentLayout::for_template(t, projection)?;
         let read = |name: &str| (library.read)(name).map_err(GraphError::invalid_input);
         let reviewed = |name: &str| self.reviewed_material_stage(name);
-        let vertex =
-            if let Some(name) = layout.vertex_module(stages.vertex, t.coverage().double_sided) {
-                reviewed(&name)?
-            } else {
-                let data = read(stages.vertex)?;
-                crate::shader_assets::verify(format, stages.vertex, &data)
-                    .map_err(|e| GraphError::invalid_input(format!("{}: {e}", stages.vertex)))?;
-                data
-            };
+        let vertex = if let Some(name) = variant.vertex_module(stages.vertex) {
+            reviewed(&name)?
+        } else {
+            let data = read(stages.vertex)?;
+            crate::shader_assets::verify(format, stages.vertex, &data)
+                .map_err(|e| GraphError::invalid_input(format!("{}: {e}", stages.vertex)))?;
+            data
+        };
         let module = Self::fragment_name(stages.fragment, extra, fog);
-        let fragment = reviewed(&format!("materials/{key}/{module}"))?;
+        let fragment = reviewed(&variant.module(&module))?;
         let shaders = crate::shader_assets::raster_binaries(
             format,
             &vertex,
@@ -224,35 +244,11 @@ impl PbrShaderAssets {
         for (&binding, &range) in template.bindings.iter().zip(template.binding_bytes) {
             match (binding.group, binding.binding) {
                 (0, 1) => {
-                    let size = layout.bytes as u64;
-                    bindings.push(BindingLayout {
-                        min_size: size,
-                        ..binding
-                    });
-                    ranges.push(size);
-                    for i in 0..layout.maps {
-                        let image = i as u32;
-                        let state = ArgumentLayout::sampler_slot(i);
-                        for (slot, kind) in [
-                            (image, BindingType::SampledImage),
-                            (state, BindingType::Sampler),
-                        ] {
-                            bindings.push(BindingLayout {
-                                group: 1,
-                                binding: slot,
-                                kind,
-                                min_size: 0,
-                                stages: ShaderStages::FRAGMENT,
-                            });
-                            ranges.push(0);
-                        }
-                        pairs.push(SampledImageSamplerPair {
-                            image_group: 1,
-                            image_binding: image,
-                            sampler_group: 1,
-                            sampler_binding: state,
-                        });
+                    for b in layout.bindings(ShaderStages::FRAGMENT) {
+                        ranges.push(b.min_size);
+                        bindings.push(b);
                     }
+                    pairs.extend(layout.pairs());
                 }
                 (1, _) => (),
                 (2 | 3, _) if projection == MaterialProjection::Receiver => (),
@@ -269,9 +265,7 @@ impl PbrShaderAssets {
                 .copied()
                 .filter(|p| p.image_group != 1 && projection != MaterialProjection::Receiver),
         );
-        if bindings.len() + 2 * usize::from(fog) > MAX_RASTER_BINDINGS
-            || layout.maps > MAX_MATERIAL_MAPS
-        {
+        if bindings.len() + 2 * usize::from(fog) > MAX_RASTER_BINDINGS {
             return Err(GraphError::invalid_input(
                 "material variant exceeds the raster descriptor budget",
             ));
@@ -280,8 +274,13 @@ impl PbrShaderAssets {
         if layout.omit_tangent {
             attributes.retain(|attr| attr.location != 2);
         }
-        if !layout.uv0 && !stages.vertex.contains("transformed") {
-            // Model programs still consume UV0 for terrain height morph.
+        // Transform pages also supply the terrain morph. That vertex path
+        // consumes UV0 independently of the material's sampling requirements.
+        let transform_page = template.bindings.iter().any(|b| {
+            (b.group, b.binding) == (0, crate::pbr::instances::TRANSFORM_BINDING)
+                && b.stages == ShaderStages::VERTEX
+        });
+        if !layout.uv0 && !transform_page {
             attributes.retain(|attr| attr.location != 3);
         }
         let stride = if t.requires_uv1_layout() {
@@ -300,7 +299,7 @@ impl PbrShaderAssets {
         let desc = RasterProgramDescriptor {
             vertex_attributes: &attributes,
             vertex_stride: stride,
-            secondary_vertex_stride: if stages.vertex == "object_motion.vert" {
+            secondary_vertex_stride: if pass == MaterialPass::Motion {
                 stride
             } else {
                 template.secondary_vertex_stride
@@ -373,7 +372,11 @@ mod tests {
         let assets = assets().with_materials(empty, templates).unwrap();
         assert!(
             assets
-                .material_program(&t, crate::passes::pbr::opaque_program())
+                .material_program(
+                    &t,
+                    crate::passes::pbr::opaque_program(),
+                    MaterialPass::Surface
+                )
                 .is_err()
         );
     }

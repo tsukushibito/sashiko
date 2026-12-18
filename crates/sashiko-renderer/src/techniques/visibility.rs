@@ -291,7 +291,9 @@ impl Frame<'_> {
         graph.dispatch(abi::SCATTER, &state.classify.scatter, &inputs)?;
 
         let Bindings::Scene {
-            lighting, stage, ..
+            local_lights,
+            stage,
+            ..
         } = self.bindings
         else {
             unreachable!()
@@ -300,7 +302,7 @@ impl Frame<'_> {
             let key = group.key;
             let material = self.materials[key.material];
             let variant = Variant {
-                tiled: lighting.len() > 11,
+                tiled: local_lights,
                 compact: group.surface.is_some_and(|s| s.auxiliary.is_some()),
                 stage: if group.surface.is_some() {
                     stage

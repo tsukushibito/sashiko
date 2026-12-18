@@ -166,8 +166,12 @@ impl GeometryProgram {
             },
             shaders: sashiko_renderer_core::program::ShaderBinaries::metadata_only(),
         };
-        self.coverage =
-            CoveragePrograms::prepare(assets, &TEMPLATE, TemporalPrograms::OBJECT_MOTION_MODULES)?;
+        self.coverage = CoveragePrograms::prepare(
+            assets,
+            &TEMPLATE,
+            crate::material::MaterialPass::Motion,
+            TemporalPrograms::OBJECT_MOTION_MODULES,
+        )?;
         Ok(())
     }
     pub(super) fn reserve(&self, p: &mut Preparation) -> Result<(), GraphError> {

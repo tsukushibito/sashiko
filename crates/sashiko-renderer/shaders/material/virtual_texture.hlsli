@@ -64,13 +64,4 @@ float2 vt_position(Texture2D<float4> atlas, uint2 dims, uint tag, uint directory
     }
     return float2(4.5, 4.5);
 }
-
-float4 material_texel(Texture2D<float4> tex, SamplerState state, uint flags,
-                      float2 uv, float2 dx, float2 dy) {
-    uint tag = flags & 31u;
-    if (tag == 0u) return tex.SampleGrad(state, uv, dx, dy);
-    uint2 dims;
-    tex.GetDimensions(dims.x, dims.y);
-    return tex.SampleLevel(state, vt_position(tex, dims, tag, 0u, uv, dx, dy) / float2(dims), 0.0);
-}
 #endif

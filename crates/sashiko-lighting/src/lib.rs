@@ -98,8 +98,7 @@ impl fmt::Display for BakeError {
 }
 impl std::error::Error for BakeError {}
 
-use sashiko_renderer::core::program::{AddressMode, FilterMode, SamplerDescriptor};
-use sashiko_renderer::material::MaterialTextures;
+use sashiko_material::{Address, Filter, Sampler, StandardMaps};
 
 /// Linear RGBA base level for offline transport, with a top-left origin.
 /// All material lookups evaluate mip zero at the specified magnification filter.
@@ -127,34 +126,34 @@ impl Texture {
     }
     /// Filter this decoded mip in linear space using the supplied address modes
     /// and magnification filter. The caller chooses the mip before sampling.
-    pub fn sample(&self, uv: [f32; 2], sampler: SamplerDescriptor) -> [f32; 4] {
+    pub fn sample(&self, uv: [f32; 2], sampler: Sampler) -> [f32; 4] {
         // Reduce before multiplying by the extent, including for very large finite UVs.
         let coord = |uv: f32, size: usize, mode| {
             let normalized = match mode {
-                AddressMode::Repeat => uv.rem_euclid(1.),
-                AddressMode::MirroredRepeat => uv.rem_euclid(2.),
-                AddressMode::ClampToEdge => uv.clamp(0., 1.),
+                Address::Repeat => uv.rem_euclid(1.),
+                Address::Mirror => uv.rem_euclid(2.),
+                Address::Clamp => uv.clamp(0., 1.),
             };
             normalized * size as f32
         };
         let address = |i: isize, size: usize, mode| {
             let n = size as isize;
             (match mode {
-                AddressMode::ClampToEdge => i.clamp(0, n - 1),
-                AddressMode::Repeat => i.rem_euclid(n),
-                AddressMode::MirroredRepeat => {
+                Address::Clamp => i.clamp(0, n - 1),
+                Address::Repeat => i.rem_euclid(n),
+                Address::Mirror => {
                     let k = i.rem_euclid(2 * n);
                     k.min(2 * n - 1 - k)
                 }
             }) as usize
         };
-        let x = coord(uv[0], self.width, sampler.wrap_u);
-        let y = coord(uv[1], self.height, sampler.wrap_v);
+        let x = coord(uv[0], self.width, sampler.u);
+        let y = coord(uv[1], self.height, sampler.v);
         let pixel = |x, y| {
-            self.pixels[address(y, self.height, sampler.wrap_v) * self.width
-                + address(x, self.width, sampler.wrap_u)]
+            self.pixels[address(y, self.height, sampler.v) * self.width
+                + address(x, self.width, sampler.u)]
         };
-        if sampler.mag_filter == FilterMode::Nearest {
+        if sampler.mag == Filter::Nearest {
             return pixel(x.floor() as isize, y.floor() as isize);
         }
         let (x, y) = (x - 0.5, y - 0.5);
@@ -173,7 +172,7 @@ pub struct Material {
     /// Linear Rec.709 emission for a white emissive texel, with luminance Y in cd/mﾂｲ.
     pub emissive_nits: Vec3,
     /// The image may be shared across slots and materials with different sampling.
-    pub samplers: MaterialTextures<SamplerDescriptor>,
+    pub samplers: StandardMaps<Sampler>,
     pub base_texture: Option<usize>,
     pub alpha_cutoff: Option<f32>,
     pub opacity: f32,
@@ -189,7 +188,7 @@ impl Default for Material {
         Self {
             diffuse: [1.; 3],
             emissive_nits: [0.; 3],
-            samplers: MaterialTextures::default(),
+            samplers: StandardMaps::default(),
             base_texture: None,
             alpha_cutoff: None,
             opacity: 1.,
@@ -268,7 +267,7 @@ impl BakeScene {
         &self,
         material: usize,
         uv: [[f32; 2]; 2],
-    ) -> Option<sashiko_renderer::material::graph::Response> {
+    ) -> Option<sashiko_material::Response> {
         self.materials.get(material)?.evaluate(uv, &self.textures)
     }
     pub fn from_surfaces(
@@ -319,17 +318,13 @@ mod tests {
             .map(|i| [(i % 4 + 10 * (i / 4)) as f32; 4])
             .collect();
         let texture = Texture::new(4, 4, pixels).unwrap();
-        let modes = [
-            AddressMode::Repeat,
-            AddressMode::ClampToEdge,
-            AddressMode::MirroredRepeat,
-        ];
+        let modes = [Address::Repeat, Address::Clamp, Address::Mirror];
         for (u, x) in modes.into_iter().zip([2, 0, 1]) {
             for (v, y) in modes.into_iter().zip([1, 3, 2]) {
-                let sampler = SamplerDescriptor {
-                    wrap_u: u,
-                    wrap_v: v,
-                    mag_filter: FilterMode::Nearest,
+                let sampler = Sampler {
+                    u,
+                    v,
+                    mag: Filter::Nearest,
                     ..Default::default()
                 };
                 assert_eq!(
@@ -339,14 +334,14 @@ mod tests {
             }
         }
         for (wrap, expected) in [
-            (AddressMode::Repeat, 1.5),
-            (AddressMode::ClampToEdge, 0.),
-            (AddressMode::MirroredRepeat, 0.),
+            (Address::Repeat, 1.5),
+            (Address::Clamp, 0.),
+            (Address::Mirror, 0.),
         ] {
-            let s = SamplerDescriptor {
-                wrap_u: wrap,
-                wrap_v: AddressMode::ClampToEdge,
-                min_filter: FilterMode::Nearest,
+            let s = Sampler {
+                u: wrap,
+                v: Address::Clamp,
+                min: Filter::Nearest,
                 ..Default::default()
             };
             assert_eq!(texture.sample([0., 0.], s), [expected; 4]);

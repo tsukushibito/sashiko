@@ -23,12 +23,28 @@ SHADERS = [
 
 
 def shaders(assets):
-    renderer = ROOT / "crates/sashiko-renderer"
-    for backend in ("d3d12", "vulkan"):
-        dest = assets / "shaders" / backend
-        shutil.copytree(renderer / "standard-shaders" / backend, dest, dirs_exist_ok=True)
-        for file in (renderer / "canvas-shaders" / backend).glob("canvas*.frag.*"):
-            shutil.copy(file, dest)
+    renderer = Path("crates/sashiko-renderer")
+    sources = {renderer / "standard-shaders", renderer / "canvas-shaders"}
+    layout = json.loads((ROOT / "tools/sashiko-asset-cook/shaders/sample-layout.json").read_bytes())
+    review = json.loads((ROOT / renderer / "src/shader_assets/standard-reviewed.json").read_bytes())["modules"]
+    # Resolve the same inventory as the checkout cook. An outdated local
+    # directory may contain obsolete variants or be missing a new one.
+    for name, owner in layout.items():
+        if Path(owner) not in sources:
+            continue
+        if Path(name).anchor or ".." in Path(name).parts:
+            raise ValueError(f"Invalid shader path: {name}")
+        for backend, ext in (("d3d12", "dxil"), ("vulkan", "spv")):
+            relative = Path(backend) / f"{name}.{ext}"
+            source = ROOT / owner / relative
+            if not source.is_file():
+                raise FileNotFoundError(f"Missing {source}. Run cargo xtask shaders cook first.")
+            data = source.read_bytes()
+            if hashlib.sha256(data).hexdigest() != review[name][ext]:
+                raise ValueError(f"Stale {source}. Run cargo xtask shaders cook first.")
+            dest = assets / "shaders" / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
 
 
 def notices(destination, game, features):

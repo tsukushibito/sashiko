@@ -1,4 +1,4 @@
-use super::{plan::zero, *};
+use super::*;
 const UNIT: [f32; 2] = [0., 1.];
 const SIGNED: [f32; 2] = [f32::MIN, f32::MAX];
 const POSITIVE: [f32; 2] = [0., f32::MAX];
@@ -29,6 +29,7 @@ pub(super) struct Builder {
     pub parameters: Vec<Parameter>,
     pub maps: Vec<MapBinding>,
     pub values: Vec<f32>,
+    pub normal_uv: Option<u8>,
     /// Source validation also checks nodes which will later be eliminated.
     checking: bool,
 }
@@ -108,8 +109,18 @@ impl Builder {
             return Ok(index);
         }
         let uv = texture.uv;
-        let transform =
-            (uv.rows() != Uv::default().rows()).then(|| self.store(uv.rows().as_flattened()));
+        let rows = uv.rows();
+        let transform = (rows != Uv::default().rows()).then(|| {
+            let offset = self.store(rows.as_flattened());
+            if kind == SampleKind::Normal {
+                // UV = R * S. Undo rotation and reflection for the tangent
+                // components, without applying tiling frequency to the slope.
+                let (s, c) = uv.rotation.sin_cos();
+                let [x, y] = uv.scale.map(|v| if v < 0. { -1. } else { 1. });
+                self.store(&[x * c, x * s, -y * s, y * c]);
+            }
+            offset
+        });
         let index = self.maps.len();
         self.maps.push(MapBinding {
             texture: texture.clone(),
@@ -152,6 +163,12 @@ impl Builder {
         let Some(n) = n else { return Ok(None) };
         if !self.checking && n.scale == (Factor::Fixed { fixed: 0. }) {
             return Ok(None);
+        }
+        if !self.checking {
+            let set = n.texture.uv.set;
+            if *self.normal_uv.get_or_insert(set) != set {
+                return reject("normal maps sharing a mesh tangent must use the same UV set");
+            }
         }
         let map = self.map(&n.texture, SampleKind::Normal)?;
         if !self.checking && n.encoding == NormalEncoding::Xyz {

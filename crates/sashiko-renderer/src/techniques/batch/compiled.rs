@@ -1,6 +1,7 @@
 //! Projection selection and capacity for precompiled surface expressions.
 use super::*;
-use crate::material::RasterMaterialKey;
+use crate::material::{MaterialPass, RasterMaterialKey};
+use crate::techniques::scene::LightmapVariant;
 use crate::{
     material::{AlphaMode, ArgumentLayout, MaterialProjection},
     passes::pbr::{self, TransformTechnique},
@@ -12,7 +13,7 @@ use sashiko_renderer_core::{
     graph::{BufferDesc, SampleCount},
     program::RasterPipelineRequest,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Pass {
@@ -23,11 +24,30 @@ enum Pass {
     },
     Lightmap {
         local: bool,
-        packed: bool,
-        compact: bool,
-        stage: u8,
+        variant: LightmapVariant,
     },
 }
+
+impl Pass {
+    fn material_pass(self, model: bool) -> MaterialPass {
+        match self {
+            Self::Shadow if model => MaterialPass::Caster,
+            Self::Shadow | Self::Depth => MaterialPass::Coverage,
+            Self::Lightmap { variant, .. } if variant.stage == ShadowStage::Receiver => {
+                MaterialPass::Receiver
+            }
+            _ => MaterialPass::Surface,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Selected {
+    model: bool,
+    pass: Pass,
+    program: ManagedRasterProgram,
+}
+
 type Programs = HashMap<(RasterMaterialKey, bool, Pass), ManagedRasterProgram>;
 
 #[derive(Clone, Default)]
@@ -56,26 +76,22 @@ impl CompiledPrograms {
         }
         let mut programs = Programs::new();
         let mut requests = Vec::new();
-        let mut bytes = BTreeSet::new();
         let mut max_maps = 0;
         let mut max_slots = 0;
         for t in assets.material_templates() {
             let layout = ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
-            bytes.insert(layout.bytes);
             max_maps = max_maps.max(layout.maps);
             let transparent = t.coverage().mode == AlphaMode::Blend;
             for model in std::iter::once(None).chain(tier.map(Some)) {
-                let mut add = |pass, base, sample_count| {
-                    let program = assets.material_program(t, base)?;
+                let mut add = |pass: Pass, base, sample_count| {
+                    let program =
+                        assets.material_program(t, base, pass.material_pass(model.is_some()))?;
                     max_slots = max_slots.max(program.bindings().len());
-                    if !requests.iter().any(|r: &RasterPipelineRequest| {
-                        r.sample_count == sample_count && r.program.same(&program)
-                    }) {
-                        requests.push(RasterPipelineRequest {
-                            program: program.clone(),
-                            sample_count,
-                        });
-                    }
+                    // Preparation deduplicates PSOs across the whole working set.
+                    requests.push(RasterPipelineRequest {
+                        program: program.clone(),
+                        sample_count,
+                    });
                     programs.insert((RasterMaterialKey::from(t), model.is_some(), pass), program);
                     Ok::<_, GraphError>(())
                 };
@@ -122,66 +138,32 @@ impl CompiledPrograms {
                         base.clone()
                     };
                     add(Pass::Color { local }, color, config.samples)?;
-                    if limits.max_lightmapped_draws == 0 || transparent {
+                    if transparent {
                         continue;
                     }
-                    for packed in [false, true]
-                        .into_iter()
-                        .take(1 + usize::from(model.is_none()))
+                    for variant in
+                        LightmapVariant::variants(model.is_some(), limits, config.samples)
                     {
-                        for stage in [
-                            ShadowStage::Off,
-                            ShadowStage::Full,
-                            ShadowStage::Receiver,
-                            ShadowStage::Resolve,
-                        ] {
-                            if local && stage == ShadowStage::Receiver {
-                                // Half-resolution receivers never evaluate lighting.
-                                continue;
-                            }
-                            if stage != ShadowStage::Off && limits.max_indirect_shadow_capsules == 0
-                            {
-                                continue;
-                            }
-                            if matches!(stage, ShadowStage::Receiver | ShadowStage::Resolve)
-                                && config.samples != SampleCount::X1
-                            {
-                                continue;
-                            }
-                            for compact in [false, true] {
-                                if compact && stage == ShadowStage::Receiver {
-                                    continue;
-                                }
-                                let Some(surface) = pbr::lightmapped_program(
-                                    &base,
-                                    packed,
-                                    stage,
-                                    compact,
-                                    config.depth_prepass,
-                                ) else {
-                                    continue;
-                                };
-                                add(
-                                    Pass::Lightmap {
-                                        local,
-                                        packed,
-                                        compact,
-                                        stage: stage as u8,
-                                    },
-                                    surface,
-                                    config.samples,
-                                )?;
-                            }
+                        if local && variant.stage == ShadowStage::Receiver {
+                            continue;
+                        }
+                        if let Some(surface) = variant.program(&base, config.depth_prepass) {
+                            add(Pass::Lightmap { local, variant }, surface, config.samples)?;
                         }
                     }
                 }
             }
         }
         let mats = limits.max_materials;
-        let max_bytes = bytes.last().copied().unwrap_or_default();
-        for size in bytes {
-            preparation.reserve_buffer(BufferDesc { size: size as u64 }, mats)?;
-        }
+        // Dynamic blocks share a physical class even on exact-size caches.
+        // Immutable revisions are accounted for once by the asset preparation.
+        let max_bytes = assets.material_argument_capacity();
+        preparation.reserve_buffer(
+            BufferDesc {
+                size: max_bytes as u64,
+            },
+            mats,
+        )?;
         let product = |a: usize, b| {
             a.checked_mul(b)
                 .ok_or_else(|| GraphError::invalid_input("material capacity overflow"))
@@ -214,8 +196,20 @@ impl CompiledPrograms {
         Ok(Self(Some(Arc::new(programs))))
     }
 
+    pub(super) fn cache(&self, materials: usize) -> Result<Vec<Option<Selected>>, GraphError> {
+        let mut cache = Vec::new();
+        if self.0.is_some() {
+            cache.try_reserve_exact(materials).map_err(|_| {
+                GraphError::capacity_error(GraphCapacityKind::Bindings, materials, None)
+            })?;
+            cache.resize(materials, None);
+        }
+        Ok(cache)
+    }
+
     pub(super) fn select(
         &self,
+        cache: &mut [Option<Selected>],
         stage: Bindings<'_>,
         material: GraphMaterial,
         draw: Draw,
@@ -234,31 +228,46 @@ impl CompiledPrograms {
             Bindings::CameraDepth { .. } => Pass::Depth,
             Bindings::Shadow { .. } => Pass::Shadow,
             Bindings::Scene {
-                lighting, stage, ..
+                local_lights,
+                stage,
+                ..
             } => {
-                let local = stage != ShadowStage::Receiver && lighting.len() > 11;
+                let local = stage != ShadowStage::Receiver && local_lights;
                 match surface {
                     Some(s) => Pass::Lightmap {
                         local,
-                        packed: s.packed,
-                        compact: s.auxiliary.is_some() && stage != ShadowStage::Receiver,
-                        stage: stage as u8,
+                        variant: LightmapVariant::new(s.packed, stage, s.auxiliary.is_some()),
                     },
                     None => Pass::Color { local },
                 }
             }
         };
-        self.0
-            .as_ref()
-            .and_then(|programs| programs.get(&(c.key, model, pass)))
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| {
-                GraphError::invalid_input(format!(
-                    "unprepared material projection for {}",
-                    c.key.shader
-                ))
-            })
+        let Some(programs) = &self.0 else {
+            return Err(GraphError::invalid_input(
+                "no compiled material programs were prepared",
+            ));
+        };
+        // The batch resets this cache together with its per-material bindings.
+        // Switching geometry layouts within a batch is legal and replaces one slot.
+        let slot = &mut cache[draw.material()];
+        if let Some(hit) = slot
+            && hit.model == model
+            && hit.pass == pass
+        {
+            return Ok(Some(hit.program.clone()));
+        }
+        let program = programs.get(&(c.key, model, pass)).ok_or_else(|| {
+            GraphError::invalid_input(format!(
+                "unprepared material projection for {}",
+                c.key.shader
+            ))
+        })?;
+        *slot = Some(Selected {
+            model,
+            pass,
+            program: program.clone(),
+        });
+        Ok(Some(program.clone()))
     }
 }
 

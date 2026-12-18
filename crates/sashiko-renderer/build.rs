@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::{collections::BTreeMap, env, fs, path::Path};
+use std::{env, fs, path::Path};
 
 fn manifest(path: &str) -> Value {
     println!("cargo:rerun-if-changed={path}");
@@ -19,23 +19,43 @@ fn main() {
         shared_layout("shaders/ddgi/layout.glsl", "DDGI", "ddgi_layout.rs");
         ddgi_shaders();
     }
-    let modules: BTreeMap<String, [Value; 3]> =
-        serde_json::from_value(manifest("src/shader_assets/digests.json")).unwrap();
+    // Only the reviewed inventories are build inputs. The standard shader
+    // payloads are cooked separately and must never provide their own trust root.
+    let native = manifest("src/shader_assets/standard-reviewed.json");
+    let browser = manifest("src/shader_assets/webgpu-manifest.json");
+    let modules = native["modules"].as_object().unwrap();
+    let webgpu = browser["standard_modules"].as_object().unwrap();
+    assert!(webgpu.keys().all(|name| modules.contains_key(name)));
     let mut code = String::from("match (name, format) {\n");
     let mut qa = String::from("match (name, format) {\n");
     let capture = env::var_os("CARGO_FEATURE_QUALITY_CAPTURE").is_some();
-    for (name, hashes) in modules {
+    for (name, record) in modules {
+        let hashes = [
+            Some(record["spv"].as_str().unwrap()),
+            Some(record["dxil"].as_str().unwrap()),
+            webgpu.get(name).map(|hash| hash.as_str().unwrap()),
+        ];
         if name.starts_with("qa_") && !capture {
             continue;
         }
         for (variant, hash) in ["SpirV", "Dxil", "Wgsl"].into_iter().zip(hashes) {
-            if let Some(hex) = hash.as_str() {
+            if let Some(hex) = hash {
                 if name.starts_with("qa_") {
                     let (backend, extension) = match variant {
                         "SpirV" => ("vulkan", "spv"),
                         "Dxil" => ("d3d12", "dxil"),
                         _ => panic!("unsupported QA backend"),
                     };
+                    if env::var_os(format!("CARGO_FEATURE_{}", backend.to_ascii_uppercase()))
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let path = format!("quality-shaders/{backend}/{name}.{extension}");
+                    assert!(
+                        Path::new(&path).is_file(),
+                        "missing {path}, run cargo xtask shaders cook --backend {backend} before building quality-capture"
+                    );
                     qa.push_str(&format!("({name:?}, ShaderFormat::{variant}) => Some(include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/quality-shaders/{backend}/{name}.{extension}\")) as &[u8]),\n"));
                 }
                 assert_eq!(hex.len(), 64);

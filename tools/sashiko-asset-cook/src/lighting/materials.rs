@@ -1,7 +1,7 @@
 use crate::Error;
 use sashiko_asset::{BlobRef, ImageBlobFormat, ObjectStore, scene::ScenePackage};
 use sashiko_lighting::{BakeMaterial, Texture};
-use sashiko_renderer::material::graph::{MapBinding, SampleKind};
+use sashiko_material::{MapBinding, SampleKind};
 use std::collections::HashMap;
 
 /// Decode one stored level for the offline lighting and material references.

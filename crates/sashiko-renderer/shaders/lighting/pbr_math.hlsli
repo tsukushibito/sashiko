@@ -9,10 +9,7 @@ float3 unit_or(float3 value, float3 fallback) {
     return squared > 1e-20 ? value * rsqrt(squared) : fallback;
 }
 
-float3 evaluate_brdf(
-    float nl, float nv, float nh, float vh, float3 f0, float3 diffuse_color, float roughness,
-    uint diffuse_model, float diffuse_roughness
-) {
+float3 ggx_specular(float nl, float nv, float nh, float roughness, float3 fresnel) {
     // Isotropic GGX with correlated Smith visibility and Schlick Fresnel.
     // The positive alpha floor regularizes the ideal roughness-zero singularity;
     // authored material values remain unchanged in the cooked input/manifest.
@@ -23,14 +20,20 @@ float3 evaluate_brdf(
     float visibility_l = nv * sqrt(a2 + (1.0 - a2) * nl * nl);
     float visibility_v = nl * sqrt(a2 + (1.0 - a2) * nv * nv);
     float visibility = 0.5 / max(visibility_l + visibility_v, 1e-6);
+    return fresnel * distribution * visibility;
+}
+
+float3 evaluate_brdf(
+    float nl, float nv, float nh, float vh, float3 f0, float f90, float3 diffuse_color, float roughness,
+    uint diffuse_model, float diffuse_roughness
+) {
     float schlick = pow(clamp(1.0 - vh, 0.0, 1.0), 5.0);
-    float3 fresnel = f0 + (1.0 - f0) * schlick;
+    float3 fresnel = f0 + (f90 - f0) * schlick;
     float3 diffuse = (1.0 - fresnel) * diffuse_color / PI;
     if (diffuse_model != 0u)
         diffuse = diffuse_response(diffuse_model, diffuse_roughness, roughness, diffuse_color, f0,
             saturate(nl), saturate(nv), saturate(nh), saturate(vh), schlick) / PI;
-    float3 specular = fresnel * distribution * visibility;
-    return diffuse + specular;
+    return diffuse + ggx_specular(nl, nv, nh, roughness, fresnel);
 }
 
 float2 texture_size(Texture2D<float4> image) {

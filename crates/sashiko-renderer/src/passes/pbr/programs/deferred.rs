@@ -364,32 +364,25 @@ mod tests {
     }
 
     #[test]
-    fn deferred_shader_reflection_matches_both_programs() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_deferred_shader_reflection_matches_both_programs() {
         check_reflection(
             DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::VERTEX,
-            include_str!(
-                "../../../../tests/fixtures/reflection/gbuffer.vert.spirv-reflection.json"
-            ),
-            include_str!("../../../../tests/fixtures/reflection/gbuffer.vert.reflection.txt"),
+            &crate::shader_assets::reflection("gbuffer.vert.spirv-reflection.json"),
+            &crate::shader_assets::reflection("gbuffer.vert.reflection.txt"),
         );
         check_reflection(
             DeferredPrograms::metadata(false).geometry().clone(),
             ShaderStages::FRAGMENT,
-            include_str!(
-                "../../../../tests/fixtures/reflection/gbuffer.frag.spirv-reflection.json"
-            ),
-            include_str!("../../../../tests/fixtures/reflection/gbuffer.frag.reflection.txt"),
+            &crate::shader_assets::reflection("gbuffer.frag.spirv-reflection.json"),
+            &crate::shader_assets::reflection("gbuffer.frag.reflection.txt"),
         );
         check_reflection(
             DeferredPrograms::metadata(false).lighting().clone(),
             ShaderStages::FRAGMENT,
-            include_str!(
-                "../../../../tests/fixtures/reflection/deferred_lighting.frag.spirv-reflection.json"
-            ),
-            include_str!(
-                "../../../../tests/fixtures/reflection/deferred_lighting.frag.reflection.txt"
-            ),
+            &crate::shader_assets::reflection("deferred_lighting.frag.spirv-reflection.json"),
+            &crate::shader_assets::reflection("deferred_lighting.frag.reflection.txt"),
         );
         check_reflection(
             DeferredPrograms::metadata(true)
@@ -397,12 +390,8 @@ mod tests {
                 .unwrap()
                 .clone(),
             ShaderStages::FRAGMENT,
-            include_str!(
-                "../../../../tests/fixtures/reflection/deferred_local_lights.frag.spirv-reflection.json"
-            ),
-            include_str!(
-                "../../../../tests/fixtures/reflection/deferred_local_lights.frag.reflection.txt"
-            ),
+            &crate::shader_assets::reflection("deferred_local_lights.frag.spirv-reflection.json"),
+            &crate::shader_assets::reflection("deferred_local_lights.frag.reflection.txt"),
         );
     }
 }

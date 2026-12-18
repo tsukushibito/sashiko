@@ -106,7 +106,7 @@ impl PbrShaderAssets {
         for request in plan.working_set().raster {
             let template = request.program.descriptor();
             if let Some(assets) = template.shaders.raster_assets() {
-                let (extra, fog) = self.variant(&template, assets.fragment);
+                let (extra, fog) = self.variant(&template, Self::surface_fragment(assets.fragment));
                 modules.insert(assets.vertex.to_owned());
                 modules.insert(Self::fragment_name(assets.fragment, extra, fog));
             }
@@ -114,12 +114,19 @@ impl PbrShaderAssets {
         modules
     }
 
-    fn variant(&self, template: &RasterProgramDescriptor<'_>, fragment: &str) -> (usize, bool) {
+    // Only standard descriptors enter through a logical stage name. Generated
+    // materials carry the typed pass all the way from recipe selection.
+    fn surface_fragment(name: &str) -> bool {
+        name.split('_')
+            .any(|part| part == "pbr" || part == "pbr.frag")
+            && !name.starts_with("receiver_")
+    }
+
+    fn variant(&self, template: &RasterProgramDescriptor<'_>, surface: bool) -> (usize, bool) {
         // The prepassed opaque program still emits the same auxiliary
         // surfaces even though its color pass no longer writes depth.
         let extra = if template.blend == sashiko_renderer_core::program::BlendState::Replace
-            && fragment.contains("pbr")
-            && !fragment.starts_with("receiver_")
+            && surface
             && template.color_outputs.len() == 1
         {
             self.surfaces
@@ -128,7 +135,7 @@ impl PbrShaderAssets {
         };
         let fog = self.fog
             && template.blend == sashiko_renderer_core::program::BlendState::Alpha
-            && fragment.starts_with("pbr");
+            && surface;
         (extra, fog)
     }
 
@@ -191,7 +198,7 @@ impl PbrShaderAssets {
         let Some(assets) = template.shaders.raster_assets() else {
             return Ok(program);
         };
-        let (extra, fog) = self.variant(template, assets.fragment);
+        let (extra, fog) = self.variant(template, Self::surface_fragment(assets.fragment));
         #[cfg(feature = "quality-capture")]
         let diagnostic = self.quality_capture && extra == 2;
         #[cfg(not(feature = "quality-capture"))]

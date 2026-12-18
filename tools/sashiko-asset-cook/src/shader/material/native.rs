@@ -37,13 +37,15 @@ struct Compiler {
 impl Compiler {
     fn new(catalog: &Catalog, sdk: Option<&Path>, work: &Path) -> Result<Self, Error> {
         let cooker = super::super::shader_cooker()?;
-        let root = cooker
+        let renderer = cooker
             .ancestors()
             .nth(4)
             .ok_or("missing shader SDK root")?
-            .join("crates/sashiko-renderer/shaders");
-        let review: Review =
-            serde_json::from_slice(&fs::read(cooker.with_file_name("standard-reviewed.json"))?)?;
+            .join("crates/sashiko-renderer");
+        let root = renderer.join("shaders");
+        let review: Review = serde_json::from_slice(&fs::read(
+            renderer.join("src/shader_assets/standard-reviewed.json"),
+        )?)?;
         text(
             &cooker.with_file_name("standard-programs.json"),
             &review.programs_sha256,
@@ -116,12 +118,10 @@ impl Compiler {
             self.projection = job.include.clone();
         }
         let mut cmd = Command::new(&self.dxc);
-        let stage = if job.source.ends_with(".comp") {
-            "cs_6_0"
-        } else if job.source.ends_with(".vert") {
-            "vs_6_0"
-        } else {
-            "ps_6_0"
+        let stage = match job.stage {
+            Stage::Compute => "cs_6_0",
+            Stage::Vertex => "vs_6_0",
+            Stage::Fragment => "ps_6_0",
         };
         cmd.current_dir(work)
             .args(&self.args)
@@ -130,22 +130,22 @@ impl Compiler {
         for d in &recipe.defines {
             cmd.arg("-D").arg(d);
         }
-        if job.layout.uv1 {
+        if job.variant.layout.uv1 {
             cmd.args(["-D", "SASHIKO_UV1=1"]);
         }
-        if !job.layout.uv0 {
+        if !job.variant.layout.uv0 {
             cmd.args(["-D", "SASHIKO_NO_UV0=1"]);
         }
-        if job.layout.omit_tangent {
+        if job.variant.layout.omit_tangent {
             cmd.args(["-D", "SASHIKO_NO_TANGENT=1"]);
         }
-        if job.layout.projection == MaterialProjection::Receiver {
+        if job.variant.pass == MaterialPass::Receiver {
             cmd.args(["-D", "SASHIKO_RECEIVER=1"]);
         }
-        if job.source.starts_with("object_motion") {
+        if job.variant.pass == MaterialPass::Motion {
             cmd.args(["-D", "SASHIKO_MOTION_COVERAGE=1"]);
         }
-        if ArgumentLayout::omit_parity(&job.source, job.double_sided) {
+        if job.variant.omit_parity {
             cmd.args(["-D", "SASHIKO_NO_PARITY=1"]);
         }
         cmd.arg(Path::new(&recipe.source).file_name().unwrap());
@@ -179,7 +179,7 @@ impl Compiler {
             if !reflection.status.success() {
                 return Err(format!("failed to reflect {}", job.source).into());
             }
-            reflect::check(job.layout, format, &reflection.stdout)
+            reflect::check(job.variant.layout, format, &reflection.stdout)
                 .map_err(|e| format!("{} material interface: {e}", job.source))?;
         }
         Ok(fs::read(work.join("module"))?)

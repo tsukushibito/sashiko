@@ -131,25 +131,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raster_reflection_agrees_on_light_data_and_tile_mask_slots() {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_raster_reflection_agrees_on_light_data_and_tile_mask_slots() {
         for (tiled, spirv, dxil) in [
             (
                 false,
-                include_str!(
-                    "../../../../tests/fixtures/reflection/pbr_all_lights.frag.spirv-reflection.json"
-                ),
-                include_str!(
-                    "../../../../tests/fixtures/reflection/pbr_all_lights.frag.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("pbr_all_lights.frag.spirv-reflection.json"),
+                &crate::shader_assets::reflection("pbr_all_lights.frag.reflection.txt"),
             ),
             (
                 true,
-                include_str!(
-                    "../../../../tests/fixtures/reflection/pbr_forward_plus.frag.spirv-reflection.json"
-                ),
-                include_str!(
-                    "../../../../tests/fixtures/reflection/pbr_forward_plus.frag.reflection.txt"
-                ),
+                &crate::shader_assets::reflection("pbr_forward_plus.frag.spirv-reflection.json"),
+                &crate::shader_assets::reflection("pbr_forward_plus.frag.reflection.txt"),
             ),
         ] {
             let module: serde_json::Value = serde_json::from_str(spirv).unwrap();

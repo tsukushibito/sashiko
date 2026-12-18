@@ -64,8 +64,7 @@ pub(super) fn probe(
         ];
         let mut texels = Vec::with_capacity(template.maps().len());
         for (slot, m) in template.maps().iter().enumerate() {
-            let t = m.texture.uv;
-            let coords = t.apply(uv[usize::from(t.set)]);
+            let coords = template.texture_coords(m, uv);
             if !coords.into_iter().all(f32::is_finite) {
                 return Ok(None);
             }

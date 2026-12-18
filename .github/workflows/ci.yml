@@ -153,17 +153,64 @@ jobs:
         run: python -B examples/renderer-scenes/pipeline/bistro/verify_lfs_assets.py --pointers
       - run: npm ci --ignore-scripts --prefix examples/renderer-scenes/pipeline/bistro-validator
       - run: npm test --prefix examples/renderer-scenes/pipeline/bistro-validator
-      - name: Check managed shader ABI contracts without an SDK
-        shell: pwsh
-        run: ./xtask/shaders/core/test-managed-abi.ps1
-      - name: Verify rendering and lighting bake shader packages without an SDK
+      - name: Verify shader sources, toolchain pins and embedded shaders without an SDK
         run: |
           python -B -m unittest discover -s xtask/shaders -p 'test_*.py'
-          python -B xtask/shaders/verify_pipeline_manifest.py
-      - name: Verify packaged WGSL sources, digests, and modules
+          python -B xtask/shaders/verify_pipeline_manifest.py --sources-only
+
+  cooked-shaders:
+    needs: changes
+    if: needs.changes.outputs.asset == 'true'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          ref: ${{ needs.changes.outputs.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: shader-tests-naga-30
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the pinned WGSL validator
+        run: cargo install --locked naga-cli --version 30.0.0
+      - name: Restore local shaders for this exact review and recipe
+        id: shaders
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          key: cooked-windows-v1-${{ hashFiles('crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py') }}
+          path: |
+            crates/sashiko-renderer/standard-shaders
+            crates/sashiko-renderer/canvas-shaders
+            crates/sashiko-renderer/quality-shaders
+            crates/sashiko-renderer/tests/fixtures/shaders
+            crates/sashiko-renderer/tests/fixtures/reflection
+      - name: Cook reviewed shaders with the pinned Windows Vulkan SDK
+        if: steps.shaders.outputs.cache-hit != 'true'
+        shell: pwsh
         run: |
-          cargo install --locked naga-cli --version 30.0.0
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK"
+          $installer = Join-Path $env:RUNNER_TEMP "vulkansdk.exe"
+          curl.exe --fail --location --retry 3 "https://sdk.lunarg.com/sdk/download/1.4.341.1/windows/vulkansdk-windows-X64-1.4.341.1.exe" --output $installer
+          if ((Get-FileHash $installer).Hash -ne 'bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe') {
+            throw "Vulkan SDK installer SHA-256 mismatch"
+          }
+          $install = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
+            '--root', $sdk, '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1')
+          if ($install.ExitCode -ne 0) { throw "SDK extraction failed: $($install.ExitCode)" }
+          python -B xtask/shaders/cook_samples.py --backend all --sdk $sdk
+      - name: Verify every cooked module and managed ABI, including cache hits
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B xtask/shaders/verify_pipeline_manifest.py
           python -B xtask/shaders/webgpu.py --validate-packaged
+          ./xtask/shaders/core/test-managed-abi.ps1
+      - name: Test import, packaging and reflection using the cooked files
+        run: cargo test --locked -p sashiko-renderer -p sashiko-asset-cook --features sashiko-renderer/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
 
   webgpu:
     needs: changes

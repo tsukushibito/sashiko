@@ -6,7 +6,10 @@
 
 ## 物理とアニメーション
 
+初回とシェーダー更新後に、Windows で[シェーダーの事前クック](../development/shaders.md#sample-cook)を行います。
+
 ```sh
+cargo xtask shaders cook
 cargo sashiko --project examples/physics-lab run
 cargo sashiko --project examples/animation-lab run -- --human --bones
 ```

@@ -8,7 +8,13 @@ pub fn load(config: RuntimeConfig, output: SdrOutput) -> PipelineResult<OutputPr
     let format = config.shader_format();
     let root = root().join(format.asset_directory());
     let read = |module: OutputFragment| {
-        std::fs::read(root.join(format!("{}.{}", module.module(), format.extension())))
+        let path = root.join(format!("{}.{}", module.module(), format.extension()));
+        std::fs::read(&path).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("{}: {error}. Run cargo xtask shaders cook --backend {} or set SASHIKO_EXAMPLE_SHADER_ROOT", path.display(), format.asset_directory()),
+            )
+        })
     };
     Ok(OutputPrograms::import(
         format,

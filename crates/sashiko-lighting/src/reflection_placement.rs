@@ -265,7 +265,7 @@ impl BakeScene {
             let clearance = 0.01_f32.min(reach * 0.25);
             let mut start = position;
             start[axis] -= clearance;
-            if self.trace(start, direction, 2. * clearance).is_some() {
+            if self.occluded(start, direction, 2. * clearance) {
                 return Ok(None);
             }
             max[axis] += self

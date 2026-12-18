@@ -39,16 +39,26 @@ fn rgb(v: Value) -> String {
     }
     expr
 }
-fn normal(v: Option<Normal>) -> String {
-    match v {
-        None => "float3(0.,0.,1.)".into(),
-        Some(n) => format!(
-            "decode_material_normal(texel{}.rgb,{},{}u)",
-            n.map,
-            number(n.scale),
-            n.encoding as u32
-        ),
-    }
+fn normal(t: &MaterialTemplate, v: Option<Normal>) -> String {
+    let Some(n) = v else {
+        return "float3(0.,0.,1.)".into();
+    };
+    let decoded = format!(
+        "decode_material_normal(texel{}.rgb,{},{}u)",
+        n.map,
+        number(n.scale),
+        n.encoding as u32
+    );
+    let Some(i) = t.maps()[n.map].normal_frame() else {
+        return decoded;
+    };
+    format!(
+        "orient_normal({decoded},float4({}, {}, {}, {}))",
+        lane(i),
+        lane(i + 1),
+        lane(i + 2),
+        lane(i + 3)
+    )
 }
 
 fn sample(out: &mut String, i: usize, m: &MapBinding) {
@@ -63,10 +73,16 @@ fn sample(out: &mut String, i: usize, m: &MapBinding) {
         )
         .unwrap();
     }
-    writeln!(out,"    float4 texel{i} = material_texel(map{i}, state{i}, arguments.tags[{}] >> {}u, g{i}.uv, g{i}.dx, g{i}.dy);", i/6, i%6*5).unwrap();
+    writeln!(
+        out,
+        "    float4 texel{i} = material_texel(map{i}, state{i}, arguments.tags[{}] >> {}u, g{i});",
+        i / 6,
+        i % 6 * 5
+    )
+    .unwrap();
 }
 
-fn surface(m: &Substrate) -> String {
+fn surface(t: &MaterialTemplate, m: &Substrate) -> String {
     let roughness = scalar(m.roughness);
     let diff = m
         .diffuse_roughness
@@ -77,9 +93,12 @@ fn surface(m: &Substrate) -> String {
     if let Some(other) = m.detail_color {
         write!(color, " * lerp(1.,{}, {detail})", rgb(other)).unwrap();
     }
-    let mut n = normal(m.normal);
+    let mut n = normal(t, m.normal);
     if m.detail_normal.is_some() {
-        n = format!("detail_normal({n}, {}, {detail})", normal(m.detail_normal));
+        n = format!(
+            "detail_normal({n}, {}, {detail})",
+            normal(t, m.detail_normal)
+        );
     }
     format!(
         "material_base(frame, {n}, {color}, {}, {roughness}, {}, {}, {}, lerp(1., {}, {}), {}, {}u, {diff})",
@@ -99,17 +118,20 @@ fn operations(
     declarations: &mut String,
     body: &mut String,
     direct: &mut String,
+    rect: &mut String,
 ) {
     for (i, op) in t.operations().iter().enumerate() {
         writeln!(declarations, "static MaterialClosure c{i};").unwrap();
         let mut response = format!("material_response(c{i},v,l,h,vh)");
+        let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
-            Operation::Surface(m) => surface(m),
+            Operation::Surface(m) => surface(t, m),
             Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {
                 writeln!(declarations, "static float w{i};").unwrap();
                 writeln!(body, "    w{i}=saturate({});", scalar(*weight)).unwrap();
                 if matches!(op, Operation::Mix { .. }) {
                     response = format!("lerp(r{a},r{b},w{i})");
+                    area.clone_from(&response);
                 }
                 format!("interpolate_closure(c{a},c{b},w{i})")
             }
@@ -129,9 +151,10 @@ fn operations(
                     "    w{i}=saturate({}); rough{i}=saturate({}); n{i}=material_world(frame,{});",
                     scalar(*weight),
                     scalar(*roughness),
-                    normal(*n)
+                    normal(t, *n)
                 )
                 .unwrap();
+                area = format!("rect_coat(rect,v,r{base},n{i},w{i},rough{i})");
                 response = format!("coat_response(r{base},n{i},w{i},rough{i},v,l,h,vh)");
                 format!("coat_projection(c{base},n{i},w{i},rough{i},view)")
             }
@@ -152,12 +175,14 @@ fn operations(
                     scalar(*roughness)
                 )
                 .unwrap();
+                area = format!("rect_sheen(rect,v,r{base},c{base}.n,tint{i},rough{i})");
                 response = format!("sheen_response(r{base},c{base}.n,tint{i},rough{i},v,l,h)");
                 format!("sheen_projection(c{base},tint{i},rough{i})")
             }
         };
         writeln!(body, "    c{i}={expr};").unwrap();
         writeln!(direct, "    float3 r{i}={response};").unwrap();
+        writeln!(rect, "    float3 r{i}={area};").unwrap();
     }
 }
 
@@ -230,7 +255,8 @@ void graph_mask(float2 a, float2 b, bool front) {{
             "    MaterialFrame frame = material_frame(world_normal,world_tangent,front);\n",
         );
         let mut direct = String::new();
-        operations(t, &mut output, &mut body, &mut direct);
+        let mut rect = String::new();
+        operations(t, &mut output, &mut body, &mut direct, &mut rect);
         let root = t.operations().len() - 1;
         let opacity = if coverage.mode == AlphaMode::Blend {
             "alpha"
@@ -240,6 +266,7 @@ void graph_mask(float2 a, float2 b, bool front) {{
         writeln!(
             output,
             r#"
+#define SASHIKO_GRAPH_LIGHTING
 MaterialClosure material_projection() {{ return c{root}; }}
 MaterialSample graph_sample(float3 world_normal, float4 world_tangent, UvGradient uv0,
     UvGradient uv1, bool front, float3 view) {{
@@ -254,7 +281,14 @@ float3 graph_direct(float3 v, float3 l) {{
     float vh=saturate(dot(v,h));
 {direct}
     return r{root};
-}}"#
+}}
+#ifdef BISTRO_LOCAL_LIGHTS
+#include "rect_light.hlsli"
+float3 graph_rect(RectGeometry rect, float3 v) {{
+{rect}
+    return r{root};
+}}
+#endif"#
         )?;
     }
     Ok(output)
@@ -266,9 +300,11 @@ mod tests {
     #[test]
     fn material_source_is_data_only_and_coverage_is_independent() {
         let bad = "a\"; #include <fake>";
+        let mut normal = texture("norm");
+        normal.uv.rotation = 0.6;
         let mut g = Material::dielectric()
             .base_color(texture(bad))
-            .normal(texture("norm"))
+            .normal(normal)
             .coat(Coat::new().weight(Scalar::parameter(bad, Scope::Instance, 0.)));
         g.coverage = Coverage {
             mode: AlphaMode::Mask,
@@ -280,8 +316,12 @@ mod tests {
         assert!(!color.contains("fake"));
         assert_eq!(color.matches("material_texel(").count(), 2);
         assert!(color.contains("coat_response"));
+        assert!(color.contains("orient_normal(decode_material_normal("));
+        assert!(color.contains("rect_coat("));
         let depth = include(&t, true).unwrap();
         assert!(!depth.contains("coat_response"));
+        assert!(!depth.contains("graph_rect"));
+        assert!(!depth.contains("orient_normal"));
         assert_eq!(depth.matches("material_texel(").count(), 1);
         assert!(
             depth.contains(

@@ -22,7 +22,8 @@ use sashiko_renderer::{
     passes::pbr::{PbrShaderAssets, ReviewedMaterials},
     pbr::{self, LocalLight, PointLight, Transform},
     pipeline::{
-        AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput, StandardConfig,
+        AssetCandidate, AssetPreparation, CameraGroup, RendererSetup, SceneAssets, SceneInput,
+        StandardConfig, UploadBudget,
     },
     scene::RenderObject,
     shader_assets::ShaderFormat,
@@ -114,29 +115,66 @@ fn reference(
     t: &sashiko_material::MaterialTemplate,
     x: usize,
     wet: f32,
+    panel: Option<pbr::RectLight>,
 ) -> PipelineResult<[f32; 3]> {
     let u = (x as f32 + 0.5) / W as f32;
     let mut surface = t.instantiate();
     surface.set(Scope::Instance, "wet", &[wet])?;
-    let evaluation = t
-        .reference()
-        .evaluate(
-            &surface,
-            [[u, 0.5], [1. - u, 0.5]],
-            sashiko_material::Directions::default(),
-            |binding, uv| {
-                let texels = pixels(&binding.texture.image);
-                let p = uv[0] * 4. - 0.5;
-                let a = p.floor() as i32;
-                let w = p - a as f32;
-                std::array::from_fn(|c| {
-                    let at = |i: i32| f32::from(texels[i.rem_euclid(4) as usize * 4 + c]) / 255.;
-                    at(a) * (1. - w) + at(a + 1) * w
-                })
-            },
-        )?
-        .ok_or("unexpected CPU coverage rejection")?;
-    Ok(evaluation.direct.map(|v| v * 3.))
+    let mut evaluator = t.reference();
+    let mut response = |light| -> PipelineResult<[f32; 3]> {
+        let evaluation = evaluator
+            .evaluate(
+                &surface,
+                [[u, 0.5], [1. - u, 0.5]],
+                sashiko_material::Directions {
+                    light,
+                    ..Default::default()
+                },
+                |binding, uv| {
+                    let texels = pixels(&binding.texture.image);
+                    let p = uv[0] * 4. - 0.5;
+                    let a = p.floor() as i32;
+                    let w = p - a as f32;
+                    std::array::from_fn(|c| {
+                        let at =
+                            |i: i32| f32::from(texels[i.rem_euclid(4) as usize * 4 + c]) / 255.;
+                        at(a) * (1. - w) + at(a + 1) * w
+                    })
+                },
+            )?
+            .ok_or("unexpected CPU coverage rejection")?;
+        Ok(evaluation.direct)
+    };
+    let Some(panel) = panel else {
+        return Ok(response([0., 0., 1.])?.map(|v| v * 3.));
+    };
+    // Integrate the pointwise CPU BRDF over the emitting face, independently
+    // of the GPU's fitted LTC. The emitting face is axis aligned in this fixture.
+    let [cx, cy, cz] = panel.center();
+    let [[du, _, _], [_, dv, _]] = panel.half_edges();
+    let dx = cx - (2. * u - 1.);
+    let dy = cy + 1. / H as f32;
+    let dz = 0.35 - cz;
+    let nearest = (dx.abs() - du).max(0.).powi(2) + (dy.abs() - dv).max(0.).powi(2) + dz * dz;
+    let window = (1. - (nearest / panel.range().powi(2)).powi(2))
+        .max(0.)
+        .powi(2);
+    const GRID: usize = 32;
+    let coord = |i| (2. * i as f32 + 1.) / GRID as f32 - 1.;
+    let mut sum = [0.; 3];
+    for j in 0..GRID {
+        for i in 0..GRID {
+            let dx = dx + du * coord(i);
+            let dy = dy + dv * coord(j);
+            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            let value = response([dx, dy, dz].map(|v| v / distance))?;
+            let solid_angle = dz / distance.powi(3) * panel.area() / (GRID * GRID) as f32;
+            for c in 0..3 {
+                sum[c] += panel.rgb_nits()[c] * window * solid_angle * value[c];
+            }
+        }
+    }
+    Ok(sum)
 }
 
 fn render(
@@ -185,6 +223,15 @@ fn render(
         [1.; 3],
         0.6,
     )?)];
+    let emitter = pbr::RectLight::from_lumens(
+        [0.515625, 0., -0.5],
+        [0.09, 0., 0.],
+        [0., 0.09, 0.],
+        [1.; 3],
+        1.,
+        4.,
+    )?;
+    let panel = [LocalLight::Rect(emitter)];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
     let format = backend.shader_format();
     let programs = GeometryPrograms::import(technique, format, true, |name| {
@@ -224,7 +271,9 @@ fn render(
     }
     let mut setup = RendererSetup::new(CameraGroup::standard(view, programs, cfg));
     setup.additional_objects = 2;
+    let blue = materials.create_graph(plain().compile()?.instantiate(), |_| unreachable!())?;
     let mut assets = SceneAssets::new(&mut meshes, &mut materials, &[]).with_lights(&lights);
+    assets.preload_material(blue);
     assets.preload_mesh(mesh);
     assets.preload_mesh(background);
     let mut plan = setup.prepare(assets)?;
@@ -253,24 +302,60 @@ fn render(
     object.transform = Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.35]])?;
     object.casts_shadow = true;
     // A constant, untextured material is visible through part of the hole.
-    let blue = materials.create_graph(plain().compile()?.instantiate(), |_| unreachable!())?;
-    let wide = materials.create_graph(wide_plain()?.instantiate(), |_| unreachable!())?;
+    let alternate = wide_plain()?;
+    let wide = materials.create_graph(alternate.instantiate(), |_| unreachable!())?;
     let mut rear = RenderObject::new(background, blue);
     rear.casts_shadow = false;
     rear.transform =
         Transform::new([[0.875, 0., 0., 0.125], [0., 1., 0., 0.], [0., 0., 1., 0.55]])?;
     let mut objects = [object, rear];
+    if technique == Technique::ForwardPlus {
+        // Only the immutable background needs a transfer. The mutable paint
+        // is frame-local and the mesh and original background are resident.
+        let mut change = AssetCandidate::new(
+            &meshes,
+            &materials,
+            &[
+                object,
+                RenderObject {
+                    mesh,
+                    material: wide,
+                    ..rear
+                },
+            ],
+        )?;
+        let size =
+            ArgumentLayout::for_template(&alternate, MaterialProjection::Surface)?.bytes as u64;
+        let mut budget = UploadBudget {
+            bytes: size - 1,
+            submissions: 1,
+        };
+        assert!(
+            renderer
+                .poll_candidate(&mut change, &mut meshes, &mut materials, &mut budget)?
+                .is_pending()
+        );
+        assert_eq!((budget.bytes, budget.submissions), (size - 1, 1));
+        budget.bytes = size;
+        let _ = renderer.poll_candidate(&mut change, &mut meshes, &mut materials, &mut budget)?;
+        assert_eq!((budget.bytes, budget.submissions), (0, 0));
+        // The next selection reuses the accepted revision, including any
+        // outstanding transfer fence, without resubmitting the upload.
+        renderer.cancel_candidate(&mut change, &mut meshes, &mut materials, Default::default())?;
+    }
     let mut assets = SceneAssets::new(&mut meshes, &mut materials, &objects).with_lights(&lights);
     assets.preload_pair(mesh, wide);
     renderer.prepare_assets(assets)?;
-    let mut samples = Vec::with_capacity(6);
+    let mut samples = Vec::with_capacity(10);
     for (index, (wet, local)) in [
-        (0., false),
-        (1., false),
-        (1., true),
-        (0., true),
-        (1., true),
-        (0., false),
+        (0., &[][..]),
+        (1., &[][..]),
+        (1., &lights),
+        (0., &lights),
+        (1., &lights),
+        (0., &[][..]),
+        (0., &panel),
+        (1., &panel),
     ]
     .into_iter()
     .enumerate()
@@ -289,7 +374,7 @@ fn render(
         materials.set_parameter(h, Scope::Instance, "wet", &[wet])?;
         let scene = SceneInput::new(&meshes, &materials, &objects)
             .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)
-            .with_lights(if local { &lights } else { &[] })
+            .with_lights(local)
             .with_sun(pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 3.)?);
         let mut frame = renderer.begin_frame()?;
         let input = frame.bind_for_view(view.id, scene)?;
@@ -328,20 +413,27 @@ fn render(
             );
         }
         let worn: [f32; 3] = at(24);
+        if let Some(path) = std::env::var_os("SASHIKO_MATERIAL_CAPTURE") {
+            let suffix = if virtual_pages { "-virtual" } else { "" };
+            let file =
+                PathBuf::from(path).join(format!("{format:?}-{technique:?}{suffix}-{index}"));
+            std::fs::write(file.with_extension("rgba16"), rgb)?;
+            std::fs::write(file.with_extension("d32"), z)?;
+        }
         let rear: [f32; 3] = at(8);
         assert!(
             rear[2] > rear[0] + 0.25,
             "missing untextured background {rear:?}"
         );
         let paint: [f32; 3] = at(48);
-        eprintln!("{format:?} {technique:?} wet={wet} local={local} paint={paint:?} worn={worn:?}");
+        eprintln!("{format:?} {technique:?} #{index} wet={wet} paint={paint:?} worn={worn:?}");
         assert!(
             worn[1] > worn[0] && paint[0] > paint[1],
             "UV1 reverses the wear mask"
         );
         if index < 2 {
             for (x, actual) in [(24, worn), (48, paint)] {
-                let expected = reference(&t, x, wet)?;
+                let expected = reference(&t, x, wet, None)?;
                 for (a, b) in actual.into_iter().zip(expected) {
                     assert!(
                         (a - b).abs() <= 0.004 * b.max(1.),
@@ -350,11 +442,29 @@ fn render(
                 }
             }
         }
-        if index < 3 {
+        if index >= 6 {
+            for (offset, x, rgb) in [(0, 48, paint), (1, 24, worn)] {
+                let expected = reference(&t, x, wet, Some(emitter))?;
+                let sun: [f32; 3] = samples[2 * (index - 6) + offset];
+                let actual: [f32; 3] = std::array::from_fn(|c| rgb[c] - sun[c]);
+                eprintln!(
+                    "{format:?} {technique:?} rect x={x} wet={wet} GPU={actual:?} CPU={expected:?}"
+                );
+                for (channel, (gpu, cpu)) in actual.into_iter().zip(expected).enumerate() {
+                    // Allow for the LTC fit and subtraction of two rounded FP16 values.
+                    let rounding = rgb[channel].max(sun[channel]) / 1024.;
+                    assert!(
+                        (gpu - cpu).abs() <= 0.08 * cpu + rounding,
+                        "panel x={x} wet={wet}: {actual:?} vs {expected:?}"
+                    );
+                }
+            }
+        }
+        if !(3..6).contains(&index) {
             samples.push(paint);
             samples.push(worn);
         } else if index >= 4 {
-            let previous = if local { 4 } else { 0 };
+            let previous = if local.is_empty() { 0 } else { 4 };
             assert_eq!(paint, samples[previous]);
             assert_eq!(worn, samples[previous + 1]);
         }
@@ -383,6 +493,28 @@ fn suite(backend: RuntimeConfig) -> PipelineResult<()> {
             assert!((a - b).abs() <= 0.002, "{method:?} {a} vs {b}");
         }
     }
+    Ok(())
+}
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires a Vulkan GPU and the reviewed cooked material fixture"]
+fn vulkan_still() -> PipelineResult<()> {
+    render(
+        RuntimeConfig::Vulkan(Default::default()),
+        Technique::ForwardPlus,
+        false,
+    )?;
+    Ok(())
+}
+#[cfg(all(windows, feature = "d3d12"))]
+#[test]
+#[ignore = "requires a D3D12 GPU and the reviewed cooked material fixture"]
+fn d3d12_still() -> PipelineResult<()> {
+    render(
+        RuntimeConfig::D3D12(Default::default()),
+        Technique::ForwardPlus,
+        false,
+    )?;
     Ok(())
 }
 #[cfg(feature = "vulkan")]

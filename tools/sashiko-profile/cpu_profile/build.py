@@ -127,8 +127,7 @@ def profile_settings(root, name):
 
 def source_snapshot(package="sashiko-renderer-core"):
     # sashiko-renderer-core examples use renderer as a dev-dependency.
-    sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer", "tools/sashiko-asset-cook/shaders/webgpu-manifest.json",
-               "tools/sashiko-asset-cook/shaders/standard-reviewed.json"]
+    sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer"]
     if package in ("sashiko-renderer-core", "renderer-scenes"):
         sources.append("verification/fixtures/example-support")
     if package == "renderer-scenes":

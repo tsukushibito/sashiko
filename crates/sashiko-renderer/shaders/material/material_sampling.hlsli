@@ -1,9 +1,6 @@
-#include "uv_gradient.hlsli"
-#include "virtual_texture.hlsli"
+#include "sampling.hlsli"
 
 #ifdef BISTRO_MATERIAL_SHADOW
-
-#include "raster_abi.hlsli"
 
 ConstantBuffer<MaterialData> material : register(b1, space0);
 Texture2D<float4> base_image : register(t0, space1);
@@ -19,7 +16,7 @@ void sample_shadow_material(float2 texcoord, bool front_facing) {
     if (material.flags.x == 1u) {
         float alpha = material.base_factor.a;
         [branch] if ((material.flags.w & 16u) == 0u) {
-            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, grad.dx, grad.dy).a;
+            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, grad).a;
         }
         alpha = saturate(alpha);
         if (alpha < material.metallic_roughness_occlusion_cutoff.w) {
@@ -29,14 +26,6 @@ void sample_shadow_material(float2 texcoord, bool front_facing) {
 }
 
 #else
-
-#include "pbr_math.hlsli"
-#include "raster_abi.hlsli"
-#include "surface.hlsli"
-
-#ifdef BISTRO_TRANSFORMED_DIRECTIONS
-#include "direction_scale.hlsli"
-#endif
 
 ConstantBuffer<MaterialData> material : register(b1, space0);
 Texture2D<float4> base_image : register(t0, space1);
@@ -59,11 +48,6 @@ void leaf_receiver(inout Surface surface, float3 plane, float3 to_eye) {
         surface.geometric_normal = dot(plane, to_eye) < 0.0 ? -plane : plane;
     }
 }
-
-struct MaterialSample {
-    Surface surface;
-    float output_alpha;
-};
 
 // Opaque terrain uses the same four texture bindings as ordinary PBR.
 // Two stacked RGBA planes hold the eight influence channels. The second
@@ -128,13 +112,13 @@ MaterialSample sample_material(
     // Form derivatives while every fragment/helper invocation is active. Later
     // culling/alpha discards cannot make the four texture LODs divergent.
     UvGradient grad = material_uv_gradient(texcoord);
-    float2 dx = grad.dx;
-    float2 dy = grad.dy;
 #ifdef SHADOW_RECEIVER
-    dx *= pixel_scale.x;
-    dy *= pixel_scale.y;
+    grad.dx *= pixel_scale.x;
+    grad.dy *= pixel_scale.y;
 #endif
     if (!front_facing && material.flags.y == 0u) { discard; }
+#else
+    UvGradient grad = {texcoord, dx, dy};
 #endif
     float4 base = 1.0;
     if ((material.flags.z & 255u) < 3u) {
@@ -142,7 +126,7 @@ MaterialSample sample_material(
         // of the standard descriptor set without issuing a texture lookup.
         base = material.base_factor;
         [branch] if ((material.flags.w & 16u) == 0u) {
-            base *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy);
+            base *= material_texel(base_image, material_sampler, material.flags.z >> 8u, grad);
         }
     }
     float alpha = clamp(base.a, 0.0, 1.0);
@@ -154,10 +138,7 @@ MaterialSample sample_material(
 
 #ifdef SHADOW_RECEIVER
     MaterialSample result = (MaterialSample)0;
-#ifdef BISTRO_TRANSFORMED_DIRECTIONS
-    world_normal = scale_extreme_direction(world_normal);
-#endif
-    float3 geometric = unit_or(world_normal, float3(0.0, 0.0, 1.0));
+    float3 geometric = material_geometric_normal(world_normal);
     result.surface.leaf_cluster = (material.flags.w & 8u) != 0u;
     result.surface.geometric_normal = front_facing ? geometric : -geometric;
     return result;
@@ -170,9 +151,8 @@ MaterialSample sample_material(
     [branch]
     if (result.surface.leaf_cluster) {
         // Reuse the normal binding. No ORM, emissive or transmission lookup.
-        float4 detail = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, texcoord, dx, dy);
-        float2 xy = detail.xy * 2.0 - 1.0;
-        mapped = float3(xy * material.emissive_normal_scale.w, sqrt(saturate(1.0 - dot(xy, xy))));
+        float4 detail = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, grad);
+        mapped = unpack_normal(detail.xyz, material.emissive_normal_scale.w, 1u);
         result.surface.base_color = base.rgb;
         result.surface.roughness = material.metallic_roughness_occlusion_cutoff.y;
         result.surface.metallic = 0.0;
@@ -180,7 +160,7 @@ MaterialSample sample_material(
         result.surface.transmission = saturate(detail.w);
         result.surface.emissive = material.emissive_normal_scale.rgb * base.rgb * result.surface.occlusion;
     } else if ((material.flags.z & 255u) >= 3u) {
-        sample_terrain(texcoord, dx, dy, result.surface.base_color, mapped, result.surface.roughness);
+        sample_terrain(texcoord, grad.dx, grad.dy, result.surface.base_color, mapped, result.surface.roughness);
         mapped.xy *= material.metallic_roughness_occlusion_cutoff.y;
         result.surface.metallic = 0.0;
         result.surface.occlusion = 1.0;
@@ -189,42 +169,27 @@ MaterialSample sample_material(
         result.surface.base_color = base.rgb;
         float3 orm = 1.0;
         [branch] if ((material.flags.w & 64u) == 0u) {
-            orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, texcoord, dx, dy).rgb;
+            orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
         }
         result.surface.metallic = clamp(material.metallic_roughness_occlusion_cutoff.x * orm.b, 0.0, 1.0);
         result.surface.roughness = clamp(material.metallic_roughness_occlusion_cutoff.y * orm.g, 0.0, 1.0);
         result.surface.occlusion = lerp(1.0, orm.r, clamp(material.metallic_roughness_occlusion_cutoff.z, 0.0, 1.0));
         mapped = float3(0.0, 0.0, 1.0);
         [branch] if ((material.flags.w & 32u) == 0u) {
-            mapped = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, texcoord, dx, dy).xyz * 2.0 - 1.0;
-            if ((material.flags.z & 255u) != 0u) {
-                if ((material.flags.z & 255u) == 2u) mapped.y = -mapped.y;
-                mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
-            }
-            mapped.xy *= material.emissive_normal_scale.w;
+            float3 texel = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, grad).xyz;
+            mapped = unpack_normal(texel, material.emissive_normal_scale.w, material.flags.z & 255u);
         }
         result.surface.emissive = material.emissive_normal_scale.rgb;
         [branch] if ((material.flags.w & 128u) == 0u) {
-            result.surface.emissive *= material_texel(emissive_image, emissive_sampler, material.flags.z >> 23u, texcoord, dx, dy).rgb;
+            result.surface.emissive *= material_texel(emissive_image, emissive_sampler, material.flags.z >> 23u, grad).rgb;
         }
     }
     result.surface.diffuse_model = material.flags.w & 3u;
     result.surface.diffuse_roughness = (material.flags.w & 4u) != 0u
         ? float(material.flags.w >> 8u) / 65535.0 : result.surface.roughness;
-#ifdef BISTRO_TRANSFORMED_DIRECTIONS
-    // Even with bounded vertex coefficients, anisotropic transforms can
-    // produce a tiny interpolated direction. Scale before normalization
-    // and tangent projection, leaving the interpolated directions intact.
-    world_normal = scale_extreme_direction(world_normal);
-    world_tangent.xyz = scale_extreme_direction(world_tangent.xyz);
-#endif
-    float3 n = unit_or(world_normal, float3(0.0, 0.0, 1.0));
-    result.surface.geometric_normal = front_facing ? n : -n;
-    float3 t = unit_or(world_tangent.xyz - n * dot(n, world_tangent.xyz),
-        abs(n.z) < 0.9 ? unit_or(cross(float3(0.0, 0.0, 1.0), n), float3(1.0, 0.0, 0.0))
-                      : unit_or(cross(float3(0.0, 1.0, 0.0), n), float3(1.0, 0.0, 0.0)));
-    float3 b = cross(n, t) * (world_tangent.w < 0.0 ? -1.0 : 1.0);
-    n = unit_or(t * mapped.x + b * mapped.y + n * mapped.z, n);
+    MaterialFrame frame = material_frame(world_normal, world_tangent, true);
+    result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
+    float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides. Actual
     // double-sided surfaces (including glTF) still reverse the mapped normal.
     result.surface.normal = (front_facing || result.surface.leaf_cluster) ? n : -n;

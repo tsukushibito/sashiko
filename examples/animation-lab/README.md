@@ -6,12 +6,13 @@
 
 ## 人型と四足型の動き、固定目標への補正を比べる
 
-[animation-lab](src/main.rs) は [変換済みの素材](../characters/CREDITS.txt) を使います。比較だけなら Python や原本の取得は不要です。最初のコマンドは画面を開かずに全動作の接地、目標との距離、障害物での停止を調べます。下の三つは Windows の実機用です。既定の D3D12 から Vulkan に切り替えるときは引数に `--vulkan` を加えます。
+[animation-lab](src/main.rs) は [変換済みの素材](../characters/CREDITS.txt) を使います。画面を開かない `--check` には Python や原本の取得は不要です。描画と ZIP 作成には[シェーダーの事前クック](../../docs/development/shaders.md#sample-cook)が必要です。最初のコマンドは画面を開かずに全動作の接地、目標との距離、障害物での停止を調べます。下の三つは Windows の実機用です。既定の D3D12 から Vulkan に切り替えるときは引数に `--vulkan` を加えます。
 
 Windows 版の ZIP は `cargo sashiko --project examples/animation-lab package --output "$run/lab"` で作成できます。`$run` は下の撮影例の課題別ディレクトリです。ビルド済みの依存クレートを使う場合は `--offline` を指定できます。配布用の `animation-lab-win64.zip` は 4 体の表示に使う 14 本のクリップ、シェーダー、書体、クレジットと操作説明を含みます。すべて展開して `animation-lab.exe` を開くと、同じ場所の `motion-lab` フォルダーから読み込みます。
 
 ```powershell
 cargo run --locked --release -p animation-lab -- --check
+cargo xtask shaders cook
 cargo sashiko --project examples/animation-lab run
 cargo sashiko --project examples/animation-lab run -- --human --bones
 cargo sashiko --project examples/animation-lab run -- --warp --clip 1

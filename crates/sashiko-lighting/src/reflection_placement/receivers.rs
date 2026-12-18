@@ -14,11 +14,7 @@ fn covers(scene: &BakeScene, probe: &ReflectionProbeDesc, site: &Receiver) -> bo
     }
     let start = std::array::from_fn(|k| site.point[k] + 0.002 * site.normal[k]);
     let ray = sub(probe.position, start);
-    unit(ray).is_ok_and(|dir| {
-        scene
-            .trace(start, dir, dot(ray, ray).sqrt() - 0.002)
-            .is_none()
-    })
+    unit(ray).is_ok_and(|dir| !scene.occluded(start, dir, dot(ray, ray).sqrt() - 0.002))
 }
 
 impl BakeScene {

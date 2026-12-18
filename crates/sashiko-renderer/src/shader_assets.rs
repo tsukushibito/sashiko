@@ -9,6 +9,19 @@ use sha2::{Digest, Sha256};
 
 pub use sashiko_renderer_core::program::ShaderFormat;
 
+#[cfg(test)]
+pub(crate) fn reflection(file: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/reflection")
+        .join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}. Run cargo xtask shaders cook first",
+            path.display()
+        )
+    })
+}
+
 mod cache;
 pub(crate) use cache::RasterStageCache;
 

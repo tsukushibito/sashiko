@@ -37,7 +37,10 @@ pub(super) fn write(
     output: &Path,
 ) -> Result<()> {
     let backend = format.asset_directory();
-    let source = source.join(backend).canonicalize()?;
+    let directory = source.join(backend);
+    let source = directory.canonicalize().map_err(|error| {
+        format!("shader source {}: {error}. Prepare it with shader cook or cargo xtask shaders cook --backend {backend}", directory.display())
+    })?;
     let root = output.join(backend);
     fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
@@ -98,7 +101,9 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn repack_removes_old_variants_and_rejects_bad_input_before_publication() -> Result<()> {
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_repack_removes_old_variants_and_rejects_bad_input_before_publication()
+    -> Result<()> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../crates/sashiko-renderer/standard-shaders");
         let output = std::env::temp_dir().join(format!(

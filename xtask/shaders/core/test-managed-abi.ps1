@@ -1,4 +1,4 @@
-# CPU-only regression checks against real checked-in compiler reflection.
+# CPU-only regression checks against embedded and locally cooked compiler reflection.
 # No Vulkan SDK, GPU, DXC, or PowerShell test-module dependency is required.
 [CmdletBinding()]
 param()

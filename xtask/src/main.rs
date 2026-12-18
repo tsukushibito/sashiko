@@ -37,7 +37,12 @@ const TASKS: &[Task] = &[
         &[
             FMT,
             DEPENDENCIES,
-            MANIFEST,
+            &[
+                "python",
+                "-B",
+                "xtask/shaders/verify_pipeline_manifest.py",
+                "--sources-only",
+            ],
             PHYSICS,
             &[
                 "cargo",
@@ -119,7 +124,7 @@ const TASKS: &[Task] = &[
     ),
     task(
         "shaders verify",
-        "Check reviewed sources, binaries and manifests without a compiler",
+        "Check sources, embedded shaders and locally cooked native files without a compiler",
         &[
             MANIFEST,
             PHYSICS,
@@ -163,6 +168,11 @@ const TASKS: &[Task] = &[
             "-File",
             "xtask/shaders/core/regenerate-dxil.ps1",
         ]],
+    ),
+    task(
+        "shaders cook",
+        "Cook reviewed sample shaders for the checkout without changing the approved hashes",
+        &[&["python", "-B", "xtask/shaders/cook_samples.py"]],
     ),
     task(
         "shaders standard",

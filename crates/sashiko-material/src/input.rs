@@ -102,8 +102,11 @@ impl Uv {
             [s * self.scale[0], c * self.scale[1], self.offset[1]],
         ]
     }
-    pub fn apply(self, [u, v]: [f32; 2]) -> [f32; 2] {
-        self.rows().map(|[x, y, b]| x * u + y * v + b)
+    pub fn apply(self, uv: [f32; 2]) -> [f32; 2] {
+        Self::apply_rows(self.rows(), uv)
+    }
+    pub(crate) fn apply_rows(rows: [[f32; 3]; 2], [u, v]: [f32; 2]) -> [f32; 2] {
+        rows.map(|[x, y, b]| x * u + y * v + b)
     }
 }
 

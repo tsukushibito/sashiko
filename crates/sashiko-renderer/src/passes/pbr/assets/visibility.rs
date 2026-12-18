@@ -2,7 +2,7 @@
 //! command producer or consume its table. Scene data never selects a binary.
 use super::{PbrShaderAssets, ShaderFormat};
 use crate::{
-    material::{ArgumentLayout, MaterialProjection},
+    material::{ArgumentLayout, MaterialPass, MaterialVariant},
     passes::pbr,
     pbr::{SceneLimits, indirect_shadow::ShadowStage},
 };
@@ -122,7 +122,7 @@ fn slot(group: u32, binding: u32, kind: Kind, min_size: u64) -> BindingLayout {
 fn import(
     assets: &PbrShaderAssets,
     name: &str,
-    material: Option<&MaterialTemplate>,
+    material: Option<MaterialVariant>,
     local: [u32; 3],
     domain: Domain<'_>,
     slots: &[BindingLayout],
@@ -149,8 +149,8 @@ fn import(
             "Visibility Buffer requires Vulkan or D3D12",
         ));
     }
-    let bytes = if let Some(t) = material {
-        assets.reviewed_material_stage(&format!("materials/{}/{name}", t.shader_key()))?
+    let bytes = if let Some(variant) = material {
+        assets.reviewed_material_stage(&variant.module(name))?
     } else {
         #[cfg(feature = "quality-capture")]
         let embedded = crate::quality::shader(format, name);
@@ -300,11 +300,16 @@ pub(crate) fn shade(
     v: Variant,
     t: Option<&MaterialTemplate>,
 ) -> Result<ManagedProgram, GraphError> {
-    let layout = t
-        .map(|t| ArgumentLayout::for_template(t, MaterialProjection::Surface))
-        .transpose()?;
-    let slots = shade_slots(p, v, layout);
-    import(assets, &v.name(p), t, [64, 1, 1], Domain::Indirect, &slots)
+    let variant = t.map(|t| MaterialPass::Surface.variant(t)).transpose()?;
+    let slots = shade_slots(p, v, variant.map(|v| v.layout));
+    import(
+        assets,
+        &v.name(p),
+        variant,
+        [64, 1, 1],
+        Domain::Indirect,
+        &slots,
+    )
 }
 
 fn shade_slots(p: Planes, v: Variant, layout: Option<ArgumentLayout>) -> Vec<BindingLayout> {
@@ -320,11 +325,7 @@ fn shade_slots(p: Planes, v: Variant, layout: Option<ArgumentLayout>) -> Vec<Bin
                 continue;
             }
             if (b.group, b.binding) == (0, 1) {
-                slots.push(slot(0, 1, Kind::Uniform, args.bytes as u64));
-                for i in 0..args.maps {
-                    slots.push(slot(1, i as u32, Kind::SampledImage, 0));
-                    slots.push(slot(1, ArgumentLayout::sampler_slot(i), Kind::Sampler, 0));
-                }
+                slots.extend(args.bindings(ShaderStages::COMPUTE));
                 continue;
             }
         }
@@ -362,7 +363,7 @@ mod tests {
         let full = ArgumentLayout {
             maps: crate::material::MAX_MATERIAL_MAPS,
             bytes: 65536,
-            projection: MaterialProjection::Surface,
+            projection: MaterialPass::Surface.projection(),
             uv0: true,
             uv1: true,
             omit_tangent: false,

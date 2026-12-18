@@ -4,6 +4,7 @@ use crate::{
     scene::{SceneStreaming, StreamDetail},
 };
 use glam::Vec3;
+use sashiko_material::MaterialTemplate;
 use sashiko_renderer::{
     PipelineResult,
     core::{
@@ -11,10 +12,7 @@ use sashiko_renderer::{
         program::SamplerDescriptor,
         runtime::{FrameId, ManagedImage, TextureUpload},
     },
-    material::{
-        ArgumentLayout, MaterialHandle, MaterialProjection, MaterialTexture, PbrMaterial,
-        StandardProjection, graph::MaterialTemplate,
-    },
+    material::{MaterialHandle, MaterialTexture, PbrMaterial},
     mesh::{MeshData, MeshHandle},
     pbr::Bounds,
     pipeline::{AssetCandidate, AssetPreparation, RetireAssets, SceneAssets, UploadBudget},
@@ -159,7 +157,7 @@ fn decode(
     owns_mesh: bool,
     uploaded: Vec<Option<Arc<ManagedImage>>>,
 ) -> PipelineResult<Decoded> {
-    let (mesh, buffers) = if owns_mesh {
+    let (mesh, mut buffers) = if owns_mesh {
         let src = store.load(&detail.mesh)?;
         let blob = src.mesh()?;
         if blob.vertices[0].uv1.is_some() != template.uses_uv1() {
@@ -194,6 +192,7 @@ fn decode(
     } else {
         (None, Vec::new())
     };
+    buffers.extend(PbrMaterial::resident_layout(template)?);
     let mut maps = Vec::with_capacity(detail.images.len());
     for (i, &reference) in detail.images.iter().enumerate() {
         maps.push(if uploaded[i].is_none() && changed[i] {
@@ -243,11 +242,13 @@ impl Stream {
             } else {
                 0
             };
-            let args = if StandardProjection::new(&template).is_some() {
-                64
-            } else {
-                ArgumentLayout::for_template(&template, MaterialProjection::Surface)?.bytes as u64
-            };
+            let args = PbrMaterial::resident_layout(&template)?.map_or(0, |desc| desc.size);
+            if args > config.transfer_bytes {
+                return Err(format!(
+                    "stream transfer budget must fit one {args}-byte material block"
+                )
+                .into());
+            }
             let geometry_cost = geometry
                 .checked_add(args)
                 .ok_or("stream material size overflow")?;
@@ -668,14 +669,7 @@ impl Stream {
                     let mut images = self.images.clone();
                     for r in self.groups.iter().filter_map(|g| g.live.as_ref()) {
                         buffers.extend_from_slice(&r.buffers);
-
-                        buffers.push(BufferDesc {
-                            size: sashiko_renderer::material::MATERIAL_BYTES as u64,
-                        });
                     }
-                    buffers.push(BufferDesc {
-                        size: sashiko_renderer::material::MATERIAL_BYTES as u64,
-                    });
                     images.extend(
                         self.textures
                             .iter()

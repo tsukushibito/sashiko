@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from build_material_programs import object_pairs
+from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
 
 STANDARD = Path("crates/sashiko-renderer/shaders")
 BAKE = Path("crates/sashiko-lighting/shaders")
@@ -30,12 +31,12 @@ def inventory(folder, expected):
         raise ValueError(f"{folder}: missing={sorted(expected - actual)}, unlisted={sorted(actual - expected)}")
 
 
-def verify_standard(root):
+def verify_standard(root, *, sources_only=False):
     tools = root / COOK
     shader_root = root / STANDARD
     catalog = load(tools / "standard-programs.json")
-    reviewed = load(tools / "standard-reviewed.json")
-    owners = load(root / TOOLS / "verification-assets.json")
+    reviewed = load(root / REVIEWS / "standard-reviewed.json")
+    owners = owners_for(root)
     check(tools / "dxil-toolchain.json", reviewed["toolchain_sha256"])
     check(tools / "standard-programs.json", reviewed["programs_sha256"])
     sources = {r["source"] for r in catalog["modules"].values()}
@@ -51,19 +52,16 @@ def verify_standard(root):
         check(shader_root / name, digest)
     if catalog["modules"].keys() != reviewed["modules"].keys() or owners.keys() != catalog["modules"].keys():
         raise ValueError("standard module inventory differs")
-    fixtures = shader_root.parent / "tests/fixtures/reflection"
-    for path in fixtures.rglob("*"):
-        if path.is_file():
-            relative = path.relative_to(fixtures).as_posix()
-            suffix = "spirv-reflection.json" if relative.endswith(".spirv-reflection.json") else "reflection.txt"
-            module = relative.removesuffix("." + suffix)
-            check(path, reviewed["modules"][module][suffix])
+    fixtures = root / FIXTURES / "reflection"
     for name, record in reviewed["modules"].items():
-        directory = Path(owners[name])
-        if directory.is_absolute() or ".." in directory.parts:
-            raise ValueError(f"invalid asset owner: {directory}")
+        directory = owners[name]
+        if sources_only and directory in SAMPLES:
+            continue
         for ext, backend in (("spv", "vulkan"), ("dxil", "d3d12")):
             check(root / directory / backend / (name + "." + ext), record[ext])
+        if name in REFLECTION:
+            for suffix in ("spirv-reflection.json", "reflection.txt"):
+                check(fixtures / (name + "." + suffix), record[suffix])
 
 
 def verify_core(root):
@@ -107,9 +105,12 @@ def verify_bake(root, feature):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--sources-only", action="store_true",
+                        help="verify sources and embedded shaders without locally cooked assets")
     args = parser.parse_args()
     verify_core(args.root)
-    verify_standard(args.root)
+    verify_standard(args.root, sources_only=args.sources_only)
     for feature in ("transport", "film"):
         verify_bake(args.root, feature)
-    print("Verified renderer sources, ABI fixtures, application assets and embedded bake shaders.")
+    print("Verified sources and embedded shaders." if args.sources_only else
+          "Verified sources, embedded shaders, cooked native shaders and ABI fixtures.")

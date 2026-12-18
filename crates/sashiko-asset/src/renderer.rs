@@ -1,12 +1,10 @@
 //! Standard renderer conversions for cooked equipment.
 use crate::{ImageBlob, MaterialSlot, MeshBlob, invalid};
+use sashiko_material::{LodPlan, MaterialGraph, MaterialLods, MaterialTemplate};
 use sashiko_renderer::{
     PipelineResult,
     core::graph::ImageDesc,
-    material::{
-        ArgumentLayout, MaterialProjection, MaterialTextures,
-        graph::{LodPlan, MaterialGraph, MaterialLods, MaterialTemplate},
-    },
+    material::{ArgumentLayout, MaterialProjection, MaterialTextures},
     mesh::MeshData,
     pbr::PbrVertex,
 };
@@ -78,11 +76,8 @@ impl crate::ImageBlobFormat {
 
 impl ImageBlob {
     /// The map's color interpretation is part of its compiled sampling plan.
-    pub fn map_desc(
-        &self,
-        binding: &sashiko_renderer::material::graph::MapBinding,
-    ) -> io::Result<ImageDesc> {
-        use sashiko_renderer::material::graph::SampleKind;
+    pub fn map_desc(&self, binding: &sashiko_material::MapBinding) -> io::Result<ImageDesc> {
+        use sashiko_material::SampleKind;
         if self.format == crate::ImageBlobFormat::Bc5 && binding.needs_normal_z {
             return Err(invalid("XYZ normal map requires a blue channel"));
         }

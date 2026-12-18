@@ -60,7 +60,11 @@ impl Fit<'_> {
             let r = mat.roughness.factor().value();
             mat.roughness = (r.powi(4) + variance).min(1.).sqrt().sqrt().into();
         }
-        if let Some(detail) = mat.detail_color.take() {
+        // Multiplication cannot change a fixed zero. Turning it into a
+        // uniform would also revive its eliminated texture binding.
+        if let Some(detail) = mat.detail_color.take()
+            && !crate::lower::zero(&mat.base_color)
+        {
             let color = Vec3::from(detail.factor().value());
             let map = detail.map().and_then(|t| self.slot(t, SampleKind::Srgb));
             let mean = self
@@ -191,7 +195,8 @@ pub(super) fn choose(
         if !cost.improves(report.full) {
             continue;
         }
-        let Ok(error) = assess::compare(&t, &remap(full, &t)?, &points) else {
+        let Ok(slots) = remap(full, &t) else { continue };
+        let Ok(error) = assess::compare(&t, &slots, &points) else {
             if report.error.is_none() {
                 report.decision = MissingSamples;
             }

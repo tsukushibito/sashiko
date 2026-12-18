@@ -36,11 +36,12 @@ Windows 11 x64 の短編三人称アクションです。主人公は [Quaterniu
 
 ### ソースから起動する
 
-Windows の Rust MSVC と Python 3.11 x64を用意し、Git LFS のフォント、標準シェーダー、[樹木の材質原画](../../../tools/sashiko-vegetation-studio/materials/)、[ゲーム用の音源](../sound/banks/)を取得しておきます。以下の PowerShell の例は [素材ガイド](../../../docs/guides/assets.md#残響の谷)と同じ `$taskRun/valley` を使います。
+Windows の Rust MSVC、Python 3.11 x64 と[シェーダーのクック環境](../../../docs/development/shaders.md#sample-cook)を用意し、Git LFS のフォント、[樹木の材質原画](../../../tools/sashiko-vegetation-studio/materials/)、[ゲーム用の音源](../sound/banks/)を取得しておきます。以下の PowerShell の例は [素材ガイド](../../../docs/guides/assets.md#残響の谷)と同じ `$taskRun/valley` を使います。
 
 ```powershell
 $run = Join-Path $taskRun "valley"
-git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf,crates/sashiko-renderer/standard-shaders/**" --exclude=""
+git lfs pull --include="tools/sashiko-vegetation-studio/materials/*.png,examples/echoes-of-the-valley/sound/banks/*.zip,crates/sashiko-ui/fonts/NotoSansJP-Regular.otf" --exclude=""
+cargo xtask shaders cook
 python -m pip install -r examples/echoes-of-the-valley/pipeline/requirements.txt
 
 $project = "examples/echoes-of-the-valley"

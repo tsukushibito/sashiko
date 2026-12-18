@@ -2,7 +2,10 @@
 
 ## メッシュと材質からビューを描く
 
+標準描画の例は、初回とシェーダー更新時に[使用する API のシェーダーをクック](shaders.md#sample-cook)してから起動する。
+
 ```powershell
+cargo xtask shaders cook --backend vulkan
 cargo run --locked --release -p sashiko-renderer --features vulkan --example textured_view -- vulkan
 ```
 

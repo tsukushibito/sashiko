@@ -148,6 +148,26 @@ fn manual_is_explicit_but_never_changes_coverage_emission_or_binding_contract() 
 }
 
 #[test]
+fn automatic_detail_fit_does_not_resurrect_an_eliminated_map() {
+    let mut material = Material::dielectric().base_color(Color::Map {
+        texture: texture("unused"),
+        factor: Factor::Fixed { fixed: [0.; 3] },
+        channel: Channel::R,
+    });
+    material.detail_color = Some(texture("detail").into());
+    let lods = MaterialGraph::from(material)
+        .plan_lods_with(|_, binding, _| {
+            assert_eq!(binding.texture.image, "detail");
+            Some([1.; 4])
+        })
+        .unwrap()
+        .compile()
+        .unwrap();
+    assert_eq!(lods.full().maps().len(), 1);
+    assert!(lods.distant().unwrap().maps().is_empty());
+}
+
+#[test]
 fn tiled_detail_must_not_alias_to_a_single_flat_texel() {
     let mut tile = texture("detail");
     tile.uv.scale = [8., 16.];

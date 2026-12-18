@@ -8,14 +8,11 @@ use crate::{
     },
 };
 use glam::{Mat4, Vec3};
+use sashiko_material::{MaterialLods, MaterialTemplate};
 use sashiko_renderer::{
     PipelineResult,
     core::{graph::ImageDesc, runtime::ManagedImage},
-    material::{
-        MaterialHandle, Materials, PbrMaterial, StandardProjection,
-        graph::{MaterialLods, MaterialTemplate},
-        graph_sampler,
-    },
+    material::{MaterialHandle, Materials, PbrMaterial, graph_sampler},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr::{Bounds, ReflectionProbes, SurfaceLightmaps},
     pipeline::{AssetPreparation, EnvironmentMaps, ResidentBakedLighting, SceneAssets},
@@ -72,7 +69,7 @@ impl SceneLoad {
         self.paints
             .iter()
             .flat_map(|p| p.levels.templates())
-            .filter(|t| StandardProjection::new(t).is_none())
+            .filter(|t| t.standard_surface().is_none())
     }
 
     pub fn camera(&self) -> CameraView {

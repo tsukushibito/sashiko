@@ -1,6 +1,7 @@
 """Cook selected reviewed standard shaders into an application's asset directory."""
 
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -21,13 +22,36 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def cook(module, backend, output, sdk, naga="naga"):
+@cache
+def checked_tool(path, expected):
+    if digest(path.read_bytes()) != expected:
+        raise ValueError(f"unexpected shader tool: {path}")
+    return path
+
+
+@cache
+def reviewed_programs():
     catalog_path = Path(__file__).with_name("standard-programs.json")
     catalog_bytes = catalog_path.read_text(encoding="utf-8").encode()
     catalog = json.loads(catalog_bytes)
-    reviewed = json.loads(Path(__file__).with_name("standard-reviewed.json").read_bytes())
+    reviewed = json.loads((wgsl.REVIEWS / "standard-reviewed.json").read_bytes())
     if digest(catalog_bytes) != reviewed["programs_sha256"]:
         raise ValueError("standard shader recipes differ from review")
+    lock_bytes = LOCK.read_bytes()
+    lock = json.loads(lock_bytes)
+    # The lock is hashed as LF text by the manifest generator.
+    if digest(lock_bytes.replace(b"\r\n", b"\n")) != reviewed["toolchain_sha256"]:
+        raise ValueError("shader toolchain lock differs from reviewed manifest")
+    return catalog, reviewed, lock
+
+
+@cache
+def browser_programs():
+    return json.loads(wgsl.MANIFEST.read_bytes())["standard_modules"]
+
+
+def cook(module, backend, output, sdk, naga="naga"):
+    catalog, reviewed, lock = reviewed_programs()
     if module not in catalog["modules"]:
         raise ValueError(f"unknown standard shader: {module}")
     relative = Path(module)
@@ -42,14 +66,9 @@ def cook(module, backend, output, sdk, naga="naga"):
         if path.name in inputs:
             raise ValueError(f"duplicate shader include name: {path.name}")
         inputs[path.name] = data
-    lock_bytes = LOCK.read_bytes()
-    lock = json.loads(lock_bytes)
-    # The lock is hashed as LF text by the manifest generator.
-    if digest(lock_bytes.replace(b"\r\n", b"\n")) != reviewed["toolchain_sha256"]:
-        raise ValueError("shader toolchain lock differs from reviewed manifest")
     extension = {"d3d12": "dxil", "vulkan": "spv", "webgpu": "wgsl"}[backend]
     if backend == "webgpu":
-        inventory = json.loads(wgsl.MANIFEST.read_bytes())["standard_modules"]
+        inventory = browser_programs()
         if relative.as_posix() not in inventory:
             raise ValueError(f"no reviewed WebGPU shader for {module}")
         expected = inventory[relative.as_posix()]
@@ -60,30 +79,26 @@ def cook(module, backend, output, sdk, naga="naga"):
         return
     if backend == "webgpu":
         slang = sdk / "Bin/slangc.exe"
-        if wgsl.run([naga, "--version"]) != "30.0.0":
-            raise ValueError("naga-cli 30.0.0 required")
-        if wgsl.run([slang, "-version"]) != "2026.1-52-gc8ddf20bb":
-            raise ValueError("slangc from Vulkan SDK 1.4.341.1 required")
+        wgsl.check_tools(naga, slang)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
             work = Path(temp)
-            cook(module, "vulkan", work, sdk)
-            native = work / "vulkan" / relative.with_suffix(relative.suffix + ".spv")
+            native_path = Path("vulkan") / (module + ".spv")
+            native = output / native_path
+            if not native.is_file() or digest(native.read_bytes()) != reviewed["modules"][module]["spv"]:
+                cook(module, "vulkan", work, sdk)
+                native = work / native_path
             args = SimpleNamespace(naga=naga, slang=slang)
             data = wgsl.generate(native, work, args, {relative.name: recipe}, source_folder=STANDARD)
             if digest(data) != expected:
                 raise ValueError(f"compiled {module} differs from reviewed WGSL")
             result = work / (relative.name + ".wgsl")
-            check = work / "validated.spv"
-            wgsl.run([naga, result, check])
-            if wgsl.shader_interface(check) != wgsl.shader_interface(native):
-                raise ValueError(f"WebGPU interface mismatch for {module}")
+            wgsl.validate(native, result, work, naga)
             result.replace(destination)
         return
     compiler = sdk / "Bin/dxc.exe"
     for path in (compiler, compiler.with_name("dxcompiler.dll")):
-        if digest(path.read_bytes()) != lock["files"][path.name]:
-            raise ValueError(f"unexpected compiler: {path}")
+        checked_tool(path, lock["files"][path.name])
     profile = recipe.get("profile", STAGES[relative.suffix[1:]])
     args = [compiler, *lock["dxc_arguments"], "-T", profile]
     for define in recipe["defines"]:

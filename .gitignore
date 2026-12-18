@@ -17,6 +17,13 @@ __pycache__/
 # Rust build output (Cargo.lock is tracked for reproducible dependency resolution)
 /target/
 
+# Local sample and verification shaders. Run cargo xtask shaders cook.
+/crates/sashiko-renderer/standard-shaders/
+/crates/sashiko-renderer/quality-shaders/
+/crates/sashiko-renderer/canvas-shaders/
+/crates/sashiko-renderer/tests/fixtures/shaders/
+/crates/sashiko-renderer/tests/fixtures/reflection/
+
 # Standalone project cache
 .sashiko/
 

@@ -210,6 +210,18 @@ impl Modules {
 }
 
 impl ShaderSettings {
+    /// A deferred view draws generated surfaces with the shared D32 attachment
+    /// before the post stack, using the untiled Forward light list.
+    pub fn include_material_overlays(&mut self) {
+        for geometry in &mut self.geometry {
+            if geometry.techniques.contains(&Technique::Deferred)
+                && !geometry.techniques.contains(&Technique::Forward)
+            {
+                geometry.techniques.push(Technique::Forward);
+            }
+        }
+    }
+
     fn collect(&self, format: ShaderFormat, modules: &mut Modules) -> Result<(), GraphError> {
         let mut variants = PbrShaderAssets::default();
         if let Some(profile) = &self.froxel {

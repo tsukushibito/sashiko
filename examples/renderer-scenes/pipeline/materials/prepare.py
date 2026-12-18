@@ -70,8 +70,7 @@ def cook(tool, backend, out):
         "--output",
         shaders,
     ]
-    standard = PROJECT.parents[1] / "crates/sashiko-renderer/standard-shaders"
-    subprocess.run([tool, "shader", "package", *profile, "--source", standard], check=True)
+    subprocess.run([tool, "shader", "cook", *profile], check=True)
     subprocess.run([tool, "shader", "material", *profile, "--scene", scene], check=True)
 
 

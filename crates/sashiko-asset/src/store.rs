@@ -118,7 +118,7 @@ impl SharedError {
 }
 
 #[cfg(feature = "renderer")]
-use sashiko_renderer::material::graph::{MaterialLods, MaterialTemplate};
+use sashiko_material::{MaterialLods, MaterialTemplate};
 
 enum Decoded {
     Mesh(MeshBlob),

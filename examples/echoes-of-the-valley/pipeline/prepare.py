@@ -451,6 +451,7 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
     cache = folder / "source"
     out = folder / "game"
     out.mkdir(parents=True, exist_ok=True)
+    desktop_package.shaders(out)
     if not ui_only:
         fetch(cache, offline)
         cook(cache, out)
@@ -484,7 +485,6 @@ def prepare(folder, offline, ui_only, mixamo_fbx=None):
         "--", "material", str(GAME / "materials/boulder.material.json"),
         str(out.resolve()), str(out.resolve() / "boulder.rmat"),
     ], cwd=ROOT, check=True)
-    desktop_package.shaders(out)
     shutil.copy(GAME / "sources.json", out)
     shutil.copy(GAME / "CREDITS.txt", out)
     command = ["cargo", "run", "--locked", "--quiet", "--target-dir", str(TARGET),

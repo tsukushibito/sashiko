@@ -1,5 +1,6 @@
 """Rebuild the renderer's reviewed native shaders and retained ABI test inputs."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -8,24 +9,33 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
+
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[1]
 COOK = ROOT / "tools/sashiko-asset-cook/shaders"
 SHADERS = ROOT / "crates/sashiko-renderer/shaders"
-FIXTURES = SHADERS.parent / "tests/fixtures/reflection"
 
 
 def text_hash(path):
     return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()
 
 
-def regenerate(sdk, verify):
+def compile_batch(stage, group, modules, sdk):
+    subprocess.run(["pwsh", "-NoProfile", "-File", str(TOOLS / "compile_hlsl.ps1"),
+                    "-ShaderRoot", str(stage), "-StandardGroup", group,
+                    "-StandardModules", ",".join(modules), "-SdkRoot", sdk], check=True)
+    return json.loads((stage / "manifest.json").read_bytes())["artifacts"]
+
+
+def regenerate(sdk, verify, jobs):
     catalog_path = COOK / "standard-programs.json"
     catalog = json.loads(catalog_path.read_bytes())
-    owners = json.loads((TOOLS / "verification-assets.json").read_bytes())
-    reviewed_path = COOK / "standard-reviewed.json"
+    owners = owners_for(ROOT)
+    reviewed_path = ROOT / REVIEWS / "standard-reviewed.json"
     inputs, records, publish = {}, {}, {}
-    with TemporaryDirectory() as temp:
+    with TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=jobs) as pool:
+        batches = []
         for group, settings in catalog["groups"].items():
             stage = Path(temp) / group
             stage.mkdir()
@@ -38,19 +48,29 @@ def regenerate(sdk, verify):
                     raise ValueError(f"duplicate source basename: {source}")
                 shutil.copyfile(path, target)
                 inputs[source] = text_hash(path)
-            subprocess.run(["pwsh", "-NoProfile", "-File", str(TOOLS / "compile_hlsl.ps1"),
-                            "-ShaderRoot", str(stage), "-StandardGroup", group, "-SdkRoot", sdk], check=True)
-            result = json.loads((stage / "manifest.json").read_bytes())
-            for name in variants:
+            # Distribute related variants across processes. Each compiler runs
+            # in its own directory with the same flattened source filenames.
+            names = list(variants)
+            count = min(jobs, (len(names) + 23) // 24)
+            for index in range(count):
+                modules = names[index::count]
+                folder = stage.with_name(f"{group}-{index}")
+                shutil.copytree(stage, folder)
+                batches.append((folder, modules, pool.submit(compile_batch, folder, group, modules, sdk)))
+        for stage, modules, batch in batches:
+            artifacts = batch.result()
+            for name in modules:
                 basename = Path(name).name
-                record = result["artifacts"][basename]
+                record = artifacts[basename]
                 records[name] = {key: record[key] for key in ("spv", "dxil", "reflection.txt", "spirv-reflection.json")}
                 for ext, backend in (("spv", "vulkan"), ("dxil", "d3d12")):
                     source = stage if ext == "spv" else stage / "dxil"
+                    if verify and owners[name] in SAMPLES:
+                        continue
                     publish[ROOT / owners[name] / backend / (name + "." + ext)] = source / (basename + "." + ext)
                 for suffix in ("reflection.txt", "spirv-reflection.json"):
-                    fixture = FIXTURES / (name + "." + suffix)
-                    if fixture.is_file():
+                    if not verify and name in REFLECTION:
+                        fixture = ROOT / FIXTURES / "reflection" / (name + "." + suffix)
                         publish[fixture] = stage / "dxil" / (basename + "." + suffix)
         reviewed = {"toolchain_sha256": text_hash(COOK / "dxil-toolchain.json"),
                     "sources": dict(sorted(inputs.items())),
@@ -74,7 +94,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", default=os.environ.get("VULKAN_SDK"))
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
     args = parser.parse_args()
     if not args.sdk:
         parser.error("select the pinned Vulkan SDK with --sdk or VULKAN_SDK")
-    regenerate(args.sdk, args.verify)
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    regenerate(args.sdk, args.verify, args.jobs)

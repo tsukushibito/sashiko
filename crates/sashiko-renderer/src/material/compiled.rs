@@ -58,11 +58,7 @@ impl ArgumentLayout {
                 .iter()
                 .any(|m| m.texture.uv.set == 1),
             omit_tangent: projection == MaterialProjection::Receiver
-                || projection == MaterialProjection::Surface
-                    && !template
-                        .maps()
-                        .iter()
-                        .any(|m| m.kind == ir::SampleKind::Normal),
+                || projection == MaterialProjection::Surface && template.normal_uv_set().is_none(),
         })
     }
 
@@ -70,33 +66,33 @@ impl ArgumentLayout {
         MAX_MATERIAL_MAPS as u32 + index as u32
     }
 
-    pub fn omit_parity(name: &str, double_sided: bool) -> bool {
-        double_sided
-            && (name.starts_with("shadow_transformed") || name.starts_with("virtual_shadow/"))
+    /// Group zero contains one uniform, group one contains image/sampler
+    /// pairs. Both raster and visibility compute use the same ordered ABI.
+    pub(crate) fn bindings(self, stages: ShaderStages) -> impl Iterator<Item = BindingLayout> {
+        let slot = move |group, binding, kind, min_size| BindingLayout {
+            group,
+            binding,
+            kind,
+            min_size,
+            stages,
+        };
+        std::iter::once(slot(0, 1, BindingType::Uniform, self.bytes as u64)).chain(
+            self.pairs().flat_map(move |p| {
+                [
+                    slot(p.image_group, p.image_binding, BindingType::SampledImage, 0),
+                    slot(p.sampler_group, p.sampler_binding, BindingType::Sampler, 0),
+                ]
+            }),
+        )
     }
 
-    /// Vertex programs are shared by all surfaces with this projection.
-    /// Only transformed shadow casters can omit parity. Camera depth needs
-    /// the complementary geometry LOD mask in the same varying.
-    pub fn vertex_module(&self, name: &str, double_sided: bool) -> Option<String> {
-        let omit_parity = Self::omit_parity(name, double_sided);
-        // A projected motion stage always has a separate material block.
-        if name.starts_with("object_motion") {
-            return Some(format!(
-                "materials/motion-{}{}/{name}",
-                u8::from(self.uv0),
-                u8::from(self.uv1)
-            ));
-        }
-        if self.uv0 && !self.uv1 && !omit_parity && !self.omit_tangent {
-            return None;
-        }
-        let flags = u8::from(self.uv0)
-            | u8::from(self.uv1) << 1
-            | u8::from(omit_parity) << 2
-            | u8::from(self.omit_tangent) << 3
-            | u8::from(self.projection == MaterialProjection::Receiver) << 4;
-        Some(format!("materials/vertex-{flags}/{name}"))
+    pub(crate) fn pairs(self) -> impl Iterator<Item = SampledImageSamplerPair> {
+        (0..self.maps).map(|i| SampledImageSamplerPair {
+            image_group: 1,
+            image_binding: i as u32,
+            sampler_group: 1,
+            sampler_binding: Self::sampler_slot(i),
+        })
     }
 }
 
@@ -107,7 +103,10 @@ use super::{
 use sashiko_material::{self as ir, MapBinding, Scope, ShaderKey};
 use sashiko_renderer_core::{
     graph::{Graph, SampledImages},
-    program::{AddressMode, FilterMode, MipFilter, SamplerDescriptor},
+    program::{
+        AddressMode, BindingLayout, BindingType, FilterMode, MipFilter, SampledImageSamplerPair,
+        SamplerDescriptor, ShaderStages,
+    },
 };
 use std::sync::Arc;
 
@@ -146,8 +145,14 @@ impl Resolved {
 pub(super) struct Compiled {
     pub instance: ir::MaterialInstance,
     pub maps: Vec<(MaterialTexture, SamplerDescriptor)>,
-    bytes: Vec<u8>,
+    pub(super) arguments: Arguments,
     coverage_revision: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Arguments {
+    Inline(Vec<u8>),
+    Resident(super::ResidentArguments),
 }
 
 pub fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
@@ -175,8 +180,20 @@ pub fn graph_sampler(v: ir::Sampler) -> SamplerDescriptor {
 }
 
 impl Compiled {
+    pub(super) fn upload_bytes(&self) -> Option<&[u8]> {
+        match &self.arguments {
+            Arguments::Inline(bytes) if self.instance.template().parameters().is_empty() => {
+                Some(bytes)
+            }
+            _ => None,
+        }
+    }
+
     fn encode(&mut self, range: std::ops::Range<usize>) {
-        let lanes = self.bytes[16..].as_chunks_mut::<4>().0;
+        let Arguments::Inline(bytes) = &mut self.arguments else {
+            unreachable!("only immutable templates can have resident arguments")
+        };
+        let lanes = bytes[16..].as_chunks_mut::<4>().0;
         for (value, dst) in self.instance.values()[range.clone()]
             .iter()
             .zip(&mut lanes[range])
@@ -189,8 +206,16 @@ impl Compiled {
         graph: &mut Graph,
         name: &str,
         mode: MaterialMode,
+        capacity: usize,
     ) -> Result<GraphMaterial, GraphError> {
-        let factors = MaterialUniform::append_arguments(graph, name, &self.bytes, mode)?;
+        let factors = match &self.arguments {
+            Arguments::Resident(args) => {
+                MaterialUniform::import_snapshot(graph, name, &args.buffer, mode)?
+            }
+            Arguments::Inline(bytes) => {
+                MaterialUniform::append_arguments(graph, name, bytes, capacity, mode)?
+            }
+        };
         let maps = if let Some(((first, sampler), rest)) = self.maps.split_first() {
             let mut views = [(first.view(graph)?, *sampler); MAX_MATERIAL_MAPS];
             for (dst, (image, sampler)) in views[1..].iter_mut().zip(rest) {
@@ -214,7 +239,7 @@ impl Compiled {
 impl PbrMaterial {
     pub(crate) fn requires_uv1_layout(&self) -> bool {
         match &self.source {
-            PbrSource::Pending(t) => t.requires_uv1_layout(),
+            PbrSource::PendingGraph { template, .. } => template.requires_uv1_layout(),
             PbrSource::Compiled(c) => c.instance.template().requires_uv1_layout(),
             _ => false,
         }
@@ -250,7 +275,7 @@ impl PbrMaterial {
         let mut compiled = Compiled {
             instance,
             maps,
-            bytes,
+            arguments: Arguments::Inline(bytes),
             coverage_revision: 0,
         };
         compiled.encode(0..compiled.instance.values().len());
@@ -368,6 +393,70 @@ mod tests {
         assert!(frame.compiled().unwrap().maps.is_empty());
         assert!(frame.standard_maps().is_err());
         assert!(frame.with_samplers(Default::default()).is_err());
+    }
+
+    #[test]
+    fn argument_lifetime_is_independent_of_the_shader_key() {
+        use sashiko_renderer_core::graph::{Binding, BindingResource, GraphCapacity, GraphPool};
+        let coat = |weight| {
+            Material::dielectric()
+                .coat(ir::Coat::new().weight(weight))
+                .compile()
+                .unwrap()
+        };
+        let fixed = coat(Scalar::from(0.4));
+        let dynamic = coat(Scalar::parameter("wet", Scope::Instance, 0.4));
+        assert_eq!(fixed.shader_key(), dynamic.shader_key());
+        let bytes = ArgumentLayout::for_template(&fixed, MaterialProjection::Surface)
+            .unwrap()
+            .bytes;
+        assert_ne!(bytes, super::super::MATERIAL_BYTES);
+        let pending = PbrMaterial::pending(&fixed).unwrap();
+        assert_eq!(pending.reservation_size(), Some(bytes));
+        assert!(pending.upload_size().is_none());
+        let immutable = PbrMaterial::from_template(&fixed, &[]).unwrap();
+        assert_eq!(immutable.upload_size(), Some(bytes));
+        let mutable = PbrMaterial::from_template(&dynamic, &[]).unwrap();
+        assert_eq!(mutable.reservation_size(), None);
+        assert_eq!(mutable.upload_size(), None);
+
+        // The physical allocation can serve a larger graph, but this one
+        // only uploads and exposes its own initialized argument range.
+        let mut pool = GraphPool::new(
+            GraphCapacity {
+                upload_bytes: bytes,
+                ..GraphCapacity::default()
+            },
+            1,
+        )
+        .unwrap();
+        let mut graph = pool.begin().unwrap();
+        let frame = mutable
+            .resolve_for_draw(&mut graph, "coat", None, 512)
+            .unwrap();
+        let mut slots = [Binding {
+            group: 0,
+            binding: 0,
+            resource: BindingResource::Sampler(SamplerDescriptor::LinearRepeat),
+        }];
+        assert_eq!(
+            frame
+                .write_bindings(
+                    &graph,
+                    MaterialProjection::Surface,
+                    bytes as u64,
+                    &mut slots
+                )
+                .unwrap(),
+            1
+        );
+        let BindingResource::Buffer { buffer, size, .. } = slots[0].resource else {
+            panic!()
+        };
+        assert_eq!(size, bytes as u64);
+        assert_eq!(graph.buffer_desc(buffer).unwrap().size, 512);
+        graph.readback_buffer("check", buffer, 0, size).unwrap();
+        graph.compile().unwrap();
     }
 
     #[test]

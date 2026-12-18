@@ -290,9 +290,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn culling_reflection_matches_the_host_layout() {
-        let cull: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../tests/fixtures/reflection/forward_plus.comp.spirv-reflection.json"
+    #[ignore = "requires cargo xtask shaders cook"]
+    fn cooked_shader_culling_reflection_matches_the_host_layout() {
+        let cull: serde_json::Value = serde_json::from_str(&crate::shader_assets::reflection(
+            "forward_plus.comp.spirv-reflection.json",
         ))
         .unwrap();
         assert_eq!(cull["ubos"][0]["block_size"], CULL_CAMERA_BYTES);
@@ -307,9 +308,7 @@ mod tests {
             cull["entryPoints"][0]["workgroup_size"],
             serde_json::json!(WORKGROUP)
         );
-        let dxil = include_str!(
-            "../../../../../tests/fixtures/reflection/forward_plus.comp.reflection.txt"
-        );
+        let dxil = &crate::shader_assets::reflection("forward_plus.comp.reflection.txt");
         assert!(dxil.split_whitespace().any(|word| word == "t2"));
         assert!(dxil.split_whitespace().any(|word| word == "u3"));
     }

@@ -7,7 +7,7 @@ use sashiko_lighting::{
 
 fn layered_scene() -> BakeScene {
     use sashiko_lighting::{BakeMaterial, Texture};
-    use sashiko_renderer::material::graph::{self as ir, Channel, texture};
+    use sashiko_material::{self as ir, Channel, texture};
     let mut mask = texture("mask");
     mask.uv = ir::Uv {
         set: 1,

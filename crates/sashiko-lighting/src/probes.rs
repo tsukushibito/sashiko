@@ -271,8 +271,8 @@ impl BakeScene {
             for sign in [-1., 1.] {
                 let mut d = [0.; 3];
                 d[axis] = sign;
-                if let Some((hit, material)) = self.trace_probe_surface(p, d, f32::INFINITY) {
-                    if receivers.get(material).copied().unwrap_or(false)
+                if let Some(hit) = self.trace(p, d, f32::INFINITY) {
+                    if receivers.get(hit.material).copied().unwrap_or(false)
                         && hit.distance <= 0.35 * cell
                         && receiver_site.is_none_or(|(distance, _)| hit.distance < distance)
                     {
@@ -284,7 +284,7 @@ impl BakeScene {
                         let travel = crate::dot(offset, offset).sqrt();
                         if travel <= 0.35 * cell
                             && (travel == 0.
-                                || self.trace(p, offset.map(|v| v / travel), travel).is_none())
+                                || !self.occluded(p, offset.map(|v| v / travel), travel))
                         {
                             receiver_site = Some((hit.distance, offset));
                         }
