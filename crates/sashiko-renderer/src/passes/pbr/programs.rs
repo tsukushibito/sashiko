@@ -1,8 +1,8 @@
 //! Audited PBR, lighting, and cascaded-shadow shader programs.
 //!
 //! [`PbrVertex`] defines the base stream and the optional second UV pair.
-//! The camera block uses column-major matrices. The standard material block
-//! holds linear factors and alpha/sidedness flags. IBL uses irradiance,
+//! The camera block uses column-major matrices. Each graph defines its
+//! own material arguments and sampled resources. IBL uses irradiance,
 //! prefiltered reflection and BRDF LUT images. ABI tests check these layouts
 //! against SPIR-V and DXIL produced by `cargo xtask shaders cook`.
 

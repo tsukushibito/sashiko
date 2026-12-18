@@ -1,6 +1,6 @@
 //! Preparation and reuse of the standard PBR fallback images.
 
-use crate::{AssetPrepareError, material::MaterialTextures};
+use crate::{AssetPrepareError, material::SpecialTextures};
 use sashiko_renderer_core::graph::{GraphCapacity, GraphPool, ImageHandle};
 use sashiko_renderer_core::runtime::{ExecutionError, FrameId, Runtime};
 use sashiko_renderer_core::{
@@ -49,7 +49,7 @@ fn material_descriptions() -> [ImageDesc; 5] {
 }
 
 /// Which images to share across standard PBR views. Use
-/// [`crate::techniques::PbrConfig::defaults`] for scenes using the standard material or IBL defaults.
+/// [`crate::techniques::PbrConfig::defaults`] for scenes using character, leaf or IBL defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Defaults {
     /// Fallback material maps and a disabled IBL environment.
@@ -178,9 +178,9 @@ pub struct DefaultViews {
 
 impl DefaultViews {
     /// Material fallback views, when this selection includes material maps.
-    pub fn material_textures(self) -> Option<MaterialTextures> {
+    pub(crate) fn special_textures(&self) -> Option<SpecialTextures> {
         let [white, normal, orm, _, _] = self.materials?;
-        Some(MaterialTextures {
+        Some(SpecialTextures {
             base_color: white,
             normal,
             orm,
@@ -375,8 +375,8 @@ mod tests {
         let mut pool = GraphPool::new(upload_graph_capacity(selection), 1).unwrap();
         let mut graph = pool.begin().unwrap();
         let views = selection.upload(&mut graph).unwrap();
-        let textures = views.material_textures().unwrap();
-        let MaterialTextures {
+        let textures = views.special_textures().unwrap();
+        let SpecialTextures {
             base_color: white,
             normal,
             orm,
@@ -385,13 +385,13 @@ mod tests {
         assert_eq!(white, emissive);
         assert_ne!(normal, orm);
         assert_eq!(
-            MaterialTextures {
+            SpecialTextures {
                 orm: Some(normal),
                 ..Default::default()
             }
-            .resolve(views.material_textures())
+            .resolve(views.special_textures())
             .unwrap(),
-            MaterialTextures {
+            SpecialTextures {
                 orm: normal,
                 ..textures
             }
@@ -439,7 +439,7 @@ mod tests {
         let mut pool = GraphPool::new(limits, 1).unwrap();
         let mut graph = pool.begin().unwrap();
         let view = resources.import(&mut graph).unwrap();
-        let textures = view.material_textures().unwrap();
+        let textures = view.special_textures().unwrap();
         let readback = graph
             .readback_image("Default normal", textures.normal.image())
             .unwrap();

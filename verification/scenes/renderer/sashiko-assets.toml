@@ -18,7 +18,8 @@ env = ["SASHIKO_BAKE_BACKEND", "OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.shaders]
-command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/bistro.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/bistro.json", "--backend", "{profile}", "--output", "{out}/shaders", "--scene", "{deps}/scene"]
+dependencies = { "scene/scene.json" = "lighting:scene/scene.json", "scene/objects" = "lighting:scene/objects" }
 inputs = [
   "verification/scenes/renderer/shader-profiles/bistro.json",
   "crates/sashiko-renderer/shaders/**/*.hlsl",
@@ -51,7 +52,8 @@ inputs = ["verification/scenes/renderer/pipeline/prepare_lucy.py", "verification
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lucy_shaders]
-command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/lucy.json", "--backend", "{profile}", "--output", "{out}/shaders"]
+command = ["{cook}", "shader", "cook", "--profile", "{input}/verification/scenes/renderer/shader-profiles/lucy.json", "--backend", "{profile}", "--output", "{out}/shaders", "--scene", "{deps}/scene"]
+dependencies = { "scene/scene.json" = "lucy:scene/scene.json", "scene/objects" = "lucy:scene/objects" }
 inputs = [
   "verification/scenes/renderer/shader-profiles/lucy.json",
   "crates/sashiko-renderer/shaders/**/*.hlsl",
@@ -80,6 +82,7 @@ inputs = [
   "crates/sashiko-renderer/shaders/**/*.hlsli",
   "crates/sashiko-material/tables/eon_balance.lut",
   "crates/sashiko-renderer/src/shader_assets/standard-reviewed.json",
+  "crates/sashiko-renderer/src/shader_assets/webgpu-manifest.json",
   "tools/sashiko-asset-cook/shaders/standard-programs.json",
   "tools/sashiko-asset-cook/shaders/dxil-toolchain.json",
   "tools/sashiko-asset-cook/shaders/cook.py",

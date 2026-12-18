@@ -262,7 +262,7 @@ pub(super) fn compile(
         format
     };
     let compiler = Compiler::new(catalog, sdk, &directories, browser)?;
-    let queue = std::sync::Mutex::new(jobs.into_iter());
+    let queue = std::sync::Mutex::new(Some(jobs.into_iter()));
     let stages = std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for work in &directories {
@@ -274,12 +274,28 @@ pub(super) fn compile(
                     let next = queue
                         .lock()
                         .map_err(|_| "material cook queue poisoned".to_owned())?
-                        .next();
+                        .as_mut()
+                        .and_then(Iterator::next);
                     let Some((name, job)) = next else { break };
-                    let bytes = compiler
+                    // Keep only one binary per worker in memory. The short
+                    // staging path stays on the output volume for publication.
+                    let stage = work.0.join(format!("stage-{}", stages.len()));
+                    let result = compiler
                         .run(catalog, &job, native, &work.0)
-                        .map_err(|e| format!("{name}: {e}"))?;
-                    stages.push((name, bytes));
+                        .and_then(|bytes| {
+                            fs::write(&stage, &bytes)?;
+                            Ok(digest(&bytes))
+                        });
+                    match result {
+                        Ok(hash) => stages.push((name, (stage, hash))),
+                        Err(e) => {
+                            // Allow in-flight compilers to finish but stop issuing work.
+                            if let Ok(mut pending) = queue.lock() {
+                                pending.take();
+                            }
+                            return Err(format!("{name}: {e}"));
+                        }
+                    }
                 }
                 Ok::<_, String>(stages)
             }));
@@ -297,11 +313,11 @@ pub(super) fn compile(
     // A stable order makes the review independent of worker count and scheduling.
     let mut approvals = String::from("SASHIKO_MATERIAL_SHADERS_1\n");
     let destination = output.join(backend);
-    for (name, bytes) in &stages {
-        writeln!(approvals, "{backend} {name} {}", digest(bytes))?;
+    for (name, (stage, hash)) in &stages {
+        writeln!(approvals, "{backend} {name} {hash}")?;
         let file = destination.join(format!("{name}.{}", format.extension()));
         fs::create_dir_all(file.parent().unwrap())?;
-        fs::write(file, bytes)?;
+        fs::rename(stage, file)?;
     }
     // This inventory is a review input. It is never accepted from the running game's asset root.
     let path = output.join(format!("materials-{backend}.review"));

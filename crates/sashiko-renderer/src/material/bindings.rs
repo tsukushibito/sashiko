@@ -7,39 +7,17 @@ use sashiko_renderer_core::{
 
 /// Resource slots reserved for terrain, leaf atlases and characters.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct MaterialTextures<T = ImageView> {
+pub(crate) struct SpecialTextures<T = ImageView> {
     pub base_color: T,
     pub normal: T,
     pub orm: T,
     pub emissive: T,
 }
 
-impl<T: Copy> MaterialTextures<T> {
-    pub const fn uniform(value: T) -> Self {
-        Self {
-            base_color: value,
-            normal: value,
-            orm: value,
-            emissive: value,
-        }
-    }
-}
-
-impl<T> MaterialTextures<T> {
-    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> MaterialTextures<U> {
-        MaterialTextures {
-            base_color: f(self.base_color),
-            normal: f(self.normal),
-            orm: f(self.orm),
-            emissive: f(self.emissive),
-        }
-    }
-}
-
-impl<T: Copy> MaterialTextures<Option<T>> {
+impl<T: Copy> SpecialTextures<Option<T>> {
     /// Fill omitted maps. Complete sets need no defaults.
-    pub fn resolve(self, defaults: Option<MaterialTextures<T>>) -> Option<MaterialTextures<T>> {
-        Some(MaterialTextures {
+    pub fn resolve(self, defaults: Option<SpecialTextures<T>>) -> Option<SpecialTextures<T>> {
+        Some(SpecialTextures {
             base_color: self.base_color.or(defaults.map(|d| d.base_color))?,
             normal: self.normal.or(defaults.map(|d| d.normal))?,
             orm: self.orm.or(defaults.map(|d| d.orm))?,
@@ -58,12 +36,12 @@ pub struct GraphMaterial {
 
 #[derive(Clone, Copy, Debug)]
 enum Inputs {
-    Special(MaterialTextures),
+    Special(SpecialTextures),
     Compiled(super::compiled::Resolved),
 }
 
 impl GraphMaterial {
-    pub(super) const fn special(factors: MaterialUniform, textures: MaterialTextures) -> Self {
+    pub(super) const fn special(factors: MaterialUniform, textures: SpecialTextures) -> Self {
         Self {
             factors,
             inputs: Inputs::Special(textures),

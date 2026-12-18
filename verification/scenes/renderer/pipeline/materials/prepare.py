@@ -50,8 +50,8 @@ def assemble(root):
 def cook(tool, backend, out):
     scene = out / "scene"
     shaders = out / "shaders"
-    if backend not in ("vulkan", "d3d12"):
-        raise ValueError("the materials target requires Vulkan or D3D12")
+    if backend not in ("vulkan", "d3d12", "webgpu"):
+        raise ValueError("the materials target requires vulkan, d3d12 or webgpu")
     with tempfile.TemporaryDirectory(dir=out) as d:
         src = Path(d)
         assemble(src)
@@ -70,8 +70,7 @@ def cook(tool, backend, out):
         "--output",
         shaders,
     ]
-    subprocess.run([tool, "shader", "cook", *profile], check=True)
-    subprocess.run([tool, "shader", "material", *profile, "--scene", scene], check=True)
+    subprocess.run([tool, "shader", "cook", *profile, "--scene", scene], check=True)
 
 
 if __name__ == "__main__":

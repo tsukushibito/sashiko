@@ -26,11 +26,9 @@ impl ResolvedLods {
             .map(|&i| maps[i].clone())
             .collect();
         let distant = PbrMaterial::from_template(template, &subset)?;
-        // The compiler guarantees identical coverage inputs and no mutable
-        // parameters. For masks also keep the same shader family.
+        // The compiler guarantees identical coverage inputs and no mutable parameters.
         let share_coverage = full.mode.alpha() == AlphaMode::Opaque
-            || (full.graph_instance().is_some() == distant.graph_instance().is_some()
-                && levels.full().coverage_key() == template.coverage_key());
+            || levels.full().coverage_key() == template.coverage_key();
         Ok(Self {
             full,
             distant: Some(distant),

@@ -14,5 +14,16 @@
       "display_fxaa": [true],
       "capture_fxaa": [true]
     }
+  }, {
+    "backends": ["webgpu"],
+    "settings": {
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "shadows": true
+      }],
+      "neutral_tone_map": true,
+      "capture_fxaa": [true]
+    }
   }]
 }

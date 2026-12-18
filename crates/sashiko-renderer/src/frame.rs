@@ -390,7 +390,7 @@ impl Renderer {
         let variants = extents
             .iter()
             .map(|&render| {
-                programs.reserve_variant(frames_in_flight, render, camera.extent, &config)
+                programs.reserve_variant(frames_in_flight, render, camera.extent, config)
             })
             .collect::<PipelineResult<Vec<_>>>()?;
         prep.add_alternatives(&variants.iter().collect::<Vec<_>>())?;

@@ -8,8 +8,7 @@ mod scene;
 mod runtime;
 
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
-#[path = "../examples/support/procedural.rs"]
-mod procedural;
+use runtime::procedural;
 
 #[cfg(all(
     feature = "memory-profiling",

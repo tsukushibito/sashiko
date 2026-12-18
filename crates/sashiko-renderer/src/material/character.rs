@@ -1,8 +1,8 @@
 //! Character surfaces use a dedicated four-slot texture layout and 64-byte argument block.
 //! The first two flag words stay opaque and single-sided for the shadow pass.
 use super::{
-    GraphError, MaterialHandle, MaterialMode, MaterialTexture, MaterialTextures, Materials,
-    PbrMaterial,
+    GraphError, MaterialHandle, MaterialMode, MaterialTexture, Materials, PbrMaterial,
+    SpecialTextures,
 };
 
 /// Skin inputs in model metres. Normal RGB stores a tangent-space direction,
@@ -155,7 +155,7 @@ impl PbrMaterial {
     fn character_surface(
         factors: [f32; 12],
         kind: u32,
-        maps: MaterialTextures<Option<MaterialTexture>>,
+        maps: SpecialTextures<Option<MaterialTexture>>,
     ) -> Result<Self, GraphError> {
         let present = u32::from(maps.base_color.is_some())
             | u32::from(maps.normal.is_some()) << 1
@@ -206,7 +206,7 @@ impl SkinParams {
                 self.reflectance,
             ],
             1,
-            MaterialTextures {
+            SpecialTextures {
                 base_color: self.albedo,
                 normal: self.normal_curvature,
                 orm: self.diffusion_lut,
@@ -247,7 +247,7 @@ impl EyeParams {
                 self.limbus,
             ],
             2,
-            MaterialTextures {
+            SpecialTextures {
                 base_color: self.sclera,
                 normal: self.normal,
                 orm: self.contact,

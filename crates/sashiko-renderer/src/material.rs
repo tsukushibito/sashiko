@@ -10,7 +10,8 @@ mod streaming;
 mod terrain;
 mod uniform;
 mod variant;
-pub use bindings::{GraphMaterial, MaterialTextures};
+pub use bindings::GraphMaterial;
+pub(crate) use bindings::SpecialTextures;
 pub use character::{CharacterControls, EyeParams, SkinParams};
 pub(crate) use compiled::RasterMaterialKey;
 pub use compiled::graph_sampler;
@@ -125,14 +126,15 @@ impl MaterialTexture {
         }
         Ok(())
     }
-    fn check_replacement(&self, new: &Self) -> Result<(), GraphError> {
+    fn check_replacement(&self, new: &Self) -> Result<bool, GraphError> {
         let (TextureImage::Fixed(a), TextureImage::Fixed(b)) = (&self.image, &new.image) else {
             return Err(GraphError::invalid_input("expected ordinary mip chains"));
         };
         if a.desc().format != b.desc().format {
             return Err(GraphError::invalid_input("mip chain format changed"));
         }
-        new.validate()
+        new.validate()?;
+        Ok(a != b || self.mips != new.mips)
     }
 
     fn view(&self, graph: &mut Graph) -> Result<ImageView, GraphError> {
@@ -197,7 +199,7 @@ impl LeafCluster {
         PbrMaterial::special(
             bytes,
             MaterialMode::LeafCluster,
-            MaterialTextures {
+            SpecialTextures {
                 base_color: Some(self.color),
                 normal: Some(self.detail),
                 ..Default::default()
@@ -237,7 +239,7 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 struct SpecialSurface {
-    textures: MaterialTextures<Option<MaterialTexture>>,
+    textures: SpecialTextures<Option<MaterialTexture>>,
     arguments: compiled::Arguments,
 }
 
@@ -316,7 +318,7 @@ impl PbrMaterial {
     fn special(
         bytes: [u8; SPECIAL_ARGUMENT_BYTES],
         mode: MaterialMode,
-        textures: MaterialTextures<Option<MaterialTexture>>,
+        textures: SpecialTextures<Option<MaterialTexture>>,
     ) -> Result<Self, GraphError> {
         for texture in [
             &textures.base_color,
@@ -349,7 +351,7 @@ impl PbrMaterial {
         &self,
         graph: &mut Graph,
         name: &str,
-        defaults: Option<MaterialTextures>,
+        defaults: Option<&crate::pbr::DefaultViews>,
     ) -> Result<GraphMaterial, GraphError> {
         self.resolve_for_draw(graph, name, defaults, 0)
     }
@@ -358,7 +360,7 @@ impl PbrMaterial {
         &self,
         graph: &mut Graph,
         name: &str,
-        defaults: Option<MaterialTextures>,
+        defaults: Option<&crate::pbr::DefaultViews>,
         argument_capacity: usize,
     ) -> Result<GraphMaterial, GraphError> {
         let special = match &self.source {
@@ -373,14 +375,14 @@ impl PbrMaterial {
         let uniform = special.arguments.resolve(graph, name, self.mode, 0)?;
         let mut import =
             |image: &Option<MaterialTexture>| image.as_ref().map(|map| map.view(graph)).transpose();
-        let textures = MaterialTextures {
+        let textures = SpecialTextures {
             base_color: import(&special.textures.base_color)?,
             normal: import(&special.textures.normal)?,
             orm: import(&special.textures.orm)?,
             emissive: import(&special.textures.emissive)?,
         }
-        .resolve(defaults)
-        .ok_or_else(|| GraphError::invalid_input("missing material texture defaults"))?;
+        .resolve(defaults.and_then(crate::pbr::DefaultViews::special_textures))
+        .ok_or_else(|| GraphError::invalid_input("missing specialized texture defaults"))?;
         Ok(GraphMaterial::special(uniform, textures))
     }
 }

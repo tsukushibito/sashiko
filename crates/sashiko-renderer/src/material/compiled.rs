@@ -574,6 +574,59 @@ impl Materials {
         Ok(c)
     }
 
+    /// Replace every binding of a named, ordinary image in one operation.
+    /// UV transforms, samplers, authored parameters and the prepared layout
+    /// stay unchanged. Keep both images registered until prior frames retire.
+    /// Streaming atlas addresses are part of the argument block and must be
+    /// updated through the streaming API.
+    pub fn set_image(
+        &mut self,
+        handle: MaterialHandle,
+        name: &str,
+        replacement: MaterialTexture,
+    ) -> Result<(), GraphError> {
+        let c = self.graph_mut(handle)?;
+        let t = c.instance.template();
+        // One image may use different samplers or UV sets. Check all matches
+        // before publishing any. Bindings are ordered with coverage first.
+        let mut matched = false;
+        let mut changed = false;
+        let mut coverage = false;
+        for (index, (binding, (image, _))) in t.maps().iter().zip(&c.maps).enumerate() {
+            if binding.texture.image == name {
+                matched = true;
+                if image.check_replacement(&replacement)? {
+                    changed = true;
+                    coverage |= index < t.coverage().maps;
+                }
+            }
+        }
+        if !matched {
+            return Err(GraphError::invalid_input("unknown material image name"));
+        }
+        if changed {
+            for (binding, (image, _)) in t.maps().iter().zip(&mut c.maps) {
+                if binding.texture.image == name {
+                    *image = replacement.clone();
+                }
+            }
+        }
+        if coverage {
+            c.coverage_revision += 1;
+            self.detach_caster(handle);
+        }
+        Ok(())
+    }
+
+    // A compatible image view does not change mesh registration, argument
+    // layout or sampler state. Only a coverage edit can split a shared LOD pair.
+    fn detach_caster(&mut self, handle: MaterialHandle) {
+        self.revisions
+            .get_mut(&handle)
+            .expect("registered material")
+            .lod_caster = None;
+    }
+
     /// Update the initialized mip range of one ordinary graph texture. The
     /// caller retains the previous registration while earlier frames retire.
     pub fn rebind_mips(
@@ -587,9 +640,13 @@ impl Materials {
             .maps
             .get_mut(slot)
             .ok_or_else(|| GraphError::invalid_input("missing material map"))?;
-        old.check_replacement(&replacement)?;
-        *old = replacement;
-        self.bump_revision(handle);
+        if old.check_replacement(&replacement)? {
+            *old = replacement;
+            if slot < c.instance.template().coverage().maps {
+                c.coverage_revision += 1;
+                self.detach_caster(handle);
+            }
+        }
         Ok(())
     }
 

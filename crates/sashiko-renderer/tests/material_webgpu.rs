@@ -99,6 +99,22 @@ async fn render() -> PipelineResult<()> {
     let h = materials.create_graph(t.instantiate(), |_| {
         Ok(it.next().unwrap().snapshot().clone().into())
     })?;
+    // Prepare with an opaque placeholder. Only the image replacement below
+    // opens the masked hole checked against the reference color and depth.
+    let image_for = |name| {
+        let slot = t
+            .maps()
+            .iter()
+            .position(|m| m.texture.image == name)
+            .unwrap();
+        maps[slot].snapshot().clone().into()
+    };
+    assert!(
+        materials
+            .set_image(h, "unknown", image_for("wear"))
+            .is_err()
+    );
+    materials.set_image(h, "albedo", image_for("wear"))?;
     let mut object = RenderObject::new(mesh, h);
     object.transform = Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.35]])?;
     object.casts_shadow = true;
@@ -127,6 +143,9 @@ async fn render() -> PipelineResult<()> {
     )?;
     for wet in [0., 1.] {
         materials.set_parameter(h, Scope::Instance, "wet", &[wet])?;
+        if wet == 0. {
+            materials.set_image(h, "albedo", image_for("albedo"))?;
+        }
         let scene = SceneInput::new(&meshes, &materials, &objects)
             .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)
             .with_sun(pbr::Sun::from_lux([0., 0., -1.], [1.; 3], 3.)?);

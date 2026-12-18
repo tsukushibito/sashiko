@@ -4,25 +4,13 @@ use sashiko_material::{LodPlan, MaterialGraph, MaterialLods, MaterialTemplate};
 use sashiko_renderer::{
     PipelineResult,
     core::graph::ImageDesc,
-    material::{ArgumentLayout, MaterialProjection, MaterialTextures},
+    material::{ArgumentLayout, MaterialProjection},
     mesh::MeshData,
     pbr::PbrVertex,
 };
 use std::io;
 
 const MATERIAL: &[u8] = b"RMATL003";
-
-impl MaterialSlot {
-    /// Select the renderer texture or sampler for this distribution channel.
-    pub fn texture<T>(self, material: &MaterialTextures<T>) -> &T {
-        match self {
-            Self::BaseColor => &material.base_color,
-            Self::Normal => &material.normal,
-            Self::Orm => &material.orm,
-            Self::Emissive => &material.emissive,
-        }
-    }
-}
 
 impl MeshBlob {
     pub(crate) fn local_bounds(&self) -> PipelineResult<sashiko_renderer::pbr::Bounds> {

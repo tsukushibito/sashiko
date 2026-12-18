@@ -142,7 +142,21 @@ fn webgpu_plan_reports_the_material_and_whole_fragment_budget() -> Result<(), Bo
         .arg("--material")
         .arg(fixture.join("paint.material.json"))
         .output()?;
+    // The combined project cook must fail at the same boundary, before
+    // starting a toolchain or publishing a partial standard package.
+    let output = profile.with_extension("output");
+    let combined = tool()
+        .args(["cook", "--backend", "webgpu", "--profile"])
+        .arg(&profile)
+        .arg("--output")
+        .arg(&output)
+        .arg("--material")
+        .arg(fixture.join("paint.material.json"))
+        .output()?;
     fs::remove_file(profile)?;
+    assert!(!output.exists());
+    assert!(!combined.status.success());
+    assert_eq!(combined.stderr, result.stderr);
     assert!(!result.status.success());
     let message = String::from_utf8_lossy(&result.stderr);
     for part in [

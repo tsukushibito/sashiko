@@ -2,7 +2,7 @@
 //! fragment. Runtime assets can supply bytes, never the trust anchor.
 use super::*;
 use crate::material::{
-    ArgumentLayout, GraphMaterial, MaterialPass, MaterialProjection, MaterialTextures, PbrMaterial,
+    ArgumentLayout, GraphMaterial, MaterialPass, MaterialProjection, PbrMaterial,
 };
 use sashiko_material::{MaterialTemplate, ShaderKey};
 use sashiko_renderer_core::graph::Graph;
@@ -255,7 +255,7 @@ impl PbrShaderAssets {
         graph: &mut Graph,
         name: &str,
         material: &PbrMaterial,
-        defaults: Option<MaterialTextures>,
+        defaults: Option<&crate::pbr::DefaultViews>,
     ) -> Result<GraphMaterial, GraphError> {
         material.resolve_for_draw(graph, name, defaults, self.material_argument_capacity())
     }

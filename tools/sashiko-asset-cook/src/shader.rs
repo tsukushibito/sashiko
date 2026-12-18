@@ -121,22 +121,26 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let (operation, flags) = args.split_first().ok_or(USAGE)?;
     let operation = operation.to_str().ok_or(USAGE)?;
     let specialize = matches!(operation, "material" | "material-plan");
+    let with_inputs = specialize || operation == "cook";
     let mut materials = Vec::new();
     let mut scenes = Vec::new();
     let mut sdk = None;
     let mut naga = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
-    let mut compiler_flags = Vec::new();
     let (pairs, remainder) = flags.as_chunks::<2>();
     for pair in pairs {
         let value = Path::new(&pair[1]);
         match pair[0].to_str() {
             Some("--profile") => profiles.push(value),
-            Some("--material") if specialize => materials.push(value),
-            Some("--scene") if specialize => scenes.push(value),
-            Some("--sdk") if operation == "material" && sdk.is_none() => sdk = Some(value),
-            Some("--naga") if operation == "material" && naga.is_none() => naga = Some(value),
+            Some("--material") if with_inputs => materials.push(value),
+            Some("--scene") if with_inputs => scenes.push(value),
+            Some("--sdk") if matches!(operation, "material" | "cook") && sdk.is_none() => {
+                sdk = Some(value)
+            }
+            Some("--naga") if matches!(operation, "material" | "cook") && naga.is_none() => {
+                naga = Some(value)
+            }
             Some("--backend") if format.is_none() => {
                 format = Some(backend(pair[1].to_str().ok_or(USAGE)?)?)
             }
@@ -146,9 +150,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 output = Some(value)
             }
             Some("--source") if source.is_none() && operation == "package" => source = Some(value),
-            Some("--sdk" | "--naga") if operation == "cook" => {
-                compiler_flags.extend_from_slice(pair)
-            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -171,6 +172,20 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
         "package" => package::write(format, manifest, source.ok_or(USAGE)?, output.ok_or(USAGE)?)?,
         "cook" => {
             let output = output.ok_or(USAGE)?;
+            // Plan material layouts before starting any compiler. The browser
+            // budget error must identify the offending asset even without DXC.
+            let include_materials = !materials.is_empty()
+                || !scenes.is_empty()
+                || targets.iter().any(|t| !t.materials.is_empty());
+            let jobs = include_materials
+                .then(|| material::prepare(format, targets, &materials, &scenes))
+                .transpose()?;
+            let mut compiler_flags = Vec::new();
+            for (flag, path) in [("--sdk", sdk), ("--naga", naga)] {
+                if let Some(path) = path {
+                    compiler_flags.extend([std::ffi::OsStr::new(flag), path.as_os_str()]);
+                }
+            }
             let scratch = Scratch::new(&std::env::temp_dir())?;
             let plan = scratch.0.join("plan.json");
             fs::write(&plan, serde_json::to_vec(manifest)?)?;
@@ -193,6 +208,9 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 return Err(format!("{} exited with {status}", script.display()).into());
             }
             package::write(format, manifest, &scratch.0, output)?;
+            if let Some(jobs) = jobs {
+                jobs.cook(format, output, sdk, naga)?;
+            }
         }
         _ => return Err(USAGE.into()),
     }

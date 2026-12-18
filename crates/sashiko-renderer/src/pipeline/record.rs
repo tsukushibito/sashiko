@@ -650,7 +650,7 @@ impl StandardPipeline {
                                 graph,
                                 "material factors",
                                 p,
-                                defaults.material_textures(),
+                                Some(&defaults),
                             )?);
                     }
                     MaterialInstance::Custom(p) => {

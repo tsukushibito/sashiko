@@ -188,7 +188,7 @@ impl StandardPipeline {
     ) -> Result<Self, GraphError> {
         if !definitions.is_empty() && config.samples != SampleCount::X1 {
             return Err(GraphError::invalid_input(
-                "custom materials support Forward+ 1x indexed draws only",
+                "custom materials support single-sample indexed draws only",
             ));
         }
         let programs = match programs {

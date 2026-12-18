@@ -2,7 +2,7 @@ use std::{error::Error, num::NonZeroUsize, time::Duration};
 #[path = "bloom_assets.rs"]
 mod bloom_assets;
 #[path = "procedural.rs"]
-mod procedural;
+pub(super) mod procedural;
 
 use sashiko_renderer::{
     passes::bloom::Bloom,

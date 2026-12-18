@@ -1,5 +1,4 @@
-//! Terrain specializes the opaque PBR material at creation. It keeps the
-//! standard four sampled images and 64-byte inline material uniform.
+//! Terrain binds four atlases and a 64-byte argument block.
 use super::*;
 use sashiko_renderer_core::ImageFormat;
 
@@ -76,7 +75,7 @@ impl Materials {
         let material = PbrMaterial::special(
             bytes,
             MaterialMode::Terrain,
-            MaterialTextures {
+            SpecialTextures {
                 base_color: Some(albedo.into()),
                 normal: Some(normal_roughness.into()),
                 orm: Some(page.into()),
