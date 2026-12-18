@@ -122,6 +122,7 @@ impl Front {
     }
 
     /// A missing band (zero plane) gives uniform precipitation.
+    #[inline]
     pub fn weight(self, xz: Vec2) -> f32 {
         let [nx, nz, c, _] = self.0;
         let d = xz.x() * nx + xz.y() * nz + c;
@@ -129,7 +130,12 @@ impl Front {
     }
 
     pub fn coverage(self, base: f32, xz: Vec2) -> f32 {
-        (base + self.0[3] * self.weight(xz)).min(1.)
+        self.add_cover(base, self.weight(xz))
+    }
+
+    #[inline]
+    fn add_cover(self, base: f32, weight: f32) -> f32 {
+        (base + self.0[3] * weight).min(1.)
     }
 }
 
@@ -152,23 +158,31 @@ impl Region {
     }
 }
 
+#[inline]
 pub(crate) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
 
 impl Weather {
+    #[inline]
     pub(crate) fn local(mut self, p: Vec3, region: Option<Region>, front: Front) -> Self {
         let xz = Vec2::new(p.x(), p.z());
         if let Some(r) = region {
-            let w = smooth(1. - xz.distance_squared(r.center) / r.radius_m.powi(2));
-            self.temperature_c += r.temperature_delta_c * w;
-            self.humidity = (self.humidity + r.humidity_delta * w).clamp(0., 1.);
-            self.extinction_per_m = (self.extinction_per_m + r.extra_extinction_per_m * w).min(1.);
+            let d2 = xz.distance_squared(r.center);
+            let radius2 = r.radius_m.powi(2);
+            if d2 < radius2 {
+                let w = smooth(1. - d2 / radius2);
+                self.temperature_c += r.temperature_delta_c * w;
+                self.humidity = (self.humidity + r.humidity_delta * w).clamp(0., 1.);
+                self.extinction_per_m =
+                    (self.extinction_per_m + r.extra_extinction_per_m * w).min(1.);
+            }
         }
         self.temperature_c -= 0.0065 * p.y();
-        self.cloud_cover = front.coverage(self.cloud_cover, xz);
-        self.rain_mm_h *= front.weight(xz);
+        let weight = front.weight(xz);
+        self.cloud_cover = front.add_cover(self.cloud_cover, weight);
+        self.rain_mm_h *= weight;
         self
     }
 

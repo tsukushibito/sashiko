@@ -62,10 +62,43 @@ fn wind_envelope_contains_off_center_scaled_meshes_and_cards() {
             (Detail::Impostor, [0.5, 0.5, 0.5]),
         ] {
             History::default().single(&placement, camera, detail, |d| {
-                let bent = d.with_wind(gust.into()).transform.transform_point(point);
+                let bent = d
+                    .with_wind(|_| gust.into())
+                    .transform
+                    .transform_point(point);
                 assert!((Vec3::from(bent) - placement.center).length() <= radius);
             });
         }
+    }
+}
+
+#[test]
+fn only_query_the_wind_field_for_layers_that_can_move() {
+    let tree = Instance {
+        root: [2., 1., -4.],
+        scale: [1.; 3],
+        members: 1,
+        ..Default::default()
+    };
+    let prototype = Prototype {
+        center: [0., 5., 0.],
+        size: [4., 10.],
+        digest: Digest::of(b"wind"),
+    };
+    let placement = Placement::new(tree, prototype).unwrap();
+    for (distance, expected) in [(5., 1), (500., 0)] {
+        let eye = placement.center + Vec3::Z * distance;
+        let view = View::new(eye, -Vec3::Z, 1080, 1.);
+        let (mut draws, mut queries) = (0, 0);
+        History::default().single(&placement, view, Detail::Full, |draw| {
+            draws += 1;
+            let _ = draw.with_wind(|root| {
+                assert_eq!(root, tree.root);
+                queries += 1;
+                [0.1, 0.2].into()
+            });
+        });
+        assert_eq!((draws, queries), (1, expected));
     }
 }
 
@@ -167,7 +200,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
             |_| Visibility::Caster,
             |d| {
                 seen[d.level.index()] = true;
-                model.emit(d.with_wind([0.8, 0.].into()), &mut objects);
+                model.emit(d.with_wind(|_| [0.8, 0.].into()), &mut objects);
             },
         );
         let moving = objects.iter().filter_map(|o| o.motion).collect::<Vec<_>>();

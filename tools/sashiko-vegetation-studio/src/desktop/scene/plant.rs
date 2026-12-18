@@ -242,7 +242,7 @@ impl Plant {
             self.history
                 .single(self.placement.as_ref().unwrap(), view, level, |d| {
                     let d = if editor.wind && editor.mode == super::Mode::Tree {
-                        d.with_wind([(2.22 * seconds).sin(), 0.].into())
+                        d.with_wind(|_| [(2.22 * seconds).sin(), 0.].into())
                     } else {
                         d
                     };

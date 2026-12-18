@@ -285,7 +285,7 @@ impl Layer {
                         self.survey.levels[if t.members > 1 { 5 } else { draw.level.index() }] += 1;
                     }
                 }
-                model.emit(draw.with_wind(view.gust(t.root.into())), out);
+                model.emit(draw.with_wind(|root| view.gust(root.into())), out);
                 #[cfg(feature = "visual-qa")]
                 view.tag(
                     out,

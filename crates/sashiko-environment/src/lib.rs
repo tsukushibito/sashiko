@@ -138,6 +138,7 @@ impl Environment {
 
 impl Snapshot {
     /// Right-handed Y-up world positions, in metres. No camera or tile origin.
+    #[inline]
     pub fn sample(&self, position: Vec3) -> Sample {
         Sample {
             weather: self.background.local(position, self.region, self.front),

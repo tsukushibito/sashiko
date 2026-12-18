@@ -51,10 +51,12 @@ pub struct Draw {
 impl Draw {
     /// A normalised bend in world XZ. All parts, shadow proxies and both
     /// dither layers bend about the same root. Fade sub-pixel sway before
-    /// handing the silhouette to a stand. Invoke once per emitted layer.
+    /// handing the silhouette to a stand. Only query the root if this
+    /// layer has a nonzero sway envelope.
     #[must_use]
-    pub fn with_wind(mut self, gust: sashiko_math::Vec2) -> Self {
+    pub fn with_wind(mut self, sample: impl FnOnce([f32; 3]) -> sashiko_math::Vec2) -> Self {
         if self.wind > 0. {
+            let gust = sample(self.instance.root);
             let slope = (gust * (self.wind / gust.dot(gust).max(1.).sqrt())).to_array();
             let pivot = self.instance.root[1];
             if let (Ok(t), Ok(base)) = (

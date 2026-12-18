@@ -163,10 +163,14 @@ impl WindField {
             let correction = flow * (across - 1.) + axis * (flow.dot(axis) * (along - across));
             flow += correction * weight;
         }
-        let [sx, sy, sz, r2] = self.source;
-        let weight = smooth(1. - p.distance_squared(Vec3::new(sx, sy, sz)) * r2);
+        let wind = Vec3::new(flow.x(), noise * swirl * 0.18, flow.y());
+        let [sx, sy, sz, inverse_radius2] = self.source;
+        if inverse_radius2 == 0. {
+            return wind;
+        }
+        let weight = smooth(1. - p.distance_squared(Vec3::new(sx, sy, sz)) * inverse_radius2);
         let [jx, jy, jz, _] = self.jet;
-        Vec3::new(flow.x(), noise * swirl * 0.18, flow.y()) + Vec3::new(jx, jy, jz) * weight
+        wind + Vec3::new(jx, jy, jz) * weight
     }
 
     /// Bounded fraction of the authored horizontal bend envelope. A steady
