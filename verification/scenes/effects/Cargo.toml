@@ -1,0 +1,38 @@
+[package]
+name = "effects-scenes"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Procedural post-processing and VFX verification"
+
+[features]
+post-scene = ["vulkan", "dep:png", "dep:half"]
+vfx-scene = ["vulkan", "dep:sashiko-vfx", "sashiko-renderer/vfx", "dep:png", "dep:half"]
+vulkan = ["sashiko-renderer/vulkan"]
+d3d12 = ["sashiko-renderer/d3d12"]
+development-validation = ["sashiko-renderer/development-validation"]
+vulkan-diagnostics = ["sashiko-renderer/vulkan-diagnostics"]
+d3d12-diagnostics = ["sashiko-renderer/d3d12-diagnostics"]
+graph-diagnostics = ["sashiko-renderer/graph-diagnostics"]
+memory-profiling = ["sashiko-renderer/memory-profiling"]
+tracy = ["sashiko-renderer/tracy"]
+
+[[bin]]
+name = "post"
+path = "src/bin/post.rs"
+required-features = ["post-scene"]
+
+[[bin]]
+name = "vfx"
+path = "src/bin/vfx.rs"
+required-features = ["vfx-scene"]
+
+[dependencies]
+half = { version = "2.7.1", optional = true }
+png = { version = "0.18", optional = true }
+sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer", default-features = false }
+sashiko-vfx = { version = "0.1.0", path = "../../../crates/sashiko-vfx", optional = true }
+
+[lints]
+workspace = true

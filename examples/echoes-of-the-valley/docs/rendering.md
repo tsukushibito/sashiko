@@ -251,15 +251,7 @@ $route | ConvertTo-Json -Depth 8 -Compress | Set-Content "$run/vsm.json" -Encodi
 
 F7 は固定露出に戻して比較できます。準備済みの描画先は保持するため、負荷比較には起動引数を使います。`--fxaa` は時間的 AA を空間フィルターに切り替えます。速度が必要な場合は FXAA と物体ブラーも併用できます。ゲーム中にカメラが揺れて見づらくなるのを避け、`camera_blur` は全設定で 0 にしています。`sun_flare`、`grain`、`chromatic_pixels`、`vignette` も初期値は 0 です。たとえば夕景だけ少し周辺を暗くしたい場合は、使用中の設定に `"vignette": 0.16` を追加して起動します。画面上のメニュー、字幕や HUD は後から描くため影響を受けません。
 
-`renderer-scenes` の `post` は外部素材のいらない比較用チャートです。明るい点、移動する縞と平面を奇数寸法で入力し、`--sky` で太陽の遮蔽を外します。`--off` で未処理、Windows で `--d3d12` を付けると D3D12 です。PNG は確認用に輝度を圧縮します。実機テストは変換前の半精度画素を検査します。
-
-```powershell
-cargo run --release --locked -p renderer-scenes --no-default-features --features post-scene,d3d12 --bin post -- --sky --shot "$run/post.png"
-cargo xtask test --release -p renderer-scenes --no-default-features --features post-scene,d3d12,development-validation --bin post -- --ignored --test-threads=1
-cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
-```
-
-[ゲームへの組み込み](../../../docs/design/game-engine.md#camera-post)・[実機検証と処理時間](../../../docs/verification/renderer.md#camera-post)
+[ポスト処理を単独で試す](../../../docs/development/renderer-examples.md#effects-scenes)・[ゲームへの組み込み](../../../docs/design/game-engine.md#camera-post)・[実機検証と処理時間](../../../docs/verification/renderer.md#camera-post)
 
 <a id="forest-trial"></a>
 
@@ -313,16 +305,7 @@ cargo xtask test --release -p echoes-of-the-valley --features desktop,memory-pro
 
 色や粒子数を調整するには準備済みの `game/vfx.json` を編集して再起動します。再配布する値は[元の定義](../vfx.json)に保存してください。定義を変更した場合は `cargo sashiko --project examples/echoes-of-the-valley cook --output $run -- --offline --ui-only` で定義、アトラスとシェーダーを更新します。アトラスは[準備ツール](../pipeline/prepare.py)が手続き的に生成します。
 
-[検証シーン](../../../verification/scenes/renderer/src/bin/vfx.rs)は外部のゲーム素材なしで起動できます。以下は Windows での例です。出力先の `$run` は既存の作業用ディレクトリに合わせてください。
-
-```powershell
-cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene,d3d12,memory-profiling --bin vfx -- --particles 10000 --shot "$run/vfx.png"
-cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene,d3d12,memory-profiling --bin vfx -- --screen --d3d12 --shot "$run/ui.png"
-```
-
-既定は Vulkan です。正射影の壁への投影、移動するリボン、粒子群を描きます。`--screen` は 3D シーンを用意せず、画面座標の演出だけを描きます。発生数は 1～100,000 の範囲で変更できます。計測は先頭 120 フレームを除いた 240 フレームです。メモリ量を比較するときは画像保存用の読み戻し領域を省くため `--shot` を外してください。
-
-[ゲームに組み込む](../../../docs/design/game-engine.md#game-vfx)・[性能と検証範囲](../../../docs/verification/renderer.md#game-vfx)
+[VFXを単独で試す](../../../docs/development/renderer-examples.md#effects-scenes)・[ゲームに組み込む](../../../docs/design/game-engine.md#game-vfx)・[性能と検証範囲](../../../docs/verification/renderer.md#game-vfx)
 
 <a id="gui-hud-terminal"></a>
 

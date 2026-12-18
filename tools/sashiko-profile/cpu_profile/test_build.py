@@ -4,14 +4,29 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from build import (BuildError, RELEASE_DEFAULTS, check_artifact, check_configuration,
                    check_environment, parse_features, profile_settings, select_artifact,
-                   source_snapshot, instrumentation_dependencies, ROOT)
+                   build_target, source_snapshot, instrumentation_dependencies, ROOT)
 
 
 class BuildTests(unittest.TestCase):
+    def test_effects_are_offscreen_and_have_independent_features(self):
+        args = SimpleNamespace(package="effects-scenes", bin=None, features=None)
+        with self.assertRaises(BuildError):
+            build_target(args, "none")
+        for name in ("post", "vfx"):
+            args.bin = name
+            kind, binary, features = build_target(args, "none")
+            self.assertEqual((kind, binary), ("bin", name))
+            self.assertEqual(set(features), {"vulkan", "d3d12", name + "-scene"})
+        snapshot = source_snapshot("effects-scenes")
+        self.assertIn("verification/scenes/effects/src/bin/shared/capture.rs", snapshot)
+        self.assertIn("crates/sashiko-vfx/Cargo.toml", snapshot)
+        self.assertFalse(any(path.startswith("verification/scenes/renderer/") for path in snapshot))
+
     def test_renderer_bistro_embedded_inputs_are_bound_to_the_build_source(self):
         snapshot = source_snapshot("renderer-scenes")
         for name in ("verification/scenes/renderer/Cargo.toml",

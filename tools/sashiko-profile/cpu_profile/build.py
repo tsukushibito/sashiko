@@ -130,6 +130,9 @@ def source_snapshot(package="sashiko-renderer-core"):
     sources = ["crates/sashiko-renderer-core", "crates/sashiko-renderer"]
     if package in ("sashiko-renderer-core", "renderer-scenes"):
         sources.append("verification/fixtures/example-support")
+    if package == "effects-scenes":
+        sources.extend(["verification/scenes/effects/Cargo.toml", "verification/scenes/effects/src",
+                        "crates/sashiko-vfx"])
     if package == "renderer-scenes":
         # Bind compiled inputs without hashing the multi-gigabyte scene payloads.
         sources.extend([
@@ -253,6 +256,25 @@ def find_pdb(binary):
     raise BuildError("Matching PDB not found beside the executable or at its RSDS path: " + "; ".join(failures))
 
 
+def build_target(args, instrumentation):
+    if args.package == "effects-scenes":
+        if args.bin not in ("post", "vfx"):
+            raise BuildError("effects-scenes requires --bin post or --bin vfx")
+        features = parse_features(args.features if args.features is not None else "vulkan,d3d12",
+                                  instrumentation)
+        return "bin", args.bin, sorted(set(features) | {args.bin + "-scene"})
+
+    features = parse_features(args.features if args.features is not None else "vulkan,d3d12,presentation",
+                              instrumentation)
+    if args.bin is not None or (args.example is None and args.package == "renderer-scenes"):
+        kind, name = "bin", args.bin or "scene-viewer"
+    else:
+        kind, name = "example", args.example or "windowed"
+    if args.package == "renderer-scenes" and name == "scene-viewer":
+        features = sorted(set(features) | {"scene-viewer"})
+    return kind, name, features
+
+
 def build(args):
     if sys.platform != "win32":
         raise BuildError("This helper archives Windows MSVC PE/PDB artifacts")
@@ -262,20 +284,14 @@ def build(args):
     dirty = git("status", "--porcelain=v1", "--untracked-files=all")
     if dirty and not args.allow_dirty:
         raise BuildError("Source checkout is dirty; commit it or explicitly pass --allow-dirty")
+    instrumentation = getattr(args, "instrumentation", "none")
+    kind, name, features = build_target(args, instrumentation)
     output = args.output.resolve()
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise BuildError("Archive output must be a new or empty directory")
     output.mkdir(parents=True, exist_ok=True)
     sources = source_snapshot(args.package)
     commit = git("rev-parse", "HEAD")
-    instrumentation = getattr(args, "instrumentation", "none")
-    features = parse_features(args.features, instrumentation)
-    if args.bin is not None or (args.example is None and args.package == "renderer-scenes"):
-        kind, name = "bin", args.bin or "scene-viewer"
-    else:
-        kind, name = "example", args.example or "windowed"
-    if args.package == "renderer-scenes" and name == "scene-viewer":
-        features = sorted(set(features) | {"scene-viewer"})
     command = ["cargo", "build", "--locked", "-p", args.package, "--no-default-features",
                "--profile", args.profile, f"--{kind}", name,
                "--features", ",".join(features), "--message-format=json"]
@@ -331,12 +347,13 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("profiling", "release"), default="profiling")
-    parser.add_argument("--package", choices=("sashiko-renderer-core", "sashiko-renderer", "renderer-scenes"),
+    parser.add_argument("--package", choices=("sashiko-renderer-core", "sashiko-renderer", "renderer-scenes",
+                                              "effects-scenes"),
                         default="sashiko-renderer-core")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--example", help="Cargo example (defaults to windowed for sashiko-renderer-core)")
-    target.add_argument("--bin", help="Cargo binary (defaults to scene-viewer for renderer-scenes)")
-    parser.add_argument("--features", default="vulkan,d3d12,presentation")
+    target.add_argument("--bin", help="scene-viewer by default for renderer-scenes; post or vfx for effects-scenes")
+    parser.add_argument("--features", help="Defaults to vulkan,d3d12 plus presentation outside effects-scenes")
     parser.add_argument("--instrumentation", choices=("none", "tracy"), default="none",
                         help="Explicit opt-in; Tracy archives are never normal measurement artifacts")
     parser.add_argument("--output", required=True, type=Path)

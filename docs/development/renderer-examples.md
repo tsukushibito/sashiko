@@ -1,12 +1,29 @@
 # 描画 API のサンプルと専用ビルド
 
 物体の移動、カメラカット、LOD、影を画像や計測結果で追うときは[機能別の検証](../guides/examples.md#frame-scene)を使えます。
-ポスト処理とエフェクトには、[共通シェーダー](shaders.md#sample-cook)だけで動く個別の検証があります。[課題別の出力先](workflow.md#task-outputs)を設定し、対象を一つ選んで実行します。下の例は Vulkan 用です。Windows で D3D12 を使う場合は feature に `d3d12` を加え、`--` の後に `--d3d12` を追加します。
+
+<a id="effects-scenes"></a>
+
+## ポスト処理とエフェクトを単独で試す
+
+`effects-scenes` は入力を実行時に生成します。ゲームやビューアー用のアセットの取得・変換は不要です。[共通シェーダー](shaders.md#sample-cook)を事前に準備してください。[課題別の出力先](workflow.md#task-outputs)を設定し、対象を一つ選んで実行します。下の例は Vulkan 用です。Windows で D3D12 を使う場合は feature に `d3d12` を加え、`--` の後に `--d3d12` を追加します。
 
 ```powershell
-cargo run --locked --release -p renderer-scenes --no-default-features --features post-scene --bin post -- --shot "$taskRun/post.png"
-cargo run --locked --release -p renderer-scenes --no-default-features --features vfx-scene --bin vfx -- --shot "$taskRun/vfx.png"
+cargo run --locked --release -p effects-scenes --features post-scene --bin post -- --shot "$taskRun/post.png"
+cargo run --locked --release -p effects-scenes --features vfx-scene --bin vfx -- --shot "$taskRun/vfx.png"
 ```
+
+- `post` は奇数寸法のチャートに明るい点、移動する縞、平面を描きます。`--off` は未処理、`--sky` は太陽の遮蔽を外した状態です。PNG は確認用に輝度を圧縮します。実機テストは変換前の半精度画素を検査します。
+- `vfx` は正射影の壁、動くリボン、粒子を描きます。`--particles` は 1～100,000、`--screen` は画面座標の演出だけを選びます。先頭 120 フレームを除いた 240 フレームを計測します。メモリ量の比較では `memory-profiling` を追加し、画像の読み戻し領域を省くため `--shot` を外します。
+
+Windows で共通シェーダーを両 API 向けに用意した後、変更に応じて次の実機試験を選べます。
+
+```powershell
+cargo xtask test --release -p effects-scenes --features post-scene,d3d12,development-validation --bin post -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test camera_exposure -- --ignored --test-threads=1
+```
+
+[CPU 計測用のビルド](../../tools/sashiko-profile/cpu_profile/build.py)では `--package effects-scenes` と `--bin post` または `--bin vfx` を指定します。対応する feature が自動で有効になります。
 
 ## メッシュと材質からビューを描く
 

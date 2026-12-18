@@ -11,7 +11,7 @@
 | 確認したいこと | 入口 |
 |---|---|
 | 物体の移動、カメラカット、LOD、影 | [frame](scenes/frame/sashiko.toml) の `motion`、`cut`、`lod`、`shadow`。QA と計測で同じ経路を選べる。[準備と実行](../docs/guides/examples.md#frame-scene) |
-| ポスト処理、エフェクト | [post](scenes/renderer/src/bin/post.rs) と [vfx](scenes/renderer/src/bin/vfx.rs) は外部のシーン素材が不要 |
+| ポスト処理、エフェクト | [post](scenes/effects/src/bin/post.rs) と [vfx](scenes/effects/src/bin/vfx.rs) は共通シェーダーだけで動く。[Cargo で個別に起動](../docs/development/renderer-examples.md#effects-scenes) |
 | 骨格と動作、物理 | [Animation Lab](scenes/animation/README.md) と [Physics Lab](scenes/physics/README.md) は画面なしでも実行できる。[動作の固定入力](fixtures/characters/) |
 | 音源、ブラウザーでの並列処理 | [音声](../docs/guides/assets.md#audio-demo)、[Web のジョブ](../docs/development/testing.md#cpu-jobs) |
 | 実データを使う描画 | [標準ビューアー](scenes/renderer/docs/viewer.md) とシーン別の変換レシピ |

@@ -41,6 +41,7 @@ members = [
     "verification/hosts/scene-editor",
     "verification/scenes/animation",
     "verification/scenes/audio",
+    "verification/scenes/effects",
     "verification/scenes/frame",
     "verification/scenes/physics",
     "verification/scenes/renderer",
