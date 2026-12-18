@@ -67,7 +67,7 @@ def impact(path):
     if path.startswith("verification/scenes/effects/src/"):
         return {"rust", "effects"}
     if path.startswith("verification/scenes/frame/"):
-        # CPU recipe tests and native host lint. Shader staging is manual.
+        # CPU recipe tests. Native host lint embeds shaders in the manual job.
         return {"rust", "cpu", "asset"}
     if path.startswith(("xtask/shaders/", "crates/sashiko-renderer/shaders/",
                         "tools/crates/sashiko-lighting/shaders/")):
