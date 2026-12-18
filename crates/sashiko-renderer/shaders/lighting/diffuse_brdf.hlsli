@@ -1,7 +1,11 @@
 #ifndef SASHIKO_DIFFUSE_BRDF_HLSLI
 #define SASHIKO_DIFFUSE_BRDF_HLSLI
 
-#include "eon_balance.hlsli"
+// Two binary16 diffuse roughness endpoints per cell, shared with the CPU BRDF.
+static const uint EON_SIZE = 33u;
+static const uint EON_BALANCE[EON_SIZE * EON_SIZE] = {
+#include "eon_balance.lut"
+};
 
 float2 eon_endpoints(uint index) {
     uint packed = EON_BALANCE[index];

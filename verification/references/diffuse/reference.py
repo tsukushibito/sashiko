@@ -2,7 +2,6 @@
 
 from functools import lru_cache
 from pathlib import Path
-import re
 
 import numpy as np
 
@@ -36,15 +35,9 @@ def specular(g, f0, rough):
 
 @lru_cache(maxsize=1)
 def balance_table():
-    path = (
-        Path(__file__).resolve().parents[3]
-        / "crates/sashiko-renderer/shaders/lighting/eon_balance.hlsli"
-    )
-    words = np.array(
-        [int(s, 16) for s in re.findall(r"0x[0-9a-f]+", path.read_text())], "<u4"
-    )
-    size = int(np.sqrt(words.size))
-    return words.view("<f2").astype(float).reshape(size, size, 2)
+    path = Path(__file__).resolve().parents[3] / "crates/sashiko-material/tables/eon_balance.lut"
+    words = np.array([int(s, 16) for s in path.read_text(encoding="ascii").split(",")], "<u4")
+    return words.view("<f2").astype(float).reshape(33, 33, 2)
 
 
 def eon_factor(mu, specular_roughness, rough):

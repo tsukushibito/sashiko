@@ -5,7 +5,7 @@ import json
 import unittest
 
 from sample_assets import OWNERS, REVIEWS, owners_for
-from verify_pipeline_manifest import BAKE, COOK, STANDARD, verify_bake, verify_standard
+from verify_pipeline_manifest import BAKE, COOK, MATERIAL_TABLES, STANDARD, verify_bake, verify_standard
 
 
 class PipelineShaderManifestTest(unittest.TestCase):
@@ -26,9 +26,10 @@ class PipelineShaderManifestTest(unittest.TestCase):
     def test_review_follows_logical_name_across_source_and_asset_layouts(self):
         module = "output/sdr.frag"
         source = "post/output/sdr.frag.hlsl"
+        table = (MATERIAL_TABLES / "eon_balance.lut").as_posix()
         owner = STANDARD.parent / "standard-shaders"
         catalog = {"modules": {module: {"source": source, "group": "output"}},
-                   "groups": {"output": {"includes": []}}}
+                   "groups": {"output": {"includes": [table]}}}
         pin = self.save(COOK / "standard-programs.json", catalog)
         lock = self.write(COOK / "dxil-toolchain.json", b"{}")
         self.save(OWNERS, {module: owner.as_posix()})
@@ -38,14 +39,15 @@ class PipelineShaderManifestTest(unittest.TestCase):
         fixture = STANDARD.parent / "tests/fixtures/reflection" / (module + ".reflection.txt")
         record["reflection.txt"] = self.write(fixture, b"layout\n")
         record["spirv-reflection.json"] = self.write(fixture.with_name("sdr.frag.spirv-reflection.json"), b"{}")
-        inputs = {source: self.write(STANDARD / source, b"source\n")}
+        inputs = {source: self.write(STANDARD / source, b"source\n"),
+                  table: self.write(STANDARD / table, b"0x00000000\n")}
         self.save(REVIEWS / "standard-reviewed.json", {"toolchain_sha256": lock, "programs_sha256": pin,
                   "sources": inputs, "licenses": {}, "modules": {module: record}})
         ddgi = STANDARD / "ddgi/trace.spv"
         self.save(STANDARD.parent / "src/shader_assets/ddgi-reviewed.json", {"trace.spv": self.write(ddgi, data)})
         self.write(STANDARD / source, b"source\r\n")
         verify_standard(self.root)
-        for path in [ddgi, fixture, STANDARD / source, owner / "vulkan/output/sdr.frag.spv",
+        for path in [ddgi, fixture, STANDARD / source, STANDARD / table, owner / "vulkan/output/sdr.frag.spv",
                      COOK / "standard-programs.json", COOK / "dxil-toolchain.json"]:
             with self.subTest(path=path):
                 original = (self.root / path).read_bytes()

@@ -1,11 +1,9 @@
 //! Pi times the diffuse BRDF. Keep in sync with lighting/diffuse_brdf.hlsli.
-use super::{
-    eon::{BALANCE, SIZE},
-    optics::Sample,
-    *,
-};
+use super::{optics::Sample, *};
 
 fn eon_factor(mu: f32, spec: f32, rough: f32) -> f32 {
+    const SIZE: usize = 33;
+    static BALANCE: [u32; SIZE * SIZE] = include!(concat!(env!("OUT_DIR"), "/eon_balance.rs"));
     let [x, y] = [mu.sqrt(), spec].map(|x| x * (SIZE - 1) as f32);
     let [i, j] = [x, y].map(|v| (v as usize).min(SIZE - 2));
     let factor = |k: usize| {

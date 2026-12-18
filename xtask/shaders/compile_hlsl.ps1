@@ -120,11 +120,11 @@ try {
     $includes = [ordered]@{}
     $files = @(Get-ChildItem -LiteralPath $ShaderRoot -File)
     foreach ($file in ($files | Sort-Object Name)) {
-        if ($file.Extension -cnotin @('.hlsl', '.hlsli')) { continue }
+        if ($file.Extension -cnotin @('.hlsl', '.hlsli', '.lut')) { continue }
         $canonical = Join-Path $sourceDir $file.Name
         if ([IO.File]::Exists($canonical)) { throw "Duplicate shader source name: $($file.Name)" }
         Write-Text $canonical ([IO.File]::ReadAllText($file.FullName))
-        if ($file.Extension -ceq '.hlsli') { $includes[$file.Name] = Hash $canonical }
+        if ($file.Extension -cne '.hlsl') { $includes[$file.Name] = Hash $canonical }
     }
     foreach ($variant in $Variants) {
         $name = $variant.Name

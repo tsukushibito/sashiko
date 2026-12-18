@@ -2586,7 +2586,7 @@
         "material/character_eye.hlsli",
         "lighting/diffuse_brdf.hlsli",
         "geometry/direction_scale.hlsli",
-        "lighting/eon_balance.hlsli",
+        "../../sashiko-material/tables/eon_balance.lut",
         "lighting/lightmap.hlsli",
         "lighting/local_light_pbr.hlsli",
         "lighting/local_lights.hlsli",

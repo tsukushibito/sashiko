@@ -415,7 +415,9 @@ Bistro のビルド記録では、シーンと照明の入力識別子、時刻�
 
 EONでは不透明・非金属・吸収ゼロの白い試験面（線形ベースカラー1、F0=0.04）を基準にする。方向ごとにGGX単一散乱を半球積分し、1からその値を引いた量を白い拡散ローブの目標とする。多重散乱項の入射側と出射側を平均し、同じ係数を両方向に掛ける。係数は白いローブの方位平均と余弦重みで数値的に解く。着色面では同じ係数を使い、単一・多重散乱の色と吸収を保つ。この配分は単一散乱GGXと粗い基材を組み合わせるリアルタイム近似であり、実在する多層材質を一意に復元するものではない。
 
-`verification/references/diffuse/eon_balance.py` はGGX可視法線を積分し、√cosθと鏡面粗さの33×33格子に拡散粗さ0と1の係数を格納する。実行時はシェーダー定数4,356 Bを補間する。マテリアル・描画APIへの追加バインドは不要。係数生成と独立した直接光の半球積分は `verification/references/diffuse/furnace.py` で実行できる。[GGX可視法線のサンプリング](https://jcgt.org/published/0007/04/01/)・[数値と静止画](../verification/lighting.md#eon-energy)
+[共通の数表](../../crates/sashiko-material/tables/eon_balance.lut)は √cosθ と鏡面粗さの 33×33 格子に拡散粗さ 0 と 1 の係数を保持する。
+`python -B verification/references/diffuse/eon_balance.py` で GGX 可視法線の積分をやり直し、全セルの両端点と照合できる。
+実行時はシェーダー定数4,356 Bを補間する。マテリアル・描画APIへの追加バインドは不要。係数の検査とは独立した直接光の半球積分は `verification/references/diffuse/furnace.py` で実行できる。[GGX可視法線のサンプリング](https://jcgt.org/published/0007/04/01/)・[数値と静止画](../verification/lighting.md#eon-energy)
 
 `roughness` は0～1の拡散専用値で、省略すると各ピクセルでテクスチャと係数から求めた粗さを使う。鏡面反射は全方式で同じGGX。太陽・点・スポット・片面矩形光源に対応する。矩形のLambertは従来の解析積分、他の3方式は4×4小領域に分けた余弦重み付き立体角による積分を使う。環境の拡散照度・ライトマップは従来の照度×拡散色/πを使う。ベイク済み照度から入射方向ごとの拡散ローブは復元できない。
 

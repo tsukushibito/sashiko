@@ -89,8 +89,13 @@ door.set(Scope::Instance, "wet", &[0.8])?;
 [CPU 評価](../../crates/sashiko-material/src/reference.rs)はテンプレート単位で作業領域を一度確保する。
 UV の変換には GPU 引数と同じ計算済みの係数を使う。
 線形化済みのサンプルを返す関数を渡し、接線座標系で外向きの視線と光線を指定する。
-直接光には入射余弦を含む。Lambert、Burley 2012、Chan 2018、EON に対応し、
-[EON の補正表](../../verification/references/diffuse/eon_balance.py)は GPU 版と同時に生成する。
+直接光には入射余弦を含む。Lambert、Burley 2012、Chan 2018、EON に対応する。
+
+CPU と GPU は同じ [EON の補正表](../../crates/sashiko-material/tables/eon_balance.lut)を入力にする。
+各セルは拡散粗さ 0 と 1 の係数をそれぞれ下位・上位 16 ビットに格納する。
+Rust はビルド時に配列を `OUT_DIR` に生成し、HLSL はクック時に数表を直接読み込む。
+係数は [独立した積分](../../verification/references/diffuse/eon_balance.py)で照合できる。
+
 間接照明向けの色、法線、粗さと F0 は一つのローブへの近似で、層ごとの方向依存性は失われる。
 
 直接光の合成は太陽、点光源、矩形光源で同じ演算順を使う。

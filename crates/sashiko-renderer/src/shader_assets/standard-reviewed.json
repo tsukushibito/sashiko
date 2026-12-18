@@ -1,6 +1,7 @@
 {
   "toolchain_sha256": "3c0d78419038411242beef9e129e89630f2f91ca189794c24072e6f370106b6e",
   "sources": {
+    "../../sashiko-material/tables/eon_balance.lut": "5a9f1f4f11ed9fcc4255511b545b2153bcbda53ed4eaef82d02122093dc11422",
     "canvas/canvas.frag.hlsl": "c49d453de70f36285e6630d775de2d4f3b3c3176f3f75fd10501272c16fb330b",
     "canvas/canvas_fill.frag.hlsl": "f2192f41f180ed8ae641999f8fba6eba411ee2d55cd6912235fa20b1ffbe6e80",
     "canvas/ui.frag.hlsl": "5b840a0b7d8de6cbb24a2e22098d88c235f1099651f4b73aca6a63d8ab3ca089",
@@ -22,8 +23,7 @@
     "geometry/raster_abi.hlsli": "07a410bb64755bec32f6d1ba16e43f068f508d7b56962f1bed20cca305adfe3a",
     "geometry/raster_vertex.hlsli": "8309a287c60bfa7ffffd9563f3bb85a95042bf4ea07405c1fed298cfa3aa9893",
     "geometry/transforms.hlsli": "607317e0d3fd993f123b193edd74aadb902b91957770f486f28e14c5e47b7487",
-    "lighting/diffuse_brdf.hlsli": "951ff10c7e8147e8662f31966056c9636e7ef7b79d679dc2c9e48b434ff677b8",
-    "lighting/eon_balance.hlsli": "c6488bef8080899de3bd1cea763cfa8ff11c9205911008c9e80fd02a6c1bd4e5",
+    "lighting/diffuse_brdf.hlsli": "09020eebe607caf38cff228ed98631fb6ddc66e5003d9d4b8a04d8ff19519246",
     "lighting/lightmap.hlsli": "c65c4db65e43e8277e42060191ca70a002d28c519ddaf3ce72d325b0af7ef9fa",
     "lighting/local_light_pbr.hlsli": "cd263cc912c41ea416e819e0ed69bfe9e8f3ca6d58687c5aa29e430182a3c13e",
     "lighting/local_lights.hlsli": "c17766ec8dbe5341f562d3a7e20a6ddbf13d59076c3d045c7fc73108b0416594",
@@ -1997,5 +1997,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "8cc1b29a515b728ab647d79553b4c2d4d236578e741fb9671798d5b87f9db5fa"
+  "programs_sha256": "da2a2e5b0b32153fdf958f6a5e5e6426f9cbf3cc3f7501ad36b64fbc6477a3eb"
 }

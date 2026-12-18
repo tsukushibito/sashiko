@@ -24,6 +24,7 @@
     }
   ],
   "include_dirs": [
+    "../../../../crates/sashiko-material/tables",
     "../../../../crates/sashiko-renderer/shaders/geometry",
     "../../../../crates/sashiko-renderer/shaders/material",
     "../../../../crates/sashiko-renderer/shaders/lighting",

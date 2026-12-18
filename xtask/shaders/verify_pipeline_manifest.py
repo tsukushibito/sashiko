@@ -8,6 +8,7 @@ from build_material_programs import object_pairs
 from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
 
 STANDARD = Path("crates/sashiko-renderer/shaders")
+MATERIAL_TABLES = Path("../../sashiko-material/tables")
 BAKE = Path("crates/sashiko-lighting/shaders")
 TOOLS = Path("xtask/shaders")
 COOK = Path("tools/sashiko-asset-cook/shaders")
@@ -47,7 +48,9 @@ def verify_standard(root, *, sources_only=False):
     # The GLSL ray-query package is generated independently of standard HLSL/DXIL.
     ddgi = load(shader_root.parent / "src/shader_assets/ddgi-reviewed.json")
     inputs = reviewed["sources"] | reviewed["licenses"] | {"ddgi/" + name: digest for name, digest in ddgi.items()}
-    inventory(shader_root, set(inputs))
+    tables = {name for name in sources if name.startswith(MATERIAL_TABLES.as_posix() + "/")}
+    inventory(shader_root, set(inputs) - tables)
+    inventory(shader_root / MATERIAL_TABLES, {Path(p).relative_to(MATERIAL_TABLES).as_posix() for p in tables})
     for name, digest in inputs.items():
         check(shader_root / name, digest)
     if catalog["modules"].keys() != reviewed["modules"].keys() or owners.keys() != catalog["modules"].keys():

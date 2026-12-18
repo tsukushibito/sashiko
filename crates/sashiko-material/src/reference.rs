@@ -4,7 +4,6 @@ use glam::Vec3;
 use std::f32::consts::PI;
 
 mod diffuse;
-mod eon;
 mod optics;
 
 /// Directions are in a common tangent frame, pointing away from the interface.

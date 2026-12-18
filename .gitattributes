@@ -21,6 +21,7 @@
 /crates/sashiko-lighting/shaders/**/*.hlsli text eol=lf
 /crates/sashiko-lighting/shaders/**/*.json text eol=lf
 /crates/sashiko-lighting/shaders/**/*.reflection.txt text eol=lf
+/crates/sashiko-material/tables/*.lut text eol=lf
 /crates/sashiko-renderer/shaders/**/*.hlsl text eol=lf
 /crates/sashiko-renderer/shaders/**/*.hlsli text eol=lf
 /crates/sashiko-physics/shaders/*.hlsl text eol=lf

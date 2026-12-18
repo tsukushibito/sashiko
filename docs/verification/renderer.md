@@ -239,6 +239,18 @@ Chrome の WebGPU（NVIDIA Ampere、ハードウェア）では配布用 `gbuffe
 粗さ、AO は全画素で計算値との差が 0.002 未満。AO は 0.62549 だった。
 標準材質の検査であり、合成材質の実行対象は Vulkan と D3D12 に限る。
 
+### サンプルの事前クック
+
+生成物がない状態で [事前クック](../development/shaders.md#sample-cook)の
+`cargo xtask shaders cook --backend all` を実行した。Vulkan と D3D12 各 307 本、
+WGSL 199 本、反射情報 52 件を生成し、全 865 ファイルが Git の追跡対象外であることを確認した。
+生成物の取り込み・再パッケージと ABI の試験 14 件を実行し、組み込み分を含む WGSL 209 本を検査した。
+
+EON の補正表を共通化した後、`python -B verification/references/diffuse/eon_balance.py` で
+1,089 セルの各 2 係数を独立に求め、すべて binary16 で一致した。
+共通化前の `8ae6fac5` と比べて、組み込み分を含む標準 SPIR-V と DXIL 各 310 本および
+サンプル用 WGSL 199 本の SHA-256 に差はなかった。
+
 ### 読み込みと光輸送
 
 [拡張材質のテスト](../../tools/sashiko-asset-cook/tests/materials.rs)の `inputs` と同じ
