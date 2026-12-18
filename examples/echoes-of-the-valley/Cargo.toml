@@ -7,6 +7,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[package.metadata.sashiko]
+development-features = ["editor", "review-cli", "review-studio", "review", "qa", "visual-qa", "audio-review"]
+
 [features]
 # Workspace-wide instrumentation must not select the Windows game or audio output.
 frame-profiling = ["sashiko/frame-profiling"]

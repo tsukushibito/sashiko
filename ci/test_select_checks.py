@@ -136,7 +136,8 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(all(select(impact(path))[k] for k in outputs))
         for path in ("Cargo.lock", ".cargo/config.toml", ".github/workflows/ci.yml",
-                     "crates/sashiko-renderer-core/src/graph.rs", "tools/thing/build.rs", "new/file"):
+                     "crates/sashiko-renderer-core/src/graph.rs", "tools/thing/build.rs",
+                     "tools/crates/sashiko-authoring/src/lib.rs", "new/file"):
             self.assertEqual(impact(path), ALL)
 
     def test_physics_compute_inputs_cover_both_native_backends(self):

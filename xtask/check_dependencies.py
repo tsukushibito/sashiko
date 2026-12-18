@@ -37,6 +37,51 @@ def engine_sources(root, manifest):
                     yield f"{source}:{number}: external engine input {literal}"
 
 
+def production_features(package):
+    """Follow local Cargo feature aliases, including strong dependency forwarding."""
+    features = package.get("features", {})
+    settings = (package.get("metadata") or {}).get("sashiko", {})
+    development = set(settings.get("development-features", ()))
+    pending = list((features.keys() - development) | {"default"})
+    seen = set()
+    while pending:
+        feature = pending.pop()
+        if feature in seen:
+            continue
+        seen.add(feature)
+        for entry in features.get(feature, []):
+            if entry.startswith("dep:"):
+                yield entry[4:]
+            elif "/" in entry:
+                dependency, _, _ = entry.partition("/")
+                if not dependency.endswith("?"):
+                    yield dependency
+            else:
+                pending.append(entry)
+
+
+def local_dependencies(root, package, manifest):
+    engine = manifest.is_relative_to(root / "crates")
+    tool = manifest.is_relative_to(root / "tools")
+    game = manifest.is_relative_to(root / "examples")
+    if not (engine or tool or game):
+        return
+    enabled = set(production_features(package)) if game else set()
+    for dep in package["dependencies"]:
+        if not dep.get("path") or dep["kind"] == "dev":
+            continue
+        path = Path(dep["path"])
+        if any(path.is_relative_to(root / folder) for folder in ("crates", "compat")):
+            continue
+        if tool and path.is_relative_to(root / "tools/crates"):
+            continue
+        if game and path.is_relative_to(root / "tools"):
+            name = dep.get("rename") or dep["name"]
+            if dep["kind"] is None and dep.get("optional") and name not in enabled:
+                continue
+        yield f"{manifest}: forbidden {dep['kind'] or 'normal'} dependency on {dep['name']} at {path}"
+
+
 def violations(metadata):
     root = Path(metadata["workspace_root"])
     for package in metadata["packages"]:
@@ -44,12 +89,7 @@ def violations(metadata):
         dependencies = {dep["name"] for dep in package["dependencies"]}
         if manifest.is_relative_to(root / "crates"):
             yield from engine_sources(root, manifest)
-            for dep in package["dependencies"]:
-                if dep["kind"] == "dev" or not dep.get("path"):
-                    continue
-                path = Path(dep["path"])
-                if not any(path.is_relative_to(root / folder) for folder in ("crates", "compat")):
-                    yield f"{manifest}: engine depends on {dep['name']} at {path}"
+        yield from local_dependencies(root, package, manifest)
         if manifest.is_relative_to(root / "examples") or "sashiko" in dependencies:
             # Cargo reports the original name even for renamed dependencies.
             for backend in sorted(dependencies & BACKENDS):

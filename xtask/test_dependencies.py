@@ -41,3 +41,31 @@ class Boundaries(unittest.TestCase):
         self.package["manifest_path"] = str(self.root / "examples/app/Cargo.toml")
         self.package["dependencies"] = [{"name": "glam", "rename": "math"}]
         self.assertTrue(list(violations(self.metadata)))
+
+    def test_libraries_and_apps_cannot_depend_on_games_or_apps(self):
+        dep = {"name": "shared", "kind": None}
+        self.package["dependencies"] = [dep]
+        for owner in ("tools/crates/review", "tools/editor"):
+            self.package["manifest_path"] = str(self.root / owner / "Cargo.toml")
+            for path in ("crates/world", "tools/crates/common"):
+                dep["path"] = str(self.root / path)
+                self.assertFalse(list(violations(self.metadata)))
+            for path in ("examples/game", "tools/ui", "verification/hosts/a"):
+                dep["path"] = str(self.root / path)
+                self.assertTrue(list(violations(self.metadata)))
+
+    def test_production_features_must_not_enable_even_renamed_optional_tools(self):
+        dep = {"name": "review", "rename": "ui", "path": str(self.root / "tools/review"),
+               "kind": None, "optional": True}
+        self.package.update(
+            manifest_path=str(self.root / "examples/game/Cargo.toml"),
+            dependencies=[dep],
+            metadata={"sashiko": {"development-features": ["editor"]}},
+            features={"editor": ["dep:ui"], "desktop": ["ui?/gl"], "default": ["desktop"]})
+        self.assertFalse(list(violations(self.metadata)))
+        for feature in ("ui/gl", "dep:ui", "editor"):
+            self.package["features"]["desktop"] = [feature]
+            self.assertTrue(list(violations(self.metadata)))
+        self.package["features"]["desktop"] = []
+        dep.update(optional=False)
+        self.assertTrue(list(violations(self.metadata)))
