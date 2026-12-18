@@ -1,5 +1,4 @@
-//! Two-channel normals must reconstruct Z, including when a game uses the
-//! default PBR parameters. Explicit DirectX maps still flip Y.
+//! BC5 requires explicit XY decoding to reconstruct Z. DirectX maps also flip Y.
 use super::*;
 use sashiko_renderer::material::{MaterialTexture, NormalEncoding};
 
@@ -55,13 +54,19 @@ fn check(mut config: RuntimeConfig) -> PipelineResult<()> {
     let normal = choice.bind(MaterialSlot::Normal, Some(&stream), 0, |_| unreachable!())?;
     let (mut meshes, mesh, camera) = quad()?;
     let mut materials = Materials::default();
+    let xyz = ir::Material::dielectric().normal(ir::texture("normal"));
+    assert!(
+        materials
+            .create_pbr(xyz, &[("normal", normal.clone())])
+            .is_err()
+    );
     let mut owners = Vec::new();
     let mut objects = Vec::new();
     // References are conventional, uncompressed XY maps of opposing slopes.
     for (i, encoding) in [
         NormalEncoding::Xy,
         NormalEncoding::Xy,
-        NormalEncoding::Xyz,
+        NormalEncoding::Xy,
         NormalEncoding::XyDirectX,
     ]
     .into_iter()

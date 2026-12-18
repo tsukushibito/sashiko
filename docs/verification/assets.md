@@ -97,7 +97,7 @@ Bistro の計 738 枠を 41 枚に 18 枠ずつ割り振ると、終盤は両 AP
   常駐枠 3、上限 65,540 B、10 ページの転送と 8 回の追い出しを画像から確認した。
   Graph の空き不足後の再試行、読み込み失敗、旧版失効、親への代替、RVT の領域更新も確認した。
 - 同じ材質で仮想カラー、Mip 配信の法線、固定 ORM、仮想 UV2 を併用した。
-  Forward の RGBA8 sRGB・BC1 sRGB、Deferred の BC3 sRGB で、最粗、半分、全体、
+  Forward+ の RGBA8 sRGB・BC1 sRGB・BC3 sRGB で、最粗、半分、全体、
   別の照度マップへの追い出し、再読込の各段階で境界・四隅を含む 240² 全点を検査した。
   HDR 読み戻しに π を掛けた値と期待色の最大差は 0.000612 以下。
   UV2 の 900 要求点の達成率は順に 0、50、100、0、100%。
@@ -105,9 +105,9 @@ Bistro の計 738 枠を 41 枚に 18 枠ずつ割り振ると、終盤は両 AP
   で 481×241 の端数を含む UV を照合した。標準シェーダーの ABI、ダイジェスト、
   WGSL 204 モジュールも検査した。WebGPU・Metal の実機での VT 配信は未検証。
 - [BC5 仮想法線](../../verification/scenes/renderer/tests/virtual_textures/pbr/normals.rs) は
-  既定の材質に直接設定すると Z 成分が復元されず、基準が 0.9199 の画素が両 API で 0 になる
-  問題を再現した。材質生成時に BC5 の XY を選ぶ修正後、最粗と詳細の両段階で通常の非圧縮
-  XY 法線の照明結果と 240² 全点を照合した。既定と Y 反転の両方で HDR の赤成分の差は 0.003 未満。
+  XYZ 入力として渡すと材質生成時に拒否される。XY 復号を明示して、最粗と詳細の両段階で
+  非圧縮 XY 法線の照明結果と 240² 全点を照合した。`Xy` と Y 反転の `XyDirectX` の両方で
+  HDR の赤成分の差は 0.003 未満。
 - [残響の谷](../design/open-world-action.md#biome)では同じ地域の画像を二重転送せず、
   転送済みのページを版ごとに固定する。検証付きの両 API でカメラ復元と編集対象を確認。
   テスト用コピーで岩の固定と草原化、モミの密度変更を提案して前者だけを採用し、
@@ -121,8 +121,11 @@ Bistro の計 738 枠を 41 枚に 18 枠ずつ割り振ると、終盤は両 AP
   初回起動の所要時間や他のハードウェアの性能はこの比較から判断できない。
 
 開発用検証を有効にした Windows での実機テストは次のコマンドで再現できる。
+初回とシェーダー更新時は先頭の 2 行で[共通シェーダーと描画試験用の材質](../development/shaders.md#sample-cook)を準備する。
 
 ```powershell
+cargo xtask shaders cook
+cargo xtask shaders materials --project renderer
 cargo test --locked --release -p renderer-scenes --features scene-stream-metrics,d3d12,development-validation --test virtual_textures -- --ignored --test-threads=1
 cargo test --locked -p sashiko-renderer --features vulkan,d3d12,development-validation --test pbr_gpu vt_feedback -- --ignored --test-threads=1
 ```
