@@ -15,6 +15,8 @@ use std::{
 struct Start {
     #[serde(flatten)]
     progress: Progress,
+    #[serde(default)]
+    weather: crate::weather::Playback,
     layout: Layout,
     #[serde(default)]
     world_revision: Option<sashiko::asset::Digest>,
@@ -23,6 +25,7 @@ struct Start {
 impl Start {
     fn restore(&self, game: &mut Game, require_current: bool) -> io::Result<()> {
         self.layout.validate()?;
+        self.weather.validate()?;
         let world = game.world.layout();
         if self.world_revision != world.landscape.as_ref().map(|l| l.revision) {
             return Err(io::Error::new(
@@ -40,6 +43,7 @@ impl Start {
             }
             game.world.set_layout(layout).map_err(io::Error::other)?;
         }
+        game.weather = crate::weather::ValleyWeather::new(self.weather);
         Ok(())
     }
 }
@@ -74,6 +78,7 @@ impl Tour {
                 Replay::new(
                     Start {
                         progress: game.progress,
+                        weather: game.weather.playback(),
                         layout: game.world.layout().clone(),
                         world_revision: game.world.layout().landscape.as_ref().map(|l| l.revision),
                     },
@@ -83,6 +88,15 @@ impl Tour {
             ),
             (None, Some(file)) => {
                 let tape = Replay::<Start, Input>::read(BufReader::new(File::open(file)?), rate)?;
+                if let Some(plan) = crate::weather::Playback::parse(&args)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?
+                    && plan != tape.initial.weather
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "weather differs from replay",
+                    ));
+                }
                 if tape.initial.progress != Progress::default()
                     || tape.inputs.len() > 30000
                     || tape.inputs.iter().any(|i| {

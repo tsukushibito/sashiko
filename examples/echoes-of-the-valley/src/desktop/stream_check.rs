@@ -48,7 +48,7 @@ impl Session {
                 progress.checkpoint = 4;
             }
             progress.validate()?;
-            self.restart(progress)?;
+            self.restart(progress, self.app.game.weather.playback())?;
             self.menu.show(Page::Title);
         }
         let game = &mut self.app.game;

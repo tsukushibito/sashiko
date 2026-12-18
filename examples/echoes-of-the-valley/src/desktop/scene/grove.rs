@@ -70,12 +70,17 @@ impl Grove {
         }
         Ok(())
     }
-    pub(super) fn draw(&mut self, frame: &mut Frame<'_>, game: &Game, high: bool) -> Result<()> {
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        wind: sashiko::environment::WindField,
+        high: bool,
+    ) -> Result<()> {
         let _bytes = frame.set_world(
             &self.page,
             WorldView {
                 visibility: self.visibility,
-                wind_phase: game.clock as f32 * 0.037,
+                wind,
                 density: if high { 1. } else { 0.72 },
                 detail_pixels: if high { 9. } else { 13. },
             },

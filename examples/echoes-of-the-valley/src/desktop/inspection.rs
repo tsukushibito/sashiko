@@ -43,7 +43,7 @@ impl Host for &mut Session {
                 .change_post(cmd.reload_post, cmd.toggle_post, &mut self.renderer)?;
         }
         if self.menu.page == super::Page::Title {
-            self.view.title_effects();
+            self.view.title_effects(&self.app.game);
         }
         self.command(cmd, |game, input| {
             qa::tick(game, input)?;

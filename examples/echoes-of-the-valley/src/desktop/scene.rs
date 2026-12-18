@@ -1,4 +1,5 @@
 use super::geometry::*;
+use crate::weather::{CLEAR_SUN_LUX, direct_lux};
 use crate::{Game, valley::*};
 use sashiko::asset::{
     Digest,
@@ -38,7 +39,6 @@ use std::{
 
 // Clear daylight. Sun is illuminance normal to the beam. The first row
 // of the shipped sky-light.hdr16 stores upward diffuse irradiance.
-const SUN_LUX: f32 = 90_000.;
 const SKY_LUX: f32 = 13_326.;
 const SKY_UP: [f32; 3] = [0.178_064_35, 0.310_916_9, 0.751_068_1];
 const SKY_SCALE: f32 = SKY_LUX / (0.2126 * SKY_UP[0] + 0.7152 * SKY_UP[1] + 0.0722 * SKY_UP[2]);
@@ -430,16 +430,13 @@ pub struct View {
     cover: stream::Cover,
     placement_jobs: Option<stream::PlacementJobs>,
     palette: landscape::Palette,
-    air: [temporal::Atmosphere; 3],
-    clouds: Option<temporal::CloudLayer>,
-    opened: Instant,
-    #[cfg(feature = "visual-qa")]
-    pub(super) qa_elapsed: Option<Duration>,
+    pub(super) environment: sashiko::environment::Snapshot,
+    clouds: bool,
+    title_tick: u64,
     actors: Option<actors::Cast>,
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
-    title_sun: Sun,
     indirect: Option<indirect::Probes>,
     ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
     bounds: Bounds,
@@ -456,7 +453,7 @@ impl View {
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         folder: &Path,
-        layout: &Layout,
+        game: &Game,
         jobs: Option<super::render_jobs::RenderJobs>,
         #[cfg(feature = "review")] comparison: Option<&Layout>,
         #[cfg(feature = "review")] studio: Option<[u32; 2]>,
@@ -471,6 +468,7 @@ impl View {
         vfx: bool,
         world: Option<&str>,
     ) -> Result<(Self, WindowRenderer)> {
+        let layout = game.world.layout();
         let format = backend.shader_format();
         // A view prepares one set of image and ground mesh classes. A mixed
         // pair would need both the procedural and virtual terrain resources.
@@ -666,7 +664,7 @@ impl View {
         #[cfg(feature = "capture")]
         let vfx = vfx && !trial;
         let fx = if vfx {
-            let fx = effects::Effects::new(folder)?;
+            let fx = effects::Effects::new(folder, game)?;
             let mut programs = sashiko_renderer::vfx::VfxPrograms::import(
                 format,
                 |n| -> Result<_> { Ok(read(n)?) },
@@ -800,22 +798,15 @@ impl View {
             water,
             cover,
             palette,
-            opened: Instant::now(),
-            #[cfg(feature = "visual-qa")]
-            qa_elapsed: None,
-            clouds: (!clear_sky).then_some(temporal::CloudLayer::new([64., 110.], 0.52, 0.059)?),
-            air: [
-                temporal::Atmosphere::new(0.0005, 23., [0.92, 0.97, 1.])?,
-                temporal::Atmosphere::new(0.0043, 29., [1., 0.79, 0.48])?,
-                temporal::Atmosphere::new(0.0055, 22., [0.9, 0.97, 1.])?,
-            ],
+            environment: game.environment(),
+            clouds: !clear_sky,
+            title_tick: 0,
             actors,
             prepared,
             visible,
-            sun: Sun::from_lux([0.61, 0.65, -0.47], [1., 0.86, 0.65], SUN_LUX)?,
+            sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], CLEAR_SUN_LUX)?,
             indirect: None,
             ddgi_view: reconstruction.ddgi_view,
-            title_sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], SUN_LUX)?,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
         #[cfg(feature = "capture")]
@@ -867,22 +858,6 @@ impl View {
         self.cover.retry_transfer(g, &mut self.lib, renderer)
     }
 
-    fn title_elapsed(&self) -> Duration {
-        #[cfg(feature = "visual-qa")]
-        if let Some(elapsed) = self.qa_elapsed {
-            return elapsed;
-        }
-        self.opened.elapsed()
-    }
-
-    fn sunlight(&self, menu: &super::Menu) -> Sun {
-        if menu.page == super::Page::Title {
-            self.title_sun
-        } else {
-            self.sun
-        }
-    }
-
     pub fn sync(
         &mut self,
         g: &Game,
@@ -892,6 +867,21 @@ impl View {
     ) -> Result<()> {
         let focus = menu.focus(g);
         let high = menu.settings.high;
+        // Prepare once for visibility, geometry, lighting and all draw retries.
+        // The title is a separately lit portrait with its own preview clock.
+        if menu.page == super::Page::Title {
+            self.environment = g.weather.at(self.title_tick);
+            self.sun = Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], CLEAR_SUN_LUX)?;
+        } else {
+            self.environment = g.environment();
+            let d = self.environment.sun.direction;
+            let low = (1. - d.y() * 2.5).clamp(0., 1.);
+            self.sun = Sun::from_lux(
+                d.to_array(),
+                [1., 0.86 - 0.33 * low, 0.65 - 0.41 * low],
+                direct_lux(&self.environment),
+            )?;
+        }
         #[cfg(feature = "capture")]
         if let Some(ground) = self.trial {
             let snapshot = lod::LodSnapshot::new(
@@ -899,7 +889,8 @@ impl View {
                 focus,
                 camera,
                 high,
-                self.sunlight(menu),
+                self.sun,
+                self.environment.wind,
                 #[cfg(feature = "review")]
                 false,
             );
@@ -932,7 +923,8 @@ impl View {
             focus,
             camera,
             high,
-            self.sunlight(menu),
+            self.sun,
+            self.environment.wind,
             #[cfg(feature = "review")]
             self.review.is_some(),
         );
@@ -1108,7 +1100,7 @@ impl View {
         game: &Game,
         menu: &super::Menu,
     ) -> Result<()> {
-        let sun = self.sunlight(menu);
+        let sun = self.sun;
         #[cfg(feature = "frame-profiling")]
         if sashiko_renderer::core::profiling::trace::is_recording() {
             use sashiko::profiling::count;
@@ -1175,19 +1167,27 @@ impl View {
                     )
                 })
                 .unwrap_or((0., 0.));
-            let drift = 0.82 + 0.18 * (game.clock as f32 * 0.00083 + eye.z() * 0.023).sin();
-            frame.set_atmosphere(
-                self.air[0]
-                    .blend(self.air[1], dust * drift)
-                    .blend(self.air[2], mist * drift),
-            );
-            if let Some(layer) = self.clouds {
-                let t = if menu.page == super::Page::Title {
-                    self.title_elapsed().as_secs_f32()
-                } else {
-                    game.clock as f32 / 60.
-                };
-                frame.set_clouds(layer, [t * 1.3, t * 0.42])?;
+            let air = self.environment.sample(eye).weather;
+            let extinction = air.extinction_per_m;
+            let aerosol = temporal::Atmosphere::new(extinction, 23., [0.92, 0.97, 1.])?
+                .blend(
+                    temporal::Atmosphere::new(extinction + 0.0038, 29., [1., 0.79, 0.48])?,
+                    dust,
+                )
+                .blend(
+                    temporal::Atmosphere::new(extinction + 0.005, 22., [0.9, 0.97, 1.])?,
+                    mist,
+                );
+            frame.set_atmosphere(aerosol);
+            if self.clouds {
+                let w = self.environment.background;
+                let layer = temporal::CloudLayer::new(
+                    [w.cloud_base_m, w.cloud_base_m + w.cloud_depth_m],
+                    w.cloud_cover,
+                    0.059,
+                )?
+                .with_front(self.environment.front);
+                frame.set_clouds(layer, self.environment.cloud_offset_m.to_array())?;
             }
         }
         #[cfg(feature = "review")]
@@ -1195,7 +1195,7 @@ impl View {
         #[cfg(not(feature = "review"))]
         let show_grove = true;
         if show_grove && let Some(grove) = &mut self.grove {
-            grove.draw(frame, game, menu.settings.high)?;
+            grove.draw(frame, self.environment.wind, menu.settings.high)?;
         }
         let effects = if let Some(fx) = &mut self.fx {
             let g = frame.graph();

@@ -103,7 +103,7 @@ pub(super) struct LodSnapshot {
     camera: CameraView,
     eye: Vec3,
     forward: Vec3,
-    clock: u64,
+    wind: sashiko::environment::WindField,
     pub(super) focus: Vec3,
     pub(super) scale: f32,
     pub(super) focal: f32,
@@ -120,6 +120,7 @@ impl LodSnapshot {
         camera: CameraView,
         high: bool,
         sun: Sun,
+        wind: sashiko::environment::WindField,
         #[cfg(feature = "review")] review: bool,
     ) -> Self {
         let fov_y = match camera.camera.projection() {
@@ -133,7 +134,7 @@ impl LodSnapshot {
             camera,
             eye: game.view.eye,
             forward: game.view.forward,
-            clock: game.clock,
+            wind,
             focus,
             scale: if high { 1.45 } else { 1. },
             #[cfg(feature = "review")]
@@ -251,16 +252,17 @@ impl LodView<'_> {
         let depth = delta.dot(self.forward).max(delta.length() * 0.75);
         LodSelection::select(history, errors, self.focal, depth, self.tolerance)
     }
-    pub(super) fn gust(&self, pos: Vec3) -> f32 {
-        (0.037 * self.clock as f32 + pos.x() * 0.53 + pos.z() * 0.3).sin()
+    pub(super) fn gust(&self, pos: Vec3) -> sashiko::math::Vec2 {
+        self.wind.bend(pos)
     }
     fn sway(&self, pos: Vec3, transform: Transform, amplitude: f32) -> Transform {
         let axis = |a: Vec3| Vec3::from_array(transform.transform_point(a.to_array())) - pos;
         let y = axis(Vec3::Y);
+        let bend = self.gust(pos) * (y.length() * amplitude);
         basis(
             pos,
             axis(Vec3::X),
-            y + Vec3::X * y.length() * (self.gust(pos) * amplitude),
+            y + Vec3::new(bend.x(), 0., bend.y()),
             axis(Vec3::Z),
         )
     }

@@ -151,14 +151,14 @@ impl Root {
     fn stretch(self) -> f32 {
         self.scale * (1. + self.slope[0].hypot(self.slope[1]))
     }
-    fn transform(self, sway: f32) -> Transform {
+    fn transform(self, sway: sashiko::math::Vec2) -> Transform {
         let (s, c) = self.rotation;
         let [a, b] = self.slope;
         let axis = |x, z| Vec3::new(x, a * x + b * z, z) * self.scale;
         basis(
             self.pos,
             axis(c, s),
-            Vec3::new(sway, 1., 0.) * self.scale,
+            Vec3::new(sway.x(), 1., sway.y()) * self.scale,
             axis(-s, c),
         )
     }
@@ -201,10 +201,9 @@ impl Model {
         if !camera && proxy.is_none() {
             return;
         }
+        let wind = root.transform(view.gust(pos) * kind.sway());
         if camera {
-            let amplitude = kind.sway();
             let lod = view.herb_lod(pos, root.errors(), history);
-            let wind = root.transform(view.gust(pos) * amplitude);
             for layer in lod.layers(coverage) {
                 visible.push(lod::moving(
                     self.levels[layer.level],
@@ -237,7 +236,7 @@ impl Model {
             }
         }
         if let Some(shadow) = proxy {
-            visible.push(lod::caster(shadow, root.transform(0.)));
+            visible.push(lod::caster(shadow, wind));
         }
     }
 }

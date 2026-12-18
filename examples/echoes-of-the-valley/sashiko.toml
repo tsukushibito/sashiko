@@ -23,6 +23,7 @@ tape = "qa/tape.toml"
 occlusion = "qa/occlusion.toml"
 play = "qa/play.toml"
 step = "qa/step.toml"
+weather = "qa/weather.toml"
 
 [profile]
 memory = "memory-profiling"

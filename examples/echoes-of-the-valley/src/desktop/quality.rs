@@ -20,7 +20,6 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
     // A slow readback, pause or disk write must not age clouds or auto
     // exposure. Use the accepted tick even when presenting it takes retries.
     let dt = Duration::from_secs_f64(1. / 60.);
-    s.view.qa_elapsed = Some(Duration::from_secs_f64(f64::from(n - 1) / 60.));
     if let Some(pose) = q.camera() {
         s.app.game.view.eye = Vec3::from_array(pose.eye);
         s.app.game.view.forward = Vec3::from_array(pose.forward).normalize_or_zero();
@@ -120,6 +119,7 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
                 exposure: a.pre_exposure,
                 reused: a.reused,
                 state: json!({
+                    "environment":crate::weather::observation(game.weather.playback(),s.view.environment,game.player),
                     "occlusion": a.occlusion.map(|c| json!({
                         "early":c.early,"recovered":c.recovered,"hidden":c.hidden,
                     })),
@@ -274,6 +274,9 @@ impl Driver {
     pub(super) fn extent(&self) -> [u32; 2] {
         self.run.scenario.extent
     }
+    pub(super) fn weather(&self) -> Option<crate::weather::Playback> {
+        (self.run.scenario.route == "weather").then(crate::weather::Playback::day)
+    }
     pub(super) fn restarting(&self) -> bool {
         self.restart
     }
@@ -330,7 +333,7 @@ impl Driver {
             .map_err(|e| e.to_string())?;
         let end = run.scenario.end();
         let capabilities = sashiko_qa::HostCapabilities {
-            routes: &["play"],
+            routes: &["play", "weather"],
             input: true,
             camera: true,
             recapture: true,

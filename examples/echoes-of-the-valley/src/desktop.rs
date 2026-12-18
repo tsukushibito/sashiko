@@ -1,4 +1,5 @@
 use crate::audio;
+use crate::journey::Journey;
 use crate::tour::Tour;
 use crate::{Game, Progress};
 use crate::{
@@ -121,11 +122,11 @@ enum Profile {
         settings: SaveSlot,
     },
     #[cfg(all(feature = "qa", feature = "capture"))]
-    Memory(Progress),
+    Memory(Journey),
 }
 
 impl Profile {
-    fn progress(&mut self, new: Option<Progress>) -> Result<Progress> {
+    fn progress(&mut self, new: Option<Journey>) -> Result<Journey> {
         match self {
             Self::Disk { save, .. } => Ok(match new {
                 Some(value) => save.update(|p| *p = value)?,
@@ -166,6 +167,7 @@ struct Session {
     size: [u32; 2],
     grabbed: bool,
     profile_data: Profile,
+    initial_weather: Option<crate::weather::Playback>,
     #[cfg(all(feature = "qa", feature = "capture"))]
     media: Option<inspection::Stream>,
     sound: Option<audio::Music>,
@@ -215,12 +217,18 @@ fn hz() -> NonZeroU32 {
 }
 impl Session {
     fn start(&mut self, new: bool) -> Result<()> {
-        let progress = self.profile_data.progress(new.then(Progress::default))?;
-        self.restart(progress)
+        let saved = self.profile_data.progress(new.then(|| Journey {
+            progress: Progress::default(),
+            weather: self.initial_weather.unwrap_or_default(),
+        }))?;
+        self.restart(
+            saved.progress,
+            self.initial_weather.unwrap_or(saved.weather),
+        )
     }
 
-    fn restart(&mut self, progress: Progress) -> Result<()> {
-        let mut game = Game::with_streams(progress, self.app.game.world.streams().clone());
+    fn restart(&mut self, progress: Progress, weather: crate::weather::Playback) -> Result<()> {
+        let mut game = Game::with_weather(progress, self.app.game.world.streams().clone(), weather);
         game.world
             .set_layout(self.app.game.world.layout().clone())?;
         #[cfg(feature = "editor")]
@@ -306,7 +314,7 @@ impl Session {
         }
         self.view.tick_effects(g, before)?;
         if g.progress != before && self.pilot.is_none() {
-            self.profile_data.progress(Some(g.progress))?;
+            self.profile_data.progress(Some(Journey::checkpoint(g)))?;
         }
         if g.dead > 0 {
             m.show(Page::Defeat);
@@ -505,7 +513,7 @@ impl WindowGame<Controls> for Session {
                 };
             }
             if self.menu.page == Page::Title {
-                self.view.title_effects();
+                self.view.title_effects(&self.app.game);
             }
             self.command(cmd, |g, i| Ok(g.tick(i)))?;
         }
@@ -827,14 +835,7 @@ pub fn run() -> Result<()> {
         loop {
             let mut settings = resolution::Settings::parse(&args)?;
             settings.material_lod = driver.material_lod()?;
-            play(
-                root.clone(),
-                technique,
-                settings,
-                has,
-                arg,
-                Some(&mut driver),
-            )?;
+            play(root.clone(), technique, settings, &args, Some(&mut driver))?;
             if !driver.restarting() {
                 return driver.close();
             }
@@ -844,8 +845,7 @@ pub fn run() -> Result<()> {
         root,
         technique,
         resolution::Settings::parse(&args)?,
-        has,
-        arg,
+        &args,
         #[cfg(feature = "visual-qa")]
         None,
     )
@@ -861,10 +861,11 @@ fn play(
     root: PathBuf,
     technique: Technique,
     mut reconstruction: resolution::Settings,
-    has: impl Fn(&str) -> bool,
-    arg: impl Fn(&str) -> Option<std::ffi::OsString>,
+    args: &[std::ffi::OsString],
     #[cfg(feature = "visual-qa")] mut driver: Option<&mut quality::Driver>,
 ) -> Result<()> {
+    let has = |s: &str| args.iter().any(|a| a == s);
+    let arg = |s: &str| args.windows(2).find(|a| a[0] == s).map(|a| a[1].clone());
     let auto = has("--tour") || has("--replay") || has("--record");
     let forest_tour = reconstruction.forest_tour;
     let threads = arg("--render-threads");
@@ -988,7 +989,7 @@ fn play(
         }
         #[cfg(all(feature = "qa", feature = "capture"))]
         None => (
-            Profile::Memory(Progress::default()),
+            Profile::Memory(Journey::default()),
             Settings::default(),
             false,
         ),
@@ -1118,7 +1119,17 @@ fn play(
             .diagnostics
             .configure(delay, has("--stream-fail-once"));
     }
-    let mut game = Game::with_streams(Progress::default(), streams.clone());
+    let initial_weather = crate::weather::Playback::parse(args)?;
+    #[cfg(feature = "visual-qa")]
+    let initial_weather = match &driver {
+        Some(driver) => driver.weather(),
+        None => initial_weather,
+    };
+    let mut game = Game::with_weather(
+        Progress::default(),
+        streams.clone(),
+        initial_weather.unwrap_or_default(),
+    );
     crate::install_world(&mut game, &root)?;
     if custom {
         let saved: crate::valley::Layout =
@@ -1201,7 +1212,7 @@ fn play(
     };
     let (view, renderer) = scene::View::open(
         &root,
-        game.world.layout(),
+        &game,
         jobs,
         #[cfg(feature = "review")]
         None,
@@ -1276,6 +1287,7 @@ fn play(
         menu,
         frame_thread: Default::default(),
         profile_data,
+        initial_weather,
         #[cfg(all(feature = "qa", feature = "capture"))]
         media,
         sound,

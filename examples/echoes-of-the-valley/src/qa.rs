@@ -1,5 +1,5 @@
 //! Development-only inspection of the same menu, commands and 60 Hz game.
-use crate::{Game, Input, Progress};
+use crate::{Game, Input, journey::Journey};
 use crate::{
     controls::{self, Act, Command},
     menu::{Effect, Menu, Page, Settings},
@@ -266,7 +266,8 @@ impl<H: Host> World for Playback<H> {
 struct Headless {
     game: Game,
     menu: Menu,
-    saved: Progress,
+    saved: Journey,
+    initial_weather: Option<crate::weather::Playback>,
 }
 
 impl Host for Headless {
@@ -282,13 +283,20 @@ impl Host for Headless {
         match menu.route(&cmd) {
             Effect::Start(new) => {
                 if new {
-                    self.saved = Progress::default();
+                    self.saved = Journey {
+                        weather: self.initial_weather.unwrap_or_default(),
+                        ..Default::default()
+                    };
                 }
-                let mut game = Game::new(self.saved);
+                let mut game = Game::with_weather(
+                    self.saved.progress,
+                    crate::streaming::Streams::new(),
+                    self.initial_weather.unwrap_or(self.saved.weather),
+                );
                 game.world.set_layout(self.game.world.layout().clone())?;
                 self.game = game;
                 menu.has_save = true;
-                menu.show(if self.saved.won {
+                menu.show(if self.saved.progress.won {
                     Page::End
                 } else {
                     Page::Play
@@ -296,7 +304,9 @@ impl Host for Headless {
             }
             Effect::Play => {
                 tick(&mut self.game, cmd.input)?;
-                self.saved = self.game.progress;
+                if self.saved.progress != self.game.progress {
+                    self.saved = Journey::checkpoint(&self.game);
+                }
                 if self.game.dead > 0 {
                     menu.show(Page::Defeat);
                 }
@@ -311,20 +321,24 @@ impl Host for Headless {
     }
 }
 
-pub fn headless(mut game: Game) -> Result<(), Box<dyn Error>> {
+pub fn headless(
+    mut game: Game,
+    initial_weather: Option<crate::weather::Playback>,
+) -> Result<(), Box<dyn Error>> {
     for _ in 0..12 {
         tick(&mut game, Input::default())?;
     }
     game.frame_title();
-    let host = headless_host(game);
+    let host = headless_host(game, initial_weather);
     serve_stdio(Playback::new(host), Duration::from_secs_f64(1. / 60.))?;
     Ok(())
 }
 
-fn headless_host(game: Game) -> Headless {
+fn headless_host(game: Game, initial_weather: Option<crate::weather::Playback>) -> Headless {
     Headless {
         game,
-        saved: Progress::default(),
+        initial_weather,
+        saved: Journey::default(),
         menu: Menu {
             #[cfg(all(windows, feature = "editor"))]
             editor: None,
@@ -346,11 +360,11 @@ mod tests {
 
     #[test]
     fn starting_and_retrying_use_the_initial_world() {
-        let mut game = Game::new(Progress::default());
+        let mut game = Game::new(crate::Progress::default());
         let mut layout = Layout::default();
         layout.sculpt([50., 190.], 2., 1., Brush::Raise).unwrap();
         game.world.set_layout(layout.clone()).unwrap();
-        let mut host = headless_host(game);
+        let mut host = headless_host(game, None);
         for page in [Page::Title, Page::Defeat] {
             host.menu.show(page);
             host.apply(
@@ -363,6 +377,29 @@ mod tests {
             .unwrap();
             assert_eq!(host.menu.page, Page::Play);
             assert_eq!(host.game.world.layout(), &layout);
+        }
+    }
+
+    #[test]
+    fn inspection_honours_weather_on_new_game_and_retry() {
+        let plan = crate::weather::Playback::day().resume(4800);
+        for override_plan in [None, Some(plan)] {
+            let mut host = headless_host(Game::new(Default::default()), override_plan);
+            let select = || Command {
+                select: true,
+                ..Default::default()
+            };
+            host.apply(select(), false).unwrap();
+            let initial = override_plan.unwrap_or_default();
+            assert_eq!(host.game.weather.playback(), initial);
+            host.game.clock = 601;
+            host.saved = Journey::checkpoint(&host.game);
+            host.menu.show(Page::Defeat);
+            host.apply(select(), false).unwrap();
+            assert_eq!(
+                host.game.weather.playback(),
+                override_plan.unwrap_or(initial.resume(601))
+            );
         }
     }
 }

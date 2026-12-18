@@ -38,7 +38,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    let mut g = Game::new(Default::default());
+    let initial_weather = crate::weather::Playback::parse(&args)?;
+    let mut g = Game::with_weather(
+        Default::default(),
+        crate::streaming::Streams::new(),
+        initial_weather.unwrap_or_default(),
+    );
     let mut version = String::from("procedural");
 
     // A source checkout's CPU-only QA run needs no art. An explicit
@@ -60,9 +65,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(feature = "qa")]
     if has("--inspect-stdio") {
-        return qa::headless(g);
+        return qa::headless(g, initial_weather);
     }
     let mut pilot = tour::Tour::from_args(&mut g)?;
+    if crate::weather::diagnostics(&g, &args)? {
+        return Ok(());
+    }
     #[cfg(feature = "audio-review")]
     let mut bounce = if let Some(i) = args.iter().position(|a| a == "--bounce") {
         let output = args.get(i + 1).ok_or("expected --bounce FILE.wav")?;

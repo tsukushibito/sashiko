@@ -106,9 +106,24 @@ $cut.context.image
 
 4 枚目は `reasons` に `no_history` があり、`weight` は 0 になります。`context.image` は 3～5 枚目の重みを並べた PNG のパスです。重みは 0 が紺、0.5 が赤紫、1 が黄で、この例では中央の画像全体が紺になります。画面全体は `& $qa timeline $sample.run --from 4 --to 5` の `metrics.mean_history_weight` と `metrics.history_reasons` で調べます。[両 API の実測値](../verification/runtime.md#visual-qa)も参照してください。
 
+## 谷の天候を同じ視点で比べる
+
+[`weather`](../../examples/echoes-of-the-valley/qa/weather.toml) は谷の入口から雲と樹冠を見上げます。
+最初のフレームでプレイを開始し、その後 60 Hz で 7,200 回進めます。
+実行時間は読み戻しや検査の速さで変わります。ゲーム内では[120 秒の一日](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)です。
+
+```powershell
+& $qa run weather --output "$taskRun/day"
+& $qa timeline "$taskRun/day" --from 4800 --to 4802
+```
+
+既定の 640×360 で全フレームを検査し、1・1,201・2,401・3,601・4,801・6,001・7,201 枚目を保存します。
+`samples.ndjson` の `info.state.environment` に時計、太陽方向、直射照度の設定、雲の変位、
+主人公の位置の雲量・降水強度・風速などを記録します。カメラを動かしても観測地点は主人公です。
+
 ## 対象に合わせた一括検査
 
-`run --scenario FILE.toml` は指定した条件で検査します。谷の `route` は `play` です。既定は 1920×1080、準備 0 枚、観察 60 枚です。`--warmup` と `--frames` で上書きできます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。`run --tape FILE.json` で仮想入力のテープも使えます。谷の既定シナリオで `run --save 4,6 --frames 6 --only` と指定すると、[play.toml](../../examples/echoes-of-the-valley/qa/play.toml) の Enter 入力でプレイを開始します。
+`run --scenario FILE.toml` は指定した条件で検査します。谷では通常の `play` と、[朝から夕方までの録画](../../examples/echoes-of-the-valley/qa/weather.toml)用の `weather` を選べます。既定は 1920×1080、準備 0 枚、観察 60 枚です。`--warmup` と `--frames` で上書きできます。番号は準備を含む 1 始まりの絶対値で、区間は両端を含みます。`run --tape FILE.json` で仮想入力のテープも使えます。谷の既定シナリオで `run --save 4,6 --frames 6 --only` と指定すると、[play.toml](../../examples/echoes-of-the-valley/qa/play.toml) の Enter 入力でプレイを開始します。
 
 独自のシナリオは TOML で作成し、`run --scenario FILE.toml` と `open --scenario FILE.toml` の両方で使えます。`game` と `route` は必須です。`extent`、`warmup`、`frames`、`save`、`around`、`limit_mib`、`save_events`、`checks` と `actions` が指定できます。`list` で既定値を取得できます。TOML の `save = []` は明示区間なしを表します。入力は [仮想入力のコマンド](../development/inspector.md#input-inspector)を `kind = "input"` に入れ、同じ tick 内では記載順に送ります。`kind = "camera"` の `pose` はワールド座標の eye と forward、履歴を切る cut です。pose の省略でゲームのカメラに戻します。`kind = "track"` の `object` には配置 ID を指定できます。省略すると追跡を解除します。
 

@@ -129,18 +129,35 @@ mod tests {
     fn both_orders_and_checkpoint_recovery() {
         for east_first in [false, true] {
             let mut g = Game::new(Default::default());
+            if east_first {
+                g.weather = crate::weather::ValleyWeather::new(crate::weather::Playback::day());
+            }
+            let reference = crate::weather::ValleyWeather::new(g.weather.playback());
+            let start = g.player;
             let mut controller = Pilot {
                 east_first,
                 ..Default::default()
             };
             let mut restarted = false;
-            for _ in 0..24000 {
+            for tick in 0..24000 {
                 let i = controller.step(&g);
                 while !g.tick(i) {
+                    assert_eq!(g.environment(), reference.at(tick));
                     std::thread::yield_now();
                 }
+                // Probe the starting cell even while it is unloaded. The pilot
+                // takes two routes and the hero's clock restarts midway.
+                let expected = reference.at(tick + 1);
+                assert_eq!(g.environment().sample(start), expected.sample(start));
+                assert_eq!(g.environment().sample(g.player), expected.sample(g.player));
                 if g.progress.seals == 1 && !restarted {
-                    g = Game::new(g.progress);
+                    let saved = crate::journey::Journey::checkpoint(&g);
+                    g = Game::with_weather(
+                        saved.progress,
+                        crate::streaming::Streams::new(),
+                        saved.weather,
+                    );
+                    assert_eq!(g.environment(), expected);
                     restarted = true;
                 }
                 if g.progress.won {

@@ -505,6 +505,11 @@ impl Viewer {
             fs::create_dir(&request.output)?;
         }
         let mut game = Game::new(Progress::default());
+        if let Some(plan) =
+            crate::weather::Playback::parse(&std::env::args_os().collect::<Vec<_>>())?
+        {
+            game.weather = crate::weather::ValleyWeather::new(plan);
+        }
         game.world.set_layout(base.layout.clone())?;
         if count > 0 {
             native.set_resizable(false);
@@ -532,7 +537,7 @@ impl Viewer {
         }
         let (view, renderer) = scene::View::open(
             assets,
-            &base.layout,
+            &game,
             None,
             Some(&comparison.layout),
             config.scene_extent,

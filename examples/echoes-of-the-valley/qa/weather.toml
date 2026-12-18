@@ -1,0 +1,25 @@
+# One accepted 60 Hz update per frame after Enter. The fixed camera keeps
+# the moving front, the sky and the trees in shot for all seven keyframes.
+game = "valley"
+route = "weather"
+extent = [640, 360]
+frames = 7201
+save = [[1, 1], [1201, 1201], [2401, 2401], [3601, 3601], [4801, 4801], [6001, 6001], [7201, 7201]]
+around = 0
+save_events = false
+limit_mib = 768
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = true }
+
+[[actions]]
+kind = "input"
+tick = 1
+command = { op = "input.key", key = "Enter", down = false }
+
+[[actions]]
+kind = "camera"
+tick = 1
+pose = { eye = [0.0, 3.2, 191.0], forward = [0.0, 0.22, -1.0], cut = true }

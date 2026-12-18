@@ -7,6 +7,8 @@ pub use app::run;
 mod controls;
 #[cfg(all(windows, feature = "desktop"))]
 mod desktop;
+#[cfg(any(test, feature = "qa", all(windows, feature = "desktop")))]
+mod journey;
 #[cfg(any(feature = "qa", all(windows, feature = "desktop")))]
 mod menu;
 #[cfg(feature = "qa")]
@@ -14,6 +16,7 @@ mod qa;
 #[cfg(feature = "review-cli")]
 pub mod review;
 mod tour;
+pub mod weather;
 
 fn install_world(
     game: &mut crate::Game,
@@ -150,6 +153,7 @@ impl Interaction {
 }
 
 pub struct Game {
+    pub weather: weather::ValleyWeather,
     pub world: Valley,
     pub progress: Progress,
     pub player: Vec3,
@@ -209,11 +213,23 @@ fn frame_traveller(world: &PhysicsWorld, pivot: Vec3, mut view: OrbitView) -> Or
 }
 
 impl Game {
+    pub fn environment(&self) -> sashiko::environment::Snapshot {
+        self.weather.at(self.clock)
+    }
+
     pub fn new(progress: Progress) -> Self {
         Self::with_streams(progress, streaming::Streams::new())
     }
 
     pub fn with_streams(progress: Progress, streams: streaming::Streams) -> Self {
+        Self::with_weather(progress, streams, weather::Playback::default())
+    }
+
+    fn with_weather(
+        progress: Progress,
+        streams: streaming::Streams,
+        plan: weather::Playback,
+    ) -> Self {
         let player = at(progress.spawn()) + Vec3::Y * 0.15;
         let mut world = Valley::with_streams(streams);
         if progress.relic {
@@ -228,6 +244,7 @@ impl Game {
         };
         let pitch: f32 = 0.20;
         Self {
+            weather: weather::ValleyWeather::new(plan),
             world,
             progress,
             player,

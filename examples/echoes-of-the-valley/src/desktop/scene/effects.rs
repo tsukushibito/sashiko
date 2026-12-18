@@ -12,15 +12,17 @@ pub(super) struct Effects {
 fn xyz(p: Vec3) -> [f32; 3] {
     [p.x(), p.y(), p.z()]
 }
-fn motes(world: &mut VfxWorld, p: Vec3) -> Result<VfxHandle> {
-    let h = world.play("air", 0, xyz(p + Vec3::Y * 2.), 879)?;
+fn motes(world: &mut VfxWorld, game: &Game) -> Result<VfxHandle> {
+    let p = game.player + Vec3::Y * 2.;
+    let h = world.play("air", 0, xyz(p), 879)?;
+    world.set_wind(h, xyz(game.environment().wind.sample(p)));
     for _ in 0..195 {
         world.tick();
     }
     Ok(h)
 }
 impl Effects {
-    pub fn new(folder: &Path) -> Result<Self> {
+    pub fn new(folder: &Path, game: &Game) -> Result<Self> {
         let lib = Arc::new(VfxLibrary::from_json(&std::fs::read(
             folder.join("vfx.json"),
         )?)?);
@@ -33,7 +35,7 @@ impl Effects {
         }
         let hz = std::num::NonZeroU32::new(60).unwrap();
         let mut world = VfxWorld::new(lib.clone(), VfxCapacity::default(), hz);
-        let air = motes(&mut world, at(CAMP))?;
+        let air = motes(&mut world, game)?;
         Ok(Self {
             air,
             layer: VfxLayer::new(world)?,
@@ -56,14 +58,23 @@ impl View {
         if let Some(fx) = &mut self.fx {
             fx.hud.world.clear();
             fx.layer.world.clear();
-            fx.air = motes(&mut fx.layer.world, g.player)?;
+            fx.air = motes(&mut fx.layer.world, g)?;
             fx.roll = None;
         }
         Ok(())
     }
-    pub fn title_effects(&mut self) {
+    pub fn title_effects(&mut self, game: &Game) {
+        self.title_tick = self.title_tick.saturating_add(1);
         if let Some(fx) = &mut self.fx {
             fx.layer.world.tick();
+            fx.layer.world.set_wind(
+                fx.air,
+                xyz(game
+                    .weather
+                    .at(self.title_tick)
+                    .wind
+                    .sample(game.player + Vec3::Y * 2.)),
+            );
         }
     }
 
@@ -90,6 +101,9 @@ impl View {
             }
         }
         w.tick();
+        // Stamp the batches just emitted, leaving the preceding tick's
+        // launches untouched even if they still had age zero on screen.
+        w.set_wind(fx.air, xyz(g.environment().wind.sample(p + Vec3::Y * 2.)));
         fx.hud.world.tick();
         match g.sound {
             Sound::Step
