@@ -1,6 +1,22 @@
 # 画素から描画品質を調べる
 
-「残響の谷」で気になる画素を選び、配置 ID、LOD、太陽の影、TAA の履歴まで追います。人と AI エージェントは同じ Rust 製 CLI を使います。検査は全フレームに対して行い、下見は数値と小さな画像だけ、詳細な収録は指定した時刻と必要な前後に絞ります。色調、密度、演出の良し悪しは制作者が判断します。
+気になる画素を選び、物体の配置 ID、LOD、影、TAA の履歴などを追います。色調、密度、演出の良し悪しは制作者が判断します。
+
+保存済みの収録は、収録ディレクトリを `RUN` に指定して `cargo sashiko qa summary RUN` で読めます。ゲームの起動やプロジェクト指定は不要です。
+
+新しく収録する場合は、[プロジェクト一覧](projects.md)で `qa` に対応するゲームを確認します。
+`DIR` はプロジェクトのパス、`GAME` はそのゲーム用に準備した素材ディレクトリ、`OUT` は新しい出力先です。
+`NAME` には、`list --json` が返す `project.scenarios` から選んだシナリオ名を指定します。
+
+```sh
+cargo sashiko --project DIR qa list --json
+cargo sashiko --project DIR qa doctor NAME --assets GAME
+cargo sashiko --project DIR qa run NAME --assets GAME --output OUT
+```
+
+対話操作には `run` の代わりに [`open`](#interactive) を使います。`quick` はプロジェクトが短縮検査を提供している場合に使えます。
+
+以下の操作例では「残響の谷」を使います。下見では全フレームを検査して数値と小さな画像を保存し、詳細な収録は気になる時刻とその前後に絞ります。
 
 ## 準備
 

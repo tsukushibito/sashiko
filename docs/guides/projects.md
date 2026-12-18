@@ -6,14 +6,20 @@ Sashiko のソースを取得し、[Rust と必要な外部ツール](../develop
 
 ```sh
 cargo sashiko list
-cargo sashiko --project examples/echoes-of-the-valley doctor --json
-cargo sashiko --project examples/echoes-of-the-valley qa list --json
-cargo sashiko --project examples/echoes-of-the-valley profile list --json
+cargo sashiko qa --help
+cargo sashiko profile --help
 ```
+
+新しく収録するときは、`list` で対象の操作を提供するゲームを探し、`DIR` にそのプロジェクトのパスを指定します。手元の収録を読むときは `RUN` に収録ディレクトリを指定します。
+
+| 目的 | プロジェクトの設定を調べる | 保存済みの結果を読む |
+|---|---|---|
+| [画質検査](visual-qa.md) | `cargo sashiko --project DIR qa list --json` | `cargo sashiko qa summary RUN` |
+| [性能計測](profiling.md) | `cargo sashiko --project DIR profile list --json` | `cargo sashiko profile summary RUN` |
 
 - `list` はワークスペースのサンプルと、各プロジェクトが提供する操作を表示します。`--json` を付けると `commands` に各操作の説明、`projects` に各ゲームの `root`、`operations`、QA のシナリオ、計測プリセットが入ります。
 - `--project` はプロジェクトのディレクトリまたは設定ファイルのパスです。指定しなければ呼び出したディレクトリから上へ `sashiko.toml` を探します。指定したパスが誤っている場合はエラーになります。別リポジトリのゲームには、Sashiko 側から `--project` で場所を渡します。
-- `doctor` は設定、参照先、Cargo と Python の検出結果を返します。素材、シェーダー、GPU、計測環境は対応する `qa doctor`、`profile doctor`、実機の起動で確認します。Python の実行形式は `PYTHON` で指定できます。
+- `cargo sashiko --project DIR doctor --json` は設定、参照先、Cargo と Python の検出結果を返します。素材、シェーダー、GPU、計測環境は対応する `qa doctor`、`profile doctor`、実機の起動で確認します。Python の実行形式は `PYTHON` で指定できます。
 - `--json` の標準出力は 1 操作につき JSON 1 件です。ビルドや変換のログは標準エラーに出します。配列の結果は `items` に入ります。終了コードと `ok`、操作固有の `verdict` や `conditions_changed` を確認します。CLI の引数解析に失敗した場合も JSON でエラーを返します。Cargo 自体の起動失敗はこの契約の外です。
 - `--help` でコマンドの使い方を確認できます。`run`、`cook`、`package` と `inspect` の末尾の `--` より後はゲームやスクリプトに渡します。`qa` と `profile` は各制御ツールの引数を受け取ります。
 
@@ -61,7 +67,7 @@ cargo sashiko qa issues "$taskRun/scan" --limit 5 --json
 
 `REVIEW` は観察が必要な候補です。`FAIL` と `UNVERIFIED` は終了コード 2 です。判定・未観察の項目と比較条件を併せて確認します。[画素からの調査](visual-qa.md)と [PNG の許容差による合否判定](../development/testing.md#png-diff)を用途に応じて使います。`qa diff BEFORE.png AFTER.png OUT` は後者を実行します。
 
-[画質検査](visual-qa.md)の後は、[性能計測](profiling.md)と[配布](packaging.md)に進めます。
+同じ素材を[性能計測](profiling.md)や[配布](packaging.md)にも使えます。
 
 ## プロファイルを収録する
 
