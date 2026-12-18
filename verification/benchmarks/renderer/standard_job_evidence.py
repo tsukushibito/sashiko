@@ -1,4 +1,4 @@
-"""Compact matched StandardPipeline cohorts and apply the measured FPS/p95 adoption rule."""
+"""Summarize paired StandardPipeline measurements without choosing a winner."""
 
 import argparse
 import itertools
@@ -7,7 +7,7 @@ from pathlib import Path
 import statistics
 
 
-def compare(reference, candidate, long_run):
+def compare(reference, candidate):
     # The harness rotates stage order but preserves one independent process per repeat.
     def by_repeat(runs):
         result = {int(run["name"].rsplit("-r", 1)[1]): run for run in runs}
@@ -24,13 +24,11 @@ def compare(reference, candidate, long_run):
 
     fps, p95 = ratio("completed_fps"), ratio("interval_p95_ms")
     wins = sum(proposed[k]["completed_fps"] > control[k]["completed_fps"] for k in control)
-    eligible = long_run and len(control) >= 3
     return {
         "fps_change_percent": round(100 * (fps - 1), 2),
         "p95_change_percent": round(100 * (p95 - 1), 2),
         "paired_fps_wins": wins,
         "paired_processes": len(control),
-        "passes_adoption_rule": (fps >= 1.05 and p95 <= 1.02 and wins == len(control)) if eligible else None,
     }
 
 
@@ -39,8 +37,6 @@ def compact(source):
     runs = json.loads((source / "summary.json").read_text(encoding="utf-8"))
     options = plan["options"]
     stages = options["stages"]
-    long_run = options["frames"] >= 600 and options["warmup"] >= 120 and not any(
-        options.get(mode) for mode in ("profile", "strict", "capture", "memory"))
     groups = {}
     for key, conditions in runs["groups"].items():
         if set(conditions) != set(stages):
@@ -56,7 +52,7 @@ def compact(source):
             }
         comparisons = {}
         for a, b in itertools.combinations(stages, 2):
-            comparisons[f"{a}_to_{b}"] = compare(conditions[a]["runs"], conditions[b]["runs"], long_run)
+            comparisons[f"{a}_to_{b}"] = compare(conditions[a]["runs"], conditions[b]["runs"])
         groups[key] = {"stages": metrics, "comparisons": comparisons}
     expected = len(options["apis"]) * len(options["objects"]) * len(options["visible"]) * len(options["workloads"])
     if len(groups) != expected:
@@ -74,7 +70,7 @@ def main():
     summaries = {folder.name: compact(folder) for folder in args.cohorts}
     if len(summaries) != len(args.cohorts):
         parser.error("cohort directories must have distinct names")
-    result = {"schema": 1, "cohorts": summaries}
+    result = {"schema": 2, "cohorts": summaries}
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 

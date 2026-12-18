@@ -254,6 +254,14 @@ python verification/benchmarks/renderer/packed_visibility_benchmark.py --exe tar
 
 `--workloads textured blend shadow-static shadow-dynamic` で、テクスチャ付き複数材質、半透明混在、4カスケードの再利用・更新を選べる。`--capture` はGPU計測後に2フレームを再生し、SDR・HDR・深度と該当する影マップのハッシュを直列経路と突き合わせる。`development-validation` を有効にした別ビルドでは `--strict --capture`、`memory-profiling` ビルドでは `--memory` を使う。各ビルドの実行ファイルは別名で保持する。`scheduler-metrics` ビルドの `--profile` では、シーン・Graph・バックエンドの区間、GPUタイムスタンプ、合流時に実際に待機した時間を調べられる。時間が包含関係にある区間は加算しない。
 
+同じ条件でステージを比較するには、上の `standard_job_benchmark.py` の出力を[集計スクリプト](../../verification/benchmarks/renderer/standard_job_evidence.py)に渡す。
+
+```powershell
+python verification/benchmarks/renderer/standard_job_evidence.py --output "$taskRun/comparison.json" "$taskRun/standard-jobs"
+```
+
+各ステージの反復番号を対応付け、FPS とフレーム間隔 p95 の中央値の変化率、FPS が向上した回数と比較回数を出力する。JSON の schema 2 では `passes_adoption_rule` を廃止した。[並列記録の採用時の条件](../verification/runtime.md#standard-renderer-jobs)は当時の実験に限る。
+
 D3D12の影用ヒープを確認するときは、`standard_scene_scaling` を直接実行する。影を落とす物体は既定で10件に1件。
 `--all-casters` は `shadow-static` と `shadow-dynamic` で全件を対象にする。各条件を別ファイルに保存する。
 
