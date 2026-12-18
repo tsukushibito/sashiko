@@ -195,5 +195,5 @@ pub(crate) fn publish(assets: &Path, snapshot: &sashiko::asset::world::Snapshot)
     {
         return Ok(());
     }
-    sashiko_world_review::storage::atomic(&destination, &cook.bytes)
+    sashiko_world_review_core::storage::atomic(&destination, &cook.bytes)
 }

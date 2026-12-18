@@ -1,7 +1,7 @@
 //! Real Windows window, renderer and local files. All writes, including the
 //! final publication, use a fresh temporary project under the output folder.
 use super::*;
-use sashiko_world_review::{Decision, Image, Mode, Proposal, ReviewLayer, Scope, Tool};
+use sashiko_world_review_core::{Decision, Image, Mode, Proposal, ReviewLayer, Scope, Tool};
 use sashiko_world_review_tools::studio::{Action, Event, Key, Pointer, View};
 
 fn copy_tree(root: &Path, dst: &Path) -> Result<()> {
@@ -276,7 +276,7 @@ impl Driver {
         self.measure("split")?;
         assert_eq!(self.app.desk.view(), View::Split);
         let pair = external
-            .comparison("F001", sashiko_world_review::Scope::Candidate)?
+            .comparison("F001", sashiko_world_review_core::Scope::Candidate)?
             .ok_or("missing pair")?;
         assert_eq!(pair.before.rgba, original.image.rgba);
         assert_ne!(pair.before.rgba, pair.after.rgba);
@@ -413,7 +413,7 @@ fn run_review(exercise: fn(&mut Driver) -> Result<()>, froxel: Option<&str>) -> 
 impl Driver {
     fn terrain(&mut self) -> Result<()> {
         use crate::valley::world::authoring::{river, road, walk};
-        use sashiko_world_review::{Mark, Note};
+        use sashiko_world_review_core::{Mark, Note};
         self.act(Action::Capture)?;
         self.screen("original")?;
         self.act(Action::Overview)?;

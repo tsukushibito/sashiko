@@ -1,5 +1,5 @@
 use crate::valley::world;
-use sashiko_world_review::{Project, Viewpoint};
+use sashiko_world_review_core::{Project, Viewpoint};
 use sashiko_world_review_tools::cli;
 use std::path::PathBuf;
 
@@ -49,7 +49,7 @@ impl cli::Display for Valley {
         &self,
         assets: &std::path::Path,
         backend: &str,
-        request: sashiko_world_review::RenderRequest,
+        request: sashiko_world_review_core::RenderRequest,
     ) -> std::io::Result<()> {
         crate::desktop::review::run(
             assets,

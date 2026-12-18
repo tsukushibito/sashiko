@@ -1267,7 +1267,7 @@ impl View {
         depth: &[u8],
     ) -> Result<(
         sashiko::authoring::review::Selection,
-        Vec<sashiko_world_review::landscape::Instance>,
+        Vec<sashiko_world_review_core::landscape::Instance>,
     )> {
         let mut map = sashiko::authoring::review::Selection::new(camera, depth)?;
         let mut instances = vec![];
@@ -1307,7 +1307,9 @@ impl View {
                         (false, item.id),
                         u16::try_from(layout.items().len() + instances.len())?,
                     );
-                    instances.push(sashiko_world_review::landscape::Instance::new(item, rule));
+                    instances.push(sashiko_world_review_core::landscape::Instance::new(
+                        item, rule,
+                    ));
                 }
             }
             // Project exactly the drawn instances, including sway and both

@@ -7,7 +7,7 @@ use crate::{
 };
 use sashiko::asset::world::{Layers, WorldSource};
 use sashiko::math::Vec3;
-use sashiko_world_review::{Operation, storage::Stage};
+use sashiko_world_review_core::{Operation, storage::Stage};
 use std::{
     io,
     time::{Duration, Instant},
@@ -287,7 +287,7 @@ fn recook_routes_then_walk_and_restore_the_original_world() -> io::Result<()> {
 #[test]
 fn flow_edits_and_deletion_use_stable_ids_and_the_selected_generation() -> io::Result<()> {
     use sashiko::asset::world::route::Section;
-    use sashiko_world_review::{
+    use sashiko_world_review_core::{
         Decision, Mark, Mode, Note, Proposal, Review, Scope, Tool,
         survey::{ProfileQuery, SurveyQuery},
     };
@@ -304,7 +304,7 @@ fn flow_edits_and_deletion_use_stable_ids_and_the_selected_generation() -> io::R
     let dir = p.root.join("overview");
     let mut view = p.viewpoint;
     view.overhead = true;
-    view.layer = sashiko_world_review::ReviewLayer::Routes;
+    view.layer = sashiko_world_review_core::ReviewLayer::Routes;
     r.overview(view, "vulkan", None, &dir)?;
     let frame = r.capture(r.data.revision, &[dir.join("0000")])?;
     let note = Note {

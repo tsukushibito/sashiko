@@ -75,7 +75,10 @@ impl Landscape {
     }
 
     #[cfg(feature = "review")]
-    pub fn visualize(&mut self, colors: sashiko_world_review::landscape::Colors) -> io::Result<()> {
+    pub fn visualize(
+        &mut self,
+        colors: sashiko_world_review_core::landscape::Colors,
+    ) -> io::Result<()> {
         let overlay = RuntimeLayer::new([0.; 2], [5.; 2], move |[u, v], p| {
             let rgb = colors
                 .color([u * 100. - 250., v * 100. - 250.])

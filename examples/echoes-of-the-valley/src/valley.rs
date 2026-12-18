@@ -698,7 +698,7 @@ mod tests {
     fn profile_collision_loads() {
         use sashiko_renderer::core::measurement::Snapshot;
         #[cfg(feature = "review-cli")]
-        let stage = sashiko_world_review::storage::Stage::new(&std::env::temp_dir()).unwrap();
+        let stage = sashiko_world_review_core::storage::Stage::new(&std::env::temp_dir()).unwrap();
         #[cfg(feature = "review-cli")]
         let layout = Arc::new(world::authoring::dense_forest(stage.path()).unwrap());
         #[cfg(not(feature = "review-cli"))]

@@ -1,7 +1,7 @@
 //! Exercise the actual Valley adapter. Only the GPU capture is a fixture.
 #![cfg(feature = "review-cli")]
 use echoes_of_the_valley::review::project;
-use sashiko_world_review::{
+use sashiko_world_review_core::{
     Decision, Image, Mark, Metadata, Mode, Note, Proposal, Review, Subject, Tool,
     storage::{self, Stage},
 };
@@ -108,7 +108,7 @@ fn propose(r: &mut Review, op: &str) -> String {
 fn accept(key: &str) -> (String, Decision, String) {
     (key.into(), Decision::Accepted, String::new())
 }
-fn preview(r: &mut Review) -> (u64, sashiko_world_review::Digest) {
+fn preview(r: &mut Review) -> (u64, sashiko_world_review_core::Digest) {
     let key = propose(r, HILL);
     r.decide(r.data.revision, &[accept(&key)]).unwrap();
     r.preview(r.data.revision).unwrap();
@@ -181,7 +181,7 @@ fn directed_strokes_keep_order_without_bridging_erased_pixels_or_sky() {
 
 #[test]
 fn survey_and_profile_measure_the_chosen_cook_without_changing_the_review() {
-    use sashiko_world_review::survey::{ProfileQuery, SurveyQuery};
+    use sashiko_world_review_core::survey::{ProfileQuery, SurveyQuery};
     let (_tmp, mut r) = fixture();
     let id = propose(
         &mut r,
@@ -673,11 +673,11 @@ mod studio {
         act(&mut d, Action::Layers);
         act(
             &mut d,
-            Action::Layer(sashiko_world_review::ReviewLayer::Environment(0)),
+            Action::Layer(sashiko_world_review_core::ReviewLayer::Environment(0)),
         );
         assert_eq!(
             d.scene().pose.layer,
-            sashiko_world_review::ReviewLayer::Environment(0)
+            sashiko_world_review_core::ReviewLayer::Environment(0)
         );
         act(&mut d, Action::Overview);
         assert_eq!(d.review().data.frames.len(), 2);

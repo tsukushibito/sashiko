@@ -1,5 +1,5 @@
 //! Command-line and native front ends for the project-supplied review host.
-use sashiko_world_review::*;
+use sashiko_world_review_core::*;
 
 pub mod cli;
 #[cfg(all(feature = "desktop", windows))]

@@ -12,7 +12,7 @@ use sashiko::{
     window::{KeyCode, WindowControls},
 };
 use sashiko_renderer::{CapturePlane, view::CameraView};
-use sashiko_world_review::RenderRequest as Request;
+use sashiko_world_review_core::RenderRequest as Request;
 use serde_json::json;
 use std::{fs, io::BufWriter};
 
@@ -469,7 +469,7 @@ impl Viewer {
             .transpose()?;
         let pose = request.viewpoint;
         check(pose)?;
-        if !pose.overhead && pose.layer != sashiko_world_review::ReviewLayer::Surface {
+        if !pose.overhead && pose.layer != sashiko_world_review_core::ReviewLayer::Surface {
             let reference = base.layers.biomes.clone().ok_or("missing biome map")?;
             for version in std::iter::once(&mut base).chain(candidate.iter_mut()) {
                 let landscape = Arc::make_mut(
@@ -479,7 +479,7 @@ impl Viewer {
                         .as_mut()
                         .ok_or("missing landscape")?,
                 );
-                landscape.visualize(sashiko_world_review::landscape::Colors::new(
+                landscape.visualize(sashiko_world_review_core::landscape::Colors::new(
                     &landscape.map,
                     &reference,
                     pose.layer,

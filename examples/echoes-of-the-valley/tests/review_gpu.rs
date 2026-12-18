@@ -1,7 +1,7 @@
 //! Captured color and picking must be reproducible after a streaming excursion,
 //! including on either side of a region boundary. No production world is mutated.
 #![cfg(all(windows, feature = "review"))]
-use sashiko_world_review::{
+use sashiko_world_review_core::{
     Frame, Mark, Mode, Note, RenderRequest, Shot, Subject, Tool, Viewpoint, storage,
 };
 use std::{error::Error, fs, path::PathBuf, process::Command};

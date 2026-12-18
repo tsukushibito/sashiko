@@ -62,7 +62,7 @@ pub fn prepare(folder: &std::path::Path) -> std::io::Result<()> {
         side: 2000.,
     }
     .cook(revision(), &prototypes, &trees, None)?;
-    sashiko_world_review::storage::atomic(&folder.join(ARCHIVE), &cook.bytes)?;
+    sashiko_world_review_core::storage::atomic(&folder.join(ARCHIVE), &cook.bytes)?;
     eprintln!(
         "{} trees, {} pages, {} bytes",
         trees.len(),

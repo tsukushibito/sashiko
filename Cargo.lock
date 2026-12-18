@@ -688,7 +688,7 @@ dependencies = [
  "sashiko-qa",
  "sashiko-renderer",
  "sashiko-vegetation",
- "sashiko-world-review",
+ "sashiko-world-review-core",
  "sashiko-world-review-tools",
  "serde",
  "serde_json",
@@ -2684,7 +2684,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sashiko-world-review"
+name = "sashiko-world-review-core"
 version = "0.1.0"
 dependencies = [
  "png",
@@ -2703,7 +2703,7 @@ dependencies = [
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",
- "sashiko-world-review",
+ "sashiko-world-review-core",
  "serde",
  "serde_json",
  "winit",

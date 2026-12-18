@@ -7,7 +7,7 @@ use sashiko::{
     },
     authoring::world::apply,
 };
-use sashiko_world_review::{
+use sashiko_world_review_core::{
     Decision, Mark, Mode, Note, Project, Proposal, Review, ReviewLayer, Scope, Subject, Tool,
     Viewpoint, storage::Stage,
 };
