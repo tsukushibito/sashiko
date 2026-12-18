@@ -94,14 +94,7 @@ impl Programs {
             return Ok(GeometryPrograms::Standard);
         };
         // The viewer uses sunlight and baked lighting, with no runtime local lights.
-        if technique != Technique::Deferred {
-            return Ok(GeometryPrograms::metadata(technique, false));
-        }
-        let alternate = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
-            .map(|root| SceneShaders::open(Path::new(&root), self.format))
-            .transpose()?;
-        let library = alternate.as_ref().unwrap_or(&self.shaders);
-        GeometryPrograms::import(technique, self.format, false, |name| library.read(name))
+        Ok(GeometryPrograms::metadata(technique, false))
     }
 
     fn frame_assets<'a>(

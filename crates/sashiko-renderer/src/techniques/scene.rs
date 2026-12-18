@@ -141,13 +141,11 @@ pub(super) struct PreparedScene {
     output: Option<PreparedOutput>,
     programs: ScenePrograms,
     local_lights: Option<PreparedLights>,
-    opaque_uses_lighting: bool,
     mode: DrawMode,
     pub(super) shadow_workspace: Option<crate::pbr::indirect_shadow::Workspace>,
     instances: Option<PreparedInstances>,
     characters: Vec<RasterDraw>,
     opaque: Batch,
-    forward_materials: Option<Batch>,
     transparent: Batch,
     shadow: Batch,
     prepass: Option<DepthPrograms>,
@@ -175,10 +173,6 @@ impl PreparedScene {
 
     pub(super) fn preparation(&self) -> &Preparation {
         &self.preparation
-    }
-
-    pub(super) fn preparation_mut(&mut self) -> &mut Preparation {
-        &mut self.preparation
     }
 
     /// Calculate view and cascade projections before selecting draws.
@@ -394,13 +388,8 @@ impl PreparedScene {
             shadow_view: frame.view.shadow_view,
             camera,
             local_lights: point_lights.is_some(),
-            lighting: if self.opaque_uses_lighting {
-                &extended[..count]
-            } else {
-                &extended[..1]
-            },
+            lighting: &extended[..count],
         };
-        // All forward surfaces need full lighting, including in Deferred views.
         let forward_bindings = Bindings::Scene {
             fog: match frame.fog {
                 Some(fog) => Some((fog.params, graph.image_view(fog.integrated, 0, 0)?)),
@@ -493,26 +482,6 @@ impl PreparedScene {
         }
         self.opaque.reset_bindings(frame.materials.len());
         self.transparent.reset_bindings(frame.materials.len());
-        let separate = self.forward_materials.is_some();
-        let compiled = |draw: &Draw| frame.materials[draw.material()].compiled().is_some();
-        if let Some(batch) = self.forward_materials.as_mut() {
-            batch.reset_bindings(frame.materials.len());
-            let mut stage = opaque_bindings;
-            if let Bindings::Scene {
-                ref mut lighting, ..
-            } = stage
-            {
-                *lighting = &extended[..count];
-            }
-            batch.record(
-                graph,
-                &programs.world.opaque,
-                stage,
-                frame.materials,
-                frame.opaque.iter().filter(|d| compiled(d)).copied(),
-                opaque_model.zip(transforms),
-            )?;
-        }
         self.opaque.record(
             graph,
             &programs.world.opaque,
@@ -521,10 +490,7 @@ impl PreparedScene {
             visible
                 .draws
                 .iter()
-                .filter(|d| {
-                    (!separate || !compiled(d))
-                        && (self.visibility.is_none() || !super::visibility::reconstructible(d))
-                })
+                .filter(|d| self.visibility.is_none() || !super::visibility::reconstructible(d))
                 .copied(),
             opaque_model.zip(visible.transforms),
         )?;
@@ -567,9 +533,6 @@ impl PreparedScene {
                 prepass,
                 primed_depth,
                 characters,
-                camera,
-                lighting,
-                local_lights: point_lights,
                 fog: frame.fog.map(|fog| crate::passes::froxel::Lighting {
                     frame: fog,
                     camera,
@@ -582,7 +545,6 @@ impl PreparedScene {
                     || frame.forward_draws.is_some_and(|draws| draws.has_blend()),
                 forward_draws: frame.forward_draws,
                 opaque: &self.opaque,
-                forward_materials: self.forward_materials.as_ref().filter(|b| !b.is_empty()),
                 transparent: &self.transparent,
                 programs,
             },
@@ -594,7 +556,6 @@ impl PreparedScene {
             depth,
             shadows: shadow_images,
             camera,
-            gbuffer: None,
         })
     }
 
@@ -746,31 +707,14 @@ pub(super) struct RasterScene<'a> {
     pub(super) prepass: Option<DepthBatch<'a>>,
     pub(super) primed_depth: Option<ImageHandle>,
     characters: Option<CharacterBatch<'a>>,
-    pub(super) camera: BufferHandle,
-    pub(super) lighting: [Binding; 11],
-    pub(super) local_lights: Option<(ImageView, ImageView)>,
     pub(super) has_transparency: bool,
     forward_draws: Option<&'a super::ForwardDraws>,
     opaque: &'a Batch,
-    forward_materials: Option<&'a Batch>,
     transparent: &'a Batch,
     programs: &'a ScenePrograms,
 }
 
 impl RasterScene<'_> {
-    pub(super) fn has_materials(&self) -> bool {
-        self.forward_materials.is_some()
-    }
-    pub(super) fn draw_materials(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
-        if let Some(batch) = self.forward_materials {
-            batch.draw(
-                pass,
-                &self.programs.world.opaque,
-                self.programs.model.as_ref().map(|m| &m.opaque),
-            )?;
-        }
-        Ok(())
-    }
     pub(super) fn has_overlays(&self, surfaces: usize) -> bool {
         !self.opaque.is_empty()
             || (surfaces == 0 && (self.characters.is_some() || self.has_forward_opaque()))

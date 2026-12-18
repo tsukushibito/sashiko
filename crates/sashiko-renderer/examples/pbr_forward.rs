@@ -1,5 +1,5 @@
 //! Draw a small offscreen scene with typed PBR vertices and material defaults.
-//! Select Forward, Forward+, Deferred or Visibility Buffer with --technique.
+//! Select Forward, Forward+ or Visibility Buffer with --technique.
 //! The public-recipe setup and Graph construction are in support/pbr_scene.rs.
 //! Use `--copy-hdr` to compose a custom Graph pass before SDR conversion.
 //! Use `--bloom` to add Bloom and `--reuse-shadows` to draw two frames using
@@ -53,7 +53,7 @@ mod cli {
             match argument.to_str() {
                 Some("--help" | "-h") => {
                     println!(
-                        "pbr_forward [--api vulkan|d3d12] [--technique forward|forward-plus|deferred|visibility-buffer] [--msaa 1|4] [--copy-hdr] [--bloom] [--reuse-shadows] [--output FILE.ppm]"
+                        "pbr_forward [--api vulkan|d3d12] [--technique forward|forward-plus|visibility-buffer] [--msaa 1|4] [--copy-hdr] [--bloom] [--reuse-shadows] [--output FILE.ppm]"
                     );
                     return Ok(());
                 }
@@ -93,7 +93,7 @@ mod cli {
         let revisions = [[0; CASCADE_COUNT]; 2];
         let revisions = if reuse_shadows { &revisions[..] } else { &[] };
         if !technique.supports_samples(samples) {
-            return Err("deferred and visibility-buffer use --msaa 1".into());
+            return Err("visibility-buffer uses --msaa 1".into());
         }
         let settings = Settings {
             technique,

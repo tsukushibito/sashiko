@@ -145,9 +145,6 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     ))?;
     let [w, h] = VIEW;
     plan.reserve_readback("linear HDR", ImageDesc::rgba16_float(w, h))?;
-    if technique == Technique::Deferred {
-        plan.reserve_readback("sky visibility", ImageDesc::rgba8(w, h))?;
-    }
     let swatch = ImageDesc::rgba8(1, 1);
     plan.reserve_texture("white environment", swatch)?;
     let mut renderer = plan.build(config)?;
@@ -185,17 +182,7 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
         input.environment = Some(&environment);
         let mut frame = renderer.begin_frame()?;
         let bound = frame.bind_for_view(camera.id, input)?;
-        let mut sky = None;
-        let color = if technique == Technique::Deferred {
-            frame
-                .draw_view_with_gbuffer(bound, &camera, |graph, gbuffer| {
-                    sky = Some(graph.readback_image("sky visibility", gbuffer.diffuse_parameters)?);
-                    Ok(())
-                })?
-                .color
-        } else {
-            frame.draw_view(bound, &camera)?.color
-        };
+        let color = frame.draw_view(bound, &camera)?.color;
         let read = frame.graph().readback_image("linear HDR", color)?;
         let ticket = frame.submit()?;
         let mut complete = renderer
@@ -204,17 +191,6 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             .ok_or("compact lightmap render timeout")?;
         let mut hdr = vec![0; (w * h * 8) as usize];
         complete.readback_into(read, &mut hdr)?;
-        let mut masks = Vec::new();
-        if let Some(sky) = sky {
-            let mut bytes = vec![0; (w * h * 4) as usize];
-            complete.readback_into(sky, &mut bytes)?;
-            masks.extend(bytes.as_chunks::<4>().0.iter().map(|p| p[3] & 127));
-            assert!(
-                masks.contains(&0)
-                    && masks.contains(&127)
-                    && masks.iter().any(|v| (1..127).contains(v))
-            );
-        }
         let linear: Vec<_> = hdr
             .as_chunks::<8>()
             .0
@@ -227,19 +203,14 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             "dark and open sky regions must differ: {:?}",
             &linear[center..center + 16]
         );
-        outputs.push((hdr, masks));
+        outputs.push(hdr);
     }
-    assert_eq!(
-        outputs[0].1, outputs[1].1,
-        "directional sky visibility changed"
-    );
     let mut peak = 0.0_f32;
     for (left, right) in outputs[0]
-        .0
         .as_chunks::<2>()
         .0
         .iter()
-        .zip(outputs[1].0.as_chunks::<2>().0.iter())
+        .zip(outputs[1].as_chunks::<2>().0.iter())
     {
         let a = half::f16::from_le_bytes(*left).to_f32();
         let b = half::f16::from_le_bytes(*right).to_f32();
@@ -249,10 +220,7 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             "{technique:?}: native {a}, fallback {b}"
         );
     }
-    eprintln!(
-        "{technique:?}: peak linear HDR difference {peak}, {} matching sky visibility samples",
-        outputs[0].1.len()
-    );
+    eprintln!("{technique:?}: peak linear HDR difference {peak}");
     drop((environment, white));
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
@@ -267,7 +235,6 @@ fn vulkan_compact_lightmaps() -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         compare(RuntimeConfig::Vulkan(Default::default()), technique)?;
@@ -282,7 +249,6 @@ fn d3d12_compact_lightmaps() -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         compare(RuntimeConfig::D3D12(Default::default()), technique)?;

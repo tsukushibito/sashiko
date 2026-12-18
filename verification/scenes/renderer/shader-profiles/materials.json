@@ -3,7 +3,7 @@
     "backends": ["vulkan", "d3d12"],
     "settings": {
       "geometry": [{
-        "techniques": ["forward", "forward_plus", "deferred", "visibility_buffer"],
+        "techniques": ["forward", "forward_plus", "visibility_buffer"],
         "max_transforms": 16,
         "shadows": true,
         "lightmaps": false

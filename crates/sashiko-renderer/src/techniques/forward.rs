@@ -70,7 +70,6 @@ fn prepare_variant(
             config,
             limits,
             programs,
-            true,
             mode,
             (mode == DrawMode::Indirect).then_some(TransformTechnique::Forward),
             None,

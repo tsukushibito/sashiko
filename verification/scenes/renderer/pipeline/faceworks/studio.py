@@ -285,7 +285,7 @@ if __name__ == "__main__":
     parser.add_argument("--lab", default="character-rendering-lab")
     parser.add_argument("--width", type=int, default=960)
     parser.add_argument("--api", choices=["vulkan", "d3d12"], default="vulkan")
-    parser.add_argument("--technique", choices=["forward", "forward-plus", "deferred"], default="forward")
+    parser.add_argument("--technique", choices=["forward", "forward-plus", "visibility-buffer"], default="forward")
     options = parser.parse_args()
     window = tk.Tk()
     host = Renderer(options)

@@ -407,7 +407,7 @@ fn vulkan_pbr() -> PipelineResult<()> {
     for (technique, encoding) in [
         (Technique::Forward, ImageBlobFormat::Rgba8Srgb),
         (Technique::Forward, ImageBlobFormat::Bc1Srgb),
-        (Technique::Deferred, ImageBlobFormat::Bc3Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Bc3Srgb),
     ] {
         compare(
             RuntimeConfig::Vulkan(Default::default()),
@@ -425,7 +425,7 @@ fn d3d12_pbr() -> PipelineResult<()> {
     for (technique, encoding) in [
         (Technique::Forward, ImageBlobFormat::Rgba8Srgb),
         (Technique::Forward, ImageBlobFormat::Bc1Srgb),
-        (Technique::Deferred, ImageBlobFormat::Bc3Srgb),
+        (Technique::ForwardPlus, ImageBlobFormat::Bc3Srgb),
     ] {
         compare(
             RuntimeConfig::D3D12(Default::default()),

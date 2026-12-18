@@ -9,7 +9,6 @@ use crate::pbr::instances::{InstanceTier, TRANSFORM_BINDING};
 
 use super::programs::{
     BLEND, OPAQUE, SHADOW,
-    deferred::GBUFFER_LAYOUT,
     forward_plus::{REFERENCE_OPAQUE, TILED_OPAQUE},
 };
 use super::{ForwardPrograms, raster_assets};
@@ -19,8 +18,6 @@ pub(crate) enum TransformTechnique {
     Forward,
     ForwardPlus,
     AllLights,
-    DeferredLights,
-    Deferred,
 }
 
 const fn transform_binding(tier: InstanceTier) -> BindingLayout {
@@ -64,7 +61,7 @@ macro_rules! descriptor {
 }
 
 macro_rules! tier_programs {
-    ($name:ident, $tier:expr, $vertex:literal, $gbuffer:literal, $shadow:literal, $depth:literal) => {
+    ($name:ident, $tier:expr, $vertex:literal, $shadow:literal, $depth:literal) => {
         pub(super) mod $name {
             use super::*;
 
@@ -104,14 +101,6 @@ macro_rules! tier_programs {
                     depth: BLEND.depth,
                     ..FORWARD_PLUS
                 };
-            pub(in crate::passes::pbr) static DEFERRED: RasterProgramDescriptor = descriptor!(
-                GBUFFER_LAYOUT,
-                12,
-                $tier,
-                $gbuffer,
-                "gbuffer_transformed",
-                4
-            );
             pub(in crate::passes::pbr) static CASCADE: RasterProgramDescriptor =
                 descriptor!(SHADOW, 5, $tier, $shadow, "shadow_transformed", 8);
             pub(in crate::passes::pbr) static VISIBILITY: RasterProgramDescriptor =
@@ -136,7 +125,6 @@ tier_programs!(
     small,
     InstanceTier::Small,
     "pbr_transformed_small",
-    "gbuffer_transformed_small",
     "shadow_transformed_small",
     "depth_transformed_small"
 );
@@ -144,7 +132,6 @@ tier_programs!(
     full,
     InstanceTier::Full,
     "pbr_transformed",
-    "gbuffer_transformed",
     "shadow_transformed",
     "depth_transformed"
 );
@@ -194,8 +181,8 @@ pub(crate) fn character_program(
         ],
     };
     import(match technique {
-        TransformTechnique::Forward | TransformTechnique::Deferred => sun,
-        TransformTechnique::AllLights | TransformTechnique::DeferredLights => all,
+        TransformTechnique::Forward => sun,
+        TransformTechnique::AllLights => all,
         TransformTechnique::ForwardPlus => tiled,
     })
 }
@@ -214,32 +201,22 @@ pub(crate) fn transformed_programs(
                 &small::ALL_LIGHTS_BLEND,
                 &small::CASCADE,
             ),
-            TransformTechnique::DeferredLights => {
-                (&small::DEFERRED, &small::ALL_LIGHTS_BLEND, &small::CASCADE)
-            }
             TransformTechnique::ForwardPlus => (
                 &small::FORWARD_PLUS,
                 &small::FORWARD_PLUS_BLEND,
                 &small::CASCADE,
             ),
-            TransformTechnique::Deferred => {
-                (&small::DEFERRED, &small::FORWARD_BLEND, &small::CASCADE)
-            }
         },
         InstanceTier::Full => match technique {
             TransformTechnique::Forward => (&full::FORWARD, &full::FORWARD_BLEND, &full::CASCADE),
             TransformTechnique::AllLights => {
                 (&full::ALL_LIGHTS, &full::ALL_LIGHTS_BLEND, &full::CASCADE)
             }
-            TransformTechnique::DeferredLights => {
-                (&full::DEFERRED, &full::ALL_LIGHTS_BLEND, &full::CASCADE)
-            }
             TransformTechnique::ForwardPlus => (
                 &full::FORWARD_PLUS,
                 &full::FORWARD_PLUS_BLEND,
                 &full::CASCADE,
             ),
-            TransformTechnique::Deferred => (&full::DEFERRED, &full::FORWARD_BLEND, &full::CASCADE),
         },
     };
     ForwardPrograms {
@@ -400,15 +377,6 @@ mod tests {
                     "pbr_transformed_small.vert.spirv-reflection.json",
                 ),
                 &crate::shader_assets::reflection("pbr_transformed_small.vert.reflection.txt"),
-                &[0][..],
-                InstanceTier::Small,
-            ),
-            (
-                transformed_programs(InstanceTier::Small, TransformTechnique::Deferred).opaque,
-                &crate::shader_assets::reflection(
-                    "gbuffer_transformed_small.vert.spirv-reflection.json",
-                ),
-                &crate::shader_assets::reflection("gbuffer_transformed_small.vert.reflection.txt"),
                 &[0][..],
                 InstanceTier::Small,
             ),

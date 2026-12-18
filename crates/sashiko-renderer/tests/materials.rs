@@ -236,7 +236,6 @@ fn native_character_programs_follow_scene_capacity_and_lighting() {
     for (technique, local) in [
         (Technique::Forward, "character_all_lights.frag"),
         (Technique::ForwardPlus, "character_forward_plus.frag"),
-        (Technique::Deferred, "character_all_lights.frag"),
     ] {
         for lights in [false, true] {
             let programs = GeometryPrograms::metadata(technique, lights);

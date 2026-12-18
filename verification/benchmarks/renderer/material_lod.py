@@ -7,7 +7,7 @@ import subprocess
 
 import numpy as np
 
-TECHNIQUES = ("forward", "forward-plus", "deferred", "visibility-buffer")
+TECHNIQUES = ("forward", "forward-plus", "visibility-buffer")
 MODES = ("full", "distant", "auto")
 VIEWS = {"materials": "full", "transition": "transitioning", "distant": "distant"}
 SHAPE = (len(MODES), 1080, 1920, 4)
@@ -163,7 +163,7 @@ def measurements(run, view, samples, technique):
     # Every frame changes materials. A missed coverage alias forces a new
     # shadow pass, even though neither geometry nor coverage has changed.
     base = result["full"]["draws"]
-    expected_draws = {"forward": 19, "forward-plus": 19, "deferred": 11, "visibility-buffer": 10}
+    expected_draws = {"forward": 19, "forward-plus": 19, "visibility-buffer": 10}
     require(base == expected_draws[technique], f"{technique}: unexpected steady-state draws {base}")
     extra = 8 if technique in ("forward", "forward-plus") else 4
     require(result["distant"]["draws"] == base, "shadows redrawn on material change")

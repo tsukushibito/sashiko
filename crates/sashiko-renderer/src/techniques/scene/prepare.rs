@@ -80,7 +80,6 @@ impl PreparedLights {
         limits: SceneLimits,
         technique: TransformTechnique,
         tier: Option<InstanceTier>,
-        opaque: &ManagedRasterProgram,
         culling: Option<TileCulling>,
     ) -> Result<Self, GraphError> {
         use crate::passes::pbr::{
@@ -90,20 +89,13 @@ impl PreparedLights {
         let layout =
             crate::passes::pbr::forward_plus::LocalLightLayout::new(limits.max_local_lights)?;
         let tiled = matches!(technique, TransformTechnique::ForwardPlus);
-        let deferred = matches!(technique, TransformTechnique::Deferred);
-        let lit = if deferred {
-            TransformTechnique::DeferredLights
-        } else if tiled {
+        let lit = if tiled {
             TransformTechnique::ForwardPlus
         } else {
             TransformTechnique::AllLights
         };
         let world = ForwardPrograms {
-            opaque: if deferred {
-                opaque.clone()
-            } else {
-                raster_program(tiled, false)
-            },
+            opaque: raster_program(tiled, false),
             blend: raster_program(tiled, true),
             shadow: shadow_program(),
         };
@@ -235,7 +227,6 @@ impl PreparedScene {
         mut config: PbrConfig,
         limits: SceneLimits,
         programs: ForwardPrograms,
-        opaque_uses_lighting: bool,
         mode: DrawMode,
         model_technique: Option<TransformTechnique>,
         culling: Option<TileCulling>,
@@ -294,7 +285,6 @@ impl PreparedScene {
                 limits,
                 technique,
                 tier,
-                &programs.world.opaque,
                 culling,
             )?)
         } else {
@@ -533,26 +523,6 @@ impl PreparedScene {
                 WorkingSet::default(),
             )?;
         }
-        let forward_materials =
-            if !opaque_uses_lighting && !config.shader_assets.material_templates().is_empty() {
-                preparation.add_graph_requirements(GraphRequirements {
-                    passes: 1,
-                    attachments: 5,
-                    accesses: 5,
-                    name_bytes: "scene_materials".len(),
-                    ..Default::default()
-                })?;
-                Some(Batch::prepare(
-                    &compiled,
-                    limits.max_materials,
-                    limits.max_draws,
-                    pages,
-                    limits.max_draws,
-                    limits.max_lightmapped_draws,
-                )?)
-            } else {
-                None
-            };
         let output = config
             .output
             .take()
@@ -566,14 +536,12 @@ impl PreparedScene {
             preparation,
             output,
             programs,
-            opaque_uses_lighting,
             visibility: None,
             shadow_workspace,
             local_lights,
             mode,
             instances,
             characters: Vec::with_capacity(limits.max_character_draws),
-            forward_materials,
             opaque: Batch::prepare(
                 &compiled,
                 limits.max_materials,

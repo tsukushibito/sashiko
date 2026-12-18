@@ -846,37 +846,8 @@
       "group": "standard",
       "inline_cb7": true
     },
-    "gbuffer_lightmap_transformed.vert": {
-      "source": "forward/pbr_transformed.vert.hlsl",
-      "defines": [
-        "RENDERER_LIGHTMAP=1",
-        "RENDERER_MODEL_LIGHTMAP=1",
-        "RENDERER_GBUFFER_VERTEX=1"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
-    "gbuffer_lightmap_transformed_small.vert": {
-      "source": "forward/pbr_transformed.vert.hlsl",
-      "defines": [
-        "RENDERER_LIGHTMAP=1",
-        "RENDERER_MODEL_LIGHTMAP=1",
-        "RENDERER_TRANSFORM_RECORDS=64",
-        "RENDERER_GBUFFER_VERTEX=1"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
     "pbr_lightmap.vert": {
       "source": "forward/pbr.vert.hlsl",
-      "defines": [
-        "RENDERER_LIGHTMAP=1"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
-    "gbuffer_lightmap.vert": {
-      "source": "deferred/gbuffer.vert.hlsl",
       "defines": [
         "RENDERER_LIGHTMAP=1"
       ],
@@ -1098,22 +1069,6 @@
       "defines": [],
       "group": "standard"
     },
-    "gbuffer.vert": {
-      "source": "deferred/gbuffer.vert.hlsl",
-      "defines": [],
-      "group": "standard",
-      "check_clip": true
-    },
-    "gbuffer.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [],
-      "group": "standard"
-    },
-    "deferred_lighting.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [],
-      "group": "standard"
-    },
     "forward_plus.comp": {
       "source": "forward/forward_plus.comp.hlsl",
       "defines": [],
@@ -1215,23 +1170,6 @@
       "group": "standard",
       "inline_cb7": true
     },
-    "gbuffer_transformed.vert": {
-      "source": "forward/pbr_transformed.vert.hlsl",
-      "defines": [
-        "RENDERER_GBUFFER_VERTEX=1"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
-    "gbuffer_transformed_small.vert": {
-      "source": "forward/pbr_transformed.vert.hlsl",
-      "defines": [
-        "RENDERER_GBUFFER_VERTEX=1",
-        "RENDERER_TRANSFORM_RECORDS=64"
-      ],
-      "group": "standard",
-      "inline_cb7": true
-    },
     "shadow_transformed.vert": {
       "source": "shadow/shadow_transformed.vert.hlsl",
       "defines": [],
@@ -1286,20 +1224,6 @@
       ],
       "group": "standard"
     },
-    "deferred_local_lights.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1"
-      ],
-      "group": "standard"
-    },
-    "gbuffer_transformed.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1"
-      ],
-      "group": "standard"
-    },
     "shadow_transformed.frag": {
       "source": "shadow/shadow.frag.hlsl",
       "defines": [
@@ -1324,21 +1248,6 @@
     },
     "half_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1"
-      ],
-      "group": "standard"
-    },
-    "gbuffer_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "INDIRECT_SHADOW=1"
-      ],
-      "group": "standard"
-    },
-    "half_gbuffer_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
       "defines": [
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1"
@@ -1434,23 +1343,6 @@
       ],
       "group": "standard"
     },
-    "gbuffer_transformed_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1"
-      ],
-      "group": "standard"
-    },
-    "half_gbuffer_transformed_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1"
-      ],
-      "group": "standard"
-    },
     "receiver_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1539,23 +1431,32 @@
     },
     "virtual_shadow/cull_meshlets.comp": {
       "source": "shadow/virtual/cull_casters.comp.hlsl",
-      "defines": ["VSM_MESHLETS=1"],
+      "defines": [
+        "VSM_MESHLETS=1"
+      ],
       "group": "virtual_shadow"
     },
     "virtual_shadow/meshlet_counts.comp": {
       "source": "shadow/virtual/caster_counts.comp.hlsl",
-      "defines": ["VSM_MESHLETS=1"],
+      "defines": [
+        "VSM_MESHLETS=1"
+      ],
       "group": "virtual_shadow"
     },
     "virtual_shadow/meshlet.vert": {
       "source": "shadow/virtual/caster.vert.hlsl",
-      "defines": ["VSM_MESHLETS=1"],
+      "defines": [
+        "VSM_MESHLETS=1"
+      ],
       "group": "virtual_shadow",
       "inline_cb7": true
     },
     "virtual_shadow/meshlet_clipped.vert": {
       "source": "shadow/virtual/caster.vert.hlsl",
-      "defines": ["VSM_MESHLETS=1", "VSM_CLIP_TILE=1"],
+      "defines": [
+        "VSM_MESHLETS=1",
+        "VSM_CLIP_TILE=1"
+      ],
       "group": "virtual_shadow",
       "inline_cb7": true
     },
@@ -1606,13 +1507,6 @@
       ],
       "group": "standard"
     },
-    "compact_gbuffer.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
     "compact_pbr_all_lights.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1655,14 +1549,6 @@
       ],
       "group": "standard"
     },
-    "compact_gbuffer_transformed.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
     "compact_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1673,23 +1559,6 @@
     },
     "compact_half_pbr_indirect_shadow.frag": {
       "source": "forward/pbr.frag.hlsl",
-      "defines": [
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_gbuffer_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "INDIRECT_SHADOW=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_half_gbuffer_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
       "defines": [
         "INDIRECT_SHADOW=1",
         "SHADOW_HALF_RESOLVE=1",
@@ -1731,25 +1600,6 @@
         "BISTRO_LOCAL_LIGHTS=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
         "INDIRECT_SHADOW=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_gbuffer_transformed_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "COMPACT_LIGHTMAP=1"
-      ],
-      "group": "standard"
-    },
-    "compact_half_gbuffer_transformed_indirect_shadow.frag": {
-      "source": "deferred/gbuffer.frag.hlsl",
-      "defines": [
-        "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "INDIRECT_SHADOW=1",
-        "SHADOW_HALF_RESOLVE=1",
         "COMPACT_LIGHTMAP=1"
       ],
       "group": "standard"
@@ -1823,13 +1673,6 @@
       ],
       "group": "standard"
     },
-    "ao_deferred_lighting.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
     "ao_pbr_all_lights.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -1868,14 +1711,6 @@
       "defines": [
         "BISTRO_LOCAL_LIGHTS=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "POST_SURFACE=1"
-      ],
-      "group": "standard"
-    },
-    "ao_deferred_local_lights.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "POST_SURFACE=1"
       ],
       "group": "standard"
@@ -2214,13 +2049,6 @@
       ],
       "group": "standard"
     },
-    "reflect_deferred_lighting.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
     "reflect_pbr_all_lights.frag": {
       "source": "forward/pbr.frag.hlsl",
       "defines": [
@@ -2259,14 +2087,6 @@
       "defines": [
         "BISTRO_LOCAL_LIGHTS=1",
         "BISTRO_TRANSFORMED_DIRECTIONS=1",
-        "POST_SURFACE=2"
-      ],
-      "group": "standard"
-    },
-    "reflect_deferred_local_lights.frag": {
-      "source": "deferred/deferred_lighting.frag.hlsl",
-      "defines": [
-        "BISTRO_LOCAL_LIGHTS=1",
         "POST_SURFACE=2"
       ],
       "group": "standard"

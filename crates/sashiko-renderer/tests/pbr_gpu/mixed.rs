@@ -149,7 +149,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             fxaa: false,
             extent: [32, 16],
             clear_color: [0.; 4],
-            shadows: (technique == Technique::Deferred).then_some(pbr::ShadowSettings {
+            shadows: (technique == Technique::ForwardPlus).then_some(pbr::ShadowSettings {
                 resolution: 32,
                 ..Default::default()
             }),
@@ -166,17 +166,12 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             max_shadowed_rect_lights: 2,
             max_local_lights: 2,
             max_shadow_casters: 1,
-            // Forward+ and visibility readbacks draw adjacent LODs at
-            // different depths. Forward and Deferred exercise one slot.
-            max_transforms: 1 + usize::from(matches!(
-                technique,
-                Technique::ForwardPlus | Technique::VisibilityBuffer
-            )),
+            max_transforms: 2,
         },
         &[opaque, blend, textured.clone()],
     )?;
-    // Deferred also exercises the shadow histories with parallel object classification.
-    if technique == Technique::Deferred {
+    // Exercise shadow history with parallel object classification.
+    if technique == Technique::ForwardPlus {
         standard.set_scene_jobs(
             sashiko_jobs::JobSystem::new(4.try_into().unwrap())?.into(),
             NonZeroUsize::MIN,
@@ -349,28 +344,15 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         }
         let mut recording = scene.begin_frame(&mut pool)?;
         let input = recording.bind_scene(group, input)?;
-        let mut before_forward = None;
-        if technique == Technique::Deferred {
-            recording.draw_view_with_gbuffer(input, &view, |g, b| {
-                before_forward = Some(g.readback_image("PBR depth", b.depth)?);
-                Ok(())
-            })?
-        } else {
-            recording.draw_view(input, &view)?
-        };
+        recording.draw_view(input, &view)?;
         let output = recording.standard_output(view.id).unwrap();
         assert_eq!(output.reused_rectangle_shadows(), Some(index >= 2));
-        if technique == Technique::Deferred && index >= 2 {
+        if technique == Technique::ForwardPlus && index >= 2 {
             assert_eq!(output.reused_shadows(), Some([true; 4]));
         }
         let images = output.scene;
         let graph = recording.graph();
-        assert!(images.gbuffer.is_none());
-        let final_depth = if before_forward.is_some() {
-            Some(graph.readback_image("final depth", images.depth.unwrap())?)
-        } else {
-            None
-        };
+        let final_depth = graph.readback_image("final depth", images.depth.unwrap())?;
         let read = graph.readback_image("mixed hdr", images.hdr)?;
         let shadows = images
             .shadows
@@ -385,17 +367,10 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             .wait_for_frame(pending.id(), Duration::from_secs(10))?
             .ok_or("mixed frame timed out")?;
         frame.readback_into(read, &mut bytes)?;
-        if let (Some(a), Some(b)) = (before_forward, final_depth) {
-            let mut raw = [0u8; 32 * 16 * 4];
-            for (read, expected) in [(a, 0.5), (b, 0.4)] {
-                frame.readback_into(read, &mut raw)?;
-                let start = (32 * 8 + 9) * 4;
-                assert!(
-                    (f32::from_le_bytes(raw[start..start + 4].try_into()?) - expected).abs()
-                        < 0.0001
-                );
-            }
-        }
+        let mut raw = [0u8; 32 * 16 * 4];
+        frame.readback_into(final_depth, &mut raw)?;
+        let start = (32 * 8 + 9) * 4;
+        assert!((f32::from_le_bytes(raw[start..start + 4].try_into()?) - 0.4).abs() < 0.0001);
         if let Some(read) = shadows {
             let mut depth = [0; 32 * 32 * 4];
             frame.readback_into(read, &mut depth)?;
@@ -569,10 +544,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             "transmission {backlit:?}"
         );
     }
-    if matches!(
-        technique,
-        Technique::ForwardPlus | Technique::VisibilityBuffer
-    ) {
+    {
         // A missing discard in camera depth or the ID pass punches black holes in the rear
         // surface. Verify both the visible color and the stored camera depth.
         let at = |z| pbr::Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., z]]);
@@ -774,7 +746,6 @@ fn vulkan_mixed_materials() -> Result<()> {
     for t in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         check(RuntimeConfig::Vulkan(Default::default()), t)?
@@ -788,7 +759,6 @@ fn d3d12_mixed_materials() -> Result<()> {
     for t in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         check(RuntimeConfig::D3D12(Default::default()), t)?

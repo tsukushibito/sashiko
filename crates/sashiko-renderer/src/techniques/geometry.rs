@@ -1,20 +1,14 @@
 //! Common preparation and frame operations for the standard PBR techniques.
 
-use crate::passes::pbr::deferred::GBuffer;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{Graph, GraphError, ImageHandle, SampleCount},
 };
 
 use crate::{
-    passes::{
-        output::OutputImages,
-        pbr::{deferred::DeferredPrograms, forward_plus::TileCulling},
-    },
+    passes::{output::OutputImages, pbr::forward_plus::TileCulling},
     pbr::{Bounds, Environment, PreparedView, SceneLimits, Sun, ViewInput},
-    techniques::{
-        FrameImages, PbrConfig, PbrDrawInput, SceneImages, deferred, forward, forward_plus,
-    },
+    techniques::{FrameImages, PbrConfig, PbrDrawInput, SceneImages, forward, forward_plus},
 };
 
 /// Select the standard PBR technique at preparation time.
@@ -28,7 +22,6 @@ pub enum Technique {
     Forward,
     #[default]
     ForwardPlus,
-    Deferred,
     /// Native single-sample visibility IDs, compute shading and forward overlays.
     VisibilityBuffer,
 }
@@ -39,9 +32,8 @@ impl std::str::FromStr for Technique {
         match name {
             "forward" => Ok(Self::Forward),
             "forward-plus" => Ok(Self::ForwardPlus),
-            "deferred" => Ok(Self::Deferred),
             "visibility-buffer" => Ok(Self::VisibilityBuffer),
-            _ => Err("expected forward, forward-plus, deferred or visibility-buffer"),
+            _ => Err("expected forward, forward-plus or visibility-buffer"),
         }
     }
 }
@@ -51,24 +43,19 @@ impl Technique {
         match self {
             Self::Forward => "forward",
             Self::ForwardPlus => "forward-plus",
-            Self::Deferred => "deferred",
             Self::VisibilityBuffer => "visibility-buffer",
         }
     }
     pub const fn supports_samples(self, samples: SampleCount) -> bool {
         match self {
             Self::Forward | Self::ForwardPlus => true,
-            Self::Deferred | Self::VisibilityBuffer => matches!(samples, SampleCount::X1),
+            Self::VisibilityBuffer => matches!(samples, SampleCount::X1),
         }
     }
 
     /// Whether the standard scene output includes a sampleable D32 depth image.
     pub const fn provides_scene_depth(self, samples: SampleCount) -> bool {
         self.supports_samples(samples) && matches!(samples, SampleCount::X1)
-    }
-
-    pub const fn provides_gbuffer(self) -> bool {
-        matches!(self, Self::Deferred)
     }
 }
 
@@ -77,7 +64,6 @@ impl Technique {
 pub enum GeometryPipeline {
     Forward(forward::Prepared),
     ForwardPlus(forward::Prepared),
-    Deferred(deferred::Prepared),
     VisibilityBuffer(forward::Prepared),
 }
 
@@ -90,7 +76,6 @@ pub enum GeometryPrograms {
     Standard,
     Forward,
     ForwardPlus(Option<TileCulling>),
-    Deferred(DeferredPrograms),
     VisibilityBuffer(Option<TileCulling>),
 }
 
@@ -102,7 +87,6 @@ impl GeometryPrograms {
             Technique::VisibilityBuffer => {
                 Self::VisibilityBuffer(point_lights.then(TileCulling::metadata))
             }
-            Technique::Deferred => Self::Deferred(DeferredPrograms::metadata(point_lights)),
         }
     }
 
@@ -124,9 +108,6 @@ impl GeometryPrograms {
             } else {
                 None
             }),
-            Technique::Deferred => {
-                Self::Deferred(DeferredPrograms::import(format, point_lights, read)?)
-            }
         })
     }
 }
@@ -165,9 +146,6 @@ impl GeometryPipeline {
                 recipe.common.enable_visibility()?;
                 Ok(Self::VisibilityBuffer(recipe))
             }
-            GeometryPrograms::Deferred(programs) => {
-                deferred::prepare(config, limits, programs).map(Self::Deferred)
-            }
         }
     }
 
@@ -175,7 +153,6 @@ impl GeometryPipeline {
         match self {
             Self::Forward(recipe) => &recipe.common,
             Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => &recipe.common,
-            Self::Deferred(recipe) => &recipe.common,
         }
     }
 
@@ -189,7 +166,6 @@ impl GeometryPipeline {
             Self::Forward(_) => Technique::Forward,
             Self::ForwardPlus(_) => Technique::ForwardPlus,
             Self::VisibilityBuffer(_) => Technique::VisibilityBuffer,
-            Self::Deferred(_) => Technique::Deferred,
         }
     }
 
@@ -223,7 +199,6 @@ impl GeometryPipeline {
             GeometryPipeline::Forward(recipe)
             | GeometryPipeline::ForwardPlus(recipe)
             | GeometryPipeline::VisibilityBuffer(recipe) => &mut recipe.common,
-            GeometryPipeline::Deferred(recipe) => &mut recipe.common,
         };
         if capsules.is_empty() || view.shadow_mode == crate::pbr::IndirectShadowMode::Off {
             view.shadow_view = None;
@@ -260,22 +235,7 @@ impl GeometryPipeline {
             Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
                 recipe.add_scene(graph, frame)
             }
-            Self::Deferred(recipe) => recipe.add_scene(graph, frame),
         }
-    }
-
-    pub(crate) fn draw_hdr_with_gbuffer(
-        &mut self,
-        graph: &mut Graph,
-        frame: PbrDrawInput<'_>,
-        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
-    ) -> Result<SceneImages, GraphError> {
-        let Self::Deferred(recipe) = self else {
-            return Err(GraphError::invalid_input(
-                "G-buffer access requires Deferred",
-            ));
-        };
-        recipe.add_scene_with_gbuffer(graph, frame, consume)
     }
 
     /// Declare the standard output stage after scene rendering and any
@@ -301,7 +261,6 @@ impl GeometryPipeline {
             Self::Forward(recipe) | Self::ForwardPlus(recipe) | Self::VisibilityBuffer(recipe) => {
                 recipe.add_scene_and_sdr_output(graph, frame, exposure)
             }
-            Self::Deferred(recipe) => recipe.add_scene_and_sdr_output(graph, frame, exposure),
         }
     }
 }

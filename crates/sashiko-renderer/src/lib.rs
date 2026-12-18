@@ -39,7 +39,6 @@
 //! | [`techniques::forward::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
 //! | [`techniques::forward::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
 //! | [`techniques::forward_plus::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
-//! | [`techniques::deferred::prepare`] | 1× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
 //!
 //! Set [`pbr::SceneLimits::max_transforms`] to the required transform capacity.
 //! Instanced draws may span multiple transform pages, and an opaque indirect group
@@ -47,9 +46,7 @@
 //! without transform operands keep their world-space vertex contract.
 //! Transparent draws are supplied in back-to-front order. A 4× scene resolves
 //! its color to a single-sample HDR image and has no scene depth output.
-//! Set [`pbr::SceneLimits::max_local_lights`] for Forward, Forward+ or Deferred.
-//! Forward+ culls lights by screen tile. Deferred shades its G-buffer before
-//! compositing transparent draws.
+//! Set [`pbr::SceneLimits::max_local_lights`] to enable tile light culling.
 //!
 //! For HDR composition, add the scene and application passes to the same Graph
 //! before adding the standard output stage. Drop or reset the frame Graph after

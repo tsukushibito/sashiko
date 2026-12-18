@@ -25,10 +25,7 @@ mod validation;
 /// Full-screen, uniform emissive receivers make the expected EV independent of
 /// a particular histogram implementation. The red HUD patch is display-linear.
 fn response(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [
-        sashiko_renderer::techniques::Technique::Forward,
-        sashiko_renderer::techniques::Technique::Deferred,
-    ] {
+    for technique in [sashiko_renderer::techniques::Technique::Forward] {
         check_camera(backend, technique)?;
     }
     Ok(())
@@ -191,7 +188,7 @@ fn check_camera(
     let e = renderer.last_capture_exposure().unwrap();
     assert!(e.base_ev.abs() < 0.002 && (e.effective_scale - 2.).abs() < 0.004);
     // A value four times above binary16's maximum must retain the same gray as
-    // its unscaled reference. This also exercises emissive storage in Deferred.
+    // its unscaled reference.
     renderer.set_exposure_compensation(0.)?;
     let mut center = Vec::new();
     for (index, ev) in [(7, -20.), (8, 0.)] {
@@ -241,7 +238,6 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         let extent = [64, 64];
@@ -327,7 +323,6 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
             let quality = match technique {
                 Technique::Forward => TemporalQuality::High,
                 Technique::ForwardPlus => TemporalQuality::Balanced,
-                Technique::Deferred => TemporalQuality::Performance,
                 Technique::VisibilityBuffer => TemporalQuality::High,
             };
             let programs = temporal::TemporalPrograms::import(

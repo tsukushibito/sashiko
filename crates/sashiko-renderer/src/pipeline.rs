@@ -6,7 +6,6 @@ use crate::{
         MaterialUniform, Materials,
     },
     mesh::Mesh,
-    passes::pbr::deferred::GBuffer,
     pbr::{
         self, Bounds, DefaultViews, Environment, LocalLight, LocalLights, PreparedView,
         SceneLimits, ShadowSettings, Sun, Transform, ViewInput,
@@ -227,10 +226,7 @@ impl StandardPipeline {
             clear_color: config.clear_color,
             shadows: config.shadows,
             depth_prepass: config.depth_prepass
-                && !matches!(
-                    programs,
-                    GeometryPrograms::Deferred(_) | GeometryPrograms::VisibilityBuffer(_)
-                ),
+                && !matches!(programs, GeometryPrograms::VisibilityBuffer(_)),
             samples: config.samples,
             camera_storage: CameraStorage::Transient,
             output: None,
@@ -475,25 +471,6 @@ impl StandardPipeline {
     ) -> Result<SceneImages, GraphError> {
         self.classify_connected(materials, &frame)?;
         self.declare_classified(graph, materials, frame, GeometryPipeline::draw_hdr)
-    }
-
-    /// Read coherent Deferred material planes and depth before Forward opaque draws.
-    pub fn draw_connected_hdr_with_gbuffer(
-        &mut self,
-        graph: &mut Graph,
-        materials: &Materials,
-        frame: GeometryDrawInput<'_>,
-        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
-    ) -> Result<SceneImages, GraphError> {
-        if self.recipe.technique() != Technique::Deferred {
-            return Err(GraphError::invalid_input(
-                "G-buffer access requires Deferred",
-            ));
-        }
-        self.classify_connected(materials, &frame)?;
-        self.declare_classified(graph, materials, frame, |recipe, graph, frame| {
-            recipe.draw_hdr_with_gbuffer(graph, frame, consume)
-        })
     }
 
     fn classify_connected(

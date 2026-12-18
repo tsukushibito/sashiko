@@ -6,7 +6,6 @@
 //! prefiltered reflection and BRDF LUT images. ABI tests check these layouts
 //! against SPIR-V and DXIL produced by `cargo xtask shaders cook`.
 
-pub mod deferred;
 pub mod forward_plus;
 
 use super::raster_assets;
@@ -572,15 +571,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             4
         ),
         variants!(
-            deferred::GBUFFER_LAYOUT,
-            "gbuffer_lightmap.vert",
-            "gbuffer.frag",
-            "pbr_lightmap.vert",
-            "gbuffer_indirect_shadow.frag",
-            "receiver_pbr_indirect_shadow.frag",
-            4
-        ),
-        variants!(
             forward_plus::REFERENCE_OPAQUE,
             "pbr_lightmap.vert",
             "pbr_all_lights.frag",
@@ -626,15 +616,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             8
         ),
         variants!(
-            super::transforms::small::DEFERRED,
-            "gbuffer_lightmap_transformed_small.vert",
-            "gbuffer_transformed.frag",
-            "pbr_lightmap_transformed_small.vert",
-            "gbuffer_transformed_indirect_shadow.frag",
-            "receiver_pbr_transformed_indirect_shadow.frag",
-            8
-        ),
-        variants!(
             super::transforms::full::FORWARD,
             "pbr_lightmap_transformed.vert",
             "pbr_transformed.frag",
@@ -658,15 +639,6 @@ fn surface_variants() -> &'static [(&'static RasterProgramDescriptor<'static>, S
             "pbr_forward_plus_transformed.frag",
             "pbr_lightmap_transformed.vert",
             "pbr_forward_plus_transformed_indirect_shadow.frag",
-            "receiver_pbr_transformed_indirect_shadow.frag",
-            8
-        ),
-        variants!(
-            super::transforms::full::DEFERRED,
-            "gbuffer_lightmap_transformed.vert",
-            "gbuffer_transformed.frag",
-            "pbr_lightmap_transformed.vert",
-            "gbuffer_transformed_indirect_shadow.frag",
             "receiver_pbr_transformed_indirect_shadow.frag",
             8
         ),
@@ -719,46 +691,6 @@ pub(crate) fn lightmapped_program(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "vulkan")]
-    #[test]
-    #[ignore = "requires cargo xtask shaders cook"]
-    fn cooked_shader_deferred_planning_and_import_select_the_same_lightmap_variants() {
-        use crate::pbr::indirect_shadow::ShadowStage;
-        use crate::shader_assets::ShaderFormat;
-        use deferred::DeferredPrograms;
-
-        let metadata = DeferredPrograms::metadata(false);
-        let imported = DeferredPrograms::import(ShaderFormat::SpirV, false, |name| {
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../crates/sashiko-renderer/standard-shaders/vulkan");
-            Ok(std::fs::read(root.join(format!("{name}.spv")))?)
-        })
-        .unwrap();
-        assert!(!metadata.geometry().same(imported.geometry()));
-        for packed in [false, true] {
-            for stage in [
-                ShadowStage::Off,
-                ShadowStage::Full,
-                ShadowStage::Receiver,
-                ShadowStage::Resolve,
-            ] {
-                for compact in [false, true] {
-                    let planned =
-                        lightmapped_program(metadata.geometry(), packed, stage, compact, false)
-                            .unwrap();
-                    let executable =
-                        lightmapped_program(imported.geometry(), packed, stage, compact, false)
-                            .unwrap();
-                    assert!(planned.same(&executable));
-                    assert_eq!(
-                        planned.bindings().contains(&image(2, 6)),
-                        compact && stage != ShadowStage::Receiver
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn tiled_half_resolution_resolve_fits_portable_fragment_texture_limit() {
@@ -889,9 +821,6 @@ mod tests {
             opaque_program(),
             blend_program(),
             ForwardPass::Instanced.metadata(),
-            deferred::DeferredPrograms::metadata(false)
-                .geometry()
-                .clone(),
             forward_plus::raster_program(false, false),
             forward_plus::raster_program(true, false),
             forward_plus::raster_program(true, true),

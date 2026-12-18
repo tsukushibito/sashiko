@@ -16,7 +16,7 @@ pub(super) enum Mode {
 }
 
 const USAGE: &str = "character-rendering-lab --assets DIR --output DIR
-    [--api vulkan|d3d12] [--technique forward|forward-plus|deferred|visibility-buffer]
+    [--api vulkan|d3d12] [--technique forward|forward-plus|visibility-buffer]
     [--width 1920] [--shot PREFIX] [--variant pbr|skin|extended]
     [--lamp] [--no-shadows] [--mask]
     [--preview | --bench [--warmup 120] [--frames 600] [--repeats 3]]

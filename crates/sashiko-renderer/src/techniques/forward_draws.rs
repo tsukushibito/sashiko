@@ -1,4 +1,4 @@
-//! Prepared non-PBR and character commands merged into Forward and Deferred views.
+//! Prepared non-PBR and character commands merged into raster and visibility views.
 use crate::pbr::{self, SceneLimits};
 use sashiko_renderer_core::{
     graph::{GraphError, RasterDraw, RasterPass},

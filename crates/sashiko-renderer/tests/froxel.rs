@@ -243,11 +243,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
 }
 
 fn all_techniques(backend: RuntimeConfig) -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::Deferred,
-    ] {
+    for technique in [Technique::Forward, Technique::ForwardPlus] {
         eprintln!("testing {technique:?} on {:?}", backend.shader_format());
         check(backend, technique)?;
     }

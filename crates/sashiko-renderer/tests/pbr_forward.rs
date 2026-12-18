@@ -308,7 +308,6 @@ fn standard_techniques_accept_point_lights_and_share_output() {
     for technique in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         let mut prepared = GeometryPipeline::new(
@@ -334,14 +333,10 @@ fn standard_techniques_accept_point_lights_and_share_output() {
         let images = prepared
             .add_scene_and_sdr_output(&mut graph, frame().with_lights(&lights), 1.0)
             .unwrap();
-        assert_eq!(images.gbuffer.is_some(), technique.provides_gbuffer());
         assert_eq!(
             images.depth.is_some(),
             technique.provides_scene_depth(SampleCount::X1)
         );
-        if let Some(gbuffer) = images.gbuffer {
-            assert_eq!(Some(gbuffer.depth), images.depth);
-        }
         images
             .sdr
             .capture()

@@ -178,7 +178,7 @@ impl Transform {
         self.normal[0][3] < 0.
     }
 
-    /// Standard transformed Forward/Deferred camera pass. Supply the same
+    /// Standard transformed PBR camera pass. Supply the same
     /// threshold to the fine and coarse objects and omit zero-coverage objects.
     /// Choose one shadow caster separately. Skip zero coverage on the CPU when possible.
     #[must_use]

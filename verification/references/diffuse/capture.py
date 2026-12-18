@@ -133,7 +133,7 @@ def run(args):
             )
             baseline = None
             for api in args.apis:
-                for technique in ("forward", "deferred"):
+                for technique in ("forward-plus", "visibility-buffer"):
                     key = f"{fixture}-{model}-{api}-{technique}"
                     image, samples = capture(
                         args.viewer,

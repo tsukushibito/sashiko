@@ -1,8 +1,6 @@
 //! Compose Graph passes into prepared rendering techniques.
 //!
 //! Forward and Forward+ share target preparation and raster recording.
-//! Deferred supplies its own G-buffer and shares the Forward transparent stage.
-pub mod deferred;
 pub mod forward;
 pub mod forward_plus;
 pub mod unlit;
@@ -20,7 +18,7 @@ pub(crate) use forward_draws::{CharacterDraw, ForwardCommand, ForwardDraws};
 
 use crate::{
     material::GraphMaterial,
-    passes::{output::OutputPrograms, pbr::deferred::GBuffer},
+    passes::output::OutputPrograms,
     pbr::{
         CASCADE_COUNT, DefaultViews, Defaults, Draw, LocalLight, LocalLights, PreparedView,
         RectShadowFrame, ShadowSettings, ShadowSource, Transform, UnshadowedView, rect_shadows,
@@ -224,8 +222,6 @@ pub struct SceneImages {
     pub depth: Option<ImageHandle>,
     pub shadows: Option<[ImageHandle; CASCADE_COUNT]>,
     pub camera: BufferHandle,
-    /// Coherent Deferred planes and geometry depth when no later Forward opaque pass writes depth.
-    pub gbuffer: Option<GBuffer>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -236,8 +232,6 @@ pub struct FrameImages {
     pub sdr: crate::passes::output::SdrImage,
     pub shadows: Option<[ImageHandle; CASCADE_COUNT]>,
     pub camera: BufferHandle,
-    /// Coherent Deferred planes and geometry depth when no later Forward opaque pass writes depth.
-    pub gbuffer: Option<GBuffer>,
 }
 
 impl SceneImages {
@@ -247,7 +241,6 @@ impl SceneImages {
             depth: self.depth,
             shadows: self.shadows,
             camera: self.camera,
-            gbuffer: self.gbuffer,
             sdr,
         }
     }

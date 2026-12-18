@@ -248,9 +248,6 @@ impl Driver {
             .map(str::parse)
             .transpose()?
             .unwrap_or_default();
-        if technique == super::Technique::Deferred {
-            return Err("deferred has no QA token and sun planes".into());
-        }
         Ok(technique)
     }
     pub(super) fn occlusion(&self) -> Result<bool> {

@@ -18,7 +18,6 @@ pub fn prepare(
             config,
             limits,
             ForwardPrograms::default(),
-            true,
             DrawMode::Indirect,
             Some(TransformTechnique::ForwardPlus),
             culling,

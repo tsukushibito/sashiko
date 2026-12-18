@@ -289,7 +289,6 @@ impl StandardPipeline {
         view: &mut StandardViewState,
         camera: &CameraView,
         input: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
         allow_jobs: bool,
     ) -> Result<StandardViewOutput, GraphError> {
         if input.objects.len() > self.limits.max_draws {
@@ -545,10 +544,7 @@ impl StandardPipeline {
         frame.scene = Some(input);
         let scene =
             self.declare_classified(graph, input.materials, frame, |recipe, graph, frame| {
-                match consume {
-                    Some(callback) => recipe.draw_hdr_with_gbuffer(graph, frame, callback),
-                    None => recipe.draw_hdr(graph, frame),
-                }
+                recipe.draw_hdr(graph, frame)
             });
         self.connected = connected;
         if let Some(timings) = &mut self.timings {
@@ -618,13 +614,7 @@ impl ViewPipeline for StandardPipeline {
         camera: &CameraView,
         scene: PreparedScene<'_, Self>,
     ) -> Result<(ViewImages, StandardViewOutput), GraphError> {
-        self.record_camera(
-            graph,
-            state,
-            camera,
-            scene.input(),
-            None::<fn(&mut Graph, GBuffer) -> Result<(), GraphError>>,
-        )
+        self.record_camera(graph, state, camera, scene.input())
     }
     fn check_submission(
         &self,
@@ -674,14 +664,13 @@ impl StandardPipeline {
         state: &mut StandardViewState,
         camera: &CameraView,
         scene: SceneInput<'_>,
-        consume: Option<impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>>,
     ) -> Result<(ViewImages, StandardViewOutput), GraphError> {
         // Only scheduling uses the previous output of this camera. Each frame
         // still classifies its actual objects and evaluates current shadow history.
         let parallel = self.auto_jobs.is_none()
             || (scene.objects.len() >= StandardJobPolicy::MIN_OBJECTS && state.parallel_next_view);
-        let record =
-            |graph: &mut Graph| self.draw_objects(graph, state, camera, scene, consume, parallel);
+        let mut record =
+            |graph: &mut Graph| self.draw_objects(graph, state, camera, scene, parallel);
         let update = if parallel {
             record(graph)
         } else {

@@ -10,7 +10,6 @@ mod programs;
 #[allow(unsafe_code)]
 mod assets;
 pub(crate) use assets::{occlusion, visibility};
-pub mod deferred;
 mod shadow;
 pub use assets::PbrShaderAssets;
 pub use assets::compiled::ReviewedMaterials;

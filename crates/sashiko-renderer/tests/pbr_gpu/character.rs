@@ -208,7 +208,6 @@ fn suite(backend: RuntimeConfig) -> PipelineResult<()> {
     for technique in [
         Technique::Forward,
         Technique::ForwardPlus,
-        Technique::Deferred,
         Technique::VisibilityBuffer,
     ] {
         check(backend, technique)?;

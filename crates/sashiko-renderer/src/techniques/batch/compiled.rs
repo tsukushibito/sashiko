@@ -170,7 +170,6 @@ impl CompiledPrograms {
         };
         let images = product(mats, max_maps)?;
         // The standard recipe already reserves camera/depth/shadow reads.
-        // Deferred can redirect an opaque draw to a fully lit surface here.
         let extra = product(
             max_slots,
             limits

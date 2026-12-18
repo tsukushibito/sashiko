@@ -135,17 +135,6 @@ impl<P: ViewPipeline> PreparedGroup<P> {
 }
 
 impl PreparedGroup<StandardPipeline> {
-    pub(super) fn with_gbuffer(
-        &mut self,
-        graph: &mut Graph,
-        camera: &CameraView,
-        scene: SceneInput<'_>,
-        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
-    ) -> Result<ViewImages, GraphError> {
-        self.record_with(graph, camera, scene, |p, g, state, camera, scene| {
-            p.record_camera(g, state, camera, scene.input(), Some(consume))
-        })
-    }
     pub(super) fn output(&self, id: ViewId) -> Option<&StandardViewOutput> {
         self.views.get(&id)?.update.as_ref()
     }

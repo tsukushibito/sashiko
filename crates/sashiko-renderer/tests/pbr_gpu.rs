@@ -96,17 +96,17 @@ mod cpu {
                 ViewFixture::Centered,
             ),
             (
-                Technique::Deferred,
+                Technique::ForwardPlus,
                 SampleCount::X1,
                 ViewFixture::OverheadOrthographic,
             ),
             (
-                Technique::Deferred,
+                Technique::ForwardPlus,
                 SampleCount::X1,
                 ViewFixture::OffsetPerspective,
             ),
             (
-                Technique::Deferred,
+                Technique::ForwardPlus,
                 SampleCount::X1,
                 ViewFixture::LeftHandedPerspective {
                     double_sided: false,
@@ -219,7 +219,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             for placement in [
@@ -364,7 +363,6 @@ mod gpu {
             for technique in [
                 Technique::Forward,
                 Technique::ForwardPlus,
-                Technique::Deferred,
                 Technique::VisibilityBuffer,
             ] {
                 let frames = render(
@@ -427,7 +425,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             let frames = render(
@@ -512,7 +509,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             let frames = render(
@@ -558,7 +554,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             for samples in [SampleCount::X1, SampleCount::X4] {
@@ -584,7 +579,6 @@ mod gpu {
                             assert!(red > forward_red);
                             tiled_red = red;
                         }
-                        Technique::Deferred => {}
                         Technique::VisibilityBuffer => assert_eq!(red, tiled_red),
                     }
                 }
@@ -613,11 +607,7 @@ mod gpu {
                 (2.9_f32 / 9.9) * (10.0 / 3.0),
             ),
         ] {
-            for technique in [
-                Technique::Forward,
-                Technique::Deferred,
-                Technique::VisibilityBuffer,
-            ] {
+            for technique in [Technique::Forward, Technique::VisibilityBuffer] {
                 let settings = Settings {
                     technique,
                     view,
@@ -746,11 +736,7 @@ mod gpu {
             *output
         );
 
-        for technique in [
-            Technique::ForwardPlus,
-            Technique::Deferred,
-            Technique::VisibilityBuffer,
-        ] {
+        for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
             let reference = capture(technique, Placement::Individual);
             let paged = capture(technique, Placement::PagedInstanced);
             assert_eq!(paged[0].output, reference[0].output, "{technique:?}");
@@ -817,7 +803,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             for blend in [false, true] {
@@ -871,7 +856,6 @@ mod gpu {
         for technique in [
             Technique::Forward,
             Technique::ForwardPlus,
-            Technique::Deferred,
             Technique::VisibilityBuffer,
         ] {
             let capture = |base, emission| {

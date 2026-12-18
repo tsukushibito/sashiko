@@ -6,7 +6,6 @@ use super::{
     StandardJobPolicy, StandardPipeline, StandardViewOutput, ViewId, ViewImages, ViewPipeline,
 };
 use crate::passes::output::{OutputPrograms, PreparedOutput, SdrImage};
-use crate::passes::pbr::deferred::GBuffer;
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{CompiledGraph, Graph, GraphError, GraphPool, ImageDesc, ImageHandle},
@@ -509,24 +508,6 @@ impl<'a> ViewFrame<'a> {
     ) -> Result<ViewImages, GraphError> {
         self.record_with(scene, camera, |group, graph, camera, input| {
             group.record(graph, camera, input)
-        })
-    }
-    /// Insert a consumer before the standard Deferred lighting pass.
-    pub fn draw_view_with_gbuffer(
-        &mut self,
-        scene: FrameScene<'_>,
-        camera: &CameraView,
-        consume: impl FnOnce(&mut Graph, GBuffer) -> Result<(), GraphError>,
-    ) -> Result<ViewImages, GraphError> {
-        self.record_with(scene, camera, |group, graph, camera, input| {
-            let group = (group as &mut dyn Any)
-                .downcast_mut::<PreparedGroup<StandardPipeline>>()
-                .ok_or_else(|| {
-                    GraphError::invalid_input(
-                        "G-buffer access requires the standard Deferred pipeline",
-                    )
-                })?;
-            group.with_gbuffer(graph, camera, input, consume)
         })
     }
     pub fn standard_output(&self, view: ViewId) -> Option<&StandardViewOutput> {

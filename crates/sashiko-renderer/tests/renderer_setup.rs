@@ -175,7 +175,7 @@ fn empty_scene_and_invalid_cold_inputs_need_no_device() -> PipelineResult<()> {
     let mut duplicate = RendererSetup::standard(c, Default::default());
     duplicate.add_group(CameraGroup::standard(
         c,
-        GeometryPrograms::metadata(Technique::Deferred, false),
+        GeometryPrograms::metadata(Technique::ForwardPlus, false),
         StandardConfig::new(c.extent),
     ));
     assert!(

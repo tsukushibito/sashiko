@@ -132,7 +132,7 @@ def run(args):
                 )
             )
             for api in args.apis:
-                for tech in ("forward", "deferred"):
+                for tech in ("forward-plus", "visibility-buffer"):
                     image, _ = capture(
                         args.viewer,
                         package,

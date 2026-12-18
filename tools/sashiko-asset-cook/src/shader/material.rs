@@ -62,7 +62,7 @@ impl Recipe {
         use MaterialPass::*;
         use Stage::*;
         let flag = |key| self.defines(key);
-        if flag("VSM_CLIP_TILE") || flag("RENDERER_GBUFFER_VERTEX") {
+        if flag("VSM_CLIP_TILE") {
             return None;
         }
         let (stage, pass) = match self.source.as_str() {

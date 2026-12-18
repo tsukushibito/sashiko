@@ -26,11 +26,7 @@ const VIEW: [u32; 2] = [24, 16];
 #[test]
 #[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
 fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::Deferred,
-    ] {
+    for technique in [Technique::Forward, Technique::ForwardPlus] {
         compare(technique, false, Surface::Diffuse)?;
         compare(technique, true, Surface::Diffuse)?;
     }
@@ -42,11 +38,7 @@ fn standard_camera_samples_gpu_ddgi() -> PipelineResult<()> {
 #[test]
 #[ignore = "requires Vulkan Ray Query with Core and SyncVal"]
 fn rough_metal_samples_the_reflected_direction_in_both_cascades() -> PipelineResult<()> {
-    for technique in [
-        Technique::Forward,
-        Technique::ForwardPlus,
-        Technique::Deferred,
-    ] {
+    for technique in [Technique::Forward, Technique::ForwardPlus] {
         compare(technique, true, Surface::Directional)?;
     }
     Ok(())

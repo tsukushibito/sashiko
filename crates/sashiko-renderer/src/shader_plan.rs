@@ -7,9 +7,7 @@ use crate::{
         bloom::Bloom,
         froxel::{FroxelPrograms, FroxelSettings, MAX_FOG_VOLUMES},
         output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
-        pbr::{
-            ForwardPass, PbrShaderAssets, deferred::DeferredPrograms, forward_plus::TileCulling,
-        },
+        pbr::{ForwardPass, PbrShaderAssets, forward_plus::TileCulling},
         picking::PickPrograms,
         post::{PostProcessProfile, PostProcessSettings, PostProcessVolume},
         temporal::{self, TemporalPrograms},
@@ -89,12 +87,6 @@ impl GeometrySettings {
                 modules.add(visibility_modules(Planes::for_assets(variants), limits));
             }
             match &programs {
-                GeometryPrograms::Deferred(shaders) => {
-                    // Initial import precedes the optional lighting replacement at preparation.
-                    let local = shaders.local_lighting().is_some();
-                    modules.add(DeferredPrograms::modules(local).iter().copied());
-                    modules.add(DeferredPrograms::surface_modules(local, variants.surfaces));
-                }
                 GeometryPrograms::ForwardPlus(Some(_))
                 | GeometryPrograms::VisibilityBuffer(Some(_)) => modules.add([TileCulling::MODULE]),
                 _ => {}
@@ -108,7 +100,7 @@ impl GeometrySettings {
                     output: None,
                     shadows: self.shadows.then(ShadowSettings::default),
                     samples: SampleCount::X1,
-                    depth_prepass: self.depth_prepass && technique != Technique::Deferred,
+                    depth_prepass: self.depth_prepass,
                     camera_storage: CameraStorage::Transient,
                 },
                 limits,
@@ -210,18 +202,6 @@ impl Modules {
 }
 
 impl ShaderSettings {
-    /// A deferred view draws generated surfaces with the shared D32 attachment
-    /// before the post stack, using the untiled Forward light list.
-    pub fn include_material_overlays(&mut self) {
-        for geometry in &mut self.geometry {
-            if geometry.techniques.contains(&Technique::Deferred)
-                && !geometry.techniques.contains(&Technique::Forward)
-            {
-                geometry.techniques.push(Technique::Forward);
-            }
-        }
-    }
-
     fn collect(&self, format: ShaderFormat, modules: &mut Modules) -> Result<(), GraphError> {
         let mut variants = PbrShaderAssets::default();
         if let Some(profile) = &self.froxel {
@@ -411,14 +391,12 @@ mod tests {
         assert!(forward.contains_key("pbr_transformed_small.vert"));
         assert!(!forward.contains_key(TileCulling::MODULE));
         assert!(!forward.contains_key("deferred_local_lights.frag"));
-        settings.geometry.extend([
-            geometry(Technique::ForwardPlus, true, 256),
-            geometry(Technique::Deferred, true, 0),
-        ]);
+        settings
+            .geometry
+            .extend([geometry(Technique::ForwardPlus, true, 256)]);
         let combined = resolve(ShaderFormat::Wgsl, [&settings]).unwrap();
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
-        assert!(combined.contains_key("deferred_local_lights.frag"));
     }
 
     #[test]
@@ -506,10 +484,6 @@ mod tests {
         let direct = resolve(ShaderFormat::SpirV, [&settings]).unwrap();
         assert!(!direct.contains_key("depth.vert"));
         assert!(!direct.contains_key("shadow.frag"));
-        settings.geometry[0].techniques = vec![Technique::Deferred];
-        settings.geometry[0].depth_prepass = true;
-        let deferred = resolve(ShaderFormat::Dxil, [&settings]).unwrap();
-        assert!(!deferred.contains_key("depth.vert"));
     }
 
     #[test]
@@ -536,7 +510,7 @@ mod tests {
     #[test]
     fn character_profiles_select_native_modules_for_the_requested_tier() {
         let mut settings: ShaderSettings = serde_json::from_str(
-            r#"{"geometry":[{"techniques":["forward_plus","deferred"],"characters":true,
+            r#"{"geometry":[{"techniques":["forward_plus"],"characters":true,
                 "local_lights":true,"max_transforms":32}]}"#,
         )
         .unwrap();
@@ -546,7 +520,6 @@ mod tests {
                 "character_small.vert",
                 "character.frag",
                 "character_forward_plus.frag",
-                "character_all_lights.frag",
             ] {
                 assert!(plan.contains_key(module), "{module}");
             }

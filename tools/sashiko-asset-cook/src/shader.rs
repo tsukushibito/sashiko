@@ -133,12 +133,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
             "graph material cook requires --material or --scene and a native backend (vulkan or d3d12)".into(),
         );
     }
-    let mut settings = read_profiles(&profiles, format)?;
-    if specialize {
-        for profile in &mut settings {
-            profile.include_material_overlays();
-        }
-    }
+    let settings = read_profiles(&profiles, format)?;
     let manifest = resolve(format, &settings)?;
     match operation {
         "material-plan" => material::plan(&manifest, &materials, &scenes)?,
