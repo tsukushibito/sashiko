@@ -604,8 +604,11 @@ Program集合を変更する前に実行を完了させ、結果ハンドルとe
 export／refreshしたbuffer snapshotは同じ登録内容を参照し続ける。D3D12は最後のreadback消費時にnative readback枠を返すが、
 結果ハンドル自体の返却はregistryに保持する小さな共有anchorで追跡し、Vulkanと同じ変更境界にする。
 anchorは再準備でもregistryとともに保持し、通常frameの結果返却でheapを解放しない。
-共通上限は一つのworking set内の64 Program、4 binding group、20 binding、16 vertex属性、128 byteのinline定数であり、
+共通上限は一つのworking set内の96 Program、4 binding group、43 binding、16 vertex属性、128 byteのinline定数であり、
 実Device上限とD3D12の64-DWORD root signature上限も準備時に適合確認する。
+谷の合成材質は通常の描画、影、動き、画質検査を合わせると準備時に 80 種類を使用する。
+共通上限はこの構成に 16 件の余裕を持たせた。Vulkan の深度別の管理枠は最大 192 件となる。
+空き枠にはパイプラインを作らず、上限超過は従来どおり再構成を要求する。
 Vulkanは共有Program参照を無効化せず通常読取にlockを増やさないため、
 明示的なRaster集合の準備時に新しい所有者と固定slotを構築し、成功後だけ切り替える。
 Compute Program集合は別の準備操作で指定する。Raster集合の変更は未返却consumerがある場合に拒否する。

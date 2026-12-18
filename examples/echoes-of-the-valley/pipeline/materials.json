@@ -1,5 +1,61 @@
 {
   "materials": {
+    "boulder": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "boulder.rgba"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "normal": {
+              "texture": {
+                "image": "cliff_side-normal.rgba"
+              },
+              "scale": 0.05
+            },
+            "roughness": 0.84
+          }
+        }
+      ],
+      "output": 0
+    },
+    "boulder_distant": {
+      "version": 1,
+      "coverage": {
+        "double_sided": true
+      },
+      "nodes": [
+        {
+          "op": "surface",
+          "material": {
+            "base_color": {
+              "texture": {
+                "image": "boulder.rgba"
+              },
+              "factor": [
+                1,
+                1,
+                1
+              ]
+            },
+            "roughness": 0.84
+          }
+        }
+      ],
+      "output": 0
+    },
     "tree_proxy": {
       "version": 1,
       "coverage": {
@@ -378,6 +434,8 @@
         }
       },
       "materials": [
+        "boulder",
+        "boulder_distant",
         "tree_proxy",
         "solid",
         "paint",
@@ -420,6 +478,8 @@
         "quality_capture": true
       },
       "materials": [
+        "boulder",
+        "boulder_distant",
         "tree_proxy",
         "solid",
         "paint",

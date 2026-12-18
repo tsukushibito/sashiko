@@ -178,6 +178,19 @@ Vulkan SDK 1.4.341.1 の `python -B xtask/shaders/regenerate_standard.py --sdk C
 
 ## クレート再配置後の実行確認
 
+### 谷の比較条件（`sashiko-v9xs`）
+
+再編前の谷は岩の遠景用プログラムが未収録で、追加すると Raster の初期容量を超えた。
+[近景と遠景の検査](../../examples/echoes-of-the-valley/tests/materials.rs)を加えた。各 API の既存 155 ステージは同一で、通常・画質検査用に計 24 ステージずつ追加した。
+Vulkan で Forward+ と Visibility Buffer を起動すると準備中に最大 80 件を使った。固定枠を 64 から 96 に変更し、開発検証を有効にして上限超過時の巻き戻しを実機で確認した。
+
+Windows、GeForce RTX 3060、上記の修正を含む再編前の谷で、`cargo sashiko --project examples/echoes-of-the-valley` に続けて次を実行した。
+
+- `qa run step --assets <game> --api <api> --output <dir>` は各 API で 10 件合格、欠落 0。保存した `frames/*.png` 7 枚をファイル名順に連結した SHA-256 は Vulkan が `b5c71d57185c1992ed0072a9ffeb3e6a1ff88662ebbf0a77a42839b7fd3feb40`、D3D12 が `00df6ae7f5aa3f5090277c3bac55b168b9ccd432877608404d4c78e3e2adc4a5`。
+- `profile run valley-tour --assets <game> --api d3d12 --frames 240 --warmup 60 --output <dir>` は 180 件同期、60.0 fps、GPU 平均 10.78 ms、p95 11.86 ms。通常の desktop release 実行ファイルは 13,132,288 B。いずれも比較用の単一測定。
+
+### 基盤の構成とバックエンド
+
 [クレートとモジュールの分け方](../development/repository.md#crate-boundaries)に沿った整理の確認。`sashiko-j1zv` では Windows、Core i5-14600KF、GeForce RTX 3060 12 GiB（610.88）、Rust 1.99.0 を用いた。
 
 ワークスペースの release CPU 試験は、通常構成（メモリ計測あり）で 1,111 件、開発検証と Graph 診断ありで 1,114 件が通った。
