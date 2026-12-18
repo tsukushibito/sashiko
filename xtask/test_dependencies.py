@@ -30,6 +30,13 @@ class Boundaries(unittest.TestCase):
         (self.engine / "build.rs").write_text('fn main() { load("../../tools/private/map"); }')
         self.assertEqual(len(list(violations(self.metadata))), 2)
 
+    def test_manifest_and_windows_paths_cannot_embed_production_tools(self):
+        (self.engine / "src/lib.rs").write_text(
+            'const D: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), '
+            '"/../../tools/crates/cook/data"));\n'
+            r'const E: &str = include_str!(r"..\..\..\tools\app\file");')
+        self.assertEqual(len(list(violations(self.metadata))), 2)
+
     def test_game_cannot_rename_backend_to_bypass_checks(self):
         self.package["manifest_path"] = str(self.root / "examples/app/Cargo.toml")
         self.package["dependencies"] = [{"name": "glam", "rename": "math"}]
