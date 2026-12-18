@@ -9,7 +9,7 @@ from sample_assets import FIXTURES, REFLECTION, REVIEWS, SAMPLES, owners_for
 
 STANDARD = Path("crates/sashiko-renderer/shaders")
 MATERIAL_TABLES = Path("../../sashiko-material/tables")
-BAKE = Path("crates/sashiko-lighting/shaders")
+BAKE = Path("tools/crates/sashiko-lighting/shaders")
 TOOLS = Path("xtask/shaders")
 COOK = Path("tools/sashiko-asset-cook/shaders")
 

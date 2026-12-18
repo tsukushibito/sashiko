@@ -270,7 +270,7 @@ impl Probes {
             materials,
         } = geometry;
         let scene = if let Some(vk) = rt.as_vulkan() {
-            sashiko_lighting::build_opaque_ray_query_scene(vk, &triangles)?.0
+            vk.build_opaque_ray_query_scene(&triangles)?.0
         } else {
             let dx = rt.as_d3d12().ok_or("expected D3D12")?;
             let mesh = dx.build_ray_query_mesh(&triangles)?;

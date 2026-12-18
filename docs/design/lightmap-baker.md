@@ -46,7 +46,7 @@ Lucy をこの間隔で再ベイクし、実配置を BC6H に変換して全段
 
 複数層ではCPUの受光点バッファを2組使う。呼び出しスレッドが現層の光輸送と加算を行う間、Rayonが次層を準備する。両方の終了後にバッファを交代し、元の層順・シード・加算順で結果を得る。単一層では1組だけを使用する。
 
-GPU 転送・バリア・フェンス・VMA は既存の同期実行器を共有する。受光点レコードの予約領域でサンプル数と乱数系列をバッチに渡す。計測には予備測定と候補探索、描画メッシュの書き出しを含め、VMA の輸送時確保量とプロセスのピーク常駐量を別々に記録する。[実装の入口](../../crates/sashiko-lightmap-bake/src/budget.rs)・[同容量での実測](../verification/lightmaps.md#budget-lightmap)
+GPU 転送・バリア・フェンス・VMA は既存の同期実行器を共有する。受光点レコードの予約領域でサンプル数と乱数系列をバッチに渡す。計測には予備測定と候補探索、描画メッシュの書き出しを含め、VMA の輸送時確保量とプロセスのピーク常駐量を別々に記録する。[実装の入口](../../tools/crates/sashiko-lightmap-bake/src/budget.rs)・[同容量での実測](../verification/lightmaps.md#budget-lightmap)
 
 <a id="surface-error-target"></a>
 
@@ -120,9 +120,9 @@ renderer-scenes の標準レシピは名目4 tex/m、シーン全体の誤差目
 
 ## 比較基準と評価条件
 
-解析解がある平面、色付きの壁を持つ箱、Stanford Lucy を含む室内を使う。容量指定の面積比例・適応配分を同じ受光点で検査する。直接光と間接光のパッチ値、床の線形画像を [Cycles の固定入力と再生成手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)で照合する。
+解析解がある平面、色付きの壁を持つ箱、Stanford Lucy を含む室内を使う。容量指定の面積比例・適応配分を同じ受光点で検査する。直接光と間接光のパッチ値、床の線形画像を [Cycles の固定入力と再生成手順](../../tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)で照合する。
 
-外部比較には Glim と Godot LightmapGI を使う。同じ GPU・形状・光源でサンプル数と密度を変え、Cycles に対する床の誤差、ベイク時間、共通テクスチャ形式にした全ページの容量を記録する。主比較対象は、代表シーンで同じ許容誤差を満たす時間と容量を見て指標ごとに選ぶ。[実行手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#external-bakers)
+外部比較には Glim と Godot LightmapGI を使う。同じ GPU・形状・光源でサンプル数と密度を変え、Cycles に対する床の誤差、ベイク時間、共通テクスチャ形式にした全ページの容量を記録する。主比較対象は、代表シーンで同じ許容誤差を満たす時間と容量を見て指標ごとに選ぶ。[実行手順](../../tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#external-bakers)
 
 - **光輸送**は両方式に同じワールド座標・法線・材質・光源を与え、解析解と Cycles の参照値で照合する。均一密度・固定サンプル数の既存実装を比較基準に使える。
 - **完成したライトマップ**は各方式の UV と配置で描画し、固定カメラ・露出で局所誤差（P95/P99）、影の欠落、境界のにじみを記録する。出力機能に差がある間は、比較対象の成分と容量の内訳を併記する。

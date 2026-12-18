@@ -1,6 +1,6 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 use sashiko_lighting::{BakeBackend, BakeScene, Lighting, ProbeSettings, ReflectionProbeDesc};
-#[path = "../../sashiko-renderer/examples/support/output_assets.rs"]
+#[path = "../../../../crates/sashiko-renderer/examples/support/output_assets.rs"]
 mod output_assets;
 use sashiko_renderer::{
     PipelineResult, Renderer,
@@ -17,7 +17,7 @@ use std::time::Duration;
 
 mod validation {
     use sashiko_renderer::core as sashiko_renderer_core;
-    include!("../../sashiko-renderer/examples/support/validation.rs");
+    include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
 }
 
 fn center_pixel(renderer: &mut Renderer, scene: SceneInput<'_>) -> PipelineResult<[u8; 3]> {

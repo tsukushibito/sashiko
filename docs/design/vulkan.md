@@ -242,6 +242,13 @@ SDF の配置判定は各軸の格子点数を2で割って切り上げ、Z に�
 
 ## DDGI Ray Query のシーンと寿命
 
+静的な不透明面の準備では `VulkanRuntime::build_opaque_ray_query_scene` が同じ Device、
+キューと VMA を共有する一時的な実行枠に、頂点・連番の索引・1 件の配置を転送する。
+有限値と要素数を入口で検査し、通常の Graph と加速構造プールで BLAS と TLAS を構築する。
+完了を確認してから両方のハンドルと格納先を保持した `StaticRayQueryScene` を返す。
+一時バッファと scratch は構築終了時に解放する。この同期処理はシーンの準備時だけに使う。
+継続的な更新は予約済みのプールを用いる。
+
 ウィンドウを伴う場合は `VulkanConfig::window_ray_query` を指定すると、`Runtime::for_window` が表示用に選んだアダプターで同じ拡張と機能を照合する。対応時だけデバイスと VMA のアドレス利用を有効にし、実際の結果を `ray_query_enabled()` で返す。非対応でも GPU の選択順は変えない。[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)はこのデバイスで静的な加速構造を構築し、`WindowRenderer::prepare_scene_with_passes` で追加のプログラムと資源を再構成後も保持する。永続バッファの初期転送には `WindowRenderer::upload_buffer` の独立した Graph を使う。インデックスの検証用に転送元が保持されても描画とストリーミングの枠を占有しない。
 
 標準カメラと DDGI を同じ GPU で実行する場合、`Runtime::try_new_vulkan_ray_query` が選択済みアダプターの Ray Query、加速構造、Buffer Device Address を確認して有効化する。対応しない場合には `None` を返す。準備時に同じキューで BLAS と TLAS を構築し、AS書込みから Compute の AS 読取りへバリアを置いて構築を完了する。追跡・再配置・受光のComputeシェーダーはset 0のbinding 15からTLASを読む。`PreparedDdgi::set_scene`は同じDevice・同じ材質レコード数の構築済みTLASを選ぶ。パイプラインはそのまま使う。各Graphパスは追加時のシーンを捕捉し、各dispatchの専有descriptor setにTLASを書き込む。Graphと実行中のdescriptor arenaがTLAS・BLAS・メモリの寿命を保証する。以前のGraphを再投入した場合も、そのGraphが捕捉したシーンを参照する。instance custom indexはメッシュの材質レコード開始位置で、これにBLAS内の三角形番号を加える。シーン作成者はこの和の上限と、構築後のAS書込みが同一キュー上のCompute読取りから可視であることを保証する。[KhronosのAS descriptor規約](https://docs.vulkan.org/refpages/latest/refpages/source/VkWriteDescriptorSetAccelerationStructureKHR.html)

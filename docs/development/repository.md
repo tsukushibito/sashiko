@@ -21,7 +21,7 @@
 | ワールド編集 | [`world-review-core`](../../tools/crates/sashiko-world-review-core/) はレビュー・履歴・公開と調査データを扱う。`tools/sashiko-world-review` が CLI とウィンドウを実装し、プロジェクトが操作対象を渡す。 |
 | アセットと描画 | `asset` は保存形式・読込・CPU 上のキャッシュ、[`asset-renderer`](../../crates/sashiko-asset-renderer/) はシーン変換・転送と仮想テクスチャの GPU 資源、`renderer-core` は Graph と実行環境、`renderer` は描画手法とフレームを担当する。`ui-renderer` が UI の描画データを変換する。 |
 | 材質 | `material` は[型付きの表面グラフ](../design/materials.md)、共通の中間表現と CPU 参照評価を所有する。画像の取得と GPU への転送は利用側が行う。 |
-| 照明 | `lighting` が光輸送計算と照明データを扱い、`lightmap-bake` がライトマップ生成を組み立てる。 |
+| 照明 | 制作用の [`lighting`](../../tools/crates/sashiko-lighting/) が光輸送計算、[`lightmap-bake`](../../tools/crates/sashiko-lightmap-bake/) がライトマップ生成を担当する。実行時の DDGI と加速構造は描画側が管理する。 |
 | 統合と観測 | `sashiko` はゲーム向けの入口と複数機能の連携を担当する。`inspect` は入力と観測の契約を持つ。起動オプション、素材の選択、バックエンドの選択は使うアプリに置く。 |
 
 ### ランタイムと制作機能の境界

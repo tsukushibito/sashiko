@@ -203,7 +203,7 @@ fn run(soft: bool) -> Result<Vec<Vec<u8>>> {
         let ddgi = if let Some(w) = &world {
             PreparedDdgi::new_sdf(w, &placement, 1)?
         } else {
-            let (scene, _) = sashiko_lighting::build_opaque_ray_query_scene(&rt, &shape)?;
+            let (scene, _) = rt.build_opaque_ray_query_scene(&shape)?;
             PreparedDdgi::new(scene, &placement, 1)?
         };
         assert!(

@@ -70,11 +70,11 @@ def impact(path):
         # Recipe/timeline tests on CPU, native QA host with the cooked shaders.
         return {"rust", "cpu", "asset"}
     if path.startswith(("xtask/shaders/", "crates/sashiko-renderer/shaders/",
-                        "crates/sashiko-lighting/shaders/")):
+                        "tools/crates/sashiko-lighting/shaders/")):
         return {"rust", "asset", "vulkan", "d3d12", "presentation", "webgpu"}
     if path.startswith(("crates/sashiko-asset/", "crates/sashiko-asset-renderer/",
                         "tools/sashiko-asset-cook/",
-                        "crates/sashiko-lighting/")):
+                        "tools/crates/sashiko-lighting/")):
         return {"rust", "asset", "cpu", "vulkan", "d3d12", "presentation", "workers", "webgpu"}
     if path.startswith("tools/sashiko-profile/cpu_profile/"):
         # Frame capture and Tracy also share CPU identity and process policy.

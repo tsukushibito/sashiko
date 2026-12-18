@@ -1,4 +1,5 @@
 //! Device-local AS storage and single-queue graph recording.
+mod opaque;
 use super::{
     error::RuntimeError, graph::VulkanRuntime, memory::MemoryOwner, resources::DeviceBuffer,
 };
@@ -20,26 +21,29 @@ struct Shared {
 }
 pub(crate) struct Storage {
     shared: Arc<Shared>,
-    handle: vk::AccelerationStructureKHR,
-    query: vk::QueryPool,
-    _buffer: DeviceBuffer,
+    resident: Arc<Resident>,
     address: u64,
 }
-impl Drop for Storage {
+struct Resident {
+    handle: vk::AccelerationStructureKHR,
+    query: vk::QueryPool,
+    api: Device,
+    buffer: DeviceBuffer,
+}
+impl Drop for Resident {
     fn drop(&mut self) {
         // SAFETY: Every command holds the storage until retirement, and the
         // backing buffer and device outlive destruction of the AS and query.
         unsafe {
             if self.query != vk::QueryPool::null() {
-                self.shared
+                self.buffer
+                    .owner
                     .device
-                    .device()
+                    .raw()
                     .destroy_query_pool(self.query, None);
                 native_count(false);
             }
-            self.shared
-                .api
-                .destroy_acceleration_structure(self.handle, None);
+            self.api.destroy_acceleration_structure(self.handle, None);
             native_count(false);
         }
     }
@@ -70,7 +74,14 @@ impl Storage {
         // SAFETY: Only called for a TLAS constructed from checked record
         // ranges. The guard owns every BLAS. Before acceptance, the caller
         // attaches the mandatory producer dependency before exposing it.
-        unsafe { StaticRayQueryScene::new(self.shared.device.clone(), self.handle, bound, guard) }
+        unsafe {
+            StaticRayQueryScene::new(
+                self.shared.device.clone(),
+                self.resident.handle,
+                bound,
+                guard,
+            )
+        }
     }
 }
 fn address(device: &ash::Device, buf: vk::Buffer) -> u64 {
@@ -228,16 +239,16 @@ impl VulkanRuntime {
                     let handle = unsafe { shared.api.create_acceleration_structure(&create, None) }
                         .map_err(error)?;
                     native_count(true);
-                    let mut s = Storage {
-                        shared: shared.clone(),
+                    let mut resident = Resident {
                         handle,
                         query: vk::QueryPool::null(),
-                        _buffer: buf,
-                        address: 0,
+                        api: shared.api.clone(),
+                        buffer: buf,
                     };
+                    let mut address = 0;
                     if !top {
                         // SAFETY: Every BLAS has AS storage and device-address usage.
-                        s.address = unsafe {
+                        address = unsafe {
                             shared.api.get_acceleration_structure_device_address(
                                 &vk::AccelerationStructureDeviceAddressInfoKHR::default()
                                     .acceleration_structure(handle),
@@ -249,11 +260,16 @@ impl VulkanRuntime {
                             .query_count(1)
                             .query_type(vk::QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR);
                         // SAFETY: One private query for each compactable slot.
-                        s.query = unsafe { shared.device.device().create_query_pool(&info, None) }
-                            .map_err(error)?;
+                        resident.query =
+                            unsafe { shared.device.device().create_query_pool(&info, None) }
+                                .map_err(error)?;
                         native_count(true);
                     }
-                    Ok(Native::Vulkan(s))
+                    Ok(Native::Vulkan(Storage {
+                        shared: shared.clone(),
+                        resident: Arc::new(resident),
+                        address,
+                    }))
                 })
             },
         )?;
@@ -281,7 +297,7 @@ pub(super) fn record(c: &Command, cmd: vk::CommandBuffer, buffer: impl Fn(usize)
     let dst = storage(&c.dst.native);
     let shared = &dst.shared;
     let d = shared.device.device();
-    let src = c.src.as_ref().map(|s| storage(&s.native).handle);
+    let src = c.src.as_ref().map(|s| storage(&s.native).resident.handle);
     let addr = |i| address(d, buffer(i));
     use vk::{AccessFlags2 as Access, PipelineStageFlags2 as Stage};
     let stage = Stage::ACCELERATION_STRUCTURE_BUILD_KHR;
@@ -296,7 +312,7 @@ pub(super) fn record(c: &Command, cmd: vk::CommandBuffer, buffer: impl Fn(usize)
                 cmd,
                 &vk::CopyAccelerationStructureInfoKHR::default()
                     .src(src.unwrap())
-                    .dst(dst.handle)
+                    .dst(dst.resident.handle)
                     .mode(vk::CopyAccelerationStructureModeKHR::COMPACT),
             );
         } else {
@@ -326,7 +342,7 @@ pub(super) fn record(c: &Command, cmd: vk::CommandBuffer, buffer: impl Fn(usize)
             let geometries = [geometry];
             let info = info
                 .geometries(&geometries)
-                .dst_acceleration_structure(dst.handle)
+                .dst_acceleration_structure(dst.resident.handle)
                 .scratch_data(vk::DeviceOrHostAddressKHR {
                     device_address: shared.aligned,
                 });
@@ -349,17 +365,17 @@ pub(super) fn record(c: &Command, cmd: vk::CommandBuffer, buffer: impl Fn(usize)
             &vk::DependencyInfo::default().memory_barriers(&[memory]),
         );
         if let Some(output) = c.query {
-            d.cmd_reset_query_pool(cmd, dst.query, 0, 1);
+            d.cmd_reset_query_pool(cmd, dst.resident.query, 0, 1);
             shared.api.cmd_write_acceleration_structures_properties(
                 cmd,
-                &[dst.handle],
+                &[dst.resident.handle],
                 vk::QueryType::ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR,
-                dst.query,
+                dst.resident.query,
                 0,
             );
             d.cmd_copy_query_pool_results(
                 cmd,
-                dst.query,
+                dst.resident.query,
                 0,
                 1,
                 buffer(output),

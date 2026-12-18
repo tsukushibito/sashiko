@@ -19,7 +19,7 @@ Windows、GeForce RTX 3060、ドライバー 610.88。2026-12-17 の最適化・
 
 開発検証を外した最適化ビルドでも両方式が通った。SDF の放射輝度の相対 L1 は 1.18 × 10⁻⁶、ほかの値は表の桁で一致した。
 
-Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでも WebGPU の SDF 試験が通った。[共通入力と読み戻しの実装](../../crates/sashiko-lighting/tests/ddgi_portable.rs)で各経路の数値と比較範囲を確認できる。試験は公開テクスチャまでを対象とし、最終画像のちらつきや速度を評価しない。
+Chrome 159.0.8154.58 の NVIDIA Ampere アダプターでも WebGPU の SDF 試験が通った。[共通入力と読み戻しの実装](../../tools/crates/sashiko-lighting/tests/ddgi_portable.rs)で各経路の数値と比較範囲を確認できる。試験は公開テクスチャまでを対象とし、最終画像のちらつきや速度を評価しない。
 
 ```sh
 cargo xtask test --release -p sashiko-lighting --features vulkan,d3d12,development-validation --test ddgi_sdf --test ddgi_portable -- --ignored --nocapture --test-threads=1
@@ -31,7 +31,7 @@ cargo xtask verify webgpu --ddgi
 
 ## 距離場と CPU 参照の照合
 
-[距離場の実機試験](../../crates/sashiko-lighting/tests/ddgi_sdf.rs)の 3 件が通った。移動・非表示にした遮蔽物を含め、CPU 側では変換した三角形から交差、可視性、放射輝度を求める。GPU には距離場と姿勢を渡す。
+[距離場の実機試験](../../tools/crates/sashiko-lighting/tests/ddgi_sdf.rs)の 3 件が通った。移動・非表示にした遮蔽物を含め、CPU 側では変換した三角形から交差、可視性、放射輝度を求める。GPU には距離場と姿勢を渡す。
 
 <a id="ddgi-sdf-budget"></a>
 

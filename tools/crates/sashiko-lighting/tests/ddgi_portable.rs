@@ -400,8 +400,7 @@ mod native {
         let dm = dx.validation_monitor();
 
         let mut gi = if hardware {
-            let (scene, _) =
-                sashiko_lighting::build_opaque_ray_query_scene(&vk, &fixture.triangles)?;
+            let (scene, _) = vk.build_opaque_ray_query_scene(&fixture.triangles)?;
             PreparedDdgi::new(scene, &fixture.placement, 1)?
         } else {
             PreparedDdgi::new_sdf(&fixture.world, &fixture.placement, 1)?

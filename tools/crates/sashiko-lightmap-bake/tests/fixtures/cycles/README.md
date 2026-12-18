@@ -2,15 +2,15 @@
 
 ## 現在の検証室 · Stanford Lucy
 
-既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../docs/verification/lightmaps.md#budget-lightmap)
+既定の検証は一様な空を受ける平面と `lucy-room` の2シーン。2 m角の室内に、高さ1.55 mの灰色の Lucy（5,647頂点、11,290三角形）を床に接して置いた。赤・緑の壁、床の反射率、天井の発光面は箱の回帰シーンと共通。全ベイカーは同じ三角形・面法線・線形拡散反射率を使う。[室内のプレビュー](lucy/lucy-room.png)・[シーン定義](lucy/scenes.json)・[実測](../../../../../../docs/verification/lightmaps.md#budget-lightmap)
 
-[課題別の出力先](../../../../../docs/development/workflow.md#task-outputs)から `$taskRun` を用意します。Blender 4.2.0 用の Python 3.11 環境で Cycles の参照値と全面画像を再生成できます。
+[課題別の出力先](../../../../../../docs/development/workflow.md#task-outputs)から `$taskRun` を用意します。Blender 4.2.0 用の Python 3.11 環境で Cycles の参照値と全面画像を再生成できます。
 
 ```powershell
 python -m venv .tools/namaqualand-blender
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
 & $python -m pip install bpy==4.2.0 numpy==1.26.4 Pillow==11.1.0
-& $python -B verification/references/lightmap/cycles_reference.py "$taskRun/reference" --pages --compare crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json
+& $python -B verification/references/lightmap/cycles_reference.py "$taskRun/reference" --pages --compare tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/reference.json
 ```
 
 床は左右の色移り、台座付近、開けた正面の4パッチと64×64の全面を評価する。彫刻は128×128の専用UVに焼いた間接光を使う。参照テクセルの中心が三角形内部にあり、Cyclesで被覆された点を、その三角形の重心座標で各ベイカーの出力UVへ写す。`report.json` の `sculpture` はその点での RGB MAE と最大チャンネル誤差の P95。`sculpture-minus-cycles.npy` は符号付き差分で、評価外は NaN。彫刻の誤差は今後の密度配分を比較するベースラインで、床用の合否閾値は適用しない。プレビューだけ露出+1・デノイズありのカメラ画像を使う。[床パッチ参照](lucy/reference.json)・[床 EXR](lucy/lucy-room-indirect.exr)・[彫刻 EXR](lucy/lucy-surface-indirect.exr)
@@ -27,7 +27,7 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 .tools/namaqualand-blender/Scripts/python.exe -B verification/references/lightmap/budget_compare.py $taskRun/lucy --budget 699048 --samples 4096
 ```
 
-開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../docs/verification/lightmaps.md#budget-lightmap)
+開発検証には別出力先と `--validation` を指定する。各方式の `indirect.rgba16f` は基底レベルから1×1までを並べたリトルエンディアンの生データ。`drawing.json` にメッシュの位置・UV・インデックスと元面の重心座標、`report.json` に全工程の秒数・容量・誤差を出力する。固定カメラ画像は完成ページの間接光×受光面の反射率を露出+1で表示し、誤差画像は床と彫刻の有効な参照領域で絶対RGB差を10倍して表示する。[測定結果](../../../../../../docs/verification/lightmaps.md#budget-lightmap)
 
 比較図の左端は Cycles の拡散間接光（`DiffInd`）と拡散色（`DiffCol`）を線形 RGB で掛けたカメラ画像。既存の固定カメラで CPU 2,048サンプル/画素、シード17、デノイズ無効とし、Standard・sRGB・露出+1 EV で保存する。
 
@@ -51,7 +51,7 @@ Blender 4.2.0 の Python、NumPy、Pillow と Ray Query 対応 GPU を使う。�
 ```powershell
 $python = ".tools/namaqualand-blender/Scripts/python.exe"
 $output = "$taskRun/regenerated"
-$reference = "crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json"
+$reference = "tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/reference.json"
 & $python -B verification/references/lightmap/cycles_reference.py $output --room box --compare $reference
 ```
 
@@ -70,7 +70,7 @@ Windows 版 bpy 4.2.0 ではベイク完了後に終了処理が停止する場�
 & $python -B verification/references/lightmap/budget_compare.py "$taskRun/plane" --room plane --validation
 ```
 
-既定の 699,048 B、4,096 paths/texel で面積配分と適応配分を検査します。`SceneBaker` で得た描画メッシュを介して両信号を双線形補間し、別に `sample_points` で同じ受光点を直接評価します。各 2 mm 四方の 16 点平均は Cycles 基準に対し絶対 0.002 と相対 4% の和まで許容します。間接光の 64×64 床面では RGB 平均絶対誤差 0.004 以下、最大チャンネル誤差の p95 は 0.012 以下です。[実測](../../../../../docs/verification/lightmaps.md#cycles-lightmap-reference)
+既定の 699,048 B、4,096 paths/texel で面積配分と適応配分を検査します。`SceneBaker` で得た描画メッシュを介して両信号を双線形補間し、別に `sample_points` で同じ受光点を直接評価します。各 2 mm 四方の 16 点平均は Cycles 基準に対し絶対 0.002 と相対 4% の和まで許容します。間接光の 64×64 床面では RGB 平均絶対誤差 0.004 以下、最大チャンネル誤差の p95 は 0.012 以下です。[実測](../../../../../../docs/verification/lightmaps.md#cycles-lightmap-reference)
 
 <a id="external-bakers"></a>
 

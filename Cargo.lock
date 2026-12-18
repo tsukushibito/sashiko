@@ -686,7 +686,6 @@ dependencies = [
  "sashiko-authoring",
  "sashiko-heap",
  "sashiko-inspector-core",
- "sashiko-lighting",
  "sashiko-qa-core",
  "sashiko-renderer",
  "sashiko-vegetation",

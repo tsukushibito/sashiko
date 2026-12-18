@@ -10,8 +10,7 @@ pub use ray_query::film::{FilmIntersection, FilmLighting, FilmSampler, FilmTrace
 #[cfg(feature = "vulkan")]
 pub use ray_query::{
     OpaqueInstance, OpaqueInstanceScenes, OpaqueSurfaceKernel, PreparedOpaqueScene,
-    ReflectionReadback, ReflectionTracer, build_opaque_ray_query_scene,
-    prepare_opaque_ray_query_scene,
+    ReflectionReadback, ReflectionTracer, prepare_opaque_ray_query_scene,
 };
 
 /// Automatic selection tries available GPU backends and falls back to CPU at

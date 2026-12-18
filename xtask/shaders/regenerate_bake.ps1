@@ -47,6 +47,6 @@ $variants = @(
 )
 foreach ($group in 'transport', 'film') {
     $selected = @($variants | Where-Object { $_.Source.StartsWith('film_') -eq ($group -eq 'film') })
-    & "$PSScriptRoot/compile_hlsl.ps1" -ShaderRoot "$PSScriptRoot/../../crates/sashiko-lighting/shaders/$group" -Variants $selected `
+    & "$PSScriptRoot/compile_hlsl.ps1" -ShaderRoot "$PSScriptRoot/../../tools/crates/sashiko-lighting/shaders/$group" -Variants $selected `
         -SdkRoot $SdkRoot -Verify:$Verify -Embedded
 }

@@ -242,7 +242,7 @@ RTX 3060（610.88）、同じ699,048 B、最終4,096サンプル、256角のRGBA
 
 ## 容量指定ベイクと Cycles の照合
 
-[固定入力と再現手順](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)に従い、箱の検証室で床の受光点を UV に写し、対応する光を線形 RGB で比較した。Windows、GeForce RTX 3060（610.88）、2026-12-17。両方式とも最終 4,096 サンプル、699,048 B。
+[固定入力と再現手順](../../tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#budget)に従い、箱の検証室で床の受光点を UV に写し、対応する光を線形 RGB で比較した。Windows、GeForce RTX 3060（610.88）、2026-12-17。両方式とも最終 4,096 サンプル、699,048 B。
 
 | 配分 | 床の平均絶対誤差 | p95 |
 |---|---:|---:|
@@ -252,7 +252,7 @@ RTX 3060（610.88）、同じ699,048 B、最終4,096サンプル、256角のRGBA
 一様な環境光を受ける平面でも両方式の床の平均絶対誤差は 3.39 × 10⁻⁸、p95 は 0。中央の直接光は (0.25, 0.5, 1)、間接光は (0, 0, 0) で解析値と一致した。
 
 両方式とも平均 0.004、p95 0.012 の上限を満たした。直接光・間接光は固定の受光点でも個別に照合した。小さな検証室での回帰判定で、配分法の優劣を実シーンに一般化しない。
-[Lucy の入力](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md)と[外部ベイカーの測定](../../crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#external-bakers)は別条件で扱う。
+[Lucy の入力](../../tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md)と[外部ベイカーの測定](../../tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/README.md#external-bakers)は別条件で扱う。
 
 <a id="metric-sky-visibility"></a>
 

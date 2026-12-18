@@ -1029,7 +1029,41 @@ impl VulkanRuntime {
         ray_query: bool,
     ) -> Result<Self, RuntimeError> {
         let allocator = VulkanAllocator::with_address(device, ray_query)?;
-        let owner = allocator.owner;
+        Self::from_owner(
+            config,
+            _diagnostics,
+            allocator.owner,
+            ray_query,
+            config.staging_bytes,
+        )
+    }
+
+    /// One-shot AS preparation must not consume another caller's queued frames.
+    pub(super) fn acceleration_build_context(
+        &self,
+        upload_bytes: u64,
+    ) -> Result<Self, RuntimeError> {
+        let config = RuntimeConfig {
+            execution_slots: 1,
+            resource_capacity: 3,
+            staging_bytes: upload_bytes,
+            staging_ranges: 3,
+            max_shader_bindings: 1,
+        };
+        #[cfg(any(test, feature = "vulkan-diagnostics"))]
+        let diagnostics = self.diagnostics.clone();
+        #[cfg(not(any(test, feature = "vulkan-diagnostics")))]
+        let diagnostics = Diagnostics::new();
+        Self::from_owner(config, diagnostics, self.owner.clone(), true, 64)
+    }
+
+    fn from_owner(
+        config: RuntimeConfig,
+        _diagnostics: DiagnosticsHandle,
+        owner: Arc<MemoryOwner>,
+        ray_query: bool,
+        readback_bytes: u64,
+    ) -> Result<Self, RuntimeError> {
         let execution = ExecutionPool::new(Arc::clone(&owner), config.execution_slots)?;
         let upload = SharedStaging::new(
             Arc::clone(&owner),
@@ -1040,7 +1074,7 @@ impl VulkanRuntime {
         let readback = SharedStaging::new(
             Arc::clone(&owner),
             BufferRole::Readback,
-            config.staging_bytes,
+            readback_bytes,
             config.staging_ranges,
         )?;
         let id = crate::graph::next_id();

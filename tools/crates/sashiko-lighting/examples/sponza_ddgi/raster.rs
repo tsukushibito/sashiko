@@ -1,5 +1,5 @@
 //! Separately time a complete offscreen Forward+ frame without the sample observer.
-#[path = "../../../sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use super::*;
 use glam::{Mat4, Vec3};
@@ -97,7 +97,8 @@ pub(super) fn measure(
         ..Default::default()
     });
     let format = cfg.shader_format();
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sashiko-renderer/standard-shaders");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/sashiko-renderer/standard-shaders");
     let prog = GeometryPrograms::import(Technique::ForwardPlus, format, true, |m| {
         Ok(fs::read(
             dir.join(format.asset_directory())
@@ -185,8 +186,10 @@ pub(super) fn measure(
             else {
                 return Ok(None);
             };
-            let (scene, _) =
-                sashiko_lighting::build_opaque_ray_query_scene(rt.as_vulkan().unwrap(), triangles)?;
+            let (scene, _) = rt
+                .as_vulkan()
+                .unwrap()
+                .build_opaque_ray_query_scene(triangles)?;
             let gi = PreparedDdgi::new(scene, &placement, 1)?;
             Ok(gi
                 .supports_layout_on(rt.as_vulkan().unwrap())

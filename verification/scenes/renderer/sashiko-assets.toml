@@ -48,7 +48,7 @@ files = { "display.json" = "display:display.json", "agx-base.rgba16f" = "display
 toolchain = ["{python}", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "--toolchain", "verification/scenes/renderer/assets/lucy/budget.json"]
 env = ["OIDN_LIBRARY", "OIDN_DEFAULT_DEVICE"]
 command = ["{python}", "{input}/verification/scenes/renderer/pipeline/prepare_lucy.py", "{out}", "--cook", "{cook}", "--bake"]
-inputs = ["verification/scenes/renderer/pipeline/prepare_lucy.py", "verification/scenes/renderer/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "verification/scenes/renderer/assets/lucy/**", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
+inputs = ["verification/scenes/renderer/pipeline/prepare_lucy.py", "verification/scenes/renderer/pipeline/bake_standard.py", "tools/sashiko-asset-cook/python/lightmap/denoise_budget.py", "verification/scenes/renderer/assets/lucy/**", "tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/scenes.json", "tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy/Lucy.obj.gz"]
 outputs = ["scene/scene.json", "scene/objects"]
 
 [steps.lucy_shaders]

@@ -35,8 +35,10 @@ fn float_directional_samples_match_reference_and_accumulate_concurrently()
                 bytes: &[BYTES],
             },
             shaders: ShaderBinaries::vulkan(
-                include_bytes!("../../sashiko-renderer/shaders/ddgi/adgi-cache-check.spv")
-                    .as_slice(),
+                include_bytes!(
+                    "../../../../crates/sashiko-renderer/shaders/ddgi/adgi-cache-check.spv"
+                )
+                .as_slice(),
             ),
         })?
     };

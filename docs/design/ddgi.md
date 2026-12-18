@@ -85,13 +85,13 @@ python verification/references/ddgi/evaluate_lucy.py --output "$task/lucy-valida
 1. ワールド空間の最小・最大座標（m）と各軸のプローブ数を `DdgiVolume::new` に渡す。各軸2～256点、合計65,535点までで、実際の容量は準備時に確保する。既定の追跡距離は最長辺の2倍。`with_max_ray_distance` で変更できる。外層の内寄せと受光バイアスには、各軸の「辺長÷点数」の最小値の10%を使う。範囲外の点へのプローブからの寄与はゼロ。固定ボリュームの移動・リサイズや静的形状の差し替えは再準備境界で行い、履歴を初期化する。
 2. 固定の不透明三角形から TLAS を作り、同じ順序の法線と[ヒット材質](#ddgi-material-response)を確保する。標準カメラと同じ太陽と局所光の列を `DdgiLighting::from_lights` に渡す。平行光の方向と照度、点光源の位置・光度・範囲、スポットの軸・内外角、矩形の発光面・輝度・範囲を各ヒットで評価する。ヒット点から光源への遮蔽は静的TLASと矩形で調べる。局所光と明示的な両面パネルを合わせて8個まで受け付け、超過時は記録前にエラーを返す。太陽1灯と `DdgiSky` は別枠。プローブ配置は矩形の幾何変化を追跡し、照明の変更は収束判定を解除する。
 3. 標準カメラを描く Graph で `update → publish → SceneInput::with_ddgi → draw_view` の順に記録する。太陽の点灯状態をシーン入力で切り替え、同じフレームで直射とプローブ更新に反映する。点光源とスポットには距離減衰、スポットには円錐の減衰、矩形には片面の発光と最近点からの範囲減衰を適用する。レイ評価専用の実験では実在する両面発光板を `DdgiPanel` で指定できる。受光点の `sample` も同じ照明を使う。
-4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward+ と Visibility Buffer はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../crates/sashiko-lighting/tests/ddgi_camera.rs)
+4. `publish` が作る RGBA16F 画像はカメラ間で共有する。方向ごとの反射光と正規化した距離モーメントを格納し、原点と間隔はバイトに分けて FP32 の精度で渡す。Forward+ と Visibility Buffer はワールド位置と法線で補間し、材質の拡散色と AO を掛ける。DDGI 有効時はベイク済み拡散光と拡散 IBL の寄与を置き換える。通常表示は標準の直接光・鏡面・自発光も描く。`DdgiView::Direct` と `Indirect` で直接成分とプローブ由来の間接反射を個別に確認できる。[同一 Graph での実装例・実機試験](../../tools/crates/sashiko-lighting/tests/ddgi_camera.rs)
 
 追跡時に `DdgiPlacement::tracked_with_occluders` で、再配置先を選ぶための受光面と、それ以外の形状を分けられる。たとえば[残響の谷](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)では地形・岩・遺構を受光面にし、幹と樹冠の簡略形状は再配置先の候補から外す。位置の空きと可視性の判定、反射光や天空光の計算にはすべての形状を使う。追跡用の形状とヒット材質には両方の三角形をこの順に入れる。
 
 ### 天空光と遮蔽
 
-`DdgiSky::Ambient(rgb)` はヒット位置の拡散色に掛ける一様な環境光で、`sample` の受光点では直接成分に入る。`DdgiSky::UpperHemisphere(rgb)` は太陽円盤を除いた一様な上半球の放射輝度（線形 RGB、cd/m²）。開けた水平面の照度を π で割って与える。ワールド座標で Y が正の方向に最大追跡距離まで何もなかったときだけ光を取り込む。形状へのヒットや途中の矩形は天空を遮る。SDF の未解決判定は無効な観測のままにする。最大追跡距離より先の遮蔽は扱わない。日陰の地面でも、周囲からの反射と空の見える方向の光はプローブを介して届く。[直射と間接光を色で分離する試験](../../crates/sashiko-lighting/tests/ddgi_tracking/sky.rs)
+`DdgiSky::Ambient(rgb)` はヒット位置の拡散色に掛ける一様な環境光で、`sample` の受光点では直接成分に入る。`DdgiSky::UpperHemisphere(rgb)` は太陽円盤を除いた一様な上半球の放射輝度（線形 RGB、cd/m²）。開けた水平面の照度を π で割って与える。ワールド座標で Y が正の方向に最大追跡距離まで何もなかったときだけ光を取り込む。形状へのヒットや途中の矩形は天空を遮る。SDF の未解決判定は無効な観測のままにする。最大追跡距離より先の遮蔽は扱わない。日陰の地面でも、周囲からの反射と空の見える方向の光はプローブを介して届く。[直射と間接光を色で分離する試験](../../tools/crates/sashiko-lighting/tests/ddgi_tracking/sky.rs)
 
 上半球モードの通常表示では粗さと観測の有効率に応じ、プローブが受け持つ分だけ環境マップの鏡面反射を減らす。最外段の端1セルで DDGI から開けた空へ連続的に切り替える。プローブが利用できない場合の拡散光は法線の上向き成分を使った上半球の積分値。間接光の診断表示にはこの補完を含めない。
 
@@ -206,7 +206,7 @@ HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/dd
 
 - **休止判定** は各照度ビンについて、現在のサンプル・直前の値・ブレンド後の値から変動係数を計算する。GPUで点ごとの平均を段ごとに集約し、未観測点が残るあいだは休止しない。配置できなかった点を除き各点で少なくとも16回観測し、その時点で有効な点の平均が閾値以下なら追跡と積分を休止する。試験の閾値は0.05、暗部の除算下限は1/1024。光源・空・シーン世代、格子原点、視野の変更で観測数をリセットし、最後に公開した照度を起点に更新を再開する。ADGIでは公開する照度ビンの前回値からの相対変化を段ごとに平均する。休止中も判定と画像公開は実行する。視野が連続して変わる間は休止しにくい。[RTXGIの変動係数](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)・[静的チェーンの測定](../verification/adgi.md#ddgi-static180)
 
-標準描画の実装例は固定・追従の両方を扱う。[カメラと RenderGraph の接続](../../crates/sashiko-lighting/tests/ddgi_camera.rs)・[移動、薄壁、柱の実機試験](../../crates/sashiko-lighting/tests/ddgi_tracking.rs)
+標準描画の実装例は固定・追従の両方を扱う。[カメラと RenderGraph の接続](../../tools/crates/sashiko-lighting/tests/ddgi_camera.rs)・[移動、薄壁、柱の実機試験](../../tools/crates/sashiko-lighting/tests/ddgi_tracking.rs)
 
 上の Lucy 検証では Vulkan HWRT を使用した。天空は一様入力で、開口部からの天空の遮蔽評価は扱っていない。Lucy の比較画像は数値評価用受光点から作り、標準カメラの描画は別の実機試験で検証する。
 
@@ -224,6 +224,14 @@ HWRT と SDF は[同じ再配置処理](../../crates/sashiko-renderer/shaders/dd
 <a id="ddgi-portable"></a>
 
 ### バックエンド別の準備
+
+Vulkan で不透明な三角形を固定配置するときは、ゲームと評価プログラムの双方が
+[同じ構築処理](../../crates/sashiko-renderer-core/src/backends/vulkan/acceleration/opaque.rs)
+を使う。ゲームは表示に使う `VulkanRuntime` の `build_opaque_ray_query_scene` に三角形を渡す。
+入力の並びがヒット時の primitive ID に対応する。
+[評価用ホスト](../../tools/crates/sashiko-lighting/src/ray_query/static_scene.rs)
+はヘッドレスのデバイスを作ってからこの処理を呼ぶ。Lucy の集計では、保持した BLAS と TLAS の
+割当量 `as_vma_allocation_bytes` は同じアロケータの `renderer_vma_allocation_bytes` に含まれる。
 
 | 実行先 | 追跡とプログラム | 準備に渡すもの |
 |---|---|---|

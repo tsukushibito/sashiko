@@ -58,6 +58,10 @@ fn create_buffer<T>(
 }
 
 impl DeviceBuffer {
+    pub(super) fn allocation_bytes(&self) -> u64 {
+        self.owner.raw.get_allocation_info(&self.allocation).size
+    }
+
     pub(super) fn new(
         owner: Arc<MemoryOwner>,
         size: u64,

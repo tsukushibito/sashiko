@@ -12,8 +12,6 @@ members = [
     "crates/sashiko-input",
     "crates/sashiko-inspect",
     "crates/sashiko-jobs",
-    "crates/sashiko-lighting",
-    "crates/sashiko-lightmap-bake",
     "crates/sashiko-material",
     "crates/sashiko-math",
     "crates/sashiko-physics",
@@ -30,6 +28,8 @@ members = [
 
     "tools/crates/sashiko-authoring",
     "tools/crates/sashiko-inspector-core",
+    "tools/crates/sashiko-lighting",
+    "tools/crates/sashiko-lightmap-bake",
     "tools/crates/sashiko-qa-core",
     "tools/crates/sashiko-vegetation-cook",
     "tools/crates/sashiko-world-cook",

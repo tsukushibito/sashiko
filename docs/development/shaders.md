@@ -211,7 +211,7 @@ cargo xtask shaders standard --sdk C:/VulkanSDK/1.4.341.1 --verify
 
 <a id="bake-shaders"></a>
 
-プローブ・反射・フィルム用の HLSL と生成物は `crates/sashiko-lighting/shaders/` の `transport/` と `film/` に分ける。表面積分のシェーダーは [sashiko-lightmap-bake](../../crates/sashiko-lightmap-bake/README.md) が管理する。
+プローブ・反射・フィルム用の HLSL と生成物は `tools/crates/sashiko-lighting/shaders/` の `transport/` と `film/` に分ける。表面積分のシェーダーは [sashiko-lightmap-bake](../../tools/crates/sashiko-lightmap-bake/README.md) が管理する。
 ベイクを変更したときは次のコマンドで再生成して照合する。描画用とベイク用の生成スクリプトは固定版 DXC と SPIR-V 検証器を共有する。
 
 ```powershell

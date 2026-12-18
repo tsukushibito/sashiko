@@ -89,7 +89,7 @@ impl Slot {
 }
 #[derive(Clone)]
 pub struct BottomLevel {
-    slot: Arc<Slot>,
+    pub(crate) slot: Arc<Slot>,
     producer: PassHandle,
 }
 impl BottomLevel {
@@ -139,7 +139,7 @@ impl SizeQuery {
 /// producing graph. Retaining this value pins the complete BLAS hierarchy.
 #[derive(Clone)]
 pub struct RayTracingSceneView {
-    slot: Arc<Slot>,
+    pub(crate) slot: Arc<Slot>,
     instances: u32,
     producer: PassHandle,
     bound: NonZeroU32,

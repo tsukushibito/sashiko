@@ -11,7 +11,7 @@ from bake_standard import bake_scene
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[4]
-FIXTURE = ROOT / "crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy"
+FIXTURE = ROOT / "tools/crates/sashiko-lightmap-bake/tests/fixtures/cycles/lucy"
 
 
 def meshes():

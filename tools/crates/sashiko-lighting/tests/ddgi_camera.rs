@@ -1,5 +1,5 @@
 #![cfg(feature = "vulkan")]
-#[path = "../../sashiko-renderer/examples/support/procedural.rs"]
+#[path = "../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use sashiko_renderer::{
     PipelineResult,
@@ -107,8 +107,8 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         ..Default::default()
     });
     let format = config.shader_format();
-    let directory =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../sashiko-renderer/standard-shaders");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../crates/sashiko-renderer/standard-shaders");
     let programs = GeometryPrograms::import(technique, format, true, |module| {
         Ok(std::fs::read(
             directory
@@ -222,7 +222,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
         .ok_or("no Vulkan Ray Query")?;
     let vk = runtime.as_vulkan().unwrap();
     let monitor = vk.validation_monitor();
-    let (scene, _) = sashiko_lighting::build_opaque_ray_query_scene(vk, &triangles)?;
+    let (scene, _) = vk.build_opaque_ray_query_scene(&triangles)?;
     let mut ddgi = PreparedDdgi::new(scene, &placement, 1)?;
     for (name, program) in ddgi.update_programs().chain([ddgi.publication_program()]) {
         plan.preparation_mut().reserve_dispatch(name, program)?;

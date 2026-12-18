@@ -15,8 +15,8 @@ sashiko-asset-renderer = { version = "0.1.0", path = "../../crates/sashiko-asset
 sashiko-material.workspace = true
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
 rayon = "1.12"
-sashiko-lightmap-bake = { version = "0.1.0", path = "../../crates/sashiko-lightmap-bake", optional = true }
-sashiko-lighting = { version = "0.1.0", path = "../../crates/sashiko-lighting" }
+sashiko-lightmap-bake = { version = "0.1.0", path = "../crates/sashiko-lightmap-bake", optional = true }
+sashiko-lighting = { version = "0.1.0", path = "../crates/sashiko-lighting" }
 half = "2.7.1"
 bevy_mikktspace = "1.0.0"
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["material", "image-cook"] }
