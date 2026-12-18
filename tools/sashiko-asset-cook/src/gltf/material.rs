@@ -93,7 +93,7 @@ impl SourceMaterial {
         let path = path.canonicalize()?;
         let root = path.parent().ok_or("missing material directory")?;
         let data = std::fs::read(&path)?;
-        let blob = MaterialBlob::new(ir::MaterialGraph::from_json(
+        let blob = crate::material::plan(ir::MaterialGraph::from_json(
             data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data),
         )?)?;
         let t = blob.template();
@@ -245,7 +245,7 @@ impl SourceMaterial {
                 return Err("invalid clearcoat roughness".into());
             }
         }
-        let blob = MaterialBlob::new(graph)?;
+        let blob = crate::material::plan(graph)?;
         let t = blob.template();
         let images = t
             .maps()

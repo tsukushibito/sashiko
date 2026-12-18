@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         std::thread::sleep(Duration::from_millis(16));
     }
-    println!("{}", scene.audio.report());
+    println!("{}", sashiko_inspector_core::audio::report(&scene.audio));
     output.close()?;
     Ok(())
 }

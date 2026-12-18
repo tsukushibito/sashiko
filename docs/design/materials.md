@@ -93,7 +93,7 @@ door.set(Scope::Instance, "wet", &[0.8])?;
 `coverage_key` は深度、影、速度パスで使える。`shader_key` は全演算とレイアウトを含む。
 どちらも中間表現の版と構造から作る。シェーダー実行の信頼性を保証する署名ではない。
 
-[CPU 評価](../../crates/sashiko-material/src/reference.rs)はテンプレート単位で作業領域を一度確保する。
+[CPU 評価](../../tools/crates/sashiko-material-cook/src/reference.rs)はテンプレート単位で作業領域を一度確保する。
 UV の変換には GPU 引数と同じ計算済みの係数を使う。
 線形化済みのサンプルを返す関数を渡し、接線座標系で外向きの視線と光線を指定する。
 直接光には入射余弦を含む。Lambert、Burley 2012、Chan 2018、EON に対応する。
@@ -112,7 +112,7 @@ Charlie と粗い拡散反射には 4×4 に分割した発光面の余弦重み
 下層への透過率は発光面の中心方向で近似するため、近くの大きな光源や斜めからの照明では誤差が残る。
 距離による減衰と影は全体を合成してから一度だけ適用する。
 
-`cargo xtask test -p sashiko-material` で入出力、正規化、パラメータ共有、合成、相反性と
+`cargo xtask test -p sashiko-material -p sashiko-material-cook --features shader-plan` で入出力、正規化、パラメータ共有、合成、相反性と
 正面から見た白色炉の数値積分を検査する。実機での計測は[描画の検証](../verification/renderer.md)を参照する。
 
 ## 描画方式とプログラム選択
@@ -223,6 +223,12 @@ UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 
 <a id="material-lod"></a>
 ## 材質 LOD
 
+`sashiko-material-cook` の [PlanLods](../../tools/crates/sashiko-material-cook/src/lod.rs) が候補を評価し、
+`MaterialBlob::from_plan` が判定とグラフを検査して従来の `RMATL003` 形式にまとめる。
+読み込むときは `LodPlan::compile` が被覆、コストと誤差の整合性を検査し、同じグラフからプログラムを復元する。
+ゲームがその場で定義する材質は `LodPlan::authored` で明示したレベルだけを用いる。
+自動判定した遠景版が必要な材質はクック済みのデータを使う。
+
 メッシュの細かさと独立に、同じ形状のまま画面上で小さくなったときの照明計算を軽くする。
 [クック時の方針](../../crates/sashiko-material/src/lod.rs)は材質ごとに指定する。
 
@@ -240,13 +246,13 @@ UV1 を変換して被覆に使い、深度・仮想影・速度の各パスは 
 
 ### 自動判定
 
-1. [候補の生成](../../crates/sashiko-material/src/lod/simplify.rs)ではディテール色を係数に平均化する。
+1. [候補の生成](../../tools/crates/sashiko-material-cook/src/lod/simplify.rs)ではディテール色を係数に平均化する。
    法線を省くときは接線平面の平均二乗成分を粗さの 4 乗に足す。粗さマップがあれば元の分布を保つ。
    一様な多層材質を一つのローブに投影する場合や、上層を取り除く場合も調べる。
    強い簡略化に失敗しても基材の法線を残す候補を試せる。
 2. 正規化後のサンプル数、演算数、法線数のどれも増えず、一つ以上が減ることを求める。
    この値は命令数や GPU 時間の予測には使わない。遠景で省いたマップの読み取りと束縛は生成されない。
-3. [CPU での比較](../../crates/sashiko-material/src/lod/assess.rs)は 64 px の投影に相当する
+3. [CPU での比較](../../tools/crates/sashiko-material-cook/src/lod/assess.rs)は 64 px の投影に相当する
    mip を目安に、UV0 と UV1 を独立に 8×8 区画でサンプルする。区画内の位置をずらし、
    繰り返しと格子の周期が重なるのを避ける。画像のない場合は 1 点。切り抜いた点を除き、
    各点で鏡面方向と浅い角度を含む視線と光線の 28 組を比較する。

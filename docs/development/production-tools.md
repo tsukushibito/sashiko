@@ -244,7 +244,9 @@ cargo run --locked --release -p sashiko-asset-cook -- export --project verificat
 同じ名前を再変換すると変更分に新しい世代を割り当てる。配布時には JSON とその `file` が指す FLAC を同じディレクトリに置く。
 二番目のコマンドは独立したデモ用プロジェクトの例で、合成した 4 トラックを `dist/audio` に出力する。
 自作の変換ステップには原本と変換スクリプトを入力として登録する。ネイティブのゲームは `audio,asset` と `audio::load_package` を使える。
-直接読み込む WAV は整数 PCM または 32 bit float の 1・2 チャンネルを `AudioClip::from_wav` に渡す。
+直接読み込む WAV は整数 PCM または 32 bit float の 1・2 チャンネルを `wave::read_wav` に渡す。
+[波形編集](../../tools/sashiko-audio-studio/src/wave.rs) は常駐 PCM を読み、選択範囲とフェードを新しいクリップに適用する。
+実行時には `sashiko-audio` が再生を担当し、`metrics` が有効なときだけ計測値を公開する。Audio Studio とデモは同じ `sashiko_inspector_core::audio::report` で JSON を組み立てる。
 
 ヘッドホン向けの測定データは [MIT KEMAR](https://sound.media.mit.edu/resources/KEMAR.html) に基づく。
 製品に `crates/sashiko-audio/NOTICE` を同梱し、Bill Gardner と Keith Martin のクレジットを残す。

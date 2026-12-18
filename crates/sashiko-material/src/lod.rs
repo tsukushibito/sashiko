@@ -1,10 +1,22 @@
-//! Cook-time material simplification. A runtime asset stores the decision and
-//! an optional surface graph, never shader bytecode or an evaluator callback.
+//! Stored LOD decision, consistency checks and local template lowering.
 use crate::*;
 use serde::{Deserialize, Serialize};
 
-mod assess;
-mod simplify;
+/// Sizes of the reference sample domain encoded by a cooked LOD report.
+pub const LOD_SAMPLE_GRID: usize = 8;
+pub const LOD_SAMPLE_DIRECTIONS: usize = 28;
+
+fn valid_count(t: &MaterialTemplate, observations: usize) -> bool {
+    let directions = LOD_SAMPLE_DIRECTIONS;
+    let points = if t.maps().is_empty() {
+        1
+    } else {
+        LOD_SAMPLE_GRID * LOD_SAMPLE_GRID
+    };
+    observations.is_multiple_of(directions)
+        && (directions..=points * directions).contains(&observations)
+        && (t.coverage().mode == AlphaMode::Mask || observations == points * directions)
+}
 
 /// Reference longest projected dimension in pixels at the center of the transition.
 pub const MATERIAL_LOD_PIXELS: u32 = 64;
@@ -41,7 +53,7 @@ pub struct LodCost {
     pub normals: usize,
 }
 impl LodCost {
-    fn of(t: &MaterialTemplate) -> Self {
+    pub fn of(t: &MaterialTemplate) -> Self {
         let mut result = Self {
             samples: t.maps().len(),
             operations: t.operations().len(),
@@ -62,7 +74,7 @@ impl LodCost {
         }
         result
     }
-    fn improves(self, full: Self) -> bool {
+    pub fn improves(self, full: Self) -> bool {
         self != full
             && self.samples <= full.samples
             && self.operations <= full.operations
@@ -156,7 +168,7 @@ impl MaterialLods {
     }
 }
 
-pub(super) fn check_pair(full: &MaterialGraph, distant: &MaterialGraph) -> Result<()> {
+pub fn check_lod_pair(full: &MaterialGraph, distant: &MaterialGraph) -> Result<()> {
     if full.coverage.mode == AlphaMode::Blend || full.coverage != distant.coverage {
         return reject("material LOD requires identical opaque or masked coverage");
     }
@@ -189,7 +201,10 @@ pub(super) fn check_pair(full: &MaterialGraph, distant: &MaterialGraph) -> Resul
     reject("material LOD must preserve emission and its optical path")
 }
 
-fn remap(full: &MaterialTemplate, distant: &MaterialTemplate) -> Result<Vec<usize>> {
+pub fn distant_map_indices(
+    full: &MaterialTemplate,
+    distant: &MaterialTemplate,
+) -> Result<Vec<usize>> {
     if !full.parameters().is_empty() || !distant.parameters().is_empty() {
         return reject("material LOD cannot freeze mutable parameters");
     }
@@ -212,6 +227,38 @@ fn remap(full: &MaterialTemplate, distant: &MaterialTemplate) -> Result<Vec<usiz
 }
 
 impl LodPlan {
+    /// Assemble a cook result. Like a deserialized plan, it must pass
+    /// `compile` before it can supply any runtime templates.
+    pub fn assessed(
+        graph: MaterialGraph,
+        report: LodReport,
+        automatic: Option<MaterialGraph>,
+    ) -> Self {
+        Self(graph, Assessment { report, automatic })
+    }
+
+    /// Use only explicitly authored levels for a procedural runtime surface.
+    /// Automatic fitting is done when cooking a distribution object.
+    pub fn authored(graph: MaterialGraph) -> Result<Self> {
+        let full = graph.compile()?;
+        let (decision, candidate) = match &graph.lod {
+            LodPolicy::Manual { distant } => {
+                let t = distant.compile()?;
+                distant_map_indices(&full, &t)?;
+                (LodDecision::Manual, Some(LodCost::of(&t)))
+            }
+            LodPolicy::Disabled => (LodDecision::Disabled, None),
+            LodPolicy::Auto => (LodDecision::NoReduction, None),
+        };
+        let report = LodReport {
+            decision,
+            full: LodCost::of(&full),
+            candidate,
+            error: None,
+        };
+        Ok(Self::assessed(graph, report, None))
+    }
+
     pub fn graph(&self) -> &MaterialGraph {
         &self.0
     }
@@ -235,7 +282,7 @@ impl LodPlan {
             (LodPolicy::Auto, Automatic, Some(g))
                 if g.lod.is_auto()
                     && report.error.is_some_and(|e| {
-                        e.within_budget() && assess::valid_count(&full, e.observations)
+                        e.within_budget() && valid_count(&full, e.observations)
                     }) =>
             {
                 Some(g)
@@ -244,7 +291,7 @@ impl LodPlan {
                 if report.candidate.is_some_and(|c| c.improves(report.full))
                     && report.error.is_some_and(|e| {
                         !e.within_budget()
-                            && assess::valid_count(&full, e.observations)
+                            && valid_count(&full, e.observations)
                             && (0.0..=e.max).contains(&e.p95)
                             && e.max.is_finite()
                     }) =>
@@ -261,9 +308,9 @@ impl LodPlan {
         };
         let mut maps = Vec::new();
         let distant = if let Some(source) = source {
-            check_pair(graph, source)?;
+            check_lod_pair(graph, source)?;
             let t = source.compile_for_layout(full.requires_uv1_layout())?;
-            maps = remap(&full, &t)?;
+            maps = distant_map_indices(&full, &t)?;
             let cost = LodCost::of(&t);
             if report.candidate != Some(cost)
                 || (report.decision == Automatic && !cost.improves(report.full))
@@ -280,51 +327,5 @@ impl LodPlan {
             maps,
             report,
         })
-    }
-}
-
-impl MaterialGraph {
-    /// Automatic reduction of untextured surfaces, or an authored override.
-    /// Use `plan_lods_with` for an automatic fit of a textured surface.
-    pub fn plan_lods(self) -> Result<LodPlan> {
-        self.plan_lods_with(|_, _, _| None)
-    }
-
-    /// The sampler receives a full binding index, its description and the
-    /// already transformed UV. Return normalized linear RGBA at the distant mip
-    /// or None if it cannot be assessed. No missing texel is treated as white.
-    pub fn plan_lods_with(
-        self,
-        sample: impl FnMut(usize, &MapBinding, [f32; 2]) -> Option<[f32; 4]>,
-    ) -> Result<LodPlan> {
-        let full = self.compile()?;
-        let mut report = LodReport {
-            decision: LodDecision::NoReduction,
-            full: LodCost::of(&full),
-            candidate: None,
-            error: None,
-        };
-        report.decision = match &self.lod {
-            LodPolicy::Disabled => LodDecision::Disabled,
-            LodPolicy::Manual { distant } => {
-                let t = distant.compile()?;
-                remap(&full, &t)?;
-                report.candidate = Some(LodCost::of(&t));
-                LodDecision::Manual
-            }
-            LodPolicy::Auto if self.coverage.mode == AlphaMode::Blend => LodDecision::Transparent,
-            LodPolicy::Auto if !full.parameters().is_empty() => LodDecision::Mutable,
-            LodPolicy::Auto => {
-                let assessment = simplify::choose(&self, &full, report, sample)?;
-                return Ok(LodPlan(self, assessment));
-            }
-        };
-        Ok(LodPlan(
-            self,
-            Assessment {
-                report,
-                automatic: None,
-            },
-        ))
     }
 }

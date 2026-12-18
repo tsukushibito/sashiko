@@ -65,7 +65,7 @@ impl Studio {
     pub fn request(&mut self, request: Request) -> Result<Value> {
         self.collect()?;
         match request {
-            Request::Audio => return Ok(self.controller.report()),
+            Request::Audio => return Ok(sashiko_inspector_core::audio::report(&self.controller)),
             Request::Graph => return Ok(json!(self.graph)),
             Request::Configure { graph } => *self = Self::new(graph)?,
             Request::Devices => return Ok(json!(AudioOutput::devices()?)),

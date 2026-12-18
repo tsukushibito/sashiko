@@ -54,7 +54,7 @@ impl ArgumentLayout {
 
     /// Check the entire fragment interface before compiling or registering the
     /// stage. A driver may strip unused bindings, but its layout still counts.
-    pub(crate) fn check_webgpu(
+    pub fn check_webgpu(
         self,
         module: &str,
         base: &[BindingLayout],
@@ -73,7 +73,12 @@ impl ArgumentLayout {
                 continue;
             }
             match binding.kind.descriptor_class() {
-                SampledImage => textures[binding.group as usize] += 1,
+                SampledImage => {
+                    let count = textures.get_mut(binding.group as usize).ok_or_else(|| {
+                        GraphError::invalid_input("WebGPU texture group exceeds layout")
+                    })?;
+                    *count += 1;
+                }
                 Sampler => samplers += 1,
                 Uniform => uniforms += 1,
                 StorageRead | StorageWrite | StorageReadWrite => storage += 1,

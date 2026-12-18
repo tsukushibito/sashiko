@@ -2361,6 +2361,7 @@ dependencies = [
  "sashiko-lighting",
  "sashiko-lightmap-bake",
  "sashiko-material",
+ "sashiko-material-cook",
  "sashiko-renderer",
  "sashiko-vegetation",
  "sashiko-vegetation-cook",
@@ -2391,7 +2392,6 @@ dependencies = [
  "claxon",
  "cpal",
  "glam",
- "hound",
  "rtrb",
  "sashiko-heap",
  "sashiko-math",
@@ -2418,6 +2418,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "sashiko-audio",
+ "sashiko-inspector-core",
  "serde",
  "serde_json",
 ]
@@ -2478,6 +2479,7 @@ name = "sashiko-inspector-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "sashiko-audio",
  "sashiko-input",
  "sashiko-inspect",
  "serde",
@@ -2518,6 +2520,7 @@ dependencies = [
  "sashiko-asset",
  "sashiko-asset-renderer",
  "sashiko-material",
+ "sashiko-material-cook",
  "sashiko-renderer",
  "sha2",
  "vk-mem",
@@ -2544,11 +2547,21 @@ dependencies = [
 name = "sashiko-material"
 version = "0.1.0"
 dependencies = [
- "glam",
- "half",
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "sashiko-material-cook"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "half",
+ "sashiko-material",
+ "sashiko-renderer",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2606,6 +2619,7 @@ dependencies = [
  "sashiko-environment",
  "sashiko-jobs",
  "sashiko-material",
+ "sashiko-material-cook",
  "sashiko-renderer-core",
  "sashiko-verification-support",
  "sashiko-vfx",

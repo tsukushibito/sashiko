@@ -1,4 +1,5 @@
 use sashiko_material::*;
+use sashiko_material_cook::PlanLods;
 
 fn compile(graph: &MaterialGraph) -> MaterialLods {
     let bytes = graph.to_json().unwrap();
@@ -227,4 +228,19 @@ fn reject_untrusted_cook_mismatch() {
         assert!(plan.compile().is_err(), "{pointer}");
         *json.pointer_mut(pointer).unwrap() = original;
     }
+}
+
+#[test]
+fn only_the_cooker_searches_for_a_distant_graph() -> Result<()> {
+    let graph = MaterialGraph::from(Material::metal()).mix(Material::metal(), 0.5);
+    let procedural = LodPlan::authored(graph.clone())?.compile()?;
+    assert!(procedural.distant().is_none());
+    let cooked = graph.plan_lods()?;
+    let encoded = serde_json::to_vec(&cooked)?;
+    let restored: LodPlan = serde_json::from_slice(&encoded)?;
+    let levels = restored.compile()?;
+    assert_eq!(levels.report().decision, LodDecision::Automatic);
+    assert!(levels.distant().is_some());
+    assert_eq!(levels.full().shader_key(), procedural.full().shader_key());
+    Ok(())
 }

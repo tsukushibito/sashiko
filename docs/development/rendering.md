@@ -24,7 +24,7 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 `materials-<api>.review` と `<api>/materials/` を同じルートに置き、
 [審査とハッシュの固定](shaders.md#合成材質をコンパイルする)を済ませてからアプリをビルドする。
 
-複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影・人物材質の使用条件を指定する。Rust のツールからは `sashiko-renderer` の `shader-planning` feature を有効にして `shader_plan::resolve` を呼べる。[ビューアーと撮影ツールの設定例](../../verification/scenes/renderer/shader-profiles)
+複数のシーンやモードを配布する場合は `--profile` を繰り返す。各プロファイルの対応ターゲットから、到達可能なモジュールの和集合を作る。PBR では `geometry` に描画方式とトランスフォーム上限、ライト・ライトマップ・影・人物材質の使用条件を指定する。[配布対象の決定](../../tools/crates/sashiko-material-cook/src/shader_plan.rs)は `sashiko-asset-cook shader plan` が行う。Rust からは `sashiko-material-cook` の `shader-plan` を有効にして `shader_plan::resolve` を呼ぶ。描画側の `shader-inventory` feature は描画設定に対応するモジュールとレイアウトの照会を有効にする。[ビューアーと撮影ツールの設定例](../../verification/scenes/renderer/shader-profiles)
 
 同じ描画方式でも、霧や補助出力で PBR のフラグメントが変わる。各 `settings` には一緒に準備する機能を記述し、霧あり・なしや GTAO・SSR を切り替えて再準備する場合は、組み合わせごとに `targets` を追加する。たとえば次の設定では Forward+ と Visibility Buffer の両方で、霧を合成する半透明材質と SSR 用の出力を準備する。
 

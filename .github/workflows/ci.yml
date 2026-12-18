@@ -180,7 +180,7 @@ jobs:
         id: shaders
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          key: cooked-windows-v2-${{ hashFiles('crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py', 'tools/sashiko-asset-cook/src/shader/material*.rs', 'tools/sashiko-asset-cook/src/shader/material/*.rs', 'verification/scenes/frame/materials.*') }}
+          key: cooked-windows-v2-${{ hashFiles('crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py', 'tools/crates/sashiko-material-cook/src/**/*.rs', 'crates/sashiko-material/src/**/*.rs', 'crates/sashiko-renderer/src/passes/pbr/inventory.rs', 'tools/sashiko-asset-cook/src/shader/material*.rs', 'tools/sashiko-asset-cook/src/shader/material/*.rs', 'verification/scenes/frame/materials.*') }}
           path: |
             crates/sashiko-renderer/standard-shaders
             crates/sashiko-renderer/canvas-shaders
@@ -325,7 +325,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build Core Audio output and run device-independent tests
         run: &audio-tests |
-          cargo test --locked -p sashiko-audio -p sashiko-audio-demo -p sashiko-audio-studio --all-features
+          cargo test --locked -p sashiko-audio -p sashiko-inspector-core -p sashiko-audio-demo -p sashiko-audio-studio --all-features
           cargo test --locked -p sashiko --no-default-features --features audio-output,audio-metrics,live-inspector --lib audio::
       - name: Verify physics replay on the macOS host
         run: |
@@ -638,8 +638,8 @@ jobs:
             dependencies: integration
     env:
       CARGO_INCREMENTAL: "0"
-      # The asset cooker enables shader-planning in the unsplit workspace.
-      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics${{ matrix.targets == 'renderer' && ',sashiko-renderer/shader-planning' || '' }}
+      # The asset cooker enables shader-inventory in the unsplit workspace.
+      FEATURES: vulkan,d3d12,presentation,development-validation,graph-diagnostics${{ matrix.targets == 'renderer' && ',sashiko-renderer/shader-inventory' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -42,13 +42,14 @@ pub(super) fn reference(
     let u = (x as f32 + 0.5) / W as f32;
     let mut surface = t.instantiate();
     surface.set(Scope::Instance, "wet", &[wet])?;
+    use sashiko_material_cook::ReferenceShading;
     let mut evaluator = t.reference();
     let mut response = |light| -> PipelineResult<[f32; 3]> {
         let evaluation = evaluator
             .evaluate(
                 &surface,
                 [[u, 0.5], [1. - u, 0.5]],
-                sashiko_material::Directions {
+                sashiko_material_cook::Directions {
                     light,
                     ..Default::default()
                 },

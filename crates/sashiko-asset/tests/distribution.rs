@@ -151,7 +151,9 @@ fn runtime_retains_each_lowered_level_once_and_rejects_legacy_blobs() -> io::Res
     use sashiko_asset::MaterialBlob;
     use sashiko_material::{Material, MaterialGraph};
     let graph = MaterialGraph::from(Material::metal()).mix(Material::metal(), 0.5);
-    let blob = MaterialBlob::new(graph)?;
+    let graph = graph.with_lod(sashiko_material::LodPolicy::manual(Material::metal()));
+    let plan = sashiko_material::LodPlan::authored(graph).map_err(io::Error::other)?;
+    let blob = MaterialBlob::from_plan(plan)?;
     let raw = blob.encode()?;
     assert!(raw.starts_with(b"RMATL003"));
     assert!(MaterialBlob::decode(b"RMATL002").is_err());

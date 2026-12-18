@@ -145,7 +145,7 @@ impl Builder {
             if input.factor().value().lanes().len() == 3 && *channel != Channel::R {
                 return reject("an RGB port takes all color channels");
             }
-            if zero(input) && !self.checking {
+            if input.is_fixed_zero() && !self.checking {
                 None
             } else {
                 Some((self.map(texture, kind)?, *channel))
@@ -250,8 +250,9 @@ impl Builder {
                 }
                 let detail = self.checking
                     || ((m.detail_color.is_some() || m.detail_normal.is_some())
-                        && !zero(&m.detail_weight));
-                let ao = self.checking || (m.ao != Scalar::fixed(1.) && !zero(&m.ao_strength));
+                        && !m.detail_weight.is_fixed_zero());
+                let ao =
+                    self.checking || (m.ao != Scalar::fixed(1.) && !m.ao_strength.is_fixed_zero());
                 let spec = self.checking || m.metallic != Scalar::fixed(1.);
                 Operation::Surface(Box::new(Substrate {
                     base_color: self.value(&m.base_color, SampleKind::Srgb, UNIT)?,
@@ -286,7 +287,7 @@ impl Builder {
                     } else {
                         Value::ZERO
                     },
-                    specular_color: if spec && (self.checking || !zero(&m.specular)) {
+                    specular_color: if spec && (self.checking || !m.specular.is_fixed_zero()) {
                         self.value(&m.specular_color, SampleKind::Srgb, UNIT)?
                     } else {
                         Value::ONE

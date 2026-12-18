@@ -56,14 +56,14 @@ fn soak() {
         }
     }
     let stats = c.stats();
-    let report = c.report();
+    let metrics = c.metrics();
     eprintln!(
         "{:?} peak_ns={} callbacks={} total_ns={} late={} latency_frames={}",
         stats,
-        report["max_callback_ns"],
-        report["callbacks"],
-        report["total_callback_ns"],
-        report["late"],
+        metrics.max_callback_ns,
+        metrics.callbacks,
+        metrics.total_callback_ns,
+        metrics.late,
         output.latency_frames()
     );
     assert_eq!(

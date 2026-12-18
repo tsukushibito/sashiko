@@ -32,7 +32,7 @@ pub(crate) const RESOLVE: &str = "visibility resolve";
 pub(crate) struct Planes(pub(crate) usize);
 impl Planes {
     pub(crate) fn for_assets(assets: &PbrShaderAssets) -> Self {
-        #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
+        #[cfg(any(feature = "quality-capture", feature = "shader-inventory"))]
         if assets.quality_capture {
             return Self(5);
         }
@@ -97,7 +97,7 @@ impl Variant {
     }
 }
 
-#[cfg(feature = "shader-planning")]
+#[cfg(feature = "shader-inventory")]
 pub(crate) fn modules(p: Planes, limits: SceneLimits) -> impl Iterator<Item = String> {
     [
         p.name("count"),
@@ -188,7 +188,7 @@ fn import(
     .map_err(error)
 }
 
-#[cfg(feature = "shader-planning")]
+#[cfg(feature = "shader-inventory")]
 pub(crate) fn world_modules(p: Planes) -> [String; 3] {
     let (vs, ps) = crate::world::WorldPrograms::ID_MODULES;
     [vs.to_owned(), ps.to_owned(), p.name("world")]

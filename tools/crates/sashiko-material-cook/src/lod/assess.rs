@@ -9,15 +9,7 @@ pub(super) struct Point {
     original: Vec<Response>,
 }
 
-const GRID: usize = 8;
-
-pub(super) fn valid_count(t: &MaterialTemplate, observations: usize) -> bool {
-    let directions = directions().count();
-    let points = if t.maps().is_empty() { 1 } else { GRID * GRID };
-    observations.is_multiple_of(directions)
-        && (directions..=points * directions).contains(&observations)
-        && (t.coverage().mode == AlphaMode::Mask || observations == points * directions)
-}
+const GRID: usize = LOD_SAMPLE_GRID;
 
 fn directions() -> impl Iterator<Item = Directions> {
     // Include mirror alignments (narrow GGX peaks), grazing, asymmetric
@@ -64,7 +56,7 @@ pub(super) fn probe(
         ];
         let mut texels = Vec::with_capacity(template.maps().len());
         for (slot, m) in template.maps().iter().enumerate() {
-            let coords = template.texture_coords(m, uv);
+            let coords = template.texture_coords(slot, uv);
             if !coords.into_iter().all(f32::is_finite) {
                 return Ok(None);
             }
@@ -158,4 +150,15 @@ pub(super) fn compare(
         p95: errors[(n * 95).div_ceil(100) - 1],
         max: errors[n - 1],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sample_count_matches_cooked_contract() {
+        assert_eq!(
+            super::directions().count(),
+            sashiko_material::LOD_SAMPLE_DIRECTIONS
+        );
+    }
 }

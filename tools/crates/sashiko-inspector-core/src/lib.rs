@@ -1,4 +1,6 @@
 //! Development-only control and recording for games that implement the inspection ports.
+#[cfg(feature = "audio")]
+pub mod audio;
 pub mod jobs;
 pub mod media;
 mod protocol;

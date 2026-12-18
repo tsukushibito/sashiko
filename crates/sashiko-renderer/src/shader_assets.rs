@@ -26,8 +26,8 @@ mod cache;
 pub(crate) use cache::RasterStageCache;
 
 // Offline profiles can package VFX stages without linking the VFX runtime.
-#[cfg(any(feature = "shader-planning", feature = "vfx"))]
-pub(crate) const VFX_MODULES: [&str; 5] = [
+#[cfg(any(feature = "shader-inventory", feature = "vfx"))]
+pub const VFX_MODULES: [&str; 5] = [
     "vfx_reset.comp",
     "vfx_sim.comp",
     "vfx.vert",
@@ -35,10 +35,10 @@ pub(crate) const VFX_MODULES: [&str; 5] = [
     "vfx_overlay.frag",
 ];
 
-#[cfg(any(feature = "shader-planning", feature = "vfx"))]
-pub(crate) const FROXEL_VFX_MODULES: [&str; 2] = ["froxel_vfx.frag", "froxel_vfx_additive.frag"];
+#[cfg(any(feature = "shader-inventory", feature = "vfx"))]
+pub const FROXEL_VFX_MODULES: [&str; 2] = ["froxel_vfx.frag", "froxel_vfx_additive.frag"];
 
-pub(crate) fn reviewed_digest(format: ShaderFormat, name: &str) -> Option<[u8; 32]> {
+pub fn reviewed_digest(format: ShaderFormat, name: &str) -> Option<[u8; 32]> {
     include!(concat!(env!("OUT_DIR"), "/shader_digests.rs"))
 }
 

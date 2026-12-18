@@ -221,7 +221,7 @@ impl BakeScene {
         &self,
         material: usize,
         uv: [[f32; 2]; 2],
-    ) -> Option<sashiko_material::Response> {
+    ) -> Option<sashiko_material_cook::Response> {
         self.materials.get(material)?.evaluate(uv, &self.textures)
     }
     pub fn new(

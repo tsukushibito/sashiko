@@ -3,8 +3,8 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     // The shader includes the same grid directly. Compile the data once so CPU
     // evaluation needs neither a shader toolchain nor a runtime parser.
-    println!("cargo:rerun-if-changed=tables/eon_balance.lut");
-    let words: Vec<_> = include_str!("tables/eon_balance.lut")
+    println!("cargo:rerun-if-changed=../../../crates/sashiko-material/tables/eon_balance.lut");
+    let words: Vec<_> = include_str!("../../../crates/sashiko-material/tables/eon_balance.lut")
         .split(',')
         .map(|word| {
             let hex = word.trim().strip_prefix("0x").expect("hex EON coefficient");

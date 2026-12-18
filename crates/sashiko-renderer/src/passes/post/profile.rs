@@ -2,7 +2,7 @@ use sashiko_renderer_core::graph::GraphError;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "lowercase")
 )]
@@ -15,7 +15,7 @@ pub enum PostProcessQuality {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default, deny_unknown_fields)
 )]
@@ -69,7 +69,7 @@ impl ColorGrade {
 /// Adaptation is [min EV, max EV, darken EV/s, brighten EV/s].
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default, deny_unknown_fields)
 )]
@@ -191,7 +191,7 @@ impl PostProcessSettings {
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(rename_all = "snake_case", deny_unknown_fields)
 )]
@@ -203,7 +203,7 @@ pub enum VolumeShape {
 /// Full influence inside. Outside, smoothstep falls to zero over blend metres.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(deny_unknown_fields)
 )]

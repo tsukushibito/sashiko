@@ -1,5 +1,4 @@
-//! Game-controlled stereo audio. Schedule on the 48 kHz clock. Seek, position and
-//! edit ranges use source frames. A frame contains both channels.
+//! Game-controlled stereo audio. Schedule on the 48 kHz clock. Seek and position use source frames. A frame contains both channels.
 //! Drive one renderer from either a device callback or an offline host.
 //!
 //! ```
@@ -32,7 +31,7 @@ mod status;
 mod stretch;
 
 pub use asset::{Asset, Loading, Packet, StreamPump};
-pub use clip::{AudioClip, WaveEdit};
+pub use clip::AudioClip;
 pub use command::{AudioEvent, End, StartNotice};
 pub use config::{AudioConfig, BusId, ClipId, Play, VoiceId};
 pub use control::AudioController;
@@ -43,6 +42,8 @@ pub use output::AudioOutput;
 pub use render::AudioRenderer;
 pub use scene::{SoundCue, Take, TickClock};
 pub use spatial::{AudioEmitter, AudioListener, ReverbZone, Space};
+#[cfg(feature = "metrics")]
+pub use status::AudioMetrics;
 pub use status::AudioStats;
 
 pub const RATE: u32 = 48_000;

@@ -1,19 +1,15 @@
-//! Portable material authoring, optimization and reference evaluation.
-//! The graph describes surface response in linear Rec.709. Texture decoding is
-//! provided by the caller, so neither asset storage nor a GPU is required.
+//! Runtime material graph, layout and cooked LOD contract.
 #![forbid(unsafe_code)]
 
 mod graph;
 mod input;
 mod lod;
 mod lower;
-mod reference;
 
 pub use graph::*;
 pub use input::*;
 pub use lod::*;
 pub use lower::*;
-pub use reference::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaterialError(pub String);

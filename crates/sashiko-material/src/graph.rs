@@ -353,7 +353,7 @@ impl MaterialGraph {
                 return reject("a distant material cannot specify another manual LOD");
             }
             distant.validate()?;
-            crate::lod::check_pair(self, distant)?;
+            crate::lod::check_lod_pair(self, distant)?;
         }
         Ok(())
     }

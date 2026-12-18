@@ -18,6 +18,7 @@ static ALLOCATOR: sashiko_renderer_core::measurement::CountingAllocator<std::all
 mod fixture;
 use fixture::*;
 use sashiko_material::Scope;
+use sashiko_material_cook::PlanLods;
 use sashiko_renderer::{
     PipelineResult,
     material::{ArgumentLayout, MaterialProjection, Materials},

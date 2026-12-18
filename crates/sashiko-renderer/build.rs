@@ -30,14 +30,14 @@ fn main() {
     let mut qa = String::from("match (name, format) {\n");
     let capture = env::var_os("CARGO_FEATURE_QUALITY_CAPTURE").is_some();
     // The offline cook needs QA digests for every target without linking a backend.
-    let planning = env::var_os("CARGO_FEATURE_SHADER_PLANNING").is_some();
+    let inventory = env::var_os("CARGO_FEATURE_SHADER_INVENTORY").is_some();
     for (name, record) in modules {
         let hashes = [
             Some(record["spv"].as_str().unwrap()),
             Some(record["dxil"].as_str().unwrap()),
             webgpu.get(name).map(|hash| hash.as_str().unwrap()),
         ];
-        if name.starts_with("qa_") && !capture && !planning {
+        if name.starts_with("qa_") && !capture && !inventory {
             continue;
         }
         for (variant, hash) in ["SpirV", "Dxil", "Wgsl"].into_iter().zip(hashes) {

@@ -10,7 +10,7 @@ use super::programs::Kernel;
 /// Choose the quarter-resolution Bloom blur kernel, or bypass Bloom.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Deserialize),
     serde(rename_all = "lowercase")
 )]
@@ -91,8 +91,8 @@ impl Bloom {
         Some([Kernel::Extract, Kernel::Downsample, blur, Kernel::Combine])
     }
 
-    #[cfg(feature = "shader-planning")]
-    pub(crate) fn modules(self) -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "shader-inventory")]
+    pub fn modules(self) -> impl Iterator<Item = &'static str> {
         self.kernels().into_iter().flatten().map(Kernel::module)
     }
 

@@ -321,7 +321,7 @@ mod tests {
             .clone()
             .coat(Coat::new())
             .with_lod(LodPolicy::manual(simple));
-        let levels = graph.plan_lods()?.compile()?;
+        let levels = sashiko_material::LodPlan::authored(graph)?.compile()?;
         let mut materials = Materials::default();
         let (full, distant) = materials.create_lods(&levels, &[])?;
         let distant = distant.unwrap();

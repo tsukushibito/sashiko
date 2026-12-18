@@ -23,7 +23,7 @@ pub struct PbrShaderAssets {
     library: Option<Arc<Library>>,
     compiled: Option<Arc<compiled::Registry>>,
     pub(crate) surfaces: usize,
-    #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
+    #[cfg(any(feature = "quality-capture", feature = "shader-inventory"))]
     pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
     pub(crate) world: bool,
@@ -151,7 +151,7 @@ impl PbrShaderAssets {
         let fog = self.fog
             && template.blend == sashiko_renderer_core::program::BlendState::Alpha
             && surface;
-        #[cfg(any(feature = "quality-capture", feature = "shader-planning"))]
+        #[cfg(any(feature = "quality-capture", feature = "shader-inventory"))]
         let extra = if self.quality_capture && extra == 2 {
             4
         } else {

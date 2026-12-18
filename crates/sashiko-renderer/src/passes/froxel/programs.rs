@@ -33,8 +33,8 @@ impl FroxelPrograms {
         )
     }
 
-    #[cfg(feature = "shader-planning")]
-    pub(crate) fn modules(settings: FroxelSettings) -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "shader-inventory")]
+    pub fn modules(settings: FroxelSettings) -> impl Iterator<Item = &'static str> {
         let (base, pages) = Self::kernels(settings);
         base.into_iter()
             .chain(pages.into_iter().flatten())

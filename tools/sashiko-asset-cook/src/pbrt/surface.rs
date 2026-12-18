@@ -3,8 +3,8 @@ use crate::{
     image::{self, ImageRole},
     scene::object,
 };
+use sashiko_asset::BlobRef;
 use sashiko_asset::scene::{Scattering, Surface};
-use sashiko_asset::{BlobRef, MaterialBlob};
 use sashiko_material as ir;
 use std::{
     collections::HashMap,
@@ -230,7 +230,7 @@ impl Materials {
             notes.push(format!("{location}: interactive approximation {} -> PBR (eta {}, roughness {}, scale {}, transmission {:?}, displacement {:?}, alpha {:?} -> 0.5 cutoff)",
                 mat.kind,mat.eta,mat.roughness,mat.scale,mat.transmission,mat.displacement,alpha));
         }
-        let blob = MaterialBlob::new(graph)?;
+        let blob = crate::material::plan(graph)?;
         let scattering = match mat.kind.as_str() {
             "diffuse" => Scattering::Diffuse,
             "conductor" => Scattering::Conductor,

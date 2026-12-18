@@ -14,7 +14,7 @@ use crate::{
 /// Select the standard PBR technique at preparation time.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Deserialize),
     serde(rename_all = "snake_case")
 )]

@@ -14,7 +14,7 @@ impl Performance {
 impl World for Performance {
     type Facts = ();
     fn audio(&self) -> Option<serde_json::Value> {
-        let mut report = self.scene.audio.report();
+        let mut report = sashiko_inspector_core::audio::report(&self.scene.audio);
         report["scene_error"] = serde_json::json!(self.error);
         Some(report)
     }

@@ -6,9 +6,6 @@ pub(super) struct Plan {
     pub order: Vec<usize>,
     pub alias: Vec<usize>,
 }
-pub(crate) fn zero<T: Copy + Default + PartialEq>(input: &Input<T>) -> bool {
-    matches!(input.factor(),Factor::Fixed{fixed} if *fixed==T::default())
-}
 impl Plan {
     pub fn new(graph: &MaterialGraph) -> Self {
         let mut alias = Vec::with_capacity(graph.nodes.len());
@@ -16,14 +13,14 @@ impl Plan {
             let id = match node {
                 Node::Layer { base, layer }
                     if match layer {
-                        Layer::Coat(c) => zero(&c.weight),
-                        Layer::Sheen(s) => zero(&s.color),
+                        Layer::Coat(c) => c.weight.is_fixed_zero(),
+                        Layer::Sheen(s) => s.color.is_fixed_zero(),
                     } =>
                 {
                     alias[base.0]
                 }
                 Node::Mix { a, b, weight } | Node::Blend { a, b, weight } => {
-                    if alias[a.0] == alias[b.0] || zero(weight) {
+                    if alias[a.0] == alias[b.0] || weight.is_fixed_zero() {
                         alias[a.0]
                     } else if *weight == Scalar::fixed(1.) {
                         alias[b.0]

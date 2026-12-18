@@ -266,5 +266,5 @@ D3D12 で `--shot` と `--at` を使い、樹冠と空が重なる 178 と、雲
 最適化ビルドで `development-validation` の有無を切り替え、両 API で大気、物体速度、動的解像度、キャプチャの破棄と再取得を確認した。
 D3D12 バックエンドの試験は Vulkan の記述子容量の回復を含めて 18 件ずつ通過した。
 `d3d12_preparation_hardware` は Vulkan の診断にも依存するため、両 API の診断を有効にした別プロセスで通過した。
-[シェーダーの選択](../../crates/sashiko-renderer/src/shader_plan.rs)は SPIR-V、DXIL、WGSL で確認し、
+[シェーダーの選択](../../tools/crates/sashiko-material-cook/src/shader_plan.rs)は SPIR-V、DXIL、WGSL で確認し、
 WGSL は 209 モジュールを変換・検証した。ブラウザーでの描画時間は測っていない。

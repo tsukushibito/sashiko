@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 thread_local! {
     // Reuse per worker across bounces, rays and materials.
-    static SCRATCH:RefCell<ir::ProjectionScratch>=RefCell::default();
+    static SCRATCH:RefCell<sashiko_material_cook::ProjectionScratch>=RefCell::default();
 }
 
 /// A material specialized for the bake. Texture IDs index the scene texture table.
@@ -72,7 +72,7 @@ impl BakeMaterial {
 
     /// Only an opaque, texture-independent projection is suitable for
     /// explicit emitter sampling in the constant diffuse estimator.
-    pub fn constant(&self) -> Option<ir::Response> {
+    pub fn constant(&self) -> Option<sashiko_material_cook::Response> {
         if self.instance.template().coverage().mode != ir::AlphaMode::Opaque
             || !self.images.is_empty()
         {
@@ -102,7 +102,11 @@ impl BakeMaterial {
             })
     }
 
-    pub(crate) fn evaluate(&self, uv: [[f32; 2]; 2], textures: &[Texture]) -> Option<ir::Response> {
+    pub(crate) fn evaluate(
+        &self,
+        uv: [[f32; 2]; 2],
+        textures: &[Texture],
+    ) -> Option<sashiko_material_cook::Response> {
         SCRATCH
             .with_borrow_mut(|scratch| {
                 scratch.project(&self.instance, uv, graph_sample(&self.images, textures))

@@ -6,7 +6,11 @@ rust-version.workspace = true
 publish = false
 description = "Live inspection sessions, NDJSON transport, recordings and capture jobs"
 
+[features]
+audio = ["dep:sashiko-audio"]
+
 [dependencies]
+sashiko-audio = { version = "0.1.0", path = "../../../crates/sashiko-audio", optional = true, features = ["metrics"] }
 sashiko-inspect = { version = "0.1.0", path = "../../../crates/sashiko-inspect" }
 sashiko-input = { version = "0.1.0", path = "../../../crates/sashiko-input", features = ["automation"] }
 base64 = "0.22.1"

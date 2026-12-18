@@ -1,6 +1,7 @@
 //! Wire format shared by the Tk client and command line.
 use crate::Result;
-use sashiko_audio::{Asset, AudioClip, BusId, Loading, MixGraph, MixSnapshot, Play, WaveEdit};
+use crate::wave::{WaveEdit, read_wav};
+use sashiko_audio::{Asset, AudioClip, BusId, Loading, MixGraph, MixSnapshot, Play};
 use serde::Deserialize;
 use std::{
     fs::File,
@@ -62,7 +63,7 @@ impl Source {
     pub fn prepare(&self, offline: bool) -> Result<(AudioClip, Play)> {
         let mut clip = load(&self.path, offline || self.edit.is_some())?;
         if let Some(edit) = self.edit {
-            clip = clip.edited(edit)?;
+            clip = edit.apply(&clip)?;
         }
         let play = Play {
             owner: PREVIEW,
@@ -81,7 +82,7 @@ fn load(path: &Path, offline: bool) -> Result<AudioClip> {
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("wav"))
     {
-        return Ok(AudioClip::from_wav(File::open(path)?)?);
+        return Ok(read_wav(File::open(path)?)?);
     }
     let mut a: Asset = serde_json::from_reader(File::open(path)?)?;
     if offline {

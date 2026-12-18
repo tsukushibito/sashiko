@@ -7,6 +7,7 @@ use project::{Project, Result};
 use sashiko_asset::{ObjectStore, scene::ScenePackage};
 use sashiko_asset_renderer::scene::SceneLoad;
 use sashiko_material::{Channel, Operation, SampleKind};
+use sashiko_material_cook::ReferenceShading;
 use serde_json::{Value, json};
 use std::{
     fs,

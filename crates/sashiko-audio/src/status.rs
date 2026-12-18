@@ -12,6 +12,19 @@ pub struct AudioStats {
     pub bytes: usize,
     pub underruns: u64,
 }
+/// Read-only device and control queue counters, sampled off the callback.
+#[cfg(feature = "metrics")]
+#[derive(Debug, Clone, Copy)]
+pub struct AudioMetrics {
+    pub callback_ns: u64,
+    pub max_callback_ns: u64,
+    pub callbacks: u64,
+    pub total_callback_ns: u64,
+    pub late: u64,
+    pub commands_free: usize,
+    pub buses: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct Status {
     #[cfg(feature = "metrics")]

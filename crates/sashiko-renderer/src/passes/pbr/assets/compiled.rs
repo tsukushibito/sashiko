@@ -109,8 +109,7 @@ impl PbrShaderAssets {
     ) -> Result<(), GraphError> {
         let mut templates = Vec::new();
         for graph in graphs {
-            let levels = graph
-                .plan_lods()
+            let levels = sashiko_material::LodPlan::authored(graph)
                 .and_then(|p| p.compile())
                 .map_err(|e| GraphError::invalid_input(e.0))?;
             templates.extend(levels.templates().cloned());

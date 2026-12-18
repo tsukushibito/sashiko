@@ -11,7 +11,7 @@ use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "shader-planning",
+    feature = "profile-serde",
     derive(serde::Deserialize),
     serde(rename_all = "lowercase")
 )]

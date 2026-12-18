@@ -2,6 +2,7 @@
 mod offline;
 mod protocol;
 mod session;
+mod wave;
 use serde_json::{Value, json};
 use session::Studio;
 use std::io::{self, BufRead};

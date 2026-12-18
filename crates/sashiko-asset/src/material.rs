@@ -12,10 +12,6 @@ pub struct MaterialBlob {
     lods: MaterialLods,
 }
 impl MaterialBlob {
-    pub fn new(graph: MaterialGraph) -> io::Result<Self> {
-        let plan = graph.plan_lods().map_err(invalid)?;
-        Self::from_plan(plan)
-    }
     pub fn from_plan(plan: LodPlan) -> io::Result<Self> {
         let lods = plan.compile().map_err(invalid)?;
         for t in lods.templates() {

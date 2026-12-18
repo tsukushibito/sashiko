@@ -1,4 +1,5 @@
 use sashiko_material::*;
+use sashiko_material_cook::*;
 
 #[test]
 fn material_key_follows_ports_and_coverage_has_its_own_key() -> Result<()> {

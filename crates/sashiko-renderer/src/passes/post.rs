@@ -99,7 +99,7 @@ impl PostProcessProfile {
             .flat_map(|(_, group)| group.iter().copied())
     }
 
-    #[cfg(feature = "shader-planning")]
+    #[cfg(feature = "shader-inventory")]
     pub(crate) fn modules(&self) -> (usize, impl Iterator<Item = &'static str>) {
         let passes = self.passes(self.levels());
         (surface_count(passes.clone()), passes.map(|p| p.layout().0))

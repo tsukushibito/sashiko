@@ -1,6 +1,6 @@
 //! Offline resolution of application-selected standard shader variants.
-use crate::core::program::BindingLayout;
-use crate::{
+use sashiko_renderer::core::program::BindingLayout;
+use sashiko_renderer::{
     canvas::CanvasFragment,
     core::graph::{GraphError, SampleCount},
     mesh::ComputeSkinProgram,
@@ -8,7 +8,7 @@ use crate::{
         bloom::Bloom,
         froxel::{FroxelPrograms, FroxelSettings, MAX_FOG_VOLUMES},
         output::{DisplayPrograms, FilmProgram, OutputFragment, SdrOutput, ToneCurve},
-        pbr::{PbrShaderAssets, forward_plus::TileCulling},
+        pbr::{RasterInventory, forward_plus::TileCulling},
         picking::PickPrograms,
         post::{PostProcessProfile, PostProcessSettings, PostProcessVolume},
         temporal::{self, TemporalPrograms},
@@ -55,7 +55,7 @@ fn default_depth_prepass() -> bool {
 }
 
 impl GeometrySettings {
-    fn collect(&self, modules: &mut Modules, variants: &PbrShaderAssets) -> Result<(), GraphError> {
+    fn collect(&self, modules: &mut Modules, variants: &RasterInventory) -> Result<(), GraphError> {
         if self.techniques.is_empty() {
             return Err(GraphError::invalid_input(
                 "geometry requires at least one technique",
@@ -71,11 +71,7 @@ impl GeometrySettings {
             max_materials: 1,
             max_shadow_casters: 1,
             max_shadowed_rect_lights: 0,
-            // A representative page selects the same shader tier without reserving scene-sized storage.
-            max_transforms: crate::pbr::instances::InstanceTier::for_limit(
-                self.max_transforms as usize,
-            )?
-            .map_or(0, |tier| tier.records()),
+            max_transforms: RasterInventory::transform_records(self.max_transforms as usize)?,
             max_local_lights: usize::from(self.local_lights),
             max_indirect_shadow_capsules: usize::from(self.indirect_shadows),
             max_lightmapped_draws: usize::from(self.lightmaps),
@@ -84,8 +80,7 @@ impl GeometrySettings {
         for &technique in &self.techniques {
             let programs = GeometryPrograms::metadata(technique, self.local_lights);
             if technique == Technique::VisibilityBuffer {
-                use crate::passes::pbr::visibility::{Planes, modules as visibility_modules};
-                modules.add(visibility_modules(Planes::for_assets(variants), limits));
+                modules.add(variants.visibility(limits));
             }
             match &programs {
                 GeometryPrograms::ForwardPlus(Some(_))
@@ -219,31 +214,25 @@ impl Modules {
 
 impl ShaderSettings {
     fn collect(&self, format: ShaderFormat, modules: &mut Modules) -> Result<(), GraphError> {
-        let mut variants = PbrShaderAssets::default();
+        let mut variants = RasterInventory::new(self.froxel.is_some());
         if let Some(profile) = &self.froxel {
             let mut settings = FroxelSettings::default();
             if let Some(budget) = profile.page_budget {
                 settings = settings.with_capacity(MAX_FOG_VOLUMES, budget)?;
             }
             modules.add(FroxelPrograms::modules(settings));
-            variants.fog = true;
         }
         if let Some(post) = &self.post {
             let profile = PostProcessProfile::new(post.base, post.volumes.clone())?;
-            let (surfaces, names) = profile.modules();
-            variants.set_surfaces(surfaces);
-            modules.add(names);
+            modules.add(variants.post(&profile));
         }
         if self.quality_capture {
-            if format == ShaderFormat::Wgsl
-                || variants.surfaces != 2
-                || self.geometry.iter().any(|g| g.lightmaps)
-            {
+            if format == ShaderFormat::Wgsl || self.geometry.iter().any(|g| g.lightmaps) {
                 return Err(GraphError::invalid_input(
                     "quality capture requires native AO surfaces without lightmaps",
                 ));
             }
-            variants.quality_capture = true;
+            variants.enable_quality_capture()?;
         }
         for geometry in &self.geometry {
             if format == ShaderFormat::Wgsl
@@ -262,7 +251,7 @@ impl ShaderSettings {
                         "two-pass occlusion requires a native Forward+ depth prepass",
                     ));
                 }
-                modules.add(crate::passes::pbr::occlusion::MODULES);
+                modules.add(RasterInventory::OCCLUSION);
             }
             geometry.collect(modules, &variants)?;
         }
@@ -282,7 +271,7 @@ impl ShaderSettings {
         }
         if let Some(vfx) = &self.vfx {
             modules.add(VFX_MODULES);
-            if vfx.world && variants.fog {
+            if vfx.world && self.froxel.is_some() {
                 modules.add(FROXEL_VFX_MODULES);
             }
         }
@@ -293,8 +282,7 @@ impl ShaderSettings {
                 .iter()
                 .any(|g| g.techniques.contains(&Technique::VisibilityBuffer))
             {
-                use crate::passes::pbr::visibility::{Planes, world_modules};
-                modules.add(world_modules(Planes::for_assets(&variants)));
+                modules.add(variants.world_visibility());
             }
             if world.motion {
                 let (vertex, fragment) = WorldPrograms::MOTION_MODULES;
@@ -378,7 +366,7 @@ impl ShaderPlan {
     pub fn check_material(
         &self,
         name: &str,
-        variant: crate::material::MaterialVariant,
+        variant: sashiko_renderer::material::MaterialVariant,
     ) -> Result<(), GraphError> {
         if self.format == ShaderFormat::Wgsl {
             // Coverage-only motion and shadow stages have no scene textures.
@@ -469,6 +457,20 @@ mod tests {
         let combined = resolve(ShaderFormat::Wgsl, [&settings]).unwrap();
         assert!(forward.keys().all(|name| combined.contains_key(name)));
         assert!(combined.contains_key(TileCulling::MODULE));
+    }
+
+    #[test]
+    fn native_inventory_can_resolve_quality_variants_without_a_capture_build() {
+        let settings: ShaderSettings = serde_json::from_str(
+            r#"{"geometry":[{"techniques":["forward_plus"]}],
+               "post":{"base":{"gtao":0.5}},"quality_capture":true}"#,
+        )
+        .unwrap();
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+            let inventory = resolve(format, [&settings]).unwrap();
+            assert!(inventory.contains_key("qa_ao_pbr.frag"));
+        }
+        assert!(resolve(ShaderFormat::Wgsl, [&settings]).is_err());
     }
 
     #[test]
@@ -566,7 +568,7 @@ mod tests {
         .unwrap();
         for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
             let plan = resolve(format, [&settings]).unwrap();
-            for module in crate::passes::pbr::occlusion::MODULES {
+            for module in RasterInventory::OCCLUSION {
                 assert!(plan.contains_key(module), "{module}");
             }
             assert!(!plan.contains_key("world_occlusion.comp"));

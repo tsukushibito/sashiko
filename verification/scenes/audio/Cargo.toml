@@ -9,11 +9,11 @@ publish = false
 crate-type = ["cdylib","rlib"]
 
 [features]
-native = ["sashiko-audio/output","sashiko-audio/metrics"]
-inspect = ["dep:sashiko-inspector-core", "native", "dep:sashiko-inspect"]
+native = ["sashiko-audio/output","dep:sashiko-inspector-core"]
+inspect = ["native", "dep:sashiko-inspect"]
 
 [dependencies]
-sashiko-inspector-core = { version = "0.1.0", path = "../../../tools/crates/sashiko-inspector-core", optional = true }
+sashiko-inspector-core = { version = "0.1.0", path = "../../../tools/crates/sashiko-inspector-core", optional = true, features = ["audio"] }
 sashiko-audio = { path = "../../../crates/sashiko-audio", version = "0.1.0" }
 sashiko-math = { path = "../../../crates/sashiko-math", version = "0.1.0" }
 serde_json = "1"

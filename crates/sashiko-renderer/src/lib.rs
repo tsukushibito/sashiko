@@ -83,8 +83,6 @@ pub use render_scale::RenderScale;
 pub mod scene;
 pub mod shader_assets;
 mod shader_binaries;
-#[cfg(feature = "shader-planning")]
-pub mod shader_plan;
 pub mod techniques;
 #[cfg(feature = "vfx")]
 pub mod vfx;

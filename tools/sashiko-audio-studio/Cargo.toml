@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = ["native"]
-native = ["sashiko-audio/output", "sashiko-audio/metrics"]
+native = ["sashiko-audio/output", "dep:sashiko-inspector-core"]
 
 [[bin]]
 name = "audio-studio"
@@ -16,6 +16,7 @@ path = "src/main.rs"
 required-features = ["native"]
 
 [dependencies]
+sashiko-inspector-core = { version = "0.1.0", path = "../crates/sashiko-inspector-core", optional = true, features = ["audio"] }
 sashiko-audio = { path = "../../crates/sashiko-audio", version = "0.1.0" }
 hound = "3.5"
 serde = { version = "1", features = ["derive"] }

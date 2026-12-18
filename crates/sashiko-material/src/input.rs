@@ -205,6 +205,13 @@ impl From<Texture> for Color {
         }
     }
 }
+impl<T: Default + PartialEq> Input<T> {
+    /// True only when the factor is fixed to zero for all instances.
+    pub fn is_fixed_zero(&self) -> bool {
+        matches!(self.factor(), Factor::Fixed { fixed } if *fixed == T::default())
+    }
+}
+
 impl<T> Input<T> {
     pub fn fixed(fixed: T) -> Self {
         Self::Factor(Factor::Fixed { fixed })

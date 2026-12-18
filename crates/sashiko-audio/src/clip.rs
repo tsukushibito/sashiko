@@ -1,17 +1,7 @@
-//! Prepared PCM and streamed clips, direct WAV import and destructive edits on a copy.
+//! Prepared PCM and streamed clips.
 use crate::{AudioError, Frame, Result};
-use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Destructive edits apply to a freshly decoded working copy, in source frames.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WaveEdit {
-    pub start: u64,
-    pub end: u64,
-    pub fade_in: u32,
-    pub fade_out: u32,
-}
 pub struct AudioClip {
     pub(crate) samples: Vec<Frame>,
     pub(crate) rate: u32,
@@ -48,25 +38,9 @@ impl AudioClip {
     pub fn frames(&self) -> u64 {
         self.length
     }
-    /// Extract the half-open range. Looping the result repeats the edited range.
-    pub fn edited(self, edit: WaveEdit) -> Result<Self> {
-        if self.cache.is_some() || edit.start >= edit.end || edit.end > self.length {
-            return Err(AudioError::Invalid);
-        }
-        let slice = &self.samples[edit.start as usize..edit.end as usize];
-        let mut samples = slice.to_vec();
-        for (i, s) in samples.iter_mut().enumerate() {
-            let ramp = |n: usize, duration: u32| {
-                if duration == 0 {
-                    1.
-                } else {
-                    (n as f32 / duration as f32).min(1.)
-                }
-            };
-            let level = ramp(i, edit.fade_in) * ramp(slice.len() - 1 - i, edit.fade_out);
-            *s = s.map(|v| v * level);
-        }
-        Self::pcm(samples, self.rate)
+    /// All source frames for a resident clip. Streaming clips expose no partial cache.
+    pub fn resident_pcm(&self) -> Option<&[Frame]> {
+        self.cache.is_none().then_some(self.samples.as_slice())
     }
     pub fn with_loop(mut self, start: u64, end: u64) -> Result<Self> {
         if start >= end || end > self.frames() {
@@ -92,35 +66,5 @@ impl AudioClip {
             Some(c) => c.read(i as usize),
             None => self.samples.get(i as usize).copied(),
         }
-    }
-    pub fn from_wav(input: impl std::io::Read) -> std::io::Result<Self> {
-        let err = |e| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
-        let mut w = hound::WavReader::new(input).map_err(err)?;
-        let spec = w.spec();
-        if !(1..=2).contains(&spec.channels) || !(1..=32).contains(&spec.bits_per_sample) {
-            return Err(std::io::Error::other("expected mono/stereo PCM WAV"));
-        }
-        let mut frames = Vec::new();
-        let mut left = 0.;
-        let mut push = |i: usize, x: f32| {
-            if spec.channels == 1 {
-                frames.push([x, x])
-            } else if i.is_multiple_of(2) {
-                left = x
-            } else {
-                frames.push([left, x])
-            }
-        };
-        if spec.sample_format == hound::SampleFormat::Float {
-            for (i, v) in w.samples::<f32>().enumerate() {
-                push(i, v.map_err(err)?);
-            }
-        } else {
-            let scale = 2f32.powi(i32::from(spec.bits_per_sample) - 1);
-            for (i, v) in w.samples::<i32>().enumerate() {
-                push(i, v.map_err(err)? as f32 / scale);
-            }
-        }
-        Self::pcm(frames, spec.sample_rate).map_err(std::io::Error::other)
     }
 }

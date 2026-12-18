@@ -309,25 +309,15 @@ impl AudioController {
         self.status.latency.load(Relaxed)
     }
     #[cfg(feature = "metrics")]
-    pub fn report(&self) -> serde_json::Value {
-        use serde_json::json;
-        let voices = self.voices().map(|(id, clip, p)| json!({
-            "id":id, "clip":clip, "owner":p.owner, "priority":p.priority,
-            "bus":p.bus, "position":p.emitter.pose.translation, "frame":self.position(id).ok(),
-            "gain":p.gain, "pan":p.pan, "speed":p.speed, "semitones":p.semitones,
-            "obstruction":p.emitter.obstruction, "binaural":p.emitter.binaural,
-        })).collect::<Vec<_>>();
-        let peaks = (0..self.parents.len())
-            .map(|i| self.meter(BusId(i)))
-            .collect::<Vec<_>>();
-        json!({
-            "stats":self.stats(), "voices":voices, "peaks":peaks,
-            "latency_frames":self.latency_frames(),
-            "callback_ns":self.status.callback_ns.load(Relaxed),
-            "max_callback_ns":self.status.max_callback_ns.load(Relaxed),
-            "callbacks":self.status.callbacks.load(Relaxed),
-            "total_callback_ns":self.status.total_callback_ns.load(Relaxed),
-            "late":self.status.late.load(Relaxed), "commands_free":self.commands.slots()
-        })
+    pub fn metrics(&self) -> crate::AudioMetrics {
+        crate::AudioMetrics {
+            callback_ns: self.status.callback_ns.load(Relaxed),
+            max_callback_ns: self.status.max_callback_ns.load(Relaxed),
+            callbacks: self.status.callbacks.load(Relaxed),
+            total_callback_ns: self.status.total_callback_ns.load(Relaxed),
+            late: self.status.late.load(Relaxed),
+            commands_free: self.commands.slots(),
+            buses: self.parents.len(),
+        }
     }
 }

@@ -3,10 +3,8 @@ mod material;
 mod package;
 
 use crate::{Error, store::Scratch};
-use sashiko_renderer::{
-    shader_assets::ShaderFormat,
-    shader_plan::{ShaderSettings, plan},
-};
+use sashiko_material_cook::shader_plan::{ShaderSettings, plan};
+use sashiko_renderer::shader_assets::ShaderFormat;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,

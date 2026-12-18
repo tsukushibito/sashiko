@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use builder::Builder;
 pub(crate) use builder::validate_inputs;
-pub(crate) use plan::zero;
 
 /// Bitwise identity of the code and uniform ABI, independent of material data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -242,7 +241,8 @@ impl MaterialTemplate {
     pub fn coverage_key(&self) -> ShaderKey {
         self.0.coverage_key
     }
-    pub(crate) fn same_program(&self, other: &Self) -> bool {
+    /// True for handles sharing one compiled template, including its defaults.
+    pub fn same_program(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn coverage(&self) -> CoverageProgram {
@@ -256,7 +256,9 @@ impl MaterialTemplate {
     }
     /// The affine rows are immutable. Read the same precomputed coefficients
     /// as the GPU, including on every CPU visibility and transport ray.
-    pub(crate) fn texture_coords(&self, binding: &MapBinding, uv: [[f32; 2]; 2]) -> [f32; 2] {
+    /// Transform UVs for the indexed binding in `maps()`.
+    pub fn texture_coords(&self, index: usize, uv: [[f32; 2]; 2]) -> [f32; 2] {
+        let binding = &self.maps()[index];
         let uv = uv[usize::from(binding.texture.uv.set)];
         let Some(offset) = binding.transform else {
             return uv;

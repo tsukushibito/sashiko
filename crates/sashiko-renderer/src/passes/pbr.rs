@@ -10,6 +10,10 @@ mod programs;
 #[allow(unsafe_code)]
 mod assets;
 pub(crate) use assets::{occlusion, visibility};
+#[cfg(feature = "shader-inventory")]
+mod inventory;
+#[cfg(feature = "shader-inventory")]
+pub use inventory::RasterInventory;
 mod shadow;
 pub use assets::PbrShaderAssets;
 pub use assets::compiled::ReviewedMaterials;

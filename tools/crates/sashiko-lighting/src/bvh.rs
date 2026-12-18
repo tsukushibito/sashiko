@@ -138,7 +138,7 @@ impl BakeScene {
         &self,
         o: Vec3,
         d: Vec3,
-    ) -> Option<(Hit, sashiko_material::Response)> {
+    ) -> Option<(Hit, sashiko_material_cook::Response)> {
         let hit = self.intersect::<false>(o, d, f32::INFINITY)?;
         let surface = self.project_surface(hit.triangle.material, hit.uv())?;
         Some((hit.geometry(), surface))

@@ -51,8 +51,11 @@ pub struct ProjectionScratch {
     samples: Vec<optics::Sample>,
 }
 
-impl MaterialTemplate {
-    pub fn reference(&self) -> Reference {
+pub trait ReferenceShading {
+    fn reference(&self) -> Reference;
+}
+impl ReferenceShading for MaterialTemplate {
+    fn reference(&self) -> Reference {
         Reference {
             template: self.clone(),
             scratch: ProjectionScratch {
@@ -179,7 +182,7 @@ impl ProjectionScratch {
             if !DIRECT && binding.kind == SampleKind::Normal {
                 continue;
             }
-            let coords = template.texture_coords(binding, uv);
+            let coords = template.texture_coords(i, uv);
             if !coords.into_iter().all(f32::is_finite) {
                 return reject("nonfinite UV");
             }

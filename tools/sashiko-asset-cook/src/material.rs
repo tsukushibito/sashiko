@@ -6,6 +6,13 @@ use sashiko_lighting::Texture;
 use sashiko_material::{MATERIAL_LOD_PIXELS, MapBinding, MaterialGraph, SampleKind, Sampler};
 use std::{fs, path::Path};
 
+use sashiko_material_cook::PlanLods;
+
+/// Initial selection before image mips are available.
+pub(crate) fn plan(graph: MaterialGraph) -> Result<MaterialBlob, Error> {
+    Ok(MaterialBlob::from_plan(graph.plan_lods()?)?)
+}
+
 type Map = (Texture, Sampler);
 
 pub(crate) fn sampled_mip(img: &ImageBlob, binding: &MapBinding) -> Result<Map, Error> {

@@ -4,11 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Typed surface graphs and target-independent material evaluation"
+description = "Typed surface graphs, material layouts and validated LOD plans"
 
 [dependencies]
-glam = "0.30"
-half = "2.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10.9"
