@@ -55,6 +55,50 @@ cargo sashiko qa summary $out
 
 [収録から対象の変化を確かめる](../../verification/scenes/frame/check.py)には、標準の 8 枚に対して `python -B verification/scenes/frame/check.py $out` を使います。変化が欠けた場合や収録不足はエラーになります。`REVIEW` は元の判定のまま表示されます。移動や影の境界で変化を検出したら、`cargo sashiko qa issues $out` と[該当画素の調査](visual-qa.md)で内容を確認できます。
 
+<a id="env-scene"></a>
+
+### 屋外で昼夜・天候・星空を確認する
+
+上の準備で作った `$assets` を使います。小屋、丘、樹木、草、18% グレー、白、黒、金属と陶器を同じ照明で見比べられます。手動操作では 1280×720 のウィンドウが開きます。タイトルには日付と時刻、太陽と選択中の月の高度、月の照射率、直射と天空光の lx、露出を表示します。
+
+```powershell
+$sky = (Resolve-Path "$project/sky/twins.toml").Path
+cargo sashiko --project $project run --assets $assets -- --scene env-moons --sky $sky
+```
+
+| キー | 操作 |
+|---|---|
+| Space、← →、↑ ↓、T | 停止・再開、30 分戻す・進める、翌日・前日、時刻の倍率を 1 / 60 / 600 / 3600 で循環 |
+| C、H、Esc | 地表・空・試料・天頂の視点切替、タイトル情報、終了 |
+| W、B、F | 風速を 0 / 5 / 12 / −8 m/s に切替、雲量を 25% 刻みで切替、霧の濃淡 |
+| M、V、P、[ と ] | 対象の月を選択、表示、月相を 1/8 周ずつ変更、直径を縮小・拡大 |
+| S、G | 星の密度を 25% 刻みで切替、天の川の表示 |
+| 1、2、3、R | 配置済みの標準・二つの月・巨大な月を選択、現在のファイルを再読込 |
+| E、− と =、A | 固定 / 自動上限 +4 / 自動上限 +9 EV、固定値を 1 EV ずつ調整、自動追従速度 |
+| I | `env-gi` の対応機で環境マップと DDGI を切替 |
+
+`--sky` には編集する TOML の絶対パスを指定します。省略時や数字キーではクック済みのコピーを使います。月はそれぞれ異なる `id` を付け、主月以外に `primary = false` を指定してください。`texture` は TOML からの相対パスで 512×512 の PNG を選べます。RGB を線形反射率として読み、アルファは使いません。設定に誤りがあると元の空を保ちます。[各パラメーターと照度](../design/environment.md#sky)
+
+固定シナリオでは次の名前を `qa run` と `profile run` の両方に指定できます。QA は各 65 枚、天の川だけ 1280×720、ほかは 640×360 です。手動での起動時は同じ初期状態から自由に時刻を進めます。
+
+| シナリオ | 確認する変化 |
+|---|---|
+| `env-cycle` | 低い朝日、正午、日没、薄明、夜、翌朝。時刻を飛ばすと履歴を破棄 |
+| `env-weather`、`env-wind` | 原点を通る降水帯・雲量・霧と照度、静穏・突風・風向反転。雨粒と濡れは対象外 |
+| `env-night` | 月なしで自動上限 +4 と +9、月ありで自動上限 +9 と固定 +4 EV |
+| `env-moon`、`env-moons` | 新月から満月を経て新月、二つ目の月の大きさ |
+| `env-stars`、`env-galaxy` | 点の密度 0〜100%、天の川と星の回転 |
+| `env-gi` | 環境マップから DDGI へ。レイクエリ非対応時の代替表示だけでは検査未完了 |
+
+```powershell
+$out = "$taskRun/galaxy"
+cargo sashiko --project $project qa run env-galaxy --assets $assets --api d3d12 --output $out --json
+python -B verification/scenes/frame/check.py $out
+cargo sashiko qa issues $out
+```
+
+計測用に `stars-0`、`stars-1000`、`stars-10000`、`stars-65536`（天の川と個別配置を除く）、`env-fxaa`（昼夜の FXAA）も選べます。[検証結果](../verification/runtime.md#env-scene)
+
 ### フレーム時間を測りたいとき
 
 同じ動作を反復し、画像の読み戻しを行わずに計測できます。次の例はウォームアップ 8 枚を含む 36 枚です。比較用の提示間隔だけが必要なときは `--mode baseline` を使えます。

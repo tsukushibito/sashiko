@@ -11,5 +11,8 @@ cbuffer View : register(b0, space0) {
     float4 incident; // upper-atmosphere sunlight / pi
     float4 diffuse;  // diffuse daylight / pi
     float4 rain_band;
+#ifdef CELESTIAL_VIEW
+    float4 bodies[24];
+#endif
 };
 Texture2D<float> depth_map : register(t1, space0);

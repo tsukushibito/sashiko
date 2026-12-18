@@ -1025,6 +1025,26 @@ impl Frame<'_> {
         Ok(())
     }
 
+    /// Supply the prepared RGBA8 celestial atlas and this frame's lighting.
+    /// Call before drawing, together with set_atmosphere. The image must stay
+    /// registered through submission and is shared across display retries.
+    pub fn set_sky(
+        &mut self,
+        sky: sashiko_environment::sky::SkyFrame,
+        atlas: &sashiko_renderer_core::graph::ImportImage,
+    ) -> Result<(), GraphError> {
+        if self.scene_scale.is_some() {
+            return Err(GraphError::invalid_input("set sky before drawing"));
+        }
+        if self.history.is_some() {
+            let image = self.graph().import_image("celestial atlas", atlas)?;
+            if let Some(h) = self.history.as_mut() {
+                h.sky = Some((sky, image));
+            }
+        }
+        Ok(())
+    }
+
     /// Use daylight scattering on depth-clear pixels, surfaces and clouds for this frame.
     /// Ignored unless temporal or froxel programs are enabled.
     pub fn set_atmosphere(&mut self, atmosphere: crate::passes::temporal::Atmosphere) {

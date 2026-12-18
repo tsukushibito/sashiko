@@ -47,11 +47,21 @@ fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> R
         .iter()
         .enumerate()
         .map(|(i, o)| {
-            let object = if i == 0 { "receiver" } else { "panel" };
+            let object = if stage.lab.is_some() {
+                super::outdoor::LABELS[i]
+            } else if i == 0 {
+                "receiver"
+            } else {
+                "panel"
+            };
             Part {
                 token: i as u32 + 1,
                 object: object.into(),
-                source: "quad".into(),
+                source: if stage.lab.is_some() {
+                    "outdoor".into()
+                } else {
+                    "quad".into()
+                },
                 part: object.into(),
                 lod: (i != 0 && stage.scene == Scene::Lod).then(|| (i - 1) as u8),
                 coverage: o.transform.capture_coverage(),
@@ -76,7 +86,11 @@ fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> R
         previous_jitter: a.previous_jitter,
         exposure: a.pre_exposure,
         reused: a.reused,
-        state: json!({"offset": signal.offset, "cut":signal.cut, "fine":signal.fine, "sun_x":signal.sun}),
+        state: if let Some(lab) = &stage.lab {
+            lab.observation()
+        } else {
+            json!({"offset": signal.offset, "cut":signal.cut, "fine":signal.fine, "sun_x":signal.sun})
+        },
     };
     let frame = ctrl
         .copy(info, parts, |p| match p {
@@ -103,7 +117,7 @@ fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> R
 fn drive(
     mut host: WindowHost<Controls>,
     renderer: &mut WindowRenderer,
-    mut stage: Stage,
+    stage: &mut Stage,
     session: &mut Session<Playback>,
     port: &mut StdioPort<()>,
 ) -> Result<()> {
@@ -152,7 +166,7 @@ fn drive(
                 }
             }
             if presented && let Some(capture) = renderer.take_capture()? {
-                record(&mut session.world_mut().0, &stage, capture)?;
+                record(&mut session.world_mut().0, stage, capture)?;
                 break;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -172,8 +186,18 @@ pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<
         return Err("expected the frame-scene default rendering settings and matching API".into());
     }
     let scene = run.scenario.route.parse()?;
-    let (host, mut renderer, stage) =
-        super::open(assets, backend, scene, run.scenario.extent, true)?;
+    let mut backend = backend;
+    if let RuntimeConfig::Vulkan(config) = &mut backend {
+        config.window_ray_query = scene == Scene::Environment("env-gi");
+    }
+    let (host, mut renderer, mut stage) = super::open(
+        assets,
+        backend,
+        scene,
+        run.scenario.extent,
+        true,
+        &Default::default(),
+    )?;
     let runtime = renderer.runtime_info();
     run.machine["gpu"] = if let Some(vk) = runtime.as_vulkan() {
         let d = vk.device_info();
@@ -183,7 +207,8 @@ pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<
         json!({"name":d.name, "driver":d.driver_version, "vendor":d.vendor_id, "device":d.device_id})
     };
     run.machine["validation"] = json!(cfg!(feature = "development-validation"));
-    run.machine["settings"] = json!({"tick_hz":60, "shadow_size":64});
+    run.machine["settings"] =
+        json!({"tick_hz":60, "shadow_size":if stage.lab.is_some(){512}else{64}});
     sashiko_qa_core::write_json(&root.join("device.json"), &run.machine)
         .map_err(|e| e.to_string())?;
     let ctrl = Controller::new(
@@ -197,8 +222,8 @@ pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<
     .map_err(|e| e.to_string())?;
     let mut port = StdioPort::open();
     let mut session = Session::new(Playback(ctrl));
-    let result = drive(host, &mut renderer, stage, &mut session, &mut port);
-    let closed = super::close(renderer.into_runtime()?);
+    let result = drive(host, &mut renderer, &mut stage, &mut session, &mut port);
+    let closed = stage.finish(renderer);
     let result = result.and(closed);
     session
         .into_world()

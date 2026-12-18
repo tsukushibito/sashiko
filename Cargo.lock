@@ -869,10 +869,13 @@ name = "frame-scene"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "half",
+ "png",
  "sashiko",
  "sashiko-inspector-core",
  "sashiko-qa-core",
  "sashiko-renderer",
+ "serde",
  "serde_json",
  "toml",
 ]

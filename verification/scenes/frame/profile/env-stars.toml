@@ -1,0 +1,2 @@
+label = "星の密度"
+args = ["--scene", "env-stars"]

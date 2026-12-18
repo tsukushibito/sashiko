@@ -19,6 +19,9 @@ cbuffer FroxelView : register(FROXEL_VIEW) {
     float4 fog_fill;      // ambient cd/m2, pre-exposure
     float4 fog_frame;     // local lights, temporal AA, sunlight history weight, reserved
     float4 rain_band;
+#ifdef CELESTIAL_VIEW
+    float4 bodies[24];
+#endif
 };
 
 // Logarithmic intervals include the camera at boundary zero. The shift

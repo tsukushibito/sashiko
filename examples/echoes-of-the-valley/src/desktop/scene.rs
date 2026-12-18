@@ -1,5 +1,5 @@
 use super::geometry::*;
-use crate::weather::{CLEAR_SUN_LUX, direct_lux};
+use crate::weather::CLEAR_SUN_LUX;
 use crate::{Game, valley::*};
 use sashiko::asset::{
     Digest,
@@ -249,6 +249,13 @@ impl Maps {
                 0,
             ));
         }
+        let [w, h] = sashiko::environment::sky::Atlas::EXTENT;
+        raw.push((
+            "celestial".into(),
+            ImageDesc::rgba8(w, h),
+            crate::weather::sky().atlas().0,
+            0,
+        ));
         let canopies = forest::layer::images(folder, &plan.trees, &mut raw)?;
         let mut descs = raw.iter().map(|(_, d, _, _)| *d).collect::<Vec<_>>();
         stream::reserve_images(&mut descs, virtual_terrain);
@@ -453,7 +460,8 @@ pub struct View {
     prepared: Vec<RenderObject>,
     visible: Vec<RenderObject>,
     sun: Sun,
-    indirect: Option<indirect::Probes>,
+    indirect: Option<sashiko_renderer::ddgi::WindowProbes>,
+    lighting: Option<sashiko::environment::sky::SkyFrame>,
     ddgi_view: Option<sashiko_renderer::pbr::DdgiView>,
     bounds: Bounds,
 }
@@ -833,6 +841,7 @@ impl View {
             visible,
             sun: Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], CLEAR_SUN_LUX)?,
             indirect: None,
+            lighting: None,
             ddgi_view: reconstruction.ddgi_view,
             bounds: Bounds::new([-600., -105., -600.], [600., 200., 600.])?,
         };
@@ -841,7 +850,7 @@ impl View {
             world.bounds = Bounds::new([-1000., -70., -1000.], [1000., 200., 1000.])?;
         }
         if let Some(probes) =
-            indirect::Probes::prepare(reconstruction.ddgi, &mut renderer, &mut world, layout)?
+            indirect::prepare(reconstruction.ddgi, &mut renderer, &mut world, layout)?
         {
             world.indirect = Some(probes);
         } else {
@@ -897,17 +906,18 @@ impl View {
         // Prepare once for visibility, geometry, lighting and all draw retries.
         // The title is a separately lit portrait with its own preview clock.
         if menu.page == super::Page::Title {
+            self.lighting = None;
             self.environment = g.weather.at(self.title_tick);
             self.sun = Sun::from_lux([-0.28, 0.62, 0.73], [1., 0.84, 0.71], CLEAR_SUN_LUX)?;
         } else {
             self.environment = g.environment();
-            let d = self.environment.sun.direction;
-            let low = (1. - d.y() * 2.5).clamp(0., 1.);
+            let lighting = crate::weather::sky().at(&self.environment);
             self.sun = Sun::from_lux(
-                d.to_array(),
-                [1., 0.86 - 0.33 * low, 0.65 - 0.41 * low],
-                direct_lux(&self.environment),
+                lighting.light_direction.to_array(),
+                lighting.light_color,
+                lighting.direct_lux,
             )?;
+            self.lighting = Some(lighting);
         }
         #[cfg(feature = "capture")]
         if let Some(ground) = self.trial {
@@ -1144,14 +1154,30 @@ impl View {
         let mut scene = SceneInput::new(&self.lib.meshes, &self.lib.materials, &self.visible)
             .with_sun(sun)
             .with_bounds(self.bounds);
-        scene.environment = Some(
-            self.cover
-                .lighting(game, id(menu.focus(game)))
-                .unwrap_or(&self.lib.maps.environment),
-        );
+        let source = self
+            .cover
+            .lighting(game, id(menu.focus(game)))
+            .unwrap_or(&self.lib.maps.environment);
+        let scale = self
+            .lighting
+            .map_or(SKY_SCALE, |l| SKY_SCALE * l.sky_lux / SKY_LUX);
+        let maps = EnvironmentMaps {
+            nits_per_unit: scale,
+            irradiance: source.irradiance.clone(),
+            reflection: source.reflection.clone(),
+            brdf_lut: source.brdf_lut.clone(),
+            yaw_radians: source.yaw_radians,
+            max_prefilter_lod: source.max_prefilter_lod,
+        };
+        scene.environment = Some(&maps);
+        if let Some(lighting) = self.lighting
+            && self.ddgi_view.is_none()
+        {
+            frame.set_sky(lighting, self.lib.maps.images["celestial"].snapshot())?;
+        }
         if let Some(probes) = &mut self.indirect {
             scene = scene.with_ddgi(
-                probes.update(frame, sun, game.clock)?,
+                probes.update(frame, sun, indirect::sky(scale), game.clock)?,
                 self.ddgi_view.unwrap_or_default(),
             );
         }

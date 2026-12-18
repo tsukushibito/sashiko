@@ -165,6 +165,17 @@ impl Eye {
         }
     }
 
+    #[cfg(all(
+        windows,
+        feature = "presentation",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn adapted_ev(&self) -> Option<f32> {
+        match self.settings.mode {
+            ExposureMode::Auto => self.feedback.map(|(_, ev)| ev),
+            ExposureMode::Fixed(ev) => Some(ev),
+        }
+    }
     pub(crate) fn pre_exposure(&self, scale: f32, sun: crate::pbr::Sun) -> f32 {
         let base = match self.settings.mode {
             ExposureMode::Fixed(ev) => ev,

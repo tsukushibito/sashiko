@@ -9,7 +9,7 @@ use sashiko_renderer_core::{
 
 pub const MAX_MOTION_VOLUMES: usize = 32;
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
-const ROWS: usize = CLOUDS + 7;
+const ROWS: usize = CLOUDS + 31;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
 
 #[derive(Clone, Copy)]
@@ -191,7 +191,7 @@ impl History {
         &self,
         view: ViewInput,
         previous: Option<ViewInput>,
-        sky: Option<[[f32; 4]; 9]>,
+        sky: Option<[[f32; 4]; 33]>,
     ) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
         data[..4].copy_from_slice(&view.inverse()?.columns());
@@ -240,14 +240,14 @@ impl History {
         programs: &TemporalPrograms,
         g: &mut Graph,
         views: (ViewInput, Option<ViewInput>),
-        sky: Option<[[f32; 4]; 9]>,
+        (sky, atlas): ([[f32; 4]; 33], Option<ImageHandle>),
         depth: ImageHandle,
         images: (ImageHandle, Option<MotionSources<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
         let (view, previous) = views;
         let (hdr, sources) = images;
         let desc = g.image_desc(hdr)?;
-        let mut rows = self.constants(view, previous, sky)?;
+        let mut rows = self.constants(view, previous, Some(sky))?;
         if programs.resolve.is_none() {
             // A spatial filter cannot accumulate jittered cloud samples.
             rows[CLOUDS + 3][3] = -1.;
@@ -295,6 +295,7 @@ impl History {
                 depth_input,
                 image(g, 0, 2, hdr)?,
                 image(g, 0, 3, clouds)?,
+                image(g, 0, 4, atlas.unwrap_or(hdr))?,
                 image(g, 1, 0, velocity)?,
                 image(g, 1, 1, scene)?,
             ],

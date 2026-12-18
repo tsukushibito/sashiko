@@ -1,6 +1,9 @@
 // Reconstruct from the actual jittered clip transform. Each rigid skin segment
 // supplies its current inverse affine map and its previous world placement.
+#define CELESTIAL_VIEW
 #include "temporal_view.hlsli"
+Texture2D<float4> firmament : register(t4, space0);
+#include "celestial.hlsli"
 Texture2D<float4> scene : register(t2, space0);
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]]
@@ -89,7 +92,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     bool sky = d>=1.;
     // Homogeneous direction stays well conditioned even at an infinite far plane.
     float3 ray = pos.xyz-eye.xyz*pos.w;
-    if (sky) old = float4(ray,0.);
+    if (sky) old = float4(previous_sky(ray),0.);
     float4 previous=old_clip[0]*old.x+old_clip[1]*old.y+old_clip[2]*old.z+old_clip[3]*old.w;
     float2 delta=(previous.xy/max(previous.w,0.0001)-clip)*float2(w,h)*0.5;
     bool use_history=options.x>0. && previous.w>0 && all(abs(delta)<65504.)
@@ -105,7 +108,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float distance_m = sky ? 65504. : len*z;
         if (sky && options.z>0.) {
             // Soft edge on a small, HDR-limited solar disc.
-            color = incident.rgb*(32.*smoothstep(0.999978,0.999996,mu));
+            color = celestial_background(dir,mu,uv,float2(w,h));
         }
         color = aerial(air,color,dir.y,distance_m,sky);
         color = composite_cloud(color,p,d,distance_m,dir.y,uint2(dw,dh));

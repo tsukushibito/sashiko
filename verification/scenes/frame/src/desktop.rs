@@ -22,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+mod outdoor;
 mod profile;
 mod quality;
 
@@ -41,9 +42,16 @@ struct Args {
     measurement: profile::Options,
 }
 
-struct Controls;
+#[derive(Default)]
+struct Controls {
+    key: Option<KeyCode>,
+}
 impl WindowControls for Controls {
-    fn key(&mut self, _: KeyCode, _: bool) {}
+    fn key(&mut self, key: KeyCode, down: bool) {
+        if down {
+            self.key = Some(key)
+        }
+    }
 }
 
 const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-validation") {
@@ -56,18 +64,50 @@ const SIZE: [u32; 2] = [256, 160];
 pub fn run() -> Result<()> {
     let args = Args::parse();
     let backend = if args.vulkan {
-        RuntimeConfig::Vulkan(Default::default())
+        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+            window_ray_query: args.measurement.scene == Some(Scene::Environment("env-gi")),
+            ..Default::default()
+        })
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
     if let Some(root) = args.visual_qa {
         quality::run(&root, &args.assets, backend)
+    } else if args.measurement.frames.is_none() {
+        outdoor::interactive(
+            args.measurement
+                .scene
+                .unwrap_or(Scene::Environment("env-cycle")),
+            &args.assets,
+            backend,
+            args.measurement.options,
+        )
     } else {
         profile::run(args.measurement, &args.assets, backend)
     }
 }
 
+#[derive(Default, clap::Args)]
+struct Options {
+    #[arg(long)]
+    sky: Option<PathBuf>,
+    #[arg(long)]
+    fxaa: bool,
+    #[arg(long)]
+    star_count: Option<usize>,
+    #[arg(skip)]
+    interactive: bool,
+}
+fn preset(assets: &Path, route: &str) -> PathBuf {
+    assets.join("sky").join(match route {
+        "env-moons" => "twins.toml",
+        "env-moon" | "env-galaxy" | "env-night" | "env-stars" => "giant.toml",
+        _ => "earth.toml",
+    })
+}
+
 struct Stage {
+    lab: Option<Box<outdoor::Lab>>,
     scene: Scene,
     meshes: Meshes,
     materials: Materials,
@@ -98,51 +138,64 @@ fn open(
     scene: Scene,
     extent: [u32; 2],
     quality: bool,
+    options: &Options,
 ) -> Result<(WindowHost<Controls>, WindowRenderer, Stage)> {
-    let host = WindowHost::open("Sashiko frame verification", extent, Controls, WAIT)?;
+    let host = WindowHost::open(
+        "Sashiko frame verification",
+        extent,
+        Controls::default(),
+        WAIT,
+    )?;
     let window = host.window();
     if <[u32; 2]>::from(window.inner_size()) != extent {
         return Err("window size differs from the requested sample grid".into());
     }
     window.set_resizable(false);
+    let env = matches!(scene, Scene::Environment(_));
     let mut meshes = Meshes::new(MeshCapacity {
-        meshes: 1,
+        meshes: if env { outdoor::LABELS.len() } else { 1 },
         retired_mesh_versions: 0,
     })?;
     let mut materials = Materials::default();
-    let vertices = [[-1., -1., 0.], [-1., 1., 0.], [1., -1., 0.], [1., 1., 0.]]
-        .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 2, 3, 1])?)?;
     let mut objects = Vec::new();
-    let colors = [
-        [0.24, 0.37, 0.56, 1.],
-        [0.85, 0.45, 0.08, 1.],
-        // Only the coverage mask should change between the two LODs.
-        [0.85, 0.45, 0.08, 1.],
-    ];
-    for (i, color) in colors.into_iter().enumerate() {
-        if i == 2 && scene != Scene::Lod {
-            break;
-        }
-        let [r, g, b, _] = color;
-        let params = ir::Material::dielectric()
-            .base_color([r, g, b])
-            .with_coverage(ir::Coverage {
-                double_sided: true,
-                ..Default::default()
-            });
-        let mut object =
-            RenderObject::new(mesh, materials.create_pbr(params, &[])?).with_motion(MotionId {
-                instance: i as u64,
-                generation: 0,
-            });
-        object.casts_shadow = scene == Scene::Shadow && i != 0;
-        objects.push(object);
-    }
+    let geometry = if env {
+        Some(outdoor::create(&mut meshes, &mut materials, &mut objects)?)
+    } else {
+        let vertices = [[-1., -1., 0.], [-1., 1., 0.], [1., -1., 0.], [1., 1., 0.]]
+            .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+        let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 2, 3, 1])?)?;
 
+        let colors = [
+            [0.24, 0.37, 0.56, 1.],
+            [0.85, 0.45, 0.08, 1.],
+            // Only the coverage mask should change between the two LODs.
+            [0.85, 0.45, 0.08, 1.],
+        ];
+        for (i, color) in colors.into_iter().enumerate() {
+            if i == 2 && scene != Scene::Lod {
+                break;
+            }
+            let [r, g, b, _] = color;
+            let params = ir::Material::dielectric()
+                .base_color([r, g, b])
+                .with_coverage(ir::Coverage {
+                    double_sided: true,
+                    ..Default::default()
+                });
+            let mut object = RenderObject::new(mesh, materials.create_pbr(params, &[])?)
+                .with_motion(MotionId {
+                    instance: i as u64,
+                    generation: 0,
+                });
+            object.casts_shadow = scene == Scene::Shadow && i != 0;
+            objects.push(object);
+        }
+
+        None
+    };
     let post = PostProcessProfile::new(
         PostProcessSettings {
-            auto_exposure: false,
+            auto_exposure: env,
             // The diagnostic object and sun planes extend the opaque AO surfaces.
             gtao: 0.5,
             ..Default::default()
@@ -156,20 +209,28 @@ fn open(
         let path = root.join(format!("{name}.{}", fmt.extension()));
         std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()).into())
     };
-    let temporal = temporal::TemporalPrograms::import(
-        fmt,
-        &read(temporal::MOTION_MODULE)?,
-        &read(temporal::CLOUD_MODULE)?,
-        &read(temporal::MODULE)?,
-    )?
-    .with_object_motion(
-        fmt,
-        &read("object_motion.vert")?,
-        &read("object_motion.frag")?,
-        objects.len(),
-        &[],
-    )?;
-    let output = SdrOutput::display(false);
+    let temporal = if options.fxaa {
+        temporal::TemporalPrograms::atmosphere_only(
+            fmt,
+            &read(temporal::MOTION_MODULE)?,
+            &read(temporal::CLOUD_MODULE)?,
+        )?
+    } else {
+        temporal::TemporalPrograms::import(
+            fmt,
+            &read(temporal::MOTION_MODULE)?,
+            &read(temporal::CLOUD_MODULE)?,
+            &read(temporal::MODULE)?,
+        )?
+        .with_object_motion(
+            fmt,
+            &read("object_motion.vert")?,
+            &read("object_motion.frag")?,
+            objects.len(),
+            &[],
+        )?
+    };
+    let output = SdrOutput::display(options.fxaa);
     let programs = OutputPrograms::import(
         fmt,
         output,
@@ -186,20 +247,28 @@ fn open(
         )?
     };
     let mut config = StandardConfig::new(extent);
+    config.fxaa = options.fxaa;
     config.shadows = Some(ShadowSettings {
-        resolution: 64,
-        distance: 2.,
+        resolution: if env { 512 } else { 64 },
+        distance: if env { 50. } else { 2. },
         ..Default::default()
     });
     let mut wc = WindowRendererConfig::new(2usize.try_into()?);
     wc.capture = quality.then_some(CapturePlane::Quality);
-    let renderer = WindowRenderer::new_configured(
+    if matches!(backend, RuntimeConfig::Vulkan(_)) {
+        wc.presentation.max_frames = 1;
+    }
+    let mut renderer = WindowRenderer::new_configured(
         window,
         backend,
         CameraView {
             id: ViewId(0),
             extent,
-            camera: camera(0.)?,
+            camera: if env {
+                outdoor::camera(0)?
+            } else {
+                camera(0.)?
+            },
         },
         config,
         SceneAssets::new(&mut meshes, &mut materials, &objects)
@@ -216,20 +285,49 @@ fn open(
         wc,
         |_| Ok(()),
     )?;
+    let lab = if let (Scene::Environment(route), Some(geo)) = (scene, geometry) {
+        let file = options.sky.clone().unwrap_or_else(|| preset(assets, route));
+        Some(Box::new(outdoor::Lab::new(
+            &mut renderer,
+            route,
+            &file,
+            geo,
+            SceneAssets::new(&mut meshes, &mut materials, &objects),
+            options,
+        )?))
+    } else {
+        None
+    };
     let stage = Stage {
+        lab,
         scene,
         meshes,
         materials,
         objects,
         post,
         sun: Sun::from_lux([0.25, 0.05, -1.], [1.; 3], 12.)?,
-        bounds: Bounds::new([-4.; 3], [4.; 3])?,
+        bounds: if env {
+            Bounds::new([-125., -32., -120.], [125., 32., 48.])?
+        } else {
+            Bounds::new([-4.; 3], [4.; 3])?
+        },
     };
     Ok((host, renderer, stage))
 }
 
 impl Stage {
+    fn finish(self, renderer: WindowRenderer) -> Result<()> {
+        let mut rt = renderer.into_runtime()?;
+        if let Some(lab) = self.lab {
+            lab.close(&mut rt)?;
+        }
+        close(rt)
+    }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, quality: bool) -> Result<()> {
+        if let Some(lab) = &mut self.lab {
+            self.sun = lab.update(renderer, tick, quality, &mut self.objects, &mut self.post)?;
+            return Ok(());
+        }
         let Sample {
             offset,
             eye,
@@ -261,9 +359,15 @@ impl Stage {
         Ok(())
     }
 
-    fn draw(&self, frame: &mut Frame<'_>) -> Result<()> {
+    fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
         frame.set_display_delta(Duration::from_secs_f64(1. / 60.));
-        frame.set_post_process(self.post.camera([0.; 3]))?;
+        frame.set_post_process(self.post.camera(frame.scene_view().camera.eye()))?;
+        if let Some(lab) = &mut self.lab {
+            let scene = SceneInput::new(&self.meshes, &self.materials, &self.objects)
+                .with_sun(self.sun)
+                .with_bounds(self.bounds);
+            return lab.draw(frame, scene, self.sun);
+        }
         frame.draw_scene(
             SceneInput::new(&self.meshes, &self.materials, &self.objects)
                 .with_sun(self.sun)

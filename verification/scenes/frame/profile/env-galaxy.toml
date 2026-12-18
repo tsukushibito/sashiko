@@ -1,0 +1,2 @@
+label = "天の川"
+args = ["--scene", "env-galaxy"]

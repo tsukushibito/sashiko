@@ -1,0 +1,2 @@
+label = "星 1000"
+args = ["--scene", "env-stars", "--star-count", "1000"]

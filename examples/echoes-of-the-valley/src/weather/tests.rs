@@ -13,6 +13,19 @@ fn plan(args: &str) -> Playback {
 }
 
 #[test]
+fn cycle_can_start_at_night_and_resume_across_midnight() {
+    let p = plan("--weather cycle --weather-at 23:59");
+    let w = ValleyWeather::new(p);
+    assert_eq!(w.at(0).time.solar % DAY / (60 * SECOND), 1439);
+    assert_eq!(direct_lux(&w.at(0)), 0.);
+    assert!(sky().at(&w.at(0)).direct_lux > 0.);
+    assert_eq!(w.at(10).time.solar % DAY, 0);
+    let saved = ValleyWeather::new(p.resume(4));
+    assert_eq!(saved.at(7), w.at(11));
+    assert_eq!(w.at(14400).time.solar, w.at(0).time.solar + DAY);
+}
+
+#[test]
 fn valley_day_keys_direct_access_and_save_restore() {
     let day = ValleyWeather::new(plan("--weather day"));
     assert_eq!(day.playback(), Playback::day());

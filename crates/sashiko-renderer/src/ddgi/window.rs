@@ -1,0 +1,193 @@
+//! Scrolling DDGI over static, opaque geometry for windowed native scenes.
+use crate::{
+    Frame, PipelineResult as Result, WindowRenderer,
+    core::{
+        capacity::{GraphRequirements, ResourceClass, WorkingSet},
+        d3d12::D3D12RayQueryInstance,
+        graph::{BufferDesc, ImageView, ResourceKey},
+    },
+    core::{graph::ImageDesc, runtime::Runtime},
+    ddgi::{
+        DdgiBuffers, DdgiCamera, DdgiLighting, DdgiObservation, DdgiPlacement, DdgiSky,
+        DdgiTracking, PreparedDdgi,
+    },
+    pbr::Sun,
+    pipeline::SceneAssets,
+};
+
+const NAMES: [&str; 4] = [
+    "static surfaces",
+    "static placement",
+    "static irradiance",
+    "static convergence",
+];
+const IMAGE: &str = "static DDGI";
+
+pub struct WindowProbes {
+    plan: PreparedDdgi,
+    tracking: DdgiTracking,
+    persistent: [ResourceKey; 4],
+    previous: Option<([f32; 3], u64)>,
+    frame: u32,
+}
+
+impl WindowProbes {
+    pub fn supported(renderer: &mut WindowRenderer) -> Result<bool> {
+        let rt = renderer.runtime_info();
+        let supported = if let Some(vk) = rt.as_vulkan() {
+            vk.ray_query_enabled()
+        } else {
+            rt.as_d3d12()
+                .ok_or("expected D3D12")?
+                .supports_ray_query()?
+        };
+        Ok(supported)
+    }
+    /// The prefix of receiving triangles guides probe placement. All triangles
+    /// occlude rays. Supply one normal/padding/albedo/padding float8 per face.
+    pub fn prepare(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        tracking: DdgiTracking,
+        triangles: &[[[f32; 3]; 3]],
+        receivers: usize,
+        materials: &[u8],
+    ) -> Result<Self> {
+        if receivers > triangles.len() || triangles.len().checked_mul(32) != Some(materials.len()) {
+            return Err("DDGI triangle record mismatch".into());
+        }
+        let (surfaces, occluders) = triangles.split_at(receivers);
+        let placement = DdgiPlacement::tracked_with_occluders(tracking, surfaces, occluders)?;
+        let rt = renderer.runtime_info();
+        let scene = if let Some(vk) = rt.as_vulkan() {
+            vk.build_opaque_ray_query_scene(triangles)?.0
+        } else {
+            let dx = rt.as_d3d12().ok_or("expected D3D12")?;
+            let mesh = dx.build_ray_query_mesh(triangles)?;
+            dx.build_ray_query_scene(&[D3D12RayQueryInstance {
+                mesh: &mesh,
+                material_offset: 0,
+                transform: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+            }])?
+        };
+        let plan = PreparedDdgi::new(scene, &placement, 1)?;
+        let sizes = [
+            materials.len() as u64,
+            placement.initial_data().len() as u64,
+            tracking.atlas_bytes(),
+            tracking.convergence_bytes(),
+        ];
+        let [w, h] = tracking.image_extent();
+        let uploads =
+            usize::try_from(sizes.into_iter().max().unwrap().max(tracking.frame_bytes()))?;
+        renderer.prepare_scene_with_passes(assets, |p| {
+            for size in sizes {
+                p.add_working_set(WorkingSet {
+                    resources: &[ResourceClass::Buffer {
+                        desc: BufferDesc { size },
+                        count: 1,
+                    }],
+                    ..Default::default()
+                })?;
+            }
+            for size in [tracking.frame_bytes(), plan.ray_bytes()] {
+                p.reserve_buffer(BufferDesc { size }, 1)?;
+            }
+            p.reserve_transient_image(IMAGE, ImageDesc::rgba16_float(w, h))?;
+            p.add_graph_requirements(GraphRequirements {
+                resources: 6,
+                initial_ranges: 4,
+                passes: 1,
+                accesses: 1,
+                name_bytes: 256,
+                upload_bytes: uploads,
+                ..Default::default()
+            })?;
+            for (name, program) in plan.update_programs().chain([plan.publication_program()]) {
+                p.reserve_dispatch(name, program)?;
+            }
+            Ok(())
+        })?;
+        let zero = vec![0; sizes[2].max(sizes[3]) as usize];
+        let persistent = [
+            renderer.upload_buffer(NAMES[0], materials)?,
+            renderer.upload_buffer(NAMES[1], placement.initial_data())?,
+            renderer.upload_buffer(NAMES[2], &zero[..sizes[2] as usize])?,
+            renderer.upload_buffer(NAMES[3], &zero[..sizes[3] as usize])?,
+        ];
+        Ok(Self {
+            plan,
+            tracking,
+            persistent,
+            previous: None,
+            frame: 0,
+        })
+    }
+
+    pub fn cut(&mut self) {
+        self.frame = 0;
+        self.previous = None;
+    }
+    /// Record once per new submission. Presentation retries skip recording.
+    pub fn update(
+        &mut self,
+        frame: &mut Frame<'_>,
+        sun: Sun,
+        sky: DdgiSky,
+        tick: u64,
+    ) -> Result<ImageView> {
+        let camera = frame.scene_view().camera;
+        let current = camera.eye();
+        let (previous, last) = self.previous.unwrap_or((current, tick));
+        let mut import = |i: usize| frame.import_buffer(NAMES[i], self.persistent[i]);
+        let [world, placement, atlas, convergence] =
+            [import(0)?, import(1)?, import(2)?, import(3)?];
+        let g = frame.graph();
+        let config = self.tracking;
+        let b = DdgiBuffers {
+            world,
+            placement,
+            atlas,
+            frame: g.buffer(
+                "static schedule",
+                BufferDesc {
+                    size: config.frame_bytes(),
+                },
+            )?,
+            rays: g.buffer(
+                "static rays",
+                BufferDesc {
+                    size: self.plan.ray_bytes(),
+                },
+            )?,
+        };
+        self.plan.update_observed_camera(
+            g,
+            b,
+            DdgiCamera { previous, current },
+            DdgiLighting::from_lights(self.frame, 6318, sky, sun, &[]),
+            DdgiObservation {
+                view_projection: camera.clip_from_world(),
+                scene_revision: 0,
+                delta_seconds: tick.saturating_sub(last).max(1) as f32 / 60.,
+                convergence,
+            },
+        )?;
+        g.export_buffer(atlas)?;
+        g.export_buffer(convergence)?;
+        let [w, h] = config.image_extent();
+        let image = g.image(IMAGE, ImageDesc::rgba16_float(w, h))?;
+        let published = self.plan.publish(g, b, image)?;
+        // WindowRenderer only calls the draw closure for a new submission.
+        // Submission errors end the session, presentation retries skip recording.
+        self.previous = Some((current, tick));
+        self.frame = self.frame.wrapping_add(1);
+        Ok(published)
+    }
+    pub fn release(self, rt: &mut Runtime) -> Result<()> {
+        for key in self.persistent {
+            rt.delete(key)?;
+        }
+        Ok(())
+    }
+}

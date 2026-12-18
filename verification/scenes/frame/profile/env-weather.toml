@@ -1,0 +1,2 @@
+label = "雲と霧"
+args = ["--scene", "env-weather"]

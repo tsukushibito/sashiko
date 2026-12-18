@@ -709,6 +709,11 @@ impl WindowRenderer {
     ) -> Result<(), sashiko_renderer_core::graph::GraphError> {
         self.renderer.set_exposure_mode(mode)
     }
+    /// Last completed metering result, excluding camera compensation.
+    /// No GPU wait. There is no automatic result before the first retirement.
+    pub fn adapted_ev(&self) -> Option<f32> {
+        self.renderer.eye.as_ref().and_then(|eye| eye.adapted_ev())
+    }
     pub fn lock_exposure(&mut self, locked: bool) {
         self.renderer.lock_exposure(locked)
     }

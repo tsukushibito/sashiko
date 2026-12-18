@@ -1,0 +1,2 @@
+label = "二つの月"
+args = ["--scene", "env-moons"]

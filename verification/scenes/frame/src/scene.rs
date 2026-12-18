@@ -5,9 +5,24 @@ pub enum Scene {
     Cut,
     Lod,
     Shadow,
+    Environment(&'static str),
 }
 
-pub const ROUTES: &[&str] = &["motion", "cut", "lod", "shadow"];
+pub const ROUTES: &[&str] = &[
+    "motion",
+    "cut",
+    "lod",
+    "shadow",
+    "env-cycle",
+    "env-weather",
+    "env-night",
+    "env-moon",
+    "env-moons",
+    "env-stars",
+    "env-galaxy",
+    "env-wind",
+    "env-gi",
+];
 
 impl std::str::FromStr for Scene {
     type Err = &'static str;
@@ -18,7 +33,12 @@ impl std::str::FromStr for Scene {
             "cut" => Ok(Self::Cut),
             "lod" => Ok(Self::Lod),
             "shadow" => Ok(Self::Shadow),
-            _ => Err("unknown frame scene"),
+            _ => ROUTES
+                .iter()
+                .copied()
+                .find(|r| *r == name)
+                .map(Self::Environment)
+                .ok_or("unknown frame scene"),
         }
     }
 }
@@ -76,7 +96,7 @@ mod tests {
         let qa = project["qa"]["scenarios"].as_table().unwrap();
         let profile = project["profile"]["presets"].as_table().unwrap();
         assert_eq!(qa.len(), ROUTES.len());
-        assert_eq!(profile.len(), ROUTES.len());
+        assert_eq!(profile.len(), ROUTES.len() + 5);
         for &route in ROUTES {
             let s: sashiko_qa_core::Scenario =
                 toml::from_str(&read(qa[route].as_str().unwrap())).unwrap();
@@ -88,6 +108,10 @@ mod tests {
             assert_eq!(plan["args"][0].as_str(), Some("--scene"));
             assert_eq!(plan["args"][1].as_str(), Some(route));
             let scene: Scene = route.parse().unwrap();
+            if matches!(scene, Scene::Environment(_)) {
+                assert!(s.frames >= 48);
+                continue;
+            }
             assert!(
                 s.save
                     .iter()

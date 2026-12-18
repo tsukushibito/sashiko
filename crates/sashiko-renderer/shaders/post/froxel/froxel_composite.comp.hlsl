@@ -1,4 +1,7 @@
+#define CELESTIAL_VIEW
 #include "froxel_transfer.hlsli"
+Texture2D<float4> firmament : register(t5, space0);
+#include "celestial.hlsli"
 Texture2D<float> depth_map : register(t1, space0);
 Texture2D<float4> scene : register(t2, space0);
 #ifdef __spirv__
@@ -36,7 +39,7 @@ void main(uint2 p : SV_DispatchThreadID) {
     float z = sky ? 65504. : rcp(max(inverse_clip[2].w*depth+inverse_clip[3].w,0.0000153));
     float distance_m = z*len;
     if (sky && options.z>0.) {
-        color.rgb = incident.rgb*(32.*smoothstep(0.999978,0.999996,mu));
+        color.rgb = celestial_background(dir,mu,uv,float2(size));
         color.a = 1.; // The procedural sky supplies the complete backdrop.
     }
     color.rgb = fog_transfer(air,color.rgb,uv,z,dir.y,distance_m,sky,false);

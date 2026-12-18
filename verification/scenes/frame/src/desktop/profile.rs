@@ -1,3 +1,9 @@
+#[cfg(feature = "memory-profiling")]
+use sashiko_renderer::core::measurement::{CountingAllocator, Snapshot};
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
+
 use super::{Controls, Result, RuntimeConfig, SIZE, Scene, Stage, WAIT, WindowRenderer};
 use sashiko::{
     profiling::{FrameProfiler, cpu_times},
@@ -14,15 +20,20 @@ use std::{
 #[derive(clap::Args)]
 pub(super) struct Options {
     #[arg(long)]
-    scene: Option<Scene>,
+    pub(super) scene: Option<Scene>,
+    #[command(flatten)]
+    pub(super) options: super::Options,
     #[arg(long)]
     user: Option<PathBuf>,
     #[arg(long)]
     no_vsync: bool,
     #[arg(long)]
-    frames: Option<usize>,
+    pub(super) frames: Option<usize>,
     #[arg(long, default_value_t = 0)]
     profile_warmup: usize,
+    #[cfg(feature = "memory-profiling")]
+    #[arg(long)]
+    memory_start: Option<usize>,
     #[arg(long, default_value = "system")]
     frame_thread: String,
     #[arg(long)]
@@ -41,11 +52,17 @@ struct Run {
     completed: usize,
     warmup: usize,
     end: usize,
+    #[cfg(feature = "memory-profiling")]
+    samples: [Snapshot; 2],
     cpu: [Option<std::io::Result<[u64; 2]>>; 2],
 }
 impl Run {
     fn sample_cpu(&mut self) {
         if self.completed == self.warmup || self.completed == self.end {
+            #[cfg(feature = "memory-profiling")]
+            {
+                self.samples[usize::from(self.completed == self.end)] = Snapshot::now();
+            }
             self.cpu[usize::from(self.completed == self.end)] = Some(cpu_times());
         }
     }
@@ -53,7 +70,13 @@ impl Run {
 impl WindowGame<Controls> for Run {
     type Error = Box<dyn std::error::Error>;
     fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
-        if size != SIZE {
+        if size
+            != if self.stage.lab.is_some() {
+                super::outdoor::EXTENT
+            } else {
+                SIZE
+            }
+        {
             return Err("measurement interrupted by resize".into());
         }
         Ok(())
@@ -86,6 +109,10 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
     let scene = args.scene.ok_or("expected --scene")?;
     let end = args.frames.ok_or("expected --frames")?;
     let warmup = args.profile_warmup;
+    #[cfg(feature = "memory-profiling")]
+    if args.memory_start.is_some_and(|n| n != warmup || n == 0) {
+        return Err("memory measurement must start at the positive warmup boundary".into());
+    }
     if warmup >= end
         || end > 36_000
         || (args.frame_profile.is_none() && args.frame_intervals.is_none())
@@ -93,7 +120,18 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
         return Err("expected a bounded measurement and a profile or interval output".into());
     }
     let cpu = args.cpu_times.ok_or("expected --cpu-times")?;
-    let (host, mut renderer, stage) = super::open(assets, backend, scene, SIZE, false)?;
+    let (host, mut renderer, stage) = super::open(
+        assets,
+        backend,
+        scene,
+        if matches!(scene, Scene::Environment(_)) {
+            super::outdoor::EXTENT
+        } else {
+            SIZE
+        },
+        false,
+        &args.options,
+    )?;
     if args.no_vsync {
         renderer.set_vsync(false)?;
     }
@@ -117,9 +155,23 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
         warmup,
         end,
         cpu: [None, None],
+        #[cfg(feature = "memory-profiling")]
+        samples: Default::default(),
     };
     game.sample_cpu();
     host.run(&mut game, Some(end), WAIT)?;
+    #[cfg(feature = "memory-profiling")]
+    {
+        println!(
+            "frame {}..last presentation {:?}",
+            warmup,
+            game.samples[1].since(game.samples[0])
+        );
+        println!(
+            "renderer memory {}",
+            sashiko::profiling::renderer_memory(game.renderer.runtime_info())?
+        );
+    }
     policy.set(sashiko::FrameThreadPolicy::System)?;
     if let (Some(trace), Some(path)) = (game.profiler, args.frame_profile) {
         trace.finish(&mut game.renderer)?.write(&path)?;
@@ -136,5 +188,5 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
             "frames":end-warmup, "thread_ns":last-thread, "process_ns":total-process, "frame_thread":status,
         }),
     )?;
-    super::close(game.renderer.into_runtime()?)
+    game.stage.finish(game.renderer)
 }

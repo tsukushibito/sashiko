@@ -131,6 +131,7 @@ pub(super) fn motion(
                 slot(0, 1, BindingType::SampledDepth),
                 slot(0, 2, BindingType::SampledImage),
                 slot(0, 3, BindingType::SampledImage),
+                slot(0, 4, BindingType::SampledImage),
                 slot(
                     1,
                     0,
@@ -147,7 +148,7 @@ pub(super) fn motion(
                     group: 1,
                     binding: 0,
                 },
-                bytes: &[SIZE, 0, 0, 0, 0, 0],
+                bytes: &[SIZE, 0, 0, 0, 0, 0, 0],
             },
             shaders,
         })

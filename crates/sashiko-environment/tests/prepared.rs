@@ -43,9 +43,16 @@ fn update_query_and_retire_without_heap_requests() {
     )
     .unwrap();
     let mut previous = WindField::default();
+    let plan = sky::Sky {
+        moons: vec![sky::Moon::default()],
+        ..Default::default()
+    }
+    .prepare()
+    .unwrap();
     let before = HeapSnapshot::now();
     for tick in 0..7201 {
         let snapshot = e.snapshot(Time::default().after(tick, Pace::REALTIME_60HZ));
+        black_box(plan.at(&snapshot));
         black_box(snapshot.sample(Vec3::X * tick as f32));
         black_box((
             snapshot.wind.uniforms(),

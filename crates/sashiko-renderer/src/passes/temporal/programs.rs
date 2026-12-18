@@ -172,6 +172,7 @@ impl TemporalPrograms {
         if let Some(geometry) = &self.geometry {
             geometry.reserve(p)?;
         }
+        p.add_graph_requirements(GraphRequirements::imports("celestial atlas", 1, 1)?)?;
         let desc = ImageDesc::rgba16_float(w, h);
         p.reserve_buffer(BufferDesc { size: SIZE }, 1)?;
         p.add_graph_requirements(GraphRequirements {

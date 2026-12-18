@@ -1,0 +1,20 @@
+[sky.sun]
+angular_diameter_deg = 0.53
+illuminance_lux = 90000
+
+[[sky.moons]]
+id = "luna"
+angular_diameter_deg = 0.52
+orbit_days = 29.53
+phase_mode = "auto"
+
+[sky.stars]
+seed = 42
+count = 6000
+intensity = [0.00005, 0.006]
+size = [0.4, 0.9]
+kelvin = [3200, 14500]
+
+[[sky.milky_way]]
+width_deg = 19
+density = 0.5

@@ -1,0 +1,2 @@
+label = "月相"
+args = ["--scene", "env-moon"]

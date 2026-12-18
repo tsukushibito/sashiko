@@ -4,6 +4,10 @@ name = "frame-scene"
 [cook]
 script = "prepare.py"
 
+[run]
+features = ["native"]
+args = ["--assets","{assets}"]
+
 [qa]
 features = ["native"]
 embedded = true
@@ -15,6 +19,19 @@ cut = "qa/cut.toml"
 lod = "qa/lod.toml"
 shadow = "qa/shadow.toml"
 
+env-cycle = "qa/env-cycle.toml"
+env-weather = "qa/env-weather.toml"
+env-night = "qa/env-night.toml"
+env-moon = "qa/env-moon.toml"
+env-moons = "qa/env-moons.toml"
+env-stars = "qa/env-stars.toml"
+env-galaxy = "qa/env-galaxy.toml"
+env-wind = "qa/env-wind.toml"
+env-gi = "qa/env-gi.toml"
+
+[profile]
+memory = "memory-profiling"
+
 [profile.modes]
 frame = ["native"]
 baseline = ["native"]
@@ -24,3 +41,17 @@ motion = "profile/motion.toml"
 cut = "profile/cut.toml"
 lod = "profile/lod.toml"
 shadow = "profile/shadow.toml"
+env-cycle = "profile/env-cycle.toml"
+env-weather = "profile/env-weather.toml"
+env-night = "profile/env-night.toml"
+env-moon = "profile/env-moon.toml"
+env-moons = "profile/env-moons.toml"
+env-stars = "profile/env-stars.toml"
+env-galaxy = "profile/env-galaxy.toml"
+env-wind = "profile/env-wind.toml"
+env-gi = "profile/env-gi.toml"
+stars-0 = "profile/stars-0.toml"
+stars-1000 = "profile/stars-1000.toml"
+stars-10000 = "profile/stars-10000.toml"
+stars-65536 = "profile/stars-65536.toml"
+env-fxaa = "profile/env-fxaa.toml"

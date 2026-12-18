@@ -4,6 +4,7 @@
 
 mod celestial;
 mod clock;
+pub mod sky;
 mod weather;
 mod wind;
 

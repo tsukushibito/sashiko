@@ -538,9 +538,9 @@ cargo run --locked --release -p sashiko --features physics --example open_world 
 
 [深度から復元した視線](../../crates/sashiko-renderer/shaders/post/temporal_motion.comp.hlsl)に沿って、分子のレイリー散乱と、砂塵や靄によるミー散乱の近似（Henyey–Greenstein、g = 0.83）を計算する。分子のスケールハイトは 8 km。地形までの実距離と高低差から指数密度の積分を求め、水平付近では極限を使う。空では水平線付近の光路長を制限して地球の曲率を近似する。空と地形の境界で距離に依存したフェードを行わない。
 
-[透過と経路上の散乱光](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html)を分け、各層で透過率 T = exp(−光学的厚さ) を用いて、奥の放射輝度 × T と散乱源 × (1 − T) を足す。低負荷を優先し、分子層の手前に薄いエアロゾル層を置く近似を採用した。画素ごとの大気の多段階積分や新しい LUT は不要。多重散乱や地面からの照り返しは簡易な拡散項、太陽円盤は輝度を制限した近似である。地上の日中の描画を対象とし、宇宙からの視点や夜間の精度は保証しない。
+[透過と経路上の散乱光](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html)を分け、各層で透過率 T = exp(−光学的厚さ) を用いて、奥の放射輝度 × T と散乱源 × (1 − T) を足す。低負荷を優先し、分子層の手前に薄いエアロゾル層を置く近似を採用した。画素ごとの大気の多段階積分や新しい LUT は不要。多重散乱や地面からの照り返しは簡易な拡散項、太陽円盤は輝度を制限した近似である。[天体と昼夜の設定](environment.md#sky)を渡すと太陽・月と星を背景に合成する。地上からの観察を対象にする。
 
-「残響の谷」では写真の天球を廃止した。[時刻と天候](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)から視点の基準消散係数を求める。空気の高さ尺度は 23 m。地形の分布に従って西の砂塵（+0.0038 /m、29 m）、東の靄（+0.005 /m、22 m）を順に補間する。簡略地形にも詳細地形と同じ高低差から求めた法線を使う。[プレイ時の照明](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)は太陽の法線面照度 90,000 lx、天空の水平面照度 13,326 lx を基準とする。レイクエリ対応機では、幹や樹冠の遮蔽を含む [DDGI](ddgi.md) から地表と霧の間接光、粗い面の反射を求める。鋭い鏡面反射や非対応機の間接光には HDR 環境マップを使う。谷の原点での雲量で全域の直射を弱める。雲や局所的な靄による天空光の変化はプローブに反映しない。
+「残響の谷」では写真の天球を廃止した。[時刻と天候](../../examples/echoes-of-the-valley/docs/play.md#valley-weather)から視点の基準消散係数を求める。空気の高さ尺度は 23 m。地形の分布に従って西の砂塵（+0.0038 /m、29 m）、東の靄（+0.005 /m、22 m）を順に補間する。簡略地形にも詳細地形と同じ高低差から求めた法線を使う。[プレイ時の照明](../../examples/echoes-of-the-valley/docs/play.md#valley-ddgi)は太陽の法線面照度 90,000 lx、天空の水平面照度 13,326 lx を基準とする。レイクエリ対応機では、幹や樹冠の遮蔽を含む [DDGI](ddgi.md) から地表と霧の間接光、粗い面の反射を求める。鋭い鏡面反射や非対応機の間接光には HDR 環境マップを使う。太陽高度、月と谷の原点での雲量による照度変化を全域に適用する。局所的な靄はプローブに反映しない。
 
 <a id="froxel"></a>
 

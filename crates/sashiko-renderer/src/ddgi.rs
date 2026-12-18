@@ -8,6 +8,20 @@
 mod surfaces;
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 pub use surfaces::{DdgiFrame, DdgiSurfaces};
+#[cfg(all(
+    windows,
+    feature = "vulkan",
+    feature = "d3d12",
+    feature = "presentation"
+))]
+mod window;
+#[cfg(all(
+    windows,
+    feature = "vulkan",
+    feature = "d3d12",
+    feature = "presentation"
+))]
+pub use window::WindowProbes;
 mod kernels;
 mod layout;
 mod placement;

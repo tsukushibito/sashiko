@@ -186,7 +186,7 @@ impl Kernel {
                 };
                 (&[params, image, image, image, image], &[hdr])
             }
-            Self::Composite => (&[params, depth, image, image, sampler], &[hdr]),
+            Self::Composite => (&[params, depth, image, image, sampler, image], &[hdr]),
             Self::Demand => {
                 workgroups = DispatchWorkgroups::Fixed([8, 5, 1]);
                 (

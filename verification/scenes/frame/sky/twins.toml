@@ -1,0 +1,43 @@
+[[sky.moons]]
+id = "azure"
+angular_diameter_deg = 9
+orbit_days = 32
+phase_mode = "cycle"
+phase_offset = 0.03125
+color = [0.52,0.75,1.0]
+full_moon_lux = 0.1
+luminance = 0.038
+orbit = {azimuth_deg=-14, altitude_deg=27}
+
+[[sky.moons]]
+id = "crimson"
+angular_diameter_deg = 5
+orbit_days = 12
+phase_mode = "cycle"
+phase_offset = 0.16
+color = [1.0,0.38,0.2]
+full_moon_lux = 0.03
+primary = false
+luminance = 0.052
+orbit = {azimuth_deg=17, altitude_deg=24}
+
+[sky.stars]
+count = 12000
+intensity = [0.0001, 0.012]
+size = [0.36, 0.75]
+seed = 2231
+[[sky.stars.clusters]]
+azimuth_deg = 9
+altitude_deg = 40
+radius_deg = 11
+count = 320
+
+[[sky.star]]
+azimuth_deg = -8
+altitude_deg = 21
+color = [1.0,0.4,0.1]
+brightness = 0.08
+size = 0.9
+
+[[sky.milky_way]]
+normal = [0.7,0.69,0.2]

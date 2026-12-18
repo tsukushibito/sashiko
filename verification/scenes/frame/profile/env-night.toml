@@ -1,0 +1,2 @@
+label = "月光と露出"
+args = ["--scene", "env-night"]

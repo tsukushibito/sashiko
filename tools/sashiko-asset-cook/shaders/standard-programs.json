@@ -2095,6 +2095,7 @@
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",
+        "post/celestial.hlsli",
         "post/clouds.hlsli",
         "post/temporal_view.hlsli",
         "shadow/virtual/grid.hlsli",

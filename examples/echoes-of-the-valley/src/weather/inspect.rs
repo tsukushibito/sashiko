@@ -18,6 +18,7 @@ pub(crate) fn observation(plan: super::Playback, snapshot: Snapshot, p: Vec3) ->
         "plan":plan,"time":snapshot.time, "position_m":p,
         "to_sun":snapshot.sun.direction, "solar_elevation_deg":snapshot.sun.elevation_rad.to_degrees(),
         "daylight_lux":super::direct_lux(&snapshot),
+        "direct_lux":super::sky().at(&snapshot).direct_lux,"sky_lux":super::sky().at(&snapshot).sky_lux,
         "velocity_mps":s.velocity, "temperature_c":w.temperature_c,"humidity":w.humidity,
         "pressure_pa":w.pressure_pa,"cloud_cover":w.cloud_cover,"cloud_base_m":w.cloud_base_m,
         "cloud_depth_m":w.cloud_depth_m,"cloud_offset_m":snapshot.cloud_offset_m,

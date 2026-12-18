@@ -18,18 +18,32 @@ const HZ: u64 = 60;
 const STEP: u64 = SECOND / HZ;
 const INTERVAL: u64 = 20 * SECOND;
 const HOURS: [u64; 7] = [360, 480, 660, 780, 840, 960, 1050]; // local solar minutes
+const CYCLE: u64 = 240 * SECOND;
 const END: u64 = INTERVAL * (HOURS.len() as u64 - 1);
 
+#[cfg(any(test, all(windows, feature = "desktop")))]
 pub(crate) const CLEAR_SUN_LUX: f32 = 90_000.;
 
-/// One beam for the whole valley. Sample at a fixed world reference so
-/// moving a camera through the rain band cannot relight the entire scene.
+/// Evaluate the same authored sky for diagnostics and drawing.
+pub(crate) fn sky() -> &'static sashiko::environment::sky::PreparedSky {
+    use sashiko::environment::sky::{Band, Moon, PreparedSky, Sky};
+    static SKY: std::sync::OnceLock<PreparedSky> = std::sync::OnceLock::new();
+    SKY.get_or_init(|| {
+        Sky {
+            moons: vec![Moon::default()],
+            milky_way: vec![Band::default()],
+            ..Sky::default()
+        }
+        .prepare()
+        .expect("valley sky")
+    })
+}
 pub(crate) fn direct_lux(s: &Snapshot) -> f32 {
-    let cover = s.front.coverage(s.background.cloud_cover, Vec2::ZERO);
-    let x = ((cover - 0.45) / 0.45).clamp(0., 1.);
-    let cloud = x * x * (3. - 2. * x);
-    let low = (1. - s.sun.direction.y() * 2.5).clamp(0., 1.);
-    CLEAR_SUN_LUX * (1. - 0.72 * low) * (1. - 0.94 * cloud)
+    if s.sun.direction.y() > 0. {
+        sky().at(s).direct_lux
+    } else {
+        0.
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +51,7 @@ pub(crate) fn direct_lux(s: &Snapshot) -> f32 {
 enum Preset {
     #[default]
     Day,
+    Cycle,
     Calm,
     Steady,
     Gust,
@@ -80,7 +95,7 @@ impl Playback {
     }
 
     pub(crate) fn validate(&self) -> io::Result<()> {
-        if self.start > END || self.step > 60_000 {
+        if (self.preset != Preset::Cycle && self.start > END) || self.step > 60_000 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid valley weather clock",
@@ -117,6 +132,7 @@ impl Playback {
         }
         let preset = match profile.unwrap_or("day") {
             "day" => Preset::Day,
+            "cycle" => Preset::Cycle,
             "calm" => Preset::Calm,
             "steady" => Preset::Steady,
             "gust" => Preset::Gust,
@@ -126,7 +142,8 @@ impl Playback {
             "after-rain" => Preset::AfterRain,
             _ => {
                 return Err(
-                    "expected --weather day|calm|steady|gust|clear|overcast|rain|after-rain".into(),
+                    "expected --weather day|cycle|calm|steady|gust|clear|overcast|rain|after-rain"
+                        .into(),
                 );
             }
         };
@@ -137,17 +154,28 @@ impl Playback {
             let (h, m) = s.split_once(':').ok_or("expected --weather-at HH:MM")?;
             let minutes: u32 = m.parse()?;
             let hours: u32 = h.parse()?;
-            if hours > 17 || minutes >= 60 {
-                return Err("expected solar time 06:00 to 17:30".into());
+            if preset == Preset::Cycle {
+                if hours >= 24 || minutes >= 60 {
+                    return Err("expected solar time 00:00 to 23:59".into());
+                }
+                (u64::from(hours * 60 + minutes) * CYCLE).div_ceil(1440)
+            } else {
+                if hours > 17 || minutes >= 60 {
+                    return Err("expected solar time 06:00 to 17:30".into());
+                }
+                let t = u64::from(hours * 60 + minutes);
+                let i = HOURS
+                    .windows(2)
+                    .position(|a| (a[0]..=a[1]).contains(&t))
+                    .ok_or("expected solar time 06:00 to 17:30")?;
+                i as u64 * INTERVAL + ((t - HOURS[i]) * INTERVAL).div_ceil(HOURS[i + 1] - HOURS[i])
             }
-            let t = u64::from(hours * 60 + minutes);
-            let i = HOURS
-                .windows(2)
-                .position(|a| (a[0]..=a[1]).contains(&t))
-                .ok_or("expected solar time 06:00 to 17:30")?;
-            i as u64 * INTERVAL + ((t - HOURS[i]) * INTERVAL).div_ceil(HOURS[i + 1] - HOURS[i])
         } else {
-            let first = if preset == Preset::Day { 0 } else { 30 * HZ };
+            let first = match preset {
+                Preset::Day => 0,
+                Preset::Cycle => 60 * HZ,
+                _ => 30 * HZ,
+            };
             tick.map(str::parse::<u64>)
                 .transpose()?
                 .unwrap_or(first)
@@ -195,7 +223,11 @@ impl Playback {
             },
         );
         Self {
-            start: time.weather.min(END),
+            start: if self.preset == Preset::Cycle {
+                time.weather
+            } else {
+                time.weather.min(END)
+            },
             wind_start: time.wind,
             ..self
         }
@@ -203,6 +235,13 @@ impl Playback {
 
     fn time(self, tick: u64) -> Time {
         let t = self.resume(tick);
+        if self.preset == Preset::Cycle {
+            return Time {
+                solar: (79 * DAY).saturating_add(t.start.saturating_mul(DAY / CYCLE)),
+                weather: t.start % CYCLE,
+                wind: t.wind_start,
+            };
+        }
         let i = (t.start / INTERVAL).min(HOURS.len() as u64 - 2) as usize;
         let a = HOURS[i] * 60 * SECOND;
         let span = (HOURS[i + 1] - HOURS[i]) * 60 * SECOND;

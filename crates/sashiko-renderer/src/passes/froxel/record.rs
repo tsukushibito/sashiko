@@ -4,6 +4,7 @@ use crate::passes::virtual_shadow::{self, PageRequests};
 
 #[derive(Clone, Copy)]
 pub(crate) struct FogFrame<'a> {
+    pub(super) atlas: Option<ImageHandle>,
     pub(super) programs: &'a FroxelPrograms,
     pub(crate) params: BufferHandle,
     pub(super) volumes: BufferHandle,
@@ -177,13 +178,14 @@ impl Lighting<'_> {
             COMPOSITE,
             &p.composite,
             &bindings(
-                5,
+                6,
                 [
                     params,
                     depth,
                     image(g, hdr)?,
                     integrated,
                     Sampler(LINEAR),
+                    image(g, frame.atlas.unwrap_or(hdr))?,
                     image(g, scene)?,
                 ],
             ),

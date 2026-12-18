@@ -1,5 +1,11 @@
 //! View state committed only by accepted display submissions.
 use super::*;
+use sashiko_environment::sky::SkyFrame;
+
+fn row(v: impl Into<[f32; 3]>, w: f32) -> [f32; 4] {
+    let [x, y, z] = v.into();
+    [x, y, z, w]
+}
 use crate::{
     passes::{
         froxel,
@@ -14,6 +20,8 @@ pub(crate) struct ViewHistory {
     pub(crate) temporal: Option<Box<temporal::History>>,
     pub(crate) fog: Option<Box<froxel::History>>,
     pub(crate) atmosphere: Option<Atmosphere>,
+    pub(super) sky: Option<(SkyFrame, ImageHandle)>,
+    displayed_sky: Option<SkyFrame>,
     clouds: Option<(CloudLayer, [f32; 2])>,
     view: Option<ViewInput>,
     index: u64,
@@ -44,12 +52,14 @@ impl ViewHistory {
         }
         self.atmosphere = None;
         self.clouds = None;
+        self.sky = None;
         self.pending = None;
         self
     }
 
     fn reset_view(&mut self) {
         self.view = None;
+        self.displayed_sky = None;
         self.pending = None;
         self.index = 0;
     }
@@ -89,6 +99,7 @@ impl ViewHistory {
                 t.accept(submission, self.index)?;
             }
             self.view = Some(view);
+            self.displayed_sky = self.sky.map(|p| p.0);
             self.index = self.index.wrapping_add(1);
         }
         Ok(())
@@ -137,8 +148,8 @@ impl ViewHistory {
         Ok(())
     }
 
-    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 9] {
-        let mut data = [[0.; 4]; 9];
+    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 33] {
+        let mut data = [[0.; 4]; 33];
         let [ex, ey, ez] = view.eye();
         if let Some(air) = self.atmosphere {
             let (aerosols, profile) = air.coefficients(ey);
@@ -155,6 +166,41 @@ impl ViewHistory {
             data[4] = [r, g, b, 0.];
             let illumination = Atmosphere::daylight(data[1][3], sy, [r, g, b]);
             data[6..8].copy_from_slice(&illumination);
+        }
+        if let Some((sky, _)) = self.sky {
+            let previous = self.displayed_sky.unwrap_or(sky);
+            let pre = view.pre_exposure;
+            let diffuse = sky.sky_color;
+            let y = (0.2126 * diffuse[0] + 0.7152 * diffuse[1] + 0.0722 * diffuse[2]).max(1e-6);
+            data[7] = row(
+                diffuse.map(|v| v * (sky.sky_lux * pre / (std::f32::consts::PI * y))),
+                0.,
+            );
+            let b = &mut data[9..];
+            b[0] = row(sky.sun.direction, 2. * (sky.sun.diameter_rad * 0.25).sin());
+            b[1] = row(sky.sun.radiance, pre);
+            b[2] = row(sky.star_axis, sky.star_angle);
+            b[3] = [
+                sky.star_gain,
+                sky.twinkle,
+                sky.scintillation,
+                if sky.show_bands {
+                    sky.density
+                } else {
+                    -1. - sky.density
+                },
+            ];
+            for (i, m) in sky.moons.iter().enumerate() {
+                b[4 + i * 4] = row(m.direction, (0.5 * m.diameter_rad).tan());
+                b[5 + i * 4] = row(m.radiance, m.rotation_rad);
+                b[6 + i * 4] = row(m.light, m.illuminated);
+                b[7 + i * 4] = row(previous.moons[i].direction, 0.);
+            }
+            b[20] = [previous.star_angle - sky.star_angle, 0.001, 0., 0.];
+            let clip = view.clip_from_world();
+            for (dst, k) in b[21..24].iter_mut().zip([0, 1, 3]) {
+                *dst = [clip[0][k], clip[1][k], clip[2][k], 0.];
+            }
         }
         data[5] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
         if let Some((layer, [x, z])) = self.clouds {
@@ -178,6 +224,7 @@ impl ViewHistory {
         let params = froxel::FogView {
             inverse_clip: view.inverse()?.columns(),
             sky: self.sky_constants(view, sun),
+            atlas: self.sky.map(|p| p.1),
             previous: self.view,
             exposure: view.pre_exposure,
             has_lights,
@@ -203,12 +250,19 @@ impl ViewHistory {
         depth: ImageHandle,
         images: (ImageHandle, Option<temporal::MotionSources<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
-        let sky = self.fog.is_none().then(|| self.sky_constants(view, sun));
+        let mut sky = self.sky_constants(view, sun);
+        if self.fog.is_some() {
+            // Froxel compositing has already applied scattering and the
+            // background. Keep celestial motion for the temporal pass.
+            sky[..5].fill([0.; 4]);
+            sky[8] = [0.; 4];
+        }
+        let atlas = self.sky.map(|p| p.1);
         let result = self
             .temporal
             .as_mut()
             .ok_or_else(|| GraphError::invalid_input("missing temporal state"))?
-            .record(programs, g, (view, self.view), sky, depth, images)?;
+            .record(programs, g, (view, self.view), (sky, atlas), depth, images)?;
         self.record_view(view);
         Ok(result)
     }

@@ -148,8 +148,8 @@ impl PostProcessSettings {
     }
     fn validate(&self) -> Result<(), GraphError> {
         let [lo, hi, down, up] = self.adaptation;
-        if !((-24. ..=4.).contains(&lo)
-            && (lo..=4.).contains(&hi)
+        if !((-24. ..=9.).contains(&lo)
+            && (lo..=9.).contains(&hi)
             && [down, up].iter().all(|x| (0. ..=64.).contains(x))
             && [self.compensation_ev, self.exposure_ev]
                 .iter()

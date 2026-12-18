@@ -1,0 +1,8 @@
+game = "frame-scene"
+route = "env-cycle"
+extent = [640, 360]
+frames = 65
+save = [[1,8],[16,17],[24,25],[32,33],[40,41],[48,49],[56,57],[64,65]]
+around = 0
+save_events = false
+limit_mib = 880
