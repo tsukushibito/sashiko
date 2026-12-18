@@ -1,12 +1,52 @@
-//! Standard surface maps and their graph-local bindings.
+//! Graph-local material bindings and the typed terrain, leaf and character inputs.
 use super::{AlphaMode, ArgumentLayout, MaterialProjection, MaterialUniform};
 use sashiko_renderer_core::{
     graph::{Binding, BindingResource, Graph, GraphError, ImageView},
     program::SamplerDescriptor,
 };
 
-/// Standard texture roles, defaulting to graph-local image views.
-pub type MaterialTextures<T = ImageView> = sashiko_material::StandardMaps<T>;
+/// Resource slots reserved for terrain, leaf atlases and characters.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MaterialTextures<T = ImageView> {
+    pub base_color: T,
+    pub normal: T,
+    pub orm: T,
+    pub emissive: T,
+}
+
+impl<T: Copy> MaterialTextures<T> {
+    pub const fn uniform(value: T) -> Self {
+        Self {
+            base_color: value,
+            normal: value,
+            orm: value,
+            emissive: value,
+        }
+    }
+}
+
+impl<T> MaterialTextures<T> {
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> MaterialTextures<U> {
+        MaterialTextures {
+            base_color: f(self.base_color),
+            normal: f(self.normal),
+            orm: f(self.orm),
+            emissive: f(self.emissive),
+        }
+    }
+}
+
+impl<T: Copy> MaterialTextures<Option<T>> {
+    /// Fill omitted maps. Complete sets need no defaults.
+    pub fn resolve(self, defaults: Option<MaterialTextures<T>>) -> Option<MaterialTextures<T>> {
+        Some(MaterialTextures {
+            base_color: self.base_color.or(defaults.map(|d| d.base_color))?,
+            normal: self.normal.or(defaults.map(|d| d.normal))?,
+            orm: self.orm.or(defaults.map(|d| d.orm))?,
+            emissive: self.emissive.or(defaults.map(|d| d.emissive))?,
+        })
+    }
+}
 
 /// Sampling state for each material map. Masked shadows use the base-color sampler.
 pub type MaterialSamplers = MaterialTextures<SamplerDescriptor>;

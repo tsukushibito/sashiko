@@ -8,7 +8,6 @@ use sashiko_asset::{
     scene::{SceneLoad, ScenePackage},
 };
 use sashiko_material::{Channel, Operation, SampleKind};
-use sashiko_renderer::material::StandardProjection;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -67,7 +66,6 @@ fn gltf_layers_channel_selection_and_uv_layout_reach_shader_planning() -> Result
     assert!(bytes.starts_with(b"RMATL003"));
     let t = bytes.material()?;
     assert!(t.uses_uv1());
-    assert!(StandardProjection::new(t).is_none());
     assert!(p.images.len() > 4);
     assert_eq!(p.images.len(), t.maps().len());
     assert_eq!(t.coverage().maps, 1);

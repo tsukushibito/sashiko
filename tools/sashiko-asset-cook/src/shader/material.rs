@@ -135,18 +135,15 @@ fn templates(
             }
             let bytes = store.load(&part.material)?;
             for (level, t) in bytes.material_lods()?.templates().enumerate() {
-                if t.standard_surface().is_none() {
-                    graph_templates.entry(t.shader_key()).or_insert_with(|| {
-                        (
-                            format!("{} {:?} LOD {level}", directory.display(), part.material),
-                            t.clone(),
-                        )
-                    });
-                }
+                graph_templates.entry(t.shader_key()).or_insert_with(|| {
+                    (
+                        format!("{} {:?} LOD {level}", directory.display(), part.material),
+                        t.clone(),
+                    )
+                });
             }
         }
     }
-    // Explicit source files request generated stages even for simple surfaces.
     for file in files {
         let data = fs::read(file)?;
         let levels = if file.extension().is_some_and(|e| e == "rmat") {

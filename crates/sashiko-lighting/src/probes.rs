@@ -637,7 +637,7 @@ mod tests {
                 uv1: [[0.; 2]; 3],
                 material: 0,
             }],
-            vec![crate::Material::default()],
+            vec![crate::BakeMaterial::default()],
             vec![],
         )
         .unwrap();
@@ -759,11 +759,7 @@ mod tests {
                 uv: [[0.; 2]; 3],
                 uv1: [[0.; 2]; 3],
             }],
-            vec![crate::Material {
-                diffuse: [0.; 3],
-                emissive_nits: [1., 2., 3.],
-                ..Default::default()
-            }],
+            vec![crate::BakeMaterial::diffuse([0.; 3], [1., 2., 3.]).unwrap()],
             vec![],
         )
         .unwrap();

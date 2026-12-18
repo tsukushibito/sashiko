@@ -470,15 +470,16 @@ mod tests {
         }
 
         let material = MaterialBlob::decode(&source.parts[0].material.blob.encode()?)?;
-        let stock =
-            sashiko_renderer::material::StandardProjection::new(material.template()).unwrap();
-        assert_eq!(
-            source.images(0)[stock.slots.base_color.unwrap()],
-            source.images(0)[stock.slots.emissive.unwrap()]
-        );
+        let t = material.template();
+        let [sashiko_material::Operation::Surface(surface)] = t.operations() else {
+            panic!("expected one substrate")
+        };
+        let base = surface.base_color.sample.unwrap().0;
+        let emission = surface.emission_nits.sample.unwrap().0;
+        assert_eq!(source.images(0)[base], source.images(0)[emission]);
         assert_ne!(
-            stock.params.samplers.base_color,
-            stock.params.samplers.emissive
+            t.maps()[base].texture.sampler,
+            t.maps()[emission].texture.sampler
         );
         let initial_key = source.mesh_inputs(0)?;
         source.parts[0].transform = Mat4::from_scale(glam::vec3(-2., 3., 1.5));

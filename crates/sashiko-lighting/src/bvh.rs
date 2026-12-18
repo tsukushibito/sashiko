@@ -199,7 +199,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, Triangle};
+    use crate::{BakeMaterial, Triangle};
 
     #[test]
     fn visibility_and_nearest_surface_agree_through_a_transformed_mask() {
@@ -213,19 +213,16 @@ mod tests {
         g.coverage.opacity = mask.channel(Channel::A);
         let front =
             crate::BakeMaterial::from_template(&g.compile().unwrap(), vec![Some(0)]).unwrap();
-        let rear = Material {
-            diffuse: [0., 1., 0.],
-            ..Default::default()
-        };
+        let rear = BakeMaterial::diffuse([0., 1., 0.], [0.; 3]).unwrap();
         let tri = |z, material| Triangle {
             positions: [[-1., -1., z], [1., -1., z], [-1., 1., z]],
             uv: [[0.25, 0.]; 3],
             uv1: [[0., 0.], [1., 0.], [0., 0.]],
             material,
         };
-        let scene = BakeScene::from_surfaces(
+        let scene = BakeScene::new(
             vec![tri(2., 1), tri(1., 0)],
-            vec![front, rear.into()],
+            vec![front, rear],
             vec![crate::Texture::new(2, 1, vec![[0.5; 4], [0.; 4]]).unwrap()],
         )
         .unwrap();
@@ -239,7 +236,7 @@ mod tests {
             assert_eq!(hit.material, expected);
             assert_eq!(
                 surface.diffuse,
-                if covered { [1.; 3] } else { rear.diffuse }
+                if covered { [1.; 3] } else { [0., 1., 0.] }
             );
         }
     }
@@ -257,7 +254,7 @@ mod tests {
                     uv1: [[0.; 2]; 3],
                     material: 0,
                 }],
-                vec![Material::default()],
+                vec![BakeMaterial::default()],
                 vec![],
             )
             .unwrap()

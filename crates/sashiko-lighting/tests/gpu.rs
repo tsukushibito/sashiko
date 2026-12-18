@@ -2,11 +2,11 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 
 use sashiko_lighting::{
-    BakeBackend, BakeScene, Lighting, Material, ProbeSettings, ProbeShOrder, Triangle,
+    BakeBackend, BakeMaterial, BakeScene, Lighting, ProbeSettings, ProbeShOrder, Triangle,
 };
 
 fn layered_scene() -> BakeScene {
-    use sashiko_lighting::{BakeMaterial, Texture};
+    use sashiko_lighting::Texture;
     use sashiko_material::{self as ir, Channel, texture};
     let mut mask = texture("mask");
     mask.uv = ir::Uv {
@@ -63,7 +63,7 @@ fn layered_scene() -> BakeScene {
         uv1: [[0.25; 2]; 3],
         material: 0,
     };
-    let scene = BakeScene::from_surfaces(vec![triangle], vec![material], textures).unwrap();
+    let scene = BakeScene::new(vec![triangle], vec![material], textures).unwrap();
     assert!(scene.project_surface(0, [[0.25; 2], [0.75; 2]]).is_none());
     let p = scene.project_surface(0, [[0.75; 2], [0.25; 2]]).unwrap();
     assert!((p.emission_nits[0] - 0.6 * 0.968).abs() < 1e-6);
@@ -80,11 +80,7 @@ fn compare(backend: BakeBackend) {
             uv1: [[0.; 2]; 3],
             material: 0,
         }],
-        vec![Material {
-            diffuse: [0.4, 0.1, 0.1],
-            emissive_nits: [0.6, 0.2, 0.],
-            ..Default::default()
-        }],
+        vec![BakeMaterial::diffuse([0.4, 0.1, 0.1], [0.6, 0.2, 0.]).unwrap()],
         vec![],
     )
     .unwrap();
@@ -220,11 +216,7 @@ fn reflection_capture_preserves_radiance_and_radial_depth() {
             uv1: [[0.; 2]; 3],
             material: 0,
         }],
-        vec![Material {
-            diffuse: [0.; 3],
-            emissive_nits: [2., 1., 0.5],
-            ..Default::default()
-        }],
+        vec![BakeMaterial::diffuse([0.; 3], [2., 1., 0.5]).unwrap()],
         vec![],
     )
     .unwrap();

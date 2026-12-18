@@ -12,11 +12,17 @@ fn cooked_material_preserves_bistro_maps_and_sampler_settings() -> project::Resu
     let primitive = &generation.equipment(&id).unwrap().primitives[0];
     let store = ObjectStore::new(&dist);
     let bytes = store.load(&primitive.material).unwrap();
-    let stock = sashiko_renderer::material::StandardProjection::new(bytes.material()?).unwrap();
-    let slot = |i: Option<usize>| &primitive.images[i.unwrap()];
+    let t = bytes.material()?;
+    let [sashiko_material::Operation::Surface(surface)] = t.operations() else {
+        panic!("expected one substrate")
+    };
+    let base = surface.base_color.sample.unwrap().0;
+    let normal = surface.normal.unwrap().map;
+    let emission = surface.emission_nits.sample.unwrap().0;
+    let slot = |i: usize| &primitive.images[i];
     // Source-level RGBA bytes from the comparison fixture, in UV row order.
-    let color = store.load(slot(stock.slots.base_color)).unwrap();
-    let normal = store.load(slot(stock.slots.normal)).unwrap();
+    let color = store.load(slot(base)).unwrap();
+    let normal = store.load(slot(normal)).unwrap();
     let color = color.image().unwrap();
     let normal = normal.image().unwrap();
     assert_eq!(color.format, sashiko_asset::ImageBlobFormat::Rgba8Srgb);
@@ -33,18 +39,24 @@ fn cooked_material_preserves_bistro_maps_and_sampler_settings() -> project::Resu
             255, 128, 128, 255, 128, 255, 128, 255, 128, 128, 255, 255, 128, 128, 255, 255
         ]
     );
-    assert_eq!(slot(stock.slots.base_color), slot(stock.slots.emissive));
-    let factors = stock.params.factors;
+    assert_eq!(slot(base), slot(emission));
+    let coverage = t.coverage();
+    assert_eq!(coverage.mode, sashiko_material::AlphaMode::Mask);
+    let factor = |v: sashiko_material::Value, c: usize| -> f32 {
+        match v.factor {
+            sashiko_material::ValueRef::Uniform(i) => t.defaults()[i + c],
+            sashiko_material::ValueRef::Literal(value) => value[c],
+        }
+    };
+    assert_eq!(factor(coverage.cutoff, 0), 0.5);
+    assert!(coverage.double_sided);
     assert_eq!(
-        factors.alpha_mode,
-        sashiko_renderer::material::AlphaMode::Mask
+        std::array::from_fn(|c| factor(surface.emission_nits, c)),
+        [1.; 3]
     );
-    assert_eq!(factors.alpha_cutoff, 0.5);
-    assert!(factors.double_sided);
-    assert_eq!(factors.emissive_nits, [1.0; 3]);
     assert_ne!(
-        stock.params.samplers.base_color,
-        stock.params.samplers.emissive
+        t.maps()[base].texture.sampler,
+        t.maps()[emission].texture.sampler
     );
     Ok(())
 }

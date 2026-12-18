@@ -127,7 +127,7 @@ impl Receivers {
 mod tests {
     use super::*;
     use sashiko_asset::MeshVertex;
-    use sashiko_lighting::{Material, Triangle};
+    use sashiko_lighting::{BakeMaterial, Triangle};
 
     #[test]
     fn a_thin_roof_occludes_the_receiver_and_preserves_the_open_underside() {
@@ -143,7 +143,8 @@ mod tests {
             uv1: [[0.; 2]; 3],
             material: 0,
         });
-        let scene = BakeScene::new(triangles.to_vec(), vec![Material::default()], vec![]).unwrap();
+        let scene =
+            BakeScene::new(triangles.to_vec(), vec![BakeMaterial::default()], vec![]).unwrap();
         let mut draw = Drawing::default();
         for (position, uv) in [
             ([0., 0., 0.], [0.25, 0.25]),

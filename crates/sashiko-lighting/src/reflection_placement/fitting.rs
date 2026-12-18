@@ -860,7 +860,7 @@ mod tests {
                 uv1: [[0.; 2]; 3],
                 material: 0,
             }],
-            vec![crate::Material::default()],
+            vec![crate::BakeMaterial::default()],
             vec![],
         )
         .unwrap();

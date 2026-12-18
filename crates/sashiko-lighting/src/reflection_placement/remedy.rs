@@ -525,7 +525,7 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, Triangle};
+    use crate::{BakeMaterial, Triangle};
 
     #[test]
     fn enclosed_box_covers_the_visible_recess_but_stops_at_its_back_wall() {
@@ -548,7 +548,7 @@ mod tests {
                 });
             }
         }
-        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(triangles, vec![BakeMaterial::default()], vec![]).unwrap();
         let settings = ReflectionPlacementSettings {
             spacing: 1.,
             bounds: Some(([-3.; 3], [3.; 3])),

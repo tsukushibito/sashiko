@@ -353,7 +353,7 @@ impl BakeInputs {
             .enumerate()
             .map(|(i, m)| m.masked() || settings.probe_primitives.contains(&i))
             .collect();
-        let mut world = BakeScene::from_surfaces(triangles, materials, textures)?;
+        let mut world = BakeScene::new(triangles, materials, textures)?;
         let light = materials::sky(scene, store, &mut world)?;
         Ok(Self {
             world,

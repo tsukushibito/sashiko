@@ -113,7 +113,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, Triangle};
+    use crate::{BakeMaterial, Triangle};
     #[test]
     fn white_furnace_matches_normal_incidence_ggx_integral() {
         let scene = BakeScene::new(vec![], vec![], vec![]).unwrap();
@@ -141,10 +141,7 @@ mod tests {
         };
         let scene = BakeScene::new(
             vec![tri],
-            vec![Material {
-                diffuse: [0.; 3],
-                ..Default::default()
-            }],
+            vec![BakeMaterial::diffuse([0.; 3], [0.; 3]).unwrap()],
             vec![],
         )
         .unwrap();

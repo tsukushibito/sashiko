@@ -24,7 +24,7 @@ pub(super) fn cook(
 ) -> Result<SceneDdgi, Error> {
     let store = ObjectStore::new(dir);
     let (surfaces, textures) = crate::lighting::materials::materials(scene, &store)?;
-    let transport = sashiko_lighting::BakeScene::from_surfaces(Vec::new(), surfaces, textures)?;
+    let transport = sashiko_lighting::BakeScene::new(Vec::new(), surfaces, textures)?;
     let mut shapes = Vec::new();
     let mut vertices = Vec::new();
     let mut materials = Vec::new();

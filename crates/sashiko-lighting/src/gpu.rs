@@ -107,7 +107,10 @@ pub(super) fn pack<const N: usize>(
         return Err("scene exceeds GPU transport addressing".into());
     }
     let pixels = scene.textures.iter().map(|t| t.pixels.len()).sum::<usize>();
-    let uv1=scene.materials.iter().any(|m| matches!(&m.0, crate::surface::Source::Graph{instance,..} if instance.template().uses_uv1()));
+    let uv1 = scene
+        .materials
+        .iter()
+        .any(|m| m.instance.template().uses_uv1());
     let mut programs = Vec::new();
     let materials = scene
         .materials
@@ -120,7 +123,7 @@ pub(super) fn pack<const N: usize>(
         + 3 * N
         + counts[0] * 3
         + counts[1] * if uv1 { 6 } else { 4 }
-        + counts[2] * 4
+        + counts[2] * 2
         + counts[3]
         + pixels
         + programs.len();

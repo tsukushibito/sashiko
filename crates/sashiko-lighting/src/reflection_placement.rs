@@ -292,7 +292,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Lighting, Material, Triangle};
+    use crate::{BakeMaterial, Lighting, Triangle};
 
     fn quad(corners: [Vec3; 4], material: usize) -> [Triangle; 2] {
         [[0, 1, 2], [0, 2, 3]].map(|indices| Triangle {
@@ -314,7 +314,7 @@ mod tests {
             tri.positions.swap(1, 2);
         }
         slab.extend(floor(3.2));
-        let scene = BakeScene::new(slab, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(slab, vec![BakeMaterial::default()], vec![]).unwrap();
         for height in [1.5, 4.7] {
             let mut probe = ReflectionProbeDesc {
                 position: [0., height, 0.],
@@ -340,7 +340,7 @@ mod tests {
     fn supported_captures_reach_the_observed_floor_without_crossing_levels() {
         let mut triangles = floor(0.).to_vec();
         triangles.extend(floor(4.));
-        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(triangles, vec![BakeMaterial::default()], vec![]).unwrap();
         for floor_y in [0., 4.] {
             let eye = [[0.1, floor_y + 1.6, 0.1]];
             let settings = ReflectionPlacementSettings {
@@ -371,7 +371,7 @@ mod tests {
             [[0., 0., -2.], [0., 6., -2.], [0., 6., 2.], [0., 0., 2.]],
             0,
         ));
-        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(triangles, vec![BakeMaterial::default()], vec![]).unwrap();
         let settings = ReflectionPlacementSettings {
             spacing: 4.,
             ..Default::default()
@@ -425,14 +425,17 @@ mod tests {
         let bake = |triangles| {
             BakeScene::new(
                 triangles,
-                vec![
-                    Material::default(),
-                    Material {
-                        opacity: 0.,
-                        alpha_cutoff: Some(0.5),
+                vec![BakeMaterial::default(), {
+                    use sashiko_material as ir;
+                    let mut g = ir::MaterialGraph::from(ir::Material {
+                        base_color: [1.; 3].into(),
+                        emission_nits: [0.; 3].into(),
                         ..Default::default()
-                    },
-                ],
+                    });
+                    g.coverage.mode = ir::AlphaMode::Mask;
+                    g.coverage.opacity = 0.0.into();
+                    BakeMaterial::from_template(&g.compile().unwrap(), vec![]).unwrap()
+                }],
                 vec![],
             )
             .unwrap()
@@ -474,7 +477,7 @@ mod tests {
                 triangles.extend(quad(corners, 0));
             }
         }
-        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(triangles, vec![BakeMaterial::default()], vec![]).unwrap();
         let settings = ReflectionPlacementSettings {
             method: ReflectionPlacementMethod::Remedy,
             spacing: 1.,
@@ -492,7 +495,7 @@ mod tests {
     fn remedy_covers_both_levels_of_a_free_standing_shelf_within_budget() {
         let mut triangles = floor(0.).to_vec();
         triangles.extend(floor(4.));
-        let scene = BakeScene::new(triangles, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(triangles, vec![BakeMaterial::default()], vec![]).unwrap();
         let settings = ReflectionPlacementSettings {
             spacing: 1.,
             method: ReflectionPlacementMethod::Remedy,
@@ -528,7 +531,7 @@ mod tests {
         let mut back = corners.map(|[_, y, z]| [-0.05, y, z]);
         back.reverse();
         tris.extend(quad(back, 0));
-        let scene = BakeScene::new(tris, vec![Material::default()], vec![]).unwrap();
+        let scene = BakeScene::new(tris, vec![BakeMaterial::default()], vec![]).unwrap();
         let probes = scene
             .place_reflection_probes(ReflectionPlacementSettings {
                 method: ReflectionPlacementMethod::Remedy,
@@ -551,7 +554,8 @@ mod tests {
 
     #[test]
     fn limits_are_reported_without_partial_layouts() {
-        let scene = BakeScene::new(floor(0.).to_vec(), vec![Material::default()], vec![]).unwrap();
+        let scene =
+            BakeScene::new(floor(0.).to_vec(), vec![BakeMaterial::default()], vec![]).unwrap();
         let place = |spacing| {
             scene.place_reflection_probes(ReflectionPlacementSettings {
                 spacing,

@@ -391,7 +391,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, Triangle};
+    use crate::{BakeMaterial, Triangle};
 
     fn room() -> BakeScene {
         let mut triangles = Vec::new();
@@ -426,10 +426,7 @@ mod tests {
         }
         BakeScene::new(
             triangles,
-            vec![Material {
-                diffuse: [0.; 3],
-                ..Default::default()
-            }],
+            vec![BakeMaterial::diffuse([0.; 3], [0.; 3]).unwrap()],
             vec![],
         )
         .unwrap()

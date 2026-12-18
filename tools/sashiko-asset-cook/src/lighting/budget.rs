@@ -338,17 +338,21 @@ pub(super) fn generate(
     let (materials, textures) = materials::materials(&scene, &store)?;
     // Keep explicit emitter sampling for the constant-material model. The
     // textured estimator samples emissive hits on its cosine paths instead.
-    let constant = scene.environment.is_none()
-        && scene.settings.sun_lux == 0.
-        && materials.iter().all(|m| m.constant().is_some());
+    let constant = (scene.environment.is_none() && scene.settings.sun_lux == 0.)
+        .then(|| {
+            materials
+                .iter()
+                .map(|m| m.constant())
+                .collect::<Option<Vec<_>>>()
+        })
+        .flatten();
     let mut world;
-    let mut baker = if constant {
-        let mut meshes: Vec<_> = materials
-            .iter()
-            .map(|m| m.constant().unwrap())
+    let mut baker = if let Some(constant) = constant {
+        let mut meshes: Vec<_> = constant
+            .into_iter()
             .map(|m| Mesh {
-                diffuse: m.diffuse.map(|v| v * (1. - m.metallic)),
-                emission: m.emissive_nits,
+                diffuse: m.diffuse,
+                emission: m.emission_nits,
                 triangles: Vec::new(),
             })
             .collect();
@@ -360,7 +364,7 @@ pub(super) fn generate(
         }
         SceneBaker::diffuse(&meshes, scene.settings.sky_color, recipe.samples)?
     } else {
-        world = BakeScene::from_surfaces(transport.triangles, materials, textures)?;
+        world = BakeScene::new(transport.triangles, materials, textures)?;
         let light = materials::sky(&scene, &store, &mut world)?;
         SceneBaker::new(&world, light, recipe.samples)?
     };

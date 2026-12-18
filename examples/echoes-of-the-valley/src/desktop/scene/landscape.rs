@@ -34,20 +34,12 @@ pub(super) struct BoulderMaterial {
 }
 
 /// Both meshes share the graph, including its cooked texture remap.
-/// This package ships only the built-in program family for landscape props.
 fn boulder_materials(
     lib: &mut Library,
     folder: &Path,
 ) -> Result<(MaterialHandle, Option<MaterialHandle>)> {
-    use sashiko_renderer::material::StandardProjection;
     let blob = sashiko::asset::MaterialBlob::decode(&std::fs::read(folder.join("boulder.rmat"))?)?;
     let levels = blob.lods();
-    if levels
-        .templates()
-        .any(|t| StandardProjection::new(t).is_none())
-    {
-        return Err("boulder requires a generated shader outside the valley profile".into());
-    }
     let mut images = Vec::with_capacity(levels.full().maps().len());
     for binding in levels.full().maps() {
         let name = binding

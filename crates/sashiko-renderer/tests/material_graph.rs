@@ -55,7 +55,6 @@ fn wide_plain() -> PipelineResult<sashiko_material::MaterialTemplate> {
         .ok_or("expected a cheaper untextured surface")?;
     assert_eq!(far.shader_key(), plain().compile()?.shader_key());
     assert!(far.requires_uv1_layout() && !far.uses_uv1());
-    assert!(sashiko_renderer::material::StandardProjection::new(far).is_none());
     Ok(far.clone())
 }
 

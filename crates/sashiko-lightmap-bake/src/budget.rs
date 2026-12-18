@@ -721,13 +721,25 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan ray-query device"]
     fn sunlight_bounces_from_textured_lambertian_surface() {
-        use sashiko_lighting::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
-        let material = Material {
-            diffuse: [0.8, 0.6, 0.4],
-            metallic: 0.5,
-            base_texture: Some(0),
-            orm_texture: Some(1),
-            ..Default::default()
+        use sashiko_lighting::{BakeMaterial, BakeScene, Lighting, Sun, Texture, Triangle};
+        let material = {
+            use sashiko_material::{Channel, Factor, Input, Material, MaterialGraph, texture};
+            let mapped = Material::dielectric()
+                .base_color(Input::Map {
+                    texture: texture("color"),
+                    factor: Factor::Value([0.8, 0.6, 0.4]),
+                    channel: Channel::R,
+                })
+                .metallic(Input::Map {
+                    texture: texture("orm"),
+                    factor: Factor::Value(0.5),
+                    channel: Channel::B,
+                });
+            BakeMaterial::from_template(
+                &MaterialGraph::from(mapped).compile().unwrap(),
+                vec![Some(0), Some(1)],
+            )
+            .unwrap()
         };
         let floor = Triangle {
             positions: [
@@ -773,14 +785,19 @@ mod tests {
     #[test]
     #[ignore = "requires a Vulkan ray-query device"]
     fn masked_blocker_preserves_hdr_sky_and_excludes_receiver_sun() {
-        use sashiko_lighting::{BakeScene, Lighting, Material, Sun, Texture, Triangle};
+        use sashiko_lighting::{BakeMaterial, BakeScene, Lighting, Sun, Texture, Triangle};
         for alpha in [0., 1.] {
             // The blocker is above the receiver and covers its solar ray.
-            let mat = Material {
-                base_texture: Some(0),
-                alpha_cutoff: Some(0.5),
-                diffuse: [0.; 3],
-                ..Default::default()
+            let mat = {
+                use sashiko_material as ir;
+                let mut g = ir::MaterialGraph::from(ir::Material {
+                    base_color: [0.; 3].into(),
+                    emission_nits: [0.; 3].into(),
+                    ..Default::default()
+                });
+                g.coverage.mode = ir::AlphaMode::Mask;
+                g.coverage.opacity = ir::texture("mask").channel(ir::Channel::A);
+                BakeMaterial::from_template(&g.compile().unwrap(), vec![Some(0)]).unwrap()
             };
             let blocker = Triangle {
                 positions: [[-1., 1., -1.], [0., 1., 1.], [1., 1., -1.]],

@@ -280,6 +280,7 @@ type Register = Box<
         &mut Preparation,
         SceneLimits,
         &[MaterialDefinition],
+        &[sashiko_material::MaterialTemplate],
     ) -> PipelineResult<PipelineId>,
 >;
 
@@ -307,7 +308,9 @@ impl CameraGroup {
     ) -> Self {
         let virtual_sun = config.virtual_shadows.is_some() && config.shadows.is_some();
         let argument_sizes = config.shader_assets.material_argument_sizes().to_vec();
-        let mut group = Self::custom(camera, move |_, limits, definitions| {
+        let mut group = Self::group(camera, move |_, limits, definitions, templates| {
+            let mut config = config;
+            config.shader_assets.register_templates(templates)?;
             Ok(StandardPipeline::with_extents(
                 programs,
                 config,
@@ -326,15 +329,36 @@ impl CameraGroup {
         camera: CameraView,
         make: impl FnOnce([u32; 2], SceneLimits, &[MaterialDefinition]) -> PipelineResult<P> + 'static,
     ) -> Self {
+        Self::group(camera, move |extent, limits, definitions, _| {
+            make(extent, limits, definitions)
+        })
+    }
+    fn group<P: ViewPipeline + 'static>(
+        camera: CameraView,
+        make: impl FnOnce(
+            [u32; 2],
+            SceneLimits,
+            &[MaterialDefinition],
+            &[sashiko_material::MaterialTemplate],
+        ) -> PipelineResult<P>
+        + 'static,
+    ) -> Self {
         Self {
             virtual_sun: false,
             argument_sizes: Vec::new(),
             cameras: vec![camera],
             output: None,
             register: Box::new(
-                move |renderer, extent, count, output, preparation, limits, definitions| {
+                move |renderer,
+                      extent,
+                      count,
+                      output,
+                      preparation,
+                      limits,
+                      definitions,
+                      templates| {
                     Ok(renderer.prepare_pipeline(
-                        make(extent, limits, definitions)?,
+                        make(extent, limits, definitions, templates)?,
                         extent,
                         count,
                         output,
@@ -399,6 +423,8 @@ impl RendererSetup {
         let mut seen = HashSet::new();
         let mut materials = BTreeSet::new();
         let mut seen_definitions = HashSet::new();
+        let mut seen_templates = HashSet::new();
+        let mut templates = Vec::new();
         let mut definitions = Vec::new();
         let mut pbr_objects = 0;
         let mut characters = 0usize;
@@ -462,7 +488,14 @@ impl RendererSetup {
             let instance = assets.materials.get(material)?;
             if materials.insert(material) {
                 match instance {
-                    MaterialInstance::Pbr(p) => uniforms.include(p)?,
+                    MaterialInstance::Pbr(p) => {
+                        uniforms.include(p)?;
+                        if let Some(t) = p.template()
+                            && seen_templates.insert(crate::material::RasterMaterialKey::from(t))
+                        {
+                            templates.push(t.clone());
+                        }
+                    }
                     MaterialInstance::Custom(m)
                         if seen_definitions.insert(m.definition().clone()) =>
                     {
@@ -561,6 +594,17 @@ impl RendererSetup {
         let mut driver = ViewRenderer::new();
         let mut groups = Vec::new();
         let mut extra_sizes = BTreeSet::new();
+        if self.additional_objects != 0 {
+            for t in &templates {
+                extra_sizes.insert(
+                    crate::material::ArgumentLayout::for_template(
+                        t,
+                        crate::material::MaterialProjection::Surface,
+                    )?
+                    .bytes,
+                );
+            }
+        }
         for group in self.groups {
             if self.additional_objects != 0 {
                 extra_sizes.extend(group.argument_sizes);
@@ -573,6 +617,7 @@ impl RendererSetup {
                 &mut preparation,
                 limits,
                 &definitions,
+                &templates,
             )?;
             for camera in &group.cameras {
                 driver.register_view(id, camera)?;

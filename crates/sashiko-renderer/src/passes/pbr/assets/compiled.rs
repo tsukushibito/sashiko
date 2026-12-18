@@ -46,7 +46,7 @@ pub(super) struct Registry {
     templates: Vec<MaterialTemplate>,
     argument_sizes: Vec<usize>,
     samplers: Vec<SamplerDescriptor>,
-    digests: HashMap<Box<str>, [u8; 32]>,
+    digests: Arc<HashMap<Box<str>, [u8; 32]>>,
     variants: Mutex<HashMap<VariantKey, ManagedRasterProgram>>,
 }
 
@@ -93,6 +93,38 @@ impl PbrShaderAssets {
                 return Err(invalid());
             }
         }
+        self.compiled = Some(Arc::new(Self::registry(
+            Arc::new(digests),
+            templates.iter(),
+        )?));
+        Ok(self)
+    }
+
+    /// Include scene materials in the cold plan. A source with no shader bytes
+    /// supports metadata-only planning. Native modules always need independent approval.
+    pub fn register_templates(&mut self, templates: &[MaterialTemplate]) -> Result<(), GraphError> {
+        if templates.is_empty() {
+            return Ok(());
+        }
+        if self.library.is_some() && self.compiled.is_none() {
+            return Err(GraphError::invalid_input(
+                "missing pre-cooked material inventory: install ReviewedMaterials before preparing the scene",
+            ));
+        }
+        let digests = self
+            .compiled
+            .as_ref()
+            .map(|r| r.digests.clone())
+            .unwrap_or_default();
+        let all = self.material_templates().iter().chain(templates);
+        self.compiled = Some(Arc::new(Self::registry(digests, all)?));
+        Ok(())
+    }
+
+    fn registry<'a>(
+        digests: Arc<HashMap<Box<str>, [u8; 32]>>,
+        templates: impl Iterator<Item = &'a MaterialTemplate>,
+    ) -> Result<Registry, GraphError> {
         let mut seen = BTreeSet::new();
         let mut unique = Vec::new();
         let mut argument_sizes = BTreeSet::new();
@@ -110,14 +142,13 @@ impl PbrShaderAssets {
                 unique.push(t.clone());
             }
         }
-        self.compiled = Some(Arc::new(Registry {
+        Ok(Registry {
             templates: unique,
             argument_sizes: argument_sizes.into_iter().collect(),
             samplers,
             digests,
             variants: Mutex::default(),
-        }));
-        Ok(self)
+        })
     }
     pub(crate) fn material_argument_sizes(&self) -> &[usize] {
         self.compiled
@@ -191,7 +222,6 @@ impl PbrShaderAssets {
         pass: MaterialPass,
     ) -> Result<ManagedRasterProgram, GraphError> {
         let registry = self.compiled.as_ref().ok_or_else(invalid)?;
-        let library = self.library.as_ref().ok_or_else(invalid)?;
         let variant = pass.variant(t)?;
         let layout = variant.layout;
         let projection = layout.projection;
@@ -213,30 +243,35 @@ impl PbrShaderAssets {
         if let Some(program) = cache()?.get(&cache_key) {
             return Ok(program.clone());
         }
-        let format = library.stages.format();
-        let read = |name: &str| (library.read)(name).map_err(GraphError::invalid_input);
-        let reviewed = |name: &str| self.reviewed_material_stage(name);
-        let vertex = if let Some(name) = variant.vertex_module(stages.vertex) {
-            reviewed(&name)?
-        } else {
-            let data = read(stages.vertex)?;
-            crate::shader_assets::verify(format, stages.vertex, &data)
-                .map_err(|e| GraphError::invalid_input(format!("{}: {e}", stages.vertex)))?;
-            data
-        };
         let module = Self::fragment_name(stages.fragment, extra, fog);
-        if format == ShaderFormat::Wgsl {
-            layout.check_webgpu(&module, template.bindings, fog)?;
-        }
-        let fragment = reviewed(&variant.module(&module))?;
-        let shaders = crate::shader_assets::raster_binaries(
-            format,
-            &vertex,
-            &fragment,
-            stages.inline_constants,
-            &[],
-        )
-        .map_err(|e| GraphError::invalid_input(e.to_string()))?;
+        let (vertex, fragment);
+        let shaders = if let Some(library) = &self.library {
+            let format = library.stages.format();
+            let read = |name: &str| (library.read)(name).map_err(GraphError::invalid_input);
+            let reviewed = |name: &str| self.reviewed_material_stage(name);
+            vertex = if let Some(name) = variant.vertex_module(stages.vertex) {
+                reviewed(&name)?
+            } else {
+                let data = read(stages.vertex)?;
+                crate::shader_assets::verify(format, stages.vertex, &data)
+                    .map_err(|e| GraphError::invalid_input(format!("{}: {e}", stages.vertex)))?;
+                data
+            };
+            if format == ShaderFormat::Wgsl {
+                layout.check_webgpu(&module, template.bindings, fog)?;
+            }
+            fragment = reviewed(&variant.module(&module))?;
+            crate::shader_assets::raster_binaries(
+                format,
+                &vertex,
+                &fragment,
+                stages.inline_constants,
+                &[],
+            )
+            .map_err(|e| GraphError::invalid_input(e.to_string()))?
+        } else {
+            crate::core::program::ShaderBinaries::metadata_only()
+        };
         let mut bindings = Vec::new();
         let mut ranges = Vec::new();
         let mut pairs = Vec::new();
@@ -313,7 +348,7 @@ impl PbrShaderAssets {
         let program = if fog {
             fog_blend(desc)
         } else {
-            // SAFETY: Both stages were matched by name, projection, backend and
+            // SAFETY: Metadata cannot execute. Executable stages match name, projection, backend and
             // pinned digest above. The only replaced resources are the bounded
             // constant lanes and statically addressed image/sampler pairs generated
             // by the reviewed compiler. UV1 is read from the checked extended stride.

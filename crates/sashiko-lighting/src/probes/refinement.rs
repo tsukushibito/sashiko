@@ -397,7 +397,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BakeBackend, Material, ProbeSettings, Triangle};
+    use crate::{BakeBackend, BakeMaterial, ProbeSettings, Triangle};
 
     fn panel(from: [f32; 2], to: [f32; 2], y: f32, underside: bool) -> [Triangle; 2] {
         let [x, z] = from;
@@ -422,10 +422,7 @@ mod tests {
         tris.extend(panel([1., -2.], [4., 2.], 0.9, true));
         let scene = BakeScene::new(
             tris,
-            vec![Material {
-                diffuse: [0.; 3],
-                ..Default::default()
-            }],
+            vec![BakeMaterial::diffuse([0.; 3], [0.; 3]).unwrap()],
             vec![],
         )
         .unwrap();

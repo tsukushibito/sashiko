@@ -2,7 +2,7 @@
 //! Graph programs follow the pixel table. Offsets are relative to texels and
 //! split into exact 16-bit halves on the float image and storage-buffer paths.
 use super::{Result, texel};
-use crate::{BakeMaterial, Material, surface::Source};
+use crate::BakeMaterial;
 use sashiko_material::{self as ir, Operation};
 type Row = [f32; 4];
 
@@ -18,25 +18,6 @@ fn sampler(s: ir::Sampler) -> u32 {
         ir::Address::Mirror => 2,
     };
     axis(s.u) | (axis(s.v) << 2) | (u32::from(s.mag == ir::Filter::Nearest) << 4)
-}
-
-fn standard(m: &Material, ao: f32) -> [Row; 4] {
-    [
-        texel(m.diffuse, m.base_texture.map_or(-1., |i| i as f32)),
-        texel(m.emissive_nits, m.alpha_cutoff.unwrap_or(-1.)),
-        [
-            m.opacity,
-            m.metallic,
-            m.orm_texture.map_or(-1., |i| i as f32),
-            m.emission_texture.map_or(-1., |i| i as f32),
-        ],
-        [
-            sampler(m.samplers.base_color) as f32,
-            sampler(m.samplers.orm) as f32,
-            sampler(m.samplers.emissive) as f32,
-            ao,
-        ],
-    ]
 }
 
 /// Allocate a slot until the last dependent op. Long layer chains need only
@@ -71,11 +52,8 @@ pub(super) fn encode(
     material: &BakeMaterial,
     pixels: usize,
     data: &mut Vec<Row>,
-) -> Result<[Row; 4]> {
-    let (instance, images) = match &material.0 {
-        Source::Standard(m, strength) => return Ok(standard(m, *strength)),
-        Source::Graph { instance, images } => (instance, images),
-    };
+) -> Result<[Row; 2]> {
+    let BakeMaterial { instance, images } = material;
     let start = u32::try_from(
         pixels
             .checked_add(data.len())
@@ -87,11 +65,17 @@ pub(super) fn encode(
     if t.maps().len() > MAP_LIMIT {
         return Err("GPU transport supports at most 12 material maps".into());
     }
-    let n = t.operations().len();
+    // Fold any texture-independent opaque DAG through the shared reference
+    // projection. A constant is a single two-texel transport instruction.
+    let constant = material.constant();
+    let n = if constant.is_some() {
+        1
+    } else {
+        t.operations().len()
+    };
     if n > 0xffffff {
         return Err("GPU transport instruction count overflow".into());
     }
-    let regs = registers(t.operations())?;
     let c = t.coverage();
     let value = |v: ir::Value, width: usize| {
         let rgb = match v.factor {
@@ -114,62 +98,79 @@ pub(super) fn encode(
             (sampler(binding.texture.sampler) | (u32::from(uv.set) << 5)) as f32,
         ));
     }
-    for (i, op) in t.operations().iter().enumerate() {
-        let out = regs[i] as f32;
-        let r = |j: usize| regs[j] as f32;
-        match op {
-            Operation::Surface(s) => {
-                data.extend([
-                    [0., out, 0., 0.],
-                    rgb(s.base_color),
-                    scalar(s.metallic),
-                    rgb(s.emission_nits),
-                    scalar(s.ao),
-                    scalar(s.ao_strength),
-                    rgb(s.detail_color.unwrap_or(ir::Value::ONE)),
-                    scalar(if s.detail_color.is_some() {
-                        s.detail_weight
-                    } else {
-                        ir::Value::ZERO
-                    }),
-                ]);
-            }
-            Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {
-                data.extend([[1., out, r(*a), r(*b)], scalar(*weight)]);
-            }
-            Operation::Coat { base, weight, .. } => {
-                data.extend([[2., out, r(*base), 0.], scalar(*weight)]);
-            }
-            Operation::Sheen { base, color, .. } => {
-                data.extend([[3., out, r(*base), 0.], rgb(*color)]);
+    if let Some(response) = constant {
+        let [r, g, b] = response.emission_nits;
+        data.extend([[4., r, g, b], texel(response.diffuse, response.ao)]);
+    } else {
+        let regs = registers(t.operations())?;
+        for (i, op) in t.operations().iter().enumerate() {
+            let out = regs[i] as f32;
+            let r = |j: usize| regs[j] as f32;
+            match op {
+                Operation::Surface(s) => {
+                    data.extend([
+                        [0., out, 0., 0.],
+                        rgb(s.base_color),
+                        scalar(s.metallic),
+                        rgb(s.emission_nits),
+                        scalar(s.ao),
+                        scalar(s.ao_strength),
+                        rgb(s.detail_color.unwrap_or(ir::Value::ONE)),
+                        scalar(if s.detail_color.is_some() {
+                            s.detail_weight
+                        } else {
+                            ir::Value::ZERO
+                        }),
+                    ]);
+                }
+                Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {
+                    data.extend([[1., out, r(*a), r(*b)], scalar(*weight)]);
+                }
+                Operation::Coat { base, weight, .. } => {
+                    data.extend([[2., out, r(*base), 0.], scalar(*weight)]);
+                }
+                Operation::Sheen { base, color, .. } => {
+                    data.extend([[3., out, r(*base), 0.], rgb(*color)]);
+                }
             }
         }
     }
+    // Coverage and the instruction stream address each occupy a single texel.
+    let mut coverage = scalar(c.opacity);
+    coverage[1] = if material.masked() {
+        scalar(c.cutoff)[0]
+    } else {
+        -1.
+    };
     Ok([
-        scalar(c.opacity),
-        [
-            0.,
-            0.,
-            0.,
-            if material.masked() {
-                scalar(c.cutoff)[0]
-            } else {
-                -1.
-            },
-        ],
+        coverage,
         [
             t.maps().len() as f32,
             n as f32,
             (start & 65535) as f32,
             (start >> 16) as f32,
         ],
-        [0., 0., 0., -1.],
     ])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folds_a_texture_independent_stack_into_one_transport_instruction() {
+        let g = ir::Material::dielectric()
+            .base_color([0.3, 0.2, 0.5])
+            .coat(ir::Coat::new());
+        let m = BakeMaterial::from_template(&g.compile().unwrap(), vec![]).unwrap();
+        let reference = m.constant().unwrap();
+        let mut data = Vec::new();
+        let header = encode(&m, 65537, &mut data).unwrap();
+        assert_eq!(header[1], [0., 1., 1., 1.]);
+        assert_eq!(data.len(), 2);
+        assert_eq!(data[0][0], 4.);
+        assert_eq!(data[1], texel(reference.diffuse, reference.ao));
+    }
 
     #[test]
     fn gpu_map_limit_is_checked_before_appending_an_instruction_stream() {
@@ -184,7 +185,7 @@ mod tests {
         };
         let mut data = Vec::new();
         let meta = encode(&bake(&graph), 0, &mut data).unwrap();
-        assert_eq!(meta[2][0], MAP_LIMIT as f32);
+        assert_eq!(meta[1][0], MAP_LIMIT as f32);
         assert_eq!(data[2 * MAP_LIMIT], [0.; 4]);
         let before = data.clone();
         let too_many = bake(&graph.mix(layer(MAP_LIMIT), 0.5));

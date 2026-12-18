@@ -260,16 +260,14 @@ fn target_policy_selects_image_storage_and_matching_normal_encoding() -> Result 
             store.load(opaque.images.first().unwrap())?.image()?.format,
             Bc1Srgb
         );
-        Ok((
-            formats,
-            sashiko_renderer::material::StandardProjection::new(
-                store.load(&part.material)?.material()?,
-            )
-            .unwrap()
-            .params
-            .factors
-            .normal_encoding,
-        ))
+        Ok((formats, {
+            let bytes = store.load(&part.material)?;
+            let [sashiko_material::Operation::Surface(surface)] = bytes.material()?.operations()
+            else {
+                panic!("expected one substrate")
+            };
+            surface.normal.unwrap().encoding
+        }))
     };
     assert_eq!(
         inspect()?,

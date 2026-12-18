@@ -98,7 +98,7 @@ impl fmt::Display for BakeError {
 }
 impl std::error::Error for BakeError {}
 
-use sashiko_material::{Address, Filter, Sampler, StandardMaps};
+use sashiko_material::{Address, Filter, Sampler};
 
 /// Linear RGBA base level for offline transport, with a top-left origin.
 /// All material lookups evaluate mip zero at the specified magnification filter.
@@ -167,39 +167,6 @@ impl Texture {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Material {
-    pub diffuse: Vec3,
-    /// Linear Rec.709 emission for a white emissive texel, with luminance Y in cd/mﾂｲ.
-    pub emissive_nits: Vec3,
-    /// The image may be shared across slots and materials with different sampling.
-    pub samplers: StandardMaps<Sampler>,
-    pub base_texture: Option<usize>,
-    pub alpha_cutoff: Option<f32>,
-    pub opacity: f32,
-    pub metallic: f32,
-    /// Perceptual roughness before modulation by the ORM green channel.
-    pub roughness: f32,
-    /// Linear ORM texture. The blue channel modulates metallic.
-    pub orm_texture: Option<usize>,
-    pub emission_texture: Option<usize>,
-}
-impl Default for Material {
-    fn default() -> Self {
-        Self {
-            diffuse: [1.; 3],
-            emissive_nits: [0.; 3],
-            samplers: StandardMaps::default(),
-            base_texture: None,
-            alpha_cutoff: None,
-            opacity: 1.,
-            metallic: 0.,
-            roughness: 1.,
-            orm_texture: None,
-            emission_texture: None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug)]
 pub struct Triangle {
     pub positions: [Vec3; 3],
     pub uv: [[f32; 2]; 3],
@@ -250,18 +217,6 @@ impl BakeScene {
         Ok(map)
     }
 
-    pub fn new(
-        triangles: Vec<Triangle>,
-        materials: Vec<Material>,
-        textures: Vec<Texture>,
-    ) -> Result<Self, BakeError> {
-        Self::from_surfaces(
-            triangles,
-            materials.into_iter().map(BakeMaterial::from).collect(),
-            textures,
-        )
-    }
-
     /// Project a material at a representative UV pair, e.g. an opaque DDGI triangle centroid.
     pub fn project_surface(
         &self,
@@ -270,7 +225,7 @@ impl BakeScene {
     ) -> Option<sashiko_material::Response> {
         self.materials.get(material)?.evaluate(uv, &self.textures)
     }
-    pub fn from_surfaces(
+    pub fn new(
         mut triangles: Vec<Triangle>,
         materials: Vec<BakeMaterial>,
         textures: Vec<Texture>,

@@ -63,13 +63,9 @@ impl SceneLoad {
         Self::load(directory, view, first.extent, Some(samples))
     }
 
-    /// Generated shader programs needed by the selected scene. Built-in
-    /// standard surfaces require no additional program registration.
+    /// All selected shader templates, including distant material LODs.
     pub fn material_templates(&self) -> impl Iterator<Item = &MaterialTemplate> {
-        self.paints
-            .iter()
-            .flat_map(|p| p.levels.templates())
-            .filter(|t| t.standard_surface().is_none())
+        self.paints.iter().flat_map(|p| p.levels.templates())
     }
 
     pub fn camera(&self) -> CameraView {

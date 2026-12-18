@@ -328,7 +328,7 @@ impl BakeScene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, Triangle};
+    use crate::{BakeMaterial, Triangle};
     fn surface() -> SurfaceSample {
         SurfaceSample {
             position: [0.; 3],
@@ -395,7 +395,8 @@ mod tests {
             uv1: [[0.; 2]; 3],
             material: 0,
         };
-        let mut scene = BakeScene::new(vec![plane(0.)], vec![Material::default()], vec![]).unwrap();
+        let mut scene =
+            BakeScene::new(vec![plane(0.)], vec![BakeMaterial::default()], vec![]).unwrap();
         scene.set_rect_lights(vec![rect]);
         let bounce = scene
             .incoming_classified([0., 1., 0.], [0., -1., 0.], dark, &mut 1)
@@ -403,7 +404,7 @@ mod tests {
         assert!(bounce[0] > 0.);
         assert_eq!(bounce[1..], [0.; 2]);
         let mut blocked =
-            BakeScene::new(vec![plane(1.)], vec![Material::default()], vec![]).unwrap();
+            BakeScene::new(vec![plane(1.)], vec![BakeMaterial::default()], vec![]).unwrap();
         blocked.set_rect_lights(vec![rect]);
         assert_eq!(
             blocked.local_illuminance([0.; 3], surface().normal, 1),
@@ -419,12 +420,16 @@ mod tests {
             uv1: [[0.; 2]; 3],
             material: 0,
         };
-        let material = Material {
-            diffuse: [0.; 3],
-            emissive_nits: [1., 0., 0.],
-            base_texture: Some(0),
-            alpha_cutoff: Some(0.5),
-            ..Default::default()
+        let material = {
+            use sashiko_material as ir;
+            let mut g = ir::MaterialGraph::from(ir::Material {
+                base_color: [0.; 3].into(),
+                emission_nits: [1., 0., 0.].into(),
+                ..Default::default()
+            });
+            g.coverage.mode = ir::AlphaMode::Mask;
+            g.coverage.opacity = ir::texture("mask").channel(ir::Channel::A);
+            BakeMaterial::from_template(&g.compile().unwrap(), vec![Some(0)]).unwrap()
         };
         let l = Lighting {
             environment: None,
@@ -433,7 +438,7 @@ mod tests {
         };
         for (alpha, expected) in [(0., [0., 0., PI]), (1., [PI, 0., 0.])] {
             let texture = crate::Texture::new(1, 1, vec![[1., 1., 1., alpha]]).unwrap();
-            let scene = BakeScene::new(vec![tri], vec![material], vec![texture]).unwrap();
+            let scene = BakeScene::new(vec![tri], vec![material.clone()], vec![texture]).unwrap();
             let actual = scene.reference_irradiance(&[surface()], l, 32).unwrap()[0];
             for i in 0..3 {
                 assert!((actual[i] - expected[i]).abs() < 1e-5);

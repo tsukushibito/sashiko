@@ -1,5 +1,5 @@
 // Corresponds to src/gpu/material.rs. Texture and instruction indices are
-// generated on the CPU. Neither path executes instructions from the package.
+// generated on the CPU. The shader never executes instructions from the package.
 float4 hit_uv(Table t, uint at, float4 a, float4 b, float4 c, float4 m, float2 bary) {
     float3 w = float3(1 - bary.x - bary.y, bary);
     float2 uv = float2(dot(w, float3(a.w,b.w,c.w)), dot(w,m.xyz));
@@ -20,15 +20,13 @@ float4 read_map(Table t, uint base, uint i, float4 uv) {
 }
 
 bool covered(Table t, uint mat, float4 uv) {
-    float cutoff = fetch(t,mat+1).w;
+    float4 coverage = fetch(t,mat);
+    float cutoff = coverage.y;
     if (cutoff < 0) return true;
-    float4 samplers = fetch(t,mat+3), props = fetch(t,mat+2), color = fetch(t,mat);
-    if (samplers.w >= 0)
-        return props.x * texture_color(t,color.w,uv.xy,number(samplers.x)).a >= cutoff;
-    float alpha = color.x;
-    if (color.w >= 0) {
-        uint selector = number(color.w);
-        alpha *= read_map(t,map_base(t,props),selector/4,uv)[selector & 3];
+    float alpha = coverage.x;
+    if (coverage.w >= 0) {
+        uint selector = number(coverage.w);
+        alpha *= read_map(t,map_base(t,fetch(t,mat+1)),selector/4,uv)[selector & 3];
     }
     return alpha >= cutoff;
 }
@@ -47,17 +45,8 @@ struct Bounce {
     float3 emission;
 };
 Bounce transport_surface(Table t, uint mat, float4 uv) {
-    float4 meta = fetch(t,mat+2), samplers = fetch(t,mat+3);
+    float4 meta = fetch(t,mat+1);
     Bounce result = (Bounce)0;
-    if (samplers.w >= 0) {
-        float4 albedo = fetch(t,mat);
-        float4 orm = texture_color(t,meta.z,uv.xy,number(samplers.y));
-        result.diffuse = albedo.rgb * saturate(texture_color(t,albedo.w,uv.xy,number(samplers.x)).rgb)
-                       * (1 - meta.y * saturate(orm.b));
-        result.ao = lerp(1, saturate(orm.r), samplers.w);
-        result.emission = fetch(t,mat+1).rgb * texture_color(t,meta.w,uv.xy,number(samplers.z)).rgb;
-        return result;
-    }
     uint base = map_base(t,meta);
     uint count = min(number(meta.x),12u);
     Samples maps = (Samples)0;
@@ -67,6 +56,14 @@ Bounce transport_surface(Table t, uint mat, float4 uv) {
     [loop] for (uint op=0; op<min(number(meta.y),t.last); ++op) {
         float4 instruction = fetch(t,at++);
         uint code = number(instruction.x);
+        if (code==4) {
+            // Fully folded opaque projection, the only instruction in its stream.
+            float4 value = fetch(t,at);
+            result.diffuse = value.xyz;
+            result.ao = value.w;
+            result.emission = instruction.yzw;
+            return result;
+        }
         if (code==0) {
             float3 base_color = color_port(fetch(t,at),maps);
             float metal = scalar_port(fetch(t,at+1),maps);

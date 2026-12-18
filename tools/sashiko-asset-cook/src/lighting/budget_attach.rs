@@ -295,7 +295,7 @@ pub(super) fn from_source(
     let transport =
         transport_geometry(&scene, &store, &mut cache, Some(&settings.probe_primitives))?;
     let (materials, textures) = materials::materials(&scene, &store)?;
-    let visibility_world = BakeScene::from_surfaces(transport.triangles, materials, textures)?;
+    let visibility_world = BakeScene::new(transport.triangles, materials, textures)?;
     let mut uv_objects = BTreeMap::new();
     let mut mapped = HashSet::new();
     let mut placements = Vec::new();

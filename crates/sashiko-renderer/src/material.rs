@@ -6,9 +6,7 @@ mod compiled;
 mod definition;
 mod lod;
 mod residency;
-mod standard;
 mod streaming;
-pub use standard::StandardProjection;
 mod terrain;
 mod uniform;
 mod variant;
@@ -225,7 +223,6 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 enum PbrSource {
-    PendingStandard,
     PendingGraph {
         template: graph::MaterialTemplate,
         resident_bytes: Option<usize>,
@@ -405,7 +402,7 @@ impl PbrMaterial {
         argument_capacity: usize,
     ) -> Result<GraphMaterial, GraphError> {
         let uniform = match &self.source {
-            PbrSource::PendingStandard | PbrSource::PendingGraph { .. } => {
+            PbrSource::PendingGraph { .. } => {
                 return Err(GraphError::invalid_input(
                     "material images have not been uploaded",
                 ));

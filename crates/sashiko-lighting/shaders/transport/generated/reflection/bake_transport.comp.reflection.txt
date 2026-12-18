@@ -10,7 +10,7 @@
 ; Name                 Index   Mask Register SysValue  Format   Used
 ; -------------------- ----- ------ -------- -------- ------- ------
 ; no parameters
-; shader hash: 07bdab8a587308229c7401f6bc31f459
+; shader hash: af2829e2428102ec31c849e3a800c6d5
 ;
 ; Pipeline Runtime Information:
 ;

@@ -289,12 +289,61 @@ impl Compiled {
 }
 
 impl PbrMaterial {
-    pub(crate) fn requires_uv1_layout(&self) -> bool {
+    /// Exact persistent argument buffer. Parameterized instances live in the frame.
+    pub fn resident_layout(
+        template: &MaterialTemplate,
+    ) -> Result<Option<crate::core::graph::BufferDesc>, GraphError> {
+        let layout = ArgumentLayout::for_template(template, MaterialProjection::Surface)?;
+        Ok(template
+            .parameters()
+            .is_empty()
+            .then_some(crate::core::graph::BufferDesc {
+                size: layout.bytes as u64,
+            }))
+    }
+
+    pub(crate) fn reservation_size(&self) -> Option<usize> {
         match &self.source {
-            PbrSource::PendingGraph { template, .. } => template.requires_uv1_layout(),
-            PbrSource::Compiled(c) => c.instance.template().requires_uv1_layout(),
-            _ => false,
+            PbrSource::PendingGraph { resident_bytes, .. } => *resident_bytes,
+            _ => self.upload_size(),
         }
+    }
+    /// Reserve the final program and sampler layout before textures are resident.
+    pub fn pending(template: &MaterialTemplate) -> Result<Self, GraphError> {
+        Ok(Self {
+            source: PbrSource::PendingGraph {
+                template: template.clone(),
+                resident_bytes: Self::resident_layout(template)?.map(|d| d.size as usize),
+            },
+            mode: MaterialMode::Standard(template.coverage().mode),
+            character: false,
+            textures: Default::default(),
+            samplers: Default::default(),
+        })
+    }
+    /// Instantiate the default values with the ordered map table from the cook.
+    pub fn from_template(
+        template: &MaterialTemplate,
+        maps: &[MaterialTexture],
+    ) -> Result<Self, GraphError> {
+        if template.maps().len() != maps.len() {
+            return Err(GraphError::invalid_input(
+                "material map count differs from template",
+            ));
+        }
+        let mut iter = maps.iter().cloned();
+        Self::from_graph(template.instantiate(), |_| Ok(iter.next().unwrap()))
+    }
+    pub(crate) fn template(&self) -> Option<&MaterialTemplate> {
+        match &self.source {
+            PbrSource::PendingGraph { template, .. } => Some(template),
+            PbrSource::Compiled(c) => Some(c.instance.template()),
+            _ => None,
+        }
+    }
+    pub(crate) fn requires_uv1_layout(&self) -> bool {
+        self.template()
+            .is_some_and(MaterialTemplate::requires_uv1_layout)
     }
     pub(crate) fn coverage_revision(&self) -> u64 {
         match &self.source {

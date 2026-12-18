@@ -57,7 +57,7 @@ Table table() {
     t.tris = t.node_base + 3 * t.nodes;
     t.mats = t.tris + t.stride * number(counts.y);
 #endif
-    t.tex = t.mats + 4 * number(abs(counts.z));
+    t.tex = t.mats + 2 * number(abs(counts.z));
     t.texels = t.tex + number(counts.w);
     return t;
 }
@@ -127,7 +127,7 @@ bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlu
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) {
             uint at = rt_triangle(t, query.CandidateGeometryIndex(), query.CandidatePrimitiveIndex());
             float4 m = fetch(t, at + 3);
-            uint mat = t.mats + 4 * number(m.w);
+            uint mat = t.mats + 2 * number(m.w);
             float4 uv = hit_uv(t,at,fetch(t,at),fetch(t,at+1),fetch(t,at+2),m,query.CandidateTriangleBarycentrics());
             if (covered(t,mat,uv))
                 query.CommitNonOpaqueTriangleHit();
@@ -140,7 +140,7 @@ bool trace_ray(Table t, float3 origin, float3 direction, float limit, bool occlu
     uint at = rt_triangle(t, query.CommittedGeometryIndex(), query.CommittedPrimitiveIndex());
     float4 a = fetch(t, at), b = fetch(t, at + 1), c = fetch(t, at + 2), m = fetch(t, at + 3);
     float4 uv = hit_uv(t,at,a, b, c, m, query.CommittedTriangleBarycentrics());
-    uint mat = t.mats + 4 * number(m.w);
+    uint mat = t.mats + 2 * number(m.w);
     float3 normal = cross(b.xyz - a.xyz, c.xyz - a.xyz);
     hit.n = normalize(normal) * sign(-dot(normal, direction));
     hit.dist = query.CommittedRayT();
@@ -194,9 +194,8 @@ bool trace_ray(Table t, float3 o, float3 d, float limit, bool occlusion, out Hit
             if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dist > 0.0 && dist < limit))
                 continue;
             float4 uvmat = fetch(t, tri + 3);
-            uint mat = t.mats + 4 * number(uvmat.w);
-            float4 emission = fetch(t, mat + 1);
-            if (occlusion && emission.w < 0)
+            uint mat = t.mats + 2 * number(uvmat.w);
+            if (occlusion && fetch(t,mat).y < 0)
                 return true;
             float4 uv = hit_uv(t,tri,v0,v1,v2,uvmat,float2(u,v));
             if (!covered(t,mat,uv))

@@ -80,7 +80,6 @@ pub(super) fn report(directory: &Path) -> Result<(), Error> {
                 serde_json::json!({
                     "surface": t.shader_key().to_string(),
                     "coverage": t.coverage_key().to_string(),
-                    "standard": t.standard_surface().is_some(),
                 })
             })
             .collect();
