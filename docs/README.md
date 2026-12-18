@@ -34,6 +34,7 @@
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
+- [時刻・天候・風](design/environment.md)
 - [森林のクックと広域描画](design/forest.md)
 - [RenderGraph の詳細な契約](design/rendergraph.md)
 - [Vulkan の実行基盤](design/vulkan.md)

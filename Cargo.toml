@@ -6,6 +6,7 @@ members = [
     "crates/sashiko-animation-motion-matching",
     "crates/sashiko-asset",
     "crates/sashiko-audio",
+    "crates/sashiko-environment",
     "crates/sashiko-heap",
     "crates/sashiko-input",
     "crates/sashiko-inspect",
@@ -51,6 +52,7 @@ edition = "2024"
 rust-version = "1.99"
 
 [workspace.dependencies]
+sashiko-environment = { path = "crates/sashiko-environment", version = "0.1.0" }
 sashiko-material = { path = "crates/sashiko-material", version = "0.1.0" }
 sashiko-heap = { path = "crates/sashiko-heap", version = "0.1.0" }
 ash = { version = "0.38", default-features = false, features = ["std", "loaded", "debug"] }

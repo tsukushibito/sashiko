@@ -1,0 +1,18 @@
+[package]
+name = "sashiko-environment"
+version = "0.1.0"
+description = "Fixed-tick daylight, weather and spatial wind for Sashiko"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+sashiko-math = { path = "../sashiko-math", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+sashiko-heap.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

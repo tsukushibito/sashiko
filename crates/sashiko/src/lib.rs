@@ -10,6 +10,7 @@ pub use config::{EngineConfig, FrameThreadPolicy};
 #[cfg(feature = "forest")]
 pub mod forest;
 pub mod gameplay;
+pub use sashiko_environment as environment;
 pub use sashiko_input as input;
 pub mod regions;
 #[cfg(feature = "live-inspector")]

@@ -2260,6 +2260,7 @@ dependencies = [
  "sashiko-animation-motion-matching",
  "sashiko-asset",
  "sashiko-audio",
+ "sashiko-environment",
  "sashiko-heap",
  "sashiko-input",
  "sashiko-inspect",
@@ -2387,6 +2388,16 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "sashiko-environment"
+version = "0.1.0"
+dependencies = [
+ "sashiko-heap",
+ "sashiko-math",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
