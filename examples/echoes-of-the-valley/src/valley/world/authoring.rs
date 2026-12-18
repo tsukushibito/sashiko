@@ -189,11 +189,11 @@ fn dense_forest_survives_streaming_and_replacement() -> io::Result<()> {
 }
 
 fn check_forest(land: &world::Landscape) {
-    use sashiko_vegetation::tree::{Preset, SugiStand};
+    use sashiko::vegetation::tree::{Preset, SugiStand};
 
     let mut bands = [0; SugiStand::ALL.len()];
     let (mut young, mut ferns) = (0, 0);
-    let mut cover = [[0usize; sashiko_vegetation::herb::HerbKind::ALL.len()]; 2];
+    let mut cover = [[0usize; sashiko::vegetation::herb::HerbKind::ALL.len()]; 2];
     for item in (0..25).flat_map(|i| land.map.generated([i % 5, i / 5])) {
         let rule = &land.map.rules()[item.rule as usize];
         let tree = land.trees.tree(item.id);

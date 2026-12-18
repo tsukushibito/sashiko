@@ -1,6 +1,6 @@
 //! Offscreen game captures for tools and acceptance tests.
 use sashiko_renderer::{Frame, PipelineResult, Renderer};
-use std::{io::Write, time::Duration};
+use std::time::Duration;
 
 /// Top-row-first, tightly packed RGBA8 pixels from a completed frame.
 pub struct CaptureImage {
@@ -33,12 +33,5 @@ impl CaptureImage {
     }
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
-    }
-    pub fn write_ppm(&self, mut out: impl Write) -> std::io::Result<()> {
-        writeln!(out, "P6\n{} {}\n255", self.extent[0], self.extent[1])?;
-        for pixel in self.rgba.as_chunks::<4>().0 {
-            out.write_all(&pixel[..3])?;
-        }
-        out.flush()
     }
 }

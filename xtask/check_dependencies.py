@@ -82,8 +82,35 @@ def local_dependencies(root, package, manifest):
         yield f"{manifest}: forbidden {dep['kind'] or 'normal'} dependency on {dep['name']} at {path}"
 
 
+def cpu_dependencies(root, packages):
+    """The render adapters must stay outside the portable data and query crates."""
+    edges = {
+        Path(pkg["manifest_path"]).parent: [
+            Path(dep["path"]) for dep in pkg["dependencies"]
+            if dep.get("path") and dep["kind"] != "dev"
+        ] for pkg in packages
+    }
+    crates = root / "crates"
+    renderers = {crates / "sashiko-renderer", crates / "sashiko-renderer-core"}
+    for name in ("asset", "material", "terrain", "streaming", "environment", "ui"):
+        start = crates / f"sashiko-{name}"
+        pending = [(start,)]
+        seen = set()
+        while pending:
+            route = pending.pop()
+            last = route[-1]
+            if last in seen:
+                continue
+            seen.add(last)
+            if last in renderers:
+                yield "CPU library depends on rendering: " + " -> ".join(p.name for p in route)
+                continue
+            pending.extend((*route, dep) for dep in edges.get(last, ()))
+
+
 def violations(metadata):
     root = Path(metadata["workspace_root"])
+    yield from cpu_dependencies(root, metadata["packages"])
     for package in metadata["packages"]:
         manifest = Path(package["manifest_path"])
         dependencies = {dep["name"] for dep in package["dependencies"]}

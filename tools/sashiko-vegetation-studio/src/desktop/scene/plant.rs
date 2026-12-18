@@ -67,7 +67,7 @@ impl Plant {
         let bounds = |c: &Canopy| Prototype {
             center: c.center.into(),
             size: c.size,
-            digest: sashiko_asset::Digest::of(&c.color),
+            digest: sashiko::asset::Digest::of(&c.color),
         };
         if self.cards.is_none() && preview.canopy().is_some() {
             self.cards = Some(Cards::register(meshes)?);

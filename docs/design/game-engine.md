@@ -215,13 +215,20 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 
 | 機能 | 利用できる API |
 |---|---|
+| 常時 | `sashiko::input`、`math`、`streaming`、`environment` とゲームループ・シーン・保存。 |
+| `terrain` | `sashiko::terrain` の高さ格子、標高差分、法線、LOD 遷移。 |
+| `vegetation` | `sashiko::vegetation` の樹木・草花カタログと形状の読み込み。描画なしで使える。 |
+| `forest` | `vegetation`、`asset`、`rendering` と森林の表示・配信管理。 |
 | `asset` | アセット ID、カタログ、配布オブジェクトの読み込み。 |
+| `physics` | `sashiko::physics` の剛体と衝突、空間照会との連携。 |
 | `animation` | `asset` に加え、クリップのタイムライン、ポーズ、キャラクター制御。 |
-| `rendering` | Renderer と接続するビュー、UI、キャプチャ。`animation` と併用するとスキン付きモデルのロードと描画用パレットの準備も使える。 |
+| `rendering` | Renderer と接続するビューと UI。`animation` と併用するとスキン付きモデルのロードと描画用パレットの準備も使える。 |
 | `vfx` | 固定 tick の演出制御と JSON 読み込み。`rendering` と併用すると GPU パーティクル、軌跡、投影デカール、画面演出を使える。 |
-| `audio` | 独立した `sashiko-audio` の制御、ミックス、空間音響、FLAC と WAV の読み込み。 |
+| `audio` | 独立した `sashiko-audio` の制御、ミックス、空間音響、常駐 PCM と FLAC の再生。 |
 | `audio-output` | CPAL による Windows、Linux、macOS のデバイス出力。Web では JS の AudioWorklet ホストを使う。 |
-| `audio-metrics` | コールバック時間、期限超過、音源別の情報を含むプロファイラー用レポート。 |
+| `audio-metrics` | コールバック時間、期限超過、キュー残量の読み出し。 |
+| `capture` | 画面・オフスクリーンの取得。生の RGBA を受け取り、保存形式は呼び出し元が決める。 |
+| `live-inspector` | `sashiko::inspect` の観測、入力、イベントの受け渡し。 |
 
 既定では `animation`、`audio`、`rendering` が有効になる。物理と Inspector はそれぞれ `physics`、`live-inspector` で追加する。ウィンドウの提示には `presentation`、GPU バックエンドには `vulkan`、`d3d12`、`webgpu` を選ぶ。
 

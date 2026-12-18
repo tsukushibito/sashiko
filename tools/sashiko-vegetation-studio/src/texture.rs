@@ -6,7 +6,7 @@ pub mod herb;
 mod leaf;
 mod relief;
 use crate::Result;
-use sashiko_asset::mip::{self, Filter};
+use sashiko_material_cook::mip::{self, Filter};
 use sashiko_vegetation_cook::cooked::TreeMap;
 use sha2::{Digest, Sha256};
 use std::{

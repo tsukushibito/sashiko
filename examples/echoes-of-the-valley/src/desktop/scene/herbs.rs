@@ -1,14 +1,14 @@
 //! Shared clump meshes. A patch contains roots and small visibility bins only.
 use super::*;
 use sashiko::streaming::RegionId;
-use sashiko_renderer::model::ScreenLod;
-use sashiko_vegetation::{
+use sashiko::vegetation::{
     cooked::{
         self, TreeMap, VARIANTS,
         herb::{self as catalog, Catalog, Entry, FLOWER_START},
     },
     herb::HerbKind,
 };
+use sashiko_renderer::model::ScreenLod;
 
 pub(super) const FLOWER_MESHES: usize = (catalog::COUNT - FLOWER_START) * 3;
 pub(super) const MESHES: usize = catalog::COUNT * 3 + VARIANTS * 2;

@@ -8,7 +8,6 @@ description = "Immutable cooked equipment catalogs and shared offline asset read
 
 [features]
 world-encode = []
-image-cook = []
 metrics = []
 material = ["dep:sashiko-material"]
 reflection-cache = []

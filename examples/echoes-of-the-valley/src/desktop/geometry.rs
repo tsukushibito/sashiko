@@ -235,7 +235,7 @@ pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     decode_mesh(&raw, None, generic_vertex, false)
 }
 
-fn plant_vertex(v: sashiko_vegetation::cooked::SurfaceVertex) -> Result<PbrVertex> {
+fn plant_vertex(v: sashiko::vegetation::cooked::SurfaceVertex) -> Result<PbrVertex> {
     Ok(PbrVertex::new(
         v.position.into(),
         v.normal.into(),
@@ -251,7 +251,7 @@ pub fn tree_model(
     meshlets: bool,
 ) -> Result<(MeshData, f32)> {
     measured_model(folder, name, center, meshlets, |bytes| {
-        plant_vertex(sashiko_vegetation::cooked::decode(bytes)?)
+        plant_vertex(sashiko::vegetation::cooked::decode(bytes)?)
     })
 }
 
@@ -287,7 +287,7 @@ fn measured_model<const STRIDE: usize>(
 pub fn herb_mesh(folder: &Path, name: &str, [v, i]: [usize; 2], radius: f32) -> Result<MeshData> {
     use std::io::Read;
     let mut file = std::fs::File::open(folder.join(format!("{name}.mesh")))?;
-    let size = 8 + v * sashiko_vegetation::cooked::STRIDE + i * 4;
+    let size = 8 + v * sashiko::vegetation::cooked::STRIDE + i * 4;
     if file.metadata()?.len() != size as u64 {
         return Err("invalid herb size".into());
     }
@@ -297,7 +297,7 @@ pub fn herb_mesh(folder: &Path, name: &str, [v, i]: [usize; 2], radius: f32) -> 
         &raw,
         Some((v, i)),
         |bytes| {
-            let vertex = sashiko_vegetation::cooked::decode(bytes)?;
+            let vertex = sashiko::vegetation::cooked::decode(bytes)?;
             if vertex.position.length() > radius
                 || !vertex.uv.iter().all(|u| (0.0..=1.).contains(u))
             {

@@ -41,10 +41,18 @@
 ゲームの `Cargo.toml` の `[package.metadata.sashiko]` で `development-features` に列挙した
 機能だけが、任意依存として宣言した制作ツールを有効にできる。既定機能と通常の機能から
 別名や機能の転送を経由して有効になる場合も検出する。
+CPU 用の asset、material、terrain、streaming、environment、ui から renderer と
+renderer-core へつながる依存も、任意依存やビルド依存を含めて検出する。
+描画との接続は利用側や描画用クレートで行う。
 
 アプリ同士は CLI、ファイルまたは通信で連携する。ひとつのアプリで完結する処理はその中に置く。
 複数の利用側が同じ処理を必要とする場合や、依存を個別に選択したい場合に制作ライブラリを設ける。
 ゲームに組み込む制作画面は、プロジェクトが開発機能を選んだときだけリンクする。
+谷の `review-cli` と `review-studio` は CPU だけで動作する。描画した深度から配置物を選ぶ
+[選択処理](../../tools/crates/sashiko-world-review-core/src/view/selection.rs) は
+`review` から `sashiko-world-review-core/selection` を有効にしたときに使う。
+ゲーム側の [機能選択](../design/game-engine.md) では植生カタログと森林描画、
+画面取得と品質検査を個別に選べる。
 製品経路からは計測後の集計、外部操作のプロトコル、制作データの編集と公開を分離する。
 
 `crates/` の通常依存・ビルド依存は外部パッケージと `crates/`・`compat/` 内で完結させる。

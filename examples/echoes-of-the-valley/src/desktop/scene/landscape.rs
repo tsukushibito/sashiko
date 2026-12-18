@@ -1,5 +1,5 @@
 use super::*;
-use sashiko_vegetation::{
+use sashiko::vegetation::{
     cooked::{
         TreeMap,
         renderer::{bark_material, foliage_material},
@@ -536,7 +536,7 @@ pub(super) fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_vegetation::tree::Habitat;
+    use sashiko::vegetation::tree::Habitat;
 
     #[test]
     fn texture_and_mesh_reservations_follow_the_same_union() {

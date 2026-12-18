@@ -32,7 +32,7 @@ Rust ホストは `Session::watch` で購読し、`Session::cancel` で終了を
 
 ### ゲームとの接続
 
-音声の診断を公開するホストは `live-inspector` と `audio-metrics` を選び、`World::audio` で `Some(self.audio.report())` を返す。
+音声の診断を公開する開発用ホストは `live-inspector` と `sashiko-inspector-core/audio` を選び、`World::audio` で `Some(sashiko_inspector_core::audio::report(&self.audio))` を返す。音声の計測機能はこの構成で有効になる。
 `hello` の `operations` に `audio` があれば、`{"id":"mix","op":"audio"}` で発音、所有者、バス、ピーク、処理時間、容量と不足回数を取得できる。
 オプトインしていないホストへの要求は `AUDIO_UNAVAILABLE` で終わる。ミキサーは固定更新と独立して進むため、採取時刻には応答の `stats.clock` を使う。
 [制作ツールと計測方法](../development/production-tools.md#game-audio)を参照する。

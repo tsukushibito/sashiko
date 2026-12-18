@@ -125,7 +125,7 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko_asset::mip::Filter;
+    use sashiko_material_cook::mip::Filter;
     #[test]
     fn offset_stems_meet_the_card_base_in_each_atlas_cell() {
         let image = Image::build(512, |x, y| {

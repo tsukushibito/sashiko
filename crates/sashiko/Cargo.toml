@@ -11,7 +11,8 @@ frame-profiling = ["sashiko-renderer?/frame-profiling", "windows-sys?/Win32_Syst
 tracy = ["sashiko-renderer?/tracy", "dep:tracy-client"]
 vfx = ["dep:sashiko-vfx", "sashiko-renderer?/vfx"]
 default = ["animation", "audio", "rendering"]
-forest = ["asset", "rendering", "dep:sashiko-vegetation", "sashiko-vegetation/renderer"]
+vegetation = ["dep:sashiko-vegetation"]
+forest = ["vegetation", "asset", "rendering", "sashiko-vegetation/renderer"]
 asset = ["dep:sashiko-asset"]
 animation = ["asset", "dep:sashiko-animation", "dep:sashiko-animation-character", "dep:sashiko-jobs"]
 motion-matching = ["animation", "dep:sashiko-animation-motion-matching"]
@@ -24,7 +25,7 @@ live-inspector = ["dep:sashiko-inspect", "windows-sys?/Win32_System_Performance"
 capacity-diagnostics = ["sashiko-streaming/capacity-diagnostics"]
 memory-profiling = ["sashiko-renderer?/memory-profiling", "sashiko-physics?/memory-profiling"]
 development-validation = ["sashiko-renderer?/development-validation", "sashiko-physics?/development-validation"]
-cli = ["dep:clap"]
+capture = ["rendering", "sashiko-renderer/window-capture"]
 audio-output = ["audio", "sashiko-audio/output"]
 presentation = ["rendering", "dep:winit", "dep:raw-window-handle", "sashiko-renderer/presentation", "dep:windows-sys"]
 vulkan = ["rendering", "sashiko-renderer/vulkan", "sashiko-physics?/vulkan"]
@@ -51,7 +52,6 @@ sashiko-inspect = { version = "0.1.0", path = "../sashiko-inspect", optional = t
 sashiko-animation-character = { version = "0.1.0", path = "../sashiko-animation-character", optional = true, default-features = false }
 sashiko-animation-motion-matching = { version = "0.1.0", path = "../sashiko-animation-motion-matching", optional = true, default-features = false }
 sashiko-animation = { version = "0.1.0", path = "../sashiko-animation", optional = true, default-features = false }
-clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context"], optional = true }
 sashiko-renderer = { version = "0.1.0", path = "../sashiko-renderer", optional = true, default-features = false }
 sashiko-audio = { path = "../sashiko-audio", version = "0.1.0", optional = true, default-features = false }
 glam = "0.30"

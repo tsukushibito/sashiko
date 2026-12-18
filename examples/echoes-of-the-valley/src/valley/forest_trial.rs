@@ -1,6 +1,6 @@
 //! Repeatable benchmark only. The game never allocates the full test population.
 use sashiko::asset::Digest;
-use sashiko_vegetation::{cooked::tree::PrototypeId, tree::SugiStand};
+use sashiko::vegetation::{cooked::tree::PrototypeId, tree::SugiStand};
 
 pub const ARCHIVE: &str = "forest-trial.sfr";
 pub const TREES: [PrototypeId; 4] = [

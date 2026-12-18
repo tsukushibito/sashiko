@@ -6,6 +6,7 @@ use sashiko::asset::{
     vt::{PageKey, PageProducer, PinnedPages},
 };
 use sashiko::math::Vec3;
+use sashiko::vegetation::cooked::{TreeMap, herb as herb_catalog};
 use sashiko_renderer::{
     Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     canvas::{CanvasFragment, FrameCanvas},
@@ -29,7 +30,6 @@ use sashiko_renderer::{
     scene::RenderObject,
     view::CameraView,
 };
-use sashiko_vegetation::cooked::{TreeMap, herb as herb_catalog};
 use std::{
     collections::BTreeMap,
     path::Path,

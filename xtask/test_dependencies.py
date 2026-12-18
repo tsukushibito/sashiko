@@ -37,6 +37,23 @@ class Boundaries(unittest.TestCase):
             r'const E: &str = include_str!(r"..\..\..\tools\app\file");')
         self.assertEqual(len(list(violations(self.metadata))), 2)
 
+    def test_cpu_library_cannot_pull_renderer_through_a_shared_helper(self):
+        crates = self.root / "crates"
+        edge = {"name": "gpu", "path": str(crates / "sashiko-renderer-core"),
+                "kind": "dev", "optional": True}
+        self.package["manifest_path"] = str(crates / "sashiko-asset/Cargo.toml")
+        self.package["dependencies"] = [
+            {"name": "helper", "kind": None, "path": str(crates / "helper")}]
+        self.metadata["packages"].append({
+            "manifest_path": str(crates / "helper/Cargo.toml"), "dependencies": [edge]})
+        self.assertFalse(list(violations(self.metadata)))
+        for kind in ("build", None):
+            edge["kind"] = kind
+            self.assertIn("sashiko-asset -> helper -> sashiko-renderer-core",
+                          next(violations(self.metadata)))
+        self.package["manifest_path"] = str(crates / "sashiko-asset-renderer/Cargo.toml")
+        self.assertFalse(list(violations(self.metadata)))
+
     def test_game_cannot_rename_backend_to_bypass_checks(self):
         self.package["manifest_path"] = str(self.root / "examples/app/Cargo.toml")
         self.package["dependencies"] = [{"name": "glam", "rename": "math"}]

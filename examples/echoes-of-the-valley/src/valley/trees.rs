@@ -2,7 +2,7 @@
 //! Prototype indices refer to immutable meshes shared by both review worlds.
 use super::{Prop, world::MAX_SCALE};
 use sashiko::asset::world::{BiomeMap, Generated};
-use sashiko_vegetation::{
+use sashiko::vegetation::{
     cooked::{
         VARIANTS,
         tree::{Catalog, PrototypeId, STAND_SCALE},
@@ -215,9 +215,9 @@ impl Forest {
 #[cfg(test)]
 pub(super) fn sample_catalog() -> Catalog {
     Catalog {
-        version: sashiko_vegetation::tree::GENERATOR_VERSION,
+        version: sashiko::vegetation::tree::GENERATOR_VERSION,
         prototypes: PrototypeId::all()
-            .map(|id| sashiko_vegetation::cooked::tree::Entry {
+            .map(|id| sashiko::vegetation::cooked::tree::Entry {
                 key: id.key(),
                 seed: id.seed(),
                 radius: 0.04,

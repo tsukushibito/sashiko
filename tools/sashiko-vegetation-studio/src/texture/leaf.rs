@@ -8,7 +8,7 @@ use super::{
 const NEUTRAL: [u8; 4] = [128, 128, 255, 0];
 
 pub(super) fn bake(atlas: &Image, layout: Atlas) -> Image {
-    let image = atlas.half(sashiko_asset::mip::Filter::Cutout);
+    let image = atlas.half(sashiko_material_cook::mip::Filter::Cutout);
     let n = image.side;
     let coverage = image
         .pixels

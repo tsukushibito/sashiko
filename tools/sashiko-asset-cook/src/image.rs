@@ -19,10 +19,8 @@ impl ImageRole {
 }
 
 use png::{ColorType, Decoder, Transformations};
-use sashiko_asset::{
-    ImageBlob,
-    mip::{self, Filter, srgb_to_linear},
-};
+use sashiko_asset::ImageBlob;
+use sashiko_material_cook::mip::{self, Filter, srgb_to_linear};
 use std::{error::Error, io::Cursor};
 
 pub(crate) struct Decoded {

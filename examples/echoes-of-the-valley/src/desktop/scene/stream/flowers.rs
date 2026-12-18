@@ -1,14 +1,14 @@
 //! One streamed wildflower set for all visiting patches.
 use super::*;
 use crate::streaming::FLOWER_LIMIT;
-use sashiko_renderer::core::runtime::TextureUpload;
-use sashiko_vegetation::{
+use sashiko::vegetation::{
     cooked::{
         self, TreeMap,
         herb::{self as catalog, Catalog, Entry, FLOWER_START},
     },
     herb::HerbKind,
 };
+use sashiko_renderer::core::runtime::TextureUpload;
 
 const PIXELS: usize = TreeMap::Twigs.mip_bytes() + TreeMap::TwigDetail.mip_bytes();
 const fn vertices(kind: HerbKind) -> usize {
@@ -18,7 +18,7 @@ const fn vertices(kind: HerbKind) -> usize {
 // Worst case: no indices are shared. The catalog enforces these limits at import.
 const MAX: usize = vertices(HerbKind::YellowFlower) + vertices(HerbKind::BlueFlower);
 const FILE_BYTES: u64 =
-    (2 * 12 + PIXELS + herbs::FLOWER_MESHES * 8 + MAX * (sashiko_vegetation::cooked::STRIDE + 4))
+    (2 * 12 + PIXELS + herbs::FLOWER_MESHES * 8 + MAX * (sashiko::vegetation::cooked::STRIDE + 4))
         as u64;
 const MESH: u64 = (MAX * (VERTEX_BYTES + 4)) as u64;
 pub(super) const DEVICE: u64 = MESH + (PIXELS + SPECIAL_ARGUMENT_BYTES) as u64;

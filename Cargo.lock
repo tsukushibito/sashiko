@@ -688,7 +688,6 @@ dependencies = [
  "sashiko-inspector-core",
  "sashiko-qa-core",
  "sashiko-renderer",
- "sashiko-vegetation",
  "sashiko-world-cook",
  "sashiko-world-review-core",
  "sashiko-world-review-tools",
@@ -2278,7 +2277,6 @@ dependencies = [
 name = "sashiko"
 version = "0.1.0"
 dependencies = [
- "clap",
  "glam",
  "raw-window-handle",
  "sashiko-animation",
@@ -2732,12 +2730,11 @@ dependencies = [
  "clap",
  "png",
  "sashiko",
- "sashiko-asset",
  "sashiko-authoring",
+ "sashiko-material-cook",
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",
- "sashiko-vegetation",
  "sashiko-vegetation-cook",
  "serde",
  "serde_json",

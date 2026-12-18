@@ -2,8 +2,6 @@
 mod blob;
 mod catalog;
 pub mod forest;
-#[cfg(feature = "image-cook")]
-pub mod mip;
 pub mod motion;
 mod package;
 pub use package::AssetPackage;

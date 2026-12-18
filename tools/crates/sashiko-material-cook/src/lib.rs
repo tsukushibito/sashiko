@@ -3,6 +3,7 @@
 use sashiko_material::*;
 
 mod lod;
+pub mod mip;
 mod reference;
 #[cfg(feature = "shader-plan")]
 pub mod shader_plan;
