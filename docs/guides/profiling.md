@@ -1,6 +1,22 @@
 # ゲームの性能を調べる
 
-[素材の準備](assets.md)で得た `$game` と[新しい出力先](getting-started.md#出力を分ける)を使います。初めに通常走行のフレーム時間を測り、遅い区間に絞って CPU や GPU の内訳を調べます。
+フレームの提示間隔や CPU・GPU の処理時間を調べます。
+
+保存済みの収録は、収録ディレクトリを `RUN` に指定して `cargo sashiko profile summary RUN` で読めます。ゲームの起動やプロジェクト指定は不要です。
+
+新しく収録する場合は、[プロジェクト一覧](projects.md)で `profile` に対応するゲームを確認します。
+`DIR` はプロジェクトのパス、`GAME` はそのゲーム用に準備した素材ディレクトリ、`OUT` は新しい出力先です。
+`NAME` には、`list --json` が返す `project.presets` から選んだプリセット名を指定します。
+
+```sh
+cargo sashiko --project DIR profile list --json
+cargo sashiko --project DIR profile doctor NAME --assets GAME
+cargo sashiko --project DIR profile run NAME --assets GAME --output OUT
+```
+
+`project.modes` は対応する計測モードです。ゲームが出力した FrameReport は `cargo sashiko profile index --help` で取り込み方法を確認できます。
+
+以下は「残響の谷」の計測例です。[素材の準備](assets.md)で得た `$game` と[新しい出力先](getting-started.md#出力を分ける)を使います。初めに通常走行のフレーム時間を測り、遅い区間に絞って CPU や GPU の内訳を調べます。
 
 ```powershell
 $project = "examples/echoes-of-the-valley"
@@ -102,6 +118,6 @@ Sashiko の Windows アプリで `presentation` と描画 API を選んだ上で
 `WindowHost` の更新・描画・提示に、任意の `zone("name")` と `count("name", value)` を追加できる。
 同じウィンドウスレッドで各描画試行の直後に `poll(&mut renderer, presented)` を呼び、返った GPU 区間を動的解像度にも渡す。
 受理した描画の ID、グラフ ID と提示の対応を保存し、再試行中も維持する。フレームごとの完了待ちは加えない。
-最後に `finish(&mut renderer)?.write(path)?` で回収して書き出す。自作ゲームの出力も `& $profileGame index frames.ndjson --api d3d12 --label MyGame --warmup 120 --output $newDir` で取り込み、同じ検索・画像化コマンドを使える。`--gpu-passes` による直列計測とは併用しない。
+最後に `finish(&mut renderer)?.write(path)?` で回収して書き出す。自作ゲームの出力も `cargo sashiko profile index frames.ndjson --api d3d12 --label MyGame --warmup 120 --output $newDir` で取り込み、同じ検索・画像化コマンドを使える。`--gpu-passes` による直列計測とは併用しない。
 1 スレッド 1 ウィンドウ、最大 36,000 枚、各フレーム 32 区間名・40 カウンター名、全体で予定枚数に加え 32 件の再描画、1 グラフの基本枠は 128 パス・名前合計 4,096 バイト。`WindowRenderer::create_pass_profiler` は Visibility Buffer の場合に画素分類と材質グループの上限に応じた計測枠を追加する。枠は測定開始時に全フレーム分を用意する。超過や対応漏れはエラーになる。
 [実機での確認範囲](../verification/runtime.md#frame-profiling)も参照。
