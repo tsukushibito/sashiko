@@ -10,7 +10,7 @@ mod fullscreen;
 pub use fullscreen::fullscreen_triangle_shaders;
 
 /// Maximum distinct assets in one prepared Raster working set.
-pub const MAX_RASTER_PROGRAMS: usize = 64;
+pub const MAX_RASTER_PROGRAMS: usize = 96;
 /// Baseline descriptor-set/register-space limit shared by both backends.
 pub const MAX_RASTER_BIND_GROUPS: usize = 4;
 pub const MAX_RASTER_ATTRIBUTES: usize = 16;

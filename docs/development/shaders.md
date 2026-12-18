@@ -31,6 +31,12 @@ cargo xtask shaders materials
 - `renderer-scenes` の `bistro`、`lucy`、`materials` は `cargo sashiko … cook` がプロファイルの選択分を直接生成します。別途この手順を実行する必要はありません。
 - 配布物には使用するクック済みファイルを同梱します。利用者の環境や通常の Cargo ビルドでシェーダーコンパイラーは起動しません。
 
+谷の [岩の材質](../../examples/echoes-of-the-valley/materials/boulder.material.json) は
+クック時の評価で遠景の法線マップを省く場合があります。
+[配布プロファイル](../../examples/echoes-of-the-valley/pipeline/materials.json) は両方の構造を
+通常描画と画質検査で選択します。構造を変える場合は `cargo test -p echoes-of-the-valley --features desktop --test materials` で照合し、
+両 API で追加・削除・ハッシュ変更を確認してからアプリの承認値を更新します。
+
 通常の CPU 検査は `cargo xtask check` で実行できます。ネイティブ両形式をクックした後は、次のコマンドでバイナリ、反射情報、実ファイルの取り込みと再パッケージを検査できます。
 
 ```powershell
