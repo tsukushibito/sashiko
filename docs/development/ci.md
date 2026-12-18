@@ -4,12 +4,12 @@
 
 ## CI が選ぶ検証範囲
 
-[ワークフロー](../../.github/workflows/ci.yml)の `changes` ジョブは、push・PR の[変更判定](../../ci/select_checks.py)を実行し、パスごとの選択理由を記録します。追加・削除の双方を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI ワークフロー・共通描画基盤・Cargo 設定の変更は全構成で検証します。
+[ワークフロー](../../.github/workflows/ci.yml)の `changes` ジョブは、push・PR の[変更判定](../../ci/select_checks.py)を実行し、パスごとの選択理由を記録します。追加・削除の双方を照合し、複数の領域を変更した場合は必要な検証を合わせて起動します。未知の入力、比較元を取得できない変更、新規ブランチ、CI ワークフロー・共通描画基盤・Cargo 設定の変更は自動実行の全構成で検証します。
 
 | 変更の例 | 実行する検証 |
 |---|---|
 | `verification/scenes/effects/src/` だけの変更 | 共通の Rust 検査に加え、Linux の Vulkan、Windows の Vulkan＋D3D12 で `post` と `vfx` を Clippy の対象にします。アセット変換や表示専用のジョブは追加しません。 |
-| `verification/scenes/frame/` のソースやシナリオ | CPU で経路とレシピをテストし、Windows の `cooked-shaders` でシェーダーの配置と検査・計測ホストのビルドを確認します。画素と GPU の時間は実機で確認します。 |
+| `verification/scenes/frame/` のソースやシナリオ | CPU で経路とレシピをテストし、Windows の CPU ジョブで検査・計測ホストの `native` 構成に Clippy を実行します。画素と GPU の時間は実機で確認します。 |
 | ルートの `AGENTS.md`、`.agents/skills/*/SKILL.md`、`.beads/README.md`・`.beads/PRIME.md`、制作ガイド・開発手順・設計と `docs/verification/` 直下の Markdown、谷と描画シーンの `docs/` 直下の Markdown、`verification/` と Physics Lab、Animation Lab の README、文書索引、設計 PDF | 文書ジョブで mdBook の HTML、ローカルリンク・画像、Mermaid と Chromium の描画を検査します。テスト用の固定入力や検証用アセットは別途判定します。 |
 | 移植可能な数学・物理・キャラクター制御のRustコード | 書式、代表構成の Clippy と物理の CPU 試験、Windows Releaseの単体・統合テスト。プラットフォームやfeatureに依存するソースは全構成を選びます。 |
 | 物理のシェーダー、GPU 転送、再生用の入力と実行例 | シェーダーと GPU 転送は Vulkan・D3D12 の各構成、再生用の入力と実行例は Windows と Wasm で再生を比較します。macOS での照合は手動実行に含めます。 |
@@ -17,13 +17,15 @@
 
 全構成ではワークスペースの単体・統合テスト一式を Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。
 
-アセット検査では Linux でソースと組み込みシェーダーを照合し、Windows の `cooked-shaders` で[事前クック](shaders.md#sample-cook)後の出力を検査します。
+push と PR のアセット検査では Linux でソース、ツールの固定版、組み込みシェーダーを照合します。シェーダーや `Cargo.lock` が変わっても、自動実行では Windows の `cooked-shaders` をジョブごとスキップします。
+
+手動実行（`workflow_dispatch`）では `cooked-shaders` も起動し、[事前クック](shaders.md#sample-cook)後の出力と軽量シーンへの配置を検査します。
 共通ステージに加え、[frame の両面材質](../../verification/scenes/frame/materials.json)だけを両 API 向けに作ります。キャッシュを使う場合も、配置時にアプリが承認した一覧と各ファイルの SHA-256 を照合します。
 クック定義と承認データに一致するキャッシュがなければ、[固定版 SDK](https://vulkan.lunarg.com/sdk/home) の SHA-256 を確認し、[無人インストールのコピー専用モード](https://vulkan.lunarg.com/doc/view/1.4.341.1/windows/getting_started.html)でランナーの一時領域に展開します。キャッシュを再利用した場合も SHA-256、Naga による WGSL 検証、ABI と取り込みの試験を行います。
 
 push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
 macOS 26（Arm64）での Core Audio 出力のビルド、機器に依存しない音声試験と物理の再生試験は、手動実行の `macos-audio` ジョブで確認します。
-macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。
+シェーダー生成物と macOS を含む全構成を検証するには Actions の Rust → Run workflow で `main` を選びます。
 その時点の先頭を測る場合は SHA 欄を空にし、特定のコミットを測る場合は SHA を指定します。
 各ジョブは同じ検証対象を使います。SHA 指定時に Cargo の検証ジョブでワークフロー側から追加取得するのは `ci/` だけです。
 これにより、検証対象の Cargo 依存キャッシュのキーに別の `rust-toolchain.toml` が混ざるのを防ぎます。

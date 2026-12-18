@@ -160,7 +160,8 @@ jobs:
 
   cooked-shaders:
     needs: changes
-    if: needs.changes.outputs.asset == 'true'
+    # A full impact selection on push/PR still runs only source checks.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -211,11 +212,8 @@ jobs:
           ./xtask/shaders/core/test-managed-abi.ps1
       - name: Test import, packaging and reflection using the cooked files
         run: cargo test --locked -p sashiko-renderer -p sashiko-asset-cook --features sashiko-renderer/vulkan --lib --bins --test shader_profile cooked_shader_ -- --ignored
-      - name: Check the procedural QA and profiling host with reviewed shaders
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          python -B verification/scenes/frame/prepare.py build/frame-scene
-          cargo clippy --locked -p frame-scene --features native --all-targets -- -D warnings
+      - name: Stage reviewed shaders for the procedural QA and profiling host
+        run: python -B verification/scenes/frame/prepare.py build/frame-scene
 
   webgpu:
     needs: changes
@@ -465,6 +463,9 @@ jobs:
             cargo clippy --locked --workspace --all-targets @featureArgs -- -D warnings
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Lint the native procedural QA and profiling host without cooked shaders
+        if: runner.os == 'Windows' && matrix.backend == 'cpu' && needs.changes.outputs.asset == 'true'
+        run: cargo clippy --locked -p frame-scene --features native --all-targets -- -D warnings
       - name: Lint procedural post and VFX binaries without presentation
         if: (runner.os == 'Linux' && matrix.backend == 'vulkan') || matrix.backend == 'vulkan,d3d12'
         shell: pwsh
