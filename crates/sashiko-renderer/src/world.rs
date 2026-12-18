@@ -36,8 +36,8 @@ pub struct WorldView {
     pub detail_pixels: f32,
     /// Stable grass density from 0 to 1. Does not thin trees.
     pub density: f32,
-    /// Vertex wind phase in radians, normally driven by simulation time.
-    pub wind_phase: f32,
+    /// World-space field at this instant. The last displayed field is retained per view.
+    pub wind: sashiko_environment::WindField,
 }
 impl Default for WorldView {
     fn default() -> Self {
@@ -45,7 +45,7 @@ impl Default for WorldView {
             visibility: Visibility::Frustum,
             detail_pixels: 12.,
             density: 1.,
-            wind_phase: 0.,
+            wind: Default::default(),
         }
     }
 }

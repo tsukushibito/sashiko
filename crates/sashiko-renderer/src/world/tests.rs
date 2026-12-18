@@ -386,8 +386,8 @@ mod gpu {
     }
     // Reuse the submitted color commands at Equal depth. Both sides of
     // the masked silhouette must agree with the motion pass, including
-    // untouched background pixels. The two wind poses differ by 2*wind
-    // at each card tip and the raster linearly interpolates to the root.
+    // untouched background pixels. Interpolate from the CPU-evaluated tip
+    // to the fixed root and compare to half-float GPU motion in pixels.
     fn check_wind(
         runtime: &mut Runtime,
         pool: &mut GraphPool,
@@ -401,18 +401,78 @@ mod gpu {
         let mut page = WorldPage::default();
         let plant = specimen();
         page.set(CAPACITY - 1, Some(plant))?;
-        for (index, sign) in [1., -1., 1., -1.].into_iter().enumerate() {
-            if index == 2 {
+        use sashiko_environment::{
+            Channel, Environment, Keyframe, Settings, Time, Weather, WindSettings, WindSource,
+        };
+        let mut prior = 0.;
+        for (index, sign) in [1., -1., 1., -1., 0.2, -0.3, 0.1, 0., 0.4, -0.5, 0.8, -0.4]
+            .into_iter()
+            .enumerate()
+        {
+            // Turn the camera so world Z becomes horizontal screen motion.
+            if index == 7 {
+                state.cut();
+            }
+            let camera = if index < 7 {
+                camera
+            } else {
+                ViewInput::new(
+                    [
+                        [0., 0., -1., 0.],
+                        [0., 1., 0., 0.],
+                        [1., 0., 0., 0.],
+                        [-plant.root[2], 0., 0.5, 1.],
+                    ],
+                    [1.5, 0., plant.root[2]],
+                    [-1., 0., 0.],
+                    [1., 2.],
+                    crate::pbr::Projection::Orthographic,
+                )?
+            };
+            if index == 2 || index == 9 {
                 page.set(
                     CAPACITY - 1,
                     Some(Plant {
-                        albedo: [0.3; 3],
+                        albedo: [if index == 2 { 0.3 } else { 0.5 }; 3],
                         ..plant
                     }),
                 )?;
             }
+            let mut settings = Settings::default();
+            let mut weather = Weather {
+                wind: [sign * 10., 0.].into(),
+                ..Weather::default()
+            };
+            if index >= 4 {
+                settings.seed = 44;
+                settings.wind = WindSettings {
+                    channel: Some(Channel {
+                        center: [0., 0.].into(),
+                        radius_m: 4.,
+                        axis: [1., 2.].into(),
+                        along: 1.3,
+                        across: 0.45,
+                    }),
+                    source: Some(WindSource {
+                        center: [0., 0., 0.].into(),
+                        radius_m: 2.,
+                        velocity: [1., 0., -2.].into(),
+                    }),
+                    ..Default::default()
+                };
+                weather.gust_mps = 6.;
+                weather.turbulence_mps = 1.;
+            }
+            let wind = Environment::new(settings, [Keyframe { at: 0, weather }])?
+                .snapshot(Time {
+                    wind: 37521 * index as u64,
+                    ..Default::default()
+                })
+                .wind;
+            let bend = wind.bend(plant.root.into());
+            let current = if index < 7 { bend.x() } else { bend.y() };
             let options = WorldView {
-                wind_phase: sign * std::f32::consts::FRAC_PI_2 - plant.root[2] * 0.3,
+                wind,
                 detail_pixels: 2.,
                 ..Default::default()
             };
@@ -453,7 +513,9 @@ mod gpu {
             let shaded = g.readback_image("pixels", color)?;
             let motion = g.readback_image("wind", velocity)?;
             let submission = runtime.submit(&g.compile()?)?;
-            state.accept(&submission, true)?;
+            // A measurement may consume resources without replacing display history.
+            let display = !matches!(index, 5 | 9);
+            state.accept(&submission, display)?;
             let mut done = runtime
                 .wait_for_frame(submission.id(), Duration::from_secs(15))?
                 .ok_or("wind timeout")?;
@@ -476,17 +538,25 @@ mod gpu {
                 if d > 0. {
                     seen += 1;
                     assert_eq!([dy, d], [0., 1.]);
-                    if index % 2 == 0 {
+                    if matches!(index, 0 | 2 | 7 | 9 | 10) {
                         assert_eq!([dx, z], [0., 0.]);
                     } else {
                         let y = 2. * ((i / w as usize) as f32 + 0.5) / h as f32 - 1.;
-                        let sway = w as f32 * plant.wind * (y - plant.root[1]) / plant.height;
+                        let sway =
+                            (prior - current) * 0.5 * w as f32 * plant.wind * (y - plant.root[1])
+                                / plant.height;
                         assert_eq!(z, 1.);
-                        assert!((dx - sway).abs() < 0.004, "pixel {i} {dx} vs {sway}");
+                        assert!(
+                            (dx - sway).abs() < 0.004,
+                            "frame {index} pixel {i} {dx} vs {sway}"
+                        );
                     }
                 }
             }
             assert!(seen > 12);
+            if display {
+                prior = current;
+            }
         }
         state.close(runtime)
     }

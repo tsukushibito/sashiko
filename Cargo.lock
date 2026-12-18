@@ -2544,6 +2544,7 @@ version = "0.1.0"
 dependencies = [
  "half",
  "raw-window-handle",
+ "sashiko-environment",
  "sashiko-example-support",
  "sashiko-jobs",
  "sashiko-material",

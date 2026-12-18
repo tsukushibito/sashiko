@@ -1,3 +1,4 @@
+#include "environment.hlsli"
 // Eight lattice values per octave. Shared corners keep the volume continuous
 // across world cells, including negative coordinates.
 float4 lattice(uint4 n) {
@@ -26,7 +27,7 @@ float3 octave(float3 p) {
     return float3(0.8*p.x+0.6*p.z, p.y, 0.8*p.z-0.6*p.x)*2.19 + float3(5.1,8.7,13.5);
 }
 
-float density(float3 p, bool shadow) {
+float density(float3 p, float coverage, bool shadow) {
     float profile = saturate(min(p.y*6,(1-p.y)*2.5));
     float3 q = octave(p);
     float3 r = octave(q);
@@ -37,14 +38,14 @@ float density(float3 p, bool shadow) {
         float3 s = octave(r);
         n += 0.08*field(s) + 0.04*field(octave(s));
     }
-    return profile * saturate((n + slab.z - 1.07 - 0.20*(1-profile))*6.4);
+    return profile * saturate((n + coverage - 1.07 - 0.20*(1-profile))*6.4);
 }
 
 
 float3 clouds(float3 color, Air air, float3 dir, float limit, float mu, float2 pixel,
               out float transmission) {
     transmission = 1.;
-    if (slab.w<=0 || slab.z<=0 || limit<0.001) return color;
+    if (slab.w<=0 || slab.z+rain_band.w<=0 || limit<0.001) return color;
     float lo = 0;
     float hi = limit;
     if (abs(dir.y)<0.000001) {
@@ -77,9 +78,10 @@ float3 clouds(float3 color, Air air, float3 dir, float limit, float mu, float2 p
     for (int i=0; i<12; ++i) {
         float distance_m = lo+(i+phase)*step_m;
         float3 p = (origin+dir*distance_m)*scale;
-        float mass = density(p,false);
+        float coverage = front_coverage(slab.z,rain_band,eye.xz+dir.xz*distance_m);
+        float mass = density(p,coverage,false);
         if (mass>0) {
-            float shade = density(p+sun_step,true)+density(p+2*sun_step,true);
+            float shade = density(p+sun_step,coverage,true)+density(p+2*sun_step,coverage,true);
             float direct = exp(-(shade + 0.33*mass) * (0.32*thickness) * slab.w);
             float transmit = exp(-mass*step_m*slab.w);
             float weight = through*(1-transmit);

@@ -1,4 +1,5 @@
 #include "world_layout.hlsli"
+#include "environment.hlsli"
 // Four 16-byte lanes per placement. History is a separate per-view array.
 struct Plant {
     float4 base_height;
@@ -11,7 +12,9 @@ cbuffer WorldCamera : register(b0) {
     float4 eye_time;
     float4 screen; // width, height, focal length in pixels, detail threshold
     float4 light;
-    float4 tuning; // density, exact integer block reset mask, wind phase, coverage rotation
+    float4 tuning; // density, exact integer block reset mask, reserved, coverage rotation
+    WindField current_wind;
+    WindField previous_wind;
 };
 float4 project(float3 p) {
     return columns[0]*p.x+columns[1]*p.y+columns[2]*p.z+columns[3];

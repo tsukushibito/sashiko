@@ -15,7 +15,6 @@ pub(crate) struct Draw<'a> {
     pub(super) gpu: Option<visibility::Gpu>,
     pub(super) batch: &'a std::cell::RefCell<IndexedInstanceBatch>,
     pub(super) commands: &'a std::cell::Cell<Option<[IndexedIndirectArgs; BINS]>>,
-    pub(super) previous_wind: f32,
 }
 impl Draw<'_> {
     pub(crate) fn record(
@@ -106,7 +105,7 @@ impl Draw<'_> {
         let [x, y, z] = previous.eye();
         let mut params = [[0; 4]; 5];
         params[..4].copy_from_slice(&previous.clip_from_world().map(|v| v.map(f32::to_bits)));
-        params[4] = [x, y, z, self.previous_wind].map(f32::to_bits);
+        params[4] = [x, y, z, 0.].map(f32::to_bits);
         self.draw(
             g,
             program,

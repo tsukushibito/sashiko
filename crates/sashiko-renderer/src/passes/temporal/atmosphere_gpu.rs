@@ -44,60 +44,101 @@ fn check(config: RuntimeConfig) -> Result<()> {
     let air = Atmosphere::new(0.003, 52., [1.; 3])?;
     let layer = CloudLayer::new([50., 100.], 1., 0.2)?;
     let mut history = crate::frame::ViewHistory::prepared(Some(&programs), None, [9; 2])?;
-    let mut render = |distance: Option<f32>, weather, clouds| -> Result<[[f32; 3]; 81]> {
-        let mut graph = pool.begin()?;
-        let scene = graph.image("black", hdr)?;
-        let z = graph.image("surface", depth)?;
-        graph.attachment_pass(
-            "fixture",
-            RasterAttachments {
-                colors: &[Attachment {
-                    view: graph.image_view(scene, 0, 0)?,
-                    load: LoadOp::Clear([0.; 4]),
-                    store: StoreOp::Store,
-                }],
-                color_resolves: &[],
-                depth: Some(Attachment {
-                    view: graph.image_view(z, 0, 0)?,
-                    load: LoadOp::Clear(distance.map_or(1., |d| a - a / d)),
-                    store: StoreOp::Store,
-                }),
-            },
-        )?;
-        history.begin().atmosphere = weather;
-        if clouds {
-            history.set_clouds(layer, [0.; 2])?;
-        }
-        let output = history
-            .record(&programs, &mut graph, view, sun, z, (scene, None))?
-            .0;
-        let read = graph.readback_image("atmosphere", output)?;
-        let compiled = graph.compile()?;
-        assert_eq!(
-            compiled
-                .ordered_pass_names()
-                .filter(|&n| n == CLOUD_LAYER)
-                .count(),
-            usize::from(clouds)
-        );
-        let submit = rt.submit(&compiled)?;
-        let mut result = rt
-            .wait_for_frame(submit.id(), Duration::from_secs(20))?
-            .ok_or("atmosphere timed out")?;
-        let mut bytes = [0; 81 * 8];
-        result.readback_into(read, &mut bytes)?;
-        Ok(std::array::from_fn(|i| {
-            std::array::from_fn(|c| {
-                let offset = 8 * i + 2 * c;
-                f16::from_le_bytes([bytes[offset], bytes[offset + 1]]).to_f32()
-            })
-        }))
-    };
+    let mut render_layer =
+        |distance: Option<f32>, weather, clouds: Option<CloudLayer>| -> Result<[[f32; 3]; 81]> {
+            let mut graph = pool.begin()?;
+            let scene = graph.image("black", hdr)?;
+            let z = graph.image("surface", depth)?;
+            graph.attachment_pass(
+                "fixture",
+                RasterAttachments {
+                    colors: &[Attachment {
+                        view: graph.image_view(scene, 0, 0)?,
+                        load: LoadOp::Clear([0.; 4]),
+                        store: StoreOp::Store,
+                    }],
+                    color_resolves: &[],
+                    depth: Some(Attachment {
+                        view: graph.image_view(z, 0, 0)?,
+                        load: LoadOp::Clear(distance.map_or(1., |d| a - a / d)),
+                        store: StoreOp::Store,
+                    }),
+                },
+            )?;
+            history.begin().atmosphere = weather;
+            if let Some(layer) = clouds {
+                history.set_clouds(layer, [0.; 2])?;
+            }
+            let output = history
+                .record(&programs, &mut graph, view, sun, z, (scene, None))?
+                .0;
+            let read = graph.readback_image("atmosphere", output)?;
+            let compiled = graph.compile()?;
+            assert_eq!(
+                compiled
+                    .ordered_pass_names()
+                    .filter(|&n| n == CLOUD_LAYER)
+                    .count(),
+                usize::from(clouds.is_some())
+            );
+            let submit = rt.submit(&compiled)?;
+            let mut result = rt
+                .wait_for_frame(submit.id(), Duration::from_secs(20))?
+                .ok_or("atmosphere timed out")?;
+            let mut bytes = [0; 81 * 8];
+            result.readback_into(read, &mut bytes)?;
+            Ok(std::array::from_fn(|i| {
+                std::array::from_fn(|c| {
+                    let offset = 8 * i + 2 * c;
+                    f16::from_le_bytes([bytes[offset], bytes[offset + 1]]).to_f32()
+                })
+            }))
+        };
 
+    use sashiko_environment::{Environment, Keyframe, RainBand, SECOND, Settings, Time};
+    let band = |half_width_m, seconds| -> Result<_> {
+        let env = Environment::new(
+            Settings {
+                rain_band: Some(RainBand {
+                    origin: [0., 0.].into(),
+                    velocity: [5., 0.].into(),
+                    half_width_m,
+                    extra_cover: 1.,
+                }),
+                ..Settings::default()
+            },
+            [Keyframe {
+                at: 0,
+                weather: Default::default(),
+            }],
+        )?;
+        Ok(env
+            .snapshot(Time {
+                weather: seconds * SECOND,
+                ..Default::default()
+            })
+            .front)
+    };
+    let clear = CloudLayer::new([50., 100.], 0., 0.2)?;
+    let covered = render_layer(None, Some(air), Some(clear.with_front(band(5000., 0)?)))?;
+    let passed = render_layer(None, Some(air), Some(clear.with_front(band(5000., 2000)?)))?;
+    // The 2x2 cloud footprint for (4,0) looks through X = 7.14..14.29 m
+    // in this slab. The reconstruction filter also sees neighbouring
+    // footprints. All taps for the two corners lie outside [-12, 32] m.
+    let narrow = band(22., 2)?;
+    let centre = render_layer(None, Some(air), Some(clear.with_front(narrow)))?;
+    let mut render =
+        |distance, weather, clouds: bool| render_layer(distance, weather, clouds.then_some(layer));
     let sky = render(None, Some(air), false)?;
+    assert_eq!(passed, sky);
     // Clear depth sees a blue sky. A close surface must hide the entire slab.
     assert!(sky[4][2] > sky[4][0]);
     let overcast = render(None, Some(air), true)?;
+    assert_ne!(centre[4], sky[4]);
+    assert_ne!(centre[4], overcast[4]);
+    assert_eq!(centre[0], sky[0]);
+    assert_eq!(centre[8], sky[8]);
+    assert!((covered[4][0] - overcast[4][0]).abs() < 0.01 * overcast[4][0]);
     assert_ne!(sky[4], overcast[4]);
     // Odd dimensions retain the corner sample, while the bottom row looks
     // away from the layer. No cloud contribution can leak below the horizon.

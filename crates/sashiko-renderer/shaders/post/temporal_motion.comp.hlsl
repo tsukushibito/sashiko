@@ -21,7 +21,7 @@ Texture2D<float4> cloud_map : register(t3, space0);
 
 float3 composite_cloud(float3 color, uint2 p, float d, float distance_m, float rise,
                        uint2 depth_size) {
-    if (slab.w<=0 || slab.z<=0) return color;
+    if (slab.w<=0 || slab.z+rain_band.w<=0) return color;
     float end_y = eye.y + rise * distance_m;
     if (max(end_y,eye.y)<=slab.x || min(end_y,eye.y)>=slab.y) return color;
     uint cw,ch,levels;

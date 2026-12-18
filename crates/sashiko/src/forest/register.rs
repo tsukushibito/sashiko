@@ -101,7 +101,7 @@ impl Registered {
         &mut self,
         view: View,
         out: &mut Vec<RenderObject>,
-        gust: impl Fn([f32; 3]) -> f32,
+        gust: impl Fn([f32; 3]) -> sashiko_math::Vec2,
     ) {
         self.render_with(view, out, |d| d.with_wind(gust(d.instance.root)));
     }

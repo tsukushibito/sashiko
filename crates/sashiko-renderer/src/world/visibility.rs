@@ -23,7 +23,7 @@ pub(super) fn parameters(
     options: WorldView,
     reset: u16,
 ) -> Camera {
-    let mut params = [[0.; 4]; 8];
+    let mut params = Camera::default();
     let m = camera.clip_from_world();
     params[..4].copy_from_slice(&m);
     params[4][..3].copy_from_slice(&camera.eye());
@@ -38,7 +38,8 @@ pub(super) fn parameters(
     let scale =
         camera.pre_exposure * (0.18 + 0.42 * sun.direction()[1].max(0.)) / std::f32::consts::PI;
     params[6][..3].copy_from_slice(&sun.rgb_lux().map(|x| (x * scale).min(65504.)));
-    params[7] = [options.density, f32::from(reset), options.wind_phase, 0.];
+    params[7] = [options.density, f32::from(reset), 0., 0.];
+    params[8..8 + WIND_ROWS].copy_from_slice(&options.wind.uniforms());
     params
 }
 #[derive(Clone, Copy)]

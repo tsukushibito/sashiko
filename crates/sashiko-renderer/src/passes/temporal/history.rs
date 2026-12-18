@@ -9,7 +9,7 @@ use sashiko_renderer_core::{
 
 pub const MAX_MOTION_VOLUMES: usize = 32;
 const CLOUDS: usize = 10 + 7 * MAX_MOTION_VOLUMES;
-const ROWS: usize = CLOUDS + 6;
+const ROWS: usize = CLOUDS + 7;
 pub(super) const SIZE: u64 = (ROWS * 16) as u64;
 
 #[derive(Clone, Copy)]
@@ -191,7 +191,7 @@ impl History {
         &self,
         view: ViewInput,
         previous: Option<ViewInput>,
-        sky: Option<[[f32; 4]; 8]>,
+        sky: Option<[[f32; 4]; 9]>,
     ) -> Result<[[f32; 4]; ROWS], GraphError> {
         let mut data = [[0.; 4]; ROWS];
         data[..4].copy_from_slice(&view.inverse()?.columns());
@@ -240,7 +240,7 @@ impl History {
         programs: &TemporalPrograms,
         g: &mut Graph,
         views: (ViewInput, Option<ViewInput>),
-        sky: Option<[[f32; 4]; 8]>,
+        sky: Option<[[f32; 4]; 9]>,
         depth: ImageHandle,
         images: (ImageHandle, Option<MotionSources<'_>>),
     ) -> Result<(ImageHandle, ImageHandle), GraphError> {
@@ -274,7 +274,7 @@ impl History {
             })
         };
         let depth_input = image(g, 0, 1, depth)?;
-        let clouds = if rows[CLOUDS][2] > 0. && rows[CLOUDS][3] > 0. {
+        let clouds = if rows[CLOUDS][2] + rows[CLOUDS + 6][3] > 0. && rows[CLOUDS][3] > 0. {
             let layer = g.image(CLOUD_LAYER, programs::cloud_desc(desc.width, desc.height))?;
             g.dispatch(
                 CLOUD_LAYER,

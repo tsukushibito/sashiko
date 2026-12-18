@@ -2574,6 +2574,7 @@
     "standard": {
       "includes": [
         "visibility/world_card.hlsli",
+        "environment.hlsli",
         "visibility/barycentric.hlsli",
         "visibility/visible_slot.hlsli",
         "visibility/shade_visible.hlsli",

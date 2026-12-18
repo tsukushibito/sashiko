@@ -13,7 +13,7 @@ type Slot = [Option<ImportImage>; 3];
 /// row packing belongs to this module and mirrors FroxelView in HLSL.
 pub(crate) struct FogView {
     pub inverse_clip: [[f32; 4]; 4],
-    pub sky: [[f32; 4]; 8],
+    pub sky: [[f32; 4]; 9],
     pub previous: Option<ViewInput>,
     pub exposure: f32,
     pub has_lights: bool,
@@ -125,7 +125,8 @@ impl History {
         let [w, h] = grid.size;
         let mut rows = [[0.; 4]; PARAM_ROWS];
         rows[..4].copy_from_slice(&view.inverse_clip);
-        rows[8..16].copy_from_slice(&view.sky);
+        rows[8..16].copy_from_slice(&view.sky[..8]);
+        rows[20] = view.sky[8];
         let reuse = s.history && !view.snapshot;
         let mut previous = None;
         if reuse && let Some(last) = view.previous {

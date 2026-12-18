@@ -49,17 +49,17 @@ pub struct Draw {
 }
 
 impl Draw {
-    /// A normalised gust in world X. All parts, shadow proxies and both
+    /// A normalised bend in world XZ. All parts, shadow proxies and both
     /// dither layers bend about the same root. Fade sub-pixel sway before
     /// handing the silhouette to a stand. Invoke once per emitted layer.
     #[must_use]
-    pub fn with_wind(mut self, gust: f32) -> Self {
+    pub fn with_wind(mut self, gust: sashiko_math::Vec2) -> Self {
         if self.wind > 0. {
-            let slope = self.wind * gust.clamp(-1., 1.);
+            let slope = (gust * (self.wind / gust.dot(gust).max(1.).sqrt())).to_array();
             let pivot = self.instance.root[1];
             if let (Ok(t), Ok(base)) = (
-                self.transform.shear_x(pivot, slope),
-                self.base.shear_x(pivot, slope),
+                self.transform.shear_xz(pivot, slope),
+                self.base.shear_xz(pivot, slope),
             ) {
                 self.transform = t;
                 self.base = base;

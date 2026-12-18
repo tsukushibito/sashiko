@@ -55,14 +55,14 @@ fn wind_envelope_contains_off_center_scaled_meshes_and_cards() {
     assert!(radius >= placement.radius());
     let eye = placement.center + Vec3::Z * 3.;
     let camera = View::new(eye, -Vec3::Z, 1080, 1.);
-    for gust in [-1., 1.] {
+    for gust in [[-1., 0.], [1., 0.], [0., 1.], [1., -1.]] {
         for (detail, point) in [
             (Detail::Full, [0.6, 5., 6.3]),
             (Detail::Relief, [2.6, 10.5, 1.3]),
             (Detail::Impostor, [0.5, 0.5, 0.5]),
         ] {
             History::default().single(&placement, camera, detail, |d| {
-                let bent = d.with_wind(gust).transform.transform_point(point);
+                let bent = d.with_wind(gust.into()).transform.transform_point(point);
                 assert!((Vec3::from(bent) - placement.center).length() <= radius);
             });
         }
@@ -145,7 +145,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
             registered.render(camera(x), &mut objects);
             assert!(objects.iter().all(|o| o.motion.is_none()));
         } else {
-            registered.render_with_wind(camera(x), &mut objects, |_| 0.8);
+            registered.render_with_wind(camera(x), &mut objects, |_| [0.8, 0.].into());
             if x == 8. {
                 assert!(objects.iter().any(|o| o.motion.is_some()));
             }
@@ -167,7 +167,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
             |_| Visibility::Caster,
             |d| {
                 seen[d.level.index()] = true;
-                model.emit(d.with_wind(0.8), &mut objects);
+                model.emit(d.with_wind([0.8, 0.].into()), &mut objects);
             },
         );
         let moving = objects.iter().filter_map(|o| o.motion).collect::<Vec<_>>();

@@ -198,7 +198,7 @@ fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, out: &mut [u8]) {
         v(e.velocity, e.drag),
         v(e.scatter, kind),
         v(e.gravity, u32::from(e.blend == Blend::Additive) as f32),
-        v(e.wind, b.angle + mix(e.rotation[0], e.rotation[1])),
+        v(b.wind, b.angle + mix(e.rotation[0], e.rotation[1])),
         v(
             if e.kind == Kind::Ribbon {
                 b.end

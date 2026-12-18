@@ -26,7 +26,7 @@ pub(crate) struct State {
     recorded: bool,
     batch: std::cell::RefCell<IndexedInstanceBatch>,
     commands: std::cell::Cell<Option<[IndexedIndirectArgs; BINS]>>,
-    wind: Option<f32>,
+    wind: Option<sashiko_environment::WindField>,
     // Blocks changed since the last display, even if a snapshot uploaded them.
     motion_reset: u16,
     history: History,
@@ -68,7 +68,7 @@ impl State {
             // Residency and LOD follow the submitted buffers. Wind must match
             // the previous display projection even across film measurements.
             if display {
-                self.wind = Some(p.options.wind_phase);
+                self.wind = Some(p.options.wind);
                 self.motion_reset = 0;
             } else {
                 self.motion_reset = p.reset;
@@ -96,7 +96,6 @@ impl State {
         if self.pending.is_some()
             || !(0.01..=65536.).contains(&options.detail_pixels)
             || !(0.0..=1.).contains(&options.density)
-            || !options.wind_phase.is_finite()
         {
             return Err(GraphError::invalid_input(
                 "duplicate world layer or invalid settings",
@@ -169,6 +168,7 @@ impl State {
         } = *pending;
         let mut params = visibility::parameters(camera, sun, extent, options, reset);
         params[7][3] = coverage_phase;
+        params[8 + WIND_ROWS..].copy_from_slice(&self.wind.unwrap_or(options.wind).uniforms());
         let view = upload(
             g,
             params
@@ -198,7 +198,6 @@ impl State {
             gpu,
             batch: &self.batch,
             commands: &self.commands,
-            previous_wind: self.wind.unwrap_or(options.wind_phase),
         }))
     }
 }

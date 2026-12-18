@@ -174,7 +174,7 @@ impl Weather {
 
     /// Distance at which contrast falls to 2%, absent other occluders.
     /// None denotes zero extinction, avoiding infinities in recorded traces.
-    pub fn visibility_m(&self) -> Option<f32> {
-        (self.extinction_per_m > 0.).then(|| 3.912023 / self.extinction_per_m)
+    pub fn visibility_m(&self) -> Option<f64> {
+        (self.extinction_per_m > 0.).then(|| 3.912023005428146 / f64::from(self.extinction_per_m))
     }
 }

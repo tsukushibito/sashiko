@@ -52,9 +52,9 @@ forest.render(view, &mut objects);
 // 通常のシーンへ objects を渡す。
 ```
 
-`models` は原型表と同じ順序の `Vec<(Prototype, Model)>`。別カメラの履歴は共有しない。`render` は出力に追記するので、他の物体と合わせた容量を確保する。風を使うときは `render_with_wind(view, &mut objects, gust)` を呼ぶ。`gust` は根元の座標から −1～1 の強さを返す。同じ更新内では同じ位置に同じ風を与える。
+`models` は原型表と同じ順序の `Vec<(Prototype, Model)>`。別カメラの履歴は共有しない。`render` は出力に追記するので、他の物体と合わせた容量を確保する。風を使うときは `render_with_wind(view, &mut objects, gust)` を呼ぶ。`gust` は根元の座標から XZ 方向の変形量 `Vec2` を返す。[環境](environment.md)の `snapshot.wind.bend(root.into())` が使える。同じ更新内では同じ位置に同じ風を与える。
 
-谷のように専用の材質、カメラ外から届く影の判定、風、選択 ID を使う場合は [下位 API の使用例](../../examples/echoes-of-the-valley/src/desktop/scene/forest/layer.rs)を参照。`Cards::model` の先頭には `ViewLayout::for_size(prototype.size)` を渡し、続いて既存のメッシュと材質のハンドルを指定する。各段階と影用メッシュの全頂点から原型の中心までの最大距離を `Placement::model_radius` に渡せば、風と遠景形状を含む単木の半径が得られる。実際の配置では最大の尺度を掛け、`Placement::center` を中心に判定する。群木の半径には `Placement::radius()` を使う。`Forest::check_models` で未読ページを含む使用原型、版、部品数を検査してから、描画更新ごとに `update` と `draw` を呼ぶ。`Visibility::ShadowOnly` なら影だけを出す。`Draw::with_wind` は正規化した風を受け取り、根元を固定して世界 X 方向に傾ける。カメラ側の動く部品には配置と表現に基づくモーション ID を付ける。静止画の比較には `snapshot` を使う。全常駐時は個別の配置を選択できる。
+谷のように専用の材質、カメラ外から届く影の判定、風、選択 ID を使う場合は [下位 API の使用例](../../examples/echoes-of-the-valley/src/desktop/scene/forest/layer.rs)を参照。`Cards::model` の先頭には `ViewLayout::for_size(prototype.size)` を渡し、続いて既存のメッシュと材質のハンドルを指定する。各段階と影用メッシュの全頂点から原型の中心までの最大距離を `Placement::model_radius` に渡せば、風と遠景形状を含む単木の半径が得られる。実際の配置では最大の尺度を掛け、`Placement::center` を中心に判定する。群木の半径には `Placement::radius()` を使う。`Forest::check_models` で未読ページを含む使用原型、版、部品数を検査してから、描画更新ごとに `update` と `draw` を呼ぶ。`Visibility::ShadowOnly` なら影だけを出す。`Draw::with_wind` は水平の変形量を長さ 1 以内に制限し、根元を固定して風向に傾ける。カメラ側の動く部品には配置と表現に基づくモーション ID を付ける。静止画の比較には `snapshot` を使う。全常駐時は個別の配置を選択できる。
 
 ## 表示の連続性と容量
 

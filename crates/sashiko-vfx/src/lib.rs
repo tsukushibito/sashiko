@@ -272,6 +272,7 @@ impl std::error::Error for PlayError {}
 type Point = [f32; 3];
 struct Playing {
     owner: u64,
+    wind: Option<Point>,
     serial: u64,
     seed: u32,
     angle: f32,
@@ -283,6 +284,7 @@ struct Playing {
 }
 struct Birth {
     source: usize,
+    wind: Point,
     slot: usize,
     tick: u64,
     seed: u32,
@@ -294,6 +296,8 @@ struct Birth {
 /// A renderer expands this compact record on the device.
 pub struct Batch<'a> {
     pub emitter: &'a Emitter,
+    /// Velocity of the surrounding air when this batch was emitted (m/s).
+    pub wind: Point,
     pub sprite: &'a Sprite,
     pub count: u32,
     pub seed: u32,
@@ -415,6 +419,7 @@ impl VfxWorld {
         self.serial = serial;
         self.slots[slot] = Some(Playing {
             owner,
+            wind: None,
             serial: self.serial,
             seed,
             angle: 0.,
@@ -447,6 +452,28 @@ impl VfxWorld {
         }
         let Some(s) = self.get(h) else { return false };
         s.position = position;
+        true
+    }
+    /// Apply a local wind to batches born this tick and future ticks. Older
+    /// trajectories retain their launch parameters even during abrupt gusts.
+    pub fn set_wind(&mut self, h: VfxHandle, wind: Point) -> bool {
+        if !wind.iter().all(|v| v.abs() <= 1.0e8) {
+            return false;
+        }
+        let Some(s) = self.get(h) else {
+            return false;
+        };
+        s.wind = Some(wind);
+        for b in self
+            .births
+            .iter_mut()
+            .rev()
+            .take_while(|b| b.tick == self.clock)
+        {
+            if b.slot == h.slot {
+                b.wind = wind;
+            }
+        }
         true
     }
     /// Rotate a projected footprint or sprite about its surface normal.
@@ -550,6 +577,7 @@ impl VfxWorld {
             self.stats.decals += u32::from(e.kind == Kind::Decal);
             self.births.push(Birth {
                 source,
+                wind: s.wind.unwrap_or(e.wind),
                 slot: i,
                 tick: self.clock,
                 seed: s.seed
@@ -598,6 +626,7 @@ impl VfxWorld {
             };
             Batch {
                 emitter: e,
+                wind: b.wind,
                 angle: self.slots[b.slot].as_ref().unwrap().angle,
                 sprite: &source.sprite,
                 seed: b.seed,
@@ -693,6 +722,29 @@ mod tests {
             w.play_optional("play", 2, [0.; 3], 0),
             Err(PlayError::Exhausted)
         );
+    }
+    #[test]
+    fn wind_is_frozen_at_birth_and_stale_handles_cannot_redirect_it() {
+        let mut w = world(
+            Emitter {
+                interval: 1,
+                lifetime: 10,
+                ..basic()
+            },
+            4,
+        );
+        let h = w.play("play", 0, [0.; 3], 0).unwrap();
+        assert!(w.set_wind(h, [1.; 3]));
+        w.tick();
+        assert!(w.set_wind(h, [2.; 3]));
+        assert!(!w.set_wind(h, [f32::NAN; 3]));
+        w.tick();
+        assert_eq!(
+            w.batches().map(|b| b.wind).collect::<Vec<_>>(),
+            [[1.; 3], [2.; 3], [2.; 3]]
+        );
+        w.clear();
+        assert!(!w.set_wind(h, [0.; 3]));
     }
     #[test]
     fn limited_delayed_emission_stops_and_reuses_slot() {

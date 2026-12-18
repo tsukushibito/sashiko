@@ -72,7 +72,10 @@ impl Atmosphere {
 
 /// A horizontal cloud slab lit by the same sun as the terrain.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CloudLayer(pub(crate) [f32; 4]);
+pub struct CloudLayer {
+    pub(crate) slab: [f32; 4],
+    pub(crate) front: sashiko_environment::Front,
+}
 
 impl CloudLayer {
     /// Base and top elevations in metres, fractional coverage and extinction per metre.
@@ -85,7 +88,17 @@ impl CloudLayer {
         {
             return Err(GraphError::invalid_input("invalid cloud layer"));
         }
-        Ok(Self([base, top, coverage, extinction]))
+        Ok(Self {
+            slab: [base, top, coverage, extinction],
+            front: Default::default(),
+        })
+    }
+
+    /// Add the moving band's extra coverage at each ray sample. Use the
+    /// background coverage for the slab, not the value at the camera.
+    pub fn with_front(mut self, front: sashiko_environment::Front) -> Self {
+        self.front = front;
+        self
     }
 }
 

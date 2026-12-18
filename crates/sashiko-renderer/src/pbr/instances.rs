@@ -209,14 +209,16 @@ impl Transform {
         self
     }
 
-    /// Bend in world X by `slope * (world_y - pivot_y)`, preserving
+    /// Bend in world XZ by `slope * (world_y - pivot_y)`, preserving
     /// coverage and UV controls. Compute the new normal transform once.
-    pub fn shear_x(self, pivot_y: f32, slope: f32) -> Result<Self, GraphError> {
+    pub fn shear_xz(self, pivot_y: f32, slope: [f32; 2]) -> Result<Self, GraphError> {
         let mut model = self.model;
-        for (x, y) in model[0][..3].iter_mut().zip(self.model[1]) {
-            *x += slope * y;
+        for (i, k) in [0, 2].into_iter().zip(slope) {
+            for (v, y) in model[i][..3].iter_mut().zip(self.model[1]) {
+                *v += k * y;
+            }
+            model[i][3] += k * (self.model[1][3] - pivot_y);
         }
-        model[0][3] += slope * (model[1][3] - pivot_y);
         let mut changed = Self::new(model)?;
         changed.normal[1][3] = self.normal[1][3];
         changed.normal[2][3] = self.normal[2][3];
@@ -493,12 +495,12 @@ mod tests {
         let t = Transform::IDENTITY
             .with_atlas_tile(AtlasTile::new(4, 2, 3).unwrap())
             .with_lod_coverage(122, false);
-        let bend = t.shear_x(2., 0.25).unwrap();
+        let bend = t.shear_xz(2., [0.25, -0.5]).unwrap();
         assert_eq!(bend.transform_point([1., 2., 3.]), [1., 2., 3.]);
-        assert_eq!(bend.transform_point([1., 6., 3.]), [2., 6., 3.]);
+        assert_eq!(bend.transform_point([1., 6., 3.]), [2., 6., 1.]);
         assert_eq!(bend.transform_normal([1., 0., 0.]), [1., -0.25, 0.]);
         assert_eq!(t.instance_key().1, bend.instance_key().1);
-        assert!(t.shear_x(0., f32::NAN).is_err());
+        assert!(t.shear_xz(0., [0., f32::NAN]).is_err());
     }
 
     #[test]

@@ -9,7 +9,7 @@ StructuredBuffer<Plant> instances : register(t1);
 
 float4 corner(Plant plant, uint bin, uint layer, float x, float height) {
     float3 v = float3(x,height,asfloat(asuint(1.) | (layer<<2u) | bin));
-    precise float4 clip = project(deform(plant,v,bin,eye_time.xyz,tuning.z));
+    precise float4 clip = project(deform(plant,v,bin,eye_time.xyz,current_wind));
     return clip;
 }
 

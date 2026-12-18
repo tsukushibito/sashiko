@@ -177,6 +177,20 @@ fn override_returns_to_the_underlying_track() {
 }
 
 #[test]
+fn visibility_has_no_infinite_recorded_distance() {
+    let mut w = Weather {
+        extinction_per_m: 0.,
+        ..Default::default()
+    };
+    assert_eq!(w.visibility_m(), None);
+    w.extinction_per_m = f32::from_bits(1);
+    assert!(w.visibility_m().unwrap().is_finite());
+    w.extinction_per_m = 0.002;
+    let distance = w.visibility_m().unwrap();
+    assert!(((-distance * f64::from(w.extinction_per_m)).exp() - 0.02).abs() < 1e-12);
+}
+
+#[test]
 fn reject_invalid_authored_values_at_preparation() {
     let k = Keyframe {
         at: 0,

@@ -23,7 +23,9 @@ pub(super) const PASS: &str = "world cover";
 pub(super) const VERTICES: u64 = 6 * 4 * 12;
 pub(super) const INDICES: u64 = 6 * 6 * 4;
 pub(super) type Packed = [u8; RECORD];
-pub(super) type Camera = [[f32; 4]; 8];
+pub(super) const WIND_ROWS: usize = sashiko_environment::WindField::LANES;
+pub(super) type Camera = [[f32; 4]; 8 + 2 * WIND_ROWS];
+const _: () = assert!(CAMERA == 352);
 
 use crate::core::graph::{Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError};
 pub(super) fn upload(g: &mut Graph, bytes: &[u8]) -> Result<BufferHandle, GraphError> {

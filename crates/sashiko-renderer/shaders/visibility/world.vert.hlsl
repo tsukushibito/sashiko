@@ -2,7 +2,7 @@
 StructuredBuffer<Plant> instances : register(t1);
 StructuredBuffer<uint> ids : register(t2);
 #ifdef WORLD_MOTION
-struct OldWorld { float4 columns[4]; float4 eye_wind; };
+struct OldWorld { float4 columns[4]; float4 eye; };
 #ifdef __spirv__
 [[vk::push_constant]]
 #endif
@@ -23,10 +23,10 @@ WorldPixel main(float3 v : TEXCOORD0, uint instance : SV_InstanceID) {
     uint id=entry&(WORLD_CAPACITY-1u);
     Plant p=instances[id];
     // Use exactly the same ordered projection for the depth-equal pass.
-    precise float4 clip=project(deform(p,v,bin,eye_time.xyz,tuning.z));
+    precise float4 clip=project(deform(p,v,bin,eye_time.xyz,current_wind));
     WorldPixel o;
 #ifdef WORLD_MOTION
-    float3 old=deform(p,v,bin,prior.eye_wind.xyz,prior.eye_wind.w);
+    float3 old=deform(p,v,bin,prior.eye.xyz,previous_wind);
     o.current=clip;
     o.previous=prior.columns[0]*old.x+prior.columns[1]*old.y+prior.columns[2]*old.z+prior.columns[3];
     uint reset=uint(clamp(tuning.y,0.,65535.));

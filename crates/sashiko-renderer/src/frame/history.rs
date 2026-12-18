@@ -137,8 +137,8 @@ impl ViewHistory {
         Ok(())
     }
 
-    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 8] {
-        let mut data = [[0.; 4]; 8];
+    fn sky_constants(&self, view: ViewInput, sun: Sun) -> [[f32; 4]; 9] {
+        let mut data = [[0.; 4]; 9];
         let [ex, ey, ez] = view.eye();
         if let Some(air) = self.atmosphere {
             let (aerosols, profile) = air.coefficients(ey);
@@ -154,11 +154,12 @@ impl ViewHistory {
             data[3] = [sx, sy, sz, 0.];
             data[4] = [r, g, b, 0.];
             let illumination = Atmosphere::daylight(data[1][3], sy, [r, g, b]);
-            data[6..].copy_from_slice(&illumination);
+            data[6..8].copy_from_slice(&illumination);
         }
         data[5] = [ex, ey, ez, (((self.index % 61) * 23) % 61) as f32 / 61.];
         if let Some((layer, [x, z])) = self.clouds {
-            data[2] = layer.0;
+            data[2] = layer.slab;
+            data[8] = layer.front.plane();
             data[3][3] = x;
             data[4][3] = z;
         }

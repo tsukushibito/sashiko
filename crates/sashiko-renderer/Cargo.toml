@@ -26,6 +26,7 @@ memory-profiling = ["sashiko-renderer-core/memory-profiling"]
 scheduler-metrics = ["sashiko-renderer-core/scheduler-metrics"]
 
 [dependencies]
+sashiko-environment.workspace = true
 sashiko-material.workspace = true
 sashiko-vfx = { path = "../sashiko-vfx", version = "0.1.0", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
