@@ -19,6 +19,8 @@ pub use sashiko_math as math;
 #[cfg(feature = "physics")]
 pub use sashiko_physics as physics;
 pub use sashiko_streaming as streaming;
+#[cfg(feature = "terrain")]
+pub use sashiko_terrain as terrain;
 #[cfg(all(
     windows,
     feature = "presentation",

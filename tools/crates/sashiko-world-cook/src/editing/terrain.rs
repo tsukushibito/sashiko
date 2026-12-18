@@ -2,7 +2,8 @@
 //! Public horizontal and vertical units are metres; offsets are stored in cm.
 use super::{Area, Point};
 use crate::{Grid, Layers, Sample, WorldSource, route::Section};
-use sashiko::space::sculpt::{Stroke, TerrainEdits};
+use crate::{Stroke, sculpt};
+use sashiko_terrain::TerrainEdits;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -69,7 +70,8 @@ impl TerrainRules {
             return Err("brush center outside terrain".into());
         }
         let mut terrain = TerrainEdits::from_samples(std::mem::take(samples))?;
-        let changed = terrain.apply(
+        let changed = sculpt(
+            &mut terrain,
             Stroke {
                 center,
                 radius: stroke.radius / step,

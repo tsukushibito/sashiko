@@ -1,11 +1,11 @@
 //! User-authored additions. Coordinates snap to a one metre grid.
 //! Physics handles are local to one installation, never persisted.
 use super::*;
-pub use sashiko::space::sculpt::Brush;
-use sashiko::{
-    save::SaveData,
-    space::sculpt::{Stroke, TerrainEdits},
-};
+use sashiko::{save::SaveData, terrain::TerrainEdits};
+#[cfg(any(test, feature = "editor"))]
+pub use sashiko_world_cook::Brush;
+#[cfg(any(test, feature = "editor"))]
+use sashiko_world_cook::{Stroke, sculpt};
 
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -122,6 +122,7 @@ impl Layout {
         Ok(layout)
     }
 
+    #[cfg(any(test, feature = "editor"))]
     pub fn sculpt(
         &mut self,
         center: Site,
@@ -129,21 +130,20 @@ impl Layout {
         strength: f32,
         brush: Brush,
     ) -> Result<(), &'static str> {
-        if !self
-            .terrain
-            .apply(
-                Stroke {
-                    center: center.map(|v| v * 0.5),
-                    radius: radius * 0.5,
-                    strength,
-                    brush,
-                },
-                BUDGET,
-                HEIGHT,
-                original,
-                editable,
-            )
-            .map_err(|_| "地形の編集範囲が上限を超えました")?
+        if !sculpt(
+            &mut self.terrain,
+            Stroke {
+                center: center.map(|v| v * 0.5),
+                radius: radius * 0.5,
+                strength,
+                brush,
+            },
+            BUDGET,
+            HEIGHT,
+            original,
+            editable,
+        )
+        .map_err(|_| "地形の編集範囲が上限を超えました")?
         {
             return Err("保護区域または高さの限界です");
         }
@@ -166,15 +166,11 @@ impl Layout {
         self.landscape != other.landscape || self.terrain_changed(other, r)
     }
     pub fn terrain_changed(&self, other: &Self, r: RegionId) -> bool {
-        let inside = |&([x, z], _): &([i16; 2], i16)| {
-            // Include the one-ring stencil used for boundary normals.
-            (i32::from(x) - (r.x - 2) * 50).abs() <= 26
-                && (i32::from(z) - (r.z - 2) * 50).abs() <= 26
-        };
-        self.terrain
-            .samples()
-            .filter(inside)
-            .ne(other.terrain.samples().filter(inside))
+        self.terrain.changed_in_patch(
+            &other.terrain,
+            [(r.x - 2) * 50 - 25, (r.z - 2) * 50 - 25],
+            50,
+        )
     }
     #[cfg(all(windows, feature = "desktop"))]
     pub(crate) fn original(&self) -> bool {

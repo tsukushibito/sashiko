@@ -1,10 +1,10 @@
 //! Operation lists are applied to an isolated snapshot. Projects supply
 //! brush rules, budgets, vocabulary and the final gameplay constraints.
+use crate::Stroke;
 use crate::{
     Grid, Placement,
     biome::{BiomeDefinition, ScatterRule},
 };
-use sashiko::space::sculpt::Stroke;
 use serde::{Deserialize, Serialize};
 
 mod area;

@@ -9,6 +9,7 @@ use sashiko::streaming::capacity::{Importance, Outcome, Pending};
 use sashiko::streaming::{
     RegionId, RegionLoader, Regions, Request, StreamBudget, StreamCost, StreamMemory,
 };
+use sashiko::terrain::LodTransition;
 use sashiko_renderer::{
     AssetPrepareError, CapacityRecovery,
     core::{graph::BufferDesc, runtime::FrameId},
@@ -238,7 +239,7 @@ impl Upload {
             patch: Patch {
                 lease: self.lease,
                 surface: self.data.surface,
-                morph: 255,
+                morph: LodTransition::PARENT,
                 parts,
                 instances: self.data.instances,
                 beds: self.data.beds,
@@ -251,7 +252,7 @@ impl Upload {
     }
 }
 struct Patch {
-    morph: u8,
+    morph: LodTransition,
     surface: Arc<Surface>,
     parts: Vec<RenderObject>,
     instances: Vec<lod::Instance>,
@@ -269,10 +270,10 @@ impl Patch {
     }
     fn draw_terrain(&mut self, visible: &mut Vec<RenderObject>) {
         for mut terrain in self.parts.iter().copied() {
-            terrain.transform = terrain.transform.with_terrain_morph(self.morph);
+            terrain.transform = terrain.transform.with_terrain_morph(self.morph.weight());
             visible.push(terrain);
         }
-        self.morph = self.morph.saturating_sub(17);
+        self.morph.advance(17);
     }
 
     fn retire(
@@ -742,7 +743,7 @@ impl Cover {
     ) {
         Self::patches(&mut self.cells, game, view, |_region, patch| {
             #[cfg(feature = "visual-qa")]
-            let (start, morph) = (visible.len(), patch.morph);
+            let (start, morph) = (visible.len(), patch.morph.weight());
             patch.draw_terrain(visible);
             #[cfg(feature = "visual-qa")]
             view.terrain(visible, start, _region, Some(morph));
@@ -751,7 +752,7 @@ impl Cover {
 
     #[cfg(feature = "review")]
     pub(super) fn settled(&self) -> bool {
-        self.cells.resident().all(|(_, p)| p.morph == 0)
+        self.cells.resident().all(|(_, p)| p.morph.settled())
     }
 
     #[cfg(feature = "capture")]

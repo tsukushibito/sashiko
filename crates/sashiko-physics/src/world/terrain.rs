@@ -1,6 +1,7 @@
 use super::{BodyId, ColliderId, Mesh, PhysicsWorld, Shape};
 use crate::{PhysicsError, collision::finite};
 use sashiko_math::{Pose3, Vec3};
+use sashiko_terrain::HeightGrid;
 use std::sync::Arc;
 
 /// A validated, world-independent triangle mesh ready for publication.
@@ -12,6 +13,11 @@ pub struct PreparedStaticMesh {
 }
 
 impl PreparedStaticMesh {
+    /// Build a collider with the exact faces and world positions used by drawing.
+    pub fn from_grid(grid: &HeightGrid) -> Result<Self, PhysicsError> {
+        Self::new(Pose3::IDENTITY, grid.vertices(), grid.triangles())
+    }
+
     pub fn new(
         pose: Pose3,
         vertices: &[Vec3],
@@ -37,64 +43,6 @@ impl PreparedStaticMesh {
     }
 }
 
-/// A square, Y-up height patch in metres. Build on a loader thread and share
-/// the *same* diagonal and boundary samples with graphics and collision.
-pub struct HeightGrid {
-    points: Vec<Vec3>,
-    faces: Vec<[u32; 3]>,
-}
-
-impl HeightGrid {
-    pub fn sample(
-        origin: Vec3,
-        cells: u16,
-        spacing: f32,
-        mut elevation: impl FnMut(f32, f32) -> f32,
-    ) -> Result<Self, &'static str> {
-        if cells == 0 || cells == u16::MAX || !(spacing > 0. && spacing.is_finite()) {
-            return Err("invalid height grid dimensions");
-        }
-        let stride = u32::from(cells) + 1;
-        let mut points = Vec::new();
-        let mut faces = Vec::new();
-        points
-            .try_reserve_exact((stride * stride) as usize)
-            .map_err(|_| "height grid capacity")?;
-        faces
-            .try_reserve_exact(
-                2usize
-                    .checked_mul(usize::from(cells).pow(2))
-                    .ok_or("height grid capacity")?,
-            )
-            .map_err(|_| "height grid capacity")?;
-        for z in 0..stride {
-            for x in 0..stride {
-                let wx = origin.x() + x as f32 * spacing;
-                let wz = origin.z() + z as f32 * spacing;
-                let p = Vec3::new(wx, origin.y() + elevation(wx, wz), wz);
-                if !p.to_array().into_iter().all(f32::is_finite) {
-                    return Err("nonfinite elevation");
-                }
-                points.push(p);
-                if x + 1 < stride && z + 1 < stride {
-                    let a = z * stride + x;
-                    faces.extend([[a, a + stride, a + 1], [a + 1, a + stride, a + stride + 1]]);
-                }
-            }
-        }
-        Ok(Self { points, faces })
-    }
-    pub fn vertices(&self) -> &[Vec3] {
-        &self.points
-    }
-    pub fn triangles(&self) -> &[[u32; 3]] {
-        &self.faces
-    }
-    pub fn prepare_collision(&self) -> Result<PreparedStaticMesh, PhysicsError> {
-        PreparedStaticMesh::new(Pose3::IDENTITY, &self.points, &self.faces)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,10 +51,8 @@ mod tests {
     fn collision_and_draw_surface_share_a_diagonal() {
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         let shape = std::thread::spawn(|| {
-            HeightGrid::sample(Vec3::ZERO, 2, 1., |x, z| x * z)
-                .unwrap()
-                .prepare_collision()
-                .unwrap()
+            let grid = HeightGrid::sample(Vec3::ZERO, 2, 1., |x, z| x * z).unwrap();
+            PreparedStaticMesh::from_grid(&grid).unwrap()
         })
         .join()
         .unwrap();

@@ -282,6 +282,12 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ### 共通部分と作品の境界
 
+[`sashiko::terrain`](../../crates/sashiko-terrain/src/lib.rs) の格子では全区画が同じ向きの対角線と世界座標の標高を使う。
+[標高差分](../../crates/sashiko-terrain/src/elevation.rs)を含む照会は三角形の面上を補間する。
+[地形 LOD](../../crates/sashiko-terrain/src/lod.rs) は外周を固定して内側だけを親の高さから遷移させる。
+隣の区画と分割数が異なる場合の隙間は描画専用の裾で覆う。谷では 2 m の格子を使い、未編集の遠景だけを 4 m にする。
+物理には裾を含めず、法線の計算では隣の標高も参照する。
+
 - [sashiko-asset の world](../../crates/sashiko-asset/src/world.rs) は格子、区画、レイヤー、配置 ID、索引とバイナリの読込を持つ。 `sashiko-world-cook`  が[テキストの読込とクック](../../tools/crates/sashiko-world-cook/src/cook.rs)を受け持つ。[制作操作](../../tools/crates/sashiko-world-cook/src/editing.rs)は地形ブラシ、造成、材質、経路や個体の編集を複製に適用する。ブラシを適用する規則とゲーム固有の検査は作品側から渡す。
 - [視点と選択](../../tools/crates/sashiko-world-review-core/src/view.rs)は `sashiko-world-review-core` に置く。Rust の `sashiko-world-review-core` に[指示ボックス](../../tools/crates/sashiko-world-review-core/src/inbox.rs)、[注釈](../../tools/crates/sashiko-world-review-core/src/annotation.rs)、[比較](../../tools/crates/sashiko-world-review-core/src/render.rs)、[一括確定](../../tools/crates/sashiko-world-review-core/src/publish.rs)を置く。[CLI](../../tools/sashiko-world-review/src/cli.rs) と [Sashiko UI の画面](../../tools/sashiko-world-review/src/studio.rs) が同じ操作と版管理を使う。`Project` はチェックアウト、原本、配置の種類、初期視点と作品固有の操作を指定する。案件から実行ファイルやスクリプトを指定できない。
 - [谷のアダプター](../../examples/echoes-of-the-valley/src/review.rs)は[通常版のワールド](../../examples/echoes-of-the-valley/src/valley/world.rs)と同じ `Layout`、基礎地形、保護区域、配置間隔、容量を使う。`review-cli` で画面のない制作操作、`review-studio` で UI とローカル保存、Windows の `review` で[独立した実機描画](../../examples/echoes-of-the-valley/src/desktop/review/studio.rs)を追加する。ゲームの進行やセーブは動かさない。
@@ -391,7 +397,7 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 - 壁でカメラが肩から 3 m 以内に押し戻される場合は、天井までの空きに応じて視点を最大 2.45 m 上げる。水平の向きを維持するため注視点を少し前に移す。頭上にも空きがなく視点が体幹から 0.85 m 未満まで近づいたときは、人物と手の光を画面から外す。姿勢、接地、共鳴の更新は継続する。
 - [人物の描画](../../examples/echoes-of-the-valley/src/desktop/scene/actors.rs) は確定した姿勢をメッシュの関節順でパレットに書き込み、装備位置を役割から求める。守護者は手続き的に動かす。守護者は見通しが遮られたら神殿の歩行面で経路を引き直す。戦闘の判定と音や画面の合図は同じ状態を使う。
 - [ゲームプレイ](../../crates/sashiko/src/gameplay.rs)の `nearest` で、範囲内の有効な操作対象を距離順に選び、同距離なら定義順を優先する。操作ヒントと実行に同じ判定を使う。`ActionWindow` は共鳴に 5 tick、回避と跳躍に 4 tick の先行入力を認め、1 回の押下を一度だけ消費する。`Objectives<3>` は三つの花の紋章を従来どおり整数で保存し、読込時に範囲外のビットを拒否する。
-- [地形・配置エディター](../../examples/echoes-of-the-valley/src/desktop/editor.rs)では 1 m 格子に木・岩・低木を最大 32 個置ける。種類、座標、倍率、向きに加え、[地形ブラシ](../../crates/sashiko/src/space/sculpt.rs)で変更した最大 8,192 点の格子座標と元の地形からの差分を cm 単位で [Layout](../../examples/echoes-of-the-valley/src/valley/layout.rs) に保存する。旧データは差分ゼロと扱う。昇降台、キャンプ、主要遺跡、帰還洞窟の基礎と外周を保護し、読込時に座標、順序、重複、±12 m の上限を検査する。街道上に木や岩を置く操作も拒否する。
+- [地形・配置エディター](../../examples/echoes-of-the-valley/src/desktop/editor.rs)では 1 m 格子に木・岩・低木を最大 32 個置ける。種類、座標、倍率、向きに加え、[地形ブラシ](../../tools/crates/sashiko-world-cook/src/sculpt.rs)で変更した最大 8,192 点の格子座標と元の地形からの差分を cm 単位で [Layout](../../examples/echoes-of-the-valley/src/valley/layout.rs) に保存する。旧データは差分ゼロと扱う。昇降台、キャンプ、主要遺跡、帰還洞窟の基礎と外周を保護し、読込時に座標、順序、重複、±12 m の上限を検査する。街道上に木や岩を置く操作も拒否する。
 - 隆起、掘削、中心標高への平坦化、隣接 4 点による平滑化、元の地形への復元を選べる。1 ストロークは同じ変更前の標高を参照し、半径に応じて重みを減らす。点数を超えたら全体を棄却する。[EditHistory](../../tools/crates/sashiko-authoring/src/history.rs) が地形と配置をまとめて最大 64 状態保持する。影響範囲は区画の境界と法線計算用の隣接点を含む。編集中は旅を停止し、確定時に該当区画の地形と剛体を更新する。草木や配置物の高さを同じ三角形から求める。復帰時は旅人の足元が有効になるまで固定更新を進めない。道や川の編集、区画別の再ベイクは Phase 5 の対象。
 - [Live Inspector によるプレイ](../../examples/echoes-of-the-valley/docs/inspection.md#valley-media-qa)は、タイトルから仮想デバイスの入力を与える。画面と音だけを使う判断と、状態・イベントも使う QA を分ける。[直前の履歴](live-inspector.md#valley-media)は 5 秒で入れ替わる。花の紋章を共鳴中に調べる案内は、取得できる 60 tick に同期する。
 - [自動操作](../../examples/echoes-of-the-valley/src/route.rs)では世界を書き換えずに入力を作る。[入力記録](../../examples/echoes-of-the-valley/src/tour.rs)は起動版、開始時の進行、地形の差分と追加物の配置、更新周波数、入力列を保持し、再生時は帰還した tick も照合する。配置で剛体とその登録順が変わるため、記録した配置を読込時に検査し、最初の区画の公開前に復元する。ロード中の再試行は入力を進めない。

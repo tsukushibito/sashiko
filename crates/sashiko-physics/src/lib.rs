@@ -89,6 +89,6 @@ pub use batch::{
 pub use config::{Determinism, Limit, PhysicsCapacity, PhysicsConfig, PhysicsError, WrongWorld};
 pub use world::{
     Bodies, BodyId, BodyKey, BodyKind, CapsuleMotor, CharacterMove, ColliderId, ContactChange,
-    ContactEvent, HeightGrid, Hit, JointId, JointKey, Material, PhysicsWorld, PreparedStaticMesh,
-    RayQuery, WorldSnapshot,
+    ContactEvent, Hit, JointId, JointKey, Material, PhysicsWorld, PreparedStaticMesh, RayQuery,
+    WorldSnapshot,
 };

@@ -18,6 +18,7 @@ motion-matching = ["animation", "dep:sashiko-animation-motion-matching"]
 audio = ["dep:sashiko-audio"]
 audio-metrics = ["audio", "sashiko-audio/metrics"]
 rendering = ["dep:sashiko-renderer", "sashiko-renderer/shader-planning", "sashiko-asset?/renderer"]
+terrain = ["dep:sashiko-terrain"]
 physics = ["dep:sashiko-physics", "dep:sashiko-jobs"]
 live-inspector = ["dep:sashiko-inspect", "windows-sys?/Win32_System_Performance"]
 capacity-diagnostics = ["sashiko-streaming/capacity-diagnostics"]
@@ -36,6 +37,7 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Input_X
 winit = { version = "0.30", default-features = false, features = ["rwh_06"], optional = true }
 
 [dependencies]
+sashiko-terrain = { version = "0.1.0", path = "../sashiko-terrain", optional = true }
 sashiko-streaming = { version = "0.1.0", path = "../sashiko-streaming" }
 sashiko-environment.workspace = true
 tracy-client = { workspace = true, optional = true }

@@ -19,6 +19,7 @@ members = [
     "crates/sashiko-renderer",
     "crates/sashiko-renderer-core",
     "crates/sashiko-streaming",
+    "crates/sashiko-terrain",
     "crates/sashiko-ui",
     "crates/sashiko-ui-renderer",
     "crates/sashiko-vegetation",

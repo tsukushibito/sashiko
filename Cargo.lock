@@ -2295,6 +2295,7 @@ dependencies = [
  "sashiko-physics",
  "sashiko-renderer",
  "sashiko-streaming",
+ "sashiko-terrain",
  "sashiko-vegetation",
  "sashiko-vfx",
  "serde",
@@ -2555,6 +2556,7 @@ dependencies = [
  "sashiko-jobs",
  "sashiko-math",
  "sashiko-renderer-core",
+ "sashiko-terrain",
 ]
 
 [[package]]
@@ -2643,6 +2645,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-terrain"
+version = "0.1.0"
+dependencies = [
+ "sashiko-math",
+ "serde",
+]
+
+[[package]]
 name = "sashiko-ui"
 version = "0.1.0"
 dependencies = [
@@ -2724,8 +2734,8 @@ dependencies = [
 name = "sashiko-world-cook"
 version = "0.1.0"
 dependencies = [
- "sashiko",
  "sashiko-asset",
+ "sashiko-terrain",
  "serde",
  "serde_json",
 ]

@@ -6,7 +6,9 @@ pub mod biome;
 mod cook;
 mod editing;
 pub mod route;
+mod sculpt;
 mod surface;
+pub use sculpt::{Brush, Stroke, sculpt};
 
 pub use cook::{WorldSource, cook};
 pub use editing::*;

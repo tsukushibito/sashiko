@@ -3,11 +3,12 @@ use crate::streaming::{CELLS, Lease, Stage, Streams};
 use sashiko::{
     math::{Pose3, Vec3},
     physics::{
-        BodyId, BodyKind, ColliderId, HeightGrid, PhysicsCapacity, PhysicsConfig, PhysicsError,
-        PhysicsWorld, PreparedStaticMesh,
+        BodyId, BodyKind, ColliderId, PhysicsCapacity, PhysicsConfig, PhysicsError, PhysicsWorld,
+        PreparedStaticMesh,
     },
     streaming::capacity::{Capacity, ChangeError},
     streaming::{PublishError, RegionId, RegionLoader, Regions},
+    terrain::HeightGrid,
 };
 use std::sync::Arc;
 
@@ -85,7 +86,9 @@ pub mod forest_trial;
 mod layout;
 pub(crate) mod trees;
 pub mod world;
-pub use layout::{Brush, Layout, MAX_PLACEMENTS, Placed};
+#[cfg(any(test, feature = "editor"))]
+pub use layout::Brush;
+pub use layout::{Layout, MAX_PLACEMENTS, Placed};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Prop {
@@ -233,7 +236,7 @@ impl Terrain {
     fn load(r: RegionId, (layout, lease): (Arc<Layout>, Lease)) -> Self {
         let surface = Surface::build(r, layout, lease);
         Self {
-            collision: surface.grid.prepare_collision(),
+            collision: PreparedStaticMesh::from_grid(&surface.grid),
             surface,
             paths: (r == id(at(ARENA))).then(crate::sentinel::arena_paths),
         }

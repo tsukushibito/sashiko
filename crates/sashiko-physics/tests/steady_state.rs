@@ -74,11 +74,10 @@ fn steady_state() {
 
 fn prepared_tiles_and_slot_reuse() {
     use sashiko_math::Aabb3;
-    use sashiko_physics::{Bodies, HeightGrid, PhysicsCapacity, PhysicsConfig};
-    let mesh = HeightGrid::sample(-Vec3::X - Vec3::Z, 16, 0.125, |x, z| x * z)
-        .unwrap()
-        .prepare_collision()
-        .unwrap();
+    use sashiko_physics::{Bodies, PhysicsCapacity, PhysicsConfig, PreparedStaticMesh};
+    use sashiko_terrain::HeightGrid;
+    let grid = HeightGrid::sample(-Vec3::X - Vec3::Z, 16, 0.125, |x, z| x * z).unwrap();
+    let mesh = PreparedStaticMesh::from_grid(&grid).unwrap();
     let mut w = PhysicsWorld::prepare(PhysicsConfig {
         capacity: PhysicsCapacity::queries(2),
         ..Default::default()

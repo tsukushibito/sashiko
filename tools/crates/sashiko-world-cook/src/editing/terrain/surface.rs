@@ -2,7 +2,7 @@
 //! as the gameplay height grid, with one-sided differences at the boundary.
 use super::TerrainRules;
 use crate::{Grid, Layers};
-use sashiko::space::sculpt::TerrainEdits;
+use sashiko_terrain::TerrainEdits;
 use serde::Serialize;
 use std::io;
 
@@ -126,7 +126,7 @@ mod tests {
         for at in [[0., f32::INFINITY], [f32::NAN, 0.], [1., 8.]] {
             assert!(surface.measure(at).is_err());
         }
-        use sashiko::space::sculpt::{Brush, Stroke};
+        use crate::{Brush, Stroke};
         let smooth = Stroke {
             center: [2., 2.],
             radius: 1.,

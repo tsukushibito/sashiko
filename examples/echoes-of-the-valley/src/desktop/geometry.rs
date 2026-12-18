@@ -1,5 +1,8 @@
 use crate::valley::{self, Layout, Surface};
-use sashiko::math::Vec3;
+use sashiko::{
+    math::Vec3,
+    terrain::{HeightGrid, surface_normal},
+};
 use sashiko_renderer::{
     PipelineResult as Result,
     mesh::{MeshData, ShadowPartition},
@@ -41,12 +44,7 @@ fn terrain_vertex(p: Vec3, height: impl Fn(f32, f32) -> f32) -> PbrVertex {
     terrain_sample(p, height, [p.x() / 5., p.z() / 5.])
 }
 fn terrain_sample(p: Vec3, height: impl Fn(f32, f32) -> f32, uv: [f32; 2]) -> PbrVertex {
-    let (x, z) = (p.x(), p.z());
-    let normal = Vec3::new(
-        height(x - 1., z) - height(x + 1., z),
-        2.,
-        height(x, z - 1.) - height(x, z + 1.),
-    );
+    let normal = surface_normal(p, 1., height);
     vert(p, normal, uv)
 }
 
@@ -81,8 +79,7 @@ pub fn water(routes: &sashiko::asset::world::route::Routes) -> Result<Option<Mes
 #[cfg(feature = "capture")]
 pub fn trial_floor() -> Result<MeshData> {
     use crate::valley::forest_trial::height;
-    let grid =
-        sashiko::physics::HeightGrid::sample(Vec3::new(-1000., 0., -1000.), 250, 8., height)?;
+    let grid = HeightGrid::sample(Vec3::new(-1000., 0., -1000.), 250, 8., height)?;
     let vertices: Vec<_> = grid
         .vertices()
         .iter()
@@ -106,52 +103,14 @@ pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
         }
     };
     let segments = if edited { 50 } else { 25 };
-    let grid = sashiko::physics::HeightGrid::sample(
+    let grid = HeightGrid::sample(
         Vec3::new((r.x * 100 - 250) as f32, 0., (r.z * 100 - 250) as f32),
         segments,
         100. / segments as f32,
         ground,
     )?;
-    let mut v: Vec<_> = grid
-        .vertices()
-        .iter()
-        .map(|&p| terrain_vertex(p, ground))
-        .collect();
-    let mut indices = grid.triangles().as_flattened().to_vec();
-    let n = segments as u32;
-    let stride = n + 1;
-    for j in 0..n {
-        for (a, b) in [
-            (j, j + 1),
-            (n * stride + j, n * stride + j + 1),
-            (j * stride, (j + 1) * stride),
-            (j * stride + n, (j + 1) * stride + n),
-        ] {
-            let k = v.len() as u32;
-            for index in [a, b] {
-                let p = grid.vertices()[index as usize] - Vec3::Y * 16.;
-                v.push(terrain_vertex(p, ground));
-            }
-            indices.extend([a, b, k, k, b, k + 1]);
-        }
-    }
+    let (v, indices) = grid.skirted_mesh(16., |p| terrain_vertex(p, ground))?;
     Ok(MeshData::pbr(&v, &indices)?)
-}
-
-// Half-step vertices interpolate along the exact parent triangle diagonal
-// (south west to north east). Keep the shared perimeter fixed across cells.
-fn parent_height(points: &[Vec3], index: usize) -> f32 {
-    let (x, z) = (index % 51, index / 51);
-    if x == 0 || z == 0 || x == 50 || z == 50 {
-        return points[index].y();
-    }
-    let d = match (x % 2, z % 2) {
-        (1, 1) => 50,
-        (1, 0) => 1,
-        (0, 1) => 51,
-        _ => 0,
-    };
-    (points[index - d].y() + points[index + d].y()) * 0.5
 }
 
 // Fixed-size region upload classes. Partition the 50 x 50 cells into
@@ -171,10 +130,8 @@ pub fn plane(surface: &Surface, terrain_meshlets: bool) -> Result<(MeshData, Opt
     let grid = &surface.grid;
     let ground = |x, z| surface.layout.height(x, z);
     let vertices: Vec<_> = grid
-        .vertices()
-        .iter()
-        .enumerate()
-        .map(|(i, &p)| terrain_sample(p, ground, [parent_height(grid.vertices(), i), 0.2]))
+        .morph_vertices()
+        .map(|(p, parent)| terrain_sample(p, ground, [parent, 0.2]))
         .collect();
     if surface.layout.landscape.is_some() {
         let triangles = grid.triangles();
@@ -422,23 +379,5 @@ mod tests {
         }
         assert!(groups.values().all(|g| g.len() <= 64));
         assert_eq!(groups.len() * 64, SHADOW_GRID_SIZE[0]);
-    }
-
-    #[test]
-    fn morph_preserves_shared_boundary_and_matches_parent_diagonal() {
-        let points: Vec<_> = (0..51 * 51)
-            .map(|i| {
-                let (x, z) = ((i % 51) as f32, (i / 51) as f32);
-                Vec3::new(x, x * z + x * x + z * z, z)
-            })
-            .collect();
-        for i in [0, 1, 50, 51, 101, 51 * 50 + 5] {
-            assert_eq!(parent_height(&points, i), points[i].y());
-        }
-        assert_eq!(
-            parent_height(&points, 52),
-            (points[2].y() + points[102].y()) * 0.5
-        );
-        assert_eq!(parent_height(&points, 104), points[104].y());
     }
 }

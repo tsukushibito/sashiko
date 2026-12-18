@@ -26,7 +26,7 @@ pub use joint::{JointId, JointKey};
 pub use query::{Bodies, CapsuleMotor, CharacterMove, Hit, RayQuery};
 pub use snapshot::WorldSnapshot;
 use solver::{Manifold, Workspace};
-pub use terrain::{HeightGrid, PreparedStaticMesh};
+pub use terrain::PreparedStaticMesh;
 
 /// A monotonic serial disambiguates slot reuse, including after streaming.
 /// Stable across a snapshot or a replay of the same input sequence.
