@@ -17,6 +17,7 @@
 全構成ではワークスペースの単体・統合テスト一式を Linux CPU（Debug・開発検証なし）、Linux Vulkan（Debug・開発検証あり）、Windows Vulkan＋D3D12＋presentation（Release・開発検証あり）で実行します。
 
 アセット検査では Linux でソースと組み込みシェーダーを照合し、Windows の `cooked-shaders` で[事前クック](shaders.md#sample-cook)後の出力を検査します。
+共通ステージに加え、[frame の両面材質](../../verification/scenes/frame/materials.json)だけを両 API 向けに作ります。キャッシュを使う場合も、配置時にアプリが承認した一覧と各ファイルの SHA-256 を照合します。
 クック定義と承認データに一致するキャッシュがなければ、[固定版 SDK](https://vulkan.lunarg.com/sdk/home) の SHA-256 を確認し、[無人インストールのコピー専用モード](https://vulkan.lunarg.com/doc/view/1.4.341.1/windows/getting_started.html)でランナーの一時領域に展開します。キャッシュを再利用した場合も SHA-256、Naga による WGSL 検証、ABI と取り込みの試験を行います。
 
 push と PR では、全構成を選んだ場合も macOS のランナーを使いません。
@@ -61,7 +62,7 @@ Linux の CPU・Vulkan では [`ci/linux-test.toml`](../../ci/linux-test.toml) �
 [独立診断・Tracy・メモリ計測の追加検査](../../ci/feature_checks.py)では、指定 feature を宣言する全クレートと、そのクレートに直接・間接に依存する全クレートを対象にします。Cargo のメタデータから開発用・ビルド用・任意・OS 固有の依存もたどります。対象内は全ターゲットを検査し、独立診断は1種類ずつ有効にします。Windows の Vulkan 単独の独立診断3構成は同じ API の Tracy ジョブで実行し、両 API 併用時の独立診断4構成は既存の Tracy ジョブに2構成ずつ配分します。独立診断では Tracy を有効にしません。
 
 通常の各バックエンド構成ではワークスペース全体の全ターゲットをClippyで検査します。Windowsの`presentation`単独では、ネイティブbackendを無効にした状態で表示とシェーダープログラムの契約もテストします。
-LinuxのVulkanとWindowsの二API表示では、標準ビューアーと PBR Forward をパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
+LinuxのVulkanとWindowsの二API表示では、標準ビューアーと PBR Forward+ をパッケージ単独でも確認します。Cargoが有効にする依存featureは、ワークスペース全体を対象にしたときと異なるためです。
 Linux VulkanとWindowsのGPU全6構成では、開発検証の有無それぞれでReleaseをリンクし、`sashiko-renderer-core` のbackend・runtime・表示・シェーダープログラムのテストを実行します。Windows二API表示の開発構成では、これらを上記のテスト一式に含めます。
 WebGPU の表示・公開 API と共有 CPU ワーカーのブラウザ試験は別ジョブで並列に実行します。両方とも `Cargo.lock` に対応する公式 Windows 版 wasm-bindgen CLI と test runner を使い、展開前に SHA-256 を照合します。wasm-bindgen を更新するときは CI のハッシュも更新してください。
 [物理の再生試験](../design/physics.md#acceptance)は WebGPU ジョブの Windows と Wasm で tick ごとの結果を比較し、Wasm の途中保存を Windows で読み直します。手動実行の `macos-audio` では同じ入力の期待値と照合します。プラットフォーム別のジョブを省く Rust 変更でも、代表構成の lint を選んだときは書式検査ジョブで物理の CPU 試験を実行します。組み込み物理シェーダーは CI でソースとバイナリの SHA-256 を照合し、更新時には固定 SDK で再生成・検査します。

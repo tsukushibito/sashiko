@@ -180,13 +180,14 @@ jobs:
         id: shaders
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          key: cooked-windows-v1-${{ hashFiles('crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py') }}
+          key: cooked-windows-v2-${{ hashFiles('crates/sashiko-renderer/src/shader_assets/*.json', 'tools/sashiko-asset-cook/shaders/*.py', 'tools/sashiko-asset-cook/shaders/*.json', 'xtask/shaders/*.py', 'tools/sashiko-asset-cook/src/shader/material*.rs', 'tools/sashiko-asset-cook/src/shader/material/*.rs', 'verification/scenes/frame/materials.*') }}
           path: |
             crates/sashiko-renderer/standard-shaders
             crates/sashiko-renderer/canvas-shaders
             crates/sashiko-renderer/quality-shaders
             crates/sashiko-renderer/tests/fixtures/shaders
             crates/sashiko-renderer/tests/fixtures/reflection
+            verification/scenes/frame/material-shaders
       - name: Cook reviewed shaders with the pinned Windows Vulkan SDK
         if: steps.shaders.outputs.cache-hit != 'true'
         shell: pwsh
@@ -202,6 +203,7 @@ jobs:
             '--root', $sdk, '--accept-licenses', '--default-answer', '--confirm-command', 'install', 'copy_only=1')
           if ($install.ExitCode -ne 0) { throw "SDK extraction failed: $($install.ExitCode)" }
           python -B xtask/shaders/cook_samples.py --backend all --sdk $sdk
+          python -B xtask/shaders/materials.py --project frame --sdk $sdk
       - name: Verify every cooked module and managed ABI, including cache hits
         shell: pwsh
         run: |

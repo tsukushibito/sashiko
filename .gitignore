@@ -21,6 +21,7 @@ __pycache__/
 /crates/sashiko-renderer/standard-shaders/
 /examples/echoes-of-the-valley/material-shaders/
 /tools/sashiko-vegetation-studio/material-shaders/
+/verification/scenes/frame/material-shaders/
 /crates/sashiko-renderer/quality-shaders/
 /crates/sashiko-renderer/canvas-shaders/
 /crates/sashiko-renderer/tests/fixtures/shaders/

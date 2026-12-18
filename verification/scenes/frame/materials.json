@@ -1,0 +1,34 @@
+{
+  "materials": {
+    "matte": {
+      "version": 1,
+      "coverage": { "double_sided": true },
+      "nodes": [{ "op": "surface", "material": {} }],
+      "output": 0
+    }
+  },
+  "targets": [{
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "shadows": true
+      }],
+      "temporal": { "object_motion": true },
+      "post": { "base": { "gtao": 0.5 } }
+    }
+  }, {
+    "backends": ["vulkan", "d3d12"],
+    "settings": {
+      "quality_capture": true,
+      "geometry": [{
+        "techniques": ["forward_plus"],
+        "max_transforms": 16,
+        "shadows": true
+      }],
+      "temporal": { "object_motion": true },
+      "post": { "base": { "gtao": 0.5 } }
+    }
+  }]
+}

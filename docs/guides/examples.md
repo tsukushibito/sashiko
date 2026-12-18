@@ -34,7 +34,7 @@ cargo sashiko --project examples/echoes-of-the-valley run --assets $game
 
 ### 準備
 
-初回とシェーダー更新時に [`cargo xtask shaders cook`](../development/shaders.md#sample-cook) を実行します。次に PowerShell 7 で[作業ディレクトリ](getting-started.md#出力を分ける)の `$taskRun` を用意し、共通シェーダーを照合して配置します。同じ課題で入力が変わらない間は `$assets` を使い回せます。
+初回とシェーダー更新時に [共通ステージと材質をクック](../development/shaders.md#sample-cook)します。`cargo xtask shaders cook`、`cargo xtask shaders materials --project frame` の順で実行します。次に PowerShell 7 で[作業ディレクトリ](getting-started.md#出力を分ける)の `$taskRun` を用意し、共通シェーダーを照合して配置します。同じ課題で入力が変わらない間は `$assets` を使い回せます。
 
 ```powershell
 $project = "verification/scenes/frame"

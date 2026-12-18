@@ -1,5 +1,3 @@
-#[path = "../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
-mod procedural;
 use crate::scene::{Sample, Scene};
 use clap::Parser;
 use sashiko::window::{KeyCode, WindowControls, WindowHost};
@@ -178,6 +176,15 @@ fn open(
         &read(OutputFragment::ToneNeutral.module())?,
         &read(OutputFragment::Sdr(output).module())?,
     )?;
+    // SAFETY: The frame profile fixes one opaque two-sided graph. Its
+    // independently reviewed hashes authorize the inventory and every stage.
+    let pbr = unsafe {
+        sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+            fmt,
+            &shaders,
+            include_str!("../materials.sha256"),
+        )?
+    };
     let mut config = StandardConfig::new(extent);
     config.shadows = Some(ShadowSettings {
         resolution: 64,
@@ -196,7 +203,7 @@ fn open(
         },
         config,
         SceneAssets::new(&mut meshes, &mut materials, &objects)
-            .with_pbr_shaders(procedural::load(fmt, shaders)?)
+            .with_pbr_shaders(pbr)
             .with_output_programs(programs)
             .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
             .with_temporal_programs(temporal)
