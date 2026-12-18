@@ -180,9 +180,9 @@ pub fn open(assets: &Path) -> io::Result<(Digest, Layout)> {
 }
 
 #[cfg(feature = "review-cli")]
-pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
+pub fn bake(source: &sashiko_world_cook::WorldSource) -> io::Result<Layers> {
     struct ValleyFields(Layout, Option<Arc<Routes>>);
-    impl sashiko::asset::world::biome::EnvironmentProvider for ValleyFields {
+    impl sashiko_world_cook::biome::EnvironmentProvider for ValleyFields {
         fn elevation(&self, [x, z]: [f32; 2]) -> f32 {
             self.0.height(x, z)
         }
@@ -191,7 +191,7 @@ pub fn bake(source: &sashiko::asset::world::WorldSource) -> io::Result<Layers> {
         }
         fn allows(
             &self,
-            rule: &sashiko::asset::world::biome::ScatterRule,
+            rule: &sashiko_world_cook::biome::ScatterRule,
             [x, z]: [f32; 2],
             scale: f32,
         ) -> bool {
@@ -279,19 +279,14 @@ pub fn snapshot(root: &Path, assets: &Path) -> io::Result<(Digest, Layout, Layer
 
 #[cfg(feature = "review-cli")]
 pub fn edit(
-    draft: sashiko::asset::world::WorldSource,
+    draft: sashiko_world_cook::WorldSource,
     original: Option<&BiomeMap>,
-    operations: &[sashiko::authoring::world::Operation],
-) -> io::Result<sashiko::asset::world::WorldSource> {
+    operations: &[sashiko_world_cook::Operation],
+) -> io::Result<sashiko_world_cook::WorldSource> {
     Layout::from_layers(&draft.layers)?;
-    let result = sashiko::authoring::world::apply(
-        draft,
-        &grid(),
-        original,
-        operations,
-        layout::TERRAIN_RULES,
-    )
-    .map_err(io::Error::other)?;
+    let result =
+        sashiko_world_cook::apply(draft, &grid(), original, operations, layout::TERRAIN_RULES)
+            .map_err(io::Error::other)?;
     Layout::from_layers(&result.layers)?;
     Ok(result)
 }
@@ -303,16 +298,15 @@ pub(crate) mod authoring;
 mod tests {
     use super::*;
     use crate::valley::{Valley, at};
-    use sashiko::{
-        asset::world::Placement, authoring::world::Operation, math::Vec3, physics::Bodies,
-    };
+    use sashiko::{asset::world::Placement, math::Vec3, physics::Bodies};
+    use sashiko_world_cook::Operation;
 
     fn command(s: &str) -> Operation {
         serde_json::from_str(s).unwrap()
     }
 
     fn edit(base: &Layers, operations: &[Operation]) -> io::Result<Layers> {
-        let source = sashiko::asset::world::WorldSource {
+        let source = sashiko_world_cook::WorldSource {
             routes: Vec::new(),
             layers: base.clone(),
             biomes: None,

@@ -137,7 +137,7 @@ impl CellEdits {
     }
 
     pub(super) fn validate(&self, source: &BiomeSource, grid: &Grid) -> io::Result<()> {
-        if self.instances.len() > super::super::scatter::MAX_GENERATED {
+        if self.instances.len() > super::super::MAX_GENERATED {
             return Err(invalid("instance override budget exceeded"));
         }
         for (id, edit) in &self.instances {

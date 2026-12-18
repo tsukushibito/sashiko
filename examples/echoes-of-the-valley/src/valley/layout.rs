@@ -28,13 +28,12 @@ pub(super) fn editable([i, j]: [i16; 2]) -> bool {
         || BLOOMS.iter().any(|&q| dist(p, q) < 13.))
 }
 #[cfg(feature = "review-cli")]
-pub const TERRAIN_RULES: sashiko::authoring::world::TerrainRules =
-    sashiko::authoring::world::TerrainRules {
-        base: original,
-        editable,
-        max_cm: HEIGHT,
-        capacity: BUDGET,
-    };
+pub const TERRAIN_RULES: sashiko_world_cook::TerrainRules = sashiko_world_cook::TerrainRules {
+    base: original,
+    editable,
+    max_cm: HEIGHT,
+    capacity: BUDGET,
+};
 
 fn original([x, z]: [i16; 2]) -> f32 {
     ground(f32::from(x) * 2., f32::from(z) * 2.)

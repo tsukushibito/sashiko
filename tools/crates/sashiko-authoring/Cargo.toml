@@ -1,0 +1,19 @@
+[package]
+name = "sashiko-authoring"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Scene commands, edit history and character clip previews"
+
+[features]
+default = []
+clip-preview = ["sashiko/animation", "sashiko/rendering"]
+
+[dependencies]
+sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -7,7 +7,7 @@ publish = false
 description = "Immutable cooked equipment catalogs and shared offline asset reads"
 
 [features]
-world-cook = []
+world-encode = []
 image-cook = []
 metrics = []
 renderer = ["dep:sashiko-material", "dep:sashiko-renderer", "dep:glam", "dep:half"]

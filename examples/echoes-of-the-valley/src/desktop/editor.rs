@@ -4,7 +4,8 @@ use super::{
     controls::{Act, Command},
 };
 use crate::{Game, valley::*};
-use sashiko::{authoring::EditHistory, math::Vec3, space::OrbitView};
+use sashiko::{math::Vec3, space::OrbitView};
+use sashiko_authoring::EditHistory;
 
 pub(crate) struct Editor {
     pub active: bool,

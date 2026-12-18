@@ -1,0 +1,16 @@
+[package]
+name = "sashiko-world-cook"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "World source, region output, terrain tools, biome generation and route construction"
+
+[dependencies]
+sashiko = { version = "0.1.0", path = "../../../crates/sashiko", default-features = false }
+sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", features = ["world-encode"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -2,6 +2,7 @@
 //! a verified generation is a separate operation owned by the review tool.
 use super::biome::{BiomeSource, CellEdits};
 use super::*;
+use sashiko_asset::world::format::{Chunk, Index, Layer, VERSION};
 use std::{collections::BTreeMap, fs};
 
 #[derive(Default)]
@@ -146,7 +147,7 @@ impl WorldSource {
         if !self.routes.is_empty() {
             json(&root.join("routes.json"), &self.routes)?;
         }
-        for (cell, data) in layers.partition(grid)? {
+        for (cell, data) in partition(layers, grid)? {
             let dir = root.join(format!("{}-{}", cell[0], cell[1]));
             fs::create_dir(&dir)?;
             if !data.terrain.is_empty() {
@@ -171,106 +172,104 @@ impl WorldSource {
     }
 }
 
-impl Layers {
-    fn partition(self, grid: &Grid) -> io::Result<BTreeMap<[u16; 2], Cell>> {
-        let mut cells = BTreeMap::<[u16; 2], Cell>::new();
-        for s in self.terrain {
-            cells
-                .entry(grid.owner(s.0, true)?)
-                .or_default()
-                .terrain
-                .push(s);
-        }
-        for p in self.placements {
-            cells
-                .entry(grid.owner([p.x, p.z], false)?)
-                .or_default()
-                .placements
-                .push(p);
-        }
-        Ok(cells)
+fn partition(layers: Layers, grid: &Grid) -> io::Result<BTreeMap<[u16; 2], Cell>> {
+    let mut cells = BTreeMap::<[u16; 2], Cell>::new();
+    for s in layers.terrain {
+        cells
+            .entry(grid.owner(s.0, true)?)
+            .or_default()
+            .terrain
+            .push(s);
     }
+    for p in layers.placements {
+        cells
+            .entry(grid.owner([p.x, p.z], false)?)
+            .or_default()
+            .placements
+            .push(p);
+    }
+    Ok(cells)
+}
 
-    /// Produce a canonical binary snapshot in a fresh directory.
-    /// Caller must verify project-specific policy before publishing.
-    pub fn cook(mut self, grid: &Grid, limits: Limits, output: &Path) -> io::Result<Digest> {
-        self.check(grid, limits)?;
-        let routes = self.routes.take();
-        let map = self.biomes.take();
-        let mut cells = self.partition(grid)?;
-        if map.is_some() {
-            for x in 0..grid.dimensions[0] {
-                for z in 0..grid.dimensions[1] {
-                    cells.entry([x, z]).or_default();
-                }
+/// Produce a canonical binary snapshot in a fresh directory.
+/// Caller must verify project-specific policy before publishing.
+pub fn cook(mut layers: Layers, grid: &Grid, limits: Limits, output: &Path) -> io::Result<Digest> {
+    layers.check(grid, limits)?;
+    let routes = layers.routes.take();
+    let map = layers.biomes.take();
+    let mut cells = partition(layers, grid)?;
+    if map.is_some() {
+        for x in 0..grid.dimensions[0] {
+            for z in 0..grid.dimensions[1] {
+                cells.entry([x, z]).or_default();
             }
         }
-        fs::create_dir(output)?;
-        let folder = output.join("staging");
-        fs::create_dir(&folder)?;
-        let mut index = Index {
-            version: VERSION,
-            grid: grid.clone(),
-            biomes: map.as_ref().map(|m| m.profile.clone()),
-            pages: map
-                .as_ref()
-                .map(|m| m.cook_surface(&folder))
-                .transpose()?
-                .flatten(),
-            routes: if let Some(routes) = routes {
-                let bytes = serde_json::to_vec(routes.as_ref())?;
-                if bytes.len() > route::BYTE_LIMIT {
-                    return Err(invalid("oversized route data"));
-                }
-                fs::write(folder.join("routes.json"), &bytes)?;
-                Some(Digest::of(&bytes))
-            } else {
-                None
-            },
-            chunks: Vec::new(),
-        };
-        for (cell, data) in cells {
-            let mut write = |layer, bytes: Vec<u8>| -> io::Result<()> {
-                if !bytes.is_empty() {
-                    let chunk = Chunk {
-                        cell,
-                        layer,
-                        bytes: bytes.len(),
-                        hash: Digest::of(&bytes),
-                    };
-                    fs::write(folder.join(chunk.filename()), bytes)?;
-                    index.chunks.push(chunk);
-                }
-                Ok(())
-            };
-            let mut terrain = Vec::with_capacity(data.terrain.len() * 6);
-            for ([x, z], cm) in data.terrain {
-                for n in [x, z, cm] {
-                    terrain.extend(n.to_le_bytes());
-                }
-            }
-            write(Layer::Terrain, terrain)?;
-            let mut placements = Vec::new();
-            for p in data.placements {
-                placements.extend(p.x.to_le_bytes());
-                placements.extend(p.z.to_le_bytes());
-                placements.extend([p.scale, p.turn, p.id.len() as u8, p.kind.len() as u8]);
-                placements.extend(p.id.as_bytes());
-                placements.extend(p.kind.as_bytes());
-            }
-            write(Layer::Placements, placements)?;
-            if let Some(map) = &map {
-                write(Layer::Biomes, map.encode(cell)?)?;
-                write(Layer::Scatter, map.encode_scatter(cell))?;
-            }
-        }
-        let bytes = serde_json::to_vec(&index)?;
-        let revision = Digest::of(&bytes);
-        fs::write(folder.join("index.json"), bytes)?;
-        fs::rename(folder, output.join(revision.to_string()))?;
-        fs::write(output.join("current"), format!("{revision}\n"))?;
-        Ok(revision)
     }
+    fs::create_dir(output)?;
+    let folder = output.join("staging");
+    fs::create_dir(&folder)?;
+    let mut index = Index {
+        version: VERSION,
+        grid: grid.clone(),
+        biomes: map.as_ref().map(|m| m.profile().clone()),
+        pages: map
+            .as_ref()
+            .map(|m| crate::surface::cook_surface(m, &folder))
+            .transpose()?
+            .flatten(),
+        routes: if let Some(routes) = routes {
+            let bytes = serde_json::to_vec(routes.as_ref())?;
+            if bytes.len() > route::BYTE_LIMIT {
+                return Err(invalid("oversized route data"));
+            }
+            fs::write(folder.join("routes.json"), &bytes)?;
+            Some(Digest::of(&bytes))
+        } else {
+            None
+        },
+        chunks: Vec::new(),
+    };
+    for (cell, data) in cells {
+        let mut write = |layer, bytes: Vec<u8>| -> io::Result<()> {
+            if !bytes.is_empty() {
+                let chunk = Chunk {
+                    cell,
+                    layer,
+                    bytes: bytes.len(),
+                    hash: Digest::of(&bytes),
+                };
+                fs::write(folder.join(chunk.filename()), bytes)?;
+                index.chunks.push(chunk);
+            }
+            Ok(())
+        };
+        let mut terrain = Vec::with_capacity(data.terrain.len() * 6);
+        for ([x, z], cm) in data.terrain {
+            for n in [x, z, cm] {
+                terrain.extend(n.to_le_bytes());
+            }
+        }
+        write(Layer::Terrain, terrain)?;
+        let mut placements = Vec::new();
+        for p in data.placements {
+            placements.extend(p.x.to_le_bytes());
+            placements.extend(p.z.to_le_bytes());
+            placements.extend([p.scale, p.turn, p.id.len() as u8, p.kind.len() as u8]);
+            placements.extend(p.id.as_bytes());
+            placements.extend(p.kind.as_bytes());
+        }
+        write(Layer::Placements, placements)?;
+        if let Some(map) = &map {
+            write(Layer::Biomes, map.encode(cell)?)?;
+            write(Layer::Scatter, map.encode_scatter(cell))?;
+        }
+    }
+    let bytes = serde_json::to_vec(&index)?;
+    let revision = Digest::of(&bytes);
+    fs::write(folder.join("index.json"), bytes)?;
+    fs::rename(folder, output.join(revision.to_string()))?;
+    fs::write(output.join("current"), format!("{revision}\n"))?;
+    Ok(revision)
 }
 
 #[cfg(test)]
@@ -321,14 +320,14 @@ mod tests {
             biomes: None,
         };
         draft.write(&source, &grid, limits)?;
-        let rev = layers.clone().cook(&grid, limits, &first)?;
+        let rev = cook(layers.clone(), &grid, limits, &first)?;
         let opened = Layers::open(&first, &grid, limits)?;
         assert_eq!(opened.revision, rev);
         assert_eq!(opened.layers, layers);
         assert!(opened.surface.is_none());
         let read = WorldSource::read(&source, &grid, limits)?;
         assert_eq!(read, draft);
-        assert_eq!(read.layers.cook(&grid, limits, &second)?, rev);
+        assert_eq!(cook(read.layers, &grid, limits, &second)?, rev);
         let bad = |dir: &Path| assert!(Layers::open(dir, &grid, limits).is_err());
         let folder = first.join(rev.to_string());
         let file = folder.join("1-1-terrain.bin");
@@ -366,13 +365,9 @@ mod tests {
         assert!(WorldSource::read(&source, &grid, limits).is_err());
         let mut duplicate = layers.clone();
         duplicate.placements.push(layers.placements[0].clone());
-        assert!(
-            duplicate
-                .cook(&grid, limits, &root.join("duplicate"))
-                .is_err()
-        );
+        assert!(cook(duplicate, &grid, limits, &root.join("duplicate")).is_err());
         let empty = root.join("empty");
-        Layers::default().cook(&grid, limits, &empty)?;
+        cook(Layers::default(), &grid, limits, &empty)?;
         assert_eq!(
             Layers::open(&empty, &grid, limits)?.layers,
             Layers::default()

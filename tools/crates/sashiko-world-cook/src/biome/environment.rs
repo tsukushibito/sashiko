@@ -1,4 +1,4 @@
-use super::super::{BiomeInfo, BiomeMap, habitat::Profile};
+use super::super::{BiomeInfo, BiomeMap, Profile};
 use super::*;
 use crate::Digest;
 
@@ -117,7 +117,7 @@ impl BiomeSource {
             materials: catalog.materials.clone(),
         };
         let mut map = BiomeMap::allocate(grid, profile)?;
-        let [w, h] = map.size;
+        let [w, h] = map.size();
         let step = f32::from(grid.step_m);
         let count = map.fields().len();
         let fields: Vec<_> = catalog
@@ -127,13 +127,14 @@ impl BiomeSource {
             .collect();
         // Elevation is evaluated exactly once per shared node. Slopes are
         // central differences except at the physical edge of the world.
-        for (i, row) in map.environment.chunks_exact_mut(count).enumerate() {
+        let data = map.channels_mut();
+        for (i, row) in data.environment.chunks_exact_mut(count).enumerate() {
             let p = blend::point(grid, w, i);
             let xz = p.map(|v| f32::from(v) * step);
             let y = provider.elevation(xz);
             row[0] = y;
             let edits = self.edits.environment.get(&p);
-            map.flags[i] = u8::from(edits.is_some())
+            data.flags[i] = u8::from(edits.is_some())
                 | u8::from(self.edits.biomes.contains_key(&p)) << 1
                 | u8::from(self.edits.density.contains_key(&p)) << 2
                 | u8::from(self.edits.materials.contains_key(&p)) << 3;
@@ -156,12 +157,12 @@ impl BiomeSource {
             let derivative = |k: usize, n: usize, stride: usize| {
                 let before = usize::from(k > 0);
                 let after = usize::from(k + 1 < n);
-                (map.environment[(i + after * stride) * count]
-                    - map.environment[(i - before * stride) * count])
+                (data.environment[(i + after * stride) * count]
+                    - data.environment[(i - before * stride) * count])
                     / ((before + after) as f32 * step)
             };
             let (dx, dz) = (derivative(i % w, w, 1), derivative(i / w, h, w));
-            map.environment[i * count + 1] = (dx * dx + dz * dz).sqrt().atan().to_degrees();
+            data.environment[i * count + 1] = (dx * dx + dz * dz).sqrt().atan().to_degrees();
         }
         self.blend(&defs, &mut map)?;
         let materials: Vec<_> = defs
@@ -175,10 +176,11 @@ impl BiomeSource {
                     .collect::<Vec<_>>()
             })
             .collect();
-        for (i, (weights, row)) in map
+        let data = map.channels_mut();
+        for (i, (weights, row)) in data
             .weights
             .chunks_exact(defs.len())
-            .zip(map.materials.chunks_exact_mut(catalog.materials.len()))
+            .zip(data.materials.chunks_exact_mut(catalog.materials.len()))
             .enumerate()
         {
             let mut contributions = [0.; MAX_MATERIALS];

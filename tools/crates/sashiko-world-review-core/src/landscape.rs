@@ -1,7 +1,7 @@
 //! Shared diagnostics for the runtime page producer, the review map and
 //! Codex instructions. A color grid is prepared once per version/layer.
 use crate::{Digest, Image, Metadata, Result, ReviewLayer, Subject, Target, Viewpoint, invalid};
-use sashiko::asset::world::{BiomeMap, Generated, Grid, Layers, RuleInfo};
+use sashiko_asset::world::{BiomeMap, Generated, Grid, Layers, RuleInfo};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -95,7 +95,7 @@ impl Target {
     pub fn describe(
         &mut self,
         map: &BiomeMap,
-        routes: Option<&sashiko::asset::world::route::Routes>,
+        routes: Option<&sashiko_asset::world::route::Routes>,
     ) {
         self.route = self
             .focus()
@@ -189,8 +189,8 @@ impl Colors {
         map: &BiomeMap,
         reference: &BiomeMap,
         layer: ReviewLayer,
-        rules: sashiko::authoring::world::TerrainRules,
-        routes: Option<&sashiko::asset::world::route::Routes>,
+        rules: sashiko_world_cook::TerrainRules,
+        routes: Option<&sashiko_asset::world::route::Routes>,
     ) -> Result<Self> {
         use ReviewLayer::*;
         let grid = map.grid();

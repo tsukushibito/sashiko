@@ -2,7 +2,7 @@
 //! Slot numbers belong to one immutable cook.
 use super::*;
 
-pub(super) const MAX_GENERATED: usize = 2 << 20;
+pub const MAX_GENERATED: usize = 2 << 20;
 pub(super) const RECORD_BYTES: usize = 26;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,8 +51,8 @@ impl BiomeMap {
         self.scatter.values().flatten()
     }
 
-    #[cfg(feature = "world-cook")]
-    pub(super) fn encode_scatter(&self, cell: [u16; 2]) -> Vec<u8> {
+    #[cfg(feature = "world-encode")]
+    pub fn encode_scatter(&self, cell: [u16; 2]) -> Vec<u8> {
         let items = self.generated(cell);
         let mut bytes = Vec::with_capacity(items.len() * RECORD_BYTES);
         for item in items {
@@ -107,6 +107,33 @@ impl BiomeMap {
             });
         }
         self.scatter.insert(cell, items);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "world-encode")]
+impl BiomeMap {
+    /// Install a complete set of cell records and derive its encoded count.
+    pub fn set_instances(
+        &mut self,
+        cells: std::collections::BTreeMap<[u16; 2], Vec<Generated>>,
+    ) -> io::Result<()> {
+        let mut total = 0;
+        for (&cell, items) in &cells {
+            if items.is_empty()
+                || items.len() > MAX_GENERATED - total
+                || items.windows(2).any(|w| w[0].id >= w[1].id)
+                || items.iter().any(|g| {
+                    self.grid.region(g.xz) != Some(cell)
+                        || usize::from(g.rule) >= self.rules().len()
+                })
+            {
+                return Err(invalid("invalid generated cell"));
+            }
+            total += items.len();
+        }
+        self.scatter = cells;
+        self.profile.generated = total;
         Ok(())
     }
 }

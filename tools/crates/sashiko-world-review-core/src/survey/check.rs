@@ -1,13 +1,11 @@
 //! Compare final cooks. Earthwork volumes approximate the signed difference
 //! of the two sample columns, not the sum of overlapping authoring strokes.
 use crate::Result;
-use sashiko::{
-    asset::world::{
-        Grid, Layers,
-        route::{Ribbon, Section},
-    },
-    authoring::world::Surface,
+use sashiko_asset::world::{
+    Grid, Layers,
+    route::{Ribbon, Section},
 };
+use sashiko_world_cook::Surface;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

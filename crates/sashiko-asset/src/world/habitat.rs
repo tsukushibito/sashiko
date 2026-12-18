@@ -28,7 +28,7 @@ pub struct BiomeInfo {
 
 // Numeric properties participate in f32 interpolation. Reject an overflowing
 // JSON number even when its current weight is zero (infinity * 0 is NaN).
-pub(super) fn valid_properties(properties: &BTreeMap<String, serde_json::Value>) -> bool {
+pub fn valid_properties(properties: &BTreeMap<String, serde_json::Value>) -> bool {
     properties.iter().all(|(key, value)| {
         identifier(key) && value.as_f64().is_none_or(|v| (v as f32).is_finite())
     })
@@ -36,7 +36,7 @@ pub(super) fn valid_properties(properties: &BTreeMap<String, serde_json::Value>)
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Profile {
+pub struct Profile {
     pub rules: Vec<RuleInfo>,
     pub generated: usize,
     pub paging: Option<SurfacePaging>,
@@ -67,7 +67,7 @@ pub struct BiomeMap {
 impl BiomeMap {
     /// Global lattice points whose baked environment, masks or contributions
     /// differ. Placement changes are compared separately by stable ID.
-    #[cfg(feature = "world-cook")]
+    #[cfg(feature = "world-encode")]
     pub fn changed_samples<'a>(
         &'a self,
         before: &'a Self,
@@ -113,7 +113,7 @@ impl BiomeMap {
         }))
     }
 
-    pub(super) fn allocate(grid: &Grid, p: Profile) -> io::Result<Self> {
+    pub fn allocate(grid: &Grid, p: Profile) -> io::Result<Self> {
         let size = lattice(grid)?;
         if let Some(config) = p.paging {
             config.layout(grid)?;
@@ -225,8 +225,8 @@ impl BiomeMap {
         Ok(self.points(cell)?.count() * self.stride())
     }
 
-    #[cfg(feature = "world-cook")]
-    pub(super) fn encode(&self, cell: [u16; 2]) -> io::Result<Vec<u8>> {
+    #[cfg(feature = "world-encode")]
+    pub fn encode(&self, cell: [u16; 2]) -> io::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(self.bytes(cell)?);
         let (b, m, f) = (
             self.biomes().len(),
@@ -312,11 +312,18 @@ impl<'a> BiomeSample<'a> {
         }
         &self.map.biomes()[best]
     }
+    /// Bilinear lattice indices and coefficients for associated per-point data.
+    pub fn interpolation(&self) -> impl Iterator<Item = (usize, f32)> {
+        self.indices.into_iter().zip(self.mix)
+    }
     pub fn environment(&self, name: &str) -> Option<f32> {
         let slot = self.map.fields().iter().position(|k| k == name)?;
         Some(self.environment_at(slot))
     }
-    pub(super) fn environment_at(&self, slot: usize) -> f32 {
+    pub fn field(&self, slot: usize) -> Option<f32> {
+        (slot < self.map.fields().len()).then(|| self.environment_at(slot))
+    }
+    fn environment_at(&self, slot: usize) -> f32 {
         self.interpolate(|i| self.map.environment[i * self.map.fields().len() + slot])
     }
     pub fn property(&self, key: &str) -> f32 {
@@ -333,5 +340,29 @@ impl<'a> BiomeSample<'a> {
             .max_by(|&a, &b| self.mix[a].total_cmp(&self.mix[b]))
             .unwrap();
         self.map.flags[self.indices[closest]]
+    }
+}
+
+/// Size-preserving access to the cells allocated for a validated profile.
+#[cfg(feature = "world-encode")]
+pub struct BiomeChannels<'a> {
+    pub weights: &'a mut [u8],
+    pub materials: &'a mut [u8],
+    pub environment: &'a mut [f32],
+    pub flags: &'a mut [u8],
+}
+
+#[cfg(feature = "world-encode")]
+impl BiomeMap {
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+    pub fn channels_mut(&mut self) -> BiomeChannels<'_> {
+        BiomeChannels {
+            weights: &mut self.weights,
+            materials: &mut self.materials,
+            environment: &mut self.environment,
+            flags: &mut self.flags,
+        }
     }
 }

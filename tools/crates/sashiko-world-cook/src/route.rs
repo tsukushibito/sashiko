@@ -1,5 +1,23 @@
-use super::*;
-use crate::world::Sample;
+use crate::invalid;
+pub use sashiko_asset::world::route::*;
+use sashiko_asset::{
+    Digest,
+    world::{Grid, Sample},
+};
+use serde::{Deserialize, Serialize};
+use std::io;
+fn difference(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn length(a: [f32; 2]) -> f32 {
+    (a[0] * a[0] + a[1] * a[1]).sqrt()
+}
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+fn cross(a: [f32; 2], b: [f32; 2]) -> f32 {
+    a[0] * b[1] - a[1] * b[0]
+}
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,13 +158,9 @@ fn check_crossings(lines: &[Ribbon]) -> io::Result<()> {
     let range = |k: usize| {
         let min = lines
             .iter()
-            .map(|r| r.lookup.bounds[0][k])
+            .map(|r| r.bounds()[0][k])
             .fold(f32::INFINITY, f32::min);
-        lines
-            .iter()
-            .map(|r| r.lookup.bounds[1][k])
-            .fold(min, f32::max)
-            - min
+        lines.iter().map(|r| r.bounds()[1][k]).fold(min, f32::max) - min
     };
     let k = usize::from(range(1) > range(0));
     spans.sort_by(|a, b| a.2[k].min(a.3[k]).total_cmp(&b.2[k].min(b.3[k])));
@@ -165,39 +179,37 @@ fn check_crossings(lines: &[Ribbon]) -> io::Result<()> {
     Ok(())
 }
 
-impl Routes {
-    pub fn bake(routes: &[Route], terrain: &[Sample], grid: &Grid) -> io::Result<Option<Self>> {
-        if routes.is_empty() {
-            return Ok(None);
-        }
-        if grid.step_m == 0
-            || routes.len() > MAX_ROUTES
-            || routes.windows(2).any(|w| w[0].id >= w[1].id)
-        {
-            return Err(invalid(
-                "expected unique routes sorted by ID, within capacity",
-            ));
-        }
-        let mut budget = MAX_STATIONS;
-        let lines = routes
-            .iter()
-            .map(|route| {
-                route
-                    .bake(grid, &mut budget)
-                    .map_err(|e| invalid(format!("route {}: {e}", route.id)))
-            })
-            .collect::<io::Result<Vec<_>>>()?;
-        let source = Digest::of(&serde_json::to_vec(&(routes, terrain))?);
-        let network = Self::prepare(source, lines, grid)?;
-        check_crossings(network.lines())?;
-        Ok(Some(network))
+pub fn bake(routes: &[Route], terrain: &[Sample], grid: &Grid) -> io::Result<Option<Routes>> {
+    if routes.is_empty() {
+        return Ok(None);
     }
+    if grid.step_m == 0
+        || routes.len() > MAX_ROUTES
+        || routes.windows(2).any(|w| w[0].id >= w[1].id)
+    {
+        return Err(invalid(
+            "expected unique routes sorted by ID, within capacity",
+        ));
+    }
+    let mut budget = MAX_STATIONS;
+    let lines = routes
+        .iter()
+        .map(|route| {
+            route
+                .bake(grid, &mut budget)
+                .map_err(|e| invalid(format!("route {}: {e}", route.id)))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let source = Digest::of(&serde_json::to_vec(&(routes, terrain))?);
+    let network = Routes::prepare(source, lines, grid)?;
+    check_crossings(network.lines())?;
+    Ok(Some(network))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{Layers, Limits, WorldSource};
+    use crate::{Layers, Limits, WorldSource};
 
     fn route() -> Route {
         Route {
@@ -260,7 +272,7 @@ mod tests {
         };
         doc.write(&root.join("source"), &grid, limits)?;
         assert_eq!(doc, WorldSource::read(&root.join("source"), &grid, limits)?);
-        let routes = Routes::bake(&doc.routes, &[], &grid)?.unwrap();
+        let routes = bake(&doc.routes, &[], &grid)?.unwrap();
         let line = &routes.lines()[0];
         assert!(
             line.stations()
@@ -276,7 +288,7 @@ mod tests {
             ..Default::default()
         };
         let out = root.join("world");
-        let hash = fixture.clone().cook(&grid, limits, &out)?;
+        let hash = crate::cook(fixture.clone(), &grid, limits, &out)?;
         let loaded = Layers::open(&out, &grid, limits)?;
         assert_eq!(loaded.layers, fixture);
         std::fs::write(out.join(hash.to_string()).join("routes.json"), "{}")?;
@@ -291,10 +303,12 @@ mod tests {
         for (p, xz) in r.points.iter_mut().zip([[-20., 0.], [0., 0.], [0., 20.]]) {
             p.xz = xz;
         }
-        let tracks = Routes::bake(&[r], &[], &grid()).unwrap().unwrap();
+        let tracks = bake(&[r], &[], &grid()).unwrap().unwrap();
         let line = &tracks.lines()[0];
         for pair in line.stations().windows(2) {
-            let vertices = water::quad(pair[0], pair[1]);
+            let [a, b] = pair[0].banks();
+            let [c, d] = pair[1].banks();
+            let vertices = [a, b, c, d];
             for triangle in Station::TRIANGLES {
                 let center = std::array::from_fn(|axis| {
                     triangle.iter().map(|&i| vertices[i][axis]).sum::<f32>() / 3.
@@ -316,7 +330,7 @@ mod tests {
     fn footprint_matches_point_queries_at_seams_and_across_width_changes() {
         use std::collections::BTreeMap;
         let grid = grid();
-        let tracks = Routes::bake(&[route()], &[], &grid).unwrap().unwrap();
+        let tracks = bake(&[route()], &[], &grid).unwrap().unwrap();
         let r = &tracks.lines()[0];
         let mut samples = BTreeMap::new();
         for (p, hit) in r.footprint() {
@@ -337,7 +351,7 @@ mod tests {
     #[test]
     fn decoded_tracks_must_be_valid_before_exposing_a_ribbon() {
         let grid = grid();
-        let tracks = Routes::bake(&[route()], &[], &grid).unwrap().unwrap();
+        let tracks = bake(&[route()], &[], &grid).unwrap().unwrap();
         let mut json = serde_json::to_value(&tracks).unwrap();
         json["lines"][0]["stations"] = serde_json::json!([]);
         assert!(Routes::decode(&serde_json::to_vec(&json).unwrap(), &grid).is_err());
@@ -348,14 +362,14 @@ mod tests {
         let g = grid();
         let mut r = route();
         r.points[1].width = 0.;
-        assert!(Routes::bake(&[r], &[], &g).is_err());
+        assert!(bake(&[r], &[], &g).is_err());
         let mut r = route();
         r.points[1].xz = r.points[0].xz;
-        assert!(Routes::bake(&[r], &[], &g).is_err());
+        assert!(bake(&[r], &[], &g).is_err());
         let mut r = route();
         r.points[1].y = 30.;
         r.section = Section::Road { max_grade: 0.1 };
-        assert!(Routes::bake(&[r], &[], &g).is_err());
+        assert!(bake(&[r], &[], &g).is_err());
         let mut r = route();
         r.section = Section::Road { max_grade: 0.1 };
         r.points = [
@@ -372,6 +386,6 @@ mod tests {
             width: 2.,
         })
         .to_vec();
-        assert!(Routes::bake(&[r], &[], &g).is_err());
+        assert!(bake(&[r], &[], &g).is_err());
     }
 }

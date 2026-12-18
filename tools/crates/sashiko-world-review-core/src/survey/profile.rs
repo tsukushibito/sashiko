@@ -2,10 +2,8 @@
 //! and routes while the section dialog is open, not the entire biome archive.
 use super::{MAX_SAMPLES, Xz};
 use crate::{Digest, Result, Review, invalid};
-use sashiko::{
-    asset::world::route::{Ribbon, Routes},
-    authoring::world::Surface,
-};
+use sashiko_asset::world::route::{Ribbon, Routes};
+use sashiko_world_cook::Surface;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 

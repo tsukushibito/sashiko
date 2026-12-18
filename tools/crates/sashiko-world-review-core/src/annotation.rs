@@ -1,9 +1,9 @@
 //! Fixed source-pixel annotations. Only a deliberate ground correction can
 //! see through a foreground object. The label and terrain plane are independent.
 use crate::landscape::{Instance, Location};
+use crate::view::CaptureProjection;
 use crate::{Digest, Image, Result, Viewpoint, invalid};
-use sashiko::asset::world::{Grid, Placement};
-use sashiko::authoring::review::CaptureProjection;
+use sashiko_asset::world::{Grid, Placement};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

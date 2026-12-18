@@ -229,7 +229,7 @@ impl BiomeSource {
                         .get(id)
                         .is_none_or(|r| !(0.0..=r.candidates_per_m2).contains(v))
                 })
-                || !super::habitat::valid_properties(&def.properties)
+                || !super::valid_properties(&def.properties)
             {
                 return Err(invalid(format!(
                     "invalid biome {key}: check name, color, conditions, materials, scatter and properties"
@@ -244,7 +244,7 @@ impl BiomeSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{Limits, WorldSource};
+    use crate::{Limits, WorldSource};
     use serde_json::json;
 
     fn example() -> (Grid, BiomeSource) {
@@ -436,7 +436,7 @@ mod tests {
             }
         }
         let (grid, mut source) = example();
-        source.catalog.paging = Some(crate::world::SurfacePaging { side: 8, gutter: 1 });
+        source.catalog.paging = Some(crate::SurfacePaging { side: 8, gutter: 1 });
         source.catalog.rules.insert(
             "ore".into(),
             serde_json::from_value(json!({
@@ -485,7 +485,7 @@ mod tests {
             placements: 0,
             samples: 0,
         };
-        let rev = layers.clone().cook(&grid, limits, &path)?;
+        let rev = crate::cook(layers.clone(), &grid, limits, &path)?;
         let opened = super::super::Layers::open(&path, &grid, limits)?;
         assert_eq!(opened.revision, rev);
         assert_eq!(opened.layers, layers);

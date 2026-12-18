@@ -176,6 +176,17 @@ impl Entity {
             .to_array()
             .into()
     }
+    /// Convert a world-space displacement to local space. A flattened
+    /// transform has no unique inverse.
+    pub fn inverse_transform_vector(&self, world: Vec3) -> Option<Vec3> {
+        let basis = glam::Mat3::from(self.world.matrix3);
+        (basis.determinant() != 0.).then(|| {
+            Vec3::from_array(
+                (basis.inverse() * glam::Vec3::from_array(world.to_array())).to_array(),
+            )
+        })
+    }
+
     pub fn transform_point(&self, local: Vec3) -> Vec3 {
         self.world
             .transform_point3(local.to_array().into())

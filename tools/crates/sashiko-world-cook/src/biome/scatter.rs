@@ -1,6 +1,6 @@
 //! Candidate addresses use the global sample lattice. Neither load order,
 //! biome dominance nor a cell's accepted count contributes to the RNG.
-use super::super::{BiomeMap, Generated, scatter::MAX_GENERATED};
+use super::super::{BiomeMap, Generated, MAX_GENERATED};
 use super::*;
 use environment::{mix, noise, seed_for, unit};
 use std::collections::HashMap;
@@ -46,6 +46,7 @@ impl Candidates {
             *w = w.max(r.spacing_m);
         }
         let mut occupied = HashMap::<(usize, i32, i32), Vec<([f32; 2], f32)>>::new();
+        let mut cells = BTreeMap::<_, Vec<_>>::new();
         for g in self.items {
             let r = rules[g.rule as usize];
             let layer = usize::from(r.ground_cover);
@@ -82,16 +83,15 @@ impl Candidates {
                 .grid()
                 .region(g.xz)
                 .ok_or_else(|| invalid("scatter coordinate out of bounds"))?;
-            map.scatter.entry(cell).or_default().push(g);
-            map.profile.generated += 1;
+            cells.entry(cell).or_default().push(g);
         }
         // The persisted form always uses ID order, even in mixed cells.
-        for cell in map.scatter.values_mut() {
+        for cell in cells.values_mut() {
             if cell.first().is_some_and(|g| g.pinned) {
                 cell.sort_unstable_by_key(|g| g.id);
             }
         }
-        Ok(())
+        map.set_instances(cells)
     }
 }
 
@@ -199,17 +199,14 @@ impl BiomeSource {
                         // Keep the same rounding for a unit multiplier even
                         // if a remote edit introduces the first painted point.
                         density *= if let Some(m) = &multiplier {
-                            sample
-                                .mix
-                                .into_iter()
-                                .zip(sample.indices)
-                                .map(|(t, i)| t * m[i])
-                                .sum::<f32>()
+                            sample.interpolation().map(|(i, t)| t * m[i]).sum::<f32>()
                         } else {
-                            sample.mix.into_iter().sum::<f32>()
+                            sample.interpolation().map(|(_, t)| t).sum::<f32>()
                         };
                         for &(column, condition) in &conditions {
-                            density *= condition.weight(sample.environment_at(column));
+                            density *= condition.weight(
+                                sample.field(column).expect("validated environment column"),
+                            );
                         }
                         if density == 0. {
                             continue;

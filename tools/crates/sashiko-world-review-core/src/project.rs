@@ -1,5 +1,6 @@
 use crate::{Digest, Operation, Result, Viewpoint, invalid};
-use sashiko::asset::world::{BiomeMap, Grid, Layers, Limits, Placement, WorldSource};
+use sashiko_asset::world::{BiomeMap, Grid, Layers, Limits, Placement};
+use sashiko_world_cook::WorldSource;
 use serde::Serialize;
 use std::{
     fs,
@@ -18,12 +19,12 @@ pub struct Project {
     pub viewpoint: Viewpoint,
     pub grid: Grid,
     pub limits: Limits,
-    pub terrain: sashiko::authoring::world::TerrainRules,
+    pub terrain: sashiko_world_cook::TerrainRules,
     pub edit: fn(WorldSource, Option<&BiomeMap>, &[Operation]) -> Result<WorldSource>,
     pub bake: fn(&WorldSource) -> Result<Layers>,
     /// Optional derived asset cook after verification and before the active
     /// pointer moves. Headless source comparisons do not need art assets.
-    pub prepare_assets: Option<fn(&Path, &sashiko::asset::world::Snapshot) -> Result<()>>,
+    pub prepare_assets: Option<fn(&Path, &sashiko_asset::world::Snapshot) -> Result<()>>,
     pub positions: fn(&Layers) -> Result<Vec<[f32; 3]>>,
 }
 
@@ -82,7 +83,7 @@ impl Project {
         fs::create_dir(output)?;
         let (text, binary) = (output.join("source"), output.join("world"));
         draft.write(&text, &self.grid, self.limits)?;
-        let revision = layers.clone().cook(&self.grid, self.limits, &binary)?;
+        let revision = sashiko_world_cook::cook(layers.clone(), &self.grid, self.limits, &binary)?;
         let decoded = Layers::open(&binary, &self.grid, self.limits)?;
         decoded.verify_pages()?;
         if decoded.revision != revision

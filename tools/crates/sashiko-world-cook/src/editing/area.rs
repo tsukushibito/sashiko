@@ -1,6 +1,6 @@
 //! Convert both hand-painted selections and world-space circles to the
 //! shared terrain lattice. Dependency checks and edits use the same raster.
-use crate::asset::world::Grid;
+use crate::Grid;
 use serde::{Deserialize, Serialize};
 
 const POINT_BUDGET: usize = 1 << 20;

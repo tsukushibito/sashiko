@@ -1,10 +1,10 @@
 //! Operation lists are applied to an isolated snapshot. Projects supply
 //! brush rules, budgets, vocabulary and the final gameplay constraints.
-use crate::asset::world::{
+use crate::{
     Grid, Placement,
     biome::{BiomeDefinition, ScatterRule},
 };
-use crate::space::sculpt::Stroke;
+use sashiko::space::sculpt::Stroke;
 use serde::{Deserialize, Serialize};
 
 mod area;
@@ -34,7 +34,7 @@ pub enum Operation {
         strength: f32,
     },
     PutRoute {
-        route: crate::asset::world::route::Route,
+        route: crate::route::Route,
     },
     RemoveRoute {
         id: String,

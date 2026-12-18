@@ -2,7 +2,7 @@ use crate::{
     Digest, Frame, Note, Operation, Project, Result, Target, Viewpoint, invalid, required,
     storage::{self, Files, Stage, changed, lock, sources},
 };
-use sashiko::asset::world::{Grid, Placement};
+use sashiko_asset::world::{Grid, Placement};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

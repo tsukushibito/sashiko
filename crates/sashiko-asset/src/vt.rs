@@ -345,7 +345,7 @@ pub struct PageArchive {
 }
 
 impl PageArchive {
-    #[cfg(feature = "world-cook")]
+    #[cfg(feature = "world-encode")]
     pub fn cook(root: &Path, source: &impl PageProducer) -> io::Result<Digest> {
         let layout = source.layout();
         if layout != PageLayout::new(layout.tiles, layout.side, layout.gutter, layout.planes)? {

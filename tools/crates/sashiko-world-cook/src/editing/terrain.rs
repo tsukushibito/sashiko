@@ -1,11 +1,8 @@
 //! Edits are always computed from an immutable, pre-operation lattice.
 //! Public horizontal and vertical units are metres; offsets are stored in cm.
 use super::{Area, Point};
-use crate::asset::world::{
-    Grid, Layers, Sample, WorldSource,
-    route::{Routes, Section},
-};
-use crate::space::sculpt::{Stroke, TerrainEdits};
+use crate::{Grid, Layers, Sample, WorldSource, route::Section};
+use sashiko::space::sculpt::{Stroke, TerrainEdits};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -195,7 +192,7 @@ impl TerrainRules {
     /// footprint back into the editable offsets or the scatter overrides.
     pub fn bake(self, grid: &Grid, source: &WorldSource) -> io::Result<Layers> {
         let mut layers = source.layers.clone();
-        let Some(routes) = Routes::bake(&source.routes, &layers.terrain, grid)? else {
+        let Some(routes) = crate::route::bake(&source.routes, &layers.terrain, grid)? else {
             return Ok(layers);
         };
         let mut next: BTreeMap<_, _> = layers.terrain.iter().copied().collect();
@@ -245,8 +242,8 @@ impl TerrainRules {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asset::world::route::{Curve, Knot, Route};
-    use crate::authoring::world::{Operation, apply};
+    use crate::route::{Curve, Knot, Route};
+    use crate::{Operation, apply};
 
     const RULES: TerrainRules = TerrainRules {
         base: |_| 0.,

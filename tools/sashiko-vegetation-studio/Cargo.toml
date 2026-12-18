@@ -11,6 +11,7 @@ name = "vegetation"
 path = "src/main.rs"
 
 [dependencies]
+sashiko-authoring = { version = "0.1.0", path = "../crates/sashiko-authoring", optional = true }
 sashiko-asset = { version = "0.1.0", path = "../../crates/sashiko-asset", features = ["image-cook"] }
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -20,7 +21,7 @@ clap = { version = "4", default-features = false, features = ["std","help","usag
 sha2 = "0.10.9"
 
 [features]
-desktop = ["sashiko/forest", "sashiko-vegetation/renderer", "dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]
+desktop = ["dep:sashiko-authoring", "sashiko/forest", "sashiko-vegetation/renderer", "dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]
 development-validation = ["sashiko?/development-validation"]
 memory-profiling = ["desktop", "sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture"]

@@ -83,7 +83,7 @@ impl Lookup {
         &rest[..rest.partition_point(|e| e.0 == key)]
     }
 
-    #[cfg(feature = "world-cook")]
+    #[cfg(feature = "world-encode")]
     pub(super) fn lattice(&self) -> impl Iterator<Item = ([i16; 2], [f32; 2], &[Entry])> {
         self.entries
             .chunk_by(|a, b| a.0 == b.0)

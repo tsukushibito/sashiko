@@ -5,8 +5,9 @@ use crate::{
     review::{checkout, project},
     valley::world,
 };
-use sashiko::asset::world::{Layers, WorldSource};
+use sashiko::asset::world::Layers;
 use sashiko::math::Vec3;
+use sashiko_world_cook::WorldSource;
 use sashiko_world_review_core::{Operation, storage::Stage};
 use std::{
     io,
@@ -98,8 +99,12 @@ pub(crate) fn dense_forest(assets: &std::path::Path) -> io::Result<crate::valley
             }
         }
     }
-    let revision =
-        world::bake(&source)?.cook(&project.grid, project.limits, &assets.join("world"))?;
+    let revision = sashiko_world_cook::cook(
+        world::bake(&source)?,
+        &project.grid,
+        project.limits,
+        &assets.join("world"),
+    )?;
     write_prototypes(assets)?;
     let (current, layout) = world::open(assets)?;
     assert_eq!(current, revision);

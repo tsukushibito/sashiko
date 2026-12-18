@@ -1266,10 +1266,10 @@ impl View {
         camera: CameraView,
         depth: &[u8],
     ) -> Result<(
-        sashiko::authoring::review::Selection,
+        sashiko_world_review_core::view::Selection,
         Vec<sashiko_world_review_core::landscape::Instance>,
     )> {
-        let mut map = sashiko::authoring::review::Selection::new(camera, depth)?;
+        let mut map = sashiko_world_review_core::view::Selection::new(camera, depth)?;
         let mut instances = vec![];
         for i in 0..25 {
             if let Some(s) = game.world.surface(cell(i))

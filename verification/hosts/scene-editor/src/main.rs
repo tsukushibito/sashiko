@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if op != "clip" {
             return Err(format!("unknown command {op}").into());
         }
-        let mesh = sashiko::authoring::clip_pose(
+        let mesh = sashiko_authoring::clip_pose(
             catalog.as_ref(),
             model,
             clip,
@@ -30,5 +30,5 @@ fn main() -> Result<(), Box<dyn Error>> {
             Err("bench extents must be positive".into())
         }
     })?;
-    sashiko::authoring::serve_once(&types, |_| Ok(()))
+    sashiko_authoring::serve_once(&types, |_| Ok(()))
 }

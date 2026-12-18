@@ -1,13 +1,8 @@
 //! Read-only terrain measurements. Resolve the immutable base and the requested
 //! cook explicitly; never inspect a moving game pointer or an unsaved draft.
 use crate::{Digest, Result, Review, invalid, landscape::Location};
-use sashiko::{
-    asset::world::{
-        WorldSource,
-        route::{Projection, Route, Water},
-    },
-    authoring::world::{Area, Measurement, Surface},
-};
+use sashiko_asset::world::route::{Projection, Water};
+use sashiko_world_cook::{Area, Measurement, Surface, WorldSource, route::Route};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,8 +1,8 @@
 //! Compute the effect of the selected combination from the two immutable
 //! cooks. Counts do not add up individual proposals, which may interact.
 use crate::{Operation, Result, invalid};
-use sashiko::asset::world::{BiomeMap, Generated};
-use sashiko::authoring::world::EditKey;
+use sashiko_asset::world::{BiomeMap, Generated};
+use sashiko_world_cook::EditKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

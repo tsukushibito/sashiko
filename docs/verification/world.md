@@ -403,7 +403,7 @@ Sparse Residency は今回の測定に含めていない。[入力と常駐の�
 
 ### ワールドとレビューの検証
 
-- 別の作品を想定した[定義と散布の試験](../../crates/sashiko-asset/src/world/biome.rs)と
+- 別の作品を想定した[定義と散布の試験](../../tools/crates/sashiko-world-cook/src/biome.rs)と
   [レビューの試験](../../tools/crates/sashiko-world-review-core/tests/landscape.rs)で、継承、格子の境界、
   領域分割を変えたときの ID と配置、固定、移動、除外と解除、部分採用と再クックを確認した。
   [ページ試験](../../crates/sashiko-asset/src/vt.rs)で外周、不完全な最終行、隣接ページの
@@ -489,8 +489,8 @@ D3D12 と Vulkan の両方で更新・描画の確保、再確保、解放は各
 
 | 確認したこと | 結果 |
 |---|---|
-| [造成と照会](../../crates/sashiko/src/authoring/world/terrain.rs) | 穴を含む選択、境界のすり付け、面の勾配、平滑化、材質の解除、保護点、外周と負座標を検査。経路の下に隠れた造成も保存し、経路を削除すると現れる。 |
-| [経路の検査](../../crates/sashiko-asset/src/world/route/spline.rs) | 直線と曲線、折れ点の岸と水位、流速だけの変更、手置き・固定個体との干渉を検査。上流へ上がる水位、急勾配、交差、範囲・容量超過を拒否。 |
+| [造成と照会](../../tools/crates/sashiko-world-cook/src/editing/terrain.rs) | 穴を含む選択、境界のすり付け、面の勾配、平滑化、材質の解除、保護点、外周と負座標を検査。経路の下に隠れた造成も保存し、経路を削除すると現れる。 |
+| [経路の検査](../../tools/crates/sashiko-world-cook/src/route.rs) | 直線と曲線、折れ点の岸と水位、流速だけの変更、手置き・固定個体との干渉を検査。上流へ上がる水位、急勾配、交差、範囲・容量超過を拒否。 |
 | [クックと歩行](../../examples/echoes-of-the-valley/src/valley/world/authoring.rs) | 基準 `cbe876795265` → 道と川 `b46567d47831` → 両方を移動 `f2270c2117aa` → 両方を削除して基準と一致。道と川で 536 格子点、クック済みファイルは 7,582,209 → 7,598,444 バイト。地表材質・生成物の除外と水位を照合し、再読込後に道の X = 26 m から 79 m まで 962 tick で区画境界を歩いて越えた。 |
 | [CLI と部分採用](../../examples/echoes-of-the-valley/tests/review.rs) | 道・川・造成と材質の 3 指示から道と川だけを採用。4 区画、切土 1,726.32 m³、盛土 272.76 m³。道は 58.0 m、最大勾配 6.60 ％、川は 61.35 m、最小中心水深 1.03 m。起点から 29 m で幅 18 m を 10 cm 間隔に横断し、座標の重複なしで 181 点。逆勾配の再提案を拒否し、版を保持した。 |
 | [Windows のレビュー](../../examples/echoes-of-the-valley/src/desktop/review/studio/tests.rs) | Vulkan・D3D12 で指示線を保存し、道だけのプレビュー、道と川の縦横断、保護区域、経路、水深、通常表示と確定を検査。断面は全幅を 128 等分し、川の中央断面で水位の線が両岸まで届くことを画像でも照合した。 |
@@ -498,8 +498,8 @@ D3D12 と Vulkan の両方で更新・描画の確保、再確保、解放は各
 [既存レビューと同じ準備](#world-review)で、最新の素材を `$run/game` に用意する。試験のたびに新しい出力先を使う。CLI の版と数量は[ガイドの例](../../examples/echoes-of-the-valley/docs/review.md#terrain-routes)をそのまま実行しても照合できる。
 
 ```powershell
-cargo test --locked --release -p sashiko-asset --features world-cook --lib world::
-cargo test --locked --release -p sashiko --no-default-features --features world-cook --lib authoring::world
+cargo test --locked --release -p sashiko-asset --lib world::
+cargo test --locked --release -p sashiko-world-cook -p sashiko-authoring --lib
 cargo test --locked --release -p echoes-of-the-valley -p sashiko-world-review-core --features echoes-of-the-valley/review,echoes-of-the-valley/memory-profiling
 $env:SASHIKO_REVIEW_ASSETS = "$run/game"
 foreach ($mode in "qa,development-validation", "memory-profiling") {

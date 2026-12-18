@@ -10,11 +10,6 @@ mod water;
 use lookup::{Entry, Lookup};
 pub use water::Water;
 
-#[cfg(feature = "world-cook")]
-mod spline;
-#[cfg(feature = "world-cook")]
-pub use spline::{Curve, Route};
-
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Knot {
@@ -54,12 +49,12 @@ impl Station {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Track {
-    id: String,
-    section: Section,
-    material: String,
-    shoulder: f32,
-    stations: Vec<Station>,
+pub struct Track {
+    pub id: String,
+    pub section: Section,
+    pub material: String,
+    pub shoulder: f32,
+    pub stations: Vec<Station>,
 }
 
 /// An immutable, checked track. Only cook and decode can prepare the lookup.
@@ -99,7 +94,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 }
 
 impl Knot {
-    fn check(self, grid: &Grid, shoulder: f32) -> bool {
+    pub fn check(self, grid: &Grid, shoulder: f32) -> bool {
         let margin = self.width * 0.5 + shoulder;
         self.y.is_finite()
             && self.width >= f32::from(grid.step_m)
@@ -110,7 +105,7 @@ impl Knot {
             })
     }
 
-    fn lerp(self, b: Self, t: f32) -> Self {
+    pub fn lerp(self, b: Self, t: f32) -> Self {
         if t == 0. {
             return self;
         }
@@ -234,6 +229,9 @@ impl Ribbon {
     pub fn shoulder(&self) -> f32 {
         self.track.shoulder
     }
+    pub fn bounds(&self) -> [[f32; 2]; 2] {
+        self.lookup.bounds
+    }
     pub fn stations(&self) -> &[Station] {
         &self.track.stations
     }
@@ -262,7 +260,7 @@ impl Ribbon {
     }
 
     /// Visit each touched lattice point exactly once, even at joins.
-    #[cfg(feature = "world-cook")]
+    #[cfg(feature = "world-encode")]
     pub fn footprint(&self) -> impl Iterator<Item = ([i16; 2], Projection)> {
         self.lookup
             .lattice()
@@ -312,12 +310,12 @@ pub struct Routes {
     lines: Vec<Ribbon>,
 }
 
-const MAX_STATIONS: usize = 16384;
+pub const MAX_STATIONS: usize = 16384;
 const MAX_ENTRIES: usize = 1 << 19;
 const _: () = assert!(MAX_STATIONS <= u16::MAX as usize);
 
-const MAX_ROUTES: usize = 128;
-pub(super) const BYTE_LIMIT: usize = 8 << 20;
+pub const MAX_ROUTES: usize = 128;
+pub const BYTE_LIMIT: usize = 8 << 20;
 
 impl Routes {
     pub fn lines(&self) -> &[Ribbon] {
@@ -336,7 +334,7 @@ impl Routes {
     pub fn water(&self, xz: [f32; 2], ground: f32) -> Option<Water> {
         self.lines.iter().find_map(|r| r.water(xz, ground))
     }
-    pub(super) fn decode(data: &[u8], grid: &Grid) -> io::Result<Self> {
+    pub fn decode(data: &[u8], grid: &Grid) -> io::Result<Self> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
@@ -347,7 +345,7 @@ impl Routes {
         Self::prepare(raw.source, raw.lines, grid)
     }
 
-    fn prepare(source: Digest, tracks: Vec<Track>, grid: &Grid) -> io::Result<Self> {
+    pub fn prepare(source: Digest, tracks: Vec<Track>, grid: &Grid) -> io::Result<Self> {
         grid.lattice_bounds()?;
         if !(1..=MAX_ROUTES).contains(&tracks.len())
             || tracks.iter().map(|r| r.stations.len()).sum::<usize>() > MAX_STATIONS

@@ -1,7 +1,7 @@
 //! The project supplies the terrain rules. Each operation has access to an
 //! owned draft and, only for individual edits, an immutable original index.
 use super::{Operation, OverrideTarget, Point, TerrainRules};
-use crate::asset::world::{
+use crate::{
     BiomeMap, Generated, Grid, WorldSource,
     biome::{BiomeSource, CellEdits, InstanceEdit, MaterialPaint, Paint, parse_id},
 };

@@ -1,12 +1,8 @@
 //! Sparse Y-up terrain edits. Inputs are in grid coordinates, elevations in metres.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    feature = "world-cook",
-    derive(Deserialize, Serialize),
-    serde(rename_all = "snake_case")
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Brush {
     Raise,
     Lower,
@@ -15,12 +11,8 @@ pub enum Brush {
     Restore,
 }
 
-#[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    feature = "world-cook",
-    derive(Deserialize, Serialize),
-    serde(deny_unknown_fields)
-)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Stroke {
     pub center: [f32; 2],
     pub radius: f32,

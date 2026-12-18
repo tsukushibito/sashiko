@@ -60,7 +60,7 @@ impl Project {
         let destination = active.join(&name);
         let binary = prepared.join("world");
         if let Some(prepare) = self.prepare_assets {
-            let snapshot = sashiko::asset::world::Layers::open(&binary, &self.grid, self.limits)?;
+            let snapshot = sashiko_asset::world::Layers::open(&binary, &self.grid, self.limits)?;
             prepare(
                 active
                     .parent()

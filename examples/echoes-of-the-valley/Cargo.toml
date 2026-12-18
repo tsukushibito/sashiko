@@ -15,20 +15,22 @@ development-features = ["editor", "review-cli", "review-studio", "review", "qa",
 frame-profiling = ["sashiko/frame-profiling"]
 tracy = ["sashiko/tracy"]
 default = []
-review-cli = ["sashiko/world-cook", "dep:sashiko-world-review-core", "dep:sashiko-world-review-tools"]
+review-cli = ["dep:sashiko-world-cook", "dep:sashiko-world-review-core", "dep:sashiko-world-review-tools"]
 review-studio = ["review-cli", "sashiko-world-review-tools/studio"]
-review = ["review-studio", "capture", "sashiko/world-review", "sashiko-world-review-tools/desktop"]
+review = ["review-studio", "capture", "sashiko-world-review-tools/desktop"]
 qa = ["dep:sashiko-inspector-core", "sashiko/live-inspector"]
 visual-qa = ["qa", "capture", "dep:sashiko-qa-core", "sashiko-renderer/quality-capture"]
 audio-review = ["sashiko/audio", "dep:hound"]
 desktop = ["sashiko/forest", "dep:sashiko-lighting", "sashiko-vegetation/renderer", "dep:windows-sys", "sashiko/vfx", "dep:sashiko-renderer", "sashiko/audio-output", "sashiko/presentation", "sashiko/vulkan", "sashiko/d3d12"]
 development-validation = ["sashiko/development-validation"]
-editor = ["desktop"]
+editor = ["desktop", "dep:sashiko-authoring"]
 capacity-diagnostics = ["sashiko/capacity-diagnostics"]
 memory-profiling = ["sashiko/memory-profiling"]
 capture = ["desktop", "sashiko-renderer/window-capture", "dep:png"]
 
 [dependencies]
+sashiko-world-cook = { version = "0.1.0", path = "../../tools/crates/sashiko-world-cook", optional = true }
+sashiko-authoring = { version = "0.1.0", path = "../../tools/crates/sashiko-authoring", optional = true }
 sashiko-inspector-core = { version = "0.1.0", path = "../../tools/crates/sashiko-inspector-core", optional = true }
 hound = { version = "3.5", optional = true }
 sashiko-vegetation = { version = "0.1.0", path = "../../crates/sashiko-vegetation" }

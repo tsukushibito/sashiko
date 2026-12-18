@@ -1,11 +1,9 @@
 //! A small second project exercises the whole review / cook / publish path
 //! including virtual pages, without loading the valley's art or a GPU.
-use sashiko::{
-    asset::world::{
-        Grid, Layers, Limits, WorldSource,
-        biome::{BiomeSource, EnvironmentProvider},
-    },
-    authoring::world::apply,
+use sashiko_asset::world::{Grid, Layers, Limits};
+use sashiko_world_cook::{
+    WorldSource, apply,
+    biome::{BiomeSource, EnvironmentProvider},
 };
 use sashiko_world_review_core::{
     Decision, Mark, Mode, Note, Project, Proposal, Review, ReviewLayer, Scope, Subject, Tool,
@@ -34,13 +32,12 @@ impl EnvironmentProvider for Moon {
 fn setup() -> (Stage, Review) {
     let tmp = Stage::new(&std::env::temp_dir()).unwrap();
     let root = tmp.path().canonicalize().unwrap();
-    const RULES: sashiko::authoring::world::TerrainRules =
-        sashiko::authoring::world::TerrainRules {
-            base: |[x, _]| f32::from(x) * 0.2,
-            editable: |_| true,
-            max_cm: 1200,
-            capacity: 81,
-        };
+    const RULES: sashiko_world_cook::TerrainRules = sashiko_world_cook::TerrainRules {
+        base: |[x, _]| f32::from(x) * 0.2,
+        editable: |_| true,
+        max_cm: 1200,
+        capacity: 81,
+    };
     let p = Project {
         terrain: RULES,
         prepare_assets: None,

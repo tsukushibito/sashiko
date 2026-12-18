@@ -1,4 +1,4 @@
-//! Game runtime and authoring interfaces shared by Sashiko applications.
+//! Game runtime interfaces shared by Sashiko applications.
 pub mod app;
 pub mod capacity;
 #[cfg(feature = "rendering")]
@@ -36,7 +36,6 @@ pub use sashiko_asset as asset;
 pub mod animation;
 #[cfg(feature = "audio")]
 pub mod audio;
-pub mod authoring;
 pub mod effects;
 #[cfg(feature = "vfx")]
 pub mod vfx {

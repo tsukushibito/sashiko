@@ -6,13 +6,12 @@ pub(crate) mod studio;
 use crate::valley::{self, Layout, world};
 use sashiko::{
     asset::{Digest, world::Layers},
-    authoring::review::Viewpoint,
     math::Vec3,
     space::OrbitView,
     window::{KeyCode, WindowControls},
 };
 use sashiko_renderer::{CapturePlane, view::CameraView};
-use sashiko_world_review_core::RenderRequest as Request;
+use sashiko_world_review_core::{RenderRequest as Request, Viewpoint};
 use serde_json::json;
 use std::{fs, io::BufWriter};
 

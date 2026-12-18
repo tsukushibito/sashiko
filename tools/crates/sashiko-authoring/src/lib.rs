@@ -1,20 +1,16 @@
 //! Shared scene commands for a game's property inspector and command-line tools.
-use crate::math::{Rotation3, Vec3};
-use crate::scene::{Placement, Registry, Scene};
+use sashiko::math::{Rotation3, Vec3};
+use sashiko::scene::{Placement, Registry, Scene};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{error::Error, io};
 
 mod history;
-#[cfg(feature = "world-review")]
-pub mod review;
-#[cfg(feature = "world-cook")]
-pub mod world;
 pub use history::EditHistory;
 
 /// Evaluate a cooked clip through the same timeline as the runtime for the
 /// offline inspector's geometry preview.
-#[cfg(all(feature = "animation", feature = "rendering"))]
+#[cfg(feature = "clip-preview")]
 pub fn clip_pose(
     path: &std::path::Path,
     model_name: &str,
@@ -22,7 +18,7 @@ pub fn clip_pose(
     tick: u64,
     rate: std::num::NonZeroU32,
 ) -> Result<Value, Box<dyn Error>> {
-    let catalog = crate::animation::CharacterCatalog::open(path)?;
+    let catalog = sashiko::animation::CharacterCatalog::open(path)?;
     let model = catalog.load(catalog.id(model_name).ok_or("unknown model")?)?;
     let palette = model
         .clip(clip_name)
@@ -117,17 +113,8 @@ pub fn inspect<C: 'static>(
                 Some(parent) => {
                     let world = scene.instantiate(registry)?;
                     let e = world.find(parent).ok_or("missing parent")?;
-                    let basis = glam::Mat3::from_cols(
-                        e.transform_vector(Vec3::X).to_array().into(),
-                        e.transform_vector(Vec3::Y).to_array().into(),
-                        e.transform_vector(Vec3::Z).to_array().into(),
-                    );
-                    if basis.determinant() == 0. {
-                        return Err(format!("{id}: parent transform is singular"));
-                    }
-                    Vec3::from_array(
-                        (basis.inverse() * glam::Vec3::from_array(delta.to_array())).to_array(),
-                    )
+                    e.inverse_transform_vector(delta)
+                        .ok_or_else(|| format!("{id}: parent transform is singular"))?
                 }
             };
             let p = &mut scene.placements[index];

@@ -70,8 +70,8 @@ impl BiomeSource {
         defs: &BTreeMap<String, BiomeDefinition>,
         map: &mut BiomeMap,
     ) -> io::Result<()> {
-        let grid = &map.grid;
-        let dims = map.size;
+        let grid = &map.grid().clone();
+        let dims = map.size();
         let n = dims[0] * dims[1];
         let count = defs.len();
         if n * count > 64 << 20 {
@@ -95,6 +95,7 @@ impl BiomeSource {
             // Input rows are already finite. Resolve each column once per
             // condition and stream over the same rows as the environment pass.
             for (key, c) in &def.conditions {
+                let field_count = map.fields().len();
                 let slot = map
                     .fields()
                     .iter()
@@ -102,7 +103,7 @@ impl BiomeSource {
                     .ok_or_else(|| invalid(format!("unknown field {key} for {id}")))?;
                 for (v, row) in values
                     .iter_mut()
-                    .zip(map.environment.chunks_exact(map.fields().len()))
+                    .zip(map.channels_mut().environment.chunks_exact(field_count))
                 {
                     *v *= c.weight(row[slot]);
                 }
@@ -115,7 +116,12 @@ impl BiomeSource {
         }
         order.sort_unstable();
         let mut weights = [0.; MAX_BIOMES];
-        for (i, row) in map.weights.chunks_exact_mut(count).enumerate() {
+        for (i, row) in map
+            .channels_mut()
+            .weights
+            .chunks_exact_mut(count)
+            .enumerate()
+        {
             let mut remaining = 1.;
             for group in order.chunk_by(|a, b| a.0 == b.0) {
                 let sum: f32 = group.iter().map(|&(_, j)| scores[j * n + i]).sum();

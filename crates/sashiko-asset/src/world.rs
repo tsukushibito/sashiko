@@ -11,12 +11,12 @@ use std::{
     path::Path,
 };
 
-#[cfg(feature = "world-cook")]
-mod cook;
-#[cfg(feature = "world-cook")]
-pub use cook::WorldSource;
-#[cfg(feature = "world-cook")]
-pub mod biome;
+pub mod format;
+use format::{Index, Layer, VERSION};
+#[cfg(feature = "world-encode")]
+pub use habitat::{BiomeChannels, Profile, valid_properties};
+#[cfg(feature = "world-encode")]
+pub use scatter::MAX_GENERATED;
 mod habitat;
 pub mod route;
 mod scatter;
@@ -132,14 +132,14 @@ impl Snapshot {
     }
 }
 
-fn identifier(s: &str) -> bool {
+pub fn identifier(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 impl Layers {
-    fn check(&mut self, grid: &Grid, limits: Limits) -> io::Result<()> {
+    pub fn check(&mut self, grid: &Grid, limits: Limits) -> io::Result<()> {
         if grid.world.is_empty()
             || grid.dimensions.contains(&0)
             || grid.step_m == 0
@@ -312,7 +312,7 @@ impl Layers {
     }
 }
 
-fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+pub fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     let mut buf = Vec::new();
     File::open(path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?
@@ -322,58 +322,4 @@ fn bounded(path: &Path, max: usize) -> io::Result<Vec<u8>> {
         return Err(invalid(format!("oversized file: {}", path.display())));
     }
     Ok(buf)
-}
-
-const VERSION: u32 = 2;
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Index {
-    version: u32,
-    grid: Grid,
-    biomes: Option<habitat::Profile>,
-    pages: Option<Digest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    routes: Option<Digest>,
-    chunks: Vec<Chunk>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Chunk {
-    cell: [u16; 2],
-    layer: Layer,
-    bytes: usize,
-    hash: Digest,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Layer {
-    Terrain,
-    Placements,
-    Biomes,
-    Scatter,
-}
-
-impl Layer {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Terrain => "terrain",
-            Self::Placements => "placements",
-            Self::Biomes => "biomes",
-            Self::Scatter => "scatter",
-        }
-    }
-}
-
-impl Chunk {
-    fn filename(&self) -> String {
-        format!(
-            "{}-{}-{}.bin",
-            self.cell[0],
-            self.cell[1],
-            self.layer.name()
-        )
-    }
 }

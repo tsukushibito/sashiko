@@ -4,7 +4,7 @@ use super::{
     Document, Result,
     texture::{Maps, herb::HerbMaps},
 };
-use sashiko::authoring::EditHistory;
+use sashiko_authoring::EditHistory;
 use sashiko_vegetation::{
     cook::{Canopy, CookedTree, TreeSource, cook_tree},
     herb::{self, HerbAsset, HerbSkeleton},

@@ -683,12 +683,14 @@ dependencies = [
  "hound",
  "png",
  "sashiko",
+ "sashiko-authoring",
  "sashiko-heap",
  "sashiko-inspector-core",
  "sashiko-lighting",
  "sashiko-qa-core",
  "sashiko-renderer",
  "sashiko-vegetation",
+ "sashiko-world-cook",
  "sashiko-world-review-core",
  "sashiko-world-review-tools",
  "serde",
@@ -2407,6 +2409,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-authoring"
+version = "0.1.0"
+dependencies = [
+ "sashiko",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sashiko-cli"
 version = "0.1.0"
 dependencies = [
@@ -2662,6 +2673,7 @@ dependencies = [
  "png",
  "sashiko",
  "sashiko-asset",
+ "sashiko-authoring",
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",
@@ -2699,11 +2711,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-world-cook"
+version = "0.1.0"
+dependencies = [
+ "sashiko",
+ "sashiko-asset",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "sashiko-world-review-core"
 version = "0.1.0"
 dependencies = [
+ "glam",
  "png",
- "sashiko",
+ "sashiko-asset",
+ "sashiko-renderer",
+ "sashiko-world-cook",
  "serde",
  "serde_json",
 ]
@@ -2729,6 +2754,7 @@ name = "scene-editor-fixture"
 version = "0.1.0"
 dependencies = [
  "sashiko",
+ "sashiko-authoring",
  "serde",
  "serde_json",
 ]

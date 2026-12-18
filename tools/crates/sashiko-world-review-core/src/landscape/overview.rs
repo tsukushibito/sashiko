@@ -43,7 +43,7 @@ impl Sheet {
 pub fn write_overview(
     path: &Path,
     layers: &Layers,
-    (reference, rules): (&BiomeMap, sashiko::authoring::world::TerrainRules),
+    (reference, rules): (&BiomeMap, sashiko_world_cook::TerrainRules),
     revision: Digest,
     viewpoint: Viewpoint,
     backend: &str,
