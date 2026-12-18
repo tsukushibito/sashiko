@@ -2,10 +2,10 @@
 // All texture accesses use explicit gradients in the caller.
 #ifndef SASHIKO_CLOSURE
 #define SASHIKO_CLOSURE
+#include "uv_gradient.hlsli"
 #include "virtual_texture.hlsli"
 #include "raster_abi.hlsli"
 
-struct UvGradient { float2 uv; float2 dx; float2 dy; };
 UvGradient transform_uv(UvGradient g, float3 u, float3 v) {
     UvGradient r;
     r.uv = float2(dot(g.uv,u.xy)+u.z, dot(g.uv,v.xy)+v.z);

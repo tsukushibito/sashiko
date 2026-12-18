@@ -38,7 +38,8 @@ GBuffer main(PixelInput input) {
 #endif
     // Evaluate derivatives before the alpha/LOD discards.
     float3 plane = unit_or(cross(ddx(input.world_position), ddy(input.world_position)), float3(0,0,0));
-    float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
+    UvGradient lightmap = material_uv_gradient(input.lightmap_uv);
+    float4 lightmap_grad = float4(lightmap.dx, lightmap.dy);
     Surface surface = sample_material(
         input.world_normal, input.world_tangent, input.texcoord, input.front_facing).surface;
     leaf_receiver(surface, plane, camera.light_color.w > 0.0

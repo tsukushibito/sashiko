@@ -42,6 +42,9 @@ Bloom の検証では Bistro アセットの SPIR-V から一時ディレクト�
 頂点シェーダーは固定 SPIR-V から Naga で変換し、
 Vulkan 用射影行列の Y を WebGPU のクリップ空間に合わせる。PBR の fragment などは
 標準 manifest の HLSL と define を使い、Slang で WGSL に変換する。
+固定版 Slang は HLSL の `ddx_coarse` と `ddy_coarse` を WGSL に変換できないため、
+[材質の UV 勾配](../design/materials.md#テクスチャの勾配)に限って
+`__SLANG__` 分岐から WGSL の `dpdxCoarse` と `dpdyCoarse` を直接出力する。
 Slang の変換が必要なバリアントは、GTAO 用の `ao_` と SSR 用の `reflect_` も含め、
 `verification-assets.json` が指定する配下の `webgpu/` に生成物を置いてコミットする。
 ローカルに SDK がある場合も `cargo xtask shaders webgpu --validate-packaged --slang no-slangc-installed`

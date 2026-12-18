@@ -52,7 +52,7 @@ foreach ($api in "vulkan", "d3d12") {
 配布物から読んだ値を自動でビルドに渡さないでください。
 
 ```powershell
-$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "49e36d775a72f2c782cad0eb1e376d131e9cdb7d7ac7a429f149f19f884d3bd8"
+$env:SASHIKO_MATERIALS_VULKAN_SHA256 = "eeda5ae65e0f418c45cd3bd82536f7ad3029978122f7cdb94dab24ace78727d9"
 $env:SASHIKO_MATERIALS_D3D12_SHA256 = "1f765a837b7e7477431a0fc4fb56c54980bfbc6cf1a1beed54942f4ff07d9f09"
 cargo build --locked --release -p renderer-scenes --bin scene-viewer --features d3d12,memory-profiling
 $viewer = "target/release/scene-viewer.exe"

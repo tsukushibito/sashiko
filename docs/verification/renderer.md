@@ -3,6 +3,27 @@
 標準描画の拡張では [材質テンプレート](#material-shader-verification)、[実行時のシェーダー読込](#runtime-shader-verification)、[肌と眼球](#character-rendering-lab)を検証した。
 表示結果は [ポスト処理](#camera-post)、[VFX](#game-vfx)、[自動露出と AgX](#camera-display)を参照。
 
+<a id="material-uv-gradients"></a>
+
+## 材質の UV 勾配
+
+`sashiko-qwho`。変更前の `59c05b2d` と、[ラスタライズ時の UV 勾配](../design/materials.md#テクスチャの勾配)
+を `coarse` に統一した版のコンパイル結果を比較した。
+
+固定 SDK 1.4.341.1 の DXC で[標準シェーダーを再生成](../development/shaders.md)した。
+310 モジュールのうち SPIR-V は 126 本、DXIL は 15 本のフラグメントシェーダーが変化した。
+SPIR-V の変更分はすべて `OpDPdxCoarse` と `OpDPdyCoarse` を含み、リフレクションは変更前と一致した。
+`depth_transformed.frag` と `pbr_forward_plus_transformed.frag` の DXIL に差はなかった。
+全 209 本の WGSL のインターフェースを Naga 30.0.0 で照合し、変更した 107 本を
+Chrome 159 の WebGPU で `createShaderModule` と `getCompilationInfo` により検査した。
+ブラウザ上の画素比較は行っていない。
+
+Windows、GeForce RTX 3060 で[合成材質の実機試験](../development/shaders.md#合成材質をコンパイルする)
+を実行した。Vulkan と D3D12 の描画とモーションは、検証有効構成と製品構成で計 8 件とも成功した。
+固定シーンの中央行で x = 2、8、24、48 の深度は順に 1、0.55、0.35、0.35 との差が
+`1e-5` 未満だった。切り抜き越しの背景と UV1 による塗装の違いを確認し、各描画方式と
+Visibility Buffer の比較対象の色は成分ごとの差が 0.002 以内だった。速度は未計測。
+
 <a id="two-pass-occlusion"></a>
 
 ## 「残響の谷」の Forward+ と二段階 Hi-Z

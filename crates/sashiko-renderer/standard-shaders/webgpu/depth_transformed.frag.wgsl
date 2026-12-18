@@ -60,8 +60,8 @@ fn main_1() {
     let _e65 = in_u002e_var_u002e_TEXCOORD1_1;
     let _e66 = global;
     let _e67 = global_1;
-    let _e70 = dpdx(_e64);
-    let _e71 = dpdy(_e64);
+    let _e70 = dpdxCoarse(_e64);
+    let _e71 = dpdyCoarse(_e64);
     let _e74 = material.flags[0i];
     phi_117_ = true;
     if (_e74 != 2u) {

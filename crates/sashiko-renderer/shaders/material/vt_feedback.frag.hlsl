@@ -1,12 +1,14 @@
 #include "raster_abi.hlsli"
+#include "uv_gradient.hlsli"
 
 // The feedback raster can be smaller than the color raster. Correct the
 // *unwrapped* gradients before selecting the same level as the PBR sampler.
 float4 main(BISTRO_LOCATION(0) float2 uv : TEXCOORD0,
             BISTRO_LOCATION(1) nointerpolation uint4 page : TEXCOORD1,
             BISTRO_LOCATION(2) nointerpolation float2 scale : TEXCOORD2) : SV_Target0 {
-    float2 dx = ddx(uv) * float2(page.xy) * scale.x;
-    float2 dy = ddy(uv) * float2(page.xy) * scale.y;
+    UvGradient grad = material_uv_gradient(uv);
+    float2 dx = grad.dx * float2(page.xy) * scale.x;
+    float2 dy = grad.dy * float2(page.xy) * scale.y;
     uint mip = min(page.w >> 16u, uint(0.5 * log2(max(1.0, max(dot(dx,dx), dot(dy,dy))))));
     if (page.z == 0u) return 0.0;
     uint inner = max(1u, page.w & 65535u);

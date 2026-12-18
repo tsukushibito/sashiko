@@ -64,6 +64,18 @@ door.set(Scope::Instance, "wet", &[0.8])?;
   `opacity` はスカラー入力、`cutoff` はマスク閾値（既定 0.5）、`double_sided` は両面指定。
   閾値と等しい画素は残る。
 
+## テクスチャの勾配
+
+ラスタライズ時は [`material_uv_gradient`](../../crates/sashiko-renderer/shaders/material/uv_gradient.hlsli)
+で UV の `ddx_coarse` と `ddy_coarse` を求める。深度、本描画、影、速度の各パスで
+同じ規則を使い、アルファ判定に使うミップのずれを抑える。標準材質と合成材質の両方で、
+表裏やアルファによる画素の破棄より先に勾配を計算する。
+
+キャラクターとライトマップの UV にもこの規則を使う。仮想テクスチャのフィードバックでは
+繰り返し処理の前に勾配を求め、描画解像度の違いを補正して要求するミップを選ぶ。
+位置や深度から面の向きと傾きを求める微分はこの規則の対象外。
+[Visibility Buffer](#visibility-buffer) の計算シェーダーでは、三角形の重心座標から求めた勾配を使う。
+
 ## 中間表現と検査
 
 [コンパイラ](../../crates/sashiko-material/src/lower.rs)は出力から到達できる式を入力ポート順に並べ、

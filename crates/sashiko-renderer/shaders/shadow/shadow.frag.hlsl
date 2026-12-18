@@ -43,10 +43,10 @@ void main(
 #ifdef SASHIKO_NO_UV0
     UvGradient primary = (UvGradient)0;
 #else
-    UvGradient primary = {texcoord,ddx(texcoord),ddy(texcoord)};
+    UvGradient primary = material_uv_gradient(texcoord);
 #endif
 #ifdef SASHIKO_UV1
-    UvGradient secondary = {uv1,ddx(uv1),ddy(uv1)};
+    UvGradient secondary = material_uv_gradient(uv1);
 #else
     UvGradient secondary = primary;
 #endif

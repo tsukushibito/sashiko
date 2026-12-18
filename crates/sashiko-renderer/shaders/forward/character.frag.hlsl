@@ -1,5 +1,6 @@
 // Forward opaque lighting for skin and corneas in all three standard recipes.
 #include "character_vertex.hlsli"
+#include "uv_gradient.hlsli"
 #include "direction_scale.hlsli"
 #include "lod.hlsli"
 #define SASHIKO_CHARACTER_LIGHTING 1
@@ -66,8 +67,9 @@ float highlight(float3 n, SurfaceFrame f, float f0, float roughness) {
 
 float4 main(CharacterVertex input, bool front : SV_IsFrontFace) : SV_Target0 {
     SurfaceFrame f;
-    f.dx = ddx(input.uv);
-    f.dy = ddy(input.uv);
+    UvGradient grad = material_uv_gradient(input.uv);
+    f.dx = grad.dx;
+    f.dy = grad.dy;
     float3 plane = unit_or(cross(ddx(input.world), ddy(input.world)), 0.0);
     if (front == ((input.controls & 32u) != 0u)) discard;
     apply_lod_coverage(input.controls >> 5u, input.pixel.xy);

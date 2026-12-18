@@ -78,7 +78,8 @@ float4 main(PixelInput input) : SV_Target0 {
     input.front_facing = input.front_facing != ((input.mirrored & 1u) != 0u);
 #endif
 #ifndef SASHIKO_RECEIVER
-    float4 lightmap_grad = float4(ddx(input.lightmap_uv), ddy(input.lightmap_uv));
+    UvGradient lightmap = material_uv_gradient(input.lightmap_uv);
+    float4 lightmap_grad = float4(lightmap.dx, lightmap.dy);
 #endif
 #endif
 #ifdef SASHIKO_GRAPH
@@ -87,12 +88,12 @@ float4 main(PixelInput input) : SV_Target0 {
 #elif defined(SASHIKO_COMPUTE_MATERIAL)
     UvGradient uv0 = {input.texcoord, grad.primary.xy,grad.primary.zw};
 #else
-    UvGradient uv0 = {input.texcoord, ddx(input.texcoord), ddy(input.texcoord)};
+    UvGradient uv0 = material_uv_gradient(input.texcoord);
 #endif
 #if defined(SASHIKO_UV1) && defined(SASHIKO_COMPUTE_MATERIAL)
     UvGradient uv1 = {input.uv1,grad.secondary.xy,grad.secondary.zw};
 #elif defined(SASHIKO_UV1)
-    UvGradient uv1 = {input.uv1, ddx(input.uv1), ddy(input.uv1)};
+    UvGradient uv1 = material_uv_gradient(input.uv1);
 #else
     UvGradient uv1 = uv0;
 #endif

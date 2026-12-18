@@ -219,9 +219,7 @@ pub(super) fn include(
             output,
             "void graph_coverage(UvGradient uv0, UvGradient uv1, bool front) {{\n{body}}}
 void graph_mask(float2 a, float2 b, bool front) {{
-    UvGradient primary = {{a,ddx(a),ddy(a)}};
-    UvGradient secondary = {{b,ddx(b),ddy(b)}};
-    graph_coverage(primary,secondary,front);
+    graph_coverage(material_uv_gradient(a), material_uv_gradient(b), front);
 }}"
         )?;
     } else {
@@ -285,6 +283,11 @@ mod tests {
         let depth = include(&t, true).unwrap();
         assert!(!depth.contains("coat_response"));
         assert_eq!(depth.matches("material_texel(").count(), 1);
+        assert!(
+            depth.contains(
+                "graph_coverage(material_uv_gradient(a), material_uv_gradient(b), front)"
+            )
+        );
         assert!(depth.contains("discard"));
     }
 }

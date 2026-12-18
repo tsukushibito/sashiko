@@ -2590,6 +2590,7 @@
         "lighting/local_light_pbr.hlsli",
         "lighting/local_lights.hlsli",
         "lighting/ltc_fit.hlsli",
+        "material/uv_gradient.hlsli",
         "material/material_sampling.hlsli",
         "material/closure.hlsli",
         "material/virtual_texture.hlsli",
@@ -2630,6 +2631,7 @@
     "virtual_shadow": {
       "includes": [
         "shadow/virtual/grid.hlsli",
+        "material/uv_gradient.hlsli",
         "material/material_sampling.hlsli",
         "material/virtual_texture.hlsli",
         "geometry/raster_abi.hlsli",

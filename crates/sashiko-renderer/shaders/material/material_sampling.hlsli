@@ -1,3 +1,4 @@
+#include "uv_gradient.hlsli"
 #include "virtual_texture.hlsli"
 
 #ifdef BISTRO_MATERIAL_SHADOW
@@ -11,15 +12,14 @@ SamplerState material_sampler : register(s4, space1);
 void sample_shadow_material(float2 texcoord, bool front_facing) {
     // BLEND casts no shadow. MASK preserves its authored threshold. Texture
     // derivatives are computed before any divergent material/face discard.
-    float2 dx = ddx(texcoord);
-    float2 dy = ddy(texcoord);
+    UvGradient grad = material_uv_gradient(texcoord);
     if (material.flags.x == 2u || (!front_facing && material.flags.y == 0u)) {
         discard;
     }
     if (material.flags.x == 1u) {
         float alpha = material.base_factor.a;
         [branch] if ((material.flags.w & 16u) == 0u) {
-            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, dx, dy).a;
+            alpha *= material_texel(base_image, material_sampler, material.flags.z >> 8u, texcoord, grad.dx, grad.dy).a;
         }
         alpha = saturate(alpha);
         if (alpha < material.metallic_roughness_occlusion_cutoff.w) {
@@ -127,8 +127,9 @@ MaterialSample sample_material(
 #ifndef SASHIKO_COMPUTE_MATERIAL
     // Form derivatives while every fragment/helper invocation is active. Later
     // culling/alpha discards cannot make the four texture LODs divergent.
-    float2 dx = ddx(texcoord);
-    float2 dy = ddy(texcoord);
+    UvGradient grad = material_uv_gradient(texcoord);
+    float2 dx = grad.dx;
+    float2 dy = grad.dy;
 #ifdef SHADOW_RECEIVER
     dx *= pixel_scale.x;
     dy *= pixel_scale.y;
