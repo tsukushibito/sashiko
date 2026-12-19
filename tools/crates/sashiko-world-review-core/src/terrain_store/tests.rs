@@ -20,6 +20,7 @@ fn delta_full_and_rollback_publish_only_verified_terrain() -> Result<()> {
         .try_into()
         .unwrap(),
         seed: 52,
+        erosion: Erosion::default(),
         source: TerrainSource::Uniform {
             sample: TerrainSample::soil(1.),
         },

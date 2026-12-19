@@ -8,6 +8,7 @@ use sashiko_terrain::TerrainChangeSet;
 pub struct TerrainCook {
     document: Arc<TerrainDocument>,
     source: TerrainSnapshot,
+    report: ErosionReport,
     surface: TerrainSnapshot,
 }
 
@@ -20,7 +21,7 @@ pub struct TerrainUpdate {
 impl TerrainCook {
     pub fn new(document: TerrainDocument) -> io::Result<Self> {
         document.check_layers()?;
-        let source = document.recipe.generate()?;
+        let (source, report) = document.recipe.generate_with_report()?;
         let surface = compose(
             &source,
             &source,
@@ -31,6 +32,7 @@ impl TerrainCook {
         Ok(Self {
             document: Arc::new(document),
             source,
+            report,
             surface,
         })
     }
@@ -43,6 +45,9 @@ impl TerrainCook {
     pub fn source(&self) -> &TerrainSnapshot {
         &self.source
     }
+    pub fn erosion(&self) -> ErosionReport {
+        self.report
+    }
     pub fn apply(&self, operations: &[TerrainOperation]) -> io::Result<TerrainUpdate> {
         self.update(self.document.apply(operations)?)
     }
@@ -50,10 +55,15 @@ impl TerrainCook {
         document.check_layers()?;
         let g = document.recipe.grid;
         let same = self.document.recipe == document.recipe;
-        let (source, dirty) = if same {
-            (self.source.clone(), affected(&self.document, &document))
+        let (source, report, dirty) = if same {
+            (
+                self.source.clone(),
+                self.report,
+                affected(&self.document, &document),
+            )
         } else {
-            (document.recipe.generate()?, vec![true; g.tile_count()])
+            let (s, r) = document.recipe.generate_with_report()?;
+            (s, r, vec![true; g.tile_count()])
         };
         let generation = self
             .surface
@@ -77,6 +87,7 @@ impl TerrainCook {
             cooked: Self {
                 document: Arc::new(document),
                 source,
+                report,
                 surface,
             },
         })

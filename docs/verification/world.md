@@ -4,6 +4,22 @@
 [配信中のメモリ](#stream-memory)と、[静止した場面の定常区間](#world-drawing)は別に集計している。
 編集の結果は [バイオーム](#biome)、[道と川](#terrain-routes)、[提案の部分採用](#world-review)から選べる。
 
+<a id="terrain-generation"></a>
+
+## 地質から生成した渓谷と侵食
+
+2026-12-19、`sashiko-wioa.3`。Windows x64、Core i5-14600KF で
+`cargo test --locked --release -p sashiko-terrain-cook tests::generation -- --nocapture --test-threads=1`。
+[試験原本](../../tools/crates/sashiko-terrain-cook/src/tests/generation.rs)はシード 904108、花崗岩に谷・尾根・台地・崖と沖積土を重ねたもの。
+
+- 256 m 四方、513² 頂点、12 回の侵食を含む CPU 生成は 333.90 ms。
+  中央を半径 2 m で平滑化する 4 区画の更新は 3.43 ms。各 1 回。描画、ファイル、水系更新を含めていない。
+- 風化 95.9882 m³、水食と堆積は各 968.4854 m³、斜面移送は累積 2,734.9593 m³。
+  [収支](../design/terrain.md)の残差は 5.38 × 10⁻¹⁰ m³、標高の f32 保存後の体積差は 1.47 × 10⁻⁵ m³。
+  1 mm 超の上昇は 105,363 点、低下は 143,797 点。
+- 65² 頂点の全属性が 4×4 区画と 2×2 区画で一致した。シード変更で起伏が変わり、
+  生 f32 の往復は標高がバイト一致、PNG16（−4〜36 m）の最大誤差は 0.3052 mm。
+
 <a id="terrain-layers"></a>
 
 ## 地形の編集と区画の配布

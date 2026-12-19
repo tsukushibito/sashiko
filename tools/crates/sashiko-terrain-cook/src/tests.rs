@@ -1,5 +1,6 @@
 use super::*;
 use TerrainOperation::*;
+mod generation;
 use sashiko_terrain::GridSpec;
 
 fn document() -> TerrainDocument {
@@ -14,6 +15,7 @@ fn document() -> TerrainDocument {
     let mut doc = TerrainDocument::new(TerrainRecipe {
         grid,
         seed: 42,
+        erosion: Erosion::default(),
         source: TerrainSource::Uniform {
             sample: TerrainSample::soil(2.),
         },

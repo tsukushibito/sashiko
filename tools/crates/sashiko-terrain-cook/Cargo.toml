@@ -7,6 +7,7 @@ publish = false
 description = "Reproducible terrain generation, non-destructive editing and catchment construction"
 
 [dependencies]
+png = "0.18"
 sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

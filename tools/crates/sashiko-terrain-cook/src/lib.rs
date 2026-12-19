@@ -4,12 +4,17 @@ use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
 mod document;
 mod edit;
+mod erosion;
 mod evaluate;
+mod geology;
+pub mod heightmap;
 #[cfg(test)]
 mod tests;
 pub use document::*;
 pub use edit::*;
+pub use erosion::{Erosion, ErosionReport};
 pub use evaluate::{TerrainCook, TerrainUpdate};
+pub use geology::{Geology, Landform, Stamp, StampKind};
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)

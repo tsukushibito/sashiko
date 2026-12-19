@@ -45,6 +45,25 @@ Beads の親課題は `sashiko-wioa`。番号は実装順で、ここでは各�
 [`TerrainChangeSet`](../../crates/sashiko-terrain/src/snapshot.rs) はサンプル、陰影、衝突、水系の変更を分ける。
 材質だけを変更したときは衝突判定を作り直さない。地形が変わると隣接区画の法線も更新する。
 
+## 地質、侵食と標高画像
+
+[`TerrainRecipe`](../../tools/crates/sashiko-terrain-cook/src/document.rs) は一様面、入力ラスタ、
+シードから作る [Landform](../../tools/crates/sashiko-terrain-cook/src/geology.rs) を選べる。
+花崗岩、砂岩、沖積土で硬さ、透水性、表土厚を変える。地形の起伏は m 単位の波長を使い、
+尾根・谷・崖・台地・堆積物の範囲を順に合成してから地盤の勾配を加える。
+地質の初期値と侵食率は景観制作のパラメーターで、実地計測との校正は行っていない。
+
+[侵食](../../tools/crates/sashiko-terrain-cook/src/erosion.rs)は重複のない格子で行う。
+各反復で風化によって岩盤の一部を表土に変え、隣接 8 方向の水位差から流出先を選ぶ。
+流量と勾配で決まる運搬能力に応じて土砂を削るか堆積させ、安息角を超えた斜面の表土を移す。
+全点の移送を同時に反映し、閉じた外周で最終的に浮遊分を沈める。
+体積は各格子点に間隔の二乗の面積を割り当てたモデル内の値。
+倍精度の収支と保存用 f32 の丸め差を別々に報告する。ゲーム中の雨でこの処理を毎回実行することはない。
+
+[標高の入出力](../../tools/crates/sashiko-terrain-cook/src/heightmap.rs)は X が先に進む行優先、行ごとに +Z。
+格子両端を含む寸法で、リトルエンディアン f32 の標高（m）か、上下限（m）を指定した 16 bit グレースケール PNG を使う。
+入力時は地質を指定する。寸法違いと非有限値、書き出し時のクリップはエラーにする。
+
 ## 区画の保存・公開
 
 実行時は `asset` の `terrain` 機能で [TerrainIndex](../../crates/sashiko-asset/src/terrain.rs) を開く。

@@ -2737,6 +2737,7 @@ dependencies = [
 name = "sashiko-terrain-cook"
 version = "0.1.0"
 dependencies = [
+ "png",
  "sashiko-terrain",
  "serde",
  "serde_json",

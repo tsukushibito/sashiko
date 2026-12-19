@@ -6,6 +6,9 @@ pub const TERRAIN_FORMAT: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TerrainSource {
+    Generated {
+        landform: Landform,
+    },
     Uniform {
         sample: TerrainSample,
     },
@@ -21,11 +24,15 @@ pub struct TerrainRecipe {
     pub grid: TerrainGrid,
     pub seed: u64,
     pub source: TerrainSource,
+    #[serde(default)]
+    pub erosion: Erosion,
 }
 
 impl TerrainRecipe {
     pub fn validate(&self) -> io::Result<()> {
+        self.erosion.validate(self.grid)?;
         match &self.source {
+            TerrainSource::Generated { landform } => landform.validate(self.grid),
             TerrainSource::Uniform { sample } if sample.valid() => Ok(()),
             TerrainSource::Raster { samples }
                 if samples.len() == self.grid.sample_count()
@@ -37,13 +44,23 @@ impl TerrainRecipe {
         }
     }
     pub fn generate(&self) -> io::Result<TerrainSnapshot> {
+        self.generate_with_report().map(|pair| pair.0)
+    }
+    pub fn generate_with_report(&self) -> io::Result<(TerrainSnapshot, ErosionReport)> {
         self.validate()?;
         let w = self.grid.dimensions()[0];
-        TerrainSnapshot::from_fn(self.grid, 0, |[x, z]| match &self.source {
-            TerrainSource::Uniform { sample } => *sample,
-            TerrainSource::Raster { samples } => samples[z * w + x],
-        })
-        .map_err(invalid)
+        let mut data = match &self.source {
+            TerrainSource::Uniform { sample } => vec![*sample; self.grid.sample_count()],
+            TerrainSource::Raster { samples } => samples.to_vec(),
+            TerrainSource::Generated { landform } => landform.generate(self.grid, self.seed),
+        };
+        let report = self.erosion.run(self.grid, &mut data)?;
+        if matches!(self.source, TerrainSource::Generated { .. }) {
+            geology::classify(self.grid, &mut data);
+        }
+        let terrain =
+            TerrainSnapshot::from_fn(self.grid, 0, |[x, z]| data[z * w + x]).map_err(invalid)?;
+        Ok((terrain, report))
     }
 }
 
