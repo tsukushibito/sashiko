@@ -517,6 +517,32 @@ impl VirtualShadowPrograms {
             },
         )?;
         graph.upload_buffer(CLEAR, mask, 0, &[0; REQUEST_BYTES])?;
+        self.mark_pages(graph, depth, uniform, mask)?;
+        Ok(PageRequests {
+            mask,
+            camera: uniform,
+            axes: [x, y],
+            lod_distance_scale,
+            origins,
+            depth_plane: plane,
+            bias,
+            distance: settings.distance,
+        })
+    }
+
+    pub(crate) fn reserve_extra_receivers(&self, prep: &mut Preparation) -> Result<(), GraphError> {
+        prep.reserve_dispatch(MARK, &self.requests)
+    }
+
+    // Additional receivers share the atomic OR mask. Clear it only once,
+    // before the opaque bed and the free surface request their own pages.
+    fn mark_pages(
+        &self,
+        graph: &mut Graph,
+        depth: ImageView,
+        uniform: BufferHandle,
+        mask: BufferHandle,
+    ) -> Result<(), GraphError> {
         let buffer = |buffer, size| BindingResource::Buffer {
             buffer,
             offset: 0,
@@ -536,15 +562,6 @@ impl VirtualShadowPrograms {
                 resource: bindings[i],
             }),
         )?;
-        Ok(PageRequests {
-            mask,
-            camera: uniform,
-            axes: [x, y],
-            lod_distance_scale,
-            origins,
-            depth_plane: plane,
-            bias,
-            distance: settings.distance,
-        })
+        Ok(())
     }
 }

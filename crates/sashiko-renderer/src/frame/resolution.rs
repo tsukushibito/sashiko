@@ -77,6 +77,23 @@ impl FramePrograms {
                 },
             )?;
         }
+        if let Some(water) = &self.water {
+            if self.froxel.is_none()
+                || (config.shadows.is_some() && config.virtual_shadows.is_none())
+            {
+                return Err(
+                    "water requires a froxel sky and either virtual or disabled shadows".into(),
+                );
+            }
+            #[cfg(feature = "quality-capture")]
+            let quality = config.shader_assets.quality_capture;
+            #[cfg(not(feature = "quality-capture"))]
+            let quality = false;
+            water.reserve(prep, render, quality)?;
+            if let Some(shadows) = &config.virtual_shadows {
+                shadows.reserve_extra_receivers(prep)?;
+            }
+        }
         if let Some(fog) = &self.froxel {
             if config.samples != SampleCount::X1 {
                 return Err("froxel fog requires single-sample depth".into());
@@ -212,16 +229,19 @@ impl Renderer {
         feature = "presentation",
         any(feature = "vulkan", feature = "d3d12")
     ))]
-    pub(super) fn add_scene_passes(
+    pub(super) fn replace_scene_passes(
         &mut self,
         assets: SceneAssets<'_>,
         configure: impl FnOnce(&mut Preparation) -> Result<(), GraphError>,
     ) -> PipelineResult<()> {
-        let mut host = Preparation::new(self.host.frames_in_flight());
-        host.add_requirements(self.host.graph_requirements(), self.host.working_set())?;
-        configure(&mut host)?;
+        let mut passes = Preparation::new(self.host.frames_in_flight());
+        configure(&mut passes)?;
+        // This idle reconfiguration replaces prepare_scene. Reclaim the
+        // retired uploads here too, including any from an abandoned edit.
+        assets.meshes.collect_gpu(self.drawing.runtime())?;
+        assets.materials.collect_gpu(self.drawing.runtime())?;
         let camera = self.camera;
-        self.configure_view(ViewChange::Reconfigure(&camera), assets, Some(host))
+        self.configure_view(ViewChange::Reconfigure(&camera), assets, Some(passes))
     }
 
     fn configure_view(
@@ -244,9 +264,12 @@ impl Renderer {
             self.host.frames_in_flight(),
             &mut self.programs,
         )?;
-        let host = replacement.as_ref().unwrap_or(&self.host);
-        plan.preparation_mut()
-            .add_requirements(host.graph_requirements(), host.working_set())?;
+        include_passes(
+            plan.preparation_mut(),
+            &self.host,
+            self.scene_passes.as_ref(),
+            replacement.as_ref(),
+        )?;
         let working_set = Self::base_working_set(&plan)?;
         let replaced = self.drawing.replace_fitted_working_set(plan);
         if replaced.is_ok()
@@ -255,8 +278,8 @@ impl Renderer {
                 .is_err_and(|error| error.is::<crate::pipeline::RetiredViewError>())
         {
             self.config = config;
-            if let Some(host) = replacement {
-                self.host = host;
+            if replacement.is_some() {
+                self.scene_passes = replacement;
             }
             if camera.id != self.camera.id
                 && let Some(eye) = &mut self.eye
@@ -293,9 +316,49 @@ impl Renderer {
     }
 }
 
+// Resize reuses the active set. A scene change supplies the whole successor,
+// even when the new scene has no extra passes. The driver protects overlap.
+fn include_passes(
+    plan: &mut Preparation,
+    host: &Preparation,
+    current: Option<&Preparation>,
+    replacement: Option<&Preparation>,
+) -> Result<(), GraphError> {
+    for extra in std::iter::once(host).chain(replacement.or(current)) {
+        plan.add_requirements(extra.graph_requirements(), extra.working_set())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successive_scene_changes_keep_host_but_do_not_accumulate_passes() {
+        use sashiko_renderer_core::capacity::GraphRequirements;
+        let set = |passes| {
+            let mut prep = Preparation::new(NonZeroUsize::MIN);
+            prep.add_graph_requirements(GraphRequirements {
+                passes,
+                ..Default::default()
+            })
+            .unwrap();
+            prep
+        };
+        let host = set(3);
+        let mut active = set(1);
+        for count in [7, 7, 2, 5, 0] {
+            let replacement = set(count);
+            let mut next = set(10);
+            include_passes(&mut next, &host, Some(&active), Some(&replacement)).unwrap();
+            assert_eq!(next.graph_requirements().passes, 13 + count);
+            active = replacement;
+            let mut resized = set(20);
+            include_passes(&mut resized, &host, Some(&active), None).unwrap();
+            assert_eq!(resized.graph_requirements().passes, 23 + count);
+        }
+    }
 
     #[test]
     fn alternatives_share_rounded_extents_and_yield_to_exact_override() {

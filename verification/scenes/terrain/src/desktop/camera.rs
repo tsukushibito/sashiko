@@ -19,8 +19,30 @@ pub(super) enum Survey {
     Bank,
     Pool,
     Stream,
+    Overhead,
+    Grazing,
+    Sky,
+    Ford,
+    Rut,
+    Wade,
+    Pan,
 }
 impl Survey {
+    /// Horizontal motor input, independent of the lens. The rain sequence
+    /// takes the first steps into the rut only once a real pool has formed.
+    pub fn walk(self, n: u32) -> Option<([f32; 2], Vec3)> {
+        match self {
+            Self::Ford => Some((
+                [-2.77, -3.62],
+                Vec3::X * if (15..216).contains(&n) { 0.027 } else { 0. },
+            )),
+            Self::Wade => Some((
+                [-4.79, 5.03],
+                -Vec3::Z * if (99..196).contains(&n) { 0.031 } else { 0. },
+            )),
+            _ => None,
+        }
+    }
     pub fn lens(self, n: u32) -> Lens {
         match self {
             Self::Approach => {
@@ -38,6 +60,26 @@ impl Survey {
             Self::Shoulder => Lens::look([-5.17, 0.75, -0.4], [-5.38, 0.36, -0.88]),
             Self::Bank => Lens::look([-2.39, 0.813, -2.9], [-2.03, 0.3, -3.55]),
             Self::Pool => Lens::look([-4.18, 0.87, 5.37], [-4.58, 0.2, 3.66]),
+            Self::Overhead => Lens::look([-1.79, 2.53, -3.5], [-1.79, 0.21, -3.501]),
+            Self::Grazing => Lens::look([-1.47, 0.69, 1.91], [-0.47, 0.32, -6.27]),
+            Self::Sky => Lens::look([-1.47, 0.69, 1.91], [-0.47, 6.42, -6.27]),
+            Self::Ford => {
+                let x = -2.77 + 0.027 * n.saturating_sub(14).min(201) as f32;
+                Lens::look([x - 0.52, 1.36, -3.30], [x + 0.16, 0.21, -3.62])
+            }
+            Self::Rut => Lens::look([-4.26, 0.735, 4.37], [-4.95, 0.26, 3.13]),
+            Self::Wade => {
+                let z = 5.03 - 0.031 * n.saturating_sub(98).min(97) as f32;
+                Lens::look([-4.53, 1.15, z + 0.44], [-4.78, 0.22, z - 0.12])
+            }
+            Self::Pan => {
+                let u = (n - 1) as f32 / 240.;
+                let a = (u * std::f32::consts::PI).sin();
+                Lens::look(
+                    [-2.73 + 1.51 * a, 0.94 + 0.42 * a, 0.9 - 6.5 * u],
+                    [-1.15, 0.16, -3.61 - 3.46 * u],
+                )
+            }
             Self::Stream => Lens::look([-3.56, 1.83, 6.7], [-3.15, 0.1, 2.15]),
         }
     }

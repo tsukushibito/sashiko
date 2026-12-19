@@ -329,6 +329,11 @@ impl StandardPipeline {
             },
             (None, None) => defaults.environment()?,
         };
+        if let Some((reflection, lod)) = input.water.and_then(|w| w.environment) {
+            environment.reflection = reflection;
+            environment.max_prefilter_lod = lod;
+            environment.yaw_radians = 0.;
+        }
         if let Some(local) = input.reflection_probes {
             if let Some(metadata) = local.metadata {
                 environment.reflection_metadata =

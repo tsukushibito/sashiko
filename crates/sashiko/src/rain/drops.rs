@@ -17,7 +17,9 @@ const SPRAY: u32 = 5;
 const RIBBONS: usize = BIRTHS * TICKS;
 // Every airborne drop might strike in the same tick. The last segment is
 // still drawn and spray from the preceding ticks is still alive.
-const SPLASHES: usize = RIBBONS + BIRTHS * (SPLASH_TICKS - 1);
+const STEP_TICKS: usize = 19;
+const STEP_FANS: usize = 4;
+const SPLASHES: usize = RIBBONS + BIRTHS * (SPLASH_TICKS - 1) + STEP_TICKS * STEP_FANS;
 
 struct Drop {
     handle: VfxHandle,
@@ -131,6 +133,15 @@ impl Rain {
             softness: 0.008,
             ..Default::default()
         };
+        let foot = Emitter {
+            lifetime: STEP_TICKS as u32,
+            velocity: [0., 1.4, 0.],
+            scatter: [1.05, 0.76, 1.05],
+            size: [0.053 * scale, 0.015 * scale],
+            softness: 0.009,
+            color: [[0.95, 0.98, 1., 0.50], [0.72, 0.77, 0.83, 0.]],
+            ..splash.clone()
+        };
         let library = VfxLibrary::new(VfxAsset {
             atlas: "rain".into(),
             sprites: BTreeMap::from([
@@ -150,6 +161,12 @@ impl Rain {
                 ),
             ]),
             effects: BTreeMap::from([
+                (
+                    "foot".into(),
+                    VfxDefinition {
+                        emitters: vec![foot],
+                    },
+                ),
                 (
                     "drop".into(),
                     VfxDefinition {
@@ -209,6 +226,26 @@ impl Rain {
 
     pub fn layer(&mut self) -> &mut VfxLayer {
         &mut self.layer
+    }
+
+    /// Up to four five-droplet fans, once per fixed tick. Does not depend
+    /// on current rainfall and shares lighting and depth fades with rain.
+    pub fn foot_spray(&mut self, p: Vec3, energy: f32) -> PipelineResult<usize> {
+        let mut emitted = 0;
+        let count = (energy.clamp(0., 1.) * STEP_FANS as f32).ceil() as usize;
+        for i in 0..count {
+            let seed = self.seed ^ self.ticks.wrapping_mul(0x9e3779b9) ^ i as u32;
+            let d = Vec3::new(random(seed) - 0.5, 0., random(seed.wrapping_add(21)) - 0.5);
+            if self
+                .layer
+                .world
+                .play_optional("foot", 0, (p + Vec3::Y * 0.008 + d * 0.14).to_array(), seed)?
+                .is_some()
+            {
+                emitted += 1;
+            }
+        }
+        Ok(emitted)
     }
 
     /// One accepted 60 Hz tick. Trace must return the nearest hit on the

@@ -36,6 +36,7 @@ pub fn add_scene_passes(
         None::<fn(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
         None,
         None,
+        None,
         #[cfg(feature = "vfx")]
         None,
     )
@@ -60,6 +61,7 @@ pub(super) fn add_forward_passes(
     extra: Option<impl FnOnce(&mut RasterPass<'_, '_>) -> Result<(), GraphError>>,
     mut world: Option<crate::world::Draw<'_>>,
     fog: Option<crate::passes::froxel::Lighting<'_>>,
+    water: Option<crate::passes::water::WaterFrame<'_>>,
     #[cfg(feature = "vfx")] decals: Option<crate::vfx::DrawList<'_>>,
 ) -> Result<(ImageHandle, Option<ImageHandle>), GraphError> {
     let color_desc = ImageDesc::rgba16_float(width, height);
@@ -106,7 +108,7 @@ pub(super) fn add_forward_passes(
         load: LoadOp::Load,
         ..clear_color
     };
-    let load_depth = Attachment {
+    let mut load_depth = Attachment {
         load: LoadOp::Load,
         ..opaque_depth
     };
@@ -127,9 +129,18 @@ pub(super) fn add_forward_passes(
     )?;
     let colors = planes.colors();
     #[cfg(feature = "quality-capture")]
+    let opaque_quality = if quality.is_some() && water.is_some() {
+        Some([
+            graph.image("water bed token", ImageDesc::rgba8(width, height))?,
+            graph.image("water bed sun", color_desc)?,
+        ])
+    } else {
+        quality
+    };
+    #[cfg(feature = "quality-capture")]
     let targets;
     #[cfg(feature = "quality-capture")]
-    let colors = if let Some([token, sun]) = quality {
+    let colors = if let Some([token, sun]) = opaque_quality {
         let [hdr, normal, diffuse] = colors else {
             return Err(GraphError::invalid_input(
                 "capture requires two auxiliary surfaces",
@@ -222,6 +233,20 @@ pub(super) fn add_forward_passes(
     if let Some(layer) = world {
         layer.record(graph, hdr, depth)?;
     }
+    let (hdr, depth) = if let Some(water) = water {
+        let lighting =
+            fog.ok_or_else(|| GraphError::invalid_input("water requires sky lighting"))?;
+        #[cfg(feature = "quality-capture")]
+        let capture = opaque_quality.zip(quality);
+        #[cfg(not(feature = "quality-capture"))]
+        let capture = None;
+        let (color, z) = water.apply(graph, lighting, hdr, depth, capture)?;
+        load_color.view = graph.image_view(color, 0, 0)?;
+        load_depth.view = graph.image_view(z, 0, 0)?;
+        (color, z)
+    } else {
+        (hdr, depth)
+    };
     let hdr = if let Some(fog) = fog {
         let hdr = fog.apply(graph, hdr, depth)?;
         load_color.view = graph.image_view(hdr, 0, 0)?;

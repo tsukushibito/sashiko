@@ -25,7 +25,7 @@ cargo sashiko --project $project qa list --json
 ```
 
 `--headless --scene terrain-walk` のように 1 経路を選べる。
-CPU の固定入力は表示やデバイス出力の確認を含まない。画質検査は 640×360、SSR 無効。
+CPU の固定入力は表示やデバイス出力の確認を含まない。画質検査は 640×360。一般の不透明面の SSR は無効で、水面独自の反射追跡は有効。
 固定検査も制作画面・表示色の収録・速度計測と同じ仮想シャドウマップ（VSM）を使う。
 表示用の構成では SSR を有効にする。API ごとに同じ実行物と素材で一組を収録する。
 [検査用の出力](../../../docs/guides/visual-qa.md)の `sun`、`vsm_level`、`vsm_fallback` は保存したフレームでも確認できる。
@@ -45,6 +45,9 @@ python -B "$project/check.py" @runs
 [check.py](check.py) は 8 本の PASS と枚数を要求する。全フレームの観測値で接地、降雨時の水収支・音・波紋、
 通常照明と DDGI のカメラと気象の一致を調べる。保存した代表画像で盛り土や取り消しの前後、
 照明を変えたときの画素差を検査する。
+`terrain-water` は川と窪みの識別子で水面を抽出し、移動ベクトル用の奥行きと解像した深度の一致、VSM 受光、水面の出現と消失も確認する。
+36〜38・54〜56・186〜189 枚目では窪みを世界座標で切り出す。水が新たに覆った画素に古い履歴がなく、
+以前から水があった位置では前回の水位へ投影し直した移動量と 0.02 画素以内で一致することを要求する。
 全フレームで VSM の要求・割り当て・有効深度・参照結果を検査する。隣接ページは同じ位置の外周と内側を
 比較し、正規化深度差が 0.001 を超える点が 1% 以上あれば失敗とする。輪郭の丸め差は許容する。
 編集前後はジッターが一致する 16・33 枚目の太陽光の可視率が変化し、取り消し直後とその後の
@@ -53,18 +56,20 @@ python -B "$project/check.py" @runs
 ## 制作画面と表示色の収録
 
 ```powershell
-cargo sashiko --project $project run --assets $assets -- --studio-check "$taskRun/editor" --frame-thread high-qos --vulkan
+cargo sashiko --project $project run --assets $assets -- --width 1920 --studio-check "$taskRun/editor" --frame-thread high-qos --vulkan
 cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi --shots "$taskRun/gi" --width 1280 --all-frames --vulkan
 ```
 
 出力先は未作成のディレクトリにする。D3D12 は `--vulkan` を外す。
 `--studio-check` は新しい案件で実際のパネルとポインター処理を通し、別の読者が返した提案の比較、
 部分採用、保存・再読込、照明と時刻の切替、UI を隠した歩行、地上 40 cm への移動を行う。
+降雨中に止めて保存し、同じ原本から開いた水系の状態・時刻・濡れと収支を照合する。
 区画境界をまたぐ道を描き、再びディスクから読み込んだ詳細面と比較して取り消す。
 116 枚目には DDGI 準備中の外部更新、165 枚目には面数上限を超える掘削を再現し、
 失敗した編集で表示中の原本や保存済みの取り消し・やり直し履歴が変わらないことを調べる。
 `workflow.json` と代表画像を保存し、`--all-frames` を付けると全 165 枚を保存する。
 小物を外した検査では `--bare-ground` を加える。
+ブラシの位置は画面上の座標で決まる。編集後の原本を突き合わせるときは表示解像度も揃える。
 チャットへの送信、クリップボード、個人の制作データには触れない。
 追加検証は `cargo build --locked --release -p terrain-lab --features native,development-validation` で作った
 `target/release/terrain-lab.exe` に同じ `--assets` 以下の引数を渡して実行する。
@@ -78,7 +83,8 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 ## 小物なしの地表比較
 
 同じ地形の原本を使い、川と水たまりを残す。地表に沿うカメラは轍を変更すると位置が動くため、
-比較収録の `--survey` は絶対座標と太陽光から求める露出に固定する。最初の天候で 48 枚描画してから
+比較収録の `--survey` は絶対座標を使う。既定では直射と天空光を合わせた水平面照度から露出を決め、
+制作画面と同じ上限 +4 EV を適用する。最初の天候で 48 枚描画してから
 241 枚のカメラ、光、時刻、雨量、貯水量を `survey.ndjson` に記録する。次は D3D12 の例。
 Vulkan は各起動の末尾に `--vulkan` を加える。収録先は API、版ごとに分ける。
 
@@ -107,7 +113,8 @@ python -B "$project/check_ground.py" @surveys
 
 動画用には `--all-frames` を追加する。乾燥、豪雨、雨上がり、乾燥途中の代表フレームは 1、120、168、241。
 同じ構成の比較元があれば `check_ground.py --before $reference @surveys` で時系列と音の一致、画像の変化を調べる。
-比較用のコードは `8d771e7b`（従来材質・基準格子）、`0692fa28`（材質変更時点）。
+比較用のコードは `8d771e7b`（従来材質・基準格子）、`0692fa28`（材質変更時点）、`a0ab34de`（詳細面と VSM、水面変更前）。
+追加の撮影位置と夜間の比較には両版で同じ視点・測光を使う。
 各版の原本、素材一覧、レビュー済みシェーダーに従い、別の出力先に構築する。
 
 シャドウアクネを見分けるには、**同じ詳細地形と材質**のまま影だけを切り替える。
@@ -126,10 +133,91 @@ foreach ($site in 'shoulder-532','road-585','shoulder-508') {
 python -B "$project/check_ground.py" --shadows $output
 ```
 
+## 水面と水際の比較
+
+`--survey overhead` は浅瀬を真上から、`grazing` は低い位置から、`pan` は川に沿って移動しながら撮る。
+`bank` は岸の湿り、`stream` は歩行視点での林道と渓流、`pool` と `rut` は窪みと轍を観察する。
+`ford` と `wade` はカメラと独立した接地判定で浅瀬と林道の水たまりを歩く。
+`--dry` は無降雨、`--sun-minute` は午前 0 時からの分数。朝・昼・夕・夜の静止画は
+`--dry --still` と 390、720、1020、1260 を組み合わせる。比較には入射照度に基づく固定露出を使う。
+上限は制作画面と同じ +4 EV、共通の補正は −0.33 EV。通常の測光と比較するには `--auto-exposure` を加える。
+この場合 `survey.ndjson` の `ev` は当該フレームの完了後に取得した自動露出で、補正値はヘッダーに記録する。
+
+```powershell
+$output = "$taskRun/water"
+New-Item -ItemType Directory -Path $output | Out-Null
+foreach ($site in 'grazing','pan','ford','wade','stream','stream-terrain') {
+    $opts = @('--survey',($site -replace '-terrain$',''))
+    if ($site -in 'grazing','pan','ford') { $opts += '--dry' }
+    if ($site -notlike 'stream*') { $opts += '--all-frames' }
+    if ($site -eq 'stream-terrain') { $opts += '--no-ssr' }
+    cargo sashiko --project $project run --assets $assets -- --bare-ground --width 1920 --scene terrain-rain-gi --shots "$output/d3d12-gi-$site" @opts
+    if ($LASTEXITCODE) { throw $site }
+}
+python -B "$project/check_water.py" --sequence $output --fallback $output
+```
+
+[連続画像の検査](check_water.py)はカメラ移動と歩行で画面端の明るさが急に変わらないこと、
+固定視点で水面に動きがあり全体が明滅しないこと、歩数や飛沫の有無を調べる。
+`--fallback` は画面空間の反射を外しても水量・視点・音が変わらず、地形と空による補完が黒く抜けないかを調べる。
+検査に使う閾値はこの地形と露出での表示値。物理量の測定やすべての残像の検出には使えない。
+
+```powershell
+$diag = "$taskRun/water-views"
+New-Item -ItemType Directory -Path $diag | Out-Null
+foreach ($site in 'pool','bank','stream') {
+    foreach ($view in 'shaded','depth','moisture','film','turbidity','reflection','refraction','transmission','shore') {
+        $opts = @()
+        if ($view -ne 'shaded') { $opts += @('--water-view',$view) }
+        cargo sashiko --project $project run --assets $assets -- --bare-ground --width 1920 --scene terrain-rain-gi --shots "$diag/$site-$view" --survey $site @opts
+        if ($LASTEXITCODE) { throw "$site $view" }
+    }
+}
+python -B "$project/check_water.py" --diagnostics $diag
+```
+
+各地点の通常表示と 8 成分でカメラ・露出・天気・水量・音を照合する。
+水深、含水、表面水膜、濁り、反射、屈折、透過、水際を切り替え、
+水の広がりと後退、水膜より長く残る湿り、川の濁りと透過率の変化を調べる。
+[水槽試験](../../../crates/sashiko-renderer/src/passes/water/gpu.rs)は
+同じ光学関数に水深 0、5 mm、5 cm、29 cm、1.5 m を与え、独立に計算した CPU の値と比較する。
+D3D12 と Vulkan を備えた実機で次を実行する。
+
+```powershell
+cargo test --release --locked -p sashiko-renderer --features vulkan,d3d12,quality-capture,development-validation --lib passes::water::gpu -- --ignored --nocapture --test-threads=1
+```
+
+### 満月と自動露出の照合
+
+制作画面では `--night` で晴れた 22:00 に川を見渡す。`--moonless` なら月の円盤・直射・天空への寄与を外す。
+次の固定構図では同じ自動露出を使い、`sky` で月の投影と星、`grazing` で川面の光、`bank` で岸の照明を調べる。
+
+```powershell
+foreach ($api in 'd3d12','vulkan') {
+    $night = "$taskRun/moon-$api"
+    New-Item -ItemType Directory -Path $night | Out-Null
+    foreach ($mode in 'moon','moonless') {
+        $opts = @('--auto-exposure','--dry','--still','--sun-minute','1320')
+        if ($mode -eq 'moonless') { $opts += '--moonless' }
+        if ($api -eq 'vulkan') { $opts += '--vulkan' }
+        foreach ($site in 'sky','bank','grazing') {
+            cargo sashiko --project $project run --assets $assets -- --bare-ground --width 1920 --scene terrain-rain-gi --shots "$night/$mode-$site-1320" --survey $site @opts
+            if ($LASTEXITCODE) { throw $site }
+        }
+    }
+    python -B "$project/check_water.py" --moon $night
+    if ($LASTEXITCODE) { throw $api }
+}
+```
+
+`cargo test --release --locked -p terrain-lab --features native moon` は月の効果が昼に残らないことと、
+満月の模様・角直径から計算した照度を主光に合わせていることを調べる。
+月の輪郭は表示変換と時間的 AA の影響を含む。白い画素の数と角直径は別に記録する。
+
 ## 定常計測
 
 ```powershell
-$names = 'terrain-rain','terrain-rain-gi','terrain-rain-gi-fixed','terrain-ground','terrain-ground-gi','terrain-close','terrain-close-gi'
+$names = 'terrain-water','terrain-rain','terrain-rain-gi','terrain-rain-gi-fixed','terrain-ground','terrain-ground-gi','terrain-close','terrain-close-gi'
 $profiles = foreach ($name in $names) {
     $path = "$taskRun/profile-$api-$name"
     cargo sashiko --project $project profile run $name --assets $assets --api $api --mode frame --frames 301 --warmup 60 --cpu high-qos --no-vsync --output $path --json | Out-Host
@@ -141,7 +229,8 @@ python -B "$project/report.py" @profiles
 
 [report.py](report.py) は同じ計測条件の 241 枚を対象にする。
 CPU は水系更新、飛沫・雨粒、濡れと水面マップの更新を、GPU は影・深度・不透明描画を
-フレームごとに足してから p95 を取る。グラフの構築・コンパイル、描画の準備・記録・投入・回収は
+フレームごとに足してから p95 を取る。
+`water_layer` は名前が `water ` で始まる GPU パスの合計。影や地表描画の増分はシーン全体の GPU 時間でも比較する。グラフの構築・コンパイル、描画の準備・記録・投入・回収は
 それぞれの p95 を別に示す。`terrain-ground` と `terrain-ground-gi` は地形の格子だけを
 描画対象にして同じ気象・水系・照明更新を続ける。影には受光深度の描画からページ表の格納までの全処理を含める。
 この計測では太陽の向きと地形範囲が一定なので、降雨シナリオが先頭に戻る 242 枚目を含めて

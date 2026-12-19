@@ -8,17 +8,12 @@ mod cover;
 pub(super) use cover::{Cover, Models};
 
 pub(super) const SOIL: usize = 0;
-pub(super) const RIVER: usize = 1;
-pub(super) const ROCK: usize = 2;
-pub(super) const SHRUB: usize = 3;
-pub(super) const GRASS: usize = 4;
-pub(super) const POOL: usize = 5;
-use lab::POOLS;
-pub(super) const BARK: usize = 6;
-pub(super) const TWIGS: usize = 7;
-pub(super) const NAMES: [&str; 8] = [
-    "ground", "river", "boulder", "shrub", "grass", "pool", "boulder", "shrub",
-];
+pub(super) const ROCK: usize = 1;
+pub(super) const SHRUB: usize = 2;
+pub(super) const GRASS: usize = 3;
+pub(super) const BARK: usize = 4;
+pub(super) const TWIGS: usize = 5;
+pub(super) const NAMES: [&str; 6] = ["ground", "boulder", "shrub", "grass", "boulder", "shrub"];
 // Keep the four central tiles independent. The 16-draw tier leaves
 // two more slots for separate near/far rock and shrub geometry.
 pub(super) const TILES: [&[TileId]; 6] = [
@@ -29,7 +24,8 @@ pub(super) const TILES: [&[TileId]; 6] = [
     &[[1, 2]],
     &[[2, 2]],
 ];
-pub(super) const OBJECTS: usize = TILES.len() + 8 + POOLS;
+pub(super) const OBJECTS: usize = TILES.len() + 7;
+pub(super) const WATER_TOKENS: [u32; 2] = [OBJECTS as u32 + 1, OBJECTS as u32 + 2];
 
 #[derive(Default)]
 struct Buffer {
@@ -133,15 +129,12 @@ impl Rays {
                 let d = point(i + 2, j + 2);
                 let q = ground.detail.base().vertex([i, j]);
                 let [stone, soil, grass, gravel] = q.material.map(|w| w as f32 / 255.);
-                let mut rgb = std::array::from_fn(|k| {
+                let rgb = std::array::from_fn(|k| {
                     stone * [0.14, 0.06, 0.026][k]
                         + soil * [0.127, 0.084, 0.054][k]
                         + grass * [0.047, 0.050, 0.020][k]
                         + gravel * [0.111, 0.080, 0.048][k]
                 });
-                if q.river_depth > 0. {
-                    rgb = [0.023, 0.046, 0.04];
-                }
                 self.push([a, c, b], rgb);
                 self.push([b, c, d], rgb);
             }
@@ -202,50 +195,50 @@ impl Geometry {
             Cover::default()
         };
         let rays = gi.then(|| cover.rays(ground));
-        if previous.is_none_or(|(c, _)| !c.drainage.is_empty() || !c.collision.is_empty()) {
-            let mut river = Buffer::default();
-            for face in ground.river.triangles() {
-                river.triangle(face, Vec3::Y)?;
-            }
-            pages.push(Page {
-                slot: TILES.len(),
-                kind: RIVER,
-                mesh: river.finish()?,
-            });
-            for (k, sheet) in ground.sheets.iter().enumerate() {
-                let (out, chart) = pool_patch(&ground.detail, sheet)?;
-                pages.push(Page {
-                    slot: TILES.len() + 4 + k,
-                    kind: POOL,
-                    mesh: MeshData::pbr_uv1(&out.vertices, &chart, &out.indices)?,
-                });
-            }
-        }
         pages.sort_unstable_by_key(|p| p.slot);
         Ok(Self { pages, rays, cover })
     }
 }
 
-// A shallow pool inherits the tint and grain of its bed. Keep the wave
-// normals on their own 16 m repeat. The translated water height must not
-// move the buried gravel or change its alignment at the shoreline.
-fn pool_patch(
-    detail: &TerrainDetail,
-    sheet: &sashiko::terrain::WaterSheet,
-) -> Result<(Buffer, Vec<[f32; 2]>)> {
-    let mut out = Buffer::default();
-    let mut chart = Vec::with_capacity(3 * sheet.triangles().len());
-    for face in sheet.triangles() {
-        for p in face {
-            let y = detail.height([p.x(), p.z()]).ok_or("missing pool bed")?;
-            chart.push(grain_chart(Vec3::new(p.x(), y, p.z())));
-            out.indices.push(out.vertices.len() as u32);
-            out.add(p, Vec3::Y, uv(p))?;
+pub(super) fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
+    use sashiko_renderer::passes::water::{WaterMesh, WaterVertex};
+    let mut mesh = WaterMesh::default();
+    // Several triangles in the refined cell share the same river corner.
+    // Reuse the detailed ground and flow queries only for this generation.
+    let mut recent = [None::<(Vec3, WaterVertex)>; 16];
+    let mut cursor = 0;
+    let mut river = |p: Vec3| {
+        if let Some((_, vertex)) = recent.iter().flatten().find(|(q, _)| *q == p) {
+            return *vertex;
         }
+        let xz = [p.x(), p.z()];
+        let vertex = WaterVertex {
+            bed: [p.x(), ground.detail.height(xz).expect("channel bed"), p.z()],
+            river_level: p.y(),
+            current: ground
+                .detail
+                .base()
+                .query(xz)
+                .expect("water inside terrain")
+                .flow,
+        };
+        recent[cursor] = Some((p, vertex));
+        cursor = (cursor + 1) % recent.len();
+        vertex
+    };
+    for face in ground.pools.river().triangles() {
+        mesh.triangle(face.map(&mut river), None)?;
     }
-    out.ensure_triangle()?;
-    chart.resize(out.vertices.len(), [0.; 2]);
-    Ok((out, chart))
+    for face in ground.pools.faces() {
+        // The prepared depression already carries its exact bed vertices.
+        let points = face.bed.map(|p| WaterVertex {
+            bed: p.to_array(),
+            river_level: 0.,
+            current: [0.; 2],
+        });
+        mesh.triangle(points, Some(face.pool))?;
+    }
+    Ok(mesh.finish(bounds)?)
 }
 
 fn patch(
@@ -275,7 +268,7 @@ fn uv(p: Vec3) -> [f32; 2] {
 // One repeat per 80 cm, with a gradual warp along both axes. Supply the
 // final chart once per vertex for all five grain maps. UV0 stays metric
 // over the entire 256 m terrain for weather, cover and macro colour.
-fn grain_chart(p: Vec3) -> [f32; 2] {
+pub(super) fn grain_chart(p: Vec3) -> [f32; 2] {
     let [x, y, z] = p.to_array();
     [
         x + 0.78 * y * (x / 17.).clamp(-1., 1.)
@@ -315,19 +308,17 @@ mod tests {
             assert!(faces.next().is_none());
         }
         assert_eq!(ids.len(), detail.base().grid().tile_count());
-        let map = cook.hydrology().unwrap();
-        for seed in lab::reflecting_pools(&cook) {
-            let sheet = detail.basin(map, seed.unwrap())?;
-            let (data, chart) = pool_patch(&detail, &sheet)?;
-            assert_eq!(chart.len(), sheet.triangles().len() * 3);
-            for (i, p) in sheet.triangles().flatten().enumerate() {
+        let ground = Ground::new(&cook)?;
+        let _water = water(
+            &ground,
+            Bounds::new([-129., -32., -129.], [129., 112., 129.])?,
+        )?;
+        for face in ground.pools.faces() {
+            for p in face.bed {
                 let y = detail.height([p.x(), p.z()]).unwrap();
-                assert_eq!(data.vertices[i].position(), p.to_array());
-                assert_eq!(chart[i], grain_chart(Vec3::new(p.x(), y, p.z())));
+                assert!((y - p.y()).abs() < 1e-4);
             }
         }
-        let empty = pool_patch(&detail, &Default::default())?;
-        assert_eq!(empty.0.vertices.len(), empty.1.len());
         Ok(())
     }
 }

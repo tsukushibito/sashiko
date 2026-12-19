@@ -978,6 +978,107 @@
       "group": "standard",
       "native_only": true
     },
+    "water_surface.vert": {
+      "source": "water/water.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_surface.frag": {
+      "source": "water/water.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_shore.vert": {
+      "source": "water/water.vert.hlsl",
+      "defines": [
+        "WATER_SHORE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_shore.frag": {
+      "source": "water/water.frag.hlsl",
+      "defines": [
+        "WATER_SHORE=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_motion.vert": {
+      "source": "water/water.vert.hlsl",
+      "defines": [
+        "WATER_MOTION=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_motion.frag": {
+      "source": "water/water.frag.hlsl",
+      "defines": [
+        "WATER_MOTION=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_sky.frag": {
+      "source": "water/water_sky.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_prefilter.frag": {
+      "source": "water/water_prefilter.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true,
+      "inline_cb7": true
+    },
+    "water_area.frag": {
+      "source": "water/water_area.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_stamp.vert": {
+      "source": "water/water_stamp.vert.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_stamp.frag": {
+      "source": "water/water_stamp.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_water_tank.frag": {
+      "source": "water/water_tank.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_bounds.frag": {
+      "source": "water/water_bounds.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "water_optics.frag": {
+      "source": "water/water_optics.frag.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
+    "qa_water_optics.frag": {
+      "source": "water/water_optics.frag.hlsl",
+      "defines": [
+        "SASHIKO_QUALITY=1"
+      ],
+      "group": "standard",
+      "native_only": true
+    },
     "froxel_depth.comp": {
       "source": "post/froxel/froxel_depth.comp.hlsl",
       "defines": [],
@@ -2099,6 +2200,12 @@
         "post/clouds.hlsli",
         "post/temporal_view.hlsli",
         "shadow/virtual/grid.hlsli",
+        "water/interface.hlsli",
+        "water/shadow.hlsli",
+        "water/transport.hlsli",
+        "water/water_view.hlsli",
+        "water/waves.hlsli",
+        "water/wetness.hlsli",
         "post/froxel/froxel_grid.hlsli",
         "post/froxel/froxel_lighting.hlsli",
         "post/froxel/froxel_shadow.hlsli",

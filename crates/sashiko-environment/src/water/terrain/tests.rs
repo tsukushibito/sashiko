@@ -211,3 +211,95 @@ fn prepared_flux_matches_spatial_weather_with_and_without_a_rain_front() {
         ledger(&a);
     }
 }
+
+fn connected_ponds(drain: bool) -> TerrainWater {
+    use sashiko_terrain::{DetailLevel, GroundRelief, TerrainDetail};
+    let grid = GridSpec {
+        tiles: [2; 2],
+        origin: [-16; 2],
+        tile_cells: 16,
+        spacing_mm: 500,
+    }
+    .try_into()
+    .unwrap();
+    let bed = |[x, z]: [f32; 2]| {
+        if drain {
+            return x * 0.02;
+        }
+        let left = (x + 2.).hypot(z) * 0.015;
+        let right = 0.013 + (x - 2.).hypot(z) * 0.012;
+        let spill = if x < -2. && z.abs() < 0.3 { 0.008 } else { 1. };
+        left.min(right).min(spill)
+    };
+    let s = TerrainSnapshot::from_fn(grid, 1, |p| TerrainSample::soil(bed(grid.world(p)))).unwrap();
+    let map = Arc::new(HydrologyMap::build(&s, 2).unwrap());
+    let detail = TerrainDetail::sample(
+        &s,
+        3000,
+        |_| DetailLevel::Base,
+        |s| GroundRelief {
+            elevation: bed(s.world),
+            compaction: 0.,
+        },
+    )
+    .unwrap();
+    TerrainWater::detailed(
+        Arc::new(detail.drainage(map).unwrap()),
+        [u8::from(drain); 32],
+        0,
+        10,
+    )
+    .unwrap()
+}
+
+#[test]
+fn spills_keep_their_volume_while_in_transit_and_across_an_edit() {
+    let mut a = connected_ponds(false);
+    let mut restored = connected_ponds(false);
+    let mut slope = connected_ponds(true);
+    assert_eq!(a.ponds().len(), 2);
+    assert!(slope.ponds().is_empty());
+    let mut partial = false;
+    for _ in 0..180 {
+        a.step(RAIN).unwrap();
+        ledger(&a);
+        partial |= a.soil_water().any(|x| x.coverage > 0. && x.coverage < 1.);
+    }
+    assert!(partial && a.state.transit.iter().sum::<f64>() > 0.);
+    assert!(a.balance().spill_m3 > 0. && a.balance().outflow_m3 > 0.);
+    let saved = serde_json::from_slice(&serde_json::to_vec(a.checkpoint()).unwrap()).unwrap();
+    restored.restore(&saved).unwrap();
+    slope.transfer_from(&restored).unwrap();
+    ledger(&slope);
+    assert_eq!(slope.pool_m3(), 0.);
+    assert!((a.stored_m3() - slope.stored_m3()).abs() < 1.0e-8);
+    for _ in 0..80 {
+        a.step(DRY).unwrap();
+        restored.step(DRY).unwrap();
+        slope.step(DRY).unwrap();
+        ledger(&slope);
+        ledger(&restored);
+        assert_eq!(a.checkpoint(), restored.checkpoint());
+    }
+    let mut invalid = saved.clone();
+    invalid.transit[0] += 0.000002;
+    assert!(restored.restore(&invalid).is_err());
+    let mut invalid = saved.clone();
+    invalid.shores[0].level_m += 0.001;
+    assert!(restored.restore(&invalid).is_err());
+    let mut invalid = saved.clone();
+    invalid.shores[0].stain = f32::NAN;
+    assert!(restored.restore(&invalid).is_err());
+    let mut invalid = saved;
+    invalid.transit = Box::default();
+    assert!(restored.restore(&invalid).is_err());
+    assert_eq!(restored.checkpoint(), a.checkpoint());
+    restored.reset(0);
+    assert_eq!(restored.stored_m3(), 0.);
+    assert!(
+        restored
+            .ponds()
+            .iter()
+            .all(|s| s.stain == 0. && s.turbidity == 0.)
+    );
+}

@@ -5,6 +5,9 @@ use sashiko_terrain::{DrainageCell, HydrologyMap};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod storage;
+use storage::Detailed;
+pub use storage::{Pond, SoilWater};
 const FILM: f64 = 0.00032;
 #[cfg(test)]
 mod tests;
@@ -91,6 +94,10 @@ pub struct WaterCheckpoint {
     at: u64,
     columns: Box<[Column]>,
     pools: Box<[f64]>,
+    // Overflow travelling to the next depression, indexed by source.
+    transit: Box<[f64]>,
+    shores: Box<[Pond]>,
+    turbidity: f32,
     balance: WaterBalance,
 }
 
@@ -105,11 +112,13 @@ impl WaterCheckpoint {
             .sum::<f64>()
             * area
             + self.pools.iter().sum::<f64>()
+            + self.transit.iter().sum::<f64>()
     }
 }
 
 struct Rates {
     capacity: f64,
+    saturation_scale: f32,
     percolation: f64,
     absorption: f64,
     fraction: f64,
@@ -124,6 +133,7 @@ pub struct TerrainWater {
     incoming: Box<[f64]>,
     levels: Box<[f64]>,
     wet: Box<[Wetness]>,
+    detail: Option<Detailed>,
 }
 
 impl TerrainWater {
@@ -146,8 +156,10 @@ impl TerrainWater {
             .iter()
             .map(|c| {
                 let p = c.permeability as f64;
+                let capacity = (c.soil_depth as f64 * 0.22).min(0.12);
                 Rates {
-                    capacity: (c.soil_depth as f64 * 0.22).min(0.12),
+                    capacity,
+                    saturation_scale: capacity.max(1e-6).recip() as f32,
                     percolation: time_scale * (0.18 + 1.85 * p),
                     absorption: time_scale * (0.15 + 17. * p),
                     fraction: ((0.15 + 1.35 * (c.slope as f64).sqrt()) * seconds as f64 / dx)
@@ -162,6 +174,7 @@ impl TerrainWater {
             rates,
             incoming: vec![0.; n].into(),
             levels: vec![0.; k].into(),
+            detail: None,
             wet: vec![Wetness::default(); n].into(),
             state: WaterCheckpoint {
                 version: 1,
@@ -170,6 +183,9 @@ impl TerrainWater {
                 at,
                 columns: vec![Column::default(); n].into(),
                 pools: vec![0.; k].into(),
+                transit: Box::default(),
+                shores: Box::default(),
+                turbidity: 0.,
                 balance: WaterBalance::default(),
             },
         };
@@ -202,11 +218,15 @@ impl TerrainWater {
     }
 
     pub fn restore(&mut self, saved: &WaterCheckpoint) -> Result<(), &'static str> {
-        if saved.version != 1
+        if saved.version != self.state.version
+            || saved.shores.len() != self.state.shores.len()
+            || saved.transit.len() != self.state.transit.len()
+            || saved.transit.iter().any(|v| !v.is_finite() || *v < 0.)
+            || !(0. ..=1.).contains(&saved.turbidity)
             || saved.revision != self.state.revision
             || saved.step != self.state.step
             || saved.columns.len() != self.rates.len()
-            || saved.pools.len() != self.levels.len()
+            || saved.pools.len() != self.state.pools.len()
             || !saved.balance.valid()
             || saved.columns.iter().zip(&self.rates).any(|(c, r)| {
                 !(0. ..=r.capacity).contains(&c.soil)
@@ -214,18 +234,17 @@ impl TerrainWater {
                         .iter()
                         .all(|v| v.is_finite() && *v >= 0.)
             })
-            || saved
-                .pools
-                .iter()
-                .zip(self.map.basins())
-                .any(|(&v, b)| !(0. ..=b.capacity_m3()).contains(&v))
-            || (saved.stored_m3(self.area) - saved.balance.retained_m3()).abs()
-                > 1e-8 * (1. + saved.balance.rain_m3)
+            || !self.valid_volumes(saved)
+            || !(0. ..1e-6)
+                .contains(&(saved.stored_m3(self.area) - saved.balance.retained_m3()).abs())
         {
             return Err("water checkpoint does not match this terrain or ledger");
         }
         self.state.columns.copy_from_slice(&saved.columns);
         self.state.pools.copy_from_slice(&saved.pools);
+        self.state.transit.copy_from_slice(&saved.transit);
+        self.state.shores.copy_from_slice(&saved.shores);
+        self.state.turbidity = saved.turbidity;
         self.state.at = saved.at;
         self.state.balance = saved.balance;
         self.refresh();
@@ -247,10 +266,12 @@ impl TerrainWater {
             *c = Column {
                 soil,
                 incoming: p.incoming,
-                surface: p.surface + (p.soil - soil) + depth(&old.levels, &old.map.cells()[i]),
+                surface: p.surface + (p.soil - soil) + old.pooled(i),
             };
         }
         self.state.pools.fill(0.);
+        self.state.transit.fill(0.);
+        self.transfer_ponds(old);
         self.state.at = old.state.at;
         self.state.balance = old.state.balance;
         self.refresh();
@@ -261,7 +282,10 @@ impl TerrainWater {
         self.state.at = at;
         self.state.balance = WaterBalance::default();
         self.state.columns.fill(Column::default());
+        self.state.turbidity = 0.;
+        self.clear_shores();
         self.state.pools.fill(0.);
+        self.state.transit.fill(0.);
         self.refresh();
     }
 
@@ -321,7 +345,10 @@ impl TerrainWater {
             let potential = flux.evaporation_mm_h as f64 * self.time_scale;
             b.rain_m3 += rain * area;
             let current = c.surface + rain + c.incoming;
-            let pool = depth(&self.levels, s);
+            let pool = self
+                .detail
+                .as_ref()
+                .map_or_else(|| depth(&self.levels, s), |d| d.depth[i]);
             let percolated = c.soil.min(r.percolation);
             c.soil -= percolated;
             b.deep_drainage_m3 += percolated * area;
@@ -336,10 +363,12 @@ impl TerrainWater {
             c.soil = (c.soil + uptake).min(r.capacity);
             b.infiltration_m3 += uptake * area;
             let free = current - (evaporated + uptake);
-            if free < 0.
-                && let Some(j) = s.basin
-            {
-                self.state.pools[j as usize] += free * area;
+            if free < 0. {
+                if let Some(d) = &self.detail {
+                    d.remove(i, -free, &mut self.state.pools);
+                } else if let Some(j) = s.basin {
+                    self.state.pools[j as usize] += free * area;
+                }
             }
             if free <= FILM {
                 c.surface = free.max(0.);
@@ -347,13 +376,23 @@ impl TerrainWater {
             }
             c.surface = FILM;
             let movable = free - FILM;
-            if s.river_depth > 0. {
-                b.stream_inflow_m3 += movable * area;
-            } else if let Some(j) = s.basin {
+            // A channel through a two-metre cell may leave a separate
+            // pocket on its bank. Intercept that pocket's catchment first.
+            let rest = if let Some(d) = &self.detail {
+                d.fill(i, movable * area, &mut self.state.pools) / area
+            } else if s.river_depth <= 0.
+                && let Some(j) = s.basin
+            {
                 self.state.pools[j as usize] += movable * area;
+                continue;
             } else {
-                let runoff = movable * r.fraction;
-                c.surface += movable - runoff;
+                movable
+            };
+            if s.river_depth > 0. {
+                b.stream_inflow_m3 += rest * area;
+            } else {
+                let runoff = rest * r.fraction;
+                c.surface += rest - runoff;
                 if let Some(j) = s.downstream {
                     self.incoming[j as usize] += runoff;
                     b.runoff_m3 += runoff * area;
@@ -362,11 +401,15 @@ impl TerrainWater {
                 }
             }
         }
-        for (v, basin) in self.state.pools.iter_mut().zip(self.map.basins()) {
-            let excess = (*v - basin.capacity_m3()).max(0.);
-            *v = v.clamp(0., basin.capacity_m3());
-            b.spill_m3 += excess;
-            self.incoming[basin.overflow_cell()] += excess / area;
+        if let Some(d) = &self.detail {
+            d.spill(&mut self.state.pools, &mut self.state.transit, &mut b);
+        } else {
+            for (v, basin) in self.state.pools.iter_mut().zip(self.map.basins()) {
+                let excess = (*v - basin.capacity_m3()).max(0.);
+                *v = v.clamp(0., basin.capacity_m3());
+                b.spill_m3 += excess;
+                self.incoming[basin.overflow_cell()] += excess / area;
+            }
         }
         let total = &mut self.state.balance;
         total.rain_m3 += b.rain_m3;
@@ -379,30 +422,41 @@ impl TerrainWater {
         total.outflow_m3 += b.outflow_m3;
         self.state.at = at;
         self.refresh_with_transfers(true);
+        if let Some(d) = &self.detail {
+            self.state.age_shores(d, &b);
+        }
     }
     fn refresh(&mut self) {
         self.refresh_with_transfers(false);
     }
     fn refresh_with_transfers(&mut self, transfer: bool) {
-        for ((level, basin), &volume) in self
-            .levels
-            .iter_mut()
-            .zip(self.map.basins())
-            .zip(&self.state.pools)
-        {
-            *level = basin.level_m(volume);
+        if let Some(d) = &mut self.detail {
+            d.project(&self.state.pools, self.area);
+        } else {
+            for ((level, basin), &volume) in self
+                .levels
+                .iter_mut()
+                .zip(self.map.basins())
+                .zip(&self.state.pools)
+            {
+                *level = basin.level_m(volume);
+            }
         }
-        for (((wet, s), c), &volume) in self
+        for (i, (((wet, s), c), &volume)) in self
             .wet
             .iter_mut()
             .zip(self.map.cells())
             .zip(&mut self.state.columns)
             .zip(&self.incoming)
+            .enumerate()
         {
             if transfer {
                 c.incoming = volume;
             }
-            let pooled = depth(&self.levels, s);
+            let pooled = self
+                .detail
+                .as_ref()
+                .map_or_else(|| depth(&self.levels, s), |d| d.depth[i]);
             let film = ((c.surface + c.incoming) / FILM).max(c.soil * 50.).min(1.) as f32;
             *wet = Wetness {
                 film: if pooled > 0. || s.river_depth > 0. {

@@ -74,6 +74,9 @@
 
 [`sashiko::rain`](../../crates/sashiko/src/rain.rs) は `rendering` で有効になる。
 `WetMaterial` は乾湿の反射率と粗さを照明計算の前に補間する。露出の異なる物体には別々の材質を使う。
+詳細な三角形地形では [川、水たまり、水際](water.md) の貯水と光学合成を使える。
+水位と濡れ跡を保持し、雨粒や足が水に触れた場所に波紋を加える。
+
 `Puddles` は UV0 が +X、−Z を向く水平な矩形に、膜と水面のマスク、波紋の法線を
 [フレームごとの材質画像](materials.md#frame-map)で渡す。水面は屈折率 1.333 の誘電体。
 環境マップと BRDF 表を用意し、必要なら画面空間反射も有効にする。
@@ -124,6 +127,17 @@
   基準は [NPS の暗夜の指標](https://www.nps.gov/subjects/nightskies/NSQmetrics.html)、[IALA G1038 表3](https://academy.iala.int/content/uploads/2017/03/1038-Ed3-Methods-and-Ambient-Light-Levels-for-the-Activation-of-AtoN-lights_December-2016.pdf#page=7)、[環境省の晴天設定](https://www.env.go.jp/policy/etv/pdf/list/h26/110-1402b.pdf#page=14)を参考にした近似。原点の雲量 45〜90% で日光を 100〜6%、天空光を 100〜43% にする。カメラの移動で全域の明るさは変わらない。
 - 月の `orbit` を省略すると太陽から月齢に応じて方向をずらす。`phase_mode` は太陽との位置関係を使う `auto`、`orbit_days` で進む `cycle`、固定の `fixed`。`phase_offset` は新月 0、上弦 0.25、満月 0.5、下弦 0.75。月面の法線と光線から明暗境界を描き、暗い側でも背後の星を隠す。配列の後ろほど手前に描く。
 - [満月の照度の観測](https://gfzpublic.gfz.de/pubman/item/item_2022891_4/component/file_2029888/2022891.pdf)を参考に主月の既定値を 0.08 lx とした。照射面積率の二乗、反射率、高度と雲で減衰する。影を作る主光は1本。太陽高度 0〜−6° で `primary` の月を立ち上げる。他の月の寄与は天空光に加える。晴天の天頂に主月がある場合、満月の天空光は 0.0104 lx、直射を含む水平面は 0.0904 lx。月なしの各 13 倍、113 倍になる。露出はこの照度を変えず、表示の倍率だけを変える。
+
+[Terrain Lab の空](../../verification/scenes/terrain/src/desktop/textures.rs)は、
+峡谷から見えるように満月の軌道を演出している。周期は 1 日、位相は満月で固定し、
+21:30 に方位角 5°、高度 20° を通る。日の出前に沈む。
+月の見かけの直径は 0.52°（[NASA の概算は約 0.5°](https://science.nasa.gov/asset/hubble/xdf-moon-comparison/)）。
+月面テクスチャと満月の入射余弦を円盤上で積分し、大気と画素フィルターの適用前に
+光線に垂直な面で 0.17 lx になるようにした。22:00 の水平面に届く直射は約 0.057 lx。
+[Kyba らが月夜の研究に提案した 0.05〜0.10 lx](https://doi.org/10.1093/astrogeo/atx025) を明るさの参考にした。
+晴れた夜は局所の霞を薄くし、暗い空の階調には微小な粒状ノイズを加える。
+昼と雨雲に覆われたときの霞は維持する。星は標準の 6,000 個の位置と大きさを保ち、輝度の分布だけを調整した。
+この設定は Terrain Lab の制作画面と[固定撮影](../verification/world.md#terrain-lab)で共有する。
 
 ### 星空の準備と描画
 

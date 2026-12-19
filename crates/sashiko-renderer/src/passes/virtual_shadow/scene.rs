@@ -129,6 +129,7 @@ impl SceneShadows {
         settings: ShadowSettings,
         cache: Option<CacheTargets<'_>>,
         order: Option<impl Iterator<Item = usize>>,
+        extra_depth: Option<ImageView>,
         extend_requests: impl FnOnce(&mut Graph, ImageView, PageRequests) -> Result<(), GraphError>,
     ) -> Result<VirtualSun, GraphError> {
         let camera = camera_matrix(graph, view)?;
@@ -148,6 +149,10 @@ impl SceneShadows {
             .programs
             .request_pages(graph, depth, view, sun, bounds, settings)?;
         // Other receivers may add demand to the surface mask before physical pages are assigned.
+        if let Some(extra) = extra_depth {
+            self.programs
+                .mark_pages(graph, extra, requests.camera, requests.mask)?;
+        }
         extend_requests(graph, depth, requests)?;
         let previous = cache.filter(|c| c.reuse).map(|c| c.owners);
         let pages = self.programs.assign_pages(graph, requests, previous)?;

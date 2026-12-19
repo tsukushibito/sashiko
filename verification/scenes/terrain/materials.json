@@ -13,27 +13,23 @@
       "coverage": {"double_sided":true},
       "nodes": [
         {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.665,0.74,0.86]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"r","factor":{"fixed":1}},"metallic":{"fixed":0},"normal":{"texture":{"image":"soil_n","uv":{"set":1}},"scale":{"fixed":1.04}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
-        {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.24,0.26,0.28]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.5}},"metallic":{"fixed":0},"normal":{"texture":{"image":"soil_n","uv":{"set":1}},"scale":{"fixed":1.04}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.24,0.26,0.28]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.72}},"metallic":{"fixed":0},"normal":{"texture":{"image":"soil_n","uv":{"set":1}},"scale":{"fixed":1.04}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
         {"op":"blend","a":0,"b":1,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}},
         {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.95,0.99,1]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"g","factor":{"fixed":1}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":1.03}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
-        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.44,0.53,0.63]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.61}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":1.03}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.44,0.53,0.63]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.77}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":1.03}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
         {"op":"blend","a":3,"b":4,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":1}}},
         {"op":"blend","a":2,"b":5,"weight":{"texture":{"image":"relief","uv":{"set":1}},"channel":"a","factor":{"fixed":1}}},
         {"op":"blend","a":2,"b":6,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":1}}},
         {"op":"blend","a":7,"b":5,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":1}}},
-        {"op":"blend","a":8,"b":4,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}},
-        {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.13,0.145,0.105]}},"roughness":{"fixed":0.22},"metallic":{"fixed":0},"normal":{"texture":{"image":"soil_n","uv":{"set":1}},"scale":{"fixed":0.19}},"ior":{"fixed":1.333}}},
-        {"op":"blend","a":9,"b":10,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}}
+        {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.24,0.26,0.28]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.34}},"metallic":{"fixed":0},"normal":{"texture":{"image":"soil_n","uv":{"set":1}},"scale":{"fixed":0.75}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}},"ior":{"fixed":1.333}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.44,0.53,0.63]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":0.42}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":0.83}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}},"ior":{"fixed":1.333}}},
+        {"op":"blend","a":9,"b":10,"weight":{"texture":{"image":"relief","uv":{"set":1}},"channel":"a","factor":{"fixed":1}}},
+        {"op":"blend","a":9,"b":11,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":1}}},
+        {"op":"blend","a":12,"b":10,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":1}}},
+        {"op":"blend","a":8,"b":13,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}},
+        {"op":"blend","a":14,"b":4,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}}
       ],
-      "output": 11
-    },
-    "river": {
-      "version": 1,
-      "coverage": {"double_sided":true},
-      "nodes": [
-        {"op":"surface","material":{"base_color":{"texture":{"image":"trail"},"factor":[0.048,0.16,0.142]},"roughness":0.078,"ior":1.333,"normal":{"texture":{"image":"flow"},"encoding":"xy","scale":0.53}}}
-      ],
-      "output": 0
+      "output": 15
     },
     "boulder": {
       "version": 1,
@@ -64,18 +60,6 @@
         {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
       ],
       "output": 2
-    },
-    "pool": {
-      "version": 1,
-      "coverage": {"double_sided":true},
-      "nodes": [
-        {"op":"surface","material":{"base_color":{"texture":{"image":"soil","uv":{"set":1}},"factor":{"fixed":[0.174,0.184,0.199]}},"roughness":{"fixed":0.095},"metallic":{"fixed":0},"ior":{"fixed":1.333},"normal":{"texture":{"image":"waves","uv":{"scale":[16,16]},"sampler":{"mip":null}},"encoding":"xy","scale":{"fixed":0.88}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.47},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
-        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.3,0.352,0.383]}},"roughness":{"fixed":0.095},"metallic":{"fixed":0},"ior":{"fixed":1.333},"normal":{"texture":{"image":"waves","uv":{"scale":[16,16]},"sampler":{"mip":null}},"encoding":"xy","scale":{"fixed":0.88}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.47},"detail_color":{"texture":{"image":"tint","sampler":{"u":"clamp","v":"clamp","mip":null}},"factor":{"fixed":[1,1,1]}}}},
-        {"op":"blend","a":0,"b":1,"weight":{"texture":{"image":"relief","uv":{"set":1}},"channel":"a","factor":{"fixed":1}}},
-        {"op":"blend","a":0,"b":2,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":1}}},
-        {"op":"blend","a":3,"b":1,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":1}}}
-      ],
-      "output": 4
     }
   },
   "virtual_shadow_clip_distance": true,

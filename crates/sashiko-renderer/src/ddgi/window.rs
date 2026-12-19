@@ -31,6 +31,7 @@ pub struct WindowProbes {
     plan: PreparedDdgi,
     tracking: DdgiTracking,
     persistent: [ResourceKey; 4],
+    sizes: [u64; 4],
     previous: Option<([f32; 3], u64)>,
     frame: u32,
     wet: Option<SurfaceMap>,
@@ -113,11 +114,67 @@ impl WindowProbes {
             tracking.atlas_bytes(),
             tracking.convergence_bytes(),
         ];
+        Self::prepare_view(renderer, assets, tracking, &plan, wet.as_ref(), sizes)?;
+        let zero = vec![0; sizes[2].max(sizes[3]) as usize];
+        let inputs = [
+            materials,
+            placement.initial_data(),
+            &zero[..sizes[2] as usize],
+            &zero[..sizes[3] as usize],
+        ];
+        let mut registered = [None; 4];
+        for (i, bytes) in inputs.into_iter().enumerate() {
+            match renderer.upload_buffer(NAMES[i], bytes) {
+                Ok(key) => registered[i] = Some(key),
+                Err(error) => {
+                    // A failed later upload must not leave permanent registrations
+                    // behind every time the editor retries the same change.
+                    renderer.discard_uploads(registered.into_iter().flatten())?;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(Self {
+            plan,
+            wet,
+            tracking,
+            persistent: registered.map(Option::unwrap),
+            sizes,
+            previous: None,
+            frame: 0,
+        })
+    }
+
+    /// Rebind a retained volume when publication of a replacement failed.
+    /// Its existing acceleration structure and buffer contents remain valid.
+    pub fn restore_scene(
+        &self,
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+    ) -> Result<()> {
+        Self::prepare_view(
+            renderer,
+            assets,
+            self.tracking,
+            &self.plan,
+            self.wet.as_ref(),
+            self.sizes,
+        )
+    }
+
+    fn prepare_view(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        tracking: DdgiTracking,
+        plan: &PreparedDdgi,
+        wet: Option<&SurfaceMap>,
+        sizes: [u64; 4],
+    ) -> Result<()> {
         let [w, h] = tracking.image_extent();
         let uploads =
             usize::try_from(sizes.into_iter().max().unwrap().max(tracking.frame_bytes()))?;
         renderer.prepare_scene_with_passes(assets, |p| {
-            if let Some(mask) = &wet {
+            if let Some(mask) = wet {
                 mask.reserve(p)?;
             }
             for size in sizes {
@@ -146,21 +203,6 @@ impl WindowProbes {
                 p.reserve_dispatch(name, program)?;
             }
             Ok(())
-        })?;
-        let zero = vec![0; sizes[2].max(sizes[3]) as usize];
-        let persistent = [
-            renderer.upload_buffer(NAMES[0], materials)?,
-            renderer.upload_buffer(NAMES[1], placement.initial_data())?,
-            renderer.upload_buffer(NAMES[2], &zero[..sizes[2] as usize])?,
-            renderer.upload_buffer(NAMES[3], &zero[..sizes[3] as usize])?,
-        ];
-        Ok(Self {
-            plan,
-            wet,
-            tracking,
-            persistent,
-            previous: None,
-            frame: 0,
         })
     }
 
@@ -239,9 +281,6 @@ impl WindowProbes {
         Ok(published)
     }
     pub fn release(self, rt: &mut Runtime) -> Result<()> {
-        for key in self.persistent {
-            rt.delete(key)?;
-        }
-        Ok(())
+        WindowRenderer::release_buffers(rt, self.persistent)
     }
 }

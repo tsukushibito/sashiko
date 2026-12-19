@@ -388,7 +388,7 @@ impl Cover {
         old: Option<&Self>,
         out: &mut Vec<Page>,
     ) -> Result<()> {
-        for (j, slot) in [TILES.len() + 1, OBJECTS - 4].into_iter().enumerate() {
+        for (j, slot) in [TILES.len(), OBJECTS - 4].into_iter().enumerate() {
             if old.is_none_or(|c| c.rocks[j] != self.rocks[j]) {
                 out.push(Page {
                     slot,
@@ -455,7 +455,7 @@ impl Cover {
                 }
             }
             out.push(Page {
-                slot: TILES.len() + 3,
+                slot: TILES.len() + 2,
                 kind: GRASS,
                 mesh: grass.finish()?,
             });

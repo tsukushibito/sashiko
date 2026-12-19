@@ -170,33 +170,36 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
 }
 
 fn storm(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
-    let pools = reflecting_pools(cook);
-    let map = cook.hydrology().unwrap();
-    let beds = pools.map(|i| {
-        let k = i.expect("two nearby depressions");
-        let c = map.cells()[k];
-        (map.center(k), c.elevation, c.spill_m, c.basin)
+    // Two repeatable probes on the trail. Nothing in the simulation or
+    // rendering selects depressions by camera or by these locations.
+    let beds = [[-4.8125, 3.5625], [-4.75, -5.25]].map(|p| {
+        let k = ground.pools.at(ground.detail.hit(p).unwrap()).unwrap();
+        let c = &ground.pools.pools()[k as usize];
+        (c.center, c.bottom, c.spill, k)
     });
     assert_ne!(beds[0].3, beds[1].3);
     let env = timeline(true)?;
-    let mut rain = water(cook)?;
+    let mut rain = water(cook, ground)?;
     let mut peak = 0f64;
     let mut puddle = 0f32;
     let mut stored = 0f64;
     let mut error = 0f64;
     let mut contacts = [0u32; 2];
-    let mut resume = water(cook)?;
+    let mut resume = water(cook, ground)?;
     for tick in 1..=240 {
         let snapshot = advance(&mut rain, &env, tick)?;
         if tick == 84 {
             let save = serde_json::to_vec(rain.checkpoint())?;
             resume.restore(&serde_json::from_slice(&save)?)?;
-            let mut edited = water(&cook.apply(&[mound()])?.cooked)?;
+            let changed = cook.apply(&[mound()])?.cooked;
+            let mut edited = water(&changed, &Ground::new(&changed)?)?;
             edited.transfer_from(&rain)?;
             assert!((edited.stored_m3() - rain.stored_m3()).abs() < 1e-7);
         } else if tick > 84 {
             advance(&mut resume, &env, tick)?;
             assert_eq!(resume.balance(), rain.balance());
+            assert_eq!(resume.ponds(), rain.ponds());
+            assert_eq!(resume.turbidity(), rain.turbidity());
         }
         let p = rain.wetness(Vec2::new(-4.85, 3.25)).unwrap();
         peak = peak.max(rain.pool_m3());
@@ -207,13 +210,13 @@ fn storm(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
             assert!(snapshot.sample(Vec3::ZERO).ambience(1.).rain > 0.9 && p.film > 0.8);
         }
         if tick == 119 {
-            let levels = ground.levels(&rain);
+            let levels = rain.ponds();
             // The same drainage cell can have exposed soil and a puddle.
             for ([x, z], _, _, _) in beds {
                 for j in -12..=12 {
                     for i in -12..=12 {
                         let p = [x + i as f32 * 0.125, z + j as f32 * 0.125];
-                        let (y, pool) = ground.contact(p, levels).unwrap();
+                        let (y, depth) = ground.contact(p, levels).unwrap();
                         let target = Vec3::new(p[0], y, p[1]);
                         let v = Vec3::new(0.025, 0.12, 0.016);
                         let hit = ground
@@ -223,19 +226,19 @@ fn storm(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
                             (hit - target).length() < 0.0002,
                             "impact {hit:?} vs {target:?}"
                         );
-                        if pool {
+                        if depth > 0. {
                             assert!(ground.detail.height(p).unwrap() < y);
                         } else {
                             assert_eq!(ground.detail.height(p).unwrap(), y);
                         }
-                        contacts[usize::from(pool)] += 1;
+                        contacts[usize::from(depth > 0.)] += 1;
                     }
                 }
             }
             assert!(contacts.into_iter().all(|count| count > 0));
         }
     }
-    assert_eq!(resume.levels(), rain.levels());
+    assert_eq!(resume.checkpoint(), rain.checkpoint());
     let b = rain.balance();
     assert!(
         puddle > 2. && rain.wetness(Vec2::new(-4.85, 3.25)).unwrap().pool_mm < 0.01,

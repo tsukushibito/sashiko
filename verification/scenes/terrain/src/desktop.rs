@@ -3,13 +3,14 @@ use sashiko_renderer::{
     CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
     core::runtime::RuntimeConfig,
     material::{Materials, graph as ir},
-    mesh::{MeshCapacity, MeshData, Meshes},
+    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
     passes::{
         froxel::{FroxelPrograms, FroxelSettings},
         output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
         post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
         temporal,
         virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
+        water::{WaterOptics, WaterPrograms, WaterSurface, WaterView},
     },
     pbr::{Bounds, DdgiView, ShadowSettings, Sun, Transform},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
@@ -68,6 +69,12 @@ pub(super) struct Options {
     vulkan: bool,
     #[arg(long)]
     no_ssr: bool,
+    /// Omit the full moon from both lighting and sky. Same exposure limit.
+    #[arg(long)]
+    moonless: bool,
+    /// Start at 22:00 in clear weather, looking along the stream unless --camera is set.
+    #[arg(long, conflicts_with_all = ["shots", "frames", "visual_qa"])]
+    night: bool,
     #[arg(long)]
     mute: bool,
     #[arg(long, group = "capture_output")]
@@ -93,6 +100,12 @@ pub(super) struct Options {
     /// Repeatable ground comparison with light-based exposure and a fixed camera path.
     #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera")]
     survey: Option<camera::Survey>,
+    /// Use the studio meter and record the completed EV instead of metering the light.
+    #[arg(long, requires = "survey")]
+    auto_exposure: bool,
+    /// Inspect one water channel with a registered camera.
+    #[arg(long, requires = "survey", value_enum)]
+    water_view: Option<WaterChannel>,
     /// Hold clear weather during a survey, including on a GI route.
     #[arg(long, requires = "survey")]
     dry: bool,
@@ -165,6 +178,34 @@ pub(super) fn run(args: Args) -> Result<()> {
     studio::run(assets, backend, scene, options, args.workspace.as_deref())
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum WaterChannel {
+    Depth,
+    Moisture,
+    Film,
+    Turbidity,
+    Reflection,
+    Transmission,
+    Refraction,
+    Shore,
+}
+impl From<WaterChannel> for WaterView {
+    fn from(c: WaterChannel) -> Self {
+        match c {
+            WaterChannel::Depth => Self::Depth,
+            WaterChannel::Moisture => Self::Moisture,
+            WaterChannel::Film => Self::Film,
+            WaterChannel::Turbidity => Self::Turbidity,
+            WaterChannel::Reflection => Self::Reflection,
+            WaterChannel::Transmission => Self::Transmission,
+            WaterChannel::Refraction => Self::Refraction,
+            WaterChannel::Shore => Self::Shore,
+        }
+    }
+}
+const MAX_EXPOSURE_EV: f32 = 4.;
+const NIGHT_GRAIN: f32 = 0.025;
+
 struct Stage {
     models: Option<Models>,
     indices: [usize; geometry::OBJECTS],
@@ -181,7 +222,7 @@ struct Stage {
     base: TerrainCook,
     meshes: Meshes,
     materials: Materials,
-    handles: [MaterialHandle; 8],
+    handles: [MaterialHandle; 6],
     objects: Vec<RenderObject>,
     maps: Maps,
     bounds: Bounds,
@@ -197,7 +238,9 @@ struct Stage {
     sky: SkyFrame,
     post: PostProcessProfile,
     tick: u64,
-    quality: bool,
+    water_mesh: Option<MeshHandle>,
+    water_view: WaterView,
+    screen_reflections: bool,
     panel: Option<studio::Panel>,
 }
 
@@ -228,16 +271,21 @@ fn open(
     let light = Light::for_scene(scene);
     let ground = Ground::new(&cook)?;
     let feet = ground.feet([-4.5, 0.])?;
-    let lens = options
-        .camera
-        .map(Lens::preset)
-        .unwrap_or_else(|| Lens::scripted(scene, 1, feet));
+    let lens = match options.camera {
+        Some(i) => Lens::preset(i),
+        None if options.night => camera::Survey::Grazing.lens(1),
+        None => Lens::scripted(scene, 1, feet),
+    };
     let geo = Geometry::build(&ground, models.as_ref(), None, light != Light::Ibl)?;
     let mut meshes = Meshes::new(MeshCapacity {
         // One live generation and one incoming change at an idle boundary.
-        meshes: geometry::OBJECTS * 2,
-        retired_mesh_versions: geometry::OBJECTS * 2,
+        meshes: (geometry::OBJECTS + 1) * 2,
+        retired_mesh_versions: (geometry::OBJECTS + 1) * 2,
     })?;
+    let bounds = Bounds::new([-129., -32., -129.], [129., 112., 129.])?;
+    let water_mesh = geometry::water(&ground, bounds)?
+        .map(|data| meshes.create(data))
+        .transpose()?;
     let mut materials = Materials::default();
     let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../materials.json"))?;
     let mut handles = Vec::new();
@@ -245,7 +293,7 @@ fn open(
         handles
             .push(materials.reserve_pbr(graphs.get(name).ok_or("missing lab material")?.clone())?);
     }
-    let handles: [MaterialHandle; 8] = handles.try_into().map_err(|_| "wrong material count")?;
+    let handles: [MaterialHandle; 6] = handles.try_into().map_err(|_| "wrong material count")?;
     let mut objects = Vec::new();
     // Stable motion and QA IDs, even when prop pages are absent.
     let mut indices = [usize::MAX; geometry::OBJECTS];
@@ -256,7 +304,7 @@ fn open(
                 instance: p.slot as u64,
                 generation: 0,
             });
-        object.casts_shadow = !matches!(p.kind, geometry::RIVER | geometry::GRASS | geometry::POOL);
+        object.casts_shadow = p.kind != geometry::GRASS;
         if quality {
             object.transform = Transform::IDENTITY.with_capture_token(p.slot as u32 + 1)?;
         }
@@ -274,10 +322,10 @@ fn open(
     window.set_resizable(false);
     let settings = PostProcessSettings {
         quality: sashiko_renderer::passes::post::PostProcessQuality::High,
-        auto_exposure: options.survey.is_none(),
+        auto_exposure: options.survey.is_none() || options.auto_exposure,
         compensation_ev: -0.33,
         sharpen: 0.12,
-        adaptation: [-15.75, 4., 3., 1.5],
+        adaptation: [-15.75, MAX_EXPOSURE_EV, 3., 1.5],
         gtao: 0.5,
         ssr: if quality || options.no_ssr || options.indirect {
             0.
@@ -287,6 +335,13 @@ fn open(
         ..Default::default()
     };
     let post = PostProcessProfile::new(settings, vec![])?;
+    let effects = PostProcessProfile::new(
+        PostProcessSettings {
+            grain: NIGHT_GRAIN,
+            ..settings
+        },
+        vec![],
+    )?;
     let fmt = backend.shader_format();
     let shaders = assets.join("shaders");
     let root = shaders.join(fmt.asset_directory());
@@ -316,7 +371,7 @@ fn open(
         &read(OutputFragment::ToneNeutral.module())?,
         &read(OutputFragment::Sdr(output).module())?,
     )?;
-    // SAFETY: The reviewed inventory pins the six material graphs
+    // SAFETY: The reviewed inventory pins the ground and prop material graphs
     // and the exact AO, quality and reflection stage binaries for both APIs.
     let pbr = unsafe {
         sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
@@ -360,13 +415,17 @@ fn open(
         .with_pbr_shaders(pbr)
         .with_output_programs(programs)
         .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
+        .with_water_programs(WaterPrograms::import(fmt, read, quality)?)
         .with_temporal_programs(temporal)
         .with_froxel_programs(FroxelPrograms::import(
             FroxelSettings::default().with_capacity(1, 0)?,
             fmt,
             read,
         )?)
-        .with_post_programs(PostProcessPrograms::import(&post, fmt, read)?);
+        .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
+    if let Some(mesh) = water_mesh {
+        scene_assets.preload_mesh(mesh);
+    }
     {
         let fx =
             sashiko::vfx::VfxPrograms::import(fmt, read, Some(sashiko::rain::Rain::CAPACITY), &[])?
@@ -409,13 +468,21 @@ fn open(
         &mut materials,
         &handles,
         interactive,
+        !options.moonless,
     )?;
-    renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
+    let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
+    if let Some(mesh) = water_mesh {
+        ready.preload_mesh(mesh);
+    }
+    if geo.rays.is_none() {
+        renderer.prepare_scene(ready)?;
+    }
     let env = lab::timeline(scene.storm() && !options.dry)?;
     let snapshot = env.snapshot(lab::instant(0, 0));
     let sky = maps.sky.at(&snapshot);
     let weather = weather::Storm::new(
         &cook,
+        &ground,
         interactive && !options.mute && options.studio_check.is_none(),
     )?;
     let mut stage = Stage {
@@ -437,7 +504,7 @@ fn open(
         handles,
         objects,
         maps,
-        bounds: Bounds::new([-129., -32., -129.], [129., 112., 129.])?,
+        bounds,
         sun: Sun::from_lux(
             sky.light_direction.to_array(),
             sky.light_color,
@@ -454,7 +521,9 @@ fn open(
         sky,
         post,
         tick: 0,
-        quality,
+        water_view: options.water_view.map(Into::into).unwrap_or_default(),
+        screen_reflections: !options.no_ssr,
+        water_mesh,
         panel: if interactive {
             Some(studio::Panel::new()?)
         } else {
@@ -469,7 +538,10 @@ fn open(
 
 impl Stage {
     fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
-        let assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        if let Some(mesh) = self.water_mesh {
+            assets.preload_mesh(mesh);
+        }
         let (probes, groups) = Self::prepare_probes(renderer, assets, geo)?;
         self.probes = Some(probes);
         self.gi_groups = groups;
@@ -515,8 +587,18 @@ impl Stage {
         publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         let (ground, changes) = self.ground.rebuild(&cook)?;
-        if changes.samples.is_empty() && changes.shading.is_empty() && changes.drainage.is_empty() {
+        if changes.samples.is_empty()
+            && changes.shading.is_empty()
+            && changes.drainage.is_empty()
+            && changes.collision.is_empty()
+        {
+            // Layer locks and other metadata-only edits still change the
+            // document digest used to bind a saved water checkpoint.
+            let mut water = lab::water(&cook, &ground)?;
+            water.transfer_from(&self.weather.water)?;
             publish()?;
+            self.weather.water = water;
+            self.ground = ground;
             self.cook = cook;
             return Ok(());
         }
@@ -526,13 +608,16 @@ impl Stage {
             Some((&changes, &self.cover)),
             self.light != Light::Ibl,
         )?;
-        let mut new_water = lab::water(&cook)?;
+        let mut new_water = lab::water(&cook, &ground)?;
         new_water.transfer_from(&self.weather.water)?;
         let camera = self.lens.view(self.extent)?;
         if !renderer.wait_idle(WAIT)? {
             return Err("waiting for terrain edit boundary".into());
         }
         let surface = self.maps.prepare(renderer, &ground.detail, &changes)?;
+        let water_mesh = geometry::water(&ground, self.bounds)?
+            .map(|data| self.meshes.create(data))
+            .transpose()?;
         let mut objects = self.objects.clone();
         let mut probes = None;
         let mut groups = Vec::new();
@@ -543,16 +628,19 @@ impl Stage {
                 objects[self.indices[page.slot]].mesh = self.meshes.create(page.mesh)?;
             }
             surface.bind(&mut self.materials, &self.handles)?;
-            renderer.prepare_scene(SceneAssets::new(
-                &mut self.meshes,
-                &mut self.materials,
-                &objects,
-            ))?;
+            let mut ready = SceneAssets::new(&mut self.meshes, &mut self.materials, &objects);
+            if let Some(mesh) = water_mesh {
+                ready.preload_mesh(mesh);
+            }
             if let Some(rays) = geo.rays {
-                let assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &objects);
-                let (p, types) = Self::prepare_probes(renderer, assets, rays)?;
+                // The probe volume prepares the complete scene with its passes.
+                let (p, types) = Self::prepare_probes(renderer, ready, rays)?;
                 probes = Some(p);
                 groups = types;
+            } else if self.probes.is_some() {
+                renderer.prepare_scene_with_passes(ready, |_| Ok(()))?;
+            } else {
+                renderer.prepare_scene(ready)?;
             }
             renderer.cut_camera(camera)?;
             // The case may have changed since the brush was released. Keep
@@ -567,11 +655,18 @@ impl Stage {
                     self.meshes.remove(new.mesh)?;
                 }
             }
-            renderer.prepare_scene(SceneAssets::new(
-                &mut self.meshes,
-                &mut self.materials,
-                &self.objects,
-            ))?;
+            if let Some(mesh) = water_mesh {
+                self.meshes.remove(mesh)?;
+            }
+            let mut ready = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+            if let Some(mesh) = self.water_mesh {
+                ready.preload_mesh(mesh);
+            }
+            if let Some(old) = &self.probes {
+                old.restore_scene(renderer, ready)?;
+            } else {
+                renderer.prepare_scene_with_passes(ready, |_| Ok(()))?;
+            }
             return Err(error);
         }
         renderer.retire_probes(&mut self.probes)?;
@@ -580,6 +675,10 @@ impl Stage {
                 self.meshes.remove(old.mesh)?;
             }
         }
+        if let Some(mesh) = self.water_mesh {
+            self.meshes.remove(mesh)?;
+        }
+        self.water_mesh = water_mesh;
         self.objects = objects;
         self.probes = probes;
         self.gi_groups = groups;
@@ -619,10 +718,22 @@ impl Stage {
             };
             self.replace(renderer, update.cooked)?;
         }
+        if let Some((start, delta)) = self.survey.and_then(|s| s.walk(n)) {
+            if n == 1 {
+                self.feet = self.ground.feet(start)?;
+            }
+            if delta.length() > 0. {
+                let from = self.feet;
+                self.feet = self.ground.walk(from, delta);
+                self.weather.walk(from, self.feet);
+            }
+        }
         if self.scene == Scene::Walk {
+            let from = self.feet;
             for _ in 0..3 {
                 self.feet = self.ground.walk(self.feet, Vec3::X * 0.056);
             }
+            self.weather.walk(from, self.feet);
         }
         self.lens = match self.survey {
             Some(survey) => survey.lens(n),
@@ -670,29 +781,9 @@ impl Stage {
             &mut self.materials,
             self.handles,
         )?;
-        for (k, level) in self
-            .ground
-            .levels(&self.weather.water)
-            .into_iter()
-            .enumerate()
-        {
-            let i = geometry::TILES.len() + 4 + k;
-            let y = level.unwrap_or(-80.);
-            let t = Transform::new([[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])?;
-            self.objects[self.indices[i]].transform = if self.quality {
-                t.with_capture_token(i as u32 + 1)?
-            } else {
-                t
-            };
-        }
         if let Some(p) = &mut self.probes {
-            self.weather.reflectance(
-                p,
-                &self.gi_groups,
-                &mut self.materials,
-                self.handles[geometry::SOIL],
-                self.light == Light::Dynamic,
-            )?;
+            self.weather
+                .reflectance(p, &self.gi_groups, self.light == Light::Dynamic)?;
         }
         Ok(())
     }
@@ -700,16 +791,25 @@ impl Stage {
         frame.set_display_delta(Duration::from_secs_f64(1. / 60.));
         let eye = frame.scene_view().camera.eye();
         let mut post = self.post.camera(eye);
-        if self.survey.is_some() {
+        let night = ((-self.sky.sun.direction.y() - 0.105) / 0.204).clamp(0., 1.);
+        if !post.settings().auto_exposure || night > 0. {
             let mut settings = post.settings();
-            settings.exposure_ev = capture::survey_ev(&self.sky);
+            if !settings.auto_exposure {
+                settings.exposure_ev = capture::survey_ev(&self.sky);
+            }
+            // Dither the dark ramp to reduce quantisation of the SDR output.
+            settings.grain = NIGHT_GRAIN * night;
             post = PostProcessProfile::new(settings, vec![])?.camera(eye);
         }
         frame.set_post_process(post)?;
         frame.set_sky(self.sky, self.maps.atlas.snapshot())?;
         let w = self.snapshot.background;
+        // In the clear-night preset the local haze has settled. Keep the
+        // weather front and the daytime aerosol profile at full density.
+        let clear = ((0.9 - w.cloud_cover) / 0.45).clamp(0., 1.);
+        let extinction = w.extinction_per_m * (1. - 0.92 * clear * night);
         frame.set_atmosphere(temporal::Atmosphere::new(
-            w.extinction_per_m,
+            extinction,
             28.,
             [0.91, 0.955, 1.],
         )?);
@@ -731,6 +831,32 @@ impl Stage {
             .with_sun(self.sun)
             .with_bounds(self.bounds);
         scene.environment = Some(&self.maps.ibl);
+        if !self.terrain_only
+            && !self.indirect
+            && let Some(mesh) = self.water_mesh
+        {
+            scene = scene.with_water(WaterSurface {
+                mesh,
+                levels: &self.weather.levels,
+                terrain: self.maps.surface.horizon.snapshot(),
+                bank: Some(self.maps.bank()),
+                origin: [-128.; 2],
+                size: [256.; 2],
+                soil: &self.weather.soil,
+                ripples: &self.weather.waves,
+                ripple_center: self.weather.rings.center().to_array(),
+                seconds: (self.snapshot.time.wind as f64 / sashiko::environment::SECOND as f64)
+                    as f32,
+                wind: w.wind.to_array(),
+                rain_mm_h: w.rain_mm_h,
+                turbidity: self.weather.water.turbidity(),
+                reflect_sky: true,
+                screen_reflections: self.screen_reflections,
+                optics: WaterOptics::default(),
+                tokens: geometry::WATER_TOKENS,
+                view: self.water_view,
+            });
+        }
         if self.light != Light::Ibl
             && let Some(p) = &mut self.probes
         {

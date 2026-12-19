@@ -1,6 +1,6 @@
-//! Cross-check the detailed bed against the untouched hydrology time series.
+//! Cross-check the rendered bed, collision geometry and subcell water storage.
 use super::*;
-use sashiko::terrain::TerrainDetail;
+
 #[test]
 fn cross_tracks_and_renew_shared_tile_edges() -> Result<()> {
     let cook = TerrainCook::new(ravine())?;
@@ -35,94 +35,107 @@ fn cross_tracks_and_renew_shared_tile_edges() -> Result<()> {
         delta.collision
     );
     assert!((new.feet([-7., 0.])?.y() - ground.feet([-7., 0.])?.y()) > 0.5);
-    let mut weather = water(&cook)?;
+    let mut weather = water(&cook, &ground)?;
     let env = timeline(true)?;
     for n in 1..120 {
         advance(&mut weather, &env, n)?;
     }
-    let levels = ground.levels(&weather);
-    assert!(levels.iter().all(Option::is_some));
-    assert!(ground.contact([-5., 3.], levels).unwrap().1);
-    assert!(!ground.contact([-4., 0.], levels).unwrap().1);
+    let levels = weather.ponds();
+    assert!(ground.contact([-4.8125, 3.5625], levels).unwrap().1 > 0.);
+    assert!(ground.contact([-4., 0.], levels).unwrap().1 == 0.);
     Ok(())
 }
 
-fn level(water: &sashiko::environment::water::TerrainWater, k: usize) -> f32 {
-    water.map().cells()[k].elevation + water.levels()[k].pool_mm * 0.001
-}
-
 #[test]
-fn ravine_relief_preserves_water_and_connects_the_reflecting_pools() -> Result<()> {
+fn ravine_relief_preserves_samples_and_exposes_more_than_two_water_bodies() -> Result<()> {
     let cook = TerrainCook::new(ravine())?;
-    let mut original = water(&cook)?;
-    let start = Instant::now();
-    let mesh = cook.detail(1_600_000)?;
-    let elapsed = start.elapsed();
-    let grid = mesh.base().grid();
-    let count = grid
-        .tiles()
-        .map(|id| mesh.tile(id).unwrap().triangles().len())
-        .sum::<usize>();
+    let ground = Ground::new(&cook)?;
+    let mut rain = water(&cook, &ground)?;
     let map = cook.hydrology().unwrap();
     for i in 0..map.cells().len() {
         let p = map.center(i);
-        assert!((mesh.height(p).unwrap() - mesh.base().height(p).unwrap()).abs() < 0.00001);
+        assert!(
+            (ground.detail.height(p).unwrap() - ground.detail.base().height(p).unwrap()).abs()
+                < 0.00001
+        );
     }
-    let start = Instant::now();
-    let river = mesh.river();
-    let pools = reflecting_pools(&cook).map(Option::unwrap);
-    let sheets = pools.map(|i| mesh.basin(map, i).unwrap());
-    eprintln!(
-        "detail {elapsed:?} ({count} triangles), water {:?} (river {}, pools {:?})",
-        start.elapsed(),
-        river.triangles().len(),
-        sheets.each_ref().map(|s| s.triangles().len())
-    );
-    let mut detailed = water(&cook)?;
     let env = timeline(true)?;
-    let mut max_residual = 0f64;
-    let mut coverage = [[0; 2]; 3];
+    let mut coverage = [0; 3];
     for tick in 1..=240 {
-        advance(&mut original, &env, tick)?;
-        advance(&mut detailed, &env, tick)?;
-        assert_eq!(original.balance(), detailed.balance());
-        assert_eq!(original.levels(), detailed.levels());
-        max_residual =
-            max_residual.max((detailed.balance().retained_m3() - detailed.stored_m3()).abs());
+        advance(&mut rain, &env, tick)?;
         if let Some(row) = [16, 119, 240].iter().position(|&t| t == tick) {
-            for (i, &k) in pools.iter().enumerate() {
-                if detailed.levels()[k].pool_mm > 0.6 {
-                    coverage[row][i] =
-                        wet_area(&mesh, &sheets[i], map.center(k), level(&detailed, k));
+            for c in ground.pools.pools() {
+                let (y, h) = ground.contact(c.center, rain.ponds()).unwrap();
+                if h > 0.0006 {
+                    coverage[row] += 1;
+                    assert!((y - h - ground.detail.height(c.center).unwrap()).abs() < 0.00001);
                 }
             }
         }
     }
-    eprintln!("pool coverage at frames 17,120,241: {coverage:?}, max residual {max_residual:e} m3");
-    let [before, peak, after] = coverage;
-    for ((dry, wet), later) in before.into_iter().zip(peak).zip(after) {
-        assert!(wet > dry && wet > later);
-    }
-    assert!(max_residual < 1e-6);
+    let [dry, wet, later] = coverage;
+    assert!(wet > 100 && wet > dry && wet > later, "{coverage:?}");
     Ok(())
 }
 
-fn wet_area(
-    mesh: &TerrainDetail,
-    sheet: &sashiko::terrain::WaterSheet,
-    [x, z]: [f32; 2],
-    level: f32,
-) -> usize {
-    let mut count = 0;
-    for j in -50..50 {
-        for i in -50..50 {
-            let p = [x + i as f32 * 0.05, z + j as f32 * 0.05];
-            let hit = mesh.hit(p).unwrap();
-            if let Some(y) = sheet.visible_height(hit, level) {
-                assert!(hit.ground.elevation < y && y <= level + 1e-6);
-                count += 1;
+#[test]
+fn subcell_storage_is_conservative_and_camera_independent() -> Result<()> {
+    let cook = TerrainCook::new(ravine())?;
+    let detail = cook.detail(1_600_000)?;
+    let net = std::sync::Arc::new(detail.drainage(cook.hydrology().unwrap().clone())?);
+    let env = timeline(true)?;
+    let create =
+        || sashiko::environment::water::TerrainWater::detailed(net.clone(), [1; 32], 0, STEP);
+    let mut water = create()?;
+    let mut control = create()?;
+    let mut peak = 0.;
+    let mut max_cover = 0.;
+    let mut stains = 0;
+    let dry = net.channel_coverage().iter().sum::<f32>();
+    assert!(net.channel_coverage().iter().any(|&v| v > 0. && v < 1.));
+    for tick in 1..=240 {
+        advance(&mut water, &env, tick)?;
+        advance(&mut control, &env, tick)?;
+        let residual = water.balance().retained_m3() - water.stored_m3();
+        assert!(residual.abs() < 1e-6, "{tick}: {residual}");
+        // Survey the entire watershed in one run. The other never asks
+        // for a contact, a GI image, or a shoreline before the last tick.
+        if ![1, 119, 167, 210, 240].contains(&tick) {
+            continue;
+        }
+        let mut active = 0;
+        let mut road = 0;
+        let mut covered = 0.;
+        for (b, s) in net.pools().iter().zip(water.ponds()) {
+            let [x, z] = b.center;
+            assert!(s.damp_line_m >= s.level_m && s.damp_line_m <= b.spill);
+            assert!((0. ..=1.).contains(&s.stain) && (0. ..=1.).contains(&s.turbidity));
+            if s.level_m > b.bottom + 0.0006 {
+                active += 1;
+                if x < -3. && x > -8. && z.abs() < 15. {
+                    road += 1;
+                }
+            } else if s.stain > 0.05 && s.damp_line_m > b.bottom + 0.005 && tick == 210 {
+                stains += 1;
             }
         }
+        for s in water.soil_water() {
+            assert!((0. ..=1.).contains(&s.coverage) && (0. ..=1.).contains(&s.saturation));
+            assert!((0. ..=0.32).contains(&s.film_mm) && s.standing_mm >= 0.);
+            covered += s.coverage;
+        }
+        match tick {
+            1 => assert_eq!(covered, dry),
+            119 => {
+                peak = water.turbidity();
+                max_cover = covered;
+                assert!(active > 100 && road > 10 && peak > 0.5 && covered > dry);
+            }
+            240 => assert!(water.turbidity() < peak && covered < max_cover && road == 0),
+            _ => (),
+        }
     }
-    count
+    assert!(stains > 10);
+    assert_eq!(water.checkpoint(), control.checkpoint());
+    Ok(())
 }

@@ -46,6 +46,7 @@ pub(crate) struct History {
     current: Pose,
     pending: Option<TemporalHistory>,
     geometry: geometry::GeometryHistory,
+    pub(crate) water: Option<crate::passes::water::StageHistory>,
 }
 impl History {
     pub(crate) fn prepared(programs: &TemporalPrograms) -> Box<Self> {
@@ -61,6 +62,9 @@ impl History {
     }
     pub(crate) fn begin(&mut self) -> &mut Self {
         self.geometry.begin();
+        if let Some(h) = &mut self.water {
+            h.begin();
+        }
         #[cfg(all(
             feature = "quality-capture",
             windows,
@@ -104,6 +108,9 @@ impl History {
         index: u64,
     ) -> PipelineResult<()> {
         self.geometry.accept(submission)?;
+        if let Some(h) = &mut self.water {
+            h.accept();
+        }
         if let Some(image) = self.pending.take() {
             let slot = 1 - self.last;
             let color = submission.export_image(image.color)?;
@@ -314,6 +321,20 @@ impl History {
             && let Some(previous) = previous.filter(|_| rows[9][0] > 0.)
         {
             world.motion(g, previous, depth, velocity)?;
+        }
+        if let Some((water, surface)) = sources.and_then(|input| input.water) {
+            let stages = self
+                .water
+                .as_mut()
+                .ok_or_else(|| GraphError::invalid_input("water history not prepared"))?;
+            stages.record(
+                g,
+                water,
+                surface,
+                previous.filter(|_| rows[9][0] > 0.),
+                depth,
+                velocity,
+            )?;
         }
         let Some(resolve) = &programs.resolve else {
             return Ok((scene, velocity));

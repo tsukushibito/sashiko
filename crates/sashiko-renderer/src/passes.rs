@@ -12,6 +12,7 @@ pub mod temporal;
 pub mod virtual_shadow;
 pub mod visibility;
 pub mod vt;
+pub mod water;
 
 use std::borrow::Borrow;
 

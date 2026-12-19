@@ -3177,6 +3177,7 @@ dependencies = [
  "sashiko-world-cook",
  "sashiko-world-review-core",
  "sashiko-world-review-tools",
+ "serde",
  "serde_json",
  "toml",
  "winit",

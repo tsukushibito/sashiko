@@ -1,13 +1,12 @@
 use super::*;
-use geometry::{GRASS, RIVER, ROCK, SHRUB, SOIL};
+use geometry::{GRASS, ROCK, SHRUB, SOIL};
 use sashiko::{
-    environment::{
-        SECOND,
-        water::{Receiver, Response, SurfaceWater, TerrainWater},
-    },
-    rain::{Patch, Rain, RippleField, WetMaterial},
+    environment::water::{Receiver, Response, SurfaceWater, TerrainWater},
+    rain::{Footfall, Footsteps, Patch, Rain, RippleField, WetMaterial},
 };
-use textures::{FLOW_SIZE, WATER_SIZE, WAVE_SIZE};
+use sashiko_renderer::passes::water::{WaterImpulses, WaterLevels};
+use textures::WATER_SIZE;
+const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 
 pub(super) struct Storm {
     pub water: TerrainWater,
@@ -15,7 +14,15 @@ pub(super) struct Storm {
     pub sound: ambience::Sound,
     pub rings: RippleField,
     receivers: [SurfaceWater; 3],
-    flow: Vec<[u8; 4]>,
+    pub levels: WaterLevels,
+    pub waves: WaterImpulses,
+    pub soil: Vec<[u8; 4]>,
+
+    steps: Footsteps,
+    next_step: Option<Footfall>,
+    pub foot_impacts: u32,
+    pub foot_sprays: u32,
+    pub rain_impacts: u32,
     previous: u64,
 }
 
@@ -35,67 +42,77 @@ fn film_coverage(old: u8, film: f32, initial: bool, advance: bool) -> u8 {
     }
 }
 
-fn flow_atlas() -> Vec<[u8; 4]> {
-    // Periodic shallow current and smaller capillary waves. Advect the map
-    // at the authored centreline speed without allocating per frame.
-    let n = FLOW_SIZE as usize;
-    let mut atlas = Vec::with_capacity(n * n);
-    for z in 0..n {
-        for x in 0..n {
-            let phase = |k| std::f32::consts::TAU * k as f32 / n as f32;
-            let (u, v) = (phase(x), phase(z));
-            let mut p = 0.;
-            let mut q = 0.;
-            for (a, b, gain) in [
-                (3., 7., 6.),
-                (-6., 10., 4.),
-                (7., 18., 3.),
-                (11., -14., 2.7),
-                (-13., 27., 2.),
-                (24., 9., 2.),
-            ] {
-                let w = (u * a + v * b + (u * 3. + v).sin() * 1.7 + (v * 4. - u * 2.).cos()).cos()
-                    * gain;
-                p += w * a / 14.;
-                q += w * b / 13.;
-            }
-            atlas.push([(128. + p) as u8, (128. + q) as u8, 255, 255]);
-        }
-    }
-    atlas
+fn display(level: u8, gloss: u8) -> [u8; 4] {
+    [
+        level,
+        gloss,
+        ((u16::from(level) * u16::from(level) + 127) / 255) as u8,
+        255,
+    ]
 }
 
 impl Storm {
-    pub fn new(cook: &TerrainCook, audio: bool) -> Result<Self> {
+    pub fn new(cook: &TerrainCook, ground: &Ground, audio: bool) -> Result<Self> {
         let patch = Patch {
             center: Vec2::ZERO,
             size: Vec2::new(16., 16.),
         };
         let receiver = |response| SurfaceWater::new(Receiver::open(response));
-        let mut drops = Rain::with_particle_scale(patch, 6.7, 426781, 0.18)?;
+        let mut drops = Rain::with_particle_scale(
+            Patch {
+                center: Vec2::ZERO,
+                size: Vec2::new(9., 9.),
+            },
+            6.7,
+            426781,
+            0.18,
+        )?;
         drops.layer().set_ribbon_near_fade(Some([0.4, 1.2]))?;
         Ok(Self {
-            water: lab::water(cook)?,
+            water: lab::water(cook, ground)?,
             drops,
             sound: ambience::Sound::new(audio)?,
-            rings: RippleField::new(patch, [WAVE_SIZE; 2], 256)?,
+            rings: RippleField::new(patch, [WAVE_SIZE; 2], WaterImpulses::CAPACITY)?,
             receivers: [
                 receiver(Response::ROCK)?,
                 receiver(Response::LEAF)?,
                 receiver(Response::GRASS)?,
             ],
-            flow: flow_atlas(),
+            levels: WaterLevels::default(),
+            waves: WaterImpulses::default(),
+            soil: vec![[0; 4]; (WATER_SIZE * WATER_SIZE) as usize],
+
+            steps: Footsteps::default(),
+            next_step: None,
+            foot_impacts: 0,
+            foot_sprays: 0,
+            rain_impacts: 0,
             previous: 0,
         })
+    }
+    pub fn resume(&mut self, pixels: &mut [[u8; 4]], source: &[[u8; 2]]) {
+        self.previous = self.water.time();
+        for (p, &[level, gloss]) in pixels.iter_mut().zip(source) {
+            *p = display(level, gloss);
+        }
     }
     pub fn reset(&mut self) {
         self.water.reset(0);
         self.drops.reset();
         self.rings.clear();
+        self.steps = Footsteps::default();
+        self.next_step = None;
+        self.foot_impacts = 0;
+        self.foot_sprays = 0;
+        self.rain_impacts = 0;
         self.previous = 0;
         for a in &mut self.receivers {
             a.reset();
         }
+    }
+    pub fn walk(&mut self, from: Vec3, to: Vec3) {
+        let xz = |p: Vec3| Vec2::new(p.x(), p.z());
+        self.next_step = self.steps.walk(xz(from), xz(to));
     }
     pub fn tick(
         &mut self,
@@ -104,7 +121,7 @@ impl Storm {
         sky: &SkyFrame,
         camera: (Lens, bool),
         materials: &mut Materials,
-        handles: [MaterialHandle; 8],
+        handles: [MaterialHandle; 6],
     ) -> Result<()> {
         let (lens, moving) = camera;
         let eye = lens.eye;
@@ -129,27 +146,59 @@ impl Storm {
         )?;
         if moving {
             self.rings.tick();
-            let ahead = eye + lens.axes()[2] * 3.;
+            let ahead = eye + lens.axes()[2] * 1.9
+                - Vec3::new(sampled.velocity.x(), 0., sampled.velocity.z()) * 0.39;
             self.drops
                 .follow(Vec2::new(ahead.x(), ahead.z()), eye.y() + 4.5)?;
             let radiance = (sky.sky_lux + sky.direct_lux * 0.13) / std::f32::consts::PI;
-            let levels = ground.levels(&self.water);
+            let levels = self.water.ponds();
+            let center = |v: f32| (v * 64.).round() / 64.;
+            self.rings
+                .follow(Vec2::new(center(eye.x()), center(eye.z())))?;
+            let current = |xz| {
+                let [x, z] = ground
+                    .detail
+                    .base()
+                    .query(xz)
+                    .filter(|q| q.river_depth > 0.)
+                    .map_or([0.; 2], |q| q.flow);
+                Vec2::new(x, z)
+            };
             self.drops.tick(
                 s,
                 radiance,
                 |a, b| ground.impact(a, b, levels),
                 |p| {
+                    let xz = [p.x(), p.z()];
                     if ground
-                        .contact([p.x(), p.z()], levels)
-                        .is_some_and(|(_, pool)| pool)
+                        .contact(xz, levels)
+                        .is_some_and(|(_, depth)| depth > 0.0005)
+                        && self
+                            .rings
+                            .disturb(Vec2::new(p.x(), p.z()), current(xz), 1.08, false)
                     {
-                        self.rings.impact(Vec2::new(
-                            p.x().rem_euclid(16.) - 8.,
-                            p.z().rem_euclid(16.) - 8.,
-                        ));
+                        self.rain_impacts += 1;
                     }
                 },
             )?;
+            if let Some(step) = self.next_step.take() {
+                let xz = step.position.to_array();
+                if let Some((y, depth)) = ground.contact(xz, levels) {
+                    let energy = step.energy(depth);
+                    if energy > 0. {
+                        let origin = Vec3::new(xz[0], y, xz[1]);
+                        if self
+                            .rings
+                            .disturb(step.position, current(xz), 1. + 2.6 * energy, true)
+                        {
+                            self.foot_impacts += 1;
+                        }
+                        self.foot_sprays += self.drops.foot_spray(origin, energy)? as u32;
+                    }
+                }
+            }
+        } else {
+            self.next_step = None;
         }
         drop(impacts);
         let _zone = sashiko::profiling::zone("terrain_water_maps");
@@ -158,57 +207,58 @@ impl Storm {
         if self.water.map().dimensions() != [n, n] {
             return Err("expected a 128² drainage map".into());
         }
-        for (row, levels) in water
-            .chunks_exact_mut(n)
-            .zip(self.water.levels().rchunks_exact(n))
+        self.levels.update(
+            self.water
+                .ponds()
+                .iter()
+                .zip(ground.pools.pools())
+                .map(|(s, b)| {
+                    [
+                        s.level_m,
+                        s.damp_line_m,
+                        s.stain,
+                        if s.level_m > b.bottom {
+                            s.turbidity
+                        } else {
+                            -1.
+                        },
+                    ]
+                }),
+        )?;
+        // R controls substrate saturation, G its separate thin-film lobe,
+        // B the slower response of exposed gravel. The GI image is the
+        // only place where subcell open water becomes area coverage.
+        let target = water
+            .rchunks_exact_mut(n)
+            .flatten()
+            .zip(self.soil.rchunks_exact_mut(n).flatten());
+        for ((s, c), (p, soil)) in self
+            .water
+            .soil_water()
+            .zip(self.water.map().cells())
+            .zip(target)
         {
-            for (p, w) in row.iter_mut().zip(levels) {
-                // The unresolved water fraction covers a 2 m cell. Reserve
-                // mirror-like coverage for deeper pools. The two foreground
-                // sheets already resolve the actual shoreline.
-                let edge = ((w.pool_mm - 0.4) / 48.).clamp(0., 1.);
-                // R is the film shared by soil and DDGI. Exposed gravel
-                // crowns (B) wet later.
-                let film = film_coverage(p[0], w.film, initial, elapsed != 0);
-                *p = [
-                    film,
-                    (edge * edge * (3. - 2. * edge) * 255. + 0.5) as u8,
-                    ((u16::from(film) * u16::from(film) + 127) / 255) as u8,
-                    255 - ((u16::from(film) * 97 + 128) >> 8) as u8,
-                ];
-            }
+            // A draining hillside stays dark without becoming a mirror.
+            // Coarse pores break up the coherent film even on level gravel.
+            let film = (s.film_mm / 0.32).min(1.);
+            let sheen = film * (1. - 0.38 * c.permeability) / (1. + 3.5 * c.slope);
+            let damp = (s.saturation * 3.2).min(1.).max(film * 0.93);
+            let level = film_coverage(p[0], damp, initial, elapsed != 0);
+            let gloss = film_coverage(p[1], sheen, initial, elapsed != 0);
+            *p = display(level, gloss);
+            let coverage = (s.coverage * 255. + 0.5) as u8;
+            *soil = [level.max(coverage), coverage, gloss, level];
         }
-        // Resolve impact normals on the actual pool sheets. Local impact
-        // positions must not repeat across the entire 256 m terrain.
-        self.rings
-            .write(materials.frame_pixels_mut(handles[geometry::POOL], "waves")?)?;
-        let flow = materials.frame_pixels_mut(handles[RIVER], "flow")?;
-        let size = FLOW_SIZE as usize;
-        let offset =
-            ((s.time.wind as f64 / SECOND as f64 * 0.83 / 3. * size as f64) as usize % size) * size;
-        let (a, b) = self.flow.split_at(offset);
-        flow[..b.len()].copy_from_slice(b);
-        flow[b.len()..].copy_from_slice(a);
+        self.waves.update(self.rings.waves())?;
         self.sound.update(sampled.ambience(1.))?;
         Ok(())
     }
-    pub fn reflectance(
-        &self,
-        p: &mut WindowProbes,
-        types: &[usize],
-        materials: &mut Materials,
-        handle: MaterialHandle,
-        enabled: bool,
-    ) -> Result<()> {
+    pub fn reflectance(&self, p: &mut WindowProbes, types: &[usize], enabled: bool) -> Result<()> {
         let mut factors = [1.; 2];
         for (f, &i) in factors.iter_mut().zip(types) {
             *f = 1. - self.receivers[i - ROCK].wetness().film * if i == ROCK { 0.48 } else { 0.42 };
         }
-        p.set_wetness(
-            enabled,
-            materials.frame_pixels_mut(handle, "water")?,
-            &factors[..types.len()],
-        )
+        p.set_wetness(enabled, &self.soil, &factors[..types.len()])
     }
 }
 

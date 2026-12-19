@@ -103,6 +103,9 @@ impl Editor {
                 (right * (d - a) + Vec3::Y.cross(right) * (w - b)).normalize_or_zero() * stride;
             let p = s.ground.walk(s.feet, delta);
             if p.x().abs() < 127.5 && p.z().abs() < 127.5 {
+                if !self.paused || self.step {
+                    s.weather.walk(s.feet, p);
+                }
                 s.feet = p;
             }
             self.mode.follow(s);
@@ -411,11 +414,15 @@ impl Editor {
                 if self.after || s.cook.document() != self.review.cook().document() {
                     return Err("提案を採用するか元の地形に戻してから保存してください".into());
                 }
+                let snapshot = super::water::Saved::capture(self, s);
                 let saved = self.review.publish()?;
+                snapshot
+                    .save(&self.review)
+                    .map_err(|err| format!("地形は保存済みです。水の保存に失敗しました。{err}"))?;
                 self.message = format!(
-                    "確定版 {} を保存  ・  {} ファイル更新",
+                    "地形 {} と水の状態を保存  ・  {} ファイル更新",
                     &saved.revision.to_string()[..8],
-                    saved.written
+                    saved.written + 1
                 );
             }
             Review(on) => {

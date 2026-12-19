@@ -29,6 +29,7 @@ pub(crate) use history::History;
 pub(crate) struct MotionSources<'a> {
     pub geometry: crate::scene::SceneGeometry<'a>,
     pub pipeline: Option<&'a crate::pipeline::StandardPipeline>,
+    pub water: Option<(super::water::WaterFrame<'a>, super::water::WaterSurface<'a>)>,
     pub world: Option<crate::world::Draw<'a>>,
 }
 

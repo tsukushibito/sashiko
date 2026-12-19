@@ -5,7 +5,9 @@ use super::{TerrainChangeSet, TerrainGrid, TerrainSnapshot, TileId, Vec3};
 use std::{collections::BTreeMap, ops::Range};
 
 mod build;
+mod pools;
 mod sheet;
+pub use pools::{Depression, PoolFace, PoolNetwork, PoolOutlet, PoolSample, PoolShare};
 pub use sheet::WaterSheet;
 
 /// Segment count on each side of a base cell. The coarser neighbour

@@ -191,7 +191,13 @@ impl FramePrograms {
         if motion.is_none() && self.froxel.is_none() {
             return Ok(None);
         }
-        ViewHistory::prepared(motion, self.froxel.as_ref(), display).map(Some)
+        let mut history = ViewHistory::prepared(motion, self.froxel.as_ref(), display)?;
+        if self.water.is_some()
+            && let Some(t) = &mut history.temporal
+        {
+            t.water = Some(crate::passes::water::StageHistory::new());
+        }
+        Ok(Some(history))
     }
 
     // Fog already composed the atmosphere. Only a consumer of velocities
@@ -249,6 +255,9 @@ pub struct Renderer {
     scene_extent: Option<[u32; 2]>,
     working_set: Preparation,
     host: Preparation,
+    // A scene owns one set of extra passes. Keep the static host reservations
+    // separate so a terrain replacement doesn't append the old probe volume.
+    scene_passes: Option<Preparation>,
     destination: FrameDestination,
 }
 
@@ -580,6 +589,7 @@ impl Renderer {
             scene_extent: None,
             working_set,
             host,
+            scene_passes: None,
             destination,
         })
     }

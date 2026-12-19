@@ -283,6 +283,7 @@ impl StandardPipeline {
         frame.world = scene.and_then(|s| s.world);
         frame.post = scene.and_then(|s| s.post);
         frame.fog = scene.and_then(|s| s.fog);
+        frame.water = scene.and_then(|s| s.water);
         #[cfg(feature = "vfx")]
         {
             frame.decals = scene.and_then(|s| s.decals);
@@ -301,6 +302,7 @@ impl StandardPipeline {
                     virtual_cache,
                     self.sort_shadows
                         .then(|| self.shadow_order.iter().map(|k| k.slot)),
+                    frame.water.map(|water| water.depth),
                     |graph, depth, requests| {
                         if let Some(fog) = frame.fog {
                             fog.request_pages(graph, depth, requests)?;

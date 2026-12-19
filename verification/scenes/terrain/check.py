@@ -30,17 +30,99 @@ def difference(a, b):
     return float(np.mean(np.abs(a - b)))
 
 
-def sun_plane(root, n):
+def native_planes(root, n):
     # QA archive v1 stores Color, Scene, Depth, Motion, Identity then Sun.
-    # Validate the digest before reading the native RGBA16F response.
     meta = read(root / "frames" / f"{n:06}.json")
     raw = (root / "frames" / f"{n:06}.bin").read_bytes()
     require(meta["version"] == 1 and hashlib.sha256(raw).hexdigest() == meta["sha256"],
             f"{root.name}: invalid archive {n}")
     w, h = meta["info"]["scene"]
     dw, dh = meta["info"]["display"]
-    return np.frombuffer(raw, dtype="<f2", offset=dw*dh*4 + w*h*24,
-                         count=w*h*4).reshape(-1, 4).astype(np.float32)
+
+    def plane(offset, kind, lanes=1):
+        return np.frombuffer(raw, dtype=kind, offset=dw*dh*4 + w*h*offset,
+                             count=w*h*lanes).reshape(h, w, lanes)
+
+    return (plane(8, "<f4")[:, :, 0], plane(12, "<f2", 4), plane(20, "<u4")[:, :, 0],
+            plane(24, "<f2", 4))
+
+
+def sun_plane(root, n):
+    return native_planes(root, n)[3].reshape(-1, 4).astype(np.float32)
+
+
+def puddle_history(root, rows):
+    # Isolate the first road depression by its world coordinates. A rising
+    # stage keeps XZ fixed and changes Y, independently of camera jitter.
+    counts, worst = {}, 0.
+    for start, end in ((36, 38), (54, 56), (186, 189)):
+        level = None
+        for n in range(start, end + 1):
+            depth, motion, token, _ = native_planes(root, n)
+            w, h = rows[n]["scene"]
+            y, x = np.where(token == 15)
+            clip = np.column_stack(((x + 0.5)*2/w - 1, (y + 0.5)*2/h - 1,
+                                    depth[y, x], np.ones(x.size)))
+            world = clip @ np.linalg.inv(rows[n]["view_projection"])
+            world /= world[:, 3:4]
+            local = np.linalg.norm(world[:, [0, 2]] - [-4.8125, 3.5625], axis=1) < 0.75
+            surface = world[local]
+            x, y = x[local], y[local]
+            m = motion[y, x].astype(np.float64)
+            valid = m[:, 2] > 0.
+            counts[n] = [x.size, int(valid.sum())]
+            if not x.size:
+                continue
+            require(np.isfinite(m).all() and np.ptp(surface[:, 1]) < 0.0002,
+                    f"{root.name} {n}: mismatched puddle levels")
+            current = np.median(surface[:, 1])
+            if level is not None:
+                require((n <= 56 and current > level and 0 < valid.sum() < x.size)
+                        or (n >= 187 and current < level and valid.all()),
+                        f"{root.name} {n}: old history crossed the wet edge")
+                surface[:, 1] = level
+                prior = surface @ rows[n-1]["view_projection"]
+                projected = (prior[:, :2]/prior[:, 3:4] + 1) * [w/2, h/2]
+                reference = projected - np.column_stack((x + 0.5, y + 0.5))
+                worst = max(worst, float(np.abs(reference[valid] - m[valid, :2]).max()))
+                require(worst < 0.02, f"{root.name} {n}: wrong previous water height")
+            level = current
+    require(counts[36][0] == counts[189][0] == 0 and counts[37][0] > 0
+            and counts[37][1] == 0 and counts[54][0] > 1000 and counts[188][0] > 0,
+            f"unexpected water history: {counts}")
+    return dict(pool_and_history_pixels=counts, reprojection_error_px=worst)
+
+
+def water_receivers(root, rows):
+    # Check each water type in isolation. A persistent projection error on a
+    # small surface can remain invisible to a whole-frame outlier detector.
+    areas = {}
+    worst = 0.
+    for n in (1, 70, 71, 119, 120, 121, 165, 166, 211, 241):
+        depth, motion, token, sun = native_planes(root, n)
+        w, h = rows[n]["scene"]
+        a, b, c, d = np.linalg.inv(np.asarray(rows[n]["view_projection"]))[:, 3]
+        y, x = np.indices((h, w))
+        reciprocal_w = a*((x+0.5)*2/w-1) + b*((y+0.5)*2/h-1) + c*depth + d
+        river, pools = token == 14, token == 15
+        areas[n] = int(pools.sum())
+        require(river.any(), f"{n}: stream lost")
+        for mask in (river, pools):
+            if not mask.any():
+                continue
+            error = np.abs(motion[:, :, 3][mask]*reciprocal_w[mask] - 1.)
+            require(np.isfinite(error).all() and error.max() < 0.004,
+                    f"{root.name} {n}: water motion differs from resolved depth")
+            worst = max(worst, float(error.max()))
+            response = sun[mask]
+            require(np.all(response[:, 3] == 1) and np.all((response[:, 0] >= 0) &
+                                                            (response[:, 0] <= 1)),
+                    f"{root.name} {n}: missing VSM receiver on water")
+        ground = (token > 0) & (token <= 6)
+        require(np.any(sun[:, :, 3][ground] == 1), f"{n}: missing bed receivers")
+    require(areas[1] == 0 and areas[120] > 1000 and areas[166] < areas[120]
+            and areas[241] < areas[166], "pool coverage failed to advance and recede")
+    return {"pool_pixels": areas, "max_water_motion_depth_error": worst}
 
 
 def check(root, job):
@@ -75,6 +157,11 @@ def check(root, job):
         require(not s["faults"] and not s["rejected"] and s["rms"] > 0,
                 f"{name} {n}: effect capacity or silent audio block")
         require(abs(s["residual"]) < 1e-6, f"{name} {n}: water mass")
+        require(s["basins"] > 2 and 0 <= s["turbidity"] <= 1, f"{name} {n}: basin state")
+        if name != "terrain-walk":
+            require(not s["foot_impacts"] and not s["foot_sprays"], f"{name} {n}: false step")
+        if not wet:
+            require(not s["rain_impacts"], f"{name} {n}: false rain contact")
         require(s["ddgi"] == s["wet_gi"] == (name == "terrain-rain-gi"),
                 f"{name} {n}: indirect variant")
         require(rows[n]["exposure"] > 0, f"{name} {n}: exposure")
@@ -112,7 +199,13 @@ def check(root, job):
                 "did not cross stream")
         require(max(abs(s["feet"][1] - s["ground"]) for s in samples.values()) < 0.05,
                 "feet separated from walkable mesh")
+        require(samples[65]["foot_impacts"] > 0
+                and samples[65]["foot_sprays"] >= samples[65]["foot_impacts"],
+                "missing water contact while crossing")
     elif wet:
+        if name == "terrain-water":
+            result.update(water_receivers(root, rows))
+            result.update(puddle_history(root, rows))
         dry, peak, end = (samples[i] for i in [1, 120, 241])
         require(dry["trail_mm"] == end["trail_mm"] == 0 and peak["trail_mm"] > 2,
                 "pool did not fill and dry")
@@ -120,6 +213,8 @@ def check(root, job):
                 and peak["infiltration"] > 0, "storm did not reach the trail")
         require(peak["drops"] > 0 and peak["splash"] > 0 and peak["rings"] > 0,
                 "rain, spray or waves missing")
+        require(peak["rain_impacts"] > 0 and peak["turbidity"] > dry["turbidity"]
+                and peak["turbidity"] > end["turbidity"], "no sediment response")
         require(end["water"] < peak["water"] and end["rain"] == 0, "no drying")
         require(peak["sound"][0] > dry["sound"][0] and peak["rms"] > dry["rms"],
                 "missing rain sound")

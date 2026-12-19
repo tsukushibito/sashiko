@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    material::{AlphaMode, Materials, graph},
+    material::{AlphaMode, MaterialInstance, MaterialReservations, Materials, graph},
     mesh::{MeshCapacity, MeshData, Meshes},
     pbr,
     pipeline::{SceneInput, ViewRenderer},
@@ -88,6 +88,16 @@ fn check(mut config: RuntimeConfig) -> Result<()> {
         &mut prep,
     )?;
     meshes.reserve(&mut prep)?;
+    // This low-level two-view fixture bypasses scene setup. The two
+    // immutable material revisions are shared by both views.
+    let mut uniforms = MaterialReservations::default();
+    for handle in [front, back] {
+        let MaterialInstance::Pbr(pbr) = materials.get(handle)? else {
+            unreachable!("both test materials are PBR");
+        };
+        uniforms.include(pbr)?;
+    }
+    uniforms.reserve(&mut prep, 0)?;
     config.fit_preparation(&prep, 0, 1024 * 1024)?;
     let limits = prep.runtime_limits(RuntimeLimits::default())?;
     let capacity = limits.graph;

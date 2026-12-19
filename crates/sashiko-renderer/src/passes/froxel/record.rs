@@ -4,7 +4,7 @@ use crate::passes::virtual_shadow::{self, PageRequests};
 
 #[derive(Clone, Copy)]
 pub(crate) struct FogFrame<'a> {
-    pub(super) atlas: Option<ImageHandle>,
+    pub(crate) atlas: Option<ImageHandle>,
     pub(super) programs: &'a FroxelPrograms,
     pub(crate) params: BufferHandle,
     pub(super) volumes: BufferHandle,

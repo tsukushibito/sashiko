@@ -12,8 +12,6 @@ const ROCK_SIZE: usize = 1024;
 const COVER_RATE: usize = 4;
 const COVER_SIZE: usize = 512 * COVER_RATE;
 pub(super) const WATER_SIZE: u32 = 128;
-pub(super) const WAVE_SIZE: u32 = 512;
-pub(super) const FLOW_SIZE: u32 = 128;
 
 struct Texture {
     desc: ImageDesc,
@@ -59,6 +57,10 @@ impl Texture {
 struct Baked {
     color: Vec<u8>,
     cover: Vec<u8>,
+    // Preserve the matching offscreen terrain and grain coordinates. A
+    // local brush edit need not query every triangle in the watershed.
+    horizon: Vec<[u8; 8]>,
+    chart: Vec<[u8; 8]>,
     variation: std::sync::Arc<[i8]>,
     bank: Vec<f32>,
 }
@@ -121,14 +123,22 @@ impl Baked {
         Self {
             color: vec![0; ROCK_SIZE * ROCK_SIZE * 4],
             cover: vec![0; COVER_SIZE * COVER_SIZE * 4],
+            horizon: vec![[0; 8]; ROCK_SIZE * ROCK_SIZE],
+            chart: vec![[0; 8]; ROCK_SIZE * ROCK_SIZE],
             variation: patches().into(),
             bank: Vec::new(),
         }
     }
-    fn fill(&mut self, detail: &TerrainDetail, map: &Texture, changes: Option<&TerrainChangeSet>) {
+    fn fill(
+        &mut self,
+        detail: &TerrainDetail,
+        map: &Texture,
+        changes: Option<&TerrainChangeSet>,
+    ) -> Result<()> {
         let ground = detail.base();
         let grid = ground.grid();
         let bank = banks(detail);
+        let river = detail.river();
         let [w, _] = grid.dimensions();
         for id in grid.tiles() {
             let [ox, oz] = grid.tile_origin(id);
@@ -177,7 +187,21 @@ impl Baked {
                                 0.
                             };
                             let bank = margin(u, v);
-                            // R shades damp margins. BA interpolate from
+                            // Capillary reach at the actual waterline. The
+                            // broader mineral zone still drives the grain mix.
+                            let water = if bank > 0. {
+                                let hit = detail
+                                    .hit([x + u * grid.spacing(), z + v * grid.spacing()])
+                                    .unwrap();
+                                river.height(hit, 0.).map_or(0., |level| {
+                                    let height = hit.ground.elevation - level + 0.004 * m;
+                                    let reach = 0.085 - 0.052 * gravel;
+                                    ((reach - height) / (reach + 0.012)).clamp(0., 1.)
+                                })
+                            } else {
+                                0.
+                            };
+                            // BA interpolate from
                             // fine soil via the height test to continuous gravel.
                             let fraction =
                                 (gravel + 0.69 * gravel.min(1. - gravel) + 0.20 * forest
@@ -185,12 +209,7 @@ impl Baked {
                                     + 0.91 * bank
                                     + 0.5 * m)
                                     .clamp(0., 1.);
-                            let weights = [
-                                (bank * 1.85 - 0.56 + 0.21 * m).clamp(0., 1.) * 0.82,
-                                0.,
-                                fraction * 2.,
-                                fraction * 2. - 1.,
-                            ];
+                            let weights = [water * 0.80, rut, fraction * 2., fraction * 2. - 1.];
                             self.cover[4 * pixel..4 * pixel + 4]
                                 .copy_from_slice(&weights.map(|w| (w * 255. + 0.5) as u8));
                         }
@@ -232,12 +251,49 @@ impl Baked {
                                     ((1. - rock) * lowland + rock * mineral) as u8;
                             }
                             self.color[index + 3] = 255;
+                            self.landscape(detail, 2 * i + x1, 2 * j + y1)?;
                         }
                     }
                 }
             }
         }
         self.bank = bank;
+        Ok(())
+    }
+
+    // Reflection rows follow increasing world Z, unlike the material
+    // chart. Sample the actual relief, including the bottom of each rut.
+    fn landscape(&mut self, ground: &TerrainDetail, i: usize, j: usize) -> Result<()> {
+        let p = [i, j].map(|k| (k as f32 + 0.5) * 0.25 - 128.);
+        let y = ground.height(p).ok_or("missing reflected terrain height")?;
+        let base = 4 * ((ROCK_SIZE - 1 - j) * ROCK_SIZE + i);
+        let pixel = 4 * ((COVER_SIZE - 1 - 2 * j) * COVER_SIZE + 2 * i);
+        let f = (self.cover[pixel + 2] as f32 + self.cover[pixel + 3] as f32) / 510.;
+        let wet = 1. - self.cover[pixel] as f32 * (0.55 / 255.);
+        let rgb = std::array::from_fn(|k| {
+            let tint = (self.color[base + k] as f32 / 255.).powi(2);
+            wet * tint * ((1. - f) * [0.139, 0.095, 0.061][k] + f * [0.132, 0.111, 0.084][k])
+        });
+        let index = j * ROCK_SIZE + i;
+        self.horizon[index] = WaterSurface::land_texel(rgb, y);
+        let [u, v] = grain_chart(Vec3::new(p[0], y, p[1]));
+        let compaction = self.cover[pixel + 1] as f32 / 255.;
+        let retention = 1. - 0.34 * f - 0.09 * compaction;
+        self.chart[index] =
+            WaterSurface::land_texel([u - p[0] * 1.25, v + p[1] * 1.25, f], retention);
+        Ok(())
+    }
+
+    fn upload(self, renderer: &mut WindowRenderer) -> Result<SurfaceMaps> {
+        Ok(SurfaceMaps {
+            images: [
+                upload(renderer, color(), &self.color)?,
+                upload(renderer, cover(), &self.cover)?,
+            ],
+            horizon: upload(renderer, horizon(), self.horizon.as_flattened())?,
+            chart: upload(renderer, horizon(), self.chart.as_flattened())?,
+            baked: self,
+        })
     }
 }
 
@@ -246,7 +302,7 @@ pub(super) struct Maps {
     pub atlas: ManagedImage,
     pub drops: ManagedImage,
     pub ibl: EnvironmentMaps,
-    _fixed: Vec<ManagedImage>,
+    fixed: Vec<ManagedImage>,
     stone: Texture,
     pub surface: SurfaceMaps,
 }
@@ -254,10 +310,13 @@ pub(super) struct Maps {
 pub(super) struct SurfaceMaps {
     baked: Baked,
     images: [ManagedImage; 2],
+    pub horizon: ManagedImage,
+    pub chart: ManagedImage,
 }
 impl SurfaceMaps {
-    pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 8]) -> Result<()> {
-        for handle in [handles[SOIL], handles[POOL]] {
+    pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 6]) -> Result<()> {
+        let handle = handles[SOIL];
+        {
             for (key, tex) in ["tint", "cover"].into_iter().zip(&self.images) {
                 materials.set_image(handle, key, fixed(tex)?)?;
             }
@@ -294,18 +353,53 @@ fn cover() -> ImageDesc {
     ImageDesc::rgba8(COVER_SIZE as u32, COVER_SIZE as u32)
 }
 
+fn horizon() -> ImageDesc {
+    ImageDesc::rgba16_float(ROCK_SIZE as u32, ROCK_SIZE as u32)
+}
+
+fn ravine_sky(moonlit: bool) -> Result<PreparedSky> {
+    use sashiko::environment::sky::{Moon, Path, Phase};
+    let mut sky = Sky::default();
+    sky.sun.color = [1., 0.938, 0.855];
+    // A small number of bright stars survive both the point-spread
+    // filter and the moonlit sky. Keep the catalogue and point sizes.
+    sky.stars.intensity = [0.00004, 0.065];
+    sky.stars.power = 13.;
+    if moonlit {
+        // Authored one-day track, culminating over the stream at 21:30
+        // (azimuth 5°, altitude 20°). The orbit is below the horizon by day.
+        sky.moons.push(Moon {
+            orbit: Some(Path {
+                azimuth_deg: 26.546745,
+                altitude_deg: 13.018261,
+                axis: [0.08377948, -0.27563736, -0.9576038],
+                period_days: 1.,
+            }),
+            phase_mode: Phase::Fixed,
+            phase_offset: 0.5,
+            // Ground-level beam, normal to the ray. At 20° elevation the
+            // longer air column has already attenuated blue more than red.
+            color: [1., 0.91, 0.78],
+            full_moon_lux: 0.17,
+            // Integrates to 0.170 lx with the procedural albedo at 0.52°.
+            luminance: 5650.,
+            ..Moon::default()
+        });
+    }
+    Ok(sky.prepare()?)
+}
+
 impl Maps {
     pub fn load(
         renderer: &mut WindowRenderer,
         root: &Path,
         ground: &TerrainDetail,
         materials: &mut Materials,
-        handles: &[MaterialHandle; 8],
+        handles: &[MaterialHandle; 6],
         interactive: bool,
+        moonlit: bool,
     ) -> Result<Self> {
-        let mut sky = Sky::default();
-        sky.sun.color = [1., 0.938, 0.855];
-        let sky = sky.prepare()?;
+        let sky = ravine_sky(moonlit)?;
         let [w, h] = Atlas::EXTENT;
         let stars = ImageDesc::rgba8(w, h);
         let [w, h] = sashiko::rain::Rain::ATLAS;
@@ -315,16 +409,16 @@ impl Maps {
         let diffuse = ImageDesc::rgba16_float(64, 32);
         let stone = Texture::read(root, "stone")?;
         let mut baked = Baked::new();
-        baked.fill(ground, &stone, None);
+        baked.fill(ground, &stone, None)?;
         let names = [
-            "trail", "soil", "soil_n", "gravel", "gravel_n", "relief", "wood_n", "stone_n", "rock",
+            "soil", "soil_n", "gravel", "gravel_n", "relief", "wood_n", "stone_n", "rock",
             "leaves", "bark", "twigs",
         ];
         let sources = names
             .map(|name| Texture::read(root, name))
             .into_iter()
             .collect::<Result<Vec<_>>>()?;
-        // Both the active and one incoming version of the two baked maps.
+        // Both the active and one incoming version of the four baked maps.
         let mut descs = vec![
             stars,
             drops,
@@ -333,8 +427,12 @@ impl Maps {
             lut,
             color(),
             cover(),
+            horizon(),
+            horizon(),
             color(),
             cover(),
+            horizon(),
+            horizon(),
         ];
         if interactive {
             descs.extend([ImageDesc::rgba8(studio::PAGE, studio::PAGE); 2]);
@@ -352,10 +450,7 @@ impl Maps {
         for src in sources {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
-        let surface = [
-            upload(renderer, color(), &baked.color)?,
-            upload(renderer, cover(), &baked.cover)?,
-        ];
+        let surface = baked.upload(renderer)?;
         let frame = |n| MaterialTexture::frame_rgba8([n; 2]);
         let tex = |name: &str| {
             let i = names
@@ -372,14 +467,10 @@ impl Maps {
                 ("gravel", tex("gravel")?),
                 ("gravel_n", tex("gravel_n")?),
                 ("relief", tex("relief")?),
-                ("tint", fixed(&surface[0])?),
-                ("cover", fixed(&surface[1])?),
+                ("tint", fixed(&surface.images[0])?),
+                ("cover", fixed(&surface.images[1])?),
                 ("water", frame(WATER_SIZE)?),
             ],
-        )?;
-        materials.bind_pbr(
-            handles[RIVER],
-            &[("trail", tex("trail")?), ("flow", frame(FLOW_SIZE)?)],
         )?;
         materials.bind_pbr(
             handles[ROCK],
@@ -387,17 +478,6 @@ impl Maps {
         )?;
         materials.bind_pbr(handles[SHRUB], &[("leaves", tex("leaves")?)])?;
         materials.bind_pbr(handles[GRASS], &[])?;
-        materials.bind_pbr(
-            handles[POOL],
-            &[
-                ("soil", tex("soil")?),
-                ("gravel", tex("gravel")?),
-                ("relief", tex("relief")?),
-                ("tint", fixed(&surface[0])?),
-                ("cover", fixed(&surface[1])?),
-                ("waves", frame(WAVE_SIZE)?),
-            ],
-        )?;
         materials.bind_pbr(
             handles[BARK],
             &[("rock", tex("bark")?), ("rock_n", tex("wood_n")?)],
@@ -426,13 +506,18 @@ impl Maps {
             atlas,
             drops,
             ibl,
-            _fixed: images,
+            fixed: images,
             stone,
-            surface: SurfaceMaps {
-                baked,
-                images: surface,
-            },
+            surface,
         })
+    }
+    pub fn bank(&self) -> sashiko_renderer::passes::water::WaterBank<'_> {
+        sashiko_renderer::passes::water::WaterBank {
+            chart: self.surface.chart.snapshot(),
+            relief: self.fixed[4].snapshot(),
+            uv_scale: [1.25, -1.25],
+            amplitude_m: 0.014,
+        }
     }
     /// Keep both the CPU source for incremental bakes and the GPU images
     /// unchanged until the complete incoming scene is ready.
@@ -443,18 +528,85 @@ impl Maps {
         changes: &TerrainChangeSet,
     ) -> Result<SurfaceMaps> {
         let mut baked = self.surface.baked.clone();
-        baked.fill(surface, &self.stone, Some(changes));
-        let images = [
-            upload(renderer, color(), &baked.color)?,
-            upload(renderer, cover(), &baked.cover)?,
-        ];
-        Ok(SurfaceMaps { baked, images })
+        baked.fill(surface, &self.stone, Some(changes))?;
+        baked.upload(renderer)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moon_lights_the_river_without_raising_camera_exposure() -> Result<()> {
+        let sky = ravine_sky(true)?;
+        let control = ravine_sky(false)?;
+        let env = lab::timeline(false)?;
+        let at = |minute| {
+            let mut t = lab::instant(0, 0);
+            t.solar = minute * 60u64 * sashiko::environment::SECOND;
+            env.snapshot(t)
+        };
+        for minute in [390u64, 585, 720, 990, 1020] {
+            let sample = at(minute);
+            let a = sky.at(&sample);
+            let b = control.at(&sample);
+            assert!(a.moons[0].direction.y() < 0.);
+            assert_eq!(a.direct_lux, b.direct_lux);
+            assert_eq!(a.sky_lux, b.sky_lux);
+            assert_eq!(a.light_direction, b.light_direction);
+            assert_eq!(capture::survey_ev(&a), capture::survey_ev(&b));
+        }
+        for minute in [1260u64, 1320] {
+            let sample = at(minute);
+            let a = sky.at(&sample);
+            let b = control.at(&sample);
+            assert_eq!(a.moons[0].illuminated, 1.);
+            assert_eq!(a.light_direction, a.moons[0].direction);
+            assert_eq!(b.direct_lux, 0.);
+            assert!(a.sky_lux > b.sky_lux && a.star_gain > 0.);
+            assert!((0.05..0.1).contains(&(a.direct_lux * a.light_direction.y())));
+            assert_eq!(capture::survey_ev(&a), MAX_EXPOSURE_EV);
+            assert_eq!(capture::survey_ev(&b), MAX_EXPOSURE_EV);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn apparent_full_moon_and_terrain_light_have_matching_flux() -> Result<()> {
+        let sky = ravine_sky(true)?;
+        let moon = &sky.settings().moons[0];
+        assert_eq!(moon.angular_diameter_deg, 0.52);
+        // Integrate the disc on a perpendicular receiver before atmospheric
+        // transfer and filtering. Texture and cosine match the full-phase
+        // branch in celestial.hlsli. The projected solid angle is
+        // dx dy / (1 + x² + y²)² on the tangent plane.
+        let atlas = sky.atlas();
+        let radius = (f64::from(moon.angular_diameter_deg).to_radians() * 0.5).tan();
+        let side = 512usize;
+        let step = 2. / side as f64;
+        let mut integral = 0.;
+        for y in 0..side {
+            for x in 0..side {
+                let u = (x as f64 + 0.5) * step - 1.;
+                let v = (y as f64 + 0.5) * step - 1.;
+                let r2 = u * u + v * v;
+                if r2 < 1. {
+                    let texel = ((1536 + y) * Atlas::EXTENT[0] as usize + x) * 4;
+                    let albedo = f64::from(atlas.0[texel]) / 255.;
+                    integral += albedo * (1. - r2).sqrt() / (1. + radius * radius * r2).powi(2);
+                }
+            }
+        }
+        let [r, g, b] = moon.color;
+        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let lux = integral * (step * radius).powi(2) * f64::from(y * moon.luminance);
+        assert!(
+            (lux / f64::from(moon.full_moon_lux) - 1.).abs() < 0.01,
+            "{lux} lx"
+        );
+        Ok(())
+    }
 
     #[test]
     fn incremental_bake_matches_fresh_banks_ruts_and_paint_across_tiles() -> Result<()> {
@@ -467,7 +619,7 @@ mod tests {
         let original = TerrainCook::new(lab::ravine())?;
         let base = original.detail(lab::FACE_BUDGET)?;
         let mut initial = Baked::new();
-        initial.fill(&base, &stone, None);
+        initial.fill(&base, &stone, None)?;
         let mut incremental = initial.clone();
         let mut previous = original.detail(lab::FACE_BUDGET)?;
         let mut edited = original.clone();
@@ -484,18 +636,22 @@ mod tests {
             if brush == lab::Brush::Rock {
                 assert!(delta.collision.is_empty());
             }
-            incremental.fill(&next, &stone, Some(&delta));
+            incremental.fill(&next, &stone, Some(&delta))?;
             let mut fresh = initial.clone();
-            fresh.fill(&next, &stone, None);
+            fresh.fill(&next, &stone, None)?;
             assert!(fresh.cover != initial.cover);
             assert!(incremental.cover == fresh.cover);
             assert!(incremental.color == fresh.color);
+            assert!(incremental.horizon == fresh.horizon);
+            assert!(incremental.chart == fresh.chart);
             assert!(incremental.bank == fresh.bank);
             previous = next;
         }
-        incremental.fill(&base, &stone, Some(&base.changes_from(&previous)));
+        incremental.fill(&base, &stone, Some(&base.changes_from(&previous)))?;
         assert!(incremental.cover == initial.cover);
         assert!(incremental.color == initial.color);
+        assert!(incremental.horizon == initial.horizon);
+        assert!(incremental.chart == initial.chart);
         assert!(incremental.bank == initial.bank);
         Ok(())
     }
@@ -519,16 +675,6 @@ mod tests {
         }
         assert_eq!(grain.len(), 5);
         assert!(grain.iter().all(|uv| *uv == grain[0]));
-        let pool = graphs["pool"].compile().unwrap();
-        assert_eq!(pool.maps().len(), 6);
-        for binding in pool.maps() {
-            let m = &binding.texture;
-            if m.image == "waves" {
-                assert_eq!(m.uv.set, 0);
-                assert_eq!(m.uv.scale, [16.; 2]);
-            } else {
-                assert!(template.maps().iter().any(|g| g.texture == *m));
-            }
-        }
+        assert!(!graphs.contains_key("river") && !graphs.contains_key("pool"));
     }
 }

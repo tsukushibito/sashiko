@@ -200,56 +200,17 @@ impl Brush {
 mod ground;
 #[cfg(all(windows, feature = "native"))]
 pub use ground::FACE_BUDGET;
-pub use ground::{Ground, POOLS};
+pub use ground::Ground;
 
 pub const STEP: u16 = 30;
-pub fn water(cook: &TerrainCook) -> Result<TerrainWater> {
+pub fn water(cook: &TerrainCook, ground: &Ground) -> Result<TerrainWater> {
     let base = Digest::of(&serde_json::to_vec(cook.document())?);
-    Ok(TerrainWater::new(
-        cook.hydrology().ok_or("the lab requires drainage")?.clone(),
+    Ok(TerrainWater::detailed(
+        ground.pools.clone(),
         base.to_bytes(),
         0,
         STEP,
     )?)
-}
-
-/// Choose the nearest two distinct depressions for level, reflecting sheets.
-/// All basins also feed the full-resolution wet-surface material. Re-evaluate
-/// after every drainage change, including user-made pits.
-pub fn reflecting_pools(cook: &TerrainCook) -> [Option<usize>; POOLS] {
-    let mut chosen = [None; POOLS];
-    let Some(map) = cook.hydrology() else {
-        return chosen;
-    };
-    for (j, [x, z]) in [[-5., 3.], [-5., -5.]].into_iter().enumerate() {
-        let mut best = f32::INFINITY;
-        for (k, c) in map.cells().iter().enumerate() {
-            let Some(id) = c.basin else { continue };
-            if c.river_depth > 0.
-                || c.spill_m - c.elevation < 0.002
-                || chosen[..j]
-                    .iter()
-                    .flatten()
-                    .any(|&i: &usize| map.cells()[i].basin == Some(id))
-            {
-                continue;
-            }
-            let [u, v] = map.center(k);
-            let d = (x - u).powi(2) + (z - v).powi(2);
-            if d < best {
-                chosen[j] = Some(k);
-                best = d;
-            }
-        }
-        if let Some(k) = chosen[j] {
-            let cells = map.cells();
-            // Sample at a deepest point to cover the entire filling phase.
-            chosen[j] = (0..cells.len())
-                .filter(|&i| cells[i].basin == cells[k].basin)
-                .min_by(|&a, &b| cells[a].elevation.total_cmp(&cells[b].elevation));
-        }
-    }
-    chosen
 }
 
 pub fn weather(rain: f32, wind: f32) -> Weather {

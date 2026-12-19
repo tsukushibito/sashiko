@@ -341,6 +341,7 @@ impl WindowRenderer {
                 working_set,
                 destination,
                 host,
+                scene_passes: None,
             },
             accepted: VecDeque::with_capacity(frames_in_flight.get()),
             max_accepted: frames_in_flight.get(),
@@ -427,8 +428,10 @@ impl WindowRenderer {
         self.renderer.prepare_scene(assets)
     }
 
-    /// Add device-dependent host passes once at a scene change, after building
-    /// e.g. a ray query scene on this window's device. Keep them across resizes.
+    /// Replace the scene-specific passes, for example after building a new
+    /// ray scene. Supply the complete set, or an empty closure to clear it.
+    /// Window reservations and texture capacity are separate. Both persist
+    /// across resizes.
     pub fn prepare_scene_with_passes(
         &mut self,
         assets: SceneAssets<'_>,
@@ -439,7 +442,7 @@ impl WindowRenderer {
         self.ready_for_change()?;
         #[cfg(feature = "quality-capture")]
         self.reserve_visibility(&assets)?;
-        self.renderer.add_scene_passes(assets, configure)
+        self.renderer.replace_scene_passes(assets, configure)
     }
 
     /// Initialize a registered host buffer at a scene boundary. Reserve its
@@ -485,6 +488,32 @@ impl WindowRenderer {
             return Err(error);
         }
         Ok(key)
+    }
+
+    #[cfg(all(feature = "vulkan", feature = "d3d12"))]
+    pub(crate) fn discard_uploads(
+        &mut self,
+        keys: impl IntoIterator<Item = sashiko_renderer_core::graph::ResourceKey>,
+    ) -> PipelineResult<()> {
+        self.ready_for_change()?;
+        Self::release_buffers(self.renderer.drawing.runtime(), keys)
+    }
+
+    #[cfg(all(feature = "vulkan", feature = "d3d12"))]
+    pub(crate) fn release_buffers(
+        rt: &mut Runtime,
+        keys: impl IntoIterator<Item = sashiko_renderer_core::graph::ResourceKey>,
+    ) -> PipelineResult<()> {
+        let mut first = None;
+        for key in keys {
+            if let Err(error) = rt.delete(key) {
+                first.get_or_insert(error);
+            }
+        }
+        if let Some(error) = first {
+            return Err(error.into());
+        }
+        Ok(())
     }
 
     /// Current internal raster resolution, including an exact override.
@@ -542,6 +571,11 @@ impl WindowRenderer {
     ) -> PipelineResult<sashiko_renderer_core::profiling::PassProfiler> {
         use crate::passes::pbr::visibility;
         let (mut passes, mut names) = (128, 4096);
+        if self.renderer.programs.water.is_some() {
+            let extra = crate::passes::water::PROFILE_PASSES;
+            passes += extra;
+            names += extra * 32;
+        }
         if self.renderer.config.technique == crate::techniques::Technique::VisibilityBuffer {
             // Preparation caps the address space at 22 bits. Include the
             // procedural cover group and the fixed coverage/list/resolve passes.

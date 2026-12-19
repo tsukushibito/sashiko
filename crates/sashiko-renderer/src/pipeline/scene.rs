@@ -202,6 +202,8 @@ impl<'a> ReflectionProbeInput<'a> {
 /// Borrow the same object list for any number of cameras.
 #[derive(Clone, Copy)]
 pub struct SceneInput<'a> {
+    pub(crate) surface: Option<crate::passes::water::WaterSurface<'a>>,
+    pub(crate) water: Option<crate::passes::water::WaterFrame<'a>>,
     pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
@@ -229,9 +231,16 @@ pub struct SceneInput<'a> {
     pub reflection_probes: Option<ReflectionProbeInput<'a>>,
 }
 impl<'a> SceneInput<'a> {
+    pub fn with_water(mut self, surface: crate::passes::water::WaterSurface<'a>) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+
     pub fn new(meshes: &'a Meshes, materials: &'a Materials, objects: &'a [RenderObject]) -> Self {
         Self {
             ddgi: None,
+            surface: None,
+            water: None,
             fog: None,
             world: None,
             post: None,

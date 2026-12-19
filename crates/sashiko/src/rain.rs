@@ -91,8 +91,60 @@ impl Patch {
     }
 }
 
+/// Input only resolved, grounded horizontal motion. Camera changes and
+/// teleports do not participate in stride integration.
+#[derive(Default)]
+pub struct Footsteps {
+    distance: f32,
+    right: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Footfall {
+    pub position: Vec2,
+    pub speed_m_s: f32,
+}
+impl Footsteps {
+    /// Fixed 60 Hz motion. Reject discontinuities (cuts, spawns, and warps).
+    pub fn walk(&mut self, from: Vec2, to: Vec2) -> Option<Footfall> {
+        let d = to - from;
+        let length = d.length();
+        if !length.is_finite() || length > 0.30 {
+            *self = Self::default();
+            return None;
+        }
+        if length < 0.0001 {
+            return None;
+        }
+        let speed = length * 60.;
+        let stride = 0.48 + 0.22 * (speed * 0.28).min(1.);
+        self.distance += length;
+        if self.distance < stride {
+            return None;
+        }
+        self.distance -= stride;
+        self.right = !self.right;
+        let dir = d * (1. / length);
+        let offset = Vec2::new(-dir.y(), dir.x()) * if self.right { 0.105 } else { -0.105 };
+        Some(Footfall {
+            position: to + offset + dir * (0.13 - self.distance),
+            speed_m_s: speed,
+        })
+    }
+}
+impl Footfall {
+    /// Thin films do not displace a visible volume of water.
+    pub fn energy(self, depth_m: f32) -> f32 {
+        let depth = ((depth_m - 0.0008) / 0.055).clamp(0., 1.).sqrt();
+        depth * (0.18 + 0.82 * (self.speed_m_s / 3.4).min(1.))
+    }
+}
+
 struct Ring {
     hit: Vec2,
+    foot: bool,
+    current: Vec2,
+    strength: f32,
+    lifetime: u32,
     age: u32,
 }
 
@@ -235,17 +287,56 @@ impl RippleField {
     }
     pub fn tick(&mut self) {
         self.rings.retain_mut(|r| {
+            r.hit += r.current * (1. / 60.);
             r.age += 1;
-            r.age < 36
+            r.age < r.lifetime
         });
     }
+    /// Re-centre the raster patch. Existing disturbances remain in world
+    /// space and may move with their own local current.
+    pub fn follow(&mut self, center: Vec2) -> Result<(), GraphError> {
+        if !center.length().is_finite() {
+            return Err(GraphError::invalid_input("invalid ripple centre"));
+        }
+        self.patch.center = center;
+        Ok(())
+    }
+    pub fn center(&self) -> Vec2 {
+        self.patch.center
+    }
     pub fn impact(&mut self, hit: Vec2) -> bool {
-        if self.rings.len() == self.limit
+        self.disturb(hit, Vec2::ZERO, 1., false)
+    }
+    /// Pass the same world-space impacts to the optical water pass
+    /// without rasterizing normals on the CPU.
+    pub fn waves(
+        &self,
+    ) -> impl ExactSizeIterator<Item = sashiko_renderer::passes::water::WaterImpact> + '_ {
+        self.rings
+            .iter()
+            .map(|ring| sashiko_renderer::passes::water::WaterImpact {
+                center: ring.hit.to_array(),
+                age: ring.age as f32 / ring.lifetime as f32,
+                strength: ring.strength,
+                foot: ring.foot,
+            })
+    }
+    pub fn disturb(&mut self, hit: Vec2, current: Vec2, strength: f32, foot: bool) -> bool {
+        if !current.length().is_finite()
+            || !(strength > 0. && strength <= 4.)
+            || self.rings.len() == self.limit
             || !self.patch.uv(hit).iter().all(|u| (0.0..=1.).contains(u))
         {
             return false;
         }
-        self.rings.push(Ring { hit, age: 0 });
+        self.rings.push(Ring {
+            hit,
+            foot,
+            age: 0,
+            current,
+            strength,
+            lifetime: if foot { 76 } else { 36 },
+        });
         true
     }
     pub fn write(&self, pixels: &mut [[u8; 4]]) -> Result<(), GraphError> {
@@ -260,8 +351,12 @@ impl RippleField {
             let cy = v * h as f32 - 0.5;
             let dx = self.patch.size.x() / w as f32;
             let dy = self.patch.size.y() / h as f32;
-            let t = ring.age as f32 / 36.;
-            let radius = 0.025 + 0.31 * t;
+            let t = ring.age as f32 / ring.lifetime as f32;
+            let radius = if ring.lifetime > 36 {
+                0.07 + 0.79 * t
+            } else {
+                0.025 + 0.31 * t
+            };
             let reach = radius + 0.08;
             let range = |center: f32, step: f32, n: usize| {
                 (center - reach / step).ceil() as usize
@@ -277,7 +372,8 @@ impl RippleField {
                         continue;
                     }
                     // The derivative of a compact crest changes sign across the ring.
-                    let slope = 78. * (1. - t).powi(2) * k * (1. - k * k).powi(2) / dist.max(0.001);
+                    let slope = 78. * ring.strength * (1. - t).powi(2) * k * (1. - k * k).powi(2)
+                        / dist.max(0.001);
                     let p = &mut pixels[y * w + x];
                     p[0] = (p[0] as f32 + slope * rx + 0.5) as u8;
                     p[1] = (p[1] as f32 + slope * ry + 0.5) as u8;

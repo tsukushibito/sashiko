@@ -62,7 +62,11 @@ float3 clouds(float3 color, Air air, float3 dir, float limit, float mu, float2 p
     // A fixed diagonal screen gradient survives averaging at 2x upscaling.
     uint2 key = uint2(pixel);
     float rotation = lattice(key.x + key.y * 65537u).x;
-#ifdef FROXEL_COMPOSITE
+#ifdef SKY_REFLECTION
+    // The reflection probe has no temporal accumulation. Move the density
+    // field with the wind, keeping quadrature positions stable between frames.
+    float phase = 0.5;
+#elif defined(FROXEL_COMPOSITE)
     // The fog history does not filter the separately composed clouds.
     float phase = fog_frame.y>0. ? frac(rotation+eye.w) : 0.5;
 #else

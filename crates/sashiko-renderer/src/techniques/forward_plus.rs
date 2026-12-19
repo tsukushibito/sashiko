@@ -87,6 +87,7 @@ impl Prepared {
         let clear_color = frame.view.exposed_clear(clear_color);
         let count = self.common.config().shader_assets.surfaces;
         let world = frame.world;
+        let water = frame.water;
         let post = frame.post;
         #[cfg(feature = "vfx")]
         let decals = frame.decals;
@@ -142,6 +143,7 @@ impl Prepared {
                     ),
                     world,
                     scene.fog,
+                    water,
                     #[cfg(feature = "vfx")]
                     decals,
                 )

@@ -41,6 +41,7 @@ pub(crate) struct FramePrograms {
     pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
     pub(crate) world: Option<crate::world::WorldPrograms>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
+    pub(crate) water: Option<crate::passes::water::WaterPrograms>,
     pub(crate) froxel: Option<crate::passes::froxel::FroxelPrograms>,
     pub(crate) pbr: Option<crate::passes::pbr::PbrShaderAssets>,
     pub(crate) canvas: crate::canvas::FrameCanvas,
@@ -217,6 +218,13 @@ impl<'a> SceneAssets<'a> {
     /// Each distinct raster size requires its own transient image classes.
     pub fn with_render_scale_options(mut self, options: &[RenderScale]) -> Self {
         self.frame_programs.scale_options = options.to_vec();
+        self
+    }
+
+    /// Prepare a late, depth-writing water layer. Its bed is ordinary opaque
+    /// geometry and its lighting comes from this view's froxel sky and VSM.
+    pub fn with_water_programs(mut self, programs: crate::passes::water::WaterPrograms) -> Self {
+        self.frame_programs.water = Some(programs);
         self
     }
 

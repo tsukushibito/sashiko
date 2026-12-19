@@ -3,6 +3,7 @@
 mod check;
 mod edit;
 mod panel;
+mod water;
 
 use super::*;
 use controls::Input;
@@ -160,6 +161,13 @@ pub(super) fn run(
         options,
         Some(editor.review.cook().clone()),
     )?;
+    let restored = editor.resume(&mut stage);
+    editor.report(restored, check.is_some())?;
+    if options.night {
+        editor.hour = HOURS.len() - 1;
+        editor.rain = 0;
+        editor.refresh = true;
+    }
     stage.env = editor.climate()?;
     let incoming = editor.inbox();
     editor.report(incoming, check.is_some())?;

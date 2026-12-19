@@ -289,3 +289,67 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     assert_eq!(rain.layer().world.stats(), Default::default());
     assert_eq!(HeapSnapshot::now().since(before), HeapSnapshot::default());
 }
+
+#[test]
+fn footfalls_follow_stride_and_world_impulses_ignore_camera_cuts() {
+    use sashiko::rain::Footsteps;
+    use sashiko_renderer::passes::water::WaterImpulses;
+    let mut steps = Footsteps::default();
+    let mut field = RippleField::new(PATCH, [128; 2], 4).unwrap();
+    let mut upload = WaterImpulses::default();
+    let mut drops = Rain::with_particle_scale(PATCH, 4., 5663, 0.18).unwrap();
+    let weather = forecast(0.);
+    let before = HeapSnapshot::now();
+    let mut p = Vec2::new(-1., 0.);
+    assert!(steps.walk(p, p).is_none());
+    assert!(steps.walk(p, Vec2::new(100., 200.)).is_none());
+    let mut count = 0;
+    for _ in 0..50 {
+        let to = p + Vec2::new(0.03, 0.);
+        if let Some(step) = steps.walk(p, to) {
+            assert_eq!(step.position.y().is_sign_positive(), count % 2 == 0);
+            assert!((step.speed_m_s - 1.8).abs() < 1e-4);
+            assert_eq!(step.energy(0.0002), 0.);
+            assert!(step.energy(0.002) < step.energy(0.02));
+            assert!(field.disturb(step.position, Vec2::ZERO, 1., true));
+            assert!(
+                drops
+                    .foot_spray(
+                        Vec3::new(step.position.x(), 0., step.position.y()),
+                        step.energy(0.1)
+                    )
+                    .unwrap()
+                    > 0
+            );
+            count += 1;
+        }
+        p = to;
+    }
+    assert_eq!(count, 2);
+    assert!(field.disturb(Vec2::ZERO, Vec2::new(1., -0.5), 0.8, false));
+    field.follow(Vec2::new(16., 16.)).unwrap();
+    let hit = field.waves().next().unwrap();
+    for _ in 0..12 {
+        field.tick();
+        drops
+            .tick(&weather, 0.5, |_, _| None, |_| panic!("dry sky"))
+            .unwrap();
+        upload.update(field.waves()).unwrap();
+    }
+    field.follow(Vec2::ZERO).unwrap();
+    assert_eq!(field.waves().next().unwrap().center, hit.center);
+    let advected = field.waves().last().unwrap();
+    assert!((advected.center[0] - 0.2).abs() < 1e-6 && (advected.center[1] + 0.1).abs() < 1e-6);
+    assert!(!advected.foot && hit.foot);
+    for _ in 12..36 {
+        field.tick();
+    }
+    assert_eq!(field.active_rings(), 2);
+    for _ in 36..76 {
+        field.tick();
+    }
+    upload.update(field.waves()).unwrap();
+    assert_eq!(field.active_rings(), 0);
+    assert_eq!(drops.stats().rejected, 0);
+    assert_eq!(HeapSnapshot::now().since(before), HeapSnapshot::default());
+}

@@ -6,7 +6,7 @@ use std::io::Write;
 
 impl Stage {
     pub(super) fn observation(&self, _n: u32) -> (Vec<Part>, serde_json::Value) {
-        let parts = self
+        let mut parts: Vec<Part> = self
             .objects
             .iter()
             .map(|o| {
@@ -17,8 +17,6 @@ impl Stage {
                     ["cedar-trunks", "cedar-crowns"][i + 2 - geometry::OBJECTS].to_string()
                 } else if i >= geometry::OBJECTS - 4 {
                     ["distant-rock", "distant-shrub"][i + 4 - geometry::OBJECTS].to_string()
-                } else if i >= geometry::TILES.len() + 4 {
-                    format!("pool-{}", i - geometry::TILES.len() - 4)
                 } else {
                     geometry::NAMES[i - geometry::TILES.len() + 1].to_owned()
                 };
@@ -34,6 +32,20 @@ impl Stage {
                 }
             })
             .collect();
+        if !self.terrain_only {
+            for (name, token) in ["river", "pools"].into_iter().zip(geometry::WATER_TOKENS) {
+                parts.push(Part {
+                    token,
+                    object: name.into(),
+                    source: "ravine".into(),
+                    part: name.into(),
+                    lod: None,
+                    coverage: 255,
+                    casts_shadow: false,
+                    morph: None,
+                });
+            }
+        }
         let rain = &self.weather;
         let water = &rain.water;
         let stats = rain.drops.stats();
@@ -49,6 +61,8 @@ impl Stage {
             "rain": self.snapshot.background.rain_mm_h,"wind":self.snapshot.background.wind.to_array(),
             "water":water.stored_m3(),"pool":water.pool_m3(),"infiltration":water.balance().infiltration_m3,
             "residual":water.stored_m3()-water.balance().retained_m3(),"runoff":water.balance().runoff_m3,
+            "rain_impacts":rain.rain_impacts,"foot_impacts":rain.foot_impacts,"foot_sprays":rain.foot_sprays,
+            "basins":water.ponds().len(),"turbidity":water.turbidity(),
             "film":trail.film,"trail_mm":trail.pool_mm,"rings":rain.rings.active_rings(),
             "drops":stats.falling,"splash":stats.splashing,"rejected":stats.rejected,
             "sound":rain.sound.levels,"rms":rain.sound.rms,"faults":rain.sound.faults(),"device":rain.sound.live(),
@@ -95,7 +109,11 @@ pub(super) fn qa(
 // Both versions receive the same exposure even as the cloud front passes.
 pub(super) fn survey_ev(sky: &SkyFrame) -> f32 {
     let lux = sky.sky_lux + sky.direct_lux * sky.light_direction.y().abs();
-    (std::f32::consts::PI * 1.65 / lux.max(0.1)).log2()
+    // Never brighten a night survey beyond the studio's adaptation limit.
+    // Moonless and moonlit views must expose the difference in actual light.
+    (std::f32::consts::PI * 1.65 / lux.max(0.0001))
+        .log2()
+        .min(MAX_EXPOSURE_EV)
 }
 
 pub(super) fn shots(
@@ -124,9 +142,12 @@ pub(super) fn shots(
             file,
             "{}",
             json!({
+                "water_view":format!("{:?}",stage.water_view),
                 "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
                 "prop_groups":stage.gi_groups.len(), "warmup":48,
+                "auto_exposure":options.auto_exposure,
+                "compensation_ev":stage.post.camera(stage.lens.eye.to_array()).settings().compensation_ev,
                 "ssr":stage.post.camera(stage.lens.eye.to_array()).settings().ssr > 0.,
                 "shadows":format!("{:?}", options.shadows.unwrap_or(Shadows::Vsm)),
             })
@@ -138,25 +159,12 @@ pub(super) fn shots(
     let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
     for n in 1..=frames {
         stage.update(&mut renderer, n, false)?;
-        if let Some(file) = &mut log {
-            if n == 1 {
-                // Prime shadows, TAA and probes without consuming weather ticks.
-                for _ in 0..48 {
-                    present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
-                    stage.tick += 1;
-                }
+        if log.is_some() && n == 1 {
+            // Prime shadows, TAA and probes without consuming weather ticks.
+            for _ in 0..48 {
+                present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
+                stage.tick += 1;
             }
-            writeln!(
-                file,
-                "{}",
-                json!({
-                    "n":n, "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
-                    "pitch":stage.lens.pitch, "ev":survey_ev(&stage.sky),
-                    "clock":stage.snapshot.time.weather,"sun":stage.snapshot.time.solar,
-                    "rain":stage.snapshot.background.rain_mm_h,
-                    "pool":stage.weather.water.pool_m3(),
-                })
-            )?;
         }
         for frame in stage.weather.sound.block.iter() {
             for channel in frame {
@@ -177,6 +185,36 @@ pub(super) fn shots(
         // including those without PNG output. Timing runs never take this path.
         if !renderer.wait_idle(WAIT)? {
             return Err("display capture did not retire".into());
+        }
+        if let Some(file) = &mut log {
+            let ev = if options.auto_exposure {
+                renderer
+                    .adapted_ev()
+                    .ok_or("missing exposure measurement")?
+            } else {
+                survey_ev(&stage.sky)
+            };
+            writeln!(
+                file,
+                "{}",
+                json!({
+                    "n":n, "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
+                    "pitch":stage.lens.pitch, "ev":ev,
+                    "clock":stage.snapshot.time.weather,"sun":stage.snapshot.time.solar,
+                    "sky_lux":stage.sky.sky_lux,"direct_lux":stage.sky.direct_lux,
+                    "light_dir":stage.sky.light_direction.to_array(),
+                    "moon":stage.sky.moons[0].direction.to_array(),
+                    "lit":stage.sky.moons[0].illuminated,
+                    "rain":stage.snapshot.background.rain_mm_h,
+                    "pool":stage.weather.water.pool_m3(),
+                    "trail_depth":stage.ground.contact([-4.8125,3.5625],stage.weather.water.ponds()).unwrap().1,
+                    "residual":stage.weather.water.stored_m3()-stage.weather.water.balance().retained_m3(),
+                    "turbidity":stage.weather.water.turbidity(),
+                    "foot_impacts":stage.weather.foot_impacts,"foot_sprays":stage.weather.foot_sprays,
+                    "rain_impacts":stage.weather.rain_impacts,"feet":stage.feet.to_array(),
+                    "rings":stage.weather.rings.active_rings(),
+                })
+            )?;
         }
     }
     audio.flush()?;

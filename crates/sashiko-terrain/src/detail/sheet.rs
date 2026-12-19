@@ -18,10 +18,17 @@ impl WaterSheet {
     /// Return only exposed water. Pass zero for a river and the simulated
     /// level for a basin. A dry lip and the ground beneath it cannot ripple.
     pub fn visible_height(&self, hit: DetailHit, level: f32) -> Option<f32> {
+        self.height(hit, level)
+            .filter(|&y| y > hit.ground.elevation)
+    }
+
+    /// Free surface continued under the adjoining bank, for calculating
+    /// vertical capillary reach. Never use a buried value as a contact.
+    pub fn height(&self, hit: DetailHit, level: f32) -> Option<f32> {
         let i = self.faces.binary_search_by_key(&hit.key, |f| f.0).ok()?;
         let [a, b, c] = self.faces[i].1.map(Vec3::y);
         let y = level + a + (b - a) * hit.bc[0] + (c - a) * hit.bc[1];
-        (y > hit.ground.elevation).then_some(y)
+        Some(y)
     }
 }
 
@@ -40,6 +47,12 @@ impl TerrainDetail {
     /// Intersect it with the refined bed, keeping identical XZ faces for
     /// rendering, rain and water-depth checks.
     pub fn river(&self) -> WaterSheet {
+        self.river_sheet(|_, _, _| {})
+    }
+    pub(super) fn river_sheet(
+        &self,
+        mut visit: impl FnMut([usize; 2], [Vec3; 3], [Vec3; 3]),
+    ) -> WaterSheet {
         let g = self.base.grid();
         let [w, h] = g.dimensions();
         let mut sheet = WaterSheet::default();
@@ -84,6 +97,7 @@ impl TerrainDetail {
                         Vec3::new(p.x(), surface, p.z())
                     });
                     if (0..3).any(|k| points[k].y() > face[k].y()) {
+                        visit([i, j], face, points);
                         sheet.faces.push((key, points));
                     }
                 });

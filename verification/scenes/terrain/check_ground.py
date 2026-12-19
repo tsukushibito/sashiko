@@ -10,33 +10,54 @@ from check import difference, require
 
 
 FRAMES = (1, 17, 32, 48, 65, 96, 120, 168, 210, 241)
-PARTS = [f"tile-{i:02}" for i in range(6)] + ["river", "pool-0", "pool-1"]
-KEYS = ("n", "eye", "yaw", "pitch", "clock", "sun", "ev", "rain", "pool")
+TERRAIN = [f"tile-{i:02}" for i in range(6)] + ["river"]
+PARTS = TERRAIN + ["pools"]
+CONTROL_PARTS = TERRAIN + ["pool-0", "pool-1"]
+KEYS = ("n", "eye", "yaw", "pitch", "clock", "sun", "ev", "rain")
 
 
-def survey(root):
+def survey(root, *, control=False, channel="Shaded", ssr=True):
     header, *rows = map(json.loads, (root / "survey.ndjson").read_text(encoding="utf8").splitlines())
-    require(header["extent"] == [1920, 1080] and header["warmup"] == 48 and header["ssr"],
+    require(header["extent"] == [1920, 1080] and header["warmup"] == 48 and header["ssr"] is ssr,
             f"{root}: unexpected survey settings")
-    require(header["objects"] == PARTS and header["prop_groups"] == 0,
+    objects = header["objects"]
+    valid = objects == PARTS or control and objects == CONTROL_PARTS
+    require(valid and header["prop_groups"] == 0,
             f"{root}: missing water or residual props")
-    require(len(rows) == 241 and all(r["n"] == i for i, r in enumerate(rows, 1)),
+    if not control:
+        require(header["water_view"] == channel, f"{root}: unexpected water diagnostics")
+        require(all(abs(r["residual"]) < 1e-6 and 0 <= r["turbidity"] <= 1
+                    and r["trail_depth"] >= 0 for r in rows), f"{root}: water state")
+    require(len(rows) in (1, 241) and all(r["n"] == i for i, r in enumerate(rows, 1)),
             f"{root}: incomplete trajectory")
-    require((root / "audio.f32").stat().st_size == 241 * 800 * 2 * 4, f"{root}: audio duration")
+    require((root / "audio.f32").stat().st_size == len(rows) * 800 * 2 * 4, f"{root}: audio duration")
     if max(r["rain"] for r in rows) > 0:
+        require(len(rows) == 241, f"{root}: short storm")
         require([rows[n-1]["rain"] for n in (1, 120, 168, 241)] == [0, 90, 0, 0],
                 f"{root}: storm timing")
         require(rows[0]["pool"] == 0 and 0 < rows[-1]["pool"] < rows[167]["pool"],
                 f"{root}: missing fill or recession")
     else:
         require(all(r["pool"] == 0 for r in rows), f"{root}: unexpected standing water")
+    if not control:
+        count = rows[-1]["foot_impacts"]
+        if header["camera"] in ("Ford", "Wade") and len(rows) == 241:
+            require(count > 0 and rows[-1]["foot_sprays"] >= count,
+                    f"{root}: no wet footfalls")
+            require(all(0 <= b["foot_impacts"] - a["foot_impacts"] <= 1
+                        for a, b in zip(rows, rows[1:])), f"{root}: repeated footfall")
+        else:
+            require(count == rows[-1]["foot_sprays"] == 0, f"{root}: phantom footsteps")
+        if max(r["rain"] for r in rows) == 0:
+            require(rows[-1]["rain_impacts"] == 0, f"{root}: dry raindrop")
     frames = sorted(int(f.stem) for f in root.glob("*.png"))
-    require(frames in (list(FRAMES), list(range(1, 242))), f"{root}: missing PNGs")
+    expected = ([1],) if len(rows) == 1 else (list(FRAMES), list(range(1, 242)))
+    require(frames in expected, f"{root}: missing PNGs")
     for n in frames:
         with Image.open(root / f"{n:03}.png") as im:
             require(im.size == (1920, 1080) and im.mode == "RGB", f"{root}: frame {n}")
             im.verify()
-    return header, [{key: r[key] for key in KEYS} for r in rows]
+    return header, rows
 
 
 def compare(root, before):
@@ -44,23 +65,29 @@ def compare(root, before):
     require(data.get("shadows") == "Vsm", f"{root}: use VSM for the ground survey")
     stats = {}
     if before:
-        ref, prior = survey(before)
-        for key in ("camera", "extent", "scene", "warmup", "ssr"):
+        ref, prior = survey(before, control=True)
+        require(len(prior) == len(rows), f"{root}: changed duration")
+        for key in ("camera", "extent", "scene", "warmup", "ssr", "shadows"):
             require(data[key] == ref[key], f"{root}: changed {key}")
         for a, b in zip(rows, prior):
-            require(a == b, f"{root}: comparison changed camera, EV or weather at {a['n']}")
+            require(all(a[k] == b[k] for k in KEYS), f"{root}: comparison changed camera, EV or weather at {a['n']}")
         require((root / "audio.f32").read_bytes() == (before / "audio.f32").read_bytes(),
                 f"{root}: audio timeline mismatch")
-    for n in (1, 120, 168, 241):
+    for n in ([1] if len(rows) == 1 else [1, 120, 168, 241]):
         with Image.open(root / f"{n:03}.png") as im:
             frame = np.asarray(im, dtype=np.float32)
         require(frame.std() > 2, f"{root}: empty frame {n}")
         if before:
             with Image.open(before / f"{n:03}.png") as im:
                 delta = difference(frame, np.asarray(im, dtype=np.float32))
-            require(delta > 1, f"{root}: identical ground at frame {n}")
-            stats[n] = round(delta, 2)
-    print(root.name, data["scene"], data["camera"], "241 frames OK", stats)
+            # A dry road without visible water can match almost exactly.
+            # Record both storage models without requiring the old volumes.
+            stats[n] = dict(rgb_mae=round(float(delta), 3),
+                            before_m3=round(prior[n-1]["pool"], 6),
+                            after_m3=round(rows[n-1]["pool"], 6))
+    if stats and len(rows) == 241:
+        require(max(s["rgb_mae"] for s in stats.values()) > 1, f"{root}: identical survey")
+    print(root.name, data["scene"], data["camera"], len(rows), "frames OK", stats)
 
 
 def check_shadows(folder):

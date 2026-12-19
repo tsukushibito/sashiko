@@ -27,6 +27,7 @@ native = [
     "dep:clipboard-win",
     "dep:winit",
     "dep:png",
+    "dep:serde",
 ]
 memory-profiling = ["sashiko/memory-profiling"]
 development-validation = ["sashiko/development-validation"]
@@ -37,6 +38,7 @@ sashiko-world-cook = { path = "../../../tools/crates/sashiko-world-cook", versio
 sashiko-world-review-core = { path = "../../../tools/crates/sashiko-world-review-core", version = "0.1.0" }
 sashiko-world-review-tools = { path = "../../../tools/sashiko-world-review", version = "0.1.0" }
 clap = {version="4",default-features=false,features=["std","derive","help","usage","error-context"]}
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [target.'cfg(windows)'.dependencies]

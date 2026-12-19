@@ -8,7 +8,8 @@ mod hydrology;
 mod lod;
 mod snapshot;
 pub use detail::{
-    DetailHit, DetailLevel, DetailSite, DetailTile, GroundRelief, TerrainDetail, WaterSheet,
+    Depression, DetailHit, DetailLevel, DetailSite, DetailTile, GroundRelief, PoolFace,
+    PoolNetwork, PoolOutlet, PoolSample, PoolShare, TerrainDetail, WaterSheet,
 };
 pub use elevation::TerrainEdits;
 pub use grid::{GridSpec, TerrainGrid, TileId};

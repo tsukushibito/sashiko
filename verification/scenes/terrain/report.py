@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 PRESETS = {
+    "terrain-water": ["--scene", "terrain-water"],
     "terrain-ground": ["--scene", "terrain-rain", "--terrain-only"],
     "terrain-ground-gi": ["--scene", "terrain-rain-gi", "--terrain-only"],
     "terrain-close": ["--scene", "terrain-rain", "--bare-ground", "--camera", "7"],
@@ -41,6 +42,10 @@ def ground_times(passes):
         if key not in labels:
             raise ValueError(f"missing pass {key}")
         result[key] = sum(ns for name, ns in passes if key == name)
+    # Sum by frame before taking a percentile. This local sum excludes
+    # indirect effects on the other passes, so keep the matched full-frame
+    # comparison as a separate measurement.
+    result["water_layer"] = sum(ns for name, ns in passes if name.startswith("water "))
     return result
 
 

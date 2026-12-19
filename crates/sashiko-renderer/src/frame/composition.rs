@@ -212,6 +212,23 @@ impl<'a> Frame<'a> {
         let gain = camera.camera.pre_exposure;
         let mut input = input;
         input.post = post;
+        if let Some(surface) = input.surface {
+            let programs = self
+                .programs
+                .water
+                .as_ref()
+                .ok_or_else(|| GraphError::invalid_input("water programs not prepared"))?;
+            let sky = input
+                .fog
+                .ok_or_else(|| GraphError::invalid_input("water requires atmospheric lighting"))?;
+            input.water = Some(programs.record(
+                self.recording.graph(),
+                input.meshes,
+                surface,
+                camera,
+                sky,
+            )?);
+        }
         if let (Some(w), Some(p)) = (self.world.as_deref_mut(), self.programs.world.as_ref()) {
             input.world = w.prepare_draw(
                 self.recording.graph(),
@@ -269,6 +286,7 @@ impl<'a> Frame<'a> {
                                 geometry: scene,
                                 pipeline,
                                 world: input.world,
+                                water: input.water.zip(input.surface),
                             }),
                         ),
                     )

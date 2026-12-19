@@ -1,22 +1,20 @@
 //! One prepared bed for walking, placement, rendering and rain contacts.
-use super::{Result, reflecting_pools};
+use super::Result;
 use sashiko::{
-    environment::water::TerrainWater,
+    environment::water::Pond,
     math::{Pose3, Vec3},
     physics::{Bodies, CapsuleMotor, PhysicsWorld, PreparedStaticMesh},
-    terrain::{TerrainChangeSet, TerrainDetail, TerrainQuery, WaterSheet},
+    terrain::{PoolNetwork, TerrainChangeSet, TerrainDetail, TerrainQuery},
 };
 use sashiko_world_cook::terrain::TerrainCook;
+use std::sync::Arc;
 
 /// Limit both the active bed and one incoming generation at an edit boundary.
 pub const FACE_BUDGET: usize = 1_600_000;
-pub const POOLS: usize = 2;
 
 pub struct Ground {
     pub detail: TerrainDetail,
-    pub river: WaterSheet,
-    pub sheets: [WaterSheet; POOLS],
-    pools: [Option<usize>; POOLS],
+    pub pools: Arc<PoolNetwork>,
     parts: Vec<PreparedStaticMesh>,
     world: PhysicsWorld,
     motor: CapsuleMotor,
@@ -53,19 +51,10 @@ impl Ground {
         }
         world.synchronize();
         let motor = CapsuleMotor::new(0.26, 1.74, 0.28, 0.91, 0.23)?;
-        let pools = reflecting_pools(cook);
-        let map = cook.hydrology().ok_or("missing pool lattice")?;
-        let mut sheets = std::array::from_fn(|_| WaterSheet::default());
-        for (sheet, cell) in sheets.iter_mut().zip(pools) {
-            if let Some(i) = cell {
-                *sheet = detail.basin(map, i)?;
-            }
-        }
+        let pools = Arc::new(detail.drainage(cook.hydrology().ok_or("missing drainage")?.clone())?);
         Ok(Self {
-            river: detail.river(),
             detail,
             pools,
-            sheets,
             parts,
             world,
             motor,
@@ -81,7 +70,8 @@ impl Ground {
         let hit = self.detail.hit(p)?;
         q.elevation = hit.ground.elevation;
         q.river_depth = self
-            .river
+            .pools
+            .river()
             .visible_height(hit, 0.)
             .map_or(0., |y| y - q.elevation);
         Some(q)
@@ -98,35 +88,29 @@ impl Ground {
             .resolve(&self.world, feet, step - Vec3::Y * 0.055, Bodies::Fixed)
             .translation
     }
-    pub fn levels(&self, water: &TerrainWater) -> [Option<f32>; POOLS] {
-        self.pools.map(|index| {
-            index.and_then(|j| {
-                let depth = water.levels()[j].pool_mm;
-                (depth > 0.6).then(|| water.map().cells()[j].elevation + depth * 0.001)
-            })
-        })
-    }
-    /// Exposed surface in metres, and whether a reflecting pool owns it.
-    pub fn contact(&self, p: [f32; 2], levels: [Option<f32>; POOLS]) -> Option<(f32, bool)> {
+    /// Topmost exposed contact and vertical depth above the identical bed.
+    /// The channel keeps its authored free surface through every storm.
+    pub fn contact(&self, p: [f32; 2], ponds: &[Pond]) -> Option<(f32, f32)> {
         let hit = self.detail.hit(p)?;
-        let mut height = self
-            .river
+        let bed = hit.ground.elevation;
+        let y = self
+            .pools
+            .river()
             .visible_height(hit, 0.)
-            .unwrap_or(hit.ground.elevation);
-        let mut pool = false;
-        for (sheet, level) in self.sheets.iter().zip(levels) {
-            if let Some(y) = level.and_then(|l| sheet.visible_height(hit, l))
-                && y > height
-            {
-                height = y;
-                pool = true;
-            }
-        }
-        Some((height, pool))
+            .or_else(|| {
+                let pond = ponds.get(self.pools.at(hit)? as usize)?;
+                (pond.level_m > bed).then_some(pond.level_m)
+            })
+            .unwrap_or(bed);
+        Some((y, y - bed))
     }
     /// Intersect the falling segment with the exposed bed or water. A
     /// slanting drop may cross multiple faces and a receding shoreline.
-    pub fn impact(&self, mut a: Vec3, mut b: Vec3, levels: [Option<f32>; POOLS]) -> Option<Vec3> {
+    pub fn impact(&self, mut a: Vec3, mut b: Vec3, levels: &[Pond]) -> Option<Vec3> {
+        let cell = self.pools.map().index([b.x(), b.z()])?;
+        if b.y() > self.pools.ceiling()[cell] + 0.0001 {
+            return None;
+        }
         let distance = |p: Vec3| self.contact([p.x(), p.z()], levels).map(|(y, _)| p.y() - y);
         let mut end = distance(b)?;
         if end > 0. {

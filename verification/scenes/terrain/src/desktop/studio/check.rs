@@ -128,6 +128,7 @@ impl<'a> Workflow<'a> {
             65 => Some(Action::Camera(2)),
             66 => Some(Action::Rain(2)),
             88 => Some(Action::Pause),
+            89 => Some(Action::Publish),
             90 => Some(Action::Light(Light::Dynamic)),
             107 => Some(Action::Light(Light::Fixed)),
             113 => Some(Action::Light(Light::Dynamic)),
@@ -203,6 +204,7 @@ impl<'a> Workflow<'a> {
             return Ok(());
         }
         let base = e.review.data().base;
+        let water = s.weather.water.checkpoint().clone();
         let undo = e.review.data().undo.clone();
         let redo = e.review.data().redo.clone();
         let (result, expected) = if n == 116 {
@@ -223,7 +225,8 @@ impl<'a> Workflow<'a> {
         }
         e.review.reload()?;
         let data = e.review.data();
-        if data.base != base
+        if s.weather.water.checkpoint() != &water
+            || data.base != base
             || data.undo != undo
             || data.redo != redo
             || s.cook.document() != e.review.cook().document()
@@ -266,6 +269,10 @@ impl<'a> Workflow<'a> {
             }
             63 => Some(base) == self.adopted && e.review.folder().join("world").is_dir(),
             88 => e.paused && s.weather.water.stored_m3() > 0.,
+            89 => super::water::verify(e, s)?,
+            116 | 165 => {
+                (s.weather.water.stored_m3() - s.weather.water.balance().retained_m3()).abs() < 1e-6
+            }
             90 | 113 | 118 => s.light == Light::Dynamic && s.probes.is_some(),
             107 => s.light == Light::Fixed,
             115 => Some(base) == self.edited && s.probes.is_some(),
