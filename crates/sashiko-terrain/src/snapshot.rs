@@ -285,14 +285,26 @@ impl TerrainChangeSet {
         for (i, id) in g.tiles().enumerate() {
             let mut heights = old.grid != g;
             let mut water = heights;
+            let mut halo = [false; 4];
             if !heights {
                 let a = &old.tiles[i];
                 let b = &new.tiles[i];
                 if Arc::ptr_eq(a, b) || a == b {
                     continue;
                 }
-                for (p, q) in a.0.iter().zip(b.0.iter()) {
-                    heights |= p.elevation != q.elevation;
+                let stride = g.cells() + 1;
+                for (k, (p, q)) in a.0.iter().zip(b.0.iter()).enumerate() {
+                    if p.elevation != q.elevation {
+                        heights = true;
+                        // Central derivatives at a shared vertex read one
+                        // sample into its neighbour. Any change on the edge
+                        // itself is already owned by both tiles.
+                        let (x, z) = (k % stride, k / stride);
+                        halo[0] |= x == 1;
+                        halo[1] |= x + 2 == stride;
+                        halo[2] |= z == 1;
+                        halo[3] |= z + 2 == stride;
+                    }
                     water |= p.river_depth != q.river_depth
                         || p.flow != q.flow
                         || p.permeability != q.permeability
@@ -307,13 +319,13 @@ impl TerrainChangeSet {
             if heights {
                 changes.collision.push(id);
                 let [x, z] = id;
-                for near in [
+                for (dirty, near) in halo.into_iter().zip([
                     [x.wrapping_sub(1), z],
                     [x + 1, z],
                     [x, z.wrapping_sub(1)],
                     [x, z + 1],
-                ] {
-                    if let Some(k) = g.tile_index(near) {
+                ]) {
+                    if dirty && let Some(k) = g.tile_index(near) {
                         shade[k] = true;
                     }
                 }

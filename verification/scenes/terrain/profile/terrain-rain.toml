@@ -1,0 +1,2 @@
+label = "降雨と通常照明"
+args = ["--scene", "terrain-rain"]

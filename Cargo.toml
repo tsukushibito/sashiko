@@ -56,6 +56,7 @@ members = [
     "verification/scenes/frame",
     "verification/scenes/physics",
     "verification/scenes/renderer",
+    "verification/scenes/terrain",
     "xtask",
 ]
 resolver = "3"

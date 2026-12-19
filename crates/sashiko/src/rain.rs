@@ -99,9 +99,15 @@ struct Ring {
 /// The coarser two-channel mask drives the wet substrate and pooling.
 /// The normal map is cleared and stamped from an independent real-time clock.
 pub struct Puddles {
+    handle: MaterialHandle,
+    field: RippleField,
+}
+
+/// Fixed-capacity ring normals for an arbitrary wet surface. Impact tests
+/// belong to the caller, which can use local receivers or a terrain basin.
+pub struct RippleField {
     patch: Patch,
     extent: [u32; 2],
-    handle: MaterialHandle,
     rings: Vec<Ring>,
     limit: usize,
 }
@@ -114,20 +120,7 @@ impl Puddles {
         extent: [u32; 2],
         max_rings: usize,
     ) -> Result<Self, GraphError> {
-        if patch
-            .size
-            .to_array()
-            .iter()
-            .any(|s| !(0.01..=10000.).contains(s))
-            || !patch.center.length().is_finite()
-            || extent.iter().any(|n| !(4..=4096).contains(n))
-        {
-            return Err(GraphError::invalid_input("invalid puddle map"));
-        }
-        let mut rings = Vec::new();
-        rings
-            .try_reserve_exact(max_rings)
-            .map_err(|_| GraphError::invalid_input("too many puddle rings"))?;
+        let field = RippleField::new(patch, extent, max_rings)?;
         let mask = |channel| ir::Scalar::Map {
             texture: texture(WATER),
             channel,
@@ -155,13 +148,7 @@ impl Puddles {
                 (WAVES, MaterialTexture::frame_rgba8(extent)?),
             ],
         )?;
-        Ok(Self {
-            patch,
-            extent,
-            handle,
-            rings,
-            limit: max_rings,
-        })
+        Ok(Self { handle, field })
     }
 
     pub fn material(&self) -> MaterialHandle {
@@ -174,39 +161,29 @@ impl Puddles {
     }
 
     pub fn active_rings(&self) -> usize {
-        self.rings.len()
+        self.field.active_rings()
     }
     pub fn clear(&mut self) {
-        self.rings.clear();
+        self.field.clear()
     }
 
     /// One 60 Hz simulation tick. Never call from a view or a retry.
     pub fn tick(&mut self) {
-        self.rings.retain_mut(|r| {
-            r.age += 1;
-            r.age < 36
-        });
+        self.field.tick()
     }
     pub fn impact(&mut self, hit: Vec2, grid: &WaterGrid) -> bool {
-        if self.rings.len() == self.limit
-            || !self.patch.uv(hit).iter().all(|u| (0.0..=1.).contains(u))
-            || !grid.wetness(hit).is_some_and(|w| w.pool_mm > 0.02)
-        {
-            return false;
-        }
-        self.rings.push(Ring { hit, age: 0 });
-        true
+        grid.wetness(hit).is_some_and(|w| w.pool_mm > 0.02) && self.field.impact(hit)
     }
 
     /// Encode one frame. Ring normals only affect the water component of the blend.
     pub fn update(&self, materials: &mut Materials, grid: &WaterGrid) -> Result<(), GraphError> {
-        let [w, h] = self.extent.map(|n| n as usize);
+        let [w, h] = self.field.extent.map(|n| n as usize);
         let mask = materials.frame_pixels_mut(self.handle, WATER)?;
         if mask.len() != (w / 4) * (h / 4) {
             return Err(GraphError::invalid_input("water map changed"));
         }
-        let [cx, cz] = self.patch.center.to_array();
-        let [sx, sz] = self.patch.size.to_array();
+        let [cx, cz] = self.field.patch.center.to_array();
+        let [sx, sz] = self.field.patch.size.to_array();
         for (y, row) in mask.chunks_exact_mut(w / 4).enumerate() {
             let v = (y as f32 + 0.5) / (h / 4) as f32;
             let sample = grid.wetness_row(cz + (0.5 - v) * sz);
@@ -223,6 +200,56 @@ impl Puddles {
             }
         }
         let pixels = materials.frame_pixels_mut(self.handle, WAVES)?;
+        self.field.write(pixels)
+    }
+}
+
+impl RippleField {
+    pub fn new(patch: Patch, extent: [u32; 2], max_rings: usize) -> Result<Self, GraphError> {
+        if patch
+            .size
+            .to_array()
+            .iter()
+            .any(|s| !(0.01..=10000.).contains(s))
+            || !patch.center.length().is_finite()
+            || extent.iter().any(|n| !(4..=4096).contains(n))
+        {
+            return Err(GraphError::invalid_input("invalid puddle map"));
+        }
+        let mut rings = Vec::new();
+        rings
+            .try_reserve_exact(max_rings)
+            .map_err(|_| GraphError::invalid_input("too many puddle rings"))?;
+        Ok(Self {
+            patch,
+            extent,
+            rings,
+            limit: max_rings,
+        })
+    }
+    pub fn active_rings(&self) -> usize {
+        self.rings.len()
+    }
+    pub fn clear(&mut self) {
+        self.rings.clear()
+    }
+    pub fn tick(&mut self) {
+        self.rings.retain_mut(|r| {
+            r.age += 1;
+            r.age < 36
+        });
+    }
+    pub fn impact(&mut self, hit: Vec2) -> bool {
+        if self.rings.len() == self.limit
+            || !self.patch.uv(hit).iter().all(|u| (0.0..=1.).contains(u))
+        {
+            return false;
+        }
+        self.rings.push(Ring { hit, age: 0 });
+        true
+    }
+    pub fn write(&self, pixels: &mut [[u8; 4]]) -> Result<(), GraphError> {
+        let [w, h] = self.extent.map(|n| n as usize);
         if pixels.len() != w * h {
             return Err(GraphError::invalid_input("normal map changed"));
         }

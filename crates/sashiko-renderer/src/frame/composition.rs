@@ -112,6 +112,16 @@ impl<'a> Frame<'a> {
         if let Some(p) = post {
             self.linear = Some(p.display(self.recording.graph(), self.linear.unwrap())?);
         }
+        if let Some(surface) = &self.programs.canvas.surface {
+            // Resolve the camera's display passes before transferring it into
+            // the UI. The final linear target belongs to compose_surface.
+            let [w, h] = self.camera.extent;
+            let graph = self.recording.graph();
+            let source = graph.image_view(self.linear.take().expect("mapped scene"), 0, 0)?;
+            let dst = graph.image(SURFACE_VIEW, ImageDesc::rgba8(w, h))?;
+            surface.scene.write(graph, SURFACE_TRANSFER, source, dst)?;
+            self.surface_view = Some(dst);
+        }
         Ok(())
     }
 
@@ -432,14 +442,7 @@ impl<'a> Frame<'a> {
                 scale / gain,
             )?;
         }
-        if let Some(surface) = &self.programs.canvas.surface {
-            let [w, h] = self.camera.extent;
-            let graph = self.recording.graph();
-            let source = graph.image_view(target, 0, 0)?;
-            let dst = graph.image(SURFACE_VIEW, ImageDesc::rgba8(w, h))?;
-            surface.scene.write(graph, SURFACE_TRANSFER, source, dst)?;
-            self.surface_view = Some(dst);
-        } else if scaled {
+        if scaled && self.programs.canvas.surface.is_none() {
             let image = self.graph().image_view(target, 0, 0)?;
             let [w, h] = self.output_extent;
             self.draw_overlay(&[Layer {

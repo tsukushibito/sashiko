@@ -1,0 +1,683 @@
+//! Stable hit rectangles share the same logical coordinates as painting.
+//! Camera motion only updates the terrain outline, not the text layouts.
+use super::*;
+use sashiko_renderer::core::runtime::ManagedImage;
+use sashiko_ui::{
+    DisplayList, Draw, ImageId, Paint, Rect,
+    text::{TextEngine, TextLayout},
+};
+use sashiko_ui_renderer::{
+    ResolvedImage,
+    atlas::GlyphAtlas,
+    surface::{Surface, SurfaceRenderer},
+};
+
+pub(in super::super) const LIMIT: usize = 2048;
+pub(in super::super) const PAGE: u32 = 1024;
+const DARK: u32 = 0x112221;
+const PANEL: u32 = 0x192d2d;
+const BUTTON: u32 = 0x2c4240;
+const LIGHT: u32 = 0xf0f8f5;
+const MUTED: u32 = 0xadc3c0;
+const GREEN: u32 = 0x99e8c2;
+const GOLD: u32 = 0xffcc86;
+const LEFT: Rect = Rect {
+    min: [18., 90.],
+    max: [276., 708.],
+};
+const RIGHT: Rect = Rect {
+    min: [1102., 90.],
+    max: [1422., 708.],
+};
+
+pub(super) fn rgba(rgb: u32) -> [f32; 4] {
+    let channel = |shift: u32| {
+        let s = ((rgb >> shift) & 255) as f32 / 255.;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [channel(16), channel(8), channel(0), 1.]
+}
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::xywh(x, y, w, h)
+}
+
+pub(in super::super) struct Panel {
+    text: TextEngine,
+    layouts: Vec<TextLayout>,
+    list: DisplayList,
+    draws: Vec<Draw>,
+    base: usize,
+    hit: Vec<(Rect, Action)>,
+    hover: Option<Action>,
+    visible: bool,
+    glyphs: Option<(GlyphAtlas, ManagedImage)>,
+    surface: SurfaceRenderer,
+}
+impl Panel {
+    pub(in super::super) fn new() -> Result<Self> {
+        let font =
+            include_bytes!("../../../../../../crates/sashiko-ui/fonts/NotoSansJP-Regular.otf");
+        let text = TextEngine::new("ja-JP", [font.to_vec()]).map_err(|e| format!("{e:?}"))?;
+        Ok(Self {
+            text,
+            layouts: Vec::new(),
+            list: DisplayList::with_capacity(LIMIT),
+            draws: Vec::with_capacity(LIMIT),
+            hit: Vec::new(),
+            hover: None,
+            visible: false,
+            glyphs: None,
+            base: 0,
+            surface: SurfaceRenderer::new(LIMIT),
+        })
+    }
+    pub(super) fn target(&self, pos: [f32; 2]) -> Option<Action> {
+        self.hit
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, a)| *a)
+    }
+    pub(super) fn center(&self, action: Action) -> Result<[f32; 2]> {
+        self.hit
+            .iter()
+            .find(|(_, a)| *a == action)
+            .map(|(r, _)| r.center())
+            .ok_or_else(|| "missing editor control".into())
+    }
+    pub(super) fn hover(&mut self, pos: [f32; 2]) -> bool {
+        let target = self.target(pos);
+        let changed = target != self.hover;
+        self.hover = target;
+        changed
+    }
+    pub(super) fn canvas(&self, pos: [f32; 2]) -> bool {
+        self.visible && pos[1] > 72. && pos[1] < 746. && !LEFT.contains(pos) && !RIGHT.contains(pos)
+    }
+    fn paint(&mut self, bounds: Rect, paint: Paint) {
+        self.draws.push(Draw {
+            bounds,
+            clip: None,
+            paint,
+        });
+    }
+    fn fill(&mut self, r: Rect, color: u32, radius: f32) {
+        self.paint(
+            r,
+            Paint::Rounded {
+                color: rgba(color),
+                radius,
+                stroke: 0.,
+            },
+        );
+    }
+    fn line(&mut self, from: [f32; 2], to: [f32; 2], width: f32, color: u32) {
+        let r = Rect {
+            min: std::array::from_fn(|i| from[i].min(to[i])),
+            max: std::array::from_fn(|i| from[i].max(to[i])),
+        };
+        self.paint(
+            r.inset(-width),
+            Paint::Line {
+                from,
+                to,
+                width,
+                color: rgba(color),
+            },
+        );
+    }
+    fn label(&mut self, r: Rect, txt: &str, px: f32, color: u32, center: bool) -> Result<()> {
+        let layout = self
+            .text
+            .prepare(txt, "Noto Sans JP", px, px * 1.4, None)
+            .or_else(|_| self.text.prepare("...", "Noto Sans JP", px, px * 1.4, None))
+            .map_err(|e| format!("{e:?}"))?;
+        let [w, h] = layout.size();
+        let x = if center {
+            r.center()[0] - w * 0.5
+        } else {
+            r.min[0]
+        };
+        self.draws.extend(layout.colored(
+            [x.round(), (r.center()[1] - h * 0.5).round()],
+            Some(r),
+            rgba(color),
+        ));
+        self.layouts.push(layout);
+        Ok(())
+    }
+    fn button(&mut self, r: Rect, title: &str, a: Action, on: bool) -> Result<()> {
+        self.hit.push((r, a));
+        let hovered = self.hover == Some(a);
+        let color = match (on, hovered) {
+            (true, true) => 0xc3f9d8,
+            (true, _) => GREEN,
+            (_, true) => 0x47615e,
+            _ => BUTTON,
+        };
+        self.fill(r, color, 6.);
+        self.label(r, title, 14., if on { DARK } else { LIGHT }, true)
+    }
+
+    fn tag(&mut self, x: f32, y: f32, title: &str) -> Result<()> {
+        self.label(rect(x, y, 270., 24.), title, 14., MUTED, false)
+    }
+    fn group<const N: usize>(&mut self, r: Rect, items: [(&str, Action, bool); N]) -> Result<()> {
+        let w = (r.max[0] - r.min[0] + 6.) / N as f32;
+        for (i, (title, a, on)) in items.into_iter().enumerate() {
+            self.button(
+                rect(
+                    r.min[0] + i as f32 * w,
+                    r.min[1],
+                    w - 6.,
+                    r.max[1] - r.min[1],
+                ),
+                title,
+                a,
+                on,
+            )?;
+        }
+        Ok(())
+    }
+    fn wrap(&mut self, r: Rect, value: &str, color: u32, tail: bool) -> Result<()> {
+        let layout = self
+            .text
+            .prepare(value, "Noto Sans JP", 15., 22., Some(r.max[0] - r.min[0]))
+            .map_err(|e| format!("{e:?}"))?;
+        let y = if tail {
+            (r.max[1] - layout.size()[1]).min(r.min[1])
+        } else {
+            r.min[1]
+        };
+        self.draws
+            .extend(layout.colored([r.min[0], y], Some(r), rgba(color)));
+        self.layouts.push(layout);
+        Ok(())
+    }
+    fn layout(&mut self, e: &Editor, sound: &ambience::Sound) -> Result<()> {
+        self.layouts.clear();
+        self.draws.clear();
+        self.hit.clear();
+        self.visible = !e.hidden;
+        self.paint(
+            rect(0., 0., SIZE[0], SIZE[1]),
+            Paint::Image(ImageId::Asset(0)),
+        );
+        if self.visible {
+            self.fill(rect(0., 0., 1440., 70.), DARK, 0.);
+            // A small three-ridge mark, drawn with the same primitives as
+            // the projected brush and stroke.
+            for j in 0..3 {
+                let x = 24. + j as f32 * 8.;
+                self.line([x, 44.], [x + 10., 24.], 2.6, GREEN);
+            }
+            self.line([50., 24.], [61., 44.], 2.6, GREEN);
+            self.label(rect(76., 12., 168., 42.), "Terrain Lab", 22., LIGHT, false)?;
+            self.group(
+                rect(243., 16., 270., 38.),
+                [
+                    ("編集  B", Action::Mode(Mode::Edit), e.mode == Mode::Edit),
+                    ("飛行  F", Action::Mode(Mode::Fly), e.mode == Mode::Fly),
+                    ("歩行  G", Action::Mode(Mode::Walk), e.mode == Mode::Walk),
+                ],
+            )?;
+            self.group(
+                rect(542., 16., 368., 38.),
+                std::array::from_fn::<_, 6, _>(|i| {
+                    (
+                        ["渓流", "上空", "水辺", "浅瀬", "林道", "全景"][i],
+                        Action::Camera(i),
+                        false,
+                    )
+                }),
+            )?;
+            self.group(
+                rect(944., 16., 380., 38.),
+                [
+                    ("元に戻す", Action::History(false), false),
+                    ("やり直す", Action::History(true), false),
+                    ("再読込", Action::Reload, false),
+                    ("保存", Action::Publish, true),
+                ],
+            )?;
+            self.button(rect(1338., 16., 84., 38.), "隠す  Tab", Action::Hide, false)?;
+            self.fill(LEFT, PANEL, 12.);
+            self.fill(RIGHT, PANEL, 12.);
+            self.tools(e)?;
+            self.group(
+                rect(1120., 108., 284., 38.),
+                [
+                    ("環境", Action::Review(false), !e.review_tab),
+                    ("Codex", Action::Review(true), e.review_tab),
+                ],
+            )?;
+            if e.review_tab {
+                self.inbox(e)?;
+            } else {
+                self.climate(e, sound)?;
+            }
+            self.fill(rect(0., 750., 1440., 60.), DARK, 0.);
+            let hint = match e.mode {
+                Mode::Edit if e.review_tab => "左クリック  範囲指定    C  環境に戻る",
+                Mode::Edit => "左ドラッグ  描く    ホイール  半径    C  Codex",
+                Mode::Walk => "WASD  歩く    Shift  走る    B  編集",
+                Mode::Fly => "WASD  移動    Q / E  高さ    Shift  高速",
+            };
+            self.fill(
+                rect(26., 776., 8., 8.),
+                if e.after { GOLD } else { GREEN },
+                4.,
+            );
+            let msg = e.message.chars().take(110).collect::<String>();
+            self.label(rect(48., 762., 810., 34.), &msg, 15., LIGHT, false)?;
+            self.label(rect(880., 762., 528., 34.), hint, 14., MUTED, true)?;
+        }
+        self.text.retain_in_use();
+        self.base = self.draws.len();
+        Ok(())
+    }
+    fn tools(&mut self, e: &Editor) -> Result<()> {
+        let doc = e.review.cook().document();
+        self.label(rect(36., 106., 220., 32.), "地形ブラシ", 18., LIGHT, false)?;
+        if e.review_tab {
+            self.tag(36., 153., "依頼の範囲")?;
+            self.wrap(
+                rect(36., 188., 222., 72.),
+                "地表をクリックして中心を選び、ホイールで半径を調整します。",
+                LIGHT,
+                false,
+            )?;
+            self.label(
+                rect(36., 270., 224., 36.),
+                &format!("X  {:.1} m      Z  {:.1} m", e.focus[0], e.focus[1]),
+                16.,
+                GOLD,
+                false,
+            )?;
+            self.button(
+                rect(36., 316., 222., 36.),
+                "直接編集に戻る",
+                Action::Review(false),
+                false,
+            )?;
+        } else {
+            for (j, pair) in Brush::ALL.as_chunks::<2>().0.iter().enumerate() {
+                self.group(
+                    rect(36., 148. + 42. * j as f32, 222., 36.),
+                    pair.map(|b| (b.name(), Action::Tool(b), e.brush == b)),
+                )?;
+            }
+        }
+        for (j, (name, v, dec, inc)) in [
+            ("半径", e.radius, Action::Radius(-1), Action::Radius(1)),
+            ("高さ", e.power, Action::Power(-1), Action::Power(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if j != 0
+                && (e.review_tab || !matches!(e.brush, Brush::Raise | Brush::Lower | Brush::River))
+            {
+                continue;
+            }
+            let y = 370. + 42. * j as f32;
+            self.label(
+                rect(36., y, 128., 34.),
+                &format!("{name}   {v:.1} m"),
+                15.,
+                LIGHT,
+                false,
+            )?;
+            self.group(
+                rect(172., y, 86., 34.),
+                [("−", dec, false), ("＋", inc, false)],
+            )?;
+        }
+        self.line([36., 460.], [258., 460.], 1., BUTTON);
+        self.tag(36., 470., "編集レイヤー")?;
+        if let Some(layer) = doc.layers.iter().find(|l| l.id == e.layer) {
+            self.button(rect(36., 502., 36., 34.), "‹", Action::Layer(-1), false)?;
+            self.label(
+                rect(78., 502., 138., 34.),
+                &layer.name.chars().take(14).collect::<String>(),
+                15.,
+                LIGHT,
+                true,
+            )?;
+            self.button(rect(222., 502., 36., 34.), "›", Action::Layer(1), false)?;
+            if !e.review_tab {
+                self.group(
+                    rect(36., 544., 222., 34.),
+                    [
+                        ("表示", Action::Enable, layer.enabled),
+                        ("固定", Action::Lock, layer.locked),
+                        ("追加", Action::Add, false),
+                    ],
+                )?;
+            }
+        } else if !e.review_tab {
+            self.button(rect(36., 502., 222., 34.), "追加", Action::Add, false)?;
+        }
+        self.line([36., 594.], [258., 594.], 1., BUTTON);
+        self.tag(
+            36.,
+            604.,
+            &format!("256 m 四方    /    版 {}", e.review.data().revision),
+        )?;
+        if !e.review_tab {
+            self.group(
+                rect(36., 642., 222., 40.),
+                [
+                    ("再生成", Action::Seed, false),
+                    ("侵食", Action::Erode, doc.recipe.erosion.steps > 0),
+                ],
+            )?;
+        } else {
+            self.label(
+                rect(36., 640., 224., 44.),
+                if e.after {
+                    "提案をプレビュー中"
+                } else {
+                    "現在の原本を表示中"
+                },
+                15.,
+                if e.after { GOLD } else { GREEN },
+                false,
+            )?;
+        }
+        Ok(())
+    }
+    fn climate(&mut self, e: &Editor, sound: &ambience::Sound) -> Result<()> {
+        let row = |y| rect(1120., y, 284., 36.);
+        self.tag(1120., 168., "時刻    T")?;
+        self.group(
+            row(198.),
+            std::array::from_fn::<_, 4, _>(|i| {
+                (
+                    ["6:30", "9:45", "16:30", "22:00"][i],
+                    Action::Sun(i),
+                    e.hour == i,
+                )
+            }),
+        )?;
+        self.tag(1120., 249., "天候    R")?;
+        self.group(
+            row(279.),
+            std::array::from_fn::<_, 4, _>(|i| {
+                (
+                    ["晴れ", "雨", "豪雨", "乾燥"][i],
+                    Action::Rain(i),
+                    e.rain == i,
+                )
+            }),
+        )?;
+        self.tag(1120., 330., "風速    V")?;
+        self.group(
+            row(360.),
+            std::array::from_fn::<_, 3, _>(|i| {
+                (["無風", "3 m/s", "9 m/s"][i], Action::Wind(i), e.wind == i)
+            }),
+        )?;
+        self.tag(1120., 411., "間接光    L")?;
+        self.group(
+            row(441.),
+            [
+                ("通常", Action::Light(Light::Ibl), e.light == Light::Ibl),
+                (
+                    "DDGI",
+                    Action::Light(Light::Dynamic),
+                    e.light == Light::Dynamic,
+                ),
+                (
+                    "DDGI 固定",
+                    Action::Light(Light::Fixed),
+                    e.light == Light::Fixed,
+                ),
+            ],
+        )?;
+        self.tag(
+            1120.,
+            492.,
+            if sound.live() {
+                "環境音"
+            } else {
+                "環境音    オフライン"
+            },
+        )?;
+        self.group(
+            row(522.),
+            [
+                ("雨音", Action::Sound(0), sound.enabled[0]),
+                ("風音", Action::Sound(1), sound.enabled[1]),
+            ],
+        )?;
+        self.line([1120., 582.], [1404., 582.], 1., BUTTON);
+        self.tag(1120., 600., "水の時間    1 ステップ 30 秒")?;
+        self.group(
+            row(641.),
+            [
+                (
+                    if e.paused { "再生" } else { "一時停止" },
+                    Action::Pause,
+                    e.paused,
+                ),
+                ("1 ステップ", Action::Step, false),
+                ("初期化", Action::Reset, false),
+            ],
+        )?;
+        Ok(())
+    }
+    fn inbox(&mut self, e: &Editor) -> Result<()> {
+        self.tag(1120., 164., "ローカル依頼    /    Ctrl + V で貼付")?;
+        self.hit
+            .push((rect(1120., 195., 284., 78.), Action::StartText));
+        self.fill(
+            rect(1120., 195., 284., 78.),
+            if e.typing { BUTTON } else { DARK },
+            6.,
+        );
+        let mut text = format!("{}{}", e.text, e.composition);
+        if e.typing {
+            text.push('│');
+        } else if text.is_empty() {
+            text.push_str("ここをクリックして指示を入力");
+        }
+        let visible: String = text
+            .chars()
+            .rev()
+            .take(60)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        self.wrap(
+            rect(1130., 201., 264., 66.),
+            &visible,
+            if e.typing { GREEN } else { LIGHT },
+            true,
+        )?;
+        self.group(
+            rect(1120., 281., 284., 36.),
+            [
+                ("依頼を作成", Action::Request, false),
+                ("指示をコピー", Action::Copy, false),
+            ],
+        )?;
+        self.line([1120., 336.], [1404., 336.], 1., BUTTON);
+        let count = e.review.pending().count();
+        if let Some(k) = e.current() {
+            let r = &e.review.data().requests[k];
+            let chosen = e.candidate.as_ref().map_or(&[][..], |c| c.keys());
+            let selected = chosen.iter().any(|x| x == k);
+            self.tag(
+                1120.,
+                350.,
+                &format!(
+                    "提案  {} / {}   ・   {} 件選択",
+                    e.part + 1,
+                    count,
+                    chosen.len()
+                ),
+            )?;
+            self.button(rect(1120., 384., 38., 36.), "‹", Action::Part(-1), false)?;
+            self.label(rect(1166., 384., 192., 36.), k, 16., LIGHT, true)?;
+            self.button(rect(1366., 384., 38., 36.), "›", Action::Part(1), false)?;
+            let p = r.proposal.as_ref().ok_or("missing proposal")?;
+            let lines: String = format!("{}  {}", p.summary, p.reason)
+                .chars()
+                .take(100)
+                .collect();
+            self.wrap(rect(1120., 432., 284., 66.), &lines, LIGHT, false)?;
+            self.group(
+                rect(1120., 503., 284., 34.),
+                [
+                    (
+                        if selected {
+                            "選択中"
+                        } else {
+                            "選択に追加"
+                        },
+                        Action::Select,
+                        selected,
+                    ),
+                    ("場所を表示", Action::Focus, false),
+                ],
+            )?;
+            self.group(
+                rect(1120., 545., 284., 34.),
+                [
+                    ("変更前", Action::Compare(false), !e.after),
+                    ("変更後", Action::Compare(true), e.after),
+                ],
+            )?;
+            self.button(
+                rect(1120., 588., 284., 40.),
+                "選択した案を採用",
+                Action::Accept,
+                e.after,
+            )?;
+            self.group(
+                rect(1120., 641., 284., 36.),
+                [
+                    ("この案を見送る", Action::Reject(false), false),
+                    ("再提案を依頼", Action::Reject(true), false),
+                ],
+            )?;
+        } else {
+            self.tag(
+                1120.,
+                354.,
+                &format!(
+                    "受信待ち    /    {}",
+                    e.last_request.as_deref().unwrap_or("新規案件")
+                ),
+            )?;
+            self.wrap(rect(1120.,398.,284.,192.),"依頼を作成したら、指示をコピーして Codex のチャットに貼り付けます。案が届くと、ここで比較と部分採用ができます。",LIGHT,false)?;
+        }
+        Ok(())
+    }
+    pub(super) fn project(lens: Lens, g: &TerrainSnapshot, p: [f32; 2]) -> Option<[f32; 2]> {
+        let [r, u, f] = lens.axes();
+        let v = Vec3::new(p[0], g.height(p)? + 0.03, p[1]) - lens.eye;
+        let z = v.dot(f);
+        if z < 0.1 {
+            return None;
+        }
+        let scale = 0.5 * SIZE[1] * camera::FOCAL / z;
+        Some([
+            0.5 * SIZE[0] + scale * v.dot(r),
+            0.5 * SIZE[1] - scale * v.dot(u),
+        ])
+    }
+    fn outline(&mut self, e: &Editor, lens: Lens, g: &TerrainSnapshot) {
+        let project = |p| Self::project(lens, g, p).filter(|q| self.canvas(*q));
+        let Some(at) = (if e.review_tab { Some(e.focus) } else { e.aim }) else {
+            return;
+        };
+        let mut loop_points = [None; 65];
+        for (i, p) in loop_points.iter_mut().enumerate() {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 64.).sin_cos();
+            *p = project([at[0] + c * e.radius, at[1] + s * e.radius]);
+        }
+        let accent = if e.review_tab { GOLD } else { GREEN };
+        for pair in loop_points.windows(2) {
+            if let [Some(a), Some(b)] = *pair {
+                self.line(a, b, 3.4, DARK);
+                self.line(a, b, 1.55, accent);
+            }
+        }
+        for pair in e.path.windows(2) {
+            if let [Some(a), Some(b)] = [pair[0], pair[1]].map(|p| Self::project(lens, g, p))
+                && self.canvas(a)
+                && self.canvas(b)
+            {
+                self.line(a, b, 3., GOLD);
+            }
+        }
+        if let Some(p) = Self::project(lens, g, at)
+            && self.canvas(p)
+        {
+            self.fill(rect(p[0] - 4., p[1] - 4., 8., 8.), accent, 4.);
+        }
+    }
+    pub(super) fn update(
+        &mut self,
+        e: &Editor,
+        lens: Lens,
+        g: &TerrainSnapshot,
+        sound: &ambience::Sound,
+        r: &mut WindowRenderer,
+    ) -> Result<()> {
+        if e.dirty {
+            self.layout(e, sound)?;
+        }
+        self.draws.truncate(self.base);
+        if self.visible && e.mode == Mode::Edit {
+            self.outline(e, lens, g);
+        }
+        self.list
+            .replace(&self.draws)
+            .map_err(|e| format!("UI capacity {}", e.required))?;
+        if e.dirty
+            && self
+                .glyphs
+                .as_ref()
+                .is_none_or(|(a, _)| !a.covers(&self.list))
+        {
+            let atlas = GlyphAtlas::prepare(PAGE, PAGE, &self.layouts)
+                .map_err(|_| "terrain glyph capacity")?;
+            if !r.wait_idle(WAIT)? {
+                return Err("waiting for glyph atlas".into());
+            }
+            let image = textures::upload(r, atlas.desc(), atlas.pixels())?;
+            self.glyphs = Some((atlas, image));
+        }
+        Ok(())
+    }
+    pub(in super::super) fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
+        let (atlas, image) = self.glyphs.as_ref().ok_or("missing terrain glyphs")?;
+        frame.compose_surface(|g, target, extent, scene, program| {
+            let resource = g.import_image("terrain glyphs", image.snapshot())?;
+            let page = g.image_view(resource, 0, 0)?;
+            let surface = Surface {
+                target,
+                extent,
+                logical_size: SIZE,
+                program,
+                atlas: page,
+            };
+            self.surface.record(g, surface, &self.list, |id| match id {
+                ImageId::Glyph(key) => atlas.resolve(page, key),
+                ImageId::Asset(_) => Some(ResolvedImage {
+                    view: scene?,
+                    uv: Rect::UNIT,
+                }),
+            })?;
+            Ok(())
+        })
+    }
+}

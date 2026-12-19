@@ -409,10 +409,8 @@ impl Renderer {
         prep.reserve_sampler(encoding.sampler());
         prep.reserve_transient_image(LINEAR, ImageDesc::rgba16_float(w, h))?;
         if let Some(surface) = &canvas.surface {
-            if config.fxaa || programs.post.is_some() {
-                return Err(
-                    "a styled surface provides its own scene antialiasing and display pass".into(),
-                );
+            if config.fxaa {
+                return Err("a styled surface provides its own scene antialiasing".into());
             }
             prep.reserve_sampler(surface.encoding.sampler());
             prep.reserve_sampler(sashiko_renderer_core::program::SamplerDescriptor::LinearClamp);

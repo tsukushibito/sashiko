@@ -1,0 +1,2 @@
+label = "土の道と渡河"
+args = ["--scene", "terrain-walk"]

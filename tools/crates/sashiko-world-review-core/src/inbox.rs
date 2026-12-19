@@ -22,9 +22,9 @@ pub enum Decision {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Proposal {
+pub struct Proposal<O = Operation> {
     pub summary: String,
-    pub operations: Vec<Operation>,
+    pub operations: Vec<O>,
     #[serde(default)]
     pub requires: Vec<String>,
     #[serde(default)]
@@ -133,7 +133,7 @@ impl Data {
     /// Stable topological order. A second edit to the same address must
     /// explicitly depend on the first, directly or through a predecessor.
     pub(crate) fn ordered(&self, grid: &Grid, pending: bool) -> Result<Vec<String>> {
-        let mut todo: BTreeSet<_> = self
+        let todo: BTreeSet<_> = self
             .instructions
             .iter()
             .filter_map(|(k, i)| {
@@ -141,53 +141,66 @@ impl Data {
                     .then_some(k.as_str())
             })
             .collect();
-        let mut ordered = Vec::new();
-        let mut owners = BTreeMap::new();
-        let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        while !todo.is_empty() {
-            let mut next = None;
-            for &key in &todo {
-                let proposal = self.proposal(key)?;
-                let mut deps = BTreeSet::new();
-                let mut ready = true;
-                for dep in &proposal.requires {
-                    if let Some(earlier) = ancestors.get(dep.as_str()) {
-                        deps.insert(dep.as_str());
-                        deps.extend(earlier);
-                    } else if todo.contains(dep.as_str()) {
-                        ready = false;
-                    } else {
+        ordered(
+            todo,
+            |key| self.proposal(key),
+            |op| op.writes(grid).map_err(invalid),
+        )
+    }
+}
+
+/// Both inboxes reject ambiguous writes and incomplete partial selections.
+pub(crate) fn ordered<'a, O: 'a, K: Ord + std::fmt::Debug + Copy>(
+    mut todo: BTreeSet<&'a str>,
+    find: impl Fn(&str) -> Result<&'a Proposal<O>>,
+    mut writes: impl FnMut(&'a O) -> Result<Vec<K>>,
+) -> Result<Vec<String>> {
+    let mut ordered = Vec::new();
+    let mut owners = BTreeMap::new();
+    let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    while !todo.is_empty() {
+        let mut next = None;
+        for &key in &todo {
+            let proposal = find(key)?;
+            let mut deps = BTreeSet::new();
+            let mut ready = true;
+            for dep in &proposal.requires {
+                if let Some(earlier) = ancestors.get(dep.as_str()) {
+                    deps.insert(dep.as_str());
+                    deps.extend(earlier);
+                } else if todo.contains(dep.as_str()) {
+                    ready = false;
+                } else {
+                    return Err(invalid(format!(
+                        "{key} requires {dep}: {}",
+                        proposal.reason
+                    )));
+                }
+            }
+            if !ready {
+                continue;
+            }
+            for op in &proposal.operations {
+                for address in writes(op)? {
+                    if let Some(earlier) = owners.insert(address, key)
+                        && key != earlier
+                        && !deps.contains(earlier)
+                    {
                         return Err(invalid(format!(
-                            "{key} requires {dep}: {}",
-                            proposal.reason
+                            "{key} and {earlier} both edit {address:?}. Specify a dependency."
                         )));
                     }
                 }
-                if !ready {
-                    continue;
-                }
-                for op in &proposal.operations {
-                    for address in op.writes(grid).map_err(invalid)? {
-                        if let Some(earlier) = owners.insert(address, key)
-                            && key != earlier
-                            && !deps.contains(earlier)
-                        {
-                            return Err(invalid(format!(
-                                "{key} and {earlier} both edit {address:?}. Specify a dependency."
-                            )));
-                        }
-                    }
-                }
-                ancestors.insert(key, deps);
-                next = Some(key);
-                break;
             }
-            let key = next.ok_or_else(|| invalid("circular proposal dependency"))?;
-            todo.remove(key);
-            ordered.push(key.to_owned());
+            ancestors.insert(key, deps);
+            next = Some(key);
+            break;
         }
-        Ok(ordered)
+        let key = next.ok_or_else(|| invalid("circular proposal dependency"))?;
+        todo.remove(key);
+        ordered.push(key.to_owned());
     }
+    Ok(ordered)
 }
 
 impl Review {

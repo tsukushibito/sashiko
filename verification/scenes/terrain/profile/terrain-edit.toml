@@ -1,0 +1,2 @@
+label = "編集・取り消し・提案"
+args = ["--scene", "terrain-edit"]

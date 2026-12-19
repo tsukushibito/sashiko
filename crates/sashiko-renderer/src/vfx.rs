@@ -178,7 +178,26 @@ fn screen_camera([w, h]: [u32; 2]) -> Result<Camera, GraphError> {
     Ok(c)
 }
 
-fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, light: f32, out: &mut [u8]) {
+// A streak can cross the lens even when both endpoints are far away.
+fn ribbon_opacity(a: [f32; 3], b: [f32; 3], eye: [f32; 3], [near, far]: [f32; 2]) -> f32 {
+    let dot = |v: [f32; 3], w: [f32; 3]| v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+    let p = std::array::from_fn(|i| a[i] - eye[i]);
+    let v = std::array::from_fn(|i| b[i] - a[i]);
+    let t = (-dot(p, v) / dot(v, v).max(f32::MIN_POSITIVE)).clamp(0., 1.);
+    let q = std::array::from_fn(|i| p[i] + t * v[i]);
+    let u = ((dot(q, q).sqrt() - near) / (far - near)).clamp(0., 1.);
+    u * u * (3. - 2. * u)
+}
+
+fn pack(
+    b: &Batch<'_>,
+    start: u32,
+    end: u32,
+    offset: u32,
+    light: f32,
+    opacity: f32,
+    out: &mut [u8],
+) {
     let e = b.emitter;
     let v = |[x, y, z]: [f32; 3], w| [x, y, z, w];
     let mix = |a: f32, z: f32| a + (z - a) * b.fraction;
@@ -208,7 +227,7 @@ fn pack(b: &Batch<'_>, start: u32, end: u32, offset: u32, light: f32, out: &mut 
             mix(e.size[0], e.size[1]),
         ),
         std::array::from_fn(|i| {
-            mix(e.color[0][i], e.color[1][i]) * if i == 3 { 1. } else { light }
+            mix(e.color[0][i], e.color[1][i]) * if i == 3 { opacity } else { light }
         }),
         rect,
         [e.stretch, e.softness, e.depth, b.age * e.scroll],
@@ -234,6 +253,7 @@ struct Page {
 pub struct VfxLayer {
     pub world: VfxWorld,
     radiance_scale: f32,
+    ribbon_near_fade: Option<[f32; 2]>,
     runs: Box<[u8]>,
     batch: IndexedInstanceBatch,
     chunks: Vec<Page>,
@@ -244,6 +264,7 @@ impl VfxLayer {
         Ok(Self {
             world,
             radiance_scale: 1.,
+            ribbon_near_fade: None,
             runs: vec![0; RUNS as usize].into_boxed_slice(),
             batch: IndexedInstanceBatch::new(BINS)?,
             chunks: Vec::with_capacity(n),
@@ -255,6 +276,18 @@ impl VfxLayer {
             return Err(GraphError::invalid_input("invalid effect radiance scale"));
         }
         self.radiance_scale = scale;
+        Ok(())
+    }
+    /// Fade perspective ribbons from transparent to full opacity over a
+    /// world-space distance range from the lens. `None` (default) disables
+    /// fading. This does not change the simulation, overlays or orthographic views.
+    pub fn set_ribbon_near_fade(&mut self, range: Option<[f32; 2]>) -> Result<(), GraphError> {
+        if let Some([near, far]) = range
+            && !(near >= 0. && near < far && far.is_finite())
+        {
+            return Err(GraphError::invalid_input("invalid ribbon fade range"));
+        }
+        self.ribbon_near_fade = range;
         Ok(())
     }
     pub fn recorded_pages(&self) -> usize {
@@ -351,7 +384,9 @@ impl VfxLayer {
         limit: usize,
     ) -> Result<DrawList<'a>, GraphError> {
         self.chunks.clear();
-        let screen = camera[8][3] == 0.;
+        let [x, y, z, projection] = camera[8];
+        let screen = projection == 0.;
+        let fade = self.ribbon_near_fade.filter(|_| projection == 1.);
         let stats = self.world.stats();
         let vertices = std::array::from_fn::<_, BINS, _>(|bin| {
             [[-1f32, -1.], [1., -1.], [-1., 1.], [1., 1.]].map(|[x, y]| {
@@ -382,12 +417,19 @@ impl VfxLayer {
                 } else {
                     mask |= if screen { 1 << 3 } else { 15 }
                 };
+                let opacity = match (b.emitter.kind, fade) {
+                    (Kind::Ribbon, Some(range)) => {
+                        ribbon_opacity(b.position, b.end, [x, y, z], range)
+                    }
+                    _ => 1.,
+                };
                 pack(
                     b,
                     index,
                     index + n,
                     offset,
                     self.radiance_scale,
+                    opacity,
                     &mut self.runs[count * STRIDE..(count + 1) * STRIDE],
                 );
                 offset += n;
@@ -650,6 +692,19 @@ impl VfxLayer {
         self.overlay(g, programs, target.atlas, target.extent, layer)?
             .screen(g, target.color, target.clip)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ribbon_fade_uses_closest_point_and_clamps_to_the_segment() {
+    let eye = [3., 1., -2.];
+    let alpha = |a, b| ribbon_opacity(a, b, eye, [0.5, 1.5]);
+    assert_eq!(alpha([1., 1., -2.], [5., 1., -2.]), 0.);
+    assert_eq!(alpha([1., 2., -2.], [5., 2., -2.]), 0.5);
+    assert_eq!(alpha([5., 1., -2.], [7., 1., -2.]), 1.);
+    assert_eq!(alpha([7., 1., -2.], [4., 1., -2.]), 0.5);
+    assert_eq!(alpha(eye, eye), 0.);
+    assert_eq!(alpha([3., 1., 0.], [3., 1., 0.]), 1.);
 }
 
 #[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]

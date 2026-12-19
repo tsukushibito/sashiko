@@ -1,0 +1,128 @@
+use super::*;
+use sashiko_terrain::{GridSpec, TerrainSample};
+use sashiko_world_cook::terrain::*;
+
+fn doc() -> TerrainDocument {
+    let mut d = TerrainDocument::new(TerrainRecipe {
+        grid: GridSpec {
+            origin: [-8; 2],
+            spacing_mm: 500,
+            tile_cells: 8,
+            tiles: [2, 2],
+        }
+        .try_into()
+        .unwrap(),
+        seed: 3,
+        source: TerrainSource::Uniform {
+            sample: TerrainSample::soil(2.),
+        },
+        erosion: Default::default(),
+    });
+    d.layers.push(TerrainLayer::new(1, "soil"));
+    d
+}
+fn part(id: u64, x: f32) -> TerrainProposal {
+    Proposal {
+        summary: format!("bank {id}"),
+        requires: vec![],
+        reason: String::new(),
+        operations: vec![TerrainOperation::Draw {
+            layer: 1,
+            stroke: TerrainStroke {
+                id,
+                area: BrushPath::circle([x, 0.], 1.),
+                effect: TerrainEffect::Raise { metres: 1. },
+            },
+        }],
+    }
+}
+
+#[test]
+fn independent_readers_preview_only_selected_parts_and_restore_saved_history() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("terrain-case-{}", storage::unique()));
+    let mut editor = TerrainReview::open(&root, doc)?;
+    let id = editor.request("両岸を分けて提案", [0.; 2], 3., [1.; 3])?;
+    let base = editor.data().base;
+    let mut cli = TerrainReview::open(&root, doc)?;
+    let ids = cli.propose(&id, base, vec![part(1, -2.), part(2, 2.), part(3, -2.)])?;
+    assert!(editor.edit(&part(4, 0.).operations).is_err());
+    assert!(editor.poll()? || editor.reload()?);
+    assert!(editor.preview(&ids).is_err());
+    let both = editor.preview(&ids[..2])?;
+    assert_eq!(both.cook().surface().height([2., 0.]), Some(3.));
+    let first = editor.preview(&ids[..1])?;
+    editor.accept(first)?;
+    assert_eq!(editor.surface().height([-2., 0.]), Some(3.));
+    assert_eq!(editor.surface().height([2., 0.]), Some(2.));
+    assert!(editor.accept(both).is_err());
+    assert!(cli.publish().is_err());
+    let saved = editor.publish()?;
+    assert!(cli.reload()?);
+    assert_eq!(cli.data().base, editor.data().base);
+    cli.history(false)?;
+    assert_eq!(cli.data().base, base);
+    drop(cli);
+    let mut restart = TerrainReview::open(&root, doc)?;
+    restart.history(true)?;
+    assert_eq!(restart.publish()?.revision, saved.revision);
+    assert_eq!(restart.publish()?.written, 0);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn explicit_order_and_dependency_closure() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("terrain-case-{}", storage::unique()));
+    let mut r = TerrainReview::open(&root, doc)?;
+    let id = r.request("重ねる", [0.; 2], 2., [1.; 3])?;
+    let mut second = part(2, 0.);
+    second.requires.push(id.clone());
+    let ids = r.propose(&id, r.data().base, vec![part(1, 0.), second])?;
+    assert!(r.preview(&ids[1..]).is_err());
+    let preview = r.preview(&r.data().with_dependencies(&ids[1])?)?;
+    assert_eq!(preview.cook().surface().height([0.; 2]), Some(4.));
+    r.reject(&id, true)?;
+    assert!(r.accept(preview).is_err());
+    assert_eq!(r.pending().count(), 0);
+    let mut other = TerrainReview::open(&root, doc)?;
+    assert_eq!(other.pending().count(), 0);
+    let reply = r.propose(&id, r.data().base, vec![part(3, 0.), part(4, -2.)])?;
+    assert_eq!(reply, ["t001", "t001.3"]);
+    assert!(other.reload()?);
+    assert_eq!(
+        other.pending().collect::<Vec<_>>(),
+        ["t001", "t001.2", "t001.3"]
+    );
+    let proposal = other.preview(&other.data().with_dependencies(&ids[1])?)?;
+    assert_eq!(proposal.cook().surface().height([0.; 2]), Some(4.));
+    other.reject(&id, false)?;
+    assert_eq!(other.pending().collect::<Vec<_>>(), ["t001.3"]);
+    let remaining = other.preview(&reply[1..])?;
+    other.accept(remaining)?;
+    assert_eq!(other.surface().height([-2., 0.]), Some(3.));
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn previews_are_bound_to_one_case_even_on_the_same_revision() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("two-cases-{}", storage::unique()));
+    let open = |label: &str, x: f32| -> Result<_> {
+        let mut desk = TerrainReview::open(&root.join(label), doc)?;
+        let key = desk.request("bank", [0.; 2], 3., [1.; 3])?;
+        let ids = desk.propose(&key, desk.data().base, vec![part(1, x)])?;
+        let preview = desk.preview(&ids)?;
+        Ok((desk, preview))
+    };
+    let (mut left, _) = open("left", -2.)?;
+    let (_, right) = open("right", 2.)?;
+    assert!(left.accept(right).is_err());
+    assert_eq!(left.pending().count(), 1);
+    assert!(
+        part(1, 0.).operations[0]
+            .writes(left.surface().grid(), 1)
+            .is_err()
+    );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

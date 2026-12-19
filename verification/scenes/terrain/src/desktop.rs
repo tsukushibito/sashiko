@@ -1,0 +1,649 @@
+use sashiko::window::{KeyCode, WindowControls, WindowHost};
+use sashiko_renderer::{
+    CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
+    core::runtime::RuntimeConfig,
+    material::{Materials, graph as ir},
+    mesh::{MeshCapacity, MeshData, Meshes},
+    passes::{
+        froxel::{FroxelPrograms, FroxelSettings},
+        output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
+        post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
+        temporal,
+    },
+    pbr::{Bounds, DdgiView, ShadowSettings, Sun, Transform},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    scene::{MotionId, RenderObject},
+    view::{CameraView, ViewId},
+};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use crate::{
+    Args,
+    lab::{self, Ground, Scene},
+};
+use camera::Lens;
+use geometry::{Geometry, Models};
+use sashiko::{
+    environment::{Environment, Snapshot, sky::SkyFrame},
+    math::{Vec2, Vec3},
+    terrain::{TerrainChangeSet, TerrainSnapshot},
+};
+use sashiko_renderer::{
+    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbes},
+    material::MaterialHandle,
+};
+use sashiko_world_cook::terrain::TerrainCook;
+use textures::Maps;
+#[path = "../../support/ambience.rs"]
+mod ambience;
+mod camera;
+mod capture;
+mod geometry;
+#[path = "../../support/profile.rs"]
+mod profile;
+#[path = "../../support/quality.rs"]
+mod support;
+mod textures;
+mod weather;
+
+const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-validation") {
+    300
+} else {
+    60
+});
+
+#[derive(clap::Args)]
+pub(super) struct Options {
+    #[arg(long)]
+    vulkan: bool,
+    #[arg(long)]
+    no_ssr: bool,
+    #[arg(long)]
+    mute: bool,
+    #[arg(long, group = "capture_output")]
+    shots: Option<PathBuf>,
+    /// Capture all frames of the scripted scene or studio workflow.
+    #[arg(long, requires = "capture_output")]
+    all_frames: bool,
+    /// Run the native editing workflow in a new, isolated workspace.
+    #[arg(long, group = "capture_output", conflicts_with_all = ["visual_qa", "frames", "workspace"])]
+    studio_check: Option<PathBuf>,
+    #[arg(long, default_value_t = 1280)]
+    width: u32,
+    #[arg(long)]
+    camera: Option<usize>,
+    #[arg(long)]
+    indirect: bool,
+    /// Isolate the grid's raster passes, keeping weather and GI updates intact.
+    #[arg(long, requires = "frames")]
+    terrain_only: bool,
+    #[arg(long, requires = "inspect_stdio", conflicts_with = "scene")]
+    visual_qa: Option<PathBuf>,
+    #[arg(long, requires = "visual_qa")]
+    inspect_stdio: bool,
+    #[command(flatten)]
+    profile: profile::Options,
+}
+mod controls;
+mod studio;
+use controls::Controls;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Light {
+    Ibl,
+    Dynamic,
+    Fixed,
+}
+impl Light {
+    fn for_scene(scene: Scene) -> Self {
+        match scene {
+            Scene::Gi => Self::Dynamic,
+            Scene::Fixed => Self::Fixed,
+            _ => Self::Ibl,
+        }
+    }
+}
+
+pub(super) fn run(args: Args) -> Result<()> {
+    let assets = args.assets.as_deref().ok_or("required --assets DIR")?;
+    let options = &args.options;
+    let scene = Scene::parse(args.scene.as_deref().unwrap_or("terrain-rain"))?;
+    let backend = if options.vulkan {
+        RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
+            window_ray_query: Light::for_scene(scene) != Light::Ibl
+                || (options.shots.is_none() && options.profile.frames.is_none()),
+            ..Default::default()
+        })
+    } else {
+        RuntimeConfig::D3D12(Default::default())
+    };
+    if let Some(root) = &options.visual_qa {
+        return capture::qa(root, assets, backend, options);
+    }
+    if let Some(folder) = &options.shots {
+        return capture::shots(folder, assets, backend, scene, options);
+    }
+    if options.profile.frames.is_some() {
+        let extent = [1920, 1080];
+        return profile::run(
+            &options.profile,
+            extent,
+            !matches!(scene, Scene::Edit | Scene::Erosion),
+            || open(assets, backend, scene, extent, false, options, None),
+        );
+    }
+    studio::run(assets, backend, scene, options, args.workspace.as_deref())
+}
+
+struct Stage {
+    models: Models,
+    cover: geometry::Cover,
+    ponds: [Option<usize>; geometry::POOLS],
+    scene: Scene,
+    lens: Lens,
+    extent: [u32; 2],
+    choice: Option<usize>,
+    ground: Ground,
+    feet: Vec3,
+    cook: TerrainCook,
+    base: TerrainCook,
+    meshes: Meshes,
+    materials: Materials,
+    handles: [MaterialHandle; 8],
+    objects: Vec<RenderObject>,
+    maps: Maps,
+    bounds: Bounds,
+    sun: Sun,
+    light: Light,
+    probes: Option<WindowProbes>,
+    gi_groups: Vec<usize>,
+    indirect: bool,
+    terrain_only: bool,
+    weather: weather::Storm,
+    env: Environment,
+    snapshot: Snapshot,
+    sky: SkyFrame,
+    post: PostProcessProfile,
+    tick: u64,
+    quality: bool,
+    panel: Option<studio::Panel>,
+}
+
+fn open(
+    assets: &Path,
+    backend: RuntimeConfig,
+    scene: Scene,
+    extent: [u32; 2],
+    quality: bool,
+    options: &Options,
+    source: Option<TerrainCook>,
+) -> Result<(WindowHost<Controls>, WindowRenderer, Stage)> {
+    let interactive = source.is_some();
+    let base = match source {
+        Some(cook) => cook,
+        None => TerrainCook::new(lab::ravine())?,
+    };
+    let cook = if scene == Scene::Erosion && !interactive {
+        let mut raw = base.document().clone();
+        raw.recipe.erosion.steps = 0;
+        TerrainCook::new(raw)?
+    } else {
+        base.clone()
+    };
+    let models = Models::read(assets)?;
+    let light = Light::for_scene(scene);
+    let ground = Ground::build(cook.surface(), None)?;
+    let feet = ground.feet([-4.5, 0.])?;
+    let lens = options
+        .camera
+        .map(Lens::preset)
+        .unwrap_or_else(|| Lens::scripted(scene, 1, feet));
+    let geo = Geometry::build(&cook, &models, None, light != Light::Ibl)?;
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: geometry::OBJECTS,
+        retired_mesh_versions: geometry::OBJECTS * 2,
+    })?;
+    let mut materials = Materials::default();
+    let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../materials.json"))?;
+    let mut handles = Vec::new();
+    for name in geometry::NAMES {
+        handles
+            .push(materials.reserve_pbr(graphs.get(name).ok_or("missing lab material")?.clone())?);
+    }
+    let handles: [MaterialHandle; 8] = handles.try_into().map_err(|_| "wrong material count")?;
+    let mut objects = Vec::new();
+    for p in geo.pages {
+        let mut object =
+            RenderObject::new(meshes.create(p.mesh)?, handles[p.kind]).with_motion(MotionId {
+                instance: p.slot as u64,
+                generation: 0,
+            });
+        object.casts_shadow = !matches!(p.kind, geometry::RIVER | geometry::GRASS | geometry::POOL);
+        if quality {
+            object.transform = Transform::IDENTITY.with_capture_token(p.slot as u32 + 1)?;
+        }
+        objects.push(object);
+    }
+    let controls = Controls {
+        interactive,
+        ..Controls::default()
+    };
+    let host = WindowHost::open("Sashiko  •  Terrain Lab", extent, controls, WAIT)?;
+    let window = host.window();
+    if <[u32; 2]>::from(window.inner_size()) != extent {
+        return Err("terrain window extent changed".into());
+    }
+    window.set_resizable(false);
+    let settings = PostProcessSettings {
+        quality: sashiko_renderer::passes::post::PostProcessQuality::High,
+        auto_exposure: true,
+        compensation_ev: -0.33,
+        sharpen: 0.12,
+        adaptation: [-15.75, 4., 3., 1.5],
+        gtao: 0.5,
+        ssr: if quality || options.no_ssr || options.indirect {
+            0.
+        } else {
+            1.
+        },
+        ..Default::default()
+    };
+    let post = PostProcessProfile::new(settings, vec![])?;
+    let fmt = backend.shader_format();
+    let shaders = assets.join("shaders");
+    let root = shaders.join(fmt.asset_directory());
+    let read = |name: &str| -> Result<Vec<u8>> {
+        let path = root.join(format!("{name}.{}", fmt.extension()));
+        std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()).into())
+    };
+    let temporal = {
+        temporal::TemporalPrograms::import(
+            fmt,
+            &read(temporal::MOTION_MODULE)?,
+            &read(temporal::CLOUD_MODULE)?,
+            &read(temporal::MODULE)?,
+        )?
+        .with_object_motion(
+            fmt,
+            &read("object_motion.vert")?,
+            &read("object_motion.frag")?,
+            objects.len(),
+            &[],
+        )?
+    };
+    let output = SdrOutput::display(false);
+    let programs = OutputPrograms::import(
+        fmt,
+        output,
+        &read(OutputFragment::ToneNeutral.module())?,
+        &read(OutputFragment::Sdr(output).module())?,
+    )?;
+    // SAFETY: The reviewed inventory pins the six material graphs
+    // and the exact AO, quality and reflection stage binaries for both APIs.
+    let pbr = unsafe {
+        sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+            fmt,
+            &shaders,
+            include_str!("../materials.sha256"),
+        )?
+    };
+    let mut config = StandardConfig::new(extent);
+    config.fxaa = false;
+    config.shadows = Some(ShadowSettings {
+        resolution: if quality { 512 } else { 1536 },
+        distance: 70.,
+        ..Default::default()
+    });
+    let mut wc = WindowRendererConfig::new(2usize.try_into()?);
+    wc.capture = if options.shots.is_some() || options.studio_check.is_some() {
+        Some(CapturePlane::DisplayColor)
+    } else {
+        quality.then_some(CapturePlane::Quality)
+    };
+    if matches!(backend, RuntimeConfig::Vulkan(_)) {
+        wc.presentation.max_frames = 1;
+    }
+    let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
+        .with_pbr_shaders(pbr)
+        .with_output_programs(programs)
+        .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
+        .with_temporal_programs(temporal)
+        .with_froxel_programs(FroxelPrograms::import(
+            FroxelSettings::default().with_capacity(1, 0)?,
+            fmt,
+            read,
+        )?)
+        .with_post_programs(PostProcessPrograms::import(&post, fmt, read)?);
+    {
+        let fx =
+            sashiko::vfx::VfxPrograms::import(fmt, read, Some(sashiko::rain::Rain::CAPACITY), &[])?
+                .with_froxel(fmt, read)?;
+        scene_assets = scene_assets.with_vfx_programs(fx);
+    }
+    if interactive {
+        use sashiko_renderer::canvas::{CanvasFragment, FrameCanvas};
+        let ui = sashiko_ui_renderer::surface::native_program(
+            fmt,
+            false,
+            &read(OutputFragment::Sdr(output).module())?,
+            studio::LIMIT,
+        )?;
+        let canvas = FrameCanvas::import(
+            fmt,
+            Some(&read(CanvasFragment::Image.module())?),
+            Some(&read(CanvasFragment::Fill.module())?),
+        )?;
+        scene_assets = scene_assets.with_frame_canvas(canvas.with_surface(ui));
+    }
+    let mut renderer = WindowRenderer::new_configured(
+        window,
+        backend,
+        CameraView {
+            id: ViewId(0),
+            extent,
+            camera: lens.view(extent)?,
+        },
+        config,
+        scene_assets,
+        wc,
+        |_| Ok(()),
+    )?;
+
+    let maps = Maps::load(
+        &mut renderer,
+        assets,
+        cook.surface(),
+        &mut materials,
+        &handles,
+        interactive,
+    )?;
+    renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
+    let env = lab::timeline(scene.storm())?;
+    let snapshot = env.snapshot(lab::instant(0, 0));
+    let sky = maps.sky.at(&snapshot);
+    let weather = weather::Storm::new(
+        &cook,
+        interactive && !options.mute && options.studio_check.is_none(),
+    )?;
+    let mut stage = Stage {
+        models,
+        cover: geo.cover,
+        ponds: geo.ponds,
+        scene,
+        lens,
+        extent,
+        choice: options.camera,
+        ground,
+        feet,
+        base,
+        cook,
+        meshes,
+        materials,
+        handles,
+        objects,
+        maps,
+        bounds: Bounds::new([-129., -32., -129.], [129., 112., 129.])?,
+        sun: Sun::from_lux(
+            sky.light_direction.to_array(),
+            sky.light_color,
+            sky.direct_lux,
+        )?,
+        light,
+        probes: None,
+        gi_groups: Vec::new(),
+        indirect: options.indirect,
+        terrain_only: options.terrain_only,
+        env,
+        weather,
+        snapshot,
+        sky,
+        post,
+        tick: 0,
+        quality,
+        panel: if interactive {
+            Some(studio::Panel::new()?)
+        } else {
+            None
+        },
+    };
+    if let Some(rays) = geo.rays {
+        stage.trace(&mut renderer, rays)?;
+    }
+    Ok((host, renderer, stage))
+}
+
+impl Stage {
+    fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
+        if !WindowProbes::supported(renderer)? {
+            return Err("DDGI requires hardware ray queries".into());
+        }
+        let volume = DdgiVolume::new([-15., -5., -15.], [15., 7., 15.], [10, 4, 10])?;
+        let tracking = DdgiTracking::new(volume, 80, None, true)?.with_rough_reflections();
+        let wet = WetLayout {
+            extent: [textures::WATER_SIZE; 2],
+            center_xz: [0., 0.],
+            size_xz: [256.; 2],
+            ground: geo.soil,
+            saturated_to_dry: 0.48,
+            water_to_saturated: sashiko::rain::WATER_REFLECTANCE,
+            groups: &geo.groups,
+        };
+        self.probes = Some(WindowProbes::prepare_surfaces(
+            renderer,
+            SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects),
+            tracking,
+            &geo.triangles,
+            geo.receivers,
+            &geo.materials,
+            Some(wet),
+        )?);
+        self.gi_groups = geo.types;
+        Ok(())
+    }
+    fn replace(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        cook: TerrainCook,
+        changes: &TerrainChangeSet,
+    ) -> Result<()> {
+        let geo = Geometry::build(
+            &cook,
+            &self.models,
+            Some((changes, &self.cover)),
+            self.light != Light::Ibl,
+        )?;
+        let ground = Ground::build(cook.surface(), Some((&self.ground, changes)))?;
+        let mut new_water = lab::water(&cook)?;
+        new_water.transfer_from(&self.weather.water)?;
+        if !renderer.wait_idle(WAIT)? {
+            return Err("waiting for terrain edit boundary".into());
+        }
+        renderer.retire_probes(&mut self.probes)?;
+        self.maps.refresh(
+            renderer,
+            cook.surface(),
+            changes,
+            &mut self.materials,
+            self.handles[geometry::SOIL],
+        )?;
+        for page in geo.pages {
+            let object = &mut self.objects[page.slot];
+            self.meshes.update(object.mesh, page.mesh)?;
+        }
+        renderer.prepare_scene(SceneAssets::new(
+            &mut self.meshes,
+            &mut self.materials,
+            &self.objects,
+        ))?;
+        if let Some(rays) = geo.rays {
+            self.trace(renderer, rays)?;
+        }
+        self.cover = geo.cover;
+        self.ponds = geo.ponds;
+        self.weather.water = new_water;
+        self.ground = ground;
+        self.cook = cook;
+        renderer.cut_camera(self.lens.view(self.extent)?)?;
+        Ok(())
+    }
+    fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, _quality: bool) -> Result<()> {
+        let n = if self.scene.storm() {
+            (tick - 1) % 241 + 1
+        } else {
+            (tick - 1) % 65 + 1
+        };
+        if n == 1 {
+            self.feet = self.ground.feet([-4.5, 0.])?;
+            self.weather.reset();
+            if let Some(p) = &mut self.probes {
+                p.cut();
+            }
+        }
+        if self.scene == Scene::Erosion && (n == 32 || n == 1 && tick > 1) {
+            let mut doc = self.base.document().clone();
+            if n == 1 {
+                doc.recipe.erosion.steps = 0;
+            }
+            let update = self.cook.update(doc)?;
+            self.replace(renderer, update.cooked, &update.changes)?;
+        }
+        if self.scene == Scene::Edit && (n == 18 || n == 49) {
+            let update = if n == 18 {
+                self.cook.apply(&[lab::mound()])?
+            } else {
+                self.cook.update(self.base.document().clone())?
+            };
+            self.replace(renderer, update.cooked, &update.changes)?;
+        }
+        if self.scene == Scene::Walk {
+            for _ in 0..3 {
+                self.feet = self.ground.walk(self.feet, Vec3::X * 0.056);
+            }
+        }
+        self.lens = self
+            .choice
+            .map(Lens::preset)
+            .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet));
+        if n == 1 {
+            renderer.cut_camera(self.lens.view(self.extent)?)?;
+        }
+        self.snapshot = if self.scene.storm() && n > 1 {
+            let _zone = sashiko::profiling::zone("terrain_water");
+            lab::advance(&mut self.weather.water, &self.env, (n - 1).into())?
+        } else {
+            self.env.snapshot(lab::instant((n - 1).into(), 0))
+        };
+        self.simulate(renderer, true)
+    }
+    fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
+        self.tick += 1;
+        renderer.set_camera(self.lens.view(self.extent)?);
+        self.sky = self.maps.sky.at(&self.snapshot);
+        self.sun = Sun::from_lux(
+            self.sky.light_direction.to_array(),
+            self.sky.light_color,
+            self.sky.direct_lux,
+        )?;
+        self.maps.ibl.nits_per_unit = self.sky.sky_lux;
+        self.weather.tick(
+            self.cook.surface(),
+            &self.snapshot,
+            &self.sky,
+            (self.lens, moving),
+            &mut self.materials,
+            self.handles,
+        )?;
+        for (k, cell) in self.ponds.into_iter().enumerate() {
+            let i = geometry::TILES.len() + 4 + k;
+            let water = &self.weather.water;
+            let y = cell
+                .and_then(|j| {
+                    let depth = water.levels()[j].pool_mm;
+                    (depth > 0.6).then(|| water.map().cells()[j].elevation + depth * 0.001)
+                })
+                .unwrap_or(-80.);
+            let t = Transform::new([[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])?;
+            self.objects[i].transform = if self.quality {
+                t.with_capture_token(i as u32 + 1)?
+            } else {
+                t
+            };
+        }
+        if let Some(p) = &mut self.probes {
+            self.weather.reflectance(
+                p,
+                &self.gi_groups,
+                &mut self.materials,
+                self.handles[geometry::SOIL],
+                self.light == Light::Dynamic,
+            )?;
+        }
+        Ok(())
+    }
+    fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
+        frame.set_display_delta(Duration::from_secs_f64(1. / 60.));
+        frame.set_post_process(self.post.camera(frame.scene_view().camera.eye()))?;
+        frame.set_sky(self.sky, self.maps.atlas.snapshot())?;
+        let w = self.snapshot.background;
+        frame.set_atmosphere(temporal::Atmosphere::new(
+            w.extinction_per_m,
+            28.,
+            [0.91, 0.955, 1.],
+        )?);
+        frame.set_clouds(
+            temporal::CloudLayer::new(
+                [w.cloud_base_m, w.cloud_base_m + w.cloud_depth_m],
+                w.cloud_cover,
+                0.048,
+            )?
+            .with_front(self.snapshot.front),
+            self.snapshot.cloud_offset_m.to_array(),
+        )?;
+        let objects = if self.terrain_only {
+            &self.objects[..geometry::TILES.len()]
+        } else {
+            &self.objects[..]
+        };
+        let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
+            .with_sun(self.sun)
+            .with_bounds(self.bounds);
+        scene.environment = Some(&self.maps.ibl);
+        if self.light != Light::Ibl
+            && let Some(p) = &mut self.probes
+        {
+            let sky = DdgiSky::UpperHemisphere([self.sky.sky_lux / std::f32::consts::PI; 3]);
+            scene = scene.with_ddgi(
+                p.update(frame, self.sun, sky, self.tick)?,
+                if self.indirect {
+                    DdgiView::Indirect
+                } else {
+                    DdgiView::Shaded
+                },
+            );
+        }
+        let graph = frame.graph();
+        let tex = graph.import_image("rain atlas", self.maps.drops.snapshot())?;
+        let view = graph.image_view(tex, 0, 0)?;
+        frame.draw_scene_vfx(scene, 1., self.weather.drops.layer(), view)?;
+        if let Some(panel) = &mut self.panel {
+            panel.draw(frame)?;
+        }
+        Ok(())
+    }
+    fn finish(mut self, renderer: WindowRenderer) -> Result<()> {
+        let mut rt = renderer.into_runtime()?;
+        if let Some(p) = self.probes.take() {
+            p.release(&mut rt)?;
+        }
+        drop(self);
+        validation::check_validation(rt)
+    }
+}
+
+mod validation {
+    use sashiko_renderer::core as sashiko_renderer_core;
+    include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
+}

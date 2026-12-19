@@ -6,6 +6,7 @@ pub mod cli;
 pub mod desktop;
 #[cfg(feature = "studio")]
 pub mod studio;
+pub mod terrain;
 
 fn invalid(message: impl std::fmt::Display) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message.to_string())

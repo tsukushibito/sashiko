@@ -11,6 +11,7 @@ use sashiko_renderer::{
     pbr::DdgiView,
 };
 use serde_json::json;
+#[path = "../../../support/ambience.rs"]
 mod ambience;
 mod assets;
 mod controls;

@@ -8,8 +8,10 @@ RENDERER = ROOT / "crates/sashiko-renderer"
 VALLEY = ROOT / "examples/echoes-of-the-valley"
 STUDIO = ROOT / "tools/sashiko-vegetation-studio"
 FRAME = ROOT / "verification/scenes/frame"
+TERRAIN = ROOT / "verification/scenes/terrain"
 PROJECTS = {
     "frame": (FRAME / "materials.json", FRAME / "material-shaders"),
+    "terrain": (TERRAIN / "materials.json", TERRAIN / "material-shaders"),
     "renderer": (RENDERER / "tests/material_graph/procedural.json", RENDERER / "standard-shaders"),
     "valley": (VALLEY / "pipeline/materials.json", VALLEY / "material-shaders"),
     "vegetation": (STUDIO / "materials.json", STUDIO / "material-shaders"),

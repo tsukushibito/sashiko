@@ -1,0 +1,2 @@
+label = "侵食前後"
+args = ["--scene", "terrain-erosion"]

@@ -22,9 +22,13 @@ use std::{
     time::Duration,
 };
 
+#[path = "../../support/profile.rs"]
+mod measurement;
 mod outdoor;
 mod profile;
 mod quality;
+#[path = "../../support/quality.rs"]
+mod support;
 
 #[derive(Parser)]
 struct Args {
@@ -75,13 +79,13 @@ pub fn run() -> Result<()> {
         let scene = args
             .measurement
             .scene
-            .filter(|s| s.rain() && args.measurement.frames.is_none())
+            .filter(|s| s.rain() && args.measurement.measurement.frames.is_none())
             .ok_or("--rain-captures requires a rain scene without profiling")?;
         if args.measurement.options.rain_indirect && !scene.probes() {
             return Err("--rain-indirect requires a DDGI rain scene".into());
         }
         quality::rain_captures(out, &args.assets, backend, scene, &args.measurement.options)
-    } else if args.measurement.frames.is_none() {
+    } else if args.measurement.measurement.frames.is_none() {
         outdoor::interactive(
             args.measurement
                 .scene

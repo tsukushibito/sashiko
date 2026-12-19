@@ -1,0 +1,30 @@
+[
+  {
+    "summary": "林道の西に高さ 1.1 m の丘を作る",
+    "operations": [
+      {
+        "op": "draw",
+        "layer": 3,
+        "stroke": {
+          "id": 1,
+          "effect": { "kind": "raise", "metres": 1.1 },
+          "area": { "points": [[-7, 0]], "radius": 3, "core": 0.2 }
+        }
+      }
+    ]
+  },
+  {
+    "summary": "対岸の地面を半径 2 m の岩肌にする",
+    "operations": [
+      {
+        "op": "draw",
+        "layer": 3,
+        "stroke": {
+          "id": 2,
+          "effect": { "kind": "paint", "material": [255, 0, 0, 0] },
+          "area": { "points": [[6, 1]], "radius": 2, "core": 0.3 }
+        }
+      }
+    ]
+  }
+]

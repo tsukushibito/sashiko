@@ -117,6 +117,70 @@ pub enum TerrainOperation {
     Replace { layer: u64, stroke: TerrainStroke },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TerrainAddress {
+    Layer(u64),
+    Stroke(u64, u64),
+    Elevation([usize; 2]),
+    Material([usize; 2]),
+    Soil([usize; 2]),
+}
+
+impl TerrainOperation {
+    /// Review conflicts are spatial even for two independently named layers.
+    pub fn writes(&self, grid: TerrainGrid, limit: usize) -> io::Result<Vec<TerrainAddress>> {
+        use TerrainAddress as A;
+        use TerrainOperation::*;
+        if limit == 0 {
+            return Err(invalid("terrain review selection exceeds address limit"));
+        }
+        let (layer, stroke) = match self {
+            Draw { layer, stroke } | Replace { layer, stroke } => (*layer, stroke),
+            Remove { layer, stroke } => return Ok(vec![A::Stroke(*layer, *stroke)]),
+            Duplicate { copy, .. } => return Ok(vec![A::Layer(*copy)]),
+            Add { layer, .. }
+            | Delete { layer }
+            | Rename { layer, .. }
+            | Lock { layer, .. }
+            | Enable { layer, .. }
+            | Mask { layer, .. }
+            | Move { layer, .. }
+            | Opacity { layer, .. } => return Ok(vec![A::Layer(*layer)]),
+        };
+        stroke.validate(grid)?;
+        let mut keys = vec![A::Stroke(layer, stroke.id)];
+        let path = edit::Path::new(&stroke.area);
+        let dims = grid.dimensions();
+        let lo = grid
+            .lattice(path.lo)
+            .map(|v| (v as usize).saturating_sub(1));
+        let hi = grid
+            .lattice(path.hi)
+            .map(|v| (v as usize).saturating_add(1));
+        for z in lo[1]..=hi[1].min(dims[1] - 1) {
+            for x in lo[0]..=hi[0].min(dims[0] - 1) {
+                let p = [x, z];
+                if path.hit(grid.world(p)).is_none() {
+                    continue;
+                }
+                use TerrainEffect::*;
+                match stroke.effect {
+                    Raise { .. } | Lower { .. } | Smooth | Flatten { .. } => {
+                        keys.push(A::Elevation(p))
+                    }
+                    Soil { .. } => keys.push(A::Soil(p)),
+                    Paint { .. } => keys.push(A::Material(p)),
+                    _ => keys.extend([A::Elevation(p), A::Material(p), A::Soil(p)]),
+                }
+                if keys.len() > limit {
+                    return Err(invalid("terrain review selection exceeds address limit"));
+                }
+            }
+        }
+        Ok(keys)
+    }
+}
+
 impl TerrainDocument {
     pub fn new(recipe: TerrainRecipe) -> Self {
         Self {

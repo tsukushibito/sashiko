@@ -1,0 +1,156 @@
+use super::support::present;
+use super::*;
+use sashiko_qa_core::Part;
+use serde_json::json;
+use std::io::Write;
+
+impl Stage {
+    pub(super) fn observation(&self, _n: u32) -> (Vec<Part>, serde_json::Value) {
+        let parts = self
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let name = if i < geometry::TILES.len() {
+                    format!("tile-{i:02}")
+                } else if i >= geometry::OBJECTS - 2 {
+                    ["cedar-trunks", "cedar-crowns"][i + 2 - geometry::OBJECTS].to_string()
+                } else if i >= geometry::OBJECTS - 4 {
+                    ["distant-rock", "distant-shrub"][i + 4 - geometry::OBJECTS].to_string()
+                } else if i >= geometry::TILES.len() + 4 {
+                    format!("pool-{}", i - geometry::TILES.len() - 4)
+                } else {
+                    geometry::NAMES[i - geometry::TILES.len() + 1].to_owned()
+                };
+                Part {
+                    token: i as u32 + 1,
+                    object: name.clone(),
+                    source: "ravine".into(),
+                    part: name,
+                    lod: None,
+                    coverage: o.transform.capture_coverage(),
+                    casts_shadow: o.casts_shadow,
+                    morph: None,
+                }
+            })
+            .collect();
+        let rain = &self.weather;
+        let water = &rain.water;
+        let stats = rain.drops.stats();
+        let trail = water.wetness(Vec2::new(-4.85, 3.25)).unwrap();
+        let p = self.feet;
+        let q = self.cook.surface().query([p.x(), p.z()]).unwrap();
+        let state = json!({
+            "route":self.scene.name(),"clock":self.snapshot.time.weather,"sun":self.sky.direct_lux,
+            "lighting":format!("{:?}",self.light),"ddgi":self.probes.is_some(),"wet_gi":self.light==Light::Dynamic,
+            "erosion_m3":self.cook.erosion().eroded_m3, "elevation":self.cook.surface().height([-7.,0.]),
+            "generation":self.cook.surface().generation(),"tiles":self.cook.surface().tiles().len(),
+            "feet":p.to_array(),"ground":q.elevation,"river_depth":q.river_depth,
+            "rain": self.snapshot.background.rain_mm_h,"wind":self.snapshot.background.wind.to_array(),
+            "water":water.stored_m3(),"pool":water.pool_m3(),"infiltration":water.balance().infiltration_m3,
+            "residual":water.stored_m3()-water.balance().retained_m3(),"runoff":water.balance().runoff_m3,
+            "film":trail.film,"trail_mm":trail.pool_mm,"rings":rain.rings.active_rings(),
+            "drops":stats.falling,"splash":stats.splashing,"rejected":stats.rejected,
+            "sound":rain.sound.levels,"rms":rain.sound.rms,"faults":rain.sound.faults(),"device":rain.sound.live(),
+        });
+        (parts, state)
+    }
+}
+
+pub(super) fn qa(
+    root: &Path,
+    assets: &Path,
+    mut backend: RuntimeConfig,
+    options: &Options,
+) -> Result<()> {
+    let run = sashiko_qa_core::run_spec(root).map_err(|e| e.to_string())?;
+    if run.scenario.game != "terrain-lab"
+        || run.api != backend.shader_format().asset_directory()
+        || run.technique.is_some()
+        || run.occlusion.is_some()
+        || run.material_lod.is_some()
+    {
+        return Err("expected terrain-lab with the selected API and default technique".into());
+    }
+    let scene = Scene::parse(&run.scenario.route)?;
+    if let RuntimeConfig::Vulkan(config) = &mut backend {
+        config.window_ray_query = Light::for_scene(scene) != Light::Ibl;
+    }
+    let (host, renderer, stage) = open(
+        assets,
+        backend,
+        scene,
+        run.scenario.extent,
+        true,
+        options,
+        None,
+    )?;
+    let settings = json!({"tick_hz":60,"shadow_size":512,"ssr":false,"grid":[513,513]});
+    let routes = Scene::ALL.map(Scene::name);
+    support::serve(root, run, &routes, settings, host, renderer, stage)
+}
+
+pub(super) fn shots(
+    output: &Path,
+    assets: &Path,
+    backend: RuntimeConfig,
+    scene: Scene,
+    options: &Options,
+) -> Result<()> {
+    let extent = studio::extent(options.width)?;
+    std::fs::create_dir(output)?;
+    let (mut host, mut renderer, mut stage) =
+        open(assets, backend, scene, extent, false, options, None)?;
+    let frames = if scene.storm() { 241 } else { 65 };
+    let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
+    for n in 1..=frames {
+        stage.update(&mut renderer, n, false)?;
+        for frame in stage.weather.sound.block.iter() {
+            for channel in frame {
+                audio.write_all(&channel.to_le_bytes())?;
+            }
+        }
+        let save =
+            options.all_frames || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
+        present(
+            &mut host,
+            &mut renderer,
+            &mut stage,
+            n,
+            save.then_some(CapturePlane::DisplayColor),
+            |_, capture| save_png(&output.join(format!("{n:03}.png")), capture),
+        )?;
+        // Make the previous exposure measurement available at every step,
+        // including those without PNG output. Timing runs never take this path.
+        if !renderer.wait_idle(WAIT)? {
+            return Err("display capture did not retire".into());
+        }
+    }
+    audio.flush()?;
+    stage.finish(renderer)
+}
+
+pub(super) fn save_png(path: &Path, capture: sashiko_renderer::WindowCapture<'_>) -> Result<()> {
+    let srgb = std::array::from_fn::<_, 256, _>(|i| {
+        let x = i as f32 / 255.;
+        let y = if x <= 0.0031308 {
+            x * 12.92
+        } else {
+            1.055 * x.powf(1. / 2.4) - 0.055
+        };
+        (255. * y).round() as u8
+    });
+    let [w, h] = capture.extent;
+    let file = std::fs::File::create(path)?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    let rgb: Vec<_> = capture
+        .bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| p[..3].iter().map(|&x| srgb[x as usize]))
+        .collect();
+    encoder.write_header()?.write_image_data(&rgb)?;
+    Ok(())
+}

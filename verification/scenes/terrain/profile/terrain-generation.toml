@@ -1,0 +1,2 @@
+label = "地質と渓谷"
+args = ["--scene", "terrain-generation"]

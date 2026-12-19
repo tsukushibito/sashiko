@@ -1,0 +1,57 @@
+[package]
+name = "terrain-lab"
+version = "0.1.0"
+description = "Standalone walkable ravine and terrain authoring verification"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+vulkan = ["sashiko/vulkan"]
+d3d12 = ["sashiko/d3d12"]
+native = [
+    "vulkan",
+    "d3d12",
+    "sashiko/presentation",
+    "sashiko/frame-profiling",
+    "sashiko/live-inspector",
+    "sashiko/audio-output",
+    "sashiko/vegetation",
+    "sashiko/vfx",
+    "dep:sashiko-renderer",
+    "dep:sashiko-inspector-core",
+    "dep:sashiko-qa-core",
+    "dep:sashiko-ui",
+    "dep:sashiko-ui-renderer",
+    "dep:clipboard-win",
+    "dep:winit",
+    "dep:png",
+]
+memory-profiling = ["sashiko/memory-profiling"]
+development-validation = ["sashiko/development-validation"]
+
+[dependencies]
+sashiko = { path = "../../../crates/sashiko", version = "0.1.0", default-features = false, features = ["terrain","asset","physics"] }
+sashiko-world-cook = { path = "../../../tools/crates/sashiko-world-cook", version = "0.1.0" }
+sashiko-world-review-core = { path = "../../../tools/crates/sashiko-world-review-core", version = "0.1.0" }
+sashiko-world-review-tools = { path = "../../../tools/sashiko-world-review", version = "0.1.0" }
+clap = {version="4",default-features=false,features=["std","derive","help","usage","error-context"]}
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(windows)'.dependencies]
+sashiko-renderer = {path="../../../crates/sashiko-renderer",version="0.1.0",default-features=false,features=["quality-capture"],optional=true}
+sashiko-inspector-core = {path="../../../tools/crates/sashiko-inspector-core",version="0.1.0",optional=true}
+sashiko-qa-core = {path="../../../tools/crates/sashiko-qa-core",version="0.1.0",optional=true}
+sashiko-ui = {path="../../../crates/sashiko-ui",version="0.1.0",optional=true}
+sashiko-ui-renderer = {path="../../../crates/sashiko-ui-renderer",version="0.1.0",features=["d3d12","vulkan","presentation"],optional=true}
+clipboard-win = {version="5.4",optional=true}
+winit = {version="0.30", default-features=false, features=["rwh_06"],optional=true}
+png = {version="0.18",optional=true}
+
+[dev-dependencies]
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+sashiko-qa-core = { path = "../../../tools/crates/sashiko-qa-core", version = "0.1.0" }
+
+[lints]
+workspace = true

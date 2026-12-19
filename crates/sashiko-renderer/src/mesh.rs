@@ -101,8 +101,10 @@ pub struct MeshData {
 }
 impl MeshData {
     pub fn pbr(vertices: &[PbrVertex], indices: &[u32]) -> Result<Self, GraphError> {
-        let bytes: Vec<_> = vertices.iter().flat_map(|v| v.encode()).collect();
-        let geometry = GeometryData::new(PbrVertex::STRIDE, &bytes, indices)?;
+        // Encode whole records so the iterator has an exact size even on
+        // large editable meshes. Keep the byte layout and endianness explicit.
+        let records: Vec<_> = vertices.iter().map(|v| v.encode()).collect();
+        let geometry = GeometryData::new(PbrVertex::STRIDE, records.as_flattened(), indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position())?,
@@ -120,15 +122,12 @@ impl MeshData {
                 "material UV1 must provide a finite pair per vertex",
             ));
         }
-        let bytes: Vec<_> = vertices
-            .iter()
-            .zip(uv1)
-            .flat_map(|(v, p)| {
-                v.encode()
-                    .into_iter()
-                    .chain(p.iter().copied().flat_map(f32::to_le_bytes))
-            })
-            .collect();
+        let mut bytes = Vec::with_capacity(vertices.len() * PbrVertex::UV1_STRIDE as usize);
+        for (v, [u, w]) in vertices.iter().zip(uv1) {
+            bytes.extend_from_slice(&v.encode());
+            bytes.extend_from_slice(&u.to_le_bytes());
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
         let geometry = GeometryData::new(PbrVertex::UV1_STRIDE, &bytes, indices)?;
         Ok(Self::custom(
             geometry,

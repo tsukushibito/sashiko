@@ -1,0 +1,248 @@
+//! Drives the same pointer paths as a user, on a fresh, disposable case.
+//! No clipboard access and no message is sent to a service.
+use super::*;
+use sashiko_world_review_core::{Digest, terrain::TerrainProposal};
+
+pub(super) struct Workflow<'a> {
+    root: &'a Path,
+    initial: Option<Digest>,
+    edited: Option<Digest>,
+    adopted: Option<Digest>,
+    preview: Option<f32>,
+    changed: Vec<(u32, f64)>,
+}
+
+const END: u32 = 151;
+
+impl<'a> Workflow<'a> {
+    pub(super) fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            initial: None,
+            edited: None,
+            adopted: None,
+            preview: None,
+            changed: Vec::new(),
+        }
+    }
+    pub(super) fn before(
+        &mut self,
+        n: u32,
+        i: &mut Controls,
+        e: &mut Editor,
+        s: &Stage,
+    ) -> Result<()> {
+        i.events.clear();
+        i.moves.fill(false);
+        i.look = [0.; 2];
+        i.scroll = 0.;
+        let panel = s.panel.as_ref().ok_or("no panel")?;
+        let scale = s.extent[0] as f32 / SIZE[0];
+        let pointer = |i: &mut Controls, pos: [f32; 2], down: Option<bool>| {
+            i.cursor = pos.map(|x| x * scale);
+            if let Some(down) = down {
+                i.events.push(Input::Pointer(i.cursor, down));
+            }
+        };
+        let world = |p| Panel::project(s.lens, s.cook.surface(), p).ok_or("unprojectable brush");
+        let click = match n {
+            1 => {
+                self.initial = Some(e.review.data().base);
+                None
+            }
+            3 => Some(Action::Camera(4)),
+            5 => Some(Action::Tool(Brush::Raise)),
+            6..=9 => {
+                pointer(i, world([-7., 0.])?, None);
+                None
+            }
+            10 => {
+                pointer(i, world([-7.35, 0.])?, Some(true));
+                None
+            }
+            11..=13 => {
+                pointer(i, world([-7., 0.])?, None);
+                None
+            }
+            14 => {
+                pointer(i, world([-6.65, 0.])?, Some(false));
+                None
+            }
+            20 => Some(Action::History(false)),
+            23 => Some(Action::History(true)),
+            25 => Some(Action::Review(true)),
+            26 => {
+                let p = world([-6., 1.])?;
+                pointer(i, p, Some(true));
+                pointer(i, p, Some(false));
+                None
+            }
+            27 => Some(Action::StartText),
+            28 => {
+                i.events.push(Input::Text(
+                    "道の脇に低い丘を作り、岩肌の塗り分けは別案にしてください。".into(),
+                ));
+                None
+            }
+            30 => Some(Action::Request),
+            33 => {
+                let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
+                let key = e.last_request.as_deref().ok_or("missing terrain request")?;
+                let req = &other.data().requests[key];
+                if (req.at[0] + 6.).abs() > 0.2
+                    || req.text.is_empty()
+                    || !other.prompt(key)?.contains("review propose")
+                {
+                    return Err("bad request metadata".into());
+                }
+                let mut material = Brush::Rock.draw(other.cook(), 3, &[[-9.7, -2.]], 1.4, 0.4)?;
+                if let TerrainOperation::Draw { stroke, .. } = &mut material {
+                    stroke.id += 1;
+                }
+                let raise = Brush::Raise.draw(other.cook(), 3, &[req.at], 1.8, 0.8)?;
+                let part = |title: &str, op| TerrainProposal {
+                    summary: title.to_owned(),
+                    reason: String::new(),
+                    requires: vec![],
+                    operations: vec![op],
+                };
+                other.propose(
+                    key,
+                    req.base,
+                    vec![
+                        part("林道の西に高さ 0.8 m の丘を追加", raise),
+                        part("丘の向こう側に岩肌を追加", material),
+                    ],
+                )?;
+                None
+            }
+            41 => Some(Action::Compare(false)),
+            45 => Some(Action::Compare(true)),
+            49 => Some(Action::Part(1)),
+            50 | 54 => Some(Action::Select),
+            55 => Some(Action::Part(-1)),
+            57 => Some(Action::Accept),
+            60 => Some(Action::Review(false)),
+            61 => Some(Action::Publish),
+            63 => Some(Action::Reload),
+            65 => Some(Action::Camera(2)),
+            66 => Some(Action::Rain(2)),
+            88 => Some(Action::Pause),
+            90 => Some(Action::Light(Light::Dynamic)),
+            107 => Some(Action::Light(Light::Fixed)),
+            113 => Some(Action::Light(Light::Dynamic)),
+            115 => Some(Action::History(false)),
+            118 => Some(Action::History(true)),
+            122 => Some(Action::Mode(Mode::Walk)),
+            123..=132 => {
+                i.moves[2] = true;
+                if matches!(n, 124 | 129) {
+                    i.events.push(Input::Key(KeyCode::Tab, false));
+                }
+                None
+            }
+            133 => Some(Action::Mode(Mode::Edit)),
+            134 => Some(Action::Light(Light::Ibl)),
+            135 => Some(Action::Sound(0)),
+            136 => Some(Action::Sound(1)),
+            137 => Some(Action::Step),
+            138 => Some(Action::Reset),
+            139 => Some(Action::Add),
+            141 | 142 => Some(Action::Lock),
+            143 | 144 => Some(Action::Enable),
+            145..=149 => Some(Action::History(false)),
+            150 => Some(Action::Publish),
+            _ => None,
+        };
+        if let Some(a) = click {
+            let p = panel.center(a)?;
+            pointer(i, p, Some(true));
+            pointer(i, p, Some(false));
+        }
+        Ok(())
+    }
+    pub(super) fn after(&mut self, n: u32, e: &Editor, s: &Stage, elapsed: Duration) -> Result<()> {
+        let base = e.review.data().base;
+        let height = s
+            .cook
+            .surface()
+            .height(e.focus)
+            .ok_or("focus outside ground")?;
+        let ok = match n {
+            10 => !e.path.is_empty() && Some(base) == self.initial,
+            14 => {
+                self.edited = Some(base);
+                Some(base) != self.initial && s.cook.document() == e.review.cook().document()
+            }
+            20 => Some(base) == self.initial,
+            23 => Some(base) == self.edited,
+            33 => {
+                self.preview = Some(height);
+                e.after && e.review.pending().count() == 2 && Some(base) == self.edited
+            }
+            41 => !e.after && height + 0.7 < self.preview.unwrap(),
+            45 => e.after && Some(height) == self.preview,
+            50 => e.candidate.as_ref().is_some_and(|p| p.keys().len() == 2),
+            54 => e.candidate.as_ref().is_some_and(|p| p.keys() == ["t001"]),
+            57 => {
+                self.adopted = Some(base);
+                let doc = s.cook.document();
+                Some(base) != self.edited
+                    && Some(height) == self.preview
+                    && doc.layers[2].strokes.len() == 2
+                    && doc == e.review.cook().document()
+            }
+            63 => Some(base) == self.adopted && e.review.folder().join("world").is_dir(),
+            88 => e.paused && s.weather.water.stored_m3() > 0.,
+            90 | 113 | 118 => s.light == Light::Dynamic && s.probes.is_some(),
+            107 => s.light == Light::Fixed,
+            115 => Some(base) == self.edited && s.probes.is_some(),
+            124..=128 => e.hidden && e.paused,
+            129 => !e.hidden && e.paused,
+            132 => e.mode == Mode::Walk && (s.lens.eye.y() - s.feet.y() - 1.55).abs() < 0.001,
+            136 => s.weather.sound.enabled == [false; 2],
+            138 => s.weather.water.stored_m3() == 0.,
+            139 => s.cook.document().layers.len() == 4,
+            141 => s.cook.document().layers[3].locked,
+            143 => !s.cook.document().layers[3].enabled,
+            149 => Some(base) == self.adopted,
+            _ => true,
+        };
+        if !ok {
+            return Err(format!("editor check failed at frame {n}: {}", e.message).into());
+        }
+        if matches!(
+            n,
+            10 | 14 | 20 | 23 | 33 | 41 | 45 | 50 | 54 | 57 | 61 | 90 | 107 | 115 | 118 | 134 | 150
+        ) {
+            self.changed.push((n, elapsed.as_secs_f64() * 1e3));
+        }
+        Ok(())
+    }
+    pub(super) fn capture(&self, n: u32, all: bool) -> Option<PathBuf> {
+        (all || matches!(
+            n,
+            9 | 12 | 18 | 29 | 36 | 43 | 53 | 59 | 87 | 103 | 111 | 127 | 132
+        ))
+        .then(|| self.root.join(format!("{n:03}.png")))
+    }
+    pub(super) fn finished(&self, n: u32) -> bool {
+        n == END
+    }
+    pub(super) fn finish(self, n: u32, e: &Editor) -> Result<()> {
+        let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
+        if !self.finished(n)
+            || Some(reopened.data().base) != self.adopted
+            || reopened.publish()?.written != 0
+        {
+            return Err("editor check failed to persist the adopted source".into());
+        }
+        let summary = serde_json::json!({"frames":n,"initial":self.initial,"edited":self.edited,"adopted":self.adopted,"update_ms":self.changed});
+        std::fs::write(
+            self.root.join("workflow.json"),
+            serde_json::to_vec_pretty(&summary)?,
+        )?;
+        println!("{summary}");
+        Ok(())
+    }
+}

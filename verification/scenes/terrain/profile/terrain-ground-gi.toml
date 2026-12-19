@@ -1,0 +1,2 @@
+label = "降雨と DDGI で地表だけを描画"
+args = ["--scene", "terrain-rain-gi", "--terrain-only"]

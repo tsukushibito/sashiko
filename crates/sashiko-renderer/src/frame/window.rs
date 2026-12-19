@@ -356,6 +356,20 @@ impl WindowRenderer {
         self.renderer.drawing.runtime()
     }
 
+    /// Retire a static ray scene and its persistent buffers at an idle scene
+    /// boundary. Keep ownership on a busy renderer so the caller can retry.
+    #[cfg(all(feature = "vulkan", feature = "d3d12"))]
+    pub fn retire_probes(
+        &mut self,
+        probes: &mut Option<crate::ddgi::WindowProbes>,
+    ) -> PipelineResult<()> {
+        self.ready_for_change()?;
+        if let Some(p) = probes.take() {
+            p.release(self.renderer.drawing.runtime())?;
+        }
+        Ok(())
+    }
+
     /// Add a texture reservation at an explicit capacity-change boundary.
     pub fn prepare_texture(
         &mut self,

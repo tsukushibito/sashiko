@@ -10,6 +10,7 @@
 
 | 確認したいこと | 入口 |
 |---|---|
+| 地形の生成、侵食、編集、渡河、雨水と照明 | [Terrain Lab](scenes/terrain/README.md)。独立した渓谷での直接編集、提案の部分採用、保存と 8 本の固定シナリオ |
 | 昼夜、天候、風、露出、月と星、間接光 | [frame の屋外シーン](../docs/guides/examples.md#env-scene)。手動切替と 65 枚の固定シナリオを共用 |
 | 雨粒、飛沫、濡れ、反射と波紋、雨音と風音 | [frame の env-rain](../docs/guides/examples.md#rain-scene)。手動切替と 241 枚の降雨・乾燥、通常描画での反射比較。[DDGI の濡れ連動と固定版](../docs/guides/examples.md#rain-gi)で反射光も比較 |
 | 物体の移動、カメラカット、LOD、影 | [frame](scenes/frame/sashiko.toml) の `motion`、`cut`、`lod`、`shadow`。QA と計測で同じ経路を選べる。[準備と実行](../docs/guides/examples.md#frame-scene) |

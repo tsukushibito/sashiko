@@ -1,0 +1,2 @@
+label = "降雨と DDGI"
+args = ["--scene", "terrain-rain-gi"]

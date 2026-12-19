@@ -6,7 +6,7 @@ use sashiko::{
         water::{Receiver, Response, WaterGrid},
     },
     math::{Vec2, Vec3},
-    rain::{Patch, Puddles, Rain, WetMaterial},
+    rain::{Patch, Puddles, Rain, RippleField, WetMaterial},
     vfx::Kind,
 };
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
@@ -153,6 +153,11 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     .unwrap();
     let mut rain = Rain::new(PATCH, 6., 24).unwrap();
     assert!(Rain::new(PATCH, f32::NAN, 24).is_err());
+    assert!(rain.follow(Vec2::ZERO, f32::NAN).is_err());
+    assert!(rain.follow(Vec2::new(f32::INFINITY, 0.), 6.).is_err());
+    let mut field = RippleField::new(PATCH, [128, 128], 2).unwrap();
+    let mut pixels = vec![[0; 4]; 128 * 128];
+    assert!(field.write(&mut pixels[..2]).is_err());
     assert_eq!(Rain::atlas().len(), 64 * 32 * 4);
 
     let before = HeapSnapshot::now();
@@ -176,6 +181,17 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
             .all(|p| p[..2] == [255; 2])
     );
     let waves = materials.frame_pixels_mut(h, "ripples").unwrap();
+    for p in [Vec2::ZERO, Vec2::new(-2., 2.)] {
+        assert!(field.impact(p));
+    }
+    assert!(!field.impact(Vec2::ZERO));
+    for _ in 0..12 {
+        field.tick();
+    }
+    field.write(&mut pixels).unwrap();
+    assert_eq!(pixels, waves);
+    field.clear();
+    assert_eq!(field.active_rings(), 0);
     let tilted = |p: &&[u8; 4]| p[..2] != [128; 2];
     assert!(waves.iter().filter(tilted).count() > 32);
     assert_eq!(waves[64 * 128 + 64][..2], [128; 2]);
@@ -227,6 +243,27 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
         assert_eq!(rain.stats(), Default::default());
         assert_eq!(rain.layer().world.stats(), Default::default());
     }
+
+    // Moving the birth plane must not teleport drops already in flight.
+    rain.reset();
+    rain.tick(&storm, 1., |_, _| None, |_| unreachable!())
+        .unwrap();
+    rain.follow(Vec2::new(100., 0.), 12.).unwrap();
+    rain.tick(&storm, 1., |_, _| None, |_| unreachable!())
+        .unwrap();
+    let mut counts = [0; 2];
+    rain.tick(
+        &dry,
+        1.,
+        |a, _| {
+            counts[usize::from(a.x() > 50.)] += 1;
+            None
+        },
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(counts, [12, 12]);
+    rain.follow(PATCH.center, 6.).unwrap();
 
     // Worst-case burst. All trajectories end on the same accepted tick.
     rain.reset();

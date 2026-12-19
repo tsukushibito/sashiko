@@ -1,0 +1,8 @@
+game = "terrain-lab"
+route = "terrain-generation"
+extent = [640, 360]
+frames = 65
+save = [[1,1],[16,17],[32,33],[48,49],[65,65]]
+around = 0
+save_events = false
+limit_mib = 512

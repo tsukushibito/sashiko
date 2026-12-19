@@ -1,0 +1,79 @@
+{
+  "materials": {
+    "solid": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{}}
+      ],
+      "output": 0
+    },
+    "ground": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"trail","uv":{"scale":[90,90]}},"factor":{"fixed":[0.44,0.475,0.53]}},"roughness":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":0.84}},"normal":{"texture":{"image":"trail_n","uv":{"scale":[90,90]}},"scale":{"fixed":0.85}},"detail_color":{"fixed":[0.6136364,0.5684211,0.5283019]},"detail_weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}},"metallic":{"fixed":0}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"wood","uv":{"scale":[64,64]}},"factor":{"fixed":[0.223,0.353,0.211]}},"roughness":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":0.93}},"normal":{"texture":{"image":"wood_n","uv":{"scale":[64,64]}},"scale":{"fixed":0.96}},"detail_color":{"fixed":[0.5829596,0.7365439,0.6635071]},"detail_weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}},"metallic":{"fixed":0}}},
+        {"op":"blend","a":0,"b":1,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"triplanar"},"factor":{"fixed":[0.56,0.61,0.68]}},"roughness":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":0.87}},"normal":{"texture":{"image":"stone_n","uv":{"scale":[55,55]}},"scale":{"fixed":0.36}},"detail_color":{"fixed":[0.4642857,0.5081967,0.5441176]},"detail_weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}},"metallic":{"fixed":0}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"stone","uv":{"set":1}},"factor":{"fixed":[0.56,0.61,0.68]}},"roughness":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":0.87}},"detail_color":{"fixed":[0.4642857,0.5081967,0.5441176]},"detail_weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}},"metallic":{"fixed":0}}},
+        {"op":"blend","a":3,"b":4,"weight":{"fixed":0.77}},
+        {"op":"blend","a":2,"b":5,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"trail","uv":{"scale":[90,90]}},"factor":{"fixed":[0.12,0.115,0.08]}},"roughness":{"fixed":0.15},"ior":{"fixed":1.333},"normal":{"texture":{"image":"trail_n","uv":{"scale":[90,90]}},"scale":{"fixed":0.09}},"metallic":{"fixed":0}}},
+        {"op":"blend","a":6,"b":7,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}}
+      ],
+      "output": 8
+    },
+    "river": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"trail"},"factor":[0.048,0.16,0.142]},"roughness":0.078,"ior":1.333,"normal":{"texture":{"image":"flow"},"encoding":"xy","scale":0.53}}}
+      ],
+      "output": 0
+    },
+    "boulder": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"rock"},"factor":[0.65,0.69,0.78]},"roughness":0.82,"normal":{"texture":{"image":"rock_n"},"scale":0.15}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"rock"},"factor":[0.28,0.35,0.41]},"roughness":0.38,"normal":{"texture":{"image":"rock_n"},"scale":0.15}}},
+        {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
+      ],
+      "output": 2
+    },
+    "shrub": {
+      "version": 1,
+      "coverage": {"mode":"mask","double_sided":true,"opacity":{"texture":{"image":"leaves"},"factor":{"fixed":1},"channel":"a"}},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"leaves"},"factor":[0.33,0.55,0.31]},"roughness":0.89}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"leaves"},"factor":[0.235,0.43,0.239]},"roughness":0.67}},
+        {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
+      ],
+      "output": 2
+    },
+    "grass": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":[0.092,0.16,0.038],"roughness":0.88}},
+        {"op":"surface","material":{"base_color":[0.056,0.12,0.026],"roughness":0.68}},
+        {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
+      ],
+      "output": 2
+    },
+    "pool": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"texture":{"image":"trail"},"factor":[0.088,0.1,0.075]},"roughness":0.058,"ior":1.333,"normal":{"texture":{"image":"waves"},"encoding":"xy","scale":0.87}}}
+      ],
+      "output": 0
+    }
+  },
+  "targets": [
+    {"backends":["vulkan","d3d12"],"settings":{"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5,"ssr":1}}}},
+    {"backends":["vulkan","d3d12"],"settings":{"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5}}}},
+    {"backends":["vulkan","d3d12"],"settings":{"quality_capture":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5}}}}
+  ]
+}

@@ -80,5 +80,41 @@ fn non_binary_far_grid_and_change_classes() {
     assert_eq!(changes.samples, [[0, 0], [1, 1]]);
     assert_eq!(changes.collision, [[0, 0]]);
     assert_eq!(changes.drainage, changes.collision);
-    assert_eq!(changes.shading.len(), 4);
+    assert_eq!(changes.shading, [[0, 0], [1, 0], [1, 1]]);
+}
+
+#[test]
+fn shading_halo_matches_full_normals_for_interior_edges_and_corners() {
+    for cells in [1, 2, 4] {
+        let g = TerrainGrid::try_from(GridSpec {
+            tile_cells: cells,
+            tiles: [3, 3],
+            ..grid().spec()
+        })
+        .unwrap();
+        let a = TerrainSnapshot::from_fn(g, 0, |_| TerrainSample::soil(0.)).unwrap();
+        let [width, depth] = g.dimensions();
+        for z in 0..depth {
+            for x in 0..width {
+                let b = TerrainSnapshot::from_fn(g, 1, |p| {
+                    TerrainSample::soil(if p == [x, z] { 1. } else { 0. })
+                })
+                .unwrap();
+                let changes = TerrainChangeSet::between(&a, &b);
+                let expected: Vec<_> = g
+                    .tiles()
+                    .filter(|&id| {
+                        let [i, j] = g.tile_origin(id);
+                        (j..=j + g.cells()).any(|v| {
+                            (i..=i + g.cells()).any(|u| {
+                                let p = [u, v];
+                                a.vertex(p) != b.vertex(p) || a.normal(p) != b.normal(p)
+                            })
+                        })
+                    })
+                    .collect();
+                assert_eq!(changes.shading, expected, "{cells} at {x},{z}");
+            }
+        }
+    }
 }

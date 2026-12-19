@@ -59,7 +59,7 @@ sashiko-asset-cook shader cook --profile shader-profile.json --backend vulkan --
 | `temporal` | `mode` は `atmosphere_only`（既定）、`resolve`、`supersampled` から選ぶ。`object_motion` でオブジェクトの速度描画を加える。 |
 | `post` | `base` に `PostProcessSettings`、`volumes` に `PostProcessVolume` の配列を渡す。標準フレームでは表示カーブ、モーションブラーには `temporal` も指定する。人物材質と GTAO・SSR の補助出力は併用できない。 |
 | 出力 | `OutputPrograms::import` には `"neutral_tone_map": true` と、出力先に応じた `display_fxaa` または `capture_fxaa` が必要。カメラ表示には `display_curves` に `neutral` や `agx`、フィルム合成には `"film": true` を追加する。 |
-| `canvas` | `image` と `fill` は真偽値。`surface_fxaa` は UI 合成前のシーン転送で許可する FXAA の配列。例として `"canvas":{"surface_fxaa":[true]}` と `"display_fxaa":[false]` を組み合わせる。標準フレームの Surface は最終出力の FXAA と `post` を無効にする。 |
+| `canvas` | `image` と `fill` は真偽値。`surface_fxaa` は UI 合成前のシーン転送で許可する FXAA の配列。例として `"canvas":{"surface_fxaa":[true]}` と `"display_fxaa":[false]` を組み合わせる。標準フレームの Surface では最終出力の FXAA を無効にする。カメラの `post` は描画解像度で完了し、シーンの転送、UI の合成、最終出力の順に処理する。 |
 | その他 | 独立した `bloom` は `off`（既定）、`tent`、`box`。`picking`、`compute_skin`、`frustum_visibility`、`virtual_textures` は各パスの有効・無効を指定する。 |
 
 配布の対象はアプリが読み込む標準モジュール。独自の材質や作例専用シェーダーはアプリで用意する。リポジトリ内の検証用バイナリは複数のクレートに分かれているため、一式を生成するときは `shader cook` を使う。`shader package` は指定した入力先のファイルだけを参照する。

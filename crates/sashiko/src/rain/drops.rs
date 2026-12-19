@@ -163,6 +163,15 @@ impl Rain {
         })
     }
 
+    /// Move only the birth plane, preserving existing world-space trajectories.
+    pub fn follow(&mut self, center: crate::math::Vec2, ceiling: f32) -> PipelineResult<()> {
+        if !ceiling.is_finite() || !center.length().is_finite() {
+            return Err("invalid rain origin".into());
+        }
+        self.patch.center = center;
+        self.ceiling = ceiling;
+        Ok(())
+    }
     pub fn reset(&mut self) {
         self.ticks = 0;
         self.drops.clear();

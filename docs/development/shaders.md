@@ -20,7 +20,8 @@ cargo xtask shaders materials
   一致するファイルは再利用します。WebGPU の変換器はクックツールに含まれます。
   `--backend webgpu` で WGSL を、`--backend all` で全形式を作ります。
 - `shaders materials` は各アプリのプロファイルに登録した構造をクックします。
-  `--project frame`（機能別の検証）、`--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
+  `--project frame`（機能別の検証）、`--project terrain`（[Terrain Lab](../guides/terrain-lab.md)）、
+  `--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
   `--project vegetation`（植生ツール）で対象を絞れます。
   `--verify` はコンパイラーを起動せず、現在の計画、アプリの承認値とローカルの全ファイルを照合します。
   実行時ディレクトリを入れ替える場合、API ごとの `materials/` と

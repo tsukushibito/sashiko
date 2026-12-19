@@ -70,7 +70,13 @@ impl FramePrograms {
                 crate::passes::post::PostProcessExtents {
                     raster: render,
                     resolved,
-                    output: display,
+                    // Styled surfaces sample the finished native camera. UI
+                    // layout, scaling and text are applied after its optics.
+                    output: if self.canvas.surface.is_some() {
+                        render
+                    } else {
+                        display
+                    },
                 },
             )?;
         }

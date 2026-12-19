@@ -1,0 +1,2 @@
+label = "降雨と通常照明で地表だけを描画"
+args = ["--scene", "terrain-rain", "--terrain-only"]

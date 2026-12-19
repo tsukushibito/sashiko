@@ -1,0 +1,2 @@
+label = "集水・越流・乾燥"
+args = ["--scene", "terrain-water"]

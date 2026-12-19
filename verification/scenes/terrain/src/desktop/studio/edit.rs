@@ -1,0 +1,529 @@
+use super::*;
+use std::collections::BTreeSet;
+
+fn cycle(i: usize, offset: i32, count: usize) -> usize {
+    (i as i32 + offset).rem_euclid(count as i32) as usize
+}
+fn stamp_text(target: &mut String, value: &str) {
+    for c in value.chars() {
+        if target.len() + c.len_utf8() > 8192 {
+            break;
+        }
+        if !c.is_control() {
+            target.push(c);
+        } else if c == '\n' {
+            target.push(' ');
+        }
+    }
+}
+fn point(s: &Stage, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+    let [right, up, forward] = s.lens.axes();
+    let [w, h] = SIZE;
+    let v = forward * camera::FOCAL + right * ((2. * x - w) / h) + up * (1. - 2. * y / h);
+    let p = s.ground.ray(s.lens.eye, v.normalize_or_zero() * 480.)?;
+    Some([p.x(), p.z()])
+}
+
+impl Editor {
+    fn tool_point(&mut self, pos: [f32; 2]) {
+        if self.path.len() < 256
+            && self
+                .path
+                .last()
+                .is_none_or(|p| (p[0] - pos[0]).hypot(p[1] - pos[1]) > 0.18 * self.radius.max(1.))
+        {
+            self.path.push(pos);
+        }
+    }
+    fn pointer(&mut self, s: &mut Stage, pos: [f32; 2], down: bool) -> Result<()> {
+        let panel = s.panel.as_ref().unwrap();
+        if down {
+            self.path.clear();
+            self.typing = false;
+            self.composition.clear();
+            self.dirty = true;
+            if let Some(a) = panel.target(pos) {
+                return self.act(s, a);
+            }
+            if !panel.canvas(pos) || self.mode != Mode::Edit {
+                return Ok(());
+            }
+            let Some(p) = point(s, pos) else {
+                return Ok(());
+            };
+            self.focus = p;
+            if self.review_tab {
+                self.message = "依頼する場所を選択しました".to_owned();
+            } else {
+                self.tool_point(p);
+            }
+        } else if !self.path.is_empty() {
+            if panel.canvas(pos)
+                && let Some(p) = point(s, pos)
+            {
+                self.tool_point(p);
+            }
+            let op = self.brush.draw(
+                self.review.cook(),
+                self.layer,
+                &self.path,
+                self.radius,
+                self.power,
+            );
+            self.path.clear();
+            self.apply(op?)?;
+            self.message = format!("{}を適用  ・  元に戻す  Ctrl + Z", self.brush.name());
+        }
+        Ok(())
+    }
+
+    fn motion(&mut self, s: &mut Stage, i: &mut Controls) {
+        let [dx, dy] = std::mem::take(&mut i.look);
+        if self.typing {
+            return;
+        }
+        let lens = &mut s.lens;
+        lens.yaw += 0.003 * dx;
+        lens.pitch = (lens.pitch - 0.003 * dy).clamp(-1.55, 1.55);
+        let [a, d, w, b, q, e, fast] = i.moves.map(|k| u8::from(k) as f32);
+        let [right, _, forward] = lens.axes();
+        let stride = if self.mode == Mode::Walk {
+            (2.5 + fast * 3.) / 60.
+        } else {
+            (5. + fast * 18.) / 60.
+        };
+        if self.mode == Mode::Walk {
+            let delta =
+                (right * (d - a) + Vec3::Y.cross(right) * (w - b)).normalize_or_zero() * stride;
+            let p = s.ground.walk(s.feet, delta);
+            if p.x().abs() < 127.5 && p.z().abs() < 127.5 {
+                s.feet = p;
+            }
+            lens.eye = s.feet + Vec3::Y * 1.55;
+        } else {
+            let delta =
+                (right * (d - a) + forward * (w - b) + Vec3::Y * (e - q)).normalize_or_zero();
+            let p = lens.eye + delta * stride;
+            let x = p.x().clamp(-127.5, 127.5);
+            let z = p.z().clamp(-127.5, 127.5);
+            let floor = s.cook.surface().height([x, z]).unwrap() + 0.18;
+            lens.eye = Vec3::new(x, p.y().min(250.).max(floor), z);
+        }
+    }
+    fn key(&mut self, s: &mut Stage, key: KeyCode, ctrl: bool) -> Result<()> {
+        use KeyCode::*;
+        if self.typing {
+            match key {
+                Escape | Enter | NumpadEnter if self.composition.is_empty() => self.typing = false,
+                Backspace if self.composition.is_empty() => {
+                    self.text.pop();
+                }
+                KeyV if ctrl => {
+                    let value = clipboard_win::get_clipboard_string()
+                        .map_err(|_| "クリップボードを読めません")?;
+                    stamp_text(&mut self.text, &value);
+                }
+                _ => (),
+            }
+            self.dirty = true;
+            return Ok(());
+        }
+        let action = match key {
+            Escape => {
+                if !self.path.is_empty() {
+                    self.path.clear();
+                } else if self.hidden {
+                    self.hidden = false;
+                    self.dirty = true;
+                } else {
+                    self.exit = true;
+                }
+                return Ok(());
+            }
+            KeyS if ctrl => Action::Publish,
+            KeyZ if ctrl => Action::History(false),
+            KeyY if ctrl => Action::History(true),
+            Tab => Action::Hide,
+            Space => Action::Pause,
+            KeyN => Action::Step,
+            KeyF => Action::Mode(Mode::Fly),
+            KeyG => Action::Mode(Mode::Walk),
+            KeyB => Action::Mode(Mode::Edit),
+            KeyR => Action::Rain((self.rain + 1) % 4),
+            KeyT => Action::Sun((self.hour + 1) % 4),
+            KeyV => Action::Wind((self.wind + 1) % 3),
+            KeyL => Action::Light(match self.light {
+                Light::Ibl => Light::Dynamic,
+                Light::Dynamic => Light::Fixed,
+                Light::Fixed => Light::Ibl,
+            }),
+            KeyC => Action::Review(!self.review_tab),
+            Digit1 => Action::Camera(0),
+            Digit2 => Action::Camera(1),
+            Digit3 => Action::Camera(2),
+            Digit4 => Action::Camera(3),
+            Digit5 => Action::Camera(4),
+            Digit6 => Action::Camera(5),
+            _ => return Ok(()),
+        };
+        self.act(s, action)
+    }
+    pub(super) fn input(&mut self, i: &mut Controls, s: &mut Stage, scripted: bool) -> Result<()> {
+        let scale = SIZE[0] / s.extent[0] as f32;
+        let logical = |p: [f32; 2]| p.map(|x| x * scale);
+        if self.last_poll.elapsed() >= Duration::from_millis(500) || scripted {
+            self.last_poll = Instant::now();
+            let result = match self.review.poll() {
+                Ok(true) => self.inbox(),
+                Ok(false) => Ok(()),
+                Err(e) => Err(e.into()),
+            };
+            self.report(result, scripted)?;
+        }
+        self.motion(s, i);
+        for event in i.events.drain(..) {
+            let result = match event {
+                Input::Pointer(p, down) => self.pointer(s, logical(p), down),
+                Input::Key(k, ctrl) => self.key(s, k, ctrl),
+                Input::Text(t) if self.typing => {
+                    stamp_text(&mut self.text, &t);
+                    self.dirty = true;
+                    Ok(())
+                }
+                Input::Composition(t) if self.typing => {
+                    self.composition = t;
+                    self.dirty = true;
+                    Ok(())
+                }
+                Input::Blur => {
+                    self.typing = false;
+                    self.composition.clear();
+                    self.path.clear();
+                    self.dirty = true;
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+            self.report(result, scripted)?;
+        }
+        let pos = logical(i.cursor);
+        let panel = s.panel.as_mut().unwrap();
+        self.dirty |= panel.hover(pos);
+        let canvas = panel.canvas(pos);
+        let wheel = std::mem::take(&mut i.scroll);
+        if wheel != 0. && self.mode == Mode::Edit && !self.typing {
+            self.radius = (self.radius * 1.12f32.powf(wheel)).clamp(0.5, 36.);
+            self.dirty = true;
+        }
+        self.aim = if self.mode == Mode::Edit && canvas && !self.hidden && !self.typing {
+            point(s, pos)
+        } else {
+            None
+        };
+        if !self.path.is_empty()
+            && let Some(p) = self.aim
+        {
+            self.tool_point(p);
+        }
+        Ok(())
+    }
+    pub(super) fn report(&mut self, result: Result<()>, scripted: bool) -> Result<()> {
+        if let Err(e) = result {
+            if scripted {
+                return Err(e);
+            }
+            eprintln!("Terrain Lab: {e}");
+            self.message = e.to_string();
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, op: TerrainOperation) -> Result<()> {
+        self.review.edit(&[op])?;
+        self.committed();
+        Ok(())
+    }
+    fn committed(&mut self) {
+        self.sync = true;
+        self.candidate = None;
+        self.after = false;
+        self.part = 0;
+        self.dirty = true;
+        self.path.clear();
+    }
+    pub(super) fn inbox(&mut self) -> Result<()> {
+        self.committed();
+        let key = self.review.pending().next().map(str::to_owned);
+        if let Some(key) = key {
+            self.review_tab = true;
+            self.hidden = false;
+            self.focus = self.review.data().requests[&key].at;
+            self.message = format!(
+                "{} 件の提案  ・  選択した案を比較中",
+                self.review.pending().count()
+            );
+            self.select(true)?;
+        }
+        Ok(())
+    }
+    pub(super) fn current(&self) -> Option<&str> {
+        self.review.pending().nth(self.part)
+    }
+    fn select(&mut self, only: bool) -> Result<()> {
+        let key = self.current().ok_or("採否を選べる案がありません")?;
+        let mut keys = BTreeSet::new();
+        if !only && let Some(c) = &self.candidate {
+            keys.extend(c.keys().iter().cloned());
+        }
+        if keys.remove(key) {
+            for k in &keys {
+                if self
+                    .review
+                    .data()
+                    .with_dependencies(k)?
+                    .iter()
+                    .any(|dep| dep == key)
+                {
+                    return Err("選択中の別の案に必要です".into());
+                }
+            }
+        } else {
+            keys.extend(self.review.data().with_dependencies(key)?);
+        }
+        self.candidate = if keys.is_empty() {
+            None
+        } else {
+            Some(self.review.preview(&keys.into_iter().collect::<Vec<_>>())?)
+        };
+        self.after = self.candidate.is_some();
+        self.sync = true;
+        Ok(())
+    }
+    fn act(&mut self, s: &mut Stage, a: Action) -> Result<()> {
+        use Action::*;
+        self.dirty = true;
+        self.path.clear();
+        self.typing = false;
+        match a {
+            Hide => self.hidden = !self.hidden,
+            Mode(m) => {
+                if m == super::Mode::Walk {
+                    s.feet = s.ground.feet([s.lens.eye.x(), s.lens.eye.z()])?;
+                    s.lens.eye = s.feet + Vec3::Y * 1.55;
+                    s.lens.pitch = s.lens.pitch.max(-0.32);
+                    self.cut = true;
+                }
+                self.mode = m;
+            }
+            Camera(n) => {
+                s.lens = Lens::preset(n);
+                if self.mode == super::Mode::Walk {
+                    self.mode = super::Mode::Fly;
+                }
+                self.cut = true;
+            }
+            Tool(b) => {
+                self.brush = b;
+                self.mode = super::Mode::Edit;
+            }
+            Radius(d) => self.radius = (self.radius * 1.25f32.powi(i32::from(d))).clamp(0.5, 36.),
+            Power(d) => self.power = (self.power + f32::from(d) * 0.1).clamp(0.1, 5.),
+            Add | Enable | Lock | Layer(_) | Seed | Erode => self.layer_action(a)?,
+            Sun(j) => {
+                self.hour = j;
+                self.refresh = true;
+                self.cut = true;
+            }
+            Rain(j) | Wind(j) => {
+                if matches!(a, Rain(_)) {
+                    self.rain = j;
+                } else {
+                    self.wind = j;
+                }
+                s.env = self.climate()?;
+                self.refresh = true;
+            }
+            Sound(j) => {
+                s.weather.sound.enabled[j] ^= true;
+                self.refresh = true;
+            }
+            Pause => self.paused = !self.paused,
+            Step => {
+                self.paused = true;
+                self.step = true;
+            }
+            Reset => {
+                s.weather.reset();
+                self.rain = 0;
+                s.env = self.climate()?;
+                self.refresh = true;
+            }
+            Light(light) => self.light = light,
+            History(redo) => {
+                self.review.history(redo)?;
+                self.committed();
+                self.message = if redo {
+                    "やり直しました"
+                } else {
+                    "元に戻しました"
+                }
+                .to_owned();
+            }
+            Reload => {
+                self.review.reload()?;
+                self.message = "再読込しました".to_owned();
+                self.inbox()?;
+            }
+            Publish => {
+                if self.after {
+                    return Err("提案を採用するか元の地形に戻してから保存してください".into());
+                }
+                let saved = self.review.publish()?;
+                self.message = format!(
+                    "確定版 {} を保存  ・  {} ファイル更新",
+                    &saved.revision.to_string()[..8],
+                    saved.written
+                );
+            }
+            Review(on) => {
+                self.review_tab = on;
+                self.after = on && self.candidate.is_some();
+                self.sync = true;
+                self.mode = super::Mode::Edit;
+            }
+            StartText => self.typing = true,
+            Request => {
+                let key = self.review.request(
+                    &self.text,
+                    self.focus,
+                    self.radius,
+                    s.lens.eye.to_array(),
+                )?;
+                self.message = format!("{key} を作成  ・  「指示をコピー」でチャットに渡せます");
+                self.last_request = Some(key);
+                self.text.clear();
+                self.candidate = None;
+                self.after = false;
+                self.sync = true;
+            }
+            Copy => {
+                let key = self
+                    .last_request
+                    .as_ref()
+                    .ok_or("先に依頼を作成してください")?;
+                let prompt = self.review.prompt(key)?;
+                clipboard_win::set_clipboard_string(&prompt).map_err(|_| "コピーできません")?;
+                self.message =
+                    format!("{key} をコピーしました  ・  Codex のチャットに貼り付けてください");
+            }
+            Part(d) => {
+                let n = self.review.pending().count();
+                if n != 0 {
+                    self.part = cycle(self.part, d, n);
+                }
+            }
+            Select => self.select(false)?,
+            Focus => {
+                let key = self.current().ok_or("案がありません")?;
+                let r = &self.review.data().requests[key];
+                let [x, z] = r.at;
+                self.focus = r.at;
+                let y = s
+                    .cook
+                    .surface()
+                    .height([x, z])
+                    .ok_or("選択範囲が地形外です")?;
+                let h = (r.radius * 1.8).clamp(3., 150.);
+                s.lens = Lens::look([x, h + y, z + h], [x, y, z]);
+                self.mode = super::Mode::Edit;
+                self.cut = true;
+            }
+            Compare(after) => {
+                if after && self.candidate.is_none() {
+                    self.select(true)?;
+                }
+                self.after = after;
+                self.sync = true;
+            }
+            Accept => {
+                if !self.after {
+                    return Err("選んだ案を表示してから採用してください".into());
+                }
+                let candidate = self.candidate.take().ok_or("案を選んでください")?;
+                self.after = false;
+                self.sync = true;
+                let n = candidate.keys().len();
+                self.review.accept(candidate)?;
+                self.committed();
+                self.message = format!("{n} 件を採用  ・  残りの案は元の版に記録");
+            }
+            Reject(rework) => {
+                let key = self.current().ok_or("案がありません")?.to_owned();
+                self.review.reject(&key, rework)?;
+                self.last_request = Some(key);
+                self.message = if rework {
+                    "再提案を依頼できます"
+                } else {
+                    "見送りました"
+                }
+                .to_owned();
+                self.inbox()?;
+            }
+        }
+        Ok(())
+    }
+    fn layer_action(&mut self, a: Action) -> Result<()> {
+        let doc = self.review.cook().document();
+        let layers = &doc.layers;
+        if a == Action::Add {
+            let layer = layers
+                .iter()
+                .map(|l| l.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or("層の上限です")?;
+            self.apply(TerrainOperation::Add {
+                layer,
+                name: format!("編集 {layer}"),
+            })?;
+            self.layer = layer;
+        } else if matches!(a, Action::Seed | Action::Erode) {
+            let mut doc = doc.clone();
+            let recipe = &mut doc.recipe;
+            if a == Action::Seed {
+                recipe.seed = recipe.seed.wrapping_add(1);
+            } else {
+                recipe.erosion.steps = if recipe.erosion.steps > 0 {
+                    0
+                } else {
+                    lab::ravine().recipe.erosion.steps
+                };
+            }
+            self.review.replace(doc)?;
+            self.committed();
+            self.message = "地形を再生成しました".to_owned();
+        } else {
+            let index = layers
+                .iter()
+                .position(|l| l.id == self.layer)
+                .ok_or("層を追加してください")?;
+            let item = &layers[index];
+            let layer = item.id;
+            match a {
+                Action::Layer(d) => self.layer = layers[cycle(index, d, layers.len())].id,
+                Action::Lock => self.apply(TerrainOperation::Lock {
+                    layer,
+                    locked: !item.locked,
+                })?,
+                Action::Enable => self.apply(TerrainOperation::Enable {
+                    layer,
+                    enabled: !item.enabled,
+                })?,
+                _ => unreachable!(),
+            }
+        }
+        Ok(())
+    }
+}

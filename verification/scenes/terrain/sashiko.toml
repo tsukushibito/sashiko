@@ -1,0 +1,45 @@
+version = 1
+name = "terrain-lab"
+
+[cook]
+script = "prepare.py"
+result = "game"
+
+[run]
+features = ["native"]
+args = ["--assets", "{assets}"]
+
+[qa]
+features = ["native"]
+embedded = true
+default = "terrain-walk"
+
+[qa.scenarios]
+terrain-generation = "qa/terrain-generation.toml"
+terrain-erosion = "qa/terrain-erosion.toml"
+terrain-edit = "qa/terrain-edit.toml"
+terrain-seam = "qa/terrain-seam.toml"
+terrain-walk = "qa/terrain-walk.toml"
+terrain-water = "qa/terrain-water.toml"
+terrain-rain = "qa/terrain-rain.toml"
+terrain-rain-gi = "qa/terrain-rain-gi.toml"
+
+[profile]
+memory = "memory-profiling"
+
+[profile.modes]
+frame = ["native"]
+baseline = ["native"]
+
+[profile.presets]
+terrain-generation = "profile/terrain-generation.toml"
+terrain-erosion = "profile/terrain-erosion.toml"
+terrain-edit = "profile/terrain-edit.toml"
+terrain-seam = "profile/terrain-seam.toml"
+terrain-walk = "profile/terrain-walk.toml"
+terrain-water = "profile/terrain-water.toml"
+terrain-rain = "profile/terrain-rain.toml"
+terrain-rain-gi = "profile/terrain-rain-gi.toml"
+terrain-rain-gi-fixed = "profile/terrain-rain-gi-fixed.toml"
+terrain-ground = "profile/terrain-ground.toml"
+terrain-ground-gi = "profile/terrain-ground-gi.toml"

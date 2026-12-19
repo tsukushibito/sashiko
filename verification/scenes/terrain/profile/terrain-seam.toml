@@ -1,0 +1,2 @@
+label = "区画の共有辺"
+args = ["--scene", "terrain-seam"]

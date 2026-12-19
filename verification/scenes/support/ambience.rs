@@ -1,4 +1,4 @@
-//! Deterministic stereo loops for the lab. No audio assets or endpoint required for QA.
+//! Both weather labs render the same stereo loops. QA needs no audio endpoint.
 use sashiko::{audio::*, environment::Ambience};
 
 const BLOCK: usize = RATE as usize / 60;
@@ -43,6 +43,7 @@ pub(super) struct Sound {
     pub(super) enabled: [bool; 2],
     pub(super) levels: [f32; 2],
     pub(super) rms: f32,
+    pub(super) block: Box<[[f32; 2]; BLOCK]>,
 }
 
 impl Sound {
@@ -80,6 +81,7 @@ impl Sound {
             enabled: [true; 2],
             levels: [0.; 2],
             rms: 0.,
+            block: Box::new([[0.; 2]; BLOCK]),
         })
     }
 
@@ -101,8 +103,8 @@ impl Sound {
             }
         }
         if let Some(renderer) = &mut self.offline {
-            let mut block = [[0.; 2]; BLOCK];
-            renderer.render(&mut block);
+            let block = &mut *self.block;
+            renderer.render(block);
             self.rms =
                 (block.iter().map(|[l, r]| l * l + r * r).sum::<f32>() / (2 * BLOCK) as f32).sqrt();
         }
