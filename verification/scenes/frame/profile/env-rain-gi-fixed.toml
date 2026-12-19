@@ -1,0 +1,2 @@
+label = "降雨と乾燥（DDGI・固定反射率）"
+args = ["--scene", "env-rain-gi-fixed"]

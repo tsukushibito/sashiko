@@ -8,6 +8,9 @@ import struct
 from pathlib import Path
 
 
+RAIN = {"env-rain": (False, False), "env-rain-gi-fixed": (True, False), "env-rain-gi": (True, True)}
+
+
 def outdoor(route, rows):
     states = [row["info"]["state"] for row in rows]
     for row, state in zip(rows, states):
@@ -24,7 +27,10 @@ def outdoor(route, rows):
     elif route == "env-weather":
         ok = (mid["rain"] > 14 and first["cloud"] < mid["cloud"]
               and mid["direct_lux"] < first["direct_lux"] and states[48]["fog"] > first["fog"])
-    elif route == "env-rain":
+    elif route in RAIN:
+        for state in states:
+            if (state["ddgi"], state["wet_gi"]) != RAIN[route]:
+                raise ValueError(f"wrong indirect lighting or DDGI fallback for {route}")
         return rain(states)
     elif route == "env-night":
         ok = (first["direct_lux"] == 0 < mid["direct_lux"]
@@ -103,7 +109,7 @@ def rain(states):
     return {"peak": peaks}
 
 
-def rain_receivers(folder):
+def rain_receivers(folder, gi):
     """Compare the same visible objects in near-matched light on either side of the storm."""
     w, h = 640, 360
     names = ("stone", "leaves", "grass", "white")
@@ -132,13 +138,18 @@ def rain_receivers(folder):
         if len(ratios) < 500:
             raise ValueError(f"insufficient shared surface for {name}")
         medians[name] = statistics.median(ratios)
-    if not (0.97 < medians["white"] < 1.03 and
+    if gi:
+        # Even the dry white patch has different probe history at 29 and
+        # 211. Report that ratio, and test the bounce at matching ticks below.
+        if not all(math.isfinite(r) and r > 0 for r in medians.values()):
+            raise ValueError("invalid DDGI receiver")
+    elif not (0.97 < medians["white"] < 1.03 and
             all(0.7 < medians[name] < 0.96 for name in ("stone", "leaves", "grass"))):
         raise ValueError(f"unexpected rain receiver shading: {medians}")
     return medians
 
 
-def rain_pixels(folder):
+def rain_pixels(folder, gi):
     """Compare linear scene colors on actual ground pixels, removing pre-exposure."""
     w, h = 640, 360
     # Color, scene (half RGBA), depth and motion precede the 32-bit IDs.
@@ -185,7 +196,7 @@ def rain_pixels(folder):
             and all(0.97 < after / before < 1.03 for before, after in zip(first, last))):
         raise ValueError(f"unexpected wet/dry shading: {brightness}")
     return {"ripple_pixels": changed, "wet_dry_ratio": wet[0] / first[0],
-            "receiver_ratios": rain_receivers(folder)}
+            "receiver_ratios": rain_receivers(folder, gi)}
 
 
 def star_footprint(folder, frame, extent):
@@ -210,7 +221,42 @@ def star_footprint(folder, frame, extent):
     return [(len(r), sorted(r)[int(0.95 * len(r))] if r else 0) for r in regions]
 
 
-def check(folder):
+def bounce(folder, fixed):
+    """Same substrate, particles, camera and light. Only the ray albedo changes."""
+    a, b = [json.loads((path / "run.json").read_bytes()) for path in (folder, fixed)]
+    keys = ("api", "assets_sha256", "executable_sha256", "shaders_sha256")
+    if (a["scenario"]["route"] != "env-rain-gi" or b["scenario"]["route"] != "env-rain-gi-fixed"
+            or any(a[k] != b[k] for k in keys)):
+        raise ValueError("expected matching wet and fixed DDGI captures")
+    check(fixed)
+    ratios = []
+    for n in (17, 173, 241):
+        frames = [capture(path, n, [640, 360]) for path in (folder, fixed)]
+        left, right = [index["info"] for index, _ in frames]
+        if (left["state"].get("wet_gi") is not True or right["state"].get("wet_gi") is not False
+                or left["view_projection"] != right["view_projection"]
+                or left["state"] != dict(right["state"], wet_gi=True)):
+            raise ValueError(f"mismatched DDGI inputs at {n}")
+        # White does not receive rain. Use overlapping visible pixels before TAA.
+        samples = []
+        for index, raw in frames:
+            token = next(p["token"] for p in index["parts"] if p["object"] == "white")
+            scale = index["info"]["exposure"]
+            samples.append({i: sum(struct.unpack_from("<eee", raw, 4 * 640 * 360 + 8 * i)) / scale
+                            for i in range(640 * 360)
+                            if struct.unpack_from("<I", raw, 24 * 640 * 360 + 4 * i)[0] & 0xffffff == token})
+        wet, dry = samples
+        values = [wet[i] / dry[i] for i in wet.keys() & dry.keys() if dry[i] > 0]
+        if len(values) < 500:
+            raise ValueError("missing white receiver")
+        ratios.append(statistics.median(values))
+    before, during, after = ratios
+    if not (0.99 < before < 1.01 and 0 < during < 0.95 and during + 0.05 < after < 1.03):
+        raise ValueError(f"missing wet bounce or recovery on white: {ratios}")
+    return ratios
+
+
+def check(folder, fixed=None):
     def read(name):
         return json.loads((folder / name).read_bytes())
 
@@ -218,7 +264,7 @@ def check(folder):
     summary = read("summary.json")
     rows = [json.loads(line) for line in (folder / "samples.ndjson").read_bytes().splitlines()]
     count = 65 if scenario["route"].startswith("env-") else 8
-    if scenario["route"] == "env-rain":
+    if scenario["route"] in RAIN:
         count = 241
     if (scenario["game"] != "frame-scene" or scenario["warmup"] or scenario["frames"] != count
             or [r["info"]["frame"] for r in rows] != list(range(1, count + 1))
@@ -226,6 +272,8 @@ def check(folder):
             or summary["verdict"] not in ("PASS", "REVIEW")):
         raise ValueError("expected a complete QA run of one fixture")
     route = scenario["route"]
+    if fixed and route != "env-rain-gi":
+        raise ValueError("--fixed-gi requires env-rain-gi")
     measurements = [r["metrics"] for r in rows]
     for row, m in zip(rows, measurements):
         info = row["info"]
@@ -234,8 +282,10 @@ def check(folder):
             raise ValueError(f"empty render at frame {info['frame']}")
     if route.startswith("env-"):
         signal = outdoor(route, rows)
-        if route == "env-rain":
-            signal.update(rain_pixels(folder))
+        if route in RAIN:
+            signal.update(rain_pixels(folder, route != "env-rain"))
+            if fixed:
+                signal["white_wet_over_fixed"] = bounce(folder, fixed)
         if route in ("env-stars", "env-galaxy"):
             extent = scenario["extent"]
             if route == "env-stars" and any(n for n, _ in star_footprint(folder, 1, extent)):
@@ -266,7 +316,9 @@ def check(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
+    parser.add_argument("--fixed-gi", type=Path, help="matching env-rain-gi-fixed capture")
+    args = parser.parse_args()
     try:
-        print(json.dumps(check(parser.parse_args().run)))
+        print(json.dumps(check(args.run, args.fixed_gi)))
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))

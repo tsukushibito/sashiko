@@ -103,13 +103,13 @@ pub(super) struct Dispatch {
 
 #[derive(Clone, Copy)]
 pub(super) enum Inputs {
-    Update(Option<BufferHandle>),
+    Update(Option<BufferHandle>, Option<BufferHandle>),
     Sample(BufferHandle, BufferHandle),
     Publish(ImageView),
 }
 
-// Trace with both convergence state and diagnostic counters uses six slots.
-pub(super) const MAX_BINDINGS: usize = 6;
+// Regional trace can also bind a surface mask and diagnostic counters.
+pub(super) const MAX_BINDINGS: usize = 7;
 
 impl Plan {
     pub fn prepare(profile: &Profile<'_>) -> Result<Self, ShaderImportError> {
@@ -159,9 +159,10 @@ impl Plan {
         graph: &mut Graph,
         buffers: DdgiBuffers,
         history: Option<BufferHandle>,
+        wet: Option<BufferHandle>,
     ) -> Result<(), GraphError> {
         for step in &self.updates {
-            self.record(step, graph, buffers, Inputs::Update(history))?;
+            self.record(step, graph, buffers, Inputs::Update(history, wet))?;
             if step.pass == DdgiPass::Commit {
                 graph.export_buffer(buffers.placement)?;
             }
@@ -200,7 +201,8 @@ impl Plan {
                 (Source::Atlas, _) => b.atlas,
                 (Source::Rays | Source::Selection, _) => b.rays,
                 (Source::Placement, _) => b.placement,
-                (Source::History, Inputs::Update(Some(history))) => history,
+                (Source::History, Inputs::Update(Some(history), _)) => history,
+                (Source::Wet, Inputs::Update(_, Some(wet))) => wet,
                 (Source::Receivers, Inputs::Sample(receivers, _)) => receivers,
                 (Source::Samples, Inputs::Sample(_, samples)) => samples,
                 (Source::Image, Inputs::Publish(view)) => {

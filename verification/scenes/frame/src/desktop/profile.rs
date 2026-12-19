@@ -175,7 +175,7 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
             sashiko::profiling::renderer_memory(game.renderer.runtime_info())?
         );
         if args.memory_start.is_some()
-            && scene == Scene::Environment("env-rain")
+            && scene.rain()
             && !(steady.is_allocation_free() && drain.is_allocation_free())
         {
             return Err("rain profile exceeded its prepared memory budget".into());

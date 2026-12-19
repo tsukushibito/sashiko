@@ -21,7 +21,7 @@ mod window;
     feature = "d3d12",
     feature = "presentation"
 ))]
-pub use window::WindowProbes;
+pub use window::{WetLayout, WindowProbes};
 mod kernels;
 mod layout;
 mod placement;
@@ -138,6 +138,13 @@ pub struct DdgiBuffers {
     pub atlas: BufferHandle,
 }
 
+#[derive(Default)]
+struct Update {
+    observation: Option<DdgiObservation>,
+    reset_history: bool,
+    wet: Option<BufferHandle>,
+}
+
 impl PreparedDdgi {
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     pub fn new(
@@ -214,7 +221,16 @@ impl PreparedDdgi {
         placement: &DdgiPlacement,
         receiver_groups: u32,
     ) -> Result<Self, ShaderImportError> {
-        let profile = Profile::new(backend, placement, receiver_groups)?;
+        Self::from_profile(
+            Profile::new(backend, placement, receiver_groups)?,
+            placement,
+        )
+    }
+
+    fn from_profile(
+        profile: Profile<'_>,
+        placement: &DdgiPlacement,
+    ) -> Result<Self, ShaderImportError> {
         Ok(Self {
             plan: Plan::prepare(&profile)?,
             tracking: placement.tracking,
@@ -282,7 +298,7 @@ impl PreparedDdgi {
         }
         let snapshot = self.volume.frame_bytes(lighting)?;
         g.upload_buffer("DDGI lighting snapshot", b.frame, 0, &snapshot)?;
-        self.plan.update(g, b, None)
+        self.plan.update(g, b, None, None)
     }
 
     /// Record a bounded update. A failed recording or submission can be retried
@@ -294,7 +310,7 @@ impl PreparedDdgi {
         camera: DdgiCamera,
         lighting: DdgiLighting<'_>,
     ) -> Result<(), GraphError> {
-        self.update_tracked(g, b, camera, lighting, None, false)
+        self.update_tracked(g, b, camera, lighting, Update::default())
     }
 
     pub fn update_observed_camera(
@@ -305,7 +321,16 @@ impl PreparedDdgi {
         lighting: DdgiLighting<'_>,
         observation: DdgiObservation,
     ) -> Result<(), GraphError> {
-        self.update_tracked(g, b, camera, lighting, Some(observation), false)
+        self.update_tracked(
+            g,
+            b,
+            camera,
+            lighting,
+            Update {
+                observation: Some(observation),
+                ..Default::default()
+            },
+        )
     }
 
     fn update_tracked(
@@ -314,9 +339,13 @@ impl PreparedDdgi {
         b: DdgiBuffers,
         camera: DdgiCamera,
         lighting: DdgiLighting<'_>,
-        observation: Option<DdgiObservation>,
-        reset_history: bool,
+        update: Update,
     ) -> Result<(), GraphError> {
+        let Update {
+            observation,
+            reset_history,
+            wet,
+        } = update;
         let config = self
             .tracking
             .ok_or_else(|| GraphError::invalid_input("prepare a scrolling DDGI layout"))?;
@@ -351,7 +380,7 @@ impl PreparedDdgi {
             self.upload.as_flattened(),
         )?;
         self.plan
-            .update(g, b, observation.map(|obs| obs.convergence))
+            .update(g, b, observation.map(|obs| obs.convergence), wet)
     }
 
     pub fn sample(

@@ -69,7 +69,8 @@ def main():
     variants = {
         "as-surfaces": [""],
         "as-intersect": [""],
-        "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics", "regional", "regional-metrics"],
+        "trace": ["", "tracked", "variability", "metrics", "tracked-metrics", "variability-metrics",
+                  "regional", "regional-metrics", "regional-wet", "regional-wet-metrics"],
         "blend": ["", "tracked", "variability", "regional", "regional-radiance"],
         "regional-select": [""],
         "prepare": ["", "regional"],
@@ -112,6 +113,7 @@ def main():
             "rectangle.glsl",
             "placement.glsl",
             "hit.glsl",
+            "wet.glsl",
             "ray-metrics.glsl",
             "adgi-layout.glsl",
             "adgi-domain.glsl",
@@ -147,6 +149,8 @@ def main():
                 defs.append("-DVARIABILITY=1")
             if name.startswith("regional"):
                 defs.append("-DREGIONAL=1")
+            if name.startswith("regional-wet"):
+                defs.append("-DDDGI_WET=1")
             if prefix.startswith("adgi"):
                 defs.append("-DADGI=1")
             output = (prefix + "-" if prefix else "") + stage + ".spv"

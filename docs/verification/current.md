@@ -8,7 +8,7 @@
 
 - **[昼夜と夜空](runtime.md#env-scene)**　軽量シーンの9経路を D3D12 と Vulkan で各585枚収録。欠落・FAIL はなく、各97件の REVIEW を記録。月なしの自動露出、二つの月、星の点像、天の川と DDGI を確認しました。谷の実機調整は別作業です。[操作](../guides/examples.md#env-scene)
 
-- **[雨と水面・環境音](runtime.md#rain-scene)**　[軽量シーン](../guides/examples.md#rain-scene)で D3D12・Vulkan 各 241 枚、欠落・FAIL は 0、REVIEW は各 49 件。雨粒・飛沫、地面・岩・葉・草の濡れ、反射と波紋、乾燥を確認した。雨音と風音はオフラインミキサーで測定。谷での確認は別作業。
+- **[雨と水面・環境音](runtime.md#rain-scene)**　[軽量シーン](../guides/examples.md#rain-scene)で D3D12・Vulkan 各 241 枚、欠落・FAIL は 0、REVIEW は各 49 件。雨粒・飛沫、地面・岩・葉・草の濡れ、反射と波紋、乾燥を確認した。雨音と風音はオフラインミキサーで測定。[DDGI の濡れ連動](runtime.md#rain-gi)では、日照固定時の白い板の間接光が固定版比で約 3.4〜3.5% 暗くなり、乾燥後は差が 0.1% 未満に戻った。谷での確認は別作業。
 
 - **機能別の描画検査**　[物体の移動、カメラカット、LOD、影](runtime.md#frame-scene)をゲーム素材なしで D3D12・Vulkan の通常版と開発検証版で実行した。カットの準備から集計まで 7.08 秒、移動のフレーム計測は 18.15 秒（D3D12、ビルドと共通シェーダー生成済み）。[目的ごとの操作](../guides/examples.md#frame-scene)
 

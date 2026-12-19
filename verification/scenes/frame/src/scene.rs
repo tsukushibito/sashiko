@@ -16,6 +16,8 @@ pub const ROUTES: &[&str] = &[
     "env-cycle",
     "env-weather",
     "env-rain",
+    "env-rain-gi-fixed",
+    "env-rain-gi",
     "env-night",
     "env-moon",
     "env-moons",
@@ -54,6 +56,19 @@ pub struct Sample {
 }
 
 impl Scene {
+    pub fn rain(self) -> bool {
+        matches!(
+            self,
+            Self::Environment("env-rain" | "env-rain-gi" | "env-rain-gi-fixed")
+        )
+    }
+    pub fn probes(self) -> bool {
+        matches!(
+            self,
+            Self::Environment("env-gi" | "env-rain-gi" | "env-rain-gi-fixed")
+        )
+    }
+
     pub fn sample(self, tick: u32) -> Sample {
         // Triangle wave. Repeat without introducing a discontinuity at the wrap.
         let phase = (tick - 1) % 8;
@@ -109,6 +124,11 @@ mod tests {
             assert_eq!(plan["args"][0].as_str(), Some("--scene"));
             assert_eq!(plan["args"][1].as_str(), Some(route));
             let scene: Scene = route.parse().unwrap();
+            assert_eq!(scene.rain(), route.starts_with("env-rain"));
+            assert_eq!(scene.probes(), route.contains("-gi"));
+            if scene.rain() {
+                assert_eq!(s.frames, 241);
+            }
             if matches!(scene, Scene::Environment(_)) {
                 assert!(s.frames >= 48);
                 continue;

@@ -15,6 +15,10 @@ use crate::{
     pipeline::SceneAssets,
 };
 
+mod wet;
+use wet::SurfaceMap;
+pub use wet::WetLayout;
+
 const NAMES: [&str; 4] = [
     "static surfaces",
     "static placement",
@@ -29,6 +33,7 @@ pub struct WindowProbes {
     persistent: [ResourceKey; 4],
     previous: Option<([f32; 3], u64)>,
     frame: u32,
+    wet: Option<SurfaceMap>,
 }
 
 impl WindowProbes {
@@ -53,6 +58,28 @@ impl WindowProbes {
         receivers: usize,
         materials: &[u8],
     ) -> Result<Self> {
+        Self::prepare_surfaces(
+            renderer, assets, tracking, triangles, receivers, materials, None,
+        )
+    }
+
+    /// Optionally project a dynamic reflectance mask onto a regional hardware
+    /// volume. Geometry, base colors and the triangle order stay immutable.
+    pub fn prepare_surfaces(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        tracking: DdgiTracking,
+        triangles: &[[[f32; 3]; 3]],
+        receivers: usize,
+        materials: &[u8],
+        layout: Option<WetLayout<'_>>,
+    ) -> Result<Self> {
+        if layout.is_some() && !tracking.regional() {
+            return Err("wet surfaces require regional DDGI".into());
+        }
+        let wet = layout
+            .map(|l| SurfaceMap::new(l, triangles.len()))
+            .transpose()?;
         if receivers > triangles.len() || triangles.len().checked_mul(32) != Some(materials.len()) {
             return Err("DDGI triangle record mismatch".into());
         }
@@ -70,7 +97,16 @@ impl WindowProbes {
                 transform: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
             }])?
         };
-        let plan = PreparedDdgi::new(scene, &placement, 1)?;
+        let plan = if let Some(mask) = &wet {
+            if scene.primitive_count().get() as usize != triangles.len() {
+                return Err("DDGI surface geometry count".into());
+            }
+            let mut profile = super::Profile::new(super::Backend::Hardware(&scene), &placement, 1)?;
+            profile.wet_bytes = mask.size();
+            PreparedDdgi::from_profile(profile, &placement)?
+        } else {
+            PreparedDdgi::new(scene, &placement, 1)?
+        };
         let sizes = [
             materials.len() as u64,
             placement.initial_data().len() as u64,
@@ -81,6 +117,9 @@ impl WindowProbes {
         let uploads =
             usize::try_from(sizes.into_iter().max().unwrap().max(tracking.frame_bytes()))?;
         renderer.prepare_scene_with_passes(assets, |p| {
+            if let Some(mask) = &wet {
+                mask.reserve(p)?;
+            }
             for size in sizes {
                 p.add_working_set(WorkingSet {
                     resources: &[ResourceClass::Buffer {
@@ -117,11 +156,21 @@ impl WindowProbes {
         ];
         Ok(Self {
             plan,
+            wet,
             tracking,
             persistent,
             previous: None,
             frame: 0,
         })
+    }
+
+    /// Stage one CPU snapshot before the next submission. Disabled inputs
+    /// keep the same resource layout, and use the dry Lambert coefficients.
+    pub fn set_wetness(&mut self, enabled: bool, mask: &[[u8; 4]], factors: &[f32]) -> Result<()> {
+        self.wet
+            .as_mut()
+            .ok_or("wet surfaces were not prepared")?
+            .set(enabled, mask, factors)
     }
 
     pub fn cut(&mut self) {
@@ -161,16 +210,21 @@ impl WindowProbes {
                 },
             )?,
         };
-        self.plan.update_observed_camera(
+        let wet = self.wet.as_ref().map(|m| m.upload(g)).transpose()?;
+        self.plan.update_tracked(
             g,
             b,
             DdgiCamera { previous, current },
             DdgiLighting::from_lights(self.frame, 6318, sky, sun, &[]),
-            DdgiObservation {
-                view_projection: camera.clip_from_world(),
-                scene_revision: 0,
-                delta_seconds: tick.saturating_sub(last).max(1) as f32 / 60.,
-                convergence,
+            super::Update {
+                wet,
+                reset_history: false,
+                observation: Some(DdgiObservation {
+                    view_projection: camera.clip_from_world(),
+                    scene_revision: self.wet.as_ref().map_or(0, |m| m.revision),
+                    delta_seconds: tick.saturating_sub(last).max(1) as f32 / 60.,
+                    convergence,
+                }),
             },
         )?;
         g.export_buffer(atlas)?;

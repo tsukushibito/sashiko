@@ -75,7 +75,7 @@ cargo sashiko --project $project run --assets $assets -- --scene env-moons --sky
 | S、G | 星の密度を 25% 刻みで切替、天の川の表示 |
 | 1、2、3、R | 配置済みの標準・二つの月・巨大な月を選択、現在のファイルを再読込 |
 | E、− と =、A | 固定 / 自動上限 +4 / 自動上限 +9 EV、固定値を 1 EV ずつ調整、自動追従速度 |
-| I | `env-gi` の対応機で環境マップと DDGI を切替 |
+| I | `env-gi` と雨の DDGI 対応シーンで環境マップと DDGI を切替 |
 
 `--sky` には編集する TOML の絶対パスを指定します。省略時や数字キーではクック済みのコピーを使います。月はそれぞれ異なる `id` を付け、主月以外に `primary = false` を指定してください。`texture` は TOML からの相対パスで 512×512 の PNG を選べます。RGB を線形反射率として読み、アルファは使いません。設定に誤りがあると元の空を保ちます。[各パラメーターと照度](../design/environment.md#sky)
 
@@ -86,6 +86,8 @@ cargo sashiko --project $project run --assets $assets -- --scene env-moons --sky
 | `env-cycle` | 低い朝日、正午、日没、薄明、夜、翌朝。時刻を飛ばすと履歴を破棄 |
 | `env-weather`、`env-wind` | 原点を通る降水帯・雲量・霧と照度、静穏・突風・風向反転。雨粒と濡れは対象外 |
 | `env-rain` | 降り始め、強雨、着水と飛沫、濡れ、止んだ後の波紋と乾燥、雨音と風音 |
+| `env-rain-gi` | 同じ降雨で DDGI の反射光に濡れを反映 |
+| `env-rain-gi-fixed` | 比較用。画面の材質は濡れ、DDGI の交点の反射率は乾燥時のまま |
 | `env-night` | 月なしで自動上限 +4 と +9、月ありで自動上限 +9 と固定 +4 EV |
 | `env-moon`、`env-moons` | 新月から満月を経て新月、二つ目の月の大きさ |
 | `env-stars`、`env-galaxy` | 点の密度 0〜100%、天の川と星の回転 |
@@ -116,7 +118,9 @@ cargo sashiko --project $project run --assets $assets -- --scene env-rain
 | Y | 天候時計を 1 / 60 / 600 / 3600 倍に変更。雨粒と波紋は実時間で動く |
 | X | 地面と受け面を乾かし、雨粒・飛沫・波紋を消す |
 | N、O | 雨音、風音をそれぞれオン・オフ |
-| U | 環境マップに画面空間反射を重ねるかどうかを切替。`--no-ssr` 指定時は環境マップのみ |
+| I | `env-rain-gi` と `env-rain-gi-fixed` で DDGI と環境マップを切替 |
+| K | `env-rain-gi` で DDGI の交点の反射率を濡れ連動／固定に切替。履歴を保つので変化は徐々に現れる |
+| U | 画面空間反射（SSR）を切替。`--no-ssr` 指定時は常に無効 |
 | C | 水面の前、小屋の下など 6 視点を巡回 |
 
 水がたまったら D で雨を止め、Y で乾燥を早めます。岩と葉、土の色の戻り方、水たまりに残る波紋、屋根の下の乾いた部分を見比べてください。W で風向を変えると、新しく生じた雨筋の傾きが変わります。
@@ -132,6 +136,33 @@ cargo sashiko --project $project run --assets $assets -- --scene env-rain --rain
 ```
 
 通常描画は 1280×720 の PNG を保存します。`090.png` は雨中、`173.png` は最後の飛沫が消えた直後、`205.png` は水面が静まった状態、`241.png` は乾燥後です。[計算方法](../design/environment.md#rain)と[測定結果](../verification/runtime.md#rain-scene)
+
+<a id="rain-gi"></a>
+
+#### 濡れた地面からの反射光を見比べる
+
+`cargo sashiko --project $project run --assets $assets -- --scene env-rain-gi` で起動します。
+タイトルの `DDGI wet` が濡れ連動、`DDGI fixed` が固定、`IBL` が環境マップです。
+レイクエリ非対応の機器では手動操作は `IBL (DDGI unavailable)` になり、DDGI の自動収録はエラーで終了します。
+
+中央の白い板は直接濡れません。水がたまってから時間を止め、K で切り替えると、周囲から戻る光の違いを見られます。
+両 DDGI 版とも[粗い鏡面反射](../design/ddgi.md#ddgi-rough-reflections)を有効にします。水面の鮮明な映り込みは SSR と環境マップで表現します。U で SSR だけを切り替えられます。
+
+`--fixed-gi` には同じ実行ファイル・アセット・API で収録した固定版を渡します。
+2 回の収録で時刻・視点・天候を揃え、乾燥時、雨上がり、再乾燥時の白い板を比較します。
+日照や露出の変化も除くには `--rain-indirect` を使います。太陽、空、風、カメラと露出を固定し、粒子と SSR を止め、間接光のみを撮影します。
+各状態を 192 枚描き、16 枚ごとに PNG を保存します。`192.png`、`384.png`、`576.png` が各状態の最後です。
+
+```powershell
+foreach ($route in 'env-rain-gi-fixed','env-rain-gi') {
+    cargo sashiko --project $project qa run $route --assets $assets --api d3d12 --output "$taskRun/$route" --json
+    cargo sashiko --project $project run --assets $assets -- --scene $route --rain-captures "$taskRun/$route-light" --rain-indirect
+}
+python -B verification/scenes/frame/check.py "$taskRun/env-rain-gi" --fixed-gi "$taskRun/env-rain-gi-fixed"
+```
+
+Vulkan では `--api vulkan` を使い、`run` の `--` より後に `--vulkan` を加えて出力先を変えます。
+性能比較は `env-rain` と上の 2 つのプリセットで行います。K で固定にしても濡れ用の転送とシェーダは残るため、費用の基準には専用の固定版を使います。[測定結果](../verification/runtime.md#rain-gi)
 
 ### フレーム時間を測りたいとき
 

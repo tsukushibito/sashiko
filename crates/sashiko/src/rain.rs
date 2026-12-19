@@ -61,6 +61,8 @@ impl WetMaterial {
     }
 }
 
+/// Water layer reflectance relative to the saturated substrate.
+pub const WATER_REFLECTANCE: f32 = 0.36;
 const WATER: &str = "water";
 const WAVES: &str = "ripples";
 fn texture(name: &str) -> ir::Texture {
@@ -133,7 +135,7 @@ impl Puddles {
         };
         let mut graph = surface.graph(mask(ir::Channel::R));
         let water = ir::Material::dielectric()
-            .base_color(surface.wet.map(|x| x * 0.36))
+            .base_color(surface.wet.map(|x| x * WATER_REFLECTANCE))
             .roughness(0.055)
             .ior(1.333)
             .normal(ir::NormalMap {
@@ -165,6 +167,12 @@ impl Puddles {
     pub fn material(&self) -> MaterialHandle {
         self.handle
     }
+    /// Borrow the same completed linear RGBA8 frame used by the raster pass.
+    /// R is water film, G is standing water coverage.
+    pub fn mask<'a>(&self, materials: &'a mut Materials) -> Result<&'a [[u8; 4]], GraphError> {
+        Ok(materials.frame_pixels_mut(self.handle, WATER)?)
+    }
+
     pub fn active_rings(&self) -> usize {
         self.rings.len()
     }

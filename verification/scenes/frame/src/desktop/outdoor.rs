@@ -16,6 +16,7 @@ mod assets;
 mod controls;
 mod geometry;
 mod rain;
+pub(super) const LIGHT_HOLD: u32 = 192;
 pub(super) const RAIN_FRAMES: u32 = rain::FRAMES;
 pub(super) use controls::interactive;
 pub(crate) use geometry::LABELS;
@@ -126,9 +127,10 @@ struct State {
     cloud: Option<f32>,
     fog: Option<f32>,
     gi: bool,
+    wet_gi: bool,
     cut: bool,
 }
-fn scenario(route: &str, n: u32) -> State {
+fn scenario(route: &'static str, n: u32) -> State {
     let i = (n - 1) % 65;
     let phase = i as f32 / 64.;
     let mut s = State {
@@ -148,10 +150,13 @@ fn scenario(route: &str, n: u32) -> State {
         cloud: None,
         fog: None,
         gi: false,
+        wet_gi: false,
         cut: i == 0,
     };
     match route {
-        "env-rain" => {
+        _ if Scene::Environment(route).rain() => {
+            s.gi = Scene::Environment(route).probes();
+            s.wet_gi = route == "env-rain-gi";
             let step = (n - 1) % rain::FRAMES;
             s.time.weather = rain::time(step);
             s.time.wind = u64::from(step) * SECOND / 60;
@@ -229,6 +234,7 @@ pub(super) struct Lab {
     tick: u32,
     probes: Option<WindowProbes>,
     pub(super) interactive: bool,
+    indirect: bool,
     star_count: Option<usize>,
 }
 impl Lab {
@@ -242,21 +248,37 @@ impl Lab {
         quality: bool,
     ) -> Result<Self> {
         let maps = assets::Maps::new(renderer, file, options.star_count, &geo)?;
-        let probes = if route == "env-gi" && WindowProbes::supported(renderer)? {
+        let scene = Scene::Environment(route);
+        let probes = if scene.probes() && WindowProbes::supported(renderer)? {
             let volume = DdgiVolume::new([-10., -4., -10.], [10., 4., 10.], [8, 4, 8])?;
             let tracking = DdgiTracking::new(volume, 64, None, true)?.with_rough_reflections();
-            Some(WindowProbes::prepare(
+            let ranges: [_; rain::RECEIVERS.len() - 1] =
+                std::array::from_fn(|i| geo.faces[rain::RECEIVERS[i]].clone());
+            let wet = (route == "env-rain-gi").then(|| sashiko_renderer::ddgi::WetLayout {
+                extent: rain::NORMAL_EXTENT.map(|x| x / 4),
+                center_xz: rain::GROUND.center.to_array(),
+                size_xz: rain::GROUND.size.to_array(),
+                ground: geo.faces[0].clone(),
+                saturated_to_dry: rain::response(0).0,
+                water_to_saturated: sashiko::rain::WATER_REFLECTANCE,
+                groups: &ranges,
+            });
+            Some(WindowProbes::prepare_surfaces(
                 renderer,
                 assets,
                 tracking,
                 &geo.triangles,
                 geo.receivers,
                 &geo.records,
+                wet,
             )?)
         } else {
             None
         };
-        let environment = if route == "env-rain" {
+        if scene.rain() && scene.probes() && probes.is_none() && !options.interactive {
+            return Err("DDGI unavailable: rain comparison requires hardware ray queries".into());
+        }
+        let environment = if scene.rain() {
             rain::forecast(options.interactive)?
         } else {
             weather(route)?
@@ -280,6 +302,7 @@ impl Lab {
             tick: 1,
             probes,
             interactive: options.interactive,
+            indirect: options.rain_indirect,
             star_count: options.star_count,
         })
     }
@@ -294,7 +317,14 @@ impl Lab {
         post: &mut PostProcessProfile,
     ) -> Result<Sun> {
         self.tick = n;
-        if !self.interactive {
+        if self.indirect {
+            // Keep sun, sky, cloud, camera, wind and exposure identical. Only
+            // the water simulation advances between these consecutive holds.
+            self.state = scenario(self.route, 1);
+            self.state.cut = n == 1;
+            self.state.exposure = 0;
+            self.state.fixed = -12.;
+        } else if !self.interactive {
             self.state = scenario(self.route, n)
         }
         let s = self.state;
@@ -321,7 +351,30 @@ impl Lab {
             if !self.interactive && s.cut {
                 storm.reset(s.time);
             }
-            storm.update(&self.snapshot, &light, materials, objects, s.camera)?;
+            let rain_snapshot = self.indirect.then(|| {
+                let step = match (n - 1) / LIGHT_HOLD {
+                    0 => 0,
+                    1 => 90,
+                    _ => 240,
+                };
+                self.environment.snapshot(Time {
+                    weather: rain::time(step),
+                    ..s.time
+                })
+            });
+            storm.update(
+                rain_snapshot.as_ref().unwrap_or(&self.snapshot),
+                &light,
+                materials,
+                objects,
+                s.camera,
+            )?;
+            if self.route == "env-rain-gi"
+                && s.gi
+                && let Some(p) = &mut self.probes
+            {
+                storm.stage_reflectance(p, materials, s.wet_gi)?;
+            }
         }
         let sun = Sun::from_lux(
             light.light_direction.to_array(),
@@ -398,7 +451,11 @@ impl Lab {
             let sky = DdgiSky::UpperHemisphere([self.light.sky_lux / std::f32::consts::PI; 3]);
             scene = scene.with_ddgi(
                 p.update(frame, sun, sky, self.tick.into())?,
-                DdgiView::Shaded,
+                if self.indirect {
+                    DdgiView::Indirect
+                } else {
+                    DdgiView::Shaded
+                },
             );
         }
         if let (Some(storm), Some(atlas)) = (&mut self.storm, &self.maps.rain) {
@@ -417,6 +474,7 @@ impl Lab {
         let s = self.state;
         let mut info = json!({"time":s.time,"solar_deg":l.sun.direction.y().asin().to_degrees(),"sun":l.sun.direction.to_array(),"direct_lux":l.direct_lux,"sky_lux":l.sky_lux,"cloud":w.weather.cloud_cover,"rain":w.weather.rain_mm_h,"fog":w.weather.extinction_per_m,"wind":w.velocity.to_array(),"moons":l.moons.map(|m|[m.direction.y(),m.diameter_rad,m.illuminated]),"stars":self.maps.sky.settings().stars.count,"density":l.density,"angle":l.star_angle,"exposure_mode":s.exposure,"ddgi":s.gi&&self.probes.is_some(),"cut":s.cut});
         if let Some(storm) = &self.storm {
+            info["wet_gi"] = json!(s.gi && s.wet_gi && self.probes.is_some());
             info["storm"] = storm.observation();
         }
         info

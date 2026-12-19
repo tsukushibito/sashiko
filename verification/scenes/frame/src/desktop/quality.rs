@@ -117,17 +117,12 @@ pub(super) fn rain_captures(
     output: &Path,
     assets: &Path,
     backend: RuntimeConfig,
+    scene: Scene,
     options: &super::Options,
 ) -> Result<()> {
     std::fs::create_dir(output)?;
-    let (mut host, mut renderer, mut stage) = super::open(
-        assets,
-        backend,
-        Scene::Environment("env-rain"),
-        [1280, 720],
-        false,
-        options,
-    )?;
+    let (mut host, mut renderer, mut stage) =
+        super::open(assets, backend, scene, [1280, 720], false, options)?;
     let srgb = std::array::from_fn::<_, 256, _>(|i| {
         let x = i as f32 / 255.;
         let y = if x <= 0.0031308 {
@@ -137,12 +132,21 @@ pub(super) fn rain_captures(
         };
         (255. * y).round() as u8
     });
-    for n in 1..=super::outdoor::RAIN_FRAMES {
+    let frames = if options.rain_indirect {
+        3 * super::outdoor::LIGHT_HOLD
+    } else {
+        super::outdoor::RAIN_FRAMES
+    };
+    for n in 1..=frames {
         stage.update(&mut renderer, n, false)?;
-        let save = matches!(
-            n,
-            17 | 33 | 65 | 66 | 90 | 113 | 135 | 161 | 173 | 205 | 225 | 241
-        );
+        let save = if options.rain_indirect {
+            n.is_multiple_of(16)
+        } else {
+            matches!(
+                n,
+                17 | 33 | 65 | 66 | 90 | 113 | 135 | 161 | 173 | 205 | 225 | 241
+            )
+        };
         present(
             &mut host,
             &mut renderer,
@@ -272,10 +276,10 @@ pub(super) fn run(root: &Path, assets: &Path, backend: RuntimeConfig) -> Result<
     {
         return Err("expected the frame-scene default rendering settings and matching API".into());
     }
-    let scene = run.scenario.route.parse()?;
+    let scene: Scene = run.scenario.route.parse()?;
     let mut backend = backend;
     if let RuntimeConfig::Vulkan(config) = &mut backend {
-        config.window_ray_query = scene == Scene::Environment("env-gi");
+        config.window_ray_query = scene.probes();
     }
     let (host, mut renderer, mut stage) = super::open(
         assets,

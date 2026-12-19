@@ -12,6 +12,7 @@ pub(crate) struct Geometry {
     pub triangles: Vec<[[f32; 3]; 3]>,
     pub records: Vec<u8>,
     pub receivers: usize,
+    pub faces: [std::ops::Range<u32>; 13],
 }
 #[derive(Default)]
 struct Shape(Vec<[Vec3; 3]>);
@@ -152,8 +153,10 @@ pub(crate) fn create(
         triangles: vec![],
         records: vec![],
         receivers: 0,
+        faces: Default::default(),
     };
     for (i, shape) in shapes.into_iter().enumerate() {
+        let first = geometry.triangles.len() as u32;
         let mut vertices = Vec::new();
         let [r, g, b] = colors[i];
         for face in shape.0 {
@@ -186,6 +189,7 @@ pub(crate) fn create(
                 );
             }
         }
+        geometry.faces[i] = first..geometry.triangles.len() as u32;
         if i == 7 {
             geometry.receivers = geometry.triangles.len()
         }
@@ -204,7 +208,7 @@ pub(crate) fn create(
                 materials,
                 rain::surface(i, colors[i]),
                 rain::GROUND,
-                [512, 384],
+                rain::NORMAL_EXTENT,
                 256,
             )?;
             let handle = p.material();

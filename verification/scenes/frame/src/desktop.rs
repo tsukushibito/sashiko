@@ -63,7 +63,7 @@ pub fn run() -> Result<()> {
     let args = Args::parse();
     let backend = if args.vulkan {
         RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
-            window_ray_query: args.measurement.scene == Some(Scene::Environment("env-gi")),
+            window_ray_query: args.measurement.scene.is_some_and(Scene::probes),
             ..Default::default()
         })
     } else {
@@ -72,12 +72,15 @@ pub fn run() -> Result<()> {
     if let Some(root) = args.visual_qa {
         quality::run(&root, &args.assets, backend)
     } else if let Some(out) = &args.measurement.options.rain_captures {
-        if args.measurement.scene != Some(Scene::Environment("env-rain"))
-            || args.measurement.frames.is_some()
-        {
-            return Err("--rain-captures requires --scene env-rain without profiling".into());
+        let scene = args
+            .measurement
+            .scene
+            .filter(|s| s.rain() && args.measurement.frames.is_none())
+            .ok_or("--rain-captures requires a rain scene without profiling")?;
+        if args.measurement.options.rain_indirect && !scene.probes() {
+            return Err("--rain-indirect requires a DDGI rain scene".into());
         }
-        quality::rain_captures(out, &args.assets, backend, &args.measurement.options)
+        quality::rain_captures(out, &args.assets, backend, scene, &args.measurement.options)
     } else if args.measurement.frames.is_none() {
         outdoor::interactive(
             args.measurement
@@ -97,6 +100,9 @@ struct Options {
     /// Record normal display pixels with the requested reflection path.
     #[arg(long, conflicts_with_all = ["visual_qa","frames","frame_profile","frame_intervals"])]
     rain_captures: Option<PathBuf>,
+    /// Three holds under constant noon lighting, showing indirect light only.
+    #[arg(long, requires = "rain_captures")]
+    rain_indirect: bool,
     #[arg(long)]
     mute: bool,
     /// Compare against environment reflections without screen-space tracing.
@@ -165,7 +171,7 @@ fn open(
     }
     window.set_resizable(false);
     let env = matches!(scene, Scene::Environment(_));
-    let rain = scene == Scene::Environment("env-rain");
+    let rain = scene.rain();
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: if env { outdoor::LABELS.len() } else { 1 },
         retired_mesh_versions: 0,
@@ -217,7 +223,7 @@ fn open(
             auto_exposure: env,
             // The diagnostic object and sun planes extend the opaque AO surfaces.
             gtao: 0.5,
-            ssr: if rain && !quality && !options.no_ssr {
+            ssr: if rain && !quality && !options.no_ssr && !options.rain_indirect {
                 1.
             } else {
                 0.

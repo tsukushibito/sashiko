@@ -121,7 +121,12 @@ pub(crate) fn interactive(
                             state.speed * 2.
                         }
                     }
-                    KeyI => state.gi = !state.gi,
+                    KeyI if lab.probes.is_some() => state.gi = !state.gi,
+                    KeyK if route == "env-rain-gi" && lab.probes.is_some() => {
+                        // Keep the irradiance history so the response to this change is visible.
+                        state.cut = tick == 1;
+                        state.wet_gi = !state.wet_gi
+                    }
                     KeyH => hud = !hud,
                     KeyR => reload = Some(file.clone()),
                     Digit1 => reload = Some(preset(assets, "env-cycle")),
@@ -181,7 +186,7 @@ pub(crate) fn interactive(
                     let time = state.time.solar / SECOND;
                     write!(
                         &mut title,
-                        " rain  {:02}:{:02} | {:.0} mm/h x{} | wind {:.1} m/s | film {:.0}% pool {:.2} mm | {} R {:.0}% W {:.0}% | {}",
+                        " rain  {:02}:{:02} | {:.0} mm/h x{} | wind {:.1} m/s | film {:.0}% pool {:.2} mm | {} R {:.0}% W {:.0}% | {} | {}",
                         time / 3600 % 24,
                         time / 60 % 60,
                         storm.intensity,
@@ -196,7 +201,16 @@ pub(crate) fn interactive(
                         },
                         100. * audio[0],
                         100. * audio[1],
-                        if storm.ssr { "SSR" } else { "IBL" }
+                        if lab.probes.is_none() && scene.probes() {
+                            "IBL (DDGI unavailable)"
+                        } else if !state.gi {
+                            "IBL"
+                        } else if state.wet_gi {
+                            "DDGI wet"
+                        } else {
+                            "DDGI fixed"
+                        },
+                        if storm.ssr { "SSR" } else { "SSR off" }
                     )?;
                 } else if hud {
                     let time = state.time.solar / SECOND;

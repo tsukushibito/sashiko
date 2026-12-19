@@ -65,8 +65,17 @@ impl DdgiFrame<'_> {
         observation: Option<DdgiObservation>,
     ) -> Result<(), GraphError> {
         self.check(g, b)?;
-        self.plan
-            .update_tracked(g, b, camera, lighting, observation, self.resets_history())?;
+        self.plan.update_tracked(
+            g,
+            b,
+            camera,
+            lighting,
+            Update {
+                observation,
+                reset_history: self.resets_history(),
+                wet: None,
+            },
+        )?;
         self.history.recorded();
         Ok(())
     }

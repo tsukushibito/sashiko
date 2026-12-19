@@ -6,6 +6,7 @@ use sashiko::{
     rain::{Patch, Puddles, Rain, WetMaterial},
 };
 
+pub(super) const NORMAL_EXTENT: [u32; 2] = [512, 384];
 pub(super) const FRAMES: u32 = 241;
 pub(super) const GROUND: Patch = Patch {
     center: Vec2::new(0., -0.5),
@@ -15,13 +16,16 @@ pub(super) const RECEIVERS: [usize; 6] = [2, 3, 4, 10, 11, 12];
 const PROBE: Vec2 = Vec2::new(-2., 2.8);
 const SHELTER: Vec2 = Vec2::new(-4., -1.5);
 
-pub(super) fn surface(i: usize, dry: [f32; 3]) -> WetMaterial {
-    let (darken, roughness) = match i {
+pub(super) fn response(i: usize) -> (f32, f32) {
+    match i {
         3 => (0.52, 0.18),
         11 | 12 => (0.76, 0.22),
         4 | 10 => (0.59, 0.34),
         _ => (0.43, 0.31),
-    };
+    }
+}
+pub(super) fn surface(i: usize, dry: [f32; 3]) -> WetMaterial {
+    let (darken, roughness) = response(i);
     WetMaterial {
         dry,
         wet: dry.map(|x| x * darken),
@@ -213,7 +217,7 @@ impl Storm {
             ticks: 0,
             speed: 60,
             intensity: 18.,
-            ssr: !quality && !options.no_ssr,
+            ssr: !quality && !options.no_ssr && !options.rain_indirect,
         })
     }
 
@@ -298,6 +302,19 @@ impl Storm {
         ))?;
         Ok(())
     }
+    pub(super) fn stage_reflectance(
+        &self,
+        probes: &mut WindowProbes,
+        materials: &mut Materials,
+        enabled: bool,
+    ) -> Result<()> {
+        // Grass cards do not participate in the static ray scene.
+        let factors: [f32; RECEIVERS.len() - 1] = std::array::from_fn(|i| {
+            let amount = self.receivers[i].wetness().film;
+            1. - amount * (1. - response(RECEIVERS[i]).0)
+        });
+        probes.set_wetness(enabled, self.puddles.mask(materials)?, &factors)
+    }
     pub(super) fn probe(&self) -> sashiko::environment::water::Wetness {
         self.grid.wetness(PROBE).unwrap()
     }
@@ -316,6 +333,24 @@ impl Storm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_routes_share_every_tick_and_only_cut_at_the_wrap() {
+        for tick in 1..=FRAMES + 1 {
+            let a = scenario("env-rain", tick);
+            assert!(!a.gi && !a.wet_gi);
+            assert_eq!(a.cut, tick == 1 || tick > FRAMES);
+            for route in ["env-rain-gi-fixed", "env-rain-gi"] {
+                let b = scenario(route, tick);
+                assert!(b.gi);
+                assert_eq!(b.wet_gi, route == "env-rain-gi");
+                assert_eq!(b.camera, a.camera);
+                assert_eq!(b.time, a.time);
+                assert_eq!(b.exposure, a.exposure);
+                assert_eq!(b.cut, a.cut);
+            }
+        }
+    }
 
     #[test]
     fn manual_shelter_and_reset_follow_the_same_scene_geometry() -> Result<()> {

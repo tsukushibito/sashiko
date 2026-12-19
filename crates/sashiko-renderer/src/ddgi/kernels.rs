@@ -28,6 +28,7 @@ pub(super) struct Profile<'a> {
     levels: u32,
     receiver_groups: u32,
     world: u64,
+    pub wet_bytes: u64,
     frame: u64,
     atlas: u64,
     placement: u64,
@@ -75,6 +76,7 @@ impl<'a> Profile<'a> {
             levels: 1 + u32::from(tracking.is_some_and(|c| c.far.is_some())),
             receiver_groups,
             world,
+            wet_bytes: 0,
             frame: tracking.map_or(FRAME_BYTES, DdgiTracking::frame_bytes),
             atlas: tracking.map_or(volume.atlas_bytes(), DdgiTracking::atlas_bytes),
             placement: placement.initial_data().len() as u64,
@@ -99,6 +101,7 @@ impl<'a> Profile<'a> {
     fn bytes(&self, source: Source) -> u64 {
         match source {
             Source::World => self.world,
+            Source::Wet => self.wet_bytes,
             Source::Frame => self.frame,
             Source::Header => FRAME_BYTES,
             Source::Atlas => self.atlas,
@@ -117,6 +120,7 @@ impl<'a> Profile<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     World,
+    Wet,
     Frame,
     Header,
     Atlas,
@@ -381,6 +385,10 @@ impl Kernel {
             );
             if observed {
                 k.slots.push((History, Read));
+            }
+            if p.wet_bytes != 0 {
+                k.shader = instrumented!("regional-wet-trace", "regional-wet-metrics-trace");
+                k.slots.push((Wet, Read));
             }
             k.trace(p)
         } else {
