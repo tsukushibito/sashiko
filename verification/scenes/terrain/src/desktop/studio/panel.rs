@@ -218,11 +218,12 @@ impl Panel {
             self.line([50., 24.], [61., 44.], 2.6, GREEN);
             self.label(rect(76., 12., 168., 42.), "Terrain Lab", 22., LIGHT, false)?;
             self.group(
-                rect(243., 16., 270., 38.),
+                rect(216., 16., 312., 38.),
                 [
                     ("編集  B", Action::Mode(Mode::Edit), e.mode == Mode::Edit),
                     ("飛行  F", Action::Mode(Mode::Fly), e.mode == Mode::Fly),
                     ("歩行  G", Action::Mode(Mode::Walk), e.mode == Mode::Walk),
+                    ("40 cm  H", Action::Mode(Mode::Close), e.mode == Mode::Close),
                 ],
             )?;
             self.group(
@@ -264,7 +265,8 @@ impl Panel {
             let hint = match e.mode {
                 Mode::Edit if e.review_tab => "左クリック  範囲指定    C  環境に戻る",
                 Mode::Edit => "左ドラッグ  描く    ホイール  半径    C  Codex",
-                Mode::Walk => "WASD  歩く    Shift  走る    B  編集",
+                Mode::Walk => "WASD  歩く    Shift  走る    H  地上 40 cm",
+                Mode::Close => "WASD  低速移動    G  歩行    7〜0  地表の視点",
                 Mode::Fly => "WASD  移動    Q / E  高さ    Shift  高速",
             };
             self.fill(

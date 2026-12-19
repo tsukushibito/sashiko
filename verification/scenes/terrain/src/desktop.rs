@@ -80,6 +80,17 @@ pub(super) struct Options {
     /// Isolate the grid's raster passes, keeping weather and GI updates intact.
     #[arg(long, requires = "frames")]
     terrain_only: bool,
+    /// Inspect the terrain, river and pools without props or their GI proxies.
+    #[arg(long, conflicts_with = "terrain_only")]
+    bare_ground: bool,
+    /// Repeatable ground comparison with light-based exposure and a fixed camera path.
+    #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera")]
+    survey: Option<camera::Survey>,
+    /// Hold clear weather during a survey, including on a GI route.
+    #[arg(long, requires = "survey")]
+    dry: bool,
+    #[arg(long, requires = "survey", value_parser = clap::value_parser!(u16).range(0..1440))]
+    sun_minute: Option<u16>,
     #[arg(long, requires = "inspect_stdio", conflicts_with = "scene")]
     visual_qa: Option<PathBuf>,
     #[arg(long, requires = "visual_qa")]
@@ -124,6 +135,9 @@ pub(super) fn run(args: Args) -> Result<()> {
         return capture::qa(root, assets, backend, options);
     }
     if let Some(folder) = &options.shots {
+        if options.survey.is_some() && !scene.storm() {
+            return Err("ground survey needs a water or rain route".into());
+        }
         return capture::shots(folder, assets, backend, scene, options);
     }
     if options.profile.frames.is_some() {
@@ -139,13 +153,16 @@ pub(super) fn run(args: Args) -> Result<()> {
 }
 
 struct Stage {
-    models: Models,
+    models: Option<Models>,
+    indices: [usize; geometry::OBJECTS],
     cover: geometry::Cover,
     ponds: [Option<usize>; geometry::POOLS],
     scene: Scene,
     lens: Lens,
     extent: [u32; 2],
     choice: Option<usize>,
+    survey: Option<camera::Survey>,
+    sun_minute: Option<u16>,
     ground: Ground,
     feet: Vec3,
     cook: TerrainCook,
@@ -193,7 +210,9 @@ fn open(
     } else {
         base.clone()
     };
-    let models = Models::read(assets)?;
+    let models = (!options.bare_ground)
+        .then(|| Models::read(assets))
+        .transpose()?;
     let light = Light::for_scene(scene);
     let ground = Ground::build(cook.surface(), None)?;
     let feet = ground.feet([-4.5, 0.])?;
@@ -201,7 +220,7 @@ fn open(
         .camera
         .map(Lens::preset)
         .unwrap_or_else(|| Lens::scripted(scene, 1, feet));
-    let geo = Geometry::build(&cook, &models, None, light != Light::Ibl)?;
+    let geo = Geometry::build(&cook, models.as_ref(), None, light != Light::Ibl)?;
     let mut meshes = Meshes::new(MeshCapacity {
         meshes: geometry::OBJECTS,
         retired_mesh_versions: geometry::OBJECTS * 2,
@@ -215,7 +234,10 @@ fn open(
     }
     let handles: [MaterialHandle; 8] = handles.try_into().map_err(|_| "wrong material count")?;
     let mut objects = Vec::new();
+    // Stable motion and QA IDs, even when prop pages are absent.
+    let mut indices = [usize::MAX; geometry::OBJECTS];
     for p in geo.pages {
+        indices[p.slot] = objects.len();
         let mut object =
             RenderObject::new(meshes.create(p.mesh)?, handles[p.kind]).with_motion(MotionId {
                 instance: p.slot as u64,
@@ -239,7 +261,7 @@ fn open(
     window.set_resizable(false);
     let settings = PostProcessSettings {
         quality: sashiko_renderer::passes::post::PostProcessQuality::High,
-        auto_exposure: true,
+        auto_exposure: options.survey.is_none(),
         compensation_ev: -0.33,
         sharpen: 0.12,
         adaptation: [-15.75, 4., 3., 1.5],
@@ -361,7 +383,7 @@ fn open(
         interactive,
     )?;
     renderer.prepare_scene(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
-    let env = lab::timeline(scene.storm())?;
+    let env = lab::timeline(scene.storm() && !options.dry)?;
     let snapshot = env.snapshot(lab::instant(0, 0));
     let sky = maps.sky.at(&snapshot);
     let weather = weather::Storm::new(
@@ -370,12 +392,15 @@ fn open(
     )?;
     let mut stage = Stage {
         models,
+        indices,
         cover: geo.cover,
         ponds: geo.ponds,
         scene,
         lens,
         extent,
         choice: options.camera,
+        survey: options.survey,
+        sun_minute: options.sun_minute,
         ground,
         feet,
         base,
@@ -451,7 +476,7 @@ impl Stage {
     ) -> Result<()> {
         let geo = Geometry::build(
             &cook,
-            &self.models,
+            self.models.as_ref(),
             Some((changes, &self.cover)),
             self.light != Light::Ibl,
         )?;
@@ -470,7 +495,7 @@ impl Stage {
             self.handles[geometry::SOIL],
         )?;
         for page in geo.pages {
-            let object = &mut self.objects[page.slot];
+            let object = &mut self.objects[self.indices[page.slot]];
             self.meshes.update(object.mesh, page.mesh)?;
         }
         renderer.prepare_scene(SceneAssets::new(
@@ -523,10 +548,13 @@ impl Stage {
                 self.feet = self.ground.walk(self.feet, Vec3::X * 0.056);
             }
         }
-        self.lens = self
-            .choice
-            .map(Lens::preset)
-            .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet));
+        self.lens = match self.survey {
+            Some(survey) => survey.lens(n),
+            None => self
+                .choice
+                .map(Lens::preset)
+                .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet)),
+        };
         if n == 1 {
             renderer.cut_camera(self.lens.view(self.extent)?)?;
         }
@@ -536,6 +564,11 @@ impl Stage {
         } else {
             self.env.snapshot(lab::instant((n - 1).into(), 0))
         };
+        if let Some(m) = self.sun_minute {
+            let mut t = self.snapshot.time;
+            t.solar = u64::from(m) * 60 * sashiko::environment::SECOND;
+            self.snapshot = self.env.snapshot(t);
+        }
         self.simulate(renderer, true)
     }
     fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
@@ -566,7 +599,7 @@ impl Stage {
                 })
                 .unwrap_or(-80.);
             let t = Transform::new([[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])?;
-            self.objects[i].transform = if self.quality {
+            self.objects[self.indices[i]].transform = if self.quality {
                 t.with_capture_token(i as u32 + 1)?
             } else {
                 t
@@ -585,7 +618,14 @@ impl Stage {
     }
     fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
         frame.set_display_delta(Duration::from_secs_f64(1. / 60.));
-        frame.set_post_process(self.post.camera(frame.scene_view().camera.eye()))?;
+        let eye = frame.scene_view().camera.eye();
+        let mut post = self.post.camera(eye);
+        if self.survey.is_some() {
+            let mut settings = post.settings();
+            settings.exposure_ev = capture::survey_ev(&self.sky);
+            post = PostProcessProfile::new(settings, vec![])?.camera(eye);
+        }
+        frame.set_post_process(post)?;
         frame.set_sky(self.sky, self.maps.atlas.snapshot())?;
         let w = self.snapshot.background;
         frame.set_atmosphere(temporal::Atmosphere::new(

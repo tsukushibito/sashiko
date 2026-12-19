@@ -8,6 +8,40 @@ pub(super) struct Lens {
     pub pitch: f32,
 }
 pub(super) const FOCAL: f32 = 1.84;
+
+/// Absolute coordinates keep before/after captures registered when new ruts
+/// change the surface. The editor's close view instead follows the ground.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub(super) enum Survey {
+    Approach,
+    Road,
+    Shoulder,
+    Bank,
+    Pool,
+    Stream,
+}
+impl Survey {
+    pub fn lens(self, n: u32) -> Lens {
+        match self {
+            Self::Approach => {
+                let t = (n - 1) as f32 / 240.;
+                let u = t * t * (3. - 2. * t);
+                let z = 7.8 - 7.25 * u;
+                let x = -4.04 - 0.65 * u;
+                let h = 1.55 - 1.15 * u;
+                Lens::look(
+                    [x, 0.33 - 0.018 * z + h, z],
+                    [x + 0.15, 0.33, z - 0.39 - 3.45 * (1. - u)],
+                )
+            }
+            Self::Road => Lens::look([-4.45, 0.726, 0.], [-4.57, 0.33, -0.14]),
+            Self::Shoulder => Lens::look([-5.17, 0.75, -0.4], [-5.38, 0.36, -0.88]),
+            Self::Bank => Lens::look([-2.39, 0.813, -2.9], [-2.03, 0.3, -3.55]),
+            Self::Pool => Lens::look([-4.18, 0.87, 5.37], [-4.58, 0.2, 3.66]),
+            Self::Stream => Lens::look([-3.56, 1.83, 6.7], [-3.15, 0.1, 2.15]),
+        }
+    }
+}
 impl Lens {
     pub fn look(at: [f32; 3], target: [f32; 3]) -> Self {
         let eye = Vec3::from(at);
@@ -19,7 +53,11 @@ impl Lens {
         }
     }
     pub fn preset(index: usize) -> Self {
-        match index % 6 {
+        match index {
+            6 => Survey::Road.lens(1),
+            7 => Survey::Shoulder.lens(1),
+            8 => Survey::Bank.lens(1),
+            9 => Survey::Pool.lens(1),
             1 => Self::look([15., 57., 24.], [-3., 0., -9.]),
             2 => Self::look([-5.1, 1.21, 6.35], [-3.55, 0.35, 1.46]),
             3 => Self::look([1.05, 0.62, 3.55], [0.38, 0.57, -3.45]),

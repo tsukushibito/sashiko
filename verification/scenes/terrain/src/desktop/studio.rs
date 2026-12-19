@@ -23,6 +23,24 @@ enum Mode {
     Edit,
     Fly,
     Walk,
+    Close,
+}
+impl Mode {
+    fn grounded(self) -> bool {
+        matches!(self, Self::Walk | Self::Close)
+    }
+    fn follow(self, s: &mut Stage) {
+        let p = s.feet;
+        if self == Self::Close {
+            s.lens.eye = Vec3::new(
+                p.x(),
+                s.cook.surface().height([p.x(), p.z()]).unwrap() + 0.4,
+                p.z(),
+            );
+        } else {
+            s.lens.eye = p + Vec3::Y * 1.55;
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -281,8 +299,9 @@ impl Editor {
                     s.cook = showing.clone();
                 } else {
                     s.replace(renderer, showing.clone(), &changes)?;
-                    if self.mode == Mode::Walk {
+                    if self.mode.grounded() {
                         s.feet = s.ground.feet([s.feet.x(), s.feet.z()])?;
+                        self.mode.follow(s);
                     }
                 }
                 self.refresh = true;

@@ -87,19 +87,19 @@ impl Editor {
         lens.pitch = (lens.pitch - 0.003 * dy).clamp(-1.55, 1.55);
         let [a, d, w, b, q, e, fast] = i.moves.map(|k| u8::from(k) as f32);
         let [right, _, forward] = lens.axes();
-        let stride = if self.mode == Mode::Walk {
-            (2.5 + fast * 3.) / 60.
-        } else {
-            (5. + fast * 18.) / 60.
-        };
-        if self.mode == Mode::Walk {
+        let stride = match self.mode {
+            Mode::Close => 0.48 + fast * 0.9,
+            Mode::Walk => 2.5 + fast * 3.,
+            _ => 5. + fast * 18.,
+        } / 60.;
+        if self.mode.grounded() {
             let delta =
                 (right * (d - a) + Vec3::Y.cross(right) * (w - b)).normalize_or_zero() * stride;
             let p = s.ground.walk(s.feet, delta);
             if p.x().abs() < 127.5 && p.z().abs() < 127.5 {
                 s.feet = p;
             }
-            lens.eye = s.feet + Vec3::Y * 1.55;
+            self.mode.follow(s);
         } else {
             let delta =
                 (right * (d - a) + forward * (w - b) + Vec3::Y * (e - q)).normalize_or_zero();
@@ -148,6 +148,7 @@ impl Editor {
             KeyN => Action::Step,
             KeyF => Action::Mode(Mode::Fly),
             KeyG => Action::Mode(Mode::Walk),
+            KeyH => Action::Mode(Mode::Close),
             KeyB => Action::Mode(Mode::Edit),
             KeyR => Action::Rain((self.rain + 1) % 4),
             KeyT => Action::Sun((self.hour + 1) % 4),
@@ -159,6 +160,10 @@ impl Editor {
             }),
             KeyC => Action::Review(!self.review_tab),
             Digit1 => Action::Camera(0),
+            Digit7 => Action::Camera(6),
+            Digit8 => Action::Camera(7),
+            Digit9 => Action::Camera(8),
+            Digit0 => Action::Camera(9),
             Digit2 => Action::Camera(1),
             Digit3 => Action::Camera(2),
             Digit4 => Action::Camera(3),
@@ -308,17 +313,21 @@ impl Editor {
         match a {
             Hide => self.hidden = !self.hidden,
             Mode(m) => {
-                if m == super::Mode::Walk {
+                if m.grounded() {
                     s.feet = s.ground.feet([s.lens.eye.x(), s.lens.eye.z()])?;
-                    s.lens.eye = s.feet + Vec3::Y * 1.55;
-                    s.lens.pitch = s.lens.pitch.max(-0.32);
+                    m.follow(s);
+                    s.lens.pitch = if m == super::Mode::Close {
+                        s.lens.pitch.min(-0.76)
+                    } else {
+                        s.lens.pitch.max(-0.32)
+                    };
                     self.cut = true;
                 }
                 self.mode = m;
             }
             Camera(n) => {
                 s.lens = Lens::preset(n);
-                if self.mode == super::Mode::Walk {
+                if self.mode.grounded() {
                     self.mode = super::Mode::Fly;
                 }
                 self.cut = true;

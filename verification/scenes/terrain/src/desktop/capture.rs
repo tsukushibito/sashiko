@@ -9,8 +9,8 @@ impl Stage {
         let parts = self
             .objects
             .iter()
-            .enumerate()
-            .map(|(i, o)| {
+            .map(|o| {
+                let i = o.motion.expect("stable terrain slot").instance as usize;
                 let name = if i < geometry::TILES.len() {
                     format!("tile-{i:02}")
                 } else if i >= geometry::OBJECTS - 2 {
@@ -90,6 +90,13 @@ pub(super) fn qa(
     support::serve(root, run, &routes, settings, host, renderer, stage)
 }
 
+// Meter a horizontal neutral reference, independent of the ground's colour.
+// Both versions receive the same exposure even as the cloud front passes.
+pub(super) fn survey_ev(sky: &SkyFrame) -> f32 {
+    let lux = sky.sky_lux + sky.direct_lux * sky.light_direction.y().abs();
+    (std::f32::consts::PI * 1.65 / lux.max(0.1)).log2()
+}
+
 pub(super) fn shots(
     output: &Path,
     assets: &Path,
@@ -102,9 +109,46 @@ pub(super) fn shots(
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
     let frames = if scene.storm() { 241 } else { 65 };
+    let mut log = if let Some(survey) = options.survey {
+        let mut file =
+            std::io::BufWriter::new(std::fs::File::create(output.join("survey.ndjson"))?);
+        let (parts, _) = stage.observation(0);
+        writeln!(
+            file,
+            "{}",
+            json!({
+                "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
+                "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
+                "prop_groups":stage.gi_groups.len(), "warmup":48, "ssr":!options.no_ssr,
+            })
+        )?;
+        Some(file)
+    } else {
+        None
+    };
     let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
     for n in 1..=frames {
         stage.update(&mut renderer, n, false)?;
+        if let Some(file) = &mut log {
+            if n == 1 {
+                // Prime shadows, TAA and probes without consuming weather ticks.
+                for _ in 0..48 {
+                    present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
+                    stage.tick += 1;
+                }
+            }
+            writeln!(
+                file,
+                "{}",
+                json!({
+                    "n":n, "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
+                    "pitch":stage.lens.pitch, "ev":survey_ev(&stage.sky),
+                    "clock":stage.snapshot.time.weather,"sun":stage.snapshot.time.solar,
+                    "rain":stage.snapshot.background.rain_mm_h,
+                    "pool":stage.weather.water.pool_m3(),
+                })
+            )?;
+        }
         for frame in stage.weather.sound.block.iter() {
             for channel in frame {
                 audio.write_all(&channel.to_le_bytes())?;
@@ -127,6 +171,9 @@ pub(super) fn shots(
         }
     }
     audio.flush()?;
+    if let Some(mut file) = log {
+        file.flush()?;
+    }
     stage.finish(renderer)
 }
 

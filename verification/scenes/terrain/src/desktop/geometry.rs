@@ -169,7 +169,7 @@ fn tile_indices(output: &mut Vec<u32>, triangles: &[[u32; 3]], cells: usize, off
 impl Geometry {
     pub fn build(
         cook: &TerrainCook,
-        models: &Models,
+        models: Option<&Models>,
         previous: Option<(&TerrainChangeSet, &Cover)>,
         gi: bool,
     ) -> Result<Self> {
@@ -211,9 +211,14 @@ impl Geometry {
                 mesh,
             });
         }
-        let cover = Cover::scatter(surface);
+        let cover = if let Some(models) = models {
+            let cover = Cover::scatter(surface);
+            cover.raster(models, previous.map(|(_, c)| c), &mut pages)?;
+            cover
+        } else {
+            Cover::default()
+        };
         let rays = gi.then(|| cover.rays(surface));
-        cover.raster(models, previous.map(|(_, c)| c), &mut pages)?;
         if previous.is_none_or(|(c, _)| !c.drainage.is_empty()) {
             pages.push(Page {
                 slot: TILES.len(),

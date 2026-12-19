@@ -136,6 +136,16 @@ impl<'a> Workflow<'a> {
             122 => Some(Action::Mode(Mode::Walk)),
             123..=132 => {
                 i.moves[2] = true;
+                if n == 125 || n == 129 {
+                    i.events.push(Input::Key(
+                        if n == 125 {
+                            KeyCode::KeyH
+                        } else {
+                            KeyCode::KeyG
+                        },
+                        false,
+                    ));
+                }
                 if matches!(n, 124 | 129) {
                     i.events.push(Input::Key(KeyCode::Tab, false));
                 }
@@ -197,7 +207,17 @@ impl<'a> Workflow<'a> {
             90 | 113 | 118 => s.light == Light::Dynamic && s.probes.is_some(),
             107 => s.light == Light::Fixed,
             115 => Some(base) == self.edited && s.probes.is_some(),
-            124..=128 => e.hidden && e.paused,
+            125..=128 => {
+                e.hidden
+                    && e.paused
+                    && e.mode == Mode::Close
+                    && (s.lens.eye.y()
+                        - s.cook.surface().height([s.feet.x(), s.feet.z()]).unwrap()
+                        - 0.4)
+                        .abs()
+                        < 1e-4
+            }
+            124 => e.hidden && e.paused,
             129 => !e.hidden && e.paused,
             132 => e.mode == Mode::Walk && (s.lens.eye.y() - s.feet.y() - 1.55).abs() < 0.001,
             136 => s.weather.sound.enabled == [false; 2],
