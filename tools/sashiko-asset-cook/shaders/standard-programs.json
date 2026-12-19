@@ -2211,6 +2211,7 @@
         "post/froxel/froxel_shadow.hlsli",
         "post/froxel/froxel_transfer.hlsli",
         "vfx/vfx.hlsli",
+        "vfx/rain.hlsli",
         "geometry/lod.hlsli",
         "visibility/world_layout.hlsli",
         "visibility/world.hlsli"

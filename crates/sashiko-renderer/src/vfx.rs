@@ -9,8 +9,9 @@ use crate::pbr::{Sun, ViewInput};
 use sashiko_vfx::{Batch, Blend, Kind, VfxCapacity, VfxWorld};
 #[allow(unsafe_code)]
 mod program;
+pub mod rain;
 
-const CAMERA: u64 = 16 * 16;
+const CAMERA: u64 = 21 * 16;
 const LANES: u32 = 4096;
 const BINS: usize = 6;
 const STRIDE: usize = 11 * 16;
@@ -45,6 +46,20 @@ fn pages(c: VfxCapacity) -> usize {
 }
 
 impl VfxPrograms {
+    // Two shared geometry uploads and up to two raster passes per layer.
+    // Each page uploads camera/runs/templates, then resets, simulates and encodes.
+    #[cfg(all(
+        windows,
+        feature = "presentation",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn profile_passes(&self) -> usize {
+        std::iter::once(self.world_pages)
+            .chain(self.overlay_pages.iter().copied())
+            .filter(|&n| n > 0)
+            .map(|n| 4 + 6 * n)
+            .sum()
+    }
     pub fn reserve(&self, p: &mut Preparation, samples: SampleCount) -> Result<(), GraphError> {
         self.reserve_for_view(p, samples, false)
     }
@@ -118,7 +133,7 @@ impl VfxPrograms {
     }
 }
 
-type Camera = [[f32; 4]; 16];
+type Camera = [[f32; 4]; 21];
 
 fn camera(
     stable: ViewInput,
@@ -127,7 +142,7 @@ fn camera(
     sun: Sun,
     air: Option<Atmosphere>,
 ) -> Result<Camera, GraphError> {
-    let mut data = [[0.; 4]; 16];
+    let mut data = [[0.; 4]; 21];
     let matrix = view.clip_from_world();
     data[..4].copy_from_slice(&matrix);
     data[4..8].copy_from_slice(&view.inverse()?.columns());
@@ -162,15 +177,17 @@ fn camera(
             .rgb_lux()
             .map(|v| (v * (view.pre_exposure / std::f32::consts::PI)).min(65504.));
         data[13][..3].copy_from_slice(&rgb);
-        data[14..].copy_from_slice(&Atmosphere::daylight(profile[1], sy, rgb));
+        data[14..16].copy_from_slice(&Atmosphere::daylight(profile[1], sy, rgb));
     }
+    data[16..20].copy_from_slice(&stable.clip_from_world());
+    data[20][0] = 60.;
     Ok(data)
 }
 fn screen_camera([w, h]: [u32; 2]) -> Result<Camera, GraphError> {
     if w == 0 || h == 0 {
         return Err(GraphError::invalid_input("empty logical VFX viewport"));
     }
-    let mut c = [[0.; 4]; 16];
+    let mut c = [[0.; 4]; 21];
     c[0][0] = 2. / w as f32;
     c[1][1] = 2. / h as f32;
     c[3] = [-1., -1., 0.5, 1.];
@@ -252,6 +269,7 @@ struct Page {
 /// on every checkout, never carried across submissions.
 pub struct VfxLayer {
     pub world: VfxWorld,
+    pub rain: rain::RainRenderer,
     radiance_scale: f32,
     ribbon_near_fade: Option<[f32; 2]>,
     runs: Box<[u8]>,
@@ -263,6 +281,7 @@ impl VfxLayer {
         let n = pages(world.capacity());
         Ok(Self {
             world,
+            rain: rain::RainRenderer::default(),
             radiance_scale: 1.,
             ribbon_near_fade: None,
             runs: vec![0; RUNS as usize].into_boxed_slice(),
@@ -351,18 +370,23 @@ impl VfxLayer {
         g: &mut Graph,
         programs: &'a VfxPrograms,
         atlas: ImageView,
-        camera_view: (&crate::view::CameraView, ViewInput),
+        camera_view: (&crate::view::CameraView, ViewInput, Option<ViewInput>, f32),
         sun: Sun,
         air: Option<Atmosphere>,
     ) -> Result<DrawList<'a>, GraphError> {
-        let (base, view) = camera_view;
-        self.record(
-            g,
-            programs,
-            atlas,
-            camera(base.camera, view, base.extent, sun, air)?,
-            programs.world_pages,
-        )
+        let (base, view, previous, dt) = camera_view;
+        let mut c = camera(base.camera, view, base.extent, sun, air)?;
+        if let Some(prev) = previous.filter(|_| dt > 0.) {
+            c[16..20].copy_from_slice(&prev.clip_from_world());
+            c[20][0] = 1. / dt.max(0.001);
+        }
+        // Froxel fog replaces the analytic air, but still needs the key light.
+        c[12][..3].copy_from_slice(&sun.direction());
+        c[13][..3].copy_from_slice(
+            &sun.rgb_lux()
+                .map(|v| (v * (view.pre_exposure / std::f32::consts::PI)).min(65504.)),
+        );
+        self.record(g, programs, atlas, c, programs.world_pages)
     }
     pub(crate) fn overlay<'a>(
         &'a mut self,
@@ -401,14 +425,38 @@ impl VfxLayer {
         let mut batches = self.world.batches();
         let mut current = batches.next();
         let mut offset = 0;
-        while current.is_some() {
+        let mut rain = 0;
+        let total = if screen { 0 } else { self.rain.len() };
+        camera[20][1] = self.rain.shutter_s;
+        camera[20][2] = self.radiance_scale;
+        while current.is_some() || rain < total {
             if self.chunks.len() >= limit || self.chunks.len() == self.chunks.capacity() {
                 return Err(GraphError::invalid_input(
                     "VFX exceeds prepared page capacity",
                 ));
             }
             let (mut index, mut count, mut mask) = (0, 0, 0u8);
+            while rain < total && count < MAX_RUNS && index < LANES {
+                let (n, last) = self.rain.pack(
+                    rain,
+                    index,
+                    offset,
+                    &mut self.runs[count * STRIDE..(count + 1) * STRIDE],
+                );
+                index += n;
+                count += 1;
+                mask |= 15;
+                if last {
+                    rain += 1;
+                    offset = 0;
+                } else {
+                    offset += n;
+                }
+            }
             while let Some(b) = &current {
+                if index == LANES || count == MAX_RUNS {
+                    break;
+                }
                 let n = (LANES - index).min(b.count - offset);
                 if b.emitter.kind == Kind::Decal {
                     mask |= 1 << 5
@@ -499,7 +547,7 @@ impl VfxLayer {
             },
             atlas,
             decals: stats.decals > 0,
-            sprites: stats.particles > stats.decals,
+            sprites: stats.particles > stats.decals || total > 0,
         })
     }
 }
@@ -668,7 +716,7 @@ impl VfxLayer {
         depth: ImageHandle,
         view: ViewInput,
     ) -> Result<(), GraphError> {
-        if self.world.stats().particles == 0 {
+        if self.world.stats().particles == 0 && self.rain.len() == 0 {
             self.chunks.clear();
             return Ok(());
         }

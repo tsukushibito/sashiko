@@ -24,6 +24,28 @@ Pixel main(float3 corner : TEXCOORD0, uint instance : SV_InstanceID) {
         clip=float4(clip.w<=z ? corner.xy:clamp(edge,-1.,1.),0.,1.);
     } else if (bin!=5u && p.axis.w>0.5) {
         float4 tail=project(p.axis.xyz);
+        if (p.misc.z>0.) {
+            // Reproject through the last accepted camera; exclude TAA jitter.
+            float3 q=p.axis.xyz;
+            float4 prev=previous_clip[0]*q.x+previous_clip[1]*q.y+previous_clip[2]*q.z+previous_clip[3];
+            float blend=saturate(exposure.x*exposure.y);
+            if (prev.w>0.02) tail.xy+=clamp(prev.xy/prev.w+jitter-tail.xy/tail.w,-0.2,0.2)*tail.w*blend;
+            float focal=dimensions.y*scale.y*0.5;
+            float px=max(0.0001,size*focal/clip.w);
+            float travel=length((tail.xy/tail.w-clip.xy/clip.w)*dimensions.xy*0.5);
+            float coc=clamp(2.9/clip.w-0.94,0.,14.)*dimensions.y/1080.;
+            if (p.style.z<0.002) coc*=0.12;
+            float support=max(2.,sqrt(px*px+1.35+coc*coc));
+            // A projected disc sweeps a capsule. Filter support can exceed
+            // the geometric width but must not add light.
+            p.color.a*=saturate(1.42*px*px/(support*(travel+px)));
+            float2 axis=unit((tail.xy/tail.w-clip.xy/clip.w)*dimensions.xy);
+            clip.xy-=axis*support/dimensions.xy*clip.w;
+            tail.xy+=axis*support/dimensions.xy*tail.w;
+            p.style.x=saturate((support-2.)*0.65);
+            p.style.y=support/(travel+support);
+            size=support*clip.w/focal;
+        }
         float2 dir=unit((tail.xy*clip.w-clip.xy*tail.w)*dimensions.xy);
         clip=lerp(clip,tail,uv.x);
         clip.xy+=float2(-dir.y,dir.x)*corner.y*scale*(size*0.5);

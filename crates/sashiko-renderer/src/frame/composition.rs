@@ -42,7 +42,7 @@ impl<'a> Frame<'a> {
         #[cfg(feature = "vfx")]
         let effects = effects.and_then(|(layer, atlas)| {
             layer.reset_recording();
-            (layer.world.stats().particles > 0).then_some((layer, atlas))
+            (layer.world.stats().particles > 0 || layer.rain.len() > 0).then_some((layer, atlas))
         });
         #[cfg(feature = "vfx")]
         let world_vfx = effects.is_some();
@@ -342,6 +342,10 @@ impl<'a> Frame<'a> {
                         ..self.camera
                     },
                     camera.camera,
+                    self.history
+                        .as_ref()
+                        .and_then(|h| h.motion_context().previous),
+                    self.delta.unwrap_or(1. / 60.),
                 ),
                 sun,
                 air,

@@ -10,6 +10,8 @@ cbuffer Camera : register(b0, space0) {
     float4 light_wind_z;
     float4 incident;
     float4 diffuse;
+    float4 previous_clip[4]; // last accepted, unjittered camera
+    float4 exposure;         // inverse display delta, shutter, rain sky radiance
 };
 struct Particle {
     float4 origin;   // position, size

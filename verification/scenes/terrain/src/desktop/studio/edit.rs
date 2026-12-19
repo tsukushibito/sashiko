@@ -165,7 +165,10 @@ impl Editor {
             KeyG => Action::Mode(Mode::Walk),
             KeyH => Action::Mode(Mode::Close),
             KeyB => Action::Mode(Mode::Edit),
-            KeyR => Action::Rain((self.rain + 1) % 4),
+            KeyR => {
+                let i = RAIN_ORDER.iter().position(|&r| r == self.rain).unwrap();
+                Action::Rain(RAIN_ORDER[(i + 1) % RAIN_ORDER.len()])
+            }
             KeyT => Action::Sun((self.hour + 1) % 4),
             KeyV => Action::Wind((self.wind + 1) % 3),
             KeyL => Action::Light(match self.light {

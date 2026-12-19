@@ -213,6 +213,10 @@ def check(root, job):
                 and peak["infiltration"] > 0, "storm did not reach the trail")
         require(peak["drops"] > 0 and peak["splash"] > 0 and peak["rings"] > 0,
                 "rain, spray or waves missing")
+        require(0 == dry["volume_samples"] < samples[40]["volume_samples"]
+                < samples[50]["volume_samples"] < peak["volume_samples"]
+                and peak["secondary"] > peak["splash"] and end["volume_samples"] == 0,
+                "missing rain density range, secondary spray or dry transition")
         require(peak["rain_impacts"] > 0 and peak["turbidity"] > dry["turbidity"]
                 and peak["turbidity"] > end["turbidity"], "no sediment response")
         require(end["water"] < peak["water"] and end["rain"] == 0, "no drying")

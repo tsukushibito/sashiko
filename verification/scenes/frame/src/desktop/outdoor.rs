@@ -432,6 +432,8 @@ impl Lab {
         let w = self.snapshot.background;
         frame.set_sky(self.light, self.maps.atlas.snapshot())?;
         frame.set_atmosphere(temporal::Atmosphere::new(
+            // The fixture's measured wet/dry pairs already include the storm
+            // haze in their weather curve. Do not add the rain cross-section twice.
             w.extinction_per_m,
             23.,
             [0.92, 0.97, 1.],

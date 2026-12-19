@@ -75,7 +75,7 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 `target/release/terrain-lab.exe` に同じ `--assets` 以下の引数を渡して実行する。
 
 `--shots` は表示色を sRGB の PNG として出力する。既定で代表フレームのみ、`--all-frames` で全枚。
-`audio.f32` は 48 kHz、左右交互、リトルエンディアン、1 枚あたり 800 ステレオサンプル。
+`audio.f32` は 48 kHz、左右交互、リトルエンディアン、60 Hz の 1 tick あたり 800 ステレオサンプル。
 `--camera 0`〜`5` は操作ガイドの `1`〜`6` に対応する。`6`〜`9` は轍、路肩、川岸、窪みの地表から 40 cm。
 `--scene terrain-rain-gi-fixed` は反射率を固定し、`--indirect` は DDGI 成分を分離する。
 `--no-ssr` で画面空間反射を外せる。収録は毎フレーム GPU の完了を待つので速度の計測には使わない。
@@ -213,6 +213,36 @@ foreach ($api in 'd3d12','vulkan') {
 `cargo test --release --locked -p terrain-lab --features native moon` は月の効果が昼に残らないことと、
 満月の模様・角直径から計算した照度を主光に合わせていることを調べる。
 月の輪郭は表示変換と時間的 AA の影響を含む。白い画素の数と角直径は別に記録する。
+
+## 雨量と表示周期の比較
+
+固定雨量は 0〜90 mm/h。風の設定は 0〜15 m/s、既定は 3。1 時間分の水収支を事前に進めて水位を保ち、
+10 秒間の雨粒、風、波紋と音を 60 Hz で更新する。0 mm/h も同じ曇天にする。通常の `--dry` は晴天。
+`--rain-hz` は収録の表示周期で、処理速度の測定には使わない。120 Hz では同じ状態を 2 回描く。
+時刻、カメラ、露出、雨量を固定し、5 秒後の画像は順に 150、300、600 枚目。
+
+```powershell
+$exe = 'target/release/terrain-lab.exe'
+$common = '--assets',$assets,'--scene','terrain-rain-gi','--bare-ground','--width','1920','--survey','stream'
+$series = foreach ($hz in 60,30,120) {
+    $rates = if ($hz -eq 60) { 0,2,8,24,50,90 } else { 90 }
+    foreach ($rate in $rates) {
+        $dir = "$taskRun/rain-$rate-$hz"
+        & $exe @common --rain-mm-h $rate --wind-mps 3 --rain-hz $hz --shots $dir
+        if ($LASTEXITCODE) { throw $dir }
+        $dir
+    }
+}
+python -B "$project/check_rain.py" @series
+```
+
+上記の 09:45 の渓流では画面左の斜面の前で RGB が 8 階調を超えて変わる画素の割合も比較する。
+水面と空を除いた固定範囲で、降雨強度とともに画素の変化が増えることを確かめる。
+
+`check_rain.py --compare OLD NEW` で通常の 241 枚の降雨シナリオも比較できる。
+同じ視点で `--all-frames` を付けた小物なしの収録を指定する。カメラ、露出、水、足の接触、音声が一致し、
+開始時に差が少なく、豪雨時に RGB のいずれかが 8 階調を超えて変わる画素があることを検査する。
+これは差分の検出であり、雨筋の連続性、飛沫の形や明滅は等倍の静止画と動画で判断する。
 
 ## 定常計測
 

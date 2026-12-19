@@ -16,7 +16,9 @@ use std::time::Instant;
 
 const SIZE: [f32; 2] = [1440., 810.];
 const HOURS: [u64; 4] = [6 * 60 + 30, 9 * 60 + 45, 16 * 60 + 30, 22 * 60];
-const RAIN: [f32; 4] = [0., 8., 90., 0.];
+// Stored checkpoint indices 0..3 include accelerated drying.
+const RAIN: [f32; 7] = [0., 8., 90., 0., 2., 24., 50.];
+const RAIN_ORDER: [usize; 7] = [0, 4, 1, 5, 6, 2, 3];
 const WIND: [f32; 3] = [0., 3., 9.];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -167,6 +169,11 @@ pub(super) fn run(
         editor.hour = HOURS.len() - 1;
         editor.rain = 0;
         editor.refresh = true;
+    }
+    if options.downpour {
+        editor.rain = 2;
+        editor.refresh = true;
+        editor.paused = false;
     }
     stage.env = editor.climate()?;
     let incoming = editor.inbox();

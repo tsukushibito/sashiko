@@ -571,6 +571,12 @@ impl WindowRenderer {
     ) -> PipelineResult<sashiko_renderer_core::profiling::PassProfiler> {
         use crate::passes::pbr::visibility;
         let (mut passes, mut names) = (128, 4096);
+        #[cfg(feature = "vfx")]
+        if let Some(vfx) = &self.renderer.programs.vfx {
+            let extra = vfx.profile_passes();
+            passes += extra;
+            names += extra * 32;
+        }
         if self.renderer.programs.water.is_some() {
             let extra = crate::passes::water::PROFILE_PASSES;
             passes += extra;

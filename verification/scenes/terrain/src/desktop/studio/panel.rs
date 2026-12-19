@@ -406,12 +406,12 @@ impl Panel {
                 )
             }),
         )?;
-        self.tag(1120., 249., "天候    R")?;
+        self.tag(1120., 249., "雨量 mm/h    R")?;
         self.group(
             row(279.),
-            std::array::from_fn::<_, 4, _>(|i| {
+            RAIN_ORDER.map(|i| {
                 (
-                    ["晴れ", "雨", "豪雨", "乾燥"][i],
+                    ["晴れ", "8", "90", "乾燥", "2", "24", "50"][i],
                     Action::Rain(i),
                     e.rain == i,
                 )

@@ -6,8 +6,10 @@ use sashiko::{
         water::{Receiver, Response, WaterGrid},
     },
     math::{Vec2, Vec3},
-    rain::{Patch, Puddles, Rain, RippleField, WetMaterial},
-    vfx::Kind,
+    rain::{
+        Patch, Puddles, Rain, RainContact, RainImpact, RainModel, RainSettings, RainSurface,
+        RippleField, WetMaterial,
+    },
 };
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
 use sashiko_renderer::material::Materials;
@@ -48,7 +50,7 @@ fn rain_tick_cost() {
         rain.tick(
             black_box(&weather),
             1000.,
-            |a, b| (b.y() <= 0.).then(|| a + (b - a) * (a.y() / (a.y() - b.y()))),
+            |a, b| (b.y() <= 0.).then(|| RainContact::at(a + (b - a) * (a.y() / (a.y() - b.y())))),
             |hit| {
                 black_box(hit);
             },
@@ -139,6 +141,7 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     let mut puddles = Puddles::new(&mut materials, surface, PATCH, [128, 128], 2).unwrap();
     let h = puddles.material();
     let rock = surface.create(&mut materials).unwrap();
+    let heavy = forecast(90.);
     let mut storm = forecast(24.);
     let dry = forecast(0.);
     let mut water = WaterGrid::new(&storm, Vec2::new(-2., -2.), 1., [5, 5], |_| {
@@ -154,14 +157,25 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     let mut rain = Rain::new(PATCH, 6., 24).unwrap();
     assert!(Rain::new(PATCH, f32::NAN, 24).is_err());
     for scale in [f32::NAN, f32::INFINITY, 0., -1.] {
-        assert!(Rain::with_particle_scale(PATCH, 6., 24, scale).is_err());
+        assert!(
+            Rain::with_settings(
+                PATCH,
+                6.,
+                24,
+                RainSettings {
+                    shutter_s: scale,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
     }
     assert!(rain.follow(Vec2::ZERO, f32::NAN).is_err());
     assert!(rain.follow(Vec2::new(f32::INFINITY, 0.), 6.).is_err());
     let mut field = RippleField::new(PATCH, [128, 128], 2).unwrap();
     let mut pixels = vec![[0; 4]; 128 * 128];
     assert!(field.write(&mut pixels[..2]).is_err());
-    assert_eq!(Rain::atlas().len(), 64 * 32 * 4);
+    assert_eq!(Rain::atlas().len(), 32 * 32 * 4);
 
     let before = HeapSnapshot::now();
     assert!(!puddles.impact(Vec2::ZERO, &water));
@@ -217,6 +231,7 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     for _ in 0..2 {
         rain.reset();
         let mut impacts = 0;
+        let mut births = 0;
         // Flat roof. Verify direction, one swept hit per drop, and no
         // segments below the contact plane, including the last segment.
         let mut hits = Vec3::ZERO;
@@ -226,22 +241,25 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
                 1000.,
                 |a, b| {
                     assert!(b.y() < a.y() && b.x() > a.x());
-                    (b.y() <= 3.).then(|| a + (b - a) * ((a.y() - 3.) / (a.y() - b.y())))
+                    (b.y() <= 3.)
+                        .then(|| RainContact::at(a + (b - a) * ((a.y() - 3.) / (a.y() - b.y()))))
                 },
-                |p| {
+                |hit| {
+                    let p = hit.contact.point;
+                    assert!(hit.velocity.y() < 0. && (0. ..=1.).contains(&hit.fraction));
                     assert!((p.y() - 3.).abs() < 1e-5);
                     hits += p;
                     impacts += 1;
                 },
             )
             .unwrap();
-            for batch in rain.layer().world.batches() {
-                if batch.emitter.kind == Kind::Ribbon {
-                    assert!(batch.position[1] > batch.end[1] && batch.end[1] >= 2.99999);
-                }
+            if i == 39 {
+                births = rain.stats().falling + impacts;
             }
+            assert_eq!(rain.stats().rejected, 0);
         }
-        assert_eq!(impacts, 40 * 12);
+        assert!(births > 0);
+        assert_eq!(impacts, births);
         assert_eq!(*expected.get_or_insert(hits), hits);
         assert_eq!(rain.stats(), Default::default());
         assert_eq!(rain.layer().world.stats(), Default::default());
@@ -265,24 +283,26 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
         |_| unreachable!(),
     )
     .unwrap();
-    assert_eq!(counts, [12, 12]);
+    assert!(counts.iter().all(|n| (10..=11).contains(n)));
     rain.follow(PATCH.center, 6.).unwrap();
 
     // Worst-case burst. All trajectories end on the same accepted tick.
     rain.reset();
-    for _ in 0..60 {
-        rain.tick(&storm, 1., |_, _| None, |_| unreachable!())
+
+    for _ in 0..84 {
+        rain.tick(&heavy, 1., |_, _| None, |_| unreachable!())
             .unwrap();
     }
     let full = rain.stats().falling;
-    assert_eq!(full, 720);
-    rain.tick(&storm, 1., |_, end| Some(end), |_| ()).unwrap();
+    assert_eq!(full, 20 * 84);
+    rain.tick(&heavy, 1., |_, end| Some(RainContact::at(end)), |_| ())
+        .unwrap();
     let stats = rain.stats();
     assert_eq!(
         (stats.hits, stats.splashing, stats.rejected),
         (full, full, 0)
     );
-    for _ in 0..72 {
+    for _ in 0..96 {
         rain.tick(&dry, 1., |_, _| None, |_| unreachable!())
             .unwrap();
     }
@@ -297,7 +317,7 @@ fn footfalls_follow_stride_and_world_impulses_ignore_camera_cuts() {
     let mut steps = Footsteps::default();
     let mut field = RippleField::new(PATCH, [128; 2], 4).unwrap();
     let mut upload = WaterImpulses::default();
-    let mut drops = Rain::with_particle_scale(PATCH, 4., 5663, 0.18).unwrap();
+    let mut drops = Rain::new(PATCH, 4., 5663).unwrap();
     let weather = forecast(0.);
     let before = HeapSnapshot::now();
     let mut p = Vec2::new(-1., 0.);
@@ -352,4 +372,79 @@ fn footfalls_follow_stride_and_world_impulses_ignore_camera_cuts() {
     assert_eq!(field.active_rings(), 0);
     assert_eq!(drops.stats().rejected, 0);
     assert_eq!(HeapSnapshot::now().since(before), HeapSnapshot::default());
+}
+
+#[test]
+fn spectra_conserve_volume_and_storm_density_keeps_growing() {
+    let mut last = (0., 0, 0);
+    for rate in [0., 2., 8., 24., 50., 90.] {
+        let model = RainModel::new(rate);
+        let mut flux = 0.;
+        let mut speed = 0.;
+        for c in model.classes() {
+            assert!(c.fall_m_s > speed && c.diameter_mm >= 0.2 && c.diameter_mm <= 6.);
+            speed = c.fall_m_s;
+            let radius = c.diameter_mm as f64 / 2000.;
+            flux += c.number_m3 as f64
+                * c.fall_m_s as f64
+                * std::f64::consts::TAU
+                * radius.powi(3)
+                * 2.
+                / 3.
+                * 3_600_000.;
+        }
+        assert!((flux - rate as f64).abs() < 0.0001);
+        let mut rain = Rain::new(PATCH, 4., 27).unwrap();
+        let sky = forecast(rate);
+        let mut hits = 0;
+        for i in 0..660 {
+            rain.tick(
+                &sky,
+                1.,
+                |a, b| {
+                    (b.y() <= 0.).then(|| RainContact::at(a + (b - a) * (a.y() / (a.y() - b.y()))))
+                },
+                |_| hits += usize::from(i >= 60),
+            )
+            .unwrap();
+        }
+        let now = (model.extinction_per_m(), rain.stats().volume_samples, hits);
+        if rate > 0. {
+            assert!(now.0 > last.0 && now.1 > last.1 && now.2 > last.2)
+        } else {
+            assert_eq!(now, (0., 0, 0))
+        }
+        last = now;
+    }
+}
+
+#[test]
+fn water_response_follows_normal_energy_and_reserves_footsteps() {
+    let mut hit = RainImpact {
+        contact: RainContact {
+            surface: RainSurface::River,
+            depth_m: 0.001,
+            current: Vec2::new(2., 0.),
+            ..RainContact::at(Vec3::ZERO)
+        },
+        velocity: Vec3::new(2., -8., 0.),
+        tick: 5,
+        fraction: 0.24,
+        diameter_mm: 2.,
+    };
+    assert_eq!(hit.relative(), -Vec3::Y * 8.);
+    let shallow = hit.wave_strength();
+    hit.contact.depth_m = 0.1;
+    assert!(hit.wave_strength() > shallow);
+    let energy = hit.energy_j();
+    hit.diameter_mm *= 2.;
+    assert!((hit.energy_j() - energy * 8.).abs() < 1e-8);
+    let mut field = RippleField::new(PATCH, [32; 2], 32).unwrap();
+    for _ in 0..28 {
+        assert!(field.impact(Vec2::ZERO))
+    }
+    assert!(!field.impact(Vec2::ZERO));
+    for _ in 0..4 {
+        assert!(field.disturb(Vec2::ZERO, Vec2::ZERO, 2., true))
+    }
 }

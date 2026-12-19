@@ -10,7 +10,13 @@ use sashiko_renderer::{
 #[cfg(feature = "vfx")]
 mod drops;
 #[cfg(feature = "vfx")]
-pub use drops::{Rain, RainStats};
+mod model;
+#[cfg(feature = "vfx")]
+pub use drops::{Rain, RainSettings, RainStats};
+#[cfg(feature = "vfx")]
+pub use model::{RainClass, RainContact, RainImpact, RainModel, RainSurface};
+#[cfg(feature = "vfx")]
+pub use sashiko_renderer::vfx::rain::RainRenderer;
 
 /// A dielectric and its saturated appearance. The shader interpolates
 /// substrate properties before lighting so that the surface remains one BRDF.
@@ -325,6 +331,7 @@ impl RippleField {
         if !current.length().is_finite()
             || !(strength > 0. && strength <= 4.)
             || self.rings.len() == self.limit
+            || (!foot && self.rings.len() >= self.limit - (self.limit / 8).min(76))
             || !self.patch.uv(hit).iter().all(|u| (0.0..=1.).contains(u))
         {
             return false;

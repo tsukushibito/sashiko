@@ -93,6 +93,7 @@ fn check(config: RuntimeConfig) -> Result<()> {
             .collect(),
     })?;
     let mut layer = VfxLayer::new(VfxWorld::new(lib.into(), cap, 60.try_into()?))?;
+    layer.rain = rain::RainRenderer::prepare(cap);
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     programs.reserve(&mut prep, SampleCount::X1)?;
     let hdr = ImageDesc::rgba16_float(32, 32);
@@ -116,81 +117,106 @@ fn check(config: RuntimeConfig) -> Result<()> {
         [1., 9.],
         Projection::Orthographic,
     )?;
-    let mut render =
-        |effects: &[(&str, [f32; 3])], ticks: usize, overlay: bool| -> Result<[[f32; 3]; 2]> {
+    let mut render = |effects: &[(&str, [f32; 3])],
+                      ticks: usize,
+                      overlay: bool|
+     -> Result<[[f32; 3]; 2]> {
+        layer.world.clear();
+        layer.rain.clear();
+        for &(name, pos) in effects {
+            if name == "rain" {
+                layer
+                    .rain
+                    .segment([pos[0], -0.32, pos[2]], [pos[0], 0.32, pos[2]], 0.025, 1.)?;
+                continue;
+            }
+            let h = layer.world.play(name, 0, pos, 0)?;
+            if name == "trail" {
+                layer.world.set_transform(h, [0.8, 0., 4.]);
+            }
+        }
+        for _ in 0..ticks {
+            layer.world.tick();
+        }
+        let mut g = pool.begin()?;
+        let color = g.image("target", hdr)?;
+        let wall = g.image("wall", depth)?;
+        let sheet = g.image("flipbook", sprite)?;
+        g.upload_image("atlas", sheet, &[255, 255, 255, 255, 64, 64, 64, 255])?;
+        g.attachment_pass(
+            "fixture",
+            RasterAttachments {
+                colors: &[Attachment {
+                    view: g.image_view(color, 0, 0)?,
+                    load: LoadOp::Clear([0.; 4]),
+                    store: StoreOp::Store,
+                }],
+                depth: Some(Attachment {
+                    view: g.image_view(wall, 0, 0)?,
+                    load: LoadOp::Clear(0.5),
+                    store: StoreOp::Store,
+                }),
+                color_resolves: &[],
+            },
+        )?;
+        let atlas = g.image_view(sheet, 0, 0)?;
+        layer.draw_world(
+            &mut g,
+            &programs,
+            VfxTarget {
+                color,
+                atlas,
+                extent: [32, 32],
+                clip: None,
+            },
+            wall,
+            view,
+        )?;
+        if overlay {
             layer.world.clear();
-            for &(name, pos) in effects {
-                let h = layer.world.play(name, 0, pos, 0)?;
-                if name == "trail" {
-                    layer.world.set_transform(h, [0.8, 0., 4.]);
-                }
-            }
-            for _ in 0..ticks {
-                layer.world.tick();
-            }
-            let mut g = pool.begin()?;
-            let color = g.image("target", hdr)?;
-            let wall = g.image("wall", depth)?;
-            let sheet = g.image("flipbook", sprite)?;
-            g.upload_image("atlas", sheet, &[255, 255, 255, 255, 64, 64, 64, 255])?;
-            g.attachment_pass(
-                "fixture",
-                RasterAttachments {
-                    colors: &[Attachment {
-                        view: g.image_view(color, 0, 0)?,
-                        load: LoadOp::Clear([0.; 4]),
-                        store: StoreOp::Store,
-                    }],
-                    depth: Some(Attachment {
-                        view: g.image_view(wall, 0, 0)?,
-                        load: LoadOp::Clear(0.5),
-                        store: StoreOp::Store,
-                    }),
-                    color_resolves: &[],
-                },
-            )?;
-            let atlas = g.image_view(sheet, 0, 0)?;
-            layer.draw_world(
+            layer.world.play("ui", 0, [8., 8., 0.], 0)?;
+            layer.draw_screen(
                 &mut g,
                 &programs,
                 VfxTarget {
                     color,
                     atlas,
-                    extent: [32, 32],
-                    clip: None,
+                    extent: [16, 16],
+                    clip: Some(RasterRect::new(16, 0, 16, 32)),
                 },
-                wall,
-                view,
+                0,
             )?;
-            if overlay {
-                layer.world.clear();
-                layer.world.play("ui", 0, [8., 8., 0.], 0)?;
-                layer.draw_screen(
-                    &mut g,
-                    &programs,
-                    VfxTarget {
-                        color,
-                        atlas,
-                        extent: [16, 16],
-                        clip: Some(RasterRect::new(16, 0, 16, 32)),
-                    },
-                    0,
-                )?;
-            }
-            let read = g.readback_image("read", color)?;
-            let submit = rt.submit(&g.compile()?)?;
-            let mut frame = rt
-                .wait_for_frame(submit.id(), Duration::from_secs(20))?
-                .ok_or("VFX timeout")?;
-            let mut bytes = [0; 32 * 32 * 8];
-            frame.readback_into(read, &mut bytes)?;
-            Ok([15, 16].map(|x| {
-                std::array::from_fn(|i| {
-                    let k = (16 * 32 + x) * 8 + 2 * i;
-                    half::f16::from_le_bytes([bytes[k], bytes[k + 1]]).to_f32()
-                })
-            }))
-        };
+        }
+        let read = g.readback_image("read", color)?;
+        let submit = rt.submit(&g.compile()?)?;
+        let mut frame = rt
+            .wait_for_frame(submit.id(), Duration::from_secs(20))?
+            .ok_or("VFX timeout")?;
+        let mut bytes = [0; 32 * 32 * 8];
+        frame.readback_into(read, &mut bytes)?;
+        Ok([15, 16].map(|x| {
+            std::array::from_fn(|i| {
+                let k = (16 * 32 + x) * 8 + 2 * i;
+                half::f16::from_le_bytes([bytes[k], bytes[k + 1]]).to_f32()
+            })
+        }))
+    };
+    // A 0.4 pixel wide streak sweeps a full pixel in 1/16 pixel steps.
+    // Compare integrated linear radiance, including the half-pixel phase.
+    let mut flux = [0.; 17];
+    for (phase, energy) in flux.iter_mut().enumerate() {
+        let x = (phase as f32 / 16. - 0.5) / 16.;
+        *energy = render(&[("rain", [x, 0., 4.])], 0, false)?
+            .iter()
+            .map(|p| p[1])
+            .sum();
+    }
+    let mean = flux.iter().sum::<f32>() / flux.len() as f32;
+    assert!(
+        mean > 0. && flux.iter().all(|f| (f / mean - 1.).abs() < 0.1),
+        "{flux:?}"
+    );
+    assert_eq!(render(&[("rain", [0., 0., 6.])], 0, false)?, [[0.; 3]; 2]);
     let visible = ("red", [0., 0., 4.]);
     assert_eq!(render(&[visible], 0, false)?, [[1., 0., 0.]; 2]);
     assert_eq!(render(&[("red", [0., 0., 6.])], 0, false)?, [[0.; 3]; 2]);

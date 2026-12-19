@@ -100,11 +100,12 @@
     "skinning/skin.comp.hlsl": "b4ac111d3537837afeb5ff3237210d18eb9653b4b3e07aee52b3a8fe2a30d38b",
     "skinning/skin.hlsli": "59b7b1b8093140dfd3203369998b84efb287a20228ac7d9ac75561bb70ba040b",
     "skinning/skin_compare.vert.hlsl": "1322540b133984fb1c5305cc6b6de765988532b5513b8686d13520e51b31077a",
-    "vfx/vfx.frag.hlsl": "8a6378a57762a616e5158925abc223bdbc234795feb836f2b959701813a3ddfc",
-    "vfx/vfx.hlsli": "eca5c856c782fd2b4bc60437ca73a15a67247230d29a17f8c29af8630ba8faec",
-    "vfx/vfx.vert.hlsl": "04057c81205c46b72b9164ef8cfc145dc8251271041149b623c8c4a89a55a15c",
+    "vfx/rain.hlsli": "e68c71b6b6027d7c6aef8233bda1df02ca7cfe3ce1ba4e9a7fc65fbd0b9da54c",
+    "vfx/vfx.frag.hlsl": "b52ac417950d97a47265212c697875d57811f6340656d40243e1fe6fc58219f8",
+    "vfx/vfx.hlsli": "44e524b2b2ebf780364ceb2705d99916fbba54483e17f5631982f38fec4bf01d",
+    "vfx/vfx.vert.hlsl": "148f04039e522587591ca31280c55e5a073f36bbfe73bdcda59d7080d201d657",
     "vfx/vfx_reset.comp.hlsl": "078a0272defae2afc2f131fb52ebf71ea2486d65e3e61d7761ca23a4eb55b238",
-    "vfx/vfx_sim.comp.hlsl": "5aefb448687a1684682d7dc06f714a305828088634371ec6d0cb2eb9cca690b8",
+    "vfx/vfx_sim.comp.hlsl": "e319f079dfcfce4572a70c79b80d99eb78f711f9fb01919300888fd3714ec12c",
     "visibility/barycentric.hlsli": "e6d157fe48be2a78a36b4888ec5756b6488f1c29dea98934bffbe4bf31e28c1c",
     "visibility/classify.comp.hlsl": "03e679ca29acccff59008267a3de43243be3ac994852a46a320f5435ed2f1c1e",
     "visibility/dispatch_sizes.hlsli": "db3147b94310f42e47f1d7f3274da639114dce7e1b39fd94ab578363e9b546d2",
@@ -136,11 +137,11 @@
     "water/water_optics.frag.hlsl": "74dec8fd8c6bc85310e2a9961b29751b5e6ae44e6f48a1062f9d812e5ef7470d",
     "water/water_prefilter.frag.hlsl": "bd782b67566a5cf59a811304b4fc1141edf74541edc82cccc76ff10d1f2c43db",
     "water/water_sky.frag.hlsl": "c5b0327f80f389d14fb6211a2ce2de790e788f2ab65ab6d0ced7e59cd3e1583a",
-    "water/water_stamp.frag.hlsl": "73d3062a8049d0bfdd0d45ecd59debe806b2a91201ee4644b24b9cf03f4218f4",
-    "water/water_stamp.vert.hlsl": "ab182863f1ceb40c87ebdded20609fce296a7834aa17f24ebf4692481888f6f0",
+    "water/water_stamp.frag.hlsl": "2574336a025a48d63d4b1ffb027af441f88709ae03fafef55809972b54f3f0ae",
+    "water/water_stamp.vert.hlsl": "0e674eee90558cef69582772cc9a63a96c01e2eb91ee6f407b2f040c36d46ff2",
     "water/water_tank.frag.hlsl": "a9b6406be93153b0fb31a735705642eb7d090e4ca4b118c8665e4b1693e971d7",
     "water/water_view.hlsli": "806341b28cc459fb4019434df6cd63824521a2845ce2a0fef441c1d6bc16f373",
-    "water/waves.hlsli": "7910c2a5aae958a674fe0775b7ece44baaef9bbc85e7e2d167c039bd1cc82b07",
+    "water/waves.hlsli": "9310c34ee0003d0e0c90eacfe1ec8b8dbfcd53e9543600456c9c600b236cf9b3",
     "water/wetness.hlsli": "b89c2b493e8645d25712e2c6f05f796286cae4eba5b68b36afaeb0c2a505f4db"
   },
   "modules": {
@@ -757,16 +758,16 @@
       "spirv-reflection.json": "bf83b3fd7ba711137577622757ba1bc6b59f4e010d65f6504c00500918a6804f"
     },
     "froxel_vfx.frag": {
-      "spv": "888c007c5ae5021395c56ec0153c0ef3355d8e93863e26da0296a50c3eef2ed8",
-      "dxil": "779534fa2ca9f13e6eb1c22372946d7030b9f3c6d7d76998251e643372e3ef1d",
-      "reflection.txt": "1f4803994be8bb960177cc32b8e8abd8224965e9ba89781c6f0afa51162ae749",
-      "spirv-reflection.json": "dd2456904f706408b1fe8bd9cbb0c524f8428fb80d11e380e641a0ad1fc50733"
+      "spv": "7b4dc272c0bd911e24a943cc679f5aae122a3588c1013cfb3ce5af535d1ea369",
+      "dxil": "6609725597f49676e2ecf516fc68d59b04d3732f6aa6dad3b845f6bd2ecd9df9",
+      "reflection.txt": "c99224fefceb6d6214f7ca915f5408bbb4b5458f0545d1df975e32e4812043df",
+      "spirv-reflection.json": "0ddc7b8ee4b17ea0a92fbbefce142a1313a2d38c5c7975fd3a1db7b46f13eb6c"
     },
     "froxel_vfx_additive.frag": {
-      "spv": "c466b30aad93d6705de6a19abfd6b2de6ae725a5c4a6c910a612695889e4fb52",
-      "dxil": "971fd8c0f4384ad2f85b4fa5c440b732020c09be11fa401c6db3c7ef37e5d524",
-      "reflection.txt": "0b0bed8016612514a756cb1091d2cd72c410fc10986eba2196c2c102308f5fc6",
-      "spirv-reflection.json": "dd2456904f706408b1fe8bd9cbb0c524f8428fb80d11e380e641a0ad1fc50733"
+      "spv": "d60b8962a01f1392ab49397d69917066c6d4e83b4d466c2485a46e2e94b8cb77",
+      "dxil": "c47aae608823796646b9734fd2d232bd4be8b9d50cc1b386409adf30901fb926",
+      "reflection.txt": "0e0057d5b4fbffa31a232fb01731b0a97c62ed325bbb97de8871c2fd1afeceb0",
+      "spirv-reflection.json": "0ddc7b8ee4b17ea0a92fbbefce142a1313a2d38c5c7975fd3a1db7b46f13eb6c"
     },
     "water_surface.vert": {
       "spv": "7431d2b9474891541247c9dcfe299a54cd12d3999dc26f94016efda755107e8f",
@@ -823,15 +824,15 @@
       "spirv-reflection.json": "a3d839dc32c62ecb16988afaf61faad9c414c9d4cf40479e80cbe2ec34610caa"
     },
     "water_stamp.vert": {
-      "spv": "11d8f14a41ab9d2bb37f9a1e006883e4383949399cf0dde4c0ff79b20d9b8eea",
-      "dxil": "dccf328db29c87da96f859ea882e8cc8859abede63a0caccd49a50b569c685e8",
-      "reflection.txt": "7fcd3694fb580e63f24fa05e81e6281830b0847cc98905aea03ae4a85b416d76",
+      "spv": "b2db9b8a62c5c073ec7039be4b00d524ee6b8b60e867c1bdc69ec4cdaa045522",
+      "dxil": "4d2dda60a3e926874f45ec7c008ef022f8998cecb109d852efd448cb06bf4b6e",
+      "reflection.txt": "a047d50396ae05d9b2eef611323288ad76ccc199d9f0c49eef4de6c0c0c44bd5",
       "spirv-reflection.json": "1a2c382c68e6a9e2fabd4dcfe74feba843bddf7061b49a8a02a879d9991413cf"
     },
     "water_stamp.frag": {
-      "spv": "29594d076f77d731617b5ee3b07fba1fff52a79b97df74f09a7217ad0d0350a0",
-      "dxil": "feadf286cfde3c7c6a2377620b8cf0acc1b5e64527afe7ebd0f853065496be08",
-      "reflection.txt": "70541b4bbc609890e2023a021e67ca946f93be42f5d7af3dcf97927d1dd0608b",
+      "spv": "30aeca2e93e416d3853429522f3aa8d5aa340edd5296897182f291f8b117dbc5",
+      "dxil": "75ae2e4ed124d14a6c69f205d821fabe6475bd7e806d55a896e07b7bc35ee776",
+      "reflection.txt": "628f06a0b85eeb313eea59e4c0c43fed18e469c464d9daacd6ad5dec47565e2d",
       "spirv-reflection.json": "9cdaf5b161d59552d45597895a9093306e98931a64983624a2ca5c4f0f34ca2d"
     },
     "qa_water_tank.frag": {
@@ -847,15 +848,15 @@
       "spirv-reflection.json": "939a5bda30a9f39e6459341c64f11fc271013eba986c62d5b89b4598d86b8508"
     },
     "water_optics.frag": {
-      "spv": "57e467eec15e40a90f0d8b1d1f64f096ba83f997d44bbcc1b865c0390beae12b",
-      "dxil": "5e6939d078a2a9fb92a4ff51ad563c84ffed87c7995d48b3c38e05de256c6062",
-      "reflection.txt": "df396bfe1ba0f375759556b5c41abb988efb39ba5e8f88b97cdca74ecb132bb2",
+      "spv": "a7080da110207f3add738a6a1a197b72d1a2ff015b2f14bbbac5f316dc70cef3",
+      "dxil": "2c4a2f28546818381104a0bac938031ff6a229323a54fb57fa60122c0ee3c6b1",
+      "reflection.txt": "397f52752ab3ffc44982e1ccfc3b43897961ef67e01c1e3b42d0e55ba15e01d3",
       "spirv-reflection.json": "44ac120eba61f2b2955e65165dd5cda1f80919fc80ffeae11a94f93beaae67de"
     },
     "qa_water_optics.frag": {
-      "spv": "37ed468623292da6cede6f0581a1e5d10e70cb8a700487313d2b5e36b4e06947",
-      "dxil": "0d39fa3c571ff7e9cb2b3223a5079e862b91a0be1ac3c7c69a797bb331a89a73",
-      "reflection.txt": "b496155cd9807444009d668fd615fe3f9c58326b376ed065b4439be2690f4280",
+      "spv": "213ab33452a54ee00b19caab8d44450a5f55ce51ffbb722c4a4ce35335fd951f",
+      "dxil": "0772cf478f692c00bd4c0b1fd586193691ff8d4a2ae2dfc72f75740518bbbcdd",
+      "reflection.txt": "fac3498880fbf1a13cfdf339a4aab7e5778746927b44116985ef1cd0727c5a66",
       "spirv-reflection.json": "996f035b8a3c55b5d27e9cd5d2ce0cf988eaaa484fd934eedc167bf27223ab90"
     },
     "froxel_depth.comp": {
@@ -1291,28 +1292,28 @@
       "spirv-reflection.json": "173c12cd899ad1e342d3019bd7ed33ccf576bc673e69e2c4b4ada70eea60c625"
     },
     "vfx_sim.comp": {
-      "spv": "a28c380d0b112858ba6e72050bef40ab11407df98bca4a1ea26b7b9a603b7e78",
-      "dxil": "f3dc3f67991518e1a38ec321f51ba06d8f9a905d765ff78ed876580cd8891946",
-      "reflection.txt": "4eeb68771bf25a4e9207dc74e872d2ceb84b9a72269ce8a5bc767ebba186b389",
-      "spirv-reflection.json": "066cb7ab4dd91675406422ba91105e3f267bd93c3e2fed88326059d9231cea47"
+      "spv": "6083e56ed7d6b981e24da210ce021541175554f90c5e40cbbd458f56187a35ad",
+      "dxil": "60d81c86ad4543c409206786e58f5670a29985c0880e30b98cc3a90895c46f4b",
+      "reflection.txt": "cd33307970509962537eb9cfebfbfd7e310c455be2bafb869fa71c2403b8a501",
+      "spirv-reflection.json": "25435b981eef4d551e48dff0b5f1867f9c6812e5b0b36bfc422cfe19680b4524"
     },
     "vfx.vert": {
-      "spv": "1fbf51b3c80124fd4ec4c21882624a421de52ece4d459d710fcec02ccc482600",
-      "dxil": "19ee0800a4c21d3af30c8a6dccd3b2bf70d1db90553b10156d3d171933dae5ce",
-      "reflection.txt": "7dcdb6bbe0219151aaceec061666c6dbde4ebda75d7aca7062c8a1882e0b42e0",
-      "spirv-reflection.json": "3d1ca5250a53fdcd4ca0f7433637745a833b8d9af79e8fae5cee20d6a75a4e4e"
+      "spv": "6187aed8518d134450381c7952b37dbab6e1cdff1866d450aefd36605ed0930d",
+      "dxil": "752c9cb8c9cbfbc7061dbb930a0fe5ad809f186d35c7302ca0c763487fcf14db",
+      "reflection.txt": "68bf97841ae4b99fa29be62a9e1a7978b6ae25b2c9c4525b0a3538ad88adf0eb",
+      "spirv-reflection.json": "a164e45a90173cd7793c062d3279abddd916d7ac8071e10b1911d644d34ae6cc"
     },
     "vfx.frag": {
-      "spv": "a8e7f347c242e599ef73a9042c614eeee8ef8feab9c2aabbe9531297f3d9dae8",
-      "dxil": "e0302efded29828757afd5b715e303e6cf63fe75a864977e845308d003a2526c",
-      "reflection.txt": "49746df0731498d67e8eaa306a088c292bc89168164260c025551817fe8bd966",
-      "spirv-reflection.json": "06d232710ecee5c4adfbdc98e0156b67df500fb50ccbafdc2dda3d12e7277197"
+      "spv": "56b0c028a5dbd9f1208be43d00963478ffe4a998b65ae53c16c8c9d3823c43bc",
+      "dxil": "4336350f51153ac0cdc61a539ff9c711eda2ac3ce295e500d68b83e0c595f5c0",
+      "reflection.txt": "9e4db710922d9310ce18b5e001adb1992df498cc2703c940c798dfcb09f1ecf9",
+      "spirv-reflection.json": "da622edc90d4df261b73a4a26fd29611e2743b873ba3829bdc2ba1221b7e0665"
     },
     "vfx_overlay.frag": {
-      "spv": "e28ecbad4327790b8e09a954b0b2a983498ca235fa7467b0a4b5125ff0479a18",
-      "dxil": "c16ec5abdceae841331b7496b2366550ce40b84aad399a2d72ead4131ebf54e8",
-      "reflection.txt": "c7e99ad09d4610c1fed411639222e8614765c388afe3de92a1eb986b4a831e65",
-      "spirv-reflection.json": "6b80cd3dd87007e06b6bf035d37fdc1b17740e3bfae86b355d027fcf51b97dff"
+      "spv": "dce8347b4fbe8135f27f0b9605376a8432bc468a469fcebbac6a977a73ef7f40",
+      "dxil": "9314ed9ea587a6f4f2a2c4d0e50a8e0c0b8c5b84344ed0f2530e12a5a07cf12b",
+      "reflection.txt": "52d813ba6ad9da412f7842e238012ed46e8ff8b1c6da2cfb90a5dab893ae978b",
+      "spirv-reflection.json": "ba7301123665a2319ec40f45cdf6ea06cedef3f4f7c82749fbe6b19e6d7f4709"
     },
     "post_extract.comp": {
       "spv": "58e0afa7a845586523b5a55b23ae3f90af2cb16de7549763c05de1a45ed79d4c",
@@ -1741,5 +1742,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "a7f413475b8d13769626e38d3a2c4f3c4635dc3c47a4053d6de2101b5fda23d3"
+  "programs_sha256": "93ca5075ae290ff9e1b021986c88c047fa5e763ec0e328ca42f09b9007dee8b8"
 }

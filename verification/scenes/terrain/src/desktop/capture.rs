@@ -64,7 +64,7 @@ impl Stage {
             "rain_impacts":rain.rain_impacts,"foot_impacts":rain.foot_impacts,"foot_sprays":rain.foot_sprays,
             "basins":water.ponds().len(),"turbidity":water.turbidity(),
             "film":trail.film,"trail_mm":trail.pool_mm,"rings":rain.rings.active_rings(),
-            "drops":stats.falling,"splash":stats.splashing,"rejected":stats.rejected,
+            "drops":stats.falling,"splash":stats.splashing,"volume_samples":stats.volume_samples,"secondary":stats.secondary,"rejected":stats.rejected,
             "sound":rain.sound.levels,"rms":rain.sound.rms,"faults":rain.sound.faults(),"device":rain.sound.live(),
         });
         (parts, state)
@@ -127,7 +127,9 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let frames = if options.still {
+    let frames = if stage.steady {
+        10 * stage.display_hz
+    } else if options.still {
         1
     } else if scene.storm() {
         241
@@ -142,6 +144,7 @@ pub(super) fn shots(
             file,
             "{}",
             json!({
+                "display_hz":stage.display_hz,"steady":stage.steady,
                 "water_view":format!("{:?}",stage.water_view),
                 "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
@@ -157,8 +160,18 @@ pub(super) fn shots(
         None
     };
     let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
+    let mut tick = 0;
     for n in 1..=frames {
-        stage.update(&mut renderer, n, false)?;
+        let next = (n * 60u32).div_ceil(stage.display_hz);
+        while tick < next {
+            tick += 1;
+            stage.update(&mut renderer, tick, false)?;
+            for frame in stage.weather.sound.block.iter() {
+                for channel in frame {
+                    audio.write_all(&channel.to_le_bytes())?;
+                }
+            }
+        }
         if log.is_some() && n == 1 {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
@@ -166,13 +179,9 @@ pub(super) fn shots(
                 stage.tick += 1;
             }
         }
-        for frame in stage.weather.sound.block.iter() {
-            for channel in frame {
-                audio.write_all(&channel.to_le_bytes())?;
-            }
-        }
-        let save =
-            options.all_frames || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
+        let save = options.all_frames
+            || (stage.steady && (n == frames || n == stage.display_hz * 5))
+            || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
         present(
             &mut host,
             &mut renderer,
@@ -187,6 +196,7 @@ pub(super) fn shots(
             return Err("display capture did not retire".into());
         }
         if let Some(file) = &mut log {
+            let stats = stage.weather.drops.stats();
             let ev = if options.auto_exposure {
                 renderer
                     .adapted_ev()
@@ -198,7 +208,12 @@ pub(super) fn shots(
                 file,
                 "{}",
                 json!({
-                    "n":n, "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
+                    "n":n,"tick":tick, "drops":stats.falling,
+                    "splashes":stats.splashing,"secondary":stats.secondary,
+                    "volume_samples":stats.volume_samples,
+                    "hits":stats.hits,"rejected":stats.rejected,
+                    "wind":stage.snapshot.background.wind.to_array(),
+                    "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
                     "pitch":stage.lens.pitch, "ev":ev,
                     "clock":stage.snapshot.time.weather,"sun":stage.snapshot.time.solar,
                     "sky_lux":stage.sky.sky_lux,"direct_lux":stage.sky.direct_lux,

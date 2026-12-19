@@ -58,17 +58,27 @@ float4 main(Pixel i) : SV_Target0 {
         if(i.style.z>0. && d<1.) opacity*=saturate(length(surface-world(ndc,i.position.z))/i.style.z);
     }
 #endif
-    if(i.scroll!=0.) uv.x=frac(uv.x+i.scroll);
-    uint aw,ah;
-    atlas.GetDimensions(aw,ah);
-    float2 pixels=float2(aw,ah);
-    float2 lo=i.rect.xy*pixels, hi=(i.rect.xy+i.rect.zw)*pixels;
-    float2 a=clamp(lerp(lo,hi,uv)-0.5,lo,max(lo,hi-1.));
-    int2 base=int2(clamp(a,0.,pixels-1.));
-    int2 next=min(base+1,int2(aw,ah)-1);
-    float2 f=frac(a);
-    float4 tex=lerp(lerp(atlas.Load(int3(base,0)),atlas.Load(int3(next.x,base.y,0)),f.x),
-                    lerp(atlas.Load(int3(base.x,next.y,0)),atlas.Load(int3(next,0)),f.x),f.y);
+    float4 tex;
+    if(i.style.w<0.) {
+        float2 r=abs(uv*2.-1.);
+        float cap=max(0.,1.-(1.-r.x)/max(i.style.y,1.e-6));
+        float profile=lerp(saturate(1.-r.y-cap*cap)*1.32,saturate(1.-r.y*r.y-cap*cap),i.style.x);
+        // Curved highlights along the falling drop, never a repeated dash.
+        float oscillation=0.9+0.1*cos(uv.x*7.+dot(i.origin.xyz,float3(8.,13.,21.)));
+        tex=float4(1.,1.,1.,profile*oscillation);
+    } else {
+        if(i.scroll!=0.) uv.x=frac(uv.x+i.scroll);
+        uint aw,ah;
+        atlas.GetDimensions(aw,ah);
+        float2 pixels=float2(aw,ah);
+        float2 lo=i.rect.xy*pixels, hi=(i.rect.xy+i.rect.zw)*pixels;
+        float2 a=clamp(lerp(lo,hi,uv)-0.5,lo,max(lo,hi-1.));
+        int2 base=int2(clamp(a,0.,pixels-1.));
+        int2 next=min(base+1,int2(aw,ah)-1);
+        float2 f=frac(a);
+        tex=lerp(lerp(atlas.Load(int3(base,0)),atlas.Load(int3(next.x,base.y,0)),f.x),
+                        lerp(atlas.Load(int3(base.x,next.y,0)),atlas.Load(int3(next,0)),f.x),f.y);
+    }
     float alpha=saturate(opacity*tex.a);
     float3 color = clamp(tex.rgb*i.color.rgb,0.,65504.);
 #ifdef FROXEL_BLEND

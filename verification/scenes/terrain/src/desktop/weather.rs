@@ -2,7 +2,7 @@ use super::*;
 use geometry::{GRASS, ROCK, SHRUB, SOIL};
 use sashiko::{
     environment::water::{Receiver, Response, SurfaceWater, TerrainWater},
-    rain::{Footfall, Footsteps, Patch, Rain, RippleField, WetMaterial},
+    rain::{Footfall, Footsteps, Patch, Rain, RainContact, RainSurface, RippleField, WetMaterial},
 };
 use sashiko_renderer::passes::water::{WaterImpulses, WaterLevels};
 use textures::WATER_SIZE;
@@ -58,16 +58,14 @@ impl Storm {
             size: Vec2::new(16., 16.),
         };
         let receiver = |response| SurfaceWater::new(Receiver::open(response));
-        let mut drops = Rain::with_particle_scale(
+        let drops = Rain::new(
             Patch {
                 center: Vec2::ZERO,
-                size: Vec2::new(9., 9.),
+                size: Vec2::new(5.2, 5.2),
             },
             6.7,
             426781,
-            0.18,
         )?;
-        drops.layer().set_ribbon_near_fade(Some([0.4, 1.2]))?;
         Ok(Self {
             water: lab::water(cook, ground)?,
             drops,
@@ -146,11 +144,11 @@ impl Storm {
         )?;
         if moving {
             self.rings.tick();
-            let ahead = eye + lens.axes()[2] * 1.9
+            let ahead = eye + lens.axes()[2] * 1.55
                 - Vec3::new(sampled.velocity.x(), 0., sampled.velocity.z()) * 0.39;
             self.drops
                 .follow(Vec2::new(ahead.x(), ahead.z()), eye.y() + 4.5)?;
-            let radiance = (sky.sky_lux + sky.direct_lux * 0.13) / std::f32::consts::PI;
+            let radiance = sky.sky_lux / std::f32::consts::PI;
             let levels = self.water.ponds();
             let center = |v: f32| (v * 64.).round() / 64.;
             self.rings
@@ -167,15 +165,52 @@ impl Storm {
             self.drops.tick(
                 s,
                 radiance,
-                |a, b| ground.impact(a, b, levels),
-                |p| {
-                    let xz = [p.x(), p.z()];
-                    if ground
-                        .contact(xz, levels)
-                        .is_some_and(|(_, depth)| depth > 0.0005)
-                        && self
-                            .rings
-                            .disturb(Vec2::new(p.x(), p.z()), current(xz), 1.08, false)
+                |a, b| {
+                    let point = ground.impact(a, b, levels)?;
+                    let xz = [point.x(), point.z()];
+                    let (_, depth) = ground.contact(xz, levels)?;
+                    let q = ground.detail.base().query(xz)?;
+                    let water = depth > 0.0005;
+                    let surface = if water {
+                        if q.river_depth > 0. {
+                            RainSurface::River
+                        } else {
+                            RainSurface::Pool
+                        }
+                    } else if q.material[0] > 0.45 {
+                        RainSurface::Rock
+                    } else if q.material[3] > 0.4 {
+                        RainSurface::Gravel
+                    } else {
+                        RainSurface::Soil
+                    };
+                    let film = self
+                        .water
+                        .wetness(Vec2::new(point.x(), point.z()))
+                        .map_or(0., |w| w.film);
+                    Some(RainContact {
+                        point,
+                        depth_m: depth,
+                        surface,
+                        film,
+                        normal: if water { Vec3::Y } else { q.normal },
+                        current: if surface == RainSurface::River {
+                            Vec2::from(q.flow)
+                        } else {
+                            Vec2::ZERO
+                        },
+                    })
+                },
+                |hit| {
+                    let c = hit.contact;
+                    let p = c.point;
+                    if c.depth_m > 0.0005
+                        && self.rings.disturb(
+                            Vec2::new(p.x(), p.z()),
+                            c.current,
+                            hit.wave_strength(),
+                            false,
+                        )
                     {
                         self.rain_impacts += 1;
                     }

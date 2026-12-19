@@ -3,7 +3,7 @@ use super::*;
 use ambience::Sound;
 use sashiko::{
     environment::water::{Receiver, Response, SurfaceWater, WaterGrid},
-    rain::{Patch, Puddles, Rain, WetMaterial},
+    rain::{Patch, Puddles, Rain, RainContact, RainSettings, RainSurface, WetMaterial},
 };
 
 pub(super) const NORMAL_EXTENT: [u32; 2] = [512, 384];
@@ -204,13 +204,19 @@ impl Storm {
                 water(Response::LEAF)?,
                 water(Response::GRASS)?,
             ],
-            drops: Rain::new(
+            drops: Rain::with_settings(
                 Patch {
                     center: Vec2::new(0., 0.),
                     size: Vec2::new(12., 12.),
                 },
-                6.7,
+                // Keep the slowest resolved class and spray inside the 60
+                // dry ticks that precede the matched ring-only capture.
+                5.05,
                 42,
+                RainSettings {
+                    roof: Some((3.04, [-6.3, -3.7, -1.7, 0.5])),
+                    ..Default::default()
+                },
             )?,
             sound: Sound::new(options.interactive && !options.mute)?,
             weather: snapshot.time.weather,
@@ -266,7 +272,7 @@ impl Storm {
             r.advance(s.sample(p.into()), s.sun.direction.y(), elapsed);
             WetMaterial::set(materials, objects[i].material, r.wetness())?;
         }
-        let level = (light.sky_lux + light.direct_lux * 0.13) / std::f32::consts::PI;
+        let level = light.sky_lux / std::f32::consts::PI;
         let now = s.time.wind / (SECOND / 60);
         // Manual time steps are capped at 100 ms by the host.
         if now < self.ticks || now - self.ticks > 7 {
@@ -278,10 +284,33 @@ impl Storm {
             self.drops.tick(
                 s,
                 level,
-                |a, b| self.heights.trace(a, b),
+                |a, b| {
+                    let point = self.heights.trace(a, b)?;
+                    let xz = Vec2::new(point.x(), point.z());
+                    let wet = self.grid.wetness(xz).unwrap_or_default();
+                    let floor = point.y().abs() < 0.001;
+                    let depth = if floor { wet.pool_mm * 0.001 } else { 0. };
+                    let surface = if depth > 0.00002 {
+                        RainSurface::Pool
+                    } else if floor {
+                        RainSurface::Soil
+                    } else if point.y() > 1. && !covered(xz) {
+                        RainSurface::Leaf
+                    } else {
+                        RainSurface::Rock
+                    };
+                    Some(RainContact {
+                        surface,
+                        film: wet.film,
+                        depth_m: depth,
+                        ..RainContact::at(point)
+                    })
+                },
                 |hit| {
-                    if hit.y().abs() < 0.001 {
-                        self.puddles.impact(Vec2::new(hit.x(), hit.z()), &self.grid);
+                    let c = hit.contact;
+                    if c.surface == RainSurface::Pool {
+                        self.puddles
+                            .impact(Vec2::new(c.point.x(), c.point.z()), &self.grid);
                     }
                 },
             )?;

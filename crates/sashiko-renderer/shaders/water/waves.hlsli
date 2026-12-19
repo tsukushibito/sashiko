@@ -29,12 +29,30 @@ float2 edge_normal(float2 xz,float depth) {
     float dz=shoreline.SampleLevel(linear_clamp,uv+e.yx,0.).y-shoreline.SampleLevel(linear_clamp,uv-e.yx,0.).y;
     return float2(dx,dz)*(0.19*exp(-depth*205.)*smoothstep(0.015,0.55,border_m));
 }
+// Short waves from unresolved rain. One expanding packet per jittered
+// world-space cell. End before the support can cross the cell boundary.
+float2 capillaries(float2 p,float time,float rain,float footprint) {
+    float filter=1.-smoothstep(0.004,0.019,footprint);
+    if(rain<=0. || filter<=0.) return 0.;
+    float2 tile=floor(p*8.);
+    float3 hash=frac(float3(tile.xyx)*float3(0.1031,0.1030,0.0973));
+    hash+=dot(hash,hash.yzx+33.33);
+    float3 seed=frac((hash.xxy+hash.yzz)*hash.zyx);
+    float cycle=time*3.7+seed.z;
+    float t=frac(cycle);
+    float2 jitter=frac(seed.xy+floor(cycle)*float2(0.619,0.371));
+    float2 radial=frac(p*8.)-0.5-(jitter-0.5)*0.4;
+    float d=length(radial);
+    float k=(d-0.04-0.24*t)*36.;
+    float slope=sin(k)*exp(-0.26*k*k)*saturate(t*12.)*(1.-t);
+    return radial/max(d,0.001)*slope*filter*rain*0.28;
+}
 Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float strain,uint2 size) {
     bool river=layer.w<0.;
     float time=patch_time.w;
     float speed=length(layer.xy);
     float wind=saturate(length(weather.xy)*0.12);
-    float rain=saturate(weather.z/36.);
+    float rain=1.-exp(-weather.z/46.);
     float2 v=layer.xy+weather.xy*(river?0.016:0.028);
     float2 x=p.xz;
     float phase=frac(time*0.37);
@@ -58,6 +76,11 @@ Ripples ripples(float3 p,float4 layer,float distance_m,float footprint,float str
     float2 glint=sin(uv-time*float2(26.,34.)+3.*sin(uv.yx*0.11));
     float filter=saturate(1.35-footprint*51.);
     signal.xy+=glint*filter*(0.004*wind+0.006*agitation+0.022*turbulence);
+    if(rain>0.) {
+        float2 advected=x-layer.xy*0.055;
+        signal.xy+=capillaries(advected,time,rain,footprint)
+            +capillaries(advected+float2(3.17,7.31),time+0.137,rain,footprint);
+    }
     float4 rings=0.;
     float2 local=(x-shore.zw)*patch_time.z+0.5;
     if(all(local>0.) && all(local<1.)){

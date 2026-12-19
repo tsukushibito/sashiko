@@ -109,6 +109,17 @@ pub(super) struct Options {
     /// Hold clear weather during a survey, including on a GI route.
     #[arg(long, requires = "survey")]
     dry: bool,
+    /// Hold a fixed rain intensity for ten seconds, with identical cloud cover.
+    #[arg(long, requires="survey", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
+    rain_mm_h: Option<u8>,
+    #[arg(long,requires="rain_mm_h",value_parser=clap::value_parser!(u8).range(0..=15))]
+    wind_mps: Option<u8>,
+    /// Presentation frequency for a fixed-rate survey. Rain ticks stay at 60 Hz.
+    #[arg(long,requires="rain_mm_h",value_parser=["30","60","120"])]
+    rain_hz: Option<String>,
+    /// Launch the interactive editor in heavy rain.
+    #[arg(long,conflicts_with_all=["shots","visual_qa","frames","studio_check"])]
+    downpour: bool,
     #[arg(long, requires = "survey", value_parser = clap::value_parser!(u16).range(0..1440))]
     sun_minute: Option<u16>,
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
@@ -216,6 +227,8 @@ struct Stage {
     choice: Option<usize>,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
+    steady: bool,
+    display_hz: u32,
     ground: Ground,
     feet: Vec3,
     cook: TerrainCook,
@@ -477,7 +490,16 @@ fn open(
     if geo.rays.is_none() {
         renderer.prepare_scene(ready)?;
     }
-    let env = lab::timeline(scene.storm() && !options.dry)?;
+    let env = if let Some(rate) = options.rain_mm_h {
+        let mut weather = lab::weather(rate.into(), options.wind_mps.unwrap_or(3).into());
+        weather.cloud_cover = 0.89;
+        Environment::new(
+            Default::default(),
+            [sashiko::environment::Keyframe { at: 0, weather }],
+        )?
+    } else {
+        lab::timeline(scene.storm() && !options.dry)?
+    };
     let snapshot = env.snapshot(lab::instant(0, 0));
     let sky = maps.sky.at(&snapshot);
     let weather = weather::Storm::new(
@@ -495,6 +517,8 @@ fn open(
         choice: options.camera,
         survey: options.survey,
         sun_minute: options.sun_minute,
+        steady: options.rain_mm_h.is_some(),
+        display_hz: options.rain_hz.as_deref().unwrap_or("60").parse()?,
         ground,
         feet,
         base,
@@ -690,7 +714,9 @@ impl Stage {
         Ok(())
     }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, _quality: bool) -> Result<()> {
-        let n = if self.scene.storm() {
+        let n = if self.steady {
+            tick
+        } else if self.scene.storm() {
             (tick - 1) % 241 + 1
         } else {
             (tick - 1) % 65 + 1
@@ -750,7 +776,23 @@ impl Stage {
         if n == 1 {
             renderer.cut_camera(self.lens.view(self.extent)?)?;
         }
-        self.snapshot = if self.scene.storm() && n > 1 {
+        self.snapshot = if self.steady {
+            // Start with an hour of accumulated water. A ten-second observation
+            // is shorter than one hydrology step. Wind and drops run in real time.
+            if n == 1 {
+                for _ in 0..120 {
+                    let at = self.weather.water.time()
+                        + u64::from(lab::STEP) * sashiko::environment::SECOND;
+                    let mut time = lab::instant(0, at);
+                    if let Some(m) = self.sun_minute {
+                        time.solar = u64::from(m) * 60 * sashiko::environment::SECOND;
+                    }
+                    self.weather.water.advance(&self.env.snapshot(time))?;
+                }
+            }
+            self.env
+                .snapshot(lab::instant((n - 1).into(), self.weather.water.time()))
+        } else if self.scene.storm() && n > 1 {
             let _zone = sashiko::profiling::zone("terrain_water");
             lab::advance(&mut self.weather.water, &self.env, (n - 1).into())?
         } else {
@@ -788,7 +830,7 @@ impl Stage {
         Ok(())
     }
     fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
-        frame.set_display_delta(Duration::from_secs_f64(1. / 60.));
+        frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(self.display_hz)));
         let eye = frame.scene_view().camera.eye();
         let mut post = self.post.camera(eye);
         let night = ((-self.sky.sun.direction.y() - 0.105) / 0.204).clamp(0., 1.);
@@ -807,7 +849,14 @@ impl Stage {
         // In the clear-night preset the local haze has settled. Keep the
         // weather front and the daytime aerosol profile at full density.
         let clear = ((0.9 - w.cloud_cover) / 0.45).clamp(0., 1.);
-        let extinction = w.extinction_per_m * (1. - 0.92 * clear * night);
+        // The old weather curve already includes a rainfall allowance.
+        // Replace it, retaining the dry background and the clear-night profile.
+        let rain = sashiko::rain::RainModel::new(w.rain_mm_h).extinction_per_m();
+        let extinction = if w.rain_mm_h > 0. {
+            0.00185 + rain
+        } else {
+            w.extinction_per_m * (1. - 0.92 * clear * night)
+        };
         frame.set_atmosphere(temporal::Atmosphere::new(
             extinction,
             28.,

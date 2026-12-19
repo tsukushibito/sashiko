@@ -27,6 +27,7 @@ float3 noise(uint seed) {
     x ^= x >> 16;
     return float3(x >> 8)*(2./16777216.)-1.;
 }
+#include "rain.hlsli"
 [numthreads(64,1,1)]
 void main(uint id : SV_DispatchThreadID) {
     Particle p = (Particle)0;
@@ -62,6 +63,12 @@ void main(uint id : SV_DispatchThreadID) {
         p.rect=b.rect;
         p.style=float4(b.wind.w,b.style.xyz);
         p.misc=float4(b.style.w,b.acceleration.w,0,0);
+        bool rain=kind>=3.;
+        if(rain) {
+            rain_particle(b,id-b.range.x+b.range.w,seed,p);
+            pos=p.origin.xyz;
+            kind=1.;
+        }
         float4 clip=project(pos);
         float radius=kind>1.5 ? b.axis.w*0.72+b.style.z : b.axis.w*(1.+length(speed)*b.style.x);
         float2 extent=radius*float2(length(float3(clip_from_world[0].x,clip_from_world[1].x,clip_from_world[2].x)),
@@ -72,11 +79,16 @@ void main(uint id : SV_DispatchThreadID) {
         float depth_span=kind>1.5 ? radius*length(float3(clip_from_world[0].w,clip_from_world[1].w,clip_from_world[2].w)):0.;
         float far_w=clip.w+depth_span;
         bool visible=(kind==1.) || (far_w>0 && all(abs(clip.xy)<=far_w+extent));
+        if(rain) {
+            float4 tail=project(p.axis.xyz);
+            float pad=max(0.04,0.04*max(tail.w,clip.w));
+            visible=min(clip.w,tail.w)>0.018 && all(min(abs(clip.xy),abs(tail.xy))<=max(clip.w,tail.w)+pad);
+        }
         if (visible && p.origin.w>0 && p.color.a>0) {
             // Perspective w is forward depth. Orthographic views use normalized depth.
             float distance_m=eye.w==2. ? clip.z*64. : clip.w;
             uint bin=eye.w==0 ? 3u : (distance_m>50 ? 0u:(distance_m>15 ? 1u:(distance_m>5 ? 2u:3u)));
-            if (b.acceleration.w>0) bin=4;
+            if (!rain && b.acceleration.w>0) bin=4;
             if (kind>1.5) bin=5;
             uint at;
             InterlockedAdd(indices[bin],1u,at);
