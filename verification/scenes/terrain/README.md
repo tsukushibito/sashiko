@@ -26,9 +26,9 @@ cargo sashiko --project $project qa list --json
 
 `--headless --scene terrain-walk` のように 1 経路を選べる。
 CPU の固定入力は表示やデバイス出力の確認を含まない。画質検査は 640×360、SSR 無効。
-検査用の `CapturePlane::Quality` は 4 層の深度を読み出すため、ここだけ 512² の 4 分割 CSM を使用する。
-制作画面、表示色の収録、速度計測では太陽の影に VSM を使い、SSR を有効にする。
-API ごとに同じ実行物と素材で一組を収録する。VSM の画質は下記の地表比較で検査する。
+固定検査も制作画面・表示色の収録・速度計測と同じ仮想シャドウマップ（VSM）を使う。
+表示用の構成では SSR を有効にする。API ごとに同じ実行物と素材で一組を収録する。
+[検査用の出力](../../../docs/guides/visual-qa.md)の `sun`、`vsm_level`、`vsm_fallback` は保存したフレームでも確認できる。
 
 ```powershell
 $api = 'vulkan'  # または d3d12
@@ -45,6 +45,10 @@ python -B "$project/check.py" @runs
 [check.py](check.py) は 8 本の PASS と枚数を要求する。全フレームの観測値で接地、降雨時の水収支・音・波紋、
 通常照明と DDGI のカメラと気象の一致を調べる。保存した代表画像で盛り土や取り消しの前後、
 照明を変えたときの画素差を検査する。
+全フレームで VSM の要求・割り当て・有効深度・参照結果を検査する。隣接ページは同じ位置の外周と内側を
+比較し、正規化深度差が 0.001 を超える点が 1% 以上あれば失敗とする。輪郭の丸め差は許容する。
+編集前後はジッターが一致する 16・33 枚目の太陽光の可視率が変化し、取り消し直後とその後の
+49・65 枚目の太陽光の全チャンネルが 17 枚目に戻ることを検査する。
 
 ## 制作画面と表示色の収録
 
@@ -114,7 +118,7 @@ $output = "$taskRun/shadows"
 New-Item -ItemType Directory -Path $output | Out-Null
 foreach ($site in 'shoulder-532','road-585','shoulder-508') {
     $camera,$minute = $site.Split('-')
-    foreach ($kind in 'vsm','csm','off') {
+    foreach ($kind in 'vsm','off') {
         cargo sashiko --project $project run --assets $assets -- --bare-ground --width 1920 --scene terrain-rain-gi --shots "$output/$site-$kind" --survey $camera --sun-minute $minute --dry --still --shadows $kind
         if ($LASTEXITCODE) { throw $site }
     }

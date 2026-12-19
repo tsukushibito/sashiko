@@ -7,6 +7,13 @@ use crate::{
 };
 use sashiko_renderer_core::{graph::PassHandle, runtime::FrameCompletion};
 
+use crate::passes::virtual_shadow::{ATLAS_DESC, REQUEST_BYTES, SLOT_BYTES};
+const VSM: [&str; 4] = [
+    "QA VSM atlas",
+    "QA VSM table",
+    "QA VSM requests",
+    "QA VSM owners",
+];
 const COUNT: usize = 13;
 const VISIBILITY: &str = "QA camera visibility";
 const RESULT: usize = crate::passes::pbr::occlusion::RESULT;
@@ -14,7 +21,7 @@ const NAMES: [&str; COUNT] = [
     "QA scene",
     "QA motion",
     "QA ID",
-    "QA CSM response",
+    "QA sun response",
     "QA history",
     "QA statistics",
     "QA decision",
@@ -50,14 +57,30 @@ fn layout([w, h]: [u32; 2], [ow, oh]: [u32; 2], resolution: u32) -> [ImageDesc; 
 
 pub(in crate::frame) fn reserve(
     plan: &mut PreparedSetup<'_>,
+    virtual_sun: bool,
     occlusion: bool,
     scene: [u32; 2],
     display: [u32; 2],
     resolution: u32,
 ) -> PipelineResult<()> {
     let max = std::array::from_fn(|i| scene[i].max(display[i]));
-    for (name, image) in NAMES.into_iter().zip(layout(scene, max, resolution)) {
+    let image_count = if virtual_sun {
+        COUNT - VSM.len()
+    } else {
+        COUNT
+    };
+    for (name, image) in NAMES
+        .into_iter()
+        .zip(layout(scene, max, resolution))
+        .take(image_count)
+    {
         plan.reserve_readback(name, image)?;
+    }
+    if virtual_sun {
+        plan.reserve_readback(VSM[0], ATLAS_DESC)?;
+        plan.reserve_readback(VSM[1], ImageDesc::rgba16_float(32, 1024))?;
+        plan.reserve_readback_bytes(VSM[2], REQUEST_BYTES as u64)?;
+        plan.reserve_readback_bytes(VSM[3], (SLOT_BYTES as u64).next_multiple_of(512))?;
     }
     if occlusion {
         let bytes = (plan.scene_limits().max_draws * RESULT) as u64;
@@ -70,6 +93,7 @@ pub(in crate::frame) fn reserve(
 struct Metadata {
     occlusion: Option<OcclusionCounts>,
     temporal: TemporalPlanes,
+    origins: Option<[[i32; 2]; 8]>,
     reused: [bool; 4],
     resolution: u32,
 }
@@ -93,12 +117,29 @@ impl Pending {
             .standard_output(frame.camera.id)
             .ok_or("QA needs a standard scene")?;
         let [identity, sun] = output.scene.quality.ok_or("missing QA color attachments")?;
-        let [a, b, c, d] = output.scene.shadows.ok_or("missing cascades")?;
+        let virtual_sun = output.virtual_capture;
+        let cascades = output.scene.shadows;
         let reused = output.reused_shadows().unwrap_or_default();
         let visibility = output.occlusion_capture;
         let g = frame.graph();
-        let resolution = g.image_desc(a)?.width;
         let mut passes = [None; COUNT];
+        let (resolution, origins) = match (virtual_sun, cascades) {
+            (Some(sun), None) => {
+                let (mask, owners, origins) = sun.diagnostic;
+                passes[9] = Some(g.readback_image(VSM[0], sun.atlas.image())?);
+                passes[10] = Some(g.readback_image(VSM[1], sun.table.image())?);
+                passes[11] = Some(g.readback_buffer(VSM[2], mask, 0, REQUEST_BYTES as u64)?);
+                passes[12] = Some(g.readback_buffer(VSM[3], owners, 0, SLOT_BYTES as u64)?);
+                (ATLAS_DESC.width, Some(origins))
+            }
+            (None, Some(maps)) => {
+                for (i, map) in maps.iter().enumerate() {
+                    passes[9 + i] = Some(g.readback_image(NAMES[9 + i], *map)?);
+                }
+                (g.image_desc(maps[0])?.width, None)
+            }
+            _ => return Err("expected one sun shadow source".into()),
+        };
         let images = [
             Some(temporal.scene),
             Some(temporal.motion),
@@ -109,10 +150,6 @@ impl Pending {
             Some(temporal.decision),
             temporal.previous.map(|p| p.color),
             temporal.previous.map(|p| p.statistics),
-            Some(a),
-            Some(b),
-            Some(c),
-            Some(d),
         ];
         for ((pass, name), image) in passes.iter_mut().zip(NAMES).zip(images) {
             if let Some(handle) = image {
@@ -127,6 +164,7 @@ impl Pending {
             meta: Metadata {
                 occlusion: None,
                 temporal,
+                origins,
                 reused,
                 resolution,
             },
@@ -138,14 +176,16 @@ pub(super) struct Buffers {
     data: [Vec<u8>; COUNT],
     used: [usize; COUNT],
     ready: Option<Metadata>,
+    virtual_sun: bool,
     resolution: u32,
 }
 impl Buffers {
-    pub(super) fn new(resolution: u32) -> Self {
+    pub(super) fn new(virtual_sun: bool, resolution: u32) -> Self {
         Self {
             data: Default::default(),
             used: [0; COUNT],
             ready: None,
+            virtual_sun,
             resolution,
         }
     }
@@ -175,6 +215,16 @@ impl Buffers {
                 .checked_mul(d.height as usize)
                 .and_then(|n| n.checked_mul(bytes))
                 .ok_or("QA extent overflow")?;
+            let len = if self.virtual_sun && i >= 9 {
+                [
+                    (ATLAS_DESC.width * ATLAS_DESC.height * 4) as usize,
+                    32 * 1024 * 8,
+                    REQUEST_BYTES,
+                    SLOT_BYTES,
+                ][i - 9]
+            } else {
+                len
+            };
             if len > buf.len() {
                 buf.try_reserve_exact(len - buf.len())?;
                 buf.resize(len, 0)
@@ -222,6 +272,7 @@ impl Buffers {
         let Metadata {
             occlusion,
             temporal: t,
+            origins,
             reused,
             resolution,
         } = self.ready.take()?;
@@ -244,7 +295,20 @@ impl Buffers {
             statistics: bytes(5),
             decision: bytes(6),
             previous: t.previous.map(|_| (bytes(7), bytes(8))),
-            shadows: std::array::from_fn(|i| bytes(i + 9)),
+            virtual_shadow: origins.map(|origins| crate::quality::VirtualCapture {
+                origins,
+                atlas: bytes(9),
+                table: bytes(10),
+                requests: bytes(11),
+                owners: bytes(12),
+            }),
+            shadows: std::array::from_fn(|i| {
+                if origins.is_some() {
+                    &[][..]
+                } else {
+                    bytes(i + 9)
+                }
+            }),
         })
     }
 }

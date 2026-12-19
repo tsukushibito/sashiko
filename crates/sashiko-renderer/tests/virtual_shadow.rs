@@ -594,8 +594,21 @@ fn check_casters(
                 side,
                 None,
             )
+        }))
+        .map(|case| (case, 0.))
+        // A coplanar patch must remain lit, but a caster 5 mm toward
+        // the sun must already shadow the receiver at this page corner.
+        .chain([(0., 0x3c00), (0.005, 0)].map(|(gap, expected)| {
+            (
+                (
+                    (AlphaMode::Opaque, [255; 2], false, true, false, expected),
+                    [0, 0],
+                    None,
+                ),
+                gap - 1.,
+            )
         }));
-    for ((mode, alpha, back, double_sided, mirror, expected), side, tile) in cases {
+    for (((mode, alpha, back, double_sided, mirror, expected), side, tile), dz) in cases {
         let camera = if side == [0, 0] {
             camera
         } else {
@@ -722,6 +735,8 @@ fn check_casters(
         let transform = if side != [0, 0] {
             let [x, y] = side.map(|v| -v as f32 * (0.02 + 0.75 / 3200.));
             Transform::new([[1., 0., 0., x], [0., 1., 0., y], [0., 0., 1., 0.]]).unwrap()
+        } else if dz != 0. {
+            Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., dz]]).unwrap()
         } else if mirror {
             Transform::new([[-1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]]).unwrap()
         } else {

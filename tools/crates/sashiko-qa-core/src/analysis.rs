@@ -45,6 +45,12 @@ pub struct Metrics {
     pub reused_history: u32,
     /// Set bits per decision. Causes can overlap.
     pub history_reasons: [u32; crate::TAA_FLAGS.len()],
+    #[serde(default)]
+    pub vsm_levels: [u32; 8],
+    #[serde(default)]
+    pub vsm_fallback: u32,
+    #[serde(default)]
+    pub vsm_missing: u32,
     pub cascade_pixels: [u32; 4],
     pub shadow_written: [u32; 4],
     pub max_motion_px: f32,
@@ -236,17 +242,29 @@ impl Analyzer {
                 }
             }
             let sun = rgba(f.plane(Sun), i);
+            let virtual_sun = f.info.vsm.is_some();
+            let max_level = if virtual_sun { 7. } else { 3. };
             if !sun.iter().all(|v| v.is_finite())
                 || !unit(sun[0])
                 || !unit(sun[2])
-                || !matches!(sun[3], 0.0 | 1.0)
-                || (sun[3] > 0. && (!(0.0..=3.).contains(&sun[1]) || sun[1].fract() != 0.))
+                || !(matches!(sun[3], 0.0 | 1.0) || virtual_sun && sun[3] == 2.)
+                || (virtual_sun && !matches!(sun[2], 0.0 | 1.0))
+                || (sun[3] > 0. && (!(0.0..=max_level).contains(&sun[1]) || sun[1].fract() != 0.))
             {
                 fail(Check::Shadow, Sun, i, "invalid_sun_sample");
             }
-            if sun[3] > 0. {
+            if virtual_sun && sun[3] == 2. {
+                m.vsm_missing += 1;
+                fail(Check::Shadow, Sun, i, "vsm_receiver_missing");
+            }
+            if sun[3] == 1. {
                 m.shadow_samples += 1;
-                if let Some(counter) = m.cascade_pixels.get_mut(sun[1] as usize) {
+                if virtual_sun {
+                    if let Some(counter) = m.vsm_levels.get_mut(sun[1] as usize) {
+                        *counter += 1;
+                    }
+                    m.vsm_fallback += u32::from(sun[2] == 1.);
+                } else if let Some(counter) = m.cascade_pixels.get_mut(sun[1] as usize) {
                     *counter += 1;
                 }
             }
@@ -291,7 +309,7 @@ impl Analyzer {
                 continue;
             }
             let before = rgba(b.plane(Sun), j);
-            if sun[3] > 0. && before[3] > 0. {
+            if sun[3] == 1. && before[3] == 1. {
                 let delta = (sun[0] - before[0]).abs();
                 if delta.is_finite() {
                     m.sun_pairs += 1;
@@ -318,12 +336,25 @@ impl Analyzer {
                 peaks[2].observe(i, error);
             }
         }
-        for (cascade, p) in [Shadow0, Shadow1, Shadow2, Shadow3].into_iter().enumerate() {
-            for (i, v) in f.plane(p).as_chunks::<4>().0.iter().enumerate() {
-                let value = f32::from_le_bytes(*v);
-                m.shadow_written[cascade] += u32::from(value < 1.);
-                if !unit(value) {
-                    fail(Check::Shadow, p, i, "invalid_cascade_depth");
+        if let Some(v) = f.info.vsm {
+            if v.invalid_depth > 0 {
+                fail(Check::Shadow, Sun, 0, "invalid_vsm_depth");
+            }
+            if v.invalid_mapping > 0
+                || v.resident != v.requested.min(v.capacity)
+                || v.missing != v.requested.saturating_sub(v.resident)
+                || v.updated > v.resident
+            {
+                fail(Check::Shadow, Sun, 0, "invalid_vsm_mapping");
+            }
+        } else {
+            for (cascade, p) in [Shadow0, Shadow1, Shadow2, Shadow3].into_iter().enumerate() {
+                for (i, v) in f.plane(p).as_chunks::<4>().0.iter().enumerate() {
+                    let value = f32::from_le_bytes(*v);
+                    m.shadow_written[cascade] += u32::from(value < 1.);
+                    if !unit(value) {
+                        fail(Check::Shadow, p, i, "invalid_cascade_depth");
+                    }
                 }
             }
         }

@@ -25,12 +25,9 @@ impl FramePrograms {
         let resolved = self.resolved_extent(render, display);
         #[cfg(feature = "quality-capture")]
         if config.shader_assets.quality_capture {
-            if config.shader_assets.surfaces != 2
-                || config.virtual_shadows.is_some()
-                || self.world.is_some()
-            {
+            if config.shader_assets.surfaces != 2 || self.world.is_some() {
                 return Err(
-                    "quality capture requires Forward+ AO, CSM and standard scene objects".into(),
+                    "quality capture requires Forward+ AO and standard scene objects".into(),
                 );
             }
             let [w, h] = render;

@@ -47,6 +47,16 @@ impl VirtualShadowPrograms {
 /// PBR light state for opaque, masked and transparent receivers in this graph.
 #[derive(Clone, Copy, Debug)]
 pub struct VirtualSun {
+    #[cfg(all(
+        windows,
+        feature = "quality-capture",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) diagnostic: (
+        sashiko_renderer_core::graph::BufferHandle,
+        sashiko_renderer_core::graph::BufferHandle,
+        [[i32; 2]; 8],
+    ),
     pub(crate) atlas: ImageView,
     pub(crate) table: ImageView,
     projection: [[u32; 4]; 12],
@@ -118,6 +128,12 @@ impl VirtualShadowPrograms {
             row[..2].copy_from_slice(&origin.map(|v| v as u32));
         }
         Ok(VirtualSun {
+            #[cfg(all(
+                windows,
+                feature = "quality-capture",
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            diagnostic: (requests.mask, pages.slots, requests.origins),
             atlas: graph.image_view(atlas, 0, 0)?,
             table,
             projection,

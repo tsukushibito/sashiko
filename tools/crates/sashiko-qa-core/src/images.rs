@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-pub const VIEWS: [&str; 20] = [
+pub const VIEWS: [&str; 22] = [
     "color",
     "scene",
     "depth",
@@ -22,6 +22,8 @@ pub const VIEWS: [&str; 20] = [
     "lod",
     "sun",
     "cascade",
+    "vsm_level",
+    "vsm_fallback",
     "history",
     "previous",
     "weight",
@@ -42,7 +44,7 @@ fn view_plane(view: &str) -> Result<Plane> {
         "depth" => Depth,
         "motion" | "linear_depth" => Motion,
         "id" | "lod" => Identity,
-        "sun" | "cascade" | "blend" => Sun,
+        "sun" | "cascade" | "blend" | "vsm_level" | "vsm_fallback" => Sun,
         "history" => History,
         "weight" | "reason" => Decision,
         "previous" => Previous,
@@ -167,9 +169,15 @@ impl Frame {
     }
 
     pub fn view_size(&self, name: &str) -> Result<[u32; 2]> {
+        match (self.info.vsm.is_some(), name) {
+            (true, "cascade" | "blend") | (false, "vsm_level" | "vsm_fallback") => {
+                return Err("view unavailable for this shadow technique".into());
+            }
+            _ => {}
+        }
         view_plane(name)?
             .extent(&self.info)
-            .ok_or_else(|| "no previous TAA history for this frame".into())
+            .ok_or_else(|| "requested plane is unavailable for this frame".into())
     }
 
     /// Native crop first. Downsample only when explicitly making a preview.
@@ -250,20 +258,26 @@ impl Frame {
                         }
                         cache.1
                     }
-                    "blend" => heat(rgba(self.plane(Sun), i)[2]),
-                    "sun" | "cascade" => {
+                    "blend" | "vsm_fallback" => heat(rgba(self.plane(Sun), i)[2]),
+                    "sun" | "cascade" | "vsm_level" => {
                         let [v, c, b, active] = rgba(self.plane(Sun), i);
                         if active == 0. {
                             [25, 15, 45]
+                        } else if active == 2. {
+                            [255, 0, 0]
                         } else if name == "sun" {
                             [byte(v); 3]
                         } else {
-                            let cascade = (c as u32).min(3);
-                            let a = palette(1 + cascade);
-                            let z = palette(2 + cascade);
-                            std::array::from_fn(|i| {
-                                (f32::from(a[i]) * (1. - b) + f32::from(z[i]) * b) as u8
-                            })
+                            if self.info.vsm.is_some() {
+                                palette(1 + (c as u32).min(7))
+                            } else {
+                                let cascade = (c as u32).min(3);
+                                let a = palette(1 + cascade);
+                                let z = palette(2 + cascade);
+                                std::array::from_fn(|i| {
+                                    (f32::from(a[i]) * (1. - b) + f32::from(z[i]) * b) as u8
+                                })
+                            }
                         }
                     }
                     "statistics" | "previous_statistics" => {

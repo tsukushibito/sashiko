@@ -1096,6 +1096,16 @@
       ]
     },
     {
+      "backends": ["vulkan", "d3d12"],
+      "settings": {
+        "geometry": [
+          {"techniques": ["forward_plus"], "max_transforms": 16, "shadows": true}
+        ],
+        "post": {"base": {"gtao": 0.5}}
+      },
+      "materials": ["emission_two_sided"]
+    },
+    {
       "backends": [
         "vulkan",
         "d3d12"

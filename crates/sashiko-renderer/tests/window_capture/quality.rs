@@ -27,25 +27,34 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
         assert!(Instant::now() < deadline);
     }
     let window = host.0.as_ref().unwrap().clone();
-    let extent: [u32; 2] = window.inner_size().into();
-    let camera = CameraView {
-        id: ViewId(0),
-        extent,
-        camera: ViewInput::new(
-            [
-                [1., 0., 0., 0.],
-                [0., -1., 0., 0.],
-                [0., 0., 2., 1.],
-                [0., 0., -2., 0.],
-            ],
-            [0.; 3],
-            [0., 0., 1.],
-            [1., 2.],
-            Projection::Perspective,
-        )?,
-    };
     let mut reference = vec![];
-    for plane in [CapturePlane::DisplayAndDepth, CapturePlane::Quality] {
+    for (virtual_sun, plane) in [
+        (false, CapturePlane::DisplayAndDepth),
+        (false, CapturePlane::Quality),
+        (true, CapturePlane::DisplayAndDepth),
+        (true, CapturePlane::Quality),
+    ] {
+        if plane == CapturePlane::DisplayAndDepth {
+            reference.clear();
+        }
+        // The preceding quality pass grows the window on its final capture.
+        let extent: [u32; 2] = window.inner_size().into();
+        let camera = CameraView {
+            id: ViewId(0),
+            extent,
+            camera: ViewInput::new(
+                [
+                    [1., 0., 0., 0.],
+                    [0., -1., 0., 0.],
+                    [0., 0., 2., 1.],
+                    [0., 0., -2., 0.],
+                ],
+                [0.; 3],
+                [0., 0., 1.],
+                [1., 2.],
+                Projection::Perspective,
+            )?,
+        };
         let mut meshes = Meshes::new(MeshCapacity {
             meshes: 1,
             retired_mesh_versions: 0,
@@ -108,6 +117,13 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
             distance: 2.,
             ..Default::default()
         });
+        if virtual_sun {
+            config.virtual_shadows = Some(
+                sashiko_renderer::passes::virtual_shadow::VirtualShadowPrograms::import(
+                    fmt, false, None, read,
+                )?,
+            );
+        }
         let mut wc = WindowRendererConfig::new(NonZeroUsize::MIN);
         wc.capture = Some(plane);
         let mut r = WindowRenderer::new_configured(
@@ -134,7 +150,7 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
             wc,
             |_| Ok(()),
         )?;
-        let light = Sun::from_lux([0.25, 0.05, -1.], [1.; 3], 12.)?;
+        let light = Sun::from_lux([0.25, 0.05, 1.], [1.; 3], 12.)?;
         let bounds = Bounds::new([-4.; 3], [4.; 3])?;
         #[cfg(feature = "memory-profiling")]
         let mut steady = Snapshot::default();
@@ -182,7 +198,11 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
                 if matches!(outcome, PresentOutcome::Presented { .. }) {
                     break;
                 }
-                assert!(Instant::now() < deadline);
+                assert!(
+                    matches!(outcome, PresentOutcome::NotReady) && Instant::now() < deadline,
+                    "{fmt:?} {plane:?} virtual={virtual_sun} frame={n} accepted={accepted} {outcome:?}"
+                );
+                events.pump_app_events(Some(Duration::ZERO), &mut host);
             }
             assert!(r.wait_idle(WAIT)?);
             if n == 12 && plane == CapturePlane::Quality {
@@ -215,7 +235,26 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
             assert!(reference[n].1 == depth, "depth changed at {n}");
             let a = image.quality.expect("QA frame");
             assert_eq!(a.history_extent, extent);
-            assert_eq!(a.shadow_extent, [64, 64]);
+            if virtual_sun {
+                let v = a.virtual_shadow.expect("virtual page readbacks");
+                assert_eq!(a.shadow_extent, [4096, 4096]);
+                assert_eq!(v.atlas.len(), 4096 * 4096 * 4);
+                assert_eq!(v.table.len(), 32 * 1024 * 8);
+                assert!(v.requests.iter().any(|b| *b != 0));
+                assert!(v.owners.iter().any(|b| *b != 0));
+                assert!(a.shadows.iter().all(|layer| layer.is_empty()));
+                assert!(
+                    a.sun
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .any(|p| p[6..] == half::f16::ONE.to_le_bytes())
+                );
+            } else {
+                assert!(a.virtual_shadow.is_none());
+                assert_eq!(a.shadow_extent, [64, 64]);
+                assert!(a.shadows.iter().all(|layer| layer.len() == 64 * 64 * 4));
+            }
             assert_eq!(a.previous.is_none(), matches!(n, 0 | 3));
             let [w, h] = extent;
             let mut counts = [0usize; 3];
@@ -249,7 +288,9 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
         }
         #[cfg(feature = "memory-profiling")]
         {
-            eprintln!("quality {fmt:?} {plane:?} prepared draws=6 {steady:?}");
+            eprintln!(
+                "quality {fmt:?} {plane:?} virtual={virtual_sun} prepared draws=6 {steady:?}"
+            );
             if !cfg!(feature = "development-validation") {
                 assert!(steady.is_allocation_free());
             }

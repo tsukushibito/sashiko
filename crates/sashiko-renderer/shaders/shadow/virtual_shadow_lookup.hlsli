@@ -28,6 +28,10 @@ float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float
     float depth = dot(float4(world, 1.0), depth_plane);
     if (!(depth >= 0.0 && depth <= 1.0)) return 1.0;
 
+#ifdef SASHIKO_QUALITY
+    // A valid receiver with no resident ancestor is distinct from sky.
+    quality_sun = float4(1., 0., 0., 2.);
+#endif
     for (uint level = virtual_receiver_level(distance * axis_x.w); level < 8; ++level) {
         float pitch = float(1u << level) / 3200.0;
         float offset = pitch * shadow_bias.z * slope;
@@ -50,6 +54,10 @@ float virtual_visibility(float3 world, float3 normal, float4 eye_distance, float
                 visible += virtual_compare((center_address + tap) / 4096.0, reference + dot(gradient, tap));
             }
         }
+#ifdef SASHIKO_QUALITY
+        quality_sun = float4(visible / 9.0, float(level),
+            level > virtual_receiver_level(distance * axis_x.w) ? 1. : 0., 1.);
+#endif
         return visible / 9.0;
     }
     return 1.0;

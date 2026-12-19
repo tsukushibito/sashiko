@@ -82,6 +82,6 @@
   "targets": [
     {"backends":["vulkan","d3d12"],"settings":{"virtual_shadows":true,"virtual_shadow_meshlets":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5,"ssr":1}}}},
     {"backends":["vulkan","d3d12"],"settings":{"virtual_shadows":true,"virtual_shadow_meshlets":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5}}}},
-    {"backends":["vulkan","d3d12"],"settings":{"quality_capture":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5}}}}
+    {"backends":["vulkan","d3d12"],"settings":{"quality_capture":true,"virtual_shadows":true,"virtual_shadow_meshlets":true,"geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}],"temporal":{"object_motion":true},"post":{"base":{"gtao":0.5}}}}
   ]
 }

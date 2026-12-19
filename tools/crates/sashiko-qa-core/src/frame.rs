@@ -59,6 +59,9 @@ impl Plane {
     pub fn extent(self, info: &Info) -> Option<[u32; 2]> {
         Some(match self {
             Self::Color => info.display,
+            Self::Shadow0 | Self::Shadow1 | Self::Shadow2 | Self::Shadow3 if info.vsm.is_some() => {
+                return None;
+            }
             Self::Shadow0 | Self::Shadow1 | Self::Shadow2 | Self::Shadow3 => info.shadow,
             Self::History | Self::Statistics | Self::Decision => info.history,
             Self::Previous | Self::PreviousStatistics if !info.has_previous => return None,
@@ -90,6 +93,8 @@ pub struct Info {
     pub display: [u32; 2],
     pub scene: [u32; 2],
     pub shadow: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vsm: Option<crate::VirtualShadow>,
     pub history: [u32; 2],
     pub has_previous: bool,
     pub view_projection: [[f32; 4]; 4],
@@ -253,7 +258,7 @@ impl Frame {
             "scene_rgba":rgba(self.plane(Plane::Scene),idx),"pre_exposure":self.info.exposure,
             "depth":f32::from_bits(u32_at(self.plane(Plane::Depth),idx)),
             "motion":rgba(self.plane(Plane::Motion),idx),
-            "sun":{"visibility":sun[0],"cascade":sun[1],"blend":sun[2],"sampled":sun[3]>0.0},
+            "sun":if self.info.vsm.is_some(){json!({"visibility":sun[0],"level":sun[1],"fallback":sun[2]>0.,"sampled":sun[3]==1.,"missing":sun[3]==2.})}else{json!({"visibility":sun[0],"cascade":sun[1],"blend":sun[2],"sampled":sun[3]>0.0})},
             "taa":{"pixel":[hx,hy],"weight":weight,"reasons":reasons,"motion_tap":[tx,ty],
                 "tap_part":self.part(reference),"history":rgba(self.plane(Plane::History),hist),
                 "statistics_rgba8":stats,"previous_at_same_pixel":previous}

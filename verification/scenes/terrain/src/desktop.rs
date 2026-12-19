@@ -59,7 +59,6 @@ const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-valida
 #[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
 enum Shadows {
     Vsm,
-    Csm,
     Off,
 }
 
@@ -328,15 +327,8 @@ fn open(
     };
     let mut config = StandardConfig::new(extent);
     config.fxaa = false;
-    // The inspector's Quality plane explicitly reads four CSM depth layers.
-    // Interactive, display capture, editor checks and timing runs use VSM.
-    let shadows = if quality {
-        Shadows::Csm
-    } else {
-        options.shadows.unwrap_or(Shadows::Vsm)
-    };
+    let shadows = options.shadows.unwrap_or(Shadows::Vsm);
     config.shadows = (shadows != Shadows::Off).then_some(ShadowSettings {
-        resolution: if quality { 512 } else { 1536 },
         distance: 70.,
         ..Default::default()
     });

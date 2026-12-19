@@ -6,6 +6,8 @@ mod scenario;
 pub use archive::{digest, read_json, run_spec, write_json};
 mod analysis;
 mod frame;
+mod virtual_shadow;
+pub use virtual_shadow::VirtualShadow;
 mod images;
 mod objects;
 mod record;

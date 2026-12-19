@@ -77,6 +77,12 @@ pub struct StandardViewTimings {
 #[must_use]
 pub struct StandardViewOutput {
     #[cfg(all(
+        windows,
+        feature = "quality-capture",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) virtual_capture: Option<crate::passes::virtual_shadow::VirtualSun>,
+    #[cfg(all(
         any(test, all(windows, feature = "quality-capture")),
         any(feature = "vulkan", all(windows, feature = "d3d12"))
     ))]
@@ -542,8 +548,22 @@ impl StandardPipeline {
         frame.virtual_cache = virtual_frame.as_ref().map(|f| f.targets);
         frame.lights = input.lights;
         frame.scene = Some(input);
+        #[cfg(all(
+            windows,
+            feature = "quality-capture",
+            any(feature = "vulkan", feature = "d3d12")
+        ))]
+        let mut virtual_capture = None;
         let scene =
             self.declare_classified(graph, input.materials, frame, |recipe, graph, frame| {
+                #[cfg(all(
+                    windows,
+                    feature = "quality-capture",
+                    any(feature = "vulkan", feature = "d3d12")
+                ))]
+                if let crate::techniques::SunShadows::Virtual(sun) = frame.sun_shadows {
+                    virtual_capture = Some(sun);
+                }
                 recipe.draw_hdr(graph, frame)
             });
         self.connected = connected;
@@ -556,6 +576,12 @@ impl StandardPipeline {
                 std::array::from_fn(|i| self.casters[i].len() + self.forward.shadow[i].len());
         }
         Ok(StandardViewOutput {
+            #[cfg(all(
+                windows,
+                feature = "quality-capture",
+                any(feature = "vulkan", feature = "d3d12")
+            ))]
+            virtual_capture,
             scene: scene?,
             #[cfg(all(
                 any(test, all(windows, feature = "quality-capture")),

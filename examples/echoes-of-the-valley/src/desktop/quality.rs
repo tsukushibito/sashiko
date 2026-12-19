@@ -115,6 +115,7 @@ fn draw(host: &mut WindowHost<Controls>, s: &mut Session) -> Result<Frame> {
                 jitter: a.jitter,
                 previous_jitter: a.previous_jitter,
                 exposure: a.pre_exposure,
+                vsm: None,
                 reused: a.reused,
                 state: json!({
                     "environment":crate::weather::observation(game.weather.playback(),s.view.environment,game.player),

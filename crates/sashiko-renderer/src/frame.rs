@@ -475,6 +475,7 @@ impl Renderer {
                 if config.shader_assets.quality_capture {
                     window::quality::reserve(
                         &mut plan,
+                        config.virtual_shadows.is_some(),
                         config.two_pass_occlusion,
                         [depth.width, depth.height],
                         camera.extent,

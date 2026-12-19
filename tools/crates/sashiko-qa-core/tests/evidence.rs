@@ -58,6 +58,14 @@ fn rgba(v: [f32; 4]) -> [u8; 8] {
 }
 
 fn test_frame(n: u32, side: u32, edit: impl FnOnce(&mut [Vec<u8>])) -> Frame {
+    shadow_frame(n, side, None, edit)
+}
+fn shadow_frame(
+    n: u32,
+    side: u32,
+    vsm: Option<sashiko_qa_core::VirtualShadow>,
+    edit: impl FnOnce(&mut [Vec<u8>]),
+) -> Frame {
     use Plane::*;
     let size = [side, side];
     let info = Info {
@@ -74,6 +82,7 @@ fn test_frame(n: u32, side: u32, edit: impl FnOnce(&mut [Vec<u8>])) -> Frame {
         jitter: [0.; 2],
         previous_jitter: [0.; 2],
         exposure: 1.,
+        vsm,
         reused: [false; 4],
         state: Value::Null,
     };
@@ -110,6 +119,44 @@ fn test_frame(n: u32, side: u32, edit: impl FnOnce(&mut [Vec<u8>])) -> Frame {
     edit(&mut data);
     Frame::copy(info, parts, |p| &data[p as usize]).unwrap()
 }
+#[test]
+fn virtual_sun_distinguishes_fallback_from_unmapped_and_invalid_levels() {
+    let v = sashiko_qa_core::VirtualShadow {
+        requested: 2,
+        resident: 1,
+        missing: 1,
+        capacity: 1,
+        ..Default::default()
+    };
+    let make = |sun, vsm| {
+        shadow_frame(1, 3, Some(vsm), |p| {
+            p[Plane::Sun as usize] = rgba(sun).repeat(9)
+        })
+    };
+    let scan = |f: &Frame| Analyzer::default().scan(f, None, &[Check::Shadow], None);
+    let frame = make([0.4, 7., 1., 1.], v);
+    assert!(frame.view_size("shadow0").is_err());
+    assert!(frame.view_size("cascade").is_err());
+    assert!(frame.picture("vsm_level", None, None).is_ok());
+    assert!(frame.picture("vsm_fallback", None, None).is_ok());
+    let ok = scan(&frame);
+    assert_eq!(ok.verdict, Verdict::Pass);
+    assert_eq!(ok.metrics.vsm_levels[7], 9);
+    assert_eq!(ok.metrics.vsm_fallback, 9);
+    assert_eq!(ok.metrics.cascade_pixels, [0; 4]);
+    for (sun, reason) in [
+        ([1., 0., 0., 2.], "vsm_receiver_missing"),
+        ([1., 8., 0., 1.], "invalid_sun_sample"),
+    ] {
+        let result = scan(&make(sun, v));
+        assert_eq!(result.verdict, Verdict::Fail);
+        assert_eq!(result.issues[0].reason, reason);
+    }
+    let mut bad = v;
+    bad.invalid_mapping = 1;
+    assert_eq!(scan(&make([1., 1., 0., 1.], bad)).verdict, Verdict::Fail);
+}
+
 fn frame(n: u32) -> Frame {
     test_frame(n, 3, |_| {})
 }
@@ -149,6 +196,10 @@ fn mask_hole_and_foreground_tap_are_distinct() {
     assert_eq!(f.texel("id", [2, 0]).unwrap()["value"]["token"], 2);
     assert!(f.pick([3, 0]).is_err());
     for view in VIEWS {
+        if view.starts_with("vsm_") {
+            assert!(f.view_size(view).is_err());
+            continue;
+        }
         let img = f.picture(view, Some([0, 0, 2, 2]), None).unwrap();
         assert_eq!(img.rgb.len(), 12);
         assert!(f.texel(view, [1, 1]).is_ok());

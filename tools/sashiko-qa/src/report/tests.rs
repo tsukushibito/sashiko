@@ -57,6 +57,7 @@ fn fixture_options(
         jitter: [0.; 2],
         previous_jitter: [0.; 2],
         exposure: 1.,
+        vsm: None,
         reused: [false; 4],
         state: json!({}),
     };

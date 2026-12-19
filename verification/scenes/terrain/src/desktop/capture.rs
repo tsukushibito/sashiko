@@ -85,7 +85,8 @@ pub(super) fn qa(
         options,
         None,
     )?;
-    let settings = json!({"tick_hz":60,"shadow_size":512,"ssr":false,"grid":[513,513]});
+    let settings =
+        json!({"tick_hz":60,"shadows":"vsm","atlas_size":4096,"ssr":false,"grid":[513,513]});
     let routes = Scene::ALL.map(Scene::name);
     support::serve(root, run, &routes, settings, host, renderer, stage)
 }

@@ -93,11 +93,11 @@ uint virtual_page_entry(uint level, uint2 page) {
 float virtual_compare(float2 uv, float reference) {
     return shadow_image0.SampleCmpLevelZero(shadow_sampler, uv, reference);
 }
-#include "virtual_shadow_lookup.hlsli"
 
 #ifdef SASHIKO_QUALITY
 static float4 quality_sun = float4(1., 0., 0., 0.);
 #endif
+#include "virtual_shadow_lookup.hlsli"
 float sun_visibility(float3 position, float3 geometric_normal, float3 light) {
     if (!(camera.environment.w > 0.0)) { return 1.0; }
     if (camera.shadow_splits.w < 0.0) {

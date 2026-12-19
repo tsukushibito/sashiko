@@ -73,7 +73,7 @@ def check_shadows(folder):
         name = f"{camera.lower()}-{minute}"
         settings = None
         images = {}
-        for kind in ("Csm", "Vsm", "Off"):
+        for kind in ("Vsm", "Off"):
             root = folder / f"{name}-{kind.lower()}"
             header, row = map(json.loads, (root / "survey.ndjson").read_text(encoding="utf8").splitlines())
             require(header.pop("shadows") == kind and header["camera"] == camera
@@ -89,14 +89,14 @@ def check_shadows(folder):
             with Image.open(root / "001.png") as im:
                 require(im.size == (1920, 1080) and im.mode == "RGB", f"{root}: frame size")
                 images[kind] = np.asarray(im.convert("L"), dtype=np.int16)
-        dark = {k: int(np.count_nonzero(images["Off"] - images[k] >= 10)) for k in ("Csm", "Vsm")}
+        dark = int(np.count_nonzero(images["Off"] - images["Vsm"] >= 10))
         print(name, "pixels darker by at least 10/255", dark)
         if minute == 508:
-            require(dark["Vsm"] > 0.85 * images["Vsm"].size
-                    and abs(dark["Vsm"] - dark["Csm"]) < 0.02 * images["Vsm"].size,
+            require(dark > 0.85 * images["Vsm"].size
+                    and dark < 0.99 * images["Vsm"].size,
                     f"{name}: missing or displaced valley wall shadow")
         else:
-            require(dark["Vsm"] < images["Vsm"].size * 0.0005,
+            require(dark < images["Vsm"].size * 0.0005,
                     f"{name}: excessive terrain self-shadow")
 
 

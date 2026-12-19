@@ -1,5 +1,6 @@
 """Cross-check committed QA observations and images for one renderer API."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import numpy as np
@@ -29,6 +30,19 @@ def difference(a, b):
     return float(np.mean(np.abs(a - b)))
 
 
+def sun_plane(root, n):
+    # QA archive v1 stores Color, Scene, Depth, Motion, Identity then Sun.
+    # Validate the digest before reading the native RGBA16F response.
+    meta = read(root / "frames" / f"{n:06}.json")
+    raw = (root / "frames" / f"{n:06}.bin").read_bytes()
+    require(meta["version"] == 1 and hashlib.sha256(raw).hexdigest() == meta["sha256"],
+            f"{root.name}: invalid archive {n}")
+    w, h = meta["info"]["scene"]
+    dw, dh = meta["info"]["display"]
+    return np.frombuffer(raw, dtype="<f2", offset=dw*dh*4 + w*h*24,
+                         count=w*h*4).reshape(-1, 4).astype(np.float32)
+
+
 def check(root, job):
     name = job["scenario"]["route"]
     summary = read(root / "summary.json")
@@ -37,7 +51,20 @@ def check(root, job):
     require(summary["verdict"] == "PASS" and summary["checked"] == total
             and not summary["missing"], f"{root.name} {summary}")
     with (root / "samples.ndjson").open(encoding="utf-8") as file:
-        rows = {n: json.loads(line)["info"] for n, line in enumerate(file, 1)}
+        records = [json.loads(line) for line in file]
+    rows = {n: record["info"] for n, record in enumerate(records, 1)}
+    for n, record in enumerate(records, 1):
+        v = record["info"].get("vsm")
+        m = record["metrics"]
+        require(v and v["resident"] == min(v["capacity"], v["requested"]) > 0
+                and v["written"] and not (v["invalid_depth"] or v["invalid_mapping"])
+                and v["missing"] == v["requested"] - v["resident"],
+                f"{name} {n}: VSM page allocation or depth")
+        require(sum(m["vsm_levels"]) == m["shadow_samples"] > 0
+                and not any(m["cascade_pixels"]) and not m["vsm_missing"],
+                f"{name} {n}: unresolved VSM receiver or wrong lighting variant")
+        require(v["border_pairs"] > 0 and v["border_mismatches"] * 100 < v["border_pairs"],
+                f"{name} {n}: inconsistent adjacent VSM pages")
     require(len(rows) == total and all(row["frame"] == n for n, row in rows.items()),
             f"{name}: missing or reordered observations")
     for n in summary["saved"]:
@@ -66,7 +93,15 @@ def check(root, job):
         edit = difference(before, image(root, 48))
         undo = difference(before, image(root, 65))
         require(edit > 1 and edit > undo * 1.5, f"edit not visible: {edit}, undo: {undo}")
-        result.update(edit_mae=edit, undo_mae=undo)
+        for a, b in [(16, 33), (17, 49), (17, 65)]:
+            require(all(rows[a][key] == rows[b][key] for key in ("jitter", "view_projection")),
+                    f"unregistered sun comparison {a}, {b}")
+        delta = difference(sun_plane(root, 16)[:, 0], sun_plane(root, 33)[:, 0])
+        require(delta > 0.001, "no change in shadow visibility after edit")
+        before_sun = sun_plane(root, 17)
+        for n in (49, 65):
+            require(np.array_equal(before_sun, sun_plane(root, n)), f"stale shadow at {n}")
+        result.update(edit_mae=edit, undo_mae=undo, sun_edit_mae=delta)
     elif name == "terrain-seam":
         a, mid, b = (rows[i]["eye"] for i in [1, 33, 65])
         require(a[0] < 0 < b[0] and a[2] > 0 > b[2] and mid[0] == mid[2] == 0,

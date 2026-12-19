@@ -52,6 +52,15 @@ pub struct OcclusionCounts {
     pub hidden: usize,
 }
 
+/// Raw VSM evidence from the same submission as the opaque sun attachment.
+pub struct VirtualCapture<'a> {
+    pub origins: [[i32; 2]; 8],
+    pub atlas: &'a [u8],
+    pub table: &'a [u8],
+    pub requests: &'a [u8],
+    pub owners: &'a [u8],
+}
+
 /// Top-down tightly packed data, borrowed until the next renderer operation.
 /// The scene grid matches WindowCapture::scene_depth. History uses the
 /// reconstruction grid. Cascades are D32 in near-to-far order.
@@ -72,7 +81,7 @@ pub struct QualityCapture<'a> {
     pub motion: &'a [u8],
     /// Little-endian u32 in RGBA8, zero for background or an untagged draw.
     pub identity: &'a [u8],
-    /// RGBA16F visibility, cascade, blend and whether the CSM was sampled.
+    /// RGBA16F visibility, cascade/level, blend/fallback and status (0 outside, 1 sampled, 2 missing).
     pub sun: &'a [u8],
     /// RGBA16F, accumulated color and current linear depth.
     pub history: &'a [u8],
@@ -82,5 +91,7 @@ pub struct QualityCapture<'a> {
     pub decision: &'a [u8],
     /// Previous RGBA16F and RGBA8, absent on reset.
     pub previous: Option<(&'a [u8], &'a [u8])>,
+    pub virtual_shadow: Option<VirtualCapture<'a>>,
+    /// Empty slices for VSM.
     pub shadows: [&'a [u8]; 4],
 }

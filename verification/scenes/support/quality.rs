@@ -44,6 +44,15 @@ fn record(ctrl: &mut Controller, stage: &Stage, capture: WindowCapture<'_>) -> R
         display: capture.extent,
         scene: extent,
         shadow: a.shadow_extent,
+        vsm: a
+            .virtual_shadow
+            .map(|v| {
+                sashiko_qa_core::VirtualShadow::inspect(
+                    v.origins, v.table, v.requests, v.owners, v.atlas,
+                )
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?,
         history: a.history_extent,
         has_previous: a.previous.is_some(),
         view_projection: a.view_projection,
