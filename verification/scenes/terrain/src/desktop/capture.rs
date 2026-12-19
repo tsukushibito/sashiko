@@ -146,7 +146,7 @@ pub(super) fn shots(
             json!({
                 "display_hz":stage.display_hz,"steady":stage.steady,
                 "water_view":format!("{:?}",stage.water_view),
-                "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
+                "ground_style":options.ground_style, "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
                 "prop_groups":stage.gi_groups.len(), "warmup":48,
                 "auto_exposure":options.auto_exposure,

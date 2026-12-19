@@ -156,8 +156,9 @@ impl Brush {
             Self::Rock => TerrainEffect::Paint {
                 material: [255, 0, 0, 0],
             },
-            Self::Grass => TerrainEffect::Paint {
-                material: [0, 0, 255, 0],
+            Self::Grass => TerrainEffect::GroundCover {
+                style: Some(sashiko_world_cook::terrain::GroundStyle::Meadow),
+                strength: 1.,
             },
             Self::Soil => TerrainEffect::Paint {
                 material: [0, 220, 0, 35],
@@ -198,9 +199,9 @@ impl Brush {
 }
 
 mod ground;
-#[cfg(all(windows, feature = "native"))]
-pub use ground::FACE_BUDGET;
 pub use ground::Ground;
+#[cfg(all(windows, feature = "native"))]
+pub use ground::{FACE_BUDGET, Habitat};
 
 pub const STEP: u16 = 30;
 pub fn water(cook: &TerrainCook, ground: &Ground) -> Result<TerrainWater> {

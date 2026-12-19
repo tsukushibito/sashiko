@@ -158,3 +158,40 @@ fn previews_are_bound_to_one_case_even_on_the_same_revision() -> Result<()> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn cover_proposal_publishes_and_recovers_painted_and_plain_tiles() -> Result<()> {
+    use sashiko_asset::{ObjectStore, terrain::TerrainIndex};
+    let root = std::env::temp_dir().join(format!("cover-{}", storage::unique()));
+    let mut r = TerrainReview::open(&root, doc)?;
+    let world = root.join("world");
+    r.publish()?;
+    let store = ObjectStore::new(&world);
+    let original = TerrainIndex::open(&world)?;
+    let key = r.request("dry patch", [2., 2.], 1., [1.; 3])?;
+    let mut proposal = part(1, 2.);
+    proposal.operations = vec![TerrainOperation::Draw {
+        layer: 1,
+        stroke: TerrainStroke {
+            id: 1,
+            area: BrushPath::circle([2., 2.], 1.),
+            effect: TerrainEffect::GroundCover {
+                style: Some(GroundStyle::Dry),
+                strength: 1.,
+            },
+        },
+    }];
+    let ids = r.propose(&key, r.data().base, vec![proposal])?;
+    let candidate = r.preview(&ids)?;
+    r.accept(candidate)?;
+    assert_eq!(r.publish()?.written, 1);
+    let snapshot = TerrainIndex::open(&world)?.snapshot(&store, 0)?;
+    assert_eq!(snapshot.query([2., 2.]).unwrap().cover[2], 1.);
+    assert_eq!(snapshot.query([-2., -2.]).unwrap().cover, [0.; 5]);
+    assert_eq!(
+        original.snapshot(&store, 0)?.query([2., 2.]).unwrap().cover,
+        [0.; 5]
+    );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

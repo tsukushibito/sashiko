@@ -1,5 +1,5 @@
 use super::*;
-use geometry::{GRASS, ROCK, SHRUB, SOIL};
+use geometry::{ROCK, SHRUB, SOIL};
 use sashiko::{
     environment::water::{Receiver, Response, SurfaceWater, TerrainWater},
     rain::{Footfall, Footsteps, Patch, Rain, RainContact, RainSurface, RippleField, WetMaterial},
@@ -13,7 +13,7 @@ pub(super) struct Storm {
     pub drops: Rain,
     pub sound: ambience::Sound,
     pub rings: RippleField,
-    receivers: [SurfaceWater; 3],
+    receivers: [SurfaceWater; 2],
     pub levels: WaterLevels,
     pub waves: WaterImpulses,
     pub soil: Vec<[u8; 4]>,
@@ -71,11 +71,7 @@ impl Storm {
             drops,
             sound: ambience::Sound::new(audio)?,
             rings: RippleField::new(patch, [WAVE_SIZE; 2], WaterImpulses::CAPACITY)?,
-            receivers: [
-                receiver(Response::ROCK)?,
-                receiver(Response::LEAF)?,
-                receiver(Response::GRASS)?,
-            ],
+            receivers: [receiver(Response::ROCK)?, receiver(Response::LEAF)?],
             levels: WaterLevels::default(),
             waves: WaterImpulses::default(),
             soil: vec![[0; 4]; (WATER_SIZE * WATER_SIZE) as usize],
@@ -119,7 +115,7 @@ impl Storm {
         sky: &SkyFrame,
         camera: (Lens, bool),
         materials: &mut Materials,
-        handles: [MaterialHandle; 6],
+        handles: [MaterialHandle; 5],
     ) -> Result<()> {
         let (lens, moving) = camera;
         let eye = lens.eye;
@@ -127,7 +123,7 @@ impl Storm {
         let initial = self.previous == 0;
         self.previous = s.time.weather;
         let sampled = s.sample(eye);
-        for (r, i) in self.receivers.iter_mut().zip([ROCK, SHRUB, GRASS]) {
+        for (r, i) in self.receivers.iter_mut().zip([ROCK, SHRUB]) {
             r.advance(sampled, s.sun.direction.y(), elapsed);
             WetMaterial::set(materials, handles[i], r.wetness())?;
         }

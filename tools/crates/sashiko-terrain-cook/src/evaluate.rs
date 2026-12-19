@@ -274,7 +274,16 @@ fn modify(s: &mut TerrainSample, effect: &TerrainEffect, hit: &Hit) {
         Raise { metres } => s.elevation += metres,
         Lower { metres } => s.elevation -= metres,
         Flatten { elevation } => s.elevation = *elevation,
-        Paint { material } => s.material = *material,
+        GroundCover { style, .. } => {
+            s.cover = [0; 5];
+            if let Some(k) = style {
+                s.cover[*k as usize] = 255;
+            }
+        }
+        Paint { material } => {
+            s.material = *material;
+            s.cover = [0; 5];
+        }
         Soil {
             depth,
             hardness,
@@ -286,6 +295,7 @@ fn modify(s: &mut TerrainSample, effect: &TerrainEffect, hit: &Hit) {
         }
         Road { elevations } => {
             s.elevation = hit.level(elevations);
+            s.cover = [0; 5];
             s.material = [0, 211, 0, 44];
             s.permeability = 0.12;
             s.river_depth = 0.;
@@ -297,6 +307,7 @@ fn modify(s: &mut TerrainSample, effect: &TerrainEffect, hit: &Hit) {
             speed,
         } => {
             s.elevation = hit.level(levels) - depth;
+            s.cover = [0; 5];
             s.material = [30, 20, 0, 205];
             s.river_depth = *depth;
             s.flow = hit.tangent.map(|v| v * speed);
@@ -318,6 +329,15 @@ fn blend_sample(a: TerrainSample, b: TerrainSample, t: f32) -> TerrainSample {
         soil_depth: f(a.soil_depth, b.soil_depth),
         hardness: f(a.hardness, b.hardness),
         permeability: f(a.permeability, b.permeability),
+        // Quantize cumulative weights to keep the total <= 255.
+        cover: {
+            let mut sum = 0.;
+            std::array::from_fn(|i| {
+                let prev: f32 = sum;
+                sum += f(a.cover[i] as f32, b.cover[i] as f32);
+                (sum.round() - prev.round()) as u8
+            })
+        },
         material: if a.material == b.material {
             a.material
         } else {
@@ -382,7 +402,12 @@ impl<'a> Raster<'a> {
                     cell.protection = mix(cell.protection, *value, hit.weight);
                     continue;
                 }
-                let weight = hit.weight * (1. - cell.protection);
+                let weight = hit.weight
+                    * (1. - cell.protection)
+                    * match effect {
+                        TerrainEffect::GroundCover { strength, .. } => *strength,
+                        _ => 1.,
+                    };
                 if weight == 0. {
                     continue;
                 }

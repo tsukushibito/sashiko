@@ -117,18 +117,11 @@ struct Instance {
     size: [f32; 3],
     yaw: f32,
 }
-#[derive(PartialEq, Clone, Copy)]
-struct Tuft {
-    p: Vec3,
-    height: f32,
-    seed: u32,
-}
 #[derive(Default)]
 pub(in crate::desktop) struct Cover {
     rocks: [Vec<Instance>; 2],
     plants: [Vec<Instance>; 2],
     trees: Vec<Instance>,
-    grass: Vec<Tuft>,
 }
 
 fn region(x: f32, z: f32) -> usize {
@@ -275,30 +268,6 @@ impl Cover {
                 yaw: r.next() * TAU,
             });
         }
-        for i in 1..=29000_u32 {
-            let mut r = Random(i.wrapping_mul(0x7f4a7c15));
-            let x = r.signed() * 15.;
-            let z = r.signed() * 24.;
-            let q = surface.query([x, z]).unwrap();
-            if q.river_depth > 0.
-                || q.material[2] < 0.022
-                || q.slope_rad > 0.9
-                || q.material[1] > 0.78
-            {
-                continue;
-            }
-            let patch =
-                0.6 + 0.22 * (x * 1.41 + z * 0.41).sin() + 0.19 * (z * 1.7 - x * 0.78).cos();
-            if r.next() > patch * (q.material[2] * 4.2).min(1.) {
-                continue;
-            }
-            let h = (0.093 + 0.26 * r.next()) * patch;
-            cover.grass.push(Tuft {
-                p: Vec3::new(x, q.elevation - 0.024, z),
-                height: h,
-                seed: r.0,
-            });
-        }
         cover
     }
 
@@ -434,30 +403,6 @@ impl Cover {
                 slot: OBJECTS - 1,
                 kind: TWIGS,
                 mesh: twigs.caster()?,
-            });
-        }
-        if old.is_none_or(|c| c.grass != self.grass) {
-            let mut grass = Buffer::default();
-            grass.vertices.reserve_exact(self.grass.len() * 21);
-            grass.indices.reserve_exact(self.grass.len() * 21);
-            for &Tuft { p, height: h, seed } in &self.grass {
-                let mut r = Random(seed);
-                for _ in 0..7 {
-                    let root = p + Vec3::new(r.signed() * 0.078, 0., r.signed() * 0.078);
-                    let (s, c) = (r.next() * TAU).sin_cos();
-                    let upper = root
-                        + Vec3::new(s * (0.13 + r.next() * 0.52), 0.5 + r.next(), c * 0.65) * h;
-                    let side = Vec3::new(-c, 0., s) * (0.0018 + h * 0.038);
-                    // Point each face towards the sky with a slight bend to
-                    // avoid flashing when the sun crosses the upright blade.
-                    let normal = Vec3::new(s * 0.44, 1., c * 0.44).normalize_or_zero();
-                    grass.triangle([root + side, root - side, upper], normal)?;
-                }
-            }
-            out.push(Page {
-                slot: TILES.len() + 2,
-                kind: GRASS,
-                mesh: grass.finish()?,
             });
         }
         Ok(())

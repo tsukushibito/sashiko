@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/sashiko-cli/python"))
 sys.path.insert(0, str(ROOT / "tools/sashiko-asset-cook/python"))
 from desktop_package import shaders
 import ibl_filter
+from ground_cover import atlases
 from terrain_material import Scan, ground_pair
 
 
@@ -142,6 +143,7 @@ def main():
         return Scan(*(cache / f"{name}_{suffix}_2k.jpg"
                       for suffix in ["diff", "nor_gl", "rough", "ao", "disp"]))
 
+    atlases(out, cache)
     ground_pair(out, scan("rocky_trail_02"), scan("forest_ground_04"), 2048)
     texture(cache, out, "trail", "gravelly_sand")
     texture(cache, out, "stone", "cliff_side")

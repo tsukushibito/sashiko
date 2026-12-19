@@ -12,6 +12,9 @@ pub struct TerrainSample {
     pub hardness: f32,
     pub permeability: f32,
     pub material: [u8; 4],
+    /// Manual ground-cover weights. The unassigned fraction is automatic.
+    #[serde(default)]
+    pub cover: [u8; 5],
     pub river_depth: f32,
     pub flow: [f32; 2],
 }
@@ -24,6 +27,7 @@ impl TerrainSample {
             hardness: 0.5,
             permeability: 0.5,
             material: [0, 255, 0, 0],
+            cover: [0; 5],
             river_depth: 0.,
             flow: [0.; 2],
         }
@@ -33,6 +37,7 @@ impl TerrainSample {
             && (0. ..=10000.).contains(&self.soil_depth)
             && (0. ..=1.).contains(&self.hardness)
             && (0. ..=1.).contains(&self.permeability)
+            && self.cover.map(u16::from).iter().sum::<u16>() <= 255
             && self.material.map(u16::from).iter().sum::<u16>() == 255
             && (0. ..=10000.).contains(&self.river_depth)
             && self.flow.iter().all(|v| v.abs() <= 1000.)
@@ -107,6 +112,7 @@ pub struct TerrainQuery {
     pub slope_rad: f32,
     pub curvature: f32,
     pub material: [f32; 4],
+    pub cover: [f32; 5],
     pub hardness: f32,
     pub permeability: f32,
     pub soil_depth: f32,
@@ -260,6 +266,7 @@ impl TerrainSnapshot {
             normal: Vec3::new(-dx, 1., -dz).normalize_or_zero(),
             slope_rad: dx.hypot(dz).atan(),
             curvature,
+            cover: std::array::from_fn(|k| mix(s.map(|p| p.cover[k] as f32)) / 255.),
             material: std::array::from_fn(|k| mix(s.map(|p| p.material[k] as f32)) / 255.),
             hardness: mix(s.map(|p| p.hardness)),
             permeability: mix(s.map(|p| p.permeability)),

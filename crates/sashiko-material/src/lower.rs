@@ -114,6 +114,14 @@ pub struct Substrate {
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Operation {
+    GroundCover {
+        base: usize,
+        color: usize,
+        relief: usize,
+        weights: usize,
+        extra: usize,
+        water: usize,
+    },
     Surface(Box<Substrate>),
     Mix {
         a: usize,

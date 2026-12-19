@@ -232,6 +232,44 @@ impl Builder {
                 weight: self.unit(weight)?,
             },
             Node::Layer { base, layer } => match layer {
+                Layer::GroundCover {
+                    color,
+                    relief,
+                    weights,
+                    extra,
+                    water,
+                } => {
+                    let mut site = |image: &str| {
+                        let mut map = texture(image);
+                        map.sampler = Sampler {
+                            u: Address::Clamp,
+                            v: Address::Clamp,
+                            mip: None,
+                            ..Default::default()
+                        };
+                        self.map(&map, SampleKind::Linear)
+                    };
+                    let weights = site(weights)?;
+                    let extra = site(extra)?;
+                    let water = site(water)?;
+                    let atlas = |image: &str| {
+                        let mut map = texture(image);
+                        map.uv.set = 1;
+                        map
+                    };
+                    if self.normal_uv.is_some_and(|set| set != 1) {
+                        return reject("ground cover needs UV1 tangents");
+                    }
+                    self.normal_uv = Some(1);
+                    Operation::GroundCover {
+                        base: index(*base),
+                        weights,
+                        extra,
+                        water,
+                        color: self.map(&atlas(color), SampleKind::Srgb)?,
+                        relief: self.map(&atlas(relief), SampleKind::Linear)?,
+                    }
+                }
                 Layer::Coat(c) => Operation::Coat {
                     base: index(*base),
                     weight: self.unit(&c.weight)?,

@@ -10,10 +10,9 @@ pub(super) use cover::{Cover, Models};
 pub(super) const SOIL: usize = 0;
 pub(super) const ROCK: usize = 1;
 pub(super) const SHRUB: usize = 2;
-pub(super) const GRASS: usize = 3;
-pub(super) const BARK: usize = 4;
-pub(super) const TWIGS: usize = 5;
-pub(super) const NAMES: [&str; 6] = ["ground", "boulder", "shrub", "grass", "boulder", "shrub"];
+pub(super) const BARK: usize = 3;
+pub(super) const TWIGS: usize = 4;
+pub(super) const NAMES: [&str; 5] = ["ground", "boulder", "shrub", "boulder", "shrub"];
 // Keep the four central tiles independent. The 16-draw tier leaves
 // two more slots for separate near/far rock and shrub geometry.
 pub(super) const TILES: [&[TileId]; 6] = [
@@ -24,8 +23,9 @@ pub(super) const TILES: [&[TileId]; 6] = [
     &[[1, 2]],
     &[[2, 2]],
 ];
-pub(super) const OBJECTS: usize = TILES.len() + 7;
-pub(super) const WATER_TOKENS: [u32; 2] = [OBJECTS as u32 + 1, OBJECTS as u32 + 2];
+pub(super) const OBJECTS: usize = TILES.len() + 6;
+// Fixed IDs used by the water motion/depth captures, independent of prop counts.
+pub(super) const WATER_TOKENS: [u32; 2] = [14, 15];
 
 #[derive(Default)]
 struct Buffer {
@@ -59,10 +59,6 @@ impl Buffer {
             )?;
         }
         Ok(())
-    }
-    fn finish(mut self) -> Result<MeshData> {
-        self.ensure_triangle()?;
-        Ok(MeshData::pbr(&self.vertices, &self.indices)?)
     }
     fn caster(mut self) -> Result<MeshData> {
         self.ensure_triangle()?;
@@ -135,6 +131,7 @@ impl Rays {
                         + grass * [0.047, 0.050, 0.020][k]
                         + gravel * [0.111, 0.080, 0.048][k]
                 });
+                let rgb = ground.habitat.sites[j * g.dimensions()[0] + i].albedo(rgb);
                 self.push([a, c, b], rgb);
                 self.push([b, c, d], rgb);
             }

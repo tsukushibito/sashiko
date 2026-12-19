@@ -29,11 +29,16 @@ impl Texture {
             "soil" | "soil_n" | "gravel" | "gravel_n" | "relief" => 2048,
             _ => 1024,
         };
-        if (w, h, m) != (side, side, side.ilog2() + 1) {
+        let expected = if matches!(name, "sward" | "sward_relief") {
+            (6144, 4096, 7)
+        } else {
+            (side, side, side.ilog2() + 1)
+        };
+        if (w, h, m) != expected {
             return Err("incomplete lab mip chain".into());
         }
         data.drain(..12);
-        let desc = if name.ends_with("_n") || name == "relief" {
+        let desc = if name.ends_with("_n") || matches!(name, "relief" | "sward_relief") {
             ImageDesc::rgba8(w, h)
         } else {
             ImageDesc::rgba8_srgb(w, h)
@@ -63,33 +68,9 @@ struct Baked {
     chart: Vec<[u8; 8]>,
     variation: std::sync::Arc<[i8]>,
     bank: Vec<f32>,
-}
-
-// Influence falls away with both distance and height above the channel.
-// Bake across tile boundaries so moving a river clears its old banks.
-fn banks(surface: &TerrainDetail) -> Vec<f32> {
-    let bed = surface.base();
-    let g = bed.grid();
-    let [w, h] = g.dimensions();
-    let mut bank = vec![0f32; w * h];
-    for j in 0..h {
-        for i in 0..w {
-            let q = bed.vertex([i, j]);
-            if q.river_depth <= 0. {
-                continue;
-            }
-            let level = q.elevation + q.river_depth;
-            for z in j.saturating_sub(5)..=(j + 5).min(h - 1) {
-                for x in i.saturating_sub(5)..=(i + 5).min(w - 1) {
-                    let d = (x.abs_diff(i) as f32).hypot(z.abs_diff(j) as f32) * g.spacing();
-                    let y = (bed.vertex([x, z]).elevation - level).max(0.);
-                    let factor = (1. - d / 2.6).max(0.) * (1. - y / 1.2).max(0.);
-                    bank[z * w + x] = bank[z * w + x].max(factor);
-                }
-            }
-        }
-    }
-    bank
+    sites: Vec<sashiko::terrain::GroundCover>,
+    habitat: Vec<u8>,
+    extra: Vec<u8>,
 }
 
 // Cache broad and small patches in the fixed lab chart. They never depend
@@ -127,17 +108,22 @@ impl Baked {
             chart: vec![[0; 8]; ROCK_SIZE * ROCK_SIZE],
             variation: patches().into(),
             bank: Vec::new(),
+            sites: Vec::new(),
+            habitat: vec![0; COVER_SIZE * COVER_SIZE * 4],
+            extra: vec![0; COVER_SIZE * COVER_SIZE * 4],
         }
     }
     fn fill(
         &mut self,
+        site: &lab::Habitat,
         detail: &TerrainDetail,
         map: &Texture,
         changes: Option<&TerrainChangeSet>,
     ) -> Result<()> {
         let ground = detail.base();
         let grid = ground.grid();
-        let bank = banks(detail);
+        let bank = &site.bank;
+        let sites = &site.sites;
         let river = detail.river();
         let [w, _] = grid.dimensions();
         for id in grid.tiles() {
@@ -145,7 +131,7 @@ impl Baked {
             if changes.is_some_and(|c| !c.shading.contains(&id) && !c.samples.contains(&id))
                 && (oz..=oz + grid.cells()).all(|j| {
                     let r = (j * w + ox)..=(j * w + ox + grid.cells());
-                    self.bank[r.clone()] == bank[r]
+                    self.sites[r.clone()] == sites[r.clone()] && self.bank[r.clone()] == bank[r]
                 })
             {
                 continue;
@@ -176,7 +162,6 @@ impl Baked {
                                 + i * COVER_RATE
                                 + x1;
                             let m = self.variation[pixel] as f32 / 127.;
-                            let forest = weight(2);
                             let gravel = weight(3);
                             let rut = if detailed {
                                 detail
@@ -201,14 +186,36 @@ impl Baked {
                             } else {
                                 0.
                             };
+                            let index = j * w + i;
+                            let habitat = std::array::from_fn::<_, 5, _>(|k| {
+                                let row = |idx: usize| {
+                                    sites[idx].0[k] * (1. - u) + sites[idx + 1].0[k] * u
+                                };
+                                (row(index) * (1. - v) + row(index + w) * v)
+                                    * (1. - rut)
+                                    * (1. - water)
+                            });
+                            let density =
+                                (1. + 0.42 * m).min(1. / habitat.iter().sum::<f32>().max(0.01));
+                            let paint = habitat.map(|v| (v * density * 255. + 0.5) as u8);
+                            let offset = 4 * pixel;
+                            self.habitat[offset..offset + 4].copy_from_slice(&paint[..4]);
+                            let broad = site.phase[index] * (1. - u) * (1. - v)
+                                + site.phase[index + 1] * u * (1. - v)
+                                + site.phase[index + w] * (1. - u) * v
+                                + site.phase[index + w + 1] * u * v;
+                            self.extra[offset..offset + 4].copy_from_slice(&[
+                                paint[4],
+                                (140. + m * 70.) as u8,
+                                (128. + broad * 116.) as u8,
+                                (water * 255.) as u8,
+                            ]);
                             // BA interpolate from
                             // fine soil via the height test to continuous gravel.
-                            let fraction =
-                                (gravel + 0.69 * gravel.min(1. - gravel) + 0.20 * forest
-                                    - 0.35 * rut
-                                    + 0.91 * bank
-                                    + 0.5 * m)
-                                    .clamp(0., 1.);
+                            let fraction = (gravel + 0.69 * gravel.min(1. - gravel) - 0.35 * rut
+                                + 0.91 * bank
+                                + 0.5 * m)
+                                .clamp(0., 1.);
                             let weights = [water * 0.80, rut, fraction * 2., fraction * 2. - 1.];
                             self.cover[4 * pixel..4 * pixel + 4]
                                 .copy_from_slice(&weights.map(|w| (w * 255. + 0.5) as u8));
@@ -239,13 +246,11 @@ impl Baked {
                                 + i * COVER_RATE
                                 + 2 * x1;
                             let m = self.variation[pixel] as f32 / 127.;
-                            let forest = (b.material[2] as f32 + c.material[2] as f32) / 510.
-                                * (1. - margin(u, v) * 1.85).max(0.);
                             let value = 224. + 36. * m;
                             let rock = (b.material[0] as f32 + c.material[0] as f32) / 510.;
-                            for (k, falloff) in [81., 46., 79.].into_iter().enumerate() {
+                            for k in 0..3 {
                                 let wall = (ax * px[k] + ay * py[k] + az * pz[k]) / (ax + ay + az);
-                                let lowland = value - forest * falloff;
+                                let lowland = value;
                                 let mineral = (wall * [1.9, 2.0, 2.3][k]).min(255.);
                                 self.color[index + k] =
                                     ((1. - rock) * lowland + rock * mineral) as u8;
@@ -257,7 +262,8 @@ impl Baked {
                 }
             }
         }
-        self.bank = bank;
+        self.bank.clone_from(bank);
+        self.sites.clone_from(sites);
         Ok(())
     }
 
@@ -274,6 +280,14 @@ impl Baked {
             let tint = (self.color[base + k] as f32 / 255.).powi(2);
             wet * tint * ((1. - f) * [0.139, 0.095, 0.061][k] + f * [0.132, 0.111, 0.084][k])
         });
+        let weights = std::array::from_fn(|k| {
+            if k == 4 {
+                self.extra[pixel] as f32 / 255.
+            } else {
+                self.habitat[pixel + k] as f32 / 255.
+            }
+        });
+        let rgb = sashiko::terrain::GroundCover(weights).albedo(rgb);
         let index = j * ROCK_SIZE + i;
         self.horizon[index] = WaterSurface::land_texel(rgb, y);
         let [u, v] = grain_chart(Vec3::new(p[0], y, p[1]));
@@ -289,6 +303,8 @@ impl Baked {
             images: [
                 upload(renderer, color(), &self.color)?,
                 upload(renderer, cover(), &self.cover)?,
+                upload(renderer, cover(), &self.habitat)?,
+                upload(renderer, cover(), &self.extra)?,
             ],
             horizon: upload(renderer, horizon(), self.horizon.as_flattened())?,
             chart: upload(renderer, horizon(), self.chart.as_flattened())?,
@@ -309,15 +325,18 @@ pub(super) struct Maps {
 
 pub(super) struct SurfaceMaps {
     baked: Baked,
-    images: [ManagedImage; 2],
+    images: [ManagedImage; 4],
     pub horizon: ManagedImage,
     pub chart: ManagedImage,
 }
 impl SurfaceMaps {
-    pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 6]) -> Result<()> {
+    pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 5]) -> Result<()> {
         let handle = handles[SOIL];
         {
-            for (key, tex) in ["tint", "cover"].into_iter().zip(&self.images) {
+            for (key, tex) in ["tint", "cover", "habitat", "habitat_extra"]
+                .into_iter()
+                .zip(&self.images)
+            {
                 materials.set_image(handle, key, fixed(tex)?)?;
             }
         }
@@ -393,9 +412,9 @@ impl Maps {
     pub fn load(
         renderer: &mut WindowRenderer,
         root: &Path,
-        ground: &TerrainDetail,
+        ground: &Ground,
         materials: &mut Materials,
-        handles: &[MaterialHandle; 6],
+        handles: &[MaterialHandle; 5],
         interactive: bool,
         moonlit: bool,
     ) -> Result<Self> {
@@ -409,10 +428,21 @@ impl Maps {
         let diffuse = ImageDesc::rgba16_float(64, 32);
         let stone = Texture::read(root, "stone")?;
         let mut baked = Baked::new();
-        baked.fill(ground, &stone, None)?;
+        baked.fill(&ground.habitat, &ground.detail, &stone, None)?;
         let names = [
-            "soil", "soil_n", "gravel", "gravel_n", "relief", "wood_n", "stone_n", "rock",
-            "leaves", "bark", "twigs",
+            "soil",
+            "soil_n",
+            "gravel",
+            "gravel_n",
+            "relief",
+            "wood_n",
+            "stone_n",
+            "rock",
+            "leaves",
+            "bark",
+            "twigs",
+            "sward",
+            "sward_relief",
         ];
         let sources = names
             .map(|name| Texture::read(root, name))
@@ -427,9 +457,13 @@ impl Maps {
             lut,
             color(),
             cover(),
+            cover(),
+            cover(),
             horizon(),
             horizon(),
             color(),
+            cover(),
+            cover(),
             cover(),
             horizon(),
             horizon(),
@@ -470,6 +504,10 @@ impl Maps {
                 ("tint", fixed(&surface.images[0])?),
                 ("cover", fixed(&surface.images[1])?),
                 ("water", frame(WATER_SIZE)?),
+                ("habitat", fixed(&surface.images[2])?),
+                ("habitat_extra", fixed(&surface.images[3])?),
+                ("sward", tex("sward")?),
+                ("sward_relief", tex("sward_relief")?),
             ],
         )?;
         materials.bind_pbr(
@@ -477,7 +515,6 @@ impl Maps {
             &[("rock", tex("rock")?), ("rock_n", tex("stone_n")?)],
         )?;
         materials.bind_pbr(handles[SHRUB], &[("leaves", tex("leaves")?)])?;
-        materials.bind_pbr(handles[GRASS], &[])?;
         materials.bind_pbr(
             handles[BARK],
             &[("rock", tex("bark")?), ("rock_n", tex("wood_n")?)],
@@ -511,6 +548,21 @@ impl Maps {
             surface,
         })
     }
+    pub fn swatches(&self) -> &ManagedImage {
+        &self.fixed[11]
+    }
+    pub fn composition(&self, p: [f32; 2]) -> [u8; 5] {
+        let [x, z] = p.map(|v| (((v + 128.) * 8.) as usize).min(COVER_SIZE - 1));
+        let i = ((COVER_SIZE - 1 - z) * COVER_SIZE + x) * 4;
+        std::array::from_fn(|k| {
+            let w = if k == 4 {
+                self.surface.baked.extra[i]
+            } else {
+                self.surface.baked.habitat[i + k]
+            };
+            ((w as u16 * 100 + 127) / 255) as u8
+        })
+    }
     pub fn bank(&self) -> sashiko_renderer::passes::water::WaterBank<'_> {
         sashiko_renderer::passes::water::WaterBank {
             chart: self.surface.chart.snapshot(),
@@ -524,11 +576,16 @@ impl Maps {
     pub fn prepare(
         &self,
         renderer: &mut WindowRenderer,
-        surface: &TerrainDetail,
+        surface: &Ground,
         changes: &TerrainChangeSet,
     ) -> Result<SurfaceMaps> {
         let mut baked = self.surface.baked.clone();
-        baked.fill(surface, &self.stone, Some(changes))?;
+        baked.fill(
+            &surface.habitat,
+            &surface.detail,
+            &self.stone,
+            Some(changes),
+        )?;
         baked.upload(renderer)
     }
 }
@@ -619,7 +676,20 @@ mod tests {
         let original = TerrainCook::new(lab::ravine())?;
         let base = original.detail(lab::FACE_BUDGET)?;
         let mut initial = Baked::new();
-        initial.fill(&base, &stone, None)?;
+        initial.fill(&lab::Habitat::new(&base, &original), &base, &stone, None)?;
+        // All five communities should actually occur in the unpainted ravine.
+        let mut counts = [0; 5];
+        let w = base.base().grid().dimensions()[0];
+        for (i, site) in initial.sites.iter().enumerate() {
+            assert!(site.0.iter().all(|w| *w >= 0.) && site.0.iter().sum::<f32>() <= 1.00001);
+            if base.base().vertex([i % w, i / w]).river_depth > 0. {
+                assert_eq!(site.0, [0.; 5]);
+            }
+            for (w, count) in site.0.into_iter().zip(&mut counts) {
+                *count += usize::from(w > 0.25);
+            }
+        }
+        assert!(counts.iter().all(|n| *n > 32), "{counts:?}");
         let mut incremental = initial.clone();
         let mut previous = original.detail(lab::FACE_BUDGET)?;
         let mut edited = original.clone();
@@ -627,6 +697,7 @@ mod tests {
             (lab::Brush::Road, [-9., -4.], [-7., 4.]),
             (lab::Brush::River, [-2., -12.], [3., -8.]),
             (lab::Brush::Rock, [-9., -1.5], [-7., 1.5]),
+            (lab::Brush::Grass, [-7., -1.5], [-7., 1.5]),
         ] {
             let op = brush.draw(&edited, 3, &[start, end], 1.8, 0.42)?;
             edited = edited.apply(&[op])?.cooked;
@@ -636,20 +707,32 @@ mod tests {
             if brush == lab::Brush::Rock {
                 assert!(delta.collision.is_empty());
             }
-            incremental.fill(&next, &stone, Some(&delta))?;
+            incremental.fill(
+                &lab::Habitat::new(&next, &edited),
+                &next,
+                &stone,
+                Some(&delta),
+            )?;
             let mut fresh = initial.clone();
-            fresh.fill(&next, &stone, None)?;
+            fresh.fill(&lab::Habitat::new(&next, &edited), &next, &stone, None)?;
             assert!(fresh.cover != initial.cover);
             assert!(incremental.cover == fresh.cover);
+            assert!(incremental.habitat == fresh.habitat && incremental.extra == fresh.extra);
             assert!(incremental.color == fresh.color);
             assert!(incremental.horizon == fresh.horizon);
             assert!(incremental.chart == fresh.chart);
             assert!(incremental.bank == fresh.bank);
             previous = next;
         }
-        incremental.fill(&base, &stone, Some(&base.changes_from(&previous)))?;
+        incremental.fill(
+            &lab::Habitat::new(&base, &original),
+            &base,
+            &stone,
+            Some(&base.changes_from(&previous)),
+        )?;
         assert!(incremental.cover == initial.cover);
         assert!(incremental.color == initial.color);
+        assert!(incremental.habitat == initial.habitat && incremental.extra == initial.extra);
         assert!(incremental.horizon == initial.horizon);
         assert!(incremental.chart == initial.chart);
         assert!(incremental.bank == initial.bank);
@@ -661,7 +744,24 @@ mod tests {
         let graphs =
             ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();
         let template = graphs["ground"].compile().unwrap();
-        assert_eq!(template.maps().len(), 8);
+        assert_eq!(template.maps().len(), 12);
+        for (name, set) in [
+            ("sward", 1),
+            ("sward_relief", 1),
+            ("habitat", 0),
+            ("habitat_extra", 0),
+            ("water", 0),
+        ] {
+            assert_eq!(
+                template
+                    .maps()
+                    .iter()
+                    .filter(|m| m.texture.image == name && m.texture.uv.set == set)
+                    .count(),
+                1
+            );
+        }
+        assert!(!graphs.contains_key("grass"));
         let mut grain = Vec::new();
         for binding in template.maps() {
             let m = &binding.texture;

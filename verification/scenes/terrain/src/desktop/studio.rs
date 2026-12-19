@@ -49,6 +49,9 @@ impl Mode {
 enum Action {
     Mode(Mode),
     Tool(Brush),
+    Style(usize),
+    Strength(i8),
+    Feather(i8),
     Camera(usize),
     Layer(i32),
     Add,
@@ -92,6 +95,10 @@ struct Editor {
     mode: Mode,
     review_tab: bool,
     brush: Brush,
+    style: usize,
+    strength: f32,
+    feather: f32,
+    mixture: [u8; 5],
     layer: u64,
     radius: f32,
     power: f32,
@@ -150,9 +157,14 @@ pub(super) fn run(
     if let Some(reason) = status.fallback {
         eprintln!("Frame thread: {reason}");
     }
-    let review = TerrainReview::open(&folder, lab::ravine)?;
+    let review = TerrainReview::open(&folder, || options.document())?;
     eprintln!("Terrain Lab • {}", review.folder().display());
     let mut editor = Editor::new(review, Light::for_scene(scene));
+    if options.ground_style.is_some() {
+        editor.brush = Brush::Grass;
+        editor.message =
+            "草地を観察    J  見本全景    F1〜F5  足元    Tab  パネルを隠す".to_owned();
+    }
     let extent = extent(options.width)?;
     let (mut host, mut renderer, mut stage) = open(
         assets,
@@ -282,6 +294,10 @@ impl Editor {
             mode: Mode::Edit,
             review_tab: false,
             brush: Brush::Raise,
+            style: 0,
+            strength: 1.,
+            feather: 0.5,
+            mixture: [0; 5],
             radius: 2.4,
             power: 0.5,
             path: Vec::with_capacity(256),
@@ -398,6 +414,13 @@ impl Editor {
         }
         self.refresh = false;
         self.step = false;
+        if self.brush == Brush::Grass
+            && let Some(pos) = self.aim
+        {
+            let values = s.maps.composition(pos);
+            self.dirty |= self.mixture != values;
+            self.mixture = values;
+        }
         let panel = s.panel.as_mut().ok_or("no editor panel")?;
         panel.update(self, s.lens, &s.ground.detail, &s.weather.sound, renderer)?;
         self.dirty = false;

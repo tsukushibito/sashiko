@@ -15,6 +15,7 @@ impl Plan {
                     if match layer {
                         Layer::Coat(c) => c.weight.is_fixed_zero(),
                         Layer::Sheen(s) => s.color.is_fixed_zero(),
+                        Layer::GroundCover { .. } => false,
                     } =>
                 {
                     alias[base.0]

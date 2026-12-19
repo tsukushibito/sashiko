@@ -25,7 +25,7 @@ cargo sashiko --project $project qa list --json
 ```
 
 `--headless --scene terrain-walk` のように 1 経路を選べる。
-CPU の固定入力は表示やデバイス出力の確認を含まない。画質検査は 640×360。一般の不透明面の SSR は無効で、水面独自の反射追跡は有効。
+CPU の固定入力は表示やデバイス出力の確認を含まない。画質検査は地形と歩行が 640×360、水と雨の 3 経路が 960×540。一般の不透明面の SSR は無効で、水面独自の反射追跡は有効。
 固定検査も制作画面・表示色の収録・速度計測と同じ仮想シャドウマップ（VSM）を使う。
 表示用の構成では SSR を有効にする。API ごとに同じ実行物と素材で一組を収録する。
 [検査用の出力](../../../docs/guides/visual-qa.md)の `sun`、`vsm_level`、`vsm_fallback` は保存したフレームでも確認できる。
@@ -67,7 +67,8 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 区画境界をまたぐ道を描き、再びディスクから読み込んだ詳細面と比較して取り消す。
 116 枚目には DDGI 準備中の外部更新、165 枚目には面数上限を超える掘削を再現し、
 失敗した編集で表示中の原本や保存済みの取り消し・やり直し履歴が変わらないことを調べる。
-`workflow.json` と代表画像を保存し、`--all-frames` を付けると全 165 枚を保存する。
+166〜181 枚目では苔の湿地を塗って保存・再読込し、自動配置へ戻して 2 回取り消し、元の版を確認する。
+`workflow.json` と代表画像を保存し、`--all-frames` を付けると全 181 枚を保存する。
 小物を外した検査では `--bare-ground` を加える。
 ブラシの位置は画面上の座標で決まる。編集後の原本を突き合わせるときは表示解像度も揃える。
 チャットへの送信、クリップボード、個人の制作データには触れない。
@@ -79,6 +80,30 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 `--camera 0`〜`5` は操作ガイドの `1`〜`6` に対応する。`6`〜`9` は轍、路肩、川岸、窪みの地表から 40 cm。
 `--scene terrain-rain-gi-fixed` は反射率を固定し、`--indirect` は DDGI 成分を分離する。
 `--no-ssr` で画面空間反射を外せる。収録は毎フレーム GPU の完了を待つので速度の計測には使わない。
+
+## 草地 5 種の比較
+
+立体の草は通常表示を含めて生成しない。以下は木・置き石・その影や間接光も外した地上 40 cm からの同条件比較。
+種類の指定は撮影地点に手描きと同じストロークを作る。省略時は地形に応じた自動配置になる。
+`$taskRun` は作業中の課題の出力先。以下の撮影コマンドはそれぞれ新しい出力先を使う。
+
+```powershell
+$opts = '--bare-ground','--width','1920','--scene','terrain-rain-gi'
+$surveys = foreach ($style in 'meadow','green','dry','moss','litter') {
+    $path = "$taskRun/cover-$style"
+    cargo sashiko --project $project run --assets $assets -- @opts --shots $path --survey meadow --ground-style $style | Out-Host
+    if ($LASTEXITCODE) { throw $style }
+    $path
+}
+python -B "$project/check_cover.py" @surveys
+cargo sashiko --project $project run --assets $assets -- @opts --shots "$taskRun/strip" --survey strip --ground-style strip --dry --still
+cargo sashiko --project $project run --assets $assets -- @opts --shots "$taskRun/sweep" --survey sweep --ground-style strip --dry --all-frames
+```
+
+[check_cover.py](check_cover.py) は 5 本のカメラ、時計、雨、水量、音声を照合し、代表 4 枚の全ペアで
+材質の取り違えや同じ画像の使い回しを検出する。任意の `--road OLD NEW` は旧版と新版で
+`--survey road` を撮影した場合の対照。林道中央を保つので代表 4 枚の RGB 平均絶対差が各 1 以下であることを求める。
+変化を期待する通常の地表比較は次節の検査を使う。見た目は等倍で確認する。
 
 ## 小物なしの地表比較
 

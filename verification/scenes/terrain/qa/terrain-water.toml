@@ -1,8 +1,8 @@
 game = "terrain-lab"
 route = "terrain-water"
-extent = [640, 360]
+extent = [960, 540]
 frames = 241
 save = [[1,1],[32,33],[36,38],[54,56],[70,71],[119,121],[165,166],[186,189],[211,211],[241,241]]
 around = 0
 save_events = false
-limit_mib = 512
+limit_mib = 896

@@ -12,7 +12,7 @@ pub(super) struct Workflow<'a> {
     changed: Vec<(u32, f64)>,
 }
 
-const END: u32 = 165;
+const END: u32 = 181;
 
 impl<'a> Workflow<'a> {
     pub(super) fn new(root: &'a Path) -> Self {
@@ -182,6 +182,18 @@ impl<'a> Workflow<'a> {
             162 => Some(Action::Sun(1)),
             163 => Some(Action::Reload),
             164 => Some(Action::Publish),
+            166 => Some(Action::Camera(4)),
+            167 => Some(Action::Tool(Brush::Grass)),
+            168 => Some(Action::Style(3)),
+            169 | 170 | 175 | 176 => {
+                pointer(i, world([-7., 0.])?, Some(n == 169 || n == 175));
+                None
+            }
+            171 | 181 => Some(Action::Publish),
+            172 => Some(Action::Reload),
+            174 => Some(Action::Style(5)),
+            178 | 179 => Some(Action::History(false)),
+            180 => Some(Action::Tool(Brush::Raise)),
             _ => None,
         };
         if let Some(a) = click {
@@ -303,6 +315,9 @@ impl<'a> Workflow<'a> {
                     && area.points.first().is_some_and(|p| p[1] < -1.)
                     && area.points.last().is_some_and(|p| p[1] > 1.)
             }
+            170..=173 | 178 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
+            176 | 177 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
+            179..=181 => Some(base) == self.adopted,
             160 => {
                 // Read the stroke back from disk while its actual mesh is live.
                 let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
@@ -340,6 +355,10 @@ impl<'a> Workflow<'a> {
                 | 154
                 | 158
                 | 161
+                | 170
+                | 176
+                | 178
+                | 179
         ) {
             self.changed.push((n, elapsed.as_secs_f64() * 1e3));
         }
@@ -348,7 +367,24 @@ impl<'a> Workflow<'a> {
     pub(super) fn capture(&self, n: u32, all: bool) -> Option<PathBuf> {
         (all || matches!(
             n,
-            9 | 12 | 18 | 29 | 36 | 43 | 53 | 59 | 87 | 103 | 111 | 127 | 132 | 156 | 159 | 161
+            9 | 12
+                | 18
+                | 29
+                | 36
+                | 43
+                | 53
+                | 59
+                | 87
+                | 103
+                | 111
+                | 127
+                | 132
+                | 156
+                | 159
+                | 161
+                | 168
+                | 173
+                | 177
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }

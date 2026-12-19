@@ -126,6 +126,19 @@ fn operations(
         let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
             Operation::Surface(m) => surface(t, m),
+            Operation::GroundCover {
+                base,
+                color,
+                relief,
+                weights,
+                extra,
+                water,
+            } => {
+                declarations.push_str(include_str!("ground.hlsli"));
+                format!(
+                    "ground_cover(c{base},frame,view,uv1,texel{weights},texel{extra},texel{water},map{color},state{color},map{relief},state{relief})"
+                )
+            }
             Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {
                 writeln!(declarations, "static float w{i};").unwrap();
                 writeln!(body, "    w{i}=saturate({});", scalar(*weight)).unwrap();

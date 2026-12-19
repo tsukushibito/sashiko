@@ -1,6 +1,8 @@
 //! Terrain samples and mesh topology shared by collision, placement and drawing.
 //! All coordinates use metres with +Y up. No renderer or physics handles.
 use sashiko_math::Vec3;
+mod cover;
+pub use cover::GroundCover;
 mod detail;
 mod elevation;
 mod grid;

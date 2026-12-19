@@ -180,6 +180,14 @@ impl Default for Sheen {
 pub enum Layer {
     Coat(Coat),
     Sheen(Sheen),
+    /// Five ground communities in a 3x2 atlas. UV0 is the site, UV1 the detail chart.
+    GroundCover {
+        color: String,
+        relief: String,
+        weights: String,
+        extra: String,
+        water: String,
+    },
 }
 
 /// Edges always reference earlier nodes. Shared substrates need only one evaluation.

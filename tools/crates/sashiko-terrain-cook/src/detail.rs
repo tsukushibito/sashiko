@@ -92,7 +92,9 @@ impl TerrainCook {
                 strokes: l
                     .strokes
                     .iter()
-                    .filter(|s| !matches!(s.effect, Paint { .. } | Soil { .. }))
+                    .filter(|s| {
+                        !matches!(s.effect, GroundCover { .. } | Paint { .. } | Soil { .. })
+                    })
                     .map(|s| (Path::new(&s.area), s))
                     .collect(),
             })
@@ -172,7 +174,7 @@ impl TerrainCook {
                         },
                         Raise { metres } => state.blend(Track::default(), (metres / 0.08).min(1.)),
                         Restore | Flatten { .. } | Smooth => Track::default(),
-                        Paint { .. } | Soil { .. } => unreachable!(),
+                        GroundCover { .. } | Paint { .. } | Soil { .. } => unreachable!(),
                     };
                     state = state.blend(
                         Track {

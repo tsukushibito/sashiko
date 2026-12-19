@@ -22,6 +22,11 @@ pub enum TerrainEffect {
     },
     Smooth,
     Restore,
+    /// None restores environmental distribution without changing heights or soil.
+    GroundCover {
+        style: Option<GroundStyle>,
+        strength: f32,
+    },
     Paint {
         material: [u8; 4],
     },
@@ -91,6 +96,7 @@ impl TerrainStroke {
             Raise { metres } | Lower { metres } => *metres > 0. && *metres <= 100_000.,
             Flatten { elevation } => elevation.abs() <= 100_000.,
             Smooth | Restore => true,
+            GroundCover { strength, .. } => (0. ..=1.).contains(strength),
             Paint { material } => material.map(u16::from).iter().sum::<u16>() == 255,
             Soil {
                 depth,
@@ -262,4 +268,25 @@ impl Path {
         hit.weight = u * u * (3. - 2. * u);
         Some(hit)
     }
+}
+
+/// Order matches the published weight lanes and the material atlas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum GroundStyle {
+    Meadow,
+    Green,
+    Dry,
+    Moss,
+    Litter,
+}
+impl GroundStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Meadow,
+        Self::Green,
+        Self::Dry,
+        Self::Moss,
+        Self::Litter,
+    ];
 }

@@ -5,7 +5,8 @@ use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, 
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const PAINTED: usize = BYTES + 5;
 const BYTES: usize = 32;
 pub const CURRENT: &str = "terrain.json";
 pub const MAX_INDEX: usize = 1024 * 1024;
@@ -33,10 +34,13 @@ impl TerrainIndex {
         Digest::of(&serde_json::to_vec(self).expect("serializable terrain index"))
     }
     pub fn check(&self) -> io::Result<()> {
-        let bytes = (self.grid.cells() + 1).pow(2) * BYTES;
-        if self.version != VERSION
+        let count = (self.grid.cells() + 1).pow(2) as u64;
+        if !(1..=VERSION).contains(&self.version)
             || self.pages.len() != self.grid.tile_count()
-            || self.pages.iter().any(|r| r.size != bytes as u64)
+            || self.pages.iter().any(|r| {
+                r.size != count * BYTES as u64
+                    && (self.version == 1 || r.size != count * PAINTED as u64)
+            })
         {
             return Err(invalid(
                 "invalid terrain index version, count or page length",
@@ -48,7 +52,14 @@ impl TerrainIndex {
     #[cfg(feature = "world-encode")]
     pub fn new(grid: TerrainGrid, document: Digest, pages: Vec<BlobRef>) -> io::Result<Self> {
         let index = Self {
-            version: VERSION,
+            version: if pages
+                .iter()
+                .any(|p| p.size == ((grid.cells() + 1).pow(2) * PAINTED) as u64)
+            {
+                VERSION
+            } else {
+                1
+            },
             grid,
             document,
             pages,
@@ -83,14 +94,15 @@ impl TerrainIndex {
             .pages
             .get(i)
             .ok_or_else(|| invalid("missing terrain page"))?;
-        if page.size != ((self.grid.cells() + 1).pow(2) * BYTES) as u64 || self.version != VERSION {
+        let count = (self.grid.cells() + 1).pow(2) as u64;
+        let painted = page.size == count * PAINTED as u64 && self.version == VERSION;
+        if !painted && (page.size != count * BYTES as u64 || !(1..=VERSION).contains(&self.version))
+        {
             return Err(invalid("invalid terrain page"));
         }
         let bytes = store.load(page)?;
         let samples = bytes
-            .as_chunks::<BYTES>()
-            .0
-            .iter()
+            .chunks_exact(if painted { PAINTED } else { BYTES })
             .map(|b| {
                 let f = |at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
                 TerrainSample {
@@ -101,6 +113,11 @@ impl TerrainIndex {
                     material: b[16..20].try_into().unwrap(),
                     river_depth: f(20),
                     flow: [f(24), f(28)],
+                    cover: if painted {
+                        b[BYTES..].try_into().unwrap()
+                    } else {
+                        [0; 5]
+                    },
                 }
             })
             .collect();
@@ -123,7 +140,8 @@ impl TerrainIndex {
 /// Little-endian f32s and UNORM8x4 weights. Never serialize Rust layout.
 #[cfg(feature = "world-encode")]
 pub fn encode(tile: &TerrainTile) -> Vec<u8> {
-    let mut out = Vec::with_capacity(tile.samples().len() * BYTES);
+    let painted = tile.samples().iter().any(|p| p.cover != [0; 5]);
+    let mut out = Vec::with_capacity(tile.samples().len() * if painted { PAINTED } else { BYTES });
     for p in tile.samples() {
         for f in [p.elevation, p.soil_depth, p.hardness, p.permeability] {
             out.extend(f.to_le_bytes());
@@ -131,6 +149,9 @@ pub fn encode(tile: &TerrainTile) -> Vec<u8> {
         out.extend(p.material);
         for f in [p.river_depth, p.flow[0], p.flow[1]] {
             out.extend(f.to_le_bytes());
+        }
+        if painted {
+            out.extend(p.cover);
         }
     }
     out

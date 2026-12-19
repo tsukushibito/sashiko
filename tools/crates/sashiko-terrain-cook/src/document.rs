@@ -169,7 +169,7 @@ impl TerrainOperation {
                         keys.push(A::Elevation(p))
                     }
                     Soil { .. } => keys.push(A::Soil(p)),
-                    Paint { .. } => keys.push(A::Material(p)),
+                    GroundCover { .. } | Paint { .. } => keys.push(A::Material(p)),
                     _ => keys.extend([A::Elevation(p), A::Material(p), A::Soil(p)]),
                 }
                 if keys.len() > limit {

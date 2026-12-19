@@ -86,5 +86,125 @@
   "forest_ground_04_disp_2k.jpg": [
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_disp_2k.jpg",
     "2ab943aedc87e4f258db43365c65d9cb834923c85817bc8fc8262397014a35a5"
+  ],
+  "forrest_ground_01_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forrest_ground_01/forrest_ground_01_diff_4k.jpg",
+    "2371d84b080ed5c91c16feeaf32808693fd4e12b962ef0a55a1e2ff452bdc13d"
+  ],
+  "leafy_grass_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leafy_grass/leafy_grass_diff_4k.jpg",
+    "0e57a28949211e2f4a728b094598a4470cce25bc07e138b9bae295f97c5d67f1"
+  ],
+  "forest_leaves_03_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_03/forest_leaves_03_diff_4k.jpg",
+    "b98f739041c0cb464bce5707b9e5b2818e5f3e9e881e2d4100d0c84e14e98e81"
+  ],
+  "dry_ground_01_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dry_ground_01/dry_ground_01_diff_4k.jpg",
+    "39280262b72cb6d77d1856842a3beefe981dfad544415645ee336c5b84cb2dee"
+  ],
+  "roots_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roots/roots_diff_4k.jpg",
+    "f17e4ab7628ba92270c564f9c88ecb1c5b2f180f988662bee490a82221e3614b"
+  ],
+  "forrest_ground_01_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forrest_ground_01/forrest_ground_01_nor_gl_4k.jpg",
+    "baa0bfcfbd6bf7755b776494d9ae98652603fe9850eac037b5306d9b6b14069b"
+  ],
+  "leafy_grass_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leafy_grass/leafy_grass_nor_gl_4k.jpg",
+    "c496fed0def70f9ad1238d93851709f36ca644b705a94eb3b7b50ad6805298fc"
+  ],
+  "forest_leaves_02_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_02/forest_leaves_02_nor_gl_4k.jpg",
+    "0666140761d688ae6b246103676ee0d131588ee29326edec4803c50c61fa9d9b"
+  ],
+  "forest_leaves_03_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_03/forest_leaves_03_nor_gl_4k.jpg",
+    "a30d6b1e607d4b67c388789393c300a6bd4978fe4fc66198370a4a571639d71e"
+  ],
+  "dry_ground_01_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dry_ground_01/dry_ground_01_nor_gl_4k.jpg",
+    "83e078a3d36993bb1bbcfce268c59afbc67fcbb656ffac1c36f5cbc2cbc8fc76"
+  ],
+  "roots_nor_gl_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roots/roots_nor_gl_4k.jpg",
+    "025d87eddb6e51722edfe5ab588f398f2fcd1b99b0d3fef77744bfe18dc5d844"
+  ],
+  "forrest_ground_01_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forrest_ground_01/forrest_ground_01_rough_4k.jpg",
+    "5f5911f94e9ba500243672cd0272b01101032e4cfabece14baa78947e96cd220"
+  ],
+  "leafy_grass_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leafy_grass/leafy_grass_rough_4k.jpg",
+    "1b6345d2518392965f80d18c5bbe3d5db0e32c6693321f6e17f1d007b1093351"
+  ],
+  "forest_leaves_02_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_02/forest_leaves_02_rough_4k.jpg",
+    "53ee3c8a54c68423d95b88786ae02a5478f39a7e8b30a2bfb3851bd4e7f7a8e1"
+  ],
+  "forest_leaves_03_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_03/forest_leaves_03_rough_4k.jpg",
+    "79e6f485cea7e6c419be8754704a5a7e3b2ee1c7b831397f8a297edc69e32d91"
+  ],
+  "dry_ground_01_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dry_ground_01/dry_ground_01_rough_4k.jpg",
+    "917e4ae163715ffcb7b4dd75a6830a629990e95f44edd3b97bcecacb78d289fe"
+  ],
+  "roots_rough_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roots/roots_rough_4k.jpg",
+    "027f6092e0b901f1bb88d90ea7768f0ab60bbe13b165a5f0c07bd39f88f17fef"
+  ],
+  "forrest_ground_01_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forrest_ground_01/forrest_ground_01_ao_4k.jpg",
+    "0dc45c3acb2c0eadc3d832a104e49400579ba6e2a27246580d2665ea5bd988df"
+  ],
+  "leafy_grass_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leafy_grass/leafy_grass_ao_4k.jpg",
+    "22fdaeef182c9f33f4c888015c503944d968a2f6ad476014d5905f0099ef7c3a"
+  ],
+  "forest_leaves_02_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_02/forest_leaves_02_ao_4k.jpg",
+    "382a0f6bb376dcb3ff35a8bdef79159e996089a0de16bdb23a2da700f76c2236"
+  ],
+  "forest_leaves_03_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_03/forest_leaves_03_ao_4k.jpg",
+    "d2ba3b68ff3f0d17126ae913dcfb0bbf86051d02db4615b928ec3530c81a0bd2"
+  ],
+  "dry_ground_01_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dry_ground_01/dry_ground_01_ao_4k.jpg",
+    "f6c2ed47460d5bb676233224bae539a995c57be8c5ffda825cc39c08c956cd64"
+  ],
+  "roots_ao_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roots/roots_ao_4k.jpg",
+    "915549b9c1ad2030daa7de780d3cf1c5f7a6a4610e8794458a6c2a269a9d7389"
+  ],
+  "forrest_ground_01_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forrest_ground_01/forrest_ground_01_disp_4k.jpg",
+    "044b02b2382460c2a74b63686bc3e792d17950485968058956dea17c76c3bf0f"
+  ],
+  "leafy_grass_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/leafy_grass/leafy_grass_disp_4k.jpg",
+    "ce5c86218566b67508e958a72a8784712081875b42b3aed9d41fc625c89e61df"
+  ],
+  "forest_leaves_02_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_02/forest_leaves_02_disp_4k.jpg",
+    "6bcb981052f84aa4609cb0224cc1b7ebe337a8c21ea2a04c9950a5db5ae4a14c"
+  ],
+  "forest_leaves_03_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_03/forest_leaves_03_disp_4k.jpg",
+    "0dbcec9a6ae39942339946f7565e33a8ff7f6604bde57e0d8e082505a9ebe327"
+  ],
+  "dry_ground_01_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/dry_ground_01/dry_ground_01_disp_4k.jpg",
+    "e72daeb81c13c9fc6706deb1f80a0805961b062b5c779c78512de889f42ca291"
+  ],
+  "roots_disp_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/roots/roots_disp_4k.jpg",
+    "07a96285e8f37a8b9be5ec106104eb4df9c45c43d2c07b996d7119b743e9f1d4"
+  ],
+  "forest_leaves_02_diff_4k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/4k/forest_leaves_02/forest_leaves_02_diffuse_4k.jpg",
+    "e713aa7e0d7cf16705dd3ad5c32d72e5495b45957b5264a3f3b448111e9e9178"
   ]
 }

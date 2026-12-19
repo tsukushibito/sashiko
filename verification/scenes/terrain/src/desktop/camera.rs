@@ -13,6 +13,9 @@ pub(super) const FOCAL: f32 = 1.84;
 /// change the surface. The editor's close view instead follows the ground.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub(super) enum Survey {
+    Meadow,
+    Strip,
+    Sweep,
     Approach,
     Road,
     Shoulder,
@@ -45,6 +48,12 @@ impl Survey {
     }
     pub fn lens(self, n: u32) -> Lens {
         match self {
+            Self::Meadow => Lens::look([-7.62, 0.733, 0.17], [-8.07, 0.33, 0.]),
+            Self::Strip => Lens::look([-17., 8.8, 0.], [-7.4, 0.33, 0.]),
+            Self::Sweep => {
+                let z = -6. + 12. * (n - 1) as f32 / 240.;
+                Lens::look([-7.22, 1.15 - z * 0.018, z], [-8.26, 0.33 - z * 0.018, z])
+            }
             Self::Approach => {
                 let t = (n - 1) as f32 / 240.;
                 let u = t * t * (3. - 2. * t);
@@ -94,8 +103,25 @@ impl Lens {
             pitch: d.y().asin(),
         }
     }
+    pub fn close_to(&mut self, ground: &Ground) {
+        let p = self.eye;
+        self.eye = Vec3::new(
+            p.x(),
+            ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
+            p.z(),
+        );
+    }
     pub fn preset(index: usize) -> Self {
         match index {
+            10 => Survey::Meadow.lens(1),
+            11 => Survey::Strip.lens(1),
+            12..=16 => {
+                let z = (index as f32 - 14.) * 3.;
+                Self::look(
+                    [-7.62, 0.733 - z * 0.018, z + 0.17],
+                    [-8.07, 0.33 - z * 0.018, z],
+                )
+            }
             6 => Survey::Road.lens(1),
             7 => Survey::Shoulder.lens(1),
             8 => Survey::Bank.lens(1),

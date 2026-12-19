@@ -214,3 +214,31 @@ fn protected_road_and_downhill_river_share_control_points() {
     assert_eq!(r.surface().height([0.; 2]), Some(2.5));
     check_full(&r);
 }
+
+#[test]
+fn ground_strokes_cross_seams_without_changing_geometry_or_drainage() {
+    let mut c = TerrainCook::new(document()).unwrap();
+    let stroke = |id, style, strength| {
+        draw(
+            1,
+            id,
+            [0., 0.],
+            2.,
+            TerrainEffect::GroundCover { style, strength },
+        )
+    };
+    for (i, k) in GroundStyle::ALL.into_iter().enumerate() {
+        let change = c.apply(&[stroke(1 + i as u64, Some(k), 1.)]).unwrap();
+        assert_eq!(change.changes.samples.len(), 4);
+        assert!(change.changes.collision.is_empty() && change.changes.drainage.is_empty());
+        c = change.cooked;
+        check_full(&c);
+        assert_eq!(c.surface().query([0., 0.]).unwrap().cover[i], 1.);
+    }
+    let partial = c.apply(&[stroke(6, None, 0.5)]).unwrap().cooked;
+    assert!((partial.surface().query([0., 0.]).unwrap().cover[4] - 0.5).abs() < 0.003);
+    let clear = partial.apply(&[stroke(7, None, 1.)]).unwrap().cooked;
+    assert_eq!(clear.surface().query([0., 0.]).unwrap().cover, [0.; 5]);
+    assert!(clear.apply(&[stroke(8, None, 1.1)]).is_err());
+    check_full(&clear);
+}

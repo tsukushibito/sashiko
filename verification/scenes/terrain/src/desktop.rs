@@ -97,6 +97,9 @@ pub(super) struct Options {
     /// Inspect the terrain, river and pools without props or their GI proxies.
     #[arg(long, conflicts_with = "terrain_only")]
     bare_ground: bool,
+    /// Seed a new comparison workspace or survey. Never overwrites an existing case.
+    #[arg(long, value_parser=["meadow","green","dry","moss","litter","strip"],requires="bare_ground",conflicts_with_all=["studio_check","visual_qa"])]
+    ground_style: Option<String>,
     /// Repeatable ground comparison with light-based exposure and a fixed camera path.
     #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera")]
     survey: Option<camera::Survey>,
@@ -168,6 +171,9 @@ pub(super) fn run(args: Args) -> Result<()> {
     } else {
         RuntimeConfig::D3D12(Default::default())
     };
+    if options.ground_style.is_some() && options.shots.is_none() && args.workspace.is_none() {
+        return Err("select a separate --workspace for the comparison strip".into());
+    }
     if let Some(root) = &options.visual_qa {
         return capture::qa(root, assets, backend, options);
     }
@@ -235,7 +241,7 @@ struct Stage {
     base: TerrainCook,
     meshes: Meshes,
     materials: Materials,
-    handles: [MaterialHandle; 6],
+    handles: [MaterialHandle; 5],
     objects: Vec<RenderObject>,
     maps: Maps,
     bounds: Bounds,
@@ -269,7 +275,7 @@ fn open(
     let interactive = source.is_some();
     let base = match source {
         Some(cook) => cook,
-        None => TerrainCook::new(lab::ravine())?,
+        None => TerrainCook::new(options.document())?,
     };
     let cook = if scene == Scene::Erosion && !interactive {
         let mut raw = base.document().clone();
@@ -284,11 +290,14 @@ fn open(
     let light = Light::for_scene(scene);
     let ground = Ground::new(&cook)?;
     let feet = ground.feet([-4.5, 0.])?;
-    let lens = match options.camera {
+    let mut lens = match options.camera {
         Some(i) => Lens::preset(i),
         None if options.night => camera::Survey::Grazing.lens(1),
         None => Lens::scripted(scene, 1, feet),
     };
+    if matches!(options.camera, Some(10 | 12..=16)) {
+        lens.close_to(&ground);
+    }
     let geo = Geometry::build(&ground, models.as_ref(), None, light != Light::Ibl)?;
     let mut meshes = Meshes::new(MeshCapacity {
         // One live generation and one incoming change at an idle boundary.
@@ -306,7 +315,7 @@ fn open(
         handles
             .push(materials.reserve_pbr(graphs.get(name).ok_or("missing lab material")?.clone())?);
     }
-    let handles: [MaterialHandle; 6] = handles.try_into().map_err(|_| "wrong material count")?;
+    let handles: [MaterialHandle; 5] = handles.try_into().map_err(|_| "wrong material count")?;
     let mut objects = Vec::new();
     // Stable motion and QA IDs, even when prop pages are absent.
     let mut indices = [usize::MAX; geometry::OBJECTS];
@@ -317,7 +326,7 @@ fn open(
                 instance: p.slot as u64,
                 generation: 0,
             });
-        object.casts_shadow = p.kind != geometry::GRASS;
+        object.casts_shadow = true;
         if quality {
             object.transform = Transform::IDENTITY.with_capture_token(p.slot as u32 + 1)?;
         }
@@ -477,7 +486,7 @@ fn open(
     let maps = Maps::load(
         &mut renderer,
         assets,
-        &ground.detail,
+        &ground,
         &mut materials,
         &handles,
         interactive,
@@ -638,7 +647,7 @@ impl Stage {
         if !renderer.wait_idle(WAIT)? {
             return Err("waiting for terrain edit boundary".into());
         }
-        let surface = self.maps.prepare(renderer, &ground.detail, &changes)?;
+        let surface = self.maps.prepare(renderer, &ground, &changes)?;
         let water_mesh = geometry::water(&ground, self.bounds)?
             .map(|data| self.meshes.create(data))
             .transpose()?;
@@ -768,7 +777,9 @@ impl Stage {
                 .map(Lens::preset)
                 .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet)),
         };
-        if self.survey.is_none() && matches!(self.choice, Some(6..=9)) {
+        if matches!(self.survey, Some(camera::Survey::Meadow))
+            || self.survey.is_none() && matches!(self.choice, Some(6..=10 | 12..=16))
+        {
             let eye = self.lens.eye;
             let y = self.ground.detail.height([eye.x(), eye.z()]).unwrap();
             self.lens.eye = Vec3::new(eye.x(), y + 0.4, eye.z());
@@ -924,7 +935,7 @@ impl Stage {
         let view = graph.image_view(tex, 0, 0)?;
         frame.draw_scene_vfx(scene, 1., self.weather.drops.layer(), view)?;
         if let Some(panel) = &mut self.panel {
-            panel.draw(frame)?;
+            panel.draw(frame, self.maps.swatches())?;
         }
         Ok(())
     }
@@ -941,4 +952,41 @@ impl Stage {
 mod validation {
     use sashiko_renderer::core as sashiko_renderer_core;
     include!("../../../../crates/sashiko-renderer/examples/support/validation.rs");
+}
+
+impl Options {
+    fn document(&self) -> sashiko_world_cook::terrain::TerrainDocument {
+        use sashiko_world_cook::terrain::{BrushPath, GroundStyle, TerrainEffect, TerrainStroke};
+        let mut doc = lab::ravine();
+        if let Some(choice) = self.ground_style.as_deref() {
+            let index = ["meadow", "green", "dry", "moss", "litter"]
+                .iter()
+                .position(|&n| n == choice);
+            let layer = &mut doc.layers[2];
+            for (i, style) in GroundStyle::ALL.into_iter().enumerate() {
+                if index.is_some_and(|k| k != i) {
+                    continue;
+                }
+                let z = if index.is_some() {
+                    0.
+                } else {
+                    (i as f32 - 2.) * 3.
+                };
+                layer.strokes.push(TerrainStroke {
+                    id: 1 + i as u64,
+                    area: BrushPath {
+                        points: vec![[-10., z], [-6., z]],
+                        radius: if index.is_some() { 3. } else { 1.7 },
+                        core: 0.72,
+                        spline: false,
+                    },
+                    effect: TerrainEffect::GroundCover {
+                        style: Some(style),
+                        strength: 1.,
+                    },
+                });
+            }
+        }
+        doc
+    }
 }

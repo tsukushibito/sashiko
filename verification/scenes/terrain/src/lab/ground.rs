@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub const FACE_BUDGET: usize = 1_600_000;
 
 pub struct Ground {
+    #[cfg(all(windows, feature = "native"))]
+    pub habitat: Habitat,
     pub detail: TerrainDetail,
     pub pools: Arc<PoolNetwork>,
     parts: Vec<PreparedStaticMesh>,
@@ -53,6 +55,8 @@ impl Ground {
         let motor = CapsuleMotor::new(0.26, 1.74, 0.28, 0.91, 0.23)?;
         let pools = Arc::new(detail.drainage(cook.hydrology().ok_or("missing drainage")?.clone())?);
         Ok(Self {
+            #[cfg(all(windows, feature = "native"))]
+            habitat: Habitat::new(&detail, cook),
             detail,
             pools,
             parts,
@@ -141,4 +145,60 @@ impl Ground {
         }
         Some(b)
     }
+}
+
+#[cfg(all(windows, feature = "native"))]
+pub struct Habitat {
+    pub bank: Vec<f32>,
+    pub sites: Vec<sashiko::terrain::GroundCover>,
+    pub phase: Vec<f32>,
+}
+#[cfg(all(windows, feature = "native"))]
+impl Habitat {
+    pub fn new(detail: &TerrainDetail, cook: &TerrainCook) -> Self {
+        let surface = detail.base();
+        let drainage = cook.hydrology().expect("lab requires drainage");
+        let grid = surface.grid();
+        let [w, _] = grid.dimensions();
+        let bank = banks(detail);
+        let sites = bank
+            .iter()
+            .enumerate()
+            .map(|(i, &b)| sashiko::terrain::GroundCover::at(surface, drainage, [i % w, i / w], b))
+            .collect();
+        let phase = (0..bank.len())
+            .map(|i| {
+                let [x, z] = grid.world([i % w, i / w]);
+                (x * 0.85 + z * 1.25).sin() * 0.57 + (z * 0.31 - x * 1.28).cos() * 0.43
+            })
+            .collect();
+        Self { bank, sites, phase }
+    }
+}
+#[cfg(all(windows, feature = "native"))]
+// Influence falls away with both distance and height above the channel.
+// Bake across tile boundaries so moving a river clears its old banks.
+fn banks(surface: &TerrainDetail) -> Vec<f32> {
+    let bed = surface.base();
+    let g = bed.grid();
+    let [w, h] = g.dimensions();
+    let mut bank = vec![0f32; w * h];
+    for j in 0..h {
+        for i in 0..w {
+            let q = bed.vertex([i, j]);
+            if q.river_depth <= 0. {
+                continue;
+            }
+            let level = q.elevation + q.river_depth;
+            for z in j.saturating_sub(5)..=(j + 5).min(h - 1) {
+                for x in i.saturating_sub(5)..=(i + 5).min(w - 1) {
+                    let d = (x.abs_diff(i) as f32).hypot(z.abs_diff(j) as f32) * g.spacing();
+                    let y = (bed.vertex([x, z]).elevation - level).max(0.);
+                    let factor = (1. - d / 2.6).max(0.) * (1. - y / 1.2).max(0.);
+                    bank[z * w + x] = bank[z * w + x].max(factor);
+                }
+            }
+        }
+    }
+    bank
 }

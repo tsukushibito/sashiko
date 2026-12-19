@@ -27,9 +27,10 @@
         {"op":"blend","a":9,"b":11,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"b","factor":{"fixed":1}}},
         {"op":"blend","a":12,"b":10,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":1}}},
         {"op":"blend","a":8,"b":13,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}},
-        {"op":"blend","a":14,"b":4,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}}
+        {"op":"blend","a":14,"b":4,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}},
+        {"op":"layer","base":15,"layer":{"kind":"ground_cover","color":"sward","relief":"sward_relief","weights":"habitat","extra":"habitat_extra","water":"water"}}
       ],
-      "output": 15
+      "output": 16
     },
     "boulder": {
       "version": 1,
@@ -47,16 +48,6 @@
       "nodes": [
         {"op":"surface","material":{"base_color":{"texture":{"image":"leaves"},"factor":[0.33,0.55,0.31]},"roughness":0.89}},
         {"op":"surface","material":{"base_color":{"texture":{"image":"leaves"},"factor":[0.235,0.43,0.239]},"roughness":0.67}},
-        {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
-      ],
-      "output": 2
-    },
-    "grass": {
-      "version": 1,
-      "coverage": {"double_sided":true},
-      "nodes": [
-        {"op":"surface","material":{"base_color":[0.092,0.16,0.038],"roughness":0.88}},
-        {"op":"surface","material":{"base_color":[0.056,0.12,0.026],"roughness":0.68}},
         {"op":"blend","a":0,"b":1,"weight":{"parameter":"film","scope":"instance","default":0}}
       ],
       "output": 2

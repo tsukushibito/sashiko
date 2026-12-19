@@ -77,7 +77,18 @@ impl Editor {
                 self.power,
             );
             self.path.clear();
-            self.apply(s, renderer, op?)?;
+            let mut op = op?;
+            if self.brush == Brush::Grass
+                && let TerrainOperation::Draw { stroke, .. } = &mut op
+            {
+                use sashiko_world_cook::terrain::{GroundStyle, TerrainEffect};
+                stroke.effect = TerrainEffect::GroundCover {
+                    style: GroundStyle::ALL.get(self.style).copied(),
+                    strength: self.strength,
+                };
+                stroke.area.core = 1. - self.feather;
+            }
+            self.apply(s, renderer, op)?;
             self.message = format!("{}を適用  ・  元に戻す  Ctrl + Z", self.brush.name());
         }
         Ok(())
@@ -177,6 +188,13 @@ impl Editor {
                 Light::Fixed => Light::Ibl,
             }),
             KeyC => Action::Review(!self.review_tab),
+            KeyM => Action::Camera(10),
+            KeyJ => Action::Camera(11),
+            F1 => Action::Camera(12),
+            F2 => Action::Camera(13),
+            F3 => Action::Camera(14),
+            F4 => Action::Camera(15),
+            F5 => Action::Camera(16),
             Digit1 => Action::Camera(0),
             Digit7 => Action::Camera(6),
             Digit8 => Action::Camera(7),
@@ -356,6 +374,9 @@ impl Editor {
             }
             Camera(n) => {
                 s.lens = Lens::preset(n);
+                if matches!(n, 10 | 12..=16) {
+                    s.lens.close_to(&s.ground);
+                }
                 if self.mode.grounded() {
                     self.mode = super::Mode::Fly;
                 }
@@ -365,6 +386,9 @@ impl Editor {
                 self.brush = b;
                 self.mode = super::Mode::Edit;
             }
+            Style(i) => self.style = i,
+            Strength(d) => self.strength = (self.strength + d as f32 * 0.1).clamp(0.1, 1.),
+            Feather(d) => self.feather = (self.feather + d as f32 * 0.1).clamp(0., 1.),
             Radius(d) => self.radius = (self.radius * 1.25f32.powi(i32::from(d))).clamp(0.5, 36.),
             Power(d) => self.power = (self.power + f32::from(d) * 0.1).clamp(0.1, 5.),
             Add | Enable | Lock | Layer(_) | Seed | Erode => self.layer_action(s, renderer, a)?,

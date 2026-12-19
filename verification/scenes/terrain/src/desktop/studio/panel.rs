@@ -284,7 +284,17 @@ impl Panel {
     }
     fn tools(&mut self, e: &Editor) -> Result<()> {
         let doc = e.review.cook().document();
-        self.label(rect(36., 106., 220., 32.), "地形ブラシ", 18., LIGHT, false)?;
+        let grass = e.brush == Brush::Grass && !e.review_tab;
+        if grass {
+            self.button(
+                rect(36., 103., 222., 32.),
+                "‹  地形ブラシ",
+                Action::Tool(Brush::Raise),
+                false,
+            )?;
+        } else {
+            self.label(rect(36., 106., 220., 32.), "地形ブラシ", 18., LIGHT, false)?;
+        }
         if e.review_tab {
             self.tag(36., 153., "依頼の範囲")?;
             self.wrap(
@@ -306,6 +316,64 @@ impl Panel {
                 Action::Review(false),
                 false,
             )?;
+        } else if grass {
+            for (k, name) in [
+                "自然草地",
+                "緑の草原",
+                "乾燥草地",
+                "苔の湿地",
+                "林床",
+                "自動に戻す",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let y = 143. + k as f32 * 36.;
+                self.button(
+                    rect(36., y, 222., 32.),
+                    name,
+                    Action::Style(k),
+                    e.style == k,
+                )?;
+                if k < 5 {
+                    self.paint(
+                        rect(42., y + 3., 43., 26.),
+                        Paint::Image(ImageId::Asset(k as u64 + 1)),
+                    );
+                    self.label(
+                        rect(200., y, 53., 32.),
+                        &format!("{}%", e.mixture[k]),
+                        13.,
+                        if e.style == k { DARK } else { MUTED },
+                        true,
+                    )?;
+                }
+            }
+            for (j, (name, v, minus, plus)) in [
+                (
+                    "強度",
+                    e.strength,
+                    Action::Strength(-1),
+                    Action::Strength(1),
+                ),
+                ("ぼかし", e.feather, Action::Feather(-1), Action::Feather(1)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = 36. + j as f32 * 114.;
+                self.label(
+                    rect(x, 399., 108., 24.),
+                    &format!("{name} {:.0}%", 100. * v),
+                    13.,
+                    MUTED,
+                    true,
+                )?;
+                self.group(
+                    rect(x, 424., 108., 29.),
+                    [("−", minus, false), ("＋", plus, false)],
+                )?;
+            }
         } else {
             for (j, pair) in Brush::ALL.as_chunks::<2>().0.iter().enumerate() {
                 self.group(
@@ -660,11 +728,22 @@ impl Panel {
         }
         Ok(())
     }
-    pub(in super::super) fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
+    pub(in super::super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        swatches: &ManagedImage,
+    ) -> Result<()> {
         let (atlas, image) = self.glyphs.as_ref().ok_or("missing terrain glyphs")?;
         frame.compose_surface(|g, target, extent, scene, program| {
             let resource = g.import_image("terrain glyphs", image.snapshot())?;
             let page = g.image_view(resource, 0, 0)?;
+            let preview =
+                if self.visible && self.hit.iter().any(|(_, a)| matches!(a, Action::Style(_))) {
+                    let image = g.import_image("ground swatches", swatches.snapshot())?;
+                    Some(g.image_view(image, 4, 0)?)
+                } else {
+                    None
+                };
             let surface = Surface {
                 target,
                 extent,
@@ -674,6 +753,18 @@ impl Panel {
             };
             self.surface.record(g, surface, &self.list, |id| match id {
                 ImageId::Glyph(key) => atlas.resolve(page, key),
+                ImageId::Asset(id @ 1..=5) => {
+                    let k = (id - 1) as usize;
+                    Some(ResolvedImage {
+                        view: preview?,
+                        uv: rect(
+                            ((k % 3) as f32 + 0.18) / 3.,
+                            ((k / 3) as f32 + 0.3) / 2.,
+                            0.64 / 3.,
+                            0.40 / 2.,
+                        ),
+                    })
+                }
                 ImageId::Asset(_) => Some(ResolvedImage {
                     view: scene?,
                     uv: Rect::UNIT,
