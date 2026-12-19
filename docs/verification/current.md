@@ -2,7 +2,7 @@
 
 ## 確認済みの範囲と制限
 
-- **[Terrain Lab](world.md#terrain-lab)**　独立した 256 m 四方の渓谷で生成・侵食・直接編集・歩行・降雨と通常照明／DDGI の 8 経路を確認しました。D3D12・Vulkan 各 1,048 枚で欠落・FAIL・REVIEW は 0 件です。[制作画面と CLI](../guides/terrain-lab.md)で提案の一部を採用し、保存・再読込できます。「残響の谷」の移行と景観変更は別作業です。
+- **[Terrain Lab](world.md#terrain-lab)**　独立した 256 m 四方の渓谷で生成・侵食・直接編集・歩行・降雨と通常照明／DDGI の 8 経路を確認しました。D3D12・Vulkan 各 1,048 枚で欠落・FAIL・REVIEW は 0 件です。RTX 3060、1080p の降雨から乾燥までの計測で、濡れを反映した DDGI は平均 144.34 fps（D3D12）、134.87 fps（Vulkan）でした。一部の条件で地形描画と水系更新が個別の時間目標を超えました。[制作画面と CLI](../guides/terrain-lab.md)で提案の一部を採用し、保存・再読込できます。「残響の谷」の移行と景観変更は別作業です。
 
 - **地形の移行**　[谷の基準](world.md#terrain-baseline)で共有頂点の当たり判定を修正し、変更前後で 5 地点の標高、通しプレイの記録、固定フレームの画像が一致しました。[区画の差分生成と配布](world.md#terrain-layers)、[地質と侵食](world.md#terrain-generation)、[雨水の収支](world.md#terrain-water)を CPU で照合しました。単独 CPU 試験では水系更新の p95 が 4 回中 3 回で 1 ms を超えました。
 
