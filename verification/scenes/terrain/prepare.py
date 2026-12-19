@@ -144,9 +144,9 @@ def main():
 
     ground_pair(out, scan("rocky_trail_02"), scan("forest_ground_04"), 2048)
     texture(cache, out, "trail", "gravelly_sand")
-    for key, name in [("stone", "cliff_side"), ("wood", "forrest_ground_03")]:
-        texture(cache, out, key, name)
-        texture(cache, out, key + "_n", name + "-normal")
+    texture(cache, out, "stone", "cliff_side")
+    texture(cache, out, "stone_n", "cliff_side-normal")
+    texture(cache, out, "wood_n", "forrest_ground_03-normal")
     texture(cache, out, "rock", "namaqualand_boulder_02_diff_1k")
     texture(cache, out, "leaves", "wild_rooibos_bush_diff_1k", "wild_rooibos_bush-alpha.jpg")
     model(cache, out, "namaqualand_boulder_02", 0, "rock", [48, 15, 7])

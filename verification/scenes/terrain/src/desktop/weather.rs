@@ -19,6 +19,22 @@ pub(super) struct Storm {
     previous: u64,
 }
 
+// A 30 s weather step can saturate many 2 m cells simultaneously. Ease
+// the visible wetting of the pores over several steps. Keep the exposed
+// water level independent of the colour and roughness response.
+fn film_coverage(old: u8, film: f32, initial: bool, advance: bool) -> u8 {
+    let target = (film * 255. + 0.5) as u8;
+    if initial {
+        target
+    } else if !advance {
+        old
+    } else if target > old {
+        old + (target - old).div_ceil(4)
+    } else {
+        target.max(old.saturating_sub(12))
+    }
+}
+
 fn flow_atlas() -> Vec<[u8; 4]> {
     // Periodic shallow current and smaller capillary waves. Advect the map
     // at the authored centreline speed without allocating per frame.
@@ -56,7 +72,7 @@ impl Storm {
             size: Vec2::new(16., 16.),
         };
         let receiver = |response| SurfaceWater::new(Receiver::open(response));
-        let mut drops = Rain::new(patch, 6.7, 426781)?;
+        let mut drops = Rain::with_particle_scale(patch, 6.7, 426781, 0.18)?;
         drops.layer().set_ribbon_near_fade(Some([0.4, 1.2]))?;
         Ok(Self {
             water: lab::water(cook)?,
@@ -83,7 +99,7 @@ impl Storm {
     }
     pub fn tick(
         &mut self,
-        ground: &TerrainSnapshot,
+        ground: &Ground,
         s: &Snapshot,
         sky: &SkyFrame,
         camera: (Lens, bool),
@@ -93,6 +109,7 @@ impl Storm {
         let (lens, moving) = camera;
         let eye = lens.eye;
         let elapsed = s.time.weather.saturating_sub(self.previous);
+        let initial = self.previous == 0;
         self.previous = s.time.weather;
         let sampled = s.sample(eye);
         for (r, i) in self.receivers.iter_mut().zip([ROCK, SHRUB, GRASS]) {
@@ -116,36 +133,16 @@ impl Storm {
             self.drops
                 .follow(Vec2::new(ahead.x(), ahead.z()), eye.y() + 4.5)?;
             let radiance = (sky.sky_lux + sky.direct_lux * 0.13) / std::f32::consts::PI;
+            let levels = ground.levels(&self.water);
             self.drops.tick(
                 s,
                 radiance,
-                |a, b| {
-                    let at = |p: Vec3| -> Option<f32> {
-                        let xz = [p.x(), p.z()];
-                        let q = ground.query(xz)?;
-                        let mut height = q.elevation + q.river_depth;
-                        let map = self.water.map();
-                        if let Some(j) = map.index(xz) {
-                            let depth = self.water.levels()[j].pool_mm;
-                            if depth > 0.6 {
-                                height = height.max(map.cells()[j].elevation + depth * 0.001);
-                            }
-                        }
-                        Some(p.y() - height)
-                    };
-                    let d = at(b)?;
-                    if d > 0. {
-                        return None;
-                    }
-                    let before = at(a)?;
-                    if before < 0. {
-                        return None;
-                    }
-                    Some(a + (b - a) * (before / (before - d).max(0.0001)))
-                },
+                |a, b| ground.impact(a, b, levels),
                 |p| {
-                    let hit = Vec2::new(p.x(), p.z());
-                    if self.water.wetness(hit).is_some_and(|q| q.pool_mm > 0.15) {
+                    if ground
+                        .contact([p.x(), p.z()], levels)
+                        .is_some_and(|(_, pool)| pool)
+                    {
                         self.rings.impact(Vec2::new(
                             p.x().rem_euclid(16.) - 8.,
                             p.z().rem_euclid(16.) - 8.,
@@ -170,19 +167,9 @@ impl Storm {
                 // mirror-like coverage for deeper pools. The two foreground
                 // sheets already resolve the actual shoreline.
                 let edge = ((w.pool_mm - 0.4) / 48.).clamp(0., 1.);
-                // A residual sheen outlasts a rapidly draining pool. Keep
-                // physical water volume and the two lighting paths in sync.
-                let film = (w.film * 255. + 0.5) as u8;
-                let residual = if self.previous == 0 {
-                    0
-                } else if elapsed == 0 {
-                    p[0]
-                } else {
-                    p[0].saturating_sub(12)
-                };
                 // R is the film shared by soil and DDGI. Exposed gravel
-                // crowns (B) wet later. A modulates rock and woodland gloss.
-                let film = film.max(residual);
+                // crowns (B) wet later.
+                let film = film_coverage(p[0], w.film, initial, elapsed != 0);
                 *p = [
                     film,
                     (edge * edge * (3. - 2. * edge) * 255. + 0.5) as u8,
@@ -222,5 +209,31 @@ impl Storm {
             materials.frame_pixels_mut(handle, "water")?,
             &factors[..types.len()],
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_wetness_eases_to_saturation_and_freezes_with_the_clock() {
+        assert_eq!(film_coverage(255, 0., true, false), 0);
+        assert_eq!(film_coverage(0, 1., true, false), 255);
+        let mut film = 0;
+        for _ in 0..24 {
+            let next = film_coverage(film, 1., false, true);
+            assert!((film..=film.saturating_add(64)).contains(&next));
+            assert_eq!(film_coverage(next, 1., false, false), next);
+            film = next;
+        }
+        assert_eq!(film, 255);
+        for _ in 0..24 {
+            let next = film_coverage(film, 0., false, true);
+            assert!((film.saturating_sub(12)..=film).contains(&next));
+            assert_eq!(film_coverage(next, 0., false, false), next);
+            film = next;
+        }
+        assert_eq!(film, 0);
     }
 }

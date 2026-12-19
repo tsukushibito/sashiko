@@ -135,7 +135,7 @@ fn region(x: f32, z: f32) -> usize {
     usize::from(x.abs() > 10. || z.abs() > 13.)
 }
 impl Cover {
-    pub(super) fn scatter(surface: &TerrainSnapshot) -> Self {
+    pub(super) fn scatter(surface: &Ground) -> Self {
         let mut cover = Self::default();
         for i in 1..=1320_u32 {
             // Stable per-instance streams prevent a change on one bank from
@@ -302,7 +302,7 @@ impl Cover {
         cover
     }
 
-    pub(in crate::desktop) fn rays(&self, surface: &TerrainSnapshot) -> Rays {
+    pub(in crate::desktop) fn rays(&self, surface: &Ground) -> Rays {
         let mut g = Rays::default();
         g.terrain(surface);
         let first = g.len();
@@ -380,7 +380,7 @@ impl Cover {
         for &Instance { lod, p, size, yaw } in items {
             models[lod].place(&mut page, p, size, yaw)?;
         }
-        page.finish()
+        page.caster()
     }
     pub(super) fn raster(
         &self,
@@ -428,12 +428,12 @@ impl Cover {
             out.push(Page {
                 slot: OBJECTS - 2,
                 kind: BARK,
-                mesh: bark.finish()?,
+                mesh: bark.caster()?,
             });
             out.push(Page {
                 slot: OBJECTS - 1,
                 kind: TWIGS,
-                mesh: twigs.finish()?,
+                mesh: twigs.caster()?,
             });
         }
         if old.is_none_or(|c| c.grass != self.grass) {

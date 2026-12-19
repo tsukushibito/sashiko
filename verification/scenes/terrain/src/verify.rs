@@ -4,12 +4,15 @@ use sashiko_world_cook::terrain::TerrainCook;
 use serde_json::{Value, json};
 use std::time::Instant;
 
+#[cfg(test)]
+mod ground;
+
 pub fn run(route: Option<&str>) -> Result<()> {
     let only = route.map(Scene::parse).transpose()?;
     let start = Instant::now();
     let cook = TerrainCook::new(ravine())?;
     let generated = start.elapsed();
-    let ground = Ground::build(cook.surface(), None)?;
+    let ground = Ground::new(&cook)?;
     let setup = start.elapsed();
     let mut rows = Vec::new();
     for scene in Scene::ALL {
@@ -35,7 +38,7 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
     let surface = cook.surface();
     let grid = surface.grid();
     if scene.storm() {
-        return storm(cook);
+        return storm(cook, ground);
     }
     match scene {
         Scene::Generation => {
@@ -111,8 +114,7 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
             }
             let modified = cook.apply(&[mound()])?;
             let p = [-7., 0.];
-            let changed =
-                Ground::build(modified.cooked.surface(), Some((ground, &modified.changes)))?;
+            let (changed, detail_changes) = ground.rebuild(&modified.cooked)?;
             let dh = changed.feet(p)?.y() - ground.feet(p)?.y();
             assert!((dh - 1.25).abs() < 0.001, "height change {dh}");
             let undo = modified.cooked.update(ravine())?;
@@ -120,21 +122,27 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
                 assert_eq!(a.samples(), b.samples());
             }
             Ok(
-                json!({"rise_m":dh,"recomputed":modified.recomputed,"replaced":modified.changes.collision}),
+                json!({"rise_m":dh,"recomputed":modified.recomputed,"replaced":detail_changes.collision}),
             )
         }
         Scene::Seam => {
             let [w, h] = grid.dimensions();
             let mut rays = 0;
             let mut worst = 0f32;
-            for z in 0..h {
-                for x in 0..w {
-                    if x % grid.cells() != 0 && z % grid.cells() != 0 {
-                        continue;
-                    }
-                    let p = grid.world([x, z]);
-                    let y = ground.feet(p)?.y() - 0.02;
-                    worst = worst.max((surface.height(p).unwrap() - y).abs());
+            // Include transition fans, fine edge vertices and the midpoints
+            // between them. Sample each shared edge only once.
+            const STEPS: usize = 16;
+            let step = grid.spacing() / STEPS as f32;
+            let [x0, z0] = grid.world([0, 0]);
+            for z in 0..=(h - 1) * STEPS {
+                let shared = z % (grid.cells() * STEPS) == 0;
+                let stride = if shared { 1 } else { grid.cells() * STEPS };
+                for x in (0..=(w - 1) * STEPS).step_by(stride) {
+                    let p = [x0 + x as f32 * step, z0 + z as f32 * step];
+                    let Some(y) = ground.ray(Vec3::new(p[0], 256., p[1]), -Vec3::Y * 512.) else {
+                        return Err(format!("missing shared edge at {p:?}").into());
+                    };
+                    worst = worst.max((ground.detail.height(p).unwrap() - y.y()).abs());
                     rays += 1;
                 }
             }
@@ -147,12 +155,12 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
             let mut gap = 0f32;
             for _ in 0..180 {
                 feet = ground.walk(feet, Vec3::X * 0.056);
-                let q = surface.query([feet.x(), feet.z()]).unwrap();
+                let q = ground.query([feet.x(), feet.z()]).unwrap();
                 depth = depth.max(q.river_depth);
                 gap = gap.max((feet.y() - q.elevation).abs());
             }
             assert!(
-                feet.x() > 3. && depth > 0.1 && gap < 0.2,
+                feet.x() > 3. && depth > 0.1 && gap < 0.05,
                 "ford {feet:?} {depth} {gap}"
             );
             Ok(json!({"end_x_m":feet.x(),"depth_m":depth,"max_foot_gap_m":gap}))
@@ -161,7 +169,7 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
     }
 }
 
-fn storm(cook: &TerrainCook) -> Result<Value> {
+fn storm(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
     let pools = reflecting_pools(cook);
     let map = cook.hydrology().unwrap();
     let beds = pools.map(|i| {
@@ -176,6 +184,7 @@ fn storm(cook: &TerrainCook) -> Result<Value> {
     let mut puddle = 0f32;
     let mut stored = 0f64;
     let mut error = 0f64;
+    let mut contacts = [0u32; 2];
     let mut resume = water(cook)?;
     for tick in 1..=240 {
         let snapshot = advance(&mut rain, &env, tick)?;
@@ -197,6 +206,34 @@ fn storm(cook: &TerrainCook) -> Result<Value> {
         if tick == 95 {
             assert!(snapshot.sample(Vec3::ZERO).ambience(1.).rain > 0.9 && p.film > 0.8);
         }
+        if tick == 119 {
+            let levels = ground.levels(&rain);
+            // The same drainage cell can have exposed soil and a puddle.
+            for ([x, z], _, _, _) in beds {
+                for j in -12..=12 {
+                    for i in -12..=12 {
+                        let p = [x + i as f32 * 0.125, z + j as f32 * 0.125];
+                        let (y, pool) = ground.contact(p, levels).unwrap();
+                        let target = Vec3::new(p[0], y, p[1]);
+                        let v = Vec3::new(0.025, 0.12, 0.016);
+                        let hit = ground
+                            .impact(target + v, target - v, levels)
+                            .ok_or("rain missed terrain or pool")?;
+                        assert!(
+                            (hit - target).length() < 0.0002,
+                            "impact {hit:?} vs {target:?}"
+                        );
+                        if pool {
+                            assert!(ground.detail.height(p).unwrap() < y);
+                        } else {
+                            assert_eq!(ground.detail.height(p).unwrap(), y);
+                        }
+                        contacts[usize::from(pool)] += 1;
+                    }
+                }
+            }
+            assert!(contacts.into_iter().all(|count| count > 0));
+        }
     }
     assert_eq!(resume.levels(), rain.levels());
     let b = rain.balance();
@@ -213,7 +250,8 @@ fn storm(cook: &TerrainCook) -> Result<Value> {
     );
     Ok(
         json!({"reflecting_basins":beds,"peak_stored_m3":stored,"peak_pools_m3":peak,"trail_pool_mm":puddle,
-        "stored_m3":rain.stored_m3(),"residual_m3":error,"balance":b}),
+        "stored_m3":rain.stored_m3(),"residual_m3":error,"balance":b,
+        "soil_pool_contacts":contacts}),
     )
 }
 

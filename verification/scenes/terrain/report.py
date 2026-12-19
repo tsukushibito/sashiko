@@ -22,13 +22,35 @@ def p95(intervals):
     return round(sorted(intervals)[(95 * len(intervals) - 1) // 100] / 1e6, 4)
 
 
+def ground_times(passes):
+    """Include the entire VSM sequence, even with a stationary camera.
+
+    The indirect template upload also occurs outside this sequence for
+    particles. Only charge the one between receiver depth and table packing.
+    """
+    labels = [key for key, _ in passes]
+    start = labels.index("virtual shadow receivers")
+    stop = labels.index("pack virtual shadow table", start) + 1
+    shadow = passes[start:stop]
+    marks = "mark virtual shadow receivers"
+    atlas = "update virtual shadow atlas"
+    if not {marks, atlas}.issubset(labels[start:stop]):
+        raise ValueError("incomplete virtual shadow timing")
+    result = {"shadow": sum(ns for _, ns in shadow)}
+    for key in ("scene_depth", "scene_opaque", marks, atlas):
+        if key not in labels:
+            raise ValueError(f"missing pass {key}")
+        result[key] = sum(ns for name, ns in passes if key == name)
+    return result
+
+
 def measure(root, job):
     name = job["preset"]
     if (job["mode"] != "frame" or job["memory"] or job["vsync"] or job["stall_at"] is not None
             or job["game_args"] != PRESETS[name] or job["frames"] - job["warmup"] != 241):
         raise ValueError(f"{root}: expected one unthrottled 241-frame cycle, no memory counters")
     cpu, raster = [], []
-    stages_gpu = {key: [] for key in ("shadow", "scene_depth", "scene_opaque")}
+    stages_gpu = {}
     with (root / "frames.ndjson").open(encoding="utf-8") as stream:
         next(stream)  # clock anchors
         for index, line in enumerate(stream, 1):
@@ -44,13 +66,15 @@ def measure(root, job):
             cpu.append(spans.get("terrain_water", {}).get("ns", 0)
                        + spans["terrain_water_maps"]["ns"] + spans["terrain_drops"]["ns"])
             passes = [(key, value["ns"]) for sub in row["submissions"] for key, value in sub["passes"]]
-            if not {"scene_depth", "scene_opaque"}.issubset(key for key, _ in passes):
-                raise ValueError(f"{root}: incomplete GPU trace at {index}")
-            raster.append(sum(ns for key, ns in passes
-                              if key.startswith("shadow_") or key in ("scene_depth", "scene_opaque")))
-            for stage, values in stages_gpu.items():
-                values.append(sum(ns for key, ns in passes if key == stage or
-                                  (stage == "shadow" and key.startswith("shadow_"))))
+            if any(key == "reset virtual shadow history" for key, _ in passes):
+                raise ValueError(f"{root}: unexpected VSM reset at fixed sun and bounds on frame {index}")
+            try:
+                times = ground_times(passes)
+            except ValueError as e:
+                raise ValueError(f"{root}: incomplete GPU trace at {index}") from e
+            raster.append(times["shadow"] + times["scene_depth"] + times["scene_opaque"])
+            for key, ns in times.items():
+                stages_gpu.setdefault(key, []).append(ns)
     data = read(root / "summary.json")
     if len(cpu) != 241 or data["aligned"] != len(cpu):
         raise ValueError(f"{root}: incomplete profile")
@@ -58,7 +82,7 @@ def measure(root, job):
               "native.submit", "native.retire")
     if any(data["cpu_ms"][key]["n"] != len(cpu) for key in stages):
         raise ValueError(f"{root}: missing CPU spans")
-    return dict(terrain_only="--terrain-only" in job["game_args"], fps=data["fps"],
+    return dict(terrain_only="--terrain-only" in job["game_args"], shadows="vsm", fps=data["fps"],
                 interval_p95_ms=data["interval_ms"]["p95"], over_budget=data["over_budget"],
                 gpu_p95_ms=data["gpu_ms"]["p95"], raster_p95_ms=p95(raster),
                 passes_p95_ms={key: p95(values) for key, values in stages_gpu.items()},

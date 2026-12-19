@@ -145,6 +145,7 @@ pub fn weights(values: [f32; 4]) -> [u8; 4] {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hit {
     pub weight: f32,
+    pub distance: f32,
     pub tangent: [f32; 2],
     pub index: usize,
     pub t: f32,
@@ -205,14 +206,27 @@ impl Path {
         }
     }
 
-    pub fn hit(&self, [x, z]: [f32; 2]) -> Option<Hit> {
+    pub fn hit(&self, p: [f32; 2]) -> Option<Hit> {
+        self.project(p, 0.)
+    }
+    /// Include cells straddling a path even if their centre lies just
+    /// outside its falloff. The expanded support never increases brush weight.
+    pub fn project(&self, [x, z]: [f32; 2], pad: f32) -> Option<Hit> {
+        if x < self.lo[0] - pad
+            || x > self.hi[0] + pad
+            || z < self.lo[1] - pad
+            || z > self.hi[1] + pad
+        {
+            return None;
+        }
         let mut hit = Hit {
             weight: 0.,
+            distance: 0.,
             tangent: [0.; 2],
             index: 0,
             t: 0.,
         };
-        let mut d2 = self.radius * self.radius;
+        let mut d2 = (self.radius + pad).powi(2);
         if self.points.len() == 1 {
             let [a, b] = self.points[0];
             d2 = (x - a).powi(2) + (z - b).powi(2);
@@ -234,13 +248,16 @@ impl Path {
                 }
             }
         }
-        if d2 >= self.radius * self.radius {
+        if d2 >= (self.radius + pad).powi(2) {
             return None;
         }
-        let u = if self.core >= 1. {
+        hit.distance = d2.sqrt();
+        let u = if d2 >= self.radius * self.radius {
+            0.
+        } else if self.core >= 1. {
             1.
         } else {
-            ((1. - d2.sqrt() / self.radius) / (1. - self.core)).min(1.)
+            ((1. - hit.distance / self.radius) / (1. - self.core)).min(1.)
         };
         hit.weight = u * u * (3. - 2. * u);
         Some(hit)

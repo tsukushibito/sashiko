@@ -1,11 +1,15 @@
 //! Terrain samples and mesh topology shared by collision, placement and drawing.
 //! All coordinates use metres with +Y up. No renderer or physics handles.
 use sashiko_math::Vec3;
+mod detail;
 mod elevation;
 mod grid;
 mod hydrology;
 mod lod;
 mod snapshot;
+pub use detail::{
+    DetailHit, DetailLevel, DetailSite, DetailTile, GroundRelief, TerrainDetail, WaterSheet,
+};
 pub use elevation::TerrainEdits;
 pub use grid::{GridSpec, TerrainGrid, TileId};
 pub use hydrology::{Basin, DrainageCell, HydrologyMap};

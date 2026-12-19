@@ -582,7 +582,7 @@ impl Panel {
         }
         Ok(())
     }
-    pub(super) fn project(lens: Lens, g: &TerrainSnapshot, p: [f32; 2]) -> Option<[f32; 2]> {
+    pub(super) fn project(lens: Lens, g: &TerrainDetail, p: [f32; 2]) -> Option<[f32; 2]> {
         let [r, u, f] = lens.axes();
         let v = Vec3::new(p[0], g.height(p)? + 0.03, p[1]) - lens.eye;
         let z = v.dot(f);
@@ -595,7 +595,7 @@ impl Panel {
             0.5 * SIZE[1] - scale * v.dot(u),
         ])
     }
-    fn outline(&mut self, e: &Editor, lens: Lens, g: &TerrainSnapshot) {
+    fn outline(&mut self, e: &Editor, lens: Lens, g: &TerrainDetail) {
         let project = |p| Self::project(lens, g, p).filter(|q| self.canvas(*q));
         let Some(at) = (if e.review_tab { Some(e.focus) } else { e.aim }) else {
             return;
@@ -630,7 +630,7 @@ impl Panel {
         &mut self,
         e: &Editor,
         lens: Lens,
-        g: &TerrainSnapshot,
+        g: &TerrainDetail,
         sound: &ambience::Sound,
         r: &mut WindowRenderer,
     ) -> Result<()> {

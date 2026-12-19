@@ -153,6 +153,9 @@ fn rain_is_bounded_replayable_and_allocation_free_through_retirement() {
     .unwrap();
     let mut rain = Rain::new(PATCH, 6., 24).unwrap();
     assert!(Rain::new(PATCH, f32::NAN, 24).is_err());
+    for scale in [f32::NAN, f32::INFINITY, 0., -1.] {
+        assert!(Rain::with_particle_scale(PATCH, 6., 24, scale).is_err());
+    }
     assert!(rain.follow(Vec2::ZERO, f32::NAN).is_err());
     assert!(rain.follow(Vec2::new(f32::INFINITY, 0.), 6.).is_err());
     let mut field = RippleField::new(PATCH, [128, 128], 2).unwrap();

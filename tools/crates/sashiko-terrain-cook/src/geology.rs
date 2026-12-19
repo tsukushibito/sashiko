@@ -160,7 +160,7 @@ fn hash(seed: u64, x: i64, z: i64) -> f32 {
     ((n ^ (n >> 31)) >> 40) as f32 * (2. / 16_777_216.) - 1.
 }
 
-fn noise(seed: u64, x: f32, z: f32) -> f32 {
+pub(crate) fn noise(seed: u64, x: f32, z: f32) -> f32 {
     let (i, j) = (x.floor() as i64, z.floor() as i64);
     let smooth = |t: f32| t * t * t * (t * (t * 6. - 15.) + 10.);
     let (u, v) = (smooth(x - i as f32), smooth(z - j as f32));

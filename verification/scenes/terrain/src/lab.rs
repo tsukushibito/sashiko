@@ -6,9 +6,7 @@ use sashiko::{
         Environment, Keyframe, SECOND, Snapshot, Time, Weather,
         water::{RainFlux, TerrainWater},
     },
-    math::{Vec2, Vec3},
-    physics::{Bodies, CapsuleMotor, PhysicsWorld, PreparedStaticMesh},
-    terrain::{TerrainChangeSet, TerrainSnapshot},
+    math::Vec2,
 };
 use sashiko_world_cook::terrain::{
     BrushPath, TerrainCook, TerrainDocument, TerrainEffect, TerrainOperation, TerrainStroke,
@@ -199,55 +197,10 @@ impl Brush {
     }
 }
 
-/// A new broad phase is prepared before switching. Meshes outside the dirty
-/// set share their existing BVHs, including during a proposal preview.
-pub struct Ground {
-    parts: Vec<PreparedStaticMesh>,
-    world: PhysicsWorld,
-    motor: CapsuleMotor,
-}
-
-impl Ground {
-    pub fn build(
-        surface: &TerrainSnapshot,
-        previous: Option<(&Self, &TerrainChangeSet)>,
-    ) -> Result<Self> {
-        let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
-        let grid = surface.grid();
-        let mut parts = Vec::with_capacity(grid.tile_count());
-        for (index, id) in grid.tiles().enumerate() {
-            let part = match previous {
-                Some((old, delta)) if !delta.collision.contains(&id) => old.parts[index].clone(),
-                _ => PreparedStaticMesh::from_grid(&surface.mesh(id)?)?,
-            };
-            part.install(&mut world)?;
-            parts.push(part);
-        }
-        world.synchronize();
-        let motor = CapsuleMotor::new(0.26, 1.74, 0.28, 0.91, 0.23)?;
-        Ok(Self {
-            parts,
-            world,
-            motor,
-        })
-    }
-
-    pub fn ray(&self, eye: Vec3, delta: Vec3) -> Option<Vec3> {
-        self.world.ray(eye, delta, Bodies::Fixed).map(|h| h.point)
-    }
-    pub fn feet(&self, [x, z]: [f32; 2]) -> Result<Vec3> {
-        Ok(self
-            .ray(Vec3::new(x, 256., z), -Vec3::Y * 512.)
-            .ok_or("no ground at walk start")?
-            + Vec3::Y * 0.02)
-    }
-    pub fn walk(&self, feet: Vec3, step: Vec3) -> Vec3 {
-        feet + self
-            .motor
-            .resolve(&self.world, feet, step - Vec3::Y * 0.055, Bodies::Fixed)
-            .translation
-    }
-}
+mod ground;
+#[cfg(all(windows, feature = "native"))]
+pub use ground::FACE_BUDGET;
+pub use ground::{Ground, POOLS};
 
 pub const STEP: u16 = 30;
 pub fn water(cook: &TerrainCook) -> Result<TerrainWater> {
@@ -263,8 +216,8 @@ pub fn water(cook: &TerrainCook) -> Result<TerrainWater> {
 /// Choose the nearest two distinct depressions for level, reflecting sheets.
 /// All basins also feed the full-resolution wet-surface material. Re-evaluate
 /// after every drainage change, including user-made pits.
-pub fn reflecting_pools(cook: &TerrainCook) -> [Option<usize>; 2] {
-    let mut chosen = [None; 2];
+pub fn reflecting_pools(cook: &TerrainCook) -> [Option<usize>; POOLS] {
+    let mut chosen = [None; POOLS];
     let Some(map) = cook.hydrology() else {
         return chosen;
     };

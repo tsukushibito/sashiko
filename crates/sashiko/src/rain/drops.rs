@@ -85,6 +85,20 @@ impl Rain {
     /// Supply a patch seed stable across visibility changes. The nominal
     /// streak domain extends seven metres below the launch plane.
     pub fn new(patch: Patch, ceiling: f32, seed: u32) -> PipelineResult<Self> {
+        Self::with_particle_scale(patch, ceiling, seed, 1.)
+    }
+
+    /// Scale the apparent streak width and spray diameter without changing
+    /// trajectories, collision points, rain flux or the fixed emitter budget.
+    pub fn with_particle_scale(
+        patch: Patch,
+        ceiling: f32,
+        seed: u32,
+        scale: f32,
+    ) -> PipelineResult<Self> {
+        if !scale.is_finite() || scale <= 0. {
+            return Err("invalid rain particle scale".into());
+        }
         if !ceiling.is_finite()
             || !patch.center.length().is_finite()
             || !patch
@@ -101,7 +115,7 @@ impl Rain {
             lifetime: 1,
             interval: 1,
             color: [[0.86, 0.93, 1., 0.5]; 2],
-            size: [0.018; 2],
+            size: [0.018 * scale; 2],
             softness: 0.05,
             ..Default::default()
         };
@@ -113,7 +127,7 @@ impl Rain {
             velocity: [0., 0.82, 0.],
             scatter: [0.89, 0.26, 0.89],
             gravity: [0., -9.81, 0.],
-            size: [0.034, 0.012],
+            size: [0.034 * scale, 0.012 * scale],
             softness: 0.008,
             ..Default::default()
         };

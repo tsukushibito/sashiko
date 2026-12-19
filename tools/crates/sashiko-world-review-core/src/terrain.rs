@@ -57,6 +57,28 @@ pub struct TerrainReview {
     published: Option<TerrainBuild>,
 }
 
+/// A local change that can be inspected while the caller prepares a new
+/// scene. Dropping it leaves both the case and its history untouched.
+#[must_use]
+pub struct PreparedEdit<'a> {
+    review: &'a mut TerrainReview,
+    next: TerrainCase,
+    cook: TerrainCook,
+    changes: TerrainChangeSet,
+}
+
+impl PreparedEdit<'_> {
+    pub fn cook(&self) -> &TerrainCook {
+        &self.cook
+    }
+
+    /// Recheck the on-disk revision under the case lock at publication.
+    pub fn commit(self) -> Result<TerrainChangeSet> {
+        self.review.commit(self.next, Some(self.cook))?;
+        Ok(self.changes)
+    }
+}
+
 pub struct Candidate {
     cook: TerrainCook,
     origin: Digest,
@@ -218,7 +240,12 @@ impl TerrainReview {
         Ok(())
     }
 
-    fn install(&mut self, mut case: TerrainCase, cook: TerrainCook) -> Result<()> {
+    fn prepare_install(
+        &mut self,
+        mut case: TerrainCase,
+        cook: TerrainCook,
+        changes: TerrainChangeSet,
+    ) -> Result<PreparedEdit<'_>> {
         if cook.document() == self.cook.document() {
             return Err(invalid("no terrain changes"));
         }
@@ -227,19 +254,22 @@ impl TerrainReview {
         }
         case.undo.push(self.data.base);
         case.redo.clear();
-        self.commit(case, Some(cook))
+        Ok(PreparedEdit {
+            review: self,
+            next: case,
+            cook,
+            changes,
+        })
     }
-    pub fn edit(&mut self, ops: &[TerrainOperation]) -> Result<TerrainChangeSet> {
+    pub fn prepare_edit(&mut self, ops: &[TerrainOperation]) -> Result<PreparedEdit<'_>> {
         let update = self.cook.apply(ops)?;
-        self.install(self.data.clone(), update.cooked)?;
-        Ok(update.changes)
+        self.prepare_install(self.data.clone(), update.cooked, update.changes)
     }
-    pub fn replace(&mut self, doc: TerrainDocument) -> Result<TerrainChangeSet> {
+    pub fn prepare_replace(&mut self, doc: TerrainDocument) -> Result<PreparedEdit<'_>> {
         let update = self.cook.update(doc)?;
-        self.install(self.data.clone(), update.cooked)?;
-        Ok(update.changes)
+        self.prepare_install(self.data.clone(), update.cooked, update.changes)
     }
-    pub fn history(&mut self, redo: bool) -> Result<TerrainChangeSet> {
+    pub fn prepare_history(&mut self, redo: bool) -> Result<PreparedEdit<'_>> {
         let mut data = self.data.clone();
         let (from, to) = if redo {
             (&mut data.redo, &mut data.undo)
@@ -249,8 +279,21 @@ impl TerrainReview {
         let target = from.pop().ok_or_else(|| invalid("empty terrain history"))?;
         to.push(data.base);
         let update = self.cook.update(source(&self.folder, target)?)?;
-        self.commit(data, Some(update.cooked))?;
-        Ok(update.changes)
+        Ok(PreparedEdit {
+            review: self,
+            next: data,
+            cook: update.cooked,
+            changes: update.changes,
+        })
+    }
+    pub fn edit(&mut self, ops: &[TerrainOperation]) -> Result<TerrainChangeSet> {
+        self.prepare_edit(ops)?.commit()
+    }
+    pub fn replace(&mut self, doc: TerrainDocument) -> Result<TerrainChangeSet> {
+        self.prepare_replace(doc)?.commit()
+    }
+    pub fn history(&mut self, redo: bool) -> Result<TerrainChangeSet> {
+        self.prepare_history(redo)?.commit()
     }
 
     pub fn request(
@@ -412,8 +455,8 @@ impl TerrainReview {
                 .decision = Decision::Accepted;
         }
         // Non-selected parts remain in the history against their original base.
-        self.install(next, candidate.cook)?;
-        Ok(candidate.changes)
+        self.prepare_install(next, candidate.cook, candidate.changes)?
+            .commit()
     }
     pub fn reject(&mut self, key: &str, rework: bool) -> Result<()> {
         let mut next = self.data.clone();

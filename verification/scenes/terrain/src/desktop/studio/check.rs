@@ -12,7 +12,7 @@ pub(super) struct Workflow<'a> {
     changed: Vec<(u32, f64)>,
 }
 
-const END: u32 = 151;
+const END: u32 = 165;
 
 impl<'a> Workflow<'a> {
     pub(super) fn new(root: &'a Path) -> Self {
@@ -44,7 +44,7 @@ impl<'a> Workflow<'a> {
                 i.events.push(Input::Pointer(i.cursor, down));
             }
         };
-        let world = |p| Panel::project(s.lens, s.cook.surface(), p).ok_or("unprojectable brush");
+        let world = |p| Panel::project(s.lens, &s.ground.detail, p).ok_or("unprojectable brush");
         let click = match n {
             1 => {
                 self.initial = Some(e.review.data().base);
@@ -162,6 +162,25 @@ impl<'a> Workflow<'a> {
             143 | 144 => Some(Action::Enable),
             145..=149 => Some(Action::History(false)),
             150 => Some(Action::Publish),
+            151 => Some(Action::Camera(4)),
+            152 => Some(Action::Sun(2)),
+            153 => Some(Action::Tool(Brush::Road)),
+            154 => {
+                pointer(i, world([-7.6, -1.6])?, Some(true));
+                None
+            }
+            155..=157 => {
+                pointer(i, world([-7., 0.])?, None);
+                None
+            }
+            158 => {
+                pointer(i, world([-6.4, 1.6])?, Some(false));
+                None
+            }
+            161 => Some(Action::History(false)),
+            162 => Some(Action::Sun(1)),
+            163 => Some(Action::Reload),
+            164 => Some(Action::Publish),
             _ => None,
         };
         if let Some(a) = click {
@@ -171,11 +190,54 @@ impl<'a> Workflow<'a> {
         }
         Ok(())
     }
+    /// Exercise both failure boundaries while the old scene is still live:
+    /// a stale write after DDGI preparation, and a rejected CPU mesh budget.
+    pub(super) fn rollback(
+        &self,
+        n: u32,
+        e: &mut Editor,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        if !matches!(n, 116 | 165) {
+            return Ok(());
+        }
+        let base = e.review.data().base;
+        let undo = e.review.data().undo.clone();
+        let redo = e.review.data().redo.clone();
+        let (result, expected) = if n == 116 {
+            let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
+            let edit = e.review.prepare_history(true)?;
+            other.request("conflict", [0.; 2], 1., s.lens.eye.to_array())?;
+            (s.install_edit(renderer, edit), "terrain case changed")
+        } else {
+            let op = Brush::Lower.draw(e.review.cook(), 3, &[[32., 0.]], 36., 0.5)?;
+            (
+                s.install_edit(renderer, e.review.prepare_edit(&[op])?),
+                "terrain detail triangle budget",
+            )
+        };
+        let err = result.err().ok_or("invalid edit was committed")?;
+        if !err.to_string().contains(expected) {
+            return Err(err);
+        }
+        e.review.reload()?;
+        let data = e.review.data();
+        if data.base != base
+            || data.undo != undo
+            || data.redo != redo
+            || s.cook.document() != e.review.cook().document()
+            || (n == 116 && s.probes.is_none())
+        {
+            return Err("failed edit replaced the live scene or its saved history".into());
+        }
+        Ok(())
+    }
     pub(super) fn after(&mut self, n: u32, e: &Editor, s: &Stage, elapsed: Duration) -> Result<()> {
         let base = e.review.data().base;
         let height = s
-            .cook
-            .surface()
+            .ground
+            .detail
             .height(e.focus)
             .ok_or("focus outside ground")?;
         let ok = match n {
@@ -212,7 +274,7 @@ impl<'a> Workflow<'a> {
                     && e.paused
                     && e.mode == Mode::Close
                     && (s.lens.eye.y()
-                        - s.cook.surface().height([s.feet.x(), s.feet.z()]).unwrap()
+                        - s.ground.detail.height([s.feet.x(), s.feet.z()]).unwrap()
                         - 0.4)
                         .abs()
                         < 1e-4
@@ -225,7 +287,26 @@ impl<'a> Workflow<'a> {
             139 => s.cook.document().layers.len() == 4,
             141 => s.cook.document().layers[3].locked,
             143 => !s.cook.document().layers[3].enabled,
-            149 => Some(base) == self.adopted,
+            149 | 161 | 163 => Some(base) == self.adopted,
+            152 => s.snapshot.time.solar == HOURS[2] * 60 * SECOND,
+            154 => !e.path.is_empty() && Some(base) == self.adopted,
+            158 => {
+                let area = &s.cook.document().layers[2].strokes.last().unwrap().area;
+                Some(base) != self.adopted
+                    && area.points.first().is_some_and(|p| p[1] < -1.)
+                    && area.points.last().is_some_and(|p| p[1] > 1.)
+            }
+            160 => {
+                // Read the stroke back from disk while its actual mesh is live.
+                let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
+                let restored = reopened.cook().detail(lab::FACE_BUDGET)?;
+                let changes = restored.changes_from(&s.ground.detail);
+                reopened.data().base == base
+                    && changes.shading.is_empty()
+                    && changes.samples.is_empty()
+                    && changes.collision.is_empty()
+                    && changes.drainage.is_empty()
+            }
             _ => true,
         };
         if !ok {
@@ -233,7 +314,25 @@ impl<'a> Workflow<'a> {
         }
         if matches!(
             n,
-            10 | 14 | 20 | 23 | 33 | 41 | 45 | 50 | 54 | 57 | 61 | 90 | 107 | 115 | 118 | 134 | 150
+            10 | 14
+                | 20
+                | 23
+                | 33
+                | 41
+                | 45
+                | 50
+                | 54
+                | 57
+                | 61
+                | 90
+                | 107
+                | 115
+                | 118
+                | 134
+                | 150
+                | 154
+                | 158
+                | 161
         ) {
             self.changed.push((n, elapsed.as_secs_f64() * 1e3));
         }
@@ -242,7 +341,7 @@ impl<'a> Workflow<'a> {
     pub(super) fn capture(&self, n: u32, all: bool) -> Option<PathBuf> {
         (all || matches!(
             n,
-            9 | 12 | 18 | 29 | 36 | 43 | 53 | 59 | 87 | 103 | 111 | 127 | 132
+            9 | 12 | 18 | 29 | 36 | 43 | 53 | 59 | 87 | 103 | 111 | 127 | 132 | 156 | 159 | 161
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }

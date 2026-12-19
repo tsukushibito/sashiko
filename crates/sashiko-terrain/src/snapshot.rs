@@ -183,7 +183,7 @@ impl TerrainSnapshot {
         self.tiles[v * w + u].0[(z - v * n) * (n + 1) + (x - u * n)]
     }
 
-    fn triangle(&self, p: [f32; 2]) -> Option<([[usize; 2]; 3], [f32; 3])> {
+    pub(crate) fn cell_at(&self, p: [f32; 2]) -> Option<[usize; 2]> {
         let g = self.grid;
         if !g.contains(p) {
             return None;
@@ -201,9 +201,13 @@ impl TerrainSnapshot {
                 a[k] = (a[k] + 1).min(dims[k] - 2);
             }
         }
+        Some(a)
+    }
+    fn triangle(&self, p: [f32; 2]) -> Option<([[usize; 2]; 3], [f32; 3])> {
+        let a = self.cell_at(p)?;
         let [x, z] = a;
-        let lo = g.world(a);
-        let hi = g.world([x + 1, z + 1]);
+        let lo = self.grid.world(a);
+        let hi = self.grid.world([x + 1, z + 1]);
         let [u, v]: [f32; 2] =
             std::array::from_fn(|k| ((p[k] - lo[k]) / (hi[k] - lo[k])).clamp(0., 1.));
         if u + v <= 1. {

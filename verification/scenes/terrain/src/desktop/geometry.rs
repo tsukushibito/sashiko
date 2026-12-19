@@ -1,7 +1,7 @@
 //! Authoritative grid vertices and the corresponding mesh pages for the lab.
 //! Only the ray scene uses coarse distant occluders and small shrub proxies.
 use super::*;
-use sashiko::terrain::{TerrainChangeSet, TerrainSnapshot, TileId};
+use sashiko::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
@@ -13,7 +13,7 @@ pub(super) const ROCK: usize = 2;
 pub(super) const SHRUB: usize = 3;
 pub(super) const GRASS: usize = 4;
 pub(super) const POOL: usize = 5;
-pub(super) const POOLS: usize = 2;
+use lab::POOLS;
 pub(super) const BARK: usize = 6;
 pub(super) const TWIGS: usize = 7;
 pub(super) const NAMES: [&str; 8] = [
@@ -53,7 +53,7 @@ impl Buffer {
         )?);
         Ok(())
     }
-    fn finish(mut self) -> Result<MeshData> {
+    fn ensure_triangle(&mut self) -> Result<()> {
         // Keep object IDs and instance capacity stable on documents where a
         // river or a species has been removed entirely.
         if self.indices.is_empty() {
@@ -62,7 +62,19 @@ impl Buffer {
                 Vec3::Y,
             )?;
         }
+        Ok(())
+    }
+    fn finish(mut self) -> Result<MeshData> {
+        self.ensure_triangle()?;
         Ok(MeshData::pbr(&self.vertices, &self.indices)?)
+    }
+    fn caster(mut self) -> Result<MeshData> {
+        self.ensure_triangle()?;
+        Ok(MeshData::pbr_with_shadow_meshlets(
+            &self.vertices,
+            &self.indices,
+            sashiko_renderer::mesh::ShadowPartition::Spatial,
+        )?)
     }
     fn triangle(&mut self, face: [Vec3; 3], n: Vec3) -> Result<()> {
         for p in face {
@@ -106,12 +118,12 @@ impl Rays {
             self.types.push(kind);
         }
     }
-    fn terrain(&mut self, ground: &TerrainSnapshot) {
-        let g = ground.grid();
+    fn terrain(&mut self, ground: &Ground) {
+        let g = ground.detail.base().grid();
         // Cover the stream, bank, valley walls and visible sheltering rocks.
         let point = |i, j| {
             let [x, z] = g.world([i, j]);
-            Vec3::new(x, ground.vertex([i, j]).elevation, z)
+            Vec3::new(x, ground.detail.height([x, z]).unwrap(), z)
         };
         for j in (144..352).step_by(2) {
             for i in (144..368).step_by(2) {
@@ -119,13 +131,13 @@ impl Rays {
                 let b = point(i + 2, j);
                 let c = point(i, j + 2);
                 let d = point(i + 2, j + 2);
-                let q = ground.vertex([i, j]);
+                let q = ground.detail.base().vertex([i, j]);
                 let [stone, soil, grass, gravel] = q.material.map(|w| w as f32 / 255.);
                 let mut rgb = std::array::from_fn(|k| {
-                    stone * [0.24, 0.22, 0.21][k]
-                        + soil * [0.25, 0.145, 0.072][k]
-                        + grass * [0.095, 0.113, 0.043][k]
-                        + gravel * 0.21
+                    stone * [0.14, 0.06, 0.026][k]
+                        + soil * [0.127, 0.084, 0.054][k]
+                        + grass * [0.047, 0.050, 0.020][k]
+                        + gravel * [0.111, 0.080, 0.048][k]
                 });
                 if q.river_depth > 0. {
                     rgb = [0.023, 0.046, 0.04];
@@ -147,33 +159,17 @@ pub(super) struct Page {
 pub(super) struct Geometry {
     pub pages: Vec<Page>,
     pub cover: Cover,
-    pub ponds: [Option<usize>; POOLS],
     pub rays: Option<Rays>,
-}
-
-// Visit a small patch before advancing along a long row so adjacent rows
-// reuse transformed vertices. The triangle faces and winding are unchanged.
-fn tile_indices(output: &mut Vec<u32>, triangles: &[[u32; 3]], cells: usize, offset: u32) {
-    const BLOCK: usize = 8;
-    output.reserve(triangles.len() * 3);
-    for strip in triangles.chunks(2 * cells * BLOCK) {
-        for start in (0..2 * cells).step_by(2 * BLOCK) {
-            let end = (start + 2 * BLOCK).min(2 * cells);
-            for row in strip.chunks_exact(2 * cells) {
-                output.extend(row[start..end].iter().flatten().map(|i| i + offset));
-            }
-        }
-    }
 }
 
 impl Geometry {
     pub fn build(
-        cook: &TerrainCook,
+        ground: &Ground,
         models: Option<&Models>,
         previous: Option<(&TerrainChangeSet, &Cover)>,
         gi: bool,
     ) -> Result<Self> {
-        let surface = cook.surface();
+        let surface = ground.detail.base();
         if surface.grid().spec() != lab::ravine().recipe.grid.spec() {
             return Err("expected the terrain lab grid".into());
         }
@@ -185,21 +181,13 @@ impl Geometry {
             }) {
                 continue;
             }
-            let mut patch = Buffer::default();
-            let mut detail_uv = Vec::new();
-            for &id in *ids {
-                let mesh = surface.mesh(id)?;
-                let offset = patch.vertices.len() as u32;
-                let [i, j] = surface.grid().tile_origin(id);
-                let stride = surface.grid().cells() + 1;
-                for (k, &p) in mesh.vertices().iter().enumerate() {
-                    let n = surface.normal([i + k % stride, j + k / stride]);
-                    patch.add(p, n, uv(p))?;
-                    detail_uv.push(grain_chart(p));
-                }
-                tile_indices(&mut patch.indices, mesh.triangles(), stride - 1, offset);
-            }
-            let mesh = MeshData::pbr_uv1(&patch.vertices, &detail_uv, &patch.indices)?;
+            let (patch, detail_uv) = patch(&ground.detail, ids)?;
+            let mesh = MeshData::pbr_uv1_with_shadow_meshlets(
+                &patch.vertices,
+                &detail_uv,
+                &patch.indices,
+                sashiko_renderer::mesh::ShadowPartition::Spatial,
+            )?;
             pages.push(Page {
                 slot,
                 kind: SOIL,
@@ -207,196 +195,139 @@ impl Geometry {
             });
         }
         let cover = if let Some(models) = models {
-            let cover = Cover::scatter(surface);
+            let cover = Cover::scatter(ground);
             cover.raster(models, previous.map(|(_, c)| c), &mut pages)?;
             cover
         } else {
             Cover::default()
         };
-        let rays = gi.then(|| cover.rays(surface));
-        if previous.is_none_or(|(c, _)| !c.drainage.is_empty()) {
+        let rays = gi.then(|| cover.rays(ground));
+        if previous.is_none_or(|(c, _)| !c.drainage.is_empty() || !c.collision.is_empty()) {
+            let mut river = Buffer::default();
+            for face in ground.river.triangles() {
+                river.triangle(face, Vec3::Y)?;
+            }
             pages.push(Page {
                 slot: TILES.len(),
                 kind: RIVER,
-                mesh: river(surface)?.finish()?,
+                mesh: river.finish()?,
             });
-        }
-        let ponds = lab::reflecting_pools(cook);
-        if previous.is_none_or(|(c, _)| !c.drainage.is_empty()) {
-            for (k, cell) in ponds.into_iter().enumerate() {
+            for (k, sheet) in ground.sheets.iter().enumerate() {
+                let (out, chart) = pool_patch(&ground.detail, sheet)?;
                 pages.push(Page {
                     slot: TILES.len() + 4 + k,
                     kind: POOL,
-                    mesh: pond(cook, cell)?,
+                    mesh: MeshData::pbr_uv1(&out.vertices, &chart, &out.indices)?,
                 });
             }
         }
         pages.sort_unstable_by_key(|p| p.slot);
-        Ok(Self {
-            pages,
-            rays,
-            cover,
-            ponds,
-        })
+        Ok(Self { pages, rays, cover })
     }
 }
+
+// A shallow pool inherits the tint and grain of its bed. Keep the wave
+// normals on their own 16 m repeat. The translated water height must not
+// move the buried gravel or change its alignment at the shoreline.
+fn pool_patch(
+    detail: &TerrainDetail,
+    sheet: &sashiko::terrain::WaterSheet,
+) -> Result<(Buffer, Vec<[f32; 2]>)> {
+    let mut out = Buffer::default();
+    let mut chart = Vec::with_capacity(3 * sheet.triangles().len());
+    for face in sheet.triangles() {
+        for p in face {
+            let y = detail.height([p.x(), p.z()]).ok_or("missing pool bed")?;
+            chart.push(grain_chart(Vec3::new(p.x(), y, p.z())));
+            out.indices.push(out.vertices.len() as u32);
+            out.add(p, Vec3::Y, uv(p))?;
+        }
+    }
+    out.ensure_triangle()?;
+    chart.resize(out.vertices.len(), [0.; 2]);
+    Ok((out, chart))
+}
+
+fn patch(
+    detail: &sashiko::terrain::TerrainDetail,
+    ids: &[TileId],
+) -> Result<(Buffer, Vec<[f32; 2]>)> {
+    let mut patch = Buffer::default();
+    let mut detail_uv = Vec::new();
+    for &id in ids {
+        let mesh = detail.tile(id).ok_or("missing detailed tile")?;
+        let offset = patch.vertices.len() as u32;
+        for (&p, &n) in mesh.vertices().iter().zip(mesh.normals()) {
+            patch.add(p, n, uv(p))?;
+            detail_uv.push(grain_chart(p));
+        }
+        patch
+            .indices
+            .extend(mesh.triangles().iter().flatten().map(|i| *i + offset));
+    }
+    Ok((patch, detail_uv))
+}
+
 fn uv(p: Vec3) -> [f32; 2] {
     [0.5 + p.x() / 256., 0.5 - p.z() / 256.]
 }
 
-// Metres. Offset the repeating chart gradually along both axes. All five
-// scan maps follow this chart, leaving the hydrology and cover UVs intact.
+// One repeat per 80 cm, with a gradual warp along both axes. Supply the
+// final chart once per vertex for all five grain maps. UV0 stays metric
+// over the entire 256 m terrain for weather, cover and macro colour.
 fn grain_chart(p: Vec3) -> [f32; 2] {
     let [x, y, z] = p.to_array();
     [
-        x + 0.19 * (z * 0.86 + x * 0.51).sin() + 0.053 * (x * 2.13 - z * 1.57).cos(),
+        x + 0.78 * y * (x / 17.).clamp(-1., 1.)
+            + 0.19 * (z * 0.86 + x * 0.51).sin()
+            + 0.053 * (x * 2.13 - z * 1.57).cos(),
         -z - 0.25 * y + 0.16 * (x * 0.91 - z * 0.58).cos() + 0.061 * (z * 2.04 + x * 1.36).sin(),
     ]
-}
-
-// A level sheet clips against the exact terrain triangles. A connected
-// flood at the spill height bounds the mesh. Its outer edge slopes under
-// the terrain where the finer grid has a lower saddle than the water grid.
-fn pond(cook: &TerrainCook, cell: Option<usize>) -> Result<MeshData> {
-    let mut out = Buffer::default();
-    let Some(seed) = cell else {
-        return out.finish();
-    };
-    let map = cook.hydrology().ok_or("missing pool lattice")?;
-    let surface = cook.surface();
-    let grid = surface.grid();
-    let [w, h] = grid.dimensions();
-    let mut wet = vec![false; w * h];
-    let c = map.cells()[seed];
-    let point = grid.lattice(map.center(seed)).map(|x| x as usize);
-    let mut stack = vec![point];
-    let mut bounds = [point, point];
-    while let Some([i, j]) = stack.pop() {
-        if i >= w || j >= h || wet[j * w + i] {
-            continue;
-        }
-        let p = [i, j];
-        let q = surface.vertex(p);
-        if q.elevation > c.spill_m || q.river_depth > 0. {
-            continue;
-        }
-        let k = map.index(grid.world(p)).ok_or("outside water lattice")?;
-        let [x, z] = map.center(k);
-        let d = map.cell_width();
-        let on_shore = [(0., 0.), (d, 0.), (-d, 0.), (0., d), (0., -d)]
-            .into_iter()
-            .any(|(dx, dz)| {
-                map.index([x + dx, z + dz])
-                    .is_some_and(|id| map.cells()[id].basin == c.basin)
-            });
-        if !on_shore {
-            continue;
-        }
-        wet[j * w + i] = true;
-        for (axis, v) in p.into_iter().enumerate() {
-            bounds[0][axis] = bounds[0][axis].min(v);
-            bounds[1][axis] = bounds[1][axis].max(v);
-        }
-        let (a, b) = (i.wrapping_sub(1), j.wrapping_sub(1));
-        stack.extend([
-            [a, j],
-            [i, b],
-            [i + 1, j],
-            [i, j + 1],
-            [a, j + 1],
-            [i + 1, b],
-        ]);
-    }
-    let [[a, b], [u, v]] = bounds;
-    for j in b.saturating_sub(1)..=(h - 2).min(v) {
-        for i in a.saturating_sub(1)..=(w - 2).min(u) {
-            for face in [
-                [[i, j], [i, j + 1], [i + 1, j]],
-                [[i + 1, j], [i, j + 1], [i + 1, j + 1]],
-            ] {
-                if !face.iter().any(|&[x, z]| wet[z * w + x]) {
-                    continue;
-                }
-                for p in face {
-                    let [x, z] = grid.world(p);
-                    let y = if wet[p[1] * w + p[0]] {
-                        0.
-                    } else {
-                        (surface.vertex(p).elevation - c.spill_m - 0.01).min(0.)
-                    };
-                    out.indices.push(out.vertices.len() as u32);
-                    out.add(Vec3::new(x, y, z), Vec3::Y, [x / 16., -z / 16.])?;
-                }
-            }
-        }
-    }
-    out.finish()
-}
-
-fn river(surface: &TerrainSnapshot) -> Result<Buffer> {
-    let mut out = Buffer::default();
-    let g = surface.grid();
-    let [w, h] = g.dimensions();
-    for j in 1..h {
-        for i in 1..w {
-            let at = [[i - 1, j - 1], [i, j - 1], [i - 1, j], [i, j]];
-            let cell = at.map(|p| surface.vertex(p));
-            if cell.iter().all(|q| q.river_depth <= 0.001) {
-                continue;
-            }
-            let mut points = [Vec3::ZERO; 4];
-            for k in 0..4 {
-                let [x, z] = g.world(at[k]);
-                let q = cell[k];
-                let y = if q.river_depth > 0. {
-                    q.elevation + q.river_depth
-                } else {
-                    // Extend the sheet slightly under the bank so the actual
-                    // shoreline is the intersection with the terrain.
-                    let [x, z] = at[k];
-                    let mut sum = 0.;
-                    let mut count = 0.;
-                    for j in z.saturating_sub(1)..=(z + 1).min(h - 1) {
-                        for i in x.saturating_sub(1)..=(x + 1).min(w - 1) {
-                            let a = surface.vertex([i, j]);
-                            if a.river_depth > 0. {
-                                sum += a.elevation + a.river_depth;
-                                count += 1.;
-                            }
-                        }
-                    }
-                    (sum / count).min(q.elevation - 0.003)
-                };
-                points[k] = Vec3::new(x, y, z);
-            }
-            for face in [[0, 2, 1], [1, 2, 3]] {
-                if face.iter().any(|&k| cell[k].river_depth > 0.001) {
-                    out.triangle(face.map(|k| points[k]), Vec3::Y)?;
-                }
-            }
-        }
-    }
-    Ok(out)
+    .map(|v| v * 1.25)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sashiko::terrain::HeightGrid;
 
     #[test]
-    fn patch_order_keeps_every_collision_face_and_its_winding() {
-        for cells in [1, 7, 8, 17, 128] {
-            let grid = HeightGrid::sample(Vec3::ZERO, cells, 0.5, |x, z| x - z).unwrap();
-            let mut indices = vec![100, 101, 102];
-            tile_indices(&mut indices, grid.triangles(), cells.into(), 103);
-            let mut expected = grid.triangles().to_vec();
-            let (faces, rest) = indices[3..].as_chunks::<3>();
+    fn every_raster_page_uses_the_collision_faces_and_chart_exactly_once() -> Result<()> {
+        let cook = TerrainCook::new(lab::ravine())?;
+        let detail = cook.detail(lab::FACE_BUDGET)?;
+        let mut ids = std::collections::BTreeSet::new();
+        for group in TILES {
+            let (data, chart) = patch(&detail, group)?;
+            let (faces, rest) = data.indices.as_chunks::<3>();
             assert!(rest.is_empty());
-            let mut actual: Vec<_> = faces.iter().map(|f| f.map(|v| v - 103)).collect();
-            actual.sort_unstable();
-            expected.sort_unstable();
-            assert_eq!(actual, expected);
+            let mut faces = faces.iter();
+            assert_eq!(data.vertices.len(), chart.len());
+            for &id in group {
+                assert!(ids.insert(id));
+                let source = detail.tile(id).unwrap();
+                for face in source.triangles() {
+                    for (&index, &local) in faces.next().unwrap().iter().zip(face) {
+                        let p = source.vertices()[local as usize];
+                        assert_eq!(data.vertices[index as usize].position(), p.to_array());
+                        assert_eq!(chart[index as usize], grain_chart(p));
+                    }
+                }
+            }
+            assert!(faces.next().is_none());
         }
+        assert_eq!(ids.len(), detail.base().grid().tile_count());
+        let map = cook.hydrology().unwrap();
+        for seed in lab::reflecting_pools(&cook) {
+            let sheet = detail.basin(map, seed.unwrap())?;
+            let (data, chart) = pool_patch(&detail, &sheet)?;
+            assert_eq!(chart.len(), sheet.triangles().len() * 3);
+            for (i, p) in sheet.triangles().flatten().enumerate() {
+                let y = detail.height([p.x(), p.z()]).unwrap();
+                assert_eq!(data.vertices[i].position(), p.to_array());
+                assert_eq!(chart[i], grain_chart(Vec3::new(p.x(), y, p.z())));
+            }
+        }
+        let empty = pool_patch(&detail, &Default::default())?;
+        assert_eq!(empty.0.vertices.len(), empty.1.len());
+        Ok(())
     }
 }

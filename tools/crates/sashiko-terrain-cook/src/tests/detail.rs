@@ -1,0 +1,132 @@
+use super::*;
+use sashiko_terrain::TerrainDetail;
+
+fn road(x: f32) -> TerrainStroke {
+    TerrainStroke {
+        id: 1,
+        area: BrushPath {
+            points: vec![[x, -6.], [x, 6.]],
+            radius: 1.6,
+            core: 0.55,
+            spline: false,
+        },
+        effect: TerrainEffect::Road {
+            elevations: vec![2., 2.],
+        },
+    }
+}
+fn detail(c: &TerrainCook) -> TerrainDetail {
+    c.detail(100_000).unwrap()
+}
+fn compare(a: &TerrainDetail, b: &TerrainDetail) {
+    for id in a.base().grid().tiles() {
+        assert_eq!(a.tile(id), b.tile(id));
+    }
+}
+
+#[test]
+fn moving_a_road_updates_old_and_new_tiles_and_respects_drainage() {
+    let mut doc = document();
+    doc.rivers = Some(RiverSettings {
+        stride: 4,
+        min_catchment_m2: None,
+        width_m: 1.,
+        depth_m: 0.2,
+        speed_m_s: 0.3,
+    });
+    doc.layers[0].strokes.push(road(-1.));
+    let c = TerrainCook::new(doc.clone()).unwrap();
+    let old = detail(&c);
+    let step = c
+        .apply(&[Replace {
+            layer: 1,
+            stroke: road(2.5),
+        }])
+        .unwrap()
+        .cooked;
+    let edited = detail(&step);
+    let changes = edited.changes_from(&old);
+    assert!(changes.collision.contains(&[1, 1]) && changes.collision.contains(&[2, 2]));
+    for (a, b) in [(-0.375, 3.125), (-1.625, 1.875)] {
+        let track = |d: &TerrainDetail, x| d.sample_at([x, 0.]).unwrap();
+        assert!(track(&old, a).elevation < 1.975 && track(&old, a).compaction > 0.8);
+        assert_eq!(track(&edited, a).elevation, 2.);
+        assert_eq!(track(&edited, a).compaction, 0.);
+        assert!(track(&edited, b).elevation < 1.975 && track(&edited, b).compaction > 0.8);
+    }
+    let map = step.hydrology().unwrap();
+    for (i, cell) in map.cells().iter().enumerate() {
+        assert_eq!(edited.height(map.center(i)), Some(cell.elevation));
+    }
+    compare(
+        &edited,
+        &detail(&TerrainCook::new(step.document().clone()).unwrap()),
+    );
+    compare(&old, &detail(&step.update(doc).unwrap().cooked));
+}
+
+#[test]
+fn masks_opacity_protection_history_and_paint_use_the_same_recipe_order() {
+    let mut doc = document();
+    let p = [0.625, 0.];
+    doc.layers[0].strokes.push(road(0.));
+    doc.layers.push(TerrainLayer::new(2, "edit"));
+    let c = TerrainCook::new(doc).unwrap();
+    let old = detail(&c);
+    let apply = |ops: Vec<TerrainOperation>| detail(&c.apply(&ops).unwrap().cooked);
+    let height = old.height(p).unwrap();
+    assert!(height < 1.97);
+    let half = apply(vec![Opacity {
+        layer: 1,
+        value: 0.5,
+    }]);
+    assert!((half.height(p).unwrap() - (height + 2.) * 0.5).abs() < 1e-5);
+    let paint = apply(vec![draw(
+        2,
+        1,
+        p,
+        1.,
+        TerrainEffect::Paint {
+            material: [0, 0, 0, 255],
+        },
+    )]);
+    assert!(paint.changes_from(&old).collision.is_empty());
+    compare(&paint, &old);
+    for edit in [
+        TerrainEffect::Smooth,
+        TerrainEffect::Restore,
+        TerrainEffect::Flatten { elevation: 2. },
+        TerrainEffect::Raise { metres: 0.2 },
+    ] {
+        let result = apply(vec![draw(2, 1, p, 2., edit)]);
+        assert!(result.height(p).unwrap() >= 2. - 1e-6);
+        assert_eq!(result.sample_at(p).unwrap().compaction, 0.);
+    }
+    let mask = apply(vec![Mask {
+        layer: 1,
+        mask: Some(BrushPath::circle([2., 4.], 1.)),
+    }]);
+    assert_eq!(mask.height(p), Some(2.));
+    let protected = apply(vec![
+        draw(2, 1, p, 1., TerrainEffect::Protect { value: 1. }),
+        Move { layer: 2, index: 0 },
+    ]);
+    assert_eq!(protected.height(p), Some(2.));
+}
+
+#[test]
+fn a_road_missed_by_all_lattice_vertices_still_invalidates_contacts() {
+    let c = TerrainCook::new(document()).unwrap();
+    let mut s = road(0.25);
+    s.area.radius = 0.2;
+    let change = c
+        .apply(&[Draw {
+            layer: 1,
+            stroke: s,
+        }])
+        .unwrap();
+    assert!(change.changes.samples.is_empty());
+    let changed = detail(&change.cooked).changes_from(&detail(&c));
+    assert!(!changed.collision.is_empty() && !changed.shading.is_empty());
+    assert!(changed.drainage.is_empty());
+}

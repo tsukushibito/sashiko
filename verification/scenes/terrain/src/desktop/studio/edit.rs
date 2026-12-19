@@ -35,7 +35,13 @@ impl Editor {
             self.path.push(pos);
         }
     }
-    fn pointer(&mut self, s: &mut Stage, pos: [f32; 2], down: bool) -> Result<()> {
+    fn pointer(
+        &mut self,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        pos: [f32; 2],
+        down: bool,
+    ) -> Result<()> {
         let panel = s.panel.as_ref().unwrap();
         if down {
             self.path.clear();
@@ -43,7 +49,7 @@ impl Editor {
             self.composition.clear();
             self.dirty = true;
             if let Some(a) = panel.target(pos) {
-                return self.act(s, a);
+                return self.act(s, renderer, a);
             }
             if !panel.canvas(pos) || self.mode != Mode::Edit {
                 return Ok(());
@@ -71,7 +77,7 @@ impl Editor {
                 self.power,
             );
             self.path.clear();
-            self.apply(op?)?;
+            self.apply(s, renderer, op?)?;
             self.message = format!("{}を適用  ・  元に戻す  Ctrl + Z", self.brush.name());
         }
         Ok(())
@@ -106,11 +112,17 @@ impl Editor {
             let p = lens.eye + delta * stride;
             let x = p.x().clamp(-127.5, 127.5);
             let z = p.z().clamp(-127.5, 127.5);
-            let floor = s.cook.surface().height([x, z]).unwrap() + 0.18;
+            let floor = s.ground.detail.height([x, z]).unwrap() + 0.18;
             lens.eye = Vec3::new(x, p.y().min(250.).max(floor), z);
         }
     }
-    fn key(&mut self, s: &mut Stage, key: KeyCode, ctrl: bool) -> Result<()> {
+    fn key(
+        &mut self,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        key: KeyCode,
+        ctrl: bool,
+    ) -> Result<()> {
         use KeyCode::*;
         if self.typing {
             match key {
@@ -171,9 +183,15 @@ impl Editor {
             Digit6 => Action::Camera(5),
             _ => return Ok(()),
         };
-        self.act(s, action)
+        self.act(s, renderer, action)
     }
-    pub(super) fn input(&mut self, i: &mut Controls, s: &mut Stage, scripted: bool) -> Result<()> {
+    pub(super) fn input(
+        &mut self,
+        i: &mut Controls,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        scripted: bool,
+    ) -> Result<()> {
         let scale = SIZE[0] / s.extent[0] as f32;
         let logical = |p: [f32; 2]| p.map(|x| x * scale);
         if self.last_poll.elapsed() >= Duration::from_millis(500) || scripted {
@@ -188,8 +206,8 @@ impl Editor {
         self.motion(s, i);
         for event in i.events.drain(..) {
             let result = match event {
-                Input::Pointer(p, down) => self.pointer(s, logical(p), down),
-                Input::Key(k, ctrl) => self.key(s, k, ctrl),
+                Input::Pointer(p, down) => self.pointer(s, renderer, logical(p), down),
+                Input::Key(k, ctrl) => self.key(s, renderer, k, ctrl),
                 Input::Text(t) if self.typing => {
                     stamp_text(&mut self.text, &t);
                     self.dirty = true;
@@ -244,8 +262,13 @@ impl Editor {
         Ok(())
     }
 
-    fn apply(&mut self, op: TerrainOperation) -> Result<()> {
-        self.review.edit(&[op])?;
+    fn apply(
+        &mut self,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        op: TerrainOperation,
+    ) -> Result<()> {
+        s.install_edit(renderer, self.review.prepare_edit(&[op])?)?;
         self.committed();
         Ok(())
     }
@@ -305,7 +328,7 @@ impl Editor {
         self.sync = true;
         Ok(())
     }
-    fn act(&mut self, s: &mut Stage, a: Action) -> Result<()> {
+    fn act(&mut self, s: &mut Stage, renderer: &mut WindowRenderer, a: Action) -> Result<()> {
         use Action::*;
         self.dirty = true;
         self.path.clear();
@@ -338,7 +361,7 @@ impl Editor {
             }
             Radius(d) => self.radius = (self.radius * 1.25f32.powi(i32::from(d))).clamp(0.5, 36.),
             Power(d) => self.power = (self.power + f32::from(d) * 0.1).clamp(0.1, 5.),
-            Add | Enable | Lock | Layer(_) | Seed | Erode => self.layer_action(a)?,
+            Add | Enable | Lock | Layer(_) | Seed | Erode => self.layer_action(s, renderer, a)?,
             Sun(j) => {
                 self.hour = j;
                 self.refresh = true;
@@ -370,7 +393,7 @@ impl Editor {
             }
             Light(light) => self.light = light,
             History(redo) => {
-                self.review.history(redo)?;
+                s.install_edit(renderer, self.review.prepare_history(redo)?)?;
                 self.committed();
                 self.message = if redo {
                     "やり直しました"
@@ -385,7 +408,7 @@ impl Editor {
                 self.inbox()?;
             }
             Publish => {
-                if self.after {
+                if self.after || s.cook.document() != self.review.cook().document() {
                     return Err("提案を採用するか元の地形に戻してから保存してください".into());
                 }
                 let saved = self.review.publish()?;
@@ -456,7 +479,13 @@ impl Editor {
                 self.sync = true;
             }
             Accept => {
-                if !self.after {
+                if !self.after
+                    || self.sync
+                    || self
+                        .candidate
+                        .as_ref()
+                        .is_none_or(|p| p.cook().document() != s.cook.document())
+                {
                     return Err("選んだ案を表示してから採用してください".into());
                 }
                 let candidate = self.candidate.take().ok_or("案を選んでください")?;
@@ -482,7 +511,12 @@ impl Editor {
         }
         Ok(())
     }
-    fn layer_action(&mut self, a: Action) -> Result<()> {
+    fn layer_action(
+        &mut self,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        a: Action,
+    ) -> Result<()> {
         let doc = self.review.cook().document();
         let layers = &doc.layers;
         if a == Action::Add {
@@ -493,10 +527,14 @@ impl Editor {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or("層の上限です")?;
-            self.apply(TerrainOperation::Add {
-                layer,
-                name: format!("編集 {layer}"),
-            })?;
+            self.apply(
+                s,
+                renderer,
+                TerrainOperation::Add {
+                    layer,
+                    name: format!("編集 {layer}"),
+                },
+            )?;
             self.layer = layer;
         } else if matches!(a, Action::Seed | Action::Erode) {
             let mut doc = doc.clone();
@@ -510,7 +548,7 @@ impl Editor {
                     lab::ravine().recipe.erosion.steps
                 };
             }
-            self.review.replace(doc)?;
+            s.install_edit(renderer, self.review.prepare_replace(doc)?)?;
             self.committed();
             self.message = "地形を再生成しました".to_owned();
         } else {
@@ -522,14 +560,22 @@ impl Editor {
             let layer = item.id;
             match a {
                 Action::Layer(d) => self.layer = layers[cycle(index, d, layers.len())].id,
-                Action::Lock => self.apply(TerrainOperation::Lock {
-                    layer,
-                    locked: !item.locked,
-                })?,
-                Action::Enable => self.apply(TerrainOperation::Enable {
-                    layer,
-                    enabled: !item.enabled,
-                })?,
+                Action::Lock => self.apply(
+                    s,
+                    renderer,
+                    TerrainOperation::Lock {
+                        layer,
+                        locked: !item.locked,
+                    },
+                )?,
+                Action::Enable => self.apply(
+                    s,
+                    renderer,
+                    TerrainOperation::Enable {
+                        layer,
+                        enabled: !item.enabled,
+                    },
+                )?,
                 _ => unreachable!(),
             }
         }

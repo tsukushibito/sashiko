@@ -2,6 +2,7 @@
 use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, TileId};
 use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
+mod detail;
 mod document;
 mod edit;
 mod erosion;

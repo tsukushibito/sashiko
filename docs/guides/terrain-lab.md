@@ -28,7 +28,8 @@ $case = Join-Path $env:LOCALAPPDATA 'Sashiko/terrain-lab'
 cargo sashiko --project $project run --assets $assets -- --workspace $case --frame-thread high-qos
 ```
 
-標準は D3D12、表示は 1280×720 です。`--vulkan`、`--width 1920`、`--mute` を選べます。
+標準は D3D12、表示は 1280×720 です。太陽の影には仮想シャドウマップ（VSM）を使います。
+`--vulkan`、`--width 1920`、`--mute` を選べます。
 幅は 640〜3840 の 16 の倍数で、縦横比は 16 対 9 です。
 `--workspace` に新しいディレクトリを指定すると[初期地形](../../verification/scenes/terrain/ravine.json)から始まります。
 同じ場所なら編集中の原本と提案を開きます。画面を使わずに動作を確認するには、素材の準備なしで
@@ -48,13 +49,32 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 | 操作 | 効果 |
 |---|---|
 | `B` / `F` / `G` | 編集 / 飛行 / 地表のカプセル歩行 |
+| `H` | 地表から 40 cm の高さで低速移動。歩行に戻すには `G` |
 | 右ドラッグ、`WASD`、左 `Shift` | 視線の回転、移動、高速移動 |
 | `Q` / `E` | 飛行中に下降 / 上昇 |
 | `1`〜`6` | 渓流、上空、水辺、浅瀬、林道、全景へ移動 |
+| `7` / `8` / `9` / `0` | 轍、路肩、川岸、水たまりの撮影位置へ移動 |
 | `C` | 環境パネルと Codex パネルの切り替え |
 | `Tab` / `Esc` | UI の表示切替 / 入力や描画の中止、隠した UI の復帰、終了 |
 
 歩行の当たり判定は地表と川底が対象です。装飾の草木や岩は地面に合わせて再配置しますが、固体としては扱いません。
+
+## 地面だけを観察する
+
+次の例では、植生や配置した岩を影・間接光からも外します。川、水たまり、土に混ざった砂利は残ります。
+専用の案件に分けると、通常表示用の地形を変えずに道の位置や深さを試せます。
+
+```powershell
+$ground = Join-Path $env:LOCALAPPDATA 'Sashiko/terrain-ground'
+cargo sashiko --project $project run --assets $assets -- --bare-ground --workspace $ground --scene terrain-rain-gi --width 1920 --frame-thread high-qos
+```
+
+1. `8` で路肩を開き、`H` で地面に沿って進みます。`Tab` で操作パネルを隠せます。
+2. `0` で林道の窪みへ移り、`R` を 2 回押して豪雨を選びます。水面に反射と波紋が出たら `Space` で止め、`L` で間接光を切り替えます。
+3. 再生に戻し、もう一度 `R` を押して水際が引く様子を観察します。`T` で時刻を変えると、横から光の当たる轍と砂利を比較できます。
+
+数字キーは撮影時の位置を再現します。地形を変更した後は `H` で現在の地面から高さを取り直せます。
+道の轍や窪みの細かい起伏は、再起動時に保存済みの原本から再生成します。雨の途中の水量や時刻は保存されません。
 
 ## Codex に依頼して一部を採用する
 
@@ -87,8 +107,8 @@ cargo sashiko --project $project run --assets $assets -- --workspace $demo --fra
 ## 雨と間接光を見比べる
 
 `3` で水辺に移動し、右の「豪雨」を選びます。林道の窪地に水がたまったら `Space` で止め、`L` で照明を切り替えます。
-DDGI を最初に選ぶと、光線追跡の準備で画面が一時停止します。[RTX 3060 での計測](../verification/world.md#terrain-lab)では
-Vulkan で約 1.4 秒でした。切り替え後はプローブが更新されるまで数フレーム待ちます。水位、雨粒、風を同じ時点に保ったまま比較できます。
+DDGI を最初に選ぶと、光線追跡の準備で画面が一時停止します。[RTX 3060 での計測](../verification/world.md#terrain-lab)を参照してください。
+切り替え後はプローブが更新されるまで数フレーム待ちます。水位、雨粒、風を同じ時点に保ったまま比較できます。
 
 | 操作 | 条件 |
 |---|---|

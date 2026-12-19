@@ -39,11 +39,11 @@ impl Stage {
         let stats = rain.drops.stats();
         let trail = water.wetness(Vec2::new(-4.85, 3.25)).unwrap();
         let p = self.feet;
-        let q = self.cook.surface().query([p.x(), p.z()]).unwrap();
+        let q = self.ground.query([p.x(), p.z()]).unwrap();
         let state = json!({
             "route":self.scene.name(),"clock":self.snapshot.time.weather,"sun":self.sky.direct_lux,
             "lighting":format!("{:?}",self.light),"ddgi":self.probes.is_some(),"wet_gi":self.light==Light::Dynamic,
-            "erosion_m3":self.cook.erosion().eroded_m3, "elevation":self.cook.surface().height([-7.,0.]),
+            "erosion_m3":self.cook.erosion().eroded_m3, "elevation":self.ground.detail.height([-7.,0.]),
             "generation":self.cook.surface().generation(),"tiles":self.cook.surface().tiles().len(),
             "feet":p.to_array(),"ground":q.elevation,"river_depth":q.river_depth,
             "rain": self.snapshot.background.rain_mm_h,"wind":self.snapshot.background.wind.to_array(),
@@ -108,7 +108,13 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let frames = if scene.storm() { 241 } else { 65 };
+    let frames = if options.still {
+        1
+    } else if scene.storm() {
+        241
+    } else {
+        65
+    };
     let mut log = if let Some(survey) = options.survey {
         let mut file =
             std::io::BufWriter::new(std::fs::File::create(output.join("survey.ndjson"))?);
@@ -119,7 +125,9 @@ pub(super) fn shots(
             json!({
                 "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
-                "prop_groups":stage.gi_groups.len(), "warmup":48, "ssr":!options.no_ssr,
+                "prop_groups":stage.gi_groups.len(), "warmup":48,
+                "ssr":stage.post.camera(stage.lens.eye.to_array()).settings().ssr > 0.,
+                "shadows":format!("{:?}", options.shadows.unwrap_or(Shadows::Vsm)),
             })
         )?;
         Some(file)

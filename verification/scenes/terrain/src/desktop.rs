@@ -9,6 +9,7 @@ use sashiko_renderer::{
         output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
         post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
         temporal,
+        virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
     },
     pbr::{Bounds, DdgiView, ShadowSettings, Sun, Transform},
     pipeline::{SceneAssets, SceneInput, StandardConfig},
@@ -29,7 +30,7 @@ use geometry::{Geometry, Models};
 use sashiko::{
     environment::{Environment, Snapshot, sky::SkyFrame},
     math::{Vec2, Vec3},
-    terrain::{TerrainChangeSet, TerrainSnapshot},
+    terrain::{TerrainChangeSet, TerrainDetail},
 };
 use sashiko_renderer::{
     ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbes},
@@ -54,6 +55,13 @@ const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-valida
 } else {
     60
 });
+
+#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
+enum Shadows {
+    Vsm,
+    Csm,
+    Off,
+}
 
 #[derive(clap::Args)]
 pub(super) struct Options {
@@ -91,6 +99,12 @@ pub(super) struct Options {
     dry: bool,
     #[arg(long, requires = "survey", value_parser = clap::value_parser!(u16).range(0..1440))]
     sun_minute: Option<u16>,
+    /// Compare real sun shadows under identical lighting. Only for ground surveys.
+    #[arg(long, requires = "survey", value_enum)]
+    shadows: Option<Shadows>,
+    /// Capture just the first settled dry frame when checking a shadow angle.
+    #[arg(long, requires = "dry", conflicts_with = "all_frames")]
+    still: bool,
     #[arg(long, requires = "inspect_stdio", conflicts_with = "scene")]
     visual_qa: Option<PathBuf>,
     #[arg(long, requires = "visual_qa")]
@@ -156,7 +170,6 @@ struct Stage {
     models: Option<Models>,
     indices: [usize; geometry::OBJECTS],
     cover: geometry::Cover,
-    ponds: [Option<usize>; geometry::POOLS],
     scene: Scene,
     lens: Lens,
     extent: [u32; 2],
@@ -214,15 +227,16 @@ fn open(
         .then(|| Models::read(assets))
         .transpose()?;
     let light = Light::for_scene(scene);
-    let ground = Ground::build(cook.surface(), None)?;
+    let ground = Ground::new(&cook)?;
     let feet = ground.feet([-4.5, 0.])?;
     let lens = options
         .camera
         .map(Lens::preset)
         .unwrap_or_else(|| Lens::scripted(scene, 1, feet));
-    let geo = Geometry::build(&cook, models.as_ref(), None, light != Light::Ibl)?;
+    let geo = Geometry::build(&ground, models.as_ref(), None, light != Light::Ibl)?;
     let mut meshes = Meshes::new(MeshCapacity {
-        meshes: geometry::OBJECTS,
+        // One live generation and one incoming change at an idle boundary.
+        meshes: geometry::OBJECTS * 2,
         retired_mesh_versions: geometry::OBJECTS * 2,
     })?;
     let mut materials = Materials::default();
@@ -314,11 +328,33 @@ fn open(
     };
     let mut config = StandardConfig::new(extent);
     config.fxaa = false;
-    config.shadows = Some(ShadowSettings {
+    // The inspector's Quality plane explicitly reads four CSM depth layers.
+    // Interactive, display capture, editor checks and timing runs use VSM.
+    let shadows = if quality {
+        Shadows::Csm
+    } else {
+        options.shadows.unwrap_or(Shadows::Vsm)
+    };
+    config.shadows = (shadows != Shadows::Off).then_some(ShadowSettings {
         resolution: if quality { 512 } else { 1536 },
         distance: 70.,
         ..Default::default()
     });
+    if shadows == Shadows::Vsm {
+        let groups = MeshletOptions {
+            // Cover is merged by material. Keep trees and rocks partitioned
+            // when the camera reveals a new set of shadow pages.
+            max_groups: if models.is_some() { 2048 } else { 1024 },
+            cull: true,
+            sort: false,
+        };
+        config.virtual_shadows = Some(VirtualShadowPrograms::import(
+            fmt,
+            false,
+            Some(groups),
+            read,
+        )?);
+    }
     let mut wc = WindowRendererConfig::new(2usize.try_into()?);
     wc.capture = if options.shots.is_some() || options.studio_check.is_some() {
         Some(CapturePlane::DisplayColor)
@@ -377,7 +413,7 @@ fn open(
     let maps = Maps::load(
         &mut renderer,
         assets,
-        cook.surface(),
+        &ground.detail,
         &mut materials,
         &handles,
         interactive,
@@ -394,7 +430,6 @@ fn open(
         models,
         indices,
         cover: geo.cover,
-        ponds: geo.ponds,
         scene,
         lens,
         extent,
@@ -442,6 +477,17 @@ fn open(
 
 impl Stage {
     fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
+        let assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        let (probes, groups) = Self::prepare_probes(renderer, assets, geo)?;
+        self.probes = Some(probes);
+        self.gi_groups = groups;
+        Ok(())
+    }
+    fn prepare_probes(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        geo: geometry::Rays,
+    ) -> Result<(WindowProbes, Vec<usize>)> {
         if !WindowProbes::supported(renderer)? {
             return Err("DDGI requires hardware ray queries".into());
         }
@@ -456,62 +502,100 @@ impl Stage {
             water_to_saturated: sashiko::rain::WATER_REFLECTANCE,
             groups: &geo.groups,
         };
-        self.probes = Some(WindowProbes::prepare_surfaces(
+        let probes = WindowProbes::prepare_surfaces(
             renderer,
-            SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects),
+            assets,
             tracking,
             &geo.triangles,
             geo.receivers,
             &geo.materials,
             Some(wet),
-        )?);
-        self.gi_groups = geo.types;
-        Ok(())
+        )?;
+        Ok((probes, geo.types))
     }
-    fn replace(
+    fn replace(&mut self, renderer: &mut WindowRenderer, cook: TerrainCook) -> Result<()> {
+        self.replace_with(renderer, cook, || Ok(()))
+    }
+    fn replace_with(
         &mut self,
         renderer: &mut WindowRenderer,
         cook: TerrainCook,
-        changes: &TerrainChangeSet,
+        publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        let (ground, changes) = self.ground.rebuild(&cook)?;
+        if changes.samples.is_empty() && changes.shading.is_empty() && changes.drainage.is_empty() {
+            publish()?;
+            self.cook = cook;
+            return Ok(());
+        }
         let geo = Geometry::build(
-            &cook,
+            &ground,
             self.models.as_ref(),
-            Some((changes, &self.cover)),
+            Some((&changes, &self.cover)),
             self.light != Light::Ibl,
         )?;
-        let ground = Ground::build(cook.surface(), Some((&self.ground, changes)))?;
         let mut new_water = lab::water(&cook)?;
         new_water.transfer_from(&self.weather.water)?;
+        let camera = self.lens.view(self.extent)?;
         if !renderer.wait_idle(WAIT)? {
             return Err("waiting for terrain edit boundary".into());
         }
+        let surface = self.maps.prepare(renderer, &ground.detail, &changes)?;
+        let mut objects = self.objects.clone();
+        let mut probes = None;
+        let mut groups = Vec::new();
+        // Retain every old mesh handle and image until the complete new
+        // set, including its indirect scene, has passed preparation.
+        let prepare = (|| -> Result<()> {
+            for page in geo.pages {
+                objects[self.indices[page.slot]].mesh = self.meshes.create(page.mesh)?;
+            }
+            surface.bind(&mut self.materials, &self.handles)?;
+            renderer.prepare_scene(SceneAssets::new(
+                &mut self.meshes,
+                &mut self.materials,
+                &objects,
+            ))?;
+            if let Some(rays) = geo.rays {
+                let assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &objects);
+                let (p, types) = Self::prepare_probes(renderer, assets, rays)?;
+                probes = Some(p);
+                groups = types;
+            }
+            renderer.cut_camera(camera)?;
+            // The case may have changed since the brush was released. Keep
+            // the old scene available until the durable commit succeeds.
+            publish()
+        })();
+        if let Err(error) = prepare {
+            renderer.retire_probes(&mut probes)?;
+            self.maps.surface.bind(&mut self.materials, &self.handles)?;
+            for (old, new) in self.objects.iter().zip(&objects) {
+                if old.mesh != new.mesh {
+                    self.meshes.remove(new.mesh)?;
+                }
+            }
+            renderer.prepare_scene(SceneAssets::new(
+                &mut self.meshes,
+                &mut self.materials,
+                &self.objects,
+            ))?;
+            return Err(error);
+        }
         renderer.retire_probes(&mut self.probes)?;
-        self.maps.refresh(
-            renderer,
-            cook.surface(),
-            changes,
-            &mut self.materials,
-            self.handles[geometry::SOIL],
-        )?;
-        for page in geo.pages {
-            let object = &mut self.objects[self.indices[page.slot]];
-            self.meshes.update(object.mesh, page.mesh)?;
+        for (old, new) in self.objects.iter().zip(&objects) {
+            if old.mesh != new.mesh {
+                self.meshes.remove(old.mesh)?;
+            }
         }
-        renderer.prepare_scene(SceneAssets::new(
-            &mut self.meshes,
-            &mut self.materials,
-            &self.objects,
-        ))?;
-        if let Some(rays) = geo.rays {
-            self.trace(renderer, rays)?;
-        }
+        self.objects = objects;
+        self.probes = probes;
+        self.gi_groups = groups;
+        self.maps.surface = surface;
         self.cover = geo.cover;
-        self.ponds = geo.ponds;
         self.weather.water = new_water;
         self.ground = ground;
         self.cook = cook;
-        renderer.cut_camera(self.lens.view(self.extent)?)?;
         Ok(())
     }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, _quality: bool) -> Result<()> {
@@ -533,7 +617,7 @@ impl Stage {
                 doc.recipe.erosion.steps = 0;
             }
             let update = self.cook.update(doc)?;
-            self.replace(renderer, update.cooked, &update.changes)?;
+            self.replace(renderer, update.cooked)?;
         }
         if self.scene == Scene::Edit && (n == 18 || n == 49) {
             let update = if n == 18 {
@@ -541,7 +625,7 @@ impl Stage {
             } else {
                 self.cook.update(self.base.document().clone())?
             };
-            self.replace(renderer, update.cooked, &update.changes)?;
+            self.replace(renderer, update.cooked)?;
         }
         if self.scene == Scene::Walk {
             for _ in 0..3 {
@@ -557,7 +641,7 @@ impl Stage {
         };
         if self.survey.is_none() && matches!(self.choice, Some(6..=9)) {
             let eye = self.lens.eye;
-            let y = self.cook.surface().height([eye.x(), eye.z()]).unwrap();
+            let y = self.ground.detail.height([eye.x(), eye.z()]).unwrap();
             self.lens.eye = Vec3::new(eye.x(), y + 0.4, eye.z());
         }
         if n == 1 {
@@ -587,22 +671,21 @@ impl Stage {
         )?;
         self.maps.ibl.nits_per_unit = self.sky.sky_lux;
         self.weather.tick(
-            self.cook.surface(),
+            &self.ground,
             &self.snapshot,
             &self.sky,
             (self.lens, moving),
             &mut self.materials,
             self.handles,
         )?;
-        for (k, cell) in self.ponds.into_iter().enumerate() {
+        for (k, level) in self
+            .ground
+            .levels(&self.weather.water)
+            .into_iter()
+            .enumerate()
+        {
             let i = geometry::TILES.len() + 4 + k;
-            let water = &self.weather.water;
-            let y = cell
-                .and_then(|j| {
-                    let depth = water.levels()[j].pool_mm;
-                    (depth > 0.6).then(|| water.map().cells()[j].elevation + depth * 0.001)
-                })
-                .unwrap_or(-80.);
+            let y = level.unwrap_or(-80.);
             let t = Transform::new([[1., 0., 0., 0.], [0., 1., 0., y], [0., 0., 1., 0.]])?;
             self.objects[self.indices[i]].transform = if self.quality {
                 t.with_capture_token(i as u32 + 1)?

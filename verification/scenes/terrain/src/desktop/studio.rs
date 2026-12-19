@@ -10,7 +10,7 @@ use lab::Brush;
 pub(super) use panel::{LIMIT, PAGE, Panel};
 use sashiko::environment::{Keyframe, SECOND, Time, water::RainFlux};
 use sashiko_world_cook::terrain::TerrainOperation;
-use sashiko_world_review_core::terrain::{Candidate, TerrainReview};
+use sashiko_world_review_core::terrain::{Candidate, PreparedEdit, TerrainReview};
 use std::time::Instant;
 
 const SIZE: [f32; 2] = [1440., 810.];
@@ -34,7 +34,7 @@ impl Mode {
         if self == Self::Close {
             s.lens.eye = Vec3::new(
                 p.x(),
-                s.cook.surface().height([p.x(), p.z()]).unwrap() + 0.4,
+                s.ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
                 p.z(),
             );
         } else {
@@ -176,9 +176,10 @@ pub(super) fn run(
         let input = host.input();
         if let Some(test) = &mut scripted {
             test.before(frame, input, &mut editor, &stage)?;
+            test.rollback(frame, &mut editor, &mut stage, &mut renderer)?;
         }
         let was_typing = input.typing;
-        editor.input(input, &mut stage, scripted.is_some())?;
+        editor.input(input, &mut stage, &mut renderer, scripted.is_some())?;
         if editor.exit {
             break;
         }
@@ -195,7 +196,7 @@ pub(super) fn run(
                 );
             }
         }
-        editor.update(&mut stage, &mut renderer)?;
+        editor.update(&mut stage, &mut renderer, scripted.is_some())?;
         if let Some(test) = &mut scripted {
             test.after(frame, &editor, &stage, start.elapsed())?;
         }
@@ -236,6 +237,19 @@ pub(super) fn run(
         test.finish(frame, &editor)?;
     }
     stage.finish(renderer)
+}
+
+impl Stage {
+    fn install_edit(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        edit: PreparedEdit<'_>,
+    ) -> Result<()> {
+        self.replace_with(renderer, edit.cook().clone(), || {
+            edit.commit()?;
+            Ok(())
+        })
+    }
 }
 
 impl Editor {
@@ -285,7 +299,12 @@ impl Editor {
             }],
         )?)
     }
-    fn update(&mut self, s: &mut Stage, renderer: &mut WindowRenderer) -> Result<()> {
+    fn update(
+        &mut self,
+        s: &mut Stage,
+        renderer: &mut WindowRenderer,
+        scripted: bool,
+    ) -> Result<()> {
         if self.sync {
             let showing = if self.after {
                 self.candidate.as_ref().map(Candidate::cook)
@@ -293,29 +312,31 @@ impl Editor {
                 None
             }
             .unwrap_or_else(|| self.review.cook());
-            if s.cook.document() != showing.document() {
-                let changes = TerrainChangeSet::between(s.cook.surface(), showing.surface());
-                if changes.samples.is_empty() {
-                    s.cook = showing.clone();
-                } else {
-                    s.replace(renderer, showing.clone(), &changes)?;
-                    if self.mode.grounded() {
-                        s.feet = s.ground.feet([s.feet.x(), s.feet.z()])?;
-                        self.mode.follow(s);
-                    }
-                }
-                self.refresh = true;
+            self.sync = false;
+            if s.cook.document() != showing.document()
+                && let Err(err) = s.replace(renderer, showing.clone())
+            {
+                // A proposal cannot be adopted until it was displayed.
+                // Return to the committed bed after a failed preview.
+                self.sync = self.after;
+                self.after = false;
+                self.candidate = None;
+                self.report(Err(err), scripted)?;
             }
+            if self.mode.grounded() {
+                s.feet = s.ground.feet([s.feet.x(), s.feet.z()])?;
+                self.mode.follow(s);
+            }
+            self.refresh = true;
             let layers = &self.review.cook().document().layers;
             if !layers.iter().any(|l| l.id == self.layer) {
                 self.layer = layers.last().map_or(0, |l| l.id);
             }
-            self.sync = false;
         }
         if self.light != s.light {
             if self.light != Light::Ibl && s.probes.is_none() {
                 if WindowProbes::supported(renderer)? {
-                    let rays = s.cover.rays(s.cook.surface());
+                    let rays = s.cover.rays(&s.ground);
                     if !renderer.wait_idle(WAIT)? {
                         return Err("waiting for DDGI geometry".into());
                     }
@@ -363,7 +384,7 @@ impl Editor {
         self.refresh = false;
         self.step = false;
         let panel = s.panel.as_mut().ok_or("no editor panel")?;
-        panel.update(self, s.lens, s.cook.surface(), &s.weather.sound, renderer)?;
+        panel.update(self, s.lens, &s.ground.detail, &s.weather.sound, renderer)?;
         self.dirty = false;
         Ok(())
     }

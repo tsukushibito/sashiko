@@ -38,6 +38,38 @@ fn part(id: u64, x: f32) -> TerrainProposal {
 }
 
 #[test]
+fn abandoned_and_stale_edits_preserve_the_saved_source_and_history() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("pending-terrain-{}", storage::unique()));
+    let mut editor = TerrainReview::open(&root, doc)?;
+    let initial = editor.data().base;
+    let op = part(1, 0.);
+    {
+        let edit = editor.prepare_edit(&op.operations)?;
+        assert_eq!(edit.cook().surface().height([0.; 2]), Some(3.));
+        assert_eq!(TerrainReview::open(&root, doc)?.data().base, initial);
+    }
+    assert_eq!(editor.data().base, initial);
+    assert!(editor.history(false).is_err());
+    let edit = editor.prepare_edit(&op.operations)?;
+    let mut other = TerrainReview::open(&root, doc)?;
+    other.request("bank", [0.; 2], 2., [1.; 3])?;
+    assert!(edit.commit().is_err());
+    assert!(editor.reload()?);
+    editor.prepare_edit(&op.operations)?.commit()?;
+    let changed = editor.data().base;
+    drop(editor.prepare_history(false)?);
+    drop(editor.prepare_replace(doc())?);
+    assert!(other.reload()?);
+    assert_eq!(other.data().base, changed);
+    assert_eq!(other.data().undo, [initial]);
+    assert!(other.data().redo.is_empty());
+    editor.history(false)?;
+    assert_eq!(editor.data().base, initial);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn independent_readers_preview_only_selected_parts_and_restore_saved_history() -> Result<()> {
     let root = std::env::temp_dir().join(format!("terrain-case-{}", storage::unique()));
     let mut editor = TerrainReview::open(&root, doc)?;
