@@ -104,7 +104,7 @@ pub enum OverrideTarget {
 }
 
 /// Two proposals writing the same address must declare an order. Independent
-/// fields or rules may share points. Additive sculpting already has an order.
+/// fields or rules may share points. Sculpt and grade share an elevation layer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum EditKey<'a> {
     Placement(&'a str),
@@ -124,7 +124,20 @@ impl Operation {
         use EditKey::*;
         use OverrideTarget as T;
         Ok(match self {
-            Self::Sculpt { .. } => vec![],
+            Self::Sculpt { stroke } => {
+                let step = f32::from(grid.step_m);
+                let [x, z] = stroke.center.map(|v| v / step);
+                let radius = stroke.radius / step;
+                Area::Circle {
+                    center: stroke.center,
+                    radius: stroke.radius,
+                }
+                .points(grid)?
+                .into_iter()
+                .filter(|[i, j]| (f32::from(*i) - x).hypot(f32::from(*j) - z) < radius)
+                .map(Grade)
+                .collect()
+            }
             Self::Grade { area, .. } => area.points(grid)?.into_iter().map(Grade).collect(),
             Self::SetMaterial { area, .. }
             | Self::ClearOverride {

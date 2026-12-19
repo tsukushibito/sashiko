@@ -238,8 +238,12 @@ impl Upload {
             candidate,
             patch: Patch {
                 lease: self.lease,
+                morph: if self.data.surface.layout.detailed_proxy(r) {
+                    LodTransition::DETAIL
+                } else {
+                    LodTransition::PARENT
+                },
                 surface: self.data.surface,
-                morph: LodTransition::PARENT,
                 parts,
                 instances: self.data.instances,
                 beds: self.data.beds,

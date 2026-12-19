@@ -100,6 +100,18 @@ impl Layout {
         self.landscape = base.landscape.clone();
         self
     }
+    pub(crate) fn personal(slot: &sashiko::save::SaveSlot, base: &Layout) -> io::Result<Self> {
+        Ok(match slot.read_optional::<Layout>()? {
+            Some(saved) => saved.with_landscape(base),
+            None => base.clone(),
+        })
+    }
+
+    #[cfg(any(test, all(windows, feature = "desktop")))]
+    /// The distant mesh already uses the full grid in and around edited cells.
+    pub(crate) fn detailed_proxy(&self, r: RegionId) -> bool {
+        self.terrain_changed(&Self::default(), r)
+    }
     pub(super) fn from_layers(layers: &sashiko::asset::world::Layers) -> io::Result<Self> {
         let mut layout = Self {
             landscape: None,
@@ -290,6 +302,34 @@ mod tests {
         scale: 3,
         turn: 0,
     };
+
+    #[test]
+    fn absent_personal_layer_inherits_the_world_but_empty_save_is_intentional() {
+        let mut base = Layout::default();
+        base.place(ROCK).unwrap();
+        base.sculpt([50., 190.], 4., 2., Brush::Raise).unwrap();
+        let dir = std::env::temp_dir().join(format!("sashiko-first-layout-{}", std::process::id()));
+        let slot = sashiko::save::SaveSlot::new(&dir);
+        assert_eq!(Layout::personal(&slot, &base).unwrap(), base);
+        slot.update(|l: &mut Layout| *l = Layout::default())
+            .unwrap();
+        assert_eq!(Layout::personal(&slot, &base).unwrap(), Layout::default());
+        std::fs::remove_file(dir.join("data.json")).unwrap();
+        std::fs::remove_file(dir.join("write.lock")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn edited_peak_needs_no_parent_transition() {
+        let mut layout = Layout::default();
+        let r = id(Vec3::ZERO);
+        assert!(!layout.detailed_proxy(r));
+        layout.sculpt([0., 0.], 4., 2., Brush::Raise).unwrap();
+        assert!(layout.detailed_proxy(r));
+        let (p, parent) = grid(r, &layout).morph_vertices().nth(25 * 51 + 25).unwrap();
+        assert!((p.y() - parent).abs() > 1.59);
+        assert!(!layout.detailed_proxy(id(at([100., 0.]))));
+    }
 
     #[test]
     fn layout_protects_routes_and_rejects_corrupt_saves() {

@@ -345,20 +345,22 @@ mod tests {
             for x in [46, 54] {
                 let xf = f32::from(x);
                 let floor = v.layout().height(xf, 190.);
-                // Probe the interior of a floor triangle, not a shared vertex.
-                let origin = Vec3::new(xf + 0.17, floor + 4., 190.33);
-                let top = v
-                    .physics
-                    .ray(origin, -Vec3::Y * 8., Bodies::Fixed)
-                    .unwrap()
-                    .point
-                    .y();
-                let expected = if rock == Some(x) {
-                    floor + 1.77
-                } else {
-                    v.layout().height(origin.x(), origin.z())
-                };
-                assert!((top - expected).abs() < 0.005, "{x} {expected} {top}");
+                // Exact lattice vertex, shared edge and triangle interior.
+                for (dx, dz) in [(0., 0.), (0., 0.25), (0.17, 0.33)] {
+                    let origin = Vec3::new(xf + dx, floor + 4., 190. + dz);
+                    let top = v
+                        .physics
+                        .ray(origin, -Vec3::Y * 8., Bodies::Fixed)
+                        .unwrap_or_else(|| panic!("no fixed hit from {origin:?}, rock = {rock:?}"))
+                        .point
+                        .y();
+                    let expected = if rock == Some(x) {
+                        floor + 1.77
+                    } else {
+                        v.layout().height(origin.x(), origin.z())
+                    };
+                    assert!((top - expected).abs() < 0.005, "{x} {expected} {top}");
+                }
             }
         };
         valley

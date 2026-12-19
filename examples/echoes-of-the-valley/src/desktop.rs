@@ -1132,10 +1132,9 @@ fn play(
     );
     crate::install_world(&mut game, &root)?;
     if custom {
-        let saved: crate::valley::Layout =
-            layout.as_ref().ok_or("layout needs a directory")?.read()?;
+        let slot = layout.as_ref().ok_or("layout needs a directory")?;
         game.world
-            .set_layout(saved.with_landscape(game.world.layout()))?;
+            .set_layout(crate::valley::Layout::personal(slot, game.world.layout())?)?;
     }
     #[cfg(feature = "capture")]
     if forest_tour && (auto || editing || inspection || stress || limit.is_none()) {

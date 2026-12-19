@@ -174,8 +174,9 @@ impl Editor {
             Load => {
                 self.saved = self
                     .slot
-                    .read()
-                    .map_err(|_| "読込失敗　現在の配置を保持しました")?;
+                    .read_optional()
+                    .map_err(|_| "読込失敗　現在の配置を保持しました")?
+                    .ok_or("まだ保存されていません")?;
                 self.saved.landscape = self.history.current().landscape.clone();
                 self.history.push(self.saved.clone());
                 Ok("保存した地形と配置を読み込みました")

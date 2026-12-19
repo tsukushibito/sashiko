@@ -282,10 +282,12 @@ Mip と XY でページを指定する。物理スロット番号は原本やク
 
 ### 共通部分と作品の境界
 
+地質や水系を含む新しい制作手順と谷への切り替えは[地形の移行計画](terrain.md)を参照する。
+
 [`sashiko::terrain`](../../crates/sashiko-terrain/src/lib.rs) の格子では全区画が同じ向きの対角線と世界座標の標高を使う。
 [標高差分](../../crates/sashiko-terrain/src/elevation.rs)を含む照会は三角形の面上を補間する。
 [地形 LOD](../../crates/sashiko-terrain/src/lod.rs) は外周を固定して内側だけを親の高さから遷移させる。
-隣の区画と分割数が異なる場合の隙間は描画専用の裾で覆う。谷では 2 m の格子を使い、未編集の遠景だけを 4 m にする。
+隣の区画と分割数が異なる場合の隙間は描画専用の裾で覆う。谷では 2 m の格子を使い、未編集の遠景だけを 4 m にする。編集点と法線の参照範囲を含む区画は詳細な遠景を使うので、詳細面の公開時にも 4 m の親形状を経由しない。
 物理には裾を含めず、法線の計算では隣の標高も参照する。
 
 - [sashiko-asset の world](../../crates/sashiko-asset/src/world.rs) は格子、区画、レイヤー、配置 ID、索引とバイナリの読込を持つ。 `sashiko-world-cook`  が[テキストの読込とクック](../../tools/crates/sashiko-world-cook/src/cook.rs)を受け持つ。[制作操作](../../tools/crates/sashiko-world-cook/src/editing.rs)は地形ブラシ、造成、材質、経路や個体の編集を複製に適用する。ブラシを適用する規則とゲーム固有の検査は作品側から渡す。

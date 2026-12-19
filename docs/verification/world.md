@@ -4,6 +4,30 @@
 [配信中のメモリ](#stream-memory)と、[静止した場面の定常区間](#world-drawing)は別に集計している。
 編集の結果は [バイオーム](#biome)、[道と川](#terrain-routes)、[提案の部分採用](#world-review)から選べる。
 
+<a id="terrain-baseline"></a>
+
+## 地形の移行前の基準
+
+2026-12-19、`sashiko-wioa.1` と `sashiko-67z6`。Windows x64、RTX 3060。
+`827b8f65` と[地形の修正](../design/terrain.md)後の谷で、同じクック `20e9f2b4` を調べた。
+
+- 谷の `--headless --probe-world X Z` で (46,190)、(50,190)、(54,190)、(0,0)、(160,10) の標高は
+  両版とも 3.703109、3.651893、3.434767、0.75、−7 m。各点に手置きの物体はない。
+  新しいユーザーで `--headless --record` すると区画の公開は 41 回、帰還は 15,705 tick。
+  テープの SHA-256 はともに `b6ce581d175ae126c630d705a03c7d8d9f792a0224d164b03ab36d1b2c15a649`。
+- 谷を release、`visual-qa,editor,frame-profiling` でビルドし、
+  `--tour --frames 420 --stride 2 --mute --gpu-profile --at 270 --shot tour.png` を実行。
+  D3D12、1920×1080。画像はバイト一致、地形の設置は 12 回、樹木は 114 ページ、2,094 本。
+  先頭 120 枚を除く 300 枚で全描画の GPU 中央値 / p95 は 13.83 / 16.31 → 12.00 / 15.74 ms。
+  フレーム全体は 39.23 / 46.16 → 34.80 / 57.26 ms。各 1 回で負荷も異なり、性能差の判定には使えない。
+- `echoes-of-the-valley` の `review-cli` の統合テストで、造成後の (46,190) への鉛直レイが
+  修正前は共有頂点を外れ、修正後は接地標高と一致した。初回の個人レイヤーと空の保存を区別し、
+  ブラシと造成の同じ標高への書込競合、編集した峰と粗い面の 1.59 m 超の差も回帰検査に含めた。
+- `cargo test --locked --release -p sashiko-physics --features vulkan,d3d12,development-validation --test compute -- --ignored --test-threads=1`
+  と末尾の機能を `memory-profiling` に替えた実行で各 3 件が成功。稜線と頂点の両側、外側を含む。
+  両 API で準備済み GPU、Hybrid の Rust とホストのヒープ操作は 0。
+  `cargo xtask shaders physics` で SPIR-V と DXIL の生成物も照合した。
+
 <a id="valley-weather"></a>
 
 ## 残響の谷の一日と風
@@ -598,7 +622,7 @@ foreach ($api in "vulkan", "d3d12") {
 }
 ```
 
-実際の IME 候補選択、物理的な電源断、ほかの GPU と作品は未検証。衝突の確認は三角形の内部で行う。格子の頂点ちょうどに垂直なレイを当てると結果を得られない場合があり、`sashiko-67z6` で追跡している。
+実際の IME 候補選択、物理的な電源断、ほかの GPU と作品は未検証。地形の共有頂点と辺に対するレイは[地形の移行前の基準](#terrain-baseline)を参照。
 
 <a id="valley-ddgi"></a>
 

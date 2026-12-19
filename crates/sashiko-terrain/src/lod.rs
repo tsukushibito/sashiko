@@ -17,6 +17,8 @@ pub fn surface_normal(p: Vec3, radius: f32, height: impl Fn(f32, f32) -> f32) ->
 pub struct LodTransition(u8);
 impl LodTransition {
     pub const PARENT: Self = Self(u8::MAX);
+    /// No change in resolution between the previous mesh and this one.
+    pub const DETAIL: Self = Self(0);
     pub fn weight(self) -> u8 {
         self.0
     }

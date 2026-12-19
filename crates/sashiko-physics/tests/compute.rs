@@ -285,6 +285,31 @@ fn verify(api: GpuApi) -> Result<(), BatchError> {
     assert_eq!(w.state_hash(), original);
     let baseline = measure(&mut cpu, &w, &queries)?;
     assert_eq!(measure(&mut gpu, &w, &queries)?, baseline);
+    // A non-planar fan at a lattice vertex. Exercise a shared vertex and
+    // edge from both directions as well as a point just outside the mesh.
+    let mut crease = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let center = Vec3::new(46., 3.123109, 190.);
+    let points = [
+        center,
+        center + Vec3::new(2., 0.73, 0.),
+        center + Vec3::new(0., -0.62, 2.),
+        center + Vec3::new(-2., 0.19, 0.),
+    ];
+    crease.add_static_mesh(Pose3::IDENTITY, &points, &[[0, 2, 1], [0, 3, 2]])?;
+    crease.synchronize();
+    let probes = [(0., 4.), (0., -4.), (0.25, 4.), (-0.001, 4.)].map(|(z, h)| RayQuery {
+        origin: center + Vec3::new(0., h, z),
+        delta: Vec3::Y * (-h * 2.),
+        bodies: Bodies::Fixed,
+    });
+    crease.rays(&probes, &mut expected)?;
+    assert!(gpu.rays(&crease, &probes, &mut got)?.finish(WAIT)?);
+    for result in [&expected, &got] {
+        for (hit, drop) in result.iter().zip([0., 0., 0.0775]) {
+            assert!((hit.unwrap().point.y() - (center.y() - drop)).abs() < 1e-5);
+        }
+        assert!(result[3].is_none());
+    }
     // Exactly 4096 primitives fit. Crossing the limit must not issue a
     // truncated query or write even one output element.
     let mut large = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);

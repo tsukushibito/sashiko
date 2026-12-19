@@ -289,6 +289,12 @@ fn dependencies_conflicts_and_worktrees() {
     let (tmp, mut r) = fixture();
     let a = propose(&mut r, HILL);
     let b = r.annotate(4, note(), None).unwrap();
+    assert!(
+        r.propose(5, &b, proposal(HILL))
+            .unwrap_err()
+            .to_string()
+            .contains("both edit")
+    );
     let mut p = proposal(MOVE);
     p.requires.push(a.clone());
     p.reason = "丘が必要".into();

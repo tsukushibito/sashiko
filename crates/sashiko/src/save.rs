@@ -41,9 +41,14 @@ impl SaveSlot {
     }
 
     pub fn read<T: SaveData>(&self) -> io::Result<T> {
+        Ok(self.read_optional()?.unwrap_or_default())
+    }
+
+    /// Distinguish an absent slot from a deliberately saved empty collection.
+    pub fn read_optional<T: SaveData>(&self) -> io::Result<Option<T>> {
         let data = match fs::read(self.dir.join("data.json")) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err),
         };
         let envelope: Envelope<serde_json::Value> = serde_json::from_slice(&data)?;
@@ -61,7 +66,7 @@ impl SaveSlot {
             ));
         };
         value.validate()?;
-        Ok(value)
+        Ok(Some(value))
     }
 
     pub fn update<T: SaveData>(&self, edit: impl FnOnce(&mut T)) -> io::Result<T> {

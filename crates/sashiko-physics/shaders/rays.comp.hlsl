@@ -18,8 +18,16 @@ StructuredBuffer<Ray> rays : register(t1, space0);
 #endif
 RWStructuredBuffer<Hit> results : register(u2, space0);
 
-bool inside_edge(float3 a, float3 b, float3 p, float3 n) {
-    return dot(cross(b - a, p - a), n) >= 0.0;
+// Match collision::distance::covers_ray. Do not fuse one product into
+// the subtraction: reversing a shared edge must negate its determinant.
+float edge(float2 a, float2 b) {
+    precise float e = a.x * b.y - a.y * b.x;
+    return e;
+}
+
+float2 project_ray(float3 p, uint3 k, float2 shear) {
+    precise float2 q = float2(p[k.x],p[k.y]) - shear * p[k.z];
+    return q;
 }
 
 bool cast_triangle(Ray ray, float3 a, float3 b, float3 c, out float4 hit) {
@@ -29,9 +37,17 @@ bool cast_triangle(Ray ray, float3 a, float3 b, float3 c, out float4 hit) {
     if (v == 0.0) return false;
     float time = dot(a - ray.origin, n) / v;
     if (time < 0.0 || time > 1.0) return false;
-    float3 p = ray.origin + ray.delta * time;
+    float3 d = abs(ray.delta);
+    uint z = d.y > d.x ? 1u : 0u;
+    z = d.z > d[z] ? 2u : z;
+    uint3 k = uint3((z + 1u) % 3u, (z + 2u) % 3u, z);
+    float2 shear = float2(ray.delta[k.x], ray.delta[k.y]) / ray.delta[z];
+    float2 pa = project_ray(a - ray.origin, k, shear);
+    float2 pb = project_ray(b - ray.origin, k, shear);
+    float2 pc = project_ray(c - ray.origin, k, shear);
+    float3 e = float3(edge(pa,pb),edge(pb,pc),edge(pc,pa));
     hit = float4(v > 0.0 ? -n : n, time);
-    return inside_edge(a,b,p,n) && inside_edge(b,c,p,n) && inside_edge(c,a,p,n);
+    return (all(e >= 0.0) || all(e <= 0.0)) && any(e != 0.0);
 }
 
 bool cast_box(Ray ray, uint base, float3 center, out float4 hit) {

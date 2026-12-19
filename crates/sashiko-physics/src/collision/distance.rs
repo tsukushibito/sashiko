@@ -222,6 +222,27 @@ fn segment_box(segment: [Vec3; 2], b: Cuboid) -> Contact {
     best
 }
 
+// Test edges in ray space. Project shared vertices once by the same formula
+// on either face. Intersecting each plane first and then testing the rounded
+// hit point can reject both faces at a crease. Keep rays.comp.hlsl in sync.
+#[inline]
+fn covers_ray(t: Triangle, origin: Vec3, delta: Vec3) -> bool {
+    let mut z = usize::from(delta[1].abs() > delta[0].abs());
+    if delta[2].abs() > delta[z].abs() {
+        z = 2;
+    }
+    let (x, y) = ((z + 1) % 3, (z + 2) % 3);
+    let (sx, sy) = (delta[x] / delta[z], delta[y] / delta[z]);
+    let [a, b, c] = t.0.map(|p| {
+        let v = p - origin;
+        [v[x] - sx * v[z], v[y] - sy * v[z]]
+    });
+    let edge = |a: [f32; 2], b: [f32; 2]| a[0] * b[1] - a[1] * b[0];
+    let (u, v, w) = (edge(a, b), edge(b, c), edge(c, a));
+    (u >= 0. && v >= 0. && w >= 0. || u <= 0. && v <= 0. && w <= 0.)
+        && (u != 0. || v != 0. || w != 0.)
+}
+
 #[inline]
 pub(crate) fn ray(origin: Vec3, delta: Vec3, target: Primitive) -> Option<(f32, Vec3)> {
     match target {
@@ -232,7 +253,7 @@ pub(crate) fn ray(origin: Vec3, delta: Vec3, target: Primitive) -> Option<(f32, 
                 return None;
             }
             let time = (t.0[0] - origin).dot(n) / v;
-            if !(0. ..=1.).contains(&time) || !t.contains_projection(origin + delta * time, n) {
+            if !(0. ..=1.).contains(&time) || !covers_ray(t, origin, delta) {
                 return None;
             }
             Some((time, if v > 0. { -n } else { n }))

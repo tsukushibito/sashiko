@@ -59,8 +59,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Some(pair) => std::path::PathBuf::from(&pair[1]),
             None => user_directory("echoes-of-the-valley")?,
         };
-        let saved: crate::valley::Layout = SaveSlot::new(dir.join("layout")).read()?;
-        g.world.set_layout(saved.with_landscape(g.world.layout()))?;
+        let slot = SaveSlot::new(dir.join("layout"));
+        g.world
+            .set_layout(crate::valley::Layout::personal(&slot, g.world.layout())?)?;
         version = "layout".into();
     }
     #[cfg(feature = "qa")]
