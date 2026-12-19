@@ -11,7 +11,8 @@ studio = []
 selection = ["dep:sashiko-renderer"]
 
 [dependencies]
-sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset" }
+sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", features = ["terrain"] }
+sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
 sashiko-world-cook = { version = "0.1.0", path = "../sashiko-world-cook" }
 sashiko-renderer = { version = "0.1.0", path = "../../../crates/sashiko-renderer", default-features = false, optional = true }
 glam = "0.30"

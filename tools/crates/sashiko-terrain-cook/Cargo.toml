@@ -1,0 +1,15 @@
+[package]
+name = "sashiko-terrain-cook"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Reproducible terrain generation, non-destructive editing and catchment construction"
+
+[dependencies]
+sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

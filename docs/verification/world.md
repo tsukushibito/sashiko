@@ -4,6 +4,23 @@
 [配信中のメモリ](#stream-memory)と、[静止した場面の定常区間](#world-drawing)は別に集計している。
 編集の結果は [バイオーム](#biome)、[道と川](#terrain-routes)、[提案の部分採用](#world-review)から選べる。
 
+<a id="terrain-layers"></a>
+
+## 地形の編集と区画の配布
+
+2026-12-19、`sashiko-wioa.2`、Windows x64 の release。
+`cargo test --locked --release --lib -p sashiko-terrain -p sashiko-terrain-cook -p sashiko-asset -p sashiko-world-cook -p sashiko-world-review-core`
+で確認した。[形式と更新の範囲](../design/terrain.md)に対応する。
+
+- 50 cm 間隔の 4×4 区画で、33 回の編集後に毎回 JSON を読み直して全体を再生成し、
+  差分版の全サンプルと照合した。逆順にすべて取り消した結果も一致。小さい変更の再生成は 1 区画。
+  合成順、保護とロック、復元、道路と川、境界をまたぐ平滑化も検査した。
+- 1 区画 32 セル四方の平坦な初版では 16 区画が同じオブジェクトを共有。
+  1 区画の編集後は再エンコード、追加、差分配布とも 1 ページ（33² × 32 = 34,848 B、索引を除く）。
+  別の保存先で全体生成と同じ内容を再現した。旧版を参照中の読み手、破損ページ、二重適用、巻き戻しを確認した。
+- 33.3 cm 間隔で格子原点 (100000,−125000) を指定しても、隣接区画の頂点と地表照会は一致。
+  共有辺のずれ、非有限値、範囲外の入力を拒否した。
+
 <a id="terrain-baseline"></a>
 
 ## 地形の移行前の基準

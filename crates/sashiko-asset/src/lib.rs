@@ -10,6 +10,8 @@ mod material;
 pub mod scene;
 pub mod skin;
 mod store;
+#[cfg(feature = "terrain")]
+pub mod terrain;
 pub mod vt;
 pub mod world;
 #[cfg(feature = "material")]

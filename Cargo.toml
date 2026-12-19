@@ -32,6 +32,7 @@ members = [
     "tools/crates/sashiko-lightmap-bake",
     "tools/crates/sashiko-material-cook",
     "tools/crates/sashiko-qa-core",
+    "tools/crates/sashiko-terrain-cook",
     "tools/crates/sashiko-vegetation-cook",
     "tools/crates/sashiko-wgsl",
     "tools/crates/sashiko-world-cook",

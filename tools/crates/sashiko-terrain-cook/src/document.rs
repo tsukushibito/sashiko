@@ -1,0 +1,244 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub const TERRAIN_FORMAT: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TerrainSource {
+    Uniform {
+        sample: TerrainSample,
+    },
+    /// One immutable north-to-south, row-major input. No duplicate seam samples.
+    Raster {
+        samples: Arc<[TerrainSample]>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainRecipe {
+    pub grid: TerrainGrid,
+    pub seed: u64,
+    pub source: TerrainSource,
+}
+
+impl TerrainRecipe {
+    pub fn validate(&self) -> io::Result<()> {
+        match &self.source {
+            TerrainSource::Uniform { sample } if sample.valid() => Ok(()),
+            TerrainSource::Raster { samples }
+                if samples.len() == self.grid.sample_count()
+                    && samples.iter().all(TerrainSample::valid) =>
+            {
+                Ok(())
+            }
+            _ => Err(invalid("invalid terrain source")),
+        }
+    }
+    pub fn generate(&self) -> io::Result<TerrainSnapshot> {
+        self.validate()?;
+        let w = self.grid.dimensions()[0];
+        TerrainSnapshot::from_fn(self.grid, 0, |[x, z]| match &self.source {
+            TerrainSource::Uniform { sample } => *sample,
+            TerrainSource::Raster { samples } => samples[z * w + x],
+        })
+        .map_err(invalid)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainLayer {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub locked: bool,
+    pub opacity: f32,
+    pub mask: Option<BrushPath>,
+    /// Strokes keep stable addresses within their layer, even when duplicated.
+    pub strokes: Vec<TerrainStroke>,
+}
+
+impl TerrainLayer {
+    pub fn new(id: u64, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            enabled: true,
+            locked: false,
+            opacity: 1.,
+            mask: None,
+            strokes: vec![],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainDocument {
+    pub format: u32,
+    pub recipe: TerrainRecipe,
+    pub layers: Vec<TerrainLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TerrainOperation {
+    Add { layer: u64, name: String },
+    Duplicate { layer: u64, copy: u64, name: String },
+    Delete { layer: u64 },
+    Move { layer: u64, index: usize },
+    Rename { layer: u64, name: String },
+    Lock { layer: u64, locked: bool },
+    Enable { layer: u64, enabled: bool },
+    Opacity { layer: u64, value: f32 },
+    Mask { layer: u64, mask: Option<BrushPath> },
+    Draw { layer: u64, stroke: TerrainStroke },
+    Remove { layer: u64, stroke: u64 },
+    Replace { layer: u64, stroke: TerrainStroke },
+}
+
+impl TerrainDocument {
+    pub fn new(recipe: TerrainRecipe) -> Self {
+        Self {
+            format: TERRAIN_FORMAT,
+            recipe,
+            layers: Vec::new(),
+        }
+    }
+    pub fn validate(&self) -> io::Result<()> {
+        self.recipe.validate()?;
+        self.check_layers()
+    }
+    pub(crate) fn check_layers(&self) -> io::Result<()> {
+        if self.format != TERRAIN_FORMAT || self.layers.len() > 128 {
+            return Err(invalid("unsupported terrain document or too many layers"));
+        }
+        let mut ids = BTreeSet::new();
+        let mut points = 0;
+        let mut smooth = 0;
+        let grid = self.recipe.grid;
+        for layer in &self.layers {
+            if layer.id == 0
+                || !ids.insert(layer.id)
+                || layer.name.trim().is_empty()
+                || layer.name.len() > 256
+                || !(0. ..=1.).contains(&layer.opacity)
+            {
+                return Err(invalid("invalid or duplicate terrain layer"));
+            }
+            if let Some(m) = &layer.mask {
+                m.validate(grid)?;
+                points += m.points.len();
+            }
+            let mut strokes = BTreeSet::new();
+            for stroke in &layer.strokes {
+                if stroke.id == 0 || !strokes.insert(stroke.id) {
+                    return Err(invalid("invalid or duplicate terrain stroke"));
+                }
+                stroke.validate(grid)?;
+                points += stroke.area.points.len();
+                smooth += usize::from(matches!(stroke.effect, TerrainEffect::Smooth));
+            }
+            if points > 262_144 || smooth > 256 {
+                return Err(invalid("terrain document exceeds edit budget"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Execute a complete proposal on a private copy. Any invalid operation
+    /// leaves both the original document and the published surface intact.
+    pub fn apply(&self, actions: &[TerrainOperation]) -> io::Result<Self> {
+        let mut next = self.clone();
+        for action in actions {
+            next.apply_one(action)?;
+        }
+        next.check_layers()?;
+        Ok(next)
+    }
+    fn apply_one(&mut self, action: &TerrainOperation) -> io::Result<()> {
+        use TerrainOperation::*;
+        let id = match action {
+            Add { layer, name } => {
+                if self.layers.len() >= 128 || self.layers.iter().any(|l| l.id == *layer) {
+                    return Err(invalid("cannot add layer"));
+                }
+                self.layers.push(TerrainLayer::new(*layer, name));
+                return Ok(());
+            }
+            Duplicate { layer, .. }
+            | Delete { layer }
+            | Move { layer, .. }
+            | Rename { layer, .. }
+            | Lock { layer, .. }
+            | Enable { layer, .. }
+            | Opacity { layer, .. }
+            | Mask { layer, .. }
+            | Draw { layer, .. }
+            | Remove { layer, .. }
+            | Replace { layer, .. } => *layer,
+        };
+        let index = self
+            .layers
+            .iter()
+            .position(|l| l.id == id)
+            .ok_or_else(|| invalid("missing terrain layer"))?;
+        let source = &mut self.layers[index];
+        if source.locked && !matches!(action, Lock { .. } | Duplicate { .. }) {
+            return Err(invalid("terrain layer is locked"));
+        }
+        match action {
+            Add { .. } => unreachable!(),
+            Duplicate { copy, name, .. } => {
+                let mut layer = source.clone();
+                layer.id = *copy;
+                layer.name = name.clone();
+                layer.locked = false;
+                if self.layers.len() >= 128 || self.layers.iter().any(|l| l.id == *copy) {
+                    return Err(invalid("cannot duplicate layer"));
+                }
+                self.layers.insert(index + 1, layer);
+            }
+            Delete { .. } => {
+                self.layers.remove(index);
+            }
+            Move { index: target, .. } => {
+                if *target >= self.layers.len() {
+                    return Err(invalid("terrain layer index out of range"));
+                }
+                let layer = self.layers.remove(index);
+                self.layers.insert(*target, layer);
+            }
+            Rename { name, .. } => source.name = name.clone(),
+            Lock { locked, .. } => source.locked = *locked,
+            Enable { enabled, .. } => source.enabled = *enabled,
+            Opacity { value, .. } => source.opacity = *value,
+            Mask { mask, .. } => source.mask = mask.clone(),
+            Draw { stroke, .. } => {
+                if source.strokes.iter().any(|s| s.id == stroke.id) {
+                    return Err(invalid("duplicate terrain stroke"));
+                }
+                source.strokes.push(stroke.clone());
+            }
+            Remove { stroke, .. } => {
+                let i = source
+                    .strokes
+                    .iter()
+                    .position(|s| s.id == *stroke)
+                    .ok_or_else(|| invalid("missing terrain stroke"))?;
+                source.strokes.remove(i);
+            }
+            Replace { stroke, .. } => {
+                let s = source
+                    .strokes
+                    .iter_mut()
+                    .find(|s| s.id == stroke.id)
+                    .ok_or_else(|| invalid("missing terrain stroke"))?;
+                *s = stroke.clone();
+            }
+        }
+        Ok(())
+    }
+}

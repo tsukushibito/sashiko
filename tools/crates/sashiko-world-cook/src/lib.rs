@@ -8,6 +8,8 @@ mod editing;
 pub mod route;
 mod sculpt;
 mod surface;
+pub mod terrain_pages;
+pub use sashiko_terrain_cook as terrain;
 pub use sculpt::{Brush, Stroke, sculpt};
 
 pub use cook::{WorldSource, cook};
