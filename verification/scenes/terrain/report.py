@@ -6,6 +6,8 @@ from pathlib import Path
 PRESETS = {
     "terrain-ground": ["--scene", "terrain-rain", "--terrain-only"],
     "terrain-ground-gi": ["--scene", "terrain-rain-gi", "--terrain-only"],
+    "terrain-close": ["--scene", "terrain-rain", "--bare-ground", "--camera", "7"],
+    "terrain-close-gi": ["--scene", "terrain-rain-gi", "--bare-ground", "--camera", "7"],
     "terrain-rain": ["--scene", "terrain-rain"],
     "terrain-rain-gi": ["--scene", "terrain-rain-gi"],
     "terrain-rain-gi-fixed": ["--scene", "terrain-rain-gi-fixed"],
@@ -26,6 +28,7 @@ def measure(root, job):
             or job["game_args"] != PRESETS[name] or job["frames"] - job["warmup"] != 241):
         raise ValueError(f"{root}: expected one unthrottled 241-frame cycle, no memory counters")
     cpu, raster = [], []
+    stages_gpu = {key: [] for key in ("shadow", "scene_depth", "scene_opaque")}
     with (root / "frames.ndjson").open(encoding="utf-8") as stream:
         next(stream)  # clock anchors
         for index, line in enumerate(stream, 1):
@@ -45,6 +48,9 @@ def measure(root, job):
                 raise ValueError(f"{root}: incomplete GPU trace at {index}")
             raster.append(sum(ns for key, ns in passes
                               if key.startswith("shadow_") or key in ("scene_depth", "scene_opaque")))
+            for stage, values in stages_gpu.items():
+                values.append(sum(ns for key, ns in passes if key == stage or
+                                  (stage == "shadow" and key.startswith("shadow_"))))
     data = read(root / "summary.json")
     if len(cpu) != 241 or data["aligned"] != len(cpu):
         raise ValueError(f"{root}: incomplete profile")
@@ -55,6 +61,7 @@ def measure(root, job):
     return dict(terrain_only="--terrain-only" in job["game_args"], fps=data["fps"],
                 interval_p95_ms=data["interval_ms"]["p95"], over_budget=data["over_budget"],
                 gpu_p95_ms=data["gpu_ms"]["p95"], raster_p95_ms=p95(raster),
+                passes_p95_ms={key: p95(values) for key, values in stages_gpu.items()},
                 cpu_p95_ms={key: data["cpu_ms"][key]["p95"] for key in stages},
                 terrain_water_cpu_p95_ms=p95(cpu), update_p95_ms=data["cpu_ms"]["update"]["p95"])
 

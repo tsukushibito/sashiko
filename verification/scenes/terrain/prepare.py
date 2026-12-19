@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools/sashiko-cli/python"))
 sys.path.insert(0, str(ROOT / "tools/sashiko-asset-cook/python"))
 from desktop_package import shaders
 import ibl_filter
+from terrain_material import Scan, ground_pair
 
 
 def sources(folder, offline):
@@ -137,7 +138,13 @@ def main():
     sources(cache, args.offline)
     out = args.folder / "game"
     out.mkdir(exist_ok=True)
-    for key, name in [("trail", "gravelly_sand"), ("stone", "cliff_side"), ("wood", "forrest_ground_03")]:
+    def scan(name):
+        return Scan(*(cache / f"{name}_{suffix}_2k.jpg"
+                      for suffix in ["diff", "nor_gl", "rough", "ao", "disp"]))
+
+    ground_pair(out, scan("rocky_trail_02"), scan("forest_ground_04"), 2048)
+    texture(cache, out, "trail", "gravelly_sand")
+    for key, name in [("stone", "cliff_side"), ("wood", "forrest_ground_03")]:
         texture(cache, out, key, name)
         texture(cache, out, key + "_n", name + "-normal")
     texture(cache, out, "rock", "namaqualand_boulder_02_diff_1k")

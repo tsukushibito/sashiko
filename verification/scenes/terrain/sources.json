@@ -3,10 +3,6 @@
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_diff_1k.jpg",
     "bc1624594ce807f04eaa023f6f9df93ffefd20904570cd46ca302b954ef80eec"
   ],
-  "gravelly_sand-normal.jpg": [
-    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_nor_gl_1k.jpg",
-    "7ccb08525d46520a6d00262f4f73483b3569cc6cbc2908da069f033290d1c2f8"
-  ],
   "cliff_side.jpg": [
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cliff_side/cliff_side_diff_1k.jpg",
     "5c6858541108fc34e5726ecf4d8d942d6301155c489e7341619260f2909570c5"
@@ -54,5 +50,45 @@
   "forrest_ground_03-normal.jpg": [
     "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/forrest_ground_03/forrest_ground_03_nor_gl_1k.jpg",
     "2f2a18622ff1fde203ad7b17f12da5e46608b77b27307f6a91cc5a016cc72e41"
+  ],
+  "rocky_trail_02_diff_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_diff_2k.jpg",
+    "d755ac6c70729afce6bb78b9a265d16bdf599ece64f4f079d681433e77bb24a9"
+  ],
+  "rocky_trail_02_nor_gl_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_nor_gl_2k.jpg",
+    "d85fc706716b921e1511b5dc0730ed820c904fe68603605a161095501622c0dd"
+  ],
+  "rocky_trail_02_rough_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_rough_2k.jpg",
+    "0aa89f1c148dead8b98b0d63b30aabfa12f6ae49fcf4ece6aa11818dec95ae22"
+  ],
+  "rocky_trail_02_ao_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_ao_2k.jpg",
+    "55375998b189710b1f980fcbd85fee623350a362136b5b5060ce9acc7eac8570"
+  ],
+  "rocky_trail_02_disp_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_disp_2k.jpg",
+    "9c97808021d2a764c417d4a08f1bd2e8599dd4b560df9e1217eacca5148ccd7a"
+  ],
+  "forest_ground_04_diff_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_diff_2k.jpg",
+    "24b8aaf4c8547305d80b0e029ec365219ab1b90748d4ca5651bdc9e75bfde5e6"
+  ],
+  "forest_ground_04_nor_gl_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_nor_gl_2k.jpg",
+    "b37ac799ed410976541e0011c246fca254e74eaa3f096ae7a7d74178db5a6d9b"
+  ],
+  "forest_ground_04_rough_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_rough_2k.jpg",
+    "24194662948424c323c75e0918461ad9d38bc0a275022000144f248b3efb4119"
+  ],
+  "forest_ground_04_ao_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_ao_2k.jpg",
+    "414b0f05ad49b969fe0173b3c0a44eb9ae9bfa13d263697878853423155087d5"
+  ],
+  "forest_ground_04_disp_2k.jpg": [
+    "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/forest_ground_04/forest_ground_04_disp_2k.jpg",
+    "2ab943aedc87e4f258db43365c65d9cb834923c85817bc8fc8262397014a35a5"
   ]
 }

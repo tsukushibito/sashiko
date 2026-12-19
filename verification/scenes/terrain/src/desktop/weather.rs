@@ -180,14 +180,13 @@ impl Storm {
                 } else {
                     p[0].saturating_sub(12)
                 };
-                // RG is the shared DDGI mask. The falloff in BA modulates
-                // roughness on soil / woodland & stone, so each substrate
-                // needs a single evaluation across dry and wet weather.
+                // R is the film shared by soil and DDGI. Exposed gravel
+                // crowns (B) wet later. A modulates rock and woodland gloss.
                 let film = film.max(residual);
                 *p = [
                     film,
                     (edge * edge * (3. - 2. * edge) * 255. + 0.5) as u8,
-                    255 - ((u16::from(film) * 131 + 128) >> 8) as u8,
+                    ((u16::from(film) * u16::from(film) + 127) / 255) as u8,
                     255 - ((u16::from(film) * 97 + 128) >> 8) as u8,
                 ];
             }

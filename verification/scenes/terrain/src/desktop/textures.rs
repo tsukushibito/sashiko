@@ -9,7 +9,8 @@ use sashiko_renderer::{
 use std::time::Instant;
 
 const ROCK_SIZE: usize = 1024;
-const COVER_SIZE: usize = 512;
+const COVER_RATE: usize = 4;
+const COVER_SIZE: usize = 512 * COVER_RATE;
 pub(super) const WATER_SIZE: u32 = 128;
 pub(super) const WAVE_SIZE: u32 = 512;
 pub(super) const FLOW_SIZE: u32 = 128;
@@ -25,12 +26,16 @@ impl Texture {
         let [w, h, m] = std::array::from_fn(|i| {
             u32::from_le_bytes(header[4 * i..4 * i + 4].try_into().unwrap())
         });
-        let side = if name == "bark" { 512u32 } else { 1024 };
+        let side = match name {
+            "bark" => 512u32,
+            "soil" | "soil_n" | "gravel" | "gravel_n" | "relief" => 2048,
+            _ => 1024,
+        };
         if (w, h, m) != (side, side, side.ilog2() + 1) {
             return Err("incomplete lab mip chain".into());
         }
         data.drain(..12);
-        let desc = if name.ends_with("_n") {
+        let desc = if name.ends_with("_n") || name == "relief" {
             ImageDesc::rgba8(w, h)
         } else {
             ImageDesc::rgba8_srgb(w, h)
@@ -53,12 +58,41 @@ impl Texture {
 struct Baked {
     color: Vec<u8>,
     cover: Vec<u8>,
+    variation: Vec<i8>,
+}
+
+// Cache broad and small patches in the fixed lab chart. They never depend
+// on the tile or camera, and are shared by every edit and undo.
+fn patches() -> Vec<i8> {
+    let value = |x: u32, y: u32| {
+        let mut n = x.wrapping_mul(0x237b_f2a5) ^ y.wrapping_mul(0x8235_db87);
+        n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
+        n = (n ^ (n >> 15)).wrapping_mul(0x846c_a68b);
+        ((n ^ (n >> 16)) as i32) as f32 / i32::MAX as f32
+    };
+    let smooth = |x: f32| x * x * (3. - 2. * x);
+    let noise = |x: f32, y: f32| {
+        let (i, j) = (x as u32, y as u32);
+        let (u, v) = (smooth(x.fract()), smooth(y.fract()));
+        let row = |j| value(i, j) * (1. - u) + value(i + 1, j) * u;
+        row(j) * (1. - v) + row(j + 1) * v
+    };
+    (0..COVER_SIZE * COVER_SIZE)
+        .map(|i| {
+            let x = (i % COVER_SIZE) as f32;
+            let y = (i / COVER_SIZE) as f32;
+            (47. * noise(x / 27., y / 33.)
+                + 55. * noise(x / 5.1, y / 7.3)
+                + 25. * noise(x / 1.6, y / 1.8)) as i8
+        })
+        .collect()
 }
 impl Baked {
     fn new() -> Self {
         Self {
             color: vec![0; ROCK_SIZE * ROCK_SIZE * 4],
             cover: vec![0; COVER_SIZE * COVER_SIZE * 4],
+            variation: patches(),
         }
     }
     fn fill(
@@ -79,17 +113,39 @@ impl Baked {
                     let b = ground.vertex([i + 1, j]);
                     let c = ground.vertex([i, j + 1]);
                     let d = ground.vertex([i + 1, j + 1]);
-                    let weight = |k: usize| {
-                        (u16::from(b.material[k]) + u16::from(c.material[k])) as f32 / 510.
-                    };
-                    let rgb = [
-                        (weight(2) * 370.).min(255.) as u8,
-                        (weight(0) * 255.) as u8,
-                        0,
-                        255,
-                    ];
-                    let index = ((COVER_SIZE - 1 - j) * COVER_SIZE + i) * 4;
-                    self.cover[index..index + 4].copy_from_slice(&rgb);
+                    for y1 in 0..COVER_RATE {
+                        for x1 in 0..COVER_RATE {
+                            let u = (x1 as f32 + 0.5) / COVER_RATE as f32;
+                            let v = (y1 as f32 + 0.5) / COVER_RATE as f32;
+                            let weight = |k: usize| {
+                                let w = |s: u8| s as f32 / 255.;
+                                let t = w(a.material[k]) * (1. - u) + w(b.material[k]) * u;
+                                let b = w(c.material[k]) * (1. - u) + w(d.material[k]) * u;
+                                t * (1. - v) + b * v
+                            };
+                            let pixel = (COVER_SIZE - 1 - j * COVER_RATE - y1) * COVER_SIZE
+                                + i * COVER_RATE
+                                + x1;
+                            let m = self.variation[pixel] as f32 / 127.;
+                            let forest = weight(2);
+                            let gravel = weight(3);
+                            // R/G shade forest floor and cliffs. BA interpolate from
+                            // fine soil via the height test to continuous gravel.
+                            let fraction = (gravel
+                                + 0.73 * gravel.min(1. - gravel)
+                                + 0.22 * forest
+                                + 0.41 * m)
+                                .clamp(0., 1.);
+                            let weights = [
+                                forest * (0.61 - 0.42 * m),
+                                weight(0),
+                                fraction * 2.,
+                                fraction * 2. - 1.,
+                            ];
+                            self.cover[4 * pixel..4 * pixel + 4]
+                                .copy_from_slice(&weights.map(|w| (w * 255. + 0.5) as u8));
+                        }
+                    }
                     let [x, z] = grid.world([i, j]);
                     let n = ground.normal([i, j]);
                     let [ax, ay, az] = n.to_array().map(|s| s.powi(4));
@@ -186,7 +242,8 @@ impl Maps {
         let mut baked = Baked::new();
         baked.fill(ground, &stone, None);
         let names = [
-            "trail", "trail_n", "wood", "wood_n", "stone_n", "rock", "leaves", "bark", "twigs",
+            "trail", "soil", "soil_n", "gravel", "gravel_n", "relief", "wood", "wood_n", "stone_n",
+            "rock", "leaves", "bark", "twigs",
         ];
         let sources = names
             .map(|name| Texture::read(root, name))
@@ -221,45 +278,56 @@ impl Maps {
         for src in sources {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
+        let rock_face = images.len();
         images.push(upload(renderer, stone.desc, &stone.data)?);
         let surface = [
             upload(renderer, color(), &baked.color)?,
             upload(renderer, cover(), &baked.cover)?,
         ];
         let frame = |n| MaterialTexture::frame_rgba8([n; 2]);
+        let tex = |name: &str| {
+            let i = names
+                .iter()
+                .position(|&key| key == name)
+                .expect("lab texture");
+            fixed(&images[i])
+        };
         materials.bind_pbr(
             handles[SOIL],
             &[
-                ("trail", fixed(&images[0])?),
-                ("trail_n", fixed(&images[1])?),
-                ("wood", fixed(&images[2])?),
-                ("wood_n", fixed(&images[3])?),
-                ("stone_n", fixed(&images[4])?),
+                ("soil", tex("soil")?),
+                ("soil_n", tex("soil_n")?),
+                ("gravel", tex("gravel")?),
+                ("gravel_n", tex("gravel_n")?),
+                ("relief", tex("relief")?),
+                ("wood", tex("wood")?),
+                ("wood_n", tex("wood_n")?),
+                ("stone_n", tex("stone_n")?),
                 ("triplanar", fixed(&surface[0])?),
-                ("stone", fixed(&images[9])?),
+                ("stone", fixed(&images[rock_face])?),
                 ("cover", fixed(&surface[1])?),
                 ("water", frame(WATER_SIZE)?),
             ],
         )?;
         materials.bind_pbr(
             handles[RIVER],
-            &[("trail", fixed(&images[0])?), ("flow", frame(FLOW_SIZE)?)],
+            &[("trail", tex("trail")?), ("flow", frame(FLOW_SIZE)?)],
         )?;
         materials.bind_pbr(
             handles[ROCK],
-            &[("rock", fixed(&images[5])?), ("rock_n", fixed(&images[4])?)],
+            &[("rock", tex("rock")?), ("rock_n", tex("stone_n")?)],
         )?;
-        materials.bind_pbr(handles[SHRUB], &[("leaves", fixed(&images[6])?)])?;
+        materials.bind_pbr(handles[SHRUB], &[("leaves", tex("leaves")?)])?;
         materials.bind_pbr(handles[GRASS], &[])?;
         materials.bind_pbr(
             handles[POOL],
-            &[("trail", fixed(&images[0])?), ("waves", frame(WAVE_SIZE)?)],
+            &[("trail", tex("trail")?), ("waves", frame(WAVE_SIZE)?)],
         )?;
         materials.bind_pbr(
             handles[BARK],
-            &[("rock", fixed(&images[7])?), ("rock_n", fixed(&images[3])?)],
+            &[("rock", tex("bark")?), ("rock_n", tex("wood_n")?)],
         )?;
-        materials.bind_pbr(handles[TWIGS], &[("leaves", fixed(&images[8])?)])?;
+        materials.bind_pbr(handles[TWIGS], &[("leaves", tex("twigs")?)])?;
         let mut hdr = |name, desc| -> Result<_> {
             let tex = upload(
                 renderer,
@@ -306,5 +374,31 @@ impl Maps {
         materials.set_image(handle, "cover", fixed(&pair[1])?)?;
         self.surface = pair;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wet_and_dry_ground_share_the_same_five_grain_samples() {
+        let graphs =
+            ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();
+        let template = graphs["ground"].compile().unwrap();
+        assert!(template.maps().len() <= 12);
+        let mut grain = Vec::new();
+        for binding in template.maps() {
+            let m = &binding.texture;
+            if matches!(
+                m.image.as_str(),
+                "soil" | "soil_n" | "gravel" | "gravel_n" | "relief"
+            ) {
+                assert_eq!(m.uv.set, 1);
+                grain.push(m.uv);
+            }
+        }
+        assert_eq!(grain.len(), 5);
+        assert!(grain.iter().all(|uv| *uv == grain[0]));
     }
 }

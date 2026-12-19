@@ -229,7 +229,24 @@ mod tests {
         let routes = project["qa"]["scenarios"].as_table().unwrap();
         let presets = project["profile"]["presets"].as_table().unwrap();
         assert_eq!(routes.len(), 8);
-        assert_eq!(presets.len(), Scene::ALL.len() + 2);
+        assert_eq!(presets.len(), Scene::ALL.len() + 4);
+        for (name, scene) in [
+            ("terrain-close", Scene::Rain),
+            ("terrain-close-gi", Scene::Gi),
+        ] {
+            let profile =
+                toml::from_str::<toml::Value>(&read(presets[name].as_str().unwrap())).unwrap();
+            let args: Vec<_> = profile["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap())
+                .collect();
+            assert_eq!(
+                args,
+                ["--scene", scene.name(), "--bare-ground", "--camera", "7"]
+            );
+        }
         for (name, scene) in [
             ("terrain-ground", Scene::Rain),
             ("terrain-ground-gi", Scene::Gi),

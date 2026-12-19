@@ -186,7 +186,7 @@ impl Geometry {
                 continue;
             }
             let mut patch = Buffer::default();
-            let mut walls = Vec::new();
+            let mut detail_uv = Vec::new();
             for &id in *ids {
                 let mesh = surface.mesh(id)?;
                 let offset = patch.vertices.len() as u32;
@@ -195,16 +195,11 @@ impl Geometry {
                 for (k, &p) in mesh.vertices().iter().enumerate() {
                     let n = surface.normal([i + k % stride, j + k / stride]);
                     patch.add(p, n, uv(p))?;
-                    // A continuous, height-aware second chart adds fine rock
-                    // detail above the three-axis macro colour.
-                    walls.push([
-                        (p.z() + 0.43 * p.x()) / 4.8,
-                        (-p.y() + p.x() * 0.14 - p.z() * 0.09) / 4.8,
-                    ]);
+                    detail_uv.push(grain_chart(p));
                 }
                 tile_indices(&mut patch.indices, mesh.triangles(), stride - 1, offset);
             }
-            let mesh = MeshData::pbr_uv1(&patch.vertices, &walls, &patch.indices)?;
+            let mesh = MeshData::pbr_uv1(&patch.vertices, &detail_uv, &patch.indices)?;
             pages.push(Page {
                 slot,
                 kind: SOIL,
@@ -247,6 +242,16 @@ impl Geometry {
 }
 fn uv(p: Vec3) -> [f32; 2] {
     [0.5 + p.x() / 256., 0.5 - p.z() / 256.]
+}
+
+// Metres. Offset the repeating chart gradually along both axes. All five
+// scan maps follow this chart, leaving the hydrology and cover UVs intact.
+fn grain_chart(p: Vec3) -> [f32; 2] {
+    let [x, y, z] = p.to_array();
+    [
+        x + 0.19 * (z * 0.86 + x * 0.51).sin() + 0.053 * (x * 2.13 - z * 1.57).cos(),
+        -z - 0.25 * y + 0.16 * (x * 0.91 - z * 0.58).cos() + 0.061 * (z * 2.04 + x * 1.36).sin(),
+    ]
 }
 
 // A level sheet clips against the exact terrain triangles. A connected

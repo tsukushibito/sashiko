@@ -1,0 +1,2 @@
+label = "小物なしの路肩を地上40 cmから観察（降雨と DDGI）"
+args = ["--scene", "terrain-rain-gi", "--bare-ground", "--camera", "7"]

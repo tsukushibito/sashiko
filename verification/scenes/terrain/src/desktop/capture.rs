@@ -191,6 +191,8 @@ pub(super) fn save_png(path: &Path, capture: sashiko_renderer::WindowCapture<'_>
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     encoder.set_color(png::ColorType::Rgb);
+    // A survey can contain thousands of lossless frames.
+    encoder.set_compression(png::Compression::Fastest);
     let rgb: Vec<_> = capture
         .bytes
         .as_chunks::<4>()

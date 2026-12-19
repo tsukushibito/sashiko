@@ -555,6 +555,11 @@ impl Stage {
                 .map(Lens::preset)
                 .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet)),
         };
+        if self.survey.is_none() && matches!(self.choice, Some(6..=9)) {
+            let eye = self.lens.eye;
+            let y = self.cook.surface().height([eye.x(), eye.z()]).unwrap();
+            self.lens.eye = Vec3::new(eye.x(), y + 0.4, eye.z());
+        }
         if n == 1 {
             renderer.cut_camera(self.lens.view(self.extent)?)?;
         }
