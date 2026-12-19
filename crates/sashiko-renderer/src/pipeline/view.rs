@@ -644,8 +644,11 @@ impl ViewPipeline for StandardPipeline {
         if let Some(history) = &mut view.occlusion {
             history.invalidate()?;
         }
-        if let Some(history) = &mut view.virtual_history {
-            history.maps.invalidate()?;
+        if let Some(history) = &view.virtual_history {
+            // World-grid tiles are independent of the previous camera. The
+            // next frame rebuilds the receiver mask, checks the sun and depth
+            // range, and retains only matching world pages and caster data.
+            history.maps.require_idle()?;
         }
         if let Some(history) = &mut view.history {
             history.maps.invalidate()?;

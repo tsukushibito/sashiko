@@ -106,7 +106,10 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     let mut plan = setup.prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     plan.reserve_readback("lighting", ImageDesc::rgba16_float(64, 32))?;
     let mut renderer = plan.build(api)?;
-    let mut draw = |active: &[usize]| -> PipelineResult<_> {
+    let mut draw = |active: &[usize], cut: bool| -> PipelineResult<_> {
+        if cut {
+            renderer.camera_cut(view.id)?;
+        }
         for (i, caster) in objects.iter_mut().enumerate().skip(1) {
             caster.casts_shadow = active.contains(&i);
         }
@@ -130,12 +133,13 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
             .readback_into(read, &mut data)?;
         Ok(data)
     };
-    let lit = draw(&[])?;
-    let ordinary = draw(&[1])?;
-    let split = draw(&[2])?;
-    let reference = draw(&[1, 3])?;
-    let overflow = draw(&[2, 3])?;
-    let restored = draw(&[])?;
+    let lit = draw(&[], false)?;
+    let ordinary = draw(&[1], false)?;
+    let split = draw(&[2], false)?;
+    let retained = draw(&[2], true)?;
+    let reference = draw(&[1, 3], true)?;
+    let overflow = draw(&[2, 3], false)?;
+    let restored = draw(&[], true)?;
     let pixel = |rgb: &[u8], x: usize| {
         let i = (16 * 64 + x) * 8;
         half::f16::from_le_bytes([rgb[i], rgb[i + 1]]).to_f32()
@@ -149,6 +153,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
     assert_eq!(pixel(&ordinary, 32), pixel(&lit, 32));
     assert!(pixel(&reference, 32) < pixel(&lit, 32) * 0.5);
     assert!(split == ordinary, "meshlet page coverage changed the image");
+    assert!(retained == split, "a cut changed a stationary shadow");
     assert!(overflow == reference, "missing whole-mesh fallback");
     assert!(restored == lit, "stale shadow after removing the caster");
     let mut runtime = renderer.into_runtime()?;

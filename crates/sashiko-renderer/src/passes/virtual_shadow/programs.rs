@@ -110,6 +110,15 @@ impl VirtualShadowPrograms {
     const FRAGMENT: &'static str = "virtual_shadow/caster.frag";
     const CLEAR: &'static str = "virtual_shadow/clear_tile.vert";
 
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn clipped_vertex(vertex: &str) -> Option<&'static str> {
+        match vertex {
+            Self::CASTER => Some(Self::CLIPPED),
+            Self::MESHLET => Some(Self::MESHLET_CLIPPED),
+            _ => None,
+        }
+    }
+
     pub fn modules(
         format: ShaderFormat,
         inspect_visibility: bool,

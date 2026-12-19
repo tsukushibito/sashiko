@@ -50,6 +50,31 @@ impl MeshData {
         indices: &[u32],
         partition: ShadowPartition<'_>,
     ) -> Result<Self, GraphError> {
+        Self::pack_shadow_meshlets(vertices, None, indices, partition)
+    }
+
+    /// Spatially partition a rigid caster with a second material chart.
+    /// Keep both UV sets attached to their source corner across duplication.
+    pub fn pbr_uv1_with_shadow_meshlets(
+        vertices: &[PbrVertex],
+        uv1: &[[f32; 2]],
+        indices: &[u32],
+        partition: ShadowPartition<'_>,
+    ) -> Result<Self, GraphError> {
+        if vertices.len() != uv1.len() || !uv1.iter().flatten().copied().all(f32::is_finite) {
+            return Err(GraphError::invalid_input(
+                "material UV1 must provide a finite pair per vertex",
+            ));
+        }
+        Self::pack_shadow_meshlets(vertices, Some(uv1), indices, partition)
+    }
+
+    fn pack_shadow_meshlets(
+        vertices: &[PbrVertex],
+        uv1: Option<&[[f32; 2]]>,
+        indices: &[u32],
+        partition: ShadowPartition<'_>,
+    ) -> Result<Self, GraphError> {
         if indices.is_empty()
             || !indices.len().is_multiple_of(3)
             || indices.len() > u32::MAX as usize / 2
@@ -92,6 +117,7 @@ impl MeshData {
         order.sort_unstable();
         let mut remap = vec![u32::MAX; vertices.len()];
         let mut packed = Vec::with_capacity(vertices.len());
+        let mut chart = Vec::with_capacity(uv1.map_or(0, <[_]>::len));
         let mut stream = Vec::with_capacity(indices.len() * 2);
         stream.resize(indices.len(), 0);
         let mut meshlets = Vec::new();
@@ -122,6 +148,9 @@ impl MeshData {
                         *index = packed.len() as u32;
                         used[packed.len() - base] = i;
                         packed.push(vertices[i as usize]);
+                        if let Some(uv) = uv1 {
+                            chart.push(uv[i as usize]);
+                        }
                     }
                     stream[3 * source + corner] = *index;
                     stream.push(*index);
@@ -144,8 +173,15 @@ impl MeshData {
                 remap[i as usize] = u32::MAX;
             }
             packed.resize(base + VERTICES, packed[base]);
+            if uv1.is_some() {
+                chart.resize(base + VERTICES, chart[base]);
+            }
         }
-        let mut data = Self::pbr(&packed, &stream)?;
+        let mut data = if uv1.is_some() {
+            Self::encode_pbr_uv1(&packed, &chart, &stream)?
+        } else {
+            Self::pbr(&packed, &stream)?
+        };
         data.shadow_meshlets = Some(meshlets.into());
         Ok(data)
     }
@@ -167,6 +203,46 @@ impl Meshes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_meshlets_keep_secondary_uvs_at_shared_vertices() {
+        let vertices: Vec<_> = (0..68)
+            .map(|i| {
+                PbrVertex::new([i as f32, 0., 1.], [0., 1., 0.], [1., 0., 0., 1.], [0., 0.])
+                    .unwrap()
+            })
+            .collect();
+        let mut uv: Vec<_> = (0..68).map(|i| [i as f32 * 1.25, -(i as f32)]).collect();
+        let indices: Vec<_> = (1..66u32).flat_map(|i| [0, i, i + 1]).collect();
+        let make = |chart: &[[f32; 2]]| {
+            MeshData::pbr_uv1_with_shadow_meshlets(
+                &vertices,
+                chart,
+                &indices,
+                ShadowPartition::Spatial,
+            )
+        };
+        let data = make(&uv).unwrap();
+        let packed = data.geometry.vertex_bytes();
+        let stride = PbrVertex::UV1_STRIDE as usize;
+        let stream = data.geometry.index_bytes().as_chunks::<4>().0;
+        assert!(data.shadow_meshlets.as_ref().unwrap().len() > 1);
+        for (i, &word) in stream.iter().enumerate() {
+            let j = u32::from_le_bytes(word);
+            let record = &packed[j as usize * stride..][..stride];
+            let source = f32::from_le_bytes(record[..4].try_into().unwrap()) as usize;
+            if i < indices.len() {
+                assert_eq!(source, indices[i] as usize);
+            }
+            assert_eq!(
+                &record[stride - 8..],
+                uv[source].map(f32::to_le_bytes).as_flattened()
+            );
+        }
+        assert!(make(&uv[..67]).is_err());
+        uv[67][0] = f32::NAN;
+        assert!(make(&uv).is_err());
+    }
 
     #[test]
     fn partition_preserves_faces_winding_and_encloses_every_vertex() {

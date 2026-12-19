@@ -60,11 +60,11 @@ impl Recipe {
 
     /// Interpret the trusted source and compiler defines once per catalog
     /// entry. Logical filenames do not determine shader semantics.
-    fn material_entry(&self) -> Option<Entry> {
+    fn material_entry(&self, clip_distance: bool) -> Option<Entry> {
         use MaterialPass::*;
         use Stage::*;
         let flag = |key| self.defines(key);
-        if flag("VSM_CLIP_TILE") {
+        if flag("VSM_CLIP_TILE") && !clip_distance {
             return None;
         }
         let (stage, pass) = match self.source.as_str() {
@@ -166,13 +166,19 @@ fn templates(
 fn append(
     catalog: &Catalog,
     modules: &ShaderPlan,
+    clip_distance: bool,
     templates: impl IntoIterator<Item = (String, sashiko_material::MaterialTemplate)>,
     jobs: &mut BTreeMap<String, Job>,
 ) -> Result<(), Error> {
     let entries: Vec<_> = modules
         .modules
         .keys()
-        .filter_map(|name| Some((name, catalog.modules.get(name)?.material_entry()?)))
+        .filter_map(|name| {
+            Some((
+                name,
+                catalog.modules.get(name)?.material_entry(clip_distance)?,
+            ))
+        })
         .collect();
     let receivers = entries
         .iter()
@@ -250,7 +256,15 @@ pub(super) fn prepare(
     let mut stages = BTreeMap::new();
     if !files.is_empty() || !scenes.is_empty() {
         let modules = super::plan(format, targets.iter().map(|t| &t.settings))?;
-        append(&catalog, &modules, templates(files, scenes)?, &mut stages)?;
+        append(
+            &catalog,
+            &modules,
+            targets
+                .iter()
+                .any(|t| t.clip_distance && t.settings.virtual_shadows),
+            templates(files, scenes)?,
+            &mut stages,
+        )?;
     } else if targets.iter().all(|t| t.materials.is_empty()) {
         return Err("material cook requires --material, --scene or a target with materials".into());
     }
@@ -265,7 +279,13 @@ pub(super) fn prepare(
                 .templates()
                 .enumerate()
                 .map(|(lod, t)| (format!("{name} LOD {lod}"), t.clone()));
-            append(&catalog, &modules, entries, &mut stages)?;
+            append(
+                &catalog,
+                &modules,
+                target.clip_distance,
+                entries,
+                &mut stages,
+            )?;
         }
     }
     if stages.is_empty() {
@@ -292,5 +312,51 @@ impl Jobs {
         sdk: Option<&Path>,
     ) -> Result<(), Error> {
         compiler::compile(&self.catalog, self.stages, format, output, sdk)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipped_shadow_vertices_supplement_opted_in_vulkan_profiles() -> Result<(), Error> {
+        let scratch = crate::store::Scratch::new(&std::env::temp_dir())?;
+        let path = scratch.0.join("shadow.json");
+        let mut profile = serde_json::json!({
+            "materials": {"opaque": {
+                "version": 1, "nodes": [{"op": "surface", "material": {}}], "output": 0
+            }},
+            "targets": [{"backends": ["vulkan", "d3d12"], "settings": {
+                "virtual_shadows": true, "virtual_shadow_meshlets": true,
+                "geometry": [{"techniques": ["forward_plus"], "max_transforms": 16, "shadows": true}]
+            }}]
+        });
+        let vertices = |format| -> Result<_, Error> {
+            let targets = super::super::read_profiles(&[&path], format)?;
+            let jobs = prepare(format, targets, &[], &[])?;
+            Ok(jobs
+                .stages
+                .into_values()
+                .filter(|job| {
+                    job.stage == Stage::Vertex && job.source.starts_with("virtual_shadow/")
+                })
+                .map(|job| job.source)
+                .collect::<std::collections::BTreeSet<_>>())
+        };
+        fs::write(&path, serde_json::to_vec(&profile)?)?;
+        let mut expected = vertices(ShaderFormat::SpirV)?;
+        for mode in ["caster", "meshlet"] {
+            assert!(expected.contains(&format!("virtual_shadow/{mode}.vert")));
+            assert!(!expected.contains(&format!("virtual_shadow/{mode}_clipped.vert")));
+        }
+        profile["virtual_shadow_clip_distance"] = true.into();
+        fs::write(&path, serde_json::to_vec(&profile)?)?;
+        assert_eq!(vertices(ShaderFormat::Dxil)?, expected);
+        for mode in ["caster", "meshlet"] {
+            expected.insert(format!("virtual_shadow/{mode}_clipped.vert"));
+        }
+        assert_eq!(vertices(ShaderFormat::SpirV)?, expected);
+        Ok(())
     }
 }

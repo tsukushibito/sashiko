@@ -641,6 +641,20 @@ impl ManagedRasterProgram {
         )
     }
 
+    /// Add a Vulkan clip-distance alternative to a specialized raster layout.
+    ///
+    /// # Safety
+    /// In addition to the guarantees of [`Self::from_trusted_owned_descriptor`],
+    /// the alternate vertex stage must implement the same bindings, input
+    /// layout and outputs. Only supported clip distances may be added.
+    #[cfg(feature = "vulkan")]
+    pub unsafe fn from_trusted_owned_clip_distance_descriptor<B: Into<Box<[u8]>>>(
+        descriptor: RasterProgramDescriptor<'_, B>,
+        vertex: &[u8],
+    ) -> Result<Self, ShaderImportError> {
+        Self::import_descriptor::<false, _>(descriptor, None, Some(vertex))
+    }
+
     /// Validate and retain a dynamic layout for CPU-only graph construction.
     /// No executable shader stages are accepted through this safe entry point.
     pub fn for_planning(

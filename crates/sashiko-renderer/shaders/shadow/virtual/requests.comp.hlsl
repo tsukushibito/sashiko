@@ -3,10 +3,15 @@
 Texture2D<float> depth_image : register(t1);
 RWStructuredBuffer<uint> requested : register(u2);
 
+// 8 * 128 * 128 bits. A screen tile usually sees only a handful of pages,
+// especially at the coarsest levels. Combine identical requests locally
+// before contending with other tiles for those same device words.
+groupshared uint tile_mask[4096];
+
 void request_page(uint level, int2 page) {
     if (any(page < 0) || any(page >= 128)) return;
     uint address = level * 16384 + uint(page.y) * 128 + uint(page.x);
-    InterlockedOr(requested[address >> 5], 1u << (address & 31));
+    InterlockedOr(tile_mask[address >> 5], 1u << (address & 31));
 }
 
 void mark_receiver(float3 position) {
@@ -35,17 +40,31 @@ void mark_receiver(float3 position) {
     }
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+[numthreads(16, 8, 1)]
+void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint index : SV_GroupIndex) {
     uint w, h;
     depth_image.GetDimensions(w, h);
-    // Fixed 32x32 groups. Each pixel belongs to exactly one invocation.
-    for (uint y = id.y; y < h; y += 256) {
-        for (uint x = id.x; x < w; x += 256) {
+    const uint2 size = uint2(16, 8);
+    for (uint i = index; i < 4096; i += size.x * size.y) tile_mask[i] = 0;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Partition whole 16x8 blocks among the fixed 32x32 workgroups. The
+    // half-open rectangles meet even for tiny images or partial last blocks.
+    uint2 extent = uint2(w, h);
+    uint2 blocks = (extent + size - 1) / size;
+    uint2 start = (blocks * group.xy / 32) * size + lane.xy;
+    uint2 end = min((blocks * (group.xy + 1) / 32) * size, extent);
+    for (uint y = start.y; y < end.y; y += size.y) {
+        for (uint x = start.x; x < end.x; x += size.x) {
             float depth = depth_image.Load(int3(x, y, 0));
             if (!(depth >= 0.0 && depth < 1.0)) continue;
             float4 world = receiver_world(uint2(x, y), uint2(w, h), depth);
             if (abs(world.w) > 1e-20) mark_receiver(world.xyz / world.w);
         }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = index; i < 4096; i += size.x * size.y) {
+        uint bits = tile_mask[i];
+        if (bits != 0) InterlockedOr(requested[i], bits);
     }
 }

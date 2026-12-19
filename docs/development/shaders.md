@@ -26,6 +26,11 @@ cargo xtask shaders materials
   `--verify` はコンパイラーを起動せず、現在の計画、アプリの承認値とローカルの全ファイルを照合します。
   実行時ディレクトリを入れ替える場合、API ごとの `materials/` と
   ルートの `materials-<api>.review` も一緒に配置します。
+- 材質用の VSM 頂点シェーダーもタイル境界でクリップする場合、[Terrain Lab の例](../../verification/scenes/terrain/materials.json)
+  のようにプロファイル直下に `"virtual_shadow_clip_distance": true` を指定します。Vulkan の対象に
+  `caster_clipped.vert` と、メッシュレット使用時には `meshlet_clipped.vert` を追加します。
+  通常版も同梱し、[有効なデバイス機能](../design/vulkan.md#vsm-meshlets)に応じて選びます。
+  既定値は無効です。追加した版も同じ手順で承認・照合します。
 
 - `standard-shaders/`、`material-shaders/`、`canvas-shaders/`、`quality-shaders/` と試験用バイナリ・反射情報はローカルに生成します。Git や LFS に追加しません。
 - `quality-capture` 付きでビルドする場合は、先に有効なネイティブ API の分をクックします。

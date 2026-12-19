@@ -54,6 +54,10 @@ struct Profile {
     targets: Vec<Target>,
     #[serde(default)]
     materials: BTreeMap<String, sashiko_material::MaterialGraph>,
+    /// Include Vulkan clip-distance alternatives for material-specific VSM
+    /// vertices, in addition to the portable fragment-clipped path.
+    #[serde(default)]
+    virtual_shadow_clip_distance: bool,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +72,7 @@ struct Target {
 struct Selection {
     settings: ShaderSettings,
     materials: BTreeMap<String, sashiko_material::MaterialGraph>,
+    clip_distance: bool,
 }
 
 fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Selection>, Error> {
@@ -100,6 +105,8 @@ fn read_profiles(files: &[&Path], format: ShaderFormat) -> Result<Vec<Selection>
                 settings.push(Selection {
                     settings: target.settings,
                     materials,
+                    clip_distance: profile.virtual_shadow_clip_distance
+                        && format == ShaderFormat::SpirV,
                 });
             }
         }

@@ -122,6 +122,14 @@ impl MeshData {
                 "material UV1 must provide a finite pair per vertex",
             ));
         }
+        Self::encode_pbr_uv1(vertices, uv1, indices)
+    }
+    // Both callers validate the entire input chart before packing.
+    fn encode_pbr_uv1(
+        vertices: &[PbrVertex],
+        uv1: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<Self, GraphError> {
         let mut bytes = Vec::with_capacity(vertices.len() * PbrVertex::UV1_STRIDE as usize);
         for (v, [u, w]) in vertices.iter().zip(uv1) {
             bytes.extend_from_slice(&v.encode());

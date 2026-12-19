@@ -223,15 +223,18 @@ impl CasterBatch {
                 && meshlets.len().div_ceil(cull::WIDTH) <= stream.capacity - stream.draws.len()
             {
                 for group in meshlets.chunks(cull::WIDTH) {
-                    stream.push(
+                    stream.meshlets(
+                        requests,
+                        *options,
+                        mesh,
+                        transform,
+                        group,
                         Draw {
                             material,
                             constants,
                             sequence,
                         },
-                        bounds,
-                    );
-                    stream.meshlets(requests, *options, mesh, transform, group)?;
+                    )?;
                     sequence += 1;
                 }
                 return Ok(());
@@ -323,10 +326,12 @@ impl Stream {
         mesh: Mesh,
         transform: Transform,
         group: &[ShadowMeshlet],
+        draw: Draw,
     ) -> Result<(), GraphError> {
-        // The existing object rectangles occupy the first eight uint4s. The
+        // The group's rectangles occupy the first eight uint4s. The
         // shader applies each level's scale and gutter to projected bounds.
         let mut rectangles = [[0f32; 4]; cull::WIDTH];
+        let mut union = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
         let mut depth = [0.; cull::WIDTH];
         let mut order = [u32::MAX; cull::WIDTH];
         let [x, y, z, _] = requests.depth_plane.map(f64::from);
@@ -336,11 +341,23 @@ impl Stream {
                 let [[left, right], [bottom, top]] =
                     project_caster(requests.axes, transform, range.bounds);
                 rectangles[i] = [left, bottom, right, top].map(|v| v as f32);
+                union[0][0] = union[0][0].min(left);
+                union[0][1] = union[0][1].max(right);
+                union[1][0] = union[1][0].min(bottom);
+                union[1][1] = union[1][1].max(top);
             }
             if options.sort {
                 depth[i] = project_caster([[x, y, z]], transform, range.bounds)[0][0];
             }
         }
+        // Ranges with more than 62 dirty tiles use the parent list. Bound
+        // that fallback by these 32 ranges, not the entire merged landscape.
+        let parent = if options.cull {
+            union
+        } else {
+            project_caster(requests.axes, transform, mesh.bounds)
+        };
+        self.push(draw, projected_rectangles(requests, Some(parent)));
         if options.sort {
             order[..group.len()].sort_unstable_by(|&a, &b| {
                 depth[a as usize]

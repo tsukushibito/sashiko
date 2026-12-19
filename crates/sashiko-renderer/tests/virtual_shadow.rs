@@ -107,6 +107,11 @@ fn check_requests(mut config: RuntimeConfig) {
         .unwrap();
     let depth = ImageDesc::depth32(1, 1);
     prep.reserve_transient_image("depth", depth).unwrap();
+    let irregular = [[517, 273], [37, 19]];
+    for [w, h] in irregular {
+        prep.reserve_transient_image("odd depth", ImageDesc::depth32(w, h))
+            .unwrap();
+    }
     let limits = prep
         .runtime_limits(RuntimeLimits {
             graph: GraphCapacity::default(),
@@ -185,6 +190,83 @@ fn check_requests(mut config: RuntimeConfig) {
                 .eq(expected),
             "unexpected virtual pages for depth {z}, distance {distance}"
         );
+    }
+    // A dense plane straddles many workgroups, while the small sparse one
+    // also leaves empty groups and partial 8x8 blocks. Compare every request
+    // bit before the physical allocation can hide a missing or surplus page.
+    for [width, height] in irregular {
+        let mut graph = pool.begin().unwrap();
+        let image = graph
+            .image("odd depth", ImageDesc::depth32(width, height))
+            .unwrap();
+        let view = graph.image_view(image, 0, 0).unwrap();
+        graph
+            .raster(
+                "orthographic plane",
+                RasterAttachments {
+                    colors: &[],
+                    color_resolves: &[],
+                    depth: Some(Attachment {
+                        view,
+                        load: LoadOp::Clear(0.5),
+                        store: StoreOp::Store,
+                    }),
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        let pages = programs
+            .request_pages(
+                &mut graph,
+                view,
+                camera,
+                sun,
+                bounds,
+                ShadowSettings {
+                    virtual_lod_bias: -1,
+                    ..settings(60.)
+                },
+            )
+            .unwrap();
+        let capture = graph
+            .readback_buffer("requested pages", pages.mask, 0, REQUEST_BYTES as u64)
+            .unwrap();
+        let plan = graph.compile().unwrap();
+        let id = runtime.submit(&plan).unwrap().id();
+        let mut bits = vec![0; REQUEST_BYTES];
+        runtime
+            .wait_for_frame(id, Duration::from_secs(30))
+            .unwrap()
+            .unwrap()
+            .readback_into(capture, &mut bits)
+            .unwrap();
+        let mut expected = vec![0u8; REQUEST_BYTES];
+        for level in 0..LEVELS {
+            // Identity view, sun along +Z. Bias -1 selects level zero for
+            // the entire plane. All ancestors receive the one-texel halo.
+            let covered = |size: u32| {
+                let mut axis = std::collections::BTreeSet::new();
+                for pixel in 0..size {
+                    let x = (2 * pixel + 1) as f64 / size as f64 - 1.;
+                    let t = 8192. + x * (3200. / (1 << level) as f64);
+                    axis.extend(((t - 1.) as usize >> 7)..=((t + 1.) as usize >> 7));
+                }
+                axis
+            };
+            let xs = covered(width);
+            for y in covered(height) {
+                for &x in &xs {
+                    let bit = (level * PAGES_PER_AXIS + y) * PAGES_PER_AXIS + x;
+                    expected[bit / 8] |= 1 << (bit % 8);
+                }
+            }
+        }
+        if let Some(i) = bits.iter().zip(&expected).position(|(a, b)| a != b) {
+            panic!(
+                "{width}x{height} mask byte {i}: {:08b} != {:08b}",
+                bits[i], expected[i]
+            );
+        }
     }
     // Flood the nearest level but reserve one coarse page. It must survive
     // exhaustion, and every physical tile can have at most one owner.

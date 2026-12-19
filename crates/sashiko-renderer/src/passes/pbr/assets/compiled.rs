@@ -327,6 +327,8 @@ impl PbrShaderAssets {
         }
         let module = Self::fragment_name(stages.fragment, extra, fog);
         let (vertex, fragment);
+        #[cfg(feature = "vulkan")]
+        let mut clipped = None;
         let shaders = if let Some(library) = &self.library {
             let format = library.stages.format();
             let vertex_name = Self::vertex_name(stages.vertex, extra);
@@ -341,6 +343,19 @@ impl PbrShaderAssets {
                     .map_err(|e| GraphError::invalid_input(format!("{vertex_name}: {e}")))?;
                 data
             };
+            // Only an approved inventory can opt a specialized projection
+            // into clipping. A missing or altered approved stage is an error.
+            #[cfg(feature = "vulkan")]
+            if format == ShaderFormat::SpirV
+                && let Some(name) =
+                    crate::passes::virtual_shadow::VirtualShadowPrograms::clipped_vertex(
+                        vertex_name,
+                    )
+                && let Some(path) = variant.vertex_module(name)
+                && registry.digests.contains_key(path.as_str())
+            {
+                clipped = Some(reviewed(&path)?);
+            }
             if format == ShaderFormat::Wgsl {
                 layout.check_webgpu(&module, template.bindings, fog)?;
             }
@@ -438,7 +453,18 @@ impl PbrShaderAssets {
             // pinned digest above. The only replaced resources are the bounded
             // constant lanes and statically addressed image/sampler pairs generated
             // by the reviewed compiler. UV1 is read from the checked extended stride.
-            unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(desc) }
+            // Both vertex digests match the same projection. The alternate
+            // adds only the four tile-edge clip distances.
+            unsafe {
+                #[cfg(feature = "vulkan")]
+                if let Some(vertex) = clipped {
+                    ManagedRasterProgram::from_trusted_owned_clip_distance_descriptor(desc, &vertex)
+                } else {
+                    ManagedRasterProgram::from_trusted_owned_descriptor(desc)
+                }
+                #[cfg(not(feature = "vulkan"))]
+                ManagedRasterProgram::from_trusted_owned_descriptor(desc)
+            }
         }
         .map_err(|e| GraphError::invalid_input(format!("material {module}: {e}")))?;
         Ok(cache()?.entry(cache_key).or_insert(program).clone())

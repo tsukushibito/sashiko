@@ -89,13 +89,15 @@ const fn layout(binding: u32, kind: BindingType, min_size: usize) -> BindingLayo
     }
 }
 
-// loads stay within GetDimensions at mip zero. The only writes are
-// atomic ORs to an initialized table. Integer coordinates are bounded before
-// indexing, independently of input bits. No shared memory or subgroup ops.
+// Mip-zero loads are bounded by GetDimensions. Each 16x8 workgroup clears
+// and flushes disjoint words of its 16 KiB shared mask. Uniform barriers
+// bracket the local atomic ORs. Level and page limits keep word indices
+// below REQUEST_BYTES / 4 for both shared and global atomic writes. No
+// subgroup operations or cross-workgroup synchronization are required.
 pub(super) fn requests_layout() -> &'static ComputeProgramDescriptor<'static> {
     static DESC: ComputeProgramDescriptor = ComputeProgramDescriptor {
         entry: "main",
-        workgroup_size: [8, 8, 1],
+        workgroup_size: [16, 8, 1],
         bindings: &[
             layout(0, BindingType::Uniform, CAMERA_BYTES),
             layout(1, BindingType::SampledImage, 0),
