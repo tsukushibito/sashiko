@@ -1,4 +1,5 @@
-//! This binary has a single test so other test threads cannot pollute the heap counters.
+//! A standalone test executable. Count all threads, including the real workers,
+//! without running a test supervisor concurrently with the measurement.
 use sashiko_heap::{CountingAllocator, HeapSnapshot};
 use sashiko_math::{Pose3, Vec3};
 use sashiko_physics::{BodyKind, PhysicsWorld};
@@ -16,8 +17,14 @@ fn report(label: &str, times: &mut [std::time::Duration]) {
     );
 }
 
-#[test]
-fn steady_state() {
+fn main() {
+    if std::env::args_os().any(|arg| arg == "--list") {
+        println!("steady_state: test");
+        return;
+    }
+    if std::env::args_os().any(|arg| arg == "--ignored" || arg == "--bench") {
+        return;
+    }
     fixed_walk();
     prepared_tiles_and_slot_reuse();
     #[cfg(not(target_arch = "wasm32"))]

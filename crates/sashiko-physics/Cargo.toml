@@ -23,5 +23,11 @@ glam = "0.30"
 [dev-dependencies]
 sashiko-heap.workspace = true
 
+# Process-wide allocation counters must include physics workers, but cannot
+# distinguish them from libtest's concurrent supervisor.
+[[test]]
+name = "steady_state"
+harness = false
+
 [lints]
 workspace = true

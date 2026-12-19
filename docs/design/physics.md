@@ -191,7 +191,7 @@ CPU では候補を剛体の安定キーと三角形番号で並べる。同距�
 
 ```sh
 cargo test --locked -p sashiko-physics --no-default-features
-cargo test --locked --release -p sashiko-physics --test steady_state -- --nocapture
+cargo test --locked --release -p sashiko-physics --test steady_state
 cargo build --locked --release -p sashiko-physics --example physics_replay
 cargo build --locked --release -p sashiko-physics --example physics_replay --target wasm32-unknown-unknown
 node crates/sashiko-physics/examples/check_replay.mjs target/release/examples/physics_replay.exe target/wasm32-unknown-unknown/release/examples/physics_replay.wasm
