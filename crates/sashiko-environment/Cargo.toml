@@ -6,13 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+terrain = ["dep:sashiko-terrain"]
+
 [dependencies]
+sashiko-terrain = { version = "0.1.0", path = "../sashiko-terrain", optional = true }
 sashiko-math = { path = "../sashiko-math", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 sashiko-heap.workspace = true
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name="terrain_water"
+required-features = ["terrain"]
+harness = false

@@ -1,5 +1,6 @@
 use super::*;
 use edit::{Hit, Path, mix};
+use sashiko_terrain::HydrologyMap;
 use sashiko_terrain::TerrainChangeSet;
 
 /// Keeps the expensive immutable input separate from the composited surface.
@@ -9,6 +10,8 @@ pub struct TerrainCook {
     document: Arc<TerrainDocument>,
     source: TerrainSnapshot,
     report: ErosionReport,
+    layers: TerrainSnapshot,
+    drainage: Option<Arc<HydrologyMap>>,
     surface: TerrainSnapshot,
 }
 
@@ -22,17 +25,20 @@ impl TerrainCook {
     pub fn new(document: TerrainDocument) -> io::Result<Self> {
         document.check_layers()?;
         let (source, report) = document.recipe.generate_with_report()?;
-        let surface = compose(
+        let layers = compose(
             &source,
             &source,
             &document,
             1,
             &vec![true; source.grid().tile_count()],
         )?;
+        let (surface, drainage) = river::route(&document, &layers, None)?;
         Ok(Self {
             document: Arc::new(document),
             source,
             report,
+            layers,
+            drainage,
             surface,
         })
     }
@@ -47,6 +53,9 @@ impl TerrainCook {
     }
     pub fn erosion(&self) -> ErosionReport {
         self.report
+    }
+    pub fn hydrology(&self) -> Option<&Arc<HydrologyMap>> {
+        self.drainage.as_ref()
     }
     pub fn apply(&self, operations: &[TerrainOperation]) -> io::Result<TerrainUpdate> {
         self.update(self.document.apply(operations)?)
@@ -70,15 +79,23 @@ impl TerrainCook {
             .generation()
             .checked_add(1)
             .ok_or_else(|| invalid("terrain generation exhausted"))?;
-        let surface = compose(
+        let layers = compose(
             &source,
-            if same { &self.surface } else { &source },
+            if same { &self.layers } else { &source },
             &document,
             generation,
             &dirty,
         )?;
+        let (surface, drainage) = river::route(&document, &layers, Some(&self.surface))?;
+        let mut changes = TerrainChangeSet::between(&self.surface, &surface);
+        river::invalidate(
+            &mut changes,
+            g,
+            self.drainage.as_deref(),
+            drainage.as_deref(),
+        );
         Ok(TerrainUpdate {
-            changes: TerrainChangeSet::between(&self.surface, &surface),
+            changes,
             recomputed: g
                 .tiles()
                 .zip(dirty)
@@ -88,6 +105,8 @@ impl TerrainCook {
                 document: Arc::new(document),
                 source,
                 report,
+                layers,
+                drainage,
                 surface,
             },
         })
@@ -384,6 +403,15 @@ impl<'a> Raster<'a> {
                     _ => modify(&mut next, effect, &hit),
                 }
                 cell.sample = blend_sample(cell.sample, next, weight);
+                if let TerrainEffect::River { levels, depth, .. } = effect {
+                    // The banks meet the same water surface as the centreline.
+                    // Interpolating depth alone would put water up the banks.
+                    cell.sample.river_depth =
+                        (hit.level(levels) - cell.sample.elevation).clamp(0., *depth);
+                    if cell.sample.river_depth == 0. {
+                        cell.sample.flow = [0.; 2];
+                    }
+                }
             }
         }
         if blend {

@@ -3,10 +3,12 @@
 use sashiko_math::Vec3;
 mod elevation;
 mod grid;
+mod hydrology;
 mod lod;
 mod snapshot;
 pub use elevation::TerrainEdits;
 pub use grid::{GridSpec, TerrainGrid, TileId};
+pub use hydrology::{Basin, DrainageCell, HydrologyMap};
 pub use lod::{LodTransition, surface_normal};
 pub use snapshot::{TerrainChangeSet, TerrainQuery, TerrainSample, TerrainSnapshot, TerrainTile};
 

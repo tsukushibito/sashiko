@@ -8,6 +8,7 @@ mod erosion;
 mod evaluate;
 mod geology;
 pub mod heightmap;
+mod river;
 #[cfg(test)]
 mod tests;
 pub use document::*;
@@ -15,6 +16,7 @@ pub use edit::*;
 pub use erosion::{Erosion, ErosionReport};
 pub use evaluate::{TerrainCook, TerrainUpdate};
 pub use geology::{Geology, Landform, Stamp, StampKind};
+pub use river::RiverSettings;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)

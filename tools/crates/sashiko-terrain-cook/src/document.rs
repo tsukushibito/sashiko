@@ -97,6 +97,7 @@ pub struct TerrainDocument {
     pub format: u32,
     pub recipe: TerrainRecipe,
     pub layers: Vec<TerrainLayer>,
+    pub rivers: Option<RiverSettings>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -122,6 +123,7 @@ impl TerrainDocument {
             format: TERRAIN_FORMAT,
             recipe,
             layers: Vec::new(),
+            rivers: None,
         }
     }
     pub fn validate(&self) -> io::Result<()> {
@@ -129,6 +131,9 @@ impl TerrainDocument {
         self.check_layers()
     }
     pub(crate) fn check_layers(&self) -> io::Result<()> {
+        if let Some(settings) = self.rivers {
+            settings.validate(self.recipe.grid)?;
+        }
         if self.format != TERRAIN_FORMAT || self.layers.len() > 128 {
             return Err(invalid("unsupported terrain document or too many layers"));
         }

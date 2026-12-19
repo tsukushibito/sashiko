@@ -1,6 +1,73 @@
 use super::*;
 use heightmap::*;
 
+#[test]
+fn drainage_regenerates_on_edit_and_explicit_banks_are_dry() {
+    let mut doc = TerrainDocument::new(ravine(16, 4));
+    doc.rivers = Some(RiverSettings {
+        stride: 2,
+        min_catchment_m2: Some(25.),
+        width_m: 2.4,
+        depth_m: 0.32,
+        speed_m_s: 1.,
+    });
+    doc.layers.push(TerrainLayer::new(1, "channel"));
+    let c = TerrainCook::new(doc).unwrap();
+    let hydro = c.hydrology().unwrap();
+    assert!(hydro.cells().iter().any(|s| s.river_depth > 0.1));
+    assert!(
+        c.surface()
+            .tiles()
+            .iter()
+            .flat_map(|t| t.samples())
+            .any(|s| s.flow != [0.; 2])
+    );
+    let u = c
+        .apply(&[draw(
+            1,
+            1,
+            [0., 0.],
+            2.,
+            TerrainEffect::Raise { metres: 6. },
+        )])
+        .unwrap();
+    assert!(!u.changes.drainage.is_empty());
+    assert_ne!(hydro.cells(), u.cooked.hydrology().unwrap().cells());
+    check_full(&u.cooked);
+    let back = u.cooked.update(c.document().clone()).unwrap();
+    assert_eq!(back.cooked.surface().tiles(), c.surface().tiles());
+    assert_eq!(back.cooked.hydrology().unwrap().cells(), hydro.cells());
+    let line = Draw {
+        layer: 1,
+        stroke: TerrainStroke {
+            id: 2,
+            area: BrushPath {
+                points: vec![[0., -7.], [0., 7.]],
+                radius: 2.,
+                core: 0.1,
+                spline: false,
+            },
+            effect: TerrainEffect::River {
+                levels: vec![1.5, 1.5],
+                depth: 0.25,
+                speed: 0.6,
+            },
+        },
+    };
+    let flat = TerrainCook::new(document())
+        .unwrap()
+        .apply(&[line])
+        .unwrap()
+        .cooked;
+    for i in 0..=4 {
+        let p = flat.surface().query([i as f32 * 0.5, 0.]).unwrap();
+        assert_eq!(p.river_depth, (1.5 - p.elevation).max(0.));
+        if p.elevation >= 1.5 {
+            assert_eq!(p.flow, [0.; 2]);
+        }
+    }
+}
+
 fn ravine(cells: u16, tiles: u16) -> TerrainRecipe {
     let n = i32::from(cells) * i32::from(tiles);
     let g = GridSpec {

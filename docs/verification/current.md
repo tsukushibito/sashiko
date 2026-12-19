@@ -2,7 +2,7 @@
 
 ## 確認済みの範囲と制限
 
-- **地形の移行**　[谷の基準](world.md#terrain-baseline)で共有頂点の当たり判定を修正し、変更前後で 5 地点の標高、通しプレイの記録、固定フレームの画像が一致しました。[区画の差分生成と配布](world.md#terrain-layers)では編集と取り消しを全体生成と照合しました。
+- **地形の移行**　[谷の基準](world.md#terrain-baseline)で共有頂点の当たり判定を修正し、変更前後で 5 地点の標高、通しプレイの記録、固定フレームの画像が一致しました。[区画の差分生成と配布](world.md#terrain-layers)、[地質と侵食](world.md#terrain-generation)、[雨水の収支](world.md#terrain-water)を CPU で照合しました。水系更新の p95 は 4 回中 3 回で 1 ms を超えました。
 
 現在の描画方式は Forward+ と Visibility Buffer です。各検証記録で Forward 単独と Deferred を挙げている箇所は、廃止前にそれらの方式で得た測定値です。
 

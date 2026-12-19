@@ -2,6 +2,10 @@
 //! shadow pass or unloaded render tile cannot advance or erase the water.
 use crate::{PreparedPoints, SECOND, Sample, Snapshot};
 use sashiko_math::{Vec2, Vec3};
+#[cfg(feature = "terrain")]
+mod terrain;
+#[cfg(feature = "terrain")]
+pub use terrain::{RainFlux, TerrainWater, WaterBalance, WaterCheckpoint};
 
 /// First fill the thin film. Excess rain collects only in authored depressions.
 /// All depths are millimetres of liquid per unit horizontal area.

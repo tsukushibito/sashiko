@@ -4,6 +4,23 @@
 [配信中のメモリ](#stream-memory)と、[静止した場面の定常区間](#world-drawing)は別に集計している。
 編集の結果は [バイオーム](#biome)、[道と川](#terrain-routes)、[提案の部分採用](#world-review)から選べる。
 
+<a id="terrain-water"></a>
+
+## 雨水の収支と水系
+
+2026-12-19、`sashiko-wioa.4`。Windows x64、Core i5-14600KF。
+`cargo test --locked --release -p sashiko-environment -p sashiko-terrain -p sashiko-terrain-cook -p sashiko-world-review-core --features sashiko-environment/terrain --lib`。
+
+- 16 m 四方、1 m の集水セル、越流水位 18 mm の窪地に 84 mm/h で 1,600 秒間降らせた。
+  斜面流出、浸透、越流、川と外周への排水を検出し、保有量と差引雨量の差は各刻み 10⁻⁸ m³ 未満。
+  乾燥後は 10⁻⁸ m³ 未満になった。1 区画と 4×4 区画、保存再開と連続実行で状態が一致。
+  移動する雨雲、地域気温、乾燥、川岸、地形編集後の水の移し替えを含む。
+- `cargo test --locked --release -p sashiko-environment --features terrain --test terrain_water`。
+  128² セルの気象・水更新と 100 回の地表照会を 300 組、復元まで Rust ヒープ操作 4 種は各 0 回。
+  最終収支差の絶対値は 1.1 × 10⁻⁹ m³ 未満。均一な雨でも標高による気温差は維持した。
+  4 回の中央値は 0.816〜0.870 → 0.367〜0.542 ms、p95 は 1.579〜4.076 → 0.644〜1.975 ms。
+  地形と水の CPU p95 1 ms は 4 回中 1 回で達成。描画や区画の交換は含まない。
+
 <a id="terrain-generation"></a>
 
 ## 地質から生成した渓谷と侵食
