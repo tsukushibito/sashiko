@@ -48,7 +48,11 @@ const GLOSS: &str = "water sky reflection";
 const MIPS: u32 = 5;
 // Seven uploads, nine draws, the additional VSM demand pass, and a draw
 // plus one subresource copy per reflection mip.
-#[cfg(feature = "presentation")]
+#[cfg(all(
+    windows,
+    feature = "presentation",
+    any(feature = "vulkan", feature = "d3d12")
+))]
 pub(crate) const PROFILE_PASSES: usize = 7 + 9 + 1 + 2 * MIPS as usize;
 const SPECULAR: ImageDesc = ImageDesc::rgba16_float(256, 128).with_mip_levels(MIPS);
 const SKY: &str = "water sky";
