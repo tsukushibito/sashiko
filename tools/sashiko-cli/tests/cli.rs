@@ -44,8 +44,8 @@ impl Drop for Fixture {
 fn request(cwd: &Path, args: &[&str], success: bool) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_sashiko"))
         .current_dir(cwd)
-        .args(args)
         .arg("--json")
+        .args(args)
         .output()
         .unwrap();
     let result: Value =
@@ -169,5 +169,20 @@ fn invalid_presets_and_unsupported_modes_do_not_launch_a_host() {
         ],
     ] {
         request(&cwd, &args, false);
+    }
+}
+
+#[test]
+fn studio_capture_cannot_target_an_existing_edit_case() {
+    for flags in [vec!["--studio-check", "out"], vec!["--studio-check=out"]] {
+        let mut args = vec!["terrain", "edit", "--workspace", "keep", "--"];
+        args.extend(flags);
+        let result = request(&repo().join("examples/terrain-walk"), &args, false);
+        assert!(
+            result["error"]
+                .as_str()
+                .unwrap()
+                .contains("without --workspace")
+        );
     }
 }

@@ -299,7 +299,7 @@ fn open(
         interactive,
         ..Controls::default()
     };
-    let host = WindowHost::open("Sashiko  窶｢  Terrain Lab", extent, controls, WAIT)?;
+    let host = WindowHost::open("Sashiko  •  Terrain Lab", extent, controls, WAIT)?;
     let window = host.window();
     if <[u32; 2]>::from(window.inner_size()) != extent {
         return Err("terrain window extent changed".into());

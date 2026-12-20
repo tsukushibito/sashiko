@@ -193,7 +193,15 @@ pub(super) fn run(
     }
     let review = TerrainReview::open(&folder, || options.document())?;
     eprintln!("Terrain Lab • {}", review.folder().display());
-    restore_palette(assets, review.cook())?;
+    if check.is_none() {
+        restore_palette(assets, review.cook())?;
+    } else if assets.join("palette.json").is_file() {
+        let palette: sashiko::terrain::GroundPalette =
+            serde_json::from_slice(&std::fs::read(assets.join("palette.json"))?)?;
+        if palette != review.cook().document().palette {
+            return Err("use preview assets matching the studio check source".into());
+        }
+    }
     let mut editor = Editor::new(review, Light::for_scene(scene));
     if options.ground_style.is_some() {
         editor.brush = Brush::Grass;

@@ -50,6 +50,10 @@ cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 ## 地形と素材を編集する
 
 `terrain edit` は初回クックで作った `.sashiko/assets` を参照します。別案件は `--workspace`、別のプレビュー素材は `--assets` で指定します。
+初期の渓谷と対応する素材で自動検査を行う場合は
+`cargo sashiko --project $p terrain edit -- --studio-check "$taskRun/studio" --width 1920 --mute`
+を実行します。出力先に新しい検査用の案件を作るため、既存の `--workspace` との併用はできません。
+
 [直接編集と提案の比較](terrain-lab.md)に加えて「管理」で次の操作ができます。
 
 1. 層を選択し、前後に移動、複製、削除、濃度変更。名前はコピーして「名前を貼付」で変更します。

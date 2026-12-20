@@ -161,6 +161,20 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
         } => {
             let project = p()?;
             let run = operation == "edit";
+            // The host creates a private case under the capture directory.
+            // Never pass the project's mutable workspace to that workflow.
+            let check = args.iter().enumerate().find_map(|(i, arg)| {
+                if arg == "--studio-check" {
+                    args.get(i + 1).map(PathBuf::from)
+                } else {
+                    arg.to_str()?
+                        .strip_prefix("--studio-check=")
+                        .map(PathBuf::from)
+                }
+            });
+            if check.is_some() && (!run || workspace.is_some()) {
+                return Err("--studio-check requires terrain edit without --workspace".into());
+            }
             let features = if run {
                 vec!["native".to_owned()]
             } else {
@@ -173,11 +187,14 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             } else {
                 "terrain.json"
             });
-            let folder = workspace.unwrap_or_else(|| project.root.join(".sashiko/terrain"));
-            cmd.arg("--workspace")
-                .arg(&folder)
-                .arg("--source")
-                .arg(&source);
+            let folder = if let Some(out) = check {
+                out.join("case")
+            } else {
+                let path = workspace.unwrap_or_else(|| project.root.join(".sashiko/terrain"));
+                cmd.arg("--workspace").arg(&path);
+                path
+            };
+            cmd.arg("--source").arg(&source);
             if run {
                 cmd.env(
                     "SASHIKO_TERRAIN_LIBRARY",
