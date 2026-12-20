@@ -14,6 +14,80 @@ GeForce RTX 3060、ドライバー 32.0.16.1088。[初期原本](../../verificat
 [操作](../guides/terrain-lab.md)、[再現手順](../../verification/scenes/terrain/README.md)、
 [地形](../design/terrain.md)と[水の設計](../design/water.md)を参照。
 
+<a id="terrain-meadow"></a>
+
+### ノシバ・チガヤの配布と地形への配置
+
+`sashiko-wioa.31`。[立体草の作例](../guides/terrain-runtime.md#ノシバとチガヤを配置する)と
+[形状の基準](vegetation.md#grass-reference)を使用。生成時の seed は 42。地形の原本に樹木・従来の草花・岩は各 0 件。
+ゲームの terrain と shaders、実行ファイル、ハッシュ表だけで起動できる。
+混生、ノシバ、チガヤの 3 群落は順に 292,165,880、127,610,192、116,397,584 バイト。
+配布オブジェクトと編集用バイナリのハッシュを照合した。単株・白穂・踏み跡は標準パックにあり、採用するまではゲーム側へ転送しない。
+
+- 常設版は通常照明、雨天 DDGI、立体草なしで起動。既存の林の配布データ（木 28 本、草花 858 株、岩 2 個）と
+  編集検証で公開した地形も同じゲームから読み込んで歩行した。植生スタジオと Terrain Lab で白穂、踏み跡の群落を撮影した。
+- 立体草は 25 cm 間隔の発生判定、1 m 範囲の段選択を使用。4 m の混生を 1 m で単純に塗り分けると路肩に角が残った。
+  近景は小区画ごとに草種を選び、群落内の相対位置を保って回転する。急な見下ろしでは板の断面が十字に見えたため、
+  簡略化した葉の距離を延ばし、板の被覆を弱める。
+- 初期の D3D12 雨天 DDGI で高詳細の葉を VSM へ渡すと、GPU 全体の中央値は 30.55 ms。
+  影用の板は十字の影を生じた。影は近くの LOD 2 に限定した。初期と調整時は予熱 30、計測 60 フレーム。
+  下表は完成版で測り直した値。
+- Vulkan の開発用検証で `--studio-check` 208 フレーム。密度、草種、除外、除外解除、公開・再読込、
+  盛り土と履歴操作を実行。途中 13 箇所で小区画の草種、密度、傾き、中心高さ、遠景の画素を全域再生成と照合。
+  描画に使う根元は区画の中心を合わせる近似であり、ほふく茎の節単位の誤差は未測定。
+- 混生の先頭の切替を 1 m から 1.23 m に変更。56 バイトのヘッダー以降の SHA-256 が一致し、
+  非変更の群落と同一設定での再実行は更新時刻も維持した。
+- 晴天の通常照明と雨天 DDGI の各 241 フレームでカメラと各段の提出数が始点に戻ることを確認。
+  LOD 0〜4 の最大三角形数は段別で 676,008、471,144、188,156、4,928、4,884。
+  同時最大は 1,273,440。LOD 5 は地表と合成する。影用の再描画は含めない。
+
+#### 植生の有無による差
+
+Windows、RTX 3060、1920 × 1080、VSM、VSync 無効。時刻・天候・風・視点の経路は同じ照明の組で共通。
+各欄は中央値 / p95（ms）。提示間隔と GPU 計測を別起動で各 541 フレーム記録し、先頭 60 を除外。
+平均 fps は提示間隔の平均の逆数。CPU 欄は更新、グラフ構築、コンパイル、投入の計測区間の合計。
+草の選択と変換は `terrain_grass` 区間で別に示す。CPU の各区間と GPU 時間には重なりがある。
+
+| API | 照明 | 立体草 | 提示間隔 | GPU | CPU | 草の選択と変換 | 平均 fps |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| D3D12 | 雨天 DDGI | なし | 7.78/8.64 | 7.67/8.36 | 1.99/2.74 | — | 129.0 |
+| D3D12 | 雨天 DDGI | あり | 12.20/13.05 | 12.09/12.72 | 4.79/5.66 | 0.51/0.65 | 81.9 |
+| D3D12 | 通常 | なし | 6.68/7.63 | 6.70/7.36 | 1.87/2.35 | — | 146.9 |
+| D3D12 | 通常 | あり | 10.55/11.65 | 10.47/10.91 | 4.57/5.50 | 0.48/0.67 | 94.6 |
+| Vulkan | 雨天 DDGI | なし | 8.23/12.36 | 8.26/12.75 | 2.12/2.43 | — | 116.1 |
+| Vulkan | 雨天 DDGI | あり | 11.56/13.06 | 11.58/13.41 | 4.87/5.60 | 0.51/0.60 | 85.0 |
+| Vulkan | 通常 | なし | 7.37/11.44 | 7.39/11.42 | 1.98/2.31 | — | 131.3 |
+| Vulkan | 通常 | あり | 9.99/13.23 | 10.03/13.35 | 4.66/5.42 | 0.51/0.59 | 97.9 |
+
+両 API とも目標の 60 fps を上回った。草の追加 GPU 時間は中央値差で D3D12 通常 +3.77、DDGI +4.42、
+Vulkan 通常 +2.64、DDGI +3.32 ms。目安の 2〜3 ms に収まるのは Vulkan 通常のみ。
+草の選択と変換は中央値 0.48〜0.51 ms、p95 は 0.59〜0.67 ms で、目安の 0.5 ms を超える場合がある。
+描画の準備・投入も増えており、CPU の総増分を選択処理だけで説明することはできない。
+
+雨天 DDGI の登録済み資源は 719,451,476 → 1,272,349,668 バイト。実 VRAM のピークとは異なる。
+全 16 起動で予熱後から回収まで Rust ヒープ操作、VMA ホスト操作、描画資源生成・破棄は 0。
+既存プールのリセットは含めない。初回ロード、素材変更、編集確定は測定外。
+
+再現手順は [作例の生成](../guides/terrain-runtime.md#ノシバとチガヤを配置する) 後に
+[GPU を占有](../development/testing.md#shared-gpu)し、以下を実行する。API は D3D12 が既定。Vulkan は `--vulkan` を追加する。
+`--scene` は `terrain-rain` と `terrain-rain-gi`、草なしは `--without-grass` を追加する。
+ファイル名は各試行で変える。
+
+```powershell
+cargo build --locked --release -p terrain-lab --features native,memory-profiling
+$lab = "target/release/terrain-lab.exe"
+$base = @("--source", "$meadow/terrain.json", "--assets", "$meadow/.sashiko/assets", "--width", "1920", "--mute")
+$run = @("--scene", "terrain-rain-gi", "--grass-route", "--frames", "541", "--no-vsync", "--profile-warmup", "60", "--memory-start", "60", "--frame-thread", "high-qos")
+& $lab @base @run --frame-profile "$taskRun/gi.json" --cpu-times "$taskRun/gi-cpu.json"
+& $lab @base @run --frame-intervals "$taskRun/times.json"
+& $lab @base --scene terrain-rain-gi --grass-route --shots "$taskRun/rain" --all-frames
+& $lab @base --scene terrain-rain --grass-route --shots "$taskRun/sun" --all-frames --dry
+& $lab @base --scene terrain-rain --camera 11 --shots "$taskRun/overhead" --dry --still
+```
+
+近接比較では `--dry --still --grass-route` に `--grass-level 0` から `4` を指定すると 2 m 以内だけを固定できる。
+検証用の撮影では `grass.ndjson` に各段のインスタンス数と三角形数、カメラ位置が残る。
+
 <a id="terrain-runtime"></a>
 
 ### 共通地形と独立したゲーム

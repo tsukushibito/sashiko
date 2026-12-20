@@ -2,6 +2,10 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import copy
+import hashlib
+import json
+import os
 import shutil
 import struct
 import subprocess
@@ -20,6 +24,7 @@ def packs(root, folder):
         cwd=root,
         check=True,
     )
+    grass_pack(root, folder / 'temperate-grass')
     originals = root / 'tools/sashiko-vegetation-studio/materials'
     for key in TREES + HERBS:
         tree = key in TREES
@@ -53,6 +58,38 @@ def packs(root, folder):
                     images=images,
                 ),
             )
+
+
+def grass_pack(root, dest):
+    exe = root / 'target/release/vegetation.exe'
+    original = root / 'tools/sashiko-vegetation-studio/materials'
+    gen = catalog.load(original / 'generation.json')
+    images = {k: catalog.put(dest, original / name) for k, name in
+              [('soil', 'soil.png'), ('soil-normal', 'soil_normal.png'),
+               ('fibre', 'grass_fibre.png')]}
+    for key in ('noshiba', 'chigaya', 'mixed-grass', 'turf', 'cogon', 'plumes', 'trail'):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for action in ['design', 'compare']:
+                subprocess.run([exe, action, '--preset', key, '--out', work] +
+                               (['--count', '1'] if action == 'compare' else []), check=True)
+            with Image.open(next(work.glob('*.png'))) as im:
+                im.resize((192, 96), Image.Resampling.LANCZOS).save(work / 'preview.png')
+            design = catalog.load(work / 'design.json')
+            if design['plot'] == 'stand':
+                # Keep close blades at 30 cm, reduce distant card and shadow traffic.
+                design['lod'] = [dict(end=v) for v in [1., 3.2, 9.5, 25., 64.]] + [{}]
+            catalog.insert(dest, dict(
+                id=key, kind='grass-stand' if design['plot'] == 'stand' else 'grass-reference',
+                version=1, design=design,
+                images={**images, 'preview.png': catalog.put(dest, work / 'preview.png')},
+                license='Sashiko project (fibre), CC0-1.0 (soil)',
+                sources=[gen['soil'], gen['images']['grass_fibre.png']]))
+    catalog.replace(dest / 'manifest.json', {
+        f.relative_to(dest).as_posix(): catalog.sha(f)
+        for f in sorted(dest.rglob('*'))
+        if f.is_file() and f.name not in ('manifest.json', '.library.lock')
+    })
 
 
 def herb_mesh(folder, target):
@@ -97,14 +134,80 @@ def atlas(images, path, side):
                 sheet = sheet.resize((side, side), Image.Resampling.BOX)
 
 
-def cook(root, out, exe=None):
+def mesh_design(design):
+    # Switching distances affect the header only. An absent lod array is
+    # identical to an array of default controls.
+    shape = copy.deepcopy(design)
+    for level in shape.get('lod', []):
+        level.pop('end', None)
+        level.pop('fade', None)
+    if not any(shape.get('lod', [])):
+        shape.pop('lod', None)
+    return shape
+
+
+def stage_stands(root, cache, exe):
+    """Keep one verified mesh per selected stand, outside the published package."""
+    records = catalog.load(root / 'library.json')['materials']
+    selected = {catalog.identity(k): v for k, v in records.items() if v['kind'] == 'grass-stand'}
+    old = catalog.load(cache) if cache.exists() else {}
+    generator = catalog.sha(exe) if selected else ''
+    current = {}
+    for key, record in selected.items():
+        data = [generator, mesh_design(record['design']), record['images']]
+        shape = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        target = root / (key + '.grass')
+        prev = old.get(key, {})
+        with TemporaryDirectory(dir=root) as tmp:
+            work = Path(tmp)
+            def run(action):
+                subprocess.run([exe, '--library', root, action, '--preset', key, '--out', work],
+                               check=True)
+
+            if (prev.get('shape') == shape and target.is_file()
+                    and catalog.sha(target) == prev.get('sha')):
+                run('stand-profile')
+                profile = (work / 'profile').read_bytes()
+                with target.open('rb') as saved:
+                    changed = saved.read(len(profile)) != profile
+                if changed:
+                    shutil.copyfile(target, work / 'stand.grass')
+                    with (work / 'stand.grass').open('r+b') as updated:
+                        updated.write(profile)
+                    os.replace(work / 'stand.grass', target)
+                else:
+                    current[key] = prev
+                    continue
+            else:
+                run('stand')
+                os.replace(work / 'stand.grass', target)
+            current[key] = dict(shape=shape, sha=catalog.sha(target))
+    for key in old.keys() - selected.keys():
+        (root / (catalog.identity(key) + '.grass')).unlink(missing_ok=True)
+    if current != old:
+        catalog.replace(cache, current)
+
+
+def cook(root, out, exe=None, previous=None):
     records = catalog.load(root / 'library.json')['materials']
     exe = exe or (root / 'vegetation.exe').resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if previous is not None:
+        for key, entry in records.items():
+            if entry['kind'] == 'grass-stand':
+                name = catalog.identity(key) + '.grass'
+                if (previous / name).is_file():
+                    shutil.copyfile(previous / name, root / name)
+        if (previous / 'stands.json').exists():
+            shutil.copyfile(previous / 'stands.json', out / 'stands.json')
+        stage_stands(root, out / 'stands.json', exe)
     with TemporaryDirectory() as temp:
         runs = {'tree': [], 'herb': []}
         for key, record in sorted(records.items()):
             work = Path(temp) / catalog.identity(key)
+            if record['kind'] == 'grass-stand':
+                shutil.copyfile(root / (key + '.grass'), out / (key + '.grass'))
+                continue
             subprocess.run(
                 [exe, '--library', root, 'generate', '--preset', key, '--out', work], check=True
             )

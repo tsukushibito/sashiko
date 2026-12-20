@@ -327,6 +327,11 @@ pub fn decode(grid: TerrainGrid, bytes: &[u8]) -> io::Result<Arc<TerrainTile>> {
 
 pub fn plant_files(layout: &sashiko_terrain::TerrainLayout) -> std::collections::BTreeSet<String> {
     let mut files = std::collections::BTreeSet::new();
+    if let Some(m) = &layout.meadow {
+        for key in &m.stands {
+            files.insert(format!("{key}.grass"));
+        }
+    }
     for p in &layout.plants {
         if p.trunk > 0. {
             for name in ["bark.rgba", "wood_n.rgba", "twigs.rgba"] {

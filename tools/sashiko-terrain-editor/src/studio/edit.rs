@@ -323,7 +323,7 @@ impl Editor {
                 let stamp = std::fs::metadata(file).and_then(|m| m.modified()).ok();
                 if self.library_stamp.is_some()
                     && stamp != self.library_stamp
-                    && !s.rt.ground.scene.plants.is_empty()
+                    && !plant_ids(&s.rt.ground.scene).is_empty()
                 {
                     let result = s
                         .replace_with(renderer, self.review.cook().clone(), None, || Ok(()))
@@ -543,8 +543,18 @@ impl Editor {
             }
             PlantSetting(i, dir) => {
                 let k = 1.25_f32.powi(i32::from(dir));
+                let step = |v: u8| (v as i16 + i16::from(dir) * 5).clamp(0, 100) as u8;
                 let p = &mut self.plant;
                 match i {
+                    6 => {
+                        self.grass_density = step(self.grass_density);
+                        self.planting = Some(5);
+                    }
+                    7 => {
+                        self.grass_cogon = step(self.grass_cogon);
+                        self.planting = Some(6);
+                    }
+                    8 => self.grass_slot = (self.grass_slot as i8 + dir).rem_euclid(3) as usize,
                     0 => self.radius = (self.radius * k).clamp(0.5, 36.),
                     1 => p.density = (p.density * k).clamp(0.05, 10.),
                     2 => p.spacing = (p.spacing * k).clamp(0.02, 15.),
@@ -627,6 +637,35 @@ impl Editor {
                     }
                     let library = asset_library(&s.map_root)?;
                     let record = library.get(&key)?;
+                    if record.kind == "grass-reference" {
+                        return Err("単株は植生スタジオで群落にしてから配置してください".into());
+                    }
+                    if record.kind == "grass-stand" {
+                        let mut doc = self.review.cook().document().clone();
+                        let layout =
+                            doc.scene
+                                .meadow
+                                .get_or_insert_with(|| sashiko::terrain::Meadow {
+                                    stands: ["mixed-grass", "turf", "cogon"].map(str::to_owned),
+                                    seed: 42,
+                                    strokes: Vec::new(),
+                                });
+                        layout.stands[self.grass_slot] = key;
+                        for id in &layout.stands {
+                            if library.get(id)?.kind != "grass-stand" {
+                                return Err("草地の群落を選択してください".into());
+                            }
+                        }
+                        if &doc != self.review.cook().document() {
+                            s.install_edit(renderer, self.review.prepare_replace(doc)?)?;
+                            self.committed();
+                        }
+                        self.planting = Some(5);
+                        self.layers = false;
+                        self.review_tab = false;
+                        self.message = "立体草の群落を適用しました".into();
+                        return Ok(());
+                    }
                     self.plant.asset = key;
                     self.plant.trunk = record.trunk;
                     self.plant.spacing = if record.trunk > 0. { 2.5 } else { 0.22 };
@@ -1022,6 +1061,33 @@ impl Editor {
     ) -> Result<()> {
         use sashiko_world_cook::terrain::planting::distance;
         let cook = self.review.cook();
+        if tool >= 5 {
+            use sashiko::terrain::{GrassPaint::*, GrassStroke};
+            let mut doc = cook.document().clone();
+            let Some(layout) = doc.scene.meadow.as_mut() else {
+                return Err("素材ライブラリから群落を選択してください".into());
+            };
+            let paint = match tool {
+                5 => Density(Some(self.grass_density)),
+                6 => Cogon(Some(self.grass_cogon)),
+                7 => Exclude(true),
+                8 => Density(None),
+                9 => Cogon(None),
+                10 => Exclude(false),
+                _ => Reset,
+            };
+            for chunk in path.chunks(4096) {
+                layout.strokes.push(GrassStroke {
+                    path: chunk.to_vec(),
+                    radius: self.radius,
+                    paint,
+                });
+            }
+            s.install_edit(r, self.review.prepare_replace(doc)?)?;
+            self.committed();
+            self.message = "立体草の指定を更新しました   ・   元に戻す Ctrl + Z".into();
+            return Ok(());
+        }
         if tool == 3 {
             self.selected = cook
                 .document()

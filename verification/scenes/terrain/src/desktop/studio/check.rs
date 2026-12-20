@@ -6,6 +6,7 @@ use sashiko_world_review_core::{Digest, terrain::TerrainProposal};
 pub(super) struct Workflow<'a> {
     root: &'a Path,
     plant_count: Option<usize>,
+    meadow: bool,
     initial: Option<Digest>,
     edited: Option<Digest>,
     adopted: Option<Digest>,
@@ -20,6 +21,7 @@ impl<'a> Workflow<'a> {
         Self {
             root,
             plant_count: None,
+            meadow: false,
             initial: None,
             edited: None,
             adopted: None,
@@ -52,7 +54,10 @@ impl<'a> Workflow<'a> {
             1 => {
                 self.initial = Some(e.review.data().base);
                 if s.rt.models.as_ref().is_some_and(|m| m.is_project()) {
-                    self.plant_count = Some(s.rt.ground.scene.plants.len());
+                    self.meadow = s.rt.grass.active();
+                    if s.rt.ground.scene.plants.iter().any(|p| p.trunk == 0.) {
+                        self.plant_count = Some(s.rt.ground.scene.plants.len());
+                    }
                 }
                 None
             }
@@ -200,6 +205,27 @@ impl<'a> Workflow<'a> {
             174 => Some(Action::Style(5)),
             178 | 179 => Some(Action::History(false)),
             180 => Some(Action::Layers),
+            182 if self.meadow => Some(Action::Plants),
+            183 if self.meadow => Some(Action::PlantTool(5)),
+            184 | 185 | 187 | 188 | 190 | 191 | 193 | 194 | 199 | 200 if self.meadow => {
+                pointer(
+                    i,
+                    world([-7., 0.])?,
+                    Some(matches!(n, 184 | 187 | 190 | 193 | 199)),
+                );
+                None
+            }
+            186 if self.meadow => Some(Action::PlantTool(6)),
+            189 if self.meadow => Some(Action::PlantTool(7)),
+            192 if self.meadow => Some(Action::PlantTool(10)),
+            195 if self.meadow => Some(Action::Publish),
+            196 if self.meadow => Some(Action::Reload),
+            197 if self.meadow => Some(Action::Plants),
+            198 if self.meadow => Some(Action::Tool(Brush::Raise)),
+            201 if self.meadow => Some(Action::History(false)),
+            202 if self.meadow => Some(Action::History(true)),
+            203..=207 if self.meadow => Some(Action::History(false)),
+            208 if self.meadow => Some(Action::Publish),
             182 => {
                 let herb =
                     s.rt.ground
@@ -284,6 +310,14 @@ impl<'a> Workflow<'a> {
                 .detail
                 .height(e.focus)
                 .ok_or("focus outside ground")?;
+        if self.meadow
+            && matches!(
+                n,
+                176 | 181 | 185 | 188 | 191 | 194 | 196 | 200 | 201 | 202 | 204 | 207 | 208
+            )
+        {
+            s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
+        }
         let ok = match n {
             10 => !e.path.is_empty() && Some(base) == self.initial,
             14 => {
@@ -347,6 +381,25 @@ impl<'a> Workflow<'a> {
             }
             170..=173 | 178 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
             176 | 177 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
+            182..=208 if self.meadow => {
+                let v =
+                    s.rt.ground
+                        .scene
+                        .meadow
+                        .as_ref()
+                        .ok_or("lost grass overrides")?
+                        .at([-7., 0.]);
+                match n {
+                    185 => v.density.is_some() && v.cogon.is_none(),
+                    188 => v.density.is_some() && v.cogon.is_some(),
+                    191 | 204 => v.excluded,
+                    194 | 196 | 200..=203 => {
+                        v.density.is_some() && v.cogon.is_some() && !v.excluded
+                    }
+                    207 | 208 => Some(base) == self.adopted,
+                    _ => true,
+                }
+            }
             179..=181 | 194 | 196 | 197 => Some(base) == self.adopted,
             184 | 193 | 195 => {
                 self.plant_count.map(|count| count + 1) == Some(s.rt.ground.scene.plants.len())
@@ -428,11 +481,20 @@ impl<'a> Workflow<'a> {
                 | 177
                 | 181
                 | 191
+                | 194
+                | 200
+                | 208
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }
     pub(super) fn finished(&self, n: u32) -> bool {
-        n == if self.plant_count.is_some() { 197 } else { END }
+        n == if self.meadow {
+            208
+        } else if self.plant_count.is_some() {
+            197
+        } else {
+            END
+        }
     }
     pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;

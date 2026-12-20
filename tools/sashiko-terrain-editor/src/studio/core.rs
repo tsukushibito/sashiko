@@ -107,6 +107,10 @@ struct Comparison {
 }
 struct Editor {
     planting: Option<u8>,
+    grass_density: u8,
+    grass_cogon: u8,
+    grass_slot: usize,
+    grass_here: sashiko::terrain::GrassOverride,
     selected: Option<u64>,
     plant: sashiko_world_cook::terrain::planting::PlantBrush,
     survey: usize,
@@ -231,6 +235,10 @@ impl Editor {
             layer,
             candidate: None,
             planting: None,
+            grass_density: 55,
+            grass_cogon: 50,
+            grass_slot: 0,
+            grass_here: Default::default(),
             selected: None,
             plant: Default::default(),
             survey: 0,
@@ -406,6 +414,13 @@ impl Editor {
             self.dirty |= self.mixture != values;
             self.mixture = values;
         }
+        if self.planting.is_some_and(|t| t >= 5)
+            && let (Some(pos), Some(layout)) = (self.aim, &s.rt.ground.scene.meadow)
+        {
+            let v = layout.at(pos);
+            self.dirty |= self.grass_here != v;
+            self.grass_here = v;
+        }
         let panel = s.panel.as_mut().ok_or("no editor panel")?;
         panel.update(
             self,
@@ -423,7 +438,17 @@ impl Editor {
 pub(super) fn plant_ids(
     layout: &sashiko::terrain::TerrainLayout,
 ) -> std::collections::BTreeSet<&str> {
-    layout.plants.iter().map(|p| p.asset.as_str()).collect()
+    layout
+        .plants
+        .iter()
+        .map(|p| p.asset.as_str())
+        .chain(
+            layout
+                .meadow
+                .iter()
+                .flat_map(|m| m.stands.iter().map(String::as_str)),
+        )
+        .collect()
 }
 pub(super) fn prepare_plants(
     assets: &Path,
@@ -432,7 +457,7 @@ pub(super) fn prepare_plants(
     let script = std::env::var_os("SASHIKO_TERRAIN_LIBRARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| assets.parent().unwrap_or(assets).join("terrain_library.py"));
-    if layout.plants.is_empty() {
+    if layout.plants.is_empty() && layout.meadow.is_none() {
         return Ok(());
     }
     let status = std::process::Command::new("python")

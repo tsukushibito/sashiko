@@ -54,7 +54,7 @@ def prepare_plants(root, folder, ids):
         view = Path(tmp) / 'source'
         pack.replace(view / 'library.json', catalog.project_view(root, view, doc, entries, False))
         out = Path(tmp) / 'prepared'
-        vegetation.cook(view, out, generator)
+        vegetation.cook(view, out, generator, dest)
         if pack.load(root / 'library.json') != doc:
             raise ValueError('plant designs changed during generation')
         files = {f.name: pack.sha(f) for f in out.iterdir()}
@@ -206,7 +206,7 @@ def editor(out, root, protected):
             doc = pack.load(root / 'library.json')
             record = doc['materials'][key]
             kind = record['kind']
-            if kind in ('tree', 'herb'):
+            if kind in ('tree', 'herb', 'grass-reference', 'grass-stand'):
                 if name == '植物を編集':
                     subprocess.Popen(
                         [

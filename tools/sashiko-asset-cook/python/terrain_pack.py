@@ -292,7 +292,10 @@ def apply_palette(root, out, palette, bases=None):
 
 
 def install(packs, root):
-    for sub in ['terrain-essentials', 'temperate-ground', 'temperate-trees', 'temperate-understory']:
+    groups = ['terrain-essentials', 'temperate-ground', 'temperate-trees', 'temperate-understory']
+    if (packs / 'temperate-grass').exists():
+        groups.append('temperate-grass')
+    for sub in groups:
         source = packs / sub
         if load(source / 'manifest.json')['library.json'] != sha(source / 'library.json'):
             raise ValueError('corrupt library catalog')

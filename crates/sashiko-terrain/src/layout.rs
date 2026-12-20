@@ -11,6 +11,8 @@ pub struct TerrainLayout {
     pub probes: Option<ProbeSite>,
     pub rocks: Vec<Boulder>,
     pub plants: Vec<Plant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meadow: Option<crate::Meadow>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +58,9 @@ impl TerrainLayout {
         ])
     }
     pub fn validate(&self, g: TerrainGrid) -> Result<(), &'static str> {
+        if let Some(m) = &self.meadow {
+            m.validate(g)?;
+        }
         if !g.contains(self.spawn(g))
             || self.cameras.len() > 64
             || self.cameras.iter().any(|c| {

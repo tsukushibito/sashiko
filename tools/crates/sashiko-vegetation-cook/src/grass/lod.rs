@@ -2,7 +2,7 @@
 //! its own representation. Selection settings are independent of mesh data.
 use super::{Axis, GrassDesign, GrassSkeleton, Part, Section, mesh};
 use crate::{Error, Mesh, Vec3, Vertex, geometry::tangent_frame, unit};
-pub use sashiko_vegetation::grass::{Level, Patch};
+pub use sashiko_vegetation::grass::{Level, Patch, package};
 use serde::{Deserialize, Serialize};
 pub mod projection;
 
@@ -175,14 +175,24 @@ pub fn blades(
     l: usize,
     cancel: impl Fn() -> bool,
 ) -> Result<Level, Error> {
+    subdivide(d, g, l, 1, cancel)
+}
+
+pub fn subdivide(
+    d: &GrassDesign,
+    g: &GrassSkeleton,
+    l: usize,
+    div: usize,
+    cancel: impl Fn() -> bool,
+) -> Result<Level, Error> {
     d.validate()?;
-    if l > 2 {
+    if l > 2 || !(1..=4).contains(&div) {
         return Err(Error::Invalid("invalid blade level"));
     }
-    let side = d.stand.side as usize;
+    let side = d.stand.side as usize * div;
     let settings = d.lod[l];
     let mut parts: Vec<_> = (0..side * side).map(|_| Section::default()).collect();
-    let cell = |x: f32| ((x + side as f32 * 0.5).floor() as usize).min(side - 1);
+    let cell = |x: f32| ((x * div as f32 + side as f32 * 0.5).floor() as usize).min(side - 1);
     let mut count = 0;
     for a in &g.axes {
         if cancel() {
@@ -210,7 +220,8 @@ pub fn blades(
             center: [
                 (i % side) as f32 + 0.5 - side as f32 * 0.5,
                 (i / side) as f32 + 0.5 - side as f32 * 0.5,
-            ],
+            ]
+            .map(|v| v / div as f32),
             mesh: p.mesh,
         })
         .collect();

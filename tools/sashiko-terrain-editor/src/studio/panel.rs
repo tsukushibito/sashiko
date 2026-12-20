@@ -944,6 +944,93 @@ impl Panel {
     fn plant_tools(&mut self, e: &Editor) -> Result<()> {
         use Action::*;
         let row = |n: f32| rect(36., 104. + n * 36., 222., 31.);
+        self.group(
+            row(14.5),
+            [
+                (
+                    "樹木・草花",
+                    PlantTool(0),
+                    e.planting.is_some_and(|v| v < 5),
+                ),
+                ("立体草", PlantTool(5), e.planting.is_some_and(|v| v >= 5)),
+            ],
+        )?;
+        if let Some(tool @ 5..) = e.planting {
+            self.tag(36., 104., "立体草   /   地表と個別に指定")?;
+            let name = ["混生", "ノシバ", "チガヤ"][e.grass_slot];
+            self.group(
+                row(1.),
+                [
+                    ("‹", PlantSetting(8, -1), false),
+                    (name, Library, false),
+                    ("›", PlantSetting(8, 1), false),
+                ],
+            )?;
+            let layout = e.review.cook().document().scene.meadow.as_ref();
+            self.button(
+                row(2.),
+                layout.map_or("素材ライブラリ", |m| m.stands[e.grass_slot].as_str()),
+                Library,
+                false,
+            )?;
+            for (k, label) in [
+                format!("半径 {:.1} m", e.radius),
+                format!("密度 {}%", e.grass_density),
+                format!("チガヤ {}%", e.grass_cogon),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let y = 216. + 36. * k as f32;
+                let index = [0, 6, 7][k];
+                self.button(
+                    rect(36., y, 128., 31.),
+                    label,
+                    PlantTool(if k == 0 { tool } else { k as u8 + 4 }),
+                    k > 0 && tool == k as u8 + 4,
+                )?;
+                self.button(rect(170., y, 40., 31.), "−", PlantSetting(index, -1), false)?;
+                self.button(rect(216., y, 40., 31.), "＋", PlantSetting(index, 1), false)?;
+            }
+            self.group(
+                row(6.3),
+                [
+                    ("除外", PlantTool(7), tool == 7),
+                    ("除外を解除", PlantTool(10), tool == 10),
+                ],
+            )?;
+            self.tag(36., 369., "指定を消して自動に戻す")?;
+            self.group(
+                row(8.2),
+                [
+                    ("密度", PlantTool(8), tool == 8),
+                    ("草種", PlantTool(9), tool == 9),
+                    ("全て", PlantTool(11), tool == 11),
+                ],
+            )?;
+            let status = |v: Option<u8>| v.map_or("自動".into(), |p| format!("指定 {p}%"));
+            self.tag(36., 453., "カーソル位置の設定")?;
+            self.tag(
+                36.,
+                487.,
+                &format!("密度      {}", status(e.grass_here.density)),
+            )?;
+            self.tag(
+                36.,
+                521.,
+                &format!("チガヤ   {}", status(e.grass_here.cogon)),
+            )?;
+            self.tag(
+                36.,
+                555.,
+                if e.grass_here.excluded {
+                    "除外中"
+                } else {
+                    "除外なし"
+                },
+            )?;
+            return self.button(row(15.5), "地形ブラシに戻る", Plants, false);
+        }
         let p = &e.plant;
         let plants = &e.review.cook().document().scene.plants;
         self.tag(36., 104., &format!("植生   {} 個体", plants.len()))?;
@@ -1017,7 +1104,7 @@ impl Panel {
                 ("削除", PlantAdjust(4), false),
             ],
         )?;
-        self.button(row(15.), "地形ブラシに戻る", Plants, false)
+        self.button(row(15.5), "地形ブラシに戻る", Plants, false)
     }
     fn overview(
         &mut self,

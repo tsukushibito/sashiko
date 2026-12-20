@@ -1,0 +1,283 @@
+use super::*;
+use crate::terrain::{GrassOverride, Meadow, TerrainGrid};
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Site {
+    pub kind: u8,
+    pub fill: u8,
+    pub height: u8,
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Cell {
+    pub center: Vec3,
+    pub gradient: [f32; 2],
+    pub sites: [Site; 16],
+    pub turn: usize,
+    pub main: Site,
+    pub lod: [ScreenLod; 5],
+}
+#[derive(Clone, Default)]
+pub(in crate::landscape::render) struct Field {
+    pub(super) cells: Vec<Cell>,
+    origin: [f32; 2],
+    pub(super) dim: [usize; 2],
+    layout: Option<Meadow>,
+    pub(in crate::landscape::render) far: Vec<u8>,
+}
+fn random(x: i32, z: i32, seed: u32) -> u32 {
+    let k = (x as u32).wrapping_mul(0xa24baed5) ^ (z as u32).wrapping_mul(0xb543d39d) ^ seed;
+    let k = (k ^ (k >> 16)).wrapping_mul(0x7feb352d);
+    let k = (k ^ (k >> 15)).wrapping_mul(0x846ca68b);
+    k ^ (k >> 16)
+}
+// Inverse of the quarter turn applied to the mesh, including the
+// footprint and adjacent parts of the same authored stand.
+pub(super) fn rotate(x: usize, z: usize, n: usize, turn: usize) -> [usize; 2] {
+    let (x, z) = (x % n, z % n);
+    match turn {
+        0 => [x, z],
+        1 => [n - 1 - z, x],
+        2 => [n - 1 - x, n - 1 - z],
+        _ => [z, n - 1 - x],
+    }
+}
+fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32) -> (usize, u8, f32) {
+    let [wild, green, dry, moss, woods] = h;
+    let total = wild + green + dry + moss + woods;
+    let natural = (wild + green * 1.25 + dry * 0.66 + moss * 0.24 + woods * 0.15) * 1.62;
+    let density = brush.density.map_or(natural.min(1.), |d| d as f32 * 0.01);
+    let height = (1. + green * 0.14 - dry * 0.29 - woods * 0.38)
+        * (0.84 + 0.32 * ((noise >> 8) & 255) as f32 / 255.);
+    if brush.excluded || density <= 0. || density * 1.08 <= (noise & 255) as f32 / 256. {
+        return (0, 0, 0.);
+    }
+    let kind = if let Some(ratio) = brush.cogon {
+        if (noise >> 16) % 100 < u32::from(ratio) {
+            2
+        } else {
+            1
+        }
+    } else {
+        let pick = (noise >> 16) as f32 / 65536. * total;
+        if pick < green * 0.74 + woods * 0.65 + moss * 0.5 {
+            1
+        } else if pick > total - dry * 0.47 - wild * 0.09 {
+            2
+        } else {
+            0
+        }
+    };
+    (kind, (density.sqrt() * 255.).round() as u8, height)
+}
+impl Field {
+    pub(in crate::landscape::render) fn compare(&self, other: &Self) -> Result<()> {
+        if self.dim != other.dim
+            || self.far != other.far
+            || self.cells.len() != other.cells.len()
+            || self.cells.iter().zip(&other.cells).any(|(a, b)| {
+                a.sites != b.sites
+                    || a.center != b.center
+                    || a.gradient != b.gradient
+                    || a.turn != b.turn
+                    || a.main != b.main
+            })
+        {
+            return Err("incremental grass placement differs from fresh build".into());
+        }
+        Ok(())
+    }
+    pub(super) fn index(&self, p: [f32; 2]) -> [i32; 2] {
+        std::array::from_fn(|i| (p[i] - self.origin[i]).floor() as i32)
+    }
+    pub(in crate::landscape::render) fn update(
+        &mut self,
+        ground: &Ground,
+        baked: &textures::Baked,
+        grass: &Grass,
+        changes: Option<&TerrainChangeSet>,
+    ) -> Result<()> {
+        let Some(spec) = ground
+            .scene
+            .meadow
+            .as_ref()
+            .filter(|_| !grass.stands.is_empty())
+        else {
+            *self = Self::default();
+            return Ok(());
+        };
+        let grid = ground.detail.base().grid();
+        let [min, max] = grid.bounds();
+        let dim: [usize; 2] = std::array::from_fn(|i| (max[i] - min[i]).ceil() as usize);
+        if dim[0].saturating_mul(dim[1]) > 1_048_576 {
+            return Err("meadow exceeds resident area".into());
+        }
+        let full = changes.is_none()
+            || self.origin != min
+            || self.dim != dim
+            || self
+                .layout
+                .as_ref()
+                .is_none_or(|old| old.stands != spec.stands || old.seed != spec.seed);
+        self.dim = dim;
+        self.origin = min;
+        self.cells.resize(dim[0] * dim[1], Cell::default());
+        self.far.resize(baked.extra.len(), 0);
+        let mut dirty = vec![full; self.cells.len()];
+        if !full {
+            let mut mark = |bounds: [[f32; 2]; 2]| {
+                let [a, b] = bounds.map(|p| self.index(p));
+                for j in (a[1] - 1).max(0)..(b[1] + 2).min(dim[1] as i32) {
+                    for i in (a[0] - 1).max(0)..(b[0] + 2).min(dim[0] as i32) {
+                        dirty[j as usize * dim[0] + i as usize] = true;
+                    }
+                }
+            };
+            let old = &self.layout.as_ref().unwrap().strokes;
+            let same = old
+                .iter()
+                .zip(&spec.strokes)
+                .take_while(|(a, b)| a == b)
+                .count();
+            for s in old[same..].iter().chain(&spec.strokes[same..]) {
+                mark(s.bounds());
+            }
+            if let Some(c) = changes {
+                for &id in c
+                    .samples
+                    .iter()
+                    .chain(&c.shading)
+                    .chain(&c.drainage)
+                    .chain(&c.collision)
+                {
+                    let a = grid.tile_origin(id);
+                    mark([grid.world(a), grid.world(a.map(|x| x + grid.cells()))]);
+                }
+            }
+        }
+        let [w, h] = texture_size(grid);
+        let step = grid.spacing() / textures::COVER_RATE as f32;
+        // Project only dirty square metres onto the existing habitat chart.
+        // The source already incorporates the road, ruts and capillary band.
+        for (i, _) in dirty.iter().enumerate().filter(|(_, v)| **v) {
+            let (x, z) = (i % dim[0], i / dim[0]);
+            let p = [min[0] + x as f32 + 0.5, min[1] + z as f32 + 0.5];
+            let turn = random((x / 4) as i32, (z / 4) as i32, spec.seed ^ 0x352a) as usize % 4;
+            let mut cell = Cell::default();
+            if let Some(q) = ground.query(p).filter(|q| q.slope_rad < 1.05) {
+                let n = q.normal;
+                let sites = std::array::from_fn(|j| {
+                    let px = x * 4 + j % 4;
+                    let pz = z * 4 + j / 4;
+                    let point = [
+                        min[0] + (px as f32 + 0.5) * 0.25,
+                        min[1] + (pz as f32 + 0.5) * 0.25,
+                    ];
+                    let ix = ((px as f32 + 0.5) * 0.25 / step) as usize;
+                    let iz = ((pz as f32 + 0.5) * 0.25 / step) as usize;
+                    let k = 4 * ((h - 1 - iz.min(h - 1)) * w + ix.min(w - 1));
+                    let weights = std::array::from_fn(|c| {
+                        let v = if c < 4 {
+                            baked.habitat[k + c]
+                        } else {
+                            baked.extra[k]
+                        };
+                        f32::from(v) / 255.
+                    });
+                    let rand = random(
+                        (point[0] * 4.).floor() as i32,
+                        (point[1] * 4.).floor() as i32,
+                        spec.seed,
+                    );
+                    let (kind, fill, height) = habitat(weights, spec.at(point), rand);
+                    if fill == 0 || baked.cover[k + 1] > 210 || baked.cover[k] > 180 {
+                        return Site::default();
+                    }
+                    let Some(hit) = ground.detail.hit(point) else {
+                        return Site::default();
+                    };
+                    if ground
+                        .pools
+                        .river()
+                        .visible_height(hit, 0.)
+                        .is_some_and(|y| y > hit.ground.elevation)
+                    {
+                        return Site::default();
+                    }
+                    Site {
+                        kind: kind as u8,
+                        fill,
+                        height: (height * 150.).round() as u8,
+                    }
+                });
+                let main = sites.iter().copied().max_by_key(|s| s.fill).unwrap();
+                cell = Cell {
+                    center: Vec3::new(p[0], q.elevation, p[1]),
+                    gradient: [-n.x() / n.y().max(0.4), -n.z() / n.y().max(0.4)],
+                    turn,
+                    sites,
+                    main,
+                    ..Default::default()
+                };
+            }
+            self.cells[i] = cell;
+            for j in pixels(z, step, h) {
+                for k in pixels(x, step, w) {
+                    let at = 4 * ((h - 1 - j) * w + k);
+                    let u = ((k as f32 + 0.5) * step * FAR as f32) as usize;
+                    let v = ((j as f32 + 0.5) * step * FAR as f32) as usize;
+                    let site = cell.sites[(u % FAR) * 4 / FAR + 4 * ((v % FAR) * 4 / FAR)];
+                    let source = &grass.stands[site.kind as usize];
+                    let side = source.profile.side;
+                    let [col, row] = rotate(u, v, side * FAR, turn);
+                    let mut texel = source.footprint[row / side * FAR + col / side];
+                    texel[3] = (texel[3] as u16 * site.fill as u16 / 255) as u8;
+                    self.far[at..at + 4].copy_from_slice(&texel);
+                }
+            }
+        }
+        self.layout = Some(spec.clone());
+        Ok(())
+    }
+}
+fn texture_size(grid: TerrainGrid) -> [usize; 2] {
+    grid.dimensions().map(|n| (n - 1) * textures::COVER_RATE)
+}
+fn pixels(x: usize, step: f32, n: usize) -> std::ops::Range<usize> {
+    let edge = |v: usize| ((v as f32 / step - 0.5).ceil() as usize).min(n);
+    edge(x)..edge(x + 1)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rotations_preserve_the_authored_patches_across_cell_boundaries() {
+        for n in [1, 2, 4, 8, 16] {
+            for turn in 0..4 {
+                let mut seen = vec![false; n * n];
+                for x in 0..n {
+                    for z in 0..n {
+                        let [u, v] = rotate(x, z, n, turn);
+                        assert_eq!(rotate(u, v, n, (4 - turn) % 4), [x, z]);
+                        assert!(!std::mem::replace(&mut seen[u + v * n], true));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn channel_precedence() {
+        let wild = [1., 0., 0., 0., 0.];
+        let mut v = GrassOverride {
+            density: Some(100),
+            cogon: Some(0),
+            excluded: false,
+        };
+        for i in 0..256 {
+            assert_eq!(habitat(wild, v, i).0, 1);
+        }
+        v.cogon = Some(100);
+        assert_eq!(habitat(wild, v, 0).0, 2);
+        v.excluded = true;
+        assert_eq!(habitat(wild, v, 0).1, 0);
+    }
+}

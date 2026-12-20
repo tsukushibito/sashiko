@@ -8,7 +8,9 @@ mod elevation;
 mod grid;
 mod hydrology;
 mod layout;
+mod meadow;
 pub use layout::{Boulder, CameraSite, Plant, ProbeSite, TerrainLayout, valid_asset_id};
+pub use meadow::{GrassOverride, GrassPaint, GrassStroke, Meadow};
 mod lod;
 mod snapshot;
 pub use detail::{

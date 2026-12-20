@@ -14,7 +14,7 @@ use sashiko_renderer::{
     model::{LodLayer, LodSelection, ScreenLod},
     pbr::PbrVertex,
 };
-use sashiko_vegetation_cook::grass::{GrassDesign, Joint, lod::Knob};
+use sashiko_vegetation_cook::grass::{GrassDesign, lod::Knob};
 
 const MAX_TILES: usize = 86 * 86;
 // Up to three layers per macro tile, plus visible metre cells within
@@ -313,14 +313,11 @@ fn select<const N: usize>(
     distance: f32,
     focal: f32,
 ) -> LodSelection {
-    let errors = std::array::from_fn(|i| {
+    sashiko::vegetation::grass::render::select(history, distance, focal, |i| {
         let l = start + i;
         let s = d.lod[l];
-        let width = Knob::Fade.value(s, l);
-        let end = Knob::End.value(s, l);
-        (1. + (end * focal / distance.max(0.01) - 1.) * 0.5 / width).max(0.)
-    });
-    LodSelection::select(history, errors, 1., 1., 1.)
+        (Knob::End.value(s, l), Knob::Fade.value(s, l))
+    })
 }
 struct Output<'a> {
     group: &'a Group,
@@ -344,20 +341,19 @@ impl Output<'_> {
         let bend = if l == 5 {
             [0.; 2]
         } else {
-            let joint = Joint {
+            sashiko::vegetation::grass::render::bend(
                 root,
-                flexibility: self.stiffness,
-                lag: 0.27,
-            };
-            joint.slope(self.wind.bend(root).to_array(), self.seconds)
+                self.stiffness,
+                self.wind.bend(root).to_array(),
+                self.seconds,
+            )
         };
-        let mut obj = patch.object;
-        obj.transform = tile.transform(bend, 1.)?;
-        obj.casts_shadow = l < 4;
-        if let Some(layer) = layer {
-            obj.transform = layer.transform(obj.transform);
-            obj.casts_shadow &= layer.casts_shadow;
-        }
+        let obj = sashiko::vegetation::grass::render::instance(
+            patch.object,
+            tile.transform(bend, 1.)?,
+            l,
+            layer,
+        );
         self.counts[l] += patch.triangles;
         self.objects.push(obj);
         Ok(())

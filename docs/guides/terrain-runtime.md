@@ -39,6 +39,8 @@ cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 - **Temperate Ground** の自然草地、緑の草原、乾燥草地、苔の湿地、林床を初期の 5 枠に入れます。
 - **Temperate Trees** はスギ、ケヤキ、アカマツと 4 種のスギ林の樹形、**Temperate Understory** は草、シダ、ササ、黄花、青花です。
   前者には樹形の設定、樹皮、葉の原画が、後者には草花を再生成する設定が入ります。
+- **Temperate Grass** にはノシバ・チガヤの単株、混生、ノシバ群落、チガヤ群落、白穂、踏み跡の 7 点があります。
+  立体草を使う場合は `temperate-grass` を含むパックを用意します。
 - `library.json` には素材の出典、条件、プレビュー、編集用 PNG と変換済み画像のハッシュがあります。
   各パックの `manifest.json` でファイルを照合できます。画像はプロジェクト内で内容ごとに共有します。
   取り込んだ素材はパックから独立しています。変更済みの同名素材には別の ID を指定してください。
@@ -78,6 +80,46 @@ cargo sashiko --project $p run --assets "$taskRun/woodland/game" -- --ddgi --rai
 別案を残す場合はライブラリで先に複製します。「樹皮・葉の変更」には正方形の PNG を使い、
 葉は透過付きの 2×2 アトラスにします。素材そのものの更新は配置の取り消し履歴から独立しています。
 再生成が完了したら地形エディタでも Ctrl+S を押して公開します。配布には再度クックします。
+
+## ノシバとチガヤを配置する
+
+新しいフォルダーに林道と川の作例を作ります。木、従来の草花、岩は配置しません。
+
+```powershell
+$meadow = [IO.Path]::GetFullPath("$taskRun/meadow")
+python $materials install $packs "$meadow/assets"
+python examples/terrain-walk/grove.py $meadow --meadow
+cargo sashiko --project $p cook --output "$taskRun/meadow-build" -- --data $meadow
+cargo sashiko --project $p terrain edit --data $meadow
+```
+
+「植生」→「立体草」で混生、ノシバ、チガヤの枠を切り替えます。素材名を押すとライブラリを開けます。
+白穂を見るにはチガヤ枠に `plumes`、踏み跡を見るには混生枠に `trail` を適用します。
+「植物を編集」で単株や群落を開けます。地形に割り当てるのは保存済みの群落です。
+単株を改訂しても採用するまで群落に組み込んだ版は変わりません。
+
+| ブラシ | 塗った場所での効果 |
+| --- | --- |
+| 密度 | 0〜100% で発生量を指定。草種と地表材質は維持します。 |
+| チガヤ | ノシバとチガヤの選択割合を指定。0% でノシバ枠、100% でチガヤ枠を選びます。 |
+| 除外 | 立体草と遠景の被覆を消します。密度と草種の指示は残ります。 |
+| 除外を解除 | 残っている指定が再び有効になります。 |
+| 指定を消して自動に戻す | 密度、草種、全てのいずれかを選んで塗ります。解除した項目は現在の地表に追従します。 |
+
+地面を指すとブラシの設定値とは別に、その場所の指定と除外状態が表示されます。
+林道や水際の草だけを減らした後で地表を塗り直せます。常時水没する場所と深い轍は空けます。
+一時的な雨や水たまりで植え直すことはありません。
+
+編集後は上の cook を再実行し、次の手順で同じ版を配布できます。出力先には新しいフォルダーを使います。
+
+```powershell
+cargo sashiko --project $p package --assets "$taskRun/meadow-build/game" --output "$taskRun/meadow-game"
+& "$taskRun/meadow-game/terrain-walk.exe" --check
+& "$taskRun/meadow-game/terrain-walk.exe" --ddgi --rain
+```
+
+`--without-grass` は立体草の全段だけを外し、木や従来の草花、岩を維持します。
+[同じ経路での検証](../verification/world.md#terrain-meadow)に使用できます。
 
 ## 地形と素材を編集する
 
@@ -124,8 +166,9 @@ Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulk
 
 [原本の scene](../../crates/sashiko-terrain/src/layout.rs) に開始点 start（XZ）、cameras（eye と target）、rocks（XZ、向き、寸法）、plants、probes（min、max、counts、updates）を設定します。
 向きはラジアンです。地形と水系は長方形にも対応し、描画用の詳細面は最大 160 万三角形です。
-植生は常駐 4,096 個体、木と草花がそれぞれ最大 16 素材、計 90 万三角形までです。
-この作例は開始点からの距離で読み込み時に詳細度を決め、風は描画グループごとに反映します。
+樹木と従来の草花は常駐 4,096 個体、木と草花がそれぞれ最大 16 素材、計 90 万三角形までです。
+これらは開始点からの距離で読み込み時に詳細度を決め、風は描画グループごとに反映します。
+[立体草](../design/terrain.md#meadow)は別に区画を準備し、カメラを移動するたびに詳細度を選びます。
 
 通常の制作画面は terrain-editor、検証シナリオは Terrain Lab が起動します。シード変更と侵食の計算は同時に 1 件までバックグラウンドで進めます。
 その間に原本や提案が更新されると、古い計算結果を破棄します。衝突・描画資源の反映と地形ブラシの確定には待ち時間があります。

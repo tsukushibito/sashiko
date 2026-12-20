@@ -3,10 +3,25 @@
 // One metre is 1.25 periods on the shared grain chart. Atlas tiles are
 // 2048 square including a 64 texel wrapped border on each side.
 MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
-    UvGradient chart, float4 mask, float4 site, float4 water,
+    UvGradient chart, float4 mask, float2 world_uv, Texture2D<float4> details, SamplerState ds, Texture2D<float4> weights_map, float4 water,
     Texture2D<float4> colors, SamplerState cs, Texture2D<float4> relief, SamplerState rs) {
+    // Optional second page shares the same sampler and descriptor as
+    // site detail. Clamp each page independently at terrain edges.
+    uint w,h,sw,sh;
+    weights_map.GetDimensions(w,h);
+    details.GetDimensions(sw,sh);
+    float2 dims=float2(w,h);
+    float2 site_uv=clamp(world_uv*dims,.5,dims-.5)/float2(sw,sh);
+    float4 site=details.SampleLevel(ds,site_uv,0);
+    float4 meadow=0.;
+    if(w!=sw || h!=sh)
+        meadow=details.SampleLevel(ds,site_uv+1.-dims/float2(sw,sh),0);
     float fraction=dot(mask,1.0.xxxx)+site.x;
-    if(fraction<0.001) return bed;
+    // The clumps fade to a diffuse footprint. Keep the wet substrate,
+    // micro-relief and rut lighting between stems.
+    float span=max(length(chart.dx),length(chart.dy))*.8;
+    float canopy=meadow.a*smoothstep(.012,.060,span);
+    if(fraction<0.001 && canopy<=0.) return bed;
     float3 eye=float3(dot(view,f.t),dot(view,f.b),abs(dot(view,f.n)));
     float footprint=max(length(chart.dx),length(chart.dy))*.8;
     float close=1.-smoothstep(.001,.005,footprint);
@@ -74,7 +89,10 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     float r=rough*inv;
     MaterialClosure organic=material_base(f,unit_or(normal,float3(0,0,1)),color,0.,r,
         lerp(1.47,1.333,water.y),1.,1.,lerp(1.,ao*inv,.74),0.,0u,r);
-    float cover=saturate(fraction+min(fraction,1.-saturate(fraction))*clamp(log2(max(sum/fraction,.01)),-1.,1.));
-    return interpolate_closure(bed,organic,cover);
+    float cover=saturate(fraction+min(fraction,1.-saturate(fraction))*clamp(log2(max(sum/max(fraction,1.e-5),.01)),-1.,1.));
+    MaterialClosure substrate=interpolate_closure(bed,organic,cover);
+    float3 meadow_color=meadow.rgb*meadow.rgb*(1.-.33*max(water.x,site.w));
+    MaterialClosure stems=material_base(f,unit_or(normal,float3(0,0,1)),meadow_color,0.,.76,1.47,1.,1.,.9,0.,0u,.76);
+    return interpolate_closure(substrate,stems,canopy);
 }
 #endif

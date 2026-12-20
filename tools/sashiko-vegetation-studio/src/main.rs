@@ -86,6 +86,8 @@ fn command() -> Command {
                 .value_parser(value_parser!(PathBuf))
                 .help("Directory of <material>_bark.png and <material>_twigs.png"),
         )
+        .subcommand(common("stand-profile", "Write only the runtime selection settings").arg(output()))
+        .subcommand(common("stand", "Cook a runtime grass stand").arg(output()))
         .subcommand(common("design", "Save an editable preset without generating a mesh").arg(output()))
         .subcommand(common(
             "validate",
@@ -185,7 +187,9 @@ fn run() -> Result<()> {
         let entry = lib.get(args.get_one::<String>("preset").unwrap())?;
         let design: Document =
             serde_json::from_value(entry.design.clone().ok_or("expected vegetation design")?)?;
-        if matches!(&design, Document::Grass(_)) && name != "validate" && name != "design" {
+        if matches!(&design, Document::Grass(_))
+            && !matches!(name, "validate" | "design" | "stand-profile")
+        {
             let inputs = args.get_one::<PathBuf>("out").unwrap().join("inputs");
             fs::create_dir_all(&inputs)?;
             for (role, file) in [
@@ -226,6 +230,19 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
+    if matches!(name, "stand" | "stand-profile") {
+        let Document::Grass(g) = &d else {
+            return Err("expected a grass stand".into());
+        };
+        if !matches!(g.plot, sashiko_vegetation_cook::grass::Plot::Stand) {
+            return Err("expected a grass stand".into());
+        }
+        if name == "stand-profile" {
+            fs::create_dir_all(out)?;
+            grass::profile(g).write(&mut fs::File::create(out.join("profile"))?)?;
+            return Ok(());
+        }
+    }
     if name == "design" {
         fs::create_dir_all(out)?;
         fs::write(out.join("design.json"), serde_json::to_vec_pretty(&d)?)?;
@@ -282,6 +299,8 @@ fn run() -> Result<()> {
                 let folder = destination(g.name(), seed);
                 if name == "compare" {
                     model.compare(&folder)?
+                } else if name == "stand" {
+                    model.stand(&folder)?
                 } else {
                     model.export(&folder)?
                 }

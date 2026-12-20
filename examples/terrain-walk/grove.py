@@ -1,4 +1,4 @@
-"""Create the small woodland example in an empty project folder."""
+"""Create the woodland or grassland example in an empty project folder."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ import shutil
 import sys
 
 
-def prepare(out):
+def prepare(out, meadow=False):
     source = Path(__file__).parent
     if any(
         (out / item).exists() for item in ['terrain.json', 'sashiko-assets.toml', '.sashiko/terrain']
@@ -30,18 +30,23 @@ def prepare(out):
             )
         )
 
-    for i in range(28):
-        x = rng.choice([-1, 1]) * rng.uniform(2.7, 11) - 5
-        if x > -2.5 and x < 3:
-            x -= 12
-        place(('keyaki', 'sugi', 'akamatsu')[i % 3], x, rng.uniform(-25, 3), rng.uniform(0.48, 0.84))
-    for _ in range(66):
-        x, z = rng.uniform(-12, -5.6), rng.uniform(-17, 4)
-        for j in range(13):
-            key = rng.choices(
-                ['grass', 'fern', 'sasa', 'blue-flower', 'yellow-flower'], [65, 11, 9, 8, 7]
-            )[0]
-            place(key, x + rng.uniform(-0.78, 0.78), z + rng.uniform(-0.8, 0.8), rng.uniform(0.71, 1.38))
+    if meadow:
+        for key in ['mixed-grass', 'turf', 'cogon']:
+            if library.get(key, {}).get('kind') != 'grass-stand':
+                raise ValueError(f'Install temperate-grass to use {key}')
+    else:
+        for i in range(28):
+            x = rng.choice([-1, 1]) * rng.uniform(2.7, 11) - 5
+            if x > -2.5 and x < 3:
+                x -= 12
+            place(('keyaki', 'sugi', 'akamatsu')[i % 3], x, rng.uniform(-25, 3), rng.uniform(0.48, 0.84))
+        for _ in range(66):
+            x, z = rng.uniform(-12, -5.6), rng.uniform(-17, 4)
+            for j in range(13):
+                key = rng.choices(
+                    ['grass', 'fern', 'sasa', 'blue-flower', 'yellow-flower'], [65, 11, 9, 8, 7]
+                )[0]
+                place(key, x + rng.uniform(-0.78, 0.78), z + rng.uniform(-0.8, 0.8), rng.uniform(0.71, 1.38))
     doc['scene'] = dict(
         start=[-4.7, 2.5],
         plants=plants,
@@ -56,10 +61,16 @@ def prepare(out):
         ],
         probes=dict(min=[-19, -5, -21], max=[11, 7, 9], counts=[10, 4, 10], updates=80),
     )
+    if meadow:
+        # A standalone field also exercises the no-tree and no-rock import paths.
+        doc['scene'].update(
+            plants=[], rocks=[],
+            meadow=dict(stands=['mixed-grass', 'turf', 'cogon'], seed=42),
+        )
     with (out / 'terrain.json').open('x', encoding='utf8') as file:
         json.dump(doc, file, ensure_ascii=False, indent=2)
     shutil.copyfile(source / 'sashiko-assets.toml', out / 'sashiko-assets.toml')
 
 
 if __name__ == '__main__':
-    prepare(Path(sys.argv[1]))
+    prepare(Path(sys.argv[1]), '--meadow' in sys.argv[2:])

@@ -159,6 +159,13 @@ pub(super) fn shots(
         None
     };
     let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
+    let mut grass = if stage.rt.grass.active() {
+        Some(std::io::BufWriter::new(std::fs::File::create(
+            output.join("grass.ndjson"),
+        )?))
+    } else {
+        None
+    };
     let mut tick = 0;
     for n in 1..=frames {
         let next = (n * 60u32).div_ceil(stage.rt.display_hz);
@@ -171,7 +178,7 @@ pub(super) fn shots(
                 }
             }
         }
-        if log.is_some() && n == 1 {
+        if (log.is_some() || options.grass_route) && n == 1 {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
                 present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
@@ -189,6 +196,13 @@ pub(super) fn shots(
             save.then_some(CapturePlane::DisplayColor),
             |_, capture| save_png(&output.join(format!("{n:03}.png")), capture),
         )?;
+        if let Some(file) = &mut grass {
+            writeln!(
+                file,
+                "{}",
+                json!({"frame":n,"triangles":stage.rt.grass.triangles,"instances":stage.rt.grass.instances,"eye":stage.rt.lens.eye.to_array()})
+            )?;
+        }
         // Make the previous exposure measurement available at every step,
         // including those without PNG output. Timing runs never take this path.
         if !renderer.wait_idle(WAIT)? {

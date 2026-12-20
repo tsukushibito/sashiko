@@ -1,4 +1,3 @@
-#[cfg(all(windows, feature = "desktop"))]
 use super::Filter;
 use super::{Image, Result};
 use sashiko_vegetation_cook::grass::{GrassDesign, leaf};
@@ -50,7 +49,6 @@ impl Maps {
         });
         Ok(Self { color, detail, orm })
     }
-    #[cfg(all(windows, feature = "desktop"))]
     pub fn levels(&self, index: usize) -> Vec<u8> {
         let (img, filter) = match index {
             0 => (&self.color, Filter::Cutout),

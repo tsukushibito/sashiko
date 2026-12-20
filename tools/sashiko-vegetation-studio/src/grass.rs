@@ -1,13 +1,16 @@
+mod stand;
 use crate::{
     Result, export,
     raster::Panel,
     texture::{self, Image, grass::Maps},
 };
 use sashiko_vegetation_cook::{Vec3, grass::*};
+pub use stand::profile;
 use std::{fs, path::Path, sync::Arc};
 
 #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
 pub struct Projections {
+    pub footprint: Vec<[u8; 4]>,
     pub maps: Maps,
     pub coverage: [f32; 3],
     pub white: [f32; 3],
@@ -288,6 +291,7 @@ impl Levels {
             });
             Arc::new(Projections {
                 maps: Maps { color, detail, orm },
+                footprint: atlas.footprint,
                 coverage: atlas.coverage,
                 white: atlas.white,
             })

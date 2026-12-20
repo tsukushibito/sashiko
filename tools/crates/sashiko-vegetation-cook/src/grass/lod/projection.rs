@@ -6,6 +6,7 @@ const HALF: usize = SIDE / 2;
 const PAD: usize = 9;
 pub type Surface = [[u8; 4]; 3];
 pub struct Atlas {
+    pub footprint: Vec<[u8; 4]>,
     pub maps: [Vec<[u8; 4]>; 3],
     pub coverage: [f32; 3],
     pub white: [f32; 3],
@@ -137,6 +138,7 @@ pub fn bake(
     let mut maps =
         [[68, 90, 39, 0], [128, 128, 178, 68], [177, 163, 224, 255]].map(|p| vec![p; SIDE * SIDE]);
     let mut depth = vec![f32::NEG_INFINITY; SIDE * SIDE];
+    let mut footprint = vec![[0u8; 4]; 64 * 64];
     let mut white = [0.; 3];
     let mut coverage = [0.; 3];
     for i in 0..4 {
@@ -160,6 +162,28 @@ pub fn bake(
         let amount = Retention.value(settings, l);
         let blend = Detail.value(settings, l);
         let [x, y] = view.offset;
+        if l == 5 {
+            // Downsample premultiplied, before the opaque studio soil is added.
+            for (j, texel) in footprint.iter_mut().enumerate() {
+                let mut sum = [0u32; 3];
+                let mut n = 0;
+                for row in 0..16 {
+                    let start = (y + (j / 64) * 16 + row) * SIDE + x + j % 64 * 16;
+                    for p in &maps[0][start..start + 16] {
+                        if p[3] > 0 {
+                            n += 1;
+                            for k in 0..3 {
+                                sum[k] += p[k] as u32;
+                            }
+                        }
+                    }
+                }
+                for k in 0..3 {
+                    texel[k] = (sum[k] / n.max(1)) as u8;
+                }
+                texel[3] = (n as f32 * amount * (0.4 + blend * 0.56)) as u8;
+            }
+        }
         let f = if l == 3 { 0.5 } else { 1. } / (HALF * HALF) as f32;
         let [colors, normals, _] = &mut maps;
         for row in y..y + HALF {
@@ -226,6 +250,7 @@ pub fn bake(
         }
     }
     Ok(Atlas {
+        footprint,
         maps,
         coverage,
         white,

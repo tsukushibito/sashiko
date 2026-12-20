@@ -18,7 +18,7 @@ pub(super) fn run(
     use sashiko_renderer::core::PresentOutcome;
     let review = TerrainReview::open(folder, || source)?;
     restore_palette(assets, review.cook())?;
-    if !options.bare_ground && !review.cook().document().scene.plants.is_empty() {
+    if !options.bare_ground && !plant_ids(&review.cook().document().scene).is_empty() {
         prepare_plants(assets, &review.cook().document().scene)?;
     }
     let mut editor = Editor::new(review, light);

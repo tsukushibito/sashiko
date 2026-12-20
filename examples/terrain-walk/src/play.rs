@@ -80,7 +80,7 @@ pub fn run(
     assets: &Path,
     root: &Path,
     asset: &TerrainAsset,
-    ground: TerrainRuntime,
+    mut ground: TerrainRuntime,
     mut feet: Vec3,
     args: &[String],
 ) -> Result<()> {
@@ -137,7 +137,12 @@ pub fn run(
     };
     let water = ground.water(asset.document.to_bytes(), 30)?;
     let store = sashiko::asset::ObjectStore::new(root);
-    let models = ((!ground.scene.plants.is_empty() || !ground.scene.rocks.is_empty())
+    if has("--without-grass") {
+        ground.scene.meadow = None;
+    }
+    let models = ((ground.scene.meadow.is_some()
+        || !ground.scene.plants.is_empty()
+        || !ground.scene.rocks.is_empty())
         && !has("--bare-ground"))
     .then(|| {
         sashiko::landscape::render::geometry::Models::project(

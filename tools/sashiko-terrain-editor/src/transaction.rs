@@ -29,6 +29,15 @@ impl Stage {
         let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
         let base_changed = self.cook.document().substrate != cook.document().substrate;
         let scene_changed = ground.scene != self.rt.ground.scene;
+        let only_paint = scene_changed
+            && ground.scene.meadow.is_some()
+            && ground.scene.meadow.as_ref().map(|m| &m.stands)
+                == self.rt.ground.scene.meadow.as_ref().map(|m| &m.stands)
+            && {
+                let mut a = ground.scene.clone();
+                a.meadow = self.rt.ground.scene.meadow.clone();
+                a == self.rt.ground.scene
+            };
         let refresh = self.cook.document() == cook.document();
         let plants_changed = self.rt.models.as_ref().is_some_and(|m| m.is_project())
             && (refresh
@@ -56,7 +65,7 @@ impl Stage {
         }
         let prior = &self.rt.ground;
         if !plants_changed
-            && !scene_changed
+            && (!scene_changed || only_paint)
             && !base_changed
             && self.rt.probes.is_none()
             && ground.detail.shares_geometry(&prior.detail)
@@ -74,7 +83,7 @@ impl Stage {
             water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
             self.rt.maps.repaint(
                 renderer,
-                (prior, &ground),
+                (&self.rt.ground, &ground, &self.rt.grass),
                 &changes,
                 &mut self.rt.materials,
                 &self.rt.handles,
@@ -126,19 +135,48 @@ impl Stage {
                 )
             })
             .transpose()?;
-        let surface = self
-            .rt
-            .maps
-            .prepare(renderer, &ground, &changes, atlas.as_ref())?;
-        let water_mesh = geometry::water(&ground, self.rt.bounds)?
-            .map(|data| self.rt.meshes.create(data))
-            .transpose()?;
+        let refresh_grass = plants_changed
+            || ground.scene.meadow.as_ref().map(|m| &m.stands)
+                != self.rt.ground.scene.meadow.as_ref().map(|m| &m.stands);
+        let next_grass = if refresh_grass && self.rt.models.is_some() {
+            Some(sashiko::landscape::render::meadow::Grass::load(
+                renderer,
+                &self.map_root,
+                &ground,
+                None,
+                &mut self.rt.meshes,
+                &mut self.rt.materials,
+            )?)
+        } else {
+            None
+        };
+        let grass = next_grass.as_ref().unwrap_or(&self.rt.grass);
+        let surface = match self.rt.maps.prepare(
+            renderer,
+            &ground,
+            &changes,
+            atlas.as_ref(),
+            grass,
+            refresh_grass,
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                if let Some(g) = next_grass {
+                    g.release(&mut self.rt.meshes, &mut self.rt.materials)?;
+                }
+                return Err(e);
+            }
+        };
+        let mut water_mesh = None;
         let mut objects = self.rt.objects.clone();
         let mut probes = None;
         let mut groups = Vec::new();
         // Retain every old mesh handle and image until the complete new
         // set, including its indirect scene, has passed preparation.
         let prepare = (|| -> Result<()> {
+            water_mesh = geometry::water(&ground, self.rt.bounds)?
+                .map(|data| self.rt.meshes.create(data))
+                .transpose()?;
             for page in geo.pages {
                 objects[self.rt.indices[page.slot]].mesh = self.rt.meshes.create(page.mesh)?;
             }
@@ -147,6 +185,7 @@ impl Stage {
             }
             surface.bind(&mut self.rt.materials, &self.rt.handles)?;
             let mut ready = SceneAssets::new(&mut self.rt.meshes, &mut self.rt.materials, &objects);
+            grass.register(&mut ready);
             if let Some(mesh) = water_mesh {
                 ready.preload_mesh(mesh);
             }
@@ -184,11 +223,15 @@ impl Stage {
             if let Some(mesh) = water_mesh {
                 self.rt.meshes.remove(mesh)?;
             }
+            if let Some(g) = next_grass {
+                g.release(&mut self.rt.meshes, &mut self.rt.materials)?;
+            }
             let mut ready = SceneAssets::new(
                 &mut self.rt.meshes,
                 &mut self.rt.materials,
                 &self.rt.objects,
             );
+            self.rt.grass.register(&mut ready);
             if let Some(mesh) = self.rt.water_mesh {
                 ready.preload_mesh(mesh);
             }
@@ -211,6 +254,10 @@ impl Stage {
         if let Some((normals, uptake)) = mineral {
             self.rt.stone_normals = normals;
             self.rt.weather.uptake = uptake;
+        }
+        if let Some(g) = next_grass {
+            std::mem::replace(&mut self.rt.grass, g)
+                .release(&mut self.rt.meshes, &mut self.rt.materials)?;
         }
         self.rt.water_mesh = water_mesh;
         self.rt.objects = objects;

@@ -4,6 +4,7 @@ use crate::environment::water::TerrainWater;
 use sashiko_renderer::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
+pub mod meadow;
 pub mod textures;
 pub mod weather;
 use crate::{
@@ -126,6 +127,7 @@ impl Default for TerrainSettings {
     }
 }
 pub struct TerrainRenderer {
+    pub grass: meadow::Grass,
     pub models: Option<Models>,
     pub indices: [usize; geometry::OBJECTS],
     pub cover: geometry::Cover,
@@ -208,10 +210,15 @@ impl TerrainRenderer {
             light != Light::Ibl,
             &stone_normals,
         )?;
+        let grass_slots = if interactive || ground.scene.meadow.is_some() {
+            meadow::MESHES
+        } else {
+            0
+        };
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
-            meshes: (geometry::OBJECTS + 1) * 2,
-            retired_mesh_versions: (geometry::OBJECTS + 1) * 2,
+            meshes: (geometry::OBJECTS + 1 + grass_slots) * 2,
+            retired_mesh_versions: (geometry::OBJECTS + 1 + grass_slots) * 2,
         })?;
         let bounds = Bounds::new(
             [origin[0] - 1., -32., origin[1] - 1.],
@@ -379,16 +386,29 @@ impl TerrainRenderer {
             |_| Ok(()),
         )?;
 
+        let grass = if models.is_some() && !terrain_only {
+            meadow::Grass::load(
+                &mut renderer,
+                assets,
+                &ground,
+                package,
+                &mut meshes,
+                &mut materials,
+            )?
+        } else {
+            Default::default()
+        };
         let maps = Maps::load(
             &mut renderer,
             source,
             &ground,
             &mut materials,
             &handles,
-            interactive,
-            moonlit,
+            (interactive, moonlit),
+            &grass,
         )?;
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
+        grass.register(&mut ready);
         if let Some(mesh) = water_mesh {
             ready.preload_mesh(mesh);
         }
@@ -399,6 +419,7 @@ impl TerrainRenderer {
         let mut weather = weather::Storm::new(water, audio)?;
         weather.uptake = uptake;
         let mut stage = Self {
+            grass,
             models,
             indices,
             cover: geo.cover,
@@ -439,6 +460,7 @@ impl TerrainRenderer {
     }
     pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        self.grass.register(&mut assets);
         if let Some(mesh) = self.water_mesh {
             assets.preload_mesh(mesh);
         }
@@ -572,6 +594,20 @@ impl TerrainRenderer {
         let [origin, end] = self.ground.detail.base().grid().bounds();
         let objects = if self.terrain_only {
             &self.objects[..geometry::TILES.len().min(self.objects.len())]
+        } else if self.grass.active() {
+            #[cfg(all(
+                feature = "frame-profiling",
+                any(feature = "d3d12", feature = "vulkan")
+            ))]
+            let _zone = crate::profiling::zone("terrain_grass");
+            self.grass.draw(
+                &mut self.maps.surface.field,
+                &self.ground,
+                self.lens,
+                self.extent,
+                &self.snapshot,
+                &self.objects,
+            )?
         } else {
             &self.objects[..]
         };

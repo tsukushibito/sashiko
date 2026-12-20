@@ -9,7 +9,7 @@ use sashiko_renderer::{
 use std::time::Instant;
 
 pub const ROCK_SIZE: usize = 1024;
-const COVER_RATE: usize = 4;
+pub(super) const COVER_RATE: usize = 4;
 
 pub struct MaterialSource<'a> {
     pub root: &'a Path,
@@ -378,16 +378,41 @@ impl Baked {
         Ok(())
     }
 
-    fn upload(self, renderer: &mut WindowRenderer) -> Result<SurfaceMaps> {
+    fn paired(&self) -> ImageDesc {
+        let [w, h] = self.cells.map(|v| (v * COVER_RATE) as u32);
+        if h <= 8192 {
+            ImageDesc::rgba8(w, h * 2)
+        } else {
+            ImageDesc::rgba8(w * 2, h)
+        }
+    }
+    fn upload_extra(&self, r: &mut WindowRenderer, field: &meadow::Field) -> Result<ManagedImage> {
+        if field.far.is_empty() {
+            return upload(r, self.mask(), &self.extra);
+        }
+        let mut pixels = Vec::with_capacity(2 * self.extra.len());
+        let pitch = if self.cells[1] * COVER_RATE <= 8192 {
+            self.extra.len()
+        } else {
+            self.cells[0] * COVER_RATE * 4
+        };
+        for (row, canopy) in self.extra.chunks(pitch).zip(field.far.chunks(pitch)) {
+            pixels.extend_from_slice(row);
+            pixels.extend_from_slice(canopy);
+        }
+        upload(r, self.paired(), &pixels)
+    }
+    fn upload(self, renderer: &mut WindowRenderer, field: meadow::Field) -> Result<SurfaceMaps> {
         Ok(SurfaceMaps {
             images: [
                 upload(renderer, self.tint(), &self.color)?,
                 upload(renderer, self.mask(), &self.cover)?,
                 upload(renderer, self.mask(), &self.habitat)?,
-                upload(renderer, self.mask(), &self.extra)?,
+                self.upload_extra(renderer, &field)?,
             ],
             horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?,
             chart: upload(renderer, self.reflected(), self.chart.as_flattened())?,
+            field,
             baked: self,
         })
     }
@@ -405,12 +430,20 @@ pub struct Maps {
 }
 
 pub struct SurfaceMaps {
+    pub(super) field: meadow::Field,
     baked: Baked,
     images: [ManagedImage; 4],
     pub horizon: ManagedImage,
     pub chart: ManagedImage,
 }
 impl SurfaceMaps {
+    /// Expensive offline diagnostic. Compare incremental placement, including
+    /// the distant footprint, to a full rebuild without the camera history.
+    pub fn verify_meadow(&self, ground: &Ground, grass: &meadow::Grass) -> Result<()> {
+        let mut fresh = meadow::Field::default();
+        fresh.update(ground, &self.baked, grass, None)?;
+        self.field.compare(&fresh)
+    }
     pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 5]) -> Result<()> {
         let handle = handles[SOIL];
         {
@@ -429,11 +462,19 @@ pub fn upload(
     desc: ImageDesc,
     bytes: &[u8],
 ) -> Result<ManagedImage> {
+    upload_group(renderer, desc, bytes, "terrain")
+}
+pub(super) fn upload_group(
+    renderer: &mut WindowRenderer,
+    desc: ImageDesc,
+    bytes: &[u8],
+    group: &'static str,
+) -> Result<ManagedImage> {
     let start = Instant::now();
     // A paint can arrive with both presentation slots still occupied.
     // Poll only a retryable submission. Never resubmit an accepted upload.
     let (ticket, image) = loop {
-        match renderer.upload_texture("terrain", desc, bytes) {
+        match renderer.upload_texture(group, desc, bytes) {
             Ok(v) => break v,
             Err(e)
                 if start.elapsed() < WAIT
@@ -455,7 +496,7 @@ pub fn upload(
     Ok(image)
 }
 
-fn fixed(owner: &ManagedImage) -> Result<MaterialTexture> {
+pub(super) fn fixed(owner: &ManagedImage) -> Result<MaterialTexture> {
     Ok(MaterialTexture::new(
         owner.snapshot().clone(),
         0..owner.snapshot().desc().mip_levels,
@@ -639,8 +680,8 @@ impl Maps {
         ground: &Ground,
         materials: &mut Materials,
         handles: &[MaterialHandle; 5],
-        interactive: bool,
-        moonlit: bool,
+        (interactive, moonlit): (bool, bool),
+        grass: &meadow::Grass,
     ) -> Result<Self> {
         let sky = ravine_sky(moonlit)?;
         let [w, h] = Atlas::EXTENT;
@@ -719,6 +760,9 @@ impl Maps {
             baked.reflected(),
             baked.reflected(),
         ];
+        if interactive || ground.scene.meadow.is_some() {
+            descs.extend([baked.paired(); 2]);
+        }
         if interactive {
             descs.extend([ImageDesc::rgba8(1024, 1024); 2]);
         }
@@ -753,7 +797,9 @@ impl Maps {
         for src in sources {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
-        let surface = baked.upload(renderer)?;
+        let mut field = meadow::Field::default();
+        field.update(ground, &baked, grass, None)?;
+        let surface = baked.upload(renderer, field)?;
 
         let tex = |name: &str| {
             let i = names
@@ -824,7 +870,7 @@ impl Maps {
     pub fn repaint(
         &mut self,
         renderer: &mut WindowRenderer,
-        (old, ground): (&Ground, &Ground),
+        (old, ground, grass): (&Ground, &Ground, &meadow::Grass),
         delta: &TerrainChangeSet,
         materials: &mut Materials,
         handles: &[MaterialHandle; 5],
@@ -842,15 +888,18 @@ impl Maps {
                 true,
             )?;
             let mask = upload(renderer, b.mask(), &b.habitat)?;
-            let extra = upload(renderer, b.mask(), &b.extra)?;
+            let mut field = self.surface.field.clone();
+            field.update(ground, b, grass, Some(delta))?;
+            let extra = b.upload_extra(renderer, &field)?;
             let horizon = upload(renderer, b.reflected(), b.horizon.as_flattened())?;
             materials.set_image(handles[SOIL], "habitat", fixed(&mask)?)?;
             materials.set_image(handles[SOIL], "habitat_extra", fixed(&extra)?)?;
             publish()?;
-            Ok((mask, extra, horizon))
+            Ok((mask, extra, horizon, field))
         })();
         match result {
-            Ok((mask, extra, horizon)) => {
+            Ok((mask, extra, horizon, field)) => {
+                self.surface.field = field;
                 self.surface.images[2] = mask;
                 self.surface.images[3] = extra;
                 self.surface.horizon = horizon;
@@ -901,6 +950,8 @@ impl Maps {
         surface: &Ground,
         changes: &TerrainChangeSet,
         atlas: Option<&AtlasUpdate>,
+        grass: &meadow::Grass,
+        refresh: bool,
     ) -> Result<SurfaceMaps> {
         let mut baked = self.surface.baked.clone();
         baked.fill(
@@ -909,6 +960,8 @@ impl Maps {
             atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
             Some(changes),
         )?;
-        baked.upload(renderer)
+        let mut field = self.surface.field.clone();
+        field.update(surface, &baked, grass, (!refresh).then_some(changes))?;
+        baked.upload(renderer, field)
     }
 }

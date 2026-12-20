@@ -45,7 +45,8 @@ def publish(project, args):
     shaders(assets, 'terrain')
     plants = doc.get('scene', {}).get('plants', [])
     tools = ['-p', 'sashiko-terrain-editor']
-    if plants:
+    grass = doc.get('scene', {}).get('meadow', {}).get('stands', [])
+    if plants or grass:
         tools += ['-p', 'sashiko-vegetation-studio']
     subprocess.run(
         ['cargo', 'build', '--release', '--quiet', '--locked', *tools], cwd=pack.ROOT, check=True
@@ -79,11 +80,14 @@ def publish(project, args):
             raise ValueError('missing project surface selection')
         catalog.project_view(materials, surf, {}, [], False)
         pack.replace(surf / 'palette.json', doc.get('palette', pack.load(pack.PRESET)))
-    ids = sorted({p['asset'] for p in plants})
+    ids = sorted({p['asset'] for p in plants} | set(grass))
     view = catalog.project_view(materials, plant, library, ids, False)
     pack.replace(plant / 'library.json', view)
     if ids:
         stage(pack.ROOT / 'target/release', plant, 'vegetation.exe')
+    import vegetation
+
+    vegetation.stage_stands(plant, work / 'stands.json', plant / 'vegetation.exe')
     # Stage only physical inputs for geometry. Image and response changes
     # with the same slot IDs cannot invalidate the hydraulic calculation.
     import copy

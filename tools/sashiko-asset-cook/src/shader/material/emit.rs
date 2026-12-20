@@ -136,7 +136,7 @@ fn operations(
             } => {
                 declarations.push_str(include_str!("ground.hlsli"));
                 format!(
-                    "ground_cover(c{base},frame,view,uv1,texel{weights},texel{extra},texel{water},map{color},state{color},map{relief},state{relief})"
+                    "ground_cover(c{base},frame,view,uv1,texel{weights},uv0.uv,map{extra},state{extra},map{weights},texel{water},map{color},state{color},map{relief},state{relief})"
                 )
             }
             Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {

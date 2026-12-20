@@ -12,7 +12,7 @@ native = ["sashiko/terrain-rendering","sashiko/d3d12","sashiko/vulkan","dep:sash
 development-validation = ["sashiko/development-validation"]
 
 [dependencies]
-sashiko = {path="../../crates/sashiko",version="0.1.0",default-features=false,features=["terrain","asset","physics"]}
+sashiko = {path="../../crates/sashiko",version="0.1.0",default-features=false,features=["terrain","asset","physics","vegetation"]}
 [target.'cfg(windows)'.dependencies]
 sashiko-renderer = {path="../../crates/sashiko-renderer",version="0.1.0",default-features=false,optional=true}
 

@@ -95,6 +95,15 @@ pub(super) struct Options {
     /// Inspect the terrain, river and pools without props or their GI proxies.
     #[arg(long, conflicts_with = "terrain_only")]
     bare_ground: bool,
+    /// Keep the same props and lighting but omit all grass stand levels.
+    #[arg(long, conflicts_with = "bare_ground")]
+    without_grass: bool,
+    /// Repeat a ground-relative pass from the meadow to the edge of the road.
+    #[arg(long,conflicts_with_all=["camera","survey"])]
+    grass_route: bool,
+    /// Force one mesh level within the closest two metres for a diagnostic capture.
+    #[arg(long,requires="shots",value_parser=clap::value_parser!(u8).range(0..5),conflicts_with_all=["without_grass","bare_ground"])]
+    grass_level: Option<u8>,
     /// Seed a new comparison workspace or survey. Never overwrites an existing case.
     #[arg(long, value_parser=["meadow","green","dry","moss","litter","strip"],requires="bare_ground",conflicts_with_all=["studio_check","visual_qa"])]
     ground_style: Option<String>,
@@ -108,7 +117,7 @@ pub(super) struct Options {
     #[arg(long, requires = "survey", value_enum)]
     water_view: Option<WaterChannel>,
     /// Hold clear weather during a survey, including on a GI route.
-    #[arg(long, requires = "survey")]
+    #[arg(long, requires = "shots")]
     dry: bool,
     /// Hold a fixed rain intensity for ten seconds, with identical cloud cover.
     #[arg(long, requires="survey", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
@@ -229,6 +238,7 @@ struct Stage {
     map_root: PathBuf,
     scene: Scene,
     choice: Option<usize>,
+    grass_route: bool,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
     steady: bool,
@@ -271,14 +281,23 @@ fn open(
         base.clone()
     };
     let light = Light::for_scene(scene);
-    let ground = crate::lab::prepare(&cook)?;
+    let mut ground = crate::lab::prepare(&cook)?;
     let models = if options.bare_ground {
         None
-    } else if !ground.scene.plants.is_empty() || !ground.scene.rocks.is_empty() {
+    } else if ground.scene.meadow.is_some()
+        || !ground.scene.plants.is_empty()
+        || !ground.scene.rocks.is_empty()
+    {
         Some(Models::project(&ground, assets, None)?)
     } else {
         Some(Models::read(assets)?)
     };
+    if options.without_grass {
+        if interactive {
+            return Err("--without-grass is for capture and profiling".into());
+        }
+        ground.scene.meadow = None;
+    }
     let start = ground.scene.spawn(ground.detail.base().grid());
     let feet = ground.feet(start)?;
     let mut lens = match options.camera {
@@ -370,6 +389,7 @@ fn open(
             models,
         },
     )?;
+    rt.grass.close_level = options.grass_level;
     rt.display_hz = options.rain_hz.as_deref().unwrap_or("60").parse()?;
     rt.water_view = options.water_view.map(Into::into).unwrap_or_default();
     let stage = Stage {
@@ -377,6 +397,7 @@ fn open(
         map_root: assets.to_path_buf(),
         scene,
         choice: options.camera,
+        grass_route: options.grass_route,
         survey: options.survey,
         sun_minute: options.sun_minute,
         steady: options.rain_mm_h.is_some(),
@@ -457,6 +478,22 @@ impl Stage {
             let eye = self.rt.lens.eye;
             let y = self.rt.ground.detail.height([eye.x(), eye.z()]).unwrap();
             self.rt.lens.eye = Vec3::new(eye.x(), y + 0.4, eye.z());
+        }
+        if self.grass_route {
+            let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
+            let x = -9.5 + 5. * f;
+            let z = 3.5 - 6. * f;
+            let h = self
+                .rt
+                .ground
+                .detail
+                .height([x, z])
+                .ok_or("meadow route outside terrain")?;
+            self.rt.lens = Lens {
+                eye: Vec3::new(x, h + 0.40 + 1.2 * f, z),
+                yaw: 0.27 - 0.6 * f,
+                pitch: -0.32 - 0.2 * f,
+            };
         }
         if n == 1 {
             renderer.cut_camera(self.rt.lens.view(self.rt.extent)?)?;

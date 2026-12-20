@@ -8,6 +8,8 @@
 
 ## ノシバ・チガヤの接写と起伏草原の LOD
 
+[実地形への自動配置とゲーム配布の検証](world.md#terrain-meadow)には、区画分割後の描画量、編集の整合性、草の有無による差を記録している。
+
 `sashiko-wioa.30`。Windows x64 の[植生スタジオ](../development/production-tools.md#grass-reference)で seed 42 を指定。形態は[日本草地畜産種子協会のシバ写真](https://souchi.lin.gr.jp/skill/pdf/shiba.pdf#page=10)と[平塚市博物館のチガヤの群生](https://www.hirahaku.jp/hakubutsukan_archive/seibutsu/00000033/222.html)を参照。葉脈・傷・古葉の変色・透過は[繊維原画](../../tools/sashiko-vegetation-studio/materials/generation.json)と手続き生成の組み合わせで、写真は配布に含めない。
 
 ### 同じ設計からの生成と画質

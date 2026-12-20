@@ -25,8 +25,25 @@ fn main() -> Result<()> {
     );
     if args.iter().any(|v| v == "--check") {
         let store = sashiko::asset::ObjectStore::new(&root);
-        for map in asset.maps.values().chain(asset.vegetation.values()) {
+        for map in asset.maps.values() {
             store.load(map)?;
+        }
+        if asset
+            .vegetation
+            .keys()
+            .ne(sashiko::asset::terrain::plant_files(&asset.scene).iter())
+        {
+            return Err("incomplete vegetation catalog".into());
+        }
+        for (name, entry) in &asset.vegetation {
+            let data = store.load(entry)?;
+            if name.ends_with(".grass") {
+                let stand = sashiko::vegetation::grass::package::Prototype::read(&data)?;
+                println!(
+                    "{} • {} m, thresholds {:?}",
+                    name, stand.profile.side, stand.profile.ends
+                );
+            }
         }
         let mut water = ground.water(asset.document.to_bytes(), 30)?;
         for _ in 0..120 {
