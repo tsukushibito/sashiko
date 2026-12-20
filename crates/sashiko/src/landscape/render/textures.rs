@@ -2,7 +2,10 @@ use super::*;
 use crate::environment::sky::{Atlas, PreparedSky, Sky};
 use geometry::*;
 use sashiko_renderer::{
-    core::{graph::ImageDesc, runtime::ManagedImage},
+    core::{
+        graph::{ImageDesc, ImageRegion},
+        runtime::{FrameId, ManagedImage},
+    },
     material::{MaterialHandle, MaterialTexture},
     pipeline::{AssetPreparation, EnvironmentMaps},
 };
@@ -168,7 +171,7 @@ impl Baked {
         map: &Texture,
         changes: Option<&TerrainChangeSet>,
     ) -> Result<()> {
-        self.fill_cells(site, detail, map, changes, false)
+        self.fill_cells(site, detail, map, changes, false, &detail.river())
     }
     fn fill_cells(
         &mut self,
@@ -177,6 +180,7 @@ impl Baked {
         map: &Texture,
         changes: Option<&TerrainChangeSet>,
         cover_only: bool,
+        river: &crate::terrain::WaterSheet,
     ) -> Result<()> {
         let [cw, ch] = self.cells.map(|n| n * COVER_RATE);
         let [rw, rh] = self.cells.map(|n| n * 2);
@@ -187,7 +191,6 @@ impl Baked {
         let grid = ground.grid();
         let bank = &site.bank;
         let sites = &site.sites;
-        let river = detail.river();
         let [w, _] = grid.dimensions();
         for id in grid.tiles() {
             let [ox, oz] = grid.tile_origin(id);
@@ -442,7 +445,7 @@ impl SurfaceMaps {
     /// the distant footprint, to a full rebuild without the camera history.
     pub fn verify_meadow(&self, ground: &Ground, grass: &meadow::Grass) -> Result<()> {
         let mut fresh = meadow::Field::default();
-        fresh.update(ground, &self.baked, grass, None)?;
+        fresh.update(ground, &self.baked, grass, None, None)?;
         self.field.compare(&fresh)
     }
     pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 5]) -> Result<()> {
@@ -471,11 +474,23 @@ pub(super) fn upload_group(
     bytes: &[u8],
     group: &'static str,
 ) -> Result<ManagedImage> {
+    transfer(renderer, |r| r.upload_texture(group, desc, bytes))
+}
+
+pub(super) fn transfer(
+    renderer: &mut WindowRenderer,
+    mut submit: impl FnMut(
+        &mut WindowRenderer,
+    ) -> std::result::Result<
+        (FrameId, ManagedImage),
+        sashiko_renderer::AssetPrepareError,
+    >,
+) -> Result<ManagedImage> {
     let start = Instant::now();
     // A paint can arrive with both presentation slots still occupied.
     // Poll only a retryable submission. Never resubmit an accepted upload.
     let (ticket, image) = loop {
-        match renderer.upload_texture(group, desc, bytes) {
+        match submit(renderer) {
             Ok(v) => break v,
             Err(e)
                 if start.elapsed() < WAIT
@@ -495,6 +510,39 @@ pub(super) fn upload_group(
         std::thread::yield_now();
     }
     Ok(image)
+}
+
+// A full-width strip needs no repacking. For paired textures the two
+// planes may be stacked vertically or placed side by side.
+fn strip(
+    data: &[u8],
+    width: usize,
+    texel: usize,
+    rows: std::ops::Range<usize>,
+    offset: [u32; 2],
+) -> (ImageRegion, &[u8]) {
+    let stride = width * texel;
+    (
+        ImageRegion {
+            mip_level: 0,
+            origin: [offset[0], offset[1] + rows.start as u32],
+            extent: [width as u32, rows.len() as u32],
+        },
+        &data[rows.start * stride..rows.end * stride],
+    )
+}
+
+pub(super) fn changed_rows<T: PartialEq>(
+    a: &[T],
+    b: &[T],
+    width: usize,
+) -> Option<std::ops::Range<usize>> {
+    let mut rows = a.chunks_exact(width).zip(b.chunks_exact(width));
+    let first = rows.position(|(x, y)| x != y)?;
+    let end = rows
+        .rposition(|(x, y)| x != y)
+        .map_or(first + 1, |last| first + 2 + last);
+    Some(first..end)
 }
 
 pub(super) fn fixed(owner: &ManagedImage) -> Result<MaterialTexture> {
@@ -699,7 +747,14 @@ impl Maps {
         };
         let stone = read("stone")?;
         let mut baked = Baked::new(ground.detail.base().grid())?;
-        baked.fill(&ground.habitat, &ground.detail, &stone, None)?;
+        baked.fill_cells(
+            &ground.habitat,
+            &ground.detail,
+            &stone,
+            None,
+            false,
+            ground.pools.river(),
+        )?;
         let names = [
             "soil",
             "soil_n",
@@ -799,7 +854,7 @@ impl Maps {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
         let mut field = meadow::Field::default();
-        field.update(ground, &baked, grass, None)?;
+        field.update(ground, &baked, grass, None, None)?;
         field.upload(renderer, ground, &descs)?;
         let surface = baked.upload(renderer, field)?;
 
@@ -868,8 +923,8 @@ impl Maps {
             surface,
         })
     }
-    /// Only the two distribution maps and offscreen diffuse response
-    /// change. Retain the old registrations through the durable edit.
+    /// Copy the immutable versions on the GPU and transfer just the dirty
+    /// rows. Retain the old registrations through the durable edit.
     pub fn repaint(
         &mut self,
         renderer: &mut WindowRenderer,
@@ -877,36 +932,82 @@ impl Maps {
         delta: &TerrainChangeSet,
         materials: &mut Materials,
         handles: &[MaterialHandle; 5],
-        publish: impl FnOnce() -> Result<()>,
+        publish: impl FnOnce(&mut WindowRenderer) -> Result<()>,
     ) -> Result<()> {
         // Only the CPU staging pixels are writable during preparation.
         // The old registrations remain owned and bound until all uploads finish.
         let result = (|| -> Result<_> {
             let b = &mut self.surface.baked;
+            let [w, h] = b.cells;
+            // Each changed vertex participates in the cells above and below
+            // it. Reflection rows increase with Z, material rows decrease.
+            let cells = changed_rows(&b.sites, &ground.habitat.sites, w + 1)
+                .map(|r| r.start.saturating_sub(1)..r.end.min(h));
             b.fill_cells(
                 &ground.habitat,
                 &ground.detail,
                 &self.stone,
                 Some(delta),
                 true,
+                ground.pools.river(),
             )?;
-            let mask = upload(renderer, b.mask(), &b.habitat)?;
             let mut field = self.surface.field.clone();
-            field.update(ground, b, grass, Some(delta))?;
-            field.upload(renderer, ground, &self.reservations)?;
-            let extra = b.upload_extra(renderer, &field)?;
-            let horizon = upload(renderer, b.reflected(), b.horizon.as_flattened())?;
-            materials.set_image(handles[SOIL], "habitat", fixed(&mask)?)?;
-            materials.set_image(handles[SOIL], "habitat_extra", fixed(&extra)?)?;
-            publish()?;
-            Ok((mask, extra, horizon, field))
+            field.update(ground, b, grass, Some(delta), Some(old))?;
+            field.repaint(renderer, ground, &self.surface.field, &self.reservations)?;
+            let [cw, ch] = [w, h].map(|n| n * COVER_RATE);
+            let mut patches = Vec::with_capacity(2);
+            let cover = if let Some(r) = cells {
+                let rows = (h - r.end) * COVER_RATE..(h - r.start) * COVER_RATE;
+                let habitat = strip(&b.habitat, cw, 4, rows.clone(), [0; 2]);
+                let mask = transfer(renderer, |r| {
+                    r.patch_texture("terrain", &self.surface.images[2], &[habitat])
+                })?;
+                let reflected = strip(
+                    b.horizon.as_flattened(),
+                    2 * w,
+                    8,
+                    2 * r.start..2 * r.end,
+                    [0; 2],
+                );
+                let horizon = transfer(renderer, |r| {
+                    r.patch_texture("terrain", &self.surface.horizon, &[reflected])
+                })?;
+                patches.push(strip(&b.extra, cw, 4, rows, [0; 2]));
+                materials.set_image(handles[SOIL], "habitat", fixed(&mask)?)?;
+                Some((mask, horizon))
+            } else {
+                None
+            };
+            if let Some(rows) = changed_rows(&self.surface.field.far, &field.far, cw * 4) {
+                let offset = if ch <= 8192 {
+                    [0, ch as u32]
+                } else {
+                    [cw as u32, 0]
+                };
+                patches.push(strip(&field.far, cw, 4, rows, offset));
+            }
+            let extra = if patches.is_empty() {
+                None
+            } else {
+                let tex = transfer(renderer, |r| {
+                    r.patch_texture("terrain", &self.surface.images[3], &patches)
+                })?;
+                materials.set_image(handles[SOIL], "habitat_extra", fixed(&tex)?)?;
+                Some(tex)
+            };
+            publish(renderer)?;
+            Ok((cover, extra, field))
         })();
         match result {
-            Ok((mask, extra, horizon, field)) => {
+            Ok((cover, extra, field)) => {
                 self.surface.field = field;
-                self.surface.images[2] = mask;
-                self.surface.images[3] = extra;
-                self.surface.horizon = horizon;
+                if let Some((mask, horizon)) = cover {
+                    self.surface.images[2] = mask;
+                    self.surface.horizon = horizon;
+                }
+                if let Some(extra) = extra {
+                    self.surface.images[3] = extra;
+                }
                 Ok(())
             }
             Err(e) => {
@@ -958,14 +1059,16 @@ impl Maps {
         refresh: bool,
     ) -> Result<SurfaceMaps> {
         let mut baked = self.surface.baked.clone();
-        baked.fill(
+        baked.fill_cells(
             &surface.habitat,
             &surface.detail,
             atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
             Some(changes),
+            false,
+            surface.pools.river(),
         )?;
         let mut field = self.surface.field.clone();
-        field.update(surface, &baked, grass, (!refresh).then_some(changes))?;
+        field.update(surface, &baked, grass, (!refresh).then_some(changes), None)?;
         field.upload(renderer, surface, &self.reservations)?;
         baked.upload(renderer, field)
     }

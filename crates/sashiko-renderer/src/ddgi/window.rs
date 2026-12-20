@@ -31,6 +31,9 @@ pub struct WindowProbes {
     plan: PreparedDdgi,
     tracking: DdgiTracking,
     persistent: [ResourceKey; 4],
+    // One prior surface buffer at most. Reclaim it before staging the next
+    // paint, so no fallible renderer work follows a durable document commit.
+    retired_surface: Option<ResourceKey>,
     sizes: [u64; 4],
     previous: Option<([f32; 3], u64)>,
     frame: u32,
@@ -139,10 +142,44 @@ impl WindowProbes {
             wet,
             tracking,
             persistent: registered.map(Option::unwrap),
+            retired_surface: None,
             sizes,
             previous: None,
             frame: 0,
         })
+    }
+
+    /// Reclaim the previous material version before staging another buffer
+    /// or a complete replacement volume. Release also handles an unused tail.
+    pub fn collect_repaint(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        if let Some(key) = self.retired_surface {
+            renderer.discard_uploads([key])?;
+            self.retired_surface = None;
+        }
+        Ok(())
+    }
+
+    /// Change normal/albedo records in the original triangle order at an idle
+    /// scene boundary. The caller must keep positions, mask groups and probe
+    /// layout fixed. Failed publication leaves the current lighting intact.
+    pub fn repaint(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        materials: &[u8],
+        publish: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        if materials.len() as u64 != self.sizes[0] {
+            return Err("DDGI surface record count changed".into());
+        }
+        self.collect_repaint(renderer)?;
+        let next = renderer.upload_buffer(NAMES[0], materials)?;
+        if let Err(error) = publish() {
+            self.retired_surface = Some(next);
+            return Err(error);
+        }
+        self.retired_surface = Some(std::mem::replace(&mut self.persistent[0], next));
+        self.cut();
+        Ok(())
     }
 
     /// Rebind a retained volume when publication of a replacement failed.
@@ -281,6 +318,6 @@ impl WindowProbes {
         Ok(published)
     }
     pub fn release(self, rt: &mut Runtime) -> Result<()> {
-        WindowRenderer::release_buffers(rt, self.persistent)
+        WindowRenderer::release_buffers(rt, self.persistent.into_iter().chain(self.retired_surface))
     }
 }

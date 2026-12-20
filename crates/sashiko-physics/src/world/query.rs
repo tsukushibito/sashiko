@@ -40,6 +40,37 @@ impl RayQuery {
     pub(crate) fn valid(self) -> bool {
         finite(self.origin) && finite(self.delta) && finite(self.origin + self.delta)
     }
+
+    // A long oblique pick can span most of the map. Clip the search box
+    // to the portion of the segment inside each static mesh's slabs. The
+    // actual intersection still uses the original ray and tie-break order.
+    fn mesh_bounds(self, mesh: Bounds, full: Bounds) -> Option<Bounds> {
+        let scale = full
+            .lo
+            .to_array()
+            .into_iter()
+            .chain(full.hi.to_array())
+            .map(f32::abs)
+            .fold(1., f32::max);
+        let pad = 16. * f32::EPSILON * scale;
+        let mesh = mesh.expanded(pad);
+        let mut near = 0.0_f32;
+        let mut far = 1.0_f32;
+        for i in 0..3 {
+            let d = self.delta[i];
+            if d != 0. {
+                let a = (mesh.lo[i] - self.origin[i]) / d;
+                let b = (mesh.hi[i] - self.origin[i]) / d;
+                near = near.max(a.min(b));
+                far = far.min(a.max(b));
+            }
+        }
+        if near > far {
+            return None;
+        }
+        let at = |t| Bounds::around(self.origin + self.delta * t, Vec3::ZERO);
+        Some(at(near).union(at(far)).expanded(pad))
+    }
 }
 
 impl PhysicsWorld {
@@ -91,11 +122,21 @@ impl PhysicsWorld {
         &self,
         bounds: Bounds,
         bodies: Bodies,
+        ray: Option<RayQuery>,
         test: impl Fn(Primitive) -> Option<(f32, Vec3, Vec3)>,
     ) -> Option<Hit> {
         let mut best = None;
         let mut best_key = None;
         self.visit_bodies(bounds, bodies, |body| {
+            let bounds = match (ray, body.shape) {
+                (Some(ray), super::Shape::Mesh(mesh)) if body.pose == Pose3::IDENTITY => {
+                    let Some(clipped) = ray.mesh_bounds(mesh, bounds) else {
+                        return true;
+                    };
+                    clipped
+                }
+                _ => bounds,
+            };
             body.visit_shape(&self.meshes, bounds, |index, shape| {
                 if let Some((fraction, point, normal)) = test(shape) {
                     let key = (fraction, body.key, index);
@@ -138,7 +179,7 @@ impl PhysicsWorld {
             bodies,
         } = query;
         let bounds = Bounds::around(origin, Vec3::ZERO).swept(delta);
-        self.first(bounds, bodies, |shape| {
+        self.first(bounds, bodies, Some(query), |shape| {
             let (t, n) = distance::ray(origin, delta, shape)?;
             Some((t, origin + delta * t, n))
         })
@@ -203,6 +244,7 @@ impl PhysicsWorld {
         self.first(
             round.bounds().swept(delta).expanded(2.0e-6),
             bodies,
+            None,
             |shape| {
                 let (t, c) = round.cast(delta, shape, stop_inside)?;
                 Some((t, c.point, c.normal))
@@ -211,7 +253,7 @@ impl PhysicsWorld {
     }
 
     fn penetration(&self, round: Round, bodies: Bodies) -> Option<(f32, Vec3)> {
-        let hit = self.first(round.bounds(), bodies, |shape| {
+        let hit = self.first(round.bounds(), bodies, None, |shape| {
             let c = round.distance(shape);
             (c.distance < -1.0e-5).then_some((c.distance, c.point, c.normal))
         })?;
@@ -226,7 +268,7 @@ impl PhysicsWorld {
             Pose3::from_translation(bounds.center()),
             bounds.half_extents(),
         );
-        self.first(a.bounds().swept(delta), bodies, |shape| {
+        self.first(a.bounds().swept(delta), bodies, None, |shape| {
             let hit = sat::cast(a, delta, shape, 0.)?;
             if hit.time == 0. && delta.dot(hit.axis.normal) >= 0. {
                 return None;

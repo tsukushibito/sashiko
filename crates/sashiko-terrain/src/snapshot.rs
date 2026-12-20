@@ -230,6 +230,13 @@ impl TerrainSnapshot {
         let [a, b, c] = at.map(|v| self.vertex(v).elevation);
         Some(a * w[0] + b * w[1] + c * w[2])
     }
+    /// Same triangle and interpolation as query(), without gathering slope,
+    /// curvature or materials for each drainage vertex.
+    pub(crate) fn river_depth(&self, p: [f32; 2]) -> Option<f32> {
+        let (at, w) = self.triangle(p)?;
+        let [a, b, c] = at.map(|v| self.vertex(v).river_depth);
+        Some(a * w[0] + b * w[1] + c * w[2])
+    }
     fn gradient(&self, [x, z]: [usize; 2]) -> [f32; 3] {
         let [w, d] = self.grid.dimensions();
         let [a, b, c, e] = [

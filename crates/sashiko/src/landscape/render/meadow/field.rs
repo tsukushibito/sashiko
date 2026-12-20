@@ -7,7 +7,7 @@ pub(super) struct Site {
     pub fill: u8,
     pub height: u8,
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct Cell {
     pub center: Vec3,
     pub gradient: [f32; 2],
@@ -22,6 +22,7 @@ pub(in crate::landscape::render) struct Field {
     pub(super) gpu: Option<std::sync::Arc<ManagedImage>>,
     pub(super) dim: [usize; 2],
     layout: Option<Meadow>,
+    placement_start: usize,
     pub(in crate::landscape::render) far: Vec<u8>,
 }
 fn random(x: i32, z: i32, seed: u32) -> u32 {
@@ -80,19 +81,8 @@ impl Field {
             self.gpu = None;
             return Ok(());
         }
-        let grid = ground.detail.base().grid();
-        let [w, h] = grid.dimensions().map(|n| n - 1);
-        let mut table = Table::ground(grid.bounds()[0], grid.spacing(), [w, h]);
-        for z in 0..h {
-            for x in 0..w {
-                let (tile, faces) = ground.detail.cell([x, z]).ok_or("terrain face missing")?;
-                table.triangles(
-                    z * w + x,
-                    faces.iter().map(|f| f.map(|i| tile.vertices()[i as usize])),
-                );
-            }
-        }
-        table.begin_field();
+        let mut table = Self::bed_table(ground)?;
+        self.placement_start = table.begin_field();
         for c in &self.cells {
             table.placement(
                 c.center,
@@ -108,6 +98,77 @@ impl Field {
             other,
         )?));
         Ok(())
+    }
+    // Expand a changed cell range to complete texture rows. A row may
+    // begin in the middle of a placement. Never overwrite bed records.
+    fn placement_rows(&self, range: std::ops::Range<usize>) -> Option<(usize, Vec<u8>)> {
+        let base = self.placement_start;
+        let first = (base + 5 * range.start) / PITCH;
+        let end = (base + 5 * range.end).div_ceil(PITCH);
+        let start = (first * PITCH).checked_sub(base)?;
+        let limit = end * PITCH - base;
+        let cells = &self.cells[start / 5..limit.div_ceil(5).min(self.cells.len())];
+        let mut bytes = Vec::with_capacity((limit - start) * 16);
+        for texel in cells
+            .iter()
+            .flat_map(|c| {
+                Table::placement_texels(
+                    c.center,
+                    (c.main.fill > 0).then_some(c.main.kind as usize),
+                    c.turn,
+                    c.sites.map(|s| [s.kind, s.fill, s.height]),
+                )
+            })
+            .skip(start % 5)
+            .take(limit - start)
+        {
+            bytes.extend_from_slice(texel.map(f32::to_le_bytes).as_flattened());
+        }
+        bytes.resize((limit - start) * 16, 0);
+        Some((first, bytes))
+    }
+    pub(in crate::landscape::render) fn repaint(
+        &mut self,
+        r: &mut WindowRenderer,
+        ground: &Ground,
+        old: &Self,
+        other: &[ImageDesc],
+    ) -> Result<()> {
+        if let Some(image) = old.gpu.as_ref()
+            && old.dim == self.dim
+        {
+            let Some(range) = textures::changed_rows(&old.cells, &self.cells, 1) else {
+                return Ok(());
+            };
+            if let Some((row, bytes)) = self.placement_rows(range) {
+                let region = sashiko_renderer::core::graph::ImageRegion {
+                    mip_level: 0,
+                    origin: [0, row as u32],
+                    extent: [PITCH as u32, (bytes.len() / (16 * PITCH)) as u32],
+                };
+                let next = textures::transfer(r, |r| {
+                    r.patch_texture("meadow placement", image, &[(region, &bytes)])
+                })?;
+                self.gpu = Some(std::sync::Arc::new(next));
+                return Ok(());
+            }
+        }
+        self.upload(r, ground, other)
+    }
+    fn bed_table(ground: &Ground) -> Result<Table> {
+        let grid = ground.detail.base().grid();
+        let [w, h] = grid.dimensions().map(|n| n - 1);
+        let mut table = Table::ground(grid.bounds()[0], grid.spacing(), [w, h]);
+        for z in 0..h {
+            for x in 0..w {
+                let (tile, faces) = ground.detail.cell([x, z]).ok_or("terrain face missing")?;
+                table.triangles(
+                    z * w + x,
+                    faces.iter().map(|f| f.map(|i| tile.vertices()[i as usize])),
+                );
+            }
+        }
+        Ok(table)
     }
     pub(in crate::landscape::render) fn compare(&self, other: &Self) -> Result<()> {
         if self.dim != other.dim
@@ -134,6 +195,7 @@ impl Field {
         baked: &textures::Baked,
         grass: &Grass,
         changes: Option<&TerrainChangeSet>,
+        prior_cover: Option<&Ground>,
     ) -> Result<()> {
         let Some(spec) = ground
             .scene
@@ -180,7 +242,27 @@ impl Field {
             for s in old[same..].iter().chain(&spec.strokes[same..]) {
                 mark(s.bounds());
             }
-            if let Some(c) = changes {
+            if let Some(prior) = prior_cover {
+                // A cover-only change affects the four cells sharing a
+                // lattice point. Include the bilinear footprint before
+                // snapping to meadow metres (the two grids need not align).
+                let [width, depth] = grid.dimensions();
+                for (k, (a, b)) in prior
+                    .habitat
+                    .sites
+                    .iter()
+                    .zip(&ground.habitat.sites)
+                    .enumerate()
+                {
+                    if a != b {
+                        let [x, z] = [k % width, k / width];
+                        mark([
+                            grid.world([x.saturating_sub(1), z.saturating_sub(1)]),
+                            grid.world([(x + 1).min(width - 1), (z + 1).min(depth - 1)]),
+                        ]);
+                    }
+                }
+            } else if let Some(c) = changes {
                 for &id in c
                     .samples
                     .iter()
@@ -287,6 +369,45 @@ fn pixels(x: usize, step: f32, n: usize) -> std::ops::Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn placement_strips_match_full_table_including_split_cells_and_padding() {
+        let mut table = Table::ground([0.; 2], 1., [1, 1]);
+        let mut field = Field {
+            placement_start: table.begin_field(),
+            ..Field::default()
+        };
+        for i in 0..1500 {
+            let site = Site {
+                kind: 1,
+                fill: (i % 255 + 1) as u8,
+                height: 88,
+            };
+            let cell = Cell {
+                center: Vec3::new(i as f32, 1., 0.),
+                sites: [site; 16],
+                main: site,
+                turn: i % 4,
+                ..Cell::default()
+            };
+            table.placement(cell.center, Some(1), cell.turn, [[1, site.fill, 88]; 16]);
+            field.cells.push(cell);
+        }
+        let full = table.finish().unwrap();
+        assert!(field.placement_rows(0..1).is_none());
+        for range in [500..501, 819..821, 900..1500] {
+            let (row, bytes) = field.placement_rows(range).unwrap();
+            let offset = row * PITCH * 16;
+            assert_eq!(bytes, &full.bytes[offset..offset + bytes.len()]);
+        }
+    }
+    #[test]
+    fn changed_rows_cover_both_endpoints_and_skip_identical_values() {
+        let changed = |b: &[u8]| textures::changed_rows(&[0; 6], b, 2);
+        assert_eq!(changed(&[0; 6]), None);
+        assert_eq!(changed(&[0, 0, 1, 0, 0, 0]), Some(1..2));
+        assert_eq!(changed(&[0, 0, 0, 1, 0, 1]), Some(1..3));
+        assert_eq!(changed(&[1, 0, 0, 0, 0, 1]), Some(0..3));
+    }
     #[test]
     fn rotations_preserve_the_authored_patches_across_cell_boundaries() {
         for n in [1, 2, 4, 8, 16] {

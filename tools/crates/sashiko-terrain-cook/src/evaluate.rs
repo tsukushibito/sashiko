@@ -49,8 +49,27 @@ impl TerrainCook {
     }
     /// Share the exact preflight result between the editor, CLI and publisher.
     pub fn prepared(&self) -> io::Result<&PreparedTerrain> {
+        self.prepare_detail(None)
+    }
+    /// Use a live predecessor for a local edit, without linking generations
+    /// together. The cached result has the same budget and checks as a bake.
+    pub fn prepared_after(&self, previous: &Self) -> io::Result<&PreparedTerrain> {
+        self.prepare_detail(Some(previous))
+    }
+    fn prepare_detail(&self, previous: Option<&Self>) -> io::Result<&PreparedTerrain> {
         if self.prepared.get().is_none() {
-            let detail = self.detail(FACE_BUDGET)?;
+            let reuse = previous.and_then(|old| {
+                let detail = &old.prepared.get()?.detail;
+                (old.document.recipe == self.document.recipe
+                    && old.document.rivers == self.document.rivers)
+                    .then(|| (detail, relief_changes(old, self)))
+            });
+            let detail = self.document.refine_after(
+                &self.surface,
+                self.drainage.as_deref(),
+                FACE_BUDGET,
+                reuse,
+            )?;
             // The same triangle validity contract as PreparedStaticMesh.
             // Reject degenerate faces before a CLI writer can advance the case.
             for id in self.surface.grid().tiles() {
@@ -118,7 +137,7 @@ impl TerrainCook {
             )
         } else {
             let (s, r) = document.recipe.generate_with_report()?;
-            (s, r, vec![true; g.tile_count()])
+            (s, r, all_tiles(g))
         };
         let generation = self
             .surface
@@ -140,7 +159,7 @@ impl TerrainCook {
             // never cover. Overlay just the changed lanes on the carved bed.
             let mut tiles = self.surface.tiles().to_vec();
             let mut minerals = false;
-            for (i, id) in g.tiles().enumerate().filter(|(i, _)| dirty[*i]) {
+            for (i, id) in g.tiles().enumerate().filter(|(i, _)| dirty[*i].is_some()) {
                 let a = self.layers.tiles()[i].samples();
                 let b = layers.tiles()[i].samples();
                 if a == b {
@@ -188,7 +207,7 @@ impl TerrainCook {
             recomputed: g
                 .tiles()
                 .zip(dirty)
-                .filter_map(|(id, changed)| changed.then_some(id))
+                .filter_map(|(id, changed)| changed.map(|_| id))
                 .collect(),
             cooked: Self {
                 prepared,
@@ -233,18 +252,73 @@ fn halo(doc: &TerrainDocument) -> usize {
         .count()
 }
 
-fn affected(old: &TerrainDocument, new: &TerrainDocument) -> Vec<bool> {
+fn all_tiles(g: TerrainGrid) -> Vec<Option<Region>> {
+    g.tiles().map(|id| Some(Region::tile(g, id))).collect()
+}
+fn affected(old: &TerrainDocument, new: &TerrainDocument) -> Vec<Option<Region>> {
     let g = new.recipe.grid;
-    let mut dirty = vec![old.palette != new.palette; g.tile_count()];
+    if old.palette != new.palette {
+        return all_tiles(g);
+    }
+    let mut dirty: Vec<Option<Region>> = vec![None; g.tile_count()];
     // A smooth stroke reads its immediate neighbours. Conservatively include
     // the entire chain in both the old and the new order, also on undo.
     let radius = halo(old).max(halo(new));
-    let mut mark = |s: &TerrainStroke| {
+    changed_strokes(old, new, |s| {
         let area = Region::around(g, &Path::new(&s.area)).expand(g, radius);
-        for (id, flag) in g.tiles().zip(&mut dirty) {
-            *flag |= area.intersect(Region::tile(g, id)).is_some();
+        for (id, target) in g.tiles().zip(&mut dirty) {
+            if let Some(part) = area.intersect(Region::tile(g, id)) {
+                *target = Some(target.map_or(part, |r| Region {
+                    lo: std::array::from_fn(|k| part.lo[k].min(r.lo[k])),
+                    hi: std::array::from_fn(|k| part.hi[k].max(r.hi[k])),
+                }));
+            }
+        }
+    });
+    dirty
+}
+
+// A physical stroke can miss every lattice vertex and still change a rut.
+// Conversely an edited catchment can move a channel outside the stroke.
+// Mark both supports. Include Hermite's -1..=2 stencil, the padded cell
+// selection for refinement and corners shared with a finer neighbour.
+fn relief_changes(old: &TerrainCook, new: &TerrainCook) -> Vec<bool> {
+    let g = new.surface.grid();
+    let [w, h] = g.dimensions();
+    let mut dirty = vec![false; w * h];
+    let mut mark = |area: Region| {
+        let area = area.expand(g, 3);
+        for j in area.lo[1]..=area.hi[1] {
+            dirty[j * w + area.lo[0]..=j * w + area.hi[0]].fill(true);
         }
     };
+    changed_strokes(&old.document, &new.document, |s| {
+        mark(Region::around(g, &Path::new(&s.area)));
+    });
+    for (id, (before, after)) in g
+        .tiles()
+        .zip(old.surface.tiles().iter().zip(new.surface.tiles()))
+    {
+        if Arc::ptr_eq(before, after) {
+            continue;
+        }
+        let [x, z] = g.tile_origin(id);
+        let side = g.cells() + 1;
+        for (i, (p, q)) in before.samples().iter().zip(after.samples()).enumerate() {
+            if p.elevation != q.elevation || p.river_depth != q.river_depth {
+                let at = [x + i % side, z + i / side];
+                mark(Region { lo: at, hi: at });
+            }
+        }
+    }
+    dirty
+}
+
+fn changed_strokes(
+    old: &TerrainDocument,
+    new: &TerrainDocument,
+    mut mark: impl FnMut(&TerrainStroke),
+) {
     for index in 0..old.layers.len().max(new.layers.len()) {
         let (a, b) = (old.layers.get(index), new.layers.get(index));
         if let (Some(l), Some(r)) = (a, b)
@@ -267,7 +341,6 @@ fn affected(old: &TerrainDocument, new: &TerrainDocument) -> Vec<bool> {
             }
         }
     }
-    dirty
 }
 
 #[derive(Clone, Copy)]
@@ -364,23 +437,25 @@ fn compose(
     prior: &TerrainSnapshot,
     doc: &TerrainDocument,
     generation: u64,
-    dirty: &[bool],
+    dirty: &[Option<Region>],
 ) -> io::Result<TerrainSnapshot> {
     let g = source.grid();
     let layers = prepare_layers(doc);
     let pad = halo(doc);
     let mut tiles = prior.tiles().to_vec();
     for (i, id) in g.tiles().enumerate() {
-        if !dirty[i] {
+        let Some(changed) = dirty[i] else {
             continue;
-        }
-        let window = Region::tile(g, id).expand(g, pad);
+        };
+        // Recompose only the affected output, with a separate input halo
+        // for every smooth operation. Outside it retain the prior composite.
+        let window = changed.expand(g, pad);
         let active = layers.iter().any(|l| {
             l.strokes
                 .iter()
                 .any(|(r, ..)| r.intersect(window).is_some())
         });
-        if !active {
+        if !active && changed.lo == g.tile_origin(id) && changed.hi == Region::tile(g, id).hi {
             tiles[i] = source.tiles()[i].clone();
             continue;
         }
@@ -388,8 +463,14 @@ fn compose(
         for l in &layers {
             raster.apply(l);
         }
-        let tile =
-            TerrainTile::sample(g, id, |p| raster.data[window.index(p)].sample).map_err(invalid)?;
+        let tile = TerrainTile::sample(g, id, |p| {
+            if (0..2).all(|k| (changed.lo[k]..=changed.hi[k]).contains(&p[k])) {
+                raster.data[window.index(p)].sample
+            } else {
+                prior.vertex(p)
+            }
+        })
+        .map_err(invalid)?;
         if &tile != tiles[i].as_ref() {
             tiles[i] = Arc::new(tile);
         }
@@ -610,13 +691,7 @@ impl TerrainDocument {
         if source.grid() != self.recipe.grid {
             return Err(invalid("incompatible terrain input"));
         }
-        compose(
-            source,
-            source,
-            self,
-            1,
-            &vec![true; source.grid().tile_count()],
-        )
+        compose(source, source, self, 1, &all_tiles(source.grid()))
     }
     pub fn channels(
         &self,

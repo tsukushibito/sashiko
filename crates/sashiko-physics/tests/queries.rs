@@ -183,6 +183,36 @@ fn indexed_queries_match_exhaustive_boxes_with_moving_and_recycled_leaves() {
 }
 
 #[test]
+fn long_oblique_mesh_picks_preserve_seams_and_endpoints() {
+    let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+    let corners = [
+        Vec3::new(-16., 0., -16.),
+        Vec3::new(-16., 0., 16.),
+        Vec3::new(16., 0., 16.),
+        Vec3::new(16., 0., -16.),
+    ];
+    let (_, floor) = world
+        .add_static_mesh(Pose3::IDENTITY, &corners, &[[0, 1, 2], [2, 3, 0]])
+        .unwrap();
+    world.synchronize();
+    for x in [-16., -0.25, 0., 16.] {
+        for v in [
+            Vec3::new(256., -1., 128.),
+            Vec3::new(-64., 3., 0.),
+            Vec3::new(0., -12., -128.),
+        ] {
+            let p = Vec3::new(x, 0., x);
+            for scale in [1., 2.] {
+                let hit = world.ray(p - v, v * scale, Bodies::Fixed).unwrap();
+                assert_eq!(hit.collider, floor);
+                assert_eq!(hit.point, p);
+                assert_eq!(hit.fraction, 1. / scale);
+            }
+        }
+    }
+}
+
+#[test]
 fn ray_at_a_shared_edge_keeps_hit_order_when_the_floor_moves() {
     let mut w = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
     let tile = wall(&mut w, -Vec3::Y, Vec3::ONE);

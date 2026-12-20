@@ -12,7 +12,7 @@ pub use preparation::{GraphRequirements, Preparation, RasterPassBudget};
 
 /// A resource class and its globally reserved instance count. The count
 /// already includes the caller's needed concurrency across all frames.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceClass {
     Buffer { desc: BufferDesc, count: usize },
     Image { desc: ImageDesc, count: usize },

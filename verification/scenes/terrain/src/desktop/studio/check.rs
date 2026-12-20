@@ -12,14 +12,28 @@ pub(super) struct Workflow<'a> {
     adopted: Option<Digest>,
     preview: Option<f32>,
     changed: Vec<(u32, f64)>,
+    samples: Option<u32>,
 }
 
 const END: u32 = 181;
+// Reuse the workflow's actual panel clicks, ray casts and release events.
+// Restore the same bed before every stroke. One complete cycle warms the renderer.
+const CYCLE: [u32; 12] = [5, 10, 11, 12, 13, 14, 20, 167, 168, 169, 170, 178];
+const START: u32 = 5;
+
+fn event(n: u32) -> u32 {
+    if n < START {
+        n
+    } else {
+        CYCLE[(n - START) as usize % CYCLE.len()]
+    }
+}
 
 impl<'a> Workflow<'a> {
-    pub(super) fn new(root: &'a Path) -> Self {
+    pub(super) fn new(root: &'a Path, samples: Option<u32>) -> Self {
         Self {
             root,
+            samples,
             plant_count: None,
             meadow: false,
             initial: None,
@@ -50,6 +64,7 @@ impl<'a> Workflow<'a> {
         };
         let world =
             |p| Panel::project(s.rt.lens, &s.rt.ground.detail, p).ok_or("unprojectable brush");
+        let n = if self.samples.is_some() { event(n) } else { n };
         let click = match n {
             1 => {
                 self.initial = Some(e.review.data().base);
@@ -258,8 +273,8 @@ impl<'a> Workflow<'a> {
         }
         Ok(())
     }
-    /// Exercise both failure boundaries while the old scene is still live:
-    /// a stale write after DDGI preparation, and a rejected CPU mesh budget.
+    /// Reject stale geometry and cover writes after DDGI preparation and
+    /// an oversized excavation before GPU work.
     pub(super) fn rollback(
         &self,
         n: u32,
@@ -267,28 +282,36 @@ impl<'a> Workflow<'a> {
         s: &mut Stage,
         renderer: &mut WindowRenderer,
     ) -> Result<()> {
-        if !matches!(n, 116 | 165) {
+        if self.samples.is_some() || !matches!(n, 116 | 165) {
             return Ok(());
         }
         let base = e.review.data().base;
         let water = s.rt.weather.water.checkpoint().clone();
         let undo = e.review.data().undo.clone();
         let redo = e.review.data().redo.clone();
-        let (result, expected) = if n == 116 {
+        let rejected = |result: Result<()>, expected: &str| -> Result<()> {
+            let err = result.err().ok_or("invalid edit was committed")?;
+            if !err.to_string().contains(expected) {
+                return Err(err);
+            }
+            Ok(())
+        };
+        if n == 116 {
             let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
             let edit = e.review.prepare_history(true)?;
             other.request("conflict", [0.; 2], 1., s.rt.lens.eye.to_array())?;
-            (s.install_edit(renderer, edit), "terrain case changed")
+            rejected(s.install_edit(renderer, edit), "terrain case changed")?;
+            // Reuse the same stale reader for a material-only replacement.
+            let op = Brush::Grass.draw(e.review.cook(), 3, &[[-7., 0.]], 1.8, 0.4)?;
+            let paint = e.review.prepare_edit(&[op])?;
+            rejected(s.install_edit(renderer, paint), "terrain case changed")?;
+            s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
         } else {
             let op = Brush::Lower.draw(e.review.cook(), 3, &[[32., 0.]], 36., 0.5)?;
-            (
+            rejected(
                 s.install_edit(renderer, e.review.prepare_edit(&[op])?),
                 "terrain detail triangle budget",
-            )
-        };
-        let err = result.err().ok_or("invalid edit was committed")?;
-        if !err.to_string().contains(expected) {
-            return Err(err);
+            )?;
         }
         e.review.reload()?;
         let data = e.review.data();
@@ -297,7 +320,7 @@ impl<'a> Workflow<'a> {
             || data.undo != undo
             || data.redo != redo
             || s.cook.document() != e.review.cook().document()
-            || (n == 116 && s.rt.probes.is_none())
+            || (n != 165 && s.rt.probes.is_none())
         {
             return Err("failed edit replaced the live scene or its saved history".into());
         }
@@ -305,6 +328,23 @@ impl<'a> Workflow<'a> {
     }
     pub(super) fn after(&mut self, n: u32, e: &Editor, s: &Stage, elapsed: Duration) -> Result<()> {
         let base = e.review.data().base;
+        if self.samples.is_some() {
+            let action = event(n);
+            let editing = matches!(action, 14 | 170);
+            if editing == (Some(base) == self.initial)
+                || e.review.cook().document() != s.cook.document()
+                || (action == 10 && e.path.is_empty())
+            {
+                return Err(format!("unexpected brush state at frame {n}: {}", e.message).into());
+            }
+            if n < START + CYCLE.len() as u32 && matches!(action, 170 | 178) && self.meadow {
+                s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
+            }
+            if n >= START + CYCLE.len() as u32 && matches!(action, 10 | 14 | 20 | 170 | 178) {
+                self.changed.push((action, elapsed.as_secs_f64() * 1e3));
+            }
+            return Ok(());
+        }
         let height =
             s.rt.ground
                 .detail
@@ -459,6 +499,9 @@ impl<'a> Workflow<'a> {
         Ok(())
     }
     pub(super) fn capture(&self, n: u32, all: bool) -> Option<PathBuf> {
+        if self.samples.is_some() {
+            return None;
+        }
         (all || matches!(
             n,
             9 | 12
@@ -488,6 +531,9 @@ impl<'a> Workflow<'a> {
         .then(|| self.root.join(format!("{n:03}.png")))
     }
     pub(super) fn finished(&self, n: u32) -> bool {
+        if let Some(count) = self.samples {
+            return n == START - 1 + (count + 1) * CYCLE.len() as u32;
+        }
         n == if self.meadow {
             208
         } else if self.plant_count.is_some() {
@@ -498,6 +544,38 @@ impl<'a> Workflow<'a> {
     }
     pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
+        if let Some(count) = self.samples {
+            if !self.finished(n) || Some(reopened.data().base) != self.initial {
+                return Err("incomplete brush benchmark".into());
+            }
+            let mut summary = serde_json::json!({"samples":count, "initial":self.initial,"update_ms":self.changed});
+            for (action, name) in [
+                (10, "preview"),
+                (14, "raise"),
+                (20, "undo_raise"),
+                (170, "paint"),
+                (178, "undo_paint"),
+            ] {
+                let mut times: Vec<_> = self
+                    .changed
+                    .iter()
+                    .filter(|v| v.0 == action)
+                    .map(|v| v.1)
+                    .collect();
+                if times.len() != count as usize {
+                    return Err("missing brush timings".into());
+                }
+                times.sort_by(f64::total_cmp);
+                let p95 = (times.len() * 95).div_ceil(100) - 1;
+                summary["p95_ms"][name] = times[p95].into();
+            }
+            std::fs::write(
+                self.root.join("workflow.json"),
+                serde_json::to_vec_pretty(&summary)?,
+            )?;
+            println!("{}", summary["p95_ms"]);
+            return Ok(());
+        }
         if !self.finished(n)
             || Some(reopened.data().base) != self.adopted
             || reopened.publish_with(Some(maps))?.written != 0

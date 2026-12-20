@@ -292,6 +292,18 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
             }
         }
         streaming.add_alternatives(&uploads.iter().map(|(_, p)| p).collect::<Vec<_>>())?;
+        // The streaming slice survives scene and view replacements. An edit
+        // can change every texel without changing any reservation. In that
+        // case fitting the same native working set again can be very costly.
+        // Both slices here contain only resources and samplers, no programs.
+        if let Some((old, bytes)) = &self.streaming
+            && *bytes == transfer
+            && old.graph_requirements() == streaming.graph_requirements()
+            && old.working_set().resources == streaming.working_set().resources
+            && old.working_set().samplers == streaming.working_set().samplers
+        {
+            return Ok(());
+        }
         let mut combined = Preparation::new(frames);
         combined.add_requirements(
             self.configured.graph_requirements(),

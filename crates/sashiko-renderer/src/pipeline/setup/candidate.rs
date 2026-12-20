@@ -4,6 +4,7 @@ use crate::AssetPrepareError;
 use sashiko_renderer_core::capacity::{
     CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind,
 };
+use sashiko_renderer_core::graph::ImageRegion;
 use sashiko_renderer_core::runtime::ManagedImage;
 use std::{sync::Arc, task::Poll};
 
@@ -322,6 +323,15 @@ pub trait AssetPreparation {
         bytes: &[u8],
     ) -> Result<(FrameId, ManagedImage), AssetPrepareError>;
 
+    /// Copy a resident single-level texture and patch up to two packed
+    /// rectangles in order. The previous registration stays readable.
+    fn patch_texture(
+        &mut self,
+        name: &str,
+        previous: &ManagedImage,
+        patches: &[(ImageRegion, &[u8])],
+    ) -> Result<(FrameId, ManagedImage), AssetPrepareError>;
+
     /// Submit one bounded region of a private texture version.
     fn upload_texture_chunk(
         &mut self,
@@ -447,6 +457,33 @@ impl<T: AssetTarget> AssetPreparation for T {
             levels,
             bytes,
         )?)
+    }
+
+    fn patch_texture(
+        &mut self,
+        name: &str,
+        previous: &ManagedImage,
+        patches: &[(ImageRegion, &[u8])],
+    ) -> Result<(FrameId, ManagedImage), AssetPrepareError> {
+        let desc = previous.snapshot().desc();
+        if desc.mip_levels != 1 || desc.array_layers != 1 || !(1..=2).contains(&patches.len()) {
+            return Err(GraphError::invalid_input(
+                "expected a single-level image and one or two patches",
+            )
+            .into());
+        }
+        self.poll_draws_before_asset_transfer()?;
+        let (_, pool, runtime) = self.asset_renderer().parts_mut();
+        let mut graph = pool.begin()?;
+        let src = graph.import_image(name, previous.snapshot())?;
+        let dst = graph.image(name, desc)?;
+        graph.copy_image_region(name, src, ImageRegion::mip(desc, 0)?, dst, 0, [0; 2])?;
+        for &(region, bytes) in patches {
+            graph.upload_image_region(name, dst, region, bytes)?;
+        }
+        graph.export_image(dst)?;
+        let (frame, image) = runtime.submit_with_image(&graph.compile()?, dst)?;
+        Ok((frame.id(), image))
     }
 
     fn poll_texture_upload(&mut self, id: FrameId) -> Result<bool, AssetPrepareError> {

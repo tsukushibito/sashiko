@@ -395,7 +395,7 @@ impl Cover {
         out: &mut Vec<Page>,
     ) -> Result<()> {
         if let Some(project) = &models.catalog {
-            return project.raster(self, out);
+            return project.raster(self, old, out);
         }
         let models = models.sample.as_ref().ok_or("missing models")?;
         for (j, slot) in [TILES.len(), OBJECTS - 4].into_iter().enumerate() {

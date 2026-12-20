@@ -25,6 +25,7 @@ impl Stage {
         baseline: Option<&sashiko::environment::water::TerrainWater>,
         publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        cook.prepared_after(&self.cook)?;
         let (ground, mut changes) = crate::lab::rebuild(&self.rt.ground, &cook)?;
         let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
         let base_changed = self.cook.document().substrate != cook.document().substrate;
@@ -67,7 +68,6 @@ impl Stage {
         if !plants_changed
             && (!scene_changed || only_paint)
             && !base_changed
-            && self.rt.probes.is_none()
             && ground.detail.shares_geometry(&prior.detail)
             && ground.habitat.palette == prior.habitat.palette
             && changes.samples.iter().all(|&id| {
@@ -81,13 +81,26 @@ impl Stage {
         {
             let mut water = lab::water(&cook, &ground)?;
             water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
+            // Meadow overrides change placement only. A changed ground cover
+            // can also change the dry albedo of the fixed DDGI receivers.
+            let repaint = self
+                .rt
+                .probes
+                .as_mut()
+                .filter(|_| !changes.samples.is_empty());
             self.rt.maps.repaint(
                 renderer,
                 (&self.rt.ground, &ground, &self.rt.grass),
                 &changes,
                 &mut self.rt.materials,
                 &self.rt.handles,
-                publish,
+                |renderer| match repaint {
+                    Some(probes) => {
+                        let rays = self.rt.cover.rays(&ground);
+                        probes.repaint(renderer, &rays.materials, publish)
+                    }
+                    None => publish(),
+                },
             )?;
             self.rt.weather.water = water;
             self.rt.ground = ground;
@@ -107,21 +120,46 @@ impl Stage {
         let mineral = base_changed
             .then(|| -> Result<_> { Ok((source.stone_normals()?, source.uptake()?)) })
             .transpose()?;
-        let geo = Geometry::build(
-            &ground,
-            new_models.as_ref().or(self.rt.models.as_ref()),
-            Some((&changes, &self.rt.cover)),
-            self.rt.light != Light::Ibl,
-            mineral
-                .as_ref()
-                .map(|v| &v.0)
-                .unwrap_or(&self.rt.stone_normals),
-        )?;
+        // The river mesh depends on the detailed bed, flow and pool IDs.
+        // A material-only edit shares both immutable inputs. For a new bed
+        // prepare the two independent CPU meshes together, before GPU work.
+        let rebuild_water = !std::sync::Arc::ptr_eq(&ground.pools, &prior.pools)
+            || !ground.detail.shares_geometry(&prior.detail);
+        let bounds = self.rt.bounds;
+        let (geo, water_data) = std::thread::scope(|scope| -> Result<_> {
+            let water = rebuild_water
+                .then(|| {
+                    std::thread::Builder::new()
+                        .name("terrain-water".into())
+                        .spawn_scoped(scope, || {
+                            geometry::water(&ground, bounds).map_err(|e| e.to_string())
+                        })
+                })
+                .transpose()?;
+            let geo = Geometry::build(
+                &ground,
+                new_models.as_ref().or(self.rt.models.as_ref()),
+                (!plants_changed).then_some((&changes, &self.rt.cover)),
+                self.rt.light != Light::Ibl,
+                mineral
+                    .as_ref()
+                    .map(|v| &v.0)
+                    .unwrap_or(&self.rt.stone_normals),
+            );
+            let mesh = match water {
+                Some(job) => job.join().map_err(|_| "water mesh worker panicked")??,
+                None => None,
+            };
+            Ok((geo?, mesh))
+        })?;
         let mut new_water = lab::water(&cook, &ground)?;
         new_water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
         let camera = self.rt.lens.view(self.rt.extent)?;
         if !renderer.wait_idle(WAIT)? {
             return Err("waiting for terrain edit boundary".into());
+        }
+        if let Some(probes) = &mut self.rt.probes {
+            probes.collect_repaint(renderer)?;
         }
         let atlas = (palette_changed || base_changed || plants_changed)
             .then(|| {
@@ -174,11 +212,18 @@ impl Stage {
         // Retain every old mesh handle and image until the complete new
         // set, including its indirect scene, has passed preparation.
         let prepare = (|| -> Result<()> {
-            water_mesh = geometry::water(&ground, self.rt.bounds)?
-                .map(|data| self.rt.meshes.create(data))
-                .transpose()?;
+            water_mesh = if rebuild_water {
+                water_data
+                    .map(|data| self.rt.meshes.create(data))
+                    .transpose()?
+            } else {
+                self.rt.water_mesh
+            };
             for page in geo.pages {
-                objects[self.rt.indices[page.slot]].mesh = self.rt.meshes.create(page.mesh)?;
+                let object = objects
+                    .get_mut(self.rt.indices[page.slot])
+                    .ok_or("missing terrain mesh slot")?;
+                object.mesh = self.rt.meshes.create(page.mesh)?;
             }
             if let Some(p) = &atlas {
                 p.bind(&mut self.rt.materials, self.rt.handles)?;
@@ -220,7 +265,7 @@ impl Stage {
                     self.rt.meshes.remove(new.mesh)?;
                 }
             }
-            if let Some(mesh) = water_mesh {
+            if rebuild_water && let Some(mesh) = water_mesh {
                 self.rt.meshes.remove(mesh)?;
             }
             if let Some(g) = next_grass {
@@ -248,7 +293,7 @@ impl Stage {
                 self.rt.meshes.remove(old.mesh)?;
             }
         }
-        if let Some(mesh) = self.rt.water_mesh {
+        if rebuild_water && let Some(mesh) = self.rt.water_mesh {
             self.rt.meshes.remove(mesh)?;
         }
         if let Some((normals, uptake)) = mineral {

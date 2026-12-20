@@ -91,6 +91,15 @@ impl TerrainDocument {
         drainage: Option<&sashiko_terrain::HydrologyMap>,
         triangle_limit: usize,
     ) -> io::Result<TerrainDetail> {
+        self.refine_after(src, drainage, triangle_limit, None)
+    }
+    pub(super) fn refine_after(
+        &self,
+        src: &TerrainSnapshot,
+        drainage: Option<&sashiko_terrain::HydrologyMap>,
+        triangle_limit: usize,
+        reuse: Option<(&TerrainDetail, Vec<bool>)>,
+    ) -> io::Result<TerrainDetail> {
         use TerrainEffect::*;
         if self.recipe.grid != src.grid() {
             return Err(invalid("incompatible terrain surface"));
@@ -148,6 +157,21 @@ impl TerrainDocument {
         let sample = |site: DetailSite| {
             let p = site.world;
             let [x, z] = p;
+            // Only copy an original vertex. Interpolation here would change
+            // bits along shared edges, in turn changing contacts and pools.
+            if let Some((old, dirty)) = &reuse
+                && !dirty[site.cell[1] * g.dimensions()[0] + site.cell[0]]
+                && let Some((tile, faces)) = old.cell(site.cell)
+                && let Some(i) = faces.iter().flatten().map(|&i| i as usize).find(|&i| {
+                    let v = tile.vertices()[i];
+                    v.x() == x && v.z() == z
+                })
+            {
+                return GroundRelief {
+                    elevation: tile.vertices()[i].y(),
+                    compaction: tile.compaction()[i],
+                };
+            }
             let (base, bank) = smooth_base(src, site);
             let broad = noise(seed, x * 0.86 + z * 0.37, z * 0.72 - x * 0.26);
             let grain = noise(seed ^ 31, x * 5.2 - z * 1.7, z * 4.6 + x * 2.3);

@@ -116,8 +116,9 @@ impl Table {
         let expected = [axis(x, i), axis(z, j), axis(x, i + 1), axis(z, j + 1)];
         expected.map(f32::to_bits) == bounds.map(f32::to_bits)
     }
-    pub fn begin_field(&mut self) {
+    pub fn begin_field(&mut self) -> usize {
         self.0[1][1] = self.0.len() as f32;
+        self.0.len()
     }
     pub fn placement(
         &mut self,
@@ -127,13 +128,22 @@ impl Table {
         sites: [[u8; 3]; 16],
     ) {
         self.0
-            .push(row(center, kind.map_or(-1., |k| (k * 8 + turn) as f32)));
-        for group in sites.as_chunks::<4>().0 {
-            self.0
-                .push(group.map(|[k, fill, h]| {
-                    f32::from(k) + 4. * f32::from(fill) + 1024. * f32::from(h)
-                }));
+            .extend(Self::placement_texels(center, kind, turn, sites));
+    }
+    /// The same five records are used for both baking and partial uploads.
+    pub fn placement_texels(
+        center: Vec3,
+        kind: Option<usize>,
+        turn: usize,
+        sites: [[u8; 3]; 16],
+    ) -> [[f32; 4]; 5] {
+        let mut texels = [[0.; 4]; 5];
+        texels[0] = row(center, kind.map_or(-1., |k| (k * 8 + turn) as f32));
+        for (out, group) in texels[1..].iter_mut().zip(sites.as_chunks::<4>().0) {
+            *out = group
+                .map(|[k, fill, h]| f32::from(k) + 4. * f32::from(fill) + 1024. * f32::from(h));
         }
+        texels
     }
     /// Return the longest strip per draw bin. Trimming the index grid at
     /// this ring only removes triangles collapsed at the tip for every

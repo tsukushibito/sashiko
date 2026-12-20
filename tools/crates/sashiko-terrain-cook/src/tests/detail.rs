@@ -126,7 +126,60 @@ fn a_road_missed_by_all_lattice_vertices_still_invalidates_contacts() {
         }])
         .unwrap();
     assert!(change.changes.samples.is_empty());
+    c.prepared().unwrap();
+    compare(
+        &change.cooked.prepared_after(&c).unwrap().detail,
+        &detail(&change.cooked),
+    );
     let changed = detail(&change.cooked).changes_from(&detail(&c));
     assert!(!changed.collision.is_empty() && !changed.shading.is_empty());
     assert!(changed.drainage.is_empty());
+}
+
+#[test]
+fn edited_relief_matches_a_clean_bake_across_seams_and_undo() {
+    let mut doc = document();
+    doc.rivers = Some(RiverSettings {
+        stride: 4,
+        min_catchment_m2: None,
+        width_m: 1.,
+        depth_m: 0.2,
+        speed_m_s: 0.3,
+    });
+    doc.layers[0].strokes.push(road(0.));
+    let mut prior = TerrainCook::new(doc.clone()).unwrap();
+    prior.prepared().unwrap();
+    let mut changes = Vec::new();
+    let mut edited = doc.clone();
+    for op in [
+        draw(1, 2, [-0.3, 0.], 1.5, TerrainEffect::Raise { metres: 0.6 }),
+        draw(
+            1,
+            3,
+            [4.25, 4.25],
+            0.35,
+            TerrainEffect::Lower { metres: 0.4 },
+        ),
+        Replace {
+            layer: 1,
+            stroke: road(-3.7),
+        },
+        Opacity {
+            layer: 1,
+            value: 0.6,
+        },
+    ] {
+        edited = edited.apply(&[op]).unwrap();
+        changes.push(edited.clone());
+    }
+    changes.push(doc);
+    for document in changes {
+        let next = prior.update(document.clone()).unwrap().cooked;
+        let fast = next.prepared_after(&prior).unwrap();
+        let reference = TerrainCook::new(document).unwrap();
+        let clean = reference.prepared().unwrap();
+        compare(&fast.detail, &clean.detail);
+        assert!(fast.pools.as_ref().unwrap().encode() == clean.pools.as_ref().unwrap().encode());
+        prior = next;
+    }
 }

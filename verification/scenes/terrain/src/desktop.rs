@@ -83,6 +83,9 @@ pub(super) struct Options {
     /// Run the native editing workflow in a new, isolated workspace.
     #[arg(long, group = "capture_output", conflicts_with_all = ["visual_qa", "frames", "workspace"])]
     studio_check: Option<PathBuf>,
+    /// Repeat a raise, grass paint and their undos instead of the full studio workflow.
+    #[arg(long, requires = "studio_check", conflicts_with = "all_frames", value_parser = clap::value_parser!(u32).range(1..=200))]
+    edit_samples: Option<u32>,
     /// Window width (16:9). Defaults to 1920 for frame profiling and 1280 for editing and shots.
     #[arg(long)]
     width: Option<u32>,

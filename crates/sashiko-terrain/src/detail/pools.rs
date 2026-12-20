@@ -228,10 +228,10 @@ impl TerrainDetail {
             return Err("drainage grid mismatch");
         }
         let [lo, hi] = g.bounds();
-        let mut points = Vec::new();
+        let mut points = Vec::with_capacity(self.tiles.iter().map(|t| t.points.len()).sum());
         let mut seams = BTreeMap::new();
         let mut queue = BinaryHeap::new();
-        let mut faces = Vec::new();
+        let mut faces = Vec::with_capacity(self.tiles.iter().map(|t| t.faces.len()).sum());
         let stride = usize::from(map.stride());
         for id in g.tiles() {
             let tile = self.tile(id).unwrap();
@@ -251,7 +251,7 @@ impl TerrainDetail {
                         continue;
                     }
                 }
-                let river = self.base.query(xz).is_some_and(|q| q.river_depth > 0.);
+                let river = self.base.river_depth(xz).is_some_and(|d| d > 0.);
                 let spill = if river || edge(lo, hi) {
                     queue.push(Node(p.y(), index));
                     p.y()

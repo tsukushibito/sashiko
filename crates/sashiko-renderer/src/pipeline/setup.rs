@@ -921,17 +921,20 @@ pub(crate) fn reserve_texture_upload(
     let footprint = transfer_footprint(desc)?;
     let bytes = usize::try_from(desc.byte_len().ok_or("invalid texture")?)?;
     let levels = usize::try_from(desc.mip_levels)?;
+    // A single-level replacement can copy the old image and update two
+    // regions instead of transferring the whole texture from the host.
+    let passes = if levels == 1 { 3 } else { levels };
     set.add_requirements(
         GraphRequirements {
             // Promotion reads one previous version and writes into a fresh image.
             resources: 2,
-            passes: levels,
-            accesses: levels * 2,
+            passes,
+            accesses: if levels == 1 { 4 } else { levels * 2 },
             initial_ranges: levels.div_ceil(2),
             upload_bytes: bytes,
             name_bytes: name
                 .len()
-                .checked_mul(levels + 2)
+                .checked_mul(passes + 2)
                 .ok_or("texture name overflow")?,
             ..Default::default()
         },

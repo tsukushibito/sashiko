@@ -155,7 +155,12 @@ impl Catalog {
         }
         Ok(c)
     }
-    pub(super) fn raster(&self, cover: &Cover, out: &mut Vec<Page>) -> Result<()> {
+    pub(super) fn raster(
+        &self,
+        cover: &Cover,
+        old: Option<&Cover>,
+        out: &mut Vec<Page>,
+    ) -> Result<()> {
         let mut push = |slot, kind, buf: Buffer| -> Result<()> {
             out.push(Page {
                 slot,
@@ -164,7 +169,7 @@ impl Catalog {
             });
             Ok(())
         };
-        if !cover.rocks[0].is_empty() {
+        if old.map_or(!cover.rocks[0].is_empty(), |c| c.rocks[0] != cover.rocks[0]) {
             let mut page = Buffer::default();
             for rock in &cover.rocks[0] {
                 boulder(rock, &mut page)?;
@@ -172,6 +177,9 @@ impl Catalog {
             push(TILES.len(), ROCK, page)?;
         }
         for (k, slot) in [TILES.len(), OBJECTS - 4].into_iter().enumerate() {
+            if old.is_some_and(|c| c.plants[k] == cover.plants[k]) {
+                continue;
+            }
             let mut page = Buffer::default();
             for a in &cover.plants[k] {
                 self.herbs[a.variant][a.lod].place(
@@ -183,6 +191,9 @@ impl Catalog {
                 )?;
             }
             push(slot + 1, SHRUB, page)?;
+        }
+        if old.is_some_and(|c| c.trees == cover.trees) {
+            return Ok(());
         }
         let mut wood = Buffer::default();
         let mut leaves = Buffer::default();

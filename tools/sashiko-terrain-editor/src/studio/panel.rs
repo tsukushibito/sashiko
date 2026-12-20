@@ -48,6 +48,8 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 pub(in super::super) struct Panel {
     text: TextEngine,
     layouts: Vec<TextLayout>,
+    labels: Vec<(String, f32, Option<f32>)>,
+    used: usize,
     list: DisplayList,
     draws: Vec<Draw>,
     base: usize,
@@ -64,6 +66,8 @@ impl Panel {
         Ok(Self {
             text,
             layouts: Vec::new(),
+            labels: Vec::new(),
+            used: 0,
             list: DisplayList::with_capacity(LIMIT),
             draws: Vec::with_capacity(LIMIT),
             hit: Vec::new(),
@@ -133,12 +137,46 @@ impl Panel {
             },
         );
     }
-    fn label(&mut self, r: Rect, txt: &str, px: f32, color: u32, center: bool) -> Result<()> {
+    // Keep just the current panel's text. Hover, messages and changing
+    // brush values otherwise shape all Japanese labels on every update.
+    fn shape(&mut self, txt: &str, px: f32, wrap: Option<f32>) -> Result<usize> {
+        let i = self.used;
+        self.used += 1;
+        if self
+            .labels
+            .get(i)
+            .is_some_and(|(s, size, w)| s == txt && *size == px && *w == wrap)
+        {
+            return Ok(i);
+        }
+        let line = if wrap.is_some() { 22. } else { px * 1.4 };
         let layout = self
             .text
-            .prepare(txt, "Noto Sans JP", px, px * 1.4, None)
-            .or_else(|_| self.text.prepare("...", "Noto Sans JP", px, px * 1.4, None))
+            .prepare(txt, "Noto Sans JP", px, line, wrap)
+            .or_else(|err| {
+                if wrap.is_none() {
+                    self.text.prepare("...", "Noto Sans JP", px, line, None)
+                } else {
+                    Err(err)
+                }
+            })
             .map_err(|e| format!("{e:?}"))?;
+        if i == self.layouts.len() {
+            self.labels.push((txt.to_owned(), px, wrap));
+            self.layouts.push(layout);
+        } else {
+            let (s, size, w) = &mut self.labels[i];
+            s.clear();
+            s.push_str(txt);
+            *size = px;
+            *w = wrap;
+            self.layouts[i] = layout;
+        }
+        Ok(i)
+    }
+    fn label(&mut self, r: Rect, txt: &str, px: f32, color: u32, center: bool) -> Result<()> {
+        let i = self.shape(txt, px, None)?;
+        let layout = &self.layouts[i];
         let [w, h] = layout.size();
         let x = if center {
             r.center()[0] - w * 0.5
@@ -150,7 +188,6 @@ impl Panel {
             Some(r),
             rgba(color),
         ));
-        self.layouts.push(layout);
         Ok(())
     }
     fn button(&mut self, r: Rect, title: &str, a: Action, on: bool) -> Result<()> {
@@ -187,10 +224,8 @@ impl Panel {
         Ok(())
     }
     fn wrap(&mut self, r: Rect, value: &str, color: u32, tail: bool) -> Result<()> {
-        let layout = self
-            .text
-            .prepare(value, "Noto Sans JP", 15., 22., Some(r.max[0] - r.min[0]))
-            .map_err(|e| format!("{e:?}"))?;
+        let i = self.shape(value, 15., Some(r.max[0] - r.min[0]))?;
+        let layout = &self.layouts[i];
         let y = if tail {
             (r.max[1] - layout.size()[1]).min(r.min[1])
         } else {
@@ -198,11 +233,10 @@ impl Panel {
         };
         self.draws
             .extend(layout.colored([r.min[0], y], Some(r), rgba(color)));
-        self.layouts.push(layout);
         Ok(())
     }
     fn layout(&mut self, e: &Editor, sound: &ambience::Sound) -> Result<()> {
-        self.layouts.clear();
+        self.used = 0;
         self.draws.clear();
         self.hit.clear();
         self.visible = !e.hidden;
@@ -302,6 +336,8 @@ impl Panel {
             self.label(rect(880., 762., 528., 34.), hint, 14., MUTED, true)?;
         }
         self.text.retain_in_use();
+        self.layouts.truncate(self.used);
+        self.labels.truncate(self.used);
         self.base = self.draws.len();
         Ok(())
     }
