@@ -51,7 +51,7 @@ pub(super) fn run(
         editor.message =
             "草地を観察    J  見本全景    F1〜F5  足元    Tab  パネルを隠す".to_owned();
     }
-    let extent = extent(options.width)?;
+    let extent = options.extent()?;
     let (mut host, mut renderer, mut stage) = open(
         assets,
         backend,

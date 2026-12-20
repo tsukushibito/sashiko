@@ -1,0 +1,24 @@
+use super::Args;
+use clap::Parser;
+
+#[test]
+fn frame_profiles_use_the_requested_window_size_and_keep_their_1080p_default() {
+    let extent = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+            .unwrap()
+            .options
+            .extent()
+    };
+    assert_eq!(extent(&[]).unwrap(), [1280, 720]);
+    assert_eq!(extent(&["--shots", "out"]).unwrap(), [1280, 720]);
+    assert_eq!(extent(&["--frames", "301"]).unwrap(), [1920, 1080]);
+    assert_eq!(
+        extent(&["--frames", "301", "--width", "1280"]).unwrap(),
+        [1280, 720]
+    );
+    assert_eq!(
+        extent(&["--width", "1600", "--shots", "out"]).unwrap(),
+        [1600, 900]
+    );
+    assert!(extent(&["--width", "1000", "--frames", "301"]).is_err());
+}

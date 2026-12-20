@@ -83,8 +83,9 @@ pub(super) struct Options {
     /// Run the native editing workflow in a new, isolated workspace.
     #[arg(long, group = "capture_output", conflicts_with_all = ["visual_qa", "frames", "workspace"])]
     studio_check: Option<PathBuf>,
-    #[arg(long, default_value_t = 1280)]
-    width: u32,
+    /// Window width (16:9). Defaults to 1920 for frame profiling and 1280 for editing and shots.
+    #[arg(long)]
+    width: Option<u32>,
     #[arg(long)]
     camera: Option<usize>,
     #[arg(long)]
@@ -148,6 +149,8 @@ pub(super) struct Options {
 #[path = "../../../../tools/sashiko-terrain-editor/src/controls.rs"]
 mod controls;
 mod studio;
+#[cfg(test)]
+mod tests;
 #[path = "../../../../tools/sashiko-terrain-editor/src/transaction.rs"]
 mod transaction;
 use controls::Controls;
@@ -195,7 +198,7 @@ pub(super) fn run(
         return capture::shots(folder, assets, backend, scene, options);
     }
     if options.profile.frames.is_some() {
-        let extent = [1920, 1080];
+        let extent = options.extent()?;
         return profile::run(
             &options.profile,
             extent,
@@ -550,6 +553,11 @@ mod validation {
 }
 
 impl Options {
+    fn extent(&self) -> Result<[u32; 2]> {
+        let profiling = self.profile.frames.is_some() && self.shots.is_none();
+        studio::extent(self.width.unwrap_or(if profiling { 1920 } else { 1280 }))
+    }
+
     fn document(&self) -> sashiko_world_cook::terrain::TerrainDocument {
         use sashiko_world_cook::terrain::{BrushPath, TerrainEffect, TerrainStroke};
         let mut doc = self.initial.clone().unwrap_or_else(lab::ravine);

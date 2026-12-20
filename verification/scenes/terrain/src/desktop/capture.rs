@@ -122,7 +122,7 @@ pub(super) fn shots(
     scene: Scene,
     options: &Options,
 ) -> Result<()> {
-    let extent = studio::extent(options.width)?;
+    let extent = options.extent()?;
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;

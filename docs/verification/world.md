@@ -120,7 +120,7 @@ $lab = "target/release/terrain-lab.exe"
 $base = @("--source", "$meadow/terrain.json", "--assets", "$meadow/.sashiko/assets", "--width", "1920", "--mute")
 $run = @("--scene", "terrain-rain-gi", "--grass-route", "--frames", "541", "--no-vsync", "--profile-warmup", "60", "--memory-start", "60", "--frame-thread", "high-qos")
 & $lab @base @run --frame-profile "$taskRun/gi.json" --cpu-times "$taskRun/gi-cpu.json"
-& $lab @base @run --frame-intervals "$taskRun/times.json"
+& $lab @base @run --frame-intervals "$taskRun/times.json" --cpu-times "$taskRun/times-cpu.json"
 & $lab @base --scene terrain-rain-gi --grass-route --shots "$taskRun/rain" --all-frames
 & $lab @base --scene terrain-rain --grass-route --shots "$taskRun/sun" --all-frames --dry
 & $lab @base --scene terrain-rain --camera 11 --shots "$taskRun/overhead" --dry --still
@@ -128,6 +128,44 @@ $run = @("--scene", "terrain-rain-gi", "--grass-route", "--frames", "541", "--no
 
 近接比較では `--dry --still --grass-route` に `--grass-level 0` から `4` を指定すると 2 m 以内だけを固定できる。
 検証用の撮影では `grass.ndjson` に影の代理形状のインスタンス数と三角形数、カメラ位置が残る。GPU の可視本数は含まない。
+
+#### 垂直同期と時間のばらつき
+
+`sashiko-wioa.39`。前節の新版（`22bc0420`）、RTX 3060、ドライバー 610.88、1080p、雨天 DDGI。
+同一の `--grass-route` を 4,321 フレーム反復し、先頭 60 を除いた 4,261 フレームを比較した。
+GPU と提示間隔は別起動。時間は ms。超過は GPU 時間が 1/60 秒より長いフレームの数。
+同期ありは 60 Hz の環境で測った。提示間隔には同期の待ち時間と揺らぎが入る。
+
+| API | 垂直同期 | GPU 中央値 | GPU p95 | GPU 最大 | GPU 超過 | 提示間隔 p95 | 提示間隔 最大 | 平均 fps |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | あり | 9.969 | 10.373 | 10.902 | 0 | 16.767 | 17.127 | 60.0 |
+| Vulkan | なし | 10.336 | 11.149 | 18.200 | 21 | 10.924 | 21.594 | 96.1 |
+| D3D12 | あり | 10.271 | 10.691 | 10.845 | 0 | 18.140 | 21.326 | 60.0 |
+| D3D12 | なし | 10.162 | 10.593 | 10.842 | 0 | 10.848 | 15.598 | 97.8 |
+
+Vulkan の同期なしで超過した 21 回のうち、パスごとの中央値からの増加が最も大きかったのは、
+261〜333 枚目の 16 回が `scene_opaque`（最大 10.096 ms）、2,193〜2,197 枚目の 5 回が
+`Temporal resolve`（最大 8.868 ms）。草の材質処理は最大 0.999 ms。
+同期ありでは両 API とも GPU 時間は 11 ms 以内だった。同期なしで提示間隔が 1/60 秒を超えたのは
+Vulkan 29 回、D3D12 は 0 回。8 起動とも予熱後と回収の Rust ヒープ操作、VMA ホスト操作と
+描画資源の生成・破棄は 0。GPU 計測時のみ別プロセスから約 0.1 秒ごとにスレッド別の CPU 時間を採取した。
+
+- `--grass-route` を `--without-grass --camera 10` に替え、Vulkan の同期なしで 6,301 枚を記録した。
+  不透明描画が計測開始から約 3.8、4.6、5.3、6.0 秒後に 8〜9 枚ずつ遅くなった。
+  全体の超過 11 回は最初の 10 秒に集中。小物を除いた `--terrain-only`、通常照明や晴天でも
+  同様の山があり、パス別の計測を外した提示間隔にも現れた。草の LOD やカメラ移動は発生の必要条件ではない。
+- 同じ固定視点の 1,321 枚で、不透明描画の最大は Vulkan 15.41 ms、D3D12 2.80 ms。
+  `--width` を下げても Vulkan の遅延は残り、1,600×900 では最大 10.69 ms。
+  1,280×720 では 2,041 枚の試行で 1,129 枚目から終了まで約 7 ms に上がった。
+  `--frames` では以前は指定幅によらず 1,920×1,080 だった。修正後の各試行ではウィンドウ実寸も照合した。
+- 同期なしの歩行では、プロセスの起動後約 5 秒でメイン以外の 1 スレッドの CPU 使用が増えた。
+  同期ありの同区間ではこの負荷は見られなかった。試験用に同期なしで描画を毎秒 60 枚に制限した歩行でも
+  901 枚中の GPU 超過は 0。毎秒 85 枚では 1,201 枚中 2 回。
+  スレッドの処理内容と遅延の原因は未確定。通常の計測にはこの制限を加えていない。
+
+再現時は前節の `$run` の `--frames` を変更し、同期ありでは `--no-vsync` を外す。
+`--width` は `$base` 内で変更する。時刻は `--frame-profile` の各フレームの `end`、
+GPU 時間は `submissions` の `gpu.ns` の合計から求めた。
 
 <a id="terrain-runtime"></a>
 
