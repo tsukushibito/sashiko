@@ -1,0 +1,212 @@
+[
+  {
+    "id": "meadow",
+    "name": "自然草地",
+    "width_m": 0.9375,
+    "uptake": 0.79,
+    "capillary": 0.0,
+    "albedo": [
+      0.13,
+      0.096,
+      0.049
+    ],
+    "darkening": 0.47,
+    "roughness_loss": 0.24,
+    "film": 1.0,
+    "normal_scale": 1.0,
+    "rule": 0,
+    "weight": 1.0,
+    "moisture": [
+      0.0,
+      1.0
+    ],
+    "slope": [
+      0.0,
+      90.0
+    ],
+    "bank": [
+      0.0,
+      1.0
+    ],
+    "shade": [
+      0.0,
+      1.0
+    ],
+    "catchment": [
+      0.0,
+      1.0
+    ],
+    "soil": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "id": "green",
+    "name": "緑の草原",
+    "width_m": 0.9375,
+    "uptake": 0.6,
+    "capillary": 0.0,
+    "albedo": [
+      0.086,
+      0.136,
+      0.029
+    ],
+    "darkening": 0.47,
+    "roughness_loss": 0.24,
+    "film": 1.0,
+    "normal_scale": 1.0,
+    "rule": 1,
+    "weight": 1.0,
+    "moisture": [
+      0.0,
+      1.0
+    ],
+    "slope": [
+      0.0,
+      90.0
+    ],
+    "bank": [
+      0.0,
+      1.0
+    ],
+    "shade": [
+      0.0,
+      1.0
+    ],
+    "catchment": [
+      0.0,
+      1.0
+    ],
+    "soil": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "id": "dry",
+    "name": "乾燥草地",
+    "width_m": 0.9375,
+    "uptake": 0.88,
+    "capillary": 0.0,
+    "albedo": [
+      0.206,
+      0.135,
+      0.063
+    ],
+    "darkening": 0.47,
+    "roughness_loss": 0.24,
+    "film": 1.0,
+    "normal_scale": 1.0,
+    "rule": 2,
+    "weight": 1.0,
+    "moisture": [
+      0.0,
+      1.0
+    ],
+    "slope": [
+      0.0,
+      90.0
+    ],
+    "bank": [
+      0.0,
+      1.0
+    ],
+    "shade": [
+      0.0,
+      1.0
+    ],
+    "catchment": [
+      0.0,
+      1.0
+    ],
+    "soil": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "id": "moss",
+    "name": "苔の湿地",
+    "width_m": 1.40625,
+    "uptake": 0.67,
+    "capillary": 1.0,
+    "albedo": [
+      0.045,
+      0.069,
+      0.019
+    ],
+    "darkening": 0.47,
+    "roughness_loss": 0.24,
+    "film": 1.0,
+    "normal_scale": 1.0,
+    "rule": 3,
+    "weight": 1.0,
+    "moisture": [
+      0.0,
+      1.0
+    ],
+    "slope": [
+      0.0,
+      90.0
+    ],
+    "bank": [
+      0.0,
+      1.0
+    ],
+    "shade": [
+      0.0,
+      1.0
+    ],
+    "catchment": [
+      0.0,
+      1.0
+    ],
+    "soil": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "id": "litter",
+    "name": "落ち葉の林床",
+    "width_m": 1.078125,
+    "uptake": 0.76,
+    "capillary": 0.0,
+    "albedo": [
+      0.102,
+      0.063,
+      0.024
+    ],
+    "darkening": 0.47,
+    "roughness_loss": 0.24,
+    "film": 1.0,
+    "normal_scale": 1.0,
+    "rule": 4,
+    "weight": 1.0,
+    "moisture": [
+      0.0,
+      1.0
+    ],
+    "slope": [
+      0.0,
+      90.0
+    ],
+    "bank": [
+      0.0,
+      1.0
+    ],
+    "shade": [
+      0.0,
+      1.0
+    ],
+    "catchment": [
+      0.0,
+      1.0
+    ],
+    "soil": [
+      0.0,
+      1.0
+    ]
+  }
+]

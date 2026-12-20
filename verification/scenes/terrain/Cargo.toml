@@ -17,7 +17,7 @@ native = [
     "sashiko/frame-profiling",
     "sashiko/live-inspector",
     "sashiko/audio-output",
-    "sashiko/vegetation",
+    "sashiko/terrain-rendering",
     "sashiko/vfx",
     "dep:sashiko-renderer",
     "dep:sashiko-inspector-core",

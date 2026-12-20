@@ -1,14 +1,18 @@
 //! The native editor and its acceptance route use identical input, review,
 //! rendering and retirement paths. Only explicit actions write a workspace.
+#[path = "../../../verification/scenes/terrain/src/desktop/studio/check.rs"]
 mod check;
+#[path = "studio/edit.rs"]
 mod edit;
+#[path = "studio/panel.rs"]
 mod panel;
+#[path = "studio/water.rs"]
 mod water;
 
 use super::*;
 use controls::Input;
 use lab::Brush;
-pub(super) use panel::{LIMIT, PAGE, Panel};
+pub(super) use panel::{LIMIT, Panel};
 use sashiko::environment::{Keyframe, SECOND, Time, water::RainFlux};
 use sashiko_world_cook::terrain::TerrainOperation;
 use sashiko_world_review_core::terrain::{Candidate, PreparedEdit, TerrainReview};
@@ -35,13 +39,13 @@ impl Mode {
     fn follow(self, s: &mut Stage) {
         let p = s.feet;
         if self == Self::Close {
-            s.lens.eye = Vec3::new(
+            s.rt.lens.eye = Vec3::new(
                 p.x(),
-                s.ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
+                s.rt.ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
                 p.z(),
             );
         } else {
-            s.lens.eye = p + Vec3::Y * 1.55;
+            s.rt.lens.eye = p + Vec3::Y * 1.55;
         }
     }
 }
@@ -55,6 +59,23 @@ enum Action {
     Camera(usize),
     Layer(i32),
     Add,
+    Layers,
+    Pick(u64),
+    Order(i32),
+    Duplicate,
+    Delete,
+    Rename,
+    Opacity(i8),
+    Mask,
+    Node(i32),
+    NodeMove,
+    NodeWidth,
+    NodeHeight(i8),
+    NodeDepth,
+    Protect,
+    Geology,
+    Inspect,
+    Library,
     Lock,
     Enable,
     Radius(i8),
@@ -85,9 +106,21 @@ enum Action {
     Hide,
 }
 
+struct Comparison {
+    origin: TerrainCook,
+    water: sashiko::environment::water::TerrainWater,
+    soil: Vec<[u8; 4]>,
+}
 struct Editor {
+    layers: bool,
+    node: usize,
+    protect: bool,
+    geology: bool,
+    published: Option<(sashiko::asset::Digest, Option<u64>)>,
     review: TerrainReview,
     candidate: Option<Candidate>,
+    comparison: Option<Comparison>,
+    draft: Vec<[f32; 2]>,
     after: bool,
     part: usize,
     last_request: Option<String>,
@@ -159,6 +192,7 @@ pub(super) fn run(
     }
     let review = TerrainReview::open(&folder, || options.document())?;
     eprintln!("Terrain Lab • {}", review.folder().display());
+    restore_palette(assets, review.cook())?;
     let mut editor = Editor::new(review, Light::for_scene(scene));
     if options.ground_style.is_some() {
         editor.brush = Brush::Grass;
@@ -261,9 +295,42 @@ pub(super) fn run(
         }
     }
     if let Some(test) = scripted {
-        test.finish(frame, &editor)?;
+        test.finish(frame, &editor, assets)?;
     }
     stage.finish(renderer)
+}
+
+pub(super) fn restore_palette(assets: &Path, cook: &TerrainCook) -> Result<()> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let script = std::env::var_os("SASHIKO_TERRAIN_LIBRARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| assets.parent().unwrap_or(assets).join("terrain_library.py"));
+    let path = assets.join("palette.json");
+    if !script.is_file() || !path.is_file() {
+        return Ok(());
+    }
+    let previous: sashiko::terrain::GroundPalette = serde_json::from_slice(&std::fs::read(path)?)?;
+    if previous != cook.document().palette {
+        let mut child = Command::new("python")
+            .arg("-B")
+            .arg(script)
+            .arg(assets)
+            .arg("--restore")
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let result = child
+            .stdin
+            .take()
+            .ok_or("素材の入力を開けません")?
+            .write_all(&serde_json::to_vec(&cook.document().palette)?);
+        let status = child.wait()?;
+        result?;
+        if !status.success() {
+            return Err("原本の素材を復元できません".into());
+        }
+    }
+    Ok(())
 }
 
 impl Stage {
@@ -272,7 +339,7 @@ impl Stage {
         renderer: &mut WindowRenderer,
         edit: PreparedEdit<'_>,
     ) -> Result<()> {
-        self.replace_with(renderer, edit.cook().clone(), || {
+        self.replace_with(renderer, edit.cook().clone(), None, || {
             edit.commit()?;
             Ok(())
         })
@@ -287,6 +354,13 @@ impl Editor {
             review,
             layer,
             candidate: None,
+            layers: false,
+            protect: false,
+            geology: false,
+            node: 0,
+            published: None,
+            comparison: None,
+            draft: Vec::new(),
             part: 0,
             last_request,
             after: false,
@@ -300,7 +374,7 @@ impl Editor {
             mixture: [0; 5],
             radius: 2.4,
             power: 0.5,
-            path: Vec::with_capacity(256),
+            path: Vec::with_capacity(4096),
             aim: None,
             text: String::new(),
             composition: String::new(),
@@ -337,6 +411,15 @@ impl Editor {
         scripted: bool,
     ) -> Result<()> {
         if self.sync {
+            if self.after && self.comparison.is_none() {
+                let mut original = lab::water(&s.cook, &s.rt.ground)?;
+                original.restore(s.rt.weather.water.checkpoint())?;
+                self.comparison = Some(Comparison {
+                    origin: s.cook.clone(),
+                    water: original,
+                    soil: s.rt.weather.soil.clone(),
+                });
+            }
             let showing = if self.after {
                 self.candidate.as_ref().map(Candidate::cook)
             } else {
@@ -345,7 +428,12 @@ impl Editor {
             .unwrap_or_else(|| self.review.cook());
             self.sync = false;
             if s.cook.document() != showing.document()
-                && let Err(err) = s.replace(renderer, showing.clone())
+                && let Err(err) = s.replace_with(
+                    renderer,
+                    showing.clone(),
+                    self.comparison.as_ref().map(|x| &x.water),
+                    || Ok(()),
+                )
             {
                 // A proposal cannot be adopted until it was displayed.
                 // Return to the committed bed after a failed preview.
@@ -354,8 +442,21 @@ impl Editor {
                 self.candidate = None;
                 self.report(Err(err), scripted)?;
             }
+            if !self.sync
+                && !self.after
+                && s.cook.document() == self.review.cook().document()
+                && let Some(Comparison {
+                    origin,
+                    water,
+                    soil,
+                }) = self.comparison.take()
+                && origin.document() == s.cook.document()
+            {
+                s.rt.weather.water = water;
+                s.rt.weather.soil = soil;
+            }
             if self.mode.grounded() {
-                s.feet = s.ground.feet([s.feet.x(), s.feet.z()])?;
+                s.feet = s.rt.ground.feet([s.feet.x(), s.feet.z()])?;
                 self.mode.follow(s);
             }
             self.refresh = true;
@@ -364,38 +465,40 @@ impl Editor {
                 self.layer = layers.last().map_or(0, |l| l.id);
             }
         }
-        if self.light != s.light {
-            if self.light != Light::Ibl && s.probes.is_none() {
+        if self.light != s.rt.light {
+            if self.light != Light::Ibl && s.rt.probes.is_none() {
                 if WindowProbes::supported(renderer)? {
-                    let rays = s.cover.rays(&s.ground);
+                    let rays = s.rt.cover.rays(&s.rt.ground);
                     if !renderer.wait_idle(WAIT)? {
                         return Err("waiting for DDGI geometry".into());
                     }
-                    s.trace(renderer, rays)?;
+                    s.rt.trace(renderer, rays)?;
                 } else {
                     self.light = Light::Ibl;
                     self.message = "この GPU では DDGI を利用できません".to_owned();
                 }
             }
-            s.light = self.light;
-            if let Some(p) = &mut s.probes {
+            s.rt.light = self.light;
+            if let Some(p) = &mut s.rt.probes {
                 p.cut();
             }
             self.refresh = true;
             self.cut = true;
         }
         if self.cut {
-            renderer.cut_camera(s.lens.view(s.extent)?)?;
+            renderer.cut_camera(s.rt.lens.view(s.rt.extent)?)?;
             self.cut = false;
         }
-        let advance = !self.paused || self.step;
+        let advance = (!self.paused || self.step)
+            && self.comparison.is_none()
+            && !(self.review_tab && self.candidate.is_some());
         if advance || self.refresh {
             let dt = u64::from(advance);
-            let water = &mut s.weather.water;
-            s.snapshot = s.env.snapshot(Time {
+            let water = &mut s.rt.weather.water;
+            s.rt.snapshot = s.env.snapshot(Time {
                 solar: HOURS[self.hour] * 60 * SECOND,
                 weather: water.time() + dt * u64::from(lab::STEP) * SECOND,
-                wind: s.snapshot.time.wind + dt * SECOND / 60,
+                wind: s.rt.snapshot.time.wind + dt * SECOND / 60,
             });
             if advance && self.rain == 3 {
                 water.step(RainFlux {
@@ -403,26 +506,32 @@ impl Editor {
                     evaporation_mm_h: 1600.,
                 })?;
             } else {
-                water.advance(&s.snapshot)?;
+                water.advance(&s.rt.snapshot)?;
             }
-            s.simulate(renderer, advance)?;
+            s.rt.simulate(renderer, advance)?;
         } else {
             // Pausing leaves the water, impacts, audio gains and wind unchanged.
             // DDGI can still converge while comparing the same wet surface.
-            renderer.set_camera(s.lens.view(s.extent)?);
-            s.tick += 1;
+            renderer.set_camera(s.rt.lens.view(s.rt.extent)?);
+            s.rt.tick += 1;
         }
         self.refresh = false;
         self.step = false;
         if self.brush == Brush::Grass
             && let Some(pos) = self.aim
         {
-            let values = s.maps.composition(pos);
+            let values = s.rt.maps.composition(pos);
             self.dirty |= self.mixture != values;
             self.mixture = values;
         }
         let panel = s.panel.as_mut().ok_or("no editor panel")?;
-        panel.update(self, s.lens, &s.ground.detail, &s.weather.sound, renderer)?;
+        panel.update(
+            self,
+            s.rt.lens,
+            &s.rt.ground.detail,
+            &s.rt.weather.sound,
+            renderer,
+        )?;
         self.dirty = false;
         Ok(())
     }

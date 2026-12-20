@@ -38,6 +38,17 @@ enum Action {
     },
     /// Check project files and local prerequisites without launching a game.
     Doctor,
+    /// Edit or check the project's terrain workspace.
+    Terrain {
+        #[arg(value_parser=["edit","validate"])]
+        operation: String,
+        #[arg(long)]
+        assets: Option<PathBuf>,
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+        #[arg(last = true)]
+        args: Vec<OsString>,
+    },
     /// Prepare assets with the project's graph or custom preparer.
     Cook(CookArgs),
     /// Launch a release build. Place extra game arguments after --.
@@ -142,6 +153,47 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
     let value = match cli.action {
         List { verification } => catalog(project.as_ref(), verification)?,
         Doctor => process::doctor(project.as_ref())?,
+        Terrain {
+            operation,
+            assets,
+            workspace,
+            args,
+        } => {
+            let project = p()?;
+            let run = operation == "edit";
+            let features = if run {
+                vec!["native".to_owned()]
+            } else {
+                vec![]
+            };
+            let exe = process::tool("terrain-lab", "terrain-lab", &features)?;
+            let mut cmd = std::process::Command::new(exe);
+            let source = project.root.join(if project.name == "terrain-lab" {
+                "ravine.json"
+            } else {
+                "terrain.json"
+            });
+            let folder = workspace.unwrap_or_else(|| project.root.join(".sashiko/terrain"));
+            cmd.arg("--workspace")
+                .arg(&folder)
+                .arg("--source")
+                .arg(&source);
+            if run {
+                cmd.env(
+                    "SASHIKO_TERRAIN_LIBRARY",
+                    process::root().join("tools/sashiko-asset-cook/python/terrain_library.py"),
+                )
+                .env("SASHIKO_TERRAIN_MATERIALS", project.root.join("materials"));
+                cmd.arg("--assets")
+                    .arg(assets.unwrap_or_else(|| project.root.join(".sashiko/assets")))
+                    .arg("--bare-ground")
+                    .args(args);
+            } else {
+                cmd.args(["review", "validate"]);
+            }
+            process::logged(&mut cmd, cli.json)?;
+            json!({"workspace":folder,"operation":operation})
+        }
         Cook(opts) => production::cook(p()?, opts, cli.json)?,
         Package(opts) => production::package(p()?, opts, cli.json)?,
         Run(host) => {

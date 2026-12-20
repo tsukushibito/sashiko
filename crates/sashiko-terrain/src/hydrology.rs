@@ -5,7 +5,7 @@ use std::{cmp::Ordering, collections::BinaryHeap};
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DrainageCell {
     pub elevation: f32,
     pub permeability: f32,
@@ -20,7 +20,7 @@ pub struct DrainageCell {
     pub basin: Option<u32>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Stage {
     bed: f64,
     volume: f64,
@@ -29,7 +29,7 @@ struct Stage {
 
 /// Invert the piecewise-linear volume/level curve without redistributing
 /// a separate pool to every cell on every tick.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Basin {
     stages: Box<[Stage]>,
     outlet: u32,
@@ -53,7 +53,8 @@ impl Basin {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "StoredMap")]
 pub struct HydrologyMap {
     grid: TerrainGrid,
     stride: u16,
@@ -285,4 +286,70 @@ fn join_basins(cells: &mut [DrainageCell], dims: [usize; 2], order: &[u32], dx: 
         });
     }
     basins
+}
+
+#[derive(serde::Deserialize)]
+struct StoredMap {
+    grid: TerrainGrid,
+    stride: u16,
+    dims: [usize; 2],
+    cells: Box<[DrainageCell]>,
+    basins: Box<[Basin]>,
+    order: Box<[u32]>,
+}
+impl TryFrom<StoredMap> for HydrologyMap {
+    type Error = &'static str;
+    fn try_from(m: StoredMap) -> Result<Self, Self::Error> {
+        let StoredMap {
+            grid,
+            stride,
+            dims,
+            cells,
+            basins,
+            order,
+        } = m;
+        let n = cells.len();
+        let invalid = "invalid stored drainage";
+        if stride == 0
+            || !grid.spec().tile_cells.is_multiple_of(stride)
+            || dims != grid.dimensions().map(|x| (x - 1) / stride as usize)
+            || n != dims[0] * dims[1]
+            || order.len() != n
+        {
+            return Err(invalid);
+        }
+        let mut seen = vec![false; n];
+        for &i in order.iter().rev() {
+            let c = cells.get(i as usize).ok_or(invalid)?;
+            if seen[i as usize]
+                || c.downstream
+                    .is_some_and(|j| seen.get(j as usize) != Some(&true))
+                || c.basin.is_some_and(|k| k as usize >= basins.len())
+                || c.outlet as usize >= n
+                || !(0.0..=1.).contains(&c.permeability)
+                || c.soil_depth < 0.
+                || c.river_depth < 0.
+                || c.catchment_m2 < 0.
+            {
+                return Err(invalid);
+            }
+            seen[i as usize] = true;
+        }
+        if basins.iter().any(|b| {
+            b.outlet as usize >= n
+                || b.capacity < 0.
+                || b.stages.is_empty()
+                || b.stages.iter().any(|s| s.flooded_area <= 0.)
+        }) {
+            return Err(invalid);
+        }
+        Ok(Self {
+            grid,
+            stride,
+            dims,
+            cells,
+            basins,
+            order,
+        })
+    }
 }

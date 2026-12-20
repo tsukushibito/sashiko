@@ -176,7 +176,7 @@ fn cover_proposal_publishes_and_recovers_painted_and_plain_tiles() -> Result<()>
             id: 1,
             area: BrushPath::circle([2., 2.], 1.),
             effect: TerrainEffect::GroundCover {
-                style: Some(GroundStyle::Dry),
+                style: Some("dry".into()),
                 strength: 1.,
             },
         },

@@ -1,0 +1,59 @@
+"""Project boundaries, immutable image references and material selection."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
+import terrain_pack as pack
+
+
+class TerrainLibrary(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src = Path(tmp.name) / "source"
+        self.dst = Path(tmp.name) / "project"
+        self.src.mkdir()
+        file = self.src / "original"
+        file.write_bytes(b"editable material")
+        self.digest = pack.put(self.src, file)
+        pack.insert(self.src, dict(id="loam", images={"preview.png": self.digest},
+                                   surface=dict(id="loam", name="Loam")))
+
+    def test_import_clone_and_isolation(self):
+        pack.import_material(self.src, self.dst, "loam")
+        pack.import_material(self.dst, self.dst, "loam", "clay")
+        self.assertEqual(len(list((self.dst / "images").iterdir())), 1)
+        doc = pack.load(self.dst / "library.json")
+        self.assertEqual(doc["materials"]["clay"]["surface"]["id"], "clay")
+        doc["materials"]["loam"]["surface"]["name"] = "Custom"
+        pack.replace(self.dst / "library.json", doc)
+        with self.assertRaises(ValueError):
+            pack.import_material(self.src, self.dst, "loam")
+        self.assertEqual(pack.load(self.dst / "library.json"), doc)
+        self.assertNotIn("Custom", (self.src / "library.json").read_text())
+
+    def test_corrupt_image_and_missing_reference_do_not_commit(self):
+        pack.image(self.src, self.digest).write_bytes(b"damaged")
+        with self.assertRaises(ValueError):
+            pack.import_material(self.src, self.dst, "loam")
+        with self.assertRaises(FileNotFoundError):
+            pack.image(self.src, "0"*64)
+        with self.assertRaises(ValueError):
+            pack.image(self.src, "../original")
+        self.assertFalse((self.dst / "library.json").exists())
+
+    def test_invalid_selection_keeps_existing_project(self):
+        selection = dict(cover=["a", "b", "c", "d", "e"])
+        pack.replace(self.src / "selection.json", selection)
+        with self.assertRaises(ValueError):
+            pack.apply_palette(self.src, self.dst, [dict(id="loam")]*5)
+        with self.assertRaises(KeyError):
+            pack.apply_palette(self.src, self.dst, pack.load(pack.PRESET))
+        self.assertEqual(pack.load(self.src / "selection.json"), selection)
+        self.assertFalse(self.dst.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

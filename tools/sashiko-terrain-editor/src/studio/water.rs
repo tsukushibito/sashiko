@@ -28,10 +28,10 @@ impl Saved {
             hour: e.hour,
             rain: e.rain,
             wind: e.wind,
-            wind_clock: s.snapshot.time.wind,
+            wind_clock: s.rt.snapshot.time.wind,
             paused: e.paused,
-            water: s.weather.water.checkpoint().clone(),
-            surface: s.weather.soil.iter().map(|p| [p[3], p[2]]).collect(),
+            water: s.rt.weather.water.checkpoint().clone(),
+            surface: s.rt.weather.soil.iter().map(|p| [p[3], p[2]]).collect(),
         }
     }
 
@@ -67,16 +67,16 @@ impl Editor {
         let Some(saved) = Saved::open(&self.review)? else {
             return Ok(());
         };
-        let water = s
-            .materials
-            .frame_pixels_mut(s.handles[geometry::SOIL], "water")?;
-        s.weather.water.restore(&saved.water)?;
-        s.weather.resume(water, &saved.surface);
+        let water =
+            s.rt.materials
+                .frame_pixels_mut(s.rt.handles[geometry::SOIL], "water")?;
+        s.rt.weather.water.restore(&saved.water)?;
+        s.rt.weather.resume(water, &saved.surface);
         self.hour = saved.hour;
         self.wind = saved.wind;
         self.rain = saved.rain;
         self.paused = saved.paused;
-        s.snapshot.time.wind = saved.wind_clock;
+        s.rt.snapshot.time.wind = saved.wind_clock;
         self.message = "保存した水と天候を復元しました".to_owned();
         Ok(())
     }
@@ -85,11 +85,11 @@ impl Editor {
 pub(super) fn verify(e: &Editor, s: &Stage) -> Result<bool> {
     let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
     let saved = Saved::open(&reopened)?.ok_or("missing published water")?;
-    let ground = Ground::new(reopened.cook())?;
+    let ground = crate::lab::prepare(reopened.cook())?;
     let mut rain = lab::water(reopened.cook(), &ground)?;
     rain.restore(&saved.water)?;
-    Ok(rain.checkpoint() == s.weather.water.checkpoint()
-        && saved.wind_clock == s.snapshot.time.wind
+    Ok(rain.checkpoint() == s.rt.weather.water.checkpoint()
+        && saved.wind_clock == s.rt.snapshot.time.wind
         && saved.paused == e.paused
         && saved.rain == e.rain
         && saved.wind == e.wind

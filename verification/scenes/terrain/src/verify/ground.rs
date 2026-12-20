@@ -5,7 +5,7 @@ use super::*;
 fn cross_tracks_and_renew_shared_tile_edges() -> Result<()> {
     let cook = TerrainCook::new(ravine())?;
     let start = Instant::now();
-    let ground = Ground::new(&cook)?;
+    let ground = crate::lab::prepare(&cook)?;
     eprintln!("ground setup {:?}", start.elapsed());
     for (x, z, n, step) in [(-5.65, 0., 55, 0.055), (-4.5, 0., 180, 0.056)] {
         let mut feet = ground.feet([x, z])?;
@@ -28,7 +28,7 @@ fn cross_tracks_and_renew_shared_tile_edges() -> Result<()> {
     }
     let changed = cook.apply(&[mound()])?;
     let start = Instant::now();
-    let (new, delta) = ground.rebuild(&changed.cooked)?;
+    let (new, delta) = crate::lab::rebuild(&ground, &changed.cooked)?;
     eprintln!(
         "boundary edit {:?}, collision {:?}",
         start.elapsed(),
@@ -49,7 +49,7 @@ fn cross_tracks_and_renew_shared_tile_edges() -> Result<()> {
 #[test]
 fn ravine_relief_preserves_samples_and_exposes_more_than_two_water_bodies() -> Result<()> {
     let cook = TerrainCook::new(ravine())?;
-    let ground = Ground::new(&cook)?;
+    let ground = crate::lab::prepare(&cook)?;
     let mut rain = water(&cook, &ground)?;
     let map = cook.hydrology().unwrap();
     for i in 0..map.cells().len() {
@@ -137,5 +137,54 @@ fn subcell_storage_is_conservative_and_camera_independent() -> Result<()> {
     }
     assert!(stains > 10);
     assert_eq!(water.checkpoint(), control.checkpoint());
+    Ok(())
+}
+
+#[test]
+fn published_ravine_restores_the_bed_and_water_without_a_recipe() -> Result<()> {
+    use sashiko::landscape::{TerrainAsset, TerrainRuntime};
+    use sashiko_world_review_core::terrain::TerrainReview;
+    let root = std::env::temp_dir().join(format!("sashiko-ravine-{}", std::process::id()));
+    std::fs::create_dir(&root)?;
+    let mut review = TerrainReview::open(&root, ravine)?;
+    let original = crate::lab::prepare(review.cook())?;
+    let first = review.publish()?;
+    let package = root.join("world");
+    assert!(TerrainAsset::open(&package, 1000).is_err());
+    let asset = TerrainAsset::open(&package, 1_600_000)?;
+    assert_eq!(first.revision, asset.revision);
+    let restored = TerrainRuntime::new(&asset)?;
+    for id in original.detail.base().grid().tiles() {
+        assert_eq!(original.detail.tile(id), restored.detail.tile(id));
+    }
+    assert_eq!(original.pools.encode(), restored.pools.encode());
+    assert_eq!(original.feet([-4.5, 0.])?, restored.feet([-4.5, 0.])?);
+    let mut live = water(review.cook(), &original)?;
+    let mut loaded = restored.water(asset.document.to_bytes(), STEP)?;
+    let env = timeline(true)?;
+    for n in 1..=160 {
+        advance(&mut live, &env, n)?;
+        advance(&mut loaded, &env, n)?;
+    }
+    assert_eq!(live.checkpoint(), loaded.checkpoint());
+    let before = review.data().base;
+    let op = Brush::Lower.draw(review.cook(), 3, &[[32., 0.]], 36., 0.5)?;
+    assert!(
+        review
+            .edit(&[op])
+            .unwrap_err()
+            .to_string()
+            .contains("terrain detail triangle budget")
+    );
+    assert_eq!(review.data().base, before);
+    let op = Brush::Grass.draw(review.cook(), 3, &[[-7., 0.]], 2.4, 0.5)?;
+    let changes = review.edit(&[op])?;
+    assert!(changes.collision.is_empty() && changes.drainage.is_empty());
+    let (next, _) = crate::lab::rebuild(&original, review.cook())?;
+    assert!(std::sync::Arc::ptr_eq(&original.physics, &next.physics));
+    assert!(std::sync::Arc::ptr_eq(&original.pools, &next.pools));
+    let full = TerrainCook::new(review.cook().document().clone())?;
+    assert_eq!(next.detail.base().tiles(), full.surface().tiles());
+    std::fs::remove_dir_all(&root)?;
     Ok(())
 }

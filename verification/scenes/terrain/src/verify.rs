@@ -12,7 +12,7 @@ pub fn run(route: Option<&str>) -> Result<()> {
     let start = Instant::now();
     let cook = TerrainCook::new(ravine())?;
     let generated = start.elapsed();
-    let ground = Ground::new(&cook)?;
+    let ground = crate::lab::prepare(&cook)?;
     let setup = start.elapsed();
     let mut rows = Vec::new();
     for scene in Scene::ALL {
@@ -114,7 +114,7 @@ fn check(scene: Scene, cook: &TerrainCook, ground: &Ground) -> Result<Value> {
             }
             let modified = cook.apply(&[mound()])?;
             let p = [-7., 0.];
-            let (changed, detail_changes) = ground.rebuild(&modified.cooked)?;
+            let (changed, detail_changes) = crate::lab::rebuild(ground, &modified.cooked)?;
             let dh = changed.feet(p)?.y() - ground.feet(p)?.y();
             assert!((dh - 1.25).abs() < 0.001, "height change {dh}");
             let undo = modified.cooked.update(ravine())?;
@@ -192,7 +192,7 @@ fn storm(cook: &TerrainCook, ground: &Ground) -> Result<Value> {
             let save = serde_json::to_vec(rain.checkpoint())?;
             resume.restore(&serde_json::from_slice(&save)?)?;
             let changed = cook.apply(&[mound()])?.cooked;
-            let mut edited = water(&changed, &Ground::new(&changed)?)?;
+            let mut edited = water(&changed, &crate::lab::prepare(&changed)?)?;
             edited.transfer_from(&rain)?;
             assert!((edited.stored_m3() - rain.stored_m3()).abs() < 1e-7);
         } else if tick > 84 {

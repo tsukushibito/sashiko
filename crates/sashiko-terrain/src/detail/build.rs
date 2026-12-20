@@ -236,6 +236,6 @@ pub(super) fn prepare(
     }
     Ok(TerrainDetail {
         base: base.clone(),
-        tiles,
+        tiles: tiles.into(),
     })
 }

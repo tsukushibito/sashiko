@@ -15,7 +15,7 @@ mod tests;
 pub use document::*;
 pub use edit::*;
 pub use erosion::{Erosion, ErosionReport};
-pub use evaluate::{TerrainCook, TerrainUpdate};
+pub use evaluate::{FACE_BUDGET, PreparedTerrain, TerrainCook, TerrainUpdate};
 pub use geology::{Geology, Landform, Stamp, StampKind};
 pub use river::RiverSettings;
 

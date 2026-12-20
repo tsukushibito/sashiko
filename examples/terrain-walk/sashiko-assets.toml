@@ -1,0 +1,21 @@
+version = 1
+input_root = ".sashiko/graph"
+
+[steps.surface]
+command = ["{python}", "step.py", "ground", "{out}"]
+inputs = ["ground/**", "step.py"]
+outputs = ["ground"]
+
+[steps.programs]
+command = ["{python}", "step.py", "shaders", "{out}"]
+inputs = ["shaders/**", "step.py"]
+outputs = ["shaders"]
+
+[steps.landscape]
+command = ["{python}", "step.py", "terrain", "{out}", "{deps}"]
+inputs = ["step.py", "terrain-lab.exe", "source.json"]
+dependencies = {ground = "surface:ground"}
+outputs = ["terrain"]
+
+[targets.play]
+files = {terrain = "landscape:terrain", shaders = "programs:shaders"}

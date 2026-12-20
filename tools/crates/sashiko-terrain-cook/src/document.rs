@@ -94,6 +94,8 @@ impl TerrainLayer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainDocument {
+    #[serde(default = "default_palette")]
+    pub palette: sashiko_terrain::GroundPalette,
     pub format: u32,
     pub recipe: TerrainRecipe,
     pub layers: Vec<TerrainLayer>,
@@ -181,10 +183,17 @@ impl TerrainOperation {
     }
 }
 
+pub fn default_palette() -> sashiko_terrain::GroundPalette {
+    serde_json::from_str(include_str!(
+        "../../../../crates/sashiko-terrain/src/palette.json"
+    ))
+    .expect("valid built-in preset")
+}
 impl TerrainDocument {
     pub fn new(recipe: TerrainRecipe) -> Self {
         Self {
             format: TERRAIN_FORMAT,
+            palette: default_palette(),
             recipe,
             layers: Vec::new(),
             rivers: None,
@@ -195,6 +204,7 @@ impl TerrainDocument {
         self.check_layers()
     }
     pub(crate) fn check_layers(&self) -> io::Result<()> {
+        sashiko_terrain::GroundMaterial::validate(&self.palette).map_err(invalid)?;
         if let Some(settings) = self.rivers {
             settings.validate(self.recipe.grid)?;
         }
@@ -220,6 +230,13 @@ impl TerrainDocument {
             }
             let mut strokes = BTreeSet::new();
             for stroke in &layer.strokes {
+                if let TerrainEffect::GroundCover {
+                    style: Some(id), ..
+                } = &stroke.effect
+                    && !self.palette.iter().any(|m| m.id == *id)
+                {
+                    return Err(invalid("painted ground material is missing from palette"));
+                }
                 if stroke.id == 0 || !strokes.insert(stroke.id) {
                     return Err(invalid("invalid or duplicate terrain stroke"));
                 }

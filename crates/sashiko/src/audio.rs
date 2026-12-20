@@ -111,3 +111,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(windows, feature = "audio-output"))]
+pub mod ambience;

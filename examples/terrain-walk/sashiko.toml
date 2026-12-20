@@ -1,0 +1,13 @@
+version = 1
+name = "terrain-walk"
+
+[cook]
+script = "prepare.py"
+result = "game"
+
+[run]
+features = ["native"]
+args = ["--assets", "{assets}"]
+
+[package]
+features = ["native"]

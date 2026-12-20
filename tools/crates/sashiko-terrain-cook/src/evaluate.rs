@@ -1,12 +1,22 @@
 use super::*;
 use edit::{Hit, Path, mix};
 use sashiko_terrain::HydrologyMap;
-use sashiko_terrain::TerrainChangeSet;
+use sashiko_terrain::{PoolNetwork, TerrainChangeSet, TerrainDetail};
+use std::sync::OnceLock;
+
+pub const FACE_BUDGET: usize = 1_600_000;
+#[derive(Debug, Clone)]
+pub struct PreparedTerrain {
+    pub detail: TerrainDetail,
+    pub pools: Option<Arc<PoolNetwork>>,
+}
+type Cached = Arc<OnceLock<PreparedTerrain>>;
 
 /// Keeps the expensive immutable input separate from the composited surface.
 /// Clones share all unchanged tiles, including those held by older readers.
 #[derive(Clone, Debug)]
 pub struct TerrainCook {
+    prepared: Cached,
     document: Arc<TerrainDocument>,
     source: TerrainSnapshot,
     report: ErosionReport,
@@ -34,6 +44,7 @@ impl TerrainCook {
         )?;
         let (surface, drainage) = river::route(&document, &layers, None)?;
         Ok(Self {
+            prepared: Default::default(),
             document: Arc::new(document),
             source,
             report,
@@ -41,6 +52,47 @@ impl TerrainCook {
             drainage,
             surface,
         })
+    }
+    /// Share the exact preflight result between the editor, CLI and publisher.
+    pub fn prepared(&self) -> io::Result<&PreparedTerrain> {
+        if self.prepared.get().is_none() {
+            let detail = self.detail(FACE_BUDGET)?;
+            // The same triangle validity contract as PreparedStaticMesh.
+            // Reject degenerate faces before a CLI writer can advance the case.
+            for id in self.surface.grid().tiles() {
+                let t = detail
+                    .tile(id)
+                    .ok_or_else(|| invalid("missing collision page"))?;
+                if t.triangles().is_empty()
+                    || t.triangles().iter().any(|face| {
+                        let [a, b, c] = face.map(|k| t.vertices()[k as usize]);
+                        let n = (b - a).cross(c - a).length();
+                        !(n.is_finite() && n > 0.)
+                    })
+                {
+                    return Err(invalid("invalid terrain collision face"));
+                }
+            }
+            let pools = self
+                .hydrology()
+                .map(|m| detail.drainage(m.clone()).map(Arc::new))
+                .transpose()
+                .map_err(invalid)?;
+            let _ = self.prepared.set(PreparedTerrain { detail, pools });
+        }
+        Ok(self.prepared.get().unwrap())
+    }
+    pub fn checked_changes(
+        &self,
+        old: &Self,
+        changes: TerrainChangeSet,
+    ) -> io::Result<TerrainChangeSet> {
+        let mut delta = self
+            .prepared()?
+            .detail
+            .changes_from(&old.prepared()?.detail);
+        delta.drainage = changes.drainage;
+        Ok(delta)
     }
     pub fn document(&self) -> &TerrainDocument {
         &self.document
@@ -86,7 +138,50 @@ impl TerrainCook {
             generation,
             &dirty,
         )?;
-        let (surface, drainage) = river::route(&document, &layers, Some(&self.surface))?;
+        let paint_only = same
+            && document.rivers == self.document.rivers
+            && physical_layers(&document).eq(physical_layers(&self.document));
+        let (surface, drainage) = if paint_only {
+            // A generated channel changes elevations and mineral weights, but
+            // never cover. Overlay just the changed lanes on the carved bed.
+            let mut tiles = self.surface.tiles().to_vec();
+            let mut minerals = false;
+            for (i, id) in g.tiles().enumerate().filter(|(i, _)| dirty[*i]) {
+                let a = self.layers.tiles()[i].samples();
+                let b = layers.tiles()[i].samples();
+                if a == b {
+                    continue;
+                }
+                if a.iter().zip(b).any(|(a, b)| a.material != b.material) {
+                    minerals = true;
+                    break;
+                }
+                tiles[i] = Arc::new(
+                    TerrainTile::sample(g, id, |p| {
+                        let mut q = self.surface.vertex(p);
+                        q.cover = layers.vertex(p).cover;
+                        q
+                    })
+                    .map_err(invalid)?,
+                );
+            }
+            let next = if minerals {
+                river::route(&document, &layers, Some(&self.surface))?.0
+            } else {
+                TerrainSnapshot::from_tiles(g, generation, tiles).map_err(invalid)?
+            };
+            (next, self.drainage.clone())
+        } else {
+            river::route(&document, &layers, Some(&self.surface))?
+        };
+        let prepared = Cached::default();
+        if paint_only && let Some(prev) = self.prepared.get() {
+            let detail = prev.detail.with_materials(&surface).map_err(invalid)?;
+            let _ = prepared.set(PreparedTerrain {
+                detail,
+                pools: prev.pools.clone(),
+            });
+        }
         let mut changes = TerrainChangeSet::between(&self.surface, &surface);
         river::invalidate(
             &mut changes,
@@ -102,6 +197,7 @@ impl TerrainCook {
                 .filter_map(|(id, changed)| changed.then_some(id))
                 .collect(),
             cooked: Self {
+                prepared,
                 document: Arc::new(document),
                 source,
                 report,
@@ -113,6 +209,27 @@ impl TerrainCook {
     }
 }
 
+// Include masks, protection and sub-cell paths, even if no lattice point was hit.
+fn physical_layers(
+    doc: &TerrainDocument,
+) -> impl Iterator<Item = (f32, Option<&BrushPath>, Vec<&TerrainStroke>)> {
+    doc.layers
+        .iter()
+        .filter(|l| l.enabled && l.opacity > 0.)
+        .filter_map(|l| {
+            let strokes: Vec<_> = l
+                .strokes
+                .iter()
+                .filter(|s| {
+                    !matches!(
+                        s.effect,
+                        TerrainEffect::Paint { .. } | TerrainEffect::GroundCover { .. }
+                    )
+                })
+                .collect();
+            (!strokes.is_empty()).then_some((l.opacity, l.mask.as_ref(), strokes))
+        })
+}
 fn halo(doc: &TerrainDocument) -> usize {
     doc.layers
         .iter()
@@ -124,7 +241,7 @@ fn halo(doc: &TerrainDocument) -> usize {
 
 fn affected(old: &TerrainDocument, new: &TerrainDocument) -> Vec<bool> {
     let g = new.recipe.grid;
-    let mut dirty = vec![false; g.tile_count()];
+    let mut dirty = vec![old.palette != new.palette; g.tile_count()];
     // A smooth stroke reads its immediate neighbours. Conservatively include
     // the entire chain in both the old and the new order, also on undo.
     let radius = halo(old).max(halo(new));
@@ -208,14 +325,8 @@ struct Prepared<'a> {
     strokes: Vec<(Region, Path, &'a TerrainEffect)>,
 }
 
-fn compose(
-    source: &TerrainSnapshot,
-    prior: &TerrainSnapshot,
-    doc: &TerrainDocument,
-    generation: u64,
-    dirty: &[bool],
-) -> io::Result<TerrainSnapshot> {
-    let g = source.grid();
+fn prepare_layers(doc: &TerrainDocument) -> Vec<Prepared<'_>> {
+    let g = doc.recipe.grid;
     let layers: Vec<_> = doc
         .layers
         .iter()
@@ -233,6 +344,36 @@ fn compose(
                 .collect(),
         })
         .collect();
+    layers
+}
+
+impl TerrainCook {
+    /// Inspect protection at the nearest sample using the same masks as the brush.
+    pub fn protection(&self, p: [f32; 2]) -> Option<f32> {
+        let grid = self.source().grid();
+        self.surface().query(p)?;
+        let at = grid.lattice(p).map(|v| v.round() as usize);
+        let mut raster = Raster::new(
+            self.source(),
+            Region { lo: at, hi: at },
+            &self.document().palette,
+        );
+        for layer in prepare_layers(self.document()) {
+            raster.apply(&layer);
+        }
+        Some(raster.data[0].protection)
+    }
+}
+
+fn compose(
+    source: &TerrainSnapshot,
+    prior: &TerrainSnapshot,
+    doc: &TerrainDocument,
+    generation: u64,
+    dirty: &[bool],
+) -> io::Result<TerrainSnapshot> {
+    let g = source.grid();
+    let layers = prepare_layers(doc);
     let pad = halo(doc);
     let mut tiles = prior.tiles().to_vec();
     for (i, id) in g.tiles().enumerate() {
@@ -249,7 +390,7 @@ fn compose(
             tiles[i] = source.tiles()[i].clone();
             continue;
         }
-        let mut raster = Raster::new(source, window);
+        let mut raster = Raster::new(source, window, &doc.palette);
         for l in &layers {
             raster.apply(l);
         }
@@ -268,7 +409,12 @@ struct Pixel {
     protection: f32,
 }
 
-fn modify(s: &mut TerrainSample, effect: &TerrainEffect, hit: &Hit) {
+fn modify(
+    s: &mut TerrainSample,
+    effect: &TerrainEffect,
+    hit: &Hit,
+    palette: &sashiko_terrain::GroundPalette,
+) {
     use TerrainEffect::*;
     match effect {
         Raise { metres } => s.elevation += metres,
@@ -277,7 +423,10 @@ fn modify(s: &mut TerrainSample, effect: &TerrainEffect, hit: &Hit) {
         GroundCover { style, .. } => {
             s.cover = [0; 5];
             if let Some(k) = style {
-                s.cover[*k as usize] = 255;
+                s.cover[palette
+                    .iter()
+                    .position(|m| m.id == *k)
+                    .expect("validated material id")] = 255;
             }
         }
         Paint { material } => {
@@ -350,6 +499,7 @@ fn blend_sample(a: TerrainSample, b: TerrainSample, t: f32) -> TerrainSample {
     }
 }
 struct Raster<'a> {
+    palette: &'a sashiko_terrain::GroundPalette,
     base: &'a TerrainSnapshot,
     region: Region,
     data: Vec<Pixel>,
@@ -358,7 +508,11 @@ struct Raster<'a> {
 }
 
 impl<'a> Raster<'a> {
-    fn new(base: &'a TerrainSnapshot, region: Region) -> Self {
+    fn new(
+        base: &'a TerrainSnapshot,
+        region: Region,
+        palette: &'a sashiko_terrain::GroundPalette,
+    ) -> Self {
         let data = region
             .points()
             .map(|p| Pixel {
@@ -368,6 +522,7 @@ impl<'a> Raster<'a> {
             .collect();
         Self {
             base,
+            palette,
             region,
             data,
             before: Vec::new(),
@@ -425,7 +580,7 @@ impl<'a> Raster<'a> {
                         next.elevation =
                             q.map(|v| self.heights[r.index(v)]).iter().sum::<f32>() * 0.25;
                     }
-                    _ => modify(&mut next, effect, &hit),
+                    _ => modify(&mut next, effect, &hit, self.palette),
                 }
                 cell.sample = blend_sample(cell.sample, next, weight);
                 if let TerrainEffect::River { levels, depth, .. } = effect {

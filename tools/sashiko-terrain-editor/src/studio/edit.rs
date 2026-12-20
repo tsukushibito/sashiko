@@ -17,21 +17,30 @@ fn stamp_text(target: &mut String, value: &str) {
     }
 }
 fn point(s: &Stage, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
-    let [right, up, forward] = s.lens.axes();
+    let [right, up, forward] = s.rt.lens.axes();
     let [w, h] = SIZE;
     let v = forward * camera::FOCAL + right * ((2. * x - w) / h) + up * (1. - 2. * y / h);
-    let p = s.ground.ray(s.lens.eye, v.normalize_or_zero() * 480.)?;
+    let p =
+        s.rt.ground
+            .ray(s.rt.lens.eye, v.normalize_or_zero() * 480.)?;
     Some([p.x(), p.z()])
 }
 
 impl Editor {
     fn tool_point(&mut self, pos: [f32; 2]) {
-        if self.path.len() < 256
-            && self
-                .path
-                .last()
-                .is_none_or(|p| (p[0] - pos[0]).hypot(p[1] - pos[1]) > 0.18 * self.radius.max(1.))
+        if self
+            .path
+            .last()
+            .is_none_or(|p| (p[0] - pos[0]).hypot(p[1] - pos[1]) > 0.18 * self.radius.max(1.))
         {
+            if self.path.len() >= 2 {
+                let a = self.path[self.path.len() - 2];
+                let b = *self.path.last().unwrap();
+                let mid = [(a[0] + pos[0]) * 0.5, (a[1] + pos[1]) * 0.5];
+                if (mid[0] - b[0]).hypot(mid[1] - b[1]) < 0.005 * self.radius {
+                    self.path.pop();
+                }
+            }
             self.path.push(pos);
         }
     }
@@ -58,7 +67,32 @@ impl Editor {
                 return Ok(());
             };
             self.focus = p;
-            if self.review_tab {
+            if self.layers && !self.protect && !self.geology {
+                let water = &s.rt.weather.water;
+                let map = water.map();
+                let i = map.index(p).ok_or("水系の範囲外です")?;
+                let c = &map.cells()[i];
+                let wet = water
+                    .soil_water()
+                    .nth(i)
+                    .ok_or("水分を取得できません")?
+                    .saturation;
+                let (_, depth) =
+                    s.rt.ground
+                        .contact(p, water.ponds())
+                        .ok_or("地形の範囲外です")?;
+                let protection = s.cook.protection(p).unwrap_or_default();
+                self.message = format!(
+                    "地点 {:.1}, {:.1} m    傾斜 {:.1}°    飽和 {:.0}%    集水 {:.0} m²    水深 {:.1} mm    保護 {:.0}%",
+                    p[0],
+                    p[1],
+                    c.slope.atan().to_degrees(),
+                    wet * 100.,
+                    c.catchment_m2,
+                    depth * 1000.,
+                    protection * 100.
+                );
+            } else if self.review_tab {
                 self.message = "依頼する場所を選択しました".to_owned();
             } else {
                 self.tool_point(p);
@@ -69,37 +103,79 @@ impl Editor {
             {
                 self.tool_point(p);
             }
-            let op = self.brush.draw(
-                self.review.cook(),
-                self.layer,
-                &self.path,
-                self.radius,
-                self.power,
-            );
-            self.path.clear();
-            let mut op = op?;
-            if self.brush == Brush::Grass
-                && let TerrainOperation::Draw { stroke, .. } = &mut op
-            {
-                use sashiko_world_cook::terrain::{GroundStyle, TerrainEffect};
-                stroke.effect = TerrainEffect::GroundCover {
-                    style: GroundStyle::ALL.get(self.style).copied(),
-                    strength: self.strength,
-                };
-                stroke.area.core = 1. - self.feather;
+            self.draft = std::mem::take(&mut self.path);
+            if let Err(err) = self.draw_draft(s, renderer) {
+                return Err(
+                    format!("{err}  ・  軌跡を保持しました。再読込後 Ctrl+Enter で再適用").into(),
+                );
             }
-            self.apply(s, renderer, op)?;
             self.message = format!("{}を適用  ・  元に戻す  Ctrl + Z", self.brush.name());
         }
         Ok(())
     }
 
+    fn draw_draft(&mut self, s: &mut Stage, renderer: &mut WindowRenderer) -> Result<()> {
+        if self.review_tab || self.comparison.is_some() {
+            return Err("直接編集に戻ってください".into());
+        }
+        let mut ops = Vec::new();
+        let mut start = 0;
+        loop {
+            let end = (start + 4096).min(self.draft.len());
+            let mut op = self.brush.draw(
+                self.review.cook(),
+                self.layer,
+                &self.draft[start..end],
+                self.radius,
+                self.power,
+            )?;
+            if let TerrainOperation::Draw { stroke, .. } = &mut op {
+                stroke.id = stroke
+                    .id
+                    .checked_add(ops.len() as u64)
+                    .ok_or("stroke overflow")?;
+                if self.protect {
+                    stroke.effect = sashiko_world_cook::terrain::TerrainEffect::Protect {
+                        value: self.strength,
+                    };
+                } else if self.geology {
+                    stroke.effect = sashiko_world_cook::terrain::TerrainEffect::Soil {
+                        depth: self.power,
+                        hardness: self.strength,
+                        permeability: self.feather,
+                    };
+                } else if self.brush == Brush::Grass {
+                    use sashiko_world_cook::terrain::TerrainEffect;
+                    stroke.effect = TerrainEffect::GroundCover {
+                        style: self
+                            .review
+                            .cook()
+                            .document()
+                            .palette
+                            .get(self.style)
+                            .map(|m| m.id.clone()),
+                        strength: self.strength,
+                    };
+                    stroke.area.core = 1. - self.feather;
+                }
+            }
+            ops.push(op);
+            if end == self.draft.len() {
+                break;
+            }
+            start = end - 1;
+        }
+        s.install_edit(renderer, self.review.prepare_edit(&ops)?)?;
+        self.committed();
+        self.draft.clear();
+        Ok(())
+    }
     fn motion(&mut self, s: &mut Stage, i: &mut Controls) {
         let [dx, dy] = std::mem::take(&mut i.look);
         if self.typing {
             return;
         }
-        let lens = &mut s.lens;
+        let lens = &mut s.rt.lens;
         lens.yaw += 0.003 * dx;
         lens.pitch = (lens.pitch - 0.003 * dy).clamp(-1.55, 1.55);
         let [a, d, w, b, q, e, fast] = i.moves.map(|k| u8::from(k) as f32);
@@ -112,10 +188,10 @@ impl Editor {
         if self.mode.grounded() {
             let delta =
                 (right * (d - a) + Vec3::Y.cross(right) * (w - b)).normalize_or_zero() * stride;
-            let p = s.ground.walk(s.feet, delta);
+            let p = s.rt.ground.walk(s.feet, delta);
             if p.x().abs() < 127.5 && p.z().abs() < 127.5 {
                 if !self.paused || self.step {
-                    s.weather.walk(s.feet, p);
+                    s.rt.weather.walk(s.feet, p);
                 }
                 s.feet = p;
             }
@@ -126,7 +202,7 @@ impl Editor {
             let p = lens.eye + delta * stride;
             let x = p.x().clamp(-127.5, 127.5);
             let z = p.z().clamp(-127.5, 127.5);
-            let floor = s.ground.detail.height([x, z]).unwrap() + 0.18;
+            let floor = s.rt.ground.detail.height([x, z]).unwrap() + 0.18;
             lens.eye = Vec3::new(x, p.y().min(250.).max(floor), z);
         }
     }
@@ -166,7 +242,9 @@ impl Editor {
                 }
                 return Ok(());
             }
+            Enter if ctrl && !self.draft.is_empty() => return self.draw_draft(s, renderer),
             KeyS if ctrl => Action::Publish,
+            KeyM if ctrl => Action::Layers,
             KeyZ if ctrl => Action::History(false),
             KeyY if ctrl => Action::History(true),
             Tab => Action::Hide,
@@ -216,9 +294,12 @@ impl Editor {
         renderer: &mut WindowRenderer,
         scripted: bool,
     ) -> Result<()> {
-        let scale = SIZE[0] / s.extent[0] as f32;
+        let scale = SIZE[0] / s.rt.extent[0] as f32;
         let logical = |p: [f32; 2]| p.map(|x| x * scale);
-        if self.last_poll.elapsed() >= Duration::from_millis(500) || scripted {
+        if self.path.is_empty()
+            && !self.typing
+            && (self.last_poll.elapsed() >= Duration::from_millis(500) || scripted)
+        {
             self.last_poll = Instant::now();
             let result = match self.review.poll() {
                 Ok(true) => self.inbox(),
@@ -357,32 +438,130 @@ impl Editor {
         self.dirty = true;
         self.path.clear();
         self.typing = false;
+        if self.comparison.is_some()
+            && matches!(
+                a,
+                History(_)
+                    | Reset
+                    | Step
+                    | Add
+                    | Lock
+                    | Enable
+                    | Seed
+                    | Erode
+                    | Sun(_)
+                    | Rain(_)
+                    | Wind(_)
+                    | Pause
+            )
+        {
+            return Err("変更前に戻してから操作してください".into());
+        }
         match a {
             Hide => self.hidden = !self.hidden,
             Mode(m) => {
                 if m.grounded() {
-                    s.feet = s.ground.feet([s.lens.eye.x(), s.lens.eye.z()])?;
+                    s.feet = s.rt.ground.feet([s.rt.lens.eye.x(), s.rt.lens.eye.z()])?;
                     m.follow(s);
-                    s.lens.pitch = if m == super::Mode::Close {
-                        s.lens.pitch.min(-0.76)
+                    s.rt.lens.pitch = if m == super::Mode::Close {
+                        s.rt.lens.pitch.min(-0.76)
                     } else {
-                        s.lens.pitch.max(-0.32)
+                        s.rt.lens.pitch.max(-0.32)
                     };
                     self.cut = true;
                 }
                 self.mode = m;
             }
             Camera(n) => {
-                s.lens = Lens::preset(n);
+                s.rt.lens = Lens::preset(n);
                 if matches!(n, 10 | 12..=16) {
-                    s.lens.close_to(&s.ground);
+                    s.rt.lens.close_to(&s.rt.ground);
                 }
                 if self.mode.grounded() {
                     self.mode = super::Mode::Fly;
                 }
                 self.cut = true;
             }
+            Layers => {
+                self.layers = !self.layers;
+                self.mode = super::Mode::Edit;
+                self.protect = false;
+                self.geology = false;
+                self.review_tab = false;
+                self.after = false;
+                self.sync = true;
+            }
+            Pick(id) => {
+                self.layer = id;
+                self.node = 0;
+            }
+            Node(d) => self.node = self.node.saturating_add_signed(d as isize),
+            Inspect => {
+                self.protect = false;
+                self.geology = false;
+                self.mode = super::Mode::Edit;
+            }
+            Protect | Geology => {
+                self.protect = a == Protect;
+                self.geology = a == Geology;
+                self.mode = super::Mode::Edit;
+                self.brush = Brush::Raise;
+            }
+            Library => {
+                if self.comparison.is_some() {
+                    return Err("比較を終了してください".into());
+                }
+                use sashiko_world_cook::terrain::TerrainEffect;
+                let used = self
+                    .review
+                    .cook()
+                    .document()
+                    .layers
+                    .iter()
+                    .flat_map(|l| &l.strokes)
+                    .filter_map(|stroke| match &stroke.effect {
+                        TerrainEffect::GroundCover {
+                            style: Some(id), ..
+                        } => Some(id),
+                        _ => None,
+                    })
+                    .collect::<BTreeSet<_>>();
+                let path = s.map_root.parent().ok_or("素材フォルダがありません")?;
+                let script = std::env::var_os("SASHIKO_TERRAIN_LIBRARY")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| path.join("terrain_library.py"));
+                if !script.is_file() {
+                    return Err("プロジェクトの terrain edit から素材を開いてください".into());
+                }
+                std::process::Command::new("python")
+                    .arg("-B")
+                    .arg(script)
+                    .arg(&s.map_root)
+                    .args(used)
+                    .status()?
+                    .success()
+                    .then_some(())
+                    .ok_or("素材の更新に失敗しました")?;
+                let mut doc = self.review.cook().document().clone();
+                doc.palette =
+                    serde_json::from_slice(&std::fs::read(s.map_root.join("palette.json"))?)?;
+                if &doc != self.review.cook().document() {
+                    s.install_edit(renderer, self.review.prepare_replace(doc)?)?;
+                    self.committed();
+                    self.message = "素材を反映しました".to_owned();
+                }
+            }
+            Order(_) | Duplicate | Delete | Rename | Opacity(_) | Mask | NodeMove | NodeWidth
+            | NodeHeight(_) | NodeDepth => {
+                if self.comparison.is_some() {
+                    return Err("比較を終了してください".into());
+                }
+                self.manage(s, renderer, a)?;
+            }
             Tool(b) => {
+                self.protect = false;
+                self.geology = false;
+                self.layers = false;
                 self.brush = b;
                 self.mode = super::Mode::Edit;
             }
@@ -407,7 +586,7 @@ impl Editor {
                 self.refresh = true;
             }
             Sound(j) => {
-                s.weather.sound.enabled[j] ^= true;
+                s.rt.weather.sound.enabled[j] ^= true;
                 self.refresh = true;
             }
             Pause => self.paused = !self.paused,
@@ -416,7 +595,7 @@ impl Editor {
                 self.step = true;
             }
             Reset => {
-                s.weather.reset();
+                s.rt.weather.reset();
                 self.rain = 0;
                 s.env = self.climate()?;
                 self.refresh = true;
@@ -442,10 +621,12 @@ impl Editor {
                     return Err("提案を採用するか元の地形に戻してから保存してください".into());
                 }
                 let snapshot = super::water::Saved::capture(self, s);
-                let saved = self.review.publish()?;
+                let saved = self.review.publish_with(Some(&s.map_root))?;
+                self.published = Some((self.review.data().base, None));
                 snapshot
                     .save(&self.review)
                     .map_err(|err| format!("地形は保存済みです。水の保存に失敗しました。{err}"))?;
+                self.published = Some((self.review.data().base, Some(s.rt.weather.water.time())));
                 self.message = format!(
                     "地形 {} と水の状態を保存  ・  {} ファイル更新",
                     &saved.revision.to_string()[..8],
@@ -453,6 +634,9 @@ impl Editor {
                 );
             }
             Review(on) => {
+                self.protect = false;
+                self.geology = false;
+                self.layers = false;
                 self.review_tab = on;
                 self.after = on && self.candidate.is_some();
                 self.sync = true;
@@ -464,7 +648,7 @@ impl Editor {
                     &self.text,
                     self.focus,
                     self.radius,
-                    s.lens.eye.to_array(),
+                    s.rt.lens.eye.to_array(),
                 )?;
                 self.message = format!("{key} を作成  ・  「指示をコピー」でチャットに渡せます");
                 self.last_request = Some(key);
@@ -501,7 +685,7 @@ impl Editor {
                     .height([x, z])
                     .ok_or("選択範囲が地形外です")?;
                 let h = (r.radius * 1.8).clamp(3., 150.);
-                s.lens = Lens::look([x, h + y, z + h], [x, y, z]);
+                s.rt.lens = Lens::look([x, h + y, z + h], [x, y, z]);
                 self.mode = super::Mode::Edit;
                 self.cut = true;
             }
@@ -527,6 +711,7 @@ impl Editor {
                 self.sync = true;
                 let n = candidate.keys().len();
                 self.review.accept(candidate)?;
+                self.comparison = None;
                 self.committed();
                 self.message = format!("{n} 件を採用  ・  残りの案は元の版に記録");
             }
@@ -614,5 +799,90 @@ impl Editor {
             }
         }
         Ok(())
+    }
+}
+
+impl Editor {
+    fn manage(&mut self, s: &mut Stage, renderer: &mut WindowRenderer, a: Action) -> Result<()> {
+        use sashiko_world_cook::terrain::{
+            BrushPath, TerrainEffect as Effect, TerrainOperation as Op,
+        };
+        let doc = self.review.cook().document();
+        let layer = self.layer;
+        let index = doc
+            .layers
+            .iter()
+            .position(|l| l.id == layer)
+            .ok_or("層を選択してください")?;
+        let l = &doc.layers[index];
+        let op = match a {
+            Action::Order(d) => Op::Move {
+                layer,
+                index: index
+                    .saturating_add_signed(d as isize)
+                    .min(doc.layers.len() - 1),
+            },
+            Action::Duplicate => Op::Duplicate {
+                layer,
+                copy: doc
+                    .layers
+                    .iter()
+                    .map(|l| l.id)
+                    .max()
+                    .unwrap()
+                    .checked_add(1)
+                    .ok_or("ID上限")?,
+                name: format!("{} のコピー", l.name),
+            },
+            Action::Delete => Op::Delete { layer },
+            Action::Rename => Op::Rename {
+                layer,
+                name: clipboard_win::get_clipboard_string()
+                    .map_err(|_| "新しい名前をコピーしてください")?
+                    .trim()
+                    .to_owned(),
+            },
+            Action::Opacity(d) => Op::Opacity {
+                layer,
+                value: (l.opacity + d as f32 * 0.1).clamp(0., 1.),
+            },
+            Action::Mask => Op::Mask {
+                layer,
+                mask: l
+                    .mask
+                    .is_none()
+                    .then(|| BrushPath::circle(self.focus, self.radius)),
+            },
+            _ => {
+                let (stroke, k) = l
+                    .strokes
+                    .iter()
+                    .filter(|s| matches!(s.effect, Effect::Road { .. } | Effect::River { .. }))
+                    .flat_map(|s| (0..s.area.points.len()).map(move |k| (s, k)))
+                    .nth(self.node)
+                    .ok_or("道または川の制御点を選択してください")?;
+                let mut stroke = stroke.clone();
+                match a {
+                    Action::NodeMove => stroke.area.points[k] = self.focus,
+                    Action::NodeWidth => stroke.area.radius = self.radius,
+                    Action::NodeHeight(v) => match &mut stroke.effect {
+                        Effect::Road { elevations: levels } | Effect::River { levels, .. } => {
+                            levels[k] += self.power * v as f32
+                        }
+                        _ => unreachable!(),
+                    },
+                    Action::NodeDepth => {
+                        if let Effect::River { depth, .. } = &mut stroke.effect {
+                            *depth = self.power
+                        } else {
+                            return Err("川の制御点を選択してください".into());
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                Op::Replace { layer, stroke }
+            }
+        };
+        self.apply(s, renderer, op)
     }
 }

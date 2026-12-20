@@ -4,6 +4,7 @@
 use super::{TerrainChangeSet, TerrainGrid, TerrainSnapshot, TileId, Vec3};
 use std::{collections::BTreeMap, ops::Range};
 
+mod archive;
 mod build;
 mod pools;
 mod sheet;
@@ -68,10 +69,10 @@ impl DetailTile {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TerrainDetail {
     base: TerrainSnapshot,
-    tiles: Vec<DetailTile>,
+    tiles: std::sync::Arc<[DetailTile]>,
 }
 
 impl TerrainDetail {
@@ -88,6 +89,29 @@ impl TerrainDetail {
         build::prepare(base, max_triangles, refine, relief)
     }
 
+    /// Reuse immutable collision geometry for a surface-only edit.
+    pub fn with_materials(&self, base: &TerrainSnapshot) -> Result<Self, &'static str> {
+        if base.grid() != self.base.grid()
+            || base.tiles().iter().zip(self.base.tiles()).any(|(a, b)| {
+                !std::sync::Arc::ptr_eq(a, b)
+                    && a.samples().iter().zip(b.samples()).any(|(a, b)| {
+                        let mut p = *a;
+                        p.cover = b.cover;
+                        p.material = b.material;
+                        p != *b
+                    })
+            })
+        {
+            return Err("material update changed physical samples");
+        }
+        Ok(Self {
+            base: base.clone(),
+            tiles: self.tiles.clone(),
+        })
+    }
+    pub fn shares_geometry(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.tiles, &other.tiles)
+    }
     pub fn base(&self) -> &TerrainSnapshot {
         &self.base
     }
@@ -100,7 +124,7 @@ impl TerrainDetail {
     pub fn changes_from(&self, old: &Self) -> TerrainChangeSet {
         let mut c = TerrainChangeSet::between(&old.base, &self.base);
         let grid = self.base.grid();
-        if grid != old.base.grid() {
+        if grid != old.base.grid() || self.shares_geometry(old) {
             return c;
         }
         for (i, id) in grid.tiles().enumerate() {

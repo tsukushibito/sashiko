@@ -5,19 +5,82 @@ use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, 
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+use sashiko_terrain::{HydrologyMap, PoolNetwork, TerrainDetail};
+
+#[derive(Debug, Clone)]
+pub struct TerrainAsset {
+    pub detail: TerrainDetail,
+    pub palette: sashiko_terrain::GroundPalette,
+    pub pools: Option<Arc<PoolNetwork>>,
+    pub revision: Digest,
+    pub document: Digest,
+    pub maps: std::collections::BTreeMap<String, BlobRef>,
+}
+impl TerrainAsset {
+    pub fn open(root: &Path, limit: usize) -> io::Result<Self> {
+        TerrainIndex::open(root)?.load_asset(&ObjectStore::new(root), limit)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TerrainResources {
+    pub palette: sashiko_terrain::GroundPalette,
+    pub detail: Vec<BlobRef>,
+    pub water: Option<[BlobRef; 2]>,
+    #[serde(default)]
+    pub maps: std::collections::BTreeMap<String, BlobRef>,
+}
+/// Logical texture keys shared by the publishing and loading paths.
+pub const GROUND_MAPS: [&str; 11] = [
+    "soil.rgba",
+    "soil_n.rgba",
+    "gravel.rgba",
+    "gravel_n.rgba",
+    "relief.rgba",
+    "stone.rgba",
+    "sward.rgba",
+    "sward_relief.rgba",
+    "irradiance.hdr16",
+    "specular.hdr16",
+    "brdf.hdr16",
+];
+fn validate_map(name: &str, data: &[u8]) -> io::Result<()> {
+    let bytes = match name {
+        "brdf.hdr16" => 128 * 128 * 8,
+        "specular.hdr16" => (0..5).map(|i| (256 >> i) * (128 >> i) * 8).sum(),
+        "irradiance.hdr16" => 64 * 32 * 8,
+        _ => {
+            let (w, h, m): (usize, usize, usize) = match name {
+                "sward.rgba" | "sward_relief.rgba" => (6144, 4096, 7),
+                "stone.rgba" => (1024, 1024, 11),
+                _ => (2048, 2048, 12),
+            };
+            let header = [w, h, m].map(|v| (v as u32).to_le_bytes());
+            if !data.starts_with(header.as_flattened()) {
+                return Err(invalid("invalid terrain texture header"));
+            }
+            12 + (0..m).map(|i| (w >> i) * (h >> i) * 4).sum::<usize>()
+        }
+    };
+    if data.len() != bytes {
+        return Err(invalid("invalid terrain texture size"));
+    }
+    Ok(())
+}
 const PAINTED: usize = BYTES + 5;
 const BYTES: usize = 32;
 pub const CURRENT: &str = "terrain.json";
 pub const MAX_INDEX: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainIndex {
     version: u32,
     grid: TerrainGrid,
     document: Digest,
     pages: Vec<BlobRef>,
+    resources: TerrainResources,
 }
 
 impl TerrainIndex {
@@ -30,17 +93,83 @@ impl TerrainIndex {
     pub fn pages(&self) -> &[BlobRef] {
         &self.pages
     }
+    pub fn resources(&self) -> &TerrainResources {
+        &self.resources
+    }
+    pub fn objects(&self) -> impl Iterator<Item = &BlobRef> {
+        self.pages
+            .iter()
+            .chain(&self.resources.detail)
+            .chain(self.resources.water.iter().flatten())
+            .chain(self.resources.maps.values())
+    }
+    pub fn load_asset(&self, store: &ObjectStore, limit: usize) -> io::Result<TerrainAsset> {
+        self.check()?;
+        if self
+            .grid
+            .tile_count()
+            .saturating_mul(self.grid.cells().pow(2))
+            .saturating_mul(2)
+            > limit
+        {
+            return Err(invalid("terrain exceeds face budget"));
+        }
+        let base = self.snapshot(store, 1)?;
+        let detail = TerrainDetail::decode(base, limit, |i| {
+            Ok(store.load(&self.resources.detail[i])?.to_vec())
+        })?;
+        let pools = if let Some([ref m, ref p]) = self.resources.water {
+            let map: HydrologyMap = serde_json::from_slice(&store.load(m)?)?;
+            Some(Arc::new(PoolNetwork::decode(
+                &detail,
+                Arc::new(map),
+                &store.load(p)?,
+            )?))
+        } else {
+            None
+        };
+        Ok(TerrainAsset {
+            detail,
+            pools,
+            palette: self.resources.palette.clone(),
+            document: self.document,
+            maps: self.resources.maps.clone(),
+            revision: self.revision(),
+        })
+    }
+    pub fn verify(&self, store: &ObjectStore) -> io::Result<()> {
+        self.load_asset(store, 1_600_000)?;
+        for (name, b) in &self.resources.maps {
+            validate_map(name, &store.load(b)?)?;
+        }
+        Ok(())
+    }
     pub fn revision(&self) -> Digest {
         Digest::of(&serde_json::to_vec(self).expect("serializable terrain index"))
     }
     pub fn check(&self) -> io::Result<()> {
+        sashiko_terrain::GroundMaterial::validate(&self.resources.palette).map_err(invalid)?;
         let count = (self.grid.cells() + 1).pow(2) as u64;
-        if !(1..=VERSION).contains(&self.version)
+        if !self.resources.maps.is_empty()
+            && (GROUND_MAPS
+                .iter()
+                .any(|name| !self.resources.maps.contains_key(*name))
+                || self
+                    .resources
+                    .maps
+                    .keys()
+                    .any(|k| !GROUND_MAPS.contains(&k.as_str())))
+        {
+            return Err(invalid("incomplete ground material catalog"));
+        }
+        if self.version != VERSION
+            || self.resources.detail.len() != self.grid.tile_count()
+            || self.objects().any(|o| o.size > 512 << 20)
             || self.pages.len() != self.grid.tile_count()
-            || self.pages.iter().any(|r| {
-                r.size != count * BYTES as u64
-                    && (self.version == 1 || r.size != count * PAINTED as u64)
-            })
+            || self
+                .pages
+                .iter()
+                .any(|r| r.size != count * BYTES as u64 && r.size != count * PAINTED as u64)
         {
             return Err(invalid(
                 "invalid terrain index version, count or page length",
@@ -50,16 +179,15 @@ impl TerrainIndex {
     }
 
     #[cfg(feature = "world-encode")]
-    pub fn new(grid: TerrainGrid, document: Digest, pages: Vec<BlobRef>) -> io::Result<Self> {
+    pub fn new(
+        grid: TerrainGrid,
+        document: Digest,
+        pages: Vec<BlobRef>,
+        resources: TerrainResources,
+    ) -> io::Result<Self> {
         let index = Self {
-            version: if pages
-                .iter()
-                .any(|p| p.size == ((grid.cells() + 1).pow(2) * PAINTED) as u64)
-            {
-                VERSION
-            } else {
-                1
-            },
+            version: VERSION,
+            resources,
             grid,
             document,
             pages,
@@ -96,8 +224,7 @@ impl TerrainIndex {
             .ok_or_else(|| invalid("missing terrain page"))?;
         let count = (self.grid.cells() + 1).pow(2) as u64;
         let painted = page.size == count * PAINTED as u64 && self.version == VERSION;
-        if !painted && (page.size != count * BYTES as u64 || !(1..=VERSION).contains(&self.version))
-        {
+        if !painted && (page.size != count * BYTES as u64 || self.version != VERSION) {
             return Err(invalid("invalid terrain page"));
         }
         let bytes = store.load(page)?;

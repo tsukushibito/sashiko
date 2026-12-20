@@ -1,17 +1,17 @@
 use super::*;
-use geometry::{ROCK, SHRUB, SOIL};
-use sashiko::{
+use crate::{
     environment::water::{Receiver, Response, SurfaceWater, TerrainWater},
     rain::{Footfall, Footsteps, Patch, Rain, RainContact, RainSurface, RippleField, WetMaterial},
 };
+use geometry::{ROCK, SHRUB, SOIL};
 use sashiko_renderer::passes::water::{WaterImpulses, WaterLevels};
 use textures::WATER_SIZE;
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 
-pub(super) struct Storm {
+pub struct Storm {
     pub water: TerrainWater,
     pub drops: Rain,
-    pub sound: ambience::Sound,
+    pub sound: crate::audio::ambience::Sound,
     pub rings: RippleField,
     receivers: [SurfaceWater; 2],
     pub levels: WaterLevels,
@@ -52,7 +52,7 @@ fn display(level: u8, gloss: u8) -> [u8; 4] {
 }
 
 impl Storm {
-    pub fn new(cook: &TerrainCook, ground: &Ground, audio: bool) -> Result<Self> {
+    pub fn new(water: TerrainWater, audio: bool) -> Result<Self> {
         let patch = Patch {
             center: Vec2::ZERO,
             size: Vec2::new(16., 16.),
@@ -67,9 +67,9 @@ impl Storm {
             426781,
         )?;
         Ok(Self {
-            water: lab::water(cook, ground)?,
+            water,
             drops,
-            sound: ambience::Sound::new(audio)?,
+            sound: crate::audio::ambience::Sound::new(audio)?,
             rings: RippleField::new(patch, [WAVE_SIZE; 2], WaterImpulses::CAPACITY)?,
             receivers: [receiver(Response::ROCK)?, receiver(Response::LEAF)?],
             levels: WaterLevels::default(),
@@ -127,7 +127,8 @@ impl Storm {
             r.advance(sampled, s.sun.direction.y(), elapsed);
             WetMaterial::set(materials, handles[i], r.wetness())?;
         }
-        let impacts = sashiko::profiling::zone("terrain_drops");
+        #[cfg(feature = "frame-profiling")]
+        let impacts = crate::profiling::zone("terrain_drops");
         WetMaterial::set(
             materials,
             handles[geometry::BARK],
@@ -231,8 +232,10 @@ impl Storm {
         } else {
             self.next_step = None;
         }
+        #[cfg(feature = "frame-profiling")]
         drop(impacts);
-        let _zone = sashiko::profiling::zone("terrain_water_maps");
+        #[cfg(feature = "frame-profiling")]
+        let _zone = crate::profiling::zone("terrain_water_maps");
         let water = materials.frame_pixels_mut(handles[SOIL], "water")?;
         let n = WATER_SIZE as usize;
         if self.water.map().dimensions() != [n, n] {

@@ -74,8 +74,9 @@ impl PreparedEdit<'_> {
 
     /// Recheck the on-disk revision under the case lock at publication.
     pub fn commit(self) -> Result<TerrainChangeSet> {
+        let changes = self.cook.checked_changes(&self.review.cook, self.changes)?;
         self.review.commit(self.next, Some(self.cook))?;
-        Ok(self.changes)
+        Ok(changes)
     }
 }
 
@@ -205,7 +206,9 @@ impl TerrainReview {
         let data = read_case(&self.folder)?;
         let changed = data.revision != self.data.revision || data.base != self.data.base;
         if data.base != self.data.base {
-            self.cook = self.cook.update(source(&self.folder, data.base)?)?.cooked;
+            let next = self.cook.update(source(&self.folder, data.base)?)?.cooked;
+            next.prepared()?;
+            self.cook = next;
         }
         self.available = data.available();
         self.data = data;
@@ -430,13 +433,14 @@ impl TerrainReview {
             keys,
             update.cooked.document(),
         ))?);
+        let changes = update.cooked.checked_changes(&self.cook, update.changes)?;
         Ok(Candidate {
             cook: update.cooked,
             origin,
             revision: self.data.revision,
             base: self.data.base,
             keys: keys.to_vec(),
-            changes: update.changes,
+            changes,
             token,
         })
     }
@@ -475,7 +479,16 @@ impl TerrainReview {
         self.commit(next, None)
     }
     pub fn publish(&mut self) -> Result<terrain_store::Publication> {
-        let build = TerrainBuild::new(&self.cook, self.published.as_ref())?;
+        self.publish_with(None)
+    }
+    pub fn publish_with(
+        &mut self,
+        maps: Option<&std::path::Path>,
+    ) -> Result<terrain_store::Publication> {
+        let mut build = TerrainBuild::new(&self.cook, self.published.as_ref())?;
+        if let Some(root) = maps {
+            build.attach(root)?;
+        }
         let _guard = storage::lock(&self.folder.join("review.lock"))?;
         if read_case(&self.folder)?.base != self.data.base {
             return Err(invalid("cannot publish a stale terrain"));

@@ -1,0 +1,20 @@
+[package]
+name = "terrain-walk"
+version = "0.1.0"
+description = "Walking a published terrain with no editor or procedural generator"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+native = ["sashiko/terrain-rendering","sashiko/d3d12","sashiko/vulkan","dep:sashiko-renderer"]
+development-validation = ["sashiko/development-validation"]
+
+[dependencies]
+sashiko = {path="../../crates/sashiko",version="0.1.0",default-features=false,features=["terrain","asset","physics"]}
+[target.'cfg(windows)'.dependencies]
+sashiko-renderer = {path="../../crates/sashiko-renderer",version="0.1.0",default-features=false,optional=true}
+
+[lints]
+workspace = true

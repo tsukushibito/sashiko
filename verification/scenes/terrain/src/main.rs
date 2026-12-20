@@ -17,6 +17,8 @@ struct Args {
     #[arg(long)]
     workspace: Option<PathBuf>,
     #[arg(long)]
+    source: Option<PathBuf>,
+    #[arg(long)]
     headless: bool,
     #[arg(long)]
     scene: Option<String>,
@@ -35,11 +37,22 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let source = args
+        .source
+        .as_ref()
+        .map(|path| -> Result<_> {
+            Ok(serde_json::from_slice::<
+                sashiko_world_cook::terrain::TerrainDocument,
+            >(&std::fs::read(path)?)?)
+        })
+        .transpose()?;
     if let Some(Command::Review(cmd)) = args.command {
         let folder = args.workspace.ok_or("review requires --workspace DIR")?;
         println!(
             "{}",
-            serde_json::to_string_pretty(&cmd.run(&folder, lab::ravine)?)?
+            serde_json::to_string_pretty(
+                &cmd.run(&folder, || source.unwrap_or_else(lab::ravine))?
+            )?
         );
         return Ok(());
     }
@@ -47,7 +60,7 @@ fn main() -> Result<()> {
         return verify::run(args.scene.as_deref());
     }
     #[cfg(all(windows, feature = "native"))]
-    return desktop::run(args);
+    return desktop::run(args, source);
     #[cfg(not(all(windows, feature = "native")))]
     Err("use --headless, review, or the native Windows build".into())
 }

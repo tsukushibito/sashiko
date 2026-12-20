@@ -59,10 +59,10 @@ impl Model {
     }
 }
 
-pub(in crate::desktop) struct Models {
+pub struct Models {
     rocks: [Model; 3],
     plants: [Model; 2],
-    cedar: sashiko::vegetation::model::CookedTree,
+    cedar: crate::vegetation::model::CookedTree,
 }
 
 struct Random(u32);
@@ -93,9 +93,8 @@ fn proxy(g: &mut Rays, p: Vec3, x: f32, y: f32, z: f32, rgb: [f32; 3]) {
 impl Models {
     pub fn read(root: &Path) -> Result<Self> {
         let load = |key| Model::read(root, key);
-        let cedar = sashiko::vegetation::model::CookedTree::decode(&std::fs::read(
-            root.join("cedar.tree"),
-        )?)?;
+        let cedar =
+            crate::vegetation::model::CookedTree::decode(&std::fs::read(root.join("cedar.tree"))?)?;
         if cedar.parts.len() != 2 {
             return Err("expected cedar bark and foliage".into());
         }
@@ -118,7 +117,7 @@ struct Instance {
     yaw: f32,
 }
 #[derive(Default)]
-pub(in crate::desktop) struct Cover {
+pub struct Cover {
     rocks: [Vec<Instance>; 2],
     plants: [Vec<Instance>; 2],
     trees: Vec<Instance>,
@@ -271,7 +270,7 @@ impl Cover {
         cover
     }
 
-    pub(in crate::desktop) fn rays(&self, surface: &Ground) -> Rays {
+    pub fn rays(&self, surface: &Ground) -> Rays {
         let mut g = Rays::default();
         g.terrain(surface);
         let first = g.len();

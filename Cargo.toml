@@ -25,6 +25,7 @@ members = [
     "crates/sashiko-vfx",
 
     "examples/echoes-of-the-valley",
+    "examples/terrain-walk",
 
     "tools/crates/sashiko-authoring",
     "tools/crates/sashiko-inspector-core",

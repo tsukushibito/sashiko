@@ -29,7 +29,7 @@ fn delta_full_and_rollback_publish_only_verified_terrain() -> Result<()> {
     let cook = TerrainCook::new(doc)?;
     let build = TerrainBuild::new(&cook, None)?;
     let first = publish(&a, &build, None)?;
-    assert_eq!(first.written, 1); // sixteen identical patches
+    assert_eq!(first.written, 17); // one shared base plus sixteen world-space meshes
     export(&a, &initial, None, first.revision)?;
     import(&b, &initial)?;
     let old = TerrainIndex::open(&b)?.snapshot(&ObjectStore::new(&b), 1)?;
@@ -50,8 +50,11 @@ fn delta_full_and_rollback_publish_only_verified_terrain() -> Result<()> {
     let second = publish(&a, &next, Some(first.revision))?;
     assert!(publish(&a, &build, Some(first.revision)).is_err());
     let diff = export(&a, &delta, Some(first.revision), second.revision)?;
-    assert_eq!(diff.written, 1);
-    assert_eq!(diff.bytes, 33 * 33 * 32);
+    assert_eq!(diff.written, 2);
+    assert_eq!(
+        diff.bytes,
+        33 * 33 * 32 + next.index().resources().detail[10].size
+    );
     let file = delta
         .join("objects")
         .join(next.index().pages()[10].hash.to_string());

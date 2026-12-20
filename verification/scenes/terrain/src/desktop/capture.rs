@@ -128,7 +128,7 @@ pub(super) fn shots(
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
     let frames = if stage.steady {
-        10 * stage.display_hz
+        10 * stage.rt.display_hz
     } else if options.still {
         1
     } else if scene.storm() {
@@ -144,14 +144,14 @@ pub(super) fn shots(
             file,
             "{}",
             json!({
-                "display_hz":stage.display_hz,"steady":stage.steady,
-                "water_view":format!("{:?}",stage.water_view),
+                "display_hz":stage.rt.display_hz,"steady":stage.steady,
+                "water_view":format!("{:?}",stage.rt.water_view),
                 "ground_style":options.ground_style, "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
-                "prop_groups":stage.gi_groups.len(), "warmup":48,
+                "prop_groups":stage.rt.gi_groups.len(), "warmup":48,
                 "auto_exposure":options.auto_exposure,
-                "compensation_ev":stage.post.camera(stage.lens.eye.to_array()).settings().compensation_ev,
-                "ssr":stage.post.camera(stage.lens.eye.to_array()).settings().ssr > 0.,
+                "compensation_ev":stage.rt.post.camera(stage.rt.lens.eye.to_array()).settings().compensation_ev,
+                "ssr":stage.rt.post.camera(stage.rt.lens.eye.to_array()).settings().ssr > 0.,
                 "shadows":format!("{:?}", options.shadows.unwrap_or(Shadows::Vsm)),
             })
         )?;
@@ -162,11 +162,11 @@ pub(super) fn shots(
     let mut audio = std::io::BufWriter::new(std::fs::File::create(output.join("audio.f32"))?);
     let mut tick = 0;
     for n in 1..=frames {
-        let next = (n * 60u32).div_ceil(stage.display_hz);
+        let next = (n * 60u32).div_ceil(stage.rt.display_hz);
         while tick < next {
             tick += 1;
             stage.update(&mut renderer, tick, false)?;
-            for frame in stage.weather.sound.block.iter() {
+            for frame in stage.rt.weather.sound.block.iter() {
                 for channel in frame {
                     audio.write_all(&channel.to_le_bytes())?;
                 }
@@ -176,11 +176,11 @@ pub(super) fn shots(
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
                 present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
-                stage.tick += 1;
+                stage.rt.tick += 1;
             }
         }
         let save = options.all_frames
-            || (stage.steady && (n == frames || n == stage.display_hz * 5))
+            || (stage.steady && (n == frames || n == stage.rt.display_hz * 5))
             || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
         present(
             &mut host,
@@ -196,13 +196,13 @@ pub(super) fn shots(
             return Err("display capture did not retire".into());
         }
         if let Some(file) = &mut log {
-            let stats = stage.weather.drops.stats();
+            let stats = stage.rt.weather.drops.stats();
             let ev = if options.auto_exposure {
                 renderer
                     .adapted_ev()
                     .ok_or("missing exposure measurement")?
             } else {
-                survey_ev(&stage.sky)
+                survey_ev(&stage.rt.sky)
             };
             writeln!(
                 file,
@@ -212,22 +212,22 @@ pub(super) fn shots(
                     "splashes":stats.splashing,"secondary":stats.secondary,
                     "volume_samples":stats.volume_samples,
                     "hits":stats.hits,"rejected":stats.rejected,
-                    "wind":stage.snapshot.background.wind.to_array(),
-                    "eye":stage.lens.eye.to_array(), "yaw":stage.lens.yaw,
-                    "pitch":stage.lens.pitch, "ev":ev,
-                    "clock":stage.snapshot.time.weather,"sun":stage.snapshot.time.solar,
-                    "sky_lux":stage.sky.sky_lux,"direct_lux":stage.sky.direct_lux,
-                    "light_dir":stage.sky.light_direction.to_array(),
-                    "moon":stage.sky.moons[0].direction.to_array(),
-                    "lit":stage.sky.moons[0].illuminated,
-                    "rain":stage.snapshot.background.rain_mm_h,
-                    "pool":stage.weather.water.pool_m3(),
-                    "trail_depth":stage.ground.contact([-4.8125,3.5625],stage.weather.water.ponds()).unwrap().1,
-                    "residual":stage.weather.water.stored_m3()-stage.weather.water.balance().retained_m3(),
-                    "turbidity":stage.weather.water.turbidity(),
-                    "foot_impacts":stage.weather.foot_impacts,"foot_sprays":stage.weather.foot_sprays,
-                    "rain_impacts":stage.weather.rain_impacts,"feet":stage.feet.to_array(),
-                    "rings":stage.weather.rings.active_rings(),
+                    "wind":stage.rt.snapshot.background.wind.to_array(),
+                    "eye":stage.rt.lens.eye.to_array(), "yaw":stage.rt.lens.yaw,
+                    "pitch":stage.rt.lens.pitch, "ev":ev,
+                    "clock":stage.rt.snapshot.time.weather,"sun":stage.rt.snapshot.time.solar,
+                    "sky_lux":stage.rt.sky.sky_lux,"direct_lux":stage.rt.sky.direct_lux,
+                    "light_dir":stage.rt.sky.light_direction.to_array(),
+                    "moon":stage.rt.sky.moons[0].direction.to_array(),
+                    "lit":stage.rt.sky.moons[0].illuminated,
+                    "rain":stage.rt.snapshot.background.rain_mm_h,
+                    "pool":stage.rt.weather.water.pool_m3(),
+                    "trail_depth":stage.rt.ground.contact([-4.8125,3.5625],stage.rt.weather.water.ponds()).unwrap().1,
+                    "residual":stage.rt.weather.water.stored_m3()-stage.rt.weather.water.balance().retained_m3(),
+                    "turbidity":stage.rt.weather.water.turbidity(),
+                    "foot_impacts":stage.rt.weather.foot_impacts,"foot_sprays":stage.rt.weather.foot_sprays,
+                    "rain_impacts":stage.rt.weather.rain_impacts,"feet":stage.feet.to_array(),
+                    "rings":stage.rt.weather.rings.active_rings(),
                 })
             )?;
         }

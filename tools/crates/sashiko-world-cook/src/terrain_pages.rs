@@ -1,6 +1,6 @@
 //! Prepare immutable page references. Publishing and locking live outside the
 //! cook, so callers can preview without mutating an installed package.
-use crate::terrain::{TerrainCook, TerrainDocument};
+use crate::terrain::TerrainCook;
 use sashiko_asset::{
     BlobRef, Digest,
     terrain::{TerrainIndex, encode},
@@ -12,18 +12,14 @@ pub struct TerrainBuild {
     surface: TerrainSnapshot,
     index: TerrainIndex,
     encoded: usize,
+    images: Vec<std::path::PathBuf>,
+    extra: Vec<Vec<u8>>,
 }
 
 impl TerrainBuild {
     pub fn new(cook: &TerrainCook, prior: Option<&Self>) -> io::Result<Self> {
-        Self::prepare(cook.document(), cook.surface(), prior)
-    }
-    /// Also accepts the post-drainage surface at the same grid resolution.
-    pub fn prepare(
-        doc: &TerrainDocument,
-        surface: &TerrainSnapshot,
-        prior: Option<&Self>,
-    ) -> io::Result<Self> {
+        let doc = cook.document();
+        let surface = cook.surface();
         doc.validate()?;
         if surface.grid() != doc.recipe.grid {
             return Err(crate::invalid("terrain recipe grid mismatch"));
@@ -45,12 +41,70 @@ impl TerrainBuild {
                 BlobRef::of(&encode(t))
             })
             .collect();
-        let index = TerrainIndex::new(surface.grid(), document, pages)?;
+        let prepared = cook.prepared()?;
+        let mut extra = Vec::new();
+        let mut record = |bytes: Vec<u8>| {
+            let reference = BlobRef::of(&bytes);
+            extra.push(bytes);
+            reference
+        };
+        let detail = surface
+            .grid()
+            .tiles()
+            .map(|id| record(prepared.detail.tile(id).unwrap().encode()))
+            .collect();
+        let water = if let Some(w) = &prepared.pools {
+            Some([
+                record(serde_json::to_vec(w.map().as_ref())?),
+                record(w.encode()),
+            ])
+        } else {
+            None
+        };
+        let resources = sashiko_asset::terrain::TerrainResources {
+            palette: doc.palette.clone(),
+            detail,
+            water,
+            maps: Default::default(),
+        };
+        let index = TerrainIndex::new(surface.grid(), document, pages, resources)?;
         Ok(Self {
             surface: surface.clone(),
             index,
             encoded,
+            extra,
+            images: vec![],
         })
+    }
+    pub fn attach(&mut self, root: &std::path::Path) -> io::Result<()> {
+        use sashiko_asset::terrain::GROUND_MAPS;
+        let mut res = self.index.resources().clone();
+        let mut images = std::collections::BTreeMap::new();
+        for key in GROUND_MAPS.into_iter().chain(["palette.json"]) {
+            let path = root.join(key);
+            if key == "palette.json" {
+                if !path.try_exists()? {
+                    continue;
+                }
+                if serde_json::from_slice::<sashiko_terrain::GroundPalette>(&std::fs::read(&path)?)?
+                    != res.palette
+                {
+                    return Err(crate::invalid("source and cooked palettes differ"));
+                }
+                continue;
+            }
+            let bytes = std::fs::read(&path)?;
+            res.maps.insert(key.to_owned(), BlobRef::of(&bytes));
+            images.insert(key, path);
+        }
+        self.index = TerrainIndex::new(
+            self.index.grid(),
+            self.index.document(),
+            self.index.pages().to_vec(),
+            res,
+        )?;
+        self.images = images.into_values().collect();
+        Ok(())
     }
     pub fn index(&self) -> &TerrainIndex {
         &self.index
@@ -59,6 +113,15 @@ impl TerrainBuild {
         self.encoded
     }
     pub fn page(&self, i: usize) -> Option<Vec<u8>> {
-        self.surface.tiles().get(i).map(|t| encode(t))
+        if i < self.surface.tiles().len() {
+            Some(encode(&self.surface.tiles()[i]))
+        } else {
+            let k = i - self.surface.tiles().len();
+            if k < self.extra.len() {
+                self.extra.get(k).cloned()
+            } else {
+                std::fs::read(self.images.get(k - self.extra.len())?).ok()
+            }
+        }
     }
 }

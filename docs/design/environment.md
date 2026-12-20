@@ -143,7 +143,7 @@ R が 0 のときは新たな雨を発生させない。局地的な対流性の
 - 月の `orbit` を省略すると太陽から月齢に応じて方向をずらす。`phase_mode` は太陽との位置関係を使う `auto`、`orbit_days` で進む `cycle`、固定の `fixed`。`phase_offset` は新月 0、上弦 0.25、満月 0.5、下弦 0.75。月面の法線と光線から明暗境界を描き、暗い側でも背後の星を隠す。配列の後ろほど手前に描く。
 - [満月の照度の観測](https://gfzpublic.gfz.de/pubman/item/item_2022891_4/component/file_2029888/2022891.pdf)を参考に主月の既定値を 0.08 lx とした。照射面積率の二乗、反射率、高度と雲で減衰する。影を作る主光は1本。太陽高度 0〜−6° で `primary` の月を立ち上げる。他の月の寄与は天空光に加える。晴天の天頂に主月がある場合、満月の天空光は 0.0104 lx、直射を含む水平面は 0.0904 lx。月なしの各 13 倍、113 倍になる。露出はこの照度を変えず、表示の倍率だけを変える。
 
-[Terrain Lab の空](../../verification/scenes/terrain/src/desktop/textures.rs)は、
+[Terrain Lab の空](../../crates/sashiko/src/landscape/render/textures.rs)は、
 峡谷から見えるように満月の軌道を演出している。周期は 1 日、位相は満月で固定し、
 21:30 に方位角 5°、高度 20° を通る。日の出前に沈む。
 月の見かけの直径は 0.52°（[NASA の概算は約 0.5°](https://science.nasa.gov/asset/hubble/xdf-moon-comparison/)）。

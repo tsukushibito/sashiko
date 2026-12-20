@@ -1,0 +1,597 @@
+//! Prepared rendering, virtual shadows, water and wet ray-query lighting.
+use super::TerrainRuntime as Ground;
+use crate::environment::water::TerrainWater;
+use sashiko_renderer::pbr::{Projection, ViewInput};
+use std::{path::Path, time::Duration};
+pub mod geometry;
+pub mod textures;
+pub mod weather;
+use crate::{
+    environment::{Snapshot, sky::SkyFrame},
+    math::{Vec2, Vec3},
+    terrain::{TerrainChangeSet, TerrainDetail},
+};
+use geometry::{Geometry, Models};
+use sashiko_renderer::{
+    CapturePlane, Frame, PipelineResult as Result, WindowRenderer, WindowRendererConfig,
+    core::runtime::RuntimeConfig,
+    material::{Materials, graph as ir},
+    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes},
+    passes::{
+        froxel::{FroxelPrograms, FroxelSettings},
+        output::{DisplayPrograms, OutputFragment, OutputPrograms, SdrOutput, ToneCurve},
+        post::{PostProcessProfile, PostProcessPrograms, PostProcessSettings},
+        temporal,
+        virtual_shadow::{MeshletOptions, VirtualShadowPrograms},
+        water::{WaterOptics, WaterPrograms, WaterSurface, WaterView},
+    },
+    pbr::{Bounds, DdgiView, ShadowSettings, Sun, Transform},
+    pipeline::{SceneAssets, SceneInput, StandardConfig},
+    scene::{MotionId, RenderObject},
+    view::{CameraView, ViewId},
+};
+use sashiko_renderer::{
+    ddgi::{DdgiSky, DdgiTracking, DdgiVolume, WetLayout, WindowProbes},
+    material::MaterialHandle,
+};
+use textures::Maps;
+const WAIT: Duration = Duration::from_secs(if cfg!(feature = "development-validation") {
+    300
+} else {
+    60
+});
+
+#[derive(Clone, Copy)]
+pub struct Lens {
+    pub eye: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+pub const FOCAL: f32 = 1.84;
+
+impl Lens {
+    pub fn look(at: [f32; 3], target: [f32; 3]) -> Self {
+        let eye = Vec3::from(at);
+        let d = (Vec3::from(target) - eye).normalize_or_zero();
+        Self {
+            eye,
+            yaw: d.x().atan2(-d.z()),
+            pitch: d.y().asin(),
+        }
+    }
+    pub fn axes(self) -> [Vec3; 3] {
+        let (s, c) = self.yaw.sin_cos();
+        let (v, h) = self.pitch.sin_cos();
+        let forward = Vec3::new(h * s, v, -h * c);
+        let right = Vec3::new(c, 0., s);
+        [right, right.cross(forward), forward]
+    }
+    pub fn view(self, [w, h]: [u32; 2]) -> Result<ViewInput> {
+        let [r, u, f] = self.axes();
+        let near = 0.075;
+        let far = 550.;
+        let a = far / (far - near);
+        let b = -near * a;
+        let x = r * (FOCAL * h as f32 / w as f32);
+        let y = -u * FOCAL;
+        let col = |axis: Vec3| [x.dot(axis), y.dot(axis), a * f.dot(axis), f.dot(axis)];
+        let mut t = col(-self.eye);
+        t[2] += b;
+        Ok(ViewInput::new(
+            [col(Vec3::X), col(Vec3::Y), col(Vec3::Z), t],
+            self.eye.to_array(),
+            f.to_array().map(f64::from),
+            [near, far],
+            Projection::Perspective,
+        )?)
+    }
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Light {
+    Ibl,
+    Dynamic,
+    Fixed,
+}
+const MAX_EXPOSURE_EV: f32 = 4.;
+const NIGHT_GRAIN: f32 = 0.025;
+
+pub struct TerrainSettings {
+    pub extent: [u32; 2],
+    pub light: Light,
+    pub virtual_shadows: bool,
+    pub screen_reflections: bool,
+    pub moonlit: bool,
+    pub automatic_exposure: bool,
+    pub audio: bool,
+    pub indirect: bool,
+    pub terrain_only: bool,
+    pub capture: Option<CapturePlane>,
+    pub overlay: Option<sashiko_renderer::canvas::FrameCanvas>,
+}
+impl Default for TerrainSettings {
+    fn default() -> Self {
+        Self {
+            extent: [1280, 720],
+            light: Light::Ibl,
+            virtual_shadows: true,
+            screen_reflections: true,
+            moonlit: true,
+            automatic_exposure: true,
+            audio: false,
+            indirect: false,
+            terrain_only: false,
+            capture: None,
+            overlay: None,
+        }
+    }
+}
+pub struct TerrainRenderer {
+    pub models: Option<Models>,
+    pub indices: [usize; geometry::OBJECTS],
+    pub cover: geometry::Cover,
+    pub lens: Lens,
+    pub extent: [u32; 2],
+    pub display_hz: u32,
+    pub ground: Ground,
+    pub meshes: Meshes,
+    pub materials: Materials,
+    pub handles: [MaterialHandle; 5],
+    pub objects: Vec<RenderObject>,
+    pub maps: Maps,
+    pub bounds: Bounds,
+    pub sun: Sun,
+    pub light: Light,
+    pub probes: Option<WindowProbes>,
+    pub gi_groups: Vec<usize>,
+    pub indirect: bool,
+    pub terrain_only: bool,
+    pub weather: weather::Storm,
+    pub snapshot: Snapshot,
+    pub sky: SkyFrame,
+    pub post: PostProcessProfile,
+    pub tick: u64,
+    pub water_mesh: Option<MeshHandle>,
+    pub water_view: WaterView,
+    pub screen_reflections: bool,
+}
+pub struct TerrainScene<'a> {
+    pub package: Option<(&'a crate::asset::ObjectStore, &'a super::TerrainAsset)>,
+    pub ground: Ground,
+    pub water: TerrainWater,
+    pub lens: Lens,
+    pub snapshot: Snapshot,
+    pub models: Option<Models>,
+}
+impl TerrainRenderer {
+    pub fn open(
+        window: std::sync::Arc<winit::window::Window>,
+        assets: &Path,
+        backend: RuntimeConfig,
+        settings: TerrainSettings,
+        scene: TerrainScene<'_>,
+    ) -> Result<(WindowRenderer, Self)> {
+        let TerrainScene {
+            package,
+            ground,
+            water,
+            lens,
+            snapshot,
+            models,
+        } = scene;
+        let TerrainSettings {
+            extent,
+            light,
+            virtual_shadows,
+            screen_reflections,
+            moonlit,
+            automatic_exposure,
+            audio,
+            indirect,
+            terrain_only,
+            capture,
+            overlay,
+        } = settings;
+        let interactive = overlay.is_some();
+        let quality = matches!(capture, Some(CapturePlane::Quality));
+        let [origin, end] = ground.detail.base().grid().bounds();
+        if ground.detail.base().grid().dimensions() != [513; 2] {
+            return Err("rendering profile needs 512×512 cells".into());
+        }
+        let geo = Geometry::build(&ground, models.as_ref(), None, light != Light::Ibl)?;
+        let mut meshes = Meshes::new(MeshCapacity {
+            // One live generation and one incoming change at an idle boundary.
+            meshes: (geometry::OBJECTS + 1) * 2,
+            retired_mesh_versions: (geometry::OBJECTS + 1) * 2,
+        })?;
+        let bounds = Bounds::new(
+            [origin[0] - 1., -32., origin[1] - 1.],
+            [end[0] + 1., 112., end[1] + 1.],
+        )?;
+        let water_mesh = geometry::water(&ground, bounds)?
+            .map(|data| meshes.create(data))
+            .transpose()?;
+        let mut materials = Materials::default();
+        let graphs = ir::MaterialGraph::named_from_json(include_bytes!("render/materials.json"))?;
+        let mut handles = Vec::new();
+        for name in geometry::NAMES {
+            handles.push(
+                materials.reserve_pbr(graphs.get(name).ok_or("missing lab material")?.clone())?,
+            );
+        }
+        let handles: [MaterialHandle; 5] =
+            handles.try_into().map_err(|_| "wrong material count")?;
+        let mut objects = Vec::new();
+        // Stable motion and QA IDs, even when prop pages are absent.
+        let mut indices = [usize::MAX; geometry::OBJECTS];
+        for p in geo.pages {
+            indices[p.slot] = objects.len();
+            let mut object = RenderObject::new(meshes.create(p.mesh)?, handles[p.kind])
+                .with_motion(MotionId {
+                    instance: p.slot as u64,
+                    generation: 0,
+                });
+            object.casts_shadow = true;
+            if quality {
+                object.transform = Transform::IDENTITY.with_capture_token(p.slot as u32 + 1)?;
+            }
+            objects.push(object);
+        }
+        if <[u32; 2]>::from(window.inner_size()) != extent {
+            return Err("terrain window extent changed".into());
+        }
+        window.set_resizable(false);
+        let settings = PostProcessSettings {
+            quality: sashiko_renderer::passes::post::PostProcessQuality::High,
+            auto_exposure: automatic_exposure,
+            compensation_ev: -0.33,
+            sharpen: 0.12,
+            adaptation: [-15.75, MAX_EXPOSURE_EV, 3., 1.5],
+            gtao: 0.5,
+            ssr: if quality || !screen_reflections || indirect {
+                0.
+            } else {
+                1.
+            },
+            ..Default::default()
+        };
+        let post = PostProcessProfile::new(settings, vec![])?;
+        let effects = PostProcessProfile::new(
+            PostProcessSettings {
+                grain: NIGHT_GRAIN,
+                ..settings
+            },
+            vec![],
+        )?;
+        let fmt = backend.shader_format();
+        let shaders = assets.join("shaders");
+        let root = shaders.join(fmt.asset_directory());
+        let read = |name: &str| -> Result<Vec<u8>> {
+            let path = root.join(format!("{name}.{}", fmt.extension()));
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()).into())
+        };
+        let temporal = {
+            temporal::TemporalPrograms::import(
+                fmt,
+                &read(temporal::MOTION_MODULE)?,
+                &read(temporal::CLOUD_MODULE)?,
+                &read(temporal::MODULE)?,
+            )?
+            .with_object_motion(
+                fmt,
+                &read("object_motion.vert")?,
+                &read("object_motion.frag")?,
+                objects.len(),
+                &[],
+            )?
+        };
+        let output = SdrOutput::display(false);
+        let programs = OutputPrograms::import(
+            fmt,
+            output,
+            &read(OutputFragment::ToneNeutral.module())?,
+            &read(OutputFragment::Sdr(output).module())?,
+        )?;
+        // SAFETY: The reviewed inventory pins the ground and prop material graphs
+        // and the exact AO, quality and reflection stage binaries for both APIs.
+        let pbr = unsafe {
+            sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
+                fmt,
+                &shaders,
+                include_str!("render/materials.sha256"),
+            )?
+        };
+        let mut config = StandardConfig::new(extent);
+        config.fxaa = false;
+        config.shadows = virtual_shadows.then_some(ShadowSettings {
+            distance: 70.,
+            ..Default::default()
+        });
+        if virtual_shadows {
+            let groups = MeshletOptions {
+                // Cover is merged by material. Keep trees and rocks partitioned
+                // when the camera reveals a new set of shadow pages.
+                max_groups: if models.is_some() { 2048 } else { 1024 },
+                cull: true,
+                sort: false,
+            };
+            config.virtual_shadows = Some(VirtualShadowPrograms::import(
+                fmt,
+                false,
+                Some(groups),
+                read,
+            )?);
+        }
+        let mut wc = WindowRendererConfig::new(2usize.try_into()?);
+        wc.capture = capture;
+        if matches!(backend, RuntimeConfig::Vulkan(_)) {
+            wc.presentation.max_frames = 1;
+        }
+        let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
+            .with_pbr_shaders(pbr)
+            .with_output_programs(programs)
+            .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
+            .with_water_programs(WaterPrograms::import(fmt, read, quality)?)
+            .with_temporal_programs(temporal)
+            .with_froxel_programs(FroxelPrograms::import(
+                FroxelSettings::default().with_capacity(1, 0)?,
+                fmt,
+                read,
+            )?)
+            .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
+        if let Some(mesh) = water_mesh {
+            scene_assets.preload_mesh(mesh);
+        }
+        {
+            let fx =
+                crate::vfx::VfxPrograms::import(fmt, read, Some(crate::rain::Rain::CAPACITY), &[])?
+                    .with_froxel(fmt, read)?;
+            scene_assets = scene_assets.with_vfx_programs(fx);
+        }
+        if let Some(canvas) = overlay {
+            scene_assets = scene_assets.with_frame_canvas(canvas);
+        }
+        let mut renderer = WindowRenderer::new_configured(
+            window,
+            backend,
+            CameraView {
+                id: ViewId(0),
+                extent,
+                camera: lens.view(extent)?,
+            },
+            config,
+            scene_assets,
+            wc,
+            |_| Ok(()),
+        )?;
+
+        let maps = Maps::load(
+            &mut renderer,
+            textures::MaterialSource {
+                root: assets,
+                maps: package,
+            },
+            &ground,
+            &mut materials,
+            &handles,
+            interactive,
+            moonlit,
+        )?;
+        let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
+        if let Some(mesh) = water_mesh {
+            ready.preload_mesh(mesh);
+        }
+        if geo.rays.is_none() {
+            renderer.prepare_scene(ready)?;
+        }
+        let sky = maps.sky.at(&snapshot);
+        let weather = weather::Storm::new(water, audio)?;
+        let mut stage = Self {
+            models,
+            indices,
+            cover: geo.cover,
+            lens,
+            extent,
+            display_hz: 60,
+            ground,
+            meshes,
+            materials,
+            handles,
+            objects,
+            maps,
+            bounds,
+            sun: Sun::from_lux(
+                sky.light_direction.to_array(),
+                sky.light_color,
+                sky.direct_lux,
+            )?,
+            light,
+            probes: None,
+            gi_groups: Vec::new(),
+            indirect,
+            terrain_only,
+            weather,
+            snapshot,
+            sky,
+            post,
+            tick: 0,
+            water_view: WaterView::default(),
+            screen_reflections,
+            water_mesh,
+        };
+        if let Some(rays) = geo.rays {
+            stage.trace(&mut renderer, rays)?;
+        }
+        Ok((renderer, stage))
+    }
+    pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
+        let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
+        if let Some(mesh) = self.water_mesh {
+            assets.preload_mesh(mesh);
+        }
+        let (probes, groups) = Self::prepare_probes(renderer, assets, geo)?;
+        self.probes = Some(probes);
+        self.gi_groups = groups;
+        Ok(())
+    }
+    pub fn prepare_probes(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        geo: geometry::Rays,
+    ) -> Result<(WindowProbes, Vec<usize>)> {
+        if !WindowProbes::supported(renderer)? {
+            return Err("DDGI requires hardware ray queries".into());
+        }
+        let [a, b] = geo.bounds;
+        let [x, z] = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let volume = DdgiVolume::new([x - 15., -5., z - 15.], [x + 15., 7., z + 15.], [10, 4, 10])?;
+        let tracking = DdgiTracking::new(volume, 80, None, true)?.with_rough_reflections();
+        let wet = WetLayout {
+            extent: [textures::WATER_SIZE; 2],
+            center_xz: [x, z],
+            size_xz: [b[0] - a[0], b[1] - a[1]],
+            ground: geo.soil,
+            saturated_to_dry: 0.48,
+            water_to_saturated: crate::rain::WATER_REFLECTANCE,
+            groups: &geo.groups,
+        };
+        let probes = WindowProbes::prepare_surfaces(
+            renderer,
+            assets,
+            tracking,
+            &geo.triangles,
+            geo.receivers,
+            &geo.materials,
+            Some(wet),
+        )?;
+        Ok((probes, geo.types))
+    }
+    pub fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
+        self.tick += 1;
+        renderer.set_camera(self.lens.view(self.extent)?);
+        self.sky = self.maps.sky.at(&self.snapshot);
+        self.sun = Sun::from_lux(
+            self.sky.light_direction.to_array(),
+            self.sky.light_color,
+            self.sky.direct_lux,
+        )?;
+        self.maps.ibl.nits_per_unit = self.sky.sky_lux;
+        self.weather.tick(
+            &self.ground,
+            &self.snapshot,
+            &self.sky,
+            (self.lens, moving),
+            &mut self.materials,
+            self.handles,
+        )?;
+        if let Some(p) = &mut self.probes {
+            self.weather
+                .reflectance(p, &self.gi_groups, self.light == Light::Dynamic)?;
+        }
+        Ok(())
+    }
+    pub fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
+        frame.set_display_delta(Duration::from_secs_f64(1. / f64::from(self.display_hz)));
+        let eye = frame.scene_view().camera.eye();
+        let mut post = self.post.camera(eye);
+        let night = ((-self.sky.sun.direction.y() - 0.105) / 0.204).clamp(0., 1.);
+        if !post.settings().auto_exposure || night > 0. {
+            let mut settings = post.settings();
+            if !settings.auto_exposure {
+                settings.exposure_ev = survey_ev(&self.sky);
+            }
+            // Dither the dark ramp to reduce quantisation of the SDR output.
+            settings.grain = NIGHT_GRAIN * night;
+            post = PostProcessProfile::new(settings, vec![])?.camera(eye);
+        }
+        frame.set_post_process(post)?;
+        frame.set_sky(self.sky, self.maps.atlas.snapshot())?;
+        let w = self.snapshot.background;
+        // In the clear-night preset the local haze has settled. Keep the
+        // weather front and the daytime aerosol profile at full density.
+        let clear = ((0.9 - w.cloud_cover) / 0.45).clamp(0., 1.);
+        // The old weather curve already includes a rainfall allowance.
+        // Replace it, retaining the dry background and the clear-night profile.
+        let rain = crate::rain::RainModel::new(w.rain_mm_h).extinction_per_m();
+        let extinction = if w.rain_mm_h > 0. {
+            0.00185 + rain
+        } else {
+            w.extinction_per_m * (1. - 0.92 * clear * night)
+        };
+        frame.set_atmosphere(temporal::Atmosphere::new(
+            extinction,
+            28.,
+            [0.91, 0.955, 1.],
+        )?);
+        frame.set_clouds(
+            temporal::CloudLayer::new(
+                [w.cloud_base_m, w.cloud_base_m + w.cloud_depth_m],
+                w.cloud_cover,
+                0.048,
+            )?
+            .with_front(self.snapshot.front),
+            self.snapshot.cloud_offset_m.to_array(),
+        )?;
+        let [origin, end] = self.ground.detail.base().grid().bounds();
+        let objects = if self.terrain_only {
+            &self.objects[..geometry::TILES.len().min(self.objects.len())]
+        } else {
+            &self.objects[..]
+        };
+        let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
+            .with_sun(self.sun)
+            .with_bounds(self.bounds);
+        scene.environment = Some(&self.maps.ibl);
+        if !self.terrain_only
+            && !self.indirect
+            && let Some(mesh) = self.water_mesh
+        {
+            scene = scene.with_water(WaterSurface {
+                mesh,
+                levels: &self.weather.levels,
+                terrain: self.maps.surface.horizon.snapshot(),
+                bank: Some(self.maps.bank()),
+                origin,
+                size: [end[0] - origin[0], end[1] - origin[1]],
+                soil: &self.weather.soil,
+                ripples: &self.weather.waves,
+                ripple_center: self.weather.rings.center().to_array(),
+                seconds: (self.snapshot.time.wind as f64 / crate::environment::SECOND as f64)
+                    as f32,
+                wind: w.wind.to_array(),
+                rain_mm_h: w.rain_mm_h,
+                turbidity: self.weather.water.turbidity(),
+                reflect_sky: true,
+                screen_reflections: self.screen_reflections,
+                optics: WaterOptics::default(),
+                tokens: geometry::WATER_TOKENS,
+                view: self.water_view,
+            });
+        }
+        if self.light != Light::Ibl
+            && let Some(p) = &mut self.probes
+        {
+            let sky = DdgiSky::UpperHemisphere([self.sky.sky_lux / std::f32::consts::PI; 3]);
+            scene = scene.with_ddgi(
+                p.update(frame, self.sun, sky, self.tick)?,
+                if self.indirect {
+                    DdgiView::Indirect
+                } else {
+                    DdgiView::Shaded
+                },
+            );
+        }
+        let graph = frame.graph();
+        let tex = graph.import_image("rain atlas", self.maps.drops.snapshot())?;
+        let view = graph.image_view(tex, 0, 0)?;
+        frame.draw_scene_vfx(scene, 1., self.weather.drops.layer(), view)?;
+        Ok(())
+    }
+}
+pub fn survey_ev(sky: &SkyFrame) -> f32 {
+    let lux = sky.sky_lux + sky.direct_lux * sky.light_direction.y().abs();
+    // Never brighten a night survey beyond the studio's adaptation limit.
+    // Moonless and moonlit views must expose the difference in actual light.
+    (std::f32::consts::PI * 1.65 / lux.max(0.0001))
+        .log2()
+        .min(MAX_EXPOSURE_EV)
+}

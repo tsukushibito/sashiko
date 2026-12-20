@@ -157,7 +157,7 @@ impl Brush {
                 material: [255, 0, 0, 0],
             },
             Self::Grass => TerrainEffect::GroundCover {
-                style: Some(sashiko_world_cook::terrain::GroundStyle::Meadow),
+                style: Some(cook.document().palette[0].id.clone()),
                 strength: 1.,
             },
             Self::Soil => TerrainEffect::Paint {
@@ -199,19 +199,16 @@ impl Brush {
 }
 
 mod ground;
-pub use ground::Ground;
 #[cfg(all(windows, feature = "native"))]
-pub use ground::{FACE_BUDGET, Habitat};
+pub use ground::FACE_BUDGET;
+#[cfg(all(windows, feature = "native", test))]
+pub use ground::Habitat;
+pub use ground::{Ground, prepare, rebuild};
 
 pub const STEP: u16 = 30;
 pub fn water(cook: &TerrainCook, ground: &Ground) -> Result<TerrainWater> {
     let base = Digest::of(&serde_json::to_vec(cook.document())?);
-    Ok(TerrainWater::detailed(
-        ground.pools.clone(),
-        base.to_bytes(),
-        0,
-        STEP,
-    )?)
+    ground.water(base.to_bytes(), STEP)
 }
 
 pub fn weather(rain: f32, wind: f32) -> Weather {

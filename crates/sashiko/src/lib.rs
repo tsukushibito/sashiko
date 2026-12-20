@@ -8,6 +8,8 @@ pub mod app;
 mod config;
 pub mod effects;
 pub mod gameplay;
+#[cfg(all(feature = "terrain", feature = "asset"))]
+pub mod landscape;
 pub mod save;
 pub mod scene;
 pub mod space;

@@ -1,5 +1,7 @@
 # ゲームプロジェクトと CLI
 
+地形プロジェクトの `terrain edit` と `terrain validate` は[地形をゲームに組み込む](terrain-runtime.md)にまとめています。
+
 ## まず使える操作を調べる
 
 Sashiko のソースを取得し、[Rust と必要な外部ツール](../development/repository.md#必要なツール)を準備します。以下はリポジトリのルートで実行する例です。`cargo sashiko` はここでビルドした開発用コマンドです。[配布用 SDK](../design/sdk.md) は設計段階です。

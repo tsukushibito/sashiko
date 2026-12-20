@@ -45,7 +45,7 @@
 単一サンプル、フロクセルによる大気、太陽の VSM または影なしの組み合わせに対応する。
 地形や降雨の計算をレンダラーへ持ち込まない。
 [シーンの準備例](../../verification/scenes/terrain/src/desktop.rs) と
-[水面の登録例](../../verification/scenes/terrain/src/desktop/geometry.rs) を参照する。
+[水面の登録例](../../crates/sashiko/src/landscape/render/geometry.rs) を参照する。
 
 - 準備時に `SceneAssets::with_water_programs` で通常用または画質検査用の `WaterPrograms` を登録する。
   `WaterMesh` は河川の水面高・流速、窪地の番号、両者の床の位置を頂点に持つ。

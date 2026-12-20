@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 /// drying require only a vertical translation, never a mesh upload.
 #[derive(Default, Debug)]
 pub struct WaterSheet {
-    faces: Vec<(u32, [Vec3; 3])>,
+    pub(super) faces: Vec<(u32, [Vec3; 3])>,
 }
 
 impl WaterSheet {

@@ -80,8 +80,12 @@ fn shared_target_lists_examples_from_the_invoking_workspace() {
 fn workspace_and_nested_discovery_are_consistent() {
     let a = request(&repo(), &["list"], true);
     let projects = a["projects"].as_array().unwrap();
-    assert_eq!(projects.len(), 1);
-    let example = &projects[0];
+    assert_eq!(projects.len(), 2);
+    assert!(projects.iter().any(|p| p["name"] == "terrain-walk"));
+    let example = projects
+        .iter()
+        .find(|p| p["name"] == "echoes-of-the-valley")
+        .unwrap();
     assert_eq!(example["name"], "echoes-of-the-valley");
     assert_eq!(example["qa"]["default"], "play");
     assert!(example["profile"]["presets"]["forest-flight"].is_string());

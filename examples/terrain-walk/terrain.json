@@ -1,0 +1,348 @@
+{
+  "format": 1,
+  "recipe": {
+    "grid": {
+      "origin": [-256, -256],
+      "spacing_mm": 500,
+      "tile_cells": 128,
+      "tiles": [4, 4]
+    },
+    "seed": 426781,
+    "source": {
+      "kind": "generated",
+      "landform": {
+        "geology": "granite",
+        "datum": 9,
+        "grade": [0, -0.018],
+        "relief": 16,
+        "wavelength": 63,
+        "detail": 0.7,
+        "stamps": [
+          {
+            "area": {
+              "points": [
+                [-53, -124],
+                [-50, -85],
+                [-34, -37],
+                [-57, 22],
+                [-49, 126]
+              ],
+              "radius": 29,
+              "core": 0,
+              "spline": true
+            },
+            "kind": {
+              "shape": "ridge",
+              "height": 19
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [55, -125],
+                [66, -69],
+                [58, -19],
+                [45, 38],
+                [85, 124]
+              ],
+              "radius": 37,
+              "core": 0,
+              "spline": true
+            },
+            "kind": {
+              "shape": "ridge",
+              "height": 22
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [16, -52],
+                [23, -38],
+                [22, -24]
+              ],
+              "radius": 14,
+              "core": 0.28,
+              "spline": true
+            },
+            "kind": {
+              "shape": "cliff",
+              "height": 9
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [-36, -29],
+                [-30, -18],
+                [-32, -3]
+              ],
+              "radius": 16,
+              "core": 0.15,
+              "spline": true
+            },
+            "kind": {
+              "shape": "cliff",
+              "height": 8
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [-15, -105],
+                [-7, -91]
+              ],
+              "radius": 15,
+              "core": 0.35,
+              "spline": true
+            },
+            "kind": {
+              "shape": "plateau",
+              "elevation": 41
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [-7, -128],
+                [7, -96],
+                [-8, -74],
+                [-12, -60],
+                [-2, -42],
+                [5, -27],
+                [2, -14],
+                [-0.3, -3],
+                [0.7, 9],
+                [4, 19],
+                [-3, 34],
+                [-7, 49],
+                [5, 66],
+                [1, 83],
+                [10, 110],
+                [6, 128]
+              ],
+              "radius": 34,
+              "core": 0.33,
+              "spline": true
+            },
+            "kind": {
+              "shape": "valley",
+              "floor": 0.33,
+              "roughness": 0.23
+            }
+          },
+          {
+            "area": {
+              "points": [
+                [-7, -128],
+                [7, -96],
+                [-8, -74],
+                [-12, -60],
+                [-2, -42],
+                [5, -27],
+                [2, -14],
+                [-0.3, -3],
+                [0.7, 9],
+                [4, 19],
+                [-3, 34],
+                [-7, 49],
+                [5, 66],
+                [1, 83],
+                [10, 110],
+                [6, 128]
+              ],
+              "radius": 22,
+              "core": 0.42,
+              "spline": true
+            },
+            "kind": {
+              "shape": "deposit",
+              "geology": "alluvium"
+            }
+          }
+        ]
+      }
+    },
+    "erosion": {
+      "steps": 10,
+      "rain_m": 0.014,
+      "evaporation": 0.22,
+      "weathering_m": 0.002,
+      "capacity": 1.2,
+      "erosion_rate": 0.31,
+      "deposition_rate": 0.53,
+      "collapse_rate": 0.39,
+      "talus_tangent": 0.71
+    }
+  },
+  "layers": [
+    {
+      "id": 1,
+      "name": "浅瀬",
+      "locked": false,
+      "opacity": 1,
+      "mask": null,
+      "enabled": true,
+      "strokes": [
+        {
+          "id": 1,
+          "area": {
+            "points": [
+              [-7, -128],
+              [7, -96],
+              [-8, -74],
+              [-12, -60],
+              [-2, -42],
+              [5, -27],
+              [2.45, -14],
+              [-0.13, -7.4],
+              [0.48, -4.25],
+              [-0.16, -0.7],
+              [0.59, 2.7],
+              [0.28, 5.2],
+              [0.94, 9],
+              [4, 19],
+              [-3, 34],
+              [-7, 49],
+              [5, 66],
+              [1, 83],
+              [10, 110],
+              [6, 128]
+            ],
+            "radius": 2.78,
+            "core": 0.33,
+            "spline": true
+          },
+          "effect": {
+            "kind": "river",
+            "levels": [
+              2.304,
+              1.728,
+              1.332,
+              1.08,
+              0.756,
+              0.486,
+              0.252,
+              0.1332,
+              0.0765,
+              0.0126,
+              -0.0486,
+              -0.0936,
+              -0.162,
+              -0.342,
+              -0.612,
+              -0.882,
+              -1.188,
+              -1.494,
+              -1.98,
+              -2.304
+            ],
+            "depth": 0.29,
+            "speed": 0.83
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "林道",
+      "locked": false,
+      "opacity": 1,
+      "mask": null,
+      "enabled": true,
+      "strokes": [
+        {
+          "id": 1,
+          "area": {
+            "points": [
+              [-14, -95],
+              [-13, -74],
+              [-16, -60],
+              [-7, -42],
+              [0, -27],
+              [-2.5, -16],
+              [-4.2, -5],
+              [-4.2, 4],
+              [-4, 10],
+              [-1, 20],
+              [-8, 34],
+              [-13, 49],
+              [-3, 66],
+              [-5, 83],
+              [4, 110]
+            ],
+            "radius": 1.58,
+            "core": 0.47,
+            "spline": true
+          },
+          "effect": {
+            "kind": "road",
+            "elevations": [
+              2.03,
+              1.652,
+              1.4,
+              1.076,
+              0.806,
+              0.608,
+              0.41,
+              0.248,
+              0.14,
+              -0.04,
+              -0.292,
+              -0.562,
+              -0.868,
+              -1.174,
+              -1.66
+            ]
+          }
+        },
+        {
+          "id": 2,
+          "area": {
+            "points": [
+              [-4.85, 3.25]
+            ],
+            "radius": 1.83,
+            "core": 0.21,
+            "spline": false
+          },
+          "effect": {
+            "kind": "lower",
+            "metres": 0.142
+          }
+        },
+        {
+          "id": 3,
+          "area": {
+            "points": [
+              [-4.45, -5.6]
+            ],
+            "radius": 2.3,
+            "core": 0.13,
+            "spline": false
+          },
+          "effect": {
+            "kind": "lower",
+            "metres": 0.096
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "手作業",
+      "locked": false,
+      "opacity": 1,
+      "mask": null,
+      "enabled": true,
+      "strokes": []
+    }
+  ],
+  "rivers": {
+    "stride": 4,
+    "min_catchment_m2": 4800,
+    "width_m": 1.2,
+    "depth_m": 0.085,
+    "speed_m_s": 0.55
+  }
+}

@@ -1,6 +1,7 @@
 //! Standing water on a triangulated bed. Build once per terrain revision.
 //! A priority flood labels the connected area below each spill. Curves
 //! integrate the *clipped* triangles, including those crossing a cell edge.
+mod archive;
 use super::{DetailHit, TerrainDetail, Vec3, WaterSheet};
 use crate::HydrologyMap;
 use std::{

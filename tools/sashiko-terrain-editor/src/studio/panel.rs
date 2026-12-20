@@ -59,8 +59,7 @@ pub(in super::super) struct Panel {
 }
 impl Panel {
     pub(in super::super) fn new() -> Result<Self> {
-        let font =
-            include_bytes!("../../../../../../crates/sashiko-ui/fonts/NotoSansJP-Regular.otf");
+        let font = include_bytes!("../../../../crates/sashiko-ui/fonts/NotoSansJP-Regular.otf");
         let text = TextEngine::new("ja-JP", [font.to_vec()]).map_err(|e| format!("{e:?}"))?;
         Ok(Self {
             text,
@@ -248,11 +247,22 @@ impl Panel {
             self.button(rect(1338., 16., 84., 38.), "隠す  Tab", Action::Hide, false)?;
             self.fill(LEFT, PANEL, 12.);
             self.fill(RIGHT, PANEL, 12.);
-            self.tools(e)?;
+            if e.layers {
+                self.layer_list(e)?;
+            } else {
+                self.tools(e)?;
+            }
+            let state = match e.published {
+                Some((d, Some(_))) if d == e.review.data().base => "地形・水・天候 保存済",
+                Some((d, None)) if d == e.review.data().base => "地形 保存済  水 未保存",
+                _ => "地形・水 未確認",
+            };
+            self.tag(36., 705., &format!("自動保存 / {state}"))?;
             self.group(
                 rect(1120., 108., 284., 38.),
                 [
-                    ("環境", Action::Review(false), !e.review_tab),
+                    ("環境", Action::Review(false), !e.review_tab && !e.layers),
+                    ("管理", Action::Layers, e.layers),
                     ("Codex", Action::Review(true), e.review_tab),
                 ],
             )?;
@@ -263,6 +273,7 @@ impl Panel {
             }
             self.fill(rect(0., 750., 1440., 60.), DARK, 0.);
             let hint = match e.mode {
+                Mode::Edit if e.layers => "調査で地点を選択    保護・土壌で描く",
                 Mode::Edit if e.review_tab => "左クリック  範囲指定    C  環境に戻る",
                 Mode::Edit => "左ドラッグ  描く    ホイール  半径    C  Codex",
                 Mode::Walk => "WASD  歩く    Shift  走る    H  地上 40 cm",
@@ -317,16 +328,15 @@ impl Panel {
                 false,
             )?;
         } else if grass {
-            for (k, name) in [
-                "自然草地",
-                "緑の草原",
-                "乾燥草地",
-                "苔の湿地",
-                "林床",
-                "自動に戻す",
-            ]
-            .into_iter()
-            .enumerate()
+            for (k, name) in e
+                .review
+                .cook()
+                .document()
+                .palette
+                .iter()
+                .map(|m| m.name.as_str())
+                .chain(["自動に戻す"])
+                .enumerate()
             {
                 let y = 143. + k as f32 * 36.;
                 self.button(
@@ -436,7 +446,11 @@ impl Panel {
         self.tag(
             36.,
             604.,
-            &format!("256 m 四方    /    版 {}", e.review.data().revision),
+            &format!(
+                "{:.0} m    /    版 {}",
+                doc.recipe.grid.spacing() * (doc.recipe.grid.dimensions()[0] - 1) as f32,
+                e.review.data().revision
+            ),
         )?;
         if !e.review_tab {
             self.group(
@@ -680,7 +694,10 @@ impl Panel {
                 self.line(a, b, 1.55, accent);
             }
         }
-        for pair in e.path.windows(2) {
+        let stride = e.path.len().div_ceil(512).max(1);
+        for (k, chunk) in e.path.chunks(stride).enumerate() {
+            let first = k * stride;
+            let pair = [chunk[0], e.path[(first + stride).min(e.path.len() - 1)]];
             if let [Some(a), Some(b)] = [pair[0], pair[1]].map(|p| Self::project(lens, g, p))
                 && self.canvas(a)
                 && self.canvas(b)
@@ -772,5 +789,112 @@ impl Panel {
             })?;
             Ok(())
         })
+    }
+}
+
+impl Panel {
+    fn layer_list(&mut self, e: &Editor) -> Result<()> {
+        use Action::*;
+        let layers = &e.review.cook().document().layers;
+        let pos = layers.iter().position(|l| l.id == e.layer).unwrap_or(0);
+        let row = |n: f32| rect(36., 104. + n * 36., 222., 31.);
+        self.group(
+            row(0.),
+            [
+                ("‹", Layer(-1), false),
+                ("層を追加", Add, false),
+                ("›", Layer(1), false),
+            ],
+        )?;
+        for (k, l) in layers
+            .iter()
+            .skip(pos.saturating_sub(1))
+            .take(3)
+            .enumerate()
+        {
+            self.button(
+                row(k as f32 + 1.),
+                &format!(
+                    "{}   {:.0}%",
+                    l.name.chars().take(12).collect::<String>(),
+                    l.opacity * 100.
+                ),
+                Pick(l.id),
+                l.id == e.layer,
+            )?;
+        }
+        self.group(
+            row(4.),
+            [
+                ("上へ", Order(-1), false),
+                ("下へ", Order(1), false),
+                ("複製", Duplicate, false),
+            ],
+        )?;
+        self.group(
+            row(5.),
+            [("名前を貼付", Rename, false), ("削除", Delete, false)],
+        )?;
+        self.group(
+            row(6.),
+            [
+                ("濃度 −", Opacity(-1), false),
+                ("＋", Opacity(1), false),
+                (
+                    "マスク",
+                    Mask,
+                    layers.get(pos).is_some_and(|l| l.mask.is_some()),
+                ),
+            ],
+        )?;
+        self.group(
+            row(7.),
+            [
+                ("調査", Inspect, !e.geology && !e.protect),
+                ("保護", Protect, e.protect),
+                ("土壌", Geology, e.geology),
+            ],
+        )?;
+        for (i, (name, value, down, up)) in [
+            ("硬さ", e.strength, Strength(-1), Strength(1)),
+            ("透水", e.feather, Feather(-1), Feather(1)),
+            ("深さ", e.power, Power(-1), Power(1)),
+            ("半径", e.radius, Radius(-1), Radius(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.group(
+                row(8. + i as f32),
+                [
+                    (&format!("{name} {value:.1} −"), down, false),
+                    ("＋", up, false),
+                ],
+            )?;
+        }
+        self.group(
+            row(12.),
+            [
+                (&format!("道・川 点 {} ‹", e.node + 1), Node(-1), false),
+                ("›", Node(1), false),
+            ],
+        )?;
+        self.group(
+            row(13.),
+            [
+                ("移動", NodeMove, false),
+                ("幅", NodeWidth, false),
+                ("深さ", NodeDepth, false),
+            ],
+        )?;
+        self.group(
+            row(14.),
+            [
+                ("高さ −", NodeHeight(-1), false),
+                ("高さ ＋", NodeHeight(1), false),
+            ],
+        )?;
+        self.button(row(15.), "素材ライブラリ", Library, false)?;
+        Ok(())
     }
 }

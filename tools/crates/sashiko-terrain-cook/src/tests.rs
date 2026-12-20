@@ -227,7 +227,7 @@ fn ground_strokes_cross_seams_without_changing_geometry_or_drainage() {
             TerrainEffect::GroundCover { style, strength },
         )
     };
-    for (i, k) in GroundStyle::ALL.into_iter().enumerate() {
+    for (i, k) in default_palette().map(|m| m.id).into_iter().enumerate() {
         let change = c.apply(&[stroke(1 + i as u64, Some(k), 1.)]).unwrap();
         assert_eq!(change.changes.samples.len(), 4);
         assert!(change.changes.collision.is_empty() && change.changes.drainage.is_empty());
@@ -241,4 +241,61 @@ fn ground_strokes_cross_seams_without_changing_geometry_or_drainage() {
     assert_eq!(clear.surface().query([0., 0.]).unwrap().cover, [0.; 5]);
     assert!(clear.apply(&[stroke(8, None, 1.1)]).is_err());
     check_full(&clear);
+}
+
+#[test]
+fn painted_ids_survive_reordering_and_missing_materials_block_install() {
+    let c = TerrainCook::new(document())
+        .unwrap()
+        .apply(&[draw(
+            1,
+            1,
+            [0., 0.],
+            2.,
+            TerrainEffect::GroundCover {
+                style: Some("moss".into()),
+                strength: 1.,
+            },
+        )])
+        .unwrap()
+        .cooked;
+    let _ = c.prepared().unwrap();
+    let mut d = c.document().clone();
+    d.palette.swap(0, 3);
+    let moved = c.update(d.clone()).unwrap().cooked;
+    assert_eq!(
+        moved.surface().query([0., 0.]).unwrap().cover,
+        [1., 0., 0., 0., 0.]
+    );
+    assert!(
+        c.prepared()
+            .unwrap()
+            .detail
+            .shares_geometry(&moved.prepared().unwrap().detail)
+    );
+    check_full(&moved);
+    d.palette[0].id = "changed".into();
+    assert!(moved.update(d).is_err());
+}
+
+#[test]
+fn inspector_uses_composited_protection() {
+    let source = TerrainCook::new(document()).unwrap();
+    let edit = source
+        .apply(&[
+            draw(1, 42, [0., 0.], 4., TerrainEffect::Protect { value: 0.8 }),
+            Opacity {
+                layer: 1,
+                value: 0.5,
+            },
+            Mask {
+                layer: 1,
+                mask: Some(BrushPath::circle([0., 0.], 2.)),
+            },
+        ])
+        .unwrap()
+        .cooked;
+    assert_eq!(edit.protection([0., 0.]), Some(0.4));
+    assert_eq!(edit.protection([2., 0.]), Some(0.));
+    assert_eq!(edit.protection([60., 60.]), None);
 }

@@ -1,7 +1,66 @@
 //! Site suitability is independent of instantaneous rain and camera position.
 use super::{HydrologyMap, TerrainSnapshot};
 
-/// Meadow, green, dry, moss and litter. A remainder exposes the existing bed.
+/// Five active layers per draw. The material library may contain any number.
+pub type GroundPalette = [GroundMaterial; 5];
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundMaterial {
+    pub id: String,
+    pub name: String,
+    pub width_m: f32,
+    pub uptake: f32,
+    pub capillary: f32,
+    pub darkening: f32,
+    pub roughness_loss: f32,
+    pub film: f32,
+    pub normal_scale: f32,
+    pub albedo: [f32; 3],
+    pub rule: u8,
+    pub weight: f32,
+    pub moisture: [f32; 2],
+    pub slope: [f32; 2],
+    pub bank: [f32; 2],
+    pub soil: [f32; 2],
+    pub catchment: [f32; 2],
+    pub shade: [f32; 2],
+}
+impl GroundMaterial {
+    pub fn validate(palette: &GroundPalette) -> Result<(), &'static str> {
+        for (i, m) in palette.iter().enumerate() {
+            if m.id.is_empty()
+                || m.id.len() > 63
+                || !m
+                    .id
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+                || palette[..i].iter().any(|p| p.id == m.id)
+                || m.name.trim().is_empty()
+                || m.name.len() > 128
+                || m.rule >= 5
+                || !(0.0625..=15.99).contains(&m.width_m)
+                || !(0.0..=10.).contains(&m.weight)
+                || ![m.film, m.normal_scale]
+                    .iter()
+                    .all(|x| (0.0..=2.).contains(x))
+                || ![m.uptake, m.capillary, m.darkening, m.roughness_loss]
+                    .iter()
+                    .chain(&m.albedo)
+                    .all(|x| (0.0..=1.).contains(x))
+                || !([m.moisture, m.bank, m.soil, m.catchment, m.shade]
+                    .into_iter()
+                    .all(|[a, b]| a >= 0. && b <= 1. && a <= b))
+                || !(m.slope[0] >= 0. && m.slope[1] <= 90. && m.slope[0] <= m.slope[1])
+            {
+                return Err("invalid ground palette");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The remainder exposes the existing bed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroundCover(pub [f32; 5]);
 
@@ -11,6 +70,7 @@ impl GroundCover {
         drainage: &HydrologyMap,
         at: [usize; 2],
         bank: f32,
+        palette: &GroundPalette,
     ) -> Self {
         let s = surface.vertex(at);
         if s.river_depth > 0. {
@@ -48,6 +108,34 @@ impl GroundCover {
             moss,
             litter,
         ];
+        let mut auto = std::array::from_fn::<_, 5, _>(|i| {
+            let m = &palette[i];
+            if ![
+                (moisture, m.moisture),
+                (shade, m.shade),
+                (bank, m.bank),
+                (catchment, m.catchment),
+                (s.soil_depth.clamp(0., 1.), m.soil),
+            ]
+            .into_iter()
+            .all(|(x, [a, b])| x >= a && x <= b)
+            {
+                return 0.;
+            }
+            if m.slope != [0., 90.] {
+                let angle = n.y().clamp(0., 1.).acos().to_degrees();
+                if !(m.slope[0]..=m.slope[1]).contains(&angle) {
+                    return 0.;
+                }
+            }
+            auto[m.rule as usize] * m.weight
+        });
+        let sum = auto.iter().sum::<f32>();
+        if sum > 1. {
+            for x in &mut auto {
+                *x /= sum;
+            }
+        }
         let exposed = (1. - s.material[0] as f32 / 255.) * (1. - 0.72 * bank);
         let cover = (s.material[2] as f32 / 255. * (1.65 + 0.7 * s.soil_depth.min(1.))).min(1.)
             * (0.83 + 0.16 * patch)
@@ -58,16 +146,9 @@ impl GroundCover {
     }
 
     /// Linear, spatially averaged diffuse response for rays wider than a leaf.
-    pub fn albedo(self, bed: [f32; 3]) -> [f32; 3] {
-        const COLORS: [[f32; 3]; 5] = [
-            [0.13, 0.096, 0.049],
-            [0.086, 0.136, 0.029],
-            [0.206, 0.135, 0.063],
-            [0.045, 0.069, 0.019],
-            [0.102, 0.063, 0.024],
-        ];
+    pub fn albedo(self, bed: [f32; 3], palette: &GroundPalette) -> [f32; 3] {
         let mut out = bed;
-        for (w, color) in self.0.into_iter().zip(COLORS) {
+        for (w, color) in self.0.into_iter().zip(palette.iter().map(|m| m.albedo)) {
             for k in 0..3 {
                 out[k] += w * (color[k] - bed[k]);
             }

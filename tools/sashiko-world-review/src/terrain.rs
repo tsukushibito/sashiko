@@ -13,6 +13,11 @@ use std::{
 pub enum TerrainCommand {
     /// Show the current source digest, pending requests and layer IDs.
     Status,
+    /// Validate the prepared surface and referenced materials without publishing.
+    Validate,
+    Palette {
+        file: PathBuf,
+    },
     /// Apply a JSON array of direct TerrainOperation edits and retain undo history.
     Edit {
         #[arg(long)]
@@ -56,7 +61,10 @@ pub enum TerrainCommand {
     Undo,
     Redo,
     /// Publish the current source as a verified runtime package in world/.
-    Publish,
+    Publish {
+        #[arg(long)]
+        maps: Option<PathBuf>,
+    },
     Export {
         #[arg(long)]
         base: Option<Digest>,
@@ -106,6 +114,16 @@ impl TerrainCommand {
         let package = desk.folder().join("world");
         match self {
             Self::Status => (),
+            Self::Validate => {
+                desk.cook().prepared()?;
+            }
+            Self::Palette { file } => {
+                let mut doc = desk.cook().document().clone();
+                doc.palette = storage::read(&file)?;
+                if &doc != desk.cook().document() {
+                    desk.replace(doc)?;
+                }
+            }
             Self::Edit { file } => {
                 let ops: Vec<TerrainOperation> = storage::read(&file)?;
                 desk.edit(&ops)?;
@@ -126,7 +144,7 @@ impl TerrainCommand {
                 let candidate = desk.preview(&keys)?;
                 let change = candidate.changes();
                 return Ok(
-                    json!({"token":candidate.token(),"parts":candidate.keys(),"changed_tiles":change.samples,"contacts":change.collision,"drainage":change.drainage}),
+                    json!({"token":candidate.token(),"parts":candidate.keys(),"changed_tiles":change.samples,"shading":change.shading,"contacts":change.collision,"drainage":change.drainage}),
                 );
             }
             Self::Accept { keys, token } => {
@@ -143,7 +161,7 @@ impl TerrainCommand {
             Self::Redo => {
                 desk.history(true)?;
             }
-            Self::Publish => return Ok(publication(desk.publish()?)),
+            Self::Publish { maps } => return Ok(publication(desk.publish_with(maps.as_deref())?)),
             Self::Export {
                 target,
                 base,

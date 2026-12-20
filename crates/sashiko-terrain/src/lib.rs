@@ -2,7 +2,7 @@
 //! All coordinates use metres with +Y up. No renderer or physics handles.
 use sashiko_math::Vec3;
 mod cover;
-pub use cover::GroundCover;
+pub use cover::{GroundCover, GroundMaterial, GroundPalette};
 mod detail;
 mod elevation;
 mod grid;

@@ -60,7 +60,7 @@ fn install(
         written: 0,
         bytes: 0,
     };
-    for (i, page) in index.pages().iter().enumerate() {
+    for (i, page) in index.objects().enumerate() {
         let path = root.join("objects").join(page.hash.to_string());
         if path.try_exists()? {
             continue;
@@ -74,7 +74,7 @@ fn install(
         info.bytes += page.size;
     }
     // Read back even reused pages before the only change visible to readers.
-    index.snapshot(&ObjectStore::new(root), 0)?;
+    index.verify(&ObjectStore::new(root))?;
     write(
         &root.join("revisions").join(info.revision.to_string()),
         index,
@@ -101,10 +101,10 @@ pub fn export(
 ) -> Result<Publication> {
     let index = TerrainIndex::read(root, target)?;
     let store = ObjectStore::new(root);
-    index.snapshot(&store, 0)?;
+    index.verify(&store)?;
     let mut seen = BTreeSet::new();
     if let Some(from) = base {
-        for page in TerrainIndex::read(root, from)?.pages() {
+        for page in TerrainIndex::read(root, from)?.objects() {
             seen.insert(page.hash);
         }
     }
@@ -115,7 +115,7 @@ pub fn export(
         written: 0,
         bytes: 0,
     };
-    for page in index.pages() {
+    for page in index.objects() {
         if seen.insert(page.hash) {
             let data = store.load(page)?;
             atomic(&dest.join("objects").join(page.hash.to_string()), &data)?;
@@ -141,15 +141,16 @@ pub fn import(root: &Path, patch: &Path) -> Result<Publication> {
         return Err(invalid("invalid terrain patch revision"));
     }
     let store = ObjectStore::new(patch);
+    let refs: Vec<_> = m.index.objects().collect();
     install(root, &m.index, m.base, |i| {
-        Ok(store.load(&m.index.pages()[i])?.to_vec())
+        Ok(store.load(refs[i])?.to_vec())
     })
 }
 
 pub fn rollback(root: &Path, expected: Digest, target: Digest) -> Result<()> {
     let _lock = lock(&root.join("terrain.lock"))?;
     require(root, Some(expected))?;
-    TerrainIndex::read(root, target)?.snapshot(&ObjectStore::new(root), 0)?;
+    TerrainIndex::read(root, target)?.verify(&ObjectStore::new(root))?;
     write(&root.join(CURRENT), &target)
 }
 

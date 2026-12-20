@@ -7,6 +7,7 @@
 - [Sashiko を始める](guides/getting-started.md)
 - [ゲームプロジェクトと CLI](guides/projects.md)
 - [Terrain Lab で地形を作る](guides/terrain-lab.md)
+- [地形をゲームに組み込む](guides/terrain-runtime.md)
 - [サンプルゲームと機能別の検証](guides/examples.md)
 - [ゲームの素材を準備する](guides/assets.md)
 - [画素から描画品質を調べる](guides/visual-qa.md)

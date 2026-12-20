@@ -24,7 +24,7 @@ pub enum TerrainEffect {
     Restore,
     /// None restores environmental distribution without changing heights or soil.
     GroundCover {
-        style: Option<GroundStyle>,
+        style: Option<String>,
         strength: f32,
     },
     Paint {
@@ -268,25 +268,4 @@ impl Path {
         hit.weight = u * u * (3. - 2. * u);
         Some(hit)
     }
-}
-
-/// Order matches the published weight lanes and the material atlas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[repr(u8)]
-pub enum GroundStyle {
-    Meadow,
-    Green,
-    Dry,
-    Moss,
-    Litter,
-}
-impl GroundStyle {
-    pub const ALL: [Self; 5] = [
-        Self::Meadow,
-        Self::Green,
-        Self::Dry,
-        Self::Moss,
-        Self::Litter,
-    ];
 }

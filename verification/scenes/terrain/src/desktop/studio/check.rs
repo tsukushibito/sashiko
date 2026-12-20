@@ -37,14 +37,15 @@ impl<'a> Workflow<'a> {
         i.look = [0.; 2];
         i.scroll = 0.;
         let panel = s.panel.as_ref().ok_or("no panel")?;
-        let scale = s.extent[0] as f32 / SIZE[0];
+        let scale = s.rt.extent[0] as f32 / SIZE[0];
         let pointer = |i: &mut Controls, pos: [f32; 2], down: Option<bool>| {
             i.cursor = pos.map(|x| x * scale);
             if let Some(down) = down {
                 i.events.push(Input::Pointer(i.cursor, down));
             }
         };
-        let world = |p| Panel::project(s.lens, &s.ground.detail, p).ok_or("unprojectable brush");
+        let world =
+            |p| Panel::project(s.rt.lens, &s.rt.ground.detail, p).ok_or("unprojectable brush");
         let click = match n {
             1 => {
                 self.initial = Some(e.review.data().base);
@@ -193,7 +194,7 @@ impl<'a> Workflow<'a> {
             172 => Some(Action::Reload),
             174 => Some(Action::Style(5)),
             178 | 179 => Some(Action::History(false)),
-            180 => Some(Action::Tool(Brush::Raise)),
+            180 => Some(Action::Layers),
             _ => None,
         };
         if let Some(a) = click {
@@ -216,13 +217,13 @@ impl<'a> Workflow<'a> {
             return Ok(());
         }
         let base = e.review.data().base;
-        let water = s.weather.water.checkpoint().clone();
+        let water = s.rt.weather.water.checkpoint().clone();
         let undo = e.review.data().undo.clone();
         let redo = e.review.data().redo.clone();
         let (result, expected) = if n == 116 {
             let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
             let edit = e.review.prepare_history(true)?;
-            other.request("conflict", [0.; 2], 1., s.lens.eye.to_array())?;
+            other.request("conflict", [0.; 2], 1., s.rt.lens.eye.to_array())?;
             (s.install_edit(renderer, edit), "terrain case changed")
         } else {
             let op = Brush::Lower.draw(e.review.cook(), 3, &[[32., 0.]], 36., 0.5)?;
@@ -237,12 +238,12 @@ impl<'a> Workflow<'a> {
         }
         e.review.reload()?;
         let data = e.review.data();
-        if s.weather.water.checkpoint() != &water
+        if s.rt.weather.water.checkpoint() != &water
             || data.base != base
             || data.undo != undo
             || data.redo != redo
             || s.cook.document() != e.review.cook().document()
-            || (n == 116 && s.probes.is_none())
+            || (n == 116 && s.rt.probes.is_none())
         {
             return Err("failed edit replaced the live scene or its saved history".into());
         }
@@ -250,11 +251,11 @@ impl<'a> Workflow<'a> {
     }
     pub(super) fn after(&mut self, n: u32, e: &Editor, s: &Stage, elapsed: Duration) -> Result<()> {
         let base = e.review.data().base;
-        let height = s
-            .ground
-            .detail
-            .height(e.focus)
-            .ok_or("focus outside ground")?;
+        let height =
+            s.rt.ground
+                .detail
+                .height(e.focus)
+                .ok_or("focus outside ground")?;
         let ok = match n {
             10 => !e.path.is_empty() && Some(base) == self.initial,
             14 => {
@@ -280,34 +281,35 @@ impl<'a> Workflow<'a> {
                     && doc == e.review.cook().document()
             }
             63 => Some(base) == self.adopted && e.review.folder().join("world").is_dir(),
-            88 => e.paused && s.weather.water.stored_m3() > 0.,
+            88 => e.paused && s.rt.weather.water.stored_m3() > 0.,
             89 => super::water::verify(e, s)?,
             116 | 165 => {
-                (s.weather.water.stored_m3() - s.weather.water.balance().retained_m3()).abs() < 1e-6
+                (s.rt.weather.water.stored_m3() - s.rt.weather.water.balance().retained_m3()).abs()
+                    < 1e-6
             }
-            90 | 113 | 118 => s.light == Light::Dynamic && s.probes.is_some(),
-            107 => s.light == Light::Fixed,
-            115 => Some(base) == self.edited && s.probes.is_some(),
+            90 | 113 | 118 => s.rt.light == Light::Dynamic && s.rt.probes.is_some(),
+            107 => s.rt.light == Light::Fixed,
+            115 => Some(base) == self.edited && s.rt.probes.is_some(),
             125..=128 => {
                 e.hidden
                     && e.paused
                     && e.mode == Mode::Close
-                    && (s.lens.eye.y()
-                        - s.ground.detail.height([s.feet.x(), s.feet.z()]).unwrap()
+                    && (s.rt.lens.eye.y()
+                        - s.rt.ground.detail.height([s.feet.x(), s.feet.z()]).unwrap()
                         - 0.4)
                         .abs()
                         < 1e-4
             }
             124 => e.hidden && e.paused,
             129 => !e.hidden && e.paused,
-            132 => e.mode == Mode::Walk && (s.lens.eye.y() - s.feet.y() - 1.55).abs() < 0.001,
-            136 => s.weather.sound.enabled == [false; 2],
-            138 => s.weather.water.stored_m3() == 0.,
+            132 => e.mode == Mode::Walk && (s.rt.lens.eye.y() - s.feet.y() - 1.55).abs() < 0.001,
+            136 => s.rt.weather.sound.enabled == [false; 2],
+            138 => s.rt.weather.water.stored_m3() == 0.,
             139 => s.cook.document().layers.len() == 4,
             141 => s.cook.document().layers[3].locked,
             143 => !s.cook.document().layers[3].enabled,
             149 | 161 | 163 => Some(base) == self.adopted,
-            152 => s.snapshot.time.solar == HOURS[2] * 60 * SECOND,
+            152 => s.rt.snapshot.time.solar == HOURS[2] * 60 * SECOND,
             154 => !e.path.is_empty() && Some(base) == self.adopted,
             158 => {
                 let area = &s.cook.document().layers[2].strokes.last().unwrap().area;
@@ -322,7 +324,7 @@ impl<'a> Workflow<'a> {
                 // Read the stroke back from disk while its actual mesh is live.
                 let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
                 let restored = reopened.cook().detail(lab::FACE_BUDGET)?;
-                let changes = restored.changes_from(&s.ground.detail);
+                let changes = restored.changes_from(&s.rt.ground.detail);
                 reopened.data().base == base
                     && changes.shading.is_empty()
                     && changes.samples.is_empty()
@@ -385,17 +387,18 @@ impl<'a> Workflow<'a> {
                 | 168
                 | 173
                 | 177
+                | 181
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }
     pub(super) fn finished(&self, n: u32) -> bool {
         n == END
     }
-    pub(super) fn finish(self, n: u32, e: &Editor) -> Result<()> {
+    pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
         if !self.finished(n)
             || Some(reopened.data().base) != self.adopted
-            || reopened.publish()?.written != 0
+            || reopened.publish_with(Some(maps))?.written != 0
         {
             return Err("editor check failed to persist the adopted source".into());
         }
