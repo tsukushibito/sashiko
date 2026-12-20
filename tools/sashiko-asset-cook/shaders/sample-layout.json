@@ -127,7 +127,7 @@
   "forward_plus.comp": "crates/sashiko-renderer/standard-shaders",
   "pbr_forward_plus.frag": "crates/sashiko-renderer/standard-shaders",
   "frustum_visibility.comp": "crates/sashiko-renderer/standard-shaders",
-  "skin.comp": "crates/sashiko-renderer/tests/fixtures/shaders",
+  "skin.comp": "crates/sashiko-renderer/standard-shaders",
   "skin_compare.vert": "crates/sashiko/tests/fixtures/shaders",
   "skin_compare_vertex.vert": "crates/sashiko/tests/fixtures/shaders",
   "character.vert": "crates/sashiko-renderer/standard-shaders",

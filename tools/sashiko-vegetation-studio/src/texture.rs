@@ -2,6 +2,7 @@
 //! The four foliage quadrants are filtered in isolation, with a transparent gutter.
 mod atlas;
 mod bark;
+pub mod grass;
 pub mod herb;
 mod leaf;
 mod relief;
@@ -33,7 +34,7 @@ pub struct Image {
 }
 
 impl Image {
-    fn source(root: &Path, name: &str, alpha: bool) -> Result<Self> {
+    pub(crate) fn source(root: &Path, name: &str, alpha: bool) -> Result<Self> {
         let path = root.join(name);
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if bytes.starts_with(b"version https://git-lfs") {

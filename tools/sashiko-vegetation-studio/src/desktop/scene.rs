@@ -4,7 +4,9 @@ use super::{
     geometry::{self, Inspection},
     panel::{self, Panel},
 };
+mod grass;
 mod plant;
+use grass::Meadow;
 use plant::Plant;
 use sashiko::{space::OrbitView, window::NativeWindow};
 use sashiko_renderer::{
@@ -45,6 +47,18 @@ const PAGE: u32 = 1024;
 
 pub fn camera(e: &Editor, extent: [u32; 2], size: [f32; 2]) -> Result<CameraView> {
     let o = &e.orbit;
+    if matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_)) {
+        let (forward, right, _) = o.axes();
+        let distance = 1.72 * o.meters / o.zoom;
+        let margin = if e.meadow.clean { 0. } else { panel::WIDTH };
+        let offset = distance * 28f32.to_radians().tan() * margin / size[1];
+        let center = Vec3::Y * o.pan[1] * o.meters + right * (o.pan[0] * o.meters - offset);
+        return OrbitView {
+            eye: center - forward * distance,
+            forward,
+        }
+        .view(ViewId(0), extent, 56., [0.0015, 60.]);
+    }
     let (forward, right, up) = o.axes();
     let distance = 10.6 / o.zoom * (size[1] / (size[0] - panel::WIDTH)).max(1.);
     let span = distance * 2. * 14f32.to_radians().tan();
@@ -76,6 +90,9 @@ pub struct Scene {
     objects: Vec<RenderObject>,
     floor: RenderObject,
     plant: Plant,
+    meadow: Option<Meadow>,
+    program: sashiko_renderer::mesh::ComputeSkinProgram,
+    dir: std::path::PathBuf,
     imported: Option<Vec<ImageDesc>>,
     inspection: Option<Inspection>,
     lines: Vec<RenderObject>,
@@ -90,6 +107,7 @@ impl Scene {
         window: Arc<NativeWindow>,
         backend: RuntimeConfig,
         camera: CameraView,
+        dir: std::path::PathBuf,
     ) -> Result<(Self, WindowRenderer)> {
         let format = backend.shader_format();
         let read = |name: &str| {
@@ -104,15 +122,32 @@ impl Scene {
                     .join(format!("{name}.{}", format.extension())),
             )
         };
+        let program =
+            sashiko_renderer::mesh::ComputeSkinProgram::import(format, &read("skin.comp")?)?;
         let mut config = StandardConfig::new(camera.extent);
-        // SAFETY: This application pins the reviewed compiler output independently of the runtime files.
-        config.shader_assets = unsafe {
-            PbrShaderAssets::from_reviewed_directory(
-                format,
-                &resources.shaders,
-                include_str!("../../materials.sha256"),
-            )
-        }?;
+        let api = format.asset_directory();
+        let review =
+            fs::read_to_string(resources.materials.join(format!("materials-{api}.review")))?;
+        let pin = include_str!("../../materials.sha256")
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .find(|(name, _)| *name == api)
+            .ok_or("missing vegetation profile")?
+            .1;
+        // SAFETY: Only the independently reviewed, compile-time inventory pin authorizes material stages.
+        let approved =
+            unsafe { sashiko_renderer::passes::pbr::ReviewedMaterials::pinned(pin, &review) }?;
+        let standard = resources.shaders.join(api);
+        let local = resources.materials.join(api);
+        config.shader_assets = PbrShaderAssets::new(format, move |name| {
+            let dir = if name.starts_with("materials/") {
+                &local
+            } else {
+                &standard
+            };
+            fs::read(dir.join(format!("{name}.{}", format.extension()))).map_err(|e| e.to_string())
+        })
+        .with_materials(approved, &[])?;
         config.shader_assets.register_graphs(
             ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?
                 .into_values(),
@@ -187,6 +222,9 @@ impl Scene {
                 objects: Vec::with_capacity(1 + 2 * 256 + 4),
                 floor: ground,
                 plant: Plant::default(),
+                meadow: None,
+                program,
+                dir,
                 imported: None,
                 inspection: None,
                 lines: Vec::with_capacity(4),
@@ -205,6 +243,11 @@ impl Scene {
             &mut self.materials,
             std::slice::from_ref(&self.floor),
         );
+        if let Some(grass) = &self.meadow {
+            for &o in &grass.parts {
+                assets.add_object(o);
+            }
+        }
         for object in self.plant.parts().chain(self.lines.iter().copied()) {
             assets.add_object(object);
         }
@@ -231,6 +274,7 @@ impl Scene {
         let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
         desc.extend(sashiko::vegetation::forest::Canopy::descriptions().repeat(2));
         desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
+        desc.extend(grass::descriptions().repeat(3));
         desc.extend(self.imported.iter().flatten().copied());
         desc.extend(images.repeat(2));
         if renderer
@@ -245,7 +289,13 @@ impl Scene {
 
     pub fn prepare(&mut self, r: &mut WindowRenderer, panel: &Panel, e: &Editor) -> Result<()> {
         let p = e.shown();
-        let changed = !self.plant.matches(p);
+        let changed = if let crate::studio::Preview::Grass(g) = p.as_ref() {
+            self.meadow
+                .as_ref()
+                .is_none_or(|m| !m.matches(g, &e.meadow))
+        } else {
+            !self.plant.matches(p)
+        };
         let inspect = Inspection::for_view(e.mode, e.display_lod());
         let geometry = changed || (inspect.is_some() && self.inspection != inspect);
         let glyphs = self
@@ -265,7 +315,21 @@ impl Scene {
             self.page = Some((atlas, image));
         }
         if geometry {
-            if changed {
+            if let crate::studio::Preview::Grass(g) = p.as_ref() {
+                if let Some(m) = &mut self.meadow {
+                    m.refresh(g, &e.meadow, r, &mut self.meshes, &mut self.materials)?;
+                } else {
+                    self.meadow = Some(Meadow::new(
+                        g,
+                        &e.meadow,
+                        r,
+                        &mut self.meshes,
+                        &mut self.materials,
+                        self.program.clone(),
+                        &self.dir,
+                    )?);
+                }
+            } else if changed {
                 self.plant
                     .prepare(p, r, &mut self.meshes, &mut self.materials)?;
             }
@@ -289,6 +353,18 @@ impl Scene {
 
     pub fn pose(&mut self, e: &Editor, camera: CameraView, seconds: f32) -> Result<()> {
         self.objects.clear();
+        if matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_)) {
+            self.meadow.as_ref().unwrap().pose(
+                e,
+                &mut self.meshes,
+                e.meadow.elapsed + e.meadow.values[5],
+                &mut self.objects,
+            )?;
+            if Inspection::for_view(e.mode, 0).is_some() {
+                self.objects.extend_from_slice(&self.lines);
+            }
+            return Ok(());
+        }
         self.objects.push(self.floor);
         let s = 4. / e.orbit.meters;
         let root = if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
@@ -332,7 +408,24 @@ impl Scene {
     }
 
     pub fn set_lighting(&mut self, e: &Editor) -> Result<()> {
-        self.sun = Sun::from_lux(e.lighting.direction(&e.orbit), [1., 0.96, 0.9], 4.4)?;
+        let grass = matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_));
+        let mut dir = e.lighting.direction(&e.orbit);
+        if grass && e.lighting == super::Lighting::Day {
+            let (s, c) = e.meadow.values[6].to_radians().sin_cos();
+            let (y, x) = e.meadow.values[7].to_radians().sin_cos();
+            dir = [s * x, y, c * x];
+        }
+        self.sun = Sun::from_lux(
+            dir,
+            [1., 0.96, 0.9],
+            if !grass {
+                4.4
+            } else if e.meadow.cloud {
+                1.15
+            } else {
+                5.1
+            },
+        )?;
         Ok(())
     }
 

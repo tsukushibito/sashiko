@@ -66,6 +66,11 @@ impl Panel {
         self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
         let shown = e.shown().as_ref();
         let views: &[(Mode, &str)] = match shown {
+            Preview::Grass(_) => &[
+                (Mode::Tree, "全体"),
+                (Mode::Wire, "ワイヤ"),
+                (Mode::Skeleton, "骨格"),
+            ],
             Preview::Imported(_) => &[
                 (Mode::Tree, "全体"),
                 (Mode::Wire, "ワイヤ"),
@@ -105,30 +110,34 @@ impl Panel {
             )?;
         }
         let tree = shown.canopy().is_some();
-        let (left, width, labels): (_, _, &[&str]) = if tree {
-            (
-                w - 423.,
-                51.,
-                &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"],
-            )
+        if matches!(shown, Preview::Grass(_)) {
+            self.grass_tools(e)?;
         } else {
-            (w - 334., 72., &["LOD 0", "LOD 1", "LOD 2"])
-        };
-        self.fill(rect(left, 79., w - left - 18., 42.), DARK, 9.);
-        for (i, label) in labels.iter().enumerate() {
+            let (left, width, labels): (_, _, &[&str]) = if tree {
+                (
+                    w - 423.,
+                    51.,
+                    &["LOD 0", "LOD 1", "LOD 2", "LOD 3", "遠景", "自動"],
+                )
+            } else {
+                (w - 334., 72., &["LOD 0", "LOD 1", "LOD 2"])
+            };
+            self.fill(rect(left, 79., w - left - 18., 42.), DARK, 9.);
+            for (i, label) in labels.iter().enumerate() {
+                self.button(
+                    rect(left + 5. + width * i as f32, 84., width - 3., 32.),
+                    label,
+                    Action::Lod(i),
+                    e.display_lod() == i,
+                )?;
+            }
             self.button(
-                rect(left + 5. + width * i as f32, 84., width - 3., 32.),
-                label,
-                Action::Lod(i),
-                e.display_lod() == i,
+                rect(w - 111., 84., 88., 32.),
+                "全景  F",
+                Action::Reset,
+                false,
             )?;
         }
-        self.button(
-            rect(w - 111., 84., 88., 32.),
-            "全景  F",
-            Action::Reset,
-            false,
-        )?;
         self.fill(rect(w - 334., 129., 316., 40.), DARK, 9.);
         for (i, (light, name)) in Lighting::ALL
             .into_iter()
@@ -204,6 +213,18 @@ impl Panel {
         }
         let lod = e.display_lod();
         let (title, stats) = match shown {
+            Preview::Grass(g) => (
+                format!(
+                    "{}   {:.3} m",
+                    e.meadow.key.as_deref().unwrap_or(g.design.name()),
+                    g.mesh.height
+                ),
+                format!(
+                    "{} 株    /    {} 三角形",
+                    g.mesh.count.iter().sum::<usize>(),
+                    g.mesh.triangles
+                ),
+            ),
             Preview::Imported(t) => {
                 let n: usize = t
                     .parts

@@ -128,7 +128,7 @@ MaterialSample sample_material(
     result.surface.transmission = 0.0;
     [branch]
     if (result.surface.leaf_cluster) {
-        // Reuse the normal binding. No ORM, emissive or transmission lookup.
+        // The canopy recipe needs only the two leaf textures.
         float4 detail = material_texel(normal_image, normal_sampler, material.flags.z >> 13u, grad);
         mapped = unpack_normal(detail.xyz, material.emissive_normal_scale.w, 1u);
         result.surface.base_color = base.rgb;
@@ -136,7 +136,14 @@ MaterialSample sample_material(
         result.surface.metallic = 0.0;
         result.surface.occlusion = lerp(1.0, saturate(detail.z), material.metallic_roughness_occlusion_cutoff.z);
         result.surface.transmission = saturate(detail.w);
-        result.surface.emissive = material.emissive_normal_scale.rgb * base.rgb * result.surface.occlusion;
+        if (material.flags.w != 0u) {
+            float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
+            float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);
+            result.surface.roughness = lerp(orm.g, max(0.14, orm.g * 0.34), wet);
+            result.surface.base_color *= lerp(1., 0.73, wet);
+            mapped.xy *= lerp(1., 0.7, wet);
+        }
+        result.surface.emissive = material.emissive_normal_scale.rgb * result.surface.base_color * result.surface.occlusion;
     } else {
         sample_terrain(texcoord, grad.dx, grad.dy, result.surface.base_color, mapped, result.surface.roughness);
         mapped.xy *= material.metallic_roughness_occlusion_cutoff.y;
@@ -149,7 +156,17 @@ MaterialSample sample_material(
     result.surface.geometric_normal = front_facing ? frame.n : -frame.n;
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.
-    result.surface.normal = (front_facing || result.surface.leaf_cluster) ? n : -n;
+    result.surface.normal = (front_facing || (result.surface.leaf_cluster && material.flags.w == 0u)) ? n : -n;
+    if (leaf && material.flags.w >= 2u) {
+        float3 debug_color = result.surface.base_color;
+        if (material.flags.w == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
+        if (material.flags.w == 4u) debug_color = result.surface.roughness.xxx;
+        if (material.flags.w == 5u) debug_color = result.surface.transmission.xxx;
+        if (material.flags.w == 6u) debug_color = result.surface.occlusion.xxx;
+        result.surface.emissive = debug_color;
+        result.surface.base_color = 0.;
+        result.surface.transmission = 0.;
+    }
     return result;
 #endif
 }

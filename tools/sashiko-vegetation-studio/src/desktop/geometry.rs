@@ -130,6 +130,11 @@ impl Inspection {
                 Ok(())
             };
             match p {
+                Preview::Grass(g) => {
+                    for section in g.mesh.sections.iter().take(1) {
+                        inspect(&section.mesh)?;
+                    }
+                }
                 Preview::Imported(tree) => {
                     for part in &tree.parts {
                         inspect(&part.levels[lod])?;
@@ -153,6 +158,21 @@ impl Inspection {
                 let ink = overlay([0.03, 0.8, 0.98], fill);
                 out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
             }
+        } else if let Preview::Grass(g) = p {
+            let mut lines = Lines::default();
+            for a in g.skeleton.axes.iter().take(6000) {
+                for i in 0..5 {
+                    lines.add(
+                        a.point(i as f32 * 0.2),
+                        a.point((i + 1) as f32 * 0.2),
+                        0.00032,
+                    )?;
+                }
+            }
+            out.push((
+                MeshData::pbr(&lines.vertices, &lines.indices)?,
+                overlay([0.12, 0.29, 0.09], [0.05, 0.13, 0.06]),
+            ));
         } else if let Preview::Herb(h) = p {
             let ink = overlay([0.12, 0.29, 0.09], [0.05, 0.13, 0.06]);
             if self == Self::Proxy {

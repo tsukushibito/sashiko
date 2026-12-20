@@ -4,6 +4,31 @@
 [格子単位の積分](#froxel-integration-dispatch)には変更前後の起動数と画素の照合結果がある。
 木の遠景と旧表示限界の比較は [森林 LOD](forest.md)、移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。以下の過去の測定にある木の距離フェードと表示範囲は当時の設定。
 
+<a id="grass-reference"></a>
+
+## ノシバとチガヤの制作プレビュー
+
+`sashiko-wioa.29`。Windows x64 の[植生スタジオ](../development/production-tools.md#grass-reference)で seed 42 を基準に検証。比較元は `e078b9a4` の草花 `grass` と `grass --patch`。既存の草花と同一寸法や同一密度のモデルではない。形態の参照は[日本草地畜産種子協会のシバ写真](https://souchi.lin.gr.jp/skill/pdf/shiba.pdf#page=10)と[平塚市博物館のチガヤの群生](https://www.hirahaku.jp/hakubutsukan_archive/seibutsu/00000033/222.html)。写真自体は素材に含めていない。
+
+- ノシバはほふく茎の節から複数の芽、チガヤは長く反った葉と穂を生成する。葉の曲率・折れ・ねじれに応じて分割し、幅方向の稜線、葉先、色、葉脈、薄葉の透過を別々に調整する。生成画像は葉の不均一な色と傷に使う。[原画の出所](../../tools/sashiko-vegetation-studio/materials/generation.json)と [SHA-256](../../tools/sashiko-vegetation-studio/materials/SHA256SUMS)を記録した。
+- 実機で単色背景、土の試験区、単株、接写、地上 40 cm、立ち、俯瞰、逆光と側光、晴天・曇天、濡れ、踏み跡、白穂を撮影した。曇天は直射と補助光の調整、濡れは色・法線・粗さの変化で近似した。実際の天候シミュレーションや葉上の水滴は含まない。白穂の繊維はマスク付きの細い面で近似しており、最近接では束が判別できる。群落の診断表示はワイヤが先頭の区画、骨格が最大 6,000 軸。
+- `--sequence 180 --clean` を単株 2 種（側光・逆光）、混生（low）、踏み跡（eye、wet、cloud）、白穂（low）の順に撮影。動画は 1920×1080、30 fps、900 フレーム。静止画・動画・編集案件は Git 外に保管する。
+- `compare --count 4` の CPU 生成時間は単株初回 114～139 ms、材質再利用時 0.48～0.99 ms。4 m 混生初回 303 ms、後続の 3 シードは 172～190 ms。画像の読み込み・焼き込みを含む初回と、同一プロセスでシードだけ変えた場合。画面反映やファイル出力の時間は除く。混生の初期状態はノシバ 3,449、チガヤ 622、合計 1,772,814 三角形。単株と混生の高精細 glTF を配布案件から出力した。
+- 単株更新、A/B 切替、取消・やり直し、選んだ種だけの採用、再読込、競合する保存の拒否を CPU 試験で確認した。`capture,development-validation` の `edit --preset mixed-grass --exercise` は D3D12 と Vulkan で各 88 フレーム完了。両 API で検証エラーなし。
+
+GeForce RTX 3060、D3D12、release、1920×1080。`edit --preset <ID> --benchmark --clean` で風を再生し、4 m だけ `--camera low` を追加。60 フレーム予熱後、241 区間の表示間隔を測定した。表示同期を含み、GPU 単体の所要時間や余力は示さない。
+
+| ID | 平均 fps | p50 ms | p95 ms |
+|---|---:|---:|---:|
+| noshiba | 59.98 | 16.66 | 17.01 |
+| chigaya | 59.98 | 16.67 | 17.01 |
+| turf | 59.99 | 16.67 | 16.83 |
+| cogon | 59.98 | 16.67 | 16.95 |
+| mixed-grass | 60.00 | 16.66 | 16.77 |
+| plumes | 60.00 | 16.67 | 16.80 |
+
+`SASHIKO_VEGETATION_PRESET=mixed-grass`、`SASHIKO_VEGETATION_API=d3d12` または `vulkan` を指定し、GPU を占有して `cargo test --release --locked -p sashiko-vegetation-studio --features memory-profiling,capture --bin vegetation steady_preview -- --ignored --nocapture` を実行した。風を再生したまま定点、旋回、準備済みの土の表示切替を各 8 フレーム予熱、各 64 フレーム測定。両 API で Rust ヒープ操作、VMA ホスト操作、描画資源生成・破棄は 0 回。既存プールのリセットを許容した。再生成、編集時の GPU への転送、UI の再構築は測定範囲外。
+
 <a id="vegetation"></a>
 
 ## 樹木の成長、形と配信

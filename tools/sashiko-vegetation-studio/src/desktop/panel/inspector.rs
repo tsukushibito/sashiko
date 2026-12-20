@@ -13,7 +13,7 @@ use sashiko_vegetation_cook::{
 };
 
 impl Panel {
-    fn slider(&mut self, e: &Editor, f: Field, y: f32) -> Result<()> {
+    pub(super) fn slider(&mut self, e: &Editor, f: Field, y: f32) -> Result<()> {
         let range = f.range();
         self.label(rect(20., y, 190., 23.), range.label, 14., LIGHT, false)?;
         self.number(e, rect(231., y, 75., 23.), Some(f))?;
@@ -37,7 +37,7 @@ impl Panel {
         Ok(())
     }
 
-    fn number(&mut self, e: &Editor, r: Rect, f: Option<Field>) -> Result<()> {
+    pub(super) fn number(&mut self, e: &Editor, r: Rect, f: Option<Field>) -> Result<()> {
         let active = e.entry.as_ref().filter(|(key, _)| *key == f);
         let value = if let Some((_, v)) = active {
             format!("{v}|")
@@ -116,6 +116,9 @@ impl Panel {
         let h = self.size[1];
         let d = e.studio.document();
         self.fill(rect(0., 60., WIDTH, h - 60.), PANEL, 0.);
+        if let Document::Grass(g) = d {
+            return self.grass_panel(e, g);
+        }
         if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
             self.label(
                 rect(20., 76., 280., 32.),
@@ -172,7 +175,12 @@ impl Panel {
             )?;
             return Ok(());
         }
-        self.label(rect(20., 72., 124., 26.), "プリセット", 14., MUTED, false)?;
+        self.button(
+            rect(20., 70., 124., 29.),
+            "草地",
+            Action::Grass(super::super::meadow::Command::Preset(0)),
+            false,
+        )?;
         self.button(
             rect(158., 70., 72., 29.),
             "樹木",
@@ -189,6 +197,7 @@ impl Panel {
         self.number(e, rect(80., 152., 168., 30.), None)?;
         self.button(rect(255., 152., 51., 30.), "+ 1", Next, false)?;
         match d {
+            Document::Grass(_) => unreachable!(),
             Document::Herb(d) => {
                 for (i, (kind, name)) in HerbKind::ALL
                     .into_iter()

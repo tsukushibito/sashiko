@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 
 const WIND_FORMAT: &str = "float32x2-le, primitive order";
 
-fn foliage(name: &str, first: usize) -> serde_json::Value {
+pub(crate) fn foliage(name: &str, first: usize) -> serde_json::Value {
     json!({
         "name":name, "doubleSided":true, "normalTexture":{"index":first+1},
         "occlusionTexture":{"index":first+2}, "alphaMode":"MASK",
@@ -96,7 +96,7 @@ fn write_levels<const N: usize>(
         .collect()
 }
 
-fn write_level(
+pub(crate) fn write_level(
     out: &Path,
     basename: &str,
     level: &[&Mesh],

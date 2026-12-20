@@ -10,6 +10,8 @@ use std::{
 
 #[derive(Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub version: u64,
     pub id: String,
     pub kind: String,
     pub images: BTreeMap<String, String>,
@@ -76,23 +78,36 @@ pub struct DesignEdit {
     root: PathBuf,
     id: String,
     original: serde_json::Value,
+    version: u64,
 }
 impl DesignEdit {
     pub fn open(root: &Path, id: &str) -> io::Result<Self> {
-        if root.join("manifest.json").exists() {
+        Self::from_library(&Library::open(root)?, id)
+    }
+    /// Use the same immutable read that supplied the working copy.
+    pub fn from_library(library: &Library, id: &str) -> io::Result<Self> {
+        if library.root.join("manifest.json").exists() {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
                 "import the standard pack into your project before editing",
             ));
         }
-        let library = Library::open(root)?;
         let record = library.get(id)?;
         let original = record.design.clone().ok_or_else(invalid)?;
         Ok(Self {
-            root: library.root,
+            root: library.root.clone(),
+            version: record.version,
             id: id.to_owned(),
             original,
         })
+    }
+    /// Open the version guard and the editable document in a single read.
+    pub fn snapshot(root: &Path, id: &str) -> io::Result<(serde_json::Value, Self)> {
+        let guard = Self::open(root, id)?;
+        Ok((guard.original.clone(), guard))
+    }
+    pub fn version(&self) -> u64 {
+        self.version
     }
     pub fn save(&mut self, design: serde_json::Value) -> io::Result<()> {
         let lock = fs::OpenOptions::new()
@@ -104,12 +119,13 @@ impl DesignEdit {
         let path = self.root.join("library.json");
         let mut document: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
         let record = &mut document["materials"][&self.id];
-        if record["design"] != self.original {
+        if record["design"] != self.original || record["version"].as_u64() != Some(self.version) {
             return Err(io::Error::other(
                 "design changed in another session, reload first",
             ));
         }
-        if design["species"]["material"] != self.original["species"]["material"]
+        if design["plot"] != self.original["plot"]
+            || design["species"]["material"] != self.original["species"]["material"]
             || design["herb"] != self.original["herb"]
         {
             return Err(io::Error::other(
@@ -127,6 +143,7 @@ impl DesignEdit {
             .join(format!(".library-{}.tmp", std::process::id()));
         fs::write(&temp, serde_json::to_vec_pretty(&document)?)?;
         fs::rename(temp, path)?;
+        self.version += 1;
         self.original = design;
         Ok(())
     }

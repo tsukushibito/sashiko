@@ -118,7 +118,7 @@ fn compare(mut api: RuntimeConfig, vertex: bool, views: usize, crowd: Crowd) -> 
     } else {
         let format = api.shader_format();
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../crates/sashiko-renderer/tests/fixtures/shaders")
+            .join("../../crates/sashiko-renderer/standard-shaders")
             .join(format.asset_directory())
             .join(format!("skin.comp.{}", format.extension()));
         sashiko_renderer::mesh::ComputeSkinProgram::import(format, &std::fs::read(path)?)?

@@ -219,6 +219,27 @@ impl LeafCluster {
     }
 
     pub fn material(self) -> Result<PbrMaterial, GraphError> {
+        self.bind_leaf(None, 0., 0)
+    }
+    /// A real, thin blade. The two faces follow the geometric orientation.
+    /// ORM contains occlusion, roughness and a wetting mask in blue.
+    pub fn blade(
+        self,
+        orm: MaterialTexture,
+        wetness: f32,
+        diagnostic: u32,
+    ) -> Result<PbrMaterial, GraphError> {
+        if !(0.0..=1.).contains(&wetness) || diagnostic > 5 {
+            return Err(GraphError::invalid_input("invalid blade parameters"));
+        }
+        self.bind_leaf(Some(orm), wetness, diagnostic + 1)
+    }
+    fn bind_leaf(
+        self,
+        orm: Option<MaterialTexture>,
+        wetness: f32,
+        mode: u32,
+    ) -> Result<PbrMaterial, GraphError> {
         if !self.detail.is_leaf_detail()
             || !self.cutoff.is_finite()
             || self.cutoff < 0.
@@ -234,9 +255,9 @@ impl LeafCluster {
             .tint
             .into_iter()
             .chain(self.fill_nits)
-            .chain([1., 0., 0.84, 1., self.cutoff])
+            .chain([1., wetness, 0.84, 1., self.cutoff])
             .map(f32::to_bits)
-            .chain([1, 1, 1, 0]);
+            .chain([1, 1, 1, mode]);
         for (out, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
             *out = word.to_le_bytes();
         }
@@ -246,6 +267,7 @@ impl LeafCluster {
             SpecialTextures {
                 base_color: Some(self.color),
                 normal: Some(self.detail),
+                orm,
                 ..Default::default()
             },
         )

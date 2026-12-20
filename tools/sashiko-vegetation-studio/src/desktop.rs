@@ -4,6 +4,7 @@ mod editor;
 mod fields;
 mod geometry;
 mod input;
+mod meadow;
 mod panel;
 mod scene;
 
@@ -38,6 +39,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Resources {
     shaders: PathBuf,
     canvas: PathBuf,
+    materials: PathBuf,
     font: PathBuf,
 }
 
@@ -47,6 +49,7 @@ impl Resources {
             Self {
                 shaders: bundle.join("shaders"),
                 canvas: bundle.join("shaders"),
+                materials: bundle.join("shaders"),
                 font: bundle.join("NotoSansJP-Regular.otf"),
             }
         } else {
@@ -56,6 +59,7 @@ impl Resources {
             Self {
                 shaders: source.join("standard-shaders"),
                 canvas: source.join("canvas-shaders"),
+                materials: tool.join("material-shaders"),
                 font: repo.join("crates/sashiko-ui/fonts/NotoSansJP-Regular.otf"),
             }
         }
@@ -64,6 +68,20 @@ impl Resources {
 
 pub fn command(base: Command) -> Command {
     let cmd = base
+        .arg(
+            Arg::new("camera")
+                .long("camera")
+                .value_parser(["macro", "low", "eye", "top"]),
+        )
+        .arg(Arg::new("cloud").long("cloud").action(ArgAction::SetTrue))
+        .arg(Arg::new("wet").long("wet").action(ArgAction::SetTrue))
+        .arg(Arg::new("clean").long("clean").action(ArgAction::SetTrue))
+        .arg(
+            Arg::new("benchmark")
+                .long("benchmark")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(Arg::new("breeze").long("breeze").action(ArgAction::SetTrue))
         .arg(Arg::new("vulkan").long("vulkan").action(ArgAction::SetTrue))
         .arg(
             Arg::new("exercise")
@@ -107,6 +125,12 @@ pub fn command(base: Command) -> Command {
     #[cfg(feature = "capture")]
     let cmd = cmd
         .arg(
+            Arg::new("sequence")
+                .long("sequence")
+                .value_parser(clap::value_parser!(u32).range(2..=1800))
+                .conflicts_with_all(["exercise", "study", "shot", "benchmark"]),
+        )
+        .arg(
             Arg::new("study")
                 .long("study")
                 .action(ArgAction::SetTrue)
@@ -122,6 +146,10 @@ pub fn command(base: Command) -> Command {
 }
 
 struct Session {
+    timings: Vec<f32>,
+    benchmark: bool,
+    #[cfg(feature = "capture")]
+    sequence: Option<(PathBuf, u32, f32, f32)>,
     window: Arc<NativeWindow>,
     size: [u32; 2],
     renderer: WindowRenderer,
@@ -150,54 +178,91 @@ impl Session {
     }
 
     fn exercise(&mut self) -> Result<()> {
-        let action = match self.frames {
-            0 if self.editor.comparing => Action::Compare,
-            0 => Action::Pin,
-            1 => Action::Lod(3),
-            3 => Action::Lod(4),
-            4 => Action::Lod(5),
-            6 => Action::Lod(0),
-            2 => Action::Species(Preset::Keyaki),
-            5 => Action::Tab(fields::Tab::Curves),
-            8 => Action::Mode(Mode::Exposure),
-            11 => Action::Compare,
-            14 => Action::Mode(Mode::Skeleton),
-            17 => Action::Compare,
-            20 => Action::Tab(fields::Tab::Site),
-            23 => Action::Mode(Mode::Bare),
-            26 => Action::Lod(2),
-            29 => Action::Species(Preset::Akamatsu),
-            32 => Action::Mode(Mode::Tree),
-            35 => Action::Undo,
-            38 => Action::Redo,
-            40 => Action::Transfer(LeafNormals::Branch),
-            41 => Action::Lod(1),
-            43 => Action::Transfer(LeafNormals::Hybrid),
-            44 => Action::Lod(0),
-            46 => Action::Mode(Mode::Normals),
-            47 => Action::Reset,
-            48 => Action::Light(Lighting::Back),
-            49 => Action::Mode(Mode::Tree),
-            50 => Action::Light(Lighting::Day),
-            52 => Action::Herb(HerbKind::Grass),
-            54 => Action::Patch(true),
-            56 => Action::Wind,
-            58 => Action::Mode(Mode::Wire),
-            60 => Action::Herb(HerbKind::Fern),
-            62 => Action::Mode(Mode::Proxy),
-            64 => Action::Lod(1),
-            66 => Action::Mode(Mode::Normals),
-            68 => Action::Herb(HerbKind::Sasa),
-            70 => Action::Mode(Mode::Skeleton),
-            72 => Action::Herb(HerbKind::YellowFlower),
-            74 => Action::Herb(HerbKind::BlueFlower),
-            76 => Action::Lod(2),
-            78 => Action::Undo,
-            80 => Action::Redo,
-            82 => Action::Compare,
-            84 => Action::Compare,
-            86 => Action::Species(Preset::Sugi),
-            _ => return Ok(()),
+        let action = if matches!(self.editor.studio.document(), Document::Grass(_)) {
+            use meadow::Command::*;
+            match self.frames {
+                0 => Action::Pin,
+                1 => Action::Grass(Camera(1)),
+                2 => Action::Grass(Wind(3)),
+                4 => Action::Grass(Cloud),
+                6 => Action::Grass(Diagnostic(2)),
+                8 => Action::Grass(Diagnostic(0)),
+                11 => Action::Grass(Preset(0)),
+                15 => Action::Mode(Mode::Skeleton),
+                18 => Action::Mode(Mode::Wire),
+                21 => Action::Mode(Mode::Tree),
+                22 => Action::Next,
+                24 => Action::Undo,
+                26 => Action::Redo,
+                28 => Action::Grass(Preset(1)),
+                31 => Action::Grass(Blossom),
+                34 => Action::Grass(Promote),
+                38 => Action::Grass(Preset(4)),
+                42 => Action::Grass(Wind(1)),
+                45 => Action::Compare,
+                48 => Action::Compare,
+                53 => Action::Grass(Camera(3)),
+                54 => Action::Grass(Ground),
+                56 => Action::Grass(Ground),
+                58 => Action::Grass(Tab(4)),
+                60 => Action::Grass(Tab(5)),
+                64 => Action::Grass(Tab(0)),
+                66 => Action::Grass(Tab(2)),
+                70 => Action::Grass(Preset(5)),
+                74 => Action::Grass(Preset(6)),
+                79 => Action::Grass(Camera(1)),
+                _ => return Ok(()),
+            }
+        } else {
+            match self.frames {
+                0 if self.editor.comparing => Action::Compare,
+                0 => Action::Pin,
+                1 => Action::Lod(3),
+                3 => Action::Lod(4),
+                4 => Action::Lod(5),
+                6 => Action::Lod(0),
+                2 => Action::Species(Preset::Keyaki),
+                5 => Action::Tab(fields::Tab::Curves),
+                8 => Action::Mode(Mode::Exposure),
+                11 => Action::Compare,
+                14 => Action::Mode(Mode::Skeleton),
+                17 => Action::Compare,
+                20 => Action::Tab(fields::Tab::Site),
+                23 => Action::Mode(Mode::Bare),
+                26 => Action::Lod(2),
+                29 => Action::Species(Preset::Akamatsu),
+                32 => Action::Mode(Mode::Tree),
+                35 => Action::Undo,
+                38 => Action::Redo,
+                40 => Action::Transfer(LeafNormals::Branch),
+                41 => Action::Lod(1),
+                43 => Action::Transfer(LeafNormals::Hybrid),
+                44 => Action::Lod(0),
+                46 => Action::Mode(Mode::Normals),
+                47 => Action::Reset,
+                48 => Action::Light(Lighting::Back),
+                49 => Action::Mode(Mode::Tree),
+                50 => Action::Light(Lighting::Day),
+                52 => Action::Herb(HerbKind::Grass),
+                54 => Action::Patch(true),
+                56 => Action::Wind,
+                58 => Action::Mode(Mode::Wire),
+                60 => Action::Herb(HerbKind::Fern),
+                62 => Action::Mode(Mode::Proxy),
+                64 => Action::Lod(1),
+                66 => Action::Mode(Mode::Normals),
+                68 => Action::Herb(HerbKind::Sasa),
+                70 => Action::Mode(Mode::Skeleton),
+                72 => Action::Herb(HerbKind::YellowFlower),
+                74 => Action::Herb(HerbKind::BlueFlower),
+                76 => Action::Lod(2),
+                78 => Action::Undo,
+                80 => Action::Redo,
+                82 => Action::Compare,
+                84 => Action::Compare,
+                86 => Action::Species(Preset::Sugi),
+                _ => return Ok(()),
+            }
         };
         let e = &mut self.editor;
         e.activate(action, sashiko_ui::Rect::UNIT, MouseButton::Left)
@@ -230,9 +295,18 @@ impl WindowGame<Input> for Session {
             shot.apply(&mut self.editor);
             self.shot = Some((shot.path.clone(), self.frames));
         }
+        #[cfg(feature = "capture")]
+        if let Some((folder, count, yaw, zoom)) = &self.sequence {
+            let f = self.frames as f32 / (*count - 1) as f32;
+            let smooth = f * f * (3. - 2. * f);
+            self.editor.orbit.yaw = yaw + 0.68 * (smooth - 0.5);
+            self.editor.orbit.zoom = *zoom;
+            self.editor.meadow.values[5] = self.frames as f32 / 30.;
+            self.shot = Some((folder.join(format!("{:04}.png", self.frames)), self.frames));
+        }
         if self.exercise {
             self.exercise()?;
-        } else if !self.recording() {
+        } else if !self.benchmark && !self.recording() {
             input.apply(&self.window, &mut self.panel, &mut self.editor)?;
         }
         let e = &mut self.editor;
@@ -250,6 +324,7 @@ impl WindowGame<Input> for Session {
         }
         if e.wind {
             self.elapsed += dt;
+            e.meadow.elapsed += dt.as_secs_f32();
         }
         self.scene.pose(e, camera, self.elapsed.as_secs_f32())?;
         Ok(())
@@ -285,7 +360,10 @@ impl WindowGame<Input> for Session {
             _ => Presentation::Retry,
         })
     }
-    fn presented(&mut self, _: Duration) {
+    fn presented(&mut self, interval: Duration) {
+        if self.benchmark && self.frames >= 60 {
+            self.timings.push(interval.as_secs_f32() * 1000.);
+        }
         self.frames += 1;
     }
 }
@@ -330,6 +408,9 @@ fn frame_plant(e: &mut Editor, frame: &str) {
     if frame == "tip" {
         let (_, right, up) = e.orbit.axes();
         let (tip, span) = match p.as_ref() {
+            crate::studio::Preview::Grass(g) => {
+                (g.skeleton.axes[1].point(0.65), g.mesh.height * 0.18)
+            }
             crate::studio::Preview::Imported(_) => (Vec3::Y * p.height(), p.height() * 0.25),
             crate::studio::Preview::Tree(p) => {
                 // Follow the outermost live shoot, independent of card placement and LOD.
@@ -431,13 +512,14 @@ fn open(
     out: &Path,
     args: &ArgMatches,
 ) -> Result<(WindowHost<Input>, Session, Option<usize>)> {
-    let studio = Studio::new(d, materials).map_err(|e| e.to_string())?;
+    let studio = Studio::new(d, materials.clone()).map_err(|e| e.to_string())?;
     let mut editor = Editor::new(studio, out.to_owned());
-    if let Some(root) = args.get_one::<PathBuf>("library") {
-        editor.project = Some(sashiko_asset_library::DesignEdit::open(
-            root,
-            args.get_one::<String>("preset").unwrap(),
-        )?);
+    if let Some(root) = args.get_one::<PathBuf>("library")
+        && let Document::Grass(design) = editor.studio.document()
+    {
+        editor.meadow.library = Some(root.clone());
+        editor.meadow.key = args.get_one::<String>("preset").cloned();
+        editor.meadow.initial = Some(design.plot);
     }
     if let Some(path) = args.get_one::<PathBuf>("tree") {
         if !path
@@ -476,7 +558,26 @@ fn open(
     };
     frame_plant(&mut editor, args.get_one::<String>("framing").unwrap());
     let exercise = args.get_flag("exercise");
-    let limit = exercise.then_some(88);
+    let benchmark = args.get_flag("benchmark");
+    editor.wind = args.get_flag("breeze") || benchmark;
+    editor.meadow.clean = args.get_flag("clean");
+    editor.meadow.cloud = args.get_flag("cloud");
+    editor.meadow.values[0] = if args.get_flag("wet") { 1. } else { 0. };
+    if let Some(cam) = args.get_one::<String>("camera") {
+        editor
+            .grass(meadow::Command::Camera(match cam.as_str() {
+                "macro" => 0,
+                "low" => 1,
+                "eye" => 2,
+                _ => 3,
+            }))
+            .map_err(|e| e.to_string())?;
+    }
+    let limit = if benchmark {
+        Some(301)
+    } else {
+        exercise.then_some(88)
+    };
     #[cfg(feature = "capture")]
     let shot = args.get_one::<PathBuf>("shot").cloned();
     #[cfg(feature = "capture")]
@@ -487,12 +588,26 @@ fn open(
         Vec::new()
     };
     #[cfg(feature = "capture")]
+    let sequence = args
+        .get_one::<u32>("sequence")
+        .map(|&n| (out.to_owned(), n, editor.orbit.yaw, editor.orbit.zoom));
+    #[cfg(feature = "capture")]
+    if sequence.is_some() {
+        std::fs::create_dir_all(out)?;
+        editor.wind = false;
+    }
+    #[cfg(feature = "capture")]
     let limit = limit
+        .or_else(|| sequence.as_ref().map(|s| s.1 as usize))
         .or_else(|| shot.is_some().then_some(1))
         .or_else(|| (!study.is_empty()).then_some(study.len()));
     let host = WindowHost::open(
         "Sashiko   /   植生スタジオ",
-        [1500, 920],
+        if benchmark || editor.meadow.clean {
+            [1920, 1080]
+        } else {
+            [1500, 920]
+        },
         Input::default(),
         Duration::from_secs(15),
     )?;
@@ -511,16 +626,21 @@ fn open(
         window.clone(),
         backend,
         scene::camera(&editor, size, logical)?,
+        materials,
     )?;
     let mut panel = Panel::new(&resources.font)?;
     panel.prepare(&editor, logical)?;
     scene.prepare(&mut renderer, &panel, &editor)?;
     editor.dirty = false;
     #[cfg(feature = "capture")]
-    if shot.is_some() || !study.is_empty() {
+    if shot.is_some() || !study.is_empty() || sequence.is_some() {
         renderer.prepare_capture(scene.assets(), false)?;
     }
     let session = Session {
+        timings: Vec::with_capacity(241),
+        benchmark,
+        #[cfg(feature = "capture")]
+        sequence,
         window,
         size,
         renderer,
@@ -546,10 +666,45 @@ impl Session {
     }
 }
 
-pub fn run(d: Document, materials: PathBuf, out: &Path, args: &ArgMatches) -> Result<()> {
+pub fn run(
+    d: Document,
+    materials: PathBuf,
+    out: &Path,
+    args: &ArgMatches,
+    library: Option<&sashiko_asset_library::Library>,
+) -> Result<()> {
+    let project = library
+        .map(|lib| {
+            sashiko_asset_library::DesignEdit::from_library(
+                lib,
+                args.get_one::<String>("preset").unwrap(),
+            )
+        })
+        .transpose()?;
     let (host, mut session, limit) = open(d, materials, out, args)?;
-    let result = host.run(&mut session, limit, Duration::from_secs(60));
+    session.editor.project = project;
+    let result = host.run(
+        &mut session,
+        limit,
+        Duration::from_secs(if limit.is_some_and(|n| n > 60) {
+            600
+        } else {
+            60
+        }),
+    );
     let frames = session.frames;
+    if !session.timings.is_empty() {
+        let times = &mut session.timings;
+        times.sort_by(f32::total_cmp);
+        println!(
+            "{:?} {} frames, {:.2} fps, p50 {:.2} ms p95 {:.2} ms",
+            session.size,
+            times.len(),
+            1000. * times.len() as f32 / times.iter().sum::<f32>(),
+            times[times.len() / 2],
+            times[times.len() * 95 / 100]
+        );
+    }
     session.close()?;
     result?;
     println!("{frames} frames presented");
@@ -615,7 +770,11 @@ mod tests {
         let dt = Duration::from_secs_f32(1. / 60.);
         let herb = session.editor.shown().canopy().is_none();
         session.editor.wind = true;
-        let modes = ["idle", "orbit", "lod"];
+        let grass = matches!(
+            session.editor.shown().as_ref(),
+            crate::studio::Preview::Grass(_)
+        );
+        let modes = ["idle", "orbit", if grass { "soil" } else { "lod" }];
         let mut totals = [Snapshot::default(); 3];
         for (mode, total) in modes.into_iter().zip(&mut totals) {
             for frame in 0..72 {
@@ -634,6 +793,9 @@ mod tests {
                 let before = Snapshot::now();
                 if mode == "orbit" {
                     session.editor.orbit.yaw += 0.025;
+                }
+                if mode == "soil" {
+                    session.editor.meadow.soil = frame % 2 == 0;
                 }
                 session.update(&mut input, dt)?;
                 if mode == "lod" {

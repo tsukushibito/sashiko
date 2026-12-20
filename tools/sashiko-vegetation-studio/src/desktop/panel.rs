@@ -1,6 +1,7 @@
 //! Layout is rebuilt only when UI state changes. Hit testing uses the same
 //! logical rectangles as painting, including after a DPI change.
 mod inspector;
+mod meadow;
 mod toolbar;
 
 use super::{
@@ -140,8 +141,10 @@ impl Panel {
         self.paint(rect(0., 0., w, h), Paint::Image(ImageId::Asset(0)));
         self.hit
             .push((rect(WIDTH, 60., w - WIDTH, h - 136.), Action::Canvas));
-        self.inspector(e)?;
-        self.toolbar(e)?;
+        if !e.meadow.clean {
+            self.inspector(e)?;
+            self.toolbar(e)?;
+        }
         self.list
             .replace(&self.draws)
             .map_err(|e| format!("UI capacity {}", e.required))?;

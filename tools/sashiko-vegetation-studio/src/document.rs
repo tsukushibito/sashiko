@@ -1,5 +1,6 @@
 //! Shared document boundary for the CLI and the interactive editor.
 use crate::Result;
+use sashiko_vegetation_cook::grass::GrassDesign;
 use sashiko_vegetation_cook::{
     Error,
     herb::{HerbDesign, Parameter},
@@ -11,9 +12,13 @@ use std::{fs, io::Read, path::Path};
 #[serde(untagged)]
 pub(crate) enum Document {
     Herb(HerbDesign),
+    Grass(Box<GrassDesign>),
     Tree(Box<Design>),
 }
 fn read_design(preset: &str) -> Result<Document> {
+    if let Some(d) = GrassDesign::preset(preset) {
+        return Ok(Document::Grass(Box::new(d)));
+    }
     match HerbDesign::preset(preset) {
         Err(Error::UnknownPreset) => {}
         result => return Ok(Document::Herb(result?)),
@@ -41,6 +46,7 @@ impl Document {
         match self {
             Self::Tree(t) => &t.species.name,
             Self::Herb(h) => h.herb.name(),
+            Self::Grass(g) => g.name(),
         }
     }
 
@@ -57,6 +63,16 @@ impl Document {
             doc.set_seed(seed);
         }
         match &mut doc {
+            Self::Grass(_) => {
+                if args.get_flag("patch")
+                    || Parameter::ALL.iter().any(|p| args.contains_id(p.name()))
+                    || ["age", "leaf-normals", "habitat"]
+                        .iter()
+                        .any(|p| args.contains_id(p))
+                {
+                    return Err("edit grass parameters in design JSON".into());
+                }
+            }
             Self::Herb(d) => {
                 if ["age", "leaf-normals", "habitat"]
                     .into_iter()
@@ -99,18 +115,21 @@ impl Document {
     pub fn seed(&self) -> u64 {
         match self {
             Self::Tree(t) => t.growth.seed,
+            Self::Grass(d) => d.seed,
             Self::Herb(d) => d.seed,
         }
     }
     pub fn set_seed(&mut self, seed: u64) {
         match self {
             Self::Tree(t) => t.growth.seed = seed,
+            Self::Grass(d) => d.seed = seed,
             Self::Herb(d) => d.seed = seed,
         }
     }
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Tree(t) => t.validate()?,
+            Self::Grass(d) => d.validate()?,
             Self::Herb(d) => d.validate()?,
         }
         Ok(())

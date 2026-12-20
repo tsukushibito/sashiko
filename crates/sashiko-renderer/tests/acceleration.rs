@@ -154,7 +154,7 @@ impl Fixture {
         let a = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
         let b = meshes.create(MeshData::pbr(&tri.map(vertex), &[0, 1, 2])?)?;
         let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/shaders")
+            .join("standard-shaders")
             .join(format.asset_directory())
             .join(format!("skin.comp.{}", format.extension()));
         let kernel = ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;

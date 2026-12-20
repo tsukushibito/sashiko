@@ -28,6 +28,7 @@
 //! ```
 pub mod cook;
 mod geometry;
+pub mod grass;
 pub mod herb;
 pub mod tree;
 pub use sashiko_vegetation::{Error, Mesh, Vec3, Vertex, cooked};

@@ -35,7 +35,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
     let mesh = MeshData::skinned_pbr(&vertices, &[0, 64, 2], 2, &[weights; 65])?;
     let format = api.shader_format();
     let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sashiko-renderer/tests/fixtures/shaders")
+        .join("../../crates/sashiko-renderer/standard-shaders")
         .join(format.asset_directory())
         .join(format!("skin.comp.{}", format.extension()));
     let kernel = crate::mesh::ComputeSkinProgram::import(format, &std::fs::read(shader)?)?;

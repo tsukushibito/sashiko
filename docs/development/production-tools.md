@@ -12,6 +12,45 @@
 直接起動するときは `vegetation.exe --library <案件>/assets edit --preset <素材ID> --out <出力先>` を使います。
 ライブラリを指定すると原画と設計をそこから読み、保存時に同じ ID の設計を更新します。ほかの画面で設計が更新された場合は開き直してください。
 
+<a id="grass-reference"></a>
+
+### ノシバとチガヤの単株・群落を編集する
+
+植生スタジオの「草地」で **ノシバ** または **チガヤ** を選ぶと、葉長、葉幅、垂れ、ねじれ、巻き込み、硬さを調整できます。ノシバはほふく茎の節と間隔、チガヤは白い穂の量・長さ・毛の密度も変更できます。「生育」で若葉から古葉・枯れ葉の構成と傷を、「材質」で色素・葉脈・透過・粗さを変えます。単株から「群落」を開くと現在の設計を使って試験区を作れます。
+
+| 起動用 ID | 既定の内容 |
+|---|---|
+| `noshiba`, `chigaya` | 単株、単色背景 |
+| `turf`, `cogon` | 1 m 四方のノシバ、チガヤ |
+| `mixed-grass`, `trail`, `plumes` | 4 m 四方の混生、踏み跡、白穂の多い区画 |
+
+群落で密度、チガヤの割合、塊の大きさ、境界、地面の露出、生育差、踏み跡の幅・中心・向き・踏圧を調整します。割合は場所ごとの被覆の重みです。草種ごとの株密度が異なるため、株数の比とは異なります。形態の編集は株の位置を、葉色の編集は位置とメッシュを再利用します。生成の上限は軸 175,000 本、頂点 350 万です。上限に達したら面積、密度、穂の量を下げてください。
+
+「環境」で無風から突風までの風、太陽の方向と高度、曇天、濡れを設定します。風の時刻を動かすとその時点で停止します。「接写」「40 cm」「立ち」(1.6 m)「俯瞰」と単色背景・土の試験区を組み合わせて比較してください。単株・試験区の高精細参照モデルが対象です。地形配置とゲーム用 LOD は含みません。glTF 出力は静止形状と標準 PBR 用の色、法線、遮蔽、粗さです。エディタ側の透過・濡れ・風を完全に再現するものではありません。
+
+配布用 Windows フォルダに専用の編集案件を用意するには、下記のシェーダー準備後に次を実行します。既存案件への上書きは拒否します。
+
+```powershell
+$studio = "tools/sashiko-vegetation-studio"
+python -B "$studio/package.py" "$taskRun/grass" --offline
+$bundle = "$taskRun/grass/windows"
+python -B "$studio/grass_project.py" $bundle
+& "$bundle/Editor.cmd"
+```
+
+`project/assets` に設計と画像、`presets` に初期設計の控えがあります。単株の「群落」で作った試験区の保存先は `custom-grass` です。プリセットを切り替える前に Ctrl+S で保存してください。保存した群落は両種の設計・シード・素材 ID・版・葉原画のハッシュを内包します。単株を変更後、群落の「比較」で片方の草種を選ぶと従来の姿を A に記録して B に更新案を表示します。Space で切り替え、B で Ctrl+S を押すと採用します。Ctrl+Z で取り消し、Ctrl+O で保存済みの状態を読み込めます。他の画面から保存された場合は再読込が必要です。
+
+```powershell
+$veg = "$bundle/vegetation.exe"
+& $veg design --preset noshiba --out "$taskRun/noshiba"
+& $veg compare --preset chigaya --count 4 --out "$taskRun/compare"
+& $veg --library "$bundle/project/assets" generate --preset turf --out "$taskRun/turf"
+& $veg edit --preset mixed-grass --camera low --cloud --wet --clean --shot "$taskRun/wet.png" --out "$taskRun/still"
+& $veg edit --preset plumes --camera eye --clean --sequence 180 --out "$taskRun/frames"
+```
+
+`--sequence` は毎秒 30 コマの固定時刻で旋回し、連番 PNG を出力します。撮影ごとに別の出力先を指定してください。[画質と負荷の検証](../verification/vegetation.md#grass-reference)も参照してください。
+
 ### Windows で編集する
 
 配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC、Git LFS と[シェーダーのクック環境](shaders.md#sample-cook)を準備し、次の例をリポジトリ直下で実行します。

@@ -3,6 +3,7 @@ pub mod cooked;
 #[cfg(feature = "renderer")]
 pub mod forest;
 mod geometry;
+pub mod grass;
 pub mod herb;
 pub mod model;
 pub mod tree;

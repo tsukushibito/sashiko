@@ -74,6 +74,7 @@ impl Lighting {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Grass(super::meadow::Command),
     Species(Preset),
     Herb(HerbKind),
     Patch(bool),
@@ -103,6 +104,7 @@ pub enum Action {
 #[derive(Clone, Copy)]
 pub enum Drag {
     Orbit(bool),
+    Climate(usize, Rect),
     Adjust(Field, Rect, bool, bool),
 }
 #[derive(Default)]
@@ -116,6 +118,7 @@ pub struct Orbit {
 impl Orbit {
     pub fn fit(&mut self, preview: &Preview) {
         self.meters = match preview {
+            Preview::Grass(g) => g.mesh.height.max(g.mesh.span) * 1.16,
             Preview::Tree(t) => {
                 let size = t.tree.segments().iter().fold(t.asset.height, |a, s| {
                     a.max(s.tip.x().hypot(s.tip.z()) * 1.8)
@@ -136,9 +139,17 @@ impl Orbit {
             Preview::Tree(_) | Preview::Imported(_) => 0.10,
             Preview::Herb(h) if h.asset.kind().is_flower() => 0.65,
             Preview::Herb(h) if h.asset.kind() == HerbKind::Fern => 0.54,
-            Preview::Herb(_) => 0.32,
+            Preview::Grass(g) if g.design.single().is_none() => 0.68,
+            Preview::Grass(_) | Preview::Herb(_) => 0.32,
         };
-        self.yaw = -0.42;
+        self.yaw = if matches!(preview, Preview::Grass(_)) {
+            0.78
+        } else {
+            -0.42
+        };
+        if matches!(preview,Preview::Grass(g) if g.design.single().is_some()) {
+            self.zoom = 1.92;
+        }
         self.pan = [0., preview.height() * 0.5 / self.meters];
     }
 
@@ -152,6 +163,7 @@ impl Orbit {
 }
 
 pub struct Editor {
+    pub meadow: super::meadow::View,
     pub studio: Studio,
     pub mode: Mode,
     pub lighting: Lighting,
@@ -176,6 +188,7 @@ impl Editor {
         let mut orbit = Orbit::default();
         orbit.fit(&studio.preview);
         Self {
+            meadow: super::meadow::View::new(&studio.preview),
             studio,
             orbit,
             output,
@@ -214,6 +227,11 @@ impl Editor {
 
     pub fn poll(&mut self) -> Result<()> {
         if self.studio.poll()? {
+            if let Preview::Grass(g) = self.studio.preview.as_ref()
+                && g.design.single().is_some()
+            {
+                self.meadow.species = g.design.single().unwrap();
+            }
             if self.fit_next {
                 self.mode = Mode::Tree;
                 self.orbit.fit(&self.studio.preview);
@@ -252,7 +270,7 @@ impl Editor {
         Ok(())
     }
 
-    fn change(&mut self, d: Document, merge: bool, fit: bool) -> Result<bool> {
+    pub(super) fn change(&mut self, d: Document, merge: bool, fit: bool) -> Result<bool> {
         let changed = self.studio.change(d, merge)?;
         self.comparing = false;
         self.dirty = true;
@@ -274,6 +292,11 @@ impl Editor {
             return Err("編集側 B に戻してください".into());
         }
         match action {
+            Grass(super::meadow::Command::Climate(i)) => {
+                self.drag = Some(Drag::Climate(i, area));
+                self.motion(self.cursor, 1.)?;
+            }
+            Grass(c) => self.grass(c)?,
             Canvas => self.drag = Some(Drag::Orbit(button != MouseButton::Left)),
             Slide(f) | Curve(f) => {
                 self.drag = Some(Drag::Adjust(f, area, matches!(action, Curve(_)), false));
@@ -311,19 +334,37 @@ impl Editor {
             }
             Compare => {
                 let framing = |p: &Preview| match p {
-                    Preview::Tree(_) | Preview::Imported(_) => None,
+                    Preview::Grass(_) | Preview::Tree(_) | Preview::Imported(_) => None,
                     Preview::Herb(h) => Some((h.asset.kind(), h.asset.is_patch())),
                 };
                 let imported = matches!(self.studio.reference.as_ref(), Preview::Imported(_));
                 let before = framing(self.shown());
                 self.comparing = !self.comparing;
-                if imported || before != framing(self.shown()) {
+                if imported
+                    || before != framing(self.shown())
+                    || matches!(self.studio.reference.as_ref(), Preview::Grass(_))
+                        != matches!(self.studio.preview.as_ref(), Preview::Grass(_))
+                {
                     let p = self.shown().clone();
                     self.orbit.fit(&p);
                     self.mode = Default::default();
                 }
             }
             Save => {
+                if self.project.is_some()
+                    && let Document::Grass(g) = self.studio.document()
+                    && self.meadow.initial.is_some_and(|plot| plot != g.plot)
+                {
+                    return Err("別の草種は対応するプロジェクトで保存してください".into());
+                }
+                self.studio.current()?;
+                if let Some(edit) = &mut self.project
+                    && matches!(self.studio.document(), Document::Grass(_))
+                {
+                    edit.save(serde_json::to_value(self.studio.document())?)?;
+                    self.status = "プロジェクトの草地を保存しました".into();
+                    return Ok(());
+                }
                 self.studio.save(&self.output)?;
                 if let Some(edit) = &mut self.project {
                     edit.save(serde_json::to_value(self.studio.document())?)?;
@@ -332,10 +373,22 @@ impl Editor {
                     self.status = "design.json に保存しました".into();
                 }
             }
-            Load => self.open(self.output.join("design.json"))?,
+            Load => {
+                if let Some(root) = &self.meadow.library
+                    && let Some(id) = &self.meadow.key
+                {
+                    let (design, edit) = sashiko_asset_library::DesignEdit::snapshot(root, id)?;
+                    self.project = Some(edit);
+                    self.change(serde_json::from_value(design)?, false, true)?;
+                } else {
+                    self.open(self.output.join("design.json"))?;
+                }
+            }
             Export => {
                 self.studio.export(&self.output)?;
-                self.status = if self.studio.preview.canopy().is_some() {
+                self.status = if matches!(self.studio.preview.as_ref(), Preview::Grass(_)) {
+                    "高精細 glTF を出力しました"
+                } else if self.studio.preview.canopy().is_some() {
                     "glTF 3 段階と model.tree を出力しました"
                 } else {
                     "glTF 3 段階を出力しました"
@@ -397,6 +450,9 @@ impl Editor {
     pub fn motion(&mut self, point: [f32; 2], height: f32) -> Result<()> {
         let [x, y] = std::mem::replace(&mut self.cursor, point);
         match self.drag {
+            Some(Drag::Climate(i, area)) => {
+                self.change_climate(i, (point[0] - area.min[0]) / area.size()[0])
+            }
             Some(Drag::Orbit(pan)) => {
                 let (dx, dy) = (point[0] - x, point[1] - y);
                 let o = &mut self.orbit;
@@ -482,6 +538,67 @@ mod tests {
     use crate::studio::tests::{fixture, settle};
     use std::fs;
 
+    #[test]
+    fn stand_keeps_its_snapshot_until_the_comparison_is_saved() -> Result<()> {
+        use crate::desktop::meadow::Command;
+        use sashiko_asset_library::DesignEdit;
+        use sashiko_vegetation_cook::grass::GrassDesign;
+        let root = std::env::temp_dir().join(format!("grass-project-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let mut source = GrassDesign::preset("noshiba").unwrap();
+        let original = GrassDesign::preset("turf").unwrap();
+        let data = serde_json::json!({"version":2,"materials":{
+            "noshiba":{"version":1,"kind":"grass-reference","id":"noshiba","images":{},"design":source},
+            "turf":{"version":1,"kind":"grass-stand","id":"turf","images":{},"design":original}
+        }});
+        fs::write(root.join("library.json"), serde_json::to_vec(&data)?)?;
+        let mut e = Editor::new(
+            crate::studio::tests::grass_fixture(original.clone())?,
+            root.clone(),
+        );
+        e.meadow.library = Some(root.clone());
+        press(&mut e, Action::Grass(Command::Preset(2)))?;
+        let mut other = DesignEdit::open(&root, "turf")?;
+        source.plants[0].length *= 1.2;
+        source.seed += 1;
+        DesignEdit::open(&root, "noshiba")?.save(serde_json::to_value(&source)?)?;
+        let read = || -> Result<GrassDesign> {
+            Ok(serde_json::from_value(
+                DesignEdit::snapshot(&root, "turf")?.0,
+            )?)
+        };
+        assert_eq!(read()?, original);
+        press(&mut e, Action::Grass(Command::Update(0)))?;
+        settle(&mut e.studio)?;
+        press(&mut e, Action::Compare)?;
+        let Preview::Grass(a) = e.shown().as_ref() else {
+            unreachable!()
+        };
+        assert_eq!(a.design, original);
+        assert!(press(&mut e, Action::Save).is_err());
+        press(&mut e, Action::Undo)?;
+        settle(&mut e.studio)?;
+        assert_eq!(
+            e.studio.document(),
+            &Document::Grass(Box::new(original.clone()))
+        );
+        press(&mut e, Action::Redo)?;
+        settle(&mut e.studio)?;
+        assert_eq!(read()?, original);
+        press(&mut e, Action::Save)?;
+        let accepted = read()?;
+        assert_eq!(accepted.plants[0].revision, 2);
+        assert_eq!(accepted.plants[0].seed, source.seed);
+        assert_eq!(accepted.plants[0].length, source.plants[0].length);
+        assert_eq!(accepted.plants[1], original.plants[1]);
+        assert!(other.save(serde_json::to_value(original)?).is_err());
+        press(&mut e, Action::Next)?;
+        press(&mut e, Action::Load)?;
+        settle(&mut e.studio)?;
+        assert_eq!(e.studio.document(), &Document::Grass(Box::new(accepted)));
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
     fn press(e: &mut Editor, a: Action) -> Result<()> {
         e.activate(a, Rect::UNIT, MouseButton::Left)
     }

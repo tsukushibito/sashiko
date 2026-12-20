@@ -4,6 +4,7 @@ mod compare;
 mod desktop;
 mod document;
 mod export;
+mod grass;
 mod herbs;
 mod raster;
 #[cfg(all(feature = "desktop", windows))]
@@ -26,7 +27,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("noshiba, chigaya, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -75,7 +76,7 @@ fn command() -> Command {
         common("edit", "Open the 3D vegetation editor").arg(output()),
     ));
     command
-        .about("Vegetation studio • grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
+        .about("Vegetation studio • noshiba, chigaya, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
         .arg(Arg::new("library").long("library").global(true).value_parser(value_parser!(PathBuf)).conflicts_with("materials").help("Project asset catalog. --preset selects a library ID"))
         .arg(
@@ -85,6 +86,7 @@ fn command() -> Command {
                 .value_parser(value_parser!(PathBuf))
                 .help("Directory of <material>_bark.png and <material>_twigs.png"),
         )
+        .subcommand(common("design", "Save an editable preset without generating a mesh").arg(output()))
         .subcommand(common(
             "validate",
             "Check a document without growing a plant",
@@ -183,6 +185,19 @@ fn run() -> Result<()> {
         let entry = lib.get(args.get_one::<String>("preset").unwrap())?;
         let design: Document =
             serde_json::from_value(entry.design.clone().ok_or("expected vegetation design")?)?;
+        if matches!(&design, Document::Grass(_)) && name != "validate" && name != "design" {
+            let inputs = args.get_one::<PathBuf>("out").unwrap().join("inputs");
+            fs::create_dir_all(&inputs)?;
+            for (role, file) in [
+                ("fibre", "grass_fibre.png"),
+                ("soil", "soil.png"),
+                ("soil-normal", "soil_normal.png"),
+            ] {
+                let bytes = lib.image(entry, role)?;
+                fs::write(inputs.join(file), bytes)?;
+            }
+            materials = inputs;
+        }
         if let Document::Tree(tree) = &design {
             let name = &tree.species.material;
             if name.is_empty()
@@ -211,9 +226,15 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
+    if name == "design" {
+        fs::create_dir_all(out)?;
+        fs::write(out.join("design.json"), serde_json::to_vec_pretty(&d)?)?;
+        return Ok(());
+    }
     #[cfg(all(feature = "desktop", windows))]
     if name == "edit" {
-        return desktop::run(d, materials, out, args).map_err(|e| e.to_string().into());
+        return desktop::run(d, materials, out, args, project.as_ref())
+            .map_err(|e| e.to_string().into());
     }
     let count = match name {
         "batch" | "compare" => *args.get_one::<u32>("count").unwrap(),
@@ -232,6 +253,27 @@ fn run() -> Result<()> {
         }
     };
     match d {
+        Document::Grass(mut g) => {
+            let mut cache = grass::Cache::default();
+            for seed in first..=last {
+                g.seed = seed;
+                let now = std::time::Instant::now();
+                let model = cache.build(&g, &materials, || false)?;
+                println!(
+                    "{} {:?} plants, {} triangles, generated in {:?}",
+                    g.name(),
+                    model.mesh.count,
+                    model.mesh.triangles,
+                    now.elapsed()
+                );
+                let folder = destination(g.name(), seed);
+                if name == "compare" {
+                    model.compare(&folder)?
+                } else {
+                    model.export(&folder)?
+                }
+            }
+        }
         Document::Herb(mut h) => {
             for seed in first..=last {
                 h.seed = seed;

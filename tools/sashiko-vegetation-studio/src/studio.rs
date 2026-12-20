@@ -22,6 +22,7 @@ use std::{
 };
 
 pub enum Preview {
+    Grass(Box<crate::grass::Reference>),
     Tree(Box<TreePreview>),
     Herb(Box<HerbPreview>),
     Imported(Box<CookedTree>),
@@ -42,6 +43,7 @@ pub struct HerbPreview {
 impl Preview {
     pub fn matches(&self, doc: &Document) -> bool {
         match (self, doc) {
+            (Self::Grass(g), Document::Grass(d)) => &g.design == d.as_ref(),
             (Self::Tree(t), Document::Tree(d)) => &t.design == d.as_ref(),
             (Self::Herb(h), Document::Herb(d)) => h.plant.design() == d,
             _ => false,
@@ -49,6 +51,7 @@ impl Preview {
     }
     pub fn height(&self) -> f32 {
         match self {
+            Self::Grass(g) => g.mesh.height,
             Self::Tree(t) => t.asset.height,
             Self::Herb(h) => h.asset.height,
             Self::Imported(t) => t.canopy.height(),
@@ -58,7 +61,7 @@ impl Preview {
         match self {
             Self::Tree(p) => Some(&p.canopy),
             Self::Imported(p) => Some(&p.canopy),
-            Self::Herb(_) => None,
+            Self::Herb(_) | Self::Grass(_) => None,
         }
     }
 
@@ -73,6 +76,7 @@ impl Preview {
 
 #[derive(Default)]
 struct PreviewCache {
+    grass: crate::grass::Cache,
     builder: TreeBuilder,
     maps: Option<(String, Arc<Maps>)>,
 }
@@ -85,6 +89,11 @@ impl PreviewCache {
         cancelled: impl Fn() -> bool,
     ) -> Result<Preview> {
         let design = match design {
+            Document::Grass(g) => {
+                return Ok(Preview::Grass(Box::new(
+                    self.grass.build(&g, materials, cancelled)?,
+                )));
+            }
             Document::Herb(d) => {
                 let plant = herb::grow(&d)?;
                 let asset = herb::build_asset(&plant)?;
@@ -238,6 +247,11 @@ impl Studio {
         Ok(true)
     }
 
+    /// Undo must never cross from one project asset into a different save target.
+    pub fn reset_history(&mut self) {
+        self.history = EditHistory::new(self.document().clone(), 65.try_into().unwrap());
+    }
+
     pub fn step(&mut self, redo: bool) -> Result<()> {
         let moved = if redo {
             self.history.redo()
@@ -295,6 +309,7 @@ impl Studio {
         let p = self.current()?;
         let out = folder.join("gltf");
         match p.as_ref() {
+            Preview::Grass(g) => g.export(&out),
             Preview::Imported(_) => Err("imported reference is read only".into()),
             Preview::Tree(t) => crate::export::gltf(&out, &t.design, &t.asset, &t.maps),
             Preview::Herb(h) => crate::export::herb_gltf(&out, h.plant.design(), &h.asset, &h.maps),
@@ -314,6 +329,14 @@ pub(crate) mod tests {
     use super::*;
 
     // UI state tests run on hosts without the Git LFS originals or a GPU.
+    pub(crate) fn grass_fixture(d: sashiko_vegetation_cook::grass::GrassDesign) -> Result<Studio> {
+        let cache = PreviewCache {
+            grass: crate::grass::Cache::fixture(&d),
+            ..Default::default()
+        };
+        Studio::start(Document::Grass(Box::new(d)), PathBuf::new(), cache)
+    }
+
     pub(crate) fn fixture() -> Result<Studio> {
         let image = || crate::texture::Image::build(4, |_, _| [255; 4]);
         let maps = Arc::new(Maps {

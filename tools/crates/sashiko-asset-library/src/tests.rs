@@ -36,5 +36,13 @@ fn detect_damage_and_stale_project_edits() {
         Library::open(&path).unwrap().get("oak").unwrap().design,
         Some(json!({"size":2}))
     );
+    first.save(json!({"size":1})).unwrap();
+    assert_eq!(first.version(), 3);
+    assert!(
+        DesignEdit::from_library(&library, "oak")
+            .unwrap()
+            .save(json!({"size":4}))
+            .is_err()
+    );
     fs::remove_dir_all(path).unwrap();
 }

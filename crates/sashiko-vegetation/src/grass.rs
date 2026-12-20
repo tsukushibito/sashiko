@@ -1,0 +1,20 @@
+//! Per-organ response to the environment's root-space wind sample.
+use crate::Vec3;
+#[derive(Clone, Copy, Debug)]
+pub struct Joint {
+    pub root: Vec3,
+    pub flexibility: f32,
+    pub lag: f32,
+}
+impl Joint {
+    pub fn slope(&self, bend: [f32; 2], seconds: f32) -> [f32; 2] {
+        let phase = seconds * 5.7 + self.root.x() * 12. + self.root.z() * 9. + self.lag * 11.;
+        let ripple = phase.sin() * 0.085 + (phase * 1.61).sin() * 0.026;
+        let [x, z] = bend;
+        let f = self.flexibility * 0.69;
+        [
+            f * (x * (1. + ripple) - z * ripple),
+            f * (z * (1. + ripple) + x * ripple),
+        ]
+    }
+}

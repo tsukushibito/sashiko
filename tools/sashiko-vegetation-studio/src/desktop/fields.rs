@@ -76,13 +76,13 @@ macro_rules! fields {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Field {
             $($id,)*
-            Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),
+            Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),Grass(sashiko_vegetation_cook::grass::Control,usize),
         }
         impl Field {
             pub fn range(self) -> Range {
                 match self {
                     $( Self::$id => Range::new($label, limits::$limits, $precision), )*
-                    Self::Herb(f,k)=>herb_range(f,k),
+                    Self::Herb(f,k)=>herb_range(f,k),Self::Grass(f,i)=>{let(l,a,b,n)=f.range(i);Range::new(l,[a,b],n)},
                     Self::Azimuth => Range::new("太陽の方位角  °", [-180., 180.], 1),
                     Self::Elevation => Range::new("太陽の仰角  °", [0.1, 90.], 1),
                     Self::Extension(_) => Range::new("年伸長量  m", limits::EXTENSION_M, 2),
@@ -91,14 +91,14 @@ macro_rules! fields {
             }
             pub fn read(self, doc: &Document) -> f32 {
                 let d=match (self,doc){
-                    (Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
+                    (Self::Grass(f,i),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
                     (_,Document::Tree(t))=>t,
                     _=>return 0.,
                 };
                 let sun = d.environment.sun;
                 match self {
                     $( Self::$id => d.$parent.$key as f32, )*
-                    Self::Herb(..)=>0.,
+                    Self::Grass(..)|Self::Herb(..)=>0.,
                     Self::Extension(i) => d.species.extension_m.0[i],
                     Self::Control(i) => d.species.apical_control.0[i],
                     Self::Elevation => sun.y().atan2(sun.x().hypot(sun.z())).to_degrees(),
@@ -112,12 +112,12 @@ macro_rules! fields {
                 }
                 let mismatch="選択した項目は別の植物用です";
                 let d=match (self,&mut *doc){
-                    (Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
+                    (Self::Grass(f,i),Document::Grass(d))=>{f.set(d,i,v);return Ok(())},(Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
                     (_,Document::Tree(d))=>d,
                     _=>return Err(mismatch.into())
                 };
                 match self {
-                    Self::Herb(..)=>return Err(mismatch.into()),
+                    Self::Grass(..)|Self::Herb(..)=>return Err(mismatch.into()),
                     $( Self::$id => d.$parent.$key = v as _, )*
                     Self::Extension(i) => d.species.extension_m.0[i] = v,
                     Self::Control(i) => d.species.apical_control.0[i] = v,
