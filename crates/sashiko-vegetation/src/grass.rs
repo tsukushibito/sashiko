@@ -1,5 +1,6 @@
 //! Per-organ response to the environment's root-space wind sample.
 use crate::Vec3;
+pub mod blade;
 pub mod package;
 #[cfg(feature = "renderer")]
 pub mod render;

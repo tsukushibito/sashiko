@@ -82,6 +82,16 @@ impl Panel {
                 Action::Grass(Command::Paint),
                 e.meadow.colors,
             )?;
+            self.button(
+                rect(WIDTH + 421., 178., 148., 34.),
+                if e.meadow.gpu {
+                    "GPU 再構築 U"
+                } else {
+                    "原本 U"
+                },
+                Action::Grass(Command::Gpu),
+                e.meadow.gpu,
+            )?;
         }
         Ok(())
     }

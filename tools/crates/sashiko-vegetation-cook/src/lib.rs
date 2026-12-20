@@ -39,14 +39,4 @@ pub trait Recipe: Sized {
     fn design(self) -> Result<Self::Design, Error>;
 }
 
-/// Independent streams indexed by bud identity. Culling one limb never shifts
-/// the random sequence of a sibling.
-fn mix(mut value: u64) -> u64 {
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
-    value ^ (value >> 31)
-}
-
-fn unit(seed: u64, stream: u64) -> f32 {
-    (mix(seed ^ stream.wrapping_mul(0x9e3779b97f4a7c15)) >> 40) as f32 / 16777216.
-}
+use sashiko_vegetation::grass::blade::{mix, unit};

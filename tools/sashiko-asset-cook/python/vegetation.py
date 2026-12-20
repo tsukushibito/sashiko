@@ -146,8 +146,12 @@ def mesh_design(design):
     return shape
 
 
+def stand_files(key):
+    return [key + '.grass'] + [f'{key}.{i}.gmap' for i in range(5)]
+
+
 def stage_stands(root, cache, exe):
-    """Keep one verified mesh per selected stand, outside the published package."""
+    """Cache the local skeleton and five checked map references for each stand."""
     records = catalog.load(root / 'library.json')['materials']
     selected = {catalog.identity(k): v for k, v in records.items() if v['kind'] == 'grass-stand'}
     old = catalog.load(cache) if cache.exists() else {}
@@ -158,6 +162,7 @@ def stage_stands(root, cache, exe):
         shape = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
         target = root / (key + '.grass')
         prev = old.get(key, {})
+        maps = [root / name for name in stand_files(key)[1:]]
         with TemporaryDirectory(dir=root) as tmp:
             work = Path(tmp)
             def run(action):
@@ -165,7 +170,9 @@ def stage_stands(root, cache, exe):
                                check=True)
 
             if (prev.get('shape') == shape and target.is_file()
-                    and catalog.sha(target) == prev.get('sha')):
+                    and catalog.sha(target) == prev.get('sha')
+                    and all(m.is_file() for m in maps)
+                    and [catalog.sha(m) for m in maps] == prev.get('maps')):
                 run('stand-profile')
                 profile = (work / 'profile').read_bytes()
                 with target.open('rb') as saved:
@@ -180,10 +187,14 @@ def stage_stands(root, cache, exe):
                     continue
             else:
                 run('stand')
+                for i, path in enumerate(maps):
+                    os.replace(work / f'stand.{i}.gmap', path)
                 os.replace(work / 'stand.grass', target)
-            current[key] = dict(shape=shape, sha=catalog.sha(target))
+            current[key] = dict(shape=shape, sha=catalog.sha(target),
+                            maps=[catalog.sha(m) for m in maps])
     for key in old.keys() - selected.keys():
-        (root / (catalog.identity(key) + '.grass')).unlink(missing_ok=True)
+        for name in stand_files(catalog.identity(key)):
+            (root / name).unlink(missing_ok=True)
     if current != old:
         catalog.replace(cache, current)
 
@@ -195,9 +206,9 @@ def cook(root, out, exe=None, previous=None):
     if previous is not None:
         for key, entry in records.items():
             if entry['kind'] == 'grass-stand':
-                name = catalog.identity(key) + '.grass'
-                if (previous / name).is_file():
-                    shutil.copyfile(previous / name, root / name)
+                for name in stand_files(catalog.identity(key)):
+                    if (previous / name).is_file():
+                        shutil.copyfile(previous / name, root / name)
         if (previous / 'stands.json').exists():
             shutil.copyfile(previous / 'stands.json', out / 'stands.json')
         stage_stands(root, out / 'stands.json', exe)
@@ -206,7 +217,8 @@ def cook(root, out, exe=None, previous=None):
         for key, record in sorted(records.items()):
             work = Path(temp) / catalog.identity(key)
             if record['kind'] == 'grass-stand':
-                shutil.copyfile(root / (key + '.grass'), out / (key + '.grass'))
+                for name in stand_files(catalog.identity(key)):
+                    shutil.copyfile(root / name, out / name)
                 continue
             subprocess.run(
                 [exe, '--library', root, 'generate', '--preset', key, '--out', work], check=True

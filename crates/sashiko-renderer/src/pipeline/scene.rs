@@ -206,6 +206,7 @@ pub struct SceneInput<'a> {
     pub(crate) water: Option<crate::passes::water::WaterFrame<'a>>,
     pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
+    pub(crate) meadow: Option<crate::meadow::Draw<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
     #[cfg(feature = "vfx")]
     pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
@@ -231,6 +232,10 @@ pub struct SceneInput<'a> {
     pub reflection_probes: Option<ReflectionProbeInput<'a>>,
 }
 impl<'a> SceneInput<'a> {
+    pub fn with_meadow(mut self, draw: crate::meadow::Draw<'a>) -> Self {
+        self.meadow = Some(draw);
+        self
+    }
     pub fn with_water(mut self, surface: crate::passes::water::WaterSurface<'a>) -> Self {
         self.surface = Some(surface);
         self
@@ -243,6 +248,7 @@ impl<'a> SceneInput<'a> {
             water: None,
             fog: None,
             world: None,
+            meadow: None,
             post: None,
             #[cfg(feature = "vfx")]
             decals: None,

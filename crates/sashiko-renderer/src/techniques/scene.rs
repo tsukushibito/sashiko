@@ -283,7 +283,10 @@ impl PreparedScene {
                 camera,
                 frame.materials,
                 early,
-                unlit,
+                DepthExtras {
+                    unlit,
+                    meadow: frame.meadow,
+                },
             )?;
             crate::passes::pbr::add_depth_pass(
                 graph,
@@ -306,7 +309,7 @@ impl PreparedScene {
                     camera,
                     frame.materials,
                     repair,
-                    None,
+                    DepthExtras::default(),
                 )?;
                 crate::passes::pbr::add_depth_pass(
                     graph,
@@ -322,7 +325,10 @@ impl PreparedScene {
                 .prepass
                 .as_ref()
                 .filter(|_| {
-                    !direct.draws.is_empty() || !direct.actors.is_empty() || unlit.is_some()
+                    !direct.draws.is_empty()
+                        || !direct.actors.is_empty()
+                        || unlit.is_some()
+                        || frame.meadow.is_some()
                 })
                 .map(|programs| {
                     programs.record(
@@ -331,7 +337,10 @@ impl PreparedScene {
                         camera,
                         frame.materials,
                         direct,
-                        unlit,
+                        DepthExtras {
+                            unlit,
+                            meadow: frame.meadow,
+                        },
                     )
                 })
                 .transpose()?;
@@ -487,6 +496,13 @@ impl PreparedScene {
                 opaque_model,
             );
         }
+        self.opaque.append_meadow(
+            graph,
+            opaque_bindings,
+            frame.materials,
+            opaque_model,
+            frame.meadow,
+        )?;
         self.transparent.record(
             graph,
             &programs.world.blend,
@@ -631,6 +647,14 @@ impl<'a> CharacterBatch<'a> {
     }
 }
 
+// Only the initial pass includes these draws. The repair pass covers
+// previously occluded direct geometry alone.
+#[derive(Default)]
+struct DepthExtras<'a> {
+    unlit: Option<&'a super::ForwardDraws>,
+    meadow: Option<crate::meadow::Resolved<'a>>,
+}
+
 impl DepthPrograms {
     fn record<'a>(
         &'a self,
@@ -639,8 +663,9 @@ impl DepthPrograms {
         camera: BufferHandle,
         materials: &[crate::material::GraphMaterial],
         geometry: Geometry<'_>,
-        unlit: Option<&'a super::ForwardDraws>,
+        extras: DepthExtras<'a>,
     ) -> Result<DepthBatch<'a>, GraphError> {
+        let DepthExtras { unlit, meadow } = extras;
         commands.reset_bindings(materials.len());
         commands.record(
             graph,
@@ -660,6 +685,13 @@ impl DepthPrograms {
         if !geometry.args.is_empty() {
             commands.use_indirect(geometry.args, &self.world, self.model.as_ref());
         }
+        commands.append_meadow(
+            graph,
+            Bindings::CameraDepth { camera },
+            materials,
+            self.model.as_ref(),
+            meadow,
+        )?;
         Ok(DepthBatch {
             commands,
             programs: self,

@@ -85,6 +85,18 @@ pub fn command(base: Command) -> Command {
                 .long("lod-colors")
                 .action(ArgAction::SetTrue),
         )
+        .arg(
+            Arg::new("gpu-grass")
+                .long("gpu-grass")
+                .action(ArgAction::SetTrue)
+                .help("Preview the game GPU reconstruction (U toggles reference)"),
+        )
+        .arg(
+            Arg::new("fast-route")
+                .long("fast-route")
+                .requires_all(["benchmark", "prairie"])
+                .action(ArgAction::SetTrue),
+        )
         .arg(Arg::new("cloud").long("cloud").action(ArgAction::SetTrue))
         .arg(Arg::new("wet").long("wet").action(ArgAction::SetTrue))
         .arg(Arg::new("clean").long("clean").action(ArgAction::SetTrue))
@@ -207,7 +219,7 @@ impl Metrics {
                 .registered_logical_bytes
         };
         println!(
-            "registered {:.1} MiB, peak submitted triangles by LOD {:?}",
+            "registered {:.1} MiB, peak CPU mesh triangles by LOD (excludes GPU blades) {:?}",
             bytes as f64 / 1048576.,
             self.peak
         );
@@ -293,6 +305,12 @@ impl Session {
                 90 => Action::Grass(Prairie),
                 91 => Action::Grass(Preset(2)),
                 92 => Action::Grass(Prairie),
+                93 | 99 => Action::Grass(Gpu),
+                94 => Action::Grass(Paint),
+                95 => Action::Grass(Stage(2)),
+                96 => Action::Grass(Isolate),
+                97 => Action::Grass(Automatic),
+                98 => Action::Grass(Prairie),
                 _ => return Ok(()),
             }
         } else {
@@ -396,10 +414,13 @@ impl WindowGame<Input> for Session {
             input.walk(&mut self.editor, dt.as_secs_f32());
         }
         if self.benchmark && self.editor.in_field() {
-            self.editor
-                .meadow
-                .walk
-                .route(self.frames.saturating_sub(60) as f32 / 240.);
+            let v = &mut self.editor.meadow;
+            let f = self.frames.saturating_sub(60) as f32 / 240.;
+            v.walk.route(f);
+            if v.fast {
+                v.walk.z = 100. - 200. * f;
+                v.walk.x = 36. * (f * 8.).sin();
+            }
         }
         let start = Instant::now();
         let e = &mut self.editor;
@@ -638,6 +659,7 @@ fn open(
         matches!(editor.shown().as_ref(),crate::studio::Preview::Grass(g) if g.levels.is_some());
     if !stand
         && (args.get_flag("prairie")
+            || args.get_flag("gpu-grass")
             || args.get_flag("lod-colors")
             || matches!(selected.as_str(), "4" | "5"))
     {
@@ -650,6 +672,8 @@ fn open(
         editor.meadow.level = if selected == "auto" { 0 } else { editor.lod };
         editor.meadow.automatic = selected == "auto";
         editor.meadow.colors = args.get_flag("lod-colors");
+        editor.meadow.gpu = args.get_flag("gpu-grass");
+        editor.meadow.fast = args.get_flag("fast-route");
         editor.lod = 0;
     }
     editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
@@ -718,7 +742,11 @@ fn open(
     let limit = if benchmark {
         Some(301)
     } else {
-        exercise.then_some(93)
+        exercise.then_some(if matches!(editor.studio.document(), Document::Grass(_)) {
+            100
+        } else {
+            93
+        })
     };
     #[cfg(feature = "capture")]
     let shot = args.get_one::<PathBuf>("shot").cloned();
@@ -910,6 +938,9 @@ mod tests {
         let field = std::env::var_os("SASHIKO_VEGETATION_PRAIRIE").is_some();
         if field {
             args.extend(["--prairie", "--clean"]);
+        }
+        if std::env::var_os("SASHIKO_VEGETATION_GPU_GRASS").is_some() {
+            args.push("--gpu-grass");
         }
         match std::env::var("SASHIKO_VEGETATION_API")?.as_str() {
             "vulkan" => args.push("--vulkan"),

@@ -200,7 +200,7 @@ pub(super) fn shots(
             writeln!(
                 file,
                 "{}",
-                json!({"frame":n,"triangles":stage.rt.grass.triangles,"instances":stage.rt.grass.instances,"eye":stage.rt.lens.eye.to_array()})
+                json!({"frame":n,"shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,"eye":stage.rt.lens.eye.to_array()})
             )?;
         }
         // Make the previous exposure measurement available at every step,

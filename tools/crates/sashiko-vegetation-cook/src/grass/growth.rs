@@ -2,36 +2,7 @@ use super::{GrassDesign, Plant};
 use crate::{Error, Vec3, mix, unit};
 use std::f32::consts::TAU;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Part {
-    Culm,
-    Leaf,
-    Stem,
-    Silk,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Axis {
-    pub curve: [Vec3; 3],
-    pub side: Vec3,
-    pub width: f32,
-    pub fold: f32,
-    pub twist: f32,
-    pub part: Part,
-    pub tile: u8,
-    pub seed: u64,
-    pub root: Vec3,
-    pub stiffness: f32,
-    pub ambient: f32,
-    pub plant: u64,
-    pub origin: Vec3,
-    pub damage: f32,
-}
-impl Axis {
-    pub fn point(&self, t: f32) -> Vec3 {
-        let [a, b, c] = self.curve;
-        a * ((1. - t) * (1. - t)) + b * (2. * t * (1. - t)) + c * (t * t)
-    }
-}
+pub use sashiko_vegetation::grass::blade::{Axis, Part};
 #[derive(Default, Debug, PartialEq)]
 pub struct GrassSkeleton {
     pub axes: Vec<Axis>,

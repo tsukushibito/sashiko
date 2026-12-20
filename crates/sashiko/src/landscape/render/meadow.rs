@@ -1,21 +1,42 @@
-//! Resident prototype meshes and per-metre placement. All objects are prepared
-//! before walking. A camera move changes only the submitted instances.
+//! GPU camera population and a separate light-space shadow proxy.
 use super::*;
 use crate::vegetation::grass::{
     package::{DIVISIONS, FAR, Profile, Prototype},
     render,
 };
+use render::atlas::{Image, PITCH, Table};
+use sashiko_renderer::meadow as gpu;
 use sashiko_renderer::pipeline::AssetPreparation;
 use sashiko_renderer::{
     core::{graph::ImageDesc, runtime::ManagedImage},
     material::LeafCluster,
-    model::ScreenLod,
     pbr::PbrVertex,
 };
 mod field;
+fn upload(
+    r: &mut WindowRenderer,
+    img: Image,
+    group: &'static str,
+    other: &[ImageDesc],
+) -> Result<ManagedImage> {
+    let desc = ImageDesc::texture_2d(
+        PITCH as u32,
+        img.height,
+        sashiko_renderer::core::ImageFormat::Rgba32Float,
+    );
+    let mut reserved = other.to_vec();
+    reserved.extend([desc; 2]);
+    if r.replace_asset_reservations(group, &[], &reserved, &[Default::default()])?
+        .is_pending()
+    {
+        return Err("meadow replacement requires an idle renderer".into());
+    }
+    textures::upload_group(r, desc, &img.bytes, group)
+}
 pub(super) use field::Field;
-pub const LIMIT: usize = 12288;
-pub(super) const MESHES: usize = 3 * 16 * (16 + 4 + 4 + 1 + 1);
+// At most four shadow proxies in each of the 11 x 11 visited cells.
+const LIMIT: usize = 4 * 11 * 11;
+pub(super) const MESHES: usize = 3 * 16 * 4;
 
 #[derive(Clone, Copy)]
 struct Part {
@@ -25,23 +46,27 @@ struct Part {
 struct Stand {
     profile: Profile,
     footprint: Vec<[u8; 4]>,
-    levels: [Vec<Option<Part>>; 5],
+    casters: Vec<Option<Part>>,
 }
 #[derive(Default)]
 pub struct Grass {
     stands: Vec<Stand>,
     owners: Vec<ManagedImage>,
+    atlas: Option<ManagedImage>,
+    work: Option<gpu::Workspace>,
+    keys: Vec<(ImageDesc, [u8; 32])>,
     materials: Vec<MaterialHandle>,
     meshes: Vec<MeshHandle>,
     visible: Vec<RenderObject>,
     /// Diagnostic override within two metres only. Never changes the authored profile.
     pub close_level: Option<u8>,
-    pub triangles: [usize; 6],
-    pub instances: [usize; 6],
+    pub shadow_triangles: usize,
+    pub shadow_instances: usize,
 }
 fn images() -> [ImageDesc; 5] {
-    let color = ImageDesc::rgba8_srgb(2048, 2048);
-    let linear = ImageDesc::rgba8(2048, 2048);
+    use sashiko_renderer::core::ImageFormat;
+    let color = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaSrgb);
+    let linear = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaUnorm);
     [color, linear, linear, color, linear].map(|d| d.with_mip_levels(5))
 }
 impl Grass {
@@ -53,9 +78,12 @@ impl Grass {
             return;
         }
         for stand in &self.stands {
-            for p in stand.levels.iter().flatten().flatten() {
+            for p in stand.casters.iter().flatten() {
                 scene.add_object(p.object);
             }
+        }
+        for &handle in &self.materials {
+            scene.preload_material(handle);
         }
         scene.reserve_repeated_pbr_instances(LIMIT);
     }
@@ -86,38 +114,83 @@ impl Grass {
             return Err("grass upload requires an idle renderer".into());
         }
         let result = (|| -> Result<()> {
+            let mut atlas = Table::stands();
             for id in &layout.stands {
-                let name = format!("{id}.grass");
-                if let Some((store, assets)) = package {
-                    let data = store.load(assets.vegetation.get(&name).ok_or("missing stand")?)?;
-                    set.add(Prototype::read(&data)?, r, m, a)?;
-                } else {
-                    let data = std::fs::read(root.join("plants").join(name))?;
-                    set.add(Prototype::read(&data)?, r, m, a)?;
+                let load = |name: &str| -> Result<Vec<u8>> {
+                    if let Some((store, assets)) = package {
+                        Ok(store
+                            .load(
+                                assets
+                                    .vegetation
+                                    .get(name)
+                                    .ok_or("missing grass dependency")?,
+                            )?
+                            .to_vec())
+                    } else {
+                        Ok(std::fs::read(root.join("plants").join(name))?)
+                    }
+                };
+                let data = load(&format!("{id}.grass"))?;
+                let proto = Prototype::read(&data)?;
+                let mut slots = [0; 5];
+                for (i, key) in images().into_iter().zip(proto.images).enumerate() {
+                    let name = format!("{id}.{i}.gmap");
+                    if let Some(slot) = set.keys.iter().position(|k| *k == key) {
+                        // Check every logical reference, including aliases. A
+                        // packaged object has already been read by its digest.
+                        let valid = if let Some((_, assets)) = package {
+                            assets.vegetation.get(&name).is_some_and(|entry| {
+                                entry.hash.to_bytes() == key.1
+                                    && entry.size
+                                        == crate::vegetation::grass::package::MAP_BYTES as u64
+                            })
+                        } else {
+                            crate::asset::Digest::of(&load(&name)?).to_bytes() == key.1
+                        };
+                        if !valid {
+                            return Err("mismatched shared grass texture".into());
+                        }
+                        slots[i] = slot;
+                    } else {
+                        let bytes = load(&name)?;
+                        if bytes.len() != crate::vegetation::grass::package::MAP_BYTES
+                            || crate::asset::Digest::of(&bytes).to_bytes() != key.1
+                        {
+                            return Err("invalid stand texture, recook the grass".into());
+                        }
+                        set.owners
+                            .push(textures::upload_group(r, key.0, &bytes, "grass")?);
+                        set.keys.push(key);
+                        slots[i] = set.keys.len() - 1;
+                    }
                 }
+                atlas.add(set.stands.len(), &proto)?;
+                set.add(proto, slots, m, a)?;
             }
+            set.atlas = Some(upload(
+                r,
+                atlas.finish()?,
+                "meadow profiles",
+                &images().repeat(6),
+            )?);
+            set.work = Some(gpu::Workspace::new()?);
             Ok(())
         })();
         if let Err(e) = result {
             set.release(m, a)?;
             return Err(e);
         }
-        set.visible.reserve(LIMIT);
+        set.visible.reserve(LIMIT + geometry::OBJECTS + 1);
         Ok(set)
     }
     fn add(
         &mut self,
         proto: Prototype<'_>,
-        r: &mut WindowRenderer,
+        slots: [usize; 5],
         m: &mut Meshes,
         a: &mut Materials,
     ) -> Result<()> {
-        let base = self.owners.len();
-        for (desc, b) in images().into_iter().zip(proto.images) {
-            self.owners
-                .push(textures::upload_group(r, desc, b, "grass")?);
-        }
-        let tex = |n: usize| textures::fixed(&self.owners[base + n]);
+        let tex = |n: usize| textures::fixed(&self.owners[slots[n]]);
         let mut blade = LeafCluster::new(
             tex(0)?,
             tex(1)?,
@@ -135,60 +208,66 @@ impl Grass {
         cards.fill_nits = [0.045, 0.055, 0.066];
         let coarse = a.insert_pbr(cards.material()?);
         self.materials.push(coarse);
-        let mut levels: [Vec<Option<Part>>; 5] = Default::default();
-        for (l, cells) in proto.lod.into_iter().enumerate() {
-            for c in cells {
-                if c.faces.is_empty() {
-                    levels[l].push(None);
-                    continue;
-                }
-                let mut vertices = Vec::with_capacity(c.vertices.len());
-                for p in c.vertices {
-                    let data = p.as_chunks::<4>().0;
-                    let f = |i| f32::from_le_bytes(data[i]);
-                    vertices.push(PbrVertex::new(
-                        [f(0), f(1), f(2)],
-                        [f(3), f(4), f(5)],
-                        [f(6), f(7), f(8), f(9)],
-                        [f(10), f(11)],
-                    )?);
-                }
-                let indices: Vec<_> = c.faces.iter().copied().map(u32::from_le_bytes).collect();
-                let h = m.create(MeshData::pbr(&vertices, &indices)?)?;
-                self.meshes.push(h);
-                let mut object = RenderObject::new(h, if l < 3 { fine } else { coarse });
-                object.casts_shadow = l == 2;
-                levels[l].push(Some(Part {
-                    object,
-                    triangles: indices.len() / 3,
-                }));
+        // Only the half-metre VSM proxy needs a CPU mesh. LOD 0 through 4
+        // in the camera pass are entirely generated from the atlas.
+        let n = DIVISIONS[2];
+        let width = proto.profile.side * n;
+        let off = |i: usize| (i as f32 + 0.5) / n as f32 - proto.profile.side as f32 * 0.5;
+        let mut casters = Vec::with_capacity(width * width);
+        for (id, cell) in proto.lod[2].iter().enumerate() {
+            if cell.strips.is_empty() {
+                casters.push(None);
+                continue;
             }
+            let center = Vec3::new(off(id % width), 0., off(id / width));
+            let mut mesh = crate::vegetation::Mesh::default();
+            for strip in &cell.strips {
+                let mut axis = proto.axes[strip.axis as usize];
+                axis.width = strip.width;
+                axis.emit(&mut mesh, strip.grid);
+            }
+            let mut vertices = Vec::with_capacity(mesh.vertices.len());
+            for v in mesh.vertices {
+                vertices.push(PbrVertex::new(
+                    (v.position - center).to_array(),
+                    v.normal.to_array(),
+                    v.tangent,
+                    v.uv,
+                )?);
+            }
+            let h = m.create(MeshData::pbr(&vertices, &mesh.indices)?)?;
+            self.meshes.push(h);
+            let mut object = RenderObject::new(h, fine);
+            object.casts_shadow = true;
+            object.camera_visible = false;
+            casters.push(Some(Part {
+                object,
+                triangles: mesh.indices.len() / 3,
+            }));
         }
         self.stands.push(Stand {
             profile: proto.profile,
             footprint: proto.footprint.to_vec(),
-            levels,
+            casters,
         });
         Ok(())
     }
-    pub(super) fn draw(
-        &mut self,
-        field: &mut Field,
+    pub(super) fn draw<'a>(
+        &'a mut self,
+        field: &Field,
         ground: &Ground,
         lens: Lens,
-        extent: [u32; 2],
         env: &Snapshot,
         base: &[RenderObject],
-    ) -> Result<&[RenderObject]> {
+        frame: &mut Frame<'_>,
+    ) -> Result<(&'a [RenderObject], gpu::Draw<'a>)> {
         self.visible.clear();
         self.visible.extend_from_slice(base);
-        self.instances = [0; 6];
-        self.triangles = [0; 6];
+        self.shadow_instances = 0;
+        self.shadow_triangles = 0;
+        let extent = frame.scene_view().extent;
         let eye = lens.eye;
         let [right, up, front] = lens.axes();
-        // The projected vertical sheets expose their cross section from above.
-        // Extend the reduced blade representation and fade sheets into the chart.
-        let overhead = ((-front.y() - 0.50) * 6.5).clamp(0., 1.);
         let focal = (extent[1] as f32 / 1080. * FOCAL * 0.532).clamp(0.55, 1.4);
         let width = extent[0] as f32 / extent[1] as f32 / FOCAL;
         let seconds = (env.time.wind as f64 / crate::environment::SECOND as f64) as f32;
@@ -197,187 +276,104 @@ impl Grass {
             .iter()
             .map(|s| s.profile.ends[4] * (1. + s.profile.fade[4]) * focal)
             .fold(0f32, f32::max);
-        // Expand outwards: a bounded overflow sacrifices only distant cards.
+        let mut view = [[0.; 4]; 13];
+        let row = |p: Vec3, w: f32| [p.x(), p.y(), p.z(), w];
+        view[0] = row(eye, focal);
+        view[1] = row(right, width);
+        view[2] = row(up, 1. / FOCAL);
+        view[3] = row(front, seconds);
+        view[4] = [
+            field.origin[0],
+            field.origin[1],
+            field.dim[0] as f32,
+            field.dim[1] as f32,
+        ];
+        view[5] = [
+            self.close_level.map_or(-1., f32::from),
+            limit.ceil() + 1.,
+            0.,
+            -1.,
+        ];
+        view[6..].copy_from_slice(&env.wind.uniforms());
+        let draw = self
+            .work
+            .as_mut()
+            .ok_or("meadow workspace missing")?
+            .record(
+                frame,
+                [
+                    field.gpu.as_ref().ok_or("placement missing")?.snapshot(),
+                    self.atlas.as_ref().ok_or("meadow missing")?.snapshot(),
+                ],
+                view,
+                std::array::from_fn(|i| self.materials[(i / 5) * 2 + usize::from(i % 5 >= 3)]),
+            )?;
+        // The shadow pass has its own conservative reach. A camera rotation
+        // must never remove a caster between the sun and a visible receiver.
         let center = field.index([eye.x(), eye.z()]);
         let [nx, nz] = field.dim;
-        let outer = limit.ceil() as i32 + 1;
-        for (inner, span) in [(-1, 20), (20, outer)] {
-            for z in (center[1] - span).max(0)..(center[1] + span + 1).min(nz as i32) {
-                let row = z as usize * nx;
-                for x in (center[0] - span).max(0)..(center[0] + span + 1).min(nx as i32) {
-                    if (x - center[0]).abs().max((z - center[1]).abs()) <= inner {
+        for z in (center[1] - 5).max(0)..(center[1] + 6).min(nz as i32) {
+            for x in (center[0] - 5).max(0)..(center[0] + 6).min(nx as i32) {
+                let cell = &field.cells[z as usize * nx + x as usize];
+                if cell.main.fill == 0 || (cell.center - eye).length() >= 4.5 {
+                    continue;
+                }
+                let d = self.stands[cell.main.kind as usize].profile;
+                let bend = render::bend(
+                    cell.center,
+                    d.flex,
+                    env.wind.bend(cell.center).to_array(),
+                    seconds,
+                );
+                let (cos, sin) = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][cell.turn];
+                let [dx, dz] = cell.gradient;
+                let transform = |anchor: Vec3, h: f32, site: field::Site| {
+                    let scale = 0.42 + 0.58 * site.fill as f32 / 255.;
+                    Transform::new([
+                        [cos * scale, bend[0], sin * scale, anchor.x()],
+                        [
+                            (dx * cos - dz * sin) * scale,
+                            site.height as f32 / 150.,
+                            (dx * sin + dz * cos) * scale,
+                            h - 0.004,
+                        ],
+                        [-sin * scale, bend[1], cos * scale, anchor.z()],
+                    ])
+                };
+                // VSM replays casters over several overlapping clip levels.
+                // Give the shadow a single, stable representative per half metre,
+                // independent of camera cutout transitions.
+                let index = |n: usize, j: usize, side: usize| {
+                    let [u, v] = field::rotate(
+                        x as usize * n + j % n,
+                        z as usize * n + j / n,
+                        n * side,
+                        cell.turn,
+                    );
+                    v * n * side + u
+                };
+                for j in 0..4 {
+                    let site = cell.sites[(j % 2) * 2 + (j / 2) * 8 + 5];
+                    if site.fill == 0 {
                         continue;
                     }
-                    let cell = &mut field.cells[row + x as usize];
-                    if cell.main.fill == 0 {
+                    let source = &self.stands[site.kind as usize];
+                    let Some(part) = source.casters[index(2, j, source.profile.side)] else {
                         continue;
-                    }
-                    let q = cell.center - eye;
-                    let depth = q.dot(front);
-                    if depth < -1.6
-                        || q.dot(right).abs() > depth * width + 1.65
-                        || q.dot(up).abs() > depth / FOCAL + 1.65
-                    {
+                    };
+                    let anchor = cell.center
+                        + Vec3::new((j % 2) as f32 * 0.5 - 0.25, 0., (j / 2) as f32 * 0.5 - 0.25);
+                    let Some(hit) = ground.detail.hit([anchor.x(), anchor.z()]) else {
                         continue;
-                    }
-                    let dist = q.length();
-                    let stand = &self.stands[cell.main.kind as usize];
-                    let d = stand.profile;
-                    let pick = render::select(&mut cell.lod, dist, focal, |l| {
-                        let end = if l == 2 {
-                            (d.ends[l] * (1. + overhead * 0.55)).min(d.ends[3] - 0.1)
-                        } else {
-                            d.ends[l]
-                        };
-                        (end, d.fade[l])
-                    });
-                    let bend = if dist < limit {
-                        render::bend(
-                            cell.center,
-                            d.flex,
-                            env.wind.bend(cell.center).to_array(),
-                            seconds,
-                        )
-                    } else {
-                        [0.; 2]
                     };
-                    let (cos, sin) = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][cell.turn];
-                    let [dx, dz] = cell.gradient;
-                    let transform = |anchor: Vec3, h: f32, site: field::Site| {
-                        let scale = 0.42 + 0.58 * site.fill as f32 / 255.;
-                        Transform::new([
-                            [cos * scale, bend[0], sin * scale, anchor.x()],
-                            [
-                                (dx * cos - dz * sin) * scale,
-                                site.height as f32 / 150.,
-                                (dx * sin + dz * cos) * scale,
-                                h - 0.004,
-                            ],
-                            [-sin * scale, bend[1], cos * scale, anchor.z()],
-                        ])
-                    };
-                    // VSM replays casters over several overlapping clip levels.
-                    // Give the shadow a single, stable representative per half metre,
-                    // independent of camera cutout transitions.
-                    let index = |n: usize, j: usize, side: usize| {
-                        let [u, v] = field::rotate(
-                            x as usize * n + j % n,
-                            z as usize * n + j / n,
-                            n * side,
-                            cell.turn,
-                        );
-                        v * n * side + u
-                    };
-                    let coarse = cell.sites[10];
-                    if dist < 4.5 {
-                        for j in 0..4 {
-                            let site = cell.sites[(j % 2) * 2 + (j / 2) * 8 + 5];
-                            if site.fill == 0 {
-                                continue;
-                            }
-                            let source = &self.stands[site.kind as usize];
-                            let Some(part) = source.levels[2][index(2, j, source.profile.side)]
-                            else {
-                                continue;
-                            };
-                            let anchor = cell.center
-                                + Vec3::new(
-                                    (j % 2) as f32 * 0.5 - 0.25,
-                                    0.,
-                                    (j / 2) as f32 * 0.5 - 0.25,
-                                );
-                            let Some(hit) = ground.detail.hit([anchor.x(), anchor.z()]) else {
-                                continue;
-                            };
-                            let mut shade = part.object;
-                            shade.transform = transform(anchor, hit.ground.elevation, site)?;
-                            shade.camera_visible = false;
-                            self.visible.push(shade);
-                            if self.visible.len() == LIMIT {
-                                return Ok(&self.visible);
-                            }
-                        }
-                    }
-                    let fixed = self.close_level.filter(|&l| l < 5 && dist < 2.);
-                    let pick = if fixed.is_some() {
-                        sashiko_renderer::model::LodSelection::FINEST
-                    } else {
-                        pick
-                    };
-                    let coverage =
-                        1. - overhead * ((dist / d.ends[2] / focal - 0.99) * 2.).clamp(0., 1.);
-                    let coverage = (coverage * 255.).round() as u8;
-                    if coverage == 0 {
-                        self.instances[5] += 1;
-                    }
-                    for mut layer in pick.layers(coverage) {
-                        if let Some(l) = fixed {
-                            layer.level = l as usize;
-                        }
-                        let l = layer.level;
-                        if l == 5 {
-                            self.instances[l] += 1;
-                            continue;
-                        }
-                        let n = DIVISIONS[l];
-                        for j in 0..n * n {
-                            let site = match n {
-                                4 => cell.sites[j],
-                                2 => cell.sites[(j % 2) * 2 + (j / 2) * 8 + 5],
-                                _ => coarse,
-                            };
-                            if site.fill == 0 {
-                                continue;
-                            }
-                            let source = &self.stands[site.kind as usize];
-                            let Some(part) = source.levels[l][index(n, j, source.profile.side)]
-                            else {
-                                continue;
-                            };
-                            let offset = |k: usize| (k as f32 + 0.5) / n as f32 - 0.5;
-                            let (a, b) = (offset(j % n), offset(j / n));
-                            let anchor = cell.center + Vec3::new(a, 0., b);
-                            let pos = [anchor.x(), anchor.z()];
-
-                            let h = if n == 2 {
-                                let Some(hit) = ground.detail.hit(pos) else {
-                                    continue;
-                                };
-                                if ground
-                                    .pools
-                                    .river()
-                                    .visible_height(hit, 0.)
-                                    .is_some_and(|y| y > hit.ground.elevation)
-                                {
-                                    continue;
-                                }
-                                hit.ground.elevation
-                            } else if n == 4 {
-                                ground
-                                    .detail
-                                    .hit(pos)
-                                    .map_or(anchor.y(), |v| v.ground.elevation)
-                            } else {
-                                anchor.y()
-                            };
-                            let mut obj = render::instance(
-                                part.object,
-                                transform(anchor, h, site)?,
-                                l,
-                                Some(layer),
-                            );
-                            obj.casts_shadow = false;
-                            self.triangles[l] += part.triangles;
-                            self.instances[l] += 1;
-                            self.visible.push(obj);
-                            if self.visible.len() == LIMIT {
-                                return Ok(&self.visible);
-                            }
-                        }
-                    }
+                    let mut shade = part.object;
+                    shade.transform = transform(anchor, hit.ground.elevation, site)?;
+                    self.visible.push(shade);
+                    self.shadow_triangles += part.triangles;
+                    self.shadow_instances += 1;
                 }
             }
         }
-        Ok(&self.visible)
+        Ok((&self.visible, draw))
     }
 }

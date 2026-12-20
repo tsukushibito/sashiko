@@ -37,8 +37,19 @@ fn main() -> Result<()> {
         }
         for (name, entry) in &asset.vegetation {
             let data = store.load(entry)?;
-            if name.ends_with(".grass") {
+            if let Some(id) = name.strip_suffix(".grass") {
                 let stand = sashiko::vegetation::grass::package::Prototype::read(&data)?;
+                for (i, hash) in stand.images.iter().enumerate() {
+                    let map = asset
+                        .vegetation
+                        .get(&format!("{id}.{i}.gmap"))
+                        .ok_or("missing grass texture")?;
+                    if map.hash.to_bytes() != *hash
+                        || map.size != sashiko::vegetation::grass::package::MAP_BYTES as u64
+                    {
+                        return Err("mismatched grass texture".into());
+                    }
+                }
                 println!(
                     "{} • {} m, thresholds {:?}",
                     name, stand.profile.side, stand.profile.ends

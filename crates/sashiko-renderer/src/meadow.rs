@@ -1,0 +1,409 @@
+//! GPU-generated bendable strips. Logical objects (stands and habitat) live in
+//! the vegetation client. The renderer owns the fixed draw ABI and shader slots.
+use crate::{
+    PipelineResult,
+    core::{
+        capacity::{GraphRequirements, Preparation},
+        graph::*,
+        program::*,
+    },
+    material::MaterialHandle,
+    shader_assets,
+};
+
+const PASS: &str = "meadow";
+pub(crate) const PAGES: usize = 384;
+const PAGE: u64 = 1024 * 96;
+const COUNTS: u64 = 512 * 4;
+const VIEW: u64 = 14 * 16;
+const HISTORY: u64 = 512 * 512 * 4;
+static EMPTY_HISTORY: [u8; HISTORY as usize] = [0; HISTORY as usize];
+
+#[derive(Default)]
+pub(crate) struct History {
+    buffer: Option<ImportBuffer>,
+    last: Option<Selection>,
+    pending: Option<(BufferHandle, Selection)>,
+}
+#[derive(Clone, Copy)]
+struct Selection {
+    keys: [ResourceKey; 2],
+    eye: [f32; 4],
+    mode: [f32; 4],
+}
+impl History {
+    pub(crate) fn begin(&mut self) -> &mut Self {
+        self.pending = None;
+        self
+    }
+    pub(crate) fn cut(&mut self) {
+        self.last = None;
+    }
+    fn record(
+        &mut self,
+        g: &mut Graph,
+        next: Selection,
+    ) -> Result<(BufferHandle, bool), GraphError> {
+        if self.pending.is_some() {
+            return Err(GraphError::invalid_input("one meadow per camera"));
+        }
+        let reuse = self.last.is_some_and(|last| {
+            last.keys == next.keys
+                && last.mode == next.mode
+                && last
+                    .eye
+                    .into_iter()
+                    .zip(next.eye)
+                    .all(|(a, b)| (a - b).abs() < 4.)
+        });
+        let history = match &self.buffer {
+            Some(b) => g.import_buffer(PASS, b)?,
+            None => upload(g, &EMPTY_HISTORY)?,
+        };
+        self.pending = Some((history, next));
+        Ok((history, reuse))
+    }
+    pub(crate) fn accept(
+        &mut self,
+        s: &crate::core::runtime::FrameSubmission,
+    ) -> PipelineResult<()> {
+        if let Some((b, next)) = self.pending.take() {
+            self.buffer = Some(s.export_buffer(b)?);
+            self.last = Some(next);
+        } else {
+            self.cut()
+        }
+        Ok(())
+    }
+    pub(crate) fn close(&mut self, r: &mut crate::core::runtime::Runtime) -> PipelineResult<()> {
+        if let Some(b) = &self.buffer {
+            r.delete(b.key())?;
+            self.buffer = None;
+        }
+        Ok(())
+    }
+}
+
+const END: [usize; 8] = [12, 20, 26, 34, 58, 106, 116, 128];
+const GRIDS: [(usize, usize); 8] = [
+    (8, 2),
+    (26, 2),
+    (1, 3),
+    (3, 1),
+    (9, 1),
+    (5, 1),
+    (1, 1),
+    (1, 1),
+];
+const fn grid_bytes() -> (u64, u64) {
+    let mut i = 0;
+    let mut result = (0, 0);
+    while i < 8 {
+        let (n, w) = GRIDS[i];
+        result.0 += ((n + 1) * (w + 1) * 48) as u64;
+        result.1 += (n * w * 6 * 4) as u64;
+        i += 1;
+    }
+    result
+}
+#[derive(Clone)]
+pub struct Programs {
+    reset: ManagedProgram,
+    budget: ManagedProgram,
+    cull: ManagedProgram,
+}
+impl Programs {
+    #[allow(unsafe_code)]
+    pub fn import(
+        format: ShaderFormat,
+        mut read: impl FnMut(&str) -> PipelineResult<Vec<u8>>,
+    ) -> PipelineResult<Self> {
+        use BindingType::*;
+        let mut load = |name: &str,
+                        groups: u32,
+                        slots: &[(u32, BindingType, u64)]|
+         -> PipelineResult<ManagedProgram> {
+            let code = read(name)?;
+            let shaders = shader_assets::module(format, name, &code, &[])?;
+            let bindings: Vec<_> = slots
+                .iter()
+                .map(|&(binding, kind, min_size)| BindingLayout {
+                    group: 0,
+                    binding,
+                    kind,
+                    min_size,
+                    stages: ShaderStages::COMPUTE,
+                })
+                .collect();
+            let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
+            // SAFETY: digest-pinned native shaders. Reset covers exactly 384*1024
+            // six-row records and all 512 counters. Cull reads the two texture
+            // views with Load and only writes bounded, independently ticketed
+            // records. Both kernels restrict counter addresses to 0..456.
+            // The budget kernel owns one cell per lane in a window no
+            // wider than 511. x/z are masked to nine bits in the ring.
+            Ok(unsafe {
+                ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
+                    entry: "main",
+                    workgroup_size: [64, 1, 1],
+                    bindings: &bindings,
+                    dispatch: DispatchContract {
+                        workgroups: DispatchWorkgroups::Fixed([groups, 1, 1]),
+                        bytes: &sizes,
+                    },
+                    shaders,
+                })?
+            })
+        };
+        let size = PAGE * PAGES as u64;
+        Ok(Self {
+            reset: load(
+                "meadow_reset.comp",
+                6144,
+                &[(3, StorageWrite, size), (4, StorageWrite, COUNTS)],
+            )?,
+            budget: load(
+                "meadow_budget.comp",
+                4096,
+                &[
+                    (0, Uniform, VIEW),
+                    (1, SampledImage, 0),
+                    (2, SampledImage, 0),
+                    (4, StorageReadWrite, COUNTS),
+                    (5, StorageReadWrite, HISTORY),
+                ],
+            )?,
+            cull: load(
+                "meadow_cull.comp",
+                4096,
+                &[
+                    (0, Uniform, VIEW),
+                    (1, SampledImage, 0),
+                    (2, SampledImage, 0),
+                    (3, StorageReadWrite, size),
+                    (4, StorageReadWrite, COUNTS),
+                    (5, StorageRead, HISTORY),
+                ],
+            )?,
+        })
+    }
+    pub(crate) fn reserve(&self, prep: &mut Preparation) -> PipelineResult<()> {
+        let [templates, commands] = IndexedInstanceBatch::required_buffers(PAGES)?;
+        let (v, i) = grid_bytes();
+        for size in [
+            PAGE * PAGES as u64,
+            COUNTS,
+            HISTORY,
+            v,
+            i,
+            VIEW,
+            templates.size,
+            commands.size,
+        ] {
+            prep.reserve_buffer(BufferDesc { size }, 1)?;
+        }
+        prep.reserve_dispatch(PASS, &self.reset)?;
+        prep.reserve_dispatch(PASS, &self.budget)?;
+        prep.reserve_dispatch(PASS, &self.cull)?;
+        prep.reserve_dispatch(PASS, &ManagedProgram::indexed_indirect_encoder())?;
+        prep.add_graph_requirements(GraphRequirements::imports(PASS, 3, 1)?)?;
+        prep.add_graph_requirements(GraphRequirements {
+            resources: 10,
+            passes: 8,
+            accesses: 13 + 6 * PAGES,
+            initial_ranges: 5,
+            upload_bytes: (v + i + VIEW + HISTORY + templates.size) as usize,
+            name_bytes: 512,
+            ..Default::default()
+        })?;
+        Ok(())
+    }
+}
+/// Prepared parameter grids. Frame storage never grows with the number of blades.
+pub struct Workspace {
+    vertices: Vec<u8>,
+    indices: Vec<u8>,
+    ranges: [IndexedIndirectTemplate; 8],
+    batch: IndexedInstanceBatch,
+    args: Vec<IndexedIndirectArgs>,
+}
+#[derive(Clone, Copy)]
+pub struct Draw<'a> {
+    pub(crate) table: BufferHandle,
+    pub(crate) args: &'a [IndexedIndirectArgs],
+    pub(crate) materials: [MaterialHandle; 15],
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Resolved<'a> {
+    pub(crate) draw: Draw<'a>,
+    pub(crate) materials: [usize; 15],
+}
+impl Resolved<'_> {
+    pub(crate) fn commands(self) -> impl Iterator<Item = (u32, usize, IndexedIndirectArgs)> {
+        self.draw
+            .args
+            .iter()
+            .copied()
+            .enumerate()
+            .map(move |(page, args)| {
+                let slot = page / 128 * 5
+                    + [END[3], END[4], END[5], END[6]].partition_point(|end| *end <= page % 128);
+                (page as u32, self.materials[slot], args)
+            })
+    }
+}
+fn upload(g: &mut Graph, data: &[u8]) -> Result<BufferHandle, GraphError> {
+    let h = g.buffer(
+        PASS,
+        BufferDesc {
+            size: data.len() as u64,
+        },
+    )?;
+    g.upload_buffer(PASS, h, 0, data)?;
+    Ok(h)
+}
+fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
+    Binding {
+        group: 0,
+        binding,
+        resource: BindingResource::Buffer {
+            buffer,
+            offset: 0,
+            size,
+        },
+    }
+}
+impl Workspace {
+    pub fn new() -> Result<Self, GraphError> {
+        let (v, i) = grid_bytes();
+        let mut vertices = Vec::with_capacity(v as usize);
+        let mut indices = Vec::with_capacity(i as usize);
+        let ranges = GRIDS.map(|(n, w)| {
+            let first_index = (indices.len() / 4) as u32;
+            for i in 0..=n {
+                for j in 0..=w {
+                    let id = (vertices.len() / 48) as u32;
+                    for f in [
+                        j as f32, i as f32, w as f32, 0., 1., 0., 1., 0., 0., -1., 0., 0.,
+                    ] {
+                        vertices.extend_from_slice(&f.to_le_bytes());
+                    }
+                    if i > 0 && j > 0 {
+                        let b = id - 1 - w as u32;
+                        for index in [b - 1, id - 1, b, b, id - 1, id] {
+                            indices.extend_from_slice(&index.to_le_bytes());
+                        }
+                    }
+                }
+            }
+            IndexedIndirectTemplate {
+                first_index,
+                index_count: (6 * n * w) as u32,
+            }
+        });
+        Ok(Self {
+            vertices,
+            indices,
+            ranges,
+            batch: IndexedInstanceBatch::new(PAGES)?,
+            args: Vec::with_capacity(PAGES),
+        })
+    }
+    pub fn record<'a>(
+        &'a mut self,
+        frame: &mut crate::Frame<'_>,
+        images: [&ImportImage; 2],
+        view: [[f32; 4]; 13],
+        materials: [MaterialHandle; 15],
+    ) -> Result<Draw<'a>, GraphError> {
+        let (g, programs, history) = frame.meadow_resources()?;
+        let (h, reuse) = history.record(
+            g,
+            Selection {
+                keys: images.map(|i| i.key()),
+                eye: view[0],
+                mode: view[5],
+            },
+        )?;
+        let mut params = [[0.; 4]; 14];
+        params[..13].copy_from_slice(&view);
+        params[13][0] = f32::from(reuse);
+        let view = upload(
+            g,
+            params
+                .map(|row| row.map(f32::to_le_bytes))
+                .as_flattened()
+                .as_flattened(),
+        )?;
+        let size = PAGE * PAGES as u64;
+        let table = g.buffer(PASS, BufferDesc { size })?;
+        let counts = g.buffer(PASS, BufferDesc { size: COUNTS })?;
+        let buffers = [bind(3, table, size), bind(4, counts, COUNTS)];
+        g.dispatch("meadow_reset", &programs.reset, &buffers)?;
+        let mut image = |binding, input| -> Result<Binding, GraphError> {
+            let h = g.import_image(PASS, input)?;
+            Ok(Binding {
+                group: 0,
+                binding,
+                resource: BindingResource::ImageView(g.image_view(h, 0, 0)?),
+            })
+        };
+        let args = [
+            bind(0, view, VIEW),
+            image(1, images[0])?,
+            image(2, images[1])?,
+            buffers[0],
+            buffers[1],
+            bind(5, h, HISTORY),
+        ];
+        g.dispatch(
+            "meadow_budget",
+            &programs.budget,
+            &[args[0], args[1], args[2], args[4], args[5]],
+        )?;
+        g.dispatch("meadow_cull", &programs.cull, &args)?;
+        g.export_buffer(h)?;
+        let vb = upload(g, &self.vertices)?;
+        let ib = upload(g, &self.indices)?;
+        self.batch.clear();
+        for page in 0..PAGES {
+            let bin = END.partition_point(|end| *end <= page % 128);
+            self.batch.push(vb, ib, self.ranges[bin], 1024)?;
+        }
+        self.args.clear();
+        self.args
+            .extend(self.batch.encode(g, "meadow_encode", counts)?.commands());
+        Ok(Draw {
+            table,
+            args: &self.args,
+            materials,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_draw_fits_one_authored_grid_and_one_transform_page() {
+        let work = Workspace::new().unwrap();
+        assert_eq!(
+            PAGE as usize,
+            crate::pbr::instances::InstanceTier::Full.bytes()
+        );
+        assert_eq!(END[7] * 3, PAGES);
+        assert!(END.windows(2).all(|w| w[0] < w[1]));
+        let mut base = 0;
+        for ((n, w), range) in GRIDS.into_iter().zip(work.ranges) {
+            let end = base + (n + 1) * (w + 1);
+            let bytes = &work.indices[range.first_index as usize * 4..][..n * w * 6 * 4];
+            assert_eq!(range.index_count as usize, n * w * 6);
+            for &word in bytes.as_chunks::<4>().0 {
+                assert!((base..end).contains(&(u32::from_le_bytes(word) as usize)));
+            }
+            base = end;
+        }
+        assert_eq!(base * 48, work.vertices.len());
+    }
+}

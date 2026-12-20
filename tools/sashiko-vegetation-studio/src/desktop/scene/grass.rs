@@ -151,7 +151,9 @@ impl Meadow {
             && Self::state(v) == self.state
             && match (&self.field, &g.levels) {
                 (Some(f), Some(levels)) => f.matches(levels, v),
-                (None, Some(_)) => !v.automatic && !v.prairie && v.level == 0 && !v.colors,
+                (None, Some(_)) => {
+                    !v.gpu && !v.automatic && !v.prairie && v.level == 0 && !v.colors
+                }
                 (None, None) => true,
                 _ => false,
             }
@@ -201,7 +203,9 @@ impl Meadow {
         a: &mut Materials,
     ) -> Result<()> {
         if let Some(levels) = &g.levels {
-            if self.field.is_none() && (v.prairie || v.automatic || v.level != 0 || v.colors) {
+            if self.field.is_none()
+                && (v.gpu || v.prairie || v.automatic || v.level != 0 || v.colors)
+            {
                 self.field = Some(super::field::Field::new(levels, v, r, a)?);
             }
             if let Some(field) = &mut self.field {
@@ -290,7 +294,11 @@ impl Meadow {
         objects: &mut Vec<RenderObject>,
     ) -> Result<()> {
         if e.mode == Mode::Tree
-            && (e.in_field() || e.meadow.automatic || e.meadow.level > 0 || e.meadow.colors)
+            && (e.meadow.gpu
+                || e.in_field()
+                || e.meadow.automatic
+                || e.meadow.level > 0
+                || e.meadow.colors)
             && let Some(f) = &mut self.field
         {
             let wind = self

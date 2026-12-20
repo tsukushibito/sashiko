@@ -226,7 +226,10 @@ pub(in crate::techniques) fn material_sets(
     depth: bool,
 ) -> usize {
     let pages = camera_pages(config, limits, model).max(1);
-    let pairs = limits.max_materials.saturating_mul(pages);
+    let mut pairs = limits.max_materials.saturating_mul(pages);
+    if config.shader_assets.meadow && model.is_some() && !shadow {
+        pairs = pairs.saturating_add(crate::meadow::PAGES);
+    }
     if shadow {
         let views = limits
             .max_shadowed_rect_lights

@@ -1,11 +1,15 @@
-//! Distribution format. Mesh streams and mip chains are borrowed from the
-//! verified asset while uploading. No editor document is needed at playback.
+//! A stand owns one local skeleton. LODs select existing axes, and only
+//! distant cards have vertices. Textures are verified object references.
+use super::blade::{Axis, Part};
+use crate::Vec3;
 use std::io::{self, Write};
 
 pub const SIDE: usize = 2048;
-pub const MAP_BYTES: usize = 4 * (2048 * 2048 + 1024 * 1024 + 512 * 512 + 256 * 256 + 128 * 128);
+pub const MAP_BYTES: usize = 2048 * 2048 + 1024 * 1024 + 512 * 512 + 256 * 256 + 128 * 128;
 pub const FAR: usize = 64;
-const TAG: &[u8; 8] = b"SASGRS01";
+const AXIS_BYTES: usize = 114;
+const STRIP_BYTES: usize = 10;
+const TAG: &[u8; 8] = b"SASGRS03";
 pub const DIVISIONS: [usize; 5] = [4, 2, 2, 1, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,14 +32,104 @@ impl Profile {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Strip {
+    pub axis: u32,
+    pub width: f32,
+    pub grid: (usize, usize),
+}
+impl Strip {
+    pub fn write(self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(&self.axis.to_le_bytes())?;
+        out.write_all(&self.width.to_le_bytes())?;
+        out.write_all(&[self.grid.0 as u8, self.grid.1 as u8])?;
+        Ok(())
+    }
+}
+impl Axis {
+    pub fn write(self, out: &mut impl Write) -> io::Result<()> {
+        let part = match self.part {
+            Part::Culm => 0,
+            Part::Leaf => 1,
+            Part::Stem => 2,
+            Part::Silk => 3,
+        };
+        out.write_all(&[part, self.tile])?;
+        for n in [self.seed, self.plant] {
+            out.write_all(&n.to_le_bytes())?;
+        }
+        for n in self
+            .curve
+            .into_iter()
+            .chain([self.side, self.root, self.origin])
+            .flat_map(|v| v.to_array())
+            .chain([
+                self.width,
+                self.fold,
+                self.twist,
+                self.stiffness,
+                self.ambient,
+                self.damage,
+            ])
+        {
+            out.write_all(&n.to_le_bytes())?;
+        }
+        Ok(())
+    }
+    fn read(src: &mut &[u8]) -> io::Result<Self> {
+        let part = match take(src, 1)?[0] {
+            0 => Part::Culm,
+            1 => Part::Leaf,
+            2 => Part::Stem,
+            3 => Part::Silk,
+            _ => return Err(bad()),
+        };
+        let tile = take(src, 1)?[0];
+        let seed = u64::from_le_bytes(take(src, 8)?.try_into().unwrap());
+        let plant = u64::from_le_bytes(take(src, 8)?.try_into().unwrap());
+        let mut a = [0.; 24];
+        for f in &mut a {
+            *f = f32::from_bits(word(src)? as u32);
+            if !(-32.0..=32.).contains(f) {
+                return Err(bad());
+            }
+        }
+        if tile >= 16
+            || a[18] <= 0.
+            || a[18] > 1.
+            || a[21..].iter().any(|f| !(0.0..=1.).contains(f))
+        {
+            return Err(bad());
+        }
+        let v = |i: usize| Vec3::new(a[i], a[i + 1], a[i + 2]);
+        Ok(Self {
+            curve: [v(0), v(3), v(6)],
+            side: v(9),
+            root: v(12),
+            origin: v(15),
+            width: a[18],
+            fold: a[19],
+            twist: a[20],
+            stiffness: a[21],
+            ambient: a[22],
+            damage: a[23],
+            part,
+            tile,
+            seed,
+            plant,
+        })
+    }
+}
 pub struct Cell<'a> {
+    pub strips: Vec<Strip>,
     pub vertices: &'a [[u8; 48]],
     pub faces: &'a [[u8; 4]],
 }
 pub struct Prototype<'a> {
     pub profile: Profile,
+    pub axes: Vec<Axis>,
     pub footprint: &'a [[u8; 4]],
-    pub images: [&'a [u8]; 5],
+    pub images: [[u8; 32]; 5],
     pub lod: [Vec<Cell<'a>>; 5],
 }
 fn take<'a>(src: &mut &'a [u8], count: usize) -> io::Result<&'a [u8]> {
@@ -49,7 +143,10 @@ fn word(src: &mut &[u8]) -> io::Result<usize> {
 impl<'a> Prototype<'a> {
     pub fn read(mut src: &'a [u8]) -> io::Result<Self> {
         if take(&mut src, 8)? != TAG {
-            return Err(bad());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "incompatible grass asset, recook from the stand design",
+            ));
         }
         let side = word(&mut src)?;
         let mut nums = [0.; 11];
@@ -71,26 +168,87 @@ impl<'a> Prototype<'a> {
             return Err(bad());
         }
         let footprint = take(&mut src, FAR * FAR * 4)?.as_chunks::<4>().0;
-        let mut images = [&[][..]; 5];
+        let mut images = [[0; 32]; 5];
         for map in &mut images {
-            *map = take(&mut src, MAP_BYTES)?;
+            map.copy_from_slice(take(&mut src, 32)?);
         }
+        let count = word(&mut src)?;
+        if count == 0 || count > 875_000 || count > src.len() / AXIS_BYTES {
+            return Err(bad());
+        }
+        let axes = (0..count)
+            .map(|_| Axis::read(&mut src))
+            .collect::<io::Result<Vec<_>>>()?;
         let mut lod = std::array::from_fn(|_| Vec::new());
-        for (cells, n) in lod.iter_mut().zip(DIVISIONS) {
+        for (level, (cells, n)) in lod.iter_mut().zip(DIVISIONS).enumerate() {
             let mut remaining = 3_500_000usize;
             for _ in 0..(side * n).pow(2) {
                 let v = word(&mut src)?;
+                if n > 1 {
+                    if v > count || v > src.len() / STRIP_BYTES {
+                        return Err(bad());
+                    }
+                    let mut strips = Vec::with_capacity(v);
+                    for _ in 0..v {
+                        let axis = word(&mut src)?;
+                        let width = f32::from_bits(word(&mut src)? as u32);
+                        let shape = take(&mut src, 2)?;
+                        let grid = (shape[0] as usize, shape[1] as usize);
+                        if axis >= count || !(0.000001..=1.).contains(&width) {
+                            return Err(bad());
+                        }
+                        // The shader can collapse excess rings of a template
+                        // but cannot invent missing segments or cross sections.
+                        let ok = matches!(
+                            (axes[axis].part, level, grid),
+                            (Part::Leaf, 0, (3..=26, 2))
+                                | (Part::Leaf, 1, (1..=9, 1))
+                                | (Part::Leaf, 2, (1..=5, 1))
+                                | (Part::Silk, _, (1..=3, 1))
+                                | (Part::Culm | Part::Stem, 0, (1, 3))
+                                | (Part::Culm, 1 | 2, (1, 2))
+                        );
+                        if !ok {
+                            return Err(bad());
+                        }
+                        remaining = remaining
+                            .checked_sub((grid.0 + 1) * (grid.1 + 1))
+                            .ok_or_else(bad)?;
+                        strips.push(Strip {
+                            axis: axis as u32,
+                            width,
+                            grid,
+                        });
+                    }
+                    cells.push(Cell {
+                        vertices: &[],
+                        faces: &[],
+                        strips,
+                    });
+                    continue;
+                }
                 let i = word(&mut src)?;
                 remaining = remaining.checked_sub(v).ok_or_else(bad)?;
-                if (v == 0) != (i == 0) || i > v * 6 || !i.is_multiple_of(3) {
+                if !v.is_multiple_of(4) || i != v / 4 * 6 {
                     return Err(bad());
                 }
                 let vertices = take(&mut src, v * 48)?.as_chunks::<48>().0;
                 let faces = take(&mut src, i * 4)?.as_chunks::<4>().0;
-                if faces.iter().any(|&w| u32::from_le_bytes(w) as usize >= v) {
+                if vertices.iter().any(|v| {
+                    v.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|&f| !(-32.0..=32.).contains(&f32::from_le_bytes(f)))
+                }) || faces.iter().enumerate().any(|(j, &w)| {
+                    u32::from_le_bytes(w) as usize != j / 6 * 4 + [0, 1, 2, 2, 1, 3][j % 6]
+                }) {
                     return Err(bad());
                 }
-                cells.push(Cell { vertices, faces });
+                cells.push(Cell {
+                    vertices,
+                    faces,
+                    strips: vec![],
+                });
             }
         }
         if !src.is_empty() {
@@ -98,6 +256,7 @@ impl<'a> Prototype<'a> {
         }
         Ok(Self {
             profile,
+            axes,
             footprint,
             images,
             lod,
@@ -108,6 +267,86 @@ impl<'a> Prototype<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample() -> (Vec<u8>, usize, usize) {
+        let mut out = Vec::new();
+        Profile {
+            side: 1,
+            flex: 0.6,
+            ends: [1., 4., 12., 30., 60.],
+            fade: [0.25; 5],
+        }
+        .write(&mut out)
+        .unwrap();
+        out.extend_from_slice(&[0; FAR * FAR * 4]);
+        out.extend_from_slice(&[91; 160]);
+        out.extend_from_slice(&1u32.to_le_bytes());
+        let offset = out.len();
+        Axis {
+            part: Part::Leaf,
+            side: Vec3::X,
+            curve: [Vec3::ZERO, Vec3::Y, Vec3::Y * 2.],
+            width: 0.005,
+            plant: 9,
+            seed: 48,
+            tile: 7,
+            stiffness: 0.7,
+            ambient: 0.4,
+            damage: 0.05,
+            root: Vec3::ZERO,
+            origin: Vec3::ZERO,
+            fold: 0.45,
+            twist: 1.,
+        }
+        .write(&mut out)
+        .unwrap();
+        assert_eq!(out.len() - offset, AXIS_BYTES);
+        let strip = out.len() + 4;
+        for (i, dim) in DIVISIONS.into_iter().enumerate() {
+            for j in 0..dim * dim {
+                let n = u32::from(i < 3 && j == 0);
+                out.extend_from_slice(&n.to_le_bytes());
+                if n == 1 {
+                    Strip {
+                        axis: 0,
+                        width: 0.005,
+                        grid: [(8, 2), (4, 1), (2, 1)][i],
+                    }
+                    .write(&mut out)
+                    .unwrap();
+                }
+                if i >= 3 {
+                    out.extend_from_slice(&0u32.to_le_bytes());
+                }
+            }
+        }
+        (out, offset, strip)
+    }
+    #[test]
+    fn one_axis_supports_three_lods_and_five_external_maps() {
+        let (mut out, axis, strip) = sample();
+        let p = Prototype::read(&out).unwrap();
+        assert_eq!(p.axes.len(), 1);
+        assert_eq!(p.axes[0].seed, 48);
+        assert_eq!(p.images, [[91; 32]; 5]);
+        for (i, n) in [8, 4, 2].into_iter().enumerate() {
+            assert_eq!(p.lod[i][0].strips[0].grid.0, n);
+        }
+        for (offset, wrong) in [
+            (7, b'2'),
+            (axis, 8),
+            (axis + 1, 16),
+            (strip, 1),
+            (strip + 8, 27),
+            (strip + 9, 3),
+        ] {
+            let saved = out[offset];
+            out[offset] = wrong;
+            assert!(Prototype::read(&out).is_err());
+            out[offset] = saved;
+        }
+        out[axis + 18..axis + 22].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Prototype::read(&out).is_err());
+    }
     #[test]
     fn incomplete_and_unbounded_packages_are_rejected() {
         let mut bytes = vec![];

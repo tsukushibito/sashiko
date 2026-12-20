@@ -271,6 +271,21 @@ impl StandardPipeline {
                 batching::merge(casters, &mut self.transforms, limit);
             }
         }
+        let meadow = if let Some(draw) = scene.and_then(|s| s.meadow) {
+            let mut ids = [0; 15];
+            for (slot, handle) in ids.iter_mut().zip(draw.materials) {
+                *slot = self
+                    .resolve(graph, defaults, handle, materials.get(handle)?)?
+                    .pbr
+                    .ok_or_else(|| GraphError::invalid_input("meadow requires PBR"))?;
+            }
+            Some(crate::meadow::Resolved {
+                draw,
+                materials: ids,
+            })
+        } else {
+            None
+        };
         self.forward.pbr_blends = self.transparent.len();
         let mut frame = PbrDrawInput::new(
             view,
@@ -280,6 +295,7 @@ impl StandardPipeline {
             &self.rect_casters,
             defaults,
         )?;
+        frame.meadow = meadow;
         frame.world = scene.and_then(|s| s.world);
         frame.post = scene.and_then(|s| s.post);
         frame.fog = scene.and_then(|s| s.fog);

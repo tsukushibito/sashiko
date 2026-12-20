@@ -5,6 +5,7 @@ use super::{
     panel::{self, Panel},
 };
 mod field;
+mod gpu;
 mod grass;
 mod plant;
 use grass::Meadow;
@@ -101,6 +102,8 @@ pub struct Scene {
     floor: RenderObject,
     plant: Plant,
     meadow: Option<Meadow>,
+    reconstruction: sashiko_renderer::meadow::Programs,
+    gpu: Option<gpu::Preview>,
     program: sashiko_renderer::mesh::ComputeSkinProgram,
     dir: std::path::PathBuf,
     imported: Option<Vec<ImageDesc>>,
@@ -132,6 +135,8 @@ impl Scene {
                     .join(format!("{name}.{}", format.extension())),
             )
         };
+        let reconstruction =
+            sashiko_renderer::meadow::Programs::import(format, |name| Ok(read(name)?))?;
         let program =
             sashiko_renderer::mesh::ComputeSkinProgram::import(format, &read("skin.comp")?)?;
         let mut config = StandardConfig::new(camera.extent);
@@ -188,6 +193,7 @@ impl Scene {
             panel::LIMIT,
         )?;
         let setup = SceneAssets::new(&mut meshes, &mut materials, &[])
+            .with_meadow_programs(reconstruction.clone())
             .with_output_programs(OutputPrograms::import(
                 format,
                 output,
@@ -233,6 +239,8 @@ impl Scene {
                 floor: ground,
                 plant: Plant::default(),
                 meadow: None,
+                reconstruction,
+                gpu: None,
                 program,
                 dir,
                 imported: None,
@@ -253,6 +261,9 @@ impl Scene {
             &mut self.materials,
             std::slice::from_ref(&self.floor),
         );
+        if self.gpu.is_some() {
+            assets = assets.with_meadow_programs(self.reconstruction.clone());
+        }
         if let Some(grass) = &self.meadow {
             if let Some(f) = &grass.field {
                 f.register(&mut assets);
@@ -269,8 +280,14 @@ impl Scene {
 
     // Replacement runs only at the idle document boundary. Reserve both
     // generations, including arbitrary dimensions of imported primitives.
-    fn reserve(&mut self, renderer: &mut WindowRenderer, e: &Editor) -> Result<()> {
-        let images: Vec<_> = if let crate::studio::Preview::Imported(tree) = e.shown().as_ref() {
+    fn reserve(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        e: &Editor,
+        tables: &[ImageDesc],
+    ) -> Result<()> {
+        let mut images: Vec<_> = if let crate::studio::Preview::Imported(tree) = e.shown().as_ref()
+        {
             tree.parts
                 .iter()
                 .map(|part| {
@@ -281,6 +298,7 @@ impl Scene {
         } else {
             Vec::new()
         };
+        images.extend_from_slice(tables);
         if self.imported.as_ref() == Some(&images) {
             return Ok(());
         }
@@ -304,13 +322,28 @@ impl Scene {
 
     pub fn prepare(&mut self, r: &mut WindowRenderer, panel: &Panel, e: &Editor) -> Result<()> {
         let p = e.shown();
-        let changed = if let crate::studio::Preview::Grass(g) = p.as_ref() {
-            self.meadow
-                .as_ref()
-                .is_none_or(|m| !m.matches(g, &e.meadow))
+        let active = if let crate::studio::Preview::Grass(g) = p.as_ref()
+            && e.mode == Mode::Tree
+            && e.meadow.gpu
+            && g.levels.is_some()
+        {
+            Some(g)
         } else {
-            !self.plant.matches(p)
+            None
         };
+        let replace = match (active, &self.gpu) {
+            (Some(g), Some(old)) => !old.matches(g, e.in_field()),
+            (None, None) => false,
+            _ => true,
+        };
+        let changed = replace
+            || if let crate::studio::Preview::Grass(g) = p.as_ref() {
+                self.meadow
+                    .as_ref()
+                    .is_none_or(|m| !m.matches(g, &e.meadow))
+            } else {
+                !self.plant.matches(p)
+            };
         let inspect = Inspection::for_view(e.mode, e.display_lod());
         let geometry = changed || (inspect.is_some() && self.inspection != inspect);
         let glyphs = self
@@ -321,7 +354,17 @@ impl Scene {
             return Err("asset change timed out".into());
         }
         if changed {
-            self.reserve(r, e)?;
+            if replace && let Some(g) = active {
+                let next = gpu::prepare(g, e.in_field())?;
+                self.reserve(r, e, &next.each_ref().map(gpu::desc))?;
+                self.gpu = Some(gpu::Preview::new(g, e.in_field(), next, r)?);
+            } else {
+                if replace {
+                    self.gpu = None;
+                }
+                let tables = self.gpu.as_ref().map(|a| a.descriptions);
+                self.reserve(r, e, tables.as_ref().map_or(&[], |t| t.as_slice()))?;
+            }
         }
         if glyphs {
             let atlas =
@@ -455,6 +498,16 @@ impl Scene {
         let input = SceneInput::new(&self.meshes, &self.materials, &self.objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);
+        let input = if let Some(preview) = &mut self.gpu {
+            let field = self
+                .meadow
+                .as_ref()
+                .and_then(|m| m.field.as_ref())
+                .ok_or("missing GPU stand")?;
+            input.with_meadow(preview.draw(frame, field)?)
+        } else {
+            input
+        };
         frame.draw_scene(input, 1.)?;
         let (atlas, image) = self.page.as_ref().ok_or("missing UI atlas")?;
         frame.compose_surface(|g, target, extent, scene, program| {

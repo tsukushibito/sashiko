@@ -8,6 +8,7 @@ pub enum Command {
     Automatic,
     ResetLod(Option<sashiko_vegetation_cook::grass::lod::Knob>),
     Paint,
+    Gpu,
     Isolate,
     Prairie,
     Preset(usize),
@@ -37,6 +38,8 @@ pub struct View {
     pub level: usize,
     pub automatic: bool,
     pub colors: bool,
+    pub gpu: bool,
+    pub fast: bool,
     pub prairie: bool,
     pub isolate: bool,
     pub walk: super::prairie::Walk,
@@ -58,6 +61,8 @@ impl View {
             level: 0,
             automatic: false,
             colors: false,
+            gpu: false,
+            fast: false,
             prairie: false,
             isolate: false,
             walk: Default::default(),
@@ -85,6 +90,7 @@ impl View {
         self.isolate = false;
         self.automatic = false;
         self.colors = false;
+        self.gpu = false;
         self.level = 0;
         self.tab = if self.soil { 3 } else { 0 };
         self.channel = 0;
@@ -109,6 +115,10 @@ impl Editor {
                 if self.in_field() && !self.meadow.automatic {
                     self.meadow.isolate ^= true;
                 }
+            }
+            Gpu => {
+                self.mode = Mode::Tree;
+                self.meadow.gpu ^= true;
             }
             Paint => self.meadow.colors ^= true,
             Prairie => {

@@ -1,5 +1,6 @@
 //! Shared screen-space transitions and wind for studio and game clumps.
 use super::{Joint, Vec3};
+pub mod atlas;
 use sashiko_renderer::{
     model::{LodLayer, LodSelection, ScreenLod},
     pbr::Transform,

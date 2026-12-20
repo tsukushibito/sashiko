@@ -40,6 +40,7 @@ pub(crate) struct FramePrograms {
     pub(crate) vfx: Option<crate::vfx::VfxPrograms>,
     pub(crate) post: Option<crate::passes::post::PostProcessPrograms>,
     pub(crate) world: Option<crate::world::WorldPrograms>,
+    pub(crate) meadow: Option<crate::meadow::Programs>,
     pub(crate) temporal: Option<crate::passes::temporal::TemporalPrograms>,
     pub(crate) water: Option<crate::passes::water::WaterPrograms>,
     pub(crate) froxel: Option<crate::passes::froxel::FroxelPrograms>,
@@ -135,6 +136,14 @@ impl<'a> SceneAssets<'a> {
     pub(crate) fn instance_count(&self, count: usize) -> PipelineResult<usize> {
         count
             .checked_add(self.instances)
+            // Even a single standalone plot needs full transform pages.
+            .and_then(|n| {
+                n.checked_add(if self.frame_programs.meadow.is_some() {
+                    crate::meadow::PAGES
+                } else {
+                    0
+                })
+            })
             .ok_or_else(|| "instance count overflow".into())
     }
 
@@ -182,6 +191,12 @@ impl<'a> SceneAssets<'a> {
     }
     pub fn with_lights(mut self, lights: &'a [LocalLight]) -> Self {
         self.lights = LocalLights::new(lights);
+        self
+    }
+
+    /// Reserve the streaming grass kernels and indirect instance pages.
+    pub fn with_meadow_programs(mut self, programs: crate::meadow::Programs) -> Self {
+        self.frame_programs.meadow = Some(programs);
         self
     }
 

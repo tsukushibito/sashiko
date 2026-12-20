@@ -1,5 +1,6 @@
 #include "raster_vertex.hlsli"
 #include "transforms.hlsli"
+#include "meadow.hlsli"
 
 ConstantBuffer<CameraData> camera : register(b0, space0);
 
@@ -44,6 +45,16 @@ ShadowVertex main(
 ) {
 #ifndef RENDERER_CAMERA_DEPTH
     uint cascade = min(parameters.cascade_index, 3u);
+#endif
+#if defined(RENDERER_CAMERA_DEPTH) && !defined(SASHIKO_VISIBILITY) && !defined(SASHIKO_NO_UV0) && !defined(SASHIKO_NO_PARITY)
+    if(parameters.first_transform==0xffffffffu) {
+        BladeVertex v=blade_vertex(transform_address(0u,instance_id),position);
+        ShadowVertex o=(ShadowVertex)0;
+        o.clip_position=project_vertex(camera.view_projection,v.position);
+        o.texcoord=v.uv;
+        o.mirrored=v.mask<<1;
+        return o;
+    }
 #endif
     uint address = transform_address(parameters.first_transform, instance_id);
     float morph = asfloat(transform_table.Load(address + 92u));

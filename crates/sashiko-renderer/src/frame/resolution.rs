@@ -52,6 +52,9 @@ impl FramePrograms {
                 }
             }
         }
+        if let Some(m) = &self.meadow {
+            m.reserve(prep)?;
+        }
         if let Some(w) = &self.world {
             w.reserve(prep, render, config.samples)?;
         }
@@ -305,6 +308,7 @@ impl Renderer {
                     }
                 }
             }
+            self.meadow.cut();
             if let Some(w) = self.world.as_mut() {
                 w.cut();
             }

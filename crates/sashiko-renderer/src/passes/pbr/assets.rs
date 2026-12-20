@@ -27,6 +27,7 @@ pub struct PbrShaderAssets {
     pub(crate) quality_capture: bool,
     pub(crate) fog: bool,
     pub(crate) world: bool,
+    pub(crate) meadow: bool,
     pub(crate) two_pass_occlusion: bool,
 }
 

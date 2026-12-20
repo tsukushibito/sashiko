@@ -372,6 +372,10 @@ impl TerrainRenderer {
         if let Some(canvas) = overlay {
             scene_assets = scene_assets.with_frame_canvas(canvas);
         }
+        if interactive || (models.is_some() && ground.scene.meadow.is_some() && !terrain_only) {
+            let p = sashiko_renderer::meadow::Programs::import(fmt, read)?;
+            scene_assets = scene_assets.with_meadow_programs(p);
+        }
         let mut renderer = WindowRenderer::new_configured(
             window,
             backend,
@@ -592,6 +596,7 @@ impl TerrainRenderer {
             self.snapshot.cloud_offset_m.to_array(),
         )?;
         let [origin, end] = self.ground.detail.base().grid().bounds();
+        let mut meadow = None;
         let objects = if self.terrain_only {
             &self.objects[..geometry::TILES.len().min(self.objects.len())]
         } else if self.grass.active() {
@@ -600,20 +605,25 @@ impl TerrainRenderer {
                 any(feature = "d3d12", feature = "vulkan")
             ))]
             let _zone = crate::profiling::zone("terrain_grass");
-            self.grass.draw(
-                &mut self.maps.surface.field,
+            let (objects, draw) = self.grass.draw(
+                &self.maps.surface.field,
                 &self.ground,
                 self.lens,
-                self.extent,
                 &self.snapshot,
                 &self.objects,
-            )?
+                frame,
+            )?;
+            meadow = Some(draw);
+            objects
         } else {
             &self.objects[..]
         };
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);
+        if let Some(draw) = meadow {
+            scene = scene.with_meadow(draw);
+        }
         scene.environment = Some(&self.maps.ibl);
         if !self.terrain_only
             && !self.indirect

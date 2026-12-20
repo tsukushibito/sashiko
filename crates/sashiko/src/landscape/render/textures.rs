@@ -425,6 +425,7 @@ pub struct Maps {
     pub drops: ManagedImage,
     pub ibl: EnvironmentMaps,
     fixed: Vec<ManagedImage>,
+    reservations: Vec<ImageDesc>,
     stone: Texture,
     pub surface: SurfaceMaps,
 }
@@ -799,6 +800,7 @@ impl Maps {
         }
         let mut field = meadow::Field::default();
         field.update(ground, &baked, grass, None)?;
+        field.upload(renderer, ground, &descs)?;
         let surface = baked.upload(renderer, field)?;
 
         let tex = |name: &str| {
@@ -861,6 +863,7 @@ impl Maps {
             drops,
             ibl,
             fixed: images,
+            reservations: descs,
             stone,
             surface,
         })
@@ -890,6 +893,7 @@ impl Maps {
             let mask = upload(renderer, b.mask(), &b.habitat)?;
             let mut field = self.surface.field.clone();
             field.update(ground, b, grass, Some(delta))?;
+            field.upload(renderer, ground, &self.reservations)?;
             let extra = b.upload_extra(renderer, &field)?;
             let horizon = upload(renderer, b.reflected(), b.horizon.as_flattened())?;
             materials.set_image(handles[SOIL], "habitat", fixed(&mask)?)?;
@@ -962,6 +966,7 @@ impl Maps {
         )?;
         let mut field = self.surface.field.clone();
         field.update(surface, &baked, grass, (!refresh).then_some(changes))?;
+        field.upload(renderer, surface, &self.reservations)?;
         baked.upload(renderer, field)
     }
 }

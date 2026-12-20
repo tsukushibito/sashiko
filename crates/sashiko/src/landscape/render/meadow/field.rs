@@ -14,12 +14,12 @@ pub(super) struct Cell {
     pub sites: [Site; 16],
     pub turn: usize,
     pub main: Site,
-    pub lod: [ScreenLod; 5],
 }
 #[derive(Clone, Default)]
 pub(in crate::landscape::render) struct Field {
     pub(super) cells: Vec<Cell>,
-    origin: [f32; 2],
+    pub(super) origin: [f32; 2],
+    pub(super) gpu: Option<std::sync::Arc<ManagedImage>>,
     pub(super) dim: [usize; 2],
     layout: Option<Meadow>,
     pub(in crate::landscape::render) far: Vec<u8>,
@@ -70,6 +70,45 @@ fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32) -> (usize, u8, f32) {
     (kind, (density.sqrt() * 255.).round() as u8, height)
 }
 impl Field {
+    pub(in crate::landscape::render) fn upload(
+        &mut self,
+        r: &mut WindowRenderer,
+        ground: &Ground,
+        other: &[ImageDesc],
+    ) -> Result<()> {
+        if self.cells.is_empty() {
+            self.gpu = None;
+            return Ok(());
+        }
+        let grid = ground.detail.base().grid();
+        let [w, h] = grid.dimensions().map(|n| n - 1);
+        let mut table = Table::ground(grid.bounds()[0], grid.spacing(), [w, h]);
+        for z in 0..h {
+            for x in 0..w {
+                let (tile, faces) = ground.detail.cell([x, z]).ok_or("terrain face missing")?;
+                table.triangles(
+                    z * w + x,
+                    faces.iter().map(|f| f.map(|i| tile.vertices()[i as usize])),
+                );
+            }
+        }
+        table.begin_field();
+        for c in &self.cells {
+            table.placement(
+                c.center,
+                (c.main.fill > 0).then_some(c.main.kind as usize),
+                c.turn,
+                c.sites.map(|s| [s.kind, s.fill, s.height]),
+            );
+        }
+        self.gpu = Some(std::sync::Arc::new(super::upload(
+            r,
+            table.finish()?,
+            "meadow placement",
+            other,
+        )?));
+        Ok(())
+    }
     pub(in crate::landscape::render) fn compare(&self, other: &Self) -> Result<()> {
         if self.dim != other.dim
             || self.far != other.far
@@ -216,7 +255,6 @@ impl Field {
                     turn,
                     sites,
                     main,
-                    ..Default::default()
                 };
             }
             self.cells[i] = cell;

@@ -416,6 +416,44 @@ impl Batch {
         }
     }
 
+    pub(super) fn append_meadow(
+        &mut self,
+        graph: &mut Graph,
+        stage: Bindings<'_>,
+        materials: &[GraphMaterial],
+        model: Option<&ManagedRasterProgram>,
+        meadow: Option<crate::meadow::Resolved<'_>>,
+    ) -> Result<(), GraphError> {
+        let Some(layer) = meadow else { return Ok(()) };
+        let model =
+            model.ok_or_else(|| GraphError::invalid_input("meadow requires instance programs"))?;
+        let table = InstanceBuffer {
+            handle: layer.draw.table,
+            page_bytes: 96 * 1024,
+        };
+        if self.commands.capacity() - self.commands.len() < layer.draw.args.len() {
+            return Err(GraphError::invalid_input("meadow command capacity"));
+        }
+        for (page, id, args) in layer.commands() {
+            let mat = materials[id];
+            let draw = Draw::TransformedIndirect {
+                args,
+                material: id,
+                transform: 0,
+            };
+            let variant = self.compiled.select(&mut self.selected, stage, mat, draw)?;
+            let program = variant.as_ref().unwrap_or(model);
+            let bindings = stage.bind(graph, program, mat, Some((table, page)))?;
+            self.commands.push(Command::SurfaceIndirect {
+                args,
+                bindings,
+                program: program.clone(),
+                params: stage.parameters(Some(u32::MAX))?,
+            });
+        }
+        Ok(())
+    }
+
     /// Replace the direct instance counts after resolving the exact material
     /// variant, page, inline constants and any lightmap vertex stream.
     pub(super) fn use_indirect(

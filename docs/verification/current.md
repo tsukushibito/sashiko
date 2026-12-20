@@ -39,7 +39,7 @@
 |---|---|
 | [広域描画とワールド編集](world.md) | 区画の先読み、地形の造成、提案の採否、通しプレイ、[残響の谷の DDGI と林床の受光・負荷](world.md#valley-ddgi)、[木陰の霧](world.md#valley-fog)、時間的 AA |
 | [森林 LOD](forest.md) | 谷の樹木の連続性、2 km 四方の配信と実機負荷 |
-| [樹木・草花・森林](vegetation.md) | [ノシバとチガヤの接写・草原 LOD](vegetation.md#grass-reference)、[立体草の配置・配布と GPU 負荷](world.md#terrain-meadow)、葉群カード、深度プリパス、VSM、体積霧、林床 |
+| [樹木・草花・森林](vegetation.md) | [ノシバとチガヤの接写・GPU 再構築・草原 LOD](vegetation.md#grass-gpu)、[立体草の配置・配布と GPU 負荷](world.md#terrain-meadow)、葉群カード、深度プリパス、VSM、体積霧、林床 |
 | [シーンの表示](scenes.md) | Bistro と Sponza の昼景、Namaqualand の歩行 |
 | [ゲームの統合・操作・音声](gameplay.md) | 制作 API、HUD、ライブインスペクタ、音声の合成 |
 | [アニメーション](animation.md) | 接地、動作検索、ポーズ評価、スキニング |

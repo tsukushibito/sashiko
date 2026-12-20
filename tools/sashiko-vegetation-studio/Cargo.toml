@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 png = "0.18"
 clap = { version = "4", default-features = false, features = ["std","help","usage","error-context"] }
 sha2 = "0.10.9"
+texpresso = "2.0.2"
 
 [features]
 desktop = ["dep:sashiko-authoring", "sashiko/forest", "dep:sashiko", "dep:sashiko-ui", "dep:sashiko-renderer", "dep:sashiko-ui-renderer", "dep:winit"]

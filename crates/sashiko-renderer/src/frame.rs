@@ -243,6 +243,7 @@ impl FramePrograms {
 /// Standard drawing context for a camera. A frame borrows it until submission or cancellation.
 pub struct Renderer {
     world: Option<Box<crate::world::State>>,
+    meadow: crate::meadow::History,
     history: Option<ViewHistory>,
     config: StandardConfig,
     programs: FramePrograms,
@@ -329,6 +330,7 @@ impl Renderer {
         }
         config.shader_assets.fog = programs.froxel.is_some();
         config.shader_assets.world = programs.world.is_some();
+        config.shader_assets.meadow = programs.meadow.is_some();
         if let Some(p) = &programs.post {
             if p.depth_required()
                 && (config.samples != sashiko_renderer_core::graph::SampleCount::X1
@@ -576,6 +578,7 @@ impl Renderer {
                 .as_ref()
                 .map(|_| crate::world::State::new())
                 .transpose()?,
+            meadow: Default::default(),
             history: frame_programs.history(camera.extent)?,
             programs: frame_programs,
             eye,
@@ -653,6 +656,7 @@ impl Renderer {
         if let Some(w) = &mut self.world {
             w.cut();
         }
+        self.meadow.cut();
         self.drawing.camera_cut(self.camera.id)?;
         if let Some(h) = self.history.as_mut() {
             h.cut();
@@ -847,6 +851,7 @@ impl Renderer {
             post: None,
             standard_radiance,
             world: self.world.as_deref_mut().map(crate::world::State::begin),
+            meadow: self.meadow.begin(),
             history: self.history.as_mut().map(ViewHistory::begin),
             // A physical measurement neither meters the display nor feeds it back.
             eye: self.eye.as_mut().filter(|_| !film_capture),
@@ -859,6 +864,7 @@ impl Renderer {
     }
 
     pub fn into_runtime(mut self) -> PipelineResult<Runtime> {
+        self.meadow.close(self.drawing.runtime())?;
         if let Some(w) = &mut self.world {
             w.close(self.drawing.runtime())?;
         }
@@ -999,6 +1005,7 @@ impl Drop for Capture {
 
 pub struct Frame<'a> {
     world: Option<&'a mut crate::world::State>,
+    meadow: &'a mut crate::meadow::History,
     #[cfg(feature = "vfx")]
     vfx_overlays: usize,
     history: Option<&'a mut ViewHistory>,
@@ -1186,6 +1193,24 @@ impl Frame<'_> {
     }
     pub fn graph(&mut self) -> &mut Graph {
         self.recording.graph()
+    }
+
+    pub(crate) fn meadow_resources(
+        &mut self,
+    ) -> Result<
+        (
+            &mut Graph,
+            &crate::meadow::Programs,
+            &mut crate::meadow::History,
+        ),
+        GraphError,
+    > {
+        let programs = self
+            .programs
+            .meadow
+            .as_ref()
+            .ok_or_else(|| GraphError::invalid_input("missing meadow programs"))?;
+        Ok((self.recording.graph(), programs, self.meadow))
     }
 
     /// Import the scheduled contents of a persistent buffer at recording time.
@@ -1483,6 +1508,7 @@ impl Frame<'_> {
 
     fn submit(self) -> PipelineResult<FrameSubmission> {
         let submission = self.recording.submit()?;
+        self.meadow.accept(&submission)?;
         if let Some(world) = self.world {
             world.accept(&submission, !self.film_capture)?;
         }

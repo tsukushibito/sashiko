@@ -2087,6 +2087,25 @@
       ],
       "group": "standard"
     },
+    "meadow_reset.comp": {
+      "source": "visibility/meadow.comp.hlsl",
+      "defines": [
+        "RESET=1"
+      ],
+      "group": "standard"
+    },
+    "meadow_budget.comp": {
+      "source": "visibility/meadow.comp.hlsl",
+      "defines": [
+        "BUDGET=1"
+      ],
+      "group": "standard"
+    },
+    "meadow_cull.comp": {
+      "source": "visibility/meadow.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "world_init.comp": {
       "source": "visibility/world_update.comp.hlsl",
       "defines": [],
@@ -2193,6 +2212,7 @@
         "skinning/skin.hlsli",
         "material/surface.hlsli",
         "geometry/transforms.hlsli",
+        "meadow.hlsli",
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",
         "post/aerial.hlsli",

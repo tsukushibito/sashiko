@@ -329,6 +329,7 @@ impl WindowRenderer {
                     .as_ref()
                     .map(|_| crate::world::State::new())
                     .transpose()?,
+                meadow: Default::default(),
                 history: frame_programs.history(camera.extent)?,
                 programs: frame_programs,
                 drawing,

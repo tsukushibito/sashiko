@@ -525,6 +525,7 @@ impl Editor {
             let action = match code {
                 KeyG => Some(Grass(Command::Prairie)),
                 KeyV => Some(Grass(Command::Paint)),
+                KeyU => Some(Grass(Command::Gpu)),
                 KeyI if self.in_field() => Some(Grass(Command::Isolate)),
                 Digit0 => Some(Grass(Command::Automatic)),
                 KeyP => Some(Pin),

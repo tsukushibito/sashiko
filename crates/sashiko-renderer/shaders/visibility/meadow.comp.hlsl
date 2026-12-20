@@ -1,0 +1,270 @@
+#include "environment.hlsli"
+// 128 pages per stand. Tickets are local to each representation, so
+// distant impostors cannot consume the space reserved for nearby leaves.
+struct Blade { float4 p,q,r,axis,meta,state; };
+#ifdef RESET
+#ifdef __spirv__
+[[vk::ext_decorate(25)]]
+#endif
+RWStructuredBuffer<float4> zero_rows : register(u3);
+#ifdef __spirv__
+[[vk::ext_decorate(25)]]
+#endif
+RWStructuredBuffer<uint> counts : register(u4);
+[numthreads(64,1,1)]
+void main(uint i:SV_DispatchThreadID) {
+    [unroll] for(uint lane=0;lane<6;lane++) zero_rows[i+lane*393216u]=0.;
+    if(i<512u) counts[i]=0u;
+}
+#else
+cbuffer Meadow : register(b0) {
+    float4 eye_focal;
+    float4 right_width;
+    float4 up_height;
+    float4 front_time;
+    float4 field_rect;
+    float4 controls;
+    WindField wind;
+    float4 reuse;
+};
+Texture2D<float4> field : register(t1);
+Texture2D<float4> atlas : register(t2);
+#ifndef BUDGET
+RWStructuredBuffer<Blade> blades : register(u3);
+StructuredBuffer<uint> decisions : register(t5);
+#else
+RWStructuredBuffer<uint> decisions : register(u5);
+#endif
+RWStructuredBuffer<uint> counts : register(u4);
+float4 site(uint i) { return field.Load(int3(i&2047u,(i>>11)&16383u,0)); }
+float4 data(uint i) { return atlas.Load(int3(i&2047u,(i>>11)&16383u,0)); }
+float height_at(float2 p,float fallback) {
+    float4 layout=site(0);
+    float4 header=site(1);
+    float2 cell=floor((p-layout.xy)/max(layout.z,.0001));
+    if(any(cell<0.) || any(cell>=float2(layout.w,header.x))) return fallback;
+    float2 range=site(2u+uint(cell.y)*uint(layout.w)+uint(cell.x)).xy;
+    uint first=uint(range.x);
+    [loop] for(uint i=0;i<min(uint(range.y),160u);++i) {
+        float3 a=site(first+3*i).xyz;
+        float3 b=site(first+3*i+1).xyz-a;
+        float3 c=site(first+3*i+2).xyz-a;
+        float det=b.z*c.x-b.x*c.z;
+        float2 d=p-a.xz;
+        float2 uv=float2(d.y*c.x-d.x*c.z,d.x*b.z-d.y*b.x)/det;
+        if(all(uv>=-.000001) && uv.x+uv.y<=1.000001) return a.y+dot(uv,float2(b.y,c.y));
+    }
+    return fallback;
+}
+float2 rotate2(float2 p,float2 turn) { return float2(dot(p,turn),dot(p,float2(-turn.y,turn.x))); }
+float3 place(float3 p,float2 shift,float2 turn,float3 origin,float scale,float h,float2 shear) {
+    return origin+float3(rotate2((p.xz-shift)*scale,turn),p.y*h).xzy+float3(shear.x,0.,shear.y)*p.y;
+}
+static const uint boundary[9]={0,12,20,26,34,58,106,116,128};
+#ifndef BUDGET
+void append_blade(uint stand,uint bin,Blade v) {
+    // One species in the editor may use all three banks. The material
+    // array repeats the same five handles in that case.
+    uint ticket;
+    InterlockedAdd(counts[384u+stand*8u+bin],1u,ticket);
+    uint start=boundary[bin],end=boundary[bin+1];
+    uint capacity=(end-start)*1024u;
+    if(field_rect.z<0.) {
+        stand=ticket/capacity;
+        ticket%=capacity;
+    }
+    if(stand>=3u || ticket>=capacity) return;
+    uint offset=(128u*stand+start)*1024u+ticket;
+    blades[offset]=v;
+    InterlockedAdd(counts[offset>>10],1u);
+}
+#endif
+void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,float2 breeze) {
+    if(lod>=5u || coverage==0u) return;
+    uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
+    uint mask=coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
+    bool mirror=(turn&4u)!=0u;
+    turn&=3u;
+    float2 rot=float2(turn==0u ? 1.:(turn==2u ? -1.:0.),turn==1u ? 1.:(turn==3u ? -1.:0.));
+    [loop] for(uint j=0u;j<n*n;++j) {
+        uint2 k=uint2(j%n,j/n);
+        uint2 sample_cell=(k*4u+2u)/n;
+        uint packed=uint(site(base+1u+sample_cell.y)[sample_cell.x]);
+        uint fill=(packed>>2)&255u;
+        if(fill==0u) continue;
+        uint kind=min(packed&3u,2u);
+        float4 info=data(kind*4u);
+        uint side=clamp(uint(info.x),1u,4u);
+        uint dim=side*n;
+        uint2 src=(xz*n+k)%dim;
+        if(turn==1u) src=uint2(dim-1u-src.y,src.x);
+        if(turn==2u) src=dim-1u-src;
+        if(turn==3u) src=uint2(src.y,dim-1u-src.x);
+        if(mirror) src.y=dim-1u-src.y;
+        uint offset=lod==0u ? 0u : (lod==1u ? 16u:(lod==2u ? 20u:21u+lod));
+        float4 part=data(uint(info.z)+side*side*offset+src.y*dim+src.x);
+        float scale=.42+.58*float(fill)/255.;
+        float tall=float((packed>>10)&255u)/150.;
+        float3 foot=center+float3((float2(k)+.5)/float(n)-.5,0.).xzy;
+        float2 shear=breeze*info.y;
+        uint ranges=lod>=3u ? 1u:min(6u,uint(part.y));
+        [loop] for(uint batch=0;batch<ranges;++batch) {
+            float3 range=lod>=3u ? float3(part.xy,float(lod+3u)):data(uint(part.x)+batch).xyz;
+            uint bin=min(7u,uint(range.z));
+            uint count=min(uint(range.y),875000u);
+            // A forced full-detail 4 m plot can exceed a bank. Allocate
+            // the immediate metre first so distant leaves never erase a
+            // filament in a 30 cm close-up. Thin both rings proportionally.
+            bool nearRoot=lod==0u && length(foot.xz-eye_focal.xz)<1.;
+            uint demandIndex=408u+kind*8u+bin;
+#ifdef BUDGET
+            InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:24u)],count);
+#else
+            uint capacity=(boundary[bin+1]-boundary[bin])*(field_rect.z<0. ? 3072u:1024u);
+            uint closest=counts[demandIndex];
+            uint demand=nearRoot ? closest:counts[demandIndex+24u];
+            if(!nearRoot) capacity-=min(closest,capacity);
+            if(demand>capacity) count=uint(float(count)*(float(capacity)/float(demand)));
+            [loop] for(uint i=lane;i<count;i+=64u) {
+                float4 strip=data(uint(range.x)+i);
+                uint a=uint(strip.x);
+                Blade v;
+                v.p=data(a); v.q=data(a+1); v.r=data(a+2); v.axis=data(a+3);
+                float4 root=data(a+4);
+                float4 more=data(a+5);
+                if(mirror) {
+                    v.p.z=2.*part.w-v.p.z;
+                    v.q.z=2.*part.w-v.q.z;
+                    v.r.z=2.*part.w-v.r.z;
+                    v.axis.z=lod>=3u ? -v.axis.z:v.axis.z;
+                    root.z=lod>=3u ? -root.z:2.*part.w-root.z;
+                    // Preserve the up vector of a reflected folded blade.
+                    if(lod<3u) {v.axis.xy=-v.axis.xy; v.r.w=-v.r.w;}
+                }
+                float3 origin=foot;
+                bool card=lod>=3u;
+                float2 localRoot=card ? (v.p.xz+v.r.xz)*.5 : root.xz-part.zw;
+                float2 anchor=foot.xz+rotate2(localRoot*scale,rot);
+                origin.y=height_at(anchor,foot.y);
+                // One response per rooted plant, including all plume
+                // filaments. Blend back to the patch wind on the next LOD.
+                float2 localShear=shear;
+                if(lod==0u) {
+                    float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
+                    float weight=saturate(1.5-length(anchor-eye_focal.xz));
+                    localShear=lerp(shear,breeze*response,weight);
+                    if(v.p.w==2.) localShear=0.;
+                }
+                float3 end=place(v.r.xyz,part.zw,rot,origin,scale,tall,localShear);
+                v.p.xyz=place(v.p.xyz,part.zw,rot,origin,scale,tall,localShear);
+                v.q.xyz=place(v.q.xyz,part.zw,rot,origin,scale,tall,localShear);
+                v.r.xyz=end;
+                if(card) {
+                    v.axis.xyz=place(v.axis.xyz,part.zw,rot,origin,scale,tall,shear);
+                    v.meta=float4(1.,4.,0.,0.);
+                    v.state=float4(rotate2(root.xz,rot),root.y,mask).xzyw;
+                } else {
+                    float type=v.p.w;
+                    if(type==2. && abs(end.y-v.p.y)<.001) {
+                        v.r.y=height_at(end.xz,end.y)+.0009;
+                        v.q.y=(v.r.y+v.p.y)*.5;
+                    }
+                    v.axis.xz=rotate2(v.axis.xz,rot);
+                    v.p.w=strip.z*scale;
+                    v.meta=float4(strip.y,type,root.w,more.x);
+                    v.state=float4(more.y,0.,0.,mask);
+                }
+                append_blade(kind,bin,v);
+            }
+#endif
+        }
+    }
+}
+[numthreads(64,1,1)]
+#ifdef BUDGET
+void main(uint group:SV_DispatchThreadID) {
+    const uint lane=0u;
+#else
+void main(uint group:SV_GroupID,uint lane:SV_GroupIndex) {
+#endif
+    int2 eye=int2(floor(eye_focal.xz-field_rect.xy));
+    // Camera-centred resident window, subdivided into 4096 independent strips.
+    // Studio uses a signed focus-tile size (negative isolates), zero
+    // denotes a single plot. The game supplies the conservative LOD range.
+    bool studio=abs(controls.y)<=4.;
+    uint radius=studio ? 160u : clamp(uint(controls.y),1u,255u);
+    uint size=2u*radius+1u;
+    // A 511 m maximum window maps injectively into this 512 x 512 ring.
+    // The budget kernel owns one cell per thread. Cull only consumes its
+    // decisions, so the allocation and vertex passes agree even on cuts.
+#ifdef BUDGET
+    [loop] for(uint id=group;id<size*size;id+=262144u) {
+#else
+    [loop] for(uint id=group;id<size*size;id+=4096u) {
+#endif
+        int2 cell=eye+int2(id%size,id/size)-int(radius);
+        if(any(cell<0)||any(cell>=int2(abs(field_rect.zw)))) continue;
+        uint slot=(uint(cell.x)&511u)+512u*(uint(cell.y)&511u);
+        uint previous=decisions[slot];
+#ifdef BUDGET
+        decisions[slot]=0u;
+#else
+        if(previous==0u) continue;
+#endif
+        uint base=uint(site(1).y)+5u*(uint(cell.y)*uint(abs(field_rect.z))+uint(cell.x));
+        float4 head=site(base);
+        uint turn=uint(head.w)&7u;
+#ifdef BUDGET
+        if(head.w<0.) continue;
+        float3 delta=head.xyz-eye_focal.xyz;
+        float z=dot(delta,front_time.xyz);
+        if(z< -1.65 || abs(dot(delta,right_width.xyz))>z*right_width.w+1.65 || abs(dot(delta,up_height.xyz))>z*up_height.w+1.65) continue;
+        float dist=length(delta);
+        uint kind=min(uint(head.w)>>3,2u);
+        bool focus=studio ? (controls.y==0. || all(floor(head.xz/max(1.,abs(controls.y)))==controls.zw)) : dist<2.;
+        if(controls.y<0. && !focus) continue;
+        bool forced=controls.x>=0. && focus;
+        float4 ends=data(4u*kind+1);
+        float4 fades=data(4u*kind+2);
+        float2 last=data(4u*kind+3).xy;
+        float overhead=saturate((-front_time.y-.5)*6.5);
+        float d=dist/max(.01,eye_focal.w);
+        if(!forced && d>last.x*(1.+last.y)) continue;
+        // Retain blade silhouettes under the camera. Attenuate cards
+        // past the extended blade range without revealing a bare chart.
+        ends.z=min(ends.z*(1.+overhead*1.15),ends.w-.1);
+        float cov=1.-.52*overhead*saturate((d/ends.z-.88)*2.5);
+        uint level=5u;
+        float ratio=0.;
+        [unroll] for(uint l=0;l<5;++l) {
+            float2 e=l==4 ? last:float2(ends[min(l,3u)],fades[min(l,3u)]);
+            ratio=saturate(.5+(e.x/max(.01,d)-1.)/max(.01,e.y));
+            if(ratio>0.) {level=l;break;}
+        }
+        if(forced) {level=min(uint(controls.x),5u);ratio=1.;cov=1.;}
+        if(level>=5u) continue;
+        // Deadband on the continuous cross-fade. Ignore history on cuts,
+        // material replacement, diagnostic forcing and disjoint window moves.
+        if(!forced && reuse.x!=0. && (previous&7u)==level) {
+            float prior=float((previous>>3)&255u)/max(1.,float((previous>>11)&255u));
+            if(abs(ratio-prior)<.028 && ratio>0. && ratio<1.) ratio=prior;
+        }
+        uint total=uint(round(cov*255.));
+        uint fine=uint(round(ratio*total));
+        if(total==0u) continue;
+        decisions[slot]=level|(fine<<3)|(total<<11);
+        float2 bend=0.;
+#else
+        uint level=previous&7u;
+        uint fine=(previous>>3)&255u;
+        uint total=(previous>>11)&255u;
+        float2 flow=wind_bend(wind,head.xyz);
+        float phase=front_time.w*5.648+head.x*12.+head.z*9.+2.97;
+        float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
+        float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
+#endif
+        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,bend);
+        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,bend);
+    }
+}
+#endif

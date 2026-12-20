@@ -37,6 +37,7 @@ struct Batch {
 }
 
 pub(super) struct Field {
+    pub view: [[f32; 4]; 13],
     plot: Group,
     verge: Option<Group>,
     history: Vec<History>,
@@ -56,10 +57,21 @@ impl Field {
         m: &mut Materials,
     ) -> Result<Self> {
         Ok(Self {
+            view: [[0.; 4]; 13],
             plot: Group::new(levels, v, r, m)?,
             verge: None,
             history: vec![History::default(); MAX_TILES],
             counts: [0; 6],
+        })
+    }
+    pub fn materials(&self) -> [sashiko_renderer::material::MaterialHandle; 15] {
+        std::array::from_fn(|i| {
+            let group = if i / 5 == 1 {
+                self.verge.as_ref().unwrap_or(&self.plot)
+            } else {
+                &self.plot
+            };
+            group.layers[i % 5].material
         })
     }
     pub fn matches(&self, levels: &Arc<Levels>, v: &View) -> bool {
@@ -242,7 +254,69 @@ fn turn(d: &GrassDesign, x: usize, z: usize) -> f32 {
     if d.stand.track > 0. {
         0.
     } else {
-        ((x * 7 + z * 5 + x * z) % 4) as f32 * std::f32::consts::FRAC_PI_2
+        subplot(x, z) as f32 * std::f32::consts::FRAC_PI_2
+    }
+}
+fn subplot(x: usize, z: usize) -> usize {
+    (x * 7 + z * 5 + x * z) % 4
+}
+
+/// Shared by reference meshes, the shadow proxies and the GPU placement.
+pub(super) struct Layout {
+    pub verge: bool,
+    pub height: f32,
+    turn: usize,
+    mirror: bool,
+    path: bool,
+}
+impl Layout {
+    pub fn new(d: &GrassDesign, has_verge: bool, p: Plane, [i, j]: [i32; 2]) -> Self {
+        let (s, c) = d.stand.direction.to_radians().sin_cos();
+        let across = s.abs() > c.abs();
+        let (column, row) = if across { (-j - 1, i) } else { (i, j) };
+        let verge = has_verge && column != -1;
+        let path = !verge && d.stand.track > 0.;
+        // Reverse every other section to join the trail on the common edge.
+        let mirror = path && row % 2 != 0;
+        let phase = (i as f32 * 13.73 + j as f32 * 37.42).sin() * 912.713;
+        let turn = if path {
+            2 * usize::from(across && mirror)
+        } else {
+            phase.floor().rem_euclid(4.) as usize
+        };
+        let height = 1. + 0.13 * (p.x * 0.37 + p.z * 0.49).sin() + 0.11 * phase.fract();
+        Self {
+            verge,
+            height,
+            turn,
+            mirror,
+            path,
+        }
+    }
+    pub fn orientation(&self, x: usize, z: usize, repeat: usize) -> usize {
+        if self.path {
+            return self.turn + 4 * usize::from(self.mirror);
+        }
+        let (x, z) = (x % repeat, z % repeat);
+        let hi = repeat - 1;
+        let (u, v) = match self.turn {
+            0 => (x, z),
+            1 => (hi - z, x),
+            2 => (hi - x, hi - z),
+            _ => (z, hi - x),
+        };
+        (self.turn + subplot(u, v)) % 4
+    }
+    fn tile(&self, p: Plane) -> Tile {
+        let mut t = Tile::new(
+            p,
+            self.turn as f32 * std::f32::consts::FRAC_PI_2,
+            self.height,
+        );
+        if self.mirror {
+            t.mirror = -1.;
+        }
+        t
     }
 }
 #[derive(Clone, Copy)]
@@ -328,6 +402,7 @@ struct Output<'a> {
     seconds: f32,
     stiffness: f32,
     wide: bool,
+    gpu: bool,
 }
 impl Output<'_> {
     fn part(
@@ -364,12 +439,23 @@ impl Output<'_> {
         self.objects.push(soil);
         Ok(())
     }
+    fn shadow(&mut self, tile: &Tile) -> Result<()> {
+        for c in &self.group.layers[2].parts {
+            self.part(2, c, tile, None)?;
+            self.objects.last_mut().unwrap().camera_visible = false;
+        }
+        Ok(())
+    }
     fn fixed(&mut self, tile: &Tile, d: &GrassDesign, l: usize, soil: bool) -> Result<()> {
         if soil && l < 2 {
             self.bed(tile, d.stand.side)?;
         }
-        for part in &self.group.layers[l].parts {
-            self.part(l, part, tile, None)?
+        if self.gpu && l < 5 {
+            self.shadow(tile)?;
+        } else {
+            for part in &self.group.layers[l].parts {
+                self.part(l, part, tile, None)?
+            }
         }
         if (2..5).contains(&l) && soil {
             self.part(5, &self.group.layers[5].parts[0], tile, None)?;
@@ -433,6 +519,16 @@ impl Output<'_> {
                 let turf = self.objects.last_mut().unwrap();
                 turf.transform = turf.transform.with_lod_coverage(threshold, true);
             }
+        }
+        if self.gpu {
+            if range < 4.5 {
+                for z in 0..repeat {
+                    for x in 0..repeat {
+                        self.shadow(&sub(x, z))?;
+                    }
+                }
+            }
+            return Ok(());
         }
         if outgoing == 2 && next.is_none() {
             for z in 0..width {
@@ -503,11 +599,22 @@ impl Field {
             seconds,
             stiffness,
             wide: e.in_field(),
+            gpu: view.gpu,
             counts: &mut self.counts,
             objects,
         };
         let eye: Vec3 = camera.camera.eye().into();
         let focal = (camera.extent[1] as f32 / 1080.).clamp(0.75, 1.4);
+        if view.gpu {
+            self.view = super::gpu::view(
+                e,
+                camera,
+                side,
+                self.verge.is_none() || !e.in_field(),
+                wind,
+                seconds,
+            );
+        }
         if !e.in_field() {
             let t = Tile::new(
                 Plane {
@@ -535,8 +642,6 @@ impl Field {
         let horizontal = slope * camera.extent[0] as f32 / camera.extent[1] as f32;
         let focus = view.walk.aimed(size);
         let radius = (EDGE / size).ceil() as i32;
-        let (along_x, along_z) = d.stand.direction.to_radians().sin_cos();
-        let across = along_x.abs() > along_z.abs();
 
         for j in -radius..radius {
             for i in -radius..radius {
@@ -554,31 +659,14 @@ impl Field {
                 {
                     continue;
                 }
-                let phase = (i as f32 * 13.73 + j as f32 * 37.42).sin() * 912.713;
-                // Alternate reflection in the direction of travel so the path
-                // meets at the same point along each shared edge.
-                let (column, row) = if across { (-j - 1, i) } else { (i, j) };
-                let group = self
-                    .verge
-                    .as_ref()
-                    .filter(|_| column != -1)
-                    .unwrap_or(&self.plot);
-                out.group = group;
-                let path = group.levels.design.stand.track > 0.;
-                let yaw = if path {
-                    if across && row % 2 != 0 {
-                        std::f32::consts::PI
-                    } else {
-                        0.
-                    }
+                let layout = Layout::new(d, self.verge.is_some(), p, [i, j]);
+                let group = if layout.verge {
+                    self.verge.as_ref().unwrap()
                 } else {
-                    phase.floor().rem_euclid(4.) * std::f32::consts::FRAC_PI_2
+                    &self.plot
                 };
-                let height = 1. + 0.13 * (p.x * 0.37 + p.z * 0.49).sin() + 0.11 * phase.fract();
-                let mut tile = Tile::new(p, yaw, height);
-                if path && row % 2 != 0 {
-                    tile.mirror = -1.;
-                }
+                out.group = group;
+                let tile = layout.tile(p);
                 let slot = ((j + radius) * radius * 2 + i + radius) as usize;
                 if !view.automatic && [i, j] == focus {
                     let repeat = (size / side) as usize;

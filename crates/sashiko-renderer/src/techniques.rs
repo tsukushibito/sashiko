@@ -92,6 +92,7 @@ pub struct PbrDrawInput<'a> {
     pub(crate) water: Option<crate::passes::water::WaterFrame<'a>>,
     pub(crate) fog: Option<crate::passes::froxel::FogFrame<'a>>,
     pub(crate) world: Option<crate::world::Draw<'a>>,
+    pub(crate) meadow: Option<crate::meadow::Resolved<'a>>,
     pub(crate) post: Option<crate::passes::post::PostProcessFrame<'a>>,
     #[cfg(feature = "vfx")]
     pub(crate) decals: Option<crate::vfx::DrawList<'a>>,
@@ -205,6 +206,7 @@ impl<'a> PbrDrawInput<'a> {
             water: None,
             fog: None,
             world: None,
+            meadow: None,
             post: None,
             #[cfg(feature = "vfx")]
             decals: None,

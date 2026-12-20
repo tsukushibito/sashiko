@@ -330,6 +330,10 @@ pub fn plant_files(layout: &sashiko_terrain::TerrainLayout) -> std::collections:
     if let Some(m) = &layout.meadow {
         for key in &m.stands {
             files.insert(format!("{key}.grass"));
+            // The object store deduplicates these logical dependencies across stands.
+            for slot in 0..5 {
+                files.insert(format!("{key}.{slot}.gmap"));
+            }
         }
     }
     for p in &layout.plants {

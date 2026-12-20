@@ -80,6 +80,7 @@ pub mod pipeline;
 pub mod quality;
 mod render_scale;
 pub use render_scale::RenderScale;
+pub mod meadow;
 pub mod scene;
 pub mod shader_assets;
 mod shader_binaries;

@@ -167,6 +167,14 @@ fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
     Some((b, divisions))
 }
 
+/// The exact subset and topology for both reference meshes and runtime skeletons.
+pub fn strip(a: &Axis, l: usize, settings: Settings) -> Option<(Axis, (usize, usize))> {
+    match l {
+        0 => fine(a, true, settings).map(|v| (*a, v)),
+        1 | 2 => reduced(a, l, settings),
+        _ => None,
+    }
+}
 /// Rigid metre patches for the moving view. The reference view keeps its
 /// original per-organ skinning. All shoots of one runner stay in the same cell.
 pub fn blades(
@@ -199,11 +207,7 @@ pub fn subdivide(
             return Err(Error::Cancelled);
         }
         let part = &mut parts[cell(a.origin.x()) + side * cell(a.origin.z())];
-        let Some((b, (n, w))) = (if l == 0 {
-            fine(a, true, settings).map(|v| (*a, v))
-        } else {
-            reduced(a, l, settings)
-        }) else {
+        let Some((b, (n, w))) = strip(a, l, settings) else {
             continue;
         };
         count += (n + 1) * (w + 1);
