@@ -23,6 +23,7 @@ enum Event {
 pub struct Input {
     commands: Vec<Event>,
     ctrl: bool,
+    movement: [bool; 7],
     icon: Option<CursorIcon>,
 }
 impl WindowControls for Input {
@@ -44,10 +45,22 @@ impl WindowControls for Input {
                 self.ctrl = m.state().control_key();
                 return true;
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+            WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(key) = event.physical_key else {
                     return false;
                 };
+                use KeyCode::*;
+                if let Some(i) = [KeyW, KeyS, KeyA, KeyD, KeyQ, KeyE, ShiftLeft]
+                    .iter()
+                    .position(|&k| k == key)
+                {
+                    self.movement[i] = event.state.is_pressed() && !self.ctrl;
+                }
+                if !event.state.is_pressed()
+                    || event.repeat && matches!(key, KeyG | KeyV | KeyI | KeyP | Space)
+                {
+                    return true;
+                }
                 Event::Key(
                     key,
                     self.ctrl,
@@ -57,6 +70,7 @@ impl WindowControls for Input {
             WindowEvent::DroppedFile(path) => Event::Open(path.clone()),
             WindowEvent::Focused(false) => {
                 self.ctrl = false;
+                self.movement.fill(false);
                 Event::Release
             }
             _ => return false,
@@ -75,6 +89,15 @@ pub fn logical(w: &NativeWindow) -> [f32; 2] {
 }
 
 impl Input {
+    pub fn walk(&self, e: &mut Editor, seconds: f32) {
+        if e.in_field() && !self.ctrl && e.entry.is_none() {
+            let [w, s, a, d, q, r, fast] = self.movement.map(|b| i32::from(b) as f32);
+            let step = seconds.min(0.1) * (3. + 9. * fast);
+            e.meadow
+                .walk
+                .advance((d - a) * step, (w - s) * step, (r - q) * step);
+        }
+    }
     pub fn apply(
         &mut self,
         window: &NativeWindow,
@@ -114,7 +137,11 @@ impl Input {
                 }
                 Event::Wheel(v) => {
                     if e.hover == Some(Action::Canvas) {
-                        e.orbit.zoom = (e.orbit.zoom * 1.12f32.powf(v)).clamp(0.06, 24.);
+                        if e.in_field() {
+                            e.meadow.walk.advance(0., 0., v * 0.3)
+                        } else {
+                            e.orbit.zoom = (e.orbit.zoom * 1.12f32.powf(v)).clamp(0.06, 24.);
+                        }
                     }
                     Ok(())
                 }

@@ -44,8 +44,21 @@ def prepare(root):
             sources=[info['soil'], info['images']['grass_fibre.png']],
             license='Sashiko project (fibre), CC0-1.0 (soil)'))
         subprocess.run([exe, '--library', assets, 'validate', '--preset', key], check=True)
-    for key, title in list(PRESETS.items()) + [('mixed-grass', 'Editor'), ('mixed-grass', 'Editor-Vulkan')]:
-        opts = '--vulkan' if title == 'Editor-Vulkan' else ''
+    write_launchers(root)
+
+
+def write_launchers(root):
+    prairie = '--prairie --breeze'
+    extra = [
+        ('mixed-grass', 'Editor', ''),
+        ('mixed-grass', 'Editor-Vulkan', '--vulkan'),
+        ('mixed-grass', 'Prairie', prairie),
+        ('mixed-grass', 'Prairie-Vulkan', prairie + ' --vulkan'),
+        ('mixed-grass', 'Prairie-LOD', prairie + ' --lod-colors'),
+        ('plumes', 'Prairie-Plumes', prairie),
+        ('trail', 'Prairie-Trail', prairie),
+    ]
+    for key, title, opts in [(key, title, '') for key, title in PRESETS.items()] + extra:
         if title in ('MixedGrass', 'Trail'):
             opts += ' --camera low --breeze'
         if title == 'Plumes':
@@ -58,6 +71,15 @@ def prepare(root):
             encoding='ascii')
     (root / '使い方.txt').write_text(
         '草地の制作と比較\n\n'
+        'Prairie で混生草原、Prairie-Plumes で白穂、Prairie-Trail で踏み跡を確認します。\n'
+        'Prairie-Vulkan は Vulkan 版、Prairie-LOD は段ごとの色分け表示です。\n'
+        'G で群落の試験区と草原を往復します。草原では左ドラッグで見回し、WASD で移動、\n'
+        '左 Shift で加速、Q/E かホイールで高さを変更、F で開始地点に戻ります。\n'
+        '40 cm、立ち、俯瞰は視点の高さです。30 cm は試験区で手前の葉・穂までの距離です。\n'
+        '一時停止で風を止め、1〜6 で LOD 0〜5 を固定します。草原では中央の区画に適用し、\n'
+        'I で区画を切り出し、0 で自動に戻ります。V の色分けは近い順に赤、橙、緑、水色、青、紫です。\n'
+        'LOD タブで段を選び、P で変更前を A に記録、調整後に Space で A/B 比較します。\n'
+        '項目別・段別に自動値に戻せます。Ctrl+Z/Y は取消・やり直し。調整内容は群落に保存します。\n\n'
         'Editor / Editor-Vulkan で混生の編集を開始します。MixedGrass は地上40cm、風ありです。\n'
         'Noshiba・Chigaya は単株、Turf・Cogon は1㎡の単一種、Trail は踏み跡、Plumes は白い穂です。\n'
         '左ドラッグで回転、右ドラッグで移動、ホイールで拡大、F で全景。環境で風・時刻・濡れを調整します。\n'

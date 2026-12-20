@@ -6,7 +6,24 @@ use crate::{
 use sashiko_vegetation_cook::{Vec3, grass::*};
 use std::{fs, path::Path, sync::Arc};
 
+#[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+pub struct Projections {
+    pub maps: Maps,
+    pub coverage: [f32; 3],
+    pub white: [f32; 3],
+}
+#[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+pub struct Levels {
+    #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+    pub design: GrassDesign,
+    pub layers: [Arc<lod::Level>; 6],
+    pub projected: Arc<Projections>,
+}
 pub struct Reference {
+    #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+    pub levels: Option<Arc<Levels>>,
+    #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+    pub verge: Option<Arc<Levels>>,
     pub design: GrassDesign,
     pub mesh: Arc<GrassReference>,
     #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
@@ -16,6 +33,8 @@ pub struct Reference {
 #[derive(Default)]
 pub struct Cache {
     source: Option<Image>,
+    levels: Option<Arc<Levels>>,
+    verge: Option<Arc<Levels>>,
     sites: Option<(GrassDesign, Vec<Site>)>,
     geo: Option<(GrassDesign, Arc<GrassSkeleton>, Arc<GrassReference>)>,
     maps: Option<([[f32; 5]; 2], Arc<Maps>)>,
@@ -40,6 +59,18 @@ impl Cache {
             .map(|p| [p.pigment, p.veins, p.transmission, p.roughness, p.injury])
     }
 
+    fn geometry_key(d: &GrassDesign) -> GrassDesign {
+        let mut geometry = d.clone();
+        geometry.lod = Default::default();
+        for p in &mut geometry.plants {
+            p.pigment = 1.;
+            p.veins = 0.;
+            p.transmission = 0.;
+            p.roughness = 0.5;
+        }
+        geometry
+    }
+
     pub fn build(
         &mut self,
         d: &GrassDesign,
@@ -47,15 +78,15 @@ impl Cache {
         cancel: impl Fn() -> bool,
     ) -> Result<Reference> {
         d.validate()?;
-        let mut geometry = d.clone();
+        let mut geometry = Self::geometry_key(d);
         let key = Self::material_key(d);
-        for p in &mut geometry.plants {
-            p.pigment = 1.;
-            p.veins = 0.;
-            p.transmission = 0.;
-            p.roughness = 0.5;
-        }
-        if self.geo.as_ref().is_none_or(|(old, ..)| old != &geometry) {
+        geometry.lod = self
+            .geo
+            .as_ref()
+            .map(|(old, ..)| old.lod)
+            .unwrap_or_default();
+        let changed = self.geo.as_ref().is_none_or(|(old, ..)| old != &geometry);
+        if changed {
             if self
                 .sites
                 .as_ref()
@@ -64,7 +95,8 @@ impl Cache {
                 self.sites = Some((d.clone(), distribute(d)));
             }
             let skeleton = grow_sites(d, &self.sites.as_ref().unwrap().1, &cancel)?;
-            let mesh = tessellate(&skeleton, &cancel)?;
+            let mesh = tessellate_with(&skeleton, d.lod[0], &cancel)?;
+            geometry.lod[0] = d.lod[0].geometry();
             self.geo = Some((geometry, Arc::new(skeleton), Arc::new(mesh)));
         }
         if self.maps.as_ref().is_none_or(|(old, _)| old != &key) {
@@ -81,11 +113,54 @@ impl Cache {
             }
             self.maps = Some((
                 key,
-                Arc::new(Maps::bake(d, self.source.as_ref().unwrap(), cancel)?),
+                Arc::new(Maps::bake(d, self.source.as_ref().unwrap(), &cancel)?),
             ));
         }
-        let (_, skeleton, mesh) = self.geo.as_ref().unwrap();
+        let (old, skeleton, mesh) = self.geo.as_mut().unwrap();
+        if !changed && old.lod[0] != d.lod[0].geometry() {
+            *mesh = Arc::new(tessellate_with(skeleton, d.lod[0], &cancel)?);
+        }
+        old.lod[0] = d.lod[0].geometry();
+        let mut verge = None;
+        let levels = if d.single().is_none() {
+            let mut config = d.clone();
+            config.lod = config.lod.map(lod::Settings::geometry);
+            if self.levels.as_ref().is_none_or(|old| old.design != config) {
+                let levels = Levels::cook(
+                    &config,
+                    skeleton,
+                    &self.maps.as_ref().unwrap().1,
+                    self.levels.as_ref(),
+                    &cancel,
+                )?;
+                self.levels = Some(Arc::new(levels));
+            }
+            if config.stand.track > 0. && config.stand.pressure > 0. {
+                // Keep a single continuous path. Cover the remaining test field
+                // with the same population grown without trampling.
+                config.stand.track = 0.;
+                if self.verge.as_ref().is_none_or(|old| old.design != config) {
+                    let sites = distribute(&config);
+                    let plain = grow_sites(&config, &sites, &cancel)?;
+                    self.verge = Some(Arc::new(Levels::cook(
+                        &config,
+                        &plain,
+                        &self.maps.as_ref().unwrap().1,
+                        self.verge.as_ref(),
+                        cancel,
+                    )?));
+                }
+                verge = self.verge.clone();
+            } else {
+                self.verge = None;
+            }
+            self.levels.clone()
+        } else {
+            None
+        };
         Ok(Reference {
+            levels,
+            verge,
             design: d.clone(),
             skeleton: skeleton.clone(),
             mesh: mesh.clone(),
@@ -160,5 +235,67 @@ impl Reference {
             SIDE,
             pixels.as_flattened(),
         )
+    }
+}
+
+impl Levels {
+    fn cook(
+        d: &GrassDesign,
+        g: &GrassSkeleton,
+        maps: &Maps,
+        previous: Option<&Arc<Self>>,
+        cancel: impl Fn() -> bool,
+    ) -> Result<Self> {
+        let same =
+            previous.filter(|prev| Cache::geometry_key(&prev.design) == Cache::geometry_key(d));
+        let mut layers = Vec::with_capacity(6);
+        // A common height keeps the projection coordinates stable across LOD edits.
+        let height = g
+            .axes
+            .iter()
+            .flat_map(|a| (0..=8).map(move |i| a.point(i as f32 * 0.125).y()))
+            .fold(0.03, f32::max)
+            * 1.025;
+        for l in 0..6 {
+            if cancel() {
+                return Err("cancelled".into());
+            }
+            let level = if let Some(old) = same.filter(|p| p.design.lod[l] == d.lod[l]) {
+                old.layers[l].clone()
+            } else if l < 3 {
+                Arc::new(lod::blades(d, g, l, &cancel)?)
+            } else {
+                Arc::new(lod::projection::cards(d, height, l)?)
+            };
+            layers.push(level);
+        }
+        let projected = if let Some(old) = same.filter(|p| {
+            p.design.lod[3..] == d.lod[3..]
+                && Cache::material_key(&p.design) == Cache::material_key(d)
+        }) {
+            old.projected.clone()
+        } else {
+            let side = maps.color.side;
+            let sample = |tile: usize, u: f32, v: f32| {
+                let x = (((tile as f32 + u) * side as f32 / 16.) as usize).min(side - 1);
+                let y = ((v * side as f32) as usize).min(side - 1);
+                [&maps.color, &maps.detail, &maps.orm].map(|m| m.at(x, y))
+            };
+            let atlas = lod::projection::bake(d, g, height, sample, cancel)?;
+            let [color, detail, orm] = atlas.maps.map(|pixels| Image {
+                pixels,
+                side: lod::projection::SIDE,
+            });
+            Arc::new(Projections {
+                maps: Maps { color, detail, orm },
+                coverage: atlas.coverage,
+                white: atlas.white,
+            })
+        };
+        Ok(Self {
+            design: d.clone(),
+            layers: layers.try_into().unwrap(),
+            projected,
+        })
     }
 }

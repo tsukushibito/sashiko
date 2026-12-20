@@ -4,6 +4,7 @@ use super::{
     geometry::{self, Inspection},
     panel::{self, Panel},
 };
+mod field;
 mod grass;
 mod plant;
 use grass::Meadow;
@@ -47,6 +48,15 @@ const PAGE: u32 = 1024;
 
 pub fn camera(e: &Editor, extent: [u32; 2], size: [f32; 2]) -> Result<CameraView> {
     let o = &e.orbit;
+    if e.in_field()
+        && let crate::studio::Preview::Grass(g) = e.shown().as_ref()
+    {
+        let (eye, forward) = e
+            .meadow
+            .walk
+            .pose(super::prairie::stride(g.design.stand.side));
+        return OrbitView { eye, forward }.view(ViewId(0), extent, 56., [0.025, 420.]);
+    }
     if matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_)) {
         let (forward, right, _) = o.axes();
         let distance = 1.72 * o.meters / o.zoom;
@@ -219,7 +229,7 @@ impl Scene {
             Self {
                 meshes,
                 materials,
-                objects: Vec::with_capacity(1 + 2 * 256 + 4),
+                objects: Vec::with_capacity(field::CAPACITY + 512),
                 floor: ground,
                 plant: Plant::default(),
                 meadow: None,
@@ -244,6 +254,9 @@ impl Scene {
             std::slice::from_ref(&self.floor),
         );
         if let Some(grass) = &self.meadow {
+            if let Some(f) = &grass.field {
+                f.register(&mut assets);
+            }
             for &o in &grass.parts {
                 assets.add_object(o);
             }
@@ -274,7 +287,9 @@ impl Scene {
         let mut desc = TreeMap::ALL.map(TreeMap::description).repeat(2);
         desc.extend(sashiko::vegetation::forest::Canopy::descriptions().repeat(2));
         desc.extend([ImageDesc::rgba8(PAGE, PAGE); 2]);
-        desc.extend(grass::descriptions().repeat(3));
+        // Soil, blades, projected plot and optional untrampled verge, plus
+        // a fresh set of blade and projection images during replacement.
+        desc.extend(grass::descriptions().repeat(7));
         desc.extend(self.imported.iter().flatten().copied());
         desc.extend(images.repeat(2));
         if renderer
@@ -354,8 +369,14 @@ impl Scene {
     pub fn pose(&mut self, e: &Editor, camera: CameraView, seconds: f32) -> Result<()> {
         self.objects.clear();
         if matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_)) {
-            self.meadow.as_ref().unwrap().pose(
+            self.bounds = if e.in_field() {
+                Bounds::new([-132., -10., -132.], [132., 12., 132.])?
+            } else {
+                Bounds::new([-18., -1., -18.], [18., 12., 18.])?
+            };
+            self.meadow.as_mut().unwrap().pose(
                 e,
+                camera,
                 &mut self.meshes,
                 e.meadow.elapsed + e.meadow.values[5],
                 &mut self.objects,
@@ -365,6 +386,7 @@ impl Scene {
             }
             return Ok(());
         }
+        self.bounds = Bounds::new([-18., -1., -18.], [18., 12., 18.])?;
         self.objects.push(self.floor);
         let s = 4. / e.orbit.meters;
         let root = if let crate::studio::Preview::Imported(t) = e.shown().as_ref() {
@@ -457,6 +479,12 @@ impl Scene {
         })
     }
 
+    pub fn draw_counts(&self) -> [usize; 6] {
+        self.meadow
+            .as_ref()
+            .and_then(|m| m.field.as_ref())
+            .map_or([0; 6], |f| f.counts)
+    }
     pub fn close(mut self, runtime: &mut Runtime) -> Result<()> {
         self.meshes.release_gpu(runtime)?;
         self.materials.clear(runtime)?;

@@ -289,7 +289,11 @@ impl Panel {
         let status = if e.studio.busy {
             "生成中…"
         } else if e.status.is_empty() {
-            "左ドラッグ  回転     右ドラッグ  移動     ホイール  拡大・縮小"
+            if e.in_field() {
+                "WASD  移動   Q / E  高さ   Shift  加速   左ドラッグ  視線"
+            } else {
+                "左ドラッグ  回転     右ドラッグ  移動     ホイール  拡大・縮小"
+            }
         } else {
             &e.status
         };

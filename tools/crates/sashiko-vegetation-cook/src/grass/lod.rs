@@ -1,0 +1,236 @@
+//! Grass representations baked from one population. An override only affects
+//! its own representation. Selection settings are independent of mesh data.
+use super::{Axis, GrassDesign, GrassSkeleton, Part, Section, mesh};
+use crate::{Error, Mesh, Vec3, Vertex, geometry::tangent_frame, unit};
+pub use sashiko_vegetation::grass::{Level, Patch};
+use serde::{Deserialize, Serialize};
+pub mod projection;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Settings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retention: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plumes: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade: Option<f32>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knob {
+    Detail,
+    Retention,
+    Plumes,
+    End,
+    Fade,
+}
+use Knob::*;
+impl Knob {
+    pub fn list(level: usize) -> &'static [Self] {
+        match level {
+            0 => &[Detail, Plumes, End, Fade],
+            5 => &[Retention, Detail],
+            _ => &[Detail, Retention, Plumes, End, Fade],
+        }
+    }
+    pub fn range(self, l: usize) -> (&'static str, f32, f32, usize) {
+        match self {
+            Detail if l == 5 => ("地表へのなじみ", 0., 1., 2),
+            Detail if l >= 3 => ("カード密度", 0.15, 1., 2),
+            Detail => ("葉の分割倍率", 0.55, 1.5, 2),
+            Retention if l >= 3 => ("被覆率補正", 0.5, 1.5, 2),
+            Retention if l == 1 => ("葉の残存率", 0.15, 1., 2),
+            Retention => ("株の残存率", 0.08, 1., 2),
+            Plumes if l == 0 => ("穂の繊維密度", 0.3, 1., 2),
+            Plumes => ("穂の残存率", 0., 1., 2),
+            End => (
+                "切替の目安  m",
+                [0.65, 2.6, 8., 23., 61.][l],
+                [2., 6., 19., 52., 112.][l],
+                2,
+            ),
+            Fade => ("移行幅の割合", 0.03, 0.45, 2),
+        }
+    }
+    fn base(self, l: usize) -> f32 {
+        match self {
+            Detail => [1., 1., 1., 1., 0.42, 0.74][l],
+            Retention => [1., 0.78, 0.54, 1., 1., 1.][l],
+            Plumes => [1., 1., 1., 1., 0.85, 0.][l],
+            End => [1.5, 5., 15., 40., 100.][l],
+            Fade => 0.28,
+        }
+    }
+    pub fn slot(self, s: &mut Settings) -> &mut Option<f32> {
+        match self {
+            Detail => &mut s.detail,
+            Retention => &mut s.retention,
+            Plumes => &mut s.plumes,
+            End => &mut s.end,
+            Fade => &mut s.fade,
+        }
+    }
+    pub fn value(self, mut s: Settings, l: usize) -> f32 {
+        self.slot(&mut s).unwrap_or_else(|| self.base(l))
+    }
+}
+impl Settings {
+    pub(super) fn validate(mut self, l: usize) -> Result<(), Error> {
+        for k in [Detail, Retention, Plumes, End, Fade] {
+            if let Some(x) = *k.slot(&mut self) {
+                if !Knob::list(l).contains(&k) {
+                    return Err(Error::Invalid("unused LOD override"));
+                }
+                let (_, lo, hi, _) = k.range(l);
+                if !(lo..=hi).contains(&x) {
+                    return Err(Error::Invalid("grass LOD parameter"));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn geometry(self) -> Self {
+        Self {
+            end: None,
+            fade: None,
+            ..self
+        }
+    }
+}
+pub fn automatic(settings: &[Settings; 6]) -> bool {
+    *settings == [Settings::default(); 6]
+}
+
+pub(super) fn fine(a: &Axis, stand: bool, s: Settings) -> Option<(usize, usize)> {
+    if a.part == Part::Silk && !spine(a) && unit(a.seed, 93) >= Plumes.value(s, 0) {
+        return None;
+    }
+    let (mut n, w) = mesh::divisions(a, stand);
+    if a.part == Part::Leaf {
+        n = ((n as f32 * Detail.value(s, 0)).round() as usize).max(3)
+    }
+    Some((n, w))
+}
+fn spine(a: &Axis) -> bool {
+    a.part == Part::Silk && a.width >= 0.0029
+}
+fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
+    let mut b = *a;
+    let keep = Retention.value(s, l);
+    let plume = Plumes.value(s, l);
+    let segments = Detail.value(s, l);
+    let divisions = match a.part {
+        Part::Stem => return None,
+        Part::Culm | Part::Silk => {
+            if unit(a.plant, 181) >= plume {
+                return None;
+            }
+            if a.part == Part::Culm {
+                b.width *= 1.35;
+                (1, 2)
+            } else if spine(a) {
+                b.width = if l == 1 { 0.0065 } else { 0.012 };
+                (2, 1)
+            } else if unit(a.seed, 91) < if l == 1 { 0.14 } else { 0.048 } {
+                b.width *= if l == 1 { 2.4 } else { 4. };
+                (1, 1)
+            } else {
+                return None;
+            }
+        }
+        Part::Leaf => {
+            let tall = a.tile >= 8;
+            if l == 1 {
+                if unit(a.seed, 80) >= keep {
+                    return None;
+                }
+                b.width *= keep.sqrt().recip().min(2.);
+            } else {
+                if unit(a.plant, 79) >= keep || unit(a.seed, 80) > if tall { 0.64 } else { 0.34 } {
+                    return None;
+                }
+                b.width *= ((if tall { 1.95 } else { 3.1 }) / keep.sqrt()).min(6.);
+            }
+            let n = match (l, tall) {
+                (1, true) => 6.,
+                (1, false) => 3.,
+                (_, true) => 3.,
+                _ => 1.,
+            };
+            ((n * segments).round().max(1.) as usize, 1)
+        }
+    };
+    Some((b, divisions))
+}
+
+/// Rigid metre patches for the moving view. The reference view keeps its
+/// original per-organ skinning. All shoots of one runner stay in the same cell.
+pub fn blades(
+    d: &GrassDesign,
+    g: &GrassSkeleton,
+    l: usize,
+    cancel: impl Fn() -> bool,
+) -> Result<Level, Error> {
+    d.validate()?;
+    if l > 2 {
+        return Err(Error::Invalid("invalid blade level"));
+    }
+    let side = d.stand.side as usize;
+    let settings = d.lod[l];
+    let mut parts: Vec<_> = (0..side * side).map(|_| Section::default()).collect();
+    let cell = |x: f32| ((x + side as f32 * 0.5).floor() as usize).min(side - 1);
+    let mut count = 0;
+    for a in &g.axes {
+        if cancel() {
+            return Err(Error::Cancelled);
+        }
+        let part = &mut parts[cell(a.origin.x()) + side * cell(a.origin.z())];
+        let Some((b, (n, w))) = (if l == 0 {
+            fine(a, true, settings).map(|v| (*a, v))
+        } else {
+            reduced(a, l, settings)
+        }) else {
+            continue;
+        };
+        count += (n + 1) * (w + 1);
+        if count > 3_500_000 {
+            return Err(Error::Capacity("grass LOD vertex budget"));
+        }
+        mesh::emit(part, &b, (n, w));
+    }
+    let cells = parts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, p)| !p.mesh.indices.is_empty())
+        .map(|(i, p)| Patch {
+            center: [
+                (i % side) as f32 + 0.5 - side as f32 * 0.5,
+                (i / side) as f32 + 0.5 - side as f32 * 0.5,
+            ],
+            mesh: p.mesh,
+        })
+        .collect();
+    Ok(Level { cells })
+}
+
+fn quad(mesh: &mut Mesh, points: [Vec3; 4], lo: [f32; 2], hi: [f32; 2], normal: Vec3) {
+    let base = mesh.vertices.len() as u32;
+    let tangent = tangent_frame(normal, (points[2] - points[0]).normalize_or_zero(), -1.);
+    for (i, position) in points.into_iter().enumerate() {
+        mesh.vertices.push(Vertex {
+            position,
+            normal,
+            tangent,
+            uv: [
+                if i < 2 { lo[0] } else { hi[0] },
+                if i % 2 == 0 { lo[1] } else { hi[1] },
+            ],
+            wind: [0.; 2],
+        });
+    }
+    mesh.indices.extend([0, 1, 2, 2, 1, 3].map(|i| base + i));
+}

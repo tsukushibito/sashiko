@@ -45,6 +45,8 @@ fn repeated_mesh_groups_scale_with_pairs_and_pages() -> PipelineResult<()> {
     setup.additional_objects = 1;
     let limits = setup.prepare(assets)?.scene_limits();
     assert_eq!(limits.max_draws, 2051);
+    assert_eq!(limits.max_transforms, 2051);
+    assert_eq!(limits.max_shadow_casters, 2051);
     // Two originals, one streaming slot and one pair on three pages or untransformed.
     assert_eq!(limits.max_visibility_groups.unwrap().get(), 3 + 4);
     Ok(())

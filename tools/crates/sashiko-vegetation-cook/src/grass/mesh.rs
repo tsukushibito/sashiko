@@ -15,16 +15,16 @@ pub struct GrassReference {
     pub count: [usize; 2],
     pub triangles: usize,
 }
-fn divisions(a: &Axis, stand: bool) -> (usize, usize) {
+pub(super) fn divisions(a: &Axis, stand: bool) -> (usize, usize) {
     let [x, y, z] = a.curve;
     let bend = 1. - (y - x).normalize_or_zero().dot((z - y).normalize_or_zero());
     match a.part {
-        Part::Silk => (if stand { 2 } else { 4 }, 1),
+        Part::Silk => (if stand { 3 } else { 5 }, 1),
         Part::Stem | Part::Culm => (1, 3),
         Part::Leaf => {
             let n = (bend * 5. + a.twist.abs() * 1.5) as usize;
             if stand {
-                (3 + n.min(2) + usize::from(a.tile >= 8) * 4, 2)
+                (4 + n.min(4) + usize::from(a.tile >= 8) * (6 + n.min(3)), 2)
             } else {
                 (15 + 3 * n, 8)
             }
@@ -32,9 +32,19 @@ fn divisions(a: &Axis, stand: bool) -> (usize, usize) {
     }
 }
 pub fn tessellate(g: &GrassSkeleton, cancel: impl Fn() -> bool) -> Result<GrassReference, Error> {
+    tessellate_with(g, Default::default(), cancel)
+}
+pub fn tessellate_with(
+    g: &GrassSkeleton,
+    s: super::lod::Settings,
+    cancel: impl Fn() -> bool,
+) -> Result<GrassReference, Error> {
+    s.validate(0)?;
     let mut vertices = 0;
     for a in &g.axes {
-        let (n, w) = divisions(a, g.stand);
+        let Some((n, w)) = super::lod::fine(a, g.stand, s) else {
+            continue;
+        };
         vertices += (n + 1) * (w + 1)
     }
     if vertices > 3_500_000 {
@@ -48,6 +58,9 @@ pub fn tessellate(g: &GrassSkeleton, cancel: impl Fn() -> bool) -> Result<GrassR
         if cancel() {
             return Err(Error::Cancelled);
         }
+        let Some(grid) = super::lod::fine(a, g.stand, s) else {
+            continue;
+        };
         let key = (
             if g.stand {
                 Vec3::new((a.root.x() * 10.).floor(), 0., (a.root.z() * 10.).floor())
@@ -63,7 +76,7 @@ pub fn tessellate(g: &GrassSkeleton, cancel: impl Fn() -> bool) -> Result<GrassR
             let lag = if key.1 {
                 0.55
             } else if g.stand {
-                0.
+                unit(a.seed, 58) * 0.48
             } else {
                 unit(a.seed, 48) * 0.24
             };
@@ -74,7 +87,7 @@ pub fn tessellate(g: &GrassSkeleton, cancel: impl Fn() -> bool) -> Result<GrassR
             });
             last = Some(key);
         }
-        emit(sections.last_mut().unwrap(), a, g.stand);
+        emit(sections.last_mut().unwrap(), a, grid);
     }
     let mut span = 0f32;
     let mut height = 0f32;
@@ -94,14 +107,19 @@ pub fn tessellate(g: &GrassSkeleton, cancel: impl Fn() -> bool) -> Result<GrassR
         triangles,
     })
 }
-fn emit(s: &mut Section, a: &Axis, stand: bool) {
-    let (n, w) = divisions(a, stand);
+pub(super) fn emit(s: &mut Section, a: &Axis, (n, w): (usize, usize)) {
     let m = &mut s.mesh;
     let [p, q, r] = a.curve;
     let stem = matches!(a.part, Part::Stem | Part::Culm);
     let leaf = a.part == Part::Leaf;
     for i in 0..=n {
-        let t = i as f32 / n as f32;
+        let linear = i as f32 / n as f32;
+        // Put more rings near the tightest part of a bowed blade.
+        let t = if leaf && n >= 4 {
+            linear + 0.055 * (linear * std::f32::consts::TAU).sin()
+        } else {
+            linear
+        };
         let dir = ((q - p) * (1. - t) + (r - q) * t).normalize_or_zero();
         let face = dir.cross(a.side).normalize_or_zero();
         let (sn, cs) = (t * a.twist).sin_cos();
@@ -111,7 +129,7 @@ fn emit(s: &mut Section, a: &Axis, stand: bool) {
         let taper = if stem {
             1. - 0.2 * t
         } else if leaf {
-            (0.58 + 0.42 * (t * 5.).min(1.)) * (1. - 0.977 * t.powi(3))
+            (0.58 + 0.42 * (t * 5.).min(1.)) * (1. - 0.985 * t.powf(2.25))
         } else {
             1. - 0.79 * t
         };
@@ -151,12 +169,25 @@ fn emit(s: &mut Section, a: &Axis, stand: bool) {
                 Part::Culm => t,
                 Part::Silk => 1.,
             };
-            let amt = if pos.y() < 0.0019 { 0. } else { amt };
+            let amt = if pos.y() - a.root.y() < 0.001 {
+                0.
+            } else {
+                amt
+            };
             let idx = m.vertices.len() as u32;
             m.vertices.push(Vertex {
                 position: pos,
                 normal,
-                uv: [(a.tile as f32 + 0.04 + 0.92 * u) / 16., 0.002 + 0.996 * t],
+                uv: [
+                    (a.tile as f32 + 0.04 + 0.92 * u) / 16.,
+                    0.002
+                        + 0.996
+                            * if leaf {
+                                t * (a.ambient + (1. - a.ambient) * t)
+                            } else {
+                                t
+                            },
+                ],
                 tangent: tangent_frame(normal, tan, -1.),
                 wind: [amt, t],
             });

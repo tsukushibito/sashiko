@@ -26,7 +26,29 @@
 
 群落で密度、チガヤの割合、塊の大きさ、境界、地面の露出、生育差、踏み跡の幅・中心・向き・踏圧を調整します。割合は場所ごとの被覆の重みです。草種ごとの株密度が異なるため、株数の比とは異なります。形態の編集は株の位置を、葉色の編集は位置とメッシュを再利用します。生成の上限は軸 175,000 本、頂点 350 万です。上限に達したら面積、密度、穂の量を下げてください。
 
-「環境」で無風から突風までの風、太陽の方向と高度、曇天、濡れを設定します。風の時刻を動かすとその時点で停止します。「接写」「40 cm」「立ち」(1.6 m)「俯瞰」と単色背景・土の試験区を組み合わせて比較してください。単株・試験区の高精細参照モデルが対象です。地形配置とゲーム用 LOD は含みません。glTF 出力は静止形状と標準 PBR 用の色、法線、遮蔽、粗さです。エディタ側の透過・濡れ・風を完全に再現するものではありません。
+「環境」で無風から突風までの風、太陽の方向と高度、曇天、濡れを設定します。風の時刻を動かすとその時点で停止します。「40 cm」「立ち」(1.6 m)「俯瞰」は視点の高さです。「30 cm」は単株・群落の手前の穂か葉を狙う距離です。風を止め、単色背景・土の試験区、側光・逆光で形を比較してください。glTF 出力は静止形状と標準 PBR 用の色、法線、遮蔽、粗さです。エディタ側の透過・濡れ・風を完全に再現するものではありません。
+
+#### 草原を歩いて LOD を調整する
+
+群落の「草原を歩く」または G で、起伏のある約 256 m 四方の試験面に移ります。配布フォルダの `Prairie.cmd` は混生、`Prairie-Plumes.cmd` は白穂、`Prairie-Trail.cmd` は踏み跡、`Prairie-LOD.cmd` は色分け、`Prairie-Vulkan.cmd` は Vulkan で起動します。WASD と左ドラッグで移動・見回し、左 Shift で加速、Q/E またはホイールで地面からの高さを変えます。F は初期位置に戻ります。
+
+| 段 | 色 | 1080p・縦画角 56° の目安 | 表現と調整 |
+|---|---|---|---|
+| 0 | 赤 | 1.5 m まで | 立体葉の分割、白穂の繊維密度 |
+| 1 | 橙 | 5 m まで | 葉の分割、葉と穂の残存率 |
+| 2 | 緑 | 15 m まで | 代表株の残存率、分割、穂 |
+| 3 | 水色 | 40 m まで | 葉や穂を投影したカードの密度、被覆率補正、穂 |
+| 4 | 青 | 100 m まで | 少数のカードの密度、被覆率補正、穂 |
+| 5 | 紫 | それ以遠 | 地表の被覆率補正となじみ。中景の下地にも使用 |
+
+1. V で色分けし、気になる場所を画面中央に合わせて「一時停止」で風を止めます。
+2. 「LOD」タブの段ボタンかキー 1～6 で LOD 0～5 を固定します。草原では中央の地面を狙った区画にだけ適用されます。I でその区画だけを表示し、前後の段を同じ位置で比較します。
+3. P で変更前を A に記録し、B の設定を変えて Space で比較します。表示数は元の試験区 1 つ分です。被覆と白穂は投影画像内での割合です。LOD 0～4 は切替の目安と移行幅も調整できます。「戻す」で項目別に、段の下のボタンで段別に自動値に戻せます。
+4. 0 で同じ場所の自動切替に戻り、往復しながら見比べます。Ctrl+Z/Y で取消・やり直し、B で Ctrl+S を押して保存します。群落には採用した単株の設計と手動設定を保存します。色分け、固定段、視点は保存しません。
+
+草原は群落を回転・反復した検査用の面です。試験区の参照モデルは葉ごと、移動中の草原は近くの 1 m 区画と遠くの群落単位で風を計算します。ここで作る 6 段はエディタ内で再生成します。ゲームへの配布、実地形への配置、天候との連動は後続工程です。
+
+#### 配布フォルダと再現手順
 
 配布用 Windows フォルダに専用の編集案件を用意するには、下記のシェーダー準備後に次を実行します。既存案件への上書きは拒否します。
 
@@ -46,10 +68,13 @@ $veg = "$bundle/vegetation.exe"
 & $veg compare --preset chigaya --count 4 --out "$taskRun/compare"
 & $veg --library "$bundle/project/assets" generate --preset turf --out "$taskRun/turf"
 & $veg edit --preset mixed-grass --camera low --cloud --wet --clean --shot "$taskRun/wet.png" --out "$taskRun/still"
-& $veg edit --preset plumes --camera eye --clean --sequence 180 --out "$taskRun/frames"
+& $veg edit --preset plumes --camera near --lighting side --clean --shot "$taskRun/near.png" --out "$taskRun/close"
+& $veg edit --preset plumes --camera eye --lod 3 --clean --shot "$taskRun/lod3.png" --out "$taskRun/levels"
+& $veg edit --preset mixed-grass --prairie --clean --sequence 240 --out "$taskRun/frames"
+& $veg edit --preset mixed-grass --prairie --lod-colors --clean --sequence 240 --out "$taskRun/colors"
 ```
 
-`--sequence` は毎秒 30 コマの固定時刻で旋回し、連番 PNG を出力します。撮影ごとに別の出力先を指定してください。[画質と負荷の検証](../verification/vegetation.md#grass-reference)も参照してください。
+`--sequence` は毎秒 30 コマの固定時刻で旋回または草原を往復し、連番 PNG を出力します。撮影ごとに別の出力先を指定してください。[画質と負荷の検証](../verification/vegetation.md#grass-reference)も参照してください。
 
 ### Windows で編集する
 

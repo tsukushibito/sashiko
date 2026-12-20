@@ -18,14 +18,49 @@ pub(super) fn descriptions() -> [ImageDesc; 3] {
         d
     })
 }
-struct SurfaceMaps {
+pub(super) struct SurfaceMaps {
     images: Vec<ManagedImage>,
-    material: MaterialHandle,
+    pub(super) material: MaterialHandle,
 }
 impl SurfaceMaps {
+    pub(super) fn layer(&self, v: &View, l: usize) -> Result<PbrMaterial> {
+        let image = |i: usize| self.images[i].snapshot().clone().into();
+        let mut leaf = LeafCluster::new(image(0), image(1), crate::texture::TWIG_CUTOFF as f32);
+        leaf.fill_nits = if v.cloud {
+            [1.13, 1.26, 1.47]
+        } else {
+            [0.44, 0.51, 0.61]
+        };
+        if l >= 3 {
+            // A card represents a volume of many differently oriented leaves.
+            // Its outward normal must be independent of which face is visible.
+            if l < 5 {
+                let wet = 1. - 0.27 * v.values[0];
+                leaf.tint = [0.41 * wet, 0.43 * wet, 0.36 * wet, 1.];
+            } else {
+                leaf.tint = [0.62, 0.65, 0.58, 1.];
+            }
+        }
+        if v.colors {
+            let [r, g, b] = [
+                [1., 0.06, 0.05],
+                [1., 0.6, 0.03],
+                [0.12, 1., 0.09],
+                [0.05, 0.82, 1.],
+                [0.04, 0.13, 1.],
+                [0.72, 0.05, 1.],
+            ][l];
+            leaf.tint = [r, g, b, 1.];
+            leaf.fill_nits = [r * 6., g * 3., b * 12.];
+        }
+        if (3..5).contains(&l) && v.channel == 0 {
+            return Ok(leaf.material()?);
+        }
+        Ok(leaf.blade(image(2), v.values[0], v.channel)?)
+    }
     fn params(images: &[ManagedImage], v: &View, soil: bool) -> Result<PbrMaterial> {
         let image = |i: usize| images[i].snapshot().clone().into();
-        let mut leaf = LeafCluster::new(image(0), image(1), 0.32);
+        let mut leaf = LeafCluster::new(image(0), image(1), crate::texture::TWIG_CUTOFF as f32);
         leaf.fill_nits = if v.cloud {
             [1.13, 1.26, 1.47]
         } else {
@@ -36,7 +71,7 @@ impl SurfaceMaps {
         }
         Ok(leaf.blade(image(2), v.values[0], if soil { 0 } else { v.channel })?)
     }
-    fn new(
+    pub(super) fn new(
         maps: &Maps,
         r: &mut WindowRenderer,
         materials: &mut Materials,
@@ -61,6 +96,7 @@ pub(super) struct Meadow {
     maps: Arc<Maps>,
     pub state: (f32, u32, bool, [f32; 4]),
     wind: Environment,
+    pub field: Option<super::field::Field>,
 }
 fn weather(v: &View) -> Result<Environment> {
     let [_, speed, angle, turbulence_mps, gust_mps, ..] = v.values;
@@ -113,6 +149,12 @@ impl Meadow {
         Arc::ptr_eq(&g.mesh, &self.mesh)
             && Arc::ptr_eq(&g.maps, &self.maps)
             && Self::state(v) == self.state
+            && match (&self.field, &g.levels) {
+                (Some(f), Some(levels)) => f.matches(levels, v),
+                (None, Some(_)) => !v.automatic && !v.prairie && v.level == 0 && !v.colors,
+                (None, None) => true,
+                _ => false,
+            }
     }
     pub fn state(v: &View) -> (f32, u32, bool, [f32; 4]) {
         (
@@ -144,9 +186,31 @@ impl Meadow {
             parts: vec![],
             state: Self::state(v),
             wind: weather(v)?,
+            field: None,
         };
         me.build(m)?;
+        me.prepare_field(g, v, r, m, a)?;
         Ok(me)
+    }
+    fn prepare_field(
+        &mut self,
+        g: &Reference,
+        v: &View,
+        r: &mut WindowRenderer,
+        m: &mut Meshes,
+        a: &mut Materials,
+    ) -> Result<()> {
+        if let Some(levels) = &g.levels {
+            if self.field.is_none() && (v.prairie || v.automatic || v.level != 0 || v.colors) {
+                self.field = Some(super::field::Field::new(levels, v, r, a)?);
+            }
+            if let Some(field) = &mut self.field {
+                field.update(g, &self.blades, v, r, m, a)?;
+            }
+        } else if let Some(field) = self.field.take() {
+            field.release(m, a)?;
+        }
+        Ok(())
     }
     fn build(&mut self, m: &mut Meshes) -> Result<()> {
         self.parts.push(self.ground);
@@ -215,15 +279,29 @@ impl Meadow {
             self.mesh = g.mesh.clone();
             self.build(m)?;
         }
-        Ok(())
+        self.prepare_field(g, v, r, m, a)
     }
     pub fn pose(
-        &self,
+        &mut self,
         e: &Editor,
+        camera: CameraView,
         m: &mut Meshes,
         seconds: f32,
         objects: &mut Vec<RenderObject>,
     ) -> Result<()> {
+        if e.mode == Mode::Tree
+            && (e.in_field() || e.meadow.automatic || e.meadow.level > 0 || e.meadow.colors)
+            && let Some(f) = &mut self.field
+        {
+            let wind = self
+                .wind
+                .snapshot(Time {
+                    wind: ((seconds + 30.) * SECOND as f32) as u64,
+                    ..Default::default()
+                })
+                .wind;
+            return f.draw(e, camera, self.ground, &wind, seconds, objects);
+        }
         if e.meadow.soil {
             let mut soil = self.ground;
             if let crate::studio::Preview::Grass(g) = e.shown().as_ref() {

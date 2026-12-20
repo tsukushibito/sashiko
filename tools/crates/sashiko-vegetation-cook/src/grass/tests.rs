@@ -96,3 +96,94 @@ fn every_default_plot_fits_in_the_editor() {
         assert!(mesh.sections.iter().all(|s| s.joints.len() <= 127));
     }
 }
+
+#[test]
+fn lod_derivatives_keep_population_and_reduce_draw_size() {
+    let mut d = GrassDesign::preset("plumes").unwrap();
+    d.stand.side = 2.;
+    let sk = grow(&d).unwrap();
+    let reference = tessellate(&sk, || false).unwrap();
+    let build = |d: &GrassDesign, l| {
+        if l < 3 {
+            lod::blades(d, &sk, l, || false)
+        } else {
+            lod::projection::cards(d, reference.height, l)
+        }
+    };
+    let mut last = usize::MAX;
+    for l in 0..6 {
+        let level = build(&d, l).unwrap();
+        assert_eq!(build(&d, l).unwrap(), level);
+        if l == 0 {
+            assert_eq!(level.triangles(), reference.triangles);
+        }
+        assert!(level.triangles() < last, "level {l}");
+        last = level.triangles();
+        for patch in level.cells {
+            let m = &patch.mesh;
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+            for v in &m.vertices {
+                assert!(v.position.length().is_finite());
+                assert!(v.uv.iter().all(|c| (0.0..=1.0).contains(c)));
+            }
+        }
+    }
+    assert_eq!(last, 2);
+    let saved = build(&d, 2).unwrap();
+    d.lod[1].retention = Some(0.25);
+    d.lod[3].plumes = Some(0.);
+    assert_eq!(grow(&d).unwrap(), sk);
+    assert_eq!(build(&d, 2).unwrap(), saved);
+    assert_eq!(
+        serde_json::from_value::<GrassDesign>(serde_json::to_value(&d).unwrap()).unwrap(),
+        d
+    );
+    assert!(lod::blades(&d, &sk, 2, || true).is_err());
+    d.lod[3].end = Some(1.);
+    assert!(d.validate().is_err());
+    d.lod[3] = Default::default();
+    d.lod[5].end = Some(50.);
+    assert!(d.validate().is_err());
+}
+#[test]
+fn atlas_samples_masks_and_can_remove_only_middle_plumes() {
+    let mut d = GrassDesign::preset("plumes").unwrap();
+    d.stand.side = 1.;
+    d.plants[1].bloom = 1.;
+    d.lod[3].plumes = Some(0.);
+    let sk = grow(&d).unwrap();
+    let tex = |tile: usize, _u: f32, _v: f32| {
+        [
+            [if tile == 15 { 225 } else { 88 }, 205, 30, 255],
+            [128, 128, 204, 119],
+            [222, 161, 156, 255],
+        ]
+    };
+    let a = lod::projection::bake(&d, &sk, 1., tex, || false).unwrap();
+    assert_eq!(a.white[0], 0.);
+    assert!(a.white[1] > 0.);
+    assert!(a.coverage.iter().all(|&x| x > 0. && x < 1.));
+    assert!(a.maps[0].iter().any(|p| p[3] == 0));
+    assert!(a.maps[2].iter().any(|p| p[1] == 161));
+    assert!(lod::projection::bake(&d, &sk, 1., tex, || true).is_err());
+}
+
+#[test]
+fn projected_cards_and_ground_keep_a_pressed_path_open() {
+    use lod::projection::{SIDE, bake, cards};
+    let mut d = GrassDesign::preset("trail").unwrap();
+    d.stand.direction = 0.;
+    d.stand.pressure = 1.;
+    d.stand.track = 0.8;
+    for l in 3..=4 {
+        let layer = cards(&d, 0.9, l).unwrap();
+        for v in &layer.cells[0].mesh.vertices {
+            assert!(v.position.x().abs() > 0.3);
+        }
+    }
+    let sk = grow(&d).unwrap();
+    let atlas = bake(&d, &sk, 1., |_, _, _| [[40, 180, 40, 255]; 3], || false).unwrap();
+    let path = atlas.maps[0][(SIDE * 3 / 4) * SIDE + SIDE * 3 / 4];
+    assert_eq!(path[3], 255);
+    assert!(path[0] > path[1]);
+}

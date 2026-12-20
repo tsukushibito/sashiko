@@ -21,6 +21,9 @@ pub struct Axis {
     pub seed: u64,
     pub root: Vec3,
     pub stiffness: f32,
+    pub ambient: f32,
+    pub plant: u64,
+    pub origin: Vec3,
     pub damage: f32,
 }
 impl Axis {
@@ -87,10 +90,7 @@ pub fn distribute(d: &GrassDesign) -> Vec<Site> {
             let p = (a.ratio + (edge - 0.5) * (1. - a.edge) * 6. * a.ratio.min(1. - a.ratio))
                 .clamp(0., 1.);
             let along = a.direction.to_radians();
-            let offset =
-                (x * along.cos() - z * along.sin() - a.offset + 0.1 * (f(17, 0.8) - 0.5)).abs();
-            let pressure =
-                a.pressure * ((a.track * 0.5 - offset) / (0.025 + a.track * 0.21)).clamp(0., 1.);
+            let pressure = a.pressure_at(x, z, 0.1 * (f(17, 0.8) - 0.5));
             let patch = 0.68 * f(56, 0.45) + 0.32 * f(4, 0.19);
             let chance = if species == 0 { 1. - p } else { p };
             if unit(seed, 4) >= (chance * (1. - pressure * 0.81)) || patch < a.gaps {
@@ -118,6 +118,12 @@ pub fn grow_sites(
     cancel: impl Fn() -> bool,
 ) -> Result<GrassSkeleton, Error> {
     d.validate()?;
+    // Area in the surrounding 20 cm controls the amount of occluded skylight at the base.
+    let mut counts = [[0f32; 24]; 24];
+    let cell = |v: f32| ((v * 5.).floor() as i32 + 12).clamp(1, 22) as usize;
+    for site in sites {
+        counts[cell(site.pos.z())][cell(site.pos.x())] += if site.species == 1 { 2.4 } else { 1. };
+    }
     let mut g = GrassSkeleton {
         stand: d.single().is_none(),
         ..Default::default()
@@ -131,14 +137,22 @@ pub fn grow_sites(
             return Err(Error::Capacity("grass density"));
         }
         g.count[s.species] += 1;
-        shoot(&mut g, s, p);
+        let (x, z) = (cell(s.pos.x()), cell(s.pos.z()));
+        let neighbours = counts[z][x]
+            + 0.35 * (counts[z - 1][x] + counts[z + 1][x] + counts[z][x - 1] + counts[z][x + 1]);
+        let ambient = if g.stand {
+            (1. - neighbours * 0.012).max(0.56)
+        } else {
+            1.
+        };
+        shoot(&mut g, s, p, ambient);
     }
     if g.axes.is_empty() {
         return Err(Error::Invalid("empty stand"));
     }
     Ok(g)
 }
-fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant) {
+fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant, ambient: f32) {
     let cogon = s.species == 1;
     let key = mix(s.seed ^ p.seed.rotate_left(19));
     let yaw = TAU * unit(key, 0);
@@ -158,6 +172,9 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant) {
         twist: 0.,
         fold: 0.,
         stiffness: p.stiffness,
+        ambient,
+        plant: key,
+        origin: s.pos,
         damage: 0.,
     };
     let nodes = if cogon { 1 } else { p.nodes as usize };
@@ -229,6 +246,9 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant) {
                 tile: tile + 8 * s.species as u8,
                 seed: leaf,
                 stiffness: p.stiffness,
+                ambient,
+                plant: key,
+                origin: s.pos,
                 damage: p.injury * age * u(14),
             });
         }
@@ -245,21 +265,23 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant) {
             spike.part = Part::Silk;
             g.axes.push(spike);
             let n = if g.stand {
-                (34. + p.silk * 78.) as u64
+                (49. + p.silk * 119.) as u64
             } else {
                 (64. + p.silk * 180.) as u64
             };
             for k in 0..n {
                 let origin = top + (end - top) * (k as f32 / n as f32);
-                let dir = direction(k as f32 * 2.4);
+                let dir = direction(yaw + k as f32 * 2.4 + unit(id, k + 103) * 0.7);
                 let frac = k as f32 / n as f32;
-                let r = (0.004 + 0.008 * unit(id, k))
+                let r = (0.004 + 0.010 * unit(id, k))
                     * (0.35 + 0.65 * (frac * std::f32::consts::PI).sin().sqrt());
-                let b = origin + (dir + Vec3::Y * (2.1 + 1.4 * unit(id, k + 200))) * r;
+                let b = origin + (dir + Vec3::Y * (1.35 + 1.8 * unit(id, k + 200))) * r;
                 let mut silk = spike;
                 silk.curve = [origin, origin + dir * r * 0.75 + Vec3::Y * 0.004, b];
                 silk.side = dir.cross(Vec3::Y);
-                silk.width = if g.stand { 0.0029 } else { 0.0014 } + unit(id, k + 600) * 0.0022;
+                silk.width = 0.00088 + unit(id, k + 600) * 0.0011;
+                silk.seed = mix(id ^ mix(930 + k));
+                silk.twist = unit(id, k + 777) - 0.5;
                 g.axes.push(silk);
             }
         }

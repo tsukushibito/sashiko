@@ -4,6 +4,12 @@ use sashiko_vegetation_cook::grass::{GrassDesign, PRESETS, Plot};
 use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
+    Stage(usize),
+    Automatic,
+    ResetLod(Option<sashiko_vegetation_cook::grass::lod::Knob>),
+    Paint,
+    Isolate,
+    Prairie,
     Preset(usize),
     Tab(usize),
     Species(usize),
@@ -28,6 +34,12 @@ pub const CLIMATE: [(&str, f32, f32); 8] = [
     ("太陽高度  °", 4., 88.),
 ];
 pub struct View {
+    pub level: usize,
+    pub automatic: bool,
+    pub colors: bool,
+    pub prairie: bool,
+    pub isolate: bool,
+    pub walk: super::prairie::Walk,
     pub tab: usize,
     pub species: usize,
     pub channel: u32,
@@ -43,6 +55,12 @@ pub struct View {
 impl View {
     pub fn new(p: &Preview) -> Self {
         let mut v = Self {
+            level: 0,
+            automatic: false,
+            colors: false,
+            prairie: false,
+            isolate: false,
+            walk: Default::default(),
             tab: 0,
             species: 0,
             channel: 0,
@@ -63,6 +81,11 @@ impl View {
     fn reset(&mut self, g: &GrassDesign) {
         self.species = g.single().unwrap_or(0);
         self.soil = g.single().is_none();
+        self.prairie = false;
+        self.isolate = false;
+        self.automatic = false;
+        self.colors = false;
+        self.level = 0;
         self.tab = if self.soil { 3 } else { 0 };
         self.channel = 0;
     }
@@ -72,6 +95,42 @@ impl Editor {
         use Command::*;
         match c {
             Tab(n) => self.meadow.tab = n,
+            Stage(level) => {
+                self.mode = Mode::Tree;
+                self.meadow.level = level;
+                self.meadow.automatic = false;
+            }
+            Automatic => {
+                self.mode = Mode::Tree;
+                self.meadow.automatic = true;
+                self.meadow.isolate = false;
+            }
+            Isolate => {
+                if self.in_field() && !self.meadow.automatic {
+                    self.meadow.isolate ^= true;
+                }
+            }
+            Paint => self.meadow.colors ^= true,
+            Prairie => {
+                self.mode = Mode::Tree;
+                self.meadow.prairie ^= true;
+                self.meadow.automatic = true;
+                self.meadow.isolate = false;
+                self.meadow.tab = 6;
+                self.meadow.soil = true;
+            }
+            ResetLod(knob) => {
+                let mut doc = self.studio.document().clone();
+                if let Document::Grass(g) = &mut doc {
+                    let s = &mut g.lod[self.meadow.level];
+                    if let Some(k) = knob {
+                        *k.slot(s) = None
+                    } else {
+                        *s = Default::default()
+                    }
+                    self.change(doc, false, false)?;
+                }
+            }
             Species(i) => self.meadow.species = i,
             Ground => self.meadow.soil ^= true,
             Cloud => self.meadow.cloud ^= true,
@@ -89,13 +148,27 @@ impl Editor {
                 self.wind = i != 0;
             }
             Climate(_) => unreachable!(),
+            Camera(i) if self.in_field() && (1..=3).contains(&i) => {
+                self.meadow.walk.height = [0., 0.4, 1.6, 15.][i];
+                self.meadow.walk.pitch = if i == 3 { 0.94 } else { 0.15 };
+            }
             Camera(i) => {
+                self.meadow.prairie = false;
+                self.meadow.automatic = false;
+                self.meadow.level = 0;
                 let shown = self.shown().clone();
                 let o = &mut self.orbit;
                 o.fit(&shown);
                 if let Preview::Grass(g) = shown.as_ref() {
                     let h = g.mesh.height;
                     let (elevation, distance, target) = match i {
+                        4 => {
+                            let p = close_target(g);
+                            o.yaw = 0.;
+                            o.pan[0] = p.x() / o.meters;
+                            // Camera lies 30 cm in front of the target, including on a deep plot.
+                            (p.y(), p.z() + 0.30, p.y())
+                        }
                         0 => {
                             let a = g
                                 .skeleton
@@ -239,5 +312,22 @@ impl Editor {
             self.lighting = Lighting::Day
         }
         self.dirty = true;
+    }
+}
+
+fn close_target(g: &crate::grass::Reference) -> sashiko_vegetation_cook::Vec3 {
+    use sashiko_vegetation_cook::grass::Part;
+    let facing = |a: &&sashiko_vegetation_cook::grass::Axis| a.root.z() - a.root.x().abs() * 1.5;
+    let front = |part| {
+        g.skeleton
+            .axes
+            .iter()
+            .filter(|a| a.part == part)
+            .max_by(|a, b| facing(a).total_cmp(&facing(b)))
+    };
+    if let Some(stalk) = front(Part::Culm) {
+        stalk.point(1.) + sashiko_vegetation_cook::Vec3::Y * g.design.plants[1].plume * 0.38
+    } else {
+        front(Part::Leaf).unwrap().point(0.52)
     }
 }

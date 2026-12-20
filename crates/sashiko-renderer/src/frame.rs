@@ -771,7 +771,7 @@ impl Renderer {
         if new_program
             || uniforms.take_frame_layout() != self.drawing.frame_maps
             || assets.shadow_count()? > limits.max_indirect_shadow_capsules
-            || assets.draws > limits.max_draws
+            || assets.instance_count(assets.draws)? > limits.max_draws
             || assets
                 .objects
                 .iter()
@@ -780,8 +780,8 @@ impl Renderer {
                 .min(assets.draws)
                 > limits.max_lightmapped_draws
             || materials.len() > limits.max_materials
-            || transforms.min(assets.draws) > limits.max_transforms
-            || casters.min(assets.draws) > limits.max_shadow_casters
+            || assets.instance_count(transforms.min(assets.draws))? > limits.max_transforms
+            || assets.instance_count(casters.min(assets.draws))? > limits.max_shadow_casters
             || assets.lights.as_slice().len() > limits.max_local_lights
             || assets.lights.shadowed_rect_count() > limits.max_shadowed_rect_lights
         {

@@ -53,7 +53,7 @@ impl Maps {
     #[cfg(all(windows, feature = "desktop"))]
     pub fn levels(&self, index: usize) -> Vec<u8> {
         let (img, filter) = match index {
-            0 => (&self.color, Filter::Color),
+            0 => (&self.color, Filter::Cutout),
             1 => (&self.detail, Filter::Linear),
             _ => (&self.orm, Filter::Linear),
         };
@@ -61,8 +61,13 @@ impl Maps {
         let mut data = img.pixels.as_flattened().to_vec();
         let mut prev = img;
         let mut mip;
+        let cutout = index == 0 && img.pixels.iter().any(|p| p[3] == 0);
         for _ in 1..5 {
-            mip = prev.half(filter);
+            let mut next = prev.half(filter);
+            if cutout {
+                next.preserve_coverage::<16>(prev, 4);
+            }
+            mip = next;
             data.extend_from_slice(mip.pixels.as_flattened());
             prev = &mip;
         }

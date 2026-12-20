@@ -6,6 +6,7 @@ mod geometry;
 mod input;
 mod meadow;
 mod panel;
+mod prairie;
 mod scene;
 
 use crate::Document;
@@ -71,7 +72,18 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("camera")
                 .long("camera")
-                .value_parser(["macro", "low", "eye", "top"]),
+                .value_parser(["macro", "low", "eye", "top", "near"]),
+        )
+        .arg(
+            Arg::new("prairie")
+                .long("prairie")
+                .action(ArgAction::SetTrue)
+                .help("Walk the hilly grass LOD test course"),
+        )
+        .arg(
+            Arg::new("lod-colors")
+                .long("lod-colors")
+                .action(ArgAction::SetTrue),
         )
         .arg(Arg::new("cloud").long("cloud").action(ArgAction::SetTrue))
         .arg(Arg::new("wet").long("wet").action(ArgAction::SetTrue))
@@ -119,7 +131,7 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("lod")
                 .long("lod")
-                .value_parser(["0", "1", "2", "3", "impostor", "auto"])
+                .value_parser(["0", "1", "2", "3", "4", "5", "impostor", "auto"])
                 .default_value("0"),
         );
     #[cfg(feature = "capture")]
@@ -145,8 +157,66 @@ pub fn command(base: Command) -> Command {
     cmd
 }
 
+#[derive(Default)]
+struct Metrics {
+    update: Duration,
+    triangles: [usize; 6],
+    peak: [usize; 6],
+    samples: Vec<[f32; 4]>,
+}
+impl Metrics {
+    fn sample(&mut self, renderer: &mut WindowRenderer) {
+        use sashiko_renderer::core::profiling::GpuTiming;
+        if let Some(g) = renderer.take_graph_profile()
+            && let GpuTiming::Available { elapsed, .. } = g.gpu
+        {
+            let cpu = g.cpu_prepare + g.cpu_record + g.cpu_submit + g.cpu_retire;
+            self.samples.push([
+                self.update.as_secs_f32() * 1000.,
+                cpu.as_secs_f32() * 1000.,
+                elapsed.as_secs_f32() * 1000.,
+                g.raster_draws as f32,
+            ]);
+        }
+        self.peak = std::array::from_fn(|i| self.peak[i].max(self.triangles[i]));
+    }
+    fn report(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        let n = self.samples.len();
+        if n == 0 {
+            return Err("no completed GPU timestamps".into());
+        }
+        for (i, label) in ["update ms", "graph CPU ms", "graph GPU ms", "draw calls"]
+            .iter()
+            .enumerate()
+        {
+            self.samples.sort_unstable_by(|a, b| a[i].total_cmp(&b[i]));
+            println!(
+                "{label} ({n}) p50 {:.3} p95 {:.3}",
+                self.samples[n / 2][i],
+                self.samples[n * 95 / 100][i]
+            );
+        }
+        let runtime = renderer.runtime_info();
+        let bytes = if let Some(dx) = runtime.as_d3d12() {
+            dx.memory_stats()?.registered_logical_bytes
+        } else {
+            runtime
+                .as_vulkan()
+                .unwrap()
+                .memory_stats()?
+                .registered_logical_bytes
+        };
+        println!(
+            "registered {:.1} MiB, peak submitted triangles by LOD {:?}",
+            bytes as f64 / 1048576.,
+            self.peak
+        );
+        Ok(())
+    }
+}
 struct Session {
     timings: Vec<f32>,
+    perf: Metrics,
     benchmark: bool,
     #[cfg(feature = "capture")]
     sequence: Option<(PathBuf, u32, f32, f32)>,
@@ -210,7 +280,19 @@ impl Session {
                 66 => Action::Grass(Tab(2)),
                 70 => Action::Grass(Preset(5)),
                 74 => Action::Grass(Preset(6)),
-                79 => Action::Grass(Camera(1)),
+                75 => Action::Grass(Camera(4)),
+                76 => Action::Grass(Tab(6)),
+                77 => Action::Grass(Prairie),
+                78 => Action::Grass(Paint),
+                79..=84 => Action::Grass(Stage(self.frames as usize - 79)),
+                85 => Action::Grass(Isolate),
+                86 => Action::Grass(Automatic),
+                87 => Action::Grass(Paint),
+                88 => Action::Grass(Prairie),
+                89 => Action::Grass(Preset(5)),
+                90 => Action::Grass(Prairie),
+                91 => Action::Grass(Preset(2)),
+                92 => Action::Grass(Prairie),
                 _ => return Ok(()),
             }
         } else {
@@ -299,6 +381,9 @@ impl WindowGame<Input> for Session {
         if let Some((folder, count, yaw, zoom)) = &self.sequence {
             let f = self.frames as f32 / (*count - 1) as f32;
             let smooth = f * f * (3. - 2. * f);
+            if self.editor.in_field() {
+                self.editor.meadow.walk.route(f);
+            }
             self.editor.orbit.yaw = yaw + 0.68 * (smooth - 0.5);
             self.editor.orbit.zoom = *zoom;
             self.editor.meadow.values[5] = self.frames as f32 / 30.;
@@ -308,7 +393,15 @@ impl WindowGame<Input> for Session {
             self.exercise()?;
         } else if !self.benchmark && !self.recording() {
             input.apply(&self.window, &mut self.panel, &mut self.editor)?;
+            input.walk(&mut self.editor, dt.as_secs_f32());
         }
+        if self.benchmark && self.editor.in_field() {
+            self.editor
+                .meadow
+                .walk
+                .route(self.frames.saturating_sub(60) as f32 / 240.);
+        }
+        let start = Instant::now();
         let e = &mut self.editor;
         if let Err(err) = e.poll() {
             e.report(err);
@@ -327,6 +420,10 @@ impl WindowGame<Input> for Session {
             e.meadow.elapsed += dt.as_secs_f32();
         }
         self.scene.pose(e, camera, self.elapsed.as_secs_f32())?;
+        if self.benchmark && self.frames >= 60 {
+            self.perf.update = start.elapsed();
+            self.perf.triangles = self.scene.draw_counts();
+        }
         Ok(())
     }
     fn draw(&mut self) -> Result<Presentation> {
@@ -363,6 +460,7 @@ impl WindowGame<Input> for Session {
     fn presented(&mut self, interval: Duration) {
         if self.benchmark && self.frames >= 60 {
             self.timings.push(interval.as_secs_f32() * 1000.);
+            self.perf.sample(&mut self.renderer);
         }
         self.frames += 1;
     }
@@ -535,6 +633,25 @@ fn open(
         "auto" => 5,
         n => n.parse()?,
     };
+    let selected = args.get_one::<String>("lod").unwrap();
+    let stand =
+        matches!(editor.shown().as_ref(),crate::studio::Preview::Grass(g) if g.levels.is_some());
+    if !stand
+        && (args.get_flag("prairie")
+            || args.get_flag("lod-colors")
+            || matches!(selected.as_str(), "4" | "5"))
+    {
+        return Err("grass LOD options require a stand".into());
+    }
+    if stand && selected == "impostor" {
+        return Err("use --lod 0 through 5 or auto for grass stands".into());
+    }
+    if stand {
+        editor.meadow.level = if selected == "auto" { 0 } else { editor.lod };
+        editor.meadow.automatic = selected == "auto";
+        editor.meadow.colors = args.get_flag("lod-colors");
+        editor.lod = 0;
+    }
     editor.mode = match args.get_one::<String>("view").unwrap().as_str() {
         "normals" => Mode::Normals,
         "bare" => Mode::Bare,
@@ -567,16 +684,41 @@ fn open(
         editor
             .grass(meadow::Command::Camera(match cam.as_str() {
                 "macro" => 0,
+                "near" => 4,
                 "low" => 1,
                 "eye" => 2,
                 _ => 3,
             }))
             .map_err(|e| e.to_string())?;
     }
+    if args.get_flag("prairie") {
+        editor
+            .grass(meadow::Command::Prairie)
+            .map_err(|e| e.to_string())?;
+        if let Some(cam) = args.get_one::<String>("camera") {
+            editor.meadow.walk.height = match cam.as_str() {
+                "low" => 0.4,
+                "eye" => 1.6,
+                "top" => 15.,
+                _ => return Err("use low, eye or top on the prairie".into()),
+            };
+            if cam == "top" {
+                editor.meadow.walk.pitch = 0.94
+            }
+        }
+    }
+    if stand {
+        editor.meadow.automatic = selected == "auto"
+            || (args.get_flag("prairie")
+                && args.value_source("lod") != Some(clap::parser::ValueSource::CommandLine));
+        if selected != "auto" {
+            editor.meadow.level = selected.parse()?;
+        }
+    }
     let limit = if benchmark {
         Some(301)
     } else {
-        exercise.then_some(88)
+        exercise.then_some(93)
     };
     #[cfg(feature = "capture")]
     let shot = args.get_one::<PathBuf>("shot").cloned();
@@ -636,8 +778,15 @@ fn open(
     if shot.is_some() || !study.is_empty() || sequence.is_some() {
         renderer.prepare_capture(scene.assets(), false)?;
     }
+    if benchmark {
+        renderer.set_graph_profiling(true)?;
+    }
     let session = Session {
         timings: Vec::with_capacity(241),
+        perf: Metrics {
+            samples: Vec::with_capacity(241),
+            ..Default::default()
+        },
         benchmark,
         #[cfg(feature = "capture")]
         sequence,
@@ -705,8 +854,15 @@ pub fn run(
             times[times.len() * 95 / 100]
         );
     }
-    session.close()?;
+    let profile = if session.benchmark && result.is_ok() {
+        session.perf.report(&mut session.renderer)
+    } else {
+        Ok(())
+    };
+    let closed = session.close();
     result?;
+    closed?;
+    profile?;
     println!("{frames} frames presented");
     Ok(())
 }
@@ -751,6 +907,10 @@ mod tests {
     fn steady_preview() -> Result<()> {
         let preset = std::env::var("SASHIKO_VEGETATION_PRESET").unwrap_or_else(|_| "keyaki".into());
         let mut args = vec!["vegetation", "edit", "--out", ".", "--preset", &preset];
+        let field = std::env::var_os("SASHIKO_VEGETATION_PRAIRIE").is_some();
+        if field {
+            args.extend(["--prairie", "--clean"]);
+        }
         match std::env::var("SASHIKO_VEGETATION_API")?.as_str() {
             "vulkan" => args.push("--vulkan"),
             "d3d12" => {}
@@ -774,7 +934,11 @@ mod tests {
             session.editor.shown().as_ref(),
             crate::studio::Preview::Grass(_)
         );
-        let modes = ["idle", "orbit", if grass { "soil" } else { "lod" }];
+        let modes = if field {
+            ["idle", "cross", "fixed"]
+        } else {
+            ["idle", "orbit", if grass { "soil" } else { "lod" }]
+        };
         let mut totals = [Snapshot::default(); 3];
         for (mode, total) in modes.into_iter().zip(&mut totals) {
             for frame in 0..72 {
@@ -793,6 +957,13 @@ mod tests {
                 let before = Snapshot::now();
                 if mode == "orbit" {
                     session.editor.orbit.yaw += 0.025;
+                }
+                if mode == "cross" {
+                    session.editor.meadow.walk.route(frame as f32 / 71.);
+                }
+                if mode == "fixed" {
+                    session.editor.meadow.automatic = false;
+                    session.editor.meadow.level = frame % 6;
                 }
                 if mode == "soil" {
                     session.editor.meadow.soil = frame % 2 == 0;

@@ -217,6 +217,12 @@ impl Editor {
         }
     }
 
+    pub fn in_field(&self) -> bool {
+        self.meadow.prairie
+            && matches!(self.shown().as_ref(),Preview::Grass(g) if g.levels.is_some())
+            && self.mode == Mode::Tree
+    }
+
     pub fn display_lod(&self) -> usize {
         if self.mode == Mode::Tree && self.shown().canopy().is_some() {
             self.lod
@@ -323,6 +329,7 @@ impl Editor {
                 }
                 self.lod = n;
             }
+            Reset if self.in_field() => self.meadow.walk = Default::default(),
             Reset => {
                 let shown = self.shown().clone();
                 self.orbit.fit(&shown);
@@ -455,6 +462,10 @@ impl Editor {
             }
             Some(Drag::Orbit(pan)) => {
                 let (dx, dy) = (point[0] - x, point[1] - y);
+                if self.in_field() {
+                    self.meadow.walk.drag(dx, dy, pan);
+                    return Ok(());
+                }
                 let o = &mut self.orbit;
                 if pan {
                     let scale = 1.35 / (height * o.zoom);
@@ -509,6 +520,24 @@ impl Editor {
             }
             return Ok(());
         }
+        if !ctrl && matches!(self.shown().as_ref(), Preview::Grass(g) if g.levels.is_some()) {
+            use super::meadow::Command;
+            let action = match code {
+                KeyG => Some(Grass(Command::Prairie)),
+                KeyV => Some(Grass(Command::Paint)),
+                KeyI if self.in_field() => Some(Grass(Command::Isolate)),
+                Digit0 => Some(Grass(Command::Automatic)),
+                KeyP => Some(Pin),
+                KeyA if self.in_field() => return Ok(()),
+                _ => [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6]
+                    .iter()
+                    .position(|&c| code == c)
+                    .map(|i| Grass(Command::Stage(i))),
+            };
+            if let Some(a) = action {
+                return self.activate(a, Rect::UNIT, MouseButton::Left);
+            }
+        }
         let action = match (ctrl, code) {
             (true, KeyZ) => Action::Undo,
             (true, KeyY) => Redo,
@@ -546,7 +575,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("grass-project-{}", std::process::id()));
         fs::create_dir_all(&root)?;
         let mut source = GrassDesign::preset("noshiba").unwrap();
-        let original = GrassDesign::preset("turf").unwrap();
+        let mut original = GrassDesign::preset("turf").unwrap();
+        original.lod[2].retention = Some(0.55);
         let data = serde_json::json!({"version":2,"materials":{
             "noshiba":{"version":1,"kind":"grass-reference","id":"noshiba","images":{},"design":source},
             "turf":{"version":1,"kind":"grass-stand","id":"turf","images":{},"design":original}
@@ -591,6 +621,7 @@ mod tests {
         assert_eq!(accepted.plants[0].seed, source.seed);
         assert_eq!(accepted.plants[0].length, source.plants[0].length);
         assert_eq!(accepted.plants[1], original.plants[1]);
+        assert_eq!(accepted.lod, original.lod);
         assert!(other.save(serde_json::to_value(original)?).is_err());
         press(&mut e, Action::Next)?;
         press(&mut e, Action::Load)?;
@@ -599,6 +630,55 @@ mod tests {
         fs::remove_dir_all(root)?;
         Ok(())
     }
+    #[test]
+    fn tuning_one_lod_reuses_others_and_returns_to_automatic() -> Result<()> {
+        use super::super::meadow::Command;
+        use sashiko_vegetation_cook::grass::{GrassDesign, lod::Knob};
+        let original = GrassDesign::preset("turf").unwrap();
+        let mut e = Editor::new(
+            crate::studio::tests::grass_fixture(original.clone())?,
+            PathBuf::new(),
+        );
+        let levels = |e: &Editor| {
+            let Preview::Grass(g) = e.shown().as_ref() else {
+                unreachable!()
+            };
+            g.levels.as_ref().unwrap().clone()
+        };
+        let first = levels(&e);
+        press(&mut e, Action::Grass(Command::Stage(1)))?;
+        let mut doc = e.studio.document().clone();
+        Field::GrassLod(Knob::Retention, 1).set(&mut doc, 0.31)?;
+        e.change(doc, false, false)?;
+        settle(&mut e.studio)?;
+        let second = levels(&e);
+        assert!(Arc::ptr_eq(&first.projected, &second.projected));
+        for i in 0..6 {
+            assert_eq!(Arc::ptr_eq(&first.layers[i], &second.layers[i]), i != 1);
+        }
+        assert!(second.layers[1].triangles() < first.layers[1].triangles());
+        let mut doc = e.studio.document().clone();
+        Field::GrassLod(Knob::Fade, 1).set(&mut doc, 0.22)?;
+        e.change(doc, false, false)?;
+        settle(&mut e.studio)?;
+        assert!(Arc::ptr_eq(&levels(&e), &second));
+        press(&mut e, Action::Grass(Command::ResetLod(Some(Knob::Fade))))?;
+        settle(&mut e.studio)?;
+        press(&mut e, Action::Grass(Command::ResetLod(None)))?;
+        settle(&mut e.studio)?;
+        assert_eq!(e.studio.document(), &Document::Grass(Box::new(original)));
+        press(&mut e, Action::Grass(Command::Prairie))?;
+        assert!(e.in_field() && e.meadow.automatic);
+        e.key(KeyCode::Digit6, false, "")?;
+        assert_eq!(e.meadow.level, 5);
+        assert!(!e.meadow.automatic);
+        e.key(KeyCode::KeyI, false, "")?;
+        assert!(e.meadow.isolate);
+        e.key(KeyCode::Digit0, false, "")?;
+        assert!(e.meadow.automatic && !e.meadow.isolate);
+        Ok(())
+    }
+
     fn press(e: &mut Editor, a: Action) -> Result<()> {
         e.activate(a, Rect::UNIT, MouseButton::Left)
     }

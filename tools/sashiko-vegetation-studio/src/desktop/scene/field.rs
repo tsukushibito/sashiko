@@ -1,0 +1,656 @@
+//! Repeated rigid clumps for the test field. One source plot plus an optional
+//! untrampled verge occupy mesh storage, regardless of view range.
+use super::*;
+use crate::{
+    desktop::{
+        meadow::View,
+        prairie::{self, EDGE, Plane},
+    },
+    grass::Levels,
+};
+use grass::SurfaceMaps;
+use sashiko_environment::WindField;
+use sashiko_renderer::{
+    model::{LodLayer, LodSelection, ScreenLod},
+    pbr::PbrVertex,
+};
+use sashiko_vegetation_cook::grass::{GrassDesign, Joint, lod::Knob};
+
+const MAX_TILES: usize = 86 * 86;
+// Up to three layers per macro tile, plus visible metre cells within
+// the bounded near ring. Independent of the size of the editable stand.
+pub const CAPACITY: usize = MAX_TILES * 3 + 5000;
+#[derive(Clone, Copy, Default)]
+struct History {
+    outer: [ScreenLod; 3],
+    inner: [[ScreenLod; 2]; 16],
+}
+struct Clump {
+    center: [f32; 2],
+    object: RenderObject,
+    triangles: usize,
+}
+struct Batch {
+    parts: Vec<Clump>,
+    combined: Option<Clump>,
+    material: sashiko_renderer::material::MaterialHandle,
+}
+
+pub(super) struct Field {
+    plot: Group,
+    verge: Option<Group>,
+    history: Vec<History>,
+    pub counts: [usize; 6],
+}
+struct Group {
+    levels: Arc<Levels>,
+    charts: SurfaceMaps,
+    layers: Vec<Batch>,
+    color: bool,
+}
+impl Field {
+    pub fn new(
+        levels: &Arc<Levels>,
+        v: &View,
+        r: &mut WindowRenderer,
+        m: &mut Materials,
+    ) -> Result<Self> {
+        Ok(Self {
+            plot: Group::new(levels, v, r, m)?,
+            verge: None,
+            history: vec![History::default(); MAX_TILES],
+            counts: [0; 6],
+        })
+    }
+    pub fn matches(&self, levels: &Arc<Levels>, v: &View) -> bool {
+        self.plot.matches(levels, v)
+    }
+    pub fn register(&self, a: &mut SceneAssets<'_>) {
+        self.plot.register(a);
+        if let Some(verge) = &self.verge {
+            verge.register(a);
+        }
+        a.reserve_repeated_pbr_instances(CAPACITY);
+    }
+    pub fn release(self, m: &mut Meshes, a: &mut Materials) -> Result<()> {
+        if let Some(verge) = self.verge {
+            verge.release(m, a)?;
+        }
+        self.plot.release(m, a)
+    }
+    pub fn update(
+        &mut self,
+        g: &crate::grass::Reference,
+        blades: &SurfaceMaps,
+        v: &View,
+        r: &mut WindowRenderer,
+        m: &mut Meshes,
+        a: &mut Materials,
+    ) -> Result<()> {
+        self.plot
+            .update(g.levels.as_ref().unwrap(), blades, v, r, m, a)?;
+        if let Some(levels) = &g.verge {
+            if self.verge.is_none() {
+                self.verge = Some(Group::new(levels, v, r, a)?);
+            }
+            self.verge
+                .as_mut()
+                .unwrap()
+                .update(levels, blades, v, r, m, a)?;
+        } else if let Some(verge) = self.verge.take() {
+            verge.release(m, a)?;
+        }
+        self.history.fill(History::default());
+        Ok(())
+    }
+}
+impl Group {
+    fn new(
+        levels: &Arc<Levels>,
+        v: &View,
+        r: &mut WindowRenderer,
+        m: &mut Materials,
+    ) -> Result<Self> {
+        let charts = SurfaceMaps::new(&levels.projected.maps, r, m, v, false)?;
+        Ok(Self {
+            levels: levels.clone(),
+            charts,
+            layers: Vec::new(),
+            color: v.colors,
+        })
+    }
+    pub fn matches(&self, levels: &Arc<Levels>, v: &View) -> bool {
+        Arc::ptr_eq(levels, &self.levels) && self.color == v.colors
+    }
+    pub fn register(&self, a: &mut SceneAssets<'_>) {
+        for b in &self.layers {
+            for c in b.parts.iter().chain(&b.combined) {
+                a.add_object(c.object);
+            }
+        }
+    }
+    pub fn release(self, m: &mut Meshes, a: &mut Materials) -> Result<()> {
+        for b in self.layers {
+            for c in b.parts.into_iter().chain(b.combined) {
+                m.remove(c.object.mesh)?;
+            }
+            a.remove(b.material)?;
+        }
+        a.remove(self.charts.material)?;
+        Ok(())
+    }
+    pub fn update(
+        &mut self,
+        levels: &Arc<Levels>,
+        blades: &SurfaceMaps,
+        v: &View,
+        r: &mut WindowRenderer,
+        m: &mut Meshes,
+        a: &mut Materials,
+    ) -> Result<()> {
+        let design = &levels.design;
+        if !Arc::ptr_eq(&levels.projected, &self.levels.projected) {
+            let fresh = SurfaceMaps::new(&levels.projected.maps, r, a, v, false)?;
+            a.remove(self.charts.material)?;
+            self.charts = fresh;
+        }
+
+        for (l, cpu) in levels.layers.iter().enumerate() {
+            let surface = if l < 3 { blades } else { &self.charts };
+            let material = surface.layer(v, l)?;
+            if let Some(b) = self.layers.get_mut(l) {
+                a.replace_pbr(b.material, material)?;
+                if Arc::ptr_eq(cpu, &self.levels.layers[l]) {
+                    continue;
+                }
+                for c in b.parts.drain(..).chain(b.combined.take()) {
+                    m.remove(c.object.mesh)?;
+                }
+            } else {
+                self.layers.push(Batch {
+                    parts: Vec::new(),
+                    combined: None,
+                    material: a.insert_pbr(material),
+                });
+            }
+            let batch = &mut self.layers[l];
+            for patch in &cpu.cells {
+                let mesh = &patch.mesh;
+                let side = design.stand.side;
+                let repeat = (prairie::stride(side) / side) as usize;
+                if l >= 3 && repeat > 1 {
+                    let mut vertices = Vec::new();
+                    let mut indices = Vec::new();
+                    for dz in 0..repeat {
+                        for dx in 0..repeat {
+                            let delta = |k: usize| (k as f32 + 0.5 - repeat as f32 * 0.5) * side;
+                            let base = vertices.len() as u32;
+                            let shift = Vec3::new(delta(dx), 0., delta(dz));
+                            let angle = turn(design, dx, dz);
+                            let (sn, cs) = angle.sin_cos();
+                            let rotate = |p: Vec3| {
+                                Vec3::new(cs * p.x() + sn * p.z(), p.y(), cs * p.z() - sn * p.x())
+                            };
+                            for p in &mesh.vertices {
+                                let [x, y, z, w] = p.tangent;
+                                let [x, y, z] = rotate(Vec3::new(x, y, z)).to_array();
+                                vertices.push(PbrVertex::new(
+                                    (rotate(p.position) + shift).into(),
+                                    rotate(p.normal).into(),
+                                    [x, y, z, w],
+                                    p.uv,
+                                )?);
+                            }
+                            indices.extend(mesh.indices.iter().map(|i| base + i));
+                        }
+                    }
+                    let handle =
+                        m.create(sashiko_renderer::mesh::MeshData::pbr(&vertices, &indices)?)?;
+                    batch.combined = Some(Clump {
+                        center: [0.; 2],
+                        object: RenderObject::new(handle, batch.material),
+                        triangles: indices.len() / 3,
+                    });
+                }
+                let mut vertices = Vec::with_capacity(mesh.vertices.len());
+                for p in &mesh.vertices {
+                    vertices.push(PbrVertex::new(
+                        p.position.into(),
+                        p.normal.into(),
+                        p.tangent,
+                        p.uv,
+                    )?);
+                }
+                let handle = m.create(sashiko_renderer::mesh::MeshData::pbr(
+                    &vertices,
+                    &mesh.indices,
+                )?)?;
+                batch.parts.push(Clump {
+                    center: patch.center,
+                    object: RenderObject::new(handle, batch.material),
+                    triangles: mesh.indices.len() / 3,
+                });
+            }
+        }
+        self.levels = levels.clone();
+        self.color = v.colors;
+        Ok(())
+    }
+}
+
+fn turn(d: &GrassDesign, x: usize, z: usize) -> f32 {
+    if d.stand.track > 0. {
+        0.
+    } else {
+        ((x * 7 + z * 5 + x * z) % 4) as f32 * std::f32::consts::FRAC_PI_2
+    }
+}
+#[derive(Clone, Copy)]
+struct Tile {
+    plane: Plane,
+    cos: f32,
+    sin: f32,
+    h: f32,
+    mirror: f32,
+}
+impl Tile {
+    fn new(plane: Plane, angle: f32, h: f32) -> Self {
+        let (sin, cos) = angle.sin_cos();
+        Self {
+            plane,
+            sin,
+            cos,
+            h,
+            mirror: 1.,
+        }
+    }
+    fn shifted(&self, x: f32, z: f32, angle: f32) -> Self {
+        let p = self.point([x, z]);
+        let mut sub = Self::new(
+            Plane {
+                x: p.x(),
+                z: p.z(),
+                y: p.y(),
+                ..self.plane
+            },
+            self.sin.atan2(self.cos) + angle,
+            self.h,
+        );
+        sub.mirror = self.mirror;
+        sub
+    }
+    fn point(&self, [x, z]: [f32; 2]) -> Vec3 {
+        let p = self.plane;
+        let z = z * self.mirror;
+        let (x, z) = (
+            p.x + self.cos * x + self.sin * z,
+            p.z - self.sin * x + self.cos * z,
+        );
+        Vec3::new(x, p.height(x, z), z)
+    }
+    fn transform(&self, bend: [f32; 2], scale: f32) -> Result<Transform> {
+        let p = self.plane;
+        let (c, s) = (self.cos * scale, self.sin * scale);
+        Ok(Transform::new([
+            [c, bend[0], s * self.mirror, p.x],
+            [
+                p.dx * c - p.dz * s,
+                self.h,
+                (p.dx * s + p.dz * c) * self.mirror,
+                p.y,
+            ],
+            [-s, bend[1], c * self.mirror, p.z],
+        ])?)
+    }
+}
+
+// One transition uses complementary fragment masks and a single shadow owner.
+// The pixel error of a 1080p reference at the nominal distance is one pixel.
+fn select<const N: usize>(
+    history: &mut [ScreenLod; N],
+    d: &GrassDesign,
+    start: usize,
+    distance: f32,
+    focal: f32,
+) -> LodSelection {
+    let errors = std::array::from_fn(|i| {
+        let l = start + i;
+        let s = d.lod[l];
+        let width = Knob::Fade.value(s, l);
+        let end = Knob::End.value(s, l);
+        (1. + (end * focal / distance.max(0.01) - 1.) * 0.5 / width).max(0.)
+    });
+    LodSelection::select(history, errors, 1., 1., 1.)
+}
+struct Output<'a> {
+    group: &'a Group,
+    ground: RenderObject,
+    counts: &'a mut [usize; 6],
+    objects: &'a mut Vec<RenderObject>,
+    wind: &'a WindField,
+    seconds: f32,
+    stiffness: f32,
+    wide: bool,
+}
+impl Output<'_> {
+    fn part(
+        &mut self,
+        l: usize,
+        patch: &Clump,
+        tile: &Tile,
+        layer: Option<LodLayer>,
+    ) -> Result<()> {
+        let root = tile.point(patch.center);
+        let bend = if l == 5 {
+            [0.; 2]
+        } else {
+            let joint = Joint {
+                root,
+                flexibility: self.stiffness,
+                lag: 0.27,
+            };
+            joint.slope(self.wind.bend(root).to_array(), self.seconds)
+        };
+        let mut obj = patch.object;
+        obj.transform = tile.transform(bend, 1.)?;
+        obj.casts_shadow = l < 4;
+        if let Some(layer) = layer {
+            obj.transform = layer.transform(obj.transform);
+            obj.casts_shadow &= layer.casts_shadow;
+        }
+        self.counts[l] += patch.triangles;
+        self.objects.push(obj);
+        Ok(())
+    }
+    fn bed(&mut self, tile: &Tile, side: f32) -> Result<()> {
+        let mut soil = self.ground;
+        soil.transform = tile.transform([0.; 2], side * 0.25)?;
+        self.objects.push(soil);
+        Ok(())
+    }
+    fn fixed(&mut self, tile: &Tile, d: &GrassDesign, l: usize, soil: bool) -> Result<()> {
+        if soil && l < 2 {
+            self.bed(tile, d.stand.side)?;
+        }
+        for part in &self.group.layers[l].parts {
+            self.part(l, part, tile, None)?
+        }
+        if (2..5).contains(&l) && soil {
+            self.part(5, &self.group.layers[5].parts[0], tile, None)?;
+        }
+        Ok(())
+    }
+    fn broad(&mut self, l: usize, tile: &Tile, layer: Option<LodLayer>) -> Result<()> {
+        let b = &self.group.layers[l];
+        if let Some(p) = b.combined.as_ref().or(b.parts.first()) {
+            self.part(l, p, tile, layer)?;
+        }
+        Ok(())
+    }
+    fn auto(
+        &mut self,
+        t: &Tile,
+        d: &GrassDesign,
+        eye: Vec3,
+        focal: f32,
+        h: &mut History,
+        soil: bool,
+    ) -> Result<()> {
+        let center = t.point([0.; 2]);
+        let range = (center - eye).length();
+        let outer = select(&mut h.outer, d, 2, range, focal);
+        let mut it = outer.layers(255);
+        let first = it.next().unwrap();
+        let next = it.next();
+        // Gradually replace bare trial soil by projected ground cover.
+        // Neither ground layer is cut out when the last cards disappear.
+        let outgoing = first.level + 2;
+        let side = d.stand.side as usize;
+        let width = if self.wide {
+            prairie::stride(d.stand.side) as usize
+        } else {
+            side
+        };
+        let repeat = width / side;
+        let layout = &self.group.levels.design;
+        let sub = |x: usize, z: usize| {
+            let offset = |v: usize| (v as f32 + 0.5 - repeat as f32 * 0.5) * d.stand.side;
+            t.shifted(offset(x), offset(z), turn(layout, x, z))
+        };
+        let top = if self.wide {
+            self.group.layers[5]
+                .combined
+                .as_ref()
+                .unwrap_or(&self.group.layers[5].parts[0])
+        } else {
+            &self.group.layers[5].parts[0]
+        };
+        if outgoing == 5 || (soil && range > 6.) {
+            self.part(5, top, t, None)?;
+        } else if soil {
+            self.bed(t, width as f32)?;
+            if range > 2.0 {
+                let threshold = (255. * ((6. - range) * 0.25)) as u8;
+                let bed = self.objects.last_mut().unwrap();
+                bed.transform = bed.transform.with_lod_coverage(threshold, false);
+                self.part(5, top, t, None)?;
+                let turf = self.objects.last_mut().unwrap();
+                turf.transform = turf.transform.with_lod_coverage(threshold, true);
+            }
+        }
+        if outgoing == 2 && next.is_none() {
+            for z in 0..width {
+                for x in 0..width {
+                    let offset = [x, z].map(|v| (v % side) as f32 + 0.5 - side as f32 * 0.5);
+                    let local = sub(x / side, z / side);
+                    let p = local.point(offset);
+                    let near = select(&mut h.inner[z * width + x], d, 0, (p - eye).length(), focal);
+                    for layer in near.layers(255) {
+                        let l = layer.level;
+                        if let Some(c) = self.group.layers[l]
+                            .parts
+                            .iter()
+                            .find(|c| c.center == offset)
+                        {
+                            self.part(l, c, &local, Some(layer))?;
+                        }
+                    }
+                }
+            }
+        } else {
+            for layer in std::iter::once(first).chain(next) {
+                let l = layer.level + 2;
+                if l >= 5 {
+                    continue;
+                }
+                if l >= 3 && self.wide {
+                    self.broad(l, t, Some(layer))?;
+                } else {
+                    for z in 0..repeat {
+                        for x in 0..repeat {
+                            for c in &self.group.layers[l].parts {
+                                self.part(l, c, &sub(x, z), Some(layer))?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Field {
+    pub fn draw(
+        &mut self,
+        e: &Editor,
+        camera: CameraView,
+        ground: RenderObject,
+        wind: &WindField,
+        seconds: f32,
+        objects: &mut Vec<RenderObject>,
+    ) -> Result<()> {
+        let crate::studio::Preview::Grass(g) = e.shown().as_ref() else {
+            unreachable!()
+        };
+        let d = &g.design;
+        let view = &e.meadow;
+        let side = d.stand.side;
+        let mix = d.stand.ratio;
+        let stiffness =
+            1. - 0.84 * (d.plants[0].stiffness * (1. - mix) + d.plants[1].stiffness * mix);
+        self.counts = [0; 6];
+        let mut out = Output {
+            group: &self.plot,
+            ground,
+            wind,
+            seconds,
+            stiffness,
+            wide: e.in_field(),
+            counts: &mut self.counts,
+            objects,
+        };
+        let eye: Vec3 = camera.camera.eye().into();
+        let focal = (camera.extent[1] as f32 / 1080.).clamp(0.75, 1.4);
+        if !e.in_field() {
+            let t = Tile::new(
+                Plane {
+                    x: 0.,
+                    y: 0.,
+                    z: 0.,
+                    dx: 0.,
+                    dz: 0.,
+                },
+                0.,
+                1.,
+            );
+            if view.automatic {
+                out.auto(&t, d, eye, focal, &mut self.history[0], view.soil)?;
+            } else {
+                out.fixed(&t, d, view.level, view.soil)?;
+            }
+            return Ok(());
+        }
+        let size = prairie::stride(side);
+        let (_, dir) = view.walk.pose(size);
+        let right = dir.cross(Vec3::Y).normalize_or_zero();
+        let up = right.cross(dir);
+        let slope = 28f32.to_radians().tan();
+        let horizontal = slope * camera.extent[0] as f32 / camera.extent[1] as f32;
+        let focus = view.walk.aimed(size);
+        let radius = (EDGE / size).ceil() as i32;
+        let (along_x, along_z) = d.stand.direction.to_radians().sin_cos();
+        let across = along_x.abs() > along_z.abs();
+
+        for j in -radius..radius {
+            for i in -radius..radius {
+                if view.isolate && !view.automatic && [i, j] != focus {
+                    continue;
+                }
+                let p = Plane::new([i, j], size);
+                let rel = Vec3::new(p.x, p.y + 0.35, p.z) - eye;
+                let depth = rel.dot(dir);
+                let safe = rel.length() < 8.;
+                if !safe
+                    && (depth < -5.
+                        || rel.dot(right).abs() > depth * horizontal + 6. + horizontal * 3.
+                        || rel.dot(up).abs() > depth * slope + 6.)
+                {
+                    continue;
+                }
+                let phase = (i as f32 * 13.73 + j as f32 * 37.42).sin() * 912.713;
+                // Alternate reflection in the direction of travel so the path
+                // meets at the same point along each shared edge.
+                let (column, row) = if across { (-j - 1, i) } else { (i, j) };
+                let group = self
+                    .verge
+                    .as_ref()
+                    .filter(|_| column != -1)
+                    .unwrap_or(&self.plot);
+                out.group = group;
+                let path = group.levels.design.stand.track > 0.;
+                let yaw = if path {
+                    if across && row % 2 != 0 {
+                        std::f32::consts::PI
+                    } else {
+                        0.
+                    }
+                } else {
+                    phase.floor().rem_euclid(4.) * std::f32::consts::FRAC_PI_2
+                };
+                let height = 1. + 0.13 * (p.x * 0.37 + p.z * 0.49).sin() + 0.11 * phase.fract();
+                let mut tile = Tile::new(p, yaw, height);
+                if path && row % 2 != 0 {
+                    tile.mirror = -1.;
+                }
+                let slot = ((j + radius) * radius * 2 + i + radius) as usize;
+                if !view.automatic && [i, j] == focus {
+                    let repeat = (size / side) as usize;
+                    for z in 0..repeat {
+                        for x in 0..repeat {
+                            let delta = |v: usize| (v as f32 + 0.5) * side - size * 0.5;
+                            out.fixed(
+                                &tile.shifted(delta(x), delta(z), turn(&group.levels.design, x, z)),
+                                d,
+                                view.level,
+                                true,
+                            )?;
+                        }
+                    }
+                } else {
+                    out.auto(&tile, d, eye, focal, &mut self.history[slot], true)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn root_does_not_move_when_wind_bends_a_rotated_cell() {
+        let base = Plane::new([-9, 12], 4.);
+        for i in 0..4 {
+            let mut macro_tile = Tile::new(base, std::f32::consts::FRAC_PI_2 * i as f32, 1.13);
+            if i % 2 == 1 {
+                macro_tile.mirror = -1.;
+            }
+            let tile = macro_tile.shifted(1.5, -0.5, 1.57);
+            let pos = [0.31, 0., -0.22];
+            let root = tile.point([pos[0], pos[2]]);
+            for wind in [[0., 0.], [0.3, -0.2]] {
+                let transform = tile.transform(wind, 1.).unwrap();
+                let p: Vec3 = transform.transform_point(pos).into();
+                assert!((root - p).length() < 1e-5);
+                assert!((root.y() - base.height(p.x(), p.z())).abs() < 1e-5);
+            }
+        }
+    }
+    #[test]
+    fn trail_joins_adjacent_tilted_plots() {
+        let a = Tile::new(Plane::new([-1, 0], 4.), 0., 1.);
+        let mut b = Tile::new(Plane::new([-1, 1], 4.), 0., 1.);
+        b.mirror = -1.;
+        for x in [-1., 0., 0.42, 1.] {
+            assert!((a.point([x, 2.]) - b.point([x, 2.])).length() < 1e-5);
+        }
+    }
+    #[test]
+    fn projected_thresholds_share_one_shadow_and_survive_round_trip() {
+        let doc = GrassDesign::preset("plumes").unwrap();
+        let mut history = [ScreenLod::default(); 5];
+        for i in (0..5).chain((0..5).rev()) {
+            let end = Knob::End.value(doc.lod[i], i);
+            for f in [0.75, 1., 1.4] {
+                let layers: Vec<_> = select(&mut history, &doc, 0, end * f, f)
+                    .layers(255)
+                    .collect();
+                assert_eq!(layers.len(), 2);
+                assert_eq!([layers[0].level, layers[1].level], [i, i + 1]);
+                assert_eq!(layers.iter().filter(|l| l.casts_shadow).count(), 1);
+            }
+        }
+    }
+}

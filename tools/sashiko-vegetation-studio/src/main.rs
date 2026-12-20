@@ -266,6 +266,19 @@ fn run() -> Result<()> {
                     model.mesh.triangles,
                     now.elapsed()
                 );
+                let vertices: usize = model
+                    .mesh
+                    .sections
+                    .iter()
+                    .map(|p| p.mesh.vertices.len())
+                    .sum();
+                println!("{vertices} reference vertices");
+                if let Some(levels) = &model.levels {
+                    println!(
+                        "LOD triangles {:?}",
+                        levels.layers.each_ref().map(|l| l.triangles())
+                    );
+                }
                 let folder = destination(g.name(), seed);
                 if name == "compare" {
                     model.compare(&folder)?

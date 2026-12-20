@@ -8,14 +8,18 @@ impl Panel {
     pub(super) fn grass_tools(&mut self, e: &Editor) -> Result<()> {
         let x = self.size[0] - 415.;
         self.fill(rect(x, 79., 397., 42.), DARK, 9.);
-        for (i, text) in ["接写", "40 cm", "立ち", "俯瞰", "全景 F"]
+        for (i, text) in ["接写", "40 cm", "立ち", "俯瞰", "30 cm", "全景 F"]
             .into_iter()
             .enumerate()
         {
             self.button(
-                rect(x + 5. + i as f32 * 78., 84., 75., 32.),
-                text,
-                if i == 4 {
+                rect(x + 5. + i as f32 * 65., 84., 62., 32.),
+                if i == 5 && e.in_field() {
+                    "初期 F"
+                } else {
+                    text
+                },
+                if i == 5 {
                     Action::Reset
                 } else {
                     Action::Grass(Command::Camera(i))
@@ -34,7 +38,15 @@ impl Panel {
                 Action::Wind,
                 e.wind,
             ),
-            ("土の試験区", Action::Grass(Command::Ground), e.meadow.soil),
+            if e.in_field() {
+                (
+                    "LOD 設定",
+                    Action::Grass(Command::Tab(6)),
+                    e.meadow.tab == 6,
+                )
+            } else {
+                ("土の試験区", Action::Grass(Command::Ground), e.meadow.soil)
+            },
             ("曇天", Action::Grass(Command::Cloud), e.meadow.cloud),
         ]
         .into_iter()
@@ -45,6 +57,30 @@ impl Panel {
                 text,
                 action,
                 on,
+            )?;
+        }
+        if matches!(e.shown().as_ref(),crate::studio::Preview::Grass(g) if g.levels.is_some()) {
+            self.button(
+                rect(WIDTH + 18., 178., 126., 34.),
+                if e.in_field() {
+                    "試験区に戻る G"
+                } else {
+                    "草原を歩く G"
+                },
+                Action::Grass(Command::Prairie),
+                e.in_field(),
+            )?;
+            self.button(
+                rect(WIDTH + 151., 178., 126., 34.),
+                "自動 LOD",
+                Action::Grass(Command::Automatic),
+                e.meadow.automatic,
+            )?;
+            self.button(
+                rect(WIDTH + 284., 178., 130., 34.),
+                "色分け V",
+                Action::Grass(Command::Paint),
+                e.meadow.colors,
             )?;
         }
         Ok(())
@@ -79,12 +115,12 @@ impl Panel {
         self.label(rect(20., 177., 60., 28.), "シード", 14., MUTED, false)?;
         self.number(e, rect(80., 177., 168., 28.), None)?;
         self.button(rect(255., 177., 51., 28.), "+ 1", Action::Next, false)?;
-        for (i, name) in ["形態", "生育", "材質", "群落", "環境", "比較"]
+        for (i, name) in ["形態", "生育", "材質", "群落", "環境", "比較", "LOD"]
             .into_iter()
             .enumerate()
         {
             self.button(
-                rect(20. + 48. * i as f32, 215., 45., 32.),
+                rect(20. + 41. * i as f32, 215., 39., 32.),
                 name,
                 Action::Grass(Tab(i)),
                 v.tab == i,
@@ -174,6 +210,118 @@ impl Panel {
                     self.hit
                         .push((rect(24., y + 24., 277., 20.), Action::Grass(Climate(i))));
                 }
+                return Ok(());
+            }
+            6 if g.single().is_some() => {
+                self.label(
+                    rect(20., top, 286., 32.),
+                    "LOD は群落を作成して調整します",
+                    14.,
+                    LIGHT,
+                    false,
+                )?;
+                self.button(
+                    rect(20., top + 44., 286., 36.),
+                    "この単株から群落を作る",
+                    Action::Grass(Promote),
+                    true,
+                )?;
+                return Ok(());
+            }
+            6 => {
+                use sashiko_vegetation_cook::grass::lod::Knob;
+                let l = v.level;
+                for i in 0..6 {
+                    self.button(
+                        rect(20. + 48. * i as f32, top, 44., 32.),
+                        &i.to_string(),
+                        Action::Grass(Stage(i)),
+                        i == l,
+                    )?;
+                }
+                top += 40.;
+                if e.in_field() && !v.automatic {
+                    self.button(
+                        rect(20., top, 284., 27.),
+                        if v.isolate {
+                            "I   周囲も表示    /    0 で自動へ"
+                        } else {
+                            "I   中央の区画だけ表示    /    0 で自動へ"
+                        },
+                        Action::Grass(Isolate),
+                        v.isolate,
+                    )?;
+                } else {
+                    self.label(
+                        rect(20., top, 286., 24.),
+                        if v.automatic {
+                            "自動表示中  /  数字で固定して調整"
+                        } else {
+                            "試験区に固定  /  0 で自動へ"
+                        },
+                        13.,
+                        MUTED,
+                        false,
+                    )?;
+                }
+                top += 32.;
+                let row = ((h - top - 156.) / 5.).min(60.);
+                for (i, &k) in Knob::list(l).iter().enumerate() {
+                    let y = top + i as f32 * row;
+                    self.slider(e, Field::GrassLod(k, l), y)?;
+                    let mut settings = g.lod[l];
+                    let manual = k.slot(&mut settings).is_some();
+                    self.button(
+                        rect(163., y, 61., 23.),
+                        if manual { "戻す" } else { "自動" },
+                        Action::Grass(ResetLod(Some(k))),
+                        manual,
+                    )?;
+                }
+                top += row * Knob::list(l).len() as f32 + 4.;
+                self.button(
+                    rect(20., top, 286., 30.),
+                    "この段の設定をすべて自動に戻す",
+                    Action::Grass(ResetLod(None)),
+                    false,
+                )?;
+                if let crate::studio::Preview::Grass(source) = e.shown().as_ref()
+                    && let Some(levels) = &source.levels
+                {
+                    let tri = levels.layers[l].triangles();
+                    let base = levels.layers[0].triangles().max(1);
+                    self.label(
+                        rect(20., top + 39., 286., 26.),
+                        &format!(
+                            "LOD {l}    {tri} 三角形   /   {:.4} %",
+                            100. * tri as f32 / base as f32
+                        ),
+                        14.,
+                        GREEN,
+                        false,
+                    )?;
+                    if l >= 3 {
+                        self.label(
+                            rect(20., top + 66., 286., 24.),
+                            &format!(
+                                "{} 枚   被覆 {:.1}%    白穂 {:.2}%",
+                                if l == 5 { 0 } else { tri / 2 },
+                                levels.projected.coverage[l - 3] * 100.,
+                                levels.projected.white[l - 3] * 100.
+                            ),
+                            13.,
+                            LIGHT,
+                            false,
+                        )?;
+                    }
+                }
+                self.label(
+                    rect(20., h - 42., 286., 30.),
+                    "P で A に記録    Space で比較",
+                    13.,
+                    MUTED,
+                    false,
+                )?;
                 return Ok(());
             }
             _ => {

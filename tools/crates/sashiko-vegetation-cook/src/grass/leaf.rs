@@ -10,8 +10,8 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     let fibre = ((g - 116.) / 124.).clamp(-0.6, 0.55);
     let stripe = (x * 42. + fibre * 0.42).sin() * p.veins;
     let rib = (1. - x.abs() * 10.).max(0.) * p.veins * if tile >= 8 { 1. } else { 0.3 };
-    let shade = (0.54 + 0.46 * (v * 2.6).min(1.))
-        * (1. + 0.28 * fibre + stripe * 0.024 + x.abs().powi(12) * 0.07);
+    let shade = (0.49 + 0.51 * (v * 1.85).min(1.))
+        * (1. + 0.36 * fibre + stripe * 0.038 + x.abs().powi(12) * 0.07);
     let green = if tile >= 8 {
         [125., 96., 72., 82., 119., 154., 182., 228.]
     } else {
@@ -21,7 +21,7 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     let tone = if dry {
         [raw + 22., raw, raw * 0.66]
     } else {
-        [raw * 0.735, raw, raw * 0.391 + 0.06 * b]
+        [raw * (0.72 + 0.12 * stain), raw, raw * 0.433 + 0.085 * b]
     };
     let wear =
         (v * 16. - 15.95 + p.injury * (slot as f32 + 0.4) * 0.87 + stain * 0.52).clamp(0., 1.);
@@ -31,15 +31,20 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
         color[c] = ((faded * (1. - 0.25 * stain) + rib * 51.) * shade * p.pigment) as u8;
     }
     if silk {
-        let strands = ((x * 15. + v * 1.4 + fibre * 0.63).cos() + 1.) * 0.5;
+        let strands = ((x * 12. + v * 3.4 + fibre * 0.43).cos() + 1.) * 0.5;
+        let cream = (192. + v * 52. + fibre * 16.) as u8;
         color = [
-            235,
-            228,
-            202,
-            ((1. - x * x) * (1. - v * v) * (0.12 + strands) * 362.) as u8,
+            cream,
+            cream.saturating_sub(5),
+            cream.saturating_sub(19),
+            ((1. - x * x) * (1. - v * v) * (0.24 + strands) * 445.) as u8,
         ];
     }
-    let ao = (0.53 + 0.47 * (v * 2.8).min(1.)) * 255.;
+    let ao = if silk {
+        240.
+    } else {
+        (0.42 + 0.58 * (v * 2.1).min(1.)) * 255.
+    };
     let t = p.transmission
         * (1. - 0.52 * rib)
         * (1. - 0.5 * wear)
