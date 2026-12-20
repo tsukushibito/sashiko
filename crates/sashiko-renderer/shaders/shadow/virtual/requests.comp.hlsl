@@ -8,35 +8,42 @@ RWStructuredBuffer<uint> requested : register(u2);
 // before contending with other tiles for those same device words.
 groupshared uint tile_mask[4096];
 
-void request_page(uint level, int2 page) {
-    if (any(page < 0) || any(page >= 128)) return;
-    uint address = level * 16384 + uint(page.y) * 128 + uint(page.x);
-    InterlockedOr(tile_mask[address >> 5], 1u << (address & 31));
-}
-
 void mark_receiver(float3 position) {
     float distance = length(position - eye_distance.xyz);
     if (!(distance <= eye_distance.w)) return;
     float2 light_uv = float2(dot(light_x.xyz, position), dot(light_y.xyz, position));
-    // Choose the finest valid level for this receiver. The reduced footprint
-    // at distance preserves the finite pool. Ancestors can service a miss.
-    for (uint level = virtual_receiver_level(distance * light_x.w); level < 8; ++level) {
+    // Test each clip level directly, including every fallback ancestor.
+    // A fixed loop keeps page origins and scales constant per iteration.
+    float scaled_distance = distance * light_x.w;
+    [unroll] for (uint level = 0; level < 8; ++level) {
+        if (level < 7u && scaled_distance >= VSM_LEVEL_END(level)) continue;
         float2 texel = virtual_page_texel(light_uv, level, page_origin[level].xy);
         if (!all(texel >= 0.0) || !all(texel < 16384.0)) continue;
         // The normal bias may move the centre onto a different page.
         // All PCF taps live in the centre page and its rasterized gutter.
         float radius = shadow_bias.z;
-        int2 lo = int2(floor(max(texel - radius, 0.0) / 128.0));
-        int2 hi = min(int2(floor(min(texel + radius, 16384.0) / 128.0)), 127);
-        if (any(hi - lo > 1)) {
-            for (int y = lo.y; y <= hi.y; ++y)
-                for (int x = lo.x; x <= hi.x; ++x) request_page(level, int2(x, y));
+        uint2 lo = uint2(max(texel - radius, 0.0)) >> 7;
+        uint2 hi = min(uint2(min(texel + radius, 16384.0)) >> 7, 127u);
+        // Most footprints fit inside one page.
+        if (all(lo == hi)) {
+            uint word = level * 512u + lo.y * 4u + (lo.x >> 5);
+            InterlockedOr(tile_mask[word], 1u << (lo.x & 31u));
             continue;
         }
-        request_page(level, lo);
-        if (hi.x != lo.x) request_page(level, int2(hi.x, lo.y));
-        if (hi.y != lo.y) request_page(level, int2(lo.x, hi.y));
-        if (all(hi != lo)) request_page(level, hi);
+        // Four words per row and 512 per level. Clamp before converting
+        // to page coordinates so even large offsets stay in the mask.
+        // Mark the inclusive span, clipping both ends in a shared word.
+        uint first = lo.x >> 5;
+        uint last = hi.x >> 5;
+        uint left = 0xffffffffu << (lo.x & 31u);
+        uint right = 0xffffffffu >> (31u - (hi.x & 31u));
+        for (uint y = lo.y; y <= hi.y; ++y) {
+            for (uint x = first; x <= last; ++x) {
+                uint mask = x == first ? left : 0xffffffffu;
+                if (x == last) mask &= right;
+                InterlockedOr(tile_mask[level * 512u + y * 4u + x], mask);
+            }
+        }
     }
 }
 

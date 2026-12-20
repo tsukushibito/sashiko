@@ -11,8 +11,10 @@ float2 virtual_page_texel(float2 light_uv, uint level, int2 origin) {
     return light_uv * (3200.0 / float(1u << level)) - float2(origin) * 128.0;
 }
 
+// The receiver advances to the next coarser level at equality.
+#define VSM_LEVEL_END(level) (1.28 * float(1u << (level)))
 uint virtual_receiver_level(float distance) {
     uint level = 0;
-    while (level < 7 && distance >= 1.28 * float(1u << level)) ++level;
+    while (level < 7 && distance >= VSM_LEVEL_END(level)) ++level;
     return level;
 }

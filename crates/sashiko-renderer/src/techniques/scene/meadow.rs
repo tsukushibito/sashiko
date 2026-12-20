@@ -159,12 +159,19 @@ mod tests {
 
     #[test]
     #[ignore = "requires cargo xtask shaders cook"]
-    fn cooked_shader_meadow_attachments_match_both_native_lighting_inputs() {
+    fn cooked_shader_meadow_checks_native_modules_and_enabled_lighting_inputs() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("standard-shaders");
-        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+        let depth = |compare| DepthState::Required {
+            compare,
+            write: false,
+            require_load: true,
+        };
+        for (format, enabled) in [
+            (ShaderFormat::SpirV, cfg!(feature = "vulkan")),
+            (ShaderFormat::Dxil, cfg!(all(windows, feature = "d3d12"))),
+        ] {
             let assets = PbrShaderAssets::from_directory(format, &root);
             let write = meadow::surface(&assets).unwrap();
-            let read = meadow::lighting(&assets).unwrap();
             let images = planes([127, 63]);
             assert_eq!(write.vertex_stride(), crate::pbr::PbrVertex::STRIDE);
             assert_eq!(
@@ -173,6 +180,16 @@ mod tests {
             );
             assert_eq!(write.parameter_size(), 0);
             assert_eq!(write.color_outputs(), images.map(|image| image.format));
+            assert_eq!(write.depth(), depth(CompareOp::LessEqual));
+            // Core only embeds the fullscreen vertex for enabled backends.
+            // Still check the cooked lighting fragment for both formats.
+            if !enabled {
+                let name = "meadow_light.frag";
+                let (_, bytes) = assets.lighting_stage(name).unwrap();
+                crate::shader_assets::verify(format, name, &bytes).unwrap();
+                continue;
+            }
+            let read = meadow::lighting(&assets).unwrap();
             for (index, image) in images.into_iter().enumerate() {
                 let slot = read.bindings()[index + 2];
                 assert_eq!((slot.group, slot.binding), (1, index as u32));
@@ -184,16 +201,7 @@ mod tests {
                 assert_eq!(slot.kind, expected);
             }
             assert_eq!(read.color_outputs(), &[ImageFormat::Rgba16Float; 4]);
-            for (program, compare) in [(write, CompareOp::LessEqual), (read, CompareOp::Always)] {
-                assert_eq!(
-                    program.depth(),
-                    DepthState::Required {
-                        compare,
-                        write: false,
-                        require_load: true
-                    }
-                );
-            }
+            assert_eq!(read.depth(), depth(CompareOp::Always));
         }
     }
 }

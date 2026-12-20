@@ -107,8 +107,17 @@ fn check_requests(mut config: RuntimeConfig) {
         .unwrap();
     let depth = ImageDesc::depth32(1, 1);
     prep.reserve_transient_image("depth", depth).unwrap();
-    let irregular = [[517, 273], [37, 19]];
-    for [w, h] in irregular {
+    // Include exact page boundaries, multiple words in one row and
+    // footprints extending past both edges of the virtual image.
+    let planes = [
+        ([517, 273], 1.0),
+        ([37, 19], 1.0),
+        ([1, 1], 0.0),
+        ([3, 1], 128.0),
+        ([1, 3], 4097.0),
+        ([2, 2], 8192.0),
+    ];
+    for ([w, h], _) in planes {
         prep.reserve_transient_image("odd depth", ImageDesc::depth32(w, h))
             .unwrap();
     }
@@ -123,6 +132,11 @@ fn check_requests(mut config: RuntimeConfig) {
     for (z, distance, bias, first_level) in [
         (0.5, 60., 0, 0),
         (0.5, 60., 2, 1),
+        // With the eye at -0.01, (0.63 + 0.01) * 2 is the first
+        // transition. Equality advances to the next coarser page.
+        (0.62, 60., 1, 0),
+        (0.63, 60., 1, 1),
+        (0.63, 60., 7, 7),
         (1., 60., 0, LEVELS),
         (0.5, 0.1, 0, LEVELS),
     ] {
@@ -192,9 +206,9 @@ fn check_requests(mut config: RuntimeConfig) {
         );
     }
     // A dense plane straddles many workgroups, while the small sparse one
-    // also leaves empty groups and partial 8x8 blocks. Compare every request
+    // also leaves empty groups and partial blocks. Compare every request
     // bit before the physical allocation can hide a missing or surplus page.
-    for [width, height] in irregular {
+    for ([width, height], halo) in planes {
         let mut graph = pool.begin().unwrap();
         let image = graph
             .image("odd depth", ImageDesc::depth32(width, height))
@@ -223,7 +237,9 @@ fn check_requests(mut config: RuntimeConfig) {
                 sun,
                 bounds,
                 ShadowSettings {
+                    resolution: 32768,
                     virtual_lod_bias: -1,
+                    normal_offset_texels: halo,
                     ..settings(60.)
                 },
             )
@@ -243,13 +259,15 @@ fn check_requests(mut config: RuntimeConfig) {
         let mut expected = vec![0u8; REQUEST_BYTES];
         for level in 0..LEVELS {
             // Identity view, sun along +Z. Bias -1 selects level zero for
-            // the entire plane. All ancestors receive the one-texel halo.
+            // the entire plane. All ancestors receive the same texel halo.
             let covered = |size: u32| {
                 let mut axis = std::collections::BTreeSet::new();
                 for pixel in 0..size {
                     let x = (2 * pixel + 1) as f64 / size as f64 - 1.;
                     let t = 8192. + x * (3200. / (1 << level) as f64);
-                    axis.extend(((t - 1.) as usize >> 7)..=((t + 1.) as usize >> 7));
+                    let first = ((t - f64::from(halo)).max(0.) / 128.).floor() as usize;
+                    let last = ((t + f64::from(halo)) / 128.).floor() as usize;
+                    axis.extend(first..=last.min(PAGES_PER_AXIS - 1));
                 }
                 axis
             };
@@ -263,7 +281,7 @@ fn check_requests(mut config: RuntimeConfig) {
         }
         if let Some(i) = bits.iter().zip(&expected).position(|(a, b)| a != b) {
             panic!(
-                "{width}x{height} mask byte {i}: {:08b} != {:08b}",
+                "{width}x{height} halo {halo} mask byte {i}: {:08b} != {:08b}",
                 bits[i], expected[i]
             );
         }
