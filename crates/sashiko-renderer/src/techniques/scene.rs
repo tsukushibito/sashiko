@@ -1,6 +1,7 @@
 //! Shared preparation and Graph declarations for the standard PBR recipes.
 
 mod inputs;
+mod meadow;
 mod prepare;
 pub(super) use prepare::material_sets;
 mod shadows;
@@ -143,6 +144,7 @@ pub(super) struct PreparedScene {
     transparent: Batch,
     shadow: Batch,
     prepass: Option<DepthPrograms>,
+    grass: Option<meadow::Deferred>,
     visibility: Option<super::visibility::Prepared>,
 }
 
@@ -271,7 +273,7 @@ impl PreparedScene {
             recovered: &[],
         };
         let unlit = frame.forward_draws.filter(|draws| draws.has_unlit);
-        let (primed_depth, visible, prepass) = if let Some(test) = &mut occlusion {
+        let (mut primed_depth, visible, mut prepass) = if let Some(test) = &mut occlusion {
             let programs = self.prepass.as_ref().expect("Forward+ camera depth");
             let [w, h] = self.config.extent;
             let depth = graph.image("depth", ImageDesc::depth32(w, h))?;
@@ -347,6 +349,29 @@ impl PreparedScene {
             (None, direct, prepass)
         };
         let lighting = lighting_bindings(frame.view.environment(), shadow_views);
+        // Leave the grass in the forward batch for visibility or recovered
+        // draws, local lights, per-material fill and diagnostic colours.
+        let grass = if let (Some(deferred), Some(layer)) = (&mut self.grass, frame.meadow)
+            && layer.shared_fill
+            && self.visibility.is_none()
+            && frame.lights.as_slice().is_empty()
+            && let Some(batch) = prepass.take()
+        {
+            let [w, h] = self.config.extent;
+            let depth = graph.image("depth", ImageDesc::depth32(w, h))?;
+            let view = graph.image_view(depth, 0, 0)?;
+            crate::passes::pbr::add_depth_pass(
+                graph,
+                "scene_depth",
+                view,
+                LoadOp::Clear(1.),
+                |pass| batch.draw(pass),
+            )?;
+            primed_depth = Some(depth);
+            Some(deferred.record(graph, depth, camera, &lighting, frame.materials, layer)?)
+        } else {
+            None
+        };
         let mut extended = [lighting[0]; sashiko_renderer_core::program::MAX_RASTER_BINDINGS - 7];
         extended[..lighting.len()].copy_from_slice(&lighting);
         let mut count = lighting.len();
@@ -501,7 +526,7 @@ impl PreparedScene {
             opaque_bindings,
             frame.materials,
             opaque_model,
-            frame.meadow,
+            frame.meadow.filter(|_| grass.is_none()),
         )?;
         self.transparent.record(
             graph,
@@ -546,6 +571,7 @@ impl PreparedScene {
                 has_transparency: !frame.transparent.is_empty()
                     || frame.forward_draws.is_some_and(|draws| draws.has_blend()),
                 forward_draws: frame.forward_draws,
+                grass,
                 opaque: &self.opaque,
                 transparent: &self.transparent,
                 programs,
@@ -727,6 +753,7 @@ pub(super) struct RasterScene<'a> {
     characters: Option<CharacterBatch<'a>>,
     pub(super) has_transparency: bool,
     forward_draws: Option<&'a super::ForwardDraws>,
+    grass: Option<meadow::Lighting<'a>>,
     opaque: &'a Batch,
     transparent: &'a Batch,
     programs: &'a ScenePrograms,
@@ -735,6 +762,7 @@ pub(super) struct RasterScene<'a> {
 impl RasterScene<'_> {
     pub(super) fn has_overlays(&self, surfaces: usize) -> bool {
         !self.opaque.is_empty()
+            || self.grass.is_some()
             || (surfaces == 0 && (self.characters.is_some() || self.has_forward_opaque()))
     }
     pub(super) fn has_forward_opaque(&self) -> bool {
@@ -757,14 +785,17 @@ impl RasterScene<'_> {
         self.draw_forward_opaque(pass)
     }
     pub(super) fn draw_pbr_opaque(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {
-        if self.opaque.is_empty() {
-            return Ok(());
+        if !self.opaque.is_empty() {
+            self.opaque.draw(
+                pass,
+                &self.programs.world.opaque,
+                self.programs.model.as_ref().map(|model| &model.opaque),
+            )?;
         }
-        self.opaque.draw(
-            pass,
-            &self.programs.world.opaque,
-            self.programs.model.as_ref().map(|model| &model.opaque),
-        )
+        if let Some(grass) = &self.grass {
+            grass.draw(pass)?;
+        }
+        Ok(())
     }
 
     pub(super) fn draw_transparent(&self, pass: &mut RasterPass<'_, '_>) -> Result<(), GraphError> {

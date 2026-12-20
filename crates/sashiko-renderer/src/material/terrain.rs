@@ -81,6 +81,7 @@ impl Materials {
                 orm: Some(page.into()),
                 emissive: Some(root.into()),
             },
+            None,
         )?;
         Ok(self.insert(Arc::new(MaterialInstance::Pbr(material))))
     }

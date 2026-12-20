@@ -17,6 +17,58 @@ pub struct Image {
 fn row(p: Vec3, w: f32) -> [f32; 4] {
     [p.x(), p.y(), p.z(), w]
 }
+
+// Return (stored texels, stride). A zero stride retains the original triangles.
+// Compare bits before sharing any position, even along signed-zero seams.
+fn compact_cell(rows: &mut [[f32; 4]]) -> (usize, usize) {
+    if let [a, c, b, b2, c2, d] = rows {
+        // The common unsplit cell stores its XZ rectangle and four heights.
+        // A skew quad or a discontinuous diagonal must remain explicit.
+        if b.map(f32::to_bits) == b2.map(f32::to_bits)
+            && c.map(f32::to_bits) == c2.map(f32::to_bits)
+            && [a[0], b[0], a[2], c[2]].map(f32::to_bits)
+                == [c[0], d[0], b[2], d[2]].map(f32::to_bits)
+        {
+            let bounds = [a[0], a[2], d[0], d[2]];
+            let heights = [a[1], b[1], c[1], d[1]];
+            rows[0] = bounds;
+            rows[1] = heights;
+            return (2, 1);
+        }
+    }
+    let n = match rows.len() {
+        24 => 2,
+        96 => 4,
+        384 => 8,
+        _ => return (rows.len(), 0),
+    };
+    let stride = n + 1;
+    let points = stride * stride;
+    let mut grid = [[0.; 4]; 81];
+    for (i, quad) in rows.as_chunks::<6>().0.iter().enumerate() {
+        let a = i + i / n;
+        grid[a] = quad[0];
+        grid[a + stride] = quad[1];
+        grid[a + 1] = quad[2];
+        grid[a + stride + 1] = quad[5];
+    }
+    // Transition fans can have the same face count as a regular cell.
+    // Check the entire sequence before overwriting the source.
+    for (i, quad) in rows.as_chunks::<6>().0.iter().enumerate() {
+        let a = i + i / n;
+        let [b, c, d] = [a + 1, a + stride, a + stride + 1];
+        if [a, c, b, b, c, d]
+            .into_iter()
+            .zip(quad)
+            .any(|(j, p)| grid[j].map(f32::to_bits) != p.map(f32::to_bits))
+        {
+            return (rows.len(), 0);
+        }
+    }
+    rows[..points].copy_from_slice(&grid[..points]);
+    (points, stride)
+}
+
 impl Table {
     pub fn stands() -> Self {
         Self(vec![[0.; 4]; 12])
@@ -30,7 +82,39 @@ impl Table {
     pub fn triangles(&mut self, cell: usize, faces: impl Iterator<Item = [Vec3; 3]>) {
         let first = self.0.len();
         self.0.extend(faces.flatten().map(|v| row(v, 0.)));
-        self.0[2 + cell] = [first as f32, ((self.0.len() - first) / 3) as f32, 0., 0.];
+        let count = (self.0.len() - first) / 3;
+        let (stored, stride) = compact_cell(&mut self.0[first..]);
+        // A regular quad can live in its cell header alone. The last
+        // height doubles as the tag: zero (including a subnormal flushed
+        // to zero on the GPU) must use the ordinary range representation.
+        if stride == 1
+            && self.0[first + 1][3].is_normal()
+            && self.grid_bounds_match(cell, self.0[first])
+        {
+            self.0[2 + cell] = self.0[first + 1];
+            self.0.truncate(first);
+        } else {
+            self.0[2 + cell] = [first as f32, count as f32, stride as f32, 0.];
+            self.0.truncate(first + stored);
+        }
+    }
+    fn grid_bounds_match(&self, cell: usize, bounds: [f32; 4]) -> bool {
+        let [x, z, step, width] = self.0[0];
+        // Scaling an integer by a normal power of two is exact. A fused
+        // multiply-add on the device must give the same grid corners.
+        if width < 1.
+            || !step.is_normal()
+            || step.to_bits() & 0x007f_ffff != 0
+            || x.is_subnormal()
+            || z.is_subnormal()
+        {
+            return false;
+        }
+        let i = cell % width as usize;
+        let j = cell / width as usize;
+        let axis = |origin: f32, n: usize| origin + n as f32 * step;
+        let expected = [axis(x, i), axis(z, j), axis(x, i + 1), axis(z, j + 1)];
+        expected.map(f32::to_bits) == bounds.map(f32::to_bits)
     }
     pub fn begin_field(&mut self) {
         self.0[1][1] = self.0.len() as f32;
@@ -189,6 +273,107 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn faces(n: usize) -> Vec<[Vec3; 3]> {
+        let p = |i: usize, j: usize| {
+            Vec3::new(
+                i as f32 * 0.3,
+                (i * 11 + j * j) as f32 * 0.1,
+                -0.7 * j as f32,
+            )
+        };
+        let mut faces = Vec::new();
+        for z in 0..n {
+            for x in 0..n {
+                let [a, b, c, d] = [p(x, z), p(x + 1, z), p(x, z + 1), p(x + 1, z + 1)];
+                faces.extend([[a, c, b], [b, c, d]]);
+            }
+        }
+        faces
+    }
+
+    #[test]
+    fn shared_ground_preserves_every_corner_and_the_next_cell_offset() {
+        let mut table = Table::ground([0.; 2], 2., [2, 2]);
+        let mut start = 6;
+        for (cell, n) in [1, 2, 4, 8].into_iter().enumerate() {
+            let input = faces(n);
+            table.triangles(cell, input.iter().copied());
+            let stride = if n == 1 { 1 } else { n + 1 };
+            assert_eq!(
+                table.0[cell + 2],
+                [start as f32, input.len() as f32, stride as f32, 0.]
+            );
+            let rows = &table.0[start..];
+            let point = |k: usize| {
+                if stride == 1 {
+                    [rows[0][(k % 2) * 2], rows[1][k], rows[0][1 + (k / 2) * 2]]
+                } else {
+                    [rows[k][0], rows[k][1], rows[k][2]]
+                }
+            };
+            for (i, face) in input.into_iter().enumerate() {
+                let a = i / 2 + (i / 2) / n;
+                let [b, c, d] = [a + 1, a + n + 1, a + n + 2];
+                let corners = if i % 2 == 0 { [a, c, b] } else { [b, c, d] };
+                for (v, k) in face.into_iter().zip(corners) {
+                    assert_eq!(v.to_array().map(f32::to_bits), point(k).map(f32::to_bits));
+                }
+            }
+            start += if n == 1 { 2 } else { (n + 1) * (n + 1) };
+        }
+        table.begin_field();
+        assert_eq!(table.0[1][1], start as f32);
+    }
+
+    #[test]
+    fn regular_quads_inline_only_exact_grid_coordinates_and_unambiguous_heights() {
+        let mut table = Table::ground([-1., -0.5], 0.5, [2, 2]);
+        let quad = |x: f32, z: f32, last: f32| {
+            let a = Vec3::new(x, 0., z);
+            let b = Vec3::new(x + 0.5, 0.3, z);
+            let c = Vec3::new(x, -0.2, z + 0.5);
+            let d = Vec3::new(x + 0.5, last, z + 0.5);
+            [[a, c, b], [b, c, d]].into_iter()
+        };
+        table.triangles(0, quad(-1., -0.5, -1.5));
+        table.triangles(1, quad(-0.5, -0.5, -0.));
+        table.triangles(2, quad((-1.0_f32).next_up(), 0., 1.));
+        table.triangles(3, quad(-0.5, 0., 1.5));
+        table.begin_field();
+        assert_eq!(table.0[2], [0., 0.3, -0.2, -1.5]);
+        assert_eq!(table.0[3], [6., 2., 1., 0.]);
+        assert_eq!(table.0[4], [8., 2., 1., 0.]);
+        assert_eq!(table.0[5], [0., 0.3, -0.2, 1.5]);
+        assert_eq!(table.0[1][1], 10.);
+        assert_eq!(table.0[7][3].to_bits(), (-0.0_f32).to_bits());
+        assert_eq!(table.0[8][0], (-1.0_f32).next_up());
+
+        let mut tiny = Table::ground([0.; 2], 0.5, [1; 2]);
+        tiny.triangles(0, quad(0., 0., f32::from_bits(1)));
+        assert_eq!(tiny.0[2], [3., 2., 1., 0.]);
+        assert_eq!(tiny.0[4][3].to_bits(), 1);
+        let decimal = Table::ground([0.; 2], 0.3, [1; 2]);
+        assert!(!decimal.grid_bounds_match(0, [0., 0., 0.3, 0.3]));
+    }
+
+    #[test]
+    fn discontinuous_or_reordered_faces_keep_the_explicit_sequence() {
+        for n in [1, 2, 4, 8] {
+            let mut input = faces(n);
+            input[1].swap(0, 1);
+            let mut table = Table::ground([0.; 2], 1., [1; 2]);
+            table.triangles(0, input.iter().copied());
+            assert_eq!(table.0[2], [3., input.len() as f32, 0., 0.]);
+            let expected: Vec<_> = input.into_iter().flatten().map(|v| row(v, 0.)).collect();
+            assert_eq!(&table.0[3..], expected);
+        }
+        let mut quad = faces(1);
+        quad[1][0] = Vec3::new(0.3, 1.1, 0.);
+        let mut table = Table::ground([0.; 2], 1., [1; 2]);
+        table.triangles(0, quad.into_iter());
+        assert_eq!(table.0[2][2], 0.);
+    }
 
     #[test]
     fn placement_is_exact_at_the_maximum_field_density() {

@@ -170,7 +170,7 @@ impl PbrMaterial {
         ) {
             *destination = value.to_le_bytes();
         }
-        Self::special(bytes, MaterialMode::Character, maps)
+        Self::special(bytes, MaterialMode::Character, maps, None)
     }
 }
 

@@ -209,7 +209,7 @@ impl Geometry {
                 &patch.vertices,
                 &detail_uv,
                 &patch.indices,
-                sashiko_renderer::mesh::ShadowPartition::Spatial,
+                sashiko_renderer::mesh::ShadowPartition::Ground,
             )?;
             pages.push(Page {
                 slot,

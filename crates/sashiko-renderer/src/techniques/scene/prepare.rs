@@ -289,6 +289,7 @@ impl PreparedScene {
             &mut preparation,
         )?;
         let prepass = prepare_depth(&mut preparation, &config, limits, tier)?;
+        let grass = meadow::Deferred::prepare(&mut preparation, &config)?;
         let depth_draws = if prepass.is_some() {
             limits.max_draws
         } else {
@@ -547,6 +548,7 @@ impl PreparedScene {
             output,
             programs,
             visibility: None,
+            grass,
             shadow_workspace,
             local_lights,
             instances,

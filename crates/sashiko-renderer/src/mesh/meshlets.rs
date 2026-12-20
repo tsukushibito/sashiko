@@ -14,6 +14,9 @@ const TRIANGLES: usize = 124;
 pub enum ShadowPartition<'a> {
     /// Order triangle centroids along a Morton curve, then pack greedily.
     Spatial,
+    /// Traverse XZ along a Hilbert curve. Useful for terrain and its
+    /// ground cover where height changes should not split a neighbourhood.
+    Ground,
     /// One label per triangle. Each distinct label must fit in one meshlet
     /// (64 vertices, 124 triangles). Labels need not be consecutive.
     Labels(&'a [u32]),
@@ -36,6 +39,38 @@ fn morton(bounds: Bounds, p: [f64; 3]) -> u32 {
             for bit in 0..10 {
                 key |= ((value >> bit) & 1) << (3 * bit + axis);
             }
+        }
+    }
+    key
+}
+
+// Use the same scale in X and Z. Independently normalizing a long
+// narrow patch scatters neighbouring triangles in the shadow stream.
+fn ground_key(bounds: Bounds, center: [f64; 3]) -> u32 {
+    let min = bounds.min().map(f64::from);
+    let max = bounds.max().map(f64::from);
+    let side = (max[0] - min[0]).max(max[2] - min[2]);
+    if side == 0. {
+        return 0;
+    }
+    let coordinate = |i: usize| ((center[i] - min[i]) / side * 65535.).clamp(0., 65535.) as u32;
+    hilbert_xz(coordinate(0), coordinate(2))
+}
+
+fn hilbert_xz(mut x: u32, mut z: u32) -> u32 {
+    let mut key = 0;
+    for bit in (0..16).rev() {
+        let a = (x >> bit) & 1;
+        let b = (z >> bit) & 1;
+        key = (key << 2) | ((3 * a) ^ b);
+        // Rotate the lower quadrants to join the end of each subcurve
+        // to the start of the next. Only the lower bits remain in use.
+        if b == 0 {
+            if a != 0 {
+                x = !x;
+                z = !z;
+            }
+            std::mem::swap(&mut x, &mut z);
         }
     }
     key
@@ -87,7 +122,7 @@ impl MeshData {
         let point = |i: usize| vertices[i].position();
         let triangles = indices.as_chunks::<3>().0;
         let mut order: Vec<_> = match partition {
-            ShadowPartition::Spatial => {
+            ShadowPartition::Spatial | ShadowPartition::Ground => {
                 let bounds = indexed_bounds(indices, point)?;
                 triangles
                     .iter()
@@ -97,7 +132,12 @@ impl MeshData {
                         let center = std::array::from_fn(|k| {
                             positions.iter().map(|p| f64::from(p[k])).sum::<f64>() / 3.
                         });
-                        (morton(bounds, center), i)
+                        let key = if matches!(partition, ShadowPartition::Ground) {
+                            ground_key(bounds, center)
+                        } else {
+                            morton(bounds, center)
+                        };
+                        (key, i)
                     })
                     .collect()
             }
@@ -245,7 +285,29 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_order_visits_adjacent_cells() {
+        let mut cells = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                cells.push((hilbert_xz(x << 12, z << 12), x, z));
+            }
+        }
+        cells.sort_unstable();
+        for pair in cells.windows(2) {
+            let [(a, x, z), (b, u, v)] = [pair[0], pair[1]];
+            assert_ne!(a, b);
+            assert_eq!(x.abs_diff(u) + z.abs_diff(v), 1);
+        }
+    }
+
+    #[test]
     fn partition_preserves_faces_winding_and_encloses_every_vertex() {
+        for partition in [ShadowPartition::Spatial, ShadowPartition::Ground] {
+            check_partition(partition);
+        }
+    }
+
+    fn check_partition(partition: ShadowPartition<'_>) {
         let vertices: Vec<_> = (0..300)
             .map(|i| {
                 PbrVertex::new(
@@ -258,9 +320,7 @@ mod tests {
             })
             .collect();
         let indices: Vec<_> = (0..300).collect();
-        let mesh =
-            MeshData::pbr_with_shadow_meshlets(&vertices, &indices, ShadowPartition::Spatial)
-                .unwrap();
+        let mesh = MeshData::pbr_with_shadow_meshlets(&vertices, &indices, partition).unwrap();
         let ranges = mesh.shadow_meshlets.as_ref().unwrap();
         let packed = mesh.geometry.vertex_bytes();
         let stride = mesh.geometry.vertex_stride() as usize;
@@ -296,10 +356,7 @@ mod tests {
                 }
             }
         }
-        assert!(
-            MeshData::pbr_with_shadow_meshlets(&vertices, &[0, 1, 300], ShadowPartition::Spatial)
-                .is_err()
-        );
+        assert!(MeshData::pbr_with_shadow_meshlets(&vertices, &[0, 1, 300], partition).is_err());
         let mut meshes = Meshes::new(super::super::MeshCapacity {
             meshes: 1,
             retired_mesh_versions: 1,

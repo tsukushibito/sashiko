@@ -24,6 +24,9 @@ pub(crate) use shadow::{SHADOW_PASSES, add_depth_pass};
 #[allow(unsafe_code)]
 mod transforms;
 
+#[allow(unsafe_code)]
+pub(crate) mod meadow;
+
 pub(crate) use programs::SHADOW;
 pub(crate) use programs::{
     after_depth, lightmapped_program, world_depth_program, world_id_program,

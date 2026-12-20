@@ -38,10 +38,36 @@ RWStructuredBuffer<uint> decisions : register(u5);
 RWStructuredBuffer<uint> counts : register(u4);
 float4 site(uint i) { return field.Load(int3(i&2047u,(i>>11)&16383u,0)); }
 float4 data(uint i) { return atlas.Load(int3(i&2047u,(i>>11)&16383u,0)); }
-bool sample_face(float2 p,uint first,float eps,out float height) {
-    float3 a=site(first).xyz;
-    float3 b=site(first+1).xyz-a;
-    float3 c=site(first+2).xyz-a;
+// The coverage test and interpolation use the original ordered corners.
+// Stride zero contains raw triangles, one stores an axis-aligned quad,
+// and larger values are vertex rows of a shared grid.
+struct GroundCell {
+    uint first, count, stride;
+    float4 xz, heights;
+};
+bool sample_face(float2 p, GroundCell cell, uint face, float eps, out float height) {
+    uint first = cell.first, stride = cell.stride;
+    float3 a, b, c;
+    if (stride == 1u) {
+        float4 xz = cell.xz;
+        float4 y = cell.heights;
+        float3 left = float3(xz.x, y.z, xz.w);
+        float3 right = float3(xz.z, y.y, xz.y);
+        a = face == 0u ? float3(xz.x, y.x, xz.y) : right;
+        b = left - a;
+        c = (face == 0u ? right : float3(xz.z, y.w, xz.w)) - a;
+    } else {
+        uint3 corners = first + 3u * face + uint3(0, 1, 2);
+        if (stride > 1u) {
+            uint quad = face >> 1;
+            uint base = first + quad + quad / (stride - 1u);
+            corners = base + ((face & 1u) == 0u
+                ? uint3(0, stride, 1) : uint3(1, stride, stride + 1));
+        }
+        a = site(corners.x).xyz;
+        b = site(corners.y).xyz - a;
+        c = site(corners.z).xyz - a;
+    }
     float det=b.z*c.x-b.x*c.z;
     float2 d=p-a.xz;
     float2 uv=float2(d.y*c.x-d.x*c.z,d.x*b.z-d.y*b.x)/det;
@@ -54,9 +80,25 @@ float height_at(float2 p,float fallback) {
     float2 grid=(p-layout.xy)/max(layout.z,.0001);
     float2 cell=floor(grid);
     if(any(cell<0.) || any(cell>=float2(layout.w,header.x))) return fallback;
-    float2 range=site(2u+uint(cell.y)*uint(layout.w)+uint(cell.x)).xy;
-    uint first=uint(range.x);
-    uint count=min(uint(range.y),160u);
+    float4 range = site(2u + uint(cell.y) * uint(layout.w) + uint(cell.x));
+    GroundCell patch = (GroundCell)0;
+    if (range.w != 0.) {
+        // Only emitted for bit-exact grid corners. Never interpret a
+        // height as an index, even when a corner is below sea level.
+        patch.xz = layout.xyxy + float4(cell, cell + 1.) * layout.z;
+        patch.heights = range;
+        patch.stride = 1u;
+        patch.count = 2u;
+    } else {
+        patch.first = uint(range.x);
+        patch.count = min(uint(range.y), 160u);
+        patch.stride = uint(range.z);
+        if (patch.stride == 1u) {
+            patch.xz = site(patch.first);
+            patch.heights = site(patch.first + 1u);
+        }
+    }
+    uint count = patch.count;
     // Uniform detail cells store row-major quad pairs. Treat their
     // index as a hint only. At seams, in fans, and on the shared edge
     // retain the original ordered triangle test and its tolerance.
@@ -65,9 +107,9 @@ float height_at(float2 p,float fallback) {
     uint2 sub=min(uint2(local),n-1u);
     uint guess=2u*(sub.y*n+sub.x)+(frac(local.x)+frac(local.y)>1. ? 1u:0u);
     float y;
-    if(guess<count && sample_face(p,first+3u*guess,-.00001,y)) return y;
+    if(guess<count && sample_face(p,patch,guess,-.00001,y)) return y;
     [loop] for(uint i=0;i<count;++i) {
-        if(sample_face(p,first+3u*i,.000001,y)) return y;
+        if(sample_face(p,patch,i,.000001,y)) return y;
     }
     return fallback;
 }

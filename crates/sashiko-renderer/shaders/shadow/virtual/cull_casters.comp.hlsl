@@ -65,8 +65,10 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) count = 0;
     GroupMemoryBarrierWithGroupSync();
     uint mask = 0;
+    // At each step adjacent lanes read adjacent owners. Decode the same
+    // strided mask below when writing the compact list.
     for (uint bit = 0; bit < 16; ++bit) {
-        uint slot = lane * 16 + bit;
+        uint slot = bit * 64 + lane;
         if (slot >= VSM_CAPACITY) break;
         uint4 owner = owners[slot];
         if (owner.w == 0 || owner.x == 0 || owner.x > 8) continue;
@@ -81,7 +83,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) lists[base] = count;
     while (mask != 0) {
         uint bit = firstbitlow(mask);
-        uint selected = lane * 16 + bit;
+        uint selected = bit * 64 + lane;
 #ifdef VSM_MESHLETS
         dirty[start] = selected;
 #endif

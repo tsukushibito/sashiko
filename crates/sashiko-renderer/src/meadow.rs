@@ -22,8 +22,16 @@ static EMPTY_HISTORY: [u8; HISTORY as usize] = [0; HISTORY as usize];
 #[derive(Default)]
 pub(crate) struct History {
     buffer: Option<ImportBuffer>,
+    table: Option<ImportBuffer>,
     last: Option<Selection>,
-    pending: Option<(BufferHandle, Selection)>,
+    pending: Option<(Buffers, Selection)>,
+}
+
+#[derive(Clone, Copy)]
+struct Buffers {
+    history: BufferHandle,
+    table: BufferHandle,
+    counts: BufferHandle,
 }
 #[derive(Clone, Copy)]
 struct Selection {
@@ -42,8 +50,9 @@ impl History {
     fn record(
         &mut self,
         g: &mut Graph,
+        reset: &ManagedProgram,
         next: Selection,
-    ) -> Result<(BufferHandle, bool), GraphError> {
+    ) -> Result<(Buffers, bool), GraphError> {
         if self.pending.is_some() {
             return Err(GraphError::invalid_input("one meadow per camera"));
         }
@@ -60,15 +69,41 @@ impl History {
             Some(b) => g.import_buffer(PASS, b)?,
             None => upload(g, &EMPTY_HISTORY)?,
         };
-        self.pending = Some((history, next));
-        Ok((history, reuse))
+        // Initialize the entire table before its first export. Every later
+        // cull writes a dense prefix per page, and this frame's fresh counts
+        // bound the indirect draws. A cut invalidates selection, not storage.
+        let size = PAGE * PAGES as u64;
+        let (table, counts) = if let Some(table) = &self.table {
+            (
+                g.import_buffer(PASS, table)?,
+                upload(g, &[0; COUNTS as usize])?,
+            )
+        } else {
+            let table = g.buffer(PASS, BufferDesc { size })?;
+            let counts = g.buffer(PASS, BufferDesc { size: COUNTS })?;
+            g.dispatch(
+                "meadow_reset",
+                reset,
+                &[bind(3, table, size), bind(4, counts, COUNTS)],
+            )?;
+            (table, counts)
+        };
+        let buffers = Buffers {
+            history,
+            table,
+            counts,
+        };
+        self.pending = Some((buffers, next));
+        Ok((buffers, reuse))
     }
     pub(crate) fn accept(
         &mut self,
         s: &crate::core::runtime::FrameSubmission,
     ) -> PipelineResult<()> {
-        if let Some((b, next)) = self.pending.take() {
-            self.buffer = Some(s.export_buffer(b)?);
+        if let Some((buffers, next)) = self.pending.take() {
+            let history = s.export_buffer(buffers.history)?;
+            self.table = Some(s.export_buffer(buffers.table)?);
+            self.buffer = Some(history);
             self.last = Some(next);
         } else {
             self.cut()
@@ -76,6 +111,10 @@ impl History {
         Ok(())
     }
     pub(crate) fn close(&mut self, r: &mut crate::core::runtime::Runtime) -> PipelineResult<()> {
+        if let Some(t) = &self.table {
+            r.delete(t.key())?;
+            self.table = None;
+        }
         if let Some(b) = &self.buffer {
             r.delete(b.key())?;
             self.buffer = None;
@@ -208,13 +247,13 @@ impl Programs {
         prep.reserve_dispatch(PASS, &self.budget)?;
         prep.reserve_dispatch(PASS, &self.cull)?;
         prep.reserve_dispatch(PASS, &ManagedProgram::indexed_indirect_encoder())?;
-        prep.add_graph_requirements(GraphRequirements::imports(PASS, 3, 1)?)?;
+        prep.add_graph_requirements(GraphRequirements::imports(PASS, 4, 1)?)?;
         prep.add_graph_requirements(GraphRequirements {
             resources: 10,
-            passes: 8,
-            accesses: 13 + 6 * PAGES,
-            initial_ranges: 5,
-            upload_bytes: (v + i + VIEW + HISTORY + templates.size) as usize,
+            passes: 9,
+            accesses: 14 + 6 * PAGES,
+            initial_ranges: 6,
+            upload_bytes: (v + i + VIEW + HISTORY + COUNTS + templates.size) as usize,
             name_bytes: 512,
             ..Default::default()
         })?;
@@ -235,12 +274,26 @@ pub struct Draw<'a> {
     pub(crate) args: &'a [IndexedIndirectArgs],
     pub(crate) materials: [MaterialHandle; 15],
 }
+/// The fullscreen pass reads fill from the first material. Keep the
+/// forward pass for diagnostics, graphs, and stands with different fills.
+pub(crate) fn shared_fill(fills: &[Option<[f32; 3]>; 15]) -> bool {
+    fills[0].is_some() && fills.iter().all(|f| *f == fills[0])
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Resolved<'a> {
     pub(crate) draw: Draw<'a>,
     pub(crate) materials: [usize; 15],
+    pub(crate) shared_fill: bool,
 }
 impl Resolved<'_> {
+    pub(crate) fn table(self) -> crate::pbr::instances::InstanceBuffer {
+        crate::pbr::instances::InstanceBuffer {
+            handle: self.draw.table,
+            page_bytes: PAGE,
+        }
+    }
+
     pub(crate) fn commands(self) -> impl Iterator<Item = (u32, usize, IndexedIndirectArgs)> {
         self.draw
             .args
@@ -332,8 +385,16 @@ impl Workspace {
         materials: [MaterialHandle; 15],
     ) -> Result<Draw<'a>, GraphError> {
         let (g, programs, history) = frame.meadow_resources()?;
-        let (h, reuse) = history.record(
+        let (
+            Buffers {
+                history: h,
+                table,
+                counts,
+            },
+            reuse,
+        ) = history.record(
             g,
+            &programs.reset,
             Selection {
                 keys: images.map(|i| i.key()),
                 eye: view[0],
@@ -351,10 +412,6 @@ impl Workspace {
                 .as_flattened(),
         )?;
         let size = PAGE * PAGES as u64;
-        let table = g.buffer(PASS, BufferDesc { size })?;
-        let counts = g.buffer(PASS, BufferDesc { size: COUNTS })?;
-        let buffers = [bind(3, table, size), bind(4, counts, COUNTS)];
-        g.dispatch("meadow_reset", &programs.reset, &buffers)?;
         let mut image = |binding, input| -> Result<Binding, GraphError> {
             let h = g.import_image(PASS, input)?;
             Ok(Binding {
@@ -367,8 +424,8 @@ impl Workspace {
             bind(0, view, VIEW),
             image(1, images[0])?,
             image(2, images[1])?,
-            buffers[0],
-            buffers[1],
+            bind(3, table, size),
+            bind(4, counts, COUNTS),
             bind(5, h, HISTORY),
         ];
         g.dispatch(
@@ -378,6 +435,7 @@ impl Workspace {
         )?;
         g.dispatch("meadow_cull", &programs.cull, &args)?;
         g.export_buffer(h)?;
+        g.export_buffer(table)?;
         let vb = upload(g, &self.vertices)?;
         let ib = upload(g, &self.indices)?;
         self.batch.clear();
@@ -400,6 +458,17 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lighting_requires_one_typed_leaf_fill_across_all_banks() {
+        let mut fills = [Some([0.03, 0.05, 0.06]); 15];
+        assert!(shared_fill(&fills));
+        fills[14] = Some([0.03, 0.05, 0.07]);
+        assert!(!shared_fill(&fills));
+        fills[14] = None;
+        assert!(!shared_fill(&fills));
+        assert!(!shared_fill(&[None; 15]));
+    }
 
     #[test]
     fn per_bank_grids_drop_only_unused_rings() {

@@ -270,6 +270,8 @@ impl LeafCluster {
                 orm,
                 ..Default::default()
             },
+            // Diagnostics replace emission with the selected material channel.
+            (mode <= 1).then_some(self.fill_nits),
         )
     }
 }
@@ -305,6 +307,7 @@ pub struct PbrMaterial {
 }
 #[derive(Clone, Debug)]
 struct SpecialSurface {
+    leaf_fill: Option<[f32; 3]>,
     textures: SpecialTextures<Option<MaterialTexture>>,
     arguments: compiled::Arguments,
 }
@@ -386,6 +389,7 @@ impl PbrMaterial {
         bytes: [u8; SPECIAL_ARGUMENT_BYTES],
         mode: MaterialMode,
         textures: SpecialTextures<Option<MaterialTexture>>,
+        leaf_fill: Option<[f32; 3]>,
     ) -> Result<Self, GraphError> {
         for texture in [
             &textures.base_color,
@@ -407,6 +411,7 @@ impl PbrMaterial {
             source: PbrSource::Special(Box::new(SpecialSurface {
                 textures,
                 arguments: compiled::Arguments::Inline(bytes.to_vec()),
+                leaf_fill,
             })),
             mode,
         })
@@ -503,6 +508,16 @@ impl MaterialInstance {
         }
     }
 
+    /// Present only when the shader derives emission from a typed leaf's
+    /// fill, albedo and occlusion. Survives argument promotion to the GPU.
+    pub(crate) fn leaf_fill(&self) -> Option<[f32; 3]> {
+        if let Self::Pbr(p) = self
+            && let PbrSource::Special(s) = &p.source
+        {
+            return s.leaf_fill;
+        }
+        None
+    }
     pub fn alpha_mode(&self) -> AlphaMode {
         match self {
             Self::Pbr(p) => p.mode.alpha(),

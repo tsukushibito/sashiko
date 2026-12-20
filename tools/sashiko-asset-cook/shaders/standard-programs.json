@@ -2087,6 +2087,28 @@
       ],
       "group": "standard"
     },
+    "meadow_surface.vert": {
+      "source": "forward/meadow_surface.vert.hlsl",
+      "native_only": true,
+      "defines": [],
+      "group": "standard"
+    },
+    "meadow_surface.frag": {
+      "source": "forward/meadow_surface.frag.hlsl",
+      "native_only": true,
+      "defines": [
+        "BISTRO_TRANSFORMED_DIRECTIONS=1"
+      ],
+      "group": "standard"
+    },
+    "meadow_light.frag": {
+      "source": "forward/meadow_light.frag.hlsl",
+      "native_only": true,
+      "defines": [
+        "POST_SURFACE=2"
+      ],
+      "group": "standard"
+    },
     "meadow_reset.comp": {
       "source": "visibility/meadow.comp.hlsl",
       "defines": [

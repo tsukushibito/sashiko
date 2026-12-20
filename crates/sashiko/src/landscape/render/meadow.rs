@@ -237,12 +237,12 @@ impl Grass {
                 )?);
             }
             // Wind invalidates overlapping virtual tiles. Bound replay by
-            // the same spatial ranges as terrain, keeping the full proxy
+            // nearby leaves in the same XZ ranges, keeping the full proxy
             // available for renderers without grouped shadow draws.
             let h = m.create(MeshData::pbr_with_shadow_meshlets(
                 &vertices,
                 &mesh.indices,
-                sashiko_renderer::mesh::ShadowPartition::Spatial,
+                sashiko_renderer::mesh::ShadowPartition::Ground,
             )?)?;
             self.meshes.push(h);
             let mut object = RenderObject::new(h, fine);

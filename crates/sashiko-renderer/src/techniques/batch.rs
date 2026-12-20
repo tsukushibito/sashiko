@@ -427,10 +427,7 @@ impl Batch {
         let Some(layer) = meadow else { return Ok(()) };
         let model =
             model.ok_or_else(|| GraphError::invalid_input("meadow requires instance programs"))?;
-        let table = InstanceBuffer {
-            handle: layer.draw.table,
-            page_bytes: 96 * 1024,
-        };
+        let table = layer.table();
         if self.commands.capacity() - self.commands.len() < layer.draw.args.len() {
             return Err(GraphError::invalid_input("meadow command capacity"));
         }
