@@ -274,12 +274,24 @@ fn open(
         .transpose()?;
     let light = Light::for_scene(scene);
     let ground = crate::lab::prepare(&cook)?;
-    let feet = ground.feet([-4.5, 0.])?;
+    let [lo, hi] = ground.detail.base().grid().bounds();
+    let start = if interactive {
+        [
+            (lo[0] + hi[0]) * 0.5 - 4.5_f32.min((hi[0] - lo[0]) * 0.25),
+            (lo[1] + hi[1]) * 0.5,
+        ]
+    } else {
+        [-4.5, 0.]
+    };
+    let feet = ground.feet(start)?;
     let mut lens = match options.camera {
         Some(i) => Lens::preset(i),
         None if options.night => camera::Survey::Grazing.lens(1),
         None => Lens::scripted(scene, 1, feet),
     };
+    if interactive && !matches!(scene, Scene::Walk) {
+        lens.place_on(&ground);
+    }
     if matches!(options.camera, Some(10 | 12..=16)) {
         lens.close_to(&ground);
     }

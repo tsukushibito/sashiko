@@ -88,14 +88,26 @@ impl Survey {
 pub(super) trait Presets {
     fn preset(i: usize) -> Self;
     fn scripted(scene: Scene, frame: u32, feet: Vec3) -> Self;
+    fn place_on(&mut self, ground: &Ground);
     fn close_to(&mut self, ground: &Ground);
 }
 impl Presets for Lens {
+    fn place_on(&mut self, ground: &Ground) {
+        let g = ground.detail.base().grid();
+        let [lo, hi] = g.bounds();
+        let offset = |i: usize, d: f32| {
+            ((lo[i] + hi[i]) * 0.5 + d).clamp(lo[i] + g.spacing(), hi[i] - g.spacing())
+        };
+        let x = offset(0, self.eye.x());
+        let z = offset(1, self.eye.z());
+        let floor = ground.detail.height([x, z]).unwrap_or_default();
+        self.eye = Vec3::new(x, self.eye.y().max(floor + 0.18), z);
+    }
     fn close_to(&mut self, ground: &Ground) {
         let p = self.eye;
         self.eye = Vec3::new(
             p.x(),
-            ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
+            ground.detail.height([p.x(), p.z()]).unwrap_or(p.y()) + 0.4,
             p.z(),
         );
     }

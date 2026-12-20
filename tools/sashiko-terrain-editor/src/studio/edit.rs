@@ -185,11 +185,16 @@ impl Editor {
             Mode::Walk => 2.5 + fast * 3.,
             _ => 5. + fast * 18.,
         } / 60.;
+        let grid = s.rt.ground.detail.base().grid();
+        let [lo, hi] = grid.bounds();
+        let edge = grid.spacing();
         if self.mode.grounded() {
             let delta =
                 (right * (d - a) + Vec3::Y.cross(right) * (w - b)).normalize_or_zero() * stride;
             let p = s.rt.ground.walk(s.feet, delta);
-            if p.x().abs() < 127.5 && p.z().abs() < 127.5 {
+            if (lo[0] + edge..hi[0] - edge).contains(&p.x())
+                && (lo[1] + edge..hi[1] - edge).contains(&p.z())
+            {
                 if !self.paused || self.step {
                     s.rt.weather.walk(s.feet, p);
                 }
@@ -200,9 +205,12 @@ impl Editor {
             let delta =
                 (right * (d - a) + forward * (w - b) + Vec3::Y * (e - q)).normalize_or_zero();
             let p = lens.eye + delta * stride;
-            let x = p.x().clamp(-127.5, 127.5);
-            let z = p.z().clamp(-127.5, 127.5);
-            let floor = s.rt.ground.detail.height([x, z]).unwrap() + 0.18;
+            let x = p.x().clamp(lo[0] + edge, hi[0] - edge);
+            let z = p.z().clamp(lo[1] + edge, hi[1] - edge);
+            let Some(y) = s.rt.ground.detail.height([x, z]) else {
+                return;
+            };
+            let floor = y + 0.18;
             lens.eye = Vec3::new(x, p.y().min(250.).max(floor), z);
         }
     }
@@ -306,6 +314,14 @@ impl Editor {
                 Ok(false) => Ok(()),
                 Err(e) => Err(e.into()),
             };
+            self.report(result, scripted)?;
+        }
+        if self.path.is_empty()
+            && !self.typing
+            && self.comparison.is_none()
+            && self.regeneration.as_ref().is_some_and(Regeneration::ready)
+        {
+            let result = self.finish_regeneration(s, renderer);
             self.report(result, scripted)?;
         }
         self.motion(s, i);
@@ -474,6 +490,7 @@ impl Editor {
             }
             Camera(n) => {
                 s.rt.lens = Lens::preset(n);
+                s.rt.lens.place_on(&s.rt.ground);
                 if matches!(n, 10 | 12..=16) {
                     s.rt.lens.close_to(&s.rt.ground);
                 }
@@ -730,6 +747,18 @@ impl Editor {
         }
         Ok(())
     }
+    fn finish_regeneration(&mut self, s: &mut Stage, renderer: &mut WindowRenderer) -> Result<()> {
+        let job = self.regeneration.take().ok_or("再生成がありません")?;
+        self.dirty = true;
+        let Some(edit) = job.finish(&mut self.review)? else {
+            self.message = "編集が進んだので古い再生成結果を破棄しました".to_owned();
+            return Ok(());
+        };
+        s.install_edit(renderer, edit)?;
+        self.committed();
+        self.message = "地形を再生成しました".to_owned();
+        Ok(())
+    }
     fn layer_action(
         &mut self,
         s: &mut Stage,
@@ -767,9 +796,12 @@ impl Editor {
                     lab::ravine().recipe.erosion.steps
                 };
             }
-            s.install_edit(renderer, self.review.prepare_replace(doc)?)?;
-            self.committed();
-            self.message = "地形を再生成しました".to_owned();
+            if self.regeneration.is_some() {
+                return Err("再生成中です。完了後にもう一度選んでください".into());
+            }
+            self.regeneration = Some(self.review.regenerate(doc)?);
+            self.message =
+                "地形を再生成中です。別の編集を確定すると新しい編集を優先します".to_owned();
         } else {
             let index = layers
                 .iter()

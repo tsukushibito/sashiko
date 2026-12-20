@@ -23,7 +23,7 @@ const GREEN: u32 = 0x99e8c2;
 const GOLD: u32 = 0xffcc86;
 const LEFT: Rect = Rect {
     min: [18., 90.],
-    max: [276., 708.],
+    max: [276., 728.],
 };
 const RIGHT: Rect = Rect {
     min: [1102., 90.],
@@ -253,11 +253,12 @@ impl Panel {
                 self.tools(e)?;
             }
             let state = match e.published {
+                _ if e.regeneration.is_some() => "再生成中",
                 Some((d, Some(_))) if d == e.review.data().base => "地形・水・天候 保存済",
                 Some((d, None)) if d == e.review.data().base => "地形 保存済  水 未保存",
                 _ => "地形・水 未確認",
             };
-            self.tag(36., 705., &format!("自動保存 / {state}"))?;
+            self.tag(36., 691., &format!("自動保存 / {state}"))?;
             self.group(
                 rect(1120., 108., 284., 38.),
                 [

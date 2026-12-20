@@ -7,7 +7,7 @@ use sashiko_asset::{
 };
 use sashiko_terrain::{TerrainChangeSet, TerrainSnapshot};
 use sashiko_world_cook::{
-    terrain::{TerrainCook, TerrainDocument, TerrainOperation},
+    terrain::{TerrainCook, TerrainDocument, TerrainOperation, TerrainUpdate},
     terrain_pages::TerrainBuild,
 };
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,36 @@ impl PreparedEdit<'_> {
         let changes = self.cook.checked_changes(&self.review.cook, self.changes)?;
         self.review.commit(self.next, Some(self.cook))?;
         Ok(changes)
+    }
+}
+
+/// A full CPU rebuild, scoped to the exact case that requested it. Only the
+/// foreground PreparedEdit can ever update history or publish a revision.
+pub struct Regeneration {
+    folder: PathBuf,
+    revision: u64,
+    base: Digest,
+    worker: std::thread::JoinHandle<Result<TerrainUpdate>>,
+}
+impl Regeneration {
+    pub fn ready(&self) -> bool {
+        self.worker.is_finished()
+    }
+    pub fn finish(self, review: &mut TerrainReview) -> Result<Option<PreparedEdit<'_>>> {
+        let result = self
+            .worker
+            .join()
+            .map_err(|_| invalid("terrain worker failed"))?;
+        if self.folder != review.folder
+            || self.revision != review.data.revision
+            || self.base != review.data.base
+        {
+            return Ok(None);
+        }
+        let update = result?;
+        review
+            .prepare_install(review.data.clone(), update.cooked, update.changes)
+            .map(Some)
     }
 }
 
@@ -267,6 +297,22 @@ impl TerrainReview {
     pub fn prepare_edit(&mut self, ops: &[TerrainOperation]) -> Result<PreparedEdit<'_>> {
         let update = self.cook.apply(ops)?;
         self.prepare_install(self.data.clone(), update.cooked, update.changes)
+    }
+    pub fn regenerate(&self, doc: TerrainDocument) -> Result<Regeneration> {
+        let prior = self.cook.clone();
+        let worker = std::thread::Builder::new()
+            .name("terrain-generation".into())
+            .spawn(move || {
+                let update = prior.update(doc)?;
+                update.cooked.prepared()?;
+                Ok(update)
+            })?;
+        Ok(Regeneration {
+            folder: self.folder.clone(),
+            revision: self.data.revision,
+            base: self.data.base,
+            worker,
+        })
     }
     pub fn prepare_replace(&mut self, doc: TerrainDocument) -> Result<PreparedEdit<'_>> {
         let update = self.cook.update(doc)?;

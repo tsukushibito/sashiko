@@ -15,7 +15,7 @@ use lab::Brush;
 pub(super) use panel::{LIMIT, Panel};
 use sashiko::environment::{Keyframe, SECOND, Time, water::RainFlux};
 use sashiko_world_cook::terrain::TerrainOperation;
-use sashiko_world_review_core::terrain::{Candidate, PreparedEdit, TerrainReview};
+use sashiko_world_review_core::terrain::{Candidate, PreparedEdit, Regeneration, TerrainReview};
 use std::time::Instant;
 
 const SIZE: [f32; 2] = [1440., 810.];
@@ -116,6 +116,7 @@ struct Editor {
     node: usize,
     protect: bool,
     geology: bool,
+    regeneration: Option<Regeneration>,
     published: Option<(sashiko::asset::Digest, Option<u64>)>,
     review: TerrainReview,
     candidate: Option<Candidate>,
@@ -297,6 +298,11 @@ pub(super) fn run(
     if let Some(test) = scripted {
         test.finish(frame, &editor, assets)?;
     }
+    // A closed window never publishes an outstanding edit. Reclaim the
+    // single bounded worker before releasing the host and its review data.
+    if let Some(job) = editor.regeneration.take() {
+        drop(job.finish(&mut editor.review));
+    }
     stage.finish(renderer)
 }
 
@@ -350,6 +356,11 @@ impl Editor {
     fn new(review: TerrainReview, light: Light) -> Self {
         let layer = review.cook().document().layers.last().map_or(0, |l| l.id);
         let last_request = review.data().requests.keys().next_back().cloned();
+        let [lo, hi] = review.surface().grid().bounds();
+        let focus = [
+            (lo[0] + hi[0]) * 0.5 - 6_f32.min((hi[0] - lo[0]) * 0.25),
+            (lo[1] + hi[1]) * 0.5,
+        ];
         Self {
             review,
             layer,
@@ -358,13 +369,14 @@ impl Editor {
             protect: false,
             geology: false,
             node: 0,
+            regeneration: None,
             published: None,
             comparison: None,
             draft: Vec::new(),
             part: 0,
             last_request,
             after: false,
-            focus: [-6., 0.],
+            focus,
             mode: Mode::Edit,
             review_tab: false,
             brush: Brush::Raise,

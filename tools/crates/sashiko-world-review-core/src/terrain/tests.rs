@@ -195,3 +195,24 @@ fn cover_proposal_publishes_and_recovers_painted_and_plain_tiles() -> Result<()>
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn regeneration_requires_the_same_case_and_revision() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("terrain-worker-{}", storage::unique()));
+    let mut editor = TerrainReview::open(&root, doc)?;
+    let mut next = doc();
+    next.recipe.seed += 1;
+    let pending = editor.regenerate(next.clone())?;
+    editor.edit(&part(1, 0.).operations)?;
+    let changed = editor.data().base;
+    assert!(pending.finish(&mut editor)?.is_none());
+    assert_eq!(editor.data().base, changed);
+    let pending = editor.regenerate(next.clone())?;
+    let ready = pending.finish(&mut editor)?.unwrap();
+    assert_eq!(ready.cook().document(), &next);
+    ready.commit()?;
+    editor.history(false)?;
+    assert_eq!(editor.data().base, changed);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
