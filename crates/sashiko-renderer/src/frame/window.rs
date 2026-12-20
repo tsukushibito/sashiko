@@ -570,6 +570,16 @@ impl WindowRenderer {
         &self,
         samples: usize,
     ) -> PipelineResult<sashiko_renderer_core::profiling::PassProfiler> {
+        self.create_pass_profiler_with_split(samples, None)
+    }
+
+    /// As [Self::create_pass_profiler], with an optional extra marker after
+    /// the leading barriers of the first matching Vulkan pass.
+    pub fn create_pass_profiler_with_split(
+        &self,
+        samples: usize,
+        vulkan_pass: Option<&str>,
+    ) -> PipelineResult<sashiko_renderer_core::profiling::PassProfiler> {
         use crate::passes::pbr::visibility;
         let (mut passes, mut names) = (128, 4096);
         #[cfg(feature = "vfx")]
@@ -590,10 +600,11 @@ impl WindowRenderer {
             passes += groups + 8;
             names += groups * visibility::SHADE.len() + 256;
         }
-        Ok(sashiko_renderer_core::profiling::PassProfiler::new(
+        Ok(sashiko_renderer_core::profiling::PassProfiler::with_split(
             samples,
             passes.try_into()?,
             names,
+            vulkan_pass,
         ))
     }
 

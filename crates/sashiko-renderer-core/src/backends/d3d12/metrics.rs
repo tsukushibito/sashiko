@@ -41,6 +41,13 @@ impl D3D12Runtime {
         &mut self,
         collector: Option<PassProfiler>,
     ) -> Result<(), D3D12RuntimeError> {
+        if collector
+            .as_ref()
+            .and_then(PassProfiler::split_name)
+            .is_some()
+        {
+            return Err(D3D12RuntimeError::unsupported("pass splits require Vulkan"));
+        }
         if collector.is_none() && !self.pool.timestamps_prepared() {
             self.device.ensure_active()?;
             return Ok(());
@@ -285,6 +292,8 @@ mod tests {
         drop(result);
         drop(unprofiled);
         runtime.set_profiling(true).unwrap();
+        let split = PassProfiler::with_split(2, 2, 32, Some("read"));
+        assert!(runtime.set_pass_profiler(Some(split)).is_err());
         let collector = PassProfiler::new(2, 2, 32);
         runtime.set_pass_profiler(Some(collector.clone())).unwrap();
         // Cancel returns the open recording and its query range without issuing

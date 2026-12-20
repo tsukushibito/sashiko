@@ -1,5 +1,6 @@
 use super::*;
 #[derive(clap::Args)]
+#[group(id = "frame_scene_profile")]
 pub(super) struct Options {
     #[arg(long)]
     pub(super) scene: Option<Scene>,

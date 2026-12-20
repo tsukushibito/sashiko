@@ -12,6 +12,7 @@ use std::{
 pub struct PassProfiler {
     shared: Arc<Mutex<Storage>>,
     frame_images_only: bool,
+    split_name: Option<Arc<str>>,
     #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
     pub(crate) queries: u32,
 }
@@ -26,10 +27,21 @@ struct Data {
     names: String,
     // End byte in the packed UTF-8 string, then elapsed interval.
     entries: Vec<(usize, GpuTiming)>,
+    split: Option<PassSplit>,
     #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
     counters: Vec<[u64; 2]>,
     total: GpuTiming,
     tail: GpuTiming,
+}
+
+/// Two intervals nested in one pass. The boundary follows the leading
+/// barriers, before the operation. Neither interval isolates pipeline stalls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassSplit {
+    /// Zero-based executed pass index in [PassSample::passes].
+    pub index: usize,
+    pub before_commands: GpuTiming,
+    pub commands: GpuTiming,
 }
 
 impl PassProfiler {
@@ -37,14 +49,27 @@ impl PassProfiler {
     /// Limits on executed passes and total UTF-8 name bytes are per Graph.
     /// Panics if the queries per sample cannot be represented by the native API.
     pub fn new(samples: usize, max_passes: u32, name_bytes: usize) -> Self {
+        Self::with_split(samples, max_passes, name_bytes, None)
+    }
+
+    /// Optionally reserve one extra Vulkan timestamp per Graph for the
+    /// first executed pass matching the exact name. D3D12 rejects this mode.
+    pub fn with_split(
+        samples: usize,
+        max_passes: u32,
+        name_bytes: usize,
+        vulkan_pass: Option<&str>,
+    ) -> Self {
+        let extra = 2 + u32::from(vulkan_pass.is_some());
         let queries = max_passes
-            .checked_add(2)
+            .checked_add(extra)
             .expect("too many timestamp queries");
         let free = (0..samples)
             .map(|_| Data {
                 graph: 0,
                 names: String::with_capacity(name_bytes),
-                entries: Vec::with_capacity((queries - 2) as usize),
+                entries: Vec::with_capacity((queries - extra) as usize),
+                split: None,
                 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
                 counters: Vec::with_capacity(queries as usize),
                 total: GpuTiming::NotReady,
@@ -52,6 +77,7 @@ impl PassProfiler {
             })
             .collect();
         Self {
+            split_name: vulkan_pass.map(Arc::from),
             frame_images_only: false,
             shared: Arc::new(Mutex::new(Storage {
                 free,
@@ -60,6 +86,10 @@ impl PassProfiler {
             #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
             queries,
         }
+    }
+
+    pub fn split_name(&self) -> Option<&str> {
+        self.split_name.as_deref()
     }
 
     /// Restrict this handle to Graphs with an explicit frame image export.
@@ -87,6 +117,10 @@ pub struct PassSample {
 }
 
 impl PassSample {
+    /// Absent in normal profiles and when the selected pass did not execute.
+    pub fn split(&self) -> Option<PassSplit> {
+        self.data.as_ref().unwrap().split
+    }
     pub fn graph_id(&self) -> u64 {
         self.data.as_ref().unwrap().graph
     }
@@ -165,25 +199,40 @@ mod native {
             d.graph = graph;
             d.names.clear();
             d.entries.clear();
+            d.split = None;
+            let max = (self.queries - 2 - u32::from(self.split_name.is_some())) as usize;
             for name in names {
                 let needed = d.names.len().saturating_add(name.len());
                 if needed > d.names.capacity() {
                     return Err(capacity(d.names.capacity(), needed));
                 }
-                let max = (self.queries - 2) as usize;
                 if d.entries.len() == max {
                     return Err(capacity(max, max + 1));
+                }
+                if d.split.is_none() && self.split_name() == Some(name) {
+                    d.split = Some(PassSplit {
+                        index: d.entries.len(),
+                        before_commands: GpuTiming::NotReady,
+                        commands: GpuTiming::NotReady,
+                    });
                 }
                 d.names.push_str(name);
                 d.entries.push((needed, GpuTiming::NotReady));
             }
             d.counters.clear();
-            d.counters.resize(d.entries.len() + 2, [0; 2]);
+            d.counters
+                .resize(d.entries.len() + 2 + usize::from(d.split.is_some()), [0; 2]);
             Ok(sample)
         }
     }
 
     impl PassSample {
+        #[cfg(feature = "vulkan")]
+        pub(crate) fn query_count(&self) -> u32 {
+            // Bounded by the checked query stride at collector creation.
+            self.data.as_ref().unwrap().counters.len() as u32
+        }
+
         pub(crate) fn counters(&mut self) -> &mut [[u64; 2]] {
             &mut self.data.as_mut().unwrap().counters
         }
@@ -202,9 +251,15 @@ mod native {
             for (i, entry) in d.entries.iter_mut().enumerate() {
                 entry.1 = pair(i, i + 1);
             }
-            let n = d.entries.len();
-            d.tail = pair(n, n + 1);
-            let total = pair(0, n + 1);
+            // Preserve pass-end indices. The optional interior marker is
+            // stored just before Graph end, independent of recording order.
+            let end = d.counters.len() - 1;
+            if let Some(split) = &mut d.split {
+                split.before_commands = pair(split.index, end - 1);
+                split.commands = pair(end - 1, split.index + 1);
+            }
+            d.tail = pair(d.entries.len(), end);
+            let total = pair(0, end);
             d.total = total;
             self.owner.shared.lock().unwrap().ready.push_back(d);
             total
@@ -229,12 +284,66 @@ mod native {
             let sum = sample.passes().map(|(_, time)| elapsed(time)).sum::<u128>()
                 + elapsed(sample.tail());
             assert!(sum.abs_diff(elapsed(total)) <= expected.len() as u128 + 1);
+            let index = expected
+                .iter()
+                .position(|&name| Some(name) == self.split_name());
+            assert_eq!(sample.split().map(|s| s.index), index);
+            if let Some(s) = sample.split() {
+                let pass = sample.passes().nth(s.index).unwrap().1;
+                let parts = elapsed(s.before_commands) + elapsed(s.commands);
+                assert!(parts.abs_diff(elapsed(pass)) <= 1);
+            }
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn split_preserves_pass_indices_tail_and_unavailable_results() {
+            let pool = PassProfiler::with_split(1, 3, 16, Some("杉"));
+            assert_eq!(pool.queries, 6);
+            assert!(pool.reserve(0, ["", "", "", ""].into_iter()).is_err());
+            let ns = |n| GpuTiming::Available {
+                ticks: [0, 0],
+                elapsed: std::time::Duration::from_nanos(n),
+                timestamp_period_ns: 1.,
+                valid_bits: 64,
+            };
+            for ready in [1, 0] {
+                let mut s = pool.reserve(4, ["a", "杉", "杉"].into_iter()).unwrap();
+                s.counters().copy_from_slice(&[
+                    [1, 1],
+                    [4, 1],
+                    [11, 1],
+                    [12, 1],
+                    [6, ready],
+                    [16, 1],
+                ]);
+                assert_eq!(s.publish(|a, b| ns(b - a)), ns(15));
+                let sample = pool.take().unwrap();
+                assert_eq!(
+                    sample.passes().collect::<Vec<_>>(),
+                    [("a", ns(3)), ("杉", ns(7)), ("杉", ns(1))]
+                );
+                let split = sample.split().unwrap();
+                assert_eq!(split.index, 1);
+                let part = |n| {
+                    if ready != 0 {
+                        ns(n)
+                    } else {
+                        GpuTiming::NotReady
+                    }
+                };
+                assert_eq!(split.before_commands, part(2));
+                assert_eq!(split.commands, part(5));
+                assert_eq!(sample.tail(), ns(4));
+            }
+            let mut missing = pool.reserve(5, ["a"].into_iter()).unwrap();
+            assert!(missing.split().is_none());
+            assert_eq!(missing.counters().len(), 3);
+        }
+
         #[test]
         fn frame_filter_ignores_auxiliary_submissions_before_reservation() {
             let graph = crate::graph::Graph::test_new().compile().unwrap();

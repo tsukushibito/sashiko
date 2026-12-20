@@ -28,11 +28,21 @@ impl FrameProfiler {
     /// profiling queues until finish. On cancellation, drain the renderer and
     /// detach the pass collector before reusing it.
     pub fn start(renderer: &mut WindowRenderer, frames: usize) -> PipelineResult<Self> {
+        Self::start_with_split(renderer, frames, None)
+    }
+
+    /// Like [Self::start], optionally marking the first matching Vulkan
+    /// pass after its leading barriers. This can affect GPU scheduling.
+    pub fn start_with_split(
+        renderer: &mut WindowRenderer,
+        frames: usize,
+        vulkan_pass: Option<&str>,
+    ) -> PipelineResult<Self> {
         let origin = Instant::now();
         let (start, hz) = performance_counter()?;
         let bound = origin.elapsed().as_nanos() as u64;
         let session = trace::Session::start(frames, origin)?;
-        let passes = renderer.create_pass_profiler(frames + 32)?;
+        let passes = renderer.create_pass_profiler_with_split(frames + 32, vulkan_pass)?;
         let previous = renderer.timing_enabled();
         renderer.set_pass_profiler(Some(passes.clone()))?;
         if let Err(error) = renderer.set_profiling(true) {
@@ -138,10 +148,18 @@ impl FrameReport {
                 let present=draw.presentation.map(|a|json!({"gpu":gpu(a.gpu),"cpu_ns":{
                     "acquire":a.cpu_acquire.as_nanos(),"prepare":a.cpu_prepare.as_nanos(),"record":a.cpu_record.as_nanos(),
                     "submit":a.cpu_submit.as_nanos(),"present":a.cpu_present.as_nanos(),"retire":a.cpu_retire.as_nanos()}}));
-                submissions.push(json!({"graph":draw.graph,"submission":draw.submission.serial(),"outcome":draw.outcome,
+                let mut submission = json!({"graph":draw.graph,"submission":draw.submission.serial(),"outcome":draw.outcome,
                     "gpu":gpu(m.gpu),"draws":m.raster_draws,"present":present,"cpu_ns":{"prepare":m.cpu_prepare.as_nanos(),
                     "record":m.cpu_record.as_nanos(),"submit":m.cpu_submit.as_nanos(),"retire":m.cpu_retire.as_nanos()},
-                    "passes":p.passes().map(|(name,t)|(name,gpu(t))).collect::<Vec<_>>(),"tail":gpu(p.tail())}));
+                    "passes":p.passes().map(|(name,t)|(name,gpu(t))).collect::<Vec<_>>(),"tail":gpu(p.tail())});
+                if let Some(split) = p.split() {
+                    submission["pass_split"] = json!({
+                        "index": split.index,
+                        "before_commands": gpu(split.before_commands),
+                        "commands": gpu(split.commands),
+                    });
+                }
+                submissions.push(submission);
             }
             if accepted != 1 {
                 return Err("expected one accepted presentation per frame".into());

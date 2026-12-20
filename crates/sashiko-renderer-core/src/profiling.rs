@@ -15,7 +15,7 @@ pub struct Calibration {
     pub qpc: u64,
     pub deviation_ns: Option<u64>,
 }
-pub use passes::{PassProfiler, PassSample};
+pub use passes::{PassProfiler, PassSample, PassSplit};
 
 /// GPU elapsed time for a recorded native command interval, not display latency
 /// or FPS. The containing sample identifies Graph or presentation work.

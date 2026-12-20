@@ -18,6 +18,7 @@ use std::{
 };
 
 #[derive(clap::Args)]
+#[group(id = "frame_measurement")]
 pub(super) struct Options {
     #[arg(long)]
     pub(super) user: Option<PathBuf>,
@@ -36,6 +37,10 @@ pub(super) struct Options {
     cpu_times: Option<PathBuf>,
     #[arg(long, conflicts_with = "frame_intervals")]
     frame_profile: Option<PathBuf>,
+    /// Split the first executed pass with this exact name after its leading barriers.
+    #[arg(long, requires_all = ["frame_profile", "frames", "vulkan"], conflicts_with = "frame_intervals",
+        value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    vulkan_split_pass: Option<String>,
     #[arg(long)]
     frame_intervals: Option<PathBuf>,
 }
@@ -126,7 +131,9 @@ pub(super) fn run(
     let profiler = args
         .frame_profile
         .as_ref()
-        .map(|_| FrameProfiler::start(&mut renderer, end))
+        .map(|_| {
+            FrameProfiler::start_with_split(&mut renderer, end, args.vulkan_split_pass.as_deref())
+        })
         .transpose()?;
     let mut game = Run {
         extent,

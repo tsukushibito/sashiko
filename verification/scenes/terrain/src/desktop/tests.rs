@@ -2,6 +2,26 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn split_requires_a_vulkan_frame_profile() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(
+            [
+                "terrain-lab",
+                "--frames",
+                "121",
+                "--vulkan-split-pass",
+                "scene_opaque",
+            ]
+            .into_iter()
+            .chain(args.iter().copied()),
+        )
+    };
+    assert!(parse(&["--vulkan", "--frame-profile", "out"]).is_ok());
+    assert!(parse(&["--frame-profile", "out"]).is_err());
+    assert!(parse(&["--vulkan", "--frame-intervals", "out"]).is_err());
+}
+
+#[test]
 fn frame_profiles_use_the_requested_window_size_and_keep_their_1080p_default() {
     let extent = |args: &[&str]| {
         Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))

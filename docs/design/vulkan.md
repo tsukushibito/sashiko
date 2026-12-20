@@ -1400,6 +1400,14 @@ WebGPU は詳細計測に対応していない。
   パス数が 0 のときは全体が末尾区間になる。各区間の時間変換に丸めが入る。
   先行バリアを含み、GPU 内の並行実行や計測命令の影響を受ける。パスを外したときの短縮量は別途比較する。
   [スギ林での計測](../verification/vegetation.md#sugi-gpu)を参照。
+- Vulkan の [パス内の追加計測](../guides/profiling.md#vulkan-pass-split) は
+  `PassProfiler::with_split(samples, max_passes, name_bytes, Some(name))` で選ぶ。
+  1 Graph に最大 N+3 枠を予約し、実行順で最初に完全一致したパスだけ、
+  先頭の依存処理後・操作前に BOTTOM_OF_PIPE を 1 回追加する。開始と各パス末尾の
+  クエリ番号を保ち、追加分の格納位置は Graph 終了の直前とする。対象のない Graph は
+  通常と同じ N+2 枠だけをリセット・記録・回収する。D3D12 はこの指定を設定時に拒否する。
+  `PassSample::split()` は対象の実行番号と前後の区間を返す。追加点が読めない場合も、
+  両端を読めたパス全体の測定値は保持する。
 
 #### 表示の任意計測
 

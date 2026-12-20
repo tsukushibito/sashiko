@@ -60,6 +60,7 @@ impl TransferPayload for GraphWork {
             unsafe { lease.begin(command) };
         }
         let markers = timing.filter(|lease| lease.pass_markers(self.passes.len()));
+        let split = markers.and_then(|lease| lease.split_index().map(|index| (index, lease)));
         for (ordinal, pass) in self.passes.iter().enumerate() {
             #[cfg(feature = "tracy")]
             let _span = tracy_client::Client::running().map(|client| {
@@ -94,6 +95,11 @@ impl TransferPayload for GraphWork {
                             .buffer_memory_barriers(&self.buffers[pass.buffers.clone()])
                             .image_memory_barriers(&self.images[pass.images.clone()]),
                     );
+                }
+                if let Some((index, lease)) = split
+                    && ordinal == index
+                {
+                    lease.split(command);
                 }
                 match &pass.operation {
                     PreparedOperation::UploadBuffer { dst, offset, size } => {

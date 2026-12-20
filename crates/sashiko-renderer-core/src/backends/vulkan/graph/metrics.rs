@@ -464,9 +464,27 @@ impl TimestampLease {
         self.index * self.pool.stride
     }
     fn count(&self) -> u32 {
-        self.sample
-            .as_ref()
-            .map_or(2, |s| s.passes().len() as u32 + 2)
+        self.sample.as_ref().map_or(2, PassSample::query_count)
+    }
+
+    pub(super) fn split_index(&self) -> Option<usize> {
+        Some(self.sample.as_ref()?.split()?.index)
+    }
+
+    /// # Safety
+    /// Called exactly once for the selected pass, after its dependencies
+    /// and before opening a rendering scope, on the leased command buffer.
+    pub(super) unsafe fn split(&self, command: vk::CommandBuffer) {
+        // SAFETY: The extra query follows every pass-end slot in storage.
+        // The reset covers it and the final Graph marker is still distinct.
+        unsafe {
+            self.pool.owner.device.raw().cmd_write_timestamp2(
+                command,
+                vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+                self.pool.pool,
+                self.base() + self.count() - 2,
+            );
+        }
     }
 
     /// # Safety
@@ -748,6 +766,12 @@ mod tests {
     #[test]
     #[ignore = "explicit real-GPU optional timestamp/query and memory lifetime test"]
     fn vulkan_graph_optional_metrics_reuse_queries_before_cpu_readback_consumption() {
+        for pass in [None, Some("read"), Some("culled")] {
+            check_timestamp_reuse(pass);
+        }
+    }
+
+    fn check_timestamp_reuse(pass: Option<&str>) {
         use crate::graph::{BufferDesc, Graph};
         use std::collections::HashMap;
 
@@ -794,7 +818,7 @@ mod tests {
             drop(submission);
 
             runtime.set_profiling(true).unwrap();
-            let collector = PassProfiler::new(2, 2, 32);
+            let collector = PassProfiler::with_split(2, 2, 32, pass);
             runtime.set_pass_profiler(Some(collector.clone())).unwrap();
             let query_owner = Arc::clone(&runtime.timestamp_pool.as_ref().unwrap().0);
             let mut expected = HashMap::new();

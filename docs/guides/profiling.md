@@ -107,6 +107,25 @@ D3D12 では API 呼び出し時間を誤差の目安に使う。これは絶対
 GPU 描画は描画グラフのコマンド区間。提示用の GPU 処理を分離し、未計測の処理もあり得る空白をそのまま残す。
 時間軸の重なりだけで待ちの原因やハードウェア全体の稼働率を決めない。
 
+<a id="vulkan-pass-split"></a>
+
+### Vulkan のパス内の追加計測
+
+Terrain Lab とフレーム検証シーンで、通常の `--vulkan --frames N --frame-profile FILE --cpu-times CPU_FILE`
+に `--vulkan-split-pass scene_opaque` を加える。時間方向の合成なら `--vulkan-split-pass "Temporal resolve"` を使う。
+アプリからは `FrameProfiler::start_with_split(&mut renderer, frames, Some("scene_opaque"))` で指定できる。
+各 Graph で指定名に完全一致した最初の実行パスを測る。フレームごとの JSON 行の
+`submissions[]` に追加される `pass_split` を読む。対象が実行されなかったときや通常収録ではこの項目はない。
+
+- `index` は同じ投入の `passes` を引く 0 始まりの番号。名前は `passes[index][0]` で確認する。
+- `before_commands.ns` は前の境界から先頭バリア直後まで、`commands.ns` はそこから操作の終了境界まで。
+  両者は丸め誤差を除いて `passes[index][1].ns` に含まれる。合計時間に加算しない。
+  `missing` は未測定として扱う。
+
+境界は GPU 上のタイムスタンプで、処理の重なりや後続ステージでの待ちもある。
+バリアの費用やシェーダ単体の実行時間を直接示す値ではない。追加点も実行順に影響し得るため、
+同じ入力の通常収録と比較する。[Terrain Lab の測定例](../verification/world.md#vulkan-pass-split)
+
 ### Tracy と共通 API
 
 `& $profileGame setup` は[固定版 Tracy](../development/diagnostics.md#tracy-profiling)の ZIP とバイナリを検証してメインチェックアウトの `.tools` に配置する。
