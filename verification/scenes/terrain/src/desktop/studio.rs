@@ -1,0 +1,174 @@
+mod check;
+#[path = "../../../../../tools/sashiko-terrain-editor/src/studio/edit.rs"]
+mod edit;
+#[path = "../../../../../tools/sashiko-terrain-editor/src/studio/panel.rs"]
+mod panel;
+#[path = "../../../../../tools/sashiko-terrain-editor/src/studio/water.rs"]
+mod water;
+const CAMERA_NAMES: [&str; 6] = ["渓流", "上空", "水辺", "浅瀬", "林道", "全景"];
+include!("../../../../../tools/sashiko-terrain-editor/src/studio/core.rs");
+pub(super) fn run(
+    assets: &Path,
+    backend: RuntimeConfig,
+    scene: Scene,
+    options: &Options,
+    workspace: Option<&Path>,
+) -> Result<()> {
+    let check = options.studio_check.as_deref();
+    let folder = if let Some(output) = check {
+        std::fs::create_dir(output)?;
+        output.join("case")
+    } else if let Some(workspace) = workspace {
+        workspace.to_owned()
+    } else if let Some(user) = &options.profile.user {
+        user.join("terrain-review")
+    } else {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("provide --workspace DIR")?)
+            .join("Sashiko")
+            .join("terrain-lab")
+    };
+    let mut policy = sashiko::window::FrameThread::default();
+    let status = policy.set(serde_json::from_value(serde_json::json!(
+        &options.profile.frame_thread
+    ))?)?;
+    if let Some(reason) = status.fallback {
+        eprintln!("Frame thread: {reason}");
+    }
+    let review = TerrainReview::open(&folder, || options.document())?;
+    eprintln!("Terrain Lab • {}", review.folder().display());
+    if check.is_none() {
+        restore_palette(assets, review.cook())?;
+    } else if assets.join("palette.json").is_file() {
+        let palette: sashiko::terrain::GroundPalette =
+            serde_json::from_slice(&std::fs::read(assets.join("palette.json"))?)?;
+        if palette != review.cook().document().palette {
+            return Err("use preview assets matching the studio check source".into());
+        }
+    }
+    let mut editor = Editor::new(review, Light::for_scene(scene));
+    if options.ground_style.is_some() {
+        editor.brush = Brush::Grass;
+        editor.message =
+            "草地を観察    J  見本全景    F1〜F5  足元    Tab  パネルを隠す".to_owned();
+    }
+    let extent = extent(options.width)?;
+    let (mut host, mut renderer, mut stage) = open(
+        assets,
+        backend,
+        scene,
+        extent,
+        false,
+        options,
+        Some(editor.review.cook().clone()),
+    )?;
+    let restored = editor.resume(&mut stage);
+    editor.report(restored, check.is_some())?;
+    if options.night {
+        editor.hour = HOURS.len() - 1;
+        editor.rain = 0;
+        editor.refresh = true;
+    }
+    if options.downpour {
+        editor.rain = 2;
+        editor.refresh = true;
+        editor.paused = false;
+    }
+    stage.env = editor.climate()?;
+    let incoming = editor.inbox();
+    editor.report(incoming, check.is_some())?;
+    let mut scripted = check.map(check::Workflow::new);
+    let mut frame = 0;
+    while !editor.exit {
+        let start = Instant::now();
+        host.pump(Duration::ZERO);
+        if host.closed() {
+            break;
+        }
+        frame += 1;
+        let window = host.window();
+        let input = host.input();
+        if let Some(test) = &mut scripted {
+            test.before(frame, input, &mut editor, &stage)?;
+            test.rollback(frame, &mut editor, &mut stage, &mut renderer)?;
+        }
+        let was_typing = input.typing;
+        editor.input(input, &mut stage, &mut renderer, scripted.is_some())?;
+        if editor.exit {
+            break;
+        }
+        if was_typing != editor.typing {
+            input.typing = editor.typing;
+            input.moves.fill(false);
+            window.set_ime_allowed(editor.typing);
+            if editor.typing {
+                use winit::dpi::{PhysicalPosition, PhysicalSize};
+                let scale = extent[0] as f32 / SIZE[0];
+                window.set_ime_cursor_area(
+                    PhysicalPosition::new(1112. * scale, 248. * scale),
+                    PhysicalSize::new(220., 24.),
+                );
+            }
+        }
+        editor.update(&mut stage, &mut renderer, scripted.is_some())?;
+        if let Some(test) = &mut scripted {
+            test.after(frame, &editor, &stage, start.elapsed())?;
+        }
+        let output = scripted
+            .as_ref()
+            .and_then(|t| t.capture(frame, options.all_frames));
+        let res = support::present(
+            &mut host,
+            &mut renderer,
+            &mut stage,
+            frame,
+            output.as_ref().map(|_| CapturePlane::DisplayColor),
+            |_, capture| {
+                capture::save_png(
+                    output.as_deref().ok_or("unexpected editor capture")?,
+                    capture,
+                )
+            },
+        );
+        if host.closed() && scripted.is_none() {
+            break;
+        }
+        res?;
+        if let Some(test) = &scripted {
+            if test.finished(frame) {
+                break;
+            }
+        } else {
+            // Avoid advancing the fixed 60 Hz input and rain loop at the
+            // monitor refresh rate on a high-refresh presentation surface.
+            let delay = Duration::from_secs_f64(1. / 60.).saturating_sub(start.elapsed());
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+        }
+    }
+    if let Some(test) = scripted {
+        test.finish(frame, &editor, assets)?;
+    }
+    // A closed window never publishes an outstanding edit. Reclaim the
+    // single bounded worker before releasing the host and its review data.
+    if let Some(job) = editor.regeneration.take() {
+        drop(job.finish(&mut editor.review));
+    }
+    stage.finish(renderer)
+}
+
+fn verify(e: &Editor, s: &Stage) -> Result<bool> {
+    let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
+    let saved = water::Saved::open(&reopened)?.ok_or("missing published water")?;
+    let ground = crate::lab::prepare(reopened.cook())?;
+    let mut rain = lab::water(reopened.cook(), &ground)?;
+    rain.restore(&saved.water)?;
+    Ok(rain.checkpoint() == s.rt.weather.water.checkpoint()
+        && saved.wind_clock == s.rt.snapshot.time.wind
+        && saved.paused == e.paused
+        && saved.rain == e.rain
+        && saved.wind == e.wind
+        && saved.hour == e.hour
+        && saved.surface == water::Saved::capture(e, s).surface
+        && (rain.stored_m3() - rain.balance().retained_m3()).abs() < 1e-6)
+}

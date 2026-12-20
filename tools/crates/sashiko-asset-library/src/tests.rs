@@ -1,0 +1,40 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn detect_damage_and_stale_project_edits() {
+    let path = std::env::temp_dir().join(format!(
+        "sashiko-library-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(path.join("images")).unwrap();
+    let hash = format!("{:x}", Sha256::digest(b"bark"));
+    let original = path.join("images").join(&hash);
+    fs::write(&original, b"bark").unwrap();
+    fs::write(
+        path.join("library.json"),
+        json!({"version":2,"materials":{"oak":{
+            "id":"oak","kind":"tree","version":1,"design":{"size":1},"images":{"bark":hash}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let library = Library::open(&path).unwrap();
+    let oak = library.get("oak").unwrap();
+    assert_eq!(library.image(oak, "bark").unwrap(), b"bark");
+    fs::write(original, b"broken").unwrap();
+    assert!(library.image(oak, "bark").is_err());
+    let mut first = DesignEdit::open(&path, "oak").unwrap();
+    let mut stale = DesignEdit::open(&path, "oak").unwrap();
+    first.save(json!({"size":2})).unwrap();
+    assert!(stale.save(json!({"size":3})).is_err());
+    assert_eq!(
+        Library::open(&path).unwrap().get("oak").unwrap().design,
+        Some(json!({"size":2}))
+    );
+    fs::remove_dir_all(path).unwrap();
+}

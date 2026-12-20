@@ -44,8 +44,15 @@ impl Document {
         }
     }
 
+    #[cfg(all(test, feature = "memory-profiling", windows))]
     pub fn from_args(args: &clap::ArgMatches) -> Result<Self> {
-        let mut doc = read_design(args.get_one::<String>("preset").unwrap())?;
+        Self::from_library(args, None)
+    }
+    pub fn from_library(args: &clap::ArgMatches, design: Option<Document>) -> Result<Self> {
+        let mut doc = match design {
+            Some(d) => d,
+            None => read_design(args.get_one::<String>("preset").unwrap())?,
+        };
         if let Some(&seed) = args.get_one::<u64>("seed") {
             doc.set_seed(seed);
         }

@@ -81,6 +81,10 @@ impl Panel {
             .find(|(r, _)| r.contains(pos))
             .map(|(_, a)| *a)
     }
+    #[allow(
+        dead_code,
+        reason = "Only the verification host drives controls by name"
+    )]
     pub(super) fn center(&self, action: Action) -> Result<[f32; 2]> {
         self.hit
             .iter()
@@ -215,7 +219,13 @@ impl Panel {
                 self.line([x, 44.], [x + 10., 24.], 2.6, GREEN);
             }
             self.line([50., 24.], [61., 44.], 2.6, GREEN);
-            self.label(rect(76., 12., 168., 42.), "Terrain Lab", 22., LIGHT, false)?;
+            self.label(
+                rect(76., 12., 168., 42.),
+                "Terrain Editor",
+                19.,
+                LIGHT,
+                false,
+            )?;
             self.group(
                 rect(216., 16., 312., 38.),
                 [
@@ -227,13 +237,7 @@ impl Panel {
             )?;
             self.group(
                 rect(542., 16., 368., 38.),
-                std::array::from_fn::<_, 6, _>(|i| {
-                    (
-                        ["渓流", "上空", "水辺", "浅瀬", "林道", "全景"][i],
-                        Action::Camera(i),
-                        false,
-                    )
-                }),
+                std::array::from_fn::<_, 6, _>(|i| (CAMERA_NAMES[i], Action::Camera(i), false)),
             )?;
             self.group(
                 rect(944., 16., 380., 38.),
@@ -247,7 +251,9 @@ impl Panel {
             self.button(rect(1338., 16., 84., 38.), "隠す  Tab", Action::Hide, false)?;
             self.fill(LEFT, PANEL, 12.);
             self.fill(RIGHT, PANEL, 12.);
-            if e.layers {
+            if e.planting.is_some() {
+                self.plant_tools(e)?;
+            } else if e.layers {
                 self.layer_list(e)?;
             } else {
                 self.tools(e)?;
@@ -262,7 +268,12 @@ impl Panel {
             self.group(
                 rect(1120., 108., 284., 38.),
                 [
-                    ("環境", Action::Review(false), !e.review_tab && !e.layers),
+                    (
+                        "環境",
+                        Action::Review(false),
+                        !e.review_tab && !e.layers && e.planting.is_none(),
+                    ),
+                    ("植生", Action::Plants, e.planting.is_some()),
                     ("管理", Action::Layers, e.layers),
                     ("Codex", Action::Review(true), e.review_tab),
                 ],
@@ -716,16 +727,35 @@ impl Panel {
         &mut self,
         e: &Editor,
         lens: Lens,
-        g: &TerrainDetail,
         sound: &ambience::Sound,
+        water: &sashiko::environment::water::TerrainWater,
+        ground: &sashiko::landscape::TerrainRuntime,
         r: &mut WindowRenderer,
     ) -> Result<()> {
+        let g = &ground.detail;
         if e.dirty {
             self.layout(e, sound)?;
         }
         self.draws.truncate(self.base);
         if self.visible && e.mode == Mode::Edit {
             self.outline(e, lens, g);
+            if e.layers && e.survey > 0 {
+                self.overview(e, water, ground);
+            }
+            if e.planting.is_some()
+                && let Some(p) = e
+                    .review
+                    .cook()
+                    .document()
+                    .scene
+                    .plants
+                    .iter()
+                    .find(|p| Some(p.id) == e.selected)
+                && let Some([x, y]) = Self::project(lens, g, p.xz)
+                && self.canvas([x, y])
+            {
+                self.fill(rect(x - 5., y - 5., 10., 10.), GOLD, 5.);
+            }
         }
         self.list
             .replace(&self.draws)
@@ -895,7 +925,155 @@ impl Panel {
                 ("高さ ＋", NodeHeight(1), false),
             ],
         )?;
-        self.button(row(15.), "素材ライブラリ", Library, false)?;
+        self.group(
+            row(15.),
+            [
+                ("素材ライブラリ", Library, false),
+                (
+                    ["広域表示", "保護", "飽和", "傾斜", "集水", "水深"][e.survey],
+                    Map,
+                    e.survey != 0,
+                ),
+            ],
+        )?;
         Ok(())
+    }
+}
+
+impl Panel {
+    fn plant_tools(&mut self, e: &Editor) -> Result<()> {
+        use Action::*;
+        let row = |n: f32| rect(36., 104. + n * 36., 222., 31.);
+        let p = &e.plant;
+        let plants = &e.review.cook().document().scene.plants;
+        self.tag(36., 104., &format!("植生   {} 個体", plants.len()))?;
+        self.button(
+            row(1.),
+            if p.asset.is_empty() {
+                "素材ライブラリ"
+            } else {
+                &p.asset
+            },
+            Library,
+            false,
+        )?;
+        self.group(
+            row(2.),
+            [
+                ("単体", PlantTool(0), e.planting == Some(0)),
+                ("散布", PlantTool(1), e.planting == Some(1)),
+                ("消去", PlantTool(2), e.planting == Some(2)),
+            ],
+        )?;
+        for (i, text) in [
+            format!("半径 {:.2} m", e.radius),
+            format!("密度 {:.2} /㎡", p.density),
+            format!("間隔 {:.2} m", p.spacing),
+            format!("最小 {:.2}", p.min),
+            format!("最大 {:.2}", p.max),
+            format!("種 {}", p.seed),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 216. + 36. * i as f32;
+            self.tag(36., y, text)?;
+            self.button(rect(170., y, 40., 29.), "−", PlantSetting(i, -1), false)?;
+            self.button(rect(216., y, 40., 29.), "＋", PlantSetting(i, 1), false)?;
+        }
+        self.group(
+            row(9.5),
+            [
+                ("選択", PlantTool(3), e.planting == Some(3)),
+                ("移動", PlantTool(4), e.planting == Some(4)),
+            ],
+        )?;
+        let chosen = plants.iter().find(|x| Some(x.id) == e.selected);
+        self.tag(
+            36.,
+            485.,
+            &chosen.map_or("未選択".to_owned(), |x| {
+                format!("#{}   {}", x.id, x.asset)
+            }),
+        )?;
+        self.group(
+            row(11.5),
+            [
+                ("回転 −", PlantAdjust(-1), false),
+                ("回転 ＋", PlantAdjust(1), false),
+            ],
+        )?;
+        self.group(
+            row(12.5),
+            [
+                ("縮小", PlantAdjust(-2), false),
+                ("拡大", PlantAdjust(2), false),
+            ],
+        )?;
+        self.group(
+            row(13.5),
+            [
+                ("割り当て", PlantAdjust(3), false),
+                ("削除", PlantAdjust(4), false),
+            ],
+        )?;
+        self.button(row(15.), "地形ブラシに戻る", Plants, false)
+    }
+    fn overview(
+        &mut self,
+        e: &Editor,
+        water: &sashiko::environment::water::TerrainWater,
+        ground: &sashiko::landscape::TerrainRuntime,
+    ) {
+        let map = water.map();
+        let [width, height] = map.dimensions();
+        let step = width.max(height).div_ceil(24);
+        let scale = 280. / width.max(height) as f32;
+        let px = step as f32 * scale;
+        self.fill(
+            rect(
+                288.,
+                91.,
+                width as f32 * scale + 8.,
+                height as f32 * scale + 8.,
+            ),
+            DARK,
+            4.,
+        );
+        for (i, soil) in water.soil_water().enumerate() {
+            let x = i % width;
+            let y = i / width;
+            if !x.is_multiple_of(step) || !y.is_multiple_of(step) {
+                continue;
+            }
+            let c = &map.cells()[i];
+            let value = match e.survey {
+                1 => e
+                    .review
+                    .cook()
+                    .protection(map.center(i))
+                    .unwrap_or_default(),
+                2 => soil.saturation,
+                3 => c.slope.atan() / std::f32::consts::FRAC_PI_2,
+                4 => c.catchment_m2.ln_1p() / 12.,
+                _ => ground
+                    .contact(map.center(i), water.ponds())
+                    .map_or(0., |(_, depth)| depth * 20.),
+            }
+            .clamp(0., 1.);
+            let color = ((32. + 214. * value) as u32) << 16
+                | ((70. + 151. * value) as u32) << 8
+                | (142. - 70. * value) as u32;
+            self.fill(
+                rect(
+                    292. + x as f32 * scale,
+                    95. + y as f32 * scale,
+                    px.min((width - x) as f32 * scale),
+                    px.min((height - y) as f32 * scale),
+                ),
+                color,
+                0.,
+            );
+        }
     }
 }

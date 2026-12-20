@@ -16,8 +16,7 @@ fn main() -> Result<()> {
         .unwrap_or_else(|| assets.join("terrain"));
     let asset = TerrainAsset::open(&root, 1_600_000)?;
     let ground = TerrainRuntime::new(&asset)?;
-    let [a, b] = ground.detail.base().grid().bounds();
-    let feet = ground.feet([(a[0] + b[0]) * 0.5 - 4.5, (a[1] + b[1]) * 0.5])?;
+    let feet = ground.feet(ground.scene.spawn(ground.detail.base().grid()))?;
     println!(
         "terrain {} at {:?}, {} pools",
         asset.revision,
@@ -26,7 +25,7 @@ fn main() -> Result<()> {
     );
     if args.iter().any(|v| v == "--check") {
         let store = sashiko::asset::ObjectStore::new(&root);
-        for map in asset.maps.values() {
+        for map in asset.maps.values().chain(asset.vegetation.values()) {
             store.load(map)?;
         }
         let mut water = ground.water(asset.document.to_bytes(), 30)?;

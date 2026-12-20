@@ -433,6 +433,12 @@ fn open(
 ) -> Result<(WindowHost<Input>, Session, Option<usize>)> {
     let studio = Studio::new(d, materials).map_err(|e| e.to_string())?;
     let mut editor = Editor::new(studio, out.to_owned());
+    if let Some(root) = args.get_one::<PathBuf>("library") {
+        editor.project = Some(sashiko_asset_library::DesignEdit::open(
+            root,
+            args.get_one::<String>("preset").unwrap(),
+        )?);
+    }
     if let Some(path) = args.get_one::<PathBuf>("tree") {
         if !path
             .extension()

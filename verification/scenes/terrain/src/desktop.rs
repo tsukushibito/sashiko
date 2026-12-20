@@ -138,8 +138,9 @@ pub(super) struct Options {
 }
 #[path = "../../../../tools/sashiko-terrain-editor/src/controls.rs"]
 mod controls;
-#[path = "../../../../tools/sashiko-terrain-editor/src/studio.rs"]
 mod studio;
+#[path = "../../../../tools/sashiko-terrain-editor/src/transaction.rs"]
+mod transaction;
 use controls::Controls;
 
 trait Lighting {
@@ -269,20 +270,16 @@ fn open(
     } else {
         base.clone()
     };
-    let models = (!options.bare_ground)
-        .then(|| Models::read(assets))
-        .transpose()?;
     let light = Light::for_scene(scene);
     let ground = crate::lab::prepare(&cook)?;
-    let [lo, hi] = ground.detail.base().grid().bounds();
-    let start = if interactive {
-        [
-            (lo[0] + hi[0]) * 0.5 - 4.5_f32.min((hi[0] - lo[0]) * 0.25),
-            (lo[1] + hi[1]) * 0.5,
-        ]
+    let models = if options.bare_ground {
+        None
+    } else if !ground.scene.plants.is_empty() || !ground.scene.rocks.is_empty() {
+        Some(Models::project(&ground, assets, None)?)
     } else {
-        [-4.5, 0.]
+        Some(Models::read(assets)?)
     };
+    let start = ground.scene.spawn(ground.detail.base().grid());
     let feet = ground.feet(start)?;
     let mut lens = match options.camera {
         Some(i) => Lens::preset(i),
@@ -398,187 +395,6 @@ fn open(
 impl Stage {
     fn replace(&mut self, renderer: &mut WindowRenderer, cook: TerrainCook) -> Result<()> {
         self.replace_with(renderer, cook, None, || Ok(()))
-    }
-    fn replace_with(
-        &mut self,
-        renderer: &mut WindowRenderer,
-        cook: TerrainCook,
-        baseline: Option<&sashiko::environment::water::TerrainWater>,
-        publish: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let changed = self.cook.document().palette != cook.document().palette;
-        if changed {
-            studio::restore_palette(&self.map_root, &cook)?;
-        }
-        let result = self.install_prepared(renderer, cook, baseline, publish);
-        if result.is_err() && changed {
-            studio::restore_palette(&self.map_root, &self.cook)?;
-        }
-        result
-    }
-    fn install_prepared(
-        &mut self,
-        renderer: &mut WindowRenderer,
-        cook: TerrainCook,
-        baseline: Option<&sashiko::environment::water::TerrainWater>,
-        publish: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let (ground, mut changes) = crate::lab::rebuild(&self.rt.ground, &cook)?;
-        let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
-        if palette_changed {
-            changes.shading = ground.detail.base().grid().tiles().collect();
-        }
-        if ground.habitat.palette == self.rt.ground.habitat.palette
-            && changes.samples.is_empty()
-            && changes.shading.is_empty()
-            && changes.drainage.is_empty()
-            && changes.collision.is_empty()
-        {
-            // Layer locks and other metadata-only edits still change the
-            // document digest used to bind a saved water checkpoint.
-            let mut water = lab::water(&cook, &ground)?;
-            water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
-            publish()?;
-            self.rt.weather.water = water;
-            self.rt.ground = ground;
-            self.cook = cook;
-            return Ok(());
-        }
-        let prior = &self.rt.ground;
-        if self.rt.probes.is_none()
-            && ground.detail.shares_geometry(&prior.detail)
-            && ground.habitat.palette == prior.habitat.palette
-            && changes.samples.iter().all(|&id| {
-                let a = ground.detail.base().tile(id).unwrap();
-                let b = prior.detail.base().tile(id).unwrap();
-                a.samples()
-                    .iter()
-                    .zip(b.samples())
-                    .all(|(p, q)| p.material == q.material)
-            })
-        {
-            let mut water = lab::water(&cook, &ground)?;
-            water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
-            self.rt.maps.repaint(
-                renderer,
-                (prior, &ground),
-                &changes,
-                &mut self.rt.materials,
-                &self.rt.handles,
-                publish,
-            )?;
-            self.rt.weather.water = water;
-            self.rt.ground = ground;
-            self.cook = cook;
-            return Ok(());
-        }
-        let geo = Geometry::build(
-            &ground,
-            self.rt.models.as_ref(),
-            Some((&changes, &self.rt.cover)),
-            self.rt.light != Light::Ibl,
-        )?;
-        let mut new_water = lab::water(&cook, &ground)?;
-        new_water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
-        let camera = self.rt.lens.view(self.rt.extent)?;
-        if !renderer.wait_idle(WAIT)? {
-            return Err("waiting for terrain edit boundary".into());
-        }
-        let atlas = palette_changed
-            .then(|| textures::Maps::prepare_atlas(renderer, &self.map_root, &ground))
-            .transpose()?;
-        let surface = self.rt.maps.prepare(renderer, &ground, &changes)?;
-        let water_mesh = geometry::water(&ground, self.rt.bounds)?
-            .map(|data| self.rt.meshes.create(data))
-            .transpose()?;
-        let mut objects = self.rt.objects.clone();
-        let mut probes = None;
-        let mut groups = Vec::new();
-        // Retain every old mesh handle and image until the complete new
-        // set, including its indirect scene, has passed preparation.
-        let prepare = (|| -> Result<()> {
-            for page in geo.pages {
-                objects[self.rt.indices[page.slot]].mesh = self.rt.meshes.create(page.mesh)?;
-            }
-            if let Some(p) = &atlas {
-                p.bind(&mut self.rt.materials, self.rt.handles[0])?;
-            }
-            surface.bind(&mut self.rt.materials, &self.rt.handles)?;
-            let mut ready = SceneAssets::new(&mut self.rt.meshes, &mut self.rt.materials, &objects);
-            if let Some(mesh) = water_mesh {
-                ready.preload_mesh(mesh);
-            }
-            if let Some(rays) = geo.rays {
-                // The probe volume prepares the complete scene with its passes.
-                let (p, types) = TerrainRenderer::prepare_probes(renderer, ready, rays)?;
-                probes = Some(p);
-                groups = types;
-            } else if self.rt.probes.is_some() {
-                renderer.prepare_scene_with_passes(ready, |_| Ok(()))?;
-            } else {
-                renderer.prepare_scene(ready)?;
-            }
-            renderer.cut_camera(camera)?;
-            // The case may have changed since the brush was released. Keep
-            // the old scene available until the durable commit succeeds.
-            publish()
-        })();
-        if let Err(error) = prepare {
-            renderer.retire_probes(&mut probes)?;
-            if atlas.is_some() {
-                self.rt
-                    .maps
-                    .restore_atlas(&mut self.rt.materials, self.rt.handles[0])?;
-            }
-            self.rt
-                .maps
-                .surface
-                .bind(&mut self.rt.materials, &self.rt.handles)?;
-            for (old, new) in self.rt.objects.iter().zip(&objects) {
-                if old.mesh != new.mesh {
-                    self.rt.meshes.remove(new.mesh)?;
-                }
-            }
-            if let Some(mesh) = water_mesh {
-                self.rt.meshes.remove(mesh)?;
-            }
-            let mut ready = SceneAssets::new(
-                &mut self.rt.meshes,
-                &mut self.rt.materials,
-                &self.rt.objects,
-            );
-            if let Some(mesh) = self.rt.water_mesh {
-                ready.preload_mesh(mesh);
-            }
-            if let Some(old) = &self.rt.probes {
-                old.restore_scene(renderer, ready)?;
-            } else {
-                renderer.prepare_scene_with_passes(ready, |_| Ok(()))?;
-            }
-            return Err(error);
-        }
-        renderer.retire_probes(&mut self.rt.probes)?;
-        for (old, new) in self.rt.objects.iter().zip(&objects) {
-            if old.mesh != new.mesh {
-                self.rt.meshes.remove(old.mesh)?;
-            }
-        }
-        if let Some(mesh) = self.rt.water_mesh {
-            self.rt.meshes.remove(mesh)?;
-        }
-        self.rt.water_mesh = water_mesh;
-        self.rt.objects = objects;
-        self.rt.probes = probes;
-        self.rt.gi_groups = groups;
-        if let Some(p) = atlas {
-            self.rt.maps.commit_atlas(p);
-        }
-        self.rt.maps.surface = surface;
-        self.rt.cover = geo.cover;
-        self.rt.weather.water = new_water;
-        self.rt.ground = ground;
-        self.cook = cook;
-        Ok(())
     }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, _quality: bool) -> Result<()> {
         let n = if self.steady {
@@ -731,4 +547,13 @@ impl Options {
         }
         doc
     }
+}
+
+fn camera_at(n: usize, ground: &Ground) -> Lens {
+    let mut lens = Lens::preset(n);
+    lens.place_on(ground);
+    if matches!(n, 10 | 12..=16) {
+        lens.close_to(ground);
+    }
+    lens
 }

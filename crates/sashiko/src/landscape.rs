@@ -22,6 +22,7 @@ pub use render::{TerrainRenderer, TerrainSettings};
 pub struct TerrainPhysics {
     parts: Vec<PreparedStaticMesh>,
     world: PhysicsWorld,
+    walking: Option<PhysicsWorld>,
     motor: CapsuleMotor,
 }
 #[cfg(feature = "physics")]
@@ -32,7 +33,11 @@ impl TerrainPhysics {
     pub fn parts(&self) -> &[PreparedStaticMesh] {
         &self.parts
     }
-    fn build(detail: &TerrainDetail, previous: Option<(&Self, &TerrainChangeSet)>) -> Result<Self> {
+    fn build(
+        detail: &TerrainDetail,
+        scene: &crate::terrain::TerrainLayout,
+        previous: Option<(&Self, &TerrainChangeSet)>,
+    ) -> Result<Self> {
         let grid = detail.base().grid();
         let mut world = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
         let mut parts = Vec::with_capacity(grid.tile_count());
@@ -48,16 +53,48 @@ impl TerrainPhysics {
             parts.push(part);
         }
         world.synchronize();
+        // Picking and feet must always hit the original detailed surface.
+        // The walking world shares its prepared mesh indices and adds trunks.
+        let walking = if scene.plants.iter().any(|p| p.trunk > 0.) {
+            let mut solid = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
+            for part in &parts {
+                part.install(&mut solid)?;
+            }
+            let mut vertices = Vec::new();
+            let mut triangles = Vec::new();
+            for tree in scene.plants.iter().filter(|p| p.trunk > 0.) {
+                let [x, z] = tree.xz;
+                let base = vertices.len() as u32;
+                let y = detail.height(tree.xz).ok_or("missing tree support")?;
+                let radius = (tree.trunk * tree.scale).max(0.025);
+                for i in 0..12 {
+                    let (s, c) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
+                    for h in [-0.32, 2.5 * tree.scale.max(0.4)] {
+                        vertices.push(Vec3::new(x + c * radius, y + h, z + s * radius));
+                    }
+                    let a = base + i * 2;
+                    let b = base + (i + 1) % 12 * 2;
+                    triangles.extend([[a, a + 1, b], [b, a + 1, b + 1]]);
+                }
+            }
+            PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?.install(&mut solid)?;
+            solid.synchronize();
+            Some(solid)
+        } else {
+            None
+        };
         let motor = CapsuleMotor::new(0.26, 1.74, 0.28, 0.91, 0.23)?;
 
         Ok(Self {
             parts,
             world,
+            walking,
             motor,
         })
     }
 }
 pub struct TerrainRuntime {
+    pub scene: crate::terrain::TerrainLayout,
     pub detail: TerrainDetail,
     pub pools: Arc<PoolNetwork>,
     pub habitat: Arc<Habitat>,
@@ -68,6 +105,7 @@ impl TerrainRuntime {
     pub fn new(asset: &TerrainAsset) -> Result<Self> {
         Self::build(
             asset.detail.clone(),
+            &asset.scene,
             &asset.palette,
             asset.pools.clone().ok_or("missing drainage")?,
             None,
@@ -78,16 +116,25 @@ impl TerrainRuntime {
     }
     pub fn build(
         detail: TerrainDetail,
+        scene: &crate::terrain::TerrainLayout,
         palette: &crate::terrain::GroundPalette,
         pools: Arc<PoolNetwork>,
         previous: Option<(&Self, &TerrainChangeSet)>,
     ) -> Result<Self> {
+        if detail.base().grid() != pools.map().grid() {
+            return Err("ground and water grids differ".into());
+        }
         let previous = previous.filter(|(old, _)| old.detail.base().grid() == detail.base().grid());
         #[cfg(feature = "physics")]
         let physics = match previous {
-            Some((old, delta)) if delta.collision.is_empty() => old.physics.clone(),
+            Some((old, delta))
+                if delta.collision.is_empty() && old.scene.plants == scene.plants =>
+            {
+                old.physics.clone()
+            }
             _ => Arc::new(TerrainPhysics::build(
                 &detail,
+                scene,
                 previous.map(|(o, d)| (&*o.physics, d)),
             )?),
         };
@@ -132,6 +179,7 @@ impl TerrainRuntime {
         };
         Ok(Self {
             detail,
+            scene: scene.clone(),
             pools,
             habitat,
             #[cfg(feature = "physics")]
@@ -171,7 +219,7 @@ impl TerrainRuntime {
             .physics
             .motor
             .resolve(
-                &self.physics.world,
+                self.physics.walking.as_ref().unwrap_or(&self.physics.world),
                 feet,
                 step - Vec3::Y * 0.055,
                 Bodies::Fixed,

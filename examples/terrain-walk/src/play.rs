@@ -100,6 +100,7 @@ pub fn run(
         RuntimeConfig::D3D12(Default::default())
     };
     let settings = TerrainSettings {
+        extent: [1920, 1080],
         light: if gi { Light::Dynamic } else { Light::Ibl },
         audio: frames.is_none() && !has("--mute"),
         ..Default::default()
@@ -136,6 +137,16 @@ pub fn run(
     };
     let water = ground.water(asset.document.to_bytes(), 30)?;
     let store = sashiko::asset::ObjectStore::new(root);
+    let models = ((!ground.scene.plants.is_empty() || !ground.scene.rocks.is_empty())
+        && !has("--bare-ground"))
+    .then(|| {
+        sashiko::landscape::render::geometry::Models::project(
+            &ground,
+            assets,
+            Some((&store, asset)),
+        )
+    })
+    .transpose()?;
     let scene = TerrainScene {
         ground,
         water,
@@ -145,7 +156,7 @@ pub fn run(
             yaw: 0.15,
             pitch: -0.28,
         },
-        models: None,
+        models,
         package: Some((&store, asset)),
     };
     let (mut renderer, mut world) =

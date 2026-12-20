@@ -85,7 +85,7 @@ mod tests {
         };
         let original = TerrainCook::new(lab::ravine())?;
         let base = original.detail(lab::FACE_BUDGET)?;
-        let mut initial = Baked::new();
+        let mut initial = Baked::new(base.base().grid())?;
         initial.fill(
             &lab::Habitat::new(
                 &base,

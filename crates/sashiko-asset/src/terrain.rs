@@ -5,17 +5,20 @@ use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, 
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 use sashiko_terrain::{HydrologyMap, PoolNetwork, TerrainDetail};
 
 #[derive(Debug, Clone)]
 pub struct TerrainAsset {
+    pub uptake: [f32; 2],
+    pub scene: sashiko_terrain::TerrainLayout,
     pub detail: TerrainDetail,
     pub palette: sashiko_terrain::GroundPalette,
     pub pools: Option<Arc<PoolNetwork>>,
     pub revision: Digest,
     pub document: Digest,
     pub maps: std::collections::BTreeMap<String, BlobRef>,
+    pub vegetation: std::collections::BTreeMap<String, BlobRef>,
 }
 impl TerrainAsset {
     pub fn open(root: &Path, limit: usize) -> io::Result<Self> {
@@ -25,20 +28,24 @@ impl TerrainAsset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainResources {
+    pub uptake: [f32; 2],
+    pub scene: sashiko_terrain::TerrainLayout,
     pub palette: sashiko_terrain::GroundPalette,
     pub detail: Vec<BlobRef>,
     pub water: Option<[BlobRef; 2]>,
     #[serde(default)]
     pub maps: std::collections::BTreeMap<String, BlobRef>,
+    pub vegetation: std::collections::BTreeMap<String, BlobRef>,
 }
 /// Logical texture keys shared by the publishing and loading paths.
-pub const GROUND_MAPS: [&str; 11] = [
+pub const GROUND_MAPS: [&str; 12] = [
     "soil.rgba",
     "soil_n.rgba",
     "gravel.rgba",
     "gravel_n.rgba",
     "relief.rgba",
     "stone.rgba",
+    "stone_n.rgba",
     "sward.rgba",
     "sward_relief.rgba",
     "irradiance.hdr16",
@@ -53,7 +60,7 @@ fn validate_map(name: &str, data: &[u8]) -> io::Result<()> {
         _ => {
             let (w, h, m): (usize, usize, usize) = match name {
                 "sward.rgba" | "sward_relief.rgba" => (6144, 4096, 7),
-                "stone.rgba" => (1024, 1024, 11),
+                "stone.rgba" | "stone_n.rgba" => (1024, 1024, 11),
                 _ => (2048, 2048, 12),
             };
             let header = [w, h, m].map(|v| (v as u32).to_le_bytes());
@@ -102,6 +109,7 @@ impl TerrainIndex {
             .chain(&self.resources.detail)
             .chain(self.resources.water.iter().flatten())
             .chain(self.resources.maps.values())
+            .chain(self.resources.vegetation.values())
     }
     pub fn load_asset(&self, store: &ObjectStore, limit: usize) -> io::Result<TerrainAsset> {
         self.check()?;
@@ -132,13 +140,19 @@ impl TerrainIndex {
             detail,
             pools,
             palette: self.resources.palette.clone(),
+            uptake: self.resources.uptake,
+            scene: self.resources.scene.clone(),
             document: self.document,
             maps: self.resources.maps.clone(),
+            vegetation: self.resources.vegetation.clone(),
             revision: self.revision(),
         })
     }
     pub fn verify(&self, store: &ObjectStore) -> io::Result<()> {
         self.load_asset(store, 1_600_000)?;
+        for b in self.resources.vegetation.values() {
+            store.load(b)?;
+        }
         for (name, b) in &self.resources.maps {
             validate_map(name, &store.load(b)?)?;
         }
@@ -148,6 +162,24 @@ impl TerrainIndex {
         Digest::of(&serde_json::to_vec(self).expect("serializable terrain index"))
     }
     pub fn check(&self) -> io::Result<()> {
+        if !self.resources.vegetation.is_empty()
+            && self
+                .resources
+                .vegetation
+                .keys()
+                .ne(plant_files(&self.resources.scene).iter())
+        {
+            return Err(invalid("incomplete vegetation catalog"));
+        }
+        if self
+            .resources
+            .uptake
+            .iter()
+            .any(|v| !(0.0..=16.).contains(v))
+        {
+            return Err(invalid("invalid substrate water response"));
+        }
+        self.resources.scene.validate(self.grid).map_err(invalid)?;
         sashiko_terrain::GroundMaterial::validate(&self.resources.palette).map_err(invalid)?;
         let count = (self.grid.cells() + 1).pow(2) as u64;
         if !self.resources.maps.is_empty()
@@ -228,31 +260,8 @@ impl TerrainIndex {
             return Err(invalid("invalid terrain page"));
         }
         let bytes = store.load(page)?;
-        let samples = bytes
-            .chunks_exact(if painted { PAINTED } else { BYTES })
-            .map(|b| {
-                let f = |at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
-                TerrainSample {
-                    elevation: f(0),
-                    soil_depth: f(4),
-                    hardness: f(8),
-                    permeability: f(12),
-                    material: b[16..20].try_into().unwrap(),
-                    river_depth: f(20),
-                    flow: [f(24), f(28)],
-                    cover: if painted {
-                        b[BYTES..].try_into().unwrap()
-                    } else {
-                        [0; 5]
-                    },
-                }
-            })
-            .collect();
-        TerrainTile::new(self.grid, samples)
-            .map(Arc::new)
-            .map_err(invalid)
+        decode(self.grid, &bytes)
     }
-
     pub fn snapshot(&self, store: &ObjectStore, generation: u64) -> io::Result<TerrainSnapshot> {
         self.check()?;
         let tiles = self
@@ -282,4 +291,52 @@ pub fn encode(tile: &TerrainTile) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Decode a single content-addressed intermediate tile using the runtime codec.
+pub fn decode(grid: TerrainGrid, bytes: &[u8]) -> io::Result<Arc<TerrainTile>> {
+    let count = (grid.cells() + 1).pow(2);
+    let painted = bytes.len() == count * PAINTED;
+    if !painted && bytes.len() != count * BYTES {
+        return Err(invalid("invalid terrain tile length"));
+    }
+    let samples = bytes
+        .chunks_exact(if painted { PAINTED } else { BYTES })
+        .map(|b| {
+            let f = |at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+            TerrainSample {
+                elevation: f(0),
+                soil_depth: f(4),
+                hardness: f(8),
+                permeability: f(12),
+                material: b[16..20].try_into().unwrap(),
+                river_depth: f(20),
+                flow: [f(24), f(28)],
+                cover: if painted {
+                    b[BYTES..].try_into().unwrap()
+                } else {
+                    [0; 5]
+                },
+            }
+        })
+        .collect();
+    TerrainTile::new(grid, samples)
+        .map(Arc::new)
+        .map_err(invalid)
+}
+
+pub fn plant_files(layout: &sashiko_terrain::TerrainLayout) -> std::collections::BTreeSet<String> {
+    let mut files = std::collections::BTreeSet::new();
+    for p in &layout.plants {
+        if p.trunk > 0. {
+            for name in ["bark.rgba", "wood_n.rgba", "twigs.rgba"] {
+                files.insert(name.to_owned());
+            }
+            files.insert(format!("{}.tree", p.asset));
+        } else {
+            files.insert("leaves.rgba".to_owned());
+            files.insert(format!("{}.herb", p.asset));
+        }
+    }
+    files
 }

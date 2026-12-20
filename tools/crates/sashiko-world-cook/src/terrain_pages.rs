@@ -18,8 +18,14 @@ pub struct TerrainBuild {
 
 impl TerrainBuild {
     pub fn new(cook: &TerrainCook, prior: Option<&Self>) -> io::Result<Self> {
-        let doc = cook.document();
-        let surface = cook.surface();
+        Self::from_parts(cook.document(), cook.surface(), cook.prepared()?, prior)
+    }
+    pub fn from_parts(
+        doc: &crate::terrain::TerrainDocument,
+        surface: &TerrainSnapshot,
+        prepared: &crate::terrain::PreparedTerrain,
+        prior: Option<&Self>,
+    ) -> io::Result<Self> {
         doc.validate()?;
         if surface.grid() != doc.recipe.grid {
             return Err(crate::invalid("terrain recipe grid mismatch"));
@@ -41,7 +47,7 @@ impl TerrainBuild {
                 BlobRef::of(&encode(t))
             })
             .collect();
-        let prepared = cook.prepared()?;
+
         let mut extra = Vec::new();
         let mut record = |bytes: Vec<u8>| {
             let reference = BlobRef::of(&bytes);
@@ -62,10 +68,13 @@ impl TerrainBuild {
             None
         };
         let resources = sashiko_asset::terrain::TerrainResources {
+            uptake: [1.; 2],
             palette: doc.palette.clone(),
+            scene: doc.scene.clone(),
             detail,
             water,
             maps: Default::default(),
+            vegetation: Default::default(),
         };
         let index = TerrainIndex::new(surface.grid(), document, pages, resources)?;
         Ok(Self {
@@ -80,6 +89,10 @@ impl TerrainBuild {
         use sashiko_asset::terrain::GROUND_MAPS;
         let mut res = self.index.resources().clone();
         let mut images = std::collections::BTreeMap::new();
+        let response = root.join("response.json");
+        if response.try_exists()? {
+            res.uptake = serde_json::from_slice(&std::fs::read(response)?)?;
+        }
         for key in GROUND_MAPS.into_iter().chain(["palette.json"]) {
             let path = root.join(key);
             if key == "palette.json" {
@@ -104,6 +117,23 @@ impl TerrainBuild {
             res,
         )?;
         self.images = images.into_values().collect();
+        Ok(())
+    }
+    pub fn vegetation(&mut self, root: &std::path::Path) -> io::Result<()> {
+        let mut res = self.index.resources().clone();
+        self.images.truncate(res.maps.len());
+        for key in sashiko_asset::terrain::plant_files(&res.scene) {
+            let path = root.join(&key);
+            res.vegetation
+                .insert(key, BlobRef::of(&std::fs::read(&path)?));
+            self.images.push(path);
+        }
+        self.index = TerrainIndex::new(
+            self.index.grid(),
+            self.index.document(),
+            self.index.pages().to_vec(),
+            res,
+        )?;
         Ok(())
     }
     pub fn index(&self) -> &TerrainIndex {

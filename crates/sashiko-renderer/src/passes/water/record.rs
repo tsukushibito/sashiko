@@ -127,7 +127,7 @@ impl WaterPrograms {
     ) -> Result<WaterFrame<'_>, GraphError> {
         let [w, h] = camera.extent;
         let bytes = surface
-            .params(camera.camera)?
+            .params(camera.camera, self.soil_extent)?
             .map(|row| row.map(f32::to_le_bytes));
         let params = upload(g, CONTEXT, bytes.as_flattened().as_flattened())?;
         let levels = upload(g, LEVELS, surface.levels.bytes.as_flattened())?;
@@ -150,7 +150,7 @@ impl WaterPrograms {
         let soil = image(
             g,
             SOIL,
-            ImageDesc::rgba8(WaterSurface::SOIL_SIZE, WaterSurface::SOIL_SIZE),
+            ImageDesc::rgba8(self.soil_extent[0], self.soil_extent[1]),
         )?;
         g.upload_image(SOIL, soil.image(), surface.soil.as_flattened())?;
         let ripples = self.disturbances(g, params, surface.ripples)?;

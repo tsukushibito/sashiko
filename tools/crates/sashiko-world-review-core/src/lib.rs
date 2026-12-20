@@ -16,6 +16,8 @@ mod render;
 pub mod storage;
 pub mod survey;
 pub mod terrain;
+#[cfg(feature = "terrain-cli")]
+pub mod terrain_cli;
 pub mod terrain_store;
 pub use annotation::{Annotation, Frame, Mark, Metadata, Mode, Note, Subject, Target, Tool, paint};
 pub use image::Image;

@@ -11,6 +11,7 @@ name = "vegetation"
 path = "src/main.rs"
 
 [dependencies]
+sashiko-asset-library = { version="0.1.0",path="../crates/sashiko-asset-library" }
 sashiko-vegetation-cook = { version = "0.1.0", path = "../crates/sashiko-vegetation-cook" }
 sashiko-authoring = { version = "0.1.0", path = "../crates/sashiko-authoring", optional = true }
 sashiko-material-cook = { version = "0.1.0", path = "../crates/sashiko-material-cook" }

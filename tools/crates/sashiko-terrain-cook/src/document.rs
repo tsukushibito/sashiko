@@ -94,6 +94,10 @@ impl TerrainLayer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainDocument {
+    #[serde(default, skip_serializing_if = "sashiko_terrain::TerrainLayout::empty")]
+    pub scene: sashiko_terrain::TerrainLayout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub substrate: Option<[String; 3]>,
     #[serde(default = "default_palette")]
     pub palette: sashiko_terrain::GroundPalette,
     pub format: u32,
@@ -192,6 +196,8 @@ pub fn default_palette() -> sashiko_terrain::GroundPalette {
 impl TerrainDocument {
     pub fn new(recipe: TerrainRecipe) -> Self {
         Self {
+            scene: Default::default(),
+            substrate: None,
             format: TERRAIN_FORMAT,
             palette: default_palette(),
             recipe,
@@ -204,6 +210,14 @@ impl TerrainDocument {
         self.check_layers()
     }
     pub(crate) fn check_layers(&self) -> io::Result<()> {
+        self.scene.validate(self.recipe.grid).map_err(invalid)?;
+        if self
+            .substrate
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|i| !sashiko_terrain::valid_asset_id(i)))
+        {
+            return Err(invalid("invalid substrate ID"));
+        }
         sashiko_terrain::GroundMaterial::validate(&self.palette).map_err(invalid)?;
         if let Some(settings) = self.rivers {
             settings.validate(self.recipe.grid)?;

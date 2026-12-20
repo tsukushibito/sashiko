@@ -10,7 +10,7 @@
 | 主な責務 | 置き場所と境界 |
 |---|---|
 | 基盤 | `math`、`jobs`、`heap` が座標、ジョブ実行、メモリ計測を提供する。利用するゲームの都合や描画方式は呼び出し側が決める。 |
-| 地形 | [`terrain`](../../crates/sashiko-terrain/) が格子・確定した区画・補間・法線・遠景メッシュと LOD 遷移を担う。`physics` が衝突形状を作る。[制作側](../../tools/crates/sashiko-terrain-cook/)で生成と層の合成を行う。[区画の保存・公開](../design/terrain.md)は asset、world-cook、world-review-core で分担する。 |
+| 地形 | [`terrain`](../../crates/sashiko-terrain/) が格子・確定した区画・補間・法線・遠景メッシュと LOD 遷移を担う。`physics` が衝突形状を作る。[地形エディタ](../../tools/sashiko-terrain-editor/) が [地形生成と層の合成](../../tools/crates/sashiko-terrain-cook/) と植生共通の [素材ライブラリ](../../tools/crates/sashiko-asset-library/) を使う。[区画の保存・公開](../design/terrain.md)は asset、world-cook、world-review-core で分担する。 |
 | 区画配信 | [`streaming`](../../crates/sashiko-streaming/) が要求・取消・公開、先読み、CPU メモリと処理量の予約、容量変更を扱う。ゲームが優先順位や同時保持数を決め、描画資源の寿命は描画側が管理する。 |
 | 屋外環境 | [`environment`](../design/environment.md) が太陽・天候・風と受け面の水量を計算する。ゲームは時計と衝突判定を担当し、`sashiko::rain` が濡れと雨粒を描画につなぐ。 |
 | 植生 | [`vegetation`](../../crates/sashiko-vegetation/) がカタログ、原型と森林の常駐・描画を扱う。[`vegetation-cook`](../../tools/crates/sashiko-vegetation-cook/) が成長、メッシュの生成・簡略化と遠景の焼き込みを行う。 |

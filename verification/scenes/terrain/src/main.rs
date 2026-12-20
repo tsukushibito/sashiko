@@ -1,6 +1,6 @@
 //! The same commands drive the desktop editor, local review and CPU checks.
 use clap::{Parser, Subcommand};
-use sashiko_world_review_tools::terrain::TerrainCommand;
+use sashiko_world_review_core::terrain_cli::TerrainCommand;
 use std::path::PathBuf;
 
 #[cfg(all(windows, feature = "native"))]

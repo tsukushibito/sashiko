@@ -10,8 +10,6 @@ use std::time::Instant;
 
 pub const ROCK_SIZE: usize = 1024;
 const COVER_RATE: usize = 4;
-const COVER_SIZE: usize = 512 * COVER_RATE;
-pub const WATER_SIZE: u32 = 128;
 
 pub struct MaterialSource<'a> {
     pub root: &'a Path,
@@ -21,13 +19,38 @@ pub struct MaterialSource<'a> {
     )>,
 }
 impl MaterialSource<'_> {
+    pub fn uptake(&self) -> Result<[f32; 2]> {
+        if let Some((_, asset)) = self.maps {
+            return Ok(asset.uptake);
+        }
+        let path = self.root.join("response.json");
+        if !path.try_exists()? {
+            return Ok([1.; 2]);
+        }
+        let values: [f32; 2] = serde_json::from_slice(&std::fs::read(path)?)?;
+        if values.iter().any(|v| !(0.0..=16.).contains(v)) {
+            return Err("invalid substrate water response".into());
+        }
+        Ok(values)
+    }
+    pub fn stone_normals(&self) -> Result<Texture> {
+        Texture::parse("stone_n", self.read("stone_n.rgba")?)
+    }
     fn read(&self, key: &str) -> Result<Vec<u8>> {
         if let Some((store, asset)) = self.maps {
+            if let Some(reference) = asset.vegetation.get(key) {
+                return Ok(store.load(reference)?.to_vec());
+            }
             Ok(store
                 .load(asset.maps.get(key).ok_or("missing ground texture")?)?
                 .to_vec())
         } else {
-            Ok(std::fs::read(self.root.join(key))?)
+            let plant = self.root.join("plants").join(key);
+            Ok(std::fs::read(if plant.is_file() {
+                plant
+            } else {
+                self.root.join(key)
+            })?)
         }
     }
 }
@@ -68,7 +91,7 @@ impl Texture {
     }
     // Bake all three planar samples from metre coordinates on a static
     // surface. The normal weights are continuous across the tile edges.
-    fn sample(&self, u: f32, v: f32) -> [f32; 3] {
+    pub(super) fn sample(&self, u: f32, v: f32) -> [f32; 3] {
         let at = |a: f32| ((a * (1024. / 6.5)).floor() as i32 & 1023) as usize;
         let i = 4 * (at(u) + 1024 * at(v));
         std::array::from_fn(|k| self.data[i + k] as f32)
@@ -77,6 +100,7 @@ impl Texture {
 
 #[derive(Clone)]
 pub struct Baked {
+    cells: [usize; 2],
     pub color: Vec<u8>,
     pub cover: Vec<u8>,
     // Preserve the matching offscreen terrain and grain coordinates. A
@@ -90,9 +114,9 @@ pub struct Baked {
     pub extra: Vec<u8>,
 }
 
-// Cache broad and small patches in the fixed lab chart. They never depend
+// Cache broad and small patches in the terrain chart. They never depend
 // on the tile or camera, and are shared by every edit and undo.
-fn patches() -> Vec<i8> {
+fn patches([cw, ch]: [usize; 2]) -> Vec<i8> {
     let value = |x: u32, y: u32| {
         let mut n = x.wrapping_mul(0x237b_f2a5) ^ y.wrapping_mul(0x8235_db87);
         n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
@@ -106,34 +130,36 @@ fn patches() -> Vec<i8> {
         let row = |j| value(i, j) * (1. - u) + value(i + 1, j) * u;
         row(j) * (1. - v) + row(j + 1) * v
     };
-    (0..COVER_SIZE * COVER_SIZE)
+    (0..cw * ch)
         .map(|i| {
-            let x = (i % COVER_SIZE) as f32;
-            let y = (i / COVER_SIZE) as f32;
+            let x = (i % cw) as f32;
+            let y = (i / cw) as f32;
             (47. * noise(x / 27., y / 33.)
                 + 55. * noise(x / 5.1, y / 7.3)
                 + 25. * noise(x / 1.6, y / 1.8)) as i8
         })
         .collect()
 }
-impl Default for Baked {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 impl Baked {
-    pub fn new() -> Self {
-        Self {
-            color: vec![0; ROCK_SIZE * ROCK_SIZE * 4],
-            cover: vec![0; COVER_SIZE * COVER_SIZE * 4],
-            horizon: vec![[0; 8]; ROCK_SIZE * ROCK_SIZE],
-            chart: vec![[0; 8]; ROCK_SIZE * ROCK_SIZE],
-            variation: patches().into(),
+    pub fn new(grid: crate::terrain::TerrainGrid) -> Result<Self> {
+        let cells = grid.dimensions().map(|n| n - 1);
+        let [cw, ch] = cells.map(|n| n * COVER_RATE);
+        let [rw, rh] = cells.map(|n| n * 2);
+        if cw.max(ch) > 16384 || cw * ch > 16_777_216 {
+            return Err("terrain surface exceeds resident texture budget".into());
+        }
+        Ok(Self {
+            cells,
+            color: vec![0; rw * rh * 4],
+            cover: vec![0; cw * ch * 4],
+            horizon: vec![[0; 8]; rw * rh],
+            chart: vec![[0; 8]; rw * rh],
+            variation: patches([cw, ch]).into(),
             bank: Vec::new(),
             sites: Vec::new(),
-            habitat: vec![0; COVER_SIZE * COVER_SIZE * 4],
-            extra: vec![0; COVER_SIZE * COVER_SIZE * 4],
-        }
+            habitat: vec![0; cw * ch * 4],
+            extra: vec![0; cw * ch * 4],
+        })
     }
     pub fn fill(
         &mut self,
@@ -152,6 +178,11 @@ impl Baked {
         changes: Option<&TerrainChangeSet>,
         cover_only: bool,
     ) -> Result<()> {
+        let [cw, ch] = self.cells.map(|n| n * COVER_RATE);
+        let [rw, rh] = self.cells.map(|n| n * 2);
+        if detail.base().grid().dimensions() != self.cells.map(|n| n + 1) {
+            return Err("incompatible terrain chart".into());
+        }
         let ground = detail.base();
         let grid = ground.grid();
         let bank = &site.bank;
@@ -199,9 +230,7 @@ impl Baked {
                                 let b = w(c.material[k]) * (1. - u) + w(d.material[k]) * u;
                                 t * (1. - v) + b * v
                             };
-                            let pixel = (COVER_SIZE - 1 - j * COVER_RATE - y1) * COVER_SIZE
-                                + i * COVER_RATE
-                                + x1;
+                            let pixel = (ch - 1 - j * COVER_RATE - y1) * cw + i * COVER_RATE + x1;
                             let m = self.variation[pixel] as f32 / 127.;
                             let gravel = weight(3);
                             let rut = if detailed {
@@ -268,8 +297,8 @@ impl Baked {
                         for x1 in 0..2 {
                             let u = 0.25 + 0.5 * x1 as f32;
                             let v = 0.25 + 0.5 * y1 as f32;
-                            let x = x + u * 0.5;
-                            let z = z + v * 0.5;
+                            let x = x + u * grid.spacing();
+                            let z = z + v * grid.spacing();
                             let h = if u + v <= 1. {
                                 a.elevation * (1. - u - v) + b.elevation * u + c.elevation * v
                             } else {
@@ -280,12 +309,11 @@ impl Baked {
                             let px = map.sample(z, -h);
                             let py = map.sample(x, -z);
                             let pz = map.sample(x, -h);
-                            let index = 4 * ((ROCK_SIZE - 1 - 2 * j - y1) * ROCK_SIZE + 2 * i + x1);
+                            let index = 4 * ((rh - 1 - 2 * j - y1) * rw + 2 * i + x1);
                             // Low-frequency colour belongs to the site, not the
                             // repeating photo. Leave mineral deposits on the bank.
-                            let pixel = (COVER_SIZE - 1 - j * COVER_RATE - 2 * y1) * COVER_SIZE
-                                + i * COVER_RATE
-                                + 2 * x1;
+                            let pixel =
+                                (ch - 1 - j * COVER_RATE - 2 * y1) * cw + i * COVER_RATE + 2 * x1;
                             let m = self.variation[pixel] as f32 / 127.;
                             let value = 224. + 36. * m;
                             let rock = (b.material[0] as f32 + c.material[0] as f32) / 510.;
@@ -317,13 +345,15 @@ impl Baked {
         i: usize,
         j: usize,
     ) -> Result<()> {
+        let [cw, ch] = self.cells.map(|n| n * COVER_RATE);
+        let [rw, rh] = self.cells.map(|n| n * 2);
         let g = ground.base().grid();
         let [x, z] = g.world([0, 0]);
         let [u, v] = [i, j].map(|k| (k as f32 + 0.5) * g.spacing() * 0.5);
         let p = [x + u, z + v];
         let y = ground.height(p).ok_or("missing reflected terrain height")?;
-        let base = 4 * ((ROCK_SIZE - 1 - j) * ROCK_SIZE + i);
-        let pixel = 4 * ((COVER_SIZE - 1 - 2 * j) * COVER_SIZE + 2 * i);
+        let base = 4 * ((rh - 1 - j) * rw + i);
+        let pixel = 4 * ((ch - 1 - 2 * j) * cw + 2 * i);
         let f = (self.cover[pixel + 2] as f32 + self.cover[pixel + 3] as f32) / 510.;
         let wet = 1. - self.cover[pixel] as f32 * (0.55 / 255.);
         let rgb = std::array::from_fn(|k| {
@@ -338,7 +368,7 @@ impl Baked {
             }
         });
         let rgb = crate::terrain::GroundCover(weights).albedo(rgb, palette);
-        let index = j * ROCK_SIZE + i;
+        let index = j * rw + i;
         self.horizon[index] = WaterSurface::land_texel(rgb, y);
         let [u, v] = grain_chart(Vec3::new(p[0], y, p[1]));
         let compaction = self.cover[pixel + 1] as f32 / 255.;
@@ -351,13 +381,13 @@ impl Baked {
     fn upload(self, renderer: &mut WindowRenderer) -> Result<SurfaceMaps> {
         Ok(SurfaceMaps {
             images: [
-                upload(renderer, color(), &self.color)?,
-                upload(renderer, cover(), &self.cover)?,
-                upload(renderer, cover(), &self.habitat)?,
-                upload(renderer, cover(), &self.extra)?,
+                upload(renderer, self.tint(), &self.color)?,
+                upload(renderer, self.mask(), &self.cover)?,
+                upload(renderer, self.mask(), &self.habitat)?,
+                upload(renderer, self.mask(), &self.extra)?,
             ],
-            horizon: upload(renderer, horizon(), self.horizon.as_flattened())?,
-            chart: upload(renderer, horizon(), self.chart.as_flattened())?,
+            horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?,
+            chart: upload(renderer, self.reflected(), self.chart.as_flattened())?,
             baked: self,
         })
     }
@@ -434,14 +464,20 @@ fn fixed(owner: &ManagedImage) -> Result<MaterialTexture> {
 pub fn color() -> ImageDesc {
     ImageDesc::rgba8_srgb(ROCK_SIZE as u32, ROCK_SIZE as u32)
 }
-fn cover() -> ImageDesc {
-    ImageDesc::rgba8(COVER_SIZE as u32, COVER_SIZE as u32)
+impl Baked {
+    fn tint(&self) -> ImageDesc {
+        let [x, y] = self.cells.map(|n| n as u32 * 2);
+        ImageDesc::rgba8_srgb(x, y)
+    }
+    fn mask(&self) -> ImageDesc {
+        let [x, y] = self.cells.map(|n| (n * COVER_RATE) as u32);
+        ImageDesc::rgba8(x, y)
+    }
+    fn reflected(&self) -> ImageDesc {
+        let [x, y] = self.cells.map(|n| n as u32 * 2);
+        ImageDesc::rgba16_float(x, y)
+    }
 }
-
-fn horizon() -> ImageDesc {
-    ImageDesc::rgba16_float(ROCK_SIZE as u32, ROCK_SIZE as u32)
-}
-
 pub fn ravine_sky(moonlit: bool) -> Result<PreparedSky> {
     use crate::environment::sky::{Moon, Path, Phase};
     let mut sky = Sky::default();
@@ -491,11 +527,34 @@ fn stamp_response(relief: &mut [u8], ground: &Ground) {
         ]);
     }
 }
-pub struct AtlasUpdate([ManagedImage; 2]);
+pub struct AtlasUpdate {
+    replacements: Vec<(usize, ManagedImage)>,
+    stone: Option<Texture>,
+}
+fn binding(slot: usize) -> (usize, &'static str) {
+    match slot {
+        0 => (SOIL, "soil"),
+        1 => (SOIL, "soil_n"),
+        2 => (SOIL, "gravel"),
+        3 => (SOIL, "gravel_n"),
+        4 => (SOIL, "relief"),
+        5 => (BARK, "rock_n"),
+        6 => (ROCK, "rock_n"),
+        7 => (ROCK, "rock"),
+        8 => (SHRUB, "leaves"),
+        9 => (BARK, "rock"),
+        10 => (TWIGS, "leaves"),
+        11 => (SOIL, "sward"),
+        12 => (SOIL, "sward_relief"),
+        _ => unreachable!(),
+    }
+}
 impl AtlasUpdate {
-    pub fn bind(&self, m: &mut Materials, h: MaterialHandle) -> Result<()> {
-        m.set_image(h, "sward", fixed(&self.0[0])?)?;
-        m.set_image(h, "sward_relief", fixed(&self.0[1])?)?;
+    pub fn bind(&self, m: &mut Materials, handles: [MaterialHandle; 5]) -> Result<()> {
+        for (slot, image) in &self.replacements {
+            let (kind, key) = binding(*slot);
+            m.set_image(handles[kind], key, fixed(image)?)?;
+        }
         Ok(())
     }
 }
@@ -504,31 +563,76 @@ impl Maps {
         renderer: &mut WindowRenderer,
         root: &Path,
         ground: &Ground,
+        base: bool,
+        cover: bool,
+        plants: bool,
     ) -> Result<AtlasUpdate> {
-        let palette: crate::terrain::GroundPalette =
-            serde_json::from_slice(&std::fs::read(root.join("palette.json"))?)?;
-        if palette != ground.habitat.palette {
-            return Err("recook the selected palette before loading its atlas".into());
+        let mut replacements = Vec::new();
+        let mut load = |dir: &Path, name: &str, i| -> Result<()> {
+            let mut texture =
+                Texture::parse(name, std::fs::read(dir.join(format!("{name}.rgba")))?)?;
+            if i == 12 {
+                stamp_response(&mut texture.data, ground);
+            }
+            replacements.push((i, upload(renderer, texture.desc, &texture.data)?));
+            Ok(())
+        };
+        if cover {
+            let palette: crate::terrain::GroundPalette =
+                serde_json::from_slice(&std::fs::read(root.join("palette.json"))?)?;
+            if palette != ground.habitat.palette {
+                return Err("recook the selected palette".into());
+            }
+            load(root, "sward", 11)?;
+            load(root, "sward_relief", 12)?;
         }
-        let read =
-            |name: &str| Texture::parse(name, std::fs::read(root.join(format!("{name}.rgba")))?);
-        let c = read("sward")?;
-        let mut h = read("sward_relief")?;
-        stamp_response(&mut h.data, ground);
-        Ok(AtlasUpdate([
-            upload(renderer, c.desc, &c.data)?,
-            upload(renderer, h.desc, &h.data)?,
-        ]))
+        if plants {
+            let names = crate::asset::terrain::plant_files(&ground.scene);
+            for (i, name) in [(5, "wood_n"), (8, "leaves"), (9, "bark"), (10, "twigs")] {
+                if names.contains(&format!("{name}.rgba")) {
+                    load(&root.join("plants"), name, i)?;
+                }
+            }
+        }
+        let stone = if base {
+            for (i, name) in [
+                (0, "soil"),
+                (1, "soil_n"),
+                (2, "gravel"),
+                (3, "gravel_n"),
+                (4, "relief"),
+                (6, "stone_n"),
+                (7, "stone"),
+            ] {
+                load(root, name, i)?;
+            }
+            Some(Texture::parse(
+                "stone",
+                std::fs::read(root.join("stone.rgba"))?,
+            )?)
+        } else {
+            None
+        };
+        Ok(AtlasUpdate {
+            replacements,
+            stone,
+        })
     }
-    pub fn restore_atlas(&self, m: &mut Materials, h: MaterialHandle) -> Result<()> {
-        m.set_image(h, "sward", fixed(&self.fixed[11])?)?;
-        m.set_image(h, "sward_relief", fixed(&self.fixed[12])?)?;
+    pub fn restore_atlas(&self, m: &mut Materials, handles: [MaterialHandle; 5]) -> Result<()> {
+        for i in [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12] {
+            let (kind, key) = binding(i);
+            m.set_image(handles[kind], key, fixed(&self.fixed[i])?)?;
+        }
         Ok(())
     }
     pub fn commit_atlas(&mut self, atlas: AtlasUpdate) {
-        [self.fixed[11], self.fixed[12]] = atlas.0;
+        for (i, image) in atlas.replacements {
+            self.fixed[i] = image
+        }
+        if let Some(stone) = atlas.stone {
+            self.stone = stone;
+        }
     }
-
     pub fn load(
         renderer: &mut WindowRenderer,
         source: MaterialSource<'_>,
@@ -552,7 +656,7 @@ impl Maps {
             Texture::parse(name, bytes)
         };
         let stone = read("stone")?;
-        let mut baked = Baked::new();
+        let mut baked = Baked::new(ground.detail.base().grid())?;
         baked.fill(&ground.habitat, &ground.detail, &stone, None)?;
         let names = [
             "soil",
@@ -569,9 +673,13 @@ impl Maps {
             "sward",
             "sward_relief",
         ];
+        let plant_keys = crate::asset::terrain::plant_files(&ground.scene);
         let mut sources = names
             .map(|name| {
-                if package
+                if package && name == "rock" {
+                    read("stone")
+                } else if package
+                    && !plant_keys.contains(&format!("{name}.rgba"))
                     && !crate::asset::terrain::GROUND_MAPS
                         .contains(&format!("{name}.rgba").as_str())
                 {
@@ -598,25 +706,40 @@ impl Maps {
             diffuse,
             reflection,
             lut,
-            color(),
-            cover(),
-            cover(),
-            cover(),
-            horizon(),
-            horizon(),
-            color(),
-            cover(),
-            cover(),
-            cover(),
-            horizon(),
-            horizon(),
+            baked.tint(),
+            baked.mask(),
+            baked.mask(),
+            baked.mask(),
+            baked.reflected(),
+            baked.reflected(),
+            baked.tint(),
+            baked.mask(),
+            baked.mask(),
+            baked.mask(),
+            baked.reflected(),
+            baked.reflected(),
         ];
         if interactive {
             descs.extend([ImageDesc::rgba8(1024, 1024); 2]);
         }
         descs.extend(sources.iter().map(|s| s.desc));
         if interactive {
-            descs.extend([sources[11].desc, sources[12].desc]);
+            descs.extend(sources.iter().map(|s| s.desc));
+            for (name, side) in [
+                ("bark", 512),
+                ("twigs", 1024),
+                ("leaves", 1024),
+                ("wood_n", 1024),
+            ] {
+                if !plant_keys.contains(&format!("{name}.rgba")) {
+                    let desc = if name == "wood_n" {
+                        ImageDesc::rgba8(side, side)
+                    } else {
+                        ImageDesc::rgba8_srgb(side, side)
+                    };
+                    descs.extend([desc.with_mip_levels(side.ilog2() + 1); 2]);
+                }
+            }
         }
         if renderer
             .replace_asset_reservations("terrain", &[], &descs, &[Default::default()])?
@@ -631,7 +754,7 @@ impl Maps {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
         let surface = baked.upload(renderer)?;
-        let frame = |n| MaterialTexture::frame_rgba8([n; 2]);
+
         let tex = |name: &str| {
             let i = names
                 .iter()
@@ -649,7 +772,12 @@ impl Maps {
                 ("relief", tex("relief")?),
                 ("tint", fixed(&surface.images[0])?),
                 ("cover", fixed(&surface.images[1])?),
-                ("water", frame(WATER_SIZE)?),
+                (
+                    "water",
+                    MaterialTexture::frame_rgba8(
+                        ground.pools.map().dimensions().map(|n| n as u32),
+                    )?,
+                ),
                 ("habitat", fixed(&surface.images[2])?),
                 ("habitat_extra", fixed(&surface.images[3])?),
                 ("sward", tex("sward")?),
@@ -713,9 +841,9 @@ impl Maps {
                 Some(delta),
                 true,
             )?;
-            let mask = upload(renderer, cover(), &b.habitat)?;
-            let extra = upload(renderer, cover(), &b.extra)?;
-            let horizon = upload(renderer, horizon(), b.horizon.as_flattened())?;
+            let mask = upload(renderer, b.mask(), &b.habitat)?;
+            let extra = upload(renderer, b.mask(), &b.extra)?;
+            let horizon = upload(renderer, b.reflected(), b.horizon.as_flattened())?;
             materials.set_image(handles[SOIL], "habitat", fixed(&mask)?)?;
             materials.set_image(handles[SOIL], "habitat_extra", fixed(&extra)?)?;
             publish()?;
@@ -741,11 +869,13 @@ impl Maps {
         &self.fixed[11]
     }
     pub fn composition(&self, p: [f32; 2]) -> [u8; 5] {
+        let [cw, ch] = self.surface.baked.cells.map(|n| n * COVER_RATE);
         let [x, z] = self
             .grid
             .lattice(p)
-            .map(|v| ((v * COVER_RATE as f32) as usize).min(COVER_SIZE - 1));
-        let i = ((COVER_SIZE - 1 - z) * COVER_SIZE + x) * 4;
+            .map(|v| (v * COVER_RATE as f32) as usize);
+        let (x, z) = (x.min(cw - 1), z.min(ch - 1));
+        let i = ((ch - 1 - z) * cw + x) * 4;
         std::array::from_fn(|k| {
             let w = if k == 4 {
                 self.surface.baked.extra[i]
@@ -770,12 +900,13 @@ impl Maps {
         renderer: &mut WindowRenderer,
         surface: &Ground,
         changes: &TerrainChangeSet,
+        atlas: Option<&AtlasUpdate>,
     ) -> Result<SurfaceMaps> {
         let mut baked = self.surface.baked.clone();
         baked.fill(
             &surface.habitat,
             &surface.detail,
-            &self.stone,
+            atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
             Some(changes),
         )?;
         baked.upload(renderer)

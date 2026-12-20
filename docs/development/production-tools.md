@@ -8,6 +8,10 @@
 
 [樹形スタジオ](../../tools/sashiko-vegetation-studio/)では樹木と[草花](#ground-cover)を設計し、同じ条件で複数の個体を作れます。樹木は[スギ](../../tools/crates/sashiko-vegetation-cook/presets/sugi.json)、[ケヤキ](../../tools/crates/sashiko-vegetation-cook/presets/keyaki.json)、[アカマツ](../../tools/crates/sashiko-vegetation-cook/presets/akamatsu.json)から始められます。樹種名、[スギ林の樹形](../design/open-world-action.md#sugi-stand)、JSON のパスを `--preset` に渡せます。
 
+[地形と共通の素材](../guides/terrain-runtime.md#林の作例を試す)は `cargo sashiko --project <案件> vegetation edit <素材ID>` で開きます。
+直接起動するときは `vegetation.exe --library <案件>/assets edit --preset <素材ID> --out <出力先>` を使います。
+ライブラリを指定すると原画と設計をそこから読み、保存時に同じ ID の設計を更新します。ほかの画面で設計が更新された場合は開き直してください。
+
 ### Windows で編集する
 
 配布版は `vegetation-win64.zip` 全体を展開し、`vegetation.exe` を開きます。既定の保存先は実行ファイルの隣の `exports` です。ソースから起動する場合は Rust MSVC、Git LFS と[シェーダーのクック環境](shaders.md#sample-cook)を準備し、次の例をリポジトリ直下で実行します。

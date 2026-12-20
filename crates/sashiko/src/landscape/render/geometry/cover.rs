@@ -10,6 +10,9 @@ fn word(b: &[u8]) -> u32 {
 impl Model {
     fn read(folder: &Path, name: &str) -> Result<Self> {
         let bytes = std::fs::read(folder.join(format!("{name}.mesh")))?;
+        Self::decode(&bytes)
+    }
+    fn decode(bytes: &[u8]) -> Result<Self> {
         let header = bytes.get(..8).ok_or("missing mesh header")?;
         let n = word(&header[..4]) as usize;
         let count = word(&header[4..]) as usize;
@@ -42,7 +45,14 @@ impl Model {
         }
         Ok(Self { vertices, indices })
     }
-    fn place(&self, out: &mut Buffer, p: Vec3, size: [f32; 3], yaw: f32) -> Result<()> {
+    fn place(
+        &self,
+        out: &mut Buffer,
+        p: Vec3,
+        size: [f32; 3],
+        yaw: f32,
+        tile: (usize, usize),
+    ) -> Result<()> {
         let base = out.vertices.len() as u32;
         let (s, c) = yaw.sin_cos();
         let rotate = |x, y, z| Vec3::new(x * c - z * s, y, x * s + z * c);
@@ -51,7 +61,7 @@ impl Model {
             out.add(
                 p + rotate(x * a, y * b, z * d),
                 rotate(nx / a, ny / b, nz / d).normalize_or_zero(),
-                [u, v],
+                catalog::atlas([u, v], tile.0, tile.1),
             )?;
         }
         out.indices.extend(self.indices.iter().map(|i| base + i));
@@ -60,6 +70,10 @@ impl Model {
 }
 
 pub struct Models {
+    sample: Option<Sample>,
+    catalog: Option<Catalog>,
+}
+struct Sample {
     rocks: [Model; 3],
     plants: [Model; 2],
     cedar: crate::vegetation::model::CookedTree,
@@ -99,9 +113,12 @@ impl Models {
             return Err("expected cedar bark and foliage".into());
         }
         Ok(Self {
-            rocks: [load("rock-0")?, load("rock-1")?, load("rock-2")?],
-            plants: [load("shrub-0")?, load("shrub-1")?],
-            cedar,
+            catalog: None,
+            sample: Some(Sample {
+                rocks: [load("rock-0")?, load("rock-1")?, load("rock-2")?],
+                plants: [load("shrub-0")?, load("shrub-1")?],
+                cedar,
+            }),
         })
     }
 }
@@ -111,6 +128,7 @@ impl Models {
 // needs to rebuild the forest, and a new DDGI view needs no raster geometry.
 #[derive(PartialEq, Clone, Copy)]
 struct Instance {
+    variant: usize,
     lod: usize,
     p: Vec3,
     size: [f32; 3],
@@ -127,7 +145,13 @@ fn region(x: f32, z: f32) -> usize {
     usize::from(x.abs() > 10. || z.abs() > 13.)
 }
 impl Cover {
-    pub(super) fn scatter(surface: &Ground) -> Self {
+    pub(super) fn scatter(surface: &Ground, models: &Models) -> Result<Self> {
+        if let Some(catalog) = &models.catalog {
+            return catalog.scatter(surface);
+        }
+        Ok(Self::sample(surface))
+    }
+    fn sample(surface: &Ground) -> Self {
         let mut cover = Self::default();
         for i in 1..=1320_u32 {
             // Stable per-instance streams prevent a change on one bank from
@@ -163,7 +187,9 @@ impl Cover {
                     0.055 + r.next().powi(4) * 0.73,
                 )
             };
-            let q = surface.query([x, z]).unwrap();
+            let Some(q) = surface.query([x, z]) else {
+                continue;
+            };
             if q.slope_rad > 0.73
                 || (q.material[1] > 0.76 && q.material[2] < 0.035)
                 || (z.abs() < 1. && x.abs() < 5. && scale > 0.24)
@@ -184,6 +210,7 @@ impl Cover {
             };
             let size = [scale, h, scale * (0.7 + r.next())];
             cover.rocks[region(x, z)].push(Instance {
+                variant: 0,
                 lod,
                 p,
                 size,
@@ -201,7 +228,9 @@ impl Cover {
             } else {
                 (r.signed() * 36., r.signed() * 65., 1.2 + r.next() * 3.3)
             };
-            let q = surface.query([x, z]).unwrap();
+            let Some(q) = surface.query([x, z]) else {
+                continue;
+            };
             if q.slope_rad > 0.77
                 || q.river_depth > 0.
                 || q.material[2] < 0.05
@@ -217,6 +246,7 @@ impl Cover {
             let lod = usize::from(x.abs() > 9. || z.abs() > 11.);
             let size = [size, size * (0.63 + r.next() * 0.55), size];
             cover.plants[region(x, z)].push(Instance {
+                variant: 0,
                 lod,
                 p,
                 size,
@@ -242,7 +272,9 @@ impl Cover {
             } else {
                 (r.signed() * 41., r.signed() * 81.)
             };
-            let q = surface.query([x, z]).unwrap();
+            let Some(q) = surface.query([x, z]) else {
+                continue;
+            };
             if q.river_depth > 0.
                 || q.slope_rad > 0.91
                 || (q.material[1] > 0.78 && q.material[2] < 0.05)
@@ -261,6 +293,7 @@ impl Cover {
                 2
             };
             cover.trees.push(Instance {
+                variant: 0,
                 p,
                 lod,
                 size: [scale; 3],
@@ -280,7 +313,9 @@ impl Cover {
             ..
         } in self.rocks.iter().flatten()
         {
-            if scale > 0.4 && p.x().abs() < 44. && p.z().abs() < 44. {
+            if scale > 0.4
+                && (!surface.scene.rocks.is_empty() || p.x().abs() < 44. && p.z().abs() < 44.)
+            {
                 proxy(
                     &mut g,
                     p,
@@ -299,7 +334,7 @@ impl Cover {
             ..
         } in self.plants.iter().flatten()
         {
-            if p.x().abs() < 39. && p.z().abs() < 39. {
+            if !surface.scene.plants.is_empty() || p.x().abs() < 39. && p.z().abs() < 39. {
                 // Alpha-tested cards cannot serve as opaque ray occluders.
                 proxy(
                     &mut g,
@@ -317,7 +352,7 @@ impl Cover {
             ..
         } in &self.trees
         {
-            if p.x().abs() < 42. && p.z().abs() < 42. {
+            if !surface.scene.plants.is_empty() || p.x().abs() < 42. && p.z().abs() < 42. {
                 proxy(
                     &mut g,
                     p,
@@ -345,8 +380,11 @@ impl Cover {
             .reserve_exact(items.iter().map(|a| models[a.lod].vertices.len()).sum());
         page.indices
             .reserve_exact(items.iter().map(|a| models[a.lod].indices.len()).sum());
-        for &Instance { lod, p, size, yaw } in items {
-            models[lod].place(&mut page, p, size, yaw)?;
+        for &Instance {
+            lod, p, size, yaw, ..
+        } in items
+        {
+            models[lod].place(&mut page, p, size, yaw, (0, 1))?;
         }
         page.caster()
     }
@@ -356,6 +394,10 @@ impl Cover {
         old: Option<&Self>,
         out: &mut Vec<Page>,
     ) -> Result<()> {
+        if let Some(project) = &models.catalog {
+            return project.raster(self, out);
+        }
+        let models = models.sample.as_ref().ok_or("missing models")?;
         for (j, slot) in [TILES.len(), OBJECTS - 4].into_iter().enumerate() {
             if old.is_none_or(|c| c.rocks[j] != self.rocks[j]) {
                 out.push(Page {
@@ -380,6 +422,7 @@ impl Cover {
                 lod,
                 size: [scale, _, _],
                 yaw,
+                ..
             } in &self.trees
             {
                 let (s, c) = yaw.sin_cos();
@@ -407,3 +450,6 @@ impl Cover {
         Ok(())
     }
 }
+
+mod catalog;
+use catalog::Catalog;

@@ -86,6 +86,8 @@ pub struct Rays {
     pub types: Vec<usize>,
     pub receivers: usize,
     pub bounds: [[f32; 2]; 2],
+    pub water: [u32; 2],
+    pub probes: Option<crate::terrain::ProbeSite>,
 }
 impl Rays {
     fn len(&self) -> u32 {
@@ -114,17 +116,40 @@ impl Rays {
     fn terrain(&mut self, ground: &Ground) {
         let g = ground.detail.base().grid();
         self.bounds = g.bounds();
+        self.water = ground.pools.map().dimensions().map(|n| n as u32);
+        self.probes = ground.scene.probes;
         // Cover the stream, bank, valley walls and visible sheltering rocks.
         let point = |i, j| {
             let [x, z] = g.world([i, j]);
             Vec3::new(x, ground.detail.height([x, z]).unwrap(), z)
         };
-        for j in (144..352).step_by(2) {
-            for i in (144..368).step_by(2) {
+        let [a, b] = g.bounds();
+        let limits = |k: usize| {
+            let (lo, hi) = self.probes.map_or_else(
+                || {
+                    let mid = (a[k] + b[k]) * 0.5;
+                    (mid - 56., mid + if k == 0 { 56. } else { 48. })
+                },
+                |p| (p.min[k * 2] - 41., p.max[k * 2] + 41.),
+            );
+            let last = g.dimensions()[k] - 1;
+            let start = (((lo - a[k]) / g.spacing()).floor() as usize).min(last - 1);
+            let end = (((hi - a[k]) / g.spacing()).ceil() as usize).clamp(start + 1, last);
+            (start, end)
+        };
+        let (left, right) = limits(0);
+        let (top, bottom) = limits(1);
+        let step = ((1. / g.spacing()).round() as usize)
+            .max(1)
+            .max((right - left).max(bottom - top).div_ceil(256));
+        for j in (top..bottom).step_by(step) {
+            for i in (left..right).step_by(step) {
+                let u = (i + step).min(right);
+                let v = (j + step).min(bottom);
                 let a = point(i, j);
-                let b = point(i + 2, j);
-                let c = point(i, j + 2);
-                let d = point(i + 2, j + 2);
+                let b = point(u, j);
+                let c = point(i, v);
+                let d = point(u, v);
                 let q = ground.detail.base().vertex([i, j]);
                 let [stone, soil, grass, gravel] = q.material.map(|w| w as f32 / 255.);
                 let rgb = std::array::from_fn(|k| {
@@ -161,6 +186,7 @@ impl Geometry {
         models: Option<&Models>,
         previous: Option<(&TerrainChangeSet, &Cover)>,
         gi: bool,
+        normals: &textures::Texture,
     ) -> Result<Self> {
         let surface = ground.detail.base();
         let tiles: Vec<_> = surface.grid().tiles().collect();
@@ -178,7 +204,7 @@ impl Geometry {
             }) {
                 continue;
             }
-            let (patch, detail_uv) = patch(&ground.detail, ids)?;
+            let (patch, detail_uv) = patch_surface(&ground.detail, ids, Some(normals))?;
             let mesh = MeshData::pbr_uv1_with_shadow_meshlets(
                 &patch.vertices,
                 &detail_uv,
@@ -192,7 +218,7 @@ impl Geometry {
             });
         }
         let cover = if let Some(models) = models {
-            let cover = Cover::scatter(ground);
+            let cover = Cover::scatter(ground, models)?;
             cover.raster(models, previous.map(|(_, c)| c), &mut pages)?;
             cover
         } else {
@@ -249,13 +275,36 @@ pub fn patch(
     detail: &crate::terrain::TerrainDetail,
     ids: &[TileId],
 ) -> Result<(Buffer, Vec<[f32; 2]>)> {
+    patch_surface(detail, ids, None)
+}
+
+fn patch_surface(
+    detail: &crate::terrain::TerrainDetail,
+    ids: &[TileId],
+    normals: Option<&textures::Texture>,
+) -> Result<(Buffer, Vec<[f32; 2]>)> {
     let mut patch = Buffer::default();
     let mut detail_uv = Vec::new();
     for &id in ids {
         let mesh = detail.tile(id).ok_or("missing detailed tile")?;
         let offset = patch.vertices.len() as u32;
         for (&p, &n) in mesh.vertices().iter().zip(mesh.normals()) {
-            patch.add(p, n, uv(detail.base().grid(), p))?;
+            // Rock relief modifies shading only. Keep collision, flow and brush hits on the detailed bed.
+            let mut shading = n;
+            if let Some(map) = normals
+                && let Some(q) = detail.base().query([p.x(), p.z()])
+                && q.material[0] > 0.
+            {
+                let [x, y, z] = p.to_array();
+                let [a, b, c] = n.to_array().map(|v| v.powi(4));
+                let sample = |u, v| map.sample(u, v).map(|s| (s - 127.5) / 127.5);
+                let [u, v, _] = sample(z, -y);
+                let [s, t, _] = sample(x, -z);
+                let [l, m, _] = sample(x, -y);
+                let slope = Vec3::new(b * s + c * l, -a * v - c * m, a * u - b * t) / (a + b + c);
+                shading = (n + (slope - n * n.dot(slope)) * q.material[0]).normalize_or_zero();
+            }
+            patch.add(p, shading, uv(detail.base().grid(), p))?;
             detail_uv.push(grain_chart(p));
         }
         patch

@@ -7,10 +7,12 @@ rust-version.workspace = true
 publish = false
 
 [features]
+terrain-cli = ["dep:clap"]
 studio = []
 selection = ["dep:sashiko-renderer"]
 
 [dependencies]
+clap = { version = "4", optional = true, default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 sashiko-asset = { version = "0.1.0", path = "../../../crates/sashiko-asset", features = ["terrain"] }
 sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
 sashiko-world-cook = { version = "0.1.0", path = "../sashiko-world-cook" }

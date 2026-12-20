@@ -10,16 +10,16 @@ const FILE: &str = "water.json";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Saved {
-    base: String,
-    hour: usize,
-    rain: usize,
-    wind: usize,
-    wind_clock: u64,
-    paused: bool,
-    water: WaterCheckpoint,
+    pub(super) base: String,
+    pub(super) hour: usize,
+    pub(super) rain: usize,
+    pub(super) wind: usize,
+    pub(super) wind_clock: u64,
+    pub(super) paused: bool,
+    pub(super) water: WaterCheckpoint,
     // Eased display values lag a rapid rain or dry-down by several ticks.
     // Keep them when resuming a paused shot. Rain particles are transient.
-    surface: Vec<[u8; 2]>,
+    pub(super) surface: Vec<[u8; 2]>,
 }
 impl Saved {
     pub(super) fn capture(e: &Editor, s: &Stage) -> Self {
@@ -40,7 +40,7 @@ impl Saved {
         Ok(())
     }
 
-    fn open(review: &TerrainReview) -> Result<Option<Self>> {
+    pub(super) fn open(review: &TerrainReview) -> Result<Option<Self>> {
         let path = review.folder().join(FILE);
         if !path.try_exists()? {
             return Ok(None);
@@ -52,7 +52,13 @@ impl Saved {
         if saved.hour >= HOURS.len()
             || saved.wind >= WIND.len()
             || saved.rain >= RAIN.len()
-            || saved.surface.len() != textures::WATER_SIZE.pow(2) as usize
+            || saved.surface.len()
+                != review
+                    .cook()
+                    .hydrology()
+                    .ok_or("missing drainage")?
+                    .cells()
+                    .len()
             || saved.wind_clock > u64::MAX - SECOND
             || saved.water.time() > u64::MAX - u64::from(lab::STEP) * SECOND
         {
@@ -80,20 +86,4 @@ impl Editor {
         self.message = "保存した水と天候を復元しました".to_owned();
         Ok(())
     }
-}
-
-pub(super) fn verify(e: &Editor, s: &Stage) -> Result<bool> {
-    let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
-    let saved = Saved::open(&reopened)?.ok_or("missing published water")?;
-    let ground = crate::lab::prepare(reopened.cook())?;
-    let mut rain = lab::water(reopened.cook(), &ground)?;
-    rain.restore(&saved.water)?;
-    Ok(rain.checkpoint() == s.rt.weather.water.checkpoint()
-        && saved.wind_clock == s.rt.snapshot.time.wind
-        && saved.paused == e.paused
-        && saved.rain == e.rain
-        && saved.wind == e.wind
-        && saved.hour == e.hour
-        && saved.surface == Saved::capture(e, s).surface
-        && (rain.stored_m3() - rain.balance().retained_m3()).abs() < 1e-6)
 }

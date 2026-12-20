@@ -395,15 +395,18 @@ impl WaterSurface<'_> {
             .try_into()
             .unwrap()
     }
-    pub const SOIL_SIZE: u32 = 128;
     pub const RIPPLE_SIZE: u32 = 1024;
     pub const PATCH_M: f32 = 16.;
-    fn params(&self, view: ViewInput) -> Result<[[f32; 4]; ROWS], GraphError> {
+    fn params(
+        &self,
+        view: ViewInput,
+        soil_extent: [u32; 2],
+    ) -> Result<[[f32; 4]; ROWS], GraphError> {
         let o = self.optics;
         o.check()?;
         if !self.size.iter().all(|&s| s > 0. && s.is_finite())
             || self.terrain.desc().format != HDR
-            || self.soil.len() != (Self::SOIL_SIZE * Self::SOIL_SIZE) as usize
+            || self.soil.len() != soil_extent[0] as usize * soil_extent[1] as usize
             || self.tokens.iter().any(|&t| t > 0x00ff_ffff)
             || self.rain_mm_h < 0.
             || !(0. ..=1.).contains(&self.turbidity)

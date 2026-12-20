@@ -1,21 +1,61 @@
 version = 1
 input_root = ".sashiko/graph"
 
-[steps.surface]
-command = ["{python}", "step.py", "ground", "{out}"]
-inputs = ["ground/**", "step.py"]
+[steps.base]
+command = ["{python}", "step.py", "base", "{out}", "{deps}", "base.json"]
+inputs = ["step.py", "terrain-editor.exe", "base.json"]
+outputs = ["base"]
+
+[steps.layers]
+command = ["{python}", "step.py", "layers", "{out}", "{deps}", "layers.json"]
+inputs = ["step.py", "terrain-editor.exe", "layers.json"]
+dependencies = { base = "base:base" }
+outputs = ["layers"]
+
+[steps.channels]
+command = ["{python}", "step.py", "channels", "{out}", "{deps}", "routing.json"]
+inputs = ["step.py", "terrain-editor.exe", "routing.json"]
+dependencies = { layers = "layers:layers" }
+outputs = ["channels"]
+
+[steps.detail]
+command = ["{python}", "step.py", "detail", "{out}", "{deps}", "routing.json"]
+inputs = ["step.py", "terrain-editor.exe", "routing.json"]
+dependencies = { channels = "channels:channels" }
+outputs = ["detail"]
+
+[steps.pools]
+command = ["{python}", "step.py", "pools", "{out}", "{deps}", "grid.json"]
+inputs = ["step.py", "terrain-editor.exe", "grid.json"]
+dependencies = { channels = "channels:channels", detail = "detail:detail" }
+outputs = ["pools"]
+
+[steps.ground]
+command = ["{python}", "step.py", "ground", "{out}", "{deps}", ".json"]
+inputs = ["step.py", "surface/**", "terrain_pack.py", "substrate.py", "terrain_material.py", "catalog.py"]
 outputs = ["ground"]
 
-[steps.programs]
-command = ["{python}", "step.py", "shaders", "{out}"]
-inputs = ["shaders/**", "step.py"]
+[steps.plants]
+command = ["{python}", "step.py", "plants", "{out}", "{deps}", ".json"]
+inputs = ["step.py", "plant-source/**", "vegetation.py", "catalog.py"]
+outputs = ["plants"]
+
+[steps.placement]
+command = ["{python}", "step.py", "placement", "{out}", "{deps}", "placement.json"]
+inputs = ["step.py", "terrain-editor.exe", "placement.json"]
+dependencies = { channels = "channels:channels", detail = "detail:detail" }
+outputs = ["placement"]
+
+[steps.shaders]
+command = ["{python}", "step.py", "shaders", "{out}", "{deps}", ".json"]
+inputs = ["step.py", "shaders/**"]
 outputs = ["shaders"]
 
-[steps.landscape]
-command = ["{python}", "step.py", "terrain", "{out}", "{deps}"]
-inputs = ["step.py", "terrain-lab.exe", "source.json"]
-dependencies = {ground = "surface:ground"}
+[steps.terrain]
+command = ["{python}", "step.py", "terrain", "{out}", "{deps}", "source.json"]
+inputs = ["step.py", "terrain-editor.exe", "source.json"]
+dependencies = { channels = "channels:channels", detail = "detail:detail", pools = "pools:pools", ground = "ground:ground", placement = "placement:placement", plants = "plants:plants" }
 outputs = ["terrain"]
 
 [targets.play]
-files = {terrain = "landscape:terrain", shaders = "programs:shaders"}
+files = {terrain = "terrain:terrain", shaders = "shaders:shaders"}

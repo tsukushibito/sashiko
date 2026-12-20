@@ -2427,6 +2427,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-asset-library"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "sashiko-asset-renderer"
 version = "0.1.0"
 dependencies = [
@@ -2745,6 +2754,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-terrain-editor"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "clipboard-win",
+ "sashiko",
+ "sashiko-asset-library",
+ "sashiko-renderer",
+ "sashiko-ui",
+ "sashiko-ui-renderer",
+ "sashiko-world-cook",
+ "sashiko-world-review-core",
+ "serde",
+ "serde_json",
+ "winit",
+]
+
+[[package]]
 name = "sashiko-ui"
 version = "0.1.0"
 dependencies = [
@@ -2797,6 +2824,7 @@ dependencies = [
  "clap",
  "png",
  "sashiko",
+ "sashiko-asset-library",
  "sashiko-authoring",
  "sashiko-material-cook",
  "sashiko-renderer",
@@ -2860,6 +2888,7 @@ dependencies = [
 name = "sashiko-world-review-core"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "glam",
  "png",
  "sashiko-asset",
@@ -3169,6 +3198,7 @@ dependencies = [
  "clipboard-win",
  "png",
  "sashiko",
+ "sashiko-asset-library",
  "sashiko-inspector-core",
  "sashiko-qa-core",
  "sashiko-renderer",
@@ -3176,7 +3206,6 @@ dependencies = [
  "sashiko-ui-renderer",
  "sashiko-world-cook",
  "sashiko-world-review-core",
- "sashiko-world-review-tools",
  "serde",
  "serde_json",
  "toml",

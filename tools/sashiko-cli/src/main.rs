@@ -38,10 +38,24 @@ enum Action {
     },
     /// Check project files and local prerequisites without launching a game.
     Doctor,
+    /// Open or validate a project-owned plant by stable catalog ID.
+    Vegetation {
+        #[arg(value_parser=["edit","validate"])]
+        operation: String,
+        /// Use the library in this landscape directory.
+        #[arg(long)]
+        data: Option<PathBuf>,
+        id: String,
+        #[arg(last = true)]
+        args: Vec<OsString>,
+    },
     /// Edit or check the project's terrain workspace.
     Terrain {
         #[arg(value_parser=["edit","validate"])]
         operation: String,
+        /// Use a separate source, asset library and review workspace.
+        #[arg(long)]
+        data: Option<PathBuf>,
         #[arg(long)]
         assets: Option<PathBuf>,
         #[arg(long)]
@@ -153,8 +167,43 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
     let value = match cli.action {
         List { verification } => catalog(project.as_ref(), verification)?,
         Doctor => process::doctor(project.as_ref())?,
+        Vegetation {
+            operation,
+            data,
+            id,
+            args,
+        } => {
+            let project = p()?;
+            let folder = data.as_deref().unwrap_or(&project.root);
+            if id.is_empty()
+                || !id.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')
+                })
+            {
+                return Err("invalid vegetation id".into());
+            }
+            let features = if operation == "edit" {
+                vec!["desktop".to_string()]
+            } else {
+                Vec::new()
+            };
+            let exe = process::tool("sashiko-vegetation-studio", "vegetation", &features)?;
+            let mut cmd = std::process::Command::new(exe);
+            cmd.arg("--library").arg(folder.join("assets")).args([
+                operation.as_str(),
+                "--preset",
+                &id,
+            ]);
+            if operation == "edit" {
+                cmd.arg("--out")
+                    .arg(folder.join("assets/vegetation").join(&id));
+            }
+            process::logged(cmd.args(args), cli.json)?;
+            json!({"id":id,"operation":operation})
+        }
         Terrain {
             operation,
+            data,
             assets,
             workspace,
             args,
@@ -180,30 +229,49 @@ fn execute(cli: Cli) -> Result<(Value, u8)> {
             } else {
                 vec![]
             };
-            let exe = process::tool("terrain-lab", "terrain-lab", &features)?;
+            let exe = if check.is_some() {
+                process::tool("terrain-lab", "terrain-lab", &features)?
+            } else {
+                process::tool("sashiko-terrain-editor", "terrain-editor", &features)?
+            };
             let mut cmd = std::process::Command::new(exe);
-            let source = project.root.join(if project.name == "terrain-lab" {
+            let root = data.as_deref().unwrap_or(&project.root);
+            let source = root.join(if project.name == "terrain-lab" && data.is_none() {
                 "ravine.json"
             } else {
                 "terrain.json"
             });
-            let folder = if let Some(out) = check {
+            let folder = if let Some(ref out) = check {
                 out.join("case")
             } else {
-                let path = workspace.unwrap_or_else(|| project.root.join(".sashiko/terrain"));
+                let path = workspace.unwrap_or_else(|| root.join(".sashiko/terrain"));
                 cmd.arg("--workspace").arg(&path);
                 path
             };
             cmd.arg("--source").arg(&source);
             if run {
+                if check.is_none() {
+                    cmd.env(
+                        "SASHIKO_VEGETATION",
+                        process::tool(
+                            "sashiko-vegetation-studio",
+                            "vegetation",
+                            &["desktop".into()],
+                        )?,
+                    );
+                }
                 cmd.env(
                     "SASHIKO_TERRAIN_LIBRARY",
                     process::root().join("tools/sashiko-asset-cook/python/terrain_library.py"),
                 )
-                .env("SASHIKO_TERRAIN_MATERIALS", project.root.join("materials"));
+                .env("SASHIKO_TERRAIN_MATERIALS", root.join("assets"));
+                let preview = assets.unwrap_or_else(|| root.join(".sashiko/assets"));
+                let bare=check.is_some() && !args.iter().any(|a|a=="--bare-ground")
+                    && serde_json::from_slice::<serde_json::Value>(&std::fs::read(&source)?)?["scene"]["plants"]
+                        .as_array().is_none_or(Vec::is_empty);
                 cmd.arg("--assets")
-                    .arg(assets.unwrap_or_else(|| project.root.join(".sashiko/assets")))
-                    .arg("--bare-ground")
+                    .arg(preview)
+                    .args(bare.then_some("--bare-ground"))
                     .args(args);
             } else {
                 cmd.args(["review", "validate"]);

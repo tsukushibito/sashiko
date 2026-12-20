@@ -1,6 +1,6 @@
 # ゲームプロジェクトと CLI
 
-地形プロジェクトの `terrain edit` と `terrain validate` は[地形をゲームに組み込む](terrain-runtime.md)にまとめています。
+地形プロジェクトの `terrain edit`、`terrain validate`、`vegetation edit` と `vegetation validate` は[地形をゲームに組み込む](terrain-runtime.md)にまとめています。
 
 ## まず使える操作を調べる
 

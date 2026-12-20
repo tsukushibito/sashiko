@@ -10,6 +10,7 @@ use sashiko_renderer_core::program::{
 
 #[derive(Clone)]
 pub struct WaterPrograms {
+    pub(super) soil_extent: [u32; 2],
     pub(super) rings: ManagedRasterProgram,
     pub(super) velocity: ManagedRasterProgram,
     pub(super) surface: ManagedRasterProgram,
@@ -216,6 +217,7 @@ impl WaterPrograms {
         format: ShaderFormat,
         mut read: impl FnMut(&str) -> Result<Vec<u8>, E>,
         quality: bool,
+        soil_extent: [u32; 2],
     ) -> Result<Self, E> {
         let mut geometry = |names: (&str, &str), layout: RasterProgramDescriptor| -> Result<_, E> {
             let v = read(names.0)?;
@@ -289,6 +291,7 @@ impl WaterPrograms {
             fullscreen(format, OPTICS, &read(OPTICS)?, descriptor)?
         };
         Ok(Self {
+            soil_extent,
             surface,
             velocity,
             shore,
@@ -342,13 +345,16 @@ impl WaterPrograms {
                 ..Default::default()
             })?;
         }
-        let n = WaterSurface::SOIL_SIZE;
-        p.reserve_transient_image(SOIL, ImageDesc::rgba8(n, n))?;
+        let [sx, sy] = self.soil_extent;
+        if sx == 0 || sy == 0 || sx > 4096 || sy > 4096 {
+            return Err(GraphError::invalid_input("invalid water map extent"));
+        }
+        p.reserve_transient_image(SOIL, ImageDesc::rgba8(sx, sy))?;
         p.add_graph_requirements(GraphRequirements {
             passes: 1,
             accesses: 1,
             name_bytes: SOIL.len(),
-            upload_bytes: (n * n * 4) as usize,
+            upload_bytes: (sx * sy * 4) as usize,
             ..Default::default()
         })?;
         let side = WaterSurface::RIPPLE_SIZE;

@@ -34,6 +34,7 @@ members = [
     "tools/crates/sashiko-material-cook",
     "tools/crates/sashiko-qa-core",
     "tools/crates/sashiko-terrain-cook",
+    "tools/crates/sashiko-asset-library",
     "tools/crates/sashiko-vegetation-cook",
     "tools/crates/sashiko-wgsl",
     "tools/crates/sashiko-world-cook",
@@ -44,6 +45,7 @@ members = [
     "tools/sashiko-cli",
     "tools/sashiko-qa",
     "tools/sashiko-vegetation-studio",
+    "tools/sashiko-terrain-editor",
     "tools/sashiko-world-review",
 
     "verification/benchmarks/worker-budget",

@@ -5,6 +5,7 @@ use sashiko_world_review_core::{Digest, terrain::TerrainProposal};
 
 pub(super) struct Workflow<'a> {
     root: &'a Path,
+    plant_count: Option<usize>,
     initial: Option<Digest>,
     edited: Option<Digest>,
     adopted: Option<Digest>,
@@ -18,6 +19,7 @@ impl<'a> Workflow<'a> {
     pub(super) fn new(root: &'a Path) -> Self {
         Self {
             root,
+            plant_count: None,
             initial: None,
             edited: None,
             adopted: None,
@@ -49,6 +51,9 @@ impl<'a> Workflow<'a> {
         let click = match n {
             1 => {
                 self.initial = Some(e.review.data().base);
+                if s.rt.models.as_ref().is_some_and(|m| m.is_project()) {
+                    self.plant_count = Some(s.rt.ground.scene.plants.len());
+                }
                 None
             }
             3 => Some(Action::Camera(4)),
@@ -195,6 +200,29 @@ impl<'a> Workflow<'a> {
             174 => Some(Action::Style(5)),
             178 | 179 => Some(Action::History(false)),
             180 => Some(Action::Layers),
+            182 => {
+                let herb =
+                    s.rt.ground
+                        .scene
+                        .plants
+                        .iter()
+                        .find(|p| p.trunk == 0.)
+                        .ok_or("expected project understory")?;
+                e.plant.asset.clone_from(&herb.asset);
+                e.plant.spacing = 0.05;
+                Some(Action::Plants)
+            }
+            183 | 184 | 186 | 187 | 189 | 190 => {
+                let at = if n < 189 { [-4.5, 0.] } else { [-4.5, -0.65] };
+                pointer(i, world(at)?, Some(matches!(n, 183 | 186 | 189)));
+                None
+            }
+            185 => Some(Action::PlantTool(3)),
+            188 => Some(Action::PlantTool(4)),
+            191 => Some(Action::PlantAdjust(1)),
+            192 | 193 | 194 | 196 => Some(Action::History(false)),
+            195 => Some(Action::History(true)),
+            197 => Some(Action::Publish),
             _ => None,
         };
         if let Some(a) = click {
@@ -282,7 +310,7 @@ impl<'a> Workflow<'a> {
             }
             63 => Some(base) == self.adopted && e.review.folder().join("world").is_dir(),
             88 => e.paused && s.rt.weather.water.stored_m3() > 0.,
-            89 => super::water::verify(e, s)?,
+            89 => super::verify(e, s)?,
             116 | 165 => {
                 (s.rt.weather.water.stored_m3() - s.rt.weather.water.balance().retained_m3()).abs()
                     < 1e-6
@@ -319,7 +347,18 @@ impl<'a> Workflow<'a> {
             }
             170..=173 | 178 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
             176 | 177 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
-            179..=181 => Some(base) == self.adopted,
+            179..=181 | 194 | 196 | 197 => Some(base) == self.adopted,
+            184 | 193 | 195 => {
+                self.plant_count.map(|count| count + 1) == Some(s.rt.ground.scene.plants.len())
+            }
+            187 => e.selected.is_some(),
+            190..=192 => {
+                s.rt.ground
+                    .scene
+                    .plants
+                    .iter()
+                    .any(|p| Some(p.id) == e.selected && (p.xz[1] + 0.65).abs() < 0.15)
+            }
             160 => {
                 // Read the stroke back from disk while its actual mesh is live.
                 let reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
@@ -388,11 +427,12 @@ impl<'a> Workflow<'a> {
                 | 173
                 | 177
                 | 181
+                | 191
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }
     pub(super) fn finished(&self, n: u32) -> bool {
-        n == END
+        n == if self.plant_count.is_some() { 197 } else { END }
     }
     pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;

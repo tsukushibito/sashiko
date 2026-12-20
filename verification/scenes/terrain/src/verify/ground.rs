@@ -188,3 +188,41 @@ fn published_ravine_restores_the_bed_and_water_without_a_recipe() -> Result<()> 
     std::fs::remove_dir_all(&root)?;
     Ok(())
 }
+
+#[test]
+fn trunks_block_walking_but_not_ground_queries_or_herbs() -> Result<()> {
+    let mut source = ravine();
+    let xz = [-3.5, 0.];
+    for (id, asset, trunk) in [(1, "sugi", 0.24), (2, "fern", 0.)] {
+        source.scene.plants.push(sashiko::terrain::Plant {
+            id,
+            asset: asset.to_owned(),
+            trunk,
+            xz: if id == 1 { xz } else { [-4.7, 0.] },
+            yaw: 0.,
+            scale: 1.,
+        });
+    }
+    let ground = crate::lab::prepare(&TerrainCook::new(source.clone())?)?;
+    let soil = ground.feet(xz)?;
+    let hit = ground.ray(soil + Vec3::Y * 2., Vec3::Y * (-4.)).unwrap();
+    assert!((hit.y() - soil.y()).abs() < 0.04);
+    let walk = |g: &sashiko::landscape::TerrainRuntime| -> Result<f32> {
+        let mut feet = g.feet([-5.6, 0.])?;
+        for _ in 0..44 {
+            feet = g.walk(feet, Vec3::X * 0.05);
+            if g.scene.plants.len() == 2 {
+                let radial = (feet.x() - xz[0]).hypot(feet.z() - xz[1]);
+                assert!(radial > 0.45, "capsule entered trunk: {feet:?}");
+            }
+        }
+        Ok(feet.x())
+    };
+    let stop = walk(&ground)?;
+    assert!(stop > -4.45 && stop < -3.7, "stopped at {stop}");
+    source.scene.plants.remove(0);
+    let (cleared, delta) = crate::lab::rebuild(&ground, &TerrainCook::new(source)?)?;
+    assert!(delta.collision.is_empty());
+    assert!(walk(&cleared)? > -3.55);
+    Ok(())
+}

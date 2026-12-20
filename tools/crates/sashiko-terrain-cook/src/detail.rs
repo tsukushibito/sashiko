@@ -77,12 +77,27 @@ impl TerrainCook {
     /// information from the camera, the active tile set or a prior run enters
     /// the result. Use `TerrainDetail::changes_from` when publishing an edit.
     pub fn detail(&self, triangle_limit: usize) -> io::Result<TerrainDetail> {
+        self.document().refine(
+            self.surface(),
+            self.hydrology().map(Arc::as_ref),
+            triangle_limit,
+        )
+    }
+}
+impl TerrainDocument {
+    pub fn refine(
+        &self,
+        src: &TerrainSnapshot,
+        drainage: Option<&sashiko_terrain::HydrologyMap>,
+        triangle_limit: usize,
+    ) -> io::Result<TerrainDetail> {
         use TerrainEffect::*;
-        let src = self.surface();
+        if self.recipe.grid != src.grid() {
+            return Err(invalid("incompatible terrain surface"));
+        }
         let g = src.grid();
-        let seed = self.document().recipe.seed;
+        let seed = self.recipe.seed;
         let layers: Vec<_> = self
-            .document()
             .layers
             .iter()
             .filter(|l| l.enabled && l.opacity > 0.)
@@ -189,7 +204,7 @@ impl TerrainCook {
             // Drainage owns the surface at each solver centre. Ease out
             // towards those anchors instead of punching isolated spikes.
             let mut elevation = base + state.height;
-            if let Some(map) = self.hydrology()
+            if let Some(map) = drainage
                 && let Some(i) = map.index(p)
             {
                 let [a, b] = map.center(i);

@@ -5,7 +5,7 @@ use crate::{
 };
 use geometry::{ROCK, SHRUB, SOIL};
 use sashiko_renderer::passes::water::{WaterImpulses, WaterLevels};
-use textures::WATER_SIZE;
+
 const WAVE_SIZE: u32 = WaterSurface::RIPPLE_SIZE;
 
 pub struct Storm {
@@ -17,6 +17,7 @@ pub struct Storm {
     pub levels: WaterLevels,
     pub waves: WaterImpulses,
     pub soil: Vec<[u8; 4]>,
+    pub uptake: [f32; 2],
 
     steps: Footsteps,
     next_step: Option<Footfall>,
@@ -42,11 +43,11 @@ fn film_coverage(old: u8, film: f32, initial: bool, advance: bool) -> u8 {
     }
 }
 
-fn display(level: u8, gloss: u8) -> [u8; 4] {
+fn display(level: u8, gloss: u8, uptake: [f32; 2]) -> [u8; 4] {
     [
-        level,
+        (level as f32 * uptake[0]).round() as u8,
         gloss,
-        ((u16::from(level) * u16::from(level) + 127) / 255) as u8,
+        (level as f32 * level as f32 / 255. * uptake[1]).round() as u8,
         255,
     ]
 }
@@ -66,6 +67,7 @@ impl Storm {
             6.7,
             426781,
         )?;
+        let count = water.map().cells().len();
         Ok(Self {
             water,
             drops,
@@ -74,7 +76,8 @@ impl Storm {
             receivers: [receiver(Response::ROCK)?, receiver(Response::LEAF)?],
             levels: WaterLevels::default(),
             waves: WaterImpulses::default(),
-            soil: vec![[0; 4]; (WATER_SIZE * WATER_SIZE) as usize],
+            soil: vec![[0; 4]; count],
+            uptake: [1.; 2],
 
             steps: Footsteps::default(),
             next_step: None,
@@ -87,7 +90,7 @@ impl Storm {
     pub fn resume(&mut self, pixels: &mut [[u8; 4]], source: &[[u8; 2]]) {
         self.previous = self.water.time();
         for (p, &[level, gloss]) in pixels.iter_mut().zip(source) {
-            *p = display(level, gloss);
+            *p = display(level, gloss, self.uptake);
         }
     }
     pub fn reset(&mut self) {
@@ -237,9 +240,9 @@ impl Storm {
         #[cfg(feature = "frame-profiling")]
         let _zone = crate::profiling::zone("terrain_water_maps");
         let water = materials.frame_pixels_mut(handles[SOIL], "water")?;
-        let n = WATER_SIZE as usize;
-        if self.water.map().dimensions() != [n, n] {
-            return Err("expected a 128² drainage map".into());
+        let [n, rows] = self.water.map().dimensions();
+        if water.len() != n * rows || self.soil.len() != water.len() {
+            return Err("incompatible drainage map".into());
         }
         self.levels.update(
             self.water
@@ -277,9 +280,9 @@ impl Storm {
             let film = (s.film_mm / 0.32).min(1.);
             let sheen = film * (1. - 0.38 * c.permeability) / (1. + 3.5 * c.slope);
             let damp = (s.saturation * 3.2).min(1.).max(film * 0.93);
-            let level = film_coverage(p[0], damp, initial, elapsed != 0);
+            let level = film_coverage(soil[3], damp, initial, elapsed != 0);
             let gloss = film_coverage(p[1], sheen, initial, elapsed != 0);
-            *p = display(level, gloss);
+            *p = display(level, gloss, self.uptake);
             let coverage = (s.coverage * 255. + 0.5) as u8;
             *soil = [level.max(coverage), coverage, gloss, level];
         }

@@ -166,6 +166,7 @@ pub struct Editor {
     pub cursor: [f32; 2],
     pub hover: Option<Action>,
     pub output: PathBuf,
+    pub project: Option<sashiko_asset_library::DesignEdit>,
     drag: Option<Drag>,
     fit_next: bool,
 }
@@ -178,6 +179,7 @@ impl Editor {
             studio,
             orbit,
             output,
+            project: None,
             mode: Mode::Tree,
             lighting: Lighting::Day,
             lod: 0,
@@ -323,7 +325,12 @@ impl Editor {
             }
             Save => {
                 self.studio.save(&self.output)?;
-                self.status = "design.json に保存しました".into();
+                if let Some(edit) = &mut self.project {
+                    edit.save(serde_json::to_value(self.studio.document())?)?;
+                    self.status = "プロジェクトの植生素材を更新しました".into();
+                } else {
+                    self.status = "design.json に保存しました".into();
+                }
             }
             Load => self.open(self.output.join("design.json"))?,
             Export => {

@@ -299,3 +299,42 @@ fn inspector_uses_composited_protection() {
     assert_eq!(edit.protection([2., 0.]), Some(0.));
     assert_eq!(edit.protection([60., 60.]), None);
 }
+
+#[test]
+fn planting_stroke_respects_masks_and_sweeps_between_pointer_samples() {
+    let brush = planting::PlantBrush {
+        asset: "fern".into(),
+        density: 5.,
+        ..Default::default()
+    };
+    let cook = TerrainCook::new(document())
+        .unwrap()
+        .apply(&[draw(
+            1,
+            42,
+            [0., 0.],
+            1.,
+            TerrainEffect::Protect { value: 1. },
+        )])
+        .unwrap()
+        .cooked;
+    let path = [[-6., 0.], [6., 0.]];
+    assert!(brush.stamp(&cook, &[[0., 0.]], 1., false, false).is_err());
+    let planted = brush.stamp(&cook, &path, 1., true, false).unwrap();
+    assert_eq!(planted, brush.stamp(&cook, &path, 1., true, false).unwrap());
+    assert!(planted.scene.plants.iter().any(|p| p.xz[0].abs() < 3.));
+    for (i, p) in planted.scene.plants.iter().enumerate() {
+        assert_eq!(cook.protection(p.xz), Some(0.));
+        assert!(
+            planted.scene.plants[..i]
+                .iter()
+                .all(|q| planting::distance(p.xz, q.xz) >= brush.spacing)
+        );
+    }
+    let edited = TerrainCook::new(planted).unwrap();
+    assert_eq!(cook.surface().tiles(), edited.surface().tiles());
+    assert_eq!(
+        brush.stamp(&edited, &path, 1., false, true).unwrap(),
+        *cook.document()
+    );
+}

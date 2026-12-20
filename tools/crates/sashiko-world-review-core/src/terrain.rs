@@ -534,6 +534,7 @@ impl TerrainReview {
         let mut build = TerrainBuild::new(&self.cook, self.published.as_ref())?;
         if let Some(root) = maps {
             build.attach(root)?;
+            build.vegetation(&root.join("plants"))?;
         }
         let _guard = storage::lock(&self.folder.join("review.lock"))?;
         if read_case(&self.folder)?.base != self.data.base {

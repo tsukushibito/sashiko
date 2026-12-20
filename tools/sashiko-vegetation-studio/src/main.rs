@@ -77,6 +77,7 @@ fn command() -> Command {
     command
         .about("Vegetation studio • grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
+        .arg(Arg::new("library").long("library").global(true).value_parser(value_parser!(PathBuf)).conflicts_with("materials").help("Project asset catalog. --preset selects a library ID"))
         .arg(
             Arg::new("materials")
                 .long("materials")
@@ -156,7 +157,7 @@ fn run() -> Result<()> {
     let Some((name, args)) = parsed.subcommand() else {
         return Err("specify a command".into());
     };
-    let materials = args
+    let mut materials = args
         .get_one::<PathBuf>("materials")
         .cloned()
         .unwrap_or_else(|| {
@@ -174,7 +175,37 @@ fn run() -> Result<()> {
         export::valley(&materials, out)?;
         return herbs.write(out);
     }
-    let d = Document::from_args(args)?;
+    let project = args
+        .get_one::<PathBuf>("library")
+        .map(|dir| sashiko_asset_library::Library::open(dir))
+        .transpose()?;
+    let design = if let Some(lib) = &project {
+        let entry = lib.get(args.get_one::<String>("preset").unwrap())?;
+        let design: Document =
+            serde_json::from_value(entry.design.clone().ok_or("expected vegetation design")?)?;
+        if let Document::Tree(tree) = &design {
+            let name = &tree.species.material;
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return Err("invalid material key".into());
+            }
+            for role in ["bark", "twigs"] {
+                let data = lib.image(entry, role)?;
+                if let Ok(Some(out)) = args.try_get_one::<PathBuf>("out") {
+                    materials = out.join("inputs");
+                    fs::create_dir_all(&materials)?;
+                    fs::write(materials.join(format!("{name}_{role}.png")), data)?;
+                }
+            }
+        }
+        Some(design)
+    } else {
+        None
+    };
+    let d = Document::from_library(args, design)?;
     if name == "validate" {
         println!("{} • seed {} • valid", d.name(), d.seed());
         return Ok(());

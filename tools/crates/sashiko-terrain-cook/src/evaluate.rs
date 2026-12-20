@@ -35,14 +35,8 @@ impl TerrainCook {
     pub fn new(document: TerrainDocument) -> io::Result<Self> {
         document.check_layers()?;
         let (source, report) = document.recipe.generate_with_report()?;
-        let layers = compose(
-            &source,
-            &source,
-            &document,
-            1,
-            &vec![true; source.grid().tile_count()],
-        )?;
-        let (surface, drainage) = river::route(&document, &layers, None)?;
+        let layers = document.compose(&source)?;
+        let (surface, drainage) = document.channels(&layers)?;
         Ok(Self {
             prepared: Default::default(),
             document: Arc::new(document),
@@ -607,5 +601,31 @@ impl<'a> Raster<'a> {
                 b.protection = mix(a.protection, b.protection, t);
             }
         }
+    }
+}
+
+impl TerrainDocument {
+    pub fn compose(&self, source: &TerrainSnapshot) -> io::Result<TerrainSnapshot> {
+        self.validate()?;
+        if source.grid() != self.recipe.grid {
+            return Err(invalid("incompatible terrain input"));
+        }
+        compose(
+            source,
+            source,
+            self,
+            1,
+            &vec![true; source.grid().tile_count()],
+        )
+    }
+    pub fn channels(
+        &self,
+        layers: &TerrainSnapshot,
+    ) -> io::Result<(TerrainSnapshot, Option<Arc<HydrologyMap>>)> {
+        self.validate()?;
+        if layers.grid() != self.recipe.grid {
+            return Err(invalid("incompatible terrain layers"));
+        }
+        river::route(self, layers, None)
     }
 }

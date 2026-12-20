@@ -8,7 +8,7 @@
 
 [初回の準備](terrain-lab.md#初回の準備)でシェーダーを用意し、PowerShell 7 で
 [課題用の出力先](getting-started.md#出力を分ける)を設定してください。素材ツールは Python 3.11 以降と Pillow を使います。
-追加画像の変換には NumPy、素材の選択画面には Tk が必要です。手元にパックがない場合も簡易材質で起動できます。
+地表の合成には NumPy と OpenCV、素材の選択画面には Tk が必要です。手元にパックがない場合も簡易材質で起動できます。
 
 ```powershell
 $p = 'examples/terrain-walk'
@@ -24,28 +24,60 @@ WASD で移動、ドラッグまたは矢印で視線を変更します。R が�
 ## プロジェクトの素材
 
 標準パックが手元にある場合は `$packs` に親フォルダーを指定します。作り直す場合は Terrain Lab でクックした
-`$assets` と[取得先一覧](../../verification/scenes/terrain/sources.json)から新しいフォルダーに出力します。
+`$assets`、土と砂利の元画像がある `$scans`（それぞれの ao、disp、rough の 2k JPG）と[取得先一覧](../../verification/scenes/terrain/sources.json)から新しいフォルダーに出力します。
 
 ```powershell
 $materials = 'tools/sashiko-asset-cook/python/terrain_pack.py'
 $packs = "$taskRun/packs"
-python $materials packs $assets verification/scenes/terrain/sources.json $packs
-python $materials install $packs "$p/materials"
+python $materials packs $assets verification/scenes/terrain/sources.json $packs --scans $scans
+python $materials install $packs "$p/assets"
 cargo sashiko --project $p cook --output "$taskRun/with-materials"
 cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 ```
 
 - **Terrain Essentials** の土、砂利、岩肌を下地に使います。川岸は土と砂利を組み合わせます。
 - **Temperate Ground** の自然草地、緑の草原、乾燥草地、苔の湿地、林床を初期の 5 枠に入れます。
+- **Temperate Trees** はスギ、ケヤキ、アカマツと 4 種のスギ林の樹形、**Temperate Understory** は草、シダ、ササ、黄花、青花です。
+  前者には樹形の設定、樹皮、葉の原画が、後者には草花を再生成する設定が入ります。
 - `library.json` には素材の出典、条件、プレビュー、編集用 PNG と変換済み画像のハッシュがあります。
   各パックの `manifest.json` でファイルを照合できます。画像はプロジェクト内で内容ごとに共有します。
   取り込んだ素材はパックから独立しています。変更済みの同名素材には別の ID を指定してください。
-- 一部だけ取り込むときは `python $materials import "$packs/temperate-ground" "$p/materials" moss --new shady` を使います。
+- 一部だけ取り込むときは `python $materials import "$packs/temperate-ground" "$p/assets" moss --new shady` を使います。
   コピー先の `selection.json` が下地の各役割と重ねる素材の順を決めます。
   登録数は自由です。使用する地表は異なる ID を 5 個選択します。
   パックも素材フォルダーもない場合は簡易材質で初回のクックを行います。
-- 別の場所にプロジェクトを保存するときは `materials/`、初期の `terrain.json`、編集案件の `.sashiko/terrain/` も一緒に保管します。
+- 別の場所にプロジェクトを保存するときは `assets/`、初期の `terrain.json`、編集案件の `.sashiko/terrain/` も一緒に保管します。
   サンプルでは素材と個人案件を Git から除外しています。初期の原本を変更しても既存の案件には反映されません。
+
+## 林の作例を試す
+
+元の渓谷を維持しながら、同じゲームの別データとして林を作れます。新規フォルダーの絶対パスを使います。
+[作例のレシピ](../../examples/terrain-walk/grove.py)は木 28 本、草花 858 株、岩 2 個と視点、歩行開始点、DDGI 範囲を設定します。
+既存の原本や案件がある場所には生成できません。
+
+```powershell
+$grove = [IO.Path]::GetFullPath("$taskRun/grove")
+python $materials install $packs "$grove/assets"
+python examples/terrain-walk/grove.py $grove
+cargo sashiko --project $p terrain validate --data $grove
+cargo sashiko --project $p vegetation validate fern --data $grove
+cargo sashiko --project $p cook --output "$taskRun/woodland" -- --data $grove
+cargo sashiko --project $p terrain edit --data $grove -- --ddgi
+cargo sashiko --project $p vegetation edit sugi --data $grove
+cargo sashiko --project $p run --assets "$taskRun/woodland/game" -- --ddgi --rain
+```
+
+「植生」の「素材ライブラリ」で素材を選び「選択枠に適用」を押します。単体、散布、消去を切り替えられます。
+半径・密度・最小間隔・倍率・シードを調整し、保護や水面の外に配置します。
+「選択」で個体を選ぶと移動、回転、拡縮、別の素材の割り当て、削除ができます。
+配置編集の取り消しとやり直しは地形と共通です。地形を変えると同じ位置で再接地します。
+幹には歩行用の当たり判定があります。草花や装飾用の岩にはありません。
+`--bare-ground` は確認用に植生と小物の描画を省きます。地形と幹の歩行判定は残ります。
+
+「植物を編集」で別窓の植生エディタを開きます。Ctrl+S で同じ素材を使う配置すべてに変更が反映されます。
+別案を残す場合はライブラリで先に複製します。「樹皮・葉の変更」には正方形の PNG を使い、
+葉は透過付きの 2×2 アトラスにします。素材そのものの更新は配置の取り消し履歴から独立しています。
+再生成が完了したら地形エディタでも Ctrl+S を押して公開します。配布には再度クックします。
 
 ## 地形と素材を編集する
 
@@ -57,12 +89,13 @@ cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 [直接編集と提案の比較](terrain-lab.md)に加えて「管理」で次の操作ができます。
 
 1. 層を選択し、前後に移動、複製、削除、濃度変更。名前はコピーして「名前を貼付」で変更します。
-2. 「調査」で地面をクリックすると、傾斜、土の飽和度、集水面積、水深、保護の強さを確認できます。
+2. 「広域表示」を押すと保護、飽和、傾斜、集水、水深を順に表示します。「調査」で地面をクリックすると、傾斜、土の飽和度、集水面積、水深、保護の強さを確認できます。
    マスクは選択地点と半径から作ります。「保護」と「土壌」は地面をドラッグして描きます。
 3. 道・川は選択層の制御点を順に選び、地点への移動、幅、高さ、川の深さを変更します。
 4. 「素材ライブラリ」は別窓で開きます。パックや他の案件からの取り込み、複製、画像からの作成ができます。
-   色は必須です。法線、粗さ、高さ、AO は省略できます。DirectX 法線は緑成分を反転します。
-   実寸、法線強度、乾湿の変化、平均反射率、自動配置の範囲を設定し、枠を選んで適用します。
+   新規作成時に下地（土 soil、砂利 gravel、岩 stone）か草地 cover を指定します。色は必須です。法線、粗さ、高さ、AO は省略できます。DirectX 法線は緑成分を反転します。
+   土と砂利は粗さ、起伏、吸水の倍率も調整できます。岩は色と法線を使います。下地の調整版は新しい ID で保存します。
+   草地では実寸、法線強度、乾湿の変化、平均反射率、自動配置の範囲を設定し、枠を選んで適用します。
    手描きで使用中の ID が外れる変更は拒否されます。使用中の枠同士は入れ替えられます。
 5. 原本は編集ごとに保存されます。Ctrl+S で `world/` と制作時の水・天候を保存します。
    塗装の配分は草地ブラシで地面を指すと確認できます。比較中は雨水の進行を止めます。
@@ -78,7 +111,7 @@ cargo sashiko --project $p package --assets "$taskRun/release/game" --output "$t
 
 `dist` をまとめて移動できます。標準起動では実行ファイルに隣接する `assets` を参照します。
 開発時は `--terrain <案件の world フォルダー>` で別の公開版を指定できます。
-[アセットグラフ](../../examples/terrain-walk/sashiko-assets.toml)は地表、地形、シェーダーを個別にキャッシュします。
+[アセットグラフ](../../examples/terrain-walk/sashiko-assets.toml)は基礎地形、層の合成、排水・河川、詳細面、窪地、地表、植生、配置、統合、シェーダーごとにキャッシュします。
 前処理では選択した素材と案件の原本を照合します。編集履歴、過去の版、制作時の水は配布しません。
 
 ## 自分のゲームで使う
@@ -89,8 +122,11 @@ CPU では `sashiko` の既定機能を無効にし、`asset,terrain` を選択�
 Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulkan` を選択します。
 [ゲームの初期化と更新](../../examples/terrain-walk/src/play.rs)が照明や天候を変更する例です。
 
-現行の描画構成は 512×512 セル、水系 128×128 セル、最大 160 万三角形です。
-原点、区画数、格子間隔は変更できます。撮影用の視点と小物の配置には渓谷用の設定が残ります。
-制作画面のホストは Terrain Lab と共有します。シード変更と侵食の計算は同時に 1 件までバックグラウンドで進めます。
+[原本の scene](../../crates/sashiko-terrain/src/layout.rs) に開始点 start（XZ）、cameras（eye と target）、rocks（XZ、向き、寸法）、plants、probes（min、max、counts、updates）を設定します。
+向きはラジアンです。地形と水系は長方形にも対応し、描画用の詳細面は最大 160 万三角形です。
+植生は常駐 4,096 個体、木と草花がそれぞれ最大 16 素材、計 90 万三角形までです。
+この作例は開始点からの距離で読み込み時に詳細度を決め、風は描画グループごとに反映します。
+
+通常の制作画面は terrain-editor、検証シナリオは Terrain Lab が起動します。シード変更と侵食の計算は同時に 1 件までバックグラウンドで進めます。
 その間に原本や提案が更新されると、古い計算結果を破棄します。衝突・描画資源の反映と地形ブラシの確定には待ち時間があります。
 [測定結果と検証範囲](../verification/world.md#terrain-runtime)も参照してください。

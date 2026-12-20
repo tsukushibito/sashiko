@@ -141,6 +141,15 @@ CPU の地形とアセットは描画を参照しない。物理と[描画の統
 機能を選んだときだけ有効になる。[制作画面](../../tools/sashiko-terrain-editor/src/studio.rs) と
 [独立したゲーム](../guides/terrain-runtime.md) が同じ実装を使う。
 
+[制作ライブラリ](../../tools/crates/sashiko-asset-library/) は地表と植生の ID、出典、設定、画像のハッシュを管理する。
+原画は内容単位で共有し、取り込み後にパックを外せる。制作側の書き込みはライブラリごとに排他する。
+[入力の切り分け](../../tools/sashiko-asset-cook/python/terrain_project.py)では有効な原本と参照する素材に限定し、
+層の合成に使う ID と画像・応答係数を分ける。シェーダーや植物の変更で侵食や排水を再計算しない。
+索引の第 4 版には配置と視点、プローブ、下地の吸水係数、クック済み原型とアトラスへの参照も含める。
+幹の円柱を歩行用の衝突ワールドに加え、編集・接地用のレイは共通の詳細面を参照する。
+[専用ホスト](../../tools/sashiko-terrain-editor/src/desktop.rs) と検証ホストで操作と確定処理を共用する。
+[レビューコマンド](../../tools/crates/sashiko-world-review-core/src/terrain_cli.rs)は制作ライブラリの選択機能として組み込む。
+
 シードと侵食の変更は [Regeneration](../../tools/crates/sashiko-world-review-core/src/terrain.rs) で
 地形と水系をバックグラウンド計算する。制作画面ごとに 1 件までとし、案件、版、原本のどれかが変化した結果を破棄する。
 入力中は適用を待ち、通常の編集と同じ確定処理を通す。計算スレッドから保存や描画は行わない。

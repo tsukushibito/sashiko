@@ -1,4 +1,5 @@
 """Project boundaries, immutable image references and material selection."""
+
 from pathlib import Path
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
 import terrain_pack as pack
+import catalog
 
 
 class TerrainLibrary(unittest.TestCase):
@@ -18,8 +20,10 @@ class TerrainLibrary(unittest.TestCase):
         file = self.src / "original"
         file.write_bytes(b"editable material")
         self.digest = pack.put(self.src, file)
-        pack.insert(self.src, dict(id="loam", images={"preview.png": self.digest},
-                                   surface=dict(id="loam", name="Loam")))
+        pack.insert(
+            self.src,
+            dict(id="loam", images={"preview.png": self.digest}, surface=dict(id="loam", name="Loam")),
+        )
 
     def test_import_clone_and_isolation(self):
         pack.import_material(self.src, self.dst, "loam")
@@ -39,16 +43,41 @@ class TerrainLibrary(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack.import_material(self.src, self.dst, "loam")
         with self.assertRaises(FileNotFoundError):
-            pack.image(self.src, "0"*64)
+            pack.image(self.src, "0" * 64)
         with self.assertRaises(ValueError):
             pack.image(self.src, "../original")
         self.assertFalse((self.dst / "library.json").exists())
+
+    def test_plant_and_mineral_selection_omit_unreferenced_source_images(self):
+        original = self.src / 'original'
+        original.write_bytes(b'normal map')
+        normal = pack.put(self.src, original)
+        pack.insert(
+            self.src,
+            dict(id="moss", kind="cover", images={"normal": normal, "preview.png": self.digest}),
+        )
+        doc = pack.load(self.src / 'library.json')
+        view = catalog.project_view(self.src, self.dst, doc, ['moss'], False)
+        self.assertEqual(set(view['materials']), {'moss'})
+        self.assertEqual(view['materials']['moss']['images'], {'normal': normal})
+        self.assertEqual(list((self.dst / 'images').iterdir()), [self.dst / 'images' / normal])
+        catalog.project_view(self.src, self.dst, doc, [], False)
+        self.assertEqual(list((self.dst / 'images').iterdir()), [])
+
+    def test_stale_tree_update_cannot_replace_other_design(self):
+        entry = dict(id='oak', kind='tree', images={'bark': self.digest}, design={'seed': 1})
+        pack.insert(self.src, entry)
+        modified = dict(entry, design={'seed': 2})
+        catalog.commit_record(self.src, modified, entry)
+        with self.assertRaises(ValueError):
+            catalog.commit_record(self.src, dict(entry, design={'seed': 3}), entry)
+        self.assertEqual(pack.load(self.src / 'library.json')['materials']['oak'], modified)
 
     def test_invalid_selection_keeps_existing_project(self):
         selection = dict(cover=["a", "b", "c", "d", "e"])
         pack.replace(self.src / "selection.json", selection)
         with self.assertRaises(ValueError):
-            pack.apply_palette(self.src, self.dst, [dict(id="loam")]*5)
+            pack.apply_palette(self.src, self.dst, [dict(id="loam")] * 5)
         with self.assertRaises(KeyError):
             pack.apply_palette(self.src, self.dst, pack.load(pack.PRESET))
         self.assertEqual(pack.load(self.src / "selection.json"), selection)

@@ -1,8 +1,8 @@
 //! Embed the same local inbox in a project's CLI and interactive editor.
+use crate::terrain::TerrainReview;
 use crate::{Digest, Result, invalid, storage, terrain_store};
 use clap::Subcommand;
 use sashiko_world_cook::terrain::{Geology, TerrainDocument, TerrainOperation, heightmap};
-use sashiko_world_review_core::terrain::TerrainReview;
 use serde_json::{Value, json};
 use std::{
     fs,

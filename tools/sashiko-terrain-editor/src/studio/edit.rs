@@ -67,7 +67,9 @@ impl Editor {
                 return Ok(());
             };
             self.focus = p;
-            if self.layers && !self.protect && !self.geology {
+            if self.planting.is_some() {
+                self.tool_point(p);
+            } else if self.layers && !self.protect && !self.geology {
                 let water = &s.rt.weather.water;
                 let map = water.map();
                 let i = map.index(p).ok_or("水系の範囲外です")?;
@@ -102,6 +104,10 @@ impl Editor {
                 && let Some(p) = point(s, pos)
             {
                 self.tool_point(p);
+            }
+            if let Some(tool) = self.planting {
+                let path = std::mem::take(&mut self.path);
+                return self.plant_action(s, renderer, tool, &path);
             }
             self.draft = std::mem::take(&mut self.path);
             if let Err(err) = self.draw_draft(s, renderer) {
@@ -309,6 +315,27 @@ impl Editor {
             && (self.last_poll.elapsed() >= Duration::from_millis(500) || scripted)
         {
             self.last_poll = Instant::now();
+            if !scripted
+                && self.comparison.is_none()
+                && s.rt.models.as_ref().is_some_and(|m| m.is_project())
+            {
+                let file = library_root(&s.map_root).join("library.json");
+                let stamp = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+                if self.library_stamp.is_some()
+                    && stamp != self.library_stamp
+                    && !s.rt.ground.scene.plants.is_empty()
+                {
+                    let result = s
+                        .replace_with(renderer, self.review.cook().clone(), None, || Ok(()))
+                        .map(|()| {
+                            self.message = "植生素材を配置済みの個体に反映しました".into();
+                            self.published = None;
+                            self.dirty = true;
+                        });
+                    self.report(result, scripted)?;
+                }
+                self.library_stamp = stamp;
+            }
             let result = match self.review.poll() {
                 Ok(true) => self.inbox(),
                 Ok(false) => Ok(()),
@@ -489,17 +516,50 @@ impl Editor {
                 self.mode = m;
             }
             Camera(n) => {
-                s.rt.lens = Lens::preset(n);
-                s.rt.lens.place_on(&s.rt.ground);
-                if matches!(n, 10 | 12..=16) {
-                    s.rt.lens.close_to(&s.rt.ground);
-                }
+                s.rt.lens = camera_at(n, &s.rt.ground);
                 if self.mode.grounded() {
                     self.mode = super::Mode::Fly;
                 }
                 self.cut = true;
             }
+            Plants => {
+                if self.comparison.is_some()
+                    || !s.rt.models.as_ref().is_some_and(|m| m.is_project())
+                {
+                    return Err("通常の地形エディタで植生を編集してください".into());
+                }
+                self.planting = if self.planting.is_some() {
+                    None
+                } else {
+                    Some(0)
+                };
+                self.layers = false;
+                self.review_tab = false;
+                self.mode = super::Mode::Edit;
+            }
+            PlantTool(tool) => {
+                self.planting = Some(tool);
+                self.mode = super::Mode::Edit;
+            }
+            PlantSetting(i, dir) => {
+                let k = 1.25_f32.powi(i32::from(dir));
+                let p = &mut self.plant;
+                match i {
+                    0 => self.radius = (self.radius * k).clamp(0.5, 36.),
+                    1 => p.density = (p.density * k).clamp(0.05, 10.),
+                    2 => p.spacing = (p.spacing * k).clamp(0.02, 15.),
+                    3 => p.min = (p.min * k).clamp(0.02, p.max),
+                    4 => p.max = (p.max * k).clamp(p.min, 10.),
+                    _ => p.seed = p.seed.wrapping_add_signed(i64::from(dir)),
+                }
+            }
+            PlantAdjust(change) => self.adjust_plant(s, renderer, change, None)?,
+            Map => {
+                self.survey = (self.survey + 1) % 6;
+            }
             Layers => {
+                self.planting = None;
+                self.survey = 0;
                 self.layers = !self.layers;
                 self.mode = super::Mode::Edit;
                 self.protect = false;
@@ -559,7 +619,32 @@ impl Editor {
                     .success()
                     .then_some(())
                     .ok_or("素材の更新に失敗しました")?;
+                let pick = s.map_root.join("picked.json");
+                if pick.is_file() {
+                    let key: String = serde_json::from_slice(&std::fs::read(&pick)?)?;
+                    if !s.rt.models.as_ref().is_some_and(|m| m.is_project()) {
+                        return Err("植生を表示した状態で素材を選択してください".into());
+                    }
+                    let library = asset_library(&s.map_root)?;
+                    let record = library.get(&key)?;
+                    self.plant.asset = key;
+                    self.plant.trunk = record.trunk;
+                    self.plant.spacing = if record.trunk > 0. { 2.5 } else { 0.22 };
+                    self.plant.density = if record.trunk > 0. { 0.16 } else { 3. };
+                    self.planting = Some(0);
+                    self.layers = false;
+                    self.review_tab = false;
+                    self.message = "植生を選択しました".to_owned();
+                    return Ok(());
+                }
                 let mut doc = self.review.cook().document().clone();
+                let base = s.map_root.join("substrate.json");
+                if base.is_file() {
+                    let selection: [String; 3] = serde_json::from_slice(&std::fs::read(base)?)?;
+                    if doc.substrate.is_some() || selection != ["soil", "gravel", "stone"] {
+                        doc.substrate = Some(selection);
+                    }
+                }
                 doc.palette =
                     serde_json::from_slice(&std::fs::read(s.map_root.join("palette.json"))?)?;
                 if &doc != self.review.cook().document() {
@@ -576,6 +661,8 @@ impl Editor {
                 self.manage(s, renderer, a)?;
             }
             Tool(b) => {
+                self.planting = None;
+                self.survey = 0;
                 self.protect = false;
                 self.geology = false;
                 self.layers = false;
@@ -651,6 +738,8 @@ impl Editor {
                 );
             }
             Review(on) => {
+                self.planting = None;
+                self.survey = 0;
                 self.protect = false;
                 self.geology = false;
                 self.layers = false;
@@ -790,11 +879,7 @@ impl Editor {
             if a == Action::Seed {
                 recipe.seed = recipe.seed.wrapping_add(1);
             } else {
-                recipe.erosion.steps = if recipe.erosion.steps > 0 {
-                    0
-                } else {
-                    lab::ravine().recipe.erosion.steps
-                };
+                recipe.erosion.steps = if recipe.erosion.steps > 0 { 0 } else { 10 };
             }
             if self.regeneration.is_some() {
                 return Err("再生成中です。完了後にもう一度選んでください".into());
@@ -916,5 +1001,109 @@ impl Editor {
             }
         };
         self.apply(s, renderer, op)
+    }
+}
+
+fn library_root(maps: &Path) -> PathBuf {
+    std::env::var_os("SASHIKO_TERRAIN_MATERIALS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| maps.parent().unwrap_or(maps).join("materials"))
+}
+fn asset_library(maps: &Path) -> Result<sashiko_asset_library::Library> {
+    Ok(sashiko_asset_library::Library::open(&library_root(maps))?)
+}
+impl Editor {
+    fn plant_action(
+        &mut self,
+        s: &mut Stage,
+        r: &mut WindowRenderer,
+        tool: u8,
+        path: &[[f32; 2]],
+    ) -> Result<()> {
+        use sashiko_world_cook::terrain::planting::distance;
+        let cook = self.review.cook();
+        if tool == 3 {
+            self.selected = cook
+                .document()
+                .scene
+                .plants
+                .iter()
+                .filter(|p| distance(path[0], p.xz) < self.radius)
+                .min_by(|a, b| distance(path[0], a.xz).total_cmp(&distance(path[0], b.xz)))
+                .map(|p| p.id);
+            self.dirty = true;
+            return Ok(());
+        }
+        if tool == 4 {
+            return self.adjust_plant(s, r, 0, Some(path[0]));
+        }
+        let doc = self
+            .plant
+            .stamp(cook, path, self.radius, tool == 1, tool == 2)?;
+        if &doc != cook.document() {
+            s.install_edit(r, self.review.prepare_replace(doc)?)?;
+            self.committed();
+            self.message = "植生レイヤーを更新しました".to_owned();
+        }
+        Ok(())
+    }
+    fn adjust_plant(
+        &mut self,
+        s: &mut Stage,
+        r: &mut WindowRenderer,
+        change: i8,
+        position: Option<[f32; 2]>,
+    ) -> Result<()> {
+        let mut doc = self.review.cook().document().clone();
+        let p = doc
+            .scene
+            .plants
+            .iter_mut()
+            .find(|p| Some(p.id) == self.selected)
+            .ok_or("先に個体を選択してください")?;
+        let allowed = |xz| self.review.cook().protection(xz).unwrap_or(1.) <= 0.;
+        if !allowed(p.xz) {
+            return Err("保護範囲内です".into());
+        }
+        match change {
+            -1 | 1 => p.yaw += f32::from(change) * 0.2617994,
+            -2 | 2 => {
+                p.scale = (p.scale * 1.12_f32.powi(i32::from(change.signum()))).clamp(0.02, 10.)
+            }
+            3 if !self.plant.asset.is_empty() => {
+                p.asset.clone_from(&self.plant.asset);
+                p.trunk = self.plant.trunk;
+            }
+            4 => {
+                doc.scene.plants.retain(|a| Some(a.id) != self.selected);
+            }
+            0 if position.is_some_and(|xz| {
+                allowed(xz) && s.rt.ground.query(xz).is_some_and(|q| q.river_depth <= 0.)
+            }) =>
+            {
+                p.xz = position.unwrap()
+            }
+            _ => return Err("素材または移動先を確認してください".into()),
+        }
+        if let Some(selected) = doc
+            .scene
+            .plants
+            .iter()
+            .find(|p| Some(p.id) == self.selected)
+            && doc.scene.plants.iter().any(|other| {
+                other.id != selected.id
+                    && sashiko_world_cook::terrain::planting::distance(selected.xz, other.xz)
+                        < other.scale * other.trunk + selected.scale * selected.trunk
+            })
+            && !matches!(change, 1 | -1)
+        {
+            return Err("幹が別の個体と重なります".into());
+        }
+        s.install_edit(r, self.review.prepare_replace(doc)?)?;
+        if change == 4 {
+            self.selected = None;
+        }
+        self.committed();
+        Ok(())
     }
 }

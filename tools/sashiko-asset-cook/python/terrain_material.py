@@ -82,11 +82,15 @@ def ground_pair(out, soil, gravel, side):
         write_chain(out / f"{name}_n.rgba", unit(2 * read(scan.normal, "RGB") - 1),
                     lambda v: unit(v) * .5 + .5)
 
-    a, b = relief(read(soil.height)), relief(read(gravel.height))
+    combine(out, *((read(m.height), read(m.visibility),read(m.roughness)) for m in (soil,gravel)))
+
+
+def combine(out,soil,gravel,scales=(1.,1.)):
+    a, b = relief(soil[0])*scales[0], relief(gravel[0])*scales[1]
     t = np.clip(.35 + 2.8 * (b - .55 * a), 0, 1)
     mask = t * t * (3 - 2 * t)
-    visibility = (1 - mask) * read(soil.visibility) + mask * read(gravel.visibility)
+    visibility = (1 - mask) * soil[1] + mask * gravel[1]
     crown = np.clip(.55 + a * (1 - mask) + b * mask, 0, 1)
-    packed = np.stack((read(soil.roughness), read(gravel.roughness),
+    packed = np.stack((soil[2], gravel[2],
                        .72 * visibility + .28 * crown, mask), axis=2)
     write_chain(out / "relief.rgba", packed, lambda v: v)

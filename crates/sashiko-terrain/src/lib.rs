@@ -7,6 +7,8 @@ mod detail;
 mod elevation;
 mod grid;
 mod hydrology;
+mod layout;
+pub use layout::{Boulder, CameraSite, Plant, ProbeSite, TerrainLayout, valid_asset_id};
 mod lod;
 mod snapshot;
 pub use detail::{

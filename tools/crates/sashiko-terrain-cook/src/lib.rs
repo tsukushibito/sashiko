@@ -9,6 +9,7 @@ mod erosion;
 mod evaluate;
 mod geology;
 pub mod heightmap;
+pub mod planting;
 mod river;
 #[cfg(test)]
 mod tests;

@@ -138,6 +138,7 @@ pub struct TerrainRenderer {
     pub handles: [MaterialHandle; 5],
     pub objects: Vec<RenderObject>,
     pub maps: Maps,
+    pub stone_normals: textures::Texture,
     pub bounds: Bounds,
     pub sun: Sun,
     pub light: Light,
@@ -194,10 +195,19 @@ impl TerrainRenderer {
         let interactive = overlay.is_some();
         let quality = matches!(capture, Some(CapturePlane::Quality));
         let [origin, end] = ground.detail.base().grid().bounds();
-        if ground.detail.base().grid().dimensions() != [513; 2] {
-            return Err("rendering profile needs 512×512 cells".into());
-        }
-        let geo = Geometry::build(&ground, models.as_ref(), None, light != Light::Ibl)?;
+        let source = textures::MaterialSource {
+            root: assets,
+            maps: package,
+        };
+        let stone_normals = source.stone_normals()?;
+        let uptake = source.uptake()?;
+        let geo = Geometry::build(
+            &ground,
+            models.as_ref(),
+            None,
+            light != Light::Ibl,
+            &stone_normals,
+        )?;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: (geometry::OBJECTS + 1) * 2,
@@ -330,7 +340,12 @@ impl TerrainRenderer {
             .with_pbr_shaders(pbr)
             .with_output_programs(programs)
             .with_display_programs(DisplayPrograms::import(ToneCurve::Neutral, fmt, read)?)
-            .with_water_programs(WaterPrograms::import(fmt, read, quality)?)
+            .with_water_programs(WaterPrograms::import(
+                fmt,
+                read,
+                quality,
+                ground.pools.map().dimensions().map(|n| n as u32),
+            )?)
             .with_temporal_programs(temporal)
             .with_froxel_programs(FroxelPrograms::import(
                 FroxelSettings::default().with_capacity(1, 0)?,
@@ -366,10 +381,7 @@ impl TerrainRenderer {
 
         let maps = Maps::load(
             &mut renderer,
-            textures::MaterialSource {
-                root: assets,
-                maps: package,
-            },
+            source,
             &ground,
             &mut materials,
             &handles,
@@ -384,7 +396,8 @@ impl TerrainRenderer {
             renderer.prepare_scene(ready)?;
         }
         let sky = maps.sky.at(&snapshot);
-        let weather = weather::Storm::new(water, audio)?;
+        let mut weather = weather::Storm::new(water, audio)?;
+        weather.uptake = uptake;
         let mut stage = Self {
             models,
             indices,
@@ -398,6 +411,7 @@ impl TerrainRenderer {
             handles,
             objects,
             maps,
+            stone_normals,
             bounds,
             sun: Sun::from_lux(
                 sky.light_direction.to_array(),
@@ -443,10 +457,16 @@ impl TerrainRenderer {
         }
         let [a, b] = geo.bounds;
         let [x, z] = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-        let volume = DdgiVolume::new([x - 15., -5., z - 15.], [x + 15., 7., z + 15.], [10, 4, 10])?;
-        let tracking = DdgiTracking::new(volume, 80, None, true)?.with_rough_reflections();
+        let p = geo.probes.unwrap_or(crate::terrain::ProbeSite {
+            min: [x - 15., -5., z - 15.],
+            max: [x + 15., 7., z + 15.],
+            counts: [10, 4, 10],
+            updates: 80,
+        });
+        let volume = DdgiVolume::new(p.min, p.max, p.counts)?;
+        let tracking = DdgiTracking::new(volume, p.updates, None, true)?.with_rough_reflections();
         let wet = WetLayout {
-            extent: [textures::WATER_SIZE; 2],
+            extent: geo.water,
             center_xz: [x, z],
             size_xz: [b[0] - a[0], b[1] - a[1]],
             ground: geo.soil,
@@ -483,6 +503,24 @@ impl TerrainRenderer {
             &mut self.materials,
             self.handles,
         )?;
+        if self.models.as_ref().is_some_and(Models::is_project) {
+            let pivots = self.cover.pivots();
+            let phase = (self.snapshot.time.wind as f64 / crate::environment::SECOND as f64) as f32;
+            let w = self.snapshot.background.wind;
+            for (slot, group) in [
+                (geometry::TILES.len() + 1, 0),
+                (geometry::OBJECTS - 3, 1),
+                (geometry::OBJECTS - 2, 2),
+                (geometry::OBJECTS - 1, 2),
+            ] {
+                let t = phase * (if group == 2 { 1.7 } else { 3.1 }) + group as f32;
+                let scale = (0.52 + 0.29 * t.sin() + 0.19 * (t * 2.17).sin())
+                    * if group == 2 { 0.009 } else { 0.015 };
+                let slope = (w * (scale / w.dot(w).max(36.).sqrt())).to_array();
+                self.objects[self.indices[slot]].transform =
+                    Transform::IDENTITY.shear_xz(pivots[group], slope)?;
+            }
+        }
         if let Some(p) = &mut self.probes {
             self.weather
                 .reflectance(p, &self.gi_groups, self.light == Light::Dynamic)?;
