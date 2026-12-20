@@ -38,21 +38,36 @@ RWStructuredBuffer<uint> decisions : register(u5);
 RWStructuredBuffer<uint> counts : register(u4);
 float4 site(uint i) { return field.Load(int3(i&2047u,(i>>11)&16383u,0)); }
 float4 data(uint i) { return atlas.Load(int3(i&2047u,(i>>11)&16383u,0)); }
+bool sample_face(float2 p,uint first,float eps,out float height) {
+    float3 a=site(first).xyz;
+    float3 b=site(first+1).xyz-a;
+    float3 c=site(first+2).xyz-a;
+    float det=b.z*c.x-b.x*c.z;
+    float2 d=p-a.xz;
+    float2 uv=float2(d.y*c.x-d.x*c.z,d.x*b.z-d.y*b.x)/det;
+    height=a.y+dot(uv,float2(b.y,c.y));
+    return all(uv>=-eps) && uv.x+uv.y<=1.+eps;
+}
 float height_at(float2 p,float fallback) {
     float4 layout=site(0);
     float4 header=site(1);
-    float2 cell=floor((p-layout.xy)/max(layout.z,.0001));
+    float2 grid=(p-layout.xy)/max(layout.z,.0001);
+    float2 cell=floor(grid);
     if(any(cell<0.) || any(cell>=float2(layout.w,header.x))) return fallback;
     float2 range=site(2u+uint(cell.y)*uint(layout.w)+uint(cell.x)).xy;
     uint first=uint(range.x);
-    [loop] for(uint i=0;i<min(uint(range.y),160u);++i) {
-        float3 a=site(first+3*i).xyz;
-        float3 b=site(first+3*i+1).xyz-a;
-        float3 c=site(first+3*i+2).xyz-a;
-        float det=b.z*c.x-b.x*c.z;
-        float2 d=p-a.xz;
-        float2 uv=float2(d.y*c.x-d.x*c.z,d.x*b.z-d.y*b.x)/det;
-        if(all(uv>=-.000001) && uv.x+uv.y<=1.000001) return a.y+dot(uv,float2(b.y,c.y));
+    uint count=min(uint(range.y),160u);
+    // Uniform detail cells store row-major quad pairs. Treat their
+    // index as a hint only. At seams, in fans, and on the shared edge
+    // retain the original ordered triangle test and its tolerance.
+    uint n=count==128u ? 8u:(count==32u ? 4u:(count==8u ? 2u:1u));
+    float2 local=frac(grid)*float(n);
+    uint2 sub=min(uint2(local),n-1u);
+    uint guess=2u*(sub.y*n+sub.x)+(frac(local.x)+frac(local.y)>1. ? 1u:0u);
+    float y;
+    if(guess<count && sample_face(p,first+3u*guess,-.00001,y)) return y;
+    [loop] for(uint i=0;i<count;++i) {
+        if(sample_face(p,first+3u*i,.000001,y)) return y;
     }
     return fallback;
 }
@@ -62,6 +77,25 @@ float3 place(float3 p,float2 shift,float2 turn,float3 origin,float scale,float h
 }
 static const uint boundary[9]={0,12,20,26,34,58,106,116,128};
 #ifndef BUDGET
+float4 clip_margin(float3 pt) {
+    float3 d=pt-eye_focal.xyz;
+    float z=dot(d,front_time.xyz);
+    // Leave room for subpixel jitter and evaluation error. The camera
+    // uses the same basis for both depth and shaded draws.
+    float2 halfSize=z*float2(right_width.w,up_height.w);
+    float2 projected=float2(dot(d,right_width.xyz),dot(d,up_height.xyz));
+    return float4(halfSize+projected,halfSize-projected);
+}
+bool outside_view(Blade v,bool card) {
+    // A quadratic blade is in its control hull. The radial offset is
+    // bounded by half its width plus fold and ridge. A bilinear card
+    // uses all four corners instead. Reject only behind a common plane.
+    float4 margin=max(max(clip_margin(v.p.xyz),clip_margin(v.q.xyz)),clip_margin(v.r.xyz));
+    if(card) margin=max(margin,clip_margin(v.axis.xyz));
+    float radius=card ? 0. : (.56+.5*abs(v.q.w))*v.p.w;
+    float slack=(radius+.025)*(1.+max(right_width.w,up_height.w));
+    return any(margin < -slack);
+}
 void append_blade(uint stand,uint bin,Blade v) {
     // One species in the editor may use all three banks. The material
     // array repeats the same five handles in that case.
@@ -79,14 +113,26 @@ void append_blade(uint stand,uint bin,Blade v) {
     InterlockedAdd(counts[offset>>10],1u);
 }
 #endif
-void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,float2 breeze) {
+void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,uint workers,float2 breeze) {
     if(lod>=5u || coverage==0u) return;
     uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
     uint mask=coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
     bool mirror=(turn&4u)!=0u;
     turn&=3u;
     float2 rot=float2(turn==0u ? 1.:(turn==2u ? -1.:0.),turn==1u ? 1.:(turn==3u ? -1.:0.));
-    [loop] for(uint j=0u;j<n*n;++j) {
+    // The budget pass counts each occupied range once. The expansion
+    // pass distributes neighbouring subcells first, then splits their
+    // contiguous blade ranges across the remaining lanes.
+#ifdef BUDGET
+    const uint first=0u,step=1u;
+#else
+    uint parts=n*n;
+    uint step=min(parts,workers/64u);
+    uint first=(lane/64u)%step;
+    uint thread=lane%64u+64u*((lane/64u)/step);
+    uint stride=workers/step;
+#endif
+    [loop] for(uint j=first;j<n*n;j+=step) {
         uint2 k=uint2(j%n,j/n);
         uint2 sample_cell=(k*4u+2u)/n;
         uint packed=uint(site(base+1u+sample_cell.y)[sample_cell.x]);
@@ -125,7 +171,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
             uint demand=nearRoot ? closest:counts[demandIndex+24u];
             if(!nearRoot) capacity-=min(closest,capacity);
             if(demand>capacity) count=uint(float(count)*(float(capacity)/float(demand)));
-            [loop] for(uint i=lane;i<count;i+=64u) {
+            [loop] for(uint i=thread;i<count;i+=stride) {
                 float4 strip=data(uint(range.x)+i);
                 uint a=uint(strip.x);
                 Blade v;
@@ -174,7 +220,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.meta=float4(strip.y,type,root.w,more.x);
                     v.state=float4(more.y,0.,0.,mask);
                 }
-                append_blade(kind,bin,v);
+                if(!outside_view(v,card)) append_blade(kind,bin,v);
             }
 #endif
         }
@@ -183,9 +229,9 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
 [numthreads(64,1,1)]
 #ifdef BUDGET
 void main(uint group:SV_DispatchThreadID) {
-    const uint lane=0u;
+    const uint lane=0u,workers=1u;
 #else
-void main(uint group:SV_GroupID,uint lane:SV_GroupIndex) {
+void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
 #endif
     int2 eye=int2(floor(eye_focal.xz-field_rect.xy));
     // Camera-centred resident window, subdivided into 4096 independent strips.
@@ -200,9 +246,24 @@ void main(uint group:SV_GroupID,uint lane:SV_GroupIndex) {
 #ifdef BUDGET
     [loop] for(uint id=group;id<size*size;id+=262144u) {
 #else
-    [loop] for(uint id=group;id<size*size;id+=4096u) {
+    // 4096 groups stripe the outer window. The next 13*13*32
+    // groups cover a disjoint square around the camera. One dense
+    // near cell can contain thousands of blades and dominate a wave.
+    bool inner=group>=4096u;
+    uint job=group-4096u;
+    uint lane=threadId+(inner ? 64u*(job%32u):0u);
+    uint workers=inner ? 2048u:64u;
+    uint edge=inner ? 13u:size;
+    uint start=inner ? job/32u:group;
+    [loop] for(uint id=start;id<edge*edge;id+=4096u) {
 #endif
+#ifdef BUDGET
         int2 cell=eye+int2(id%size,id/size)-int(radius);
+#else
+        int2 deltaCell=int2(id%edge,id/edge)-int(edge/2u);
+        if(inner ? any(abs(deltaCell)>int(radius)) : all(abs(deltaCell)<=6)) continue;
+        int2 cell=eye+deltaCell;
+#endif
         if(any(cell<0)||any(cell>=int2(abs(field_rect.zw)))) continue;
         uint slot=(uint(cell.x)&511u)+512u*(uint(cell.y)&511u);
         uint previous=decisions[slot];
@@ -263,8 +324,8 @@ void main(uint group:SV_GroupID,uint lane:SV_GroupIndex) {
         float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
         float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
 #endif
-        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,bend);
-        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,bend);
+        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,workers,bend);
+        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,workers,bend);
     }
 }
 #endif

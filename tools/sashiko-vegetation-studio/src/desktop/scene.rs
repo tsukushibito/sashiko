@@ -356,7 +356,7 @@ impl Scene {
         if changed {
             if replace && let Some(g) = active {
                 let next = gpu::prepare(g, e.in_field())?;
-                self.reserve(r, e, &next.each_ref().map(gpu::desc))?;
+                self.reserve(r, e, &next.tables.each_ref().map(gpu::desc))?;
                 self.gpu = Some(gpu::Preview::new(g, e.in_field(), next, r)?);
             } else {
                 if replace {

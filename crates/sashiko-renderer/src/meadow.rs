@@ -139,7 +139,9 @@ impl Programs {
             // SAFETY: digest-pinned native shaders. Reset covers exactly 384*1024
             // six-row records and all 512 counters. Cull reads the two texture
             // views with Load and only writes bounded, independently ticketed
-            // records. Both kernels restrict counter addresses to 0..456.
+            // records. Budget and cull restrict counter addresses to 0..456.
+            // The extra cull groups split 13x13 cells among 32 groups
+            // each. Tickets still check both the bank and the bin limit.
             // The budget kernel owns one cell per lane in a window no
             // wider than 511. x/z are masked to nine bits in the ring.
             Ok(unsafe {
@@ -175,7 +177,7 @@ impl Programs {
             )?,
             cull: load(
                 "meadow_cull.comp",
-                4096,
+                4096 + 13 * 13 * 32,
                 &[
                     (0, Uniform, VIEW),
                     (1, SampledImage, 0),
@@ -223,7 +225,7 @@ impl Programs {
 pub struct Workspace {
     vertices: Vec<u8>,
     indices: Vec<u8>,
-    ranges: [IndexedIndirectTemplate; 8],
+    ranges: [[IndexedIndirectTemplate; 8]; 3],
     batch: IndexedInstanceBatch,
     args: Vec<IndexedIndirectArgs>,
 }
@@ -274,11 +276,13 @@ fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
     }
 }
 impl Workspace {
-    pub fn new() -> Result<Self, GraphError> {
+    /// Longest authored strip in each bank and bin. When the editor
+    /// shares all banks, their lengths must be identical.
+    pub fn new(segments: [[usize; 8]; 3]) -> Result<Self, GraphError> {
         let (v, i) = grid_bytes();
         let mut vertices = Vec::with_capacity(v as usize);
         let mut indices = Vec::with_capacity(i as usize);
-        let ranges = GRIDS.map(|(n, w)| {
+        let full = GRIDS.map(|(n, w)| {
             let first_index = (indices.len() / 4) as u32;
             for i in 0..=n {
                 for j in 0..=w {
@@ -301,6 +305,17 @@ impl Workspace {
                 index_count: (6 * n * w) as u32,
             }
         });
+        // The indices are generated root to tip. Every shorter template
+        // uses a prefix of the same verified range in the immutable grid.
+        let mut ranges = [full; 3];
+        for (bank, limits) in ranges.iter_mut().zip(segments) {
+            for ((item, (max, width)), count) in bank.iter_mut().zip(GRIDS).zip(limits) {
+                if !(1..=max).contains(&count) {
+                    return Err(GraphError::invalid_input("meadow strip exceeds grid"));
+                }
+                item.index_count = (6 * count * width) as u32;
+            }
+        }
         Ok(Self {
             vertices,
             indices,
@@ -368,7 +383,8 @@ impl Workspace {
         self.batch.clear();
         for page in 0..PAGES {
             let bin = END.partition_point(|end| *end <= page % 128);
-            self.batch.push(vb, ib, self.ranges[bin], 1024)?;
+            self.batch
+                .push(vb, ib, self.ranges[page / 128][bin], 1024)?;
         }
         self.args.clear();
         self.args
@@ -386,8 +402,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn per_bank_grids_drop_only_unused_rings() {
+        let mut grids = [[1; 8]; 3];
+        grids[0][4] = 6;
+        grids[1][4] = 3;
+        let work = Workspace::new(grids).unwrap();
+        assert_eq!(work.ranges.map(|r| r[4].index_count), [36, 18, 6]);
+        assert_eq!(work.ranges[0][4].first_index, work.ranges[1][4].first_index);
+        grids[2][4] = 10;
+        assert!(Workspace::new(grids).is_err());
+        grids[2][4] = 0;
+        assert!(Workspace::new(grids).is_err());
+    }
+
+    #[test]
     fn every_draw_fits_one_authored_grid_and_one_transform_page() {
-        let work = Workspace::new().unwrap();
+        let work = Workspace::new([GRIDS.map(|(n, _)| n); 3]).unwrap();
         assert_eq!(
             PAGE as usize,
             crate::pbr::instances::InstanceTier::Full.bytes()
@@ -395,7 +425,7 @@ mod tests {
         assert_eq!(END[7] * 3, PAGES);
         assert!(END.windows(2).all(|w| w[0] < w[1]));
         let mut base = 0;
-        for ((n, w), range) in GRIDS.into_iter().zip(work.ranges) {
+        for ((n, w), range) in GRIDS.into_iter().zip(work.ranges[0]) {
             let end = base + (n + 1) * (w + 1);
             let bytes = &work.indices[range.first_index as usize * 4..][..n * w * 6 * 4];
             assert_eq!(range.index_count as usize, n * w * 6);

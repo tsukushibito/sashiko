@@ -347,6 +347,23 @@ mod tests {
         out[axis + 18..axis + 22].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(Prototype::read(&out).is_err());
     }
+    #[cfg(feature = "renderer")]
+    #[test]
+    fn atlas_uses_the_longest_strip_in_each_draw_bin() {
+        let (bytes, _, _) = sample();
+        let mut p = Prototype::read(&bytes).unwrap();
+        let mut table = super::super::render::atlas::Table::stands();
+        assert_eq!(table.add(0, &p).unwrap(), [8, 1, 1, 1, 4, 2, 1, 1]);
+        // Put both longer and shorter strips in the last subcell. The
+        // earlier subcell still determines the minimum usable length.
+        let mut strip = p.lod[0][0].strips[0];
+        for n in [17, 6, 10] {
+            strip.grid.0 = n;
+            p.lod[0].last_mut().unwrap().strips.push(strip);
+        }
+        assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 4, 2, 1, 1]);
+    }
+
     #[test]
     fn incomplete_and_unbounded_packages_are_rejected() {
         let mut bytes = vec![];

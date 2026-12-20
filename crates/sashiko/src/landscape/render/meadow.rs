@@ -115,7 +115,8 @@ impl Grass {
         }
         let result = (|| -> Result<()> {
             let mut atlas = Table::stands();
-            for id in &layout.stands {
+            let mut segments = [[1; 8]; 3];
+            for (slot, id) in layout.stands.iter().enumerate() {
                 let load = |name: &str| -> Result<Vec<u8>> {
                     if let Some((store, assets)) = package {
                         Ok(store
@@ -164,7 +165,7 @@ impl Grass {
                         slots[i] = set.keys.len() - 1;
                     }
                 }
-                atlas.add(set.stands.len(), &proto)?;
+                segments[slot] = atlas.add(slot, &proto)?;
                 set.add(proto, slots, m, a)?;
             }
             set.atlas = Some(upload(
@@ -173,7 +174,7 @@ impl Grass {
                 "meadow profiles",
                 &images().repeat(6),
             )?);
-            set.work = Some(gpu::Workspace::new()?);
+            set.work = Some(gpu::Workspace::new(segments)?);
             Ok(())
         })();
         if let Err(e) = result {
@@ -235,7 +236,14 @@ impl Grass {
                     v.uv,
                 )?);
             }
-            let h = m.create(MeshData::pbr(&vertices, &mesh.indices)?)?;
+            // Wind invalidates overlapping virtual tiles. Bound replay by
+            // the same spatial ranges as terrain, keeping the full proxy
+            // available for renderers without grouped shadow draws.
+            let h = m.create(MeshData::pbr_with_shadow_meshlets(
+                &vertices,
+                &mesh.indices,
+                sashiko_renderer::mesh::ShadowPartition::Spatial,
+            )?)?;
             self.meshes.push(h);
             let mut object = RenderObject::new(h, fine);
             object.casts_shadow = true;

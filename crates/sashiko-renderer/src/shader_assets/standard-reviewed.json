@@ -111,7 +111,7 @@
     "visibility/classify.comp.hlsl": "03e679ca29acccff59008267a3de43243be3ac994852a46a320f5435ed2f1c1e",
     "visibility/dispatch_sizes.hlsli": "db3147b94310f42e47f1d7f3274da639114dce7e1b39fd94ab578363e9b546d2",
     "visibility/frustum_visibility.comp.hlsl": "643714e08683efcfd72a7b86ae3db3149165d00235689c83e2718a3c6ea1623f",
-    "visibility/meadow.comp.hlsl": "ab08f81776ce3a09d1c00ca99f8697fe08f04feb7d24266aac2be46ae1d4cf5d",
+    "visibility/meadow.comp.hlsl": "6ae1109b92a880f7d1fc4c3d803da89c20d9933aa700160bf71f07889036d86b",
     "visibility/occlusion.comp.hlsl": "75580adbd82b2fac0e1d76658c41ec4353c6fb2717c64ef908b4e4ea24868c3c",
     "visibility/occlusion_pack.comp.hlsl": "8c3fce5551d7f70337c21e0121a5fa5053c7aee2ecaafe8ba51db20c2b2f084b",
     "visibility/pixel_list.hlsli": "a0d03fd9c1b9d229731f2f8e8f091173460fd0e02cd3f97726b9800bcacb2cdb",
@@ -1678,15 +1678,15 @@
       "spirv-reflection.json": "b6dcc70670c71aefd89f5475f2a4bc86bb88411fe1d164433bccf9e316542d72"
     },
     "meadow_budget.comp": {
-      "spv": "0f93631549dca44349a42c49961a9864577b4792133d405b209d4162592aec08",
+      "spv": "de77e6e359a8650b2d219f48d67e9926b14f7fe943cf763910bb8fb000917cb3",
       "dxil": "90972db1d93cf606f6522bd6cb9315bf38d9c28573aa4cd29a036d4afeeb70bf",
       "reflection.txt": "8b7e78cb2f074d886e34fe530b6dd0793e969d22f54b2d46161fa2c82bea28bb",
       "spirv-reflection.json": "a87e10e70f695516869442eecb147d6fca7d8d1a44b742082769119777d8fdac"
     },
     "meadow_cull.comp": {
-      "spv": "efadef6b2ba22fe733c7e5ac4a1d85bbd0484e18782ae5e9988fd3ffbcd69058",
-      "dxil": "2777c1ef55e7f281555600186ceaf8406846168f902157876ded08a67c9f6ff9",
-      "reflection.txt": "f96d92377d0266d2ff0bb64ae713f9d23a85f776e181f9328aa847ab7b3a8754",
+      "spv": "56b24c31c954f95674b36cd8c443845df5a5dda7380292959ce11465f47c00df",
+      "dxil": "670a6e89f8350ca7cf74c1925103c50abb5532c2a9f3a1c20c802009b2f15aea",
+      "reflection.txt": "5d2aed717064ed8ffb2d16c7276cd055b8b889d8af17b518cc353f7a6f1d4e5d",
       "spirv-reflection.json": "a805883a04dee0c43db542fef944a7366e608065563fda78ff5dd6b21c3db413"
     },
     "world_init.comp": {

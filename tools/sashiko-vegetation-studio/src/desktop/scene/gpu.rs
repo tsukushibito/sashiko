@@ -12,6 +12,11 @@ use sashiko::vegetation::grass::{
 use sashiko_environment::WindField;
 use sashiko_renderer::meadow::{Draw, Workspace};
 
+pub(super) struct Prepared {
+    pub tables: [Image; 2],
+    segments: [[usize; 8]; 3],
+}
+
 pub(super) struct Preview {
     wide: bool,
     source: Arc<Levels>,
@@ -38,9 +43,10 @@ impl Preview {
     pub fn new(
         g: &Reference,
         wide: bool,
-        tables: [Image; 2],
+        prepared: Prepared,
         r: &mut WindowRenderer,
     ) -> Result<Self> {
+        let tables = prepared.tables;
         let descriptions = tables.each_ref().map(desc);
         let [a, b] = tables;
         Ok(Self {
@@ -52,7 +58,7 @@ impl Preview {
                 upload(r, descriptions[0], &a.bytes)?,
                 upload(r, descriptions[1], &b.bytes)?,
             ],
-            work: Workspace::new()?,
+            work: Workspace::new(prepared.segments)?,
         })
     }
     pub fn draw(&mut self, frame: &mut Frame<'_>, field: &field::Field) -> Result<Draw<'_>> {
@@ -72,13 +78,17 @@ fn extent(side: f32, wide: bool) -> (f32, usize) {
         (side, 1)
     }
 }
-pub(super) fn prepare(g: &Reference, wide: bool) -> Result<[Image; 2]> {
+pub(super) fn prepare(g: &Reference, wide: bool) -> Result<Prepared> {
+    let mut segments = [[1; 8]; 3];
     let mut atlas = Table::stands();
     let plot = g.levels.as_ref().unwrap();
     let verge = g.verge.as_ref().filter(|_| wide);
     for (slot, l) in std::iter::once(plot).chain(verge).enumerate() {
         let data = g.preview(l, slot != 0).map_err(|e| e.to_string())?;
-        atlas.add(slot, &Prototype::read(&data)?)?;
+        segments[slot] = atlas.add(slot, &Prototype::read(&data)?)?;
+    }
+    if verge.is_none() {
+        segments = [segments[0]; 3];
     }
     let d = &g.design;
     let side = d.stand.side;
@@ -134,7 +144,10 @@ pub(super) fn prepare(g: &Reference, wide: bool) -> Result<[Image; 2]> {
             );
         }
     }
-    Ok([ground.finish()?, atlas.finish()?])
+    Ok(Prepared {
+        tables: [ground.finish()?, atlas.finish()?],
+        segments,
+    })
 }
 
 pub(super) fn view(

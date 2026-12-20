@@ -51,7 +51,11 @@ impl Table {
                 }));
         }
     }
-    pub fn add(&mut self, slot: usize, p: &Prototype<'_>) -> Result<(), &'static str> {
+    /// Return the longest strip per draw bin. Trimming the index grid at
+    /// this ring only removes triangles collapsed at the tip for every
+    /// blade in the bin. Empty bins keep a valid one-segment template.
+    pub fn add(&mut self, slot: usize, p: &Prototype<'_>) -> Result<[usize; 8], &'static str> {
+        let mut lengths = [1; 8];
         if slot >= 3 {
             return Err("only three meadow materials are supported");
         }
@@ -106,6 +110,7 @@ impl Table {
                             (Part::Leaf, 0) => usize::from(s.grid.0 > 8),
                             _ => 3 + l,
                         };
+                        lengths[shape] = lengths[shape].max(s.grid.0);
                         by_shape[shape].push(s);
                     }
                     let n = by_shape.iter().filter(|b| !b.is_empty()).count();
@@ -161,7 +166,7 @@ impl Table {
         if self.0.len() > MAX {
             return Err("grass prototype table exceeds capacity");
         }
-        Ok(())
+        Ok(lengths)
     }
     pub fn finish(self) -> Result<Image, &'static str> {
         if self.0.is_empty() || self.0.len() > MAX {

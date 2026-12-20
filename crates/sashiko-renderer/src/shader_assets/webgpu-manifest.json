@@ -1,6 +1,6 @@
 {
-  "input_sha256": "badb01f3a9b2b5df0ac9a451d6d3378fbff754543c2f8454f3f550b4783b6a86",
-  "wgsl_sha256": "5b50e8aca4357c4ec7fa61cbf161c44f63eb91077715929d452ec82555916303",
+  "input_sha256": "6cb351e854345c7ea146bce705d46cf2e76f15b91997512af4fbab34107fb9aa",
+  "wgsl_sha256": "d8cf01c20e9dc21b2ab80a4cdc359b592bd30c8220417cd292ca873a14a0506e",
   "standard_modules": {
     "ao_compact_half_pbr_indirect_shadow.frag": "6f11eb7a93dbf105610b5ea6546bd2322e59fd2da0c09929b9555b943f40e2be",
     "ao_compact_half_pbr_transformed_indirect_shadow.frag": "ec8a00f1285bc19df00ceedee00f79665766ac5b26d69ce693863b0dd8b70f9a",
@@ -53,7 +53,7 @@
     "half_pbr_indirect_shadow.frag": "d78fd1a0ae823dfed48518dca8d3c8dbaf631fe56d18438564645ef96d8f5468",
     "half_pbr_transformed_indirect_shadow.frag": "03b3059818e1aa582eede359ad5404488b73887a7cc336eb761a58d65d04399d",
     "meadow_budget.comp": "cb08c3003e10cef6d728285984467bd7bf09336295dc2f8b74763a3bfc790a20",
-    "meadow_cull.comp": "aabb775d6d1465f9a18f9c955ea3b93ccf7e39b0fea65c6e59640c3f1f828283",
+    "meadow_cull.comp": "fe2593457884ba170f795810c38552b26a472404c48ef9da4d2f6e41d539f666",
     "meadow_reset.comp": "7e1c1554d76d42553e1826089fdc8c7dcf1e60a11508340b57e9f96c0dd76b34",
     "object_motion.frag": "872dcaf8281588d49476b276d7fef7a83e47cbd54536d6f78bc140ae4b66be0a",
     "object_motion.vert": "7432708f7510697f253a49bcba2f0aaaac5fd2eedac4490d94f0b0cb05264aa5",
