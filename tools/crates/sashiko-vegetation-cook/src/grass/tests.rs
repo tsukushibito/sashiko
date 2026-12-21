@@ -87,6 +87,84 @@ fn each_leaf_shares_its_sheath_anchor_and_bend_inputs() {
 }
 
 #[test]
+fn blade_edges_match_the_bent_sheath_surface() {
+    use crate::{Mesh, Vec3};
+    let mut blade = Mesh::default();
+    let mut tube = Mesh::default();
+    let mut count = 0;
+    for name in ["noshiba", "chigaya", "turf", "cogon", "mixed-grass"] {
+        let g = grow(&GrassDesign::preset(name).unwrap()).unwrap();
+        // Cover standing, wind, wet, trampled and partially recovered poses.
+        for (turn, push, sag) in [
+            (0, 0., 0.),
+            (1, 0.16, 0.),
+            (2, -0.16, 0.11),
+            (3, 1., 0.94),
+            (0, -0.45, 0.4),
+        ] {
+            let mut width = 0;
+            let anchor = Vec3::new(0., 0.035, -0.015);
+            for mut a in g.axes.iter().copied() {
+                if !a.sheath() && a.part != Part::Leaf {
+                    continue;
+                }
+                let pivot = a.root;
+                let mirror = push < 0.;
+                let transform = |p: Vec3| {
+                    let v = p - pivot;
+                    let (x, y, z) = (
+                        v.x() * 0.78,
+                        v.y() * 1.17,
+                        v.z() * if mirror { -0.78 } else { 0.78 },
+                    );
+                    let (x, z) = [(x, z), (z, -x), (-x, -z), (-z, x)][turn];
+                    let moved = Vec3::new(x + push * y, y * (1. - sag), z - 0.6 * push * y);
+                    anchor + moved.normalize_or_zero() * Vec3::new(x, y, z).length()
+                };
+                a.curve = a.curve.map(transform);
+                a.root = anchor;
+                a.width *= 0.78;
+                if a.sheath() {
+                    tube.vertices.clear();
+                    tube.indices.clear();
+                    let grid = mesh::divisions(&a, g.stand);
+                    width = grid.1;
+                    a.emit(&mut tube, grid);
+                    continue;
+                }
+                let collar = a.collar.as_mut().unwrap();
+                collar.diameter *= 0.78;
+                collar.tip = transform(collar.tip);
+                if mirror {
+                    collar.sector = (6 - collar.sector) % 6;
+                }
+                let c = *collar;
+                blade.vertices.clear();
+                blade.indices.clear();
+                let w = width / 3;
+                a.emit(&mut blade, (3, w));
+                for j in 0..=w {
+                    let k = (usize::from(c.sector) * (w / 2) + w / 2 + width - j) % width;
+                    let b = tube.vertices[usize::from(c.ring) * (width + 1) + k];
+                    let l = blade.vertices[j];
+                    assert!((b.position - l.position).length() <= 0.00001);
+                    assert_eq!(b.wind[0], l.wind[0]);
+                    assert!((-b.normal).dot(l.normal) > 0.99999);
+                    // Compare both actual polygon edges at the seam, not just the shading frame.
+                    let below = tube.vertices[(usize::from(c.ring) - 1) * (width + 1) + k];
+                    let tangent = (b.position - below.position).normalize_or_zero();
+                    assert!((l.uv[1] - b.uv[1]).abs() < 1e-6);
+                    let edge = blade.vertices[j + w + 1].position - l.position;
+                    assert!(edge.normalize_or_zero().dot(tangent) > 1f32.to_radians().cos());
+                }
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 400_000);
+}
+
+#[test]
 fn distribution_is_stable_under_material_edits_and_tracks_clear_the_ground() {
     let mut d = GrassDesign::preset("mixed-grass").unwrap();
     let sites = distribute(&d);

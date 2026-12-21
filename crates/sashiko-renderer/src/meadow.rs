@@ -124,12 +124,14 @@ impl History {
     }
 }
 
-const END: [usize; 8] = [12, 20, 26, 34, 58, 106, 116, 128];
-const GRIDS: [(usize, usize); 8] = [
+const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 106, 116, 128];
+const GRIDS: [(usize, usize); 10] = [
     (8, 2),
     (26, 2),
     (1, 3),
     (3, 1),
+    (5, 6),
+    (11, 6),
     (9, 1),
     (5, 1),
     (1, 1),
@@ -138,7 +140,7 @@ const GRIDS: [(usize, usize); 8] = [
 const fn grid_bytes() -> (u64, u64) {
     let mut i = 0;
     let mut result = (0, 0);
-    while i < 8 {
+    while i < 10 {
         let (n, w) = GRIDS[i];
         result.0 += ((n + 1) * (w + 1) * 48) as u64;
         result.1 += (n * w * 6 * 4) as u64;
@@ -179,7 +181,7 @@ impl Programs {
             // SAFETY: digest-pinned native shaders. Reset covers exactly 384*1024
             // six-row records and all 512 counters. Cull reads the two texture
             // views with Load and only writes bounded, independently ticketed
-            // records. Budget and cull restrict counter addresses to 0..456.
+            // records. Budget and cull restrict counter addresses to 0..474.
             // The extra cull groups split 13x13 cells among 32 groups
             // each. Tickets still check both the bank and the bin limit.
             // The budget kernel owns one cell per lane in a window no
@@ -267,7 +269,7 @@ impl Programs {
 pub struct Workspace {
     vertices: Vec<u8>,
     indices: Vec<u8>,
-    ranges: [[IndexedIndirectTemplate; 8]; 3],
+    ranges: [[IndexedIndirectTemplate; 10]; 3],
     batch: IndexedInstanceBatch,
     args: Vec<IndexedIndirectArgs>,
 }
@@ -305,7 +307,7 @@ impl Resolved<'_> {
             .enumerate()
             .map(move |(page, args)| {
                 let slot = page / 128 * 5
-                    + [END[3], END[4], END[5], END[6]].partition_point(|end| *end <= page % 128);
+                    + [END[5], END[6], END[7], END[8]].partition_point(|end| *end <= page % 128);
                 (page as u32, self.materials[slot], args)
             })
     }
@@ -334,7 +336,7 @@ fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
 impl Workspace {
     /// Longest authored strip in each bank and bin. When the editor
     /// shares all banks, their lengths must be identical.
-    pub fn new(segments: [[usize; 8]; 3]) -> Result<Self, GraphError> {
+    pub fn new(segments: [[usize; 10]; 3]) -> Result<Self, GraphError> {
         let (v, i) = grid_bytes();
         let mut vertices = Vec::with_capacity(v as usize);
         let mut indices = Vec::with_capacity(i as usize);
@@ -483,15 +485,15 @@ mod tests {
 
     #[test]
     fn per_bank_grids_drop_only_unused_rings() {
-        let mut grids = [[1; 8]; 3];
-        grids[0][4] = 6;
-        grids[1][4] = 3;
+        let mut grids = [[1; 10]; 3];
+        grids[0][6] = 6;
+        grids[1][6] = 3;
         let work = Workspace::new(grids).unwrap();
-        assert_eq!(work.ranges.map(|r| r[4].index_count), [36, 18, 6]);
-        assert_eq!(work.ranges[0][4].first_index, work.ranges[1][4].first_index);
-        grids[2][4] = 10;
+        assert_eq!(work.ranges.map(|r| r[6].index_count), [36, 18, 6]);
+        assert_eq!(work.ranges[0][6].first_index, work.ranges[1][6].first_index);
+        grids[2][6] = 10;
         assert!(Workspace::new(grids).is_err());
-        grids[2][4] = 0;
+        grids[2][6] = 0;
         assert!(Workspace::new(grids).is_err());
     }
 
@@ -502,7 +504,7 @@ mod tests {
             PAGE as usize,
             crate::pbr::instances::InstanceTier::Full.bytes()
         );
-        assert_eq!(END[7] * 3, PAGES);
+        assert_eq!(END[9] * 3, PAGES);
         assert!(END.windows(2).all(|w| w[0] < w[1]));
         let mut base = 0;
         for ((n, w), range) in GRIDS.into_iter().zip(work.ranges[0]) {

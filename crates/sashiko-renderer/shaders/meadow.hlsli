@@ -1,6 +1,7 @@
 // One botanical instance occupies the same six rows as a PBR transform.
 // The only mesh input is a parameter grid. Program and descriptor sizes stay
 // fixed, including on the last partially filled page.
+#include "meadow_collar.hlsli"
 struct BladeVertex { float3 position; float3 normal; float4 tangent; float2 uv; uint mask; };
 float3 grass_unit(float3 v) { return v*rsqrt(max(dot(v,v),1.e-20)); }
 BladeVertex blade_vertex(uint address,float3 grid) {
@@ -23,7 +24,47 @@ BladeVertex blade_vertex(uint address,float3 grid) {
         v.tangent=float4(grass_unit((r.xyz-p.xyz)-v.normal*dot(v.normal,r.xyz-p.xyz)),-1.);
         return v;
     }
-    bool leaf=meta.y==1.;
+    bool attached=meta.y>=6.;
+    if(meta.y==5.) {
+        SheathRing ring=sheath_ring(p.xyz,r.xyz,p.w,i,n);
+        v.normal=sheath_radial(ring.dir,meta.w+grid.x*2.);
+        v.position=ring.center+v.normal*ring.radius;
+        v.tangent=float4(cross(v.normal,ring.dir),-1.);
+        float tile=axis.w>=8. ? 8. : 0.;
+        v.uv=float2((tile+.04+.92*u)/16.,.002+.996*.08*t);
+        return v;
+    }
+    float baseV=0.;
+    if(attached) {
+        float diameter=length(state.yz);
+        uint packed=uint(meta.y-6.);
+        float index=float(packed/12u+1u);
+        float sector=float(packed%12u);
+        float count=axis.w>=8. ? 11.:5.;
+        SheathRing ring=sheath_ring(p.xyz,axis.xyz,diameter,index,count);
+        baseV=.08*index/count;
+        if(i<=1.) {
+            float angle=sector+2.-2.*grid.x;
+            float3 radial=sheath_radial(ring.dir,angle);
+            v.position=ring.center+radial*ring.radius;
+            // Continue the actual polygon edge, including the rate at
+            // which the tube narrows, before unfolding into a blade.
+            if(i==1.) {
+                SheathRing prior=sheath_ring(p.xyz,axis.xyz,diameter,index-1.,count);
+                float3 edge=ring.center-prior.center+radial*ring.radius
+                           -sheath_radial(prior.dir,angle)*prior.radius;
+                v.position+=edge*min(.45,ring.radius*rsqrt(max(dot(edge,edge),1.e-20)));
+            }
+            v.normal=-radial;
+            v.tangent=float4(cross(v.normal,ring.dir),-1.);
+            v.uv=float2((axis.w+.04+.92*u)/16.,.002+.996*(baseV+.006*i));
+            return v;
+        }
+        p.xyz=ring.center+sheath_radial(ring.dir,sector)*ring.radius;
+        axis.xyz=float3(state.y,0.,state.z)/max(diameter,1.e-10);
+        t=(i-1.)/(n-1.);
+    }
+    bool leaf=meta.y==1. || attached;
     bool stem=meta.y==0. || meta.y==2.;
     if(leaf && n>=4.) t+=.055*sin(t*6.28318531);
     float3 dir=grass_unit(lerp(q.xyz-p.xyz,r.xyz-q.xyz,t));
@@ -53,6 +94,8 @@ BladeVertex blade_vertex(uint address,float3 grid) {
     }
     v.position=center+offset*(.5*p.w*taper);
     v.tangent=float4(grass_unit(tangent-v.normal*dot(v.normal,tangent)),-1.);
-    v.uv=float2((axis.w+.04+.92*u)/16.,.002+.996*(leaf ? t*lerp(meta.z,1.,t):t));
+    float coord=leaf ? t*lerp(meta.z,1.,t) : t;
+    if(attached) coord=lerp(baseV+.006,1.,coord);
+    v.uv=float2((axis.w+.04+.92*u)/16.,.002+.996*coord);
     return v;
 }

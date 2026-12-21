@@ -148,8 +148,8 @@ impl Table {
     /// Return the longest strip per draw bin. Trimming the index grid at
     /// this ring only removes triangles collapsed at the tip for every
     /// blade in the bin. Empty bins keep a valid one-segment template.
-    pub fn add(&mut self, slot: usize, p: &Prototype<'_>) -> Result<[usize; 8], &'static str> {
-        let mut lengths = [1; 8];
+    pub fn add(&mut self, slot: usize, p: &Prototype<'_>) -> Result<[usize; 10], &'static str> {
+        let mut lengths = [1; 10];
         if slot >= 3 {
             return Err("only three meadow materials are supported");
         }
@@ -195,14 +195,15 @@ impl Table {
                     // Contiguous ranges let the budget pass count them without
                     // visiting individual blades. Keep a stable, spatially mixed
                     // prefix if an exceptionally dense plot exhausts its quota.
-                    let mut by_shape: [Vec<_>; 6] = Default::default();
+                    let mut by_shape: [Vec<_>; 8] = Default::default();
                     for s in &c.strips {
                         let a = &p.axes[s.axis as usize];
                         let shape = match (a.part, l) {
+                            (Part::Stem, 0) if a.sheath() => 4 + usize::from(a.tile >= 8),
                             (Part::Culm | Part::Stem, _) => 2,
                             (Part::Silk, 0) => 3,
                             (Part::Leaf, 0) => usize::from(s.grid.0 > 8),
-                            _ => 3 + l,
+                            _ => 5 + l,
                         };
                         lengths[shape] = lengths[shape].max(s.grid.0);
                         by_shape[shape].push(s);
@@ -210,21 +211,50 @@ impl Table {
                     let n = by_shape.iter().filter(|b| !b.is_empty()).count();
                     self.0.resize(start + n, [0.; 4]);
                     let mut at = start;
-                    for (shape, mut batch) in by_shape.into_iter().enumerate() {
+                    let key = |idx: u32| (p.axes[idx as usize].seed, idx);
+                    for batch in &mut by_shape {
+                        batch.sort_unstable_by_key(|s| key(s.axis));
+                    }
+                    for (shape, batch) in by_shape.iter().enumerate() {
                         if batch.is_empty() {
                             continue;
                         }
-                        batch.sort_unstable_by_key(|s| p.axes[s.axis as usize].seed);
-                        self.0[at] = [self.0.len() as f32, batch.len() as f32, shape as f32, 0.];
+                        let first = self.0.len();
+                        self.0[at] = [first as f32, batch.len() as f32, shape as f32, 0.];
                         at += 1;
-                        self.0.extend(batch.iter().map(|s| {
-                            [
+                        self.0.resize(first + batch.len(), [0.; 4]);
+                        for (j, s) in batch.iter().enumerate() {
+                            let a = &p.axes[s.axis as usize];
+                            // A positive address points to the parent frame and its
+                            // position in the deterministic capacity-limited prefix.
+                            let link = if let Some(c) = a.collar.filter(|_| l == 0) {
+                                let parent = s
+                                    .axis
+                                    .checked_sub(a.rings() as u32 + 1 - u32::from(c.ring))
+                                    .ok_or("invalid sheath index")?;
+                                let parents = &by_shape[4 + usize::from(a.tile >= 8)];
+                                let rank = parents
+                                    .binary_search_by_key(&key(parent), |x| key(x.axis))
+                                    .map_err(|_| "missing sheath in grass cell")?;
+                                let link = self.0.len();
+                                self.0.push(row(c.tip, c.diameter));
+                                self.0.push([
+                                    c.ring as f32,
+                                    c.sector as f32,
+                                    rank as f32,
+                                    parents.len() as f32,
+                                ]);
+                                link as f32
+                            } else {
+                                0.
+                            };
+                            self.0[first + j] = [
                                 (axes + 6 * s.axis as usize) as f32,
                                 s.grid.0 as f32,
                                 s.width,
-                                s.grid.1 as f32,
-                            ]
-                        }));
+                                link,
+                            ];
+                        }
                     }
                     n
                 } else {

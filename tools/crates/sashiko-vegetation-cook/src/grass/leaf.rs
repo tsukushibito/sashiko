@@ -25,9 +25,18 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     };
     let wear =
         (v * 16. - 15.95 + p.injury * (slot as f32 + 0.4) * 0.87 + stain * 0.52).clamp(0., 1.);
+    // The pale basal fibres gradually pick up chlorophyll. The upright
+    // sheath samples only the base of the youngest leaf (slot zero).
+    let green_at = (v / 0.10).min(1.);
+    let pigment = if dry {
+        1.
+    } else {
+        green_at * green_at * (3. - 2. * green_at)
+    };
     let mut color = [255; 4];
     for c in 0..3 {
-        let faded = tone[c] * (1. - wear) + [188., 151., 82.][c] * wear;
+        let living = [152., 150., 93.][c] * (1. - pigment) + tone[c] * pigment;
+        let faded = living * (1. - wear) + [188., 151., 82.][c] * wear;
         color[c] = ((faded * (1. - 0.25 * stain) + rib * 51.) * shade * p.pigment) as u8;
     }
     if silk {

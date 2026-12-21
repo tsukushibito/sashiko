@@ -146,8 +146,16 @@ float2 rotate2(float2 p,float2 turn) { return float2(dot(p,turn),dot(p,float2(-t
 float3 place(float3 p,float2 shift,float2 turn,float3 origin,float scale,float h,float2 shear) {
     return origin+float3(rotate2((p.xz-shift)*scale,turn),p.y*h).xzy+float3(shear.x,0.,shear.y)*p.y;
 }
-static const uint boundary[9]={0,12,20,26,34,58,106,116,128};
+static const uint boundary[11]={0,12,20,22,30,33,34,58,106,116,128};
 #ifndef BUDGET
+#include "meadow_collar.hlsli"
+uint granted(uint bin,uint demandIndex,uint count,bool nearRoot) {
+    uint capacity=(boundary[bin+1]-boundary[bin])*(field_rect.z<0. ? 3072u:1024u);
+    uint closest=counts[demandIndex];
+    uint demand=nearRoot ? closest:counts[demandIndex+30u];
+    if(!nearRoot) capacity-=min(closest,capacity);
+    return demand>capacity ? uint(float(count)*(float(capacity)/float(max(1u,demand)))) : count;
+}
 float4 clip_margin(float3 pt) {
     float3 d=pt-eye_focal.xyz;
     float z=dot(d,front_time.xyz);
@@ -162,7 +170,7 @@ bool outside_view(Blade v,bool card) {
     // bounded by half its width plus fold and ridge. A bilinear card
     // uses all four corners instead. Reject only behind a common plane.
     float4 margin=max(max(clip_margin(v.p.xyz),clip_margin(v.q.xyz)),clip_margin(v.r.xyz));
-    if(card) margin=max(margin,clip_margin(v.axis.xyz));
+    if(card || v.meta.y>=6.) margin=max(margin,clip_margin(v.axis.xyz));
     float radius=card ? 0. : (.56+.5*abs(v.q.w))*v.p.w;
     float slack=(radius+.025)*(1.+max(right_width.w,up_height.w));
     return any(margin < -slack);
@@ -171,7 +179,7 @@ void append_blade(uint stand,uint bin,Blade v) {
     // One species in the editor may use all three banks. The material
     // array repeats the same five handles in that case.
     uint ticket;
-    InterlockedAdd(counts[384u+stand*8u+bin],1u,ticket);
+    InterlockedAdd(counts[384u+stand*10u+bin],1u,ticket);
     uint start=boundary[bin],end=boundary[bin+1];
     uint capacity=(end-start)*1024u;
     if(field_rect.z<0.) {
@@ -224,24 +232,20 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
         float tall=float((packed>>10)&255u)/150.;
         float3 foot=center+float3((float2(k)+.5)/float(n)-.5,0.).xzy;
         float2 shear=breeze*info.y;
-        uint ranges=lod>=3u ? 1u:min(6u,uint(part.y));
+        uint ranges=lod>=3u ? 1u:min(8u,uint(part.y));
         [loop] for(uint batch=0;batch<ranges;++batch) {
-            float3 range=lod>=3u ? float3(part.xy,float(lod+3u)):data(uint(part.x)+batch).xyz;
-            uint bin=min(7u,uint(range.z));
+            float3 range=lod>=3u ? float3(part.xy,float(lod+5u)):data(uint(part.x)+batch).xyz;
+            uint bin=min(9u,uint(range.z));
             uint count=min(uint(range.y),875000u);
             // A forced full-detail 4 m plot can exceed a bank. Allocate
             // the immediate metre first so distant leaves never erase a
             // filament in a 30 cm close-up. Thin both rings proportionally.
             bool nearRoot=lod==0u && length(foot.xz-eye_focal.xz)<1.;
-            uint demandIndex=408u+kind*8u+bin;
+            uint demandIndex=414u+kind*10u+bin;
 #ifdef BUDGET
-            InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:24u)],count);
+            InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:30u)],count);
 #else
-            uint capacity=(boundary[bin+1]-boundary[bin])*(field_rect.z<0. ? 3072u:1024u);
-            uint closest=counts[demandIndex];
-            uint demand=nearRoot ? closest:counts[demandIndex+24u];
-            if(!nearRoot) capacity-=min(closest,capacity);
-            if(demand>capacity) count=uint(float(count)*(float(capacity)/float(demand)));
+            count=granted(bin,demandIndex,count,nearRoot);
             [loop] for(uint i=thread;i<count;i+=stride) {
                 float4 strip=data(uint(range.x)+i);
                 uint a=uint(strip.x);
@@ -249,6 +253,19 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 v.p=data(a); v.q=data(a+1); v.r=data(a+2); v.axis=data(a+3);
                 float4 root=data(a+4);
                 float4 more=data(a+5);
+                bool attached=lod==0u && strip.w>0.;
+                float4 link=0.;
+                float diameter=0.;
+                if(attached) {
+                    float4 parent=data(uint(strip.w));
+                    link=data(uint(strip.w)+1u);
+                    uint family=4u+uint(v.axis.w>=8.);
+                    if(uint(link.z)>=granted(family,414u+kind*10u+family,uint(link.w),nearRoot)) continue;
+                    // Carry the parent tip through the very same placement and
+                    // node deformation as the tube. Keep the blade controls.
+                    v.p.xyz=parent.xyz;
+                    diameter=parent.w*scale;
+                }
                 if(mirror) {
                     v.p.z=2.*part.w-v.p.z;
                     v.q.z=2.*part.w-v.q.z;
@@ -295,6 +312,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 v.p.xyz=place(v.p.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.q.xyz=place(v.q.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.r.xyz=end;
+                float3 tip=0.,node=0.;
                 if(runner) {
                     v.r.y=height_at(end.xz,origin.y)+root.y*tall;
                     v.q.y=(v.r.y+v.p.y)*.5;
@@ -307,6 +325,11 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.p.xyz=bend_organ(v.p.xyz,pivot,slope,sag);
                     v.q.xyz=bend_organ(v.q.xyz,pivot,slope,sag);
                     v.r.xyz=bend_organ(v.r.xyz,pivot,slope,sag);
+                    if(attached) {
+                        tip=v.p.xyz;
+                        node=pivot;
+                        v.p.xyz=sheath_ring(node,tip,diameter,link.x,species==0u ? 5.:11.).center;
+                    }
                     if(v.p.w==1.) {
                         float fall=load*.12*length(v.r.xyz-v.p.xyz);
                         v.r.y=max(origin.y+.0008,v.r.y-fall);
@@ -324,6 +347,18 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.p.w=strip.z*scale;
                     v.meta=float4(strip.y,type,root.w,more.x);
                     v.state=float4(more.y,0.,0.,float(leafFlags));
+                    if(attached) {
+                        // One integer-valued float encodes the insertion ring
+                        // and its azimuth. The horizontal side carries diameter.
+                        uint sector=(uint(mirror ? 12.-2.*link.y : 2.*link.y)+12u-3u*turn)%12u;
+                        v.meta.y=6.+12.*(link.x-1.)+float(sector);
+                        v.state.yz=v.axis.xz*diameter;
+                        v.axis.xyz=tip;
+                        v.p.xyz=node;
+                    } else if(type==2. && !runner) {
+                        v.meta.y=5.;
+                        v.meta.w=float(12u-3u*turn);
+                    }
                 }
                 if(!outside_view(v,card)) append_blade(kind,bin,v);
             }

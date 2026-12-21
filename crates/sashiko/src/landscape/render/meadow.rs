@@ -118,7 +118,7 @@ impl Grass {
         }
         let result = (|| -> Result<()> {
             let mut atlas = Table::stands();
-            let mut segments = [[1; 8]; 3];
+            let mut segments = [[1; 10]; 3];
             for (slot, id) in layout.stands.iter().enumerate() {
                 let load = |name: &str| -> Result<Vec<u8>> {
                     if let Some((store, assets)) = package {

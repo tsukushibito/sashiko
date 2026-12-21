@@ -14,7 +14,7 @@ use sashiko_renderer::meadow::{Draw, Workspace};
 
 pub(super) struct Prepared {
     pub tables: [Image; 2],
-    segments: [[usize; 8]; 3],
+    segments: [[usize; 10]; 3],
 }
 
 pub(super) struct Preview {
@@ -80,7 +80,7 @@ fn extent(side: f32, wide: bool) -> (f32, usize) {
     }
 }
 pub(super) fn prepare(g: &Reference, wide: bool) -> Result<Prepared> {
-    let mut segments = [[1; 8]; 3];
+    let mut segments = [[1; 10]; 3];
     let mut atlas = Table::stands();
     let plot = g.levels.as_ref().unwrap();
     let verge = g.verge.as_ref().filter(|_| wide);
