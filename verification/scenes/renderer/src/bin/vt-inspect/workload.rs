@@ -1,5 +1,6 @@
 //! Capture-independent source data, shared by the three GPU trials.
-use super::{Args, SCREEN};
+mod wide;
+use super::Args;
 use sashiko_asset::{
     Digest, ImageBlob, ImageBlobFormat, MaterialSlot, ObjectStore,
     scene::{PerspectiveView, ScenePackage},
@@ -38,12 +39,11 @@ impl Level {
 }
 
 pub struct Asset {
-    pub pack: Arc<TilePack>,
+    pub pack: sashiko_asset::vt::Source,
     pub digest: Digest,
     pub slots: u16,
     pub flags: Option<LightmapFlags>,
-    pub root: Level,
-    pub fine: Level,
+    pub ordinary: Option<[Level; 2]>,
     pub first: u8,
 }
 
@@ -83,10 +83,14 @@ impl Asset {
             digest,
             slots,
             flags,
-            root: level(last)?,
-            fine: level(first)?,
+            ordinary: Some([level(last)?, level(first)?]),
             first,
         })
+    }
+    pub fn levels(&self) -> PipelineResult<&[Level; 2]> {
+        self.ordinary
+            .as_ref()
+            .ok_or_else(|| "procedural VT has no resident chain".into())
     }
     pub fn layout(&self) -> PageLayout {
         self.pack.layout()
@@ -94,6 +98,8 @@ impl Asset {
 }
 
 pub struct Workload {
+    screen: [u32; 2],
+    route: Option<wide::Route>,
     pub pieces: Vec<Piece>,
     pub assets: Vec<Asset>,
     pub placements: usize,
@@ -105,6 +111,7 @@ pub struct Workload {
 impl Workload {
     pub fn load(opts: &Args) -> PipelineResult<Self> {
         match opts.scene.as_str() {
+            "wide" => wide::build(opts),
             "terrain" => Self::ground(opts, false),
             "shared" => Self::ground(opts, true),
             "bistro" => Self::bistro(opts),
@@ -114,6 +121,9 @@ impl Workload {
 
     // Move, hold, turn around in one frame and hold again. No look-ahead.
     pub fn camera(&self, frame: usize, frames: usize) -> PipelineResult<CameraView> {
+        if let Some(route) = &self.route {
+            return route.camera(self, frame, frames);
+        }
         let mut view = self.view;
         let approach = (frame as f32 / (frames / 4) as f32).min(1.);
         for i in [0, 2] {
@@ -122,7 +132,7 @@ impl Workload {
                 view.forward[i] = -view.forward[i];
             }
         }
-        view.camera(SCREEN, [0.1, 800.])
+        view.camera(self.screen, [0.1, 800.])
     }
 
     fn ground(opts: &Args, shared: bool) -> PipelineResult<Self> {
@@ -151,8 +161,10 @@ impl Workload {
             },
             size,
         )?;
-        let pieces = ground_mesh(shared)?;
+        let pieces = ground_mesh(shared, 512.)?;
         Ok(Self {
+            screen: opts.screen,
+            route: None,
             placements: pieces.len(),
             pieces,
             assets: vec![asset],
@@ -259,6 +271,8 @@ impl Workload {
             assets.push(asset);
         }
         Ok(Self {
+            screen: opts.screen,
+            route: None,
             pieces,
             assets,
             placements,
@@ -276,7 +290,7 @@ fn height(x: f32, z: f32) -> f32 {
         + 1.5 * ((x + z) * 0.097).sin()
         + 0.24 * (x * 0.27 - z * 0.41).cos()
 }
-fn ground_mesh(shared: bool) -> PipelineResult<Vec<Piece>> {
+fn ground_mesh(shared: bool, width: f32) -> PipelineResult<Vec<Piece>> {
     let pieces = if shared { 12 } else { 1 };
     let n = 384 / pieces;
     let mut output = Vec::new();
@@ -286,8 +300,8 @@ fn ground_mesh(shared: bool) -> PipelineResult<Vec<Piece>> {
             for y in 0..=n {
                 for x in 0..=n {
                     let [u, v] = [x, y].map(|i| i as f32 / n as f32);
-                    let x = ((px as f32 + u) / pieces as f32 - 0.5) * 512.;
-                    let z = ((pz as f32 + v) / pieces as f32 - 0.5) * 512.;
+                    let x = ((px as f32 + u) / pieces as f32 - 0.5) * width;
+                    let z = ((pz as f32 + v) / pieces as f32 - 0.5) * width;
                     let h = height(x, z);
                     let dx = height(x + 0.5, z) - height(x - 0.5, z);
                     let dz = height(x, z + 0.5) - height(x, z - 0.5);

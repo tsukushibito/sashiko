@@ -3,8 +3,8 @@
 #[path = "../../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use super::{
-    Args, DIVISOR, SCREEN, TIMEOUT,
-    report::{Results, Trace},
+    Args, DIVISOR, TIMEOUT,
+    report::{Results, Timings, Trace},
     residency::{Bindings, FRAMES},
     validation,
     workload::Workload,
@@ -22,6 +22,37 @@ use sashiko_renderer::{
     scene::RenderObject,
 };
 use std::{path::Path, time::Instant};
+
+use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
+fn duration(t: GpuTiming) -> PipelineResult<std::time::Duration> {
+    match t {
+        GpuTiming::Available { elapsed, .. } => Ok(elapsed),
+        _ => Err("invalid timestamp".into()),
+    }
+}
+fn drain_profiles(
+    collector: &PassProfiler,
+    output: &mut Vec<super::report::GraphTime>,
+) -> PipelineResult<()> {
+    while let Some(sample) = collector.take() {
+        let mut total = super::report::GraphTime {
+            graph: sample.graph_id(),
+            gpu_us: duration(sample.total())?.as_secs_f64() * 1e6,
+            ..Default::default()
+        };
+        for (name, t) in sample.passes() {
+            let us = duration(t)?.as_secs_f64() * 1e6;
+            if name.contains("feedback") {
+                total.feedback_us += us;
+            }
+            if name.contains("opaque") {
+                total.opaque_us += us;
+            }
+        }
+        output.push(total);
+    }
+    Ok(())
+}
 
 pub fn run(
     opts: &Args,
@@ -60,7 +91,7 @@ pub fn run(
         })?;
         Some(FeedbackRaster::new(
             program,
-            SCREEN,
+            opts.screen,
             DIVISOR,
             objects.len(),
         )?)
@@ -91,101 +122,138 @@ pub fn run(
         setup.reserve_readback("feedback", ImageDesc::rgba8(w, h))?;
     }
     if opts.capture {
-        setup.reserve_readback("linear HDR", ImageDesc::rgba16_float(SCREEN[0], SCREEN[1]))?;
+        setup.reserve_readback(
+            "linear HDR",
+            ImageDesc::rgba16_float(opts.screen[0], opts.screen[1]),
+        )?;
     }
     setup.prepare_runtime(&mut rt)?;
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
+    let collector = opts
+        .profile
+        .then(|| sashiko_renderer::core::profiling::PassProfiler::new(8, 512, 32768));
+    if let Some(c) = &collector {
+        renderer.runtime().set_pass_profiler(Some(c.clone()))?;
+        renderer.runtime().set_profiling(true)?;
+    }
     let mut draws = Vec::with_capacity(if feedback.is_some() { objects.len() } else { 0 });
     let mut results = Results::new(opts, mode);
     const WARMUP: usize = 12;
-    for step in 0..WARMUP + opts.frames {
-        let active = step >= WARMUP;
-        let index = step.saturating_sub(WARMUP);
-        let camera = scene.camera(index, opts.frames)?;
-        let mut still = results.capture(index);
+    let mut queue = std::collections::VecDeque::with_capacity(2);
+    // A paired run submits the next view before collecting the older one.
+    // Keep transfer retirement independent of the view fence.
+    let mut graph_times = Vec::with_capacity(2 * (WARMUP + opts.frames) + 4);
+    let mut view_ids = Vec::with_capacity(opts.frames);
+    let count = WARMUP + opts.frames;
+    for step in 0..count + usize::from(opts.pipelined) {
         #[cfg(feature = "memory-profiling")]
         let memory = sashiko_renderer::core::measurement::Snapshot::now();
         let start = Instant::now();
-        let changed = active
-            && maps.update(
-                renderer.runtime(),
-                &scene.assets,
-                trace.previous(index),
-                opts.transfer,
-            )?;
-        let input = SceneInput::new(&meshes, &maps.materials, &objects).with_sun(scene.sun);
-        let input = if scene.assets[0].flags.is_some() {
-            input.with_baked_lighting(&maps.maps, 0.)
-        } else {
-            input
-        };
-        if changed {
-            let (driver, _, _) = renderer.parts_mut();
-            driver.prepare_scene(driver.pipeline_for_view(camera.id)?, input)?;
-        }
-        let mut frame = renderer.begin_frame()?;
-        let request = if let Some(pass) = &mut feedback {
-            draws.clear();
-            for (object, piece) in objects.iter().zip(&scene.pieces) {
-                let mut draw = FeedbackDraw::new(
-                    meshes.import(frame.graph(), object.mesh)?,
-                    object.transform,
-                    maps.targets[piece.asset],
-                );
-                if object.lightmap.is_some() {
-                    draw.uv = Some(meshes.import_lightmap_uvs(frame.graph(), object.mesh)?);
-                }
-                draws.push(draw);
+        if step < count {
+            let active = step >= WARMUP;
+            let index = step.saturating_sub(WARMUP);
+            let camera = scene.camera(index, opts.frames)?;
+            let capture = active && results.capture(index).is_some();
+            let changed = active
+                && maps.update(
+                    renderer.runtime(),
+                    &scene.assets,
+                    trace.previous(index),
+                    opts.transfer,
+                )?;
+            let input = SceneInput::new(&meshes, &maps.materials, &objects).with_sun(scene.sun);
+            let input = if scene.assets[0].flags.is_some() {
+                input.with_baked_lighting(&maps.maps, 0.)
+            } else {
+                input
+            };
+            if changed {
+                let (driver, _, _) = renderer.parts_mut();
+                driver.prepare_scene(driver.pipeline_for_view(camera.id)?, input)?;
             }
-            pass.record(frame.graph(), camera.camera, &draws)?
-        } else {
-            None
-        };
-        let bound = frame.bind_for_view(camera.id, input)?;
-        let output = frame.draw_view(bound, &camera)?;
-        // Always keep the shaded pass alive, including views without a PNG.
-        frame.graph().export_frame_image(output.color)?;
-        let capture = if let Some(dst) = &mut still {
-            Some((
-                frame.graph().readback_image("linear HDR", output.color)?,
-                &mut dst.hdr,
-            ))
-        } else {
-            None
-        };
-        // Return the result and submission before sampling frame time and memory.
-        {
+            let mut frame = renderer.begin_frame()?;
+            let request = if let Some(pass) = &mut feedback {
+                draws.clear();
+                for (object, piece) in objects.iter().zip(&scene.pieces) {
+                    let mut draw = FeedbackDraw::new(
+                        meshes.import(frame.graph(), object.mesh)?,
+                        object.transform,
+                        maps.targets[piece.asset],
+                    );
+                    if object.lightmap.is_some() {
+                        draw.uv = Some(meshes.import_lightmap_uvs(frame.graph(), object.mesh)?);
+                    }
+                    draws.push(draw);
+                }
+                pass.record(frame.graph(), camera.camera, &draws)?
+            } else {
+                None
+            };
+            let bound = frame.bind_for_view(camera.id, input)?;
+            let output = frame.draw_view(bound, &camera)?;
+            // Always keep the shaded pass alive, including views without a PNG.
+            frame.graph().export_frame_image(output.color)?;
+            let capture = if capture {
+                Some(frame.graph().readback_image("linear HDR", output.color)?)
+            } else {
+                None
+            };
             let ticket = frame.submit()?;
-            let mut done = renderer
-                .runtime()
-                .wait_for_frame(ticket.id(), TIMEOUT)?
-                .ok_or("view timeout")?;
-            if let Some((read, dst)) = capture {
-                done.readback_into(read, dst)?;
+            if active {
+                view_ids.push(ticket.graph_id());
             }
-            if let (Some(pass), Some(read), Some(stream)) =
-                (&mut feedback, request, &mut maps.stream)
-            {
-                let samples = pass.read(&mut done, read)?;
-                if active {
-                    stream.begin_requests();
-                    stream.feedback(samples)?;
-                    stream.dispatch()?;
-                }
+            queue.push_back((ticket.id(), step, request, capture, start.elapsed()));
+            if opts.pipelined && queue.len() < 2 {
+                continue;
             }
         }
-        let elapsed = start.elapsed();
+        let (frame, issued, request, capture, submit) = queue.pop_front().unwrap();
+        let active = issued >= WARMUP;
+        let index = issued.saturating_sub(WARMUP);
+        let mut still = results.capture(index);
+        let mut done = renderer
+            .runtime()
+            .wait_for_frame(frame, TIMEOUT)?
+            .ok_or("view timeout")?;
+        let gpu = done.metrics().map(|m| duration(m.gpu)).transpose()?;
+        if let Some(read) = capture {
+            done.readback_into(read, &mut still.as_mut().unwrap().hdr)?;
+        }
+        let feedback_start = Instant::now();
+        if let (Some(pass), Some(read), Some(stream)) = (&mut feedback, request, &mut maps.stream) {
+            let samples = pass.read(&mut done, read)?;
+            if active {
+                stream.begin_requests();
+                stream.feedback(samples)?;
+                stream.dispatch()?;
+            }
+        }
+        let feedback_time = feedback_start.elapsed();
+        drop(done);
+        let times = Timings {
+            interval: start.elapsed(),
+            gpu,
+            submit,
+            feedback: feedback_time,
+        };
         if active {
             #[cfg(feature = "memory-profiling")]
             let delta = sashiko_renderer::core::measurement::Snapshot::now().since(memory);
             let coverage = trace.measure(index, &maps, feedback.as_ref(), still)?;
-            results.record(&maps, elapsed, coverage)?;
+            results.record(&maps, times, coverage)?;
             #[cfg(feature = "memory-profiling")]
             results.memory.accumulate(delta);
+        }
+        if let Some(c) = &collector {
+            drain_profiles(c, &mut graph_times)?;
         }
     }
     let bytes = maps.bytes;
     maps.drain(renderer.runtime())?;
+    if let Some(c) = &collector {
+        drain_profiles(c, &mut graph_times)?;
+    }
+    results.set_profiles(&view_ids, &graph_times)?;
     let mut rt = renderer.into_runtime()?;
     meshes.release_gpu(&mut rt)?;
     maps.materials.clear(&mut rt)?;

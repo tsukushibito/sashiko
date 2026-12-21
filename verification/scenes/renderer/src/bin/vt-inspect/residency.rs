@@ -142,11 +142,11 @@ impl Bindings {
                 let choice = plan.select("asset", asset.slots, || Ok(asset.pack.clone()))?;
                 match choice {
                     TextureChoice::Virtual(_) => {}
-                    TextureChoice::Resident => images.push(asset.fine.desc()),
+                    TextureChoice::Resident => images.push(asset.levels()?[1].desc()),
                     TextureChoice::Mip => {
-                        images.push(asset.root.desc());
+                        images.push(asset.levels()?[0].desc());
                         if asset.first != asset.layout().root().mip {
-                            images.push(asset.fine.desc());
+                            images.push(asset.levels()?[1].desc());
                         }
                     }
                 }
@@ -203,12 +203,12 @@ impl Bindings {
                 continue;
             }
             let initial = if choice == TextureChoice::Mip {
-                promotions.push(Promotion::new(&asset.fine)?);
+                promotions.push(Promotion::new(&asset.levels()?[1])?);
                 levels.push(asset.layout().root().mip);
-                &asset.root
+                &asset.levels()?[0]
             } else {
                 levels.push(asset.first);
-                &asset.fine
+                &asset.levels()?[1]
             };
             match initial {
                 Level::Color(desc, data) => {

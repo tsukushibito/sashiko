@@ -1,7 +1,7 @@
 //! Diagnostics are written after the measured loop. Timings include the
 //! completion of one headless view and submitted feedback work. PNG output
 //! and coverage analysis never contribute to the reported frame times.
-use super::{Args, FEEDBACK, FEEDBACK_BYTES, SCREEN, residency::Bindings, workload::Workload};
+use super::{Args, residency::Bindings, workload::Workload};
 use sashiko_asset::vt::Residency;
 use sashiko_asset_renderer::vt::{Coverage, DebugView};
 use sashiko_renderer::{
@@ -16,11 +16,20 @@ pub struct Trace {
     pixels: Vec<u8>,
     counts: Vec<u32>,
     charts: usize,
+    stride: usize,
 }
 impl Trace {
     pub fn new(opts: &Args, charts: usize) -> Self {
         Self {
-            pixels: vec![0; opts.frames * FEEDBACK_BYTES],
+            pixels: vec![
+                0;
+                if opts.vt_only {
+                    opts.feedback_bytes()
+                } else {
+                    opts.frames * opts.feedback_bytes()
+                }
+            ],
+            stride: opts.feedback_bytes(),
             counts: vec![0; (opts.frames + 1) * charts],
             charts,
         }
@@ -35,7 +44,12 @@ impl Trace {
         feedback: Option<&FeedbackRaster>,
         mut capture: Option<&mut Capture>,
     ) -> PipelineResult<Coverage> {
-        let pixels = &mut self.pixels[frame * FEEDBACK_BYTES..][..FEEDBACK_BYTES];
+        let start = if self.pixels.len() == self.stride {
+            0
+        } else {
+            frame * self.stride
+        };
+        let pixels = &mut self.pixels[start..][..self.stride];
         if let Some(stream) = &maps.stream {
             let feedback = feedback.ok_or("missing feedback")?;
             pixels.copy_from_slice(feedback.pixels());
@@ -91,6 +105,11 @@ struct Row {
     frame: usize,
     captured: bool,
     us: f64,
+    gpu_us: Option<f64>,
+    submit_us: f64,
+    feedback_us: f64,
+    feedback_gpu_us: Option<f64>,
+    opaque_gpu_us: Option<f64>,
     samples: u64,
     exact: u64,
     bytes: u64,
@@ -116,7 +135,22 @@ pub struct Capture {
     overlay: Vec<u8>,
     diagnostics: Vec<Vec<u8>>,
 }
+#[derive(Default)]
+pub struct Timings {
+    pub interval: Duration,
+    pub gpu: Option<Duration>,
+    pub submit: Duration,
+    pub feedback: Duration,
+}
+#[derive(Default, Serialize)]
+pub struct GraphTime {
+    pub graph: u64,
+    pub gpu_us: f64,
+    pub feedback_us: f64,
+    pub opaque_us: f64,
+}
 pub struct Results {
+    transfer_gpu_us: Vec<f64>,
     frames: Vec<Row>,
     captures: Vec<Capture>,
     #[cfg(feature = "memory-profiling")]
@@ -128,10 +162,10 @@ impl Results {
             [opts.frames / 2 - 1, opts.frames / 2, opts.frames - 1]
                 .map(|frame| Capture {
                     frame,
-                    hdr: vec![0; (SCREEN[0] * SCREEN[1] * 8) as usize],
-                    overlay: vec![0; FEEDBACK_BYTES],
+                    hdr: vec![0; (opts.screen[0] * opts.screen[1] * 8) as usize],
+                    overlay: vec![0; opts.overlay_bytes()],
                     diagnostics: if mode == Residency::Virtual {
-                        vec![vec![0; FEEDBACK_BYTES]; DIAGNOSTICS.len()]
+                        vec![vec![0; opts.overlay_bytes()]; DIAGNOSTICS.len()]
                     } else {
                         Vec::new()
                     },
@@ -142,6 +176,7 @@ impl Results {
         };
         Self {
             frames: Vec::with_capacity(opts.frames),
+            transfer_gpu_us: Vec::new(),
             captures,
             #[cfg(feature = "memory-profiling")]
             memory: Default::default(),
@@ -153,7 +188,7 @@ impl Results {
     pub fn record(
         &mut self,
         maps: &Bindings,
-        elapsed: Duration,
+        times: Timings,
         coverage: Coverage,
     ) -> PipelineResult<()> {
         if coverage.requested == 0 {
@@ -163,7 +198,10 @@ impl Results {
         let mut row = Row {
             frame,
             captured: self.captures.iter().any(|c| c.frame == frame),
-            us: elapsed.as_secs_f64() * 1e6,
+            us: times.interval.as_secs_f64() * 1e6,
+            gpu_us: times.gpu.map(|v| v.as_secs_f64() * 1e6),
+            submit_us: times.submit.as_secs_f64() * 1e6,
+            feedback_us: times.feedback.as_secs_f64() * 1e6,
             samples: coverage.requested,
             exact: coverage.exact,
             bytes: maps.transferred,
@@ -188,6 +226,29 @@ impl Results {
         Ok(())
     }
 
+    pub fn set_profiles(&mut self, ids: &[u64], graphs: &[GraphTime]) -> PipelineResult<()> {
+        if graphs.is_empty() {
+            return Ok(());
+        }
+        for graph in graphs {
+            match ids.binary_search(&graph.graph) {
+                Ok(n) => {
+                    self.frames[n].feedback_gpu_us = Some(graph.feedback_us);
+                    self.frames[n].opaque_gpu_us = Some(graph.opaque_us);
+                }
+                Err(_) if graph.graph >= ids[0] => self.transfer_gpu_us.push(graph.gpu_us),
+                _ => (),
+            }
+        }
+        if self
+            .frames
+            .iter()
+            .any(|f| f.feedback_gpu_us.is_none() || f.gpu_us.is_none())
+        {
+            return Err("missing view timing".into());
+        }
+        Ok(())
+    }
     pub fn finish(self, opts: &Args, mode: Residency, bytes: u64) -> PipelineResult<Value> {
         let turn = opts.frames / 2;
         let frames = &self.frames;
@@ -200,7 +261,7 @@ impl Results {
             .collect::<Vec<_>>();
         times.sort_unstable_by(f64::total_cmp);
         let feedback = if mode == Residency::Virtual {
-            super::FEEDBACK_RESERVE
+            opts.reserve()
         } else {
             0
         };
@@ -218,6 +279,7 @@ impl Results {
             "mean_target_pct":coverage(frames),"settled_pct":coverage(&frames[frames.len()*9/10..]),
             "before_turn_pct":coverage(&frames[turn-1..turn]),"at_turn_pct":coverage(&frames[turn..=turn]),
             "recovery_95":recovery,"median_ms":times[times.len()/2]/1000.,
+            "p95_ms":times[(95*times.len()).div_ceil(100)-1]/1000., "max_ms":times.last().unwrap()/1000.,
             "p99_ms":times[(99*times.len()).div_ceil(100)-1]/1000.,
             "image_bytes":bytes,"feedback_bytes":feedback,"transfer_bytes":last.bytes,
             "uploads":last.uploads,"evictions":last.evictions,
@@ -233,23 +295,25 @@ impl Results {
             let stem = opts.output.join(format!("{mode:?}-{}", capture.frame));
             write_png(
                 &stem.with_extension("png"),
-                SCREEN,
+                opts.screen,
                 &tonemap(&capture.hdr, opts.scene == "bistro"),
             )?;
             write_png(
                 &stem.with_extension("coverage.png"),
-                FEEDBACK,
+                opts.feedback(),
                 &capture.overlay,
             )?;
             for ((_, name), image) in DIAGNOSTICS.into_iter().zip(capture.diagnostics) {
                 write_png(
                     &stem.with_extension(format!("{name}.png")),
-                    FEEDBACK,
+                    opts.feedback(),
                     &image,
                 )?;
             }
         }
-        Ok(json!({"mode":mode,"summary":summary,"allocations":allocations,"frames":frames}))
+        Ok(
+            json!({"mode":mode,"transfer_gpu_us":self.transfer_gpu_us,"summary":summary,"allocations":allocations,"frames":frames}),
+        )
     }
 }
 
@@ -297,7 +361,7 @@ pub fn save(opts: &Args, scene: &Workload, results: Vec<Value>) -> PipelineResul
         "sha256":a.digest,"size":a.layout().pixels(),"slots":a.slots,"first_mip":a.first,"pinned_mip":a.layout().root().mip
     })).collect::<Vec<_>>();
     let data = json!({
-        "scene":opts.scene,"backend":opts.backend,"screen":SCREEN,"feedback":FEEDBACK,"turn":opts.frames/2,
+        "route":opts.route,"km":opts.km,"pipelined":opts.pipelined,"profile":opts.profile,"scene":opts.scene,"backend":opts.backend,"screen":opts.screen,"feedback":opts.feedback(),"turn":opts.frames/2,
         "separate_charts":opts.separate,"placements":scene.placements,"draws":scene.pieces.len(),"assets":assets,
         "budget":opts.budget,"transfer_limit":opts.transfer,"results":results,
         "repeats":opts.repeats,"capture":opts.capture,"validation":cfg!(feature="development-validation"),

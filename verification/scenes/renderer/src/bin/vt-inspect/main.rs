@@ -16,17 +16,14 @@ use std::{path::PathBuf, time::Duration};
 #[global_allocator]
 static ALLOC: CountingAllocator<std::alloc::System> = CountingAllocator::new(std::alloc::System);
 
-const SCREEN: [u32; 2] = [1280, 720];
 const DIVISOR: u32 = 8;
 const TIMEOUT: Duration = Duration::from_secs(60);
-const FEEDBACK: [u32; 2] = [SCREEN[0] / DIVISOR, SCREEN[1] / DIVISOR];
-const FEEDBACK_BYTES: usize = (FEEDBACK[0] * FEEDBACK[1] * 4) as usize;
-// reserve_transient_image prepares RGBA8 and D32 for each frame slot.
-const FEEDBACK_RESERVE: u64 = 2 * residency::FRAMES.get() as u64 * FEEDBACK_BYTES as u64;
-const HELP: &str = "vt-inspect --scene terrain|shared|bistro [--package DIR] --output NEW_DIR [--backend vulkan|d3d12] [--frames 300] [--repeats 1] [--budget-mib N] [--transfer-kib 2048] [--capture] [--separate-charts]";
+const HELP: &str = "vt-inspect --scene terrain|shared|bistro|wide [--km 4|16|32] [--route tour|dash|drive|flight|jump] [--package DIR] --output NEW_DIR [--backend vulkan|d3d12] [--frames 300] [--repeats 1] [--budget-mib N] [--transfer-kib 2048] [--width 1280|1920] [--async] [--vt-only] [--profile] [--capture] [--separate-charts]";
 
 struct Args {
     scene: String,
+    km: u32,
+    route: String,
     output: PathBuf,
     package: Option<PathBuf>,
     backend: String,
@@ -36,12 +33,18 @@ struct Args {
     transfer: u64,
     capture: bool,
     separate: bool,
+    screen: [u32; 2],
+    pipelined: bool,
+    vt_only: bool,
+    profile: bool,
 }
 impl Args {
     fn parse() -> PipelineResult<Self> {
         let mut args = std::env::args().skip(1);
         let mut opts = Self {
             scene: String::new(),
+            km: 4,
+            route: "tour".into(),
             output: PathBuf::new(),
             package: None,
             backend: backend::DEFAULT.into(),
@@ -51,10 +54,16 @@ impl Args {
             transfer: 2 << 20,
             capture: false,
             separate: false,
+            screen: [1280, 720],
+            pipelined: false,
+            vt_only: false,
+            profile: false,
         };
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(HELP);
             match arg.as_str() {
+                "--km" => opts.km = value()?.parse()?,
+                "--route" => opts.route = value()?,
                 "--scene" => opts.scene = value()?,
                 "--package" => opts.package = Some(value()?.into()),
                 "--output" => opts.output = value()?.into(),
@@ -67,6 +76,16 @@ impl Args {
                 "--transfer-kib" => {
                     opts.transfer = value()?.parse::<u64>()?.checked_mul(1024).ok_or(HELP)?
                 }
+                "--async" => opts.pipelined = true,
+                "--vt-only" => opts.vt_only = true,
+                "--profile" => opts.profile = true,
+                "--width" => {
+                    opts.screen = match value()?.as_str() {
+                        "1280" => [1280, 720],
+                        "1920" => [1920, 1080],
+                        _ => return Err(HELP.into()),
+                    }
+                }
                 "--capture" => opts.capture = true,
                 "--separate-charts" => opts.separate = true,
                 _ => return Err(HELP.into()),
@@ -74,6 +93,16 @@ impl Args {
         }
         let default = match opts.scene.as_str() {
             "bistro" if opts.package.is_some() => 192,
+            "wide"
+                if matches!(opts.km, 4 | 16 | 32)
+                    && matches!(
+                        opts.route.as_str(),
+                        "tour" | "dash" | "drive" | "flight" | "jump"
+                    ) =>
+            {
+                opts.vt_only = true;
+                256
+            }
             "terrain" => 16,
             "shared" => 10,
             _ => return Err(HELP.into()),
@@ -88,16 +117,31 @@ impl Args {
         {
             return Err(HELP.into());
         }
+        if opts.pipelined {
+            opts.vt_only = true;
+        }
         opts.config()?;
         Ok(opts)
     }
     fn config(&self) -> PipelineResult<RuntimeConfig> {
         backend::select(self.backend.as_ref())
     }
+    fn feedback(&self) -> [u32; 2] {
+        self.screen.map(|n| n.div_ceil(DIVISOR))
+    }
+    fn overlay_bytes(&self) -> usize {
+        self.feedback().into_iter().product::<u32>() as usize * 4
+    }
+    fn feedback_bytes(&self) -> usize {
+        self.overlay_bytes()
+    }
+    fn reserve(&self) -> u64 {
+        (self.overlay_bytes() + self.feedback_bytes()) as u64 * residency::FRAMES.get() as u64
+    }
     fn texture_budget(&self) -> PipelineResult<u64> {
         // Include feedback color and depth in the VT texture ceiling.
         self.budget
-            .checked_sub(FEEDBACK_RESERVE)
+            .checked_sub(self.reserve())
             .ok_or_else(|| "insufficient feedback budget".into())
     }
 }
@@ -112,7 +156,9 @@ fn main() -> PipelineResult<()> {
         return Err("select a new output directory".into());
     }
     std::fs::create_dir_all(&opts.output)?;
+    let init = std::time::Instant::now();
     let scene = workload::Workload::load(&opts)?;
+    eprintln!("source preparation {:?}", init.elapsed());
     eprintln!(
         "{} placements, {} draws, {} textures",
         scene.placements,
@@ -125,6 +171,9 @@ fn main() -> PipelineResult<()> {
         opts.capture = capture && repeat + 1 == opts.repeats;
         let mut trace = report::Trace::new(&opts, scene.assets.len());
         for mode in [Residency::Virtual, Residency::Resident, Residency::Mip] {
+            if opts.vt_only && mode != Residency::Virtual {
+                continue;
+            }
             let mut result = trial::run(&opts, &scene, mode, &mut trace)?;
             result["repeat"] = repeat.into();
             eprintln!("run {repeat} {mode:?} {}", result["summary"]);
