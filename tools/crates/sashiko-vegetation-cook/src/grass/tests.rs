@@ -44,6 +44,49 @@ fn botanical_references_are_repeatable_and_well_formed() {
     }
 }
 #[test]
+fn each_leaf_shares_its_sheath_anchor_and_bend_inputs() {
+    // The GPU distinguishes ground runners by equal source heights. It
+    // samples the wind and contact field independently for every axis.
+    for name in ["noshiba", "chigaya", "mixed-grass"] {
+        let mut d = GrassDesign::preset(name).unwrap();
+        d.stand.side = 1.;
+        let g = grow(&d).unwrap();
+        let mut sheath: Option<&Axis> = None;
+        let mut runner_end = None;
+        let mut leaves = 0;
+        for a in &g.axes {
+            match a.part {
+                Part::Stem if a.curve[0].y() == a.curve[2].y() => {
+                    assert_eq!(a.curve[0], sheath.unwrap().root);
+                    runner_end = Some(a.curve[2]);
+                }
+                Part::Stem => {
+                    assert_eq!(a.curve[0], a.root);
+                    assert!(a.curve[2].y() > a.root.y());
+                    if let Some(end) = runner_end.take() {
+                        assert_eq!(end, a.root);
+                    }
+                    sheath = Some(a);
+                }
+                Part::Leaf => {
+                    let stem = sheath.unwrap();
+                    assert_eq!(a.root, stem.root);
+                    assert_eq!(a.plant, stem.plant);
+                    assert_eq!(a.tile / 8, stem.tile / 8);
+                    assert_eq!(a.stiffness, stem.stiffness);
+                    let t = (a.curve[0].y() - a.root.y()) / (stem.curve[2].y() - a.root.y());
+                    assert!((0.0..=1.0).contains(&t));
+                    assert!((a.curve[0] - stem.point(t)).length() < 1e-6);
+                    leaves += 1;
+                }
+                Part::Culm | Part::Silk => {}
+            }
+        }
+        assert!(leaves > 0 && runner_end.is_none());
+    }
+}
+
+#[test]
 fn distribution_is_stable_under_material_edits_and_tracks_clear_the_ground() {
     let mut d = GrassDesign::preset("mixed-grass").unwrap();
     let sites = distribute(&d);

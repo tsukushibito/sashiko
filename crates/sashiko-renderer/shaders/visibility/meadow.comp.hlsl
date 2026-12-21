@@ -278,13 +278,15 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 float2 push=force.xy;
                 float drop=force.w;
                 float2 localShear=shear;
+                // A runner connects two ground nodes at equal height in the
+                // source plot. Upright sheaths share its stem tag, but must
+                // bend with the leaves attached along their centre line.
+                bool runner=!card && v.p.w==2. && v.p.y==v.r.y;
                 if(!card){
                     float reach=saturate((8.-rangeM)*.2);
                     float sway=sin(front_time.w*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
                     float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
                     localShear=lerp(shear,breeze*response*(.78+.42*flex+.14*sway),reach);
-                    // Horizontal runners remain grounded.
-                    if(v.p.w==2.){push=0.;drop=0.;localShear=0.;}
                 }
                 localShear*=1.-.75*drop;
                 float2 windSlope=localShear;
@@ -293,8 +295,13 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 v.p.xyz=place(v.p.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.q.xyz=place(v.q.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.r.xyz=end;
-                if(!card && v.p.w!=2.) {
-                    float3 pivot=float3(anchor.x,origin.y,anchor.y);
+                if(runner) {
+                    v.r.y=height_at(end.xz,origin.y)+root.y*tall;
+                    v.q.y=(v.r.y+v.p.y)*.5;
+                } else if(!card) {
+                    // Bend about the actual node, including its offset above
+                    // the soil. Collinear attachment points stay collinear.
+                    float3 pivot=float3(anchor.x,origin.y+root.y*tall,anchor.y);
                     float2 slope=windSlope+push*1.36;
                     float sag=min(.94,.84*drop+.16*load);
                     v.p.xyz=bend_organ(v.p.xyz,pivot,slope,sag);
@@ -313,10 +320,6 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.state=float4(rotate2(root.xz,rot),root.y,float(leafFlags)).xzyw;
                 } else {
                     float type=v.p.w;
-                    if(type==2. && abs(end.y-v.p.y)<.001) {
-                        v.r.y=height_at(end.xz,end.y)+.0009;
-                        v.q.y=(v.r.y+v.p.y)*.5;
-                    }
                     v.axis.xz=rotate2(v.axis.xz,rot);
                     v.p.w=strip.z*scale;
                     v.meta=float4(strip.y,type,root.w,more.x);
