@@ -58,7 +58,7 @@ void main(
 #ifdef SASHIKO_GRAPH
     apply_lod_coverage(mirrored, pixel.xy);
 #else
-    // The meadow carries water and droplet identity above the coverage bits.
+    // The meadow carries wetness above the coverage bits.
     apply_lod_coverage(mirrored & 1023u, pixel.xy);
 #endif
 #endif
