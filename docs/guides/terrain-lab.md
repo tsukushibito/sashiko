@@ -68,7 +68,7 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 直前の地形と原本・地表サンプルが一致する取り消しや再適用では、保存しておいた 1 世代分の計算結果を使います。
 降雨や乾燥による水量の変化は引き継ぎます。
 地形と水面のメッシュを地表画像と並行して準備し、間接光を含む一式が揃ってから画面に反映します。
-[実機での編集時間と計測方法](../verification/world.md#terrain-editing)も参照してください。
+[実機での編集時間](../verification/world.md#terrain-editing)と、[停止した操作の調べ方](../../verification/scenes/terrain/README.md#編集中の長い停止を調べる)も参照してください。
 
 ## 地面だけを観察する
 

@@ -6,6 +6,8 @@ pub use sashiko_world_cook::Operation;
 pub use view::{ReviewLayer, Viewpoint};
 
 mod annotation;
+#[cfg(feature = "edit-timing")]
+pub mod edit_timing;
 mod image;
 mod impact;
 mod inbox;
@@ -13,6 +15,11 @@ pub mod landscape;
 mod project;
 mod publish;
 mod render;
+#[cfg(not(feature = "edit-timing"))]
+pub mod edit_timing {
+    #[inline]
+    pub fn step(_: &'static str) {}
+}
 pub mod storage;
 pub mod survey;
 pub mod terrain;

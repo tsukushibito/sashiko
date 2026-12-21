@@ -38,6 +38,41 @@ fn part(id: u64, x: f32) -> TerrainProposal {
 }
 
 #[test]
+#[cfg(feature = "edit-timing")]
+fn edit_trace_distinguishes_a_new_source_from_a_history_read() -> Result<()> {
+    use std::time::Instant;
+    let stage = storage::Stage::new(&std::env::temp_dir())?;
+    let mut editor = TerrainReview::open(stage.path(), doc)?;
+    let initial = editor.data().base;
+    for undo in [false, true] {
+        let trace = edit_timing::Capture::begin();
+        let start = Instant::now();
+        if undo {
+            editor.history(false)?;
+        } else {
+            editor.edit(&part(1, 0.).operations)?;
+        }
+        let names: Vec<_> = trace
+            .finish(start, Instant::now())
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(names.contains(&"history_read"), undo);
+        let write = [
+            "file_create",
+            "file_write",
+            "file_sync",
+            "file_close",
+            "file_rename",
+        ];
+        let writes = names.windows(write.len()).filter(|w| *w == write).count();
+        assert_eq!(writes, if undo { 1 } else { 2 });
+    }
+    assert_eq!(TerrainReview::open(stage.path(), doc)?.data().base, initial);
+    Ok(())
+}
+
+#[test]
 fn abandoned_and_stale_edits_preserve_the_saved_source_and_history() -> Result<()> {
     let root = std::env::temp_dir().join(format!("pending-terrain-{}", storage::unique()));
     let mut editor = TerrainReview::open(&root, doc)?;

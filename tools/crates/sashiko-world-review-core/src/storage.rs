@@ -1,5 +1,5 @@
 //! Directory-local staging, process locks and fingerprints of the original text.
-use crate::{Digest, Result, invalid};
+use crate::{Digest, Result, edit_timing, invalid};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -38,11 +38,16 @@ pub fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_file_name(format!(".write-{}", unique()));
+    edit_timing::step("file_create");
     let mut f = File::create_new(&tmp)?;
     let result = (|| {
+        edit_timing::step("file_write");
         f.write_all(bytes)?;
+        edit_timing::step("file_sync");
         f.sync_all()?;
+        edit_timing::step("file_close");
         drop(f);
+        edit_timing::step("file_rename");
         fs::rename(&tmp, path)
     })();
     if result.is_err() {

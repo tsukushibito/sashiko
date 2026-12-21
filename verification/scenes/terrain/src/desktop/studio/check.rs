@@ -1,7 +1,17 @@
 //! Drives the same pointer paths as a user, on a fresh, disposable case.
 //! No clipboard access and no message is sent to a service.
 use super::*;
-use sashiko_world_review_core::{Digest, terrain::TerrainProposal};
+use sashiko_world_review_core::{Digest, edit_timing::Capture, terrain::TerrainProposal};
+
+#[derive(serde::Serialize)]
+struct EditSample {
+    frame: u32,
+    cycle: u32,
+    action: u32,
+    completed_unix_ms: Option<u128>,
+    total_ms: f64,
+    steps_ms: Vec<(&'static str, f64)>,
+}
 
 pub(super) struct Workflow<'a> {
     root: &'a Path,
@@ -12,6 +22,7 @@ pub(super) struct Workflow<'a> {
     adopted: Option<Digest>,
     preview: Option<f32>,
     changed: Vec<(u32, f64)>,
+    timings: Vec<EditSample>,
     samples: Option<u32>,
     vary_brush: bool,
 }
@@ -43,7 +54,31 @@ impl<'a> Workflow<'a> {
             adopted: None,
             preview: None,
             changed: Vec::new(),
+            timings: Vec::new(),
         }
+    }
+    pub(super) fn begin_timing(&self, frame: u32) -> Option<Capture> {
+        (self.samples.is_some() && matches!(event(frame), 10 | 14 | 20 | 170 | 178))
+            .then(Capture::begin)
+    }
+    pub(super) fn end_timing(
+        &mut self,
+        frame: u32,
+        capture: Capture,
+        start: Instant,
+        end: Instant,
+    ) {
+        self.timings.push(EditSample {
+            frame,
+            cycle: (frame - START) / CYCLE.len() as u32,
+            action: event(frame),
+            completed_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|t| t.as_millis()),
+            total_ms: (end - start).as_secs_f64() * 1e3,
+            steps_ms: capture.finish(start, end),
+        });
     }
     pub(super) fn before(
         &mut self,
@@ -359,9 +394,6 @@ impl<'a> Workflow<'a> {
             {
                 s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
             }
-            if n >= START + CYCLE.len() as u32 && matches!(action, 10 | 14 | 20 | 170 | 178) {
-                self.changed.push((action, elapsed.as_secs_f64() * 1e3));
-            }
             return Ok(());
         }
         let height =
@@ -561,13 +593,26 @@ impl<'a> Workflow<'a> {
             END
         }
     }
-    pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path) -> Result<()> {
+    pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path, vulkan: bool) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
         if let Some(count) = self.samples {
             if !self.finished(n) || Some(reopened.data().base) != self.initial {
                 return Err("incomplete brush benchmark".into());
             }
-            let mut summary = serde_json::json!({"samples":count, "vary_brush":self.vary_brush, "initial":self.initial,"update_ms":self.changed});
+            let measured: Vec<_> = self
+                .timings
+                .iter()
+                .filter(|sample| sample.cycle != 0)
+                .map(|sample| (sample.action, sample.total_ms))
+                .collect();
+            let mut summary = serde_json::json!({
+                "samples": count,
+                "backend": if vulkan { "vulkan" } else { "d3d12" },
+                "vary_brush": self.vary_brush,
+                "initial": self.initial,
+                "update_ms": measured,
+                "edit_timings": self.timings,
+            });
             for (action, name) in [
                 (10, "preview"),
                 (14, "raise"),
@@ -575,8 +620,7 @@ impl<'a> Workflow<'a> {
                 (170, "paint"),
                 (178, "undo_paint"),
             ] {
-                let mut times: Vec<_> = self
-                    .changed
+                let mut times: Vec<_> = measured
                     .iter()
                     .filter(|v| v.0 == action)
                     .map(|v| v.1)

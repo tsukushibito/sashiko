@@ -93,6 +93,29 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 ⌈0.95 × 周回数⌉ 番目。計測は入力の取得から更新完了までで、その後の描画・提示を含まない。
 画像は保存せず、`--all-frames` と併用できない。[実測と起動例](../../../docs/verification/world.md#terrain-editing)を参照。
 
+#### 編集中の長い停止を調べる
+
+`--edit-samples` では `workflow.json` の `backend` と `edit_timings` も残す。
+各記録にはフレーム番号、周回、操作番号、終了時刻（`completed_unix_ms`）、合計時間と区間の列が入る。
+周回 0 は予熱で、`update_ms` と p95 には含めない。次の例で予熱後の遅い 5 操作を調べる。
+
+```powershell
+$report = Get-Content -Raw -Encoding utf8 "$taskRun/edits/workflow.json" | ConvertFrom-Json
+$report.edit_timings | Where-Object { $_.cycle -gt 0 } |
+    Sort-Object total_ms -Descending | Select-Object -First 5 | ConvertTo-Json -Depth 5
+```
+
+`steps_ms` の各組は区間名と経過ミリ秒。編集スレッド上で時間順に並び、合計は `total_ms` と一致する。
+同じ操作の通常時と比べてどの区間が延びたかを見る。外部の記録とは終了時刻で照合する。
+
+- `cook`、`history_read`、`history_cook` は筆跡の適用、履歴の原本読み出し、履歴からの地形生成。
+- `wait_idle` は描画の完了待ち。`surface` と `paint_surface` は地表の準備と画像転送を含む。
+  `mesh_join`、`worker_join`、`drainage_join` は並行作業を待つ区間で、作業自体の全時間とは異なる。
+- `prepare_scene` は間接光を含む描画準備。GPU 処理の時間だけを示す値ではない。
+- `case_lock` から `history` までが案件の保存。`file_sync` は書き込んだファイルの同期。
+  新しい原本も書く場合、`file_create` から `file_rename` の列が原本と案件の 2 回現れる。
+  区間名をキーにして片方を落とさない。
+
 `--shots` は表示色を sRGB の PNG として出力する。既定で代表フレームのみ、`--all-frames` で全枚。
 `audio.f32` は 48 kHz、左右交互、リトルエンディアン、60 Hz の 1 tick あたり 800 ステレオサンプル。
 `--camera 0`〜`5` は操作ガイドの `1`〜`6` に対応する。`6`〜`9` は轍、路肩、川岸、窪みの地表から 40 cm。

@@ -1,6 +1,9 @@
 //! A local, optimistic terrain inbox. Direct edits, proposals and history all
 //! commit one immutable document by replacing the same small case file.
-use crate::{Decision, Digest, Proposal, Result, inbox, invalid, required, storage, terrain_store};
+use crate::{
+    Decision, Digest, Proposal, Result, edit_timing, inbox, invalid, required, storage,
+    terrain_store,
+};
 use sashiko_asset::{
     terrain::{CURRENT, TerrainIndex},
     world::bounded,
@@ -74,6 +77,7 @@ impl PreparedEdit<'_> {
 
     /// Recheck the on-disk revision under the case lock at publication.
     pub fn commit(self) -> Result<TerrainChangeSet> {
+        edit_timing::step("validate_changes");
         let changes = self.cook.checked_changes(&self.review.cook, self.changes)?;
         self.review.commit(self.next, Some(self.cook))?;
         Ok(changes)
@@ -247,14 +251,18 @@ impl TerrainReview {
     }
 
     fn commit(&mut self, mut next: TerrainCase, new: Option<TerrainCook>) -> Result<()> {
+        edit_timing::step("case_lock");
         let _guard = storage::lock(&self.folder.join("review.lock"))?;
+        edit_timing::step("case_read");
         let active = read_case(&self.folder)?;
         if active.revision != self.data.revision || active.base != self.data.base {
             return Err(invalid("terrain case changed; reload first"));
         }
         if let Some(cook) = &new {
+            edit_timing::step("source_store");
             next.base = store(&self.folder, cook.document())?;
         }
+        edit_timing::step("case_encode");
         next.revision = active
             .revision
             .checked_add(1)
@@ -263,7 +271,9 @@ impl TerrainReview {
         if bytes.len() > CASE_LIMIT {
             return Err(invalid("terrain case exceeds inbox limit"));
         }
+        edit_timing::step("case_store");
         storage::atomic(&self.folder.join("review.json"), &bytes)?;
+        edit_timing::step("history");
         self.stamp = stamp(&self.folder);
         self.available = next.available();
         self.data = next;
@@ -295,6 +305,7 @@ impl TerrainReview {
         })
     }
     pub fn prepare_edit(&mut self, ops: &[TerrainOperation]) -> Result<PreparedEdit<'_>> {
+        edit_timing::step("cook");
         let update = self.cook.apply(ops)?;
         self.prepare_install(self.data.clone(), update.cooked, update.changes)
     }
@@ -327,7 +338,10 @@ impl TerrainReview {
         };
         let target = from.pop().ok_or_else(|| invalid("empty terrain history"))?;
         to.push(data.base);
-        let update = self.cook.update(source(&self.folder, target)?)?;
+        edit_timing::step("history_read");
+        let document = source(&self.folder, target)?;
+        edit_timing::step("history_cook");
+        let update = self.cook.update(document)?;
         Ok(PreparedEdit {
             review: self,
             next: data,

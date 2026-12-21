@@ -2,6 +2,7 @@ use super::*;
 use sashiko::landscape::{Habitat, TerrainPhysics, TerrainSurface};
 use sashiko::terrain::{HydrologyMap, TerrainChangeSet, WaterSheet};
 use sashiko_renderer::passes::water::WaterMesh;
+use sashiko_world_review_core::edit_timing;
 use std::sync::Arc;
 
 type PreparedDraw = (
@@ -47,6 +48,7 @@ fn stage_bed(
             .spawn_scoped(scope, || {
                 geometry::channel(detail, river).map_err(|e| e.to_string())
             })?;
+        edit_timing::step("habitat");
         let habitat = old.edited_habitat(detail, drainage, &changes)?;
         let view = TerrainSurface {
             scene: &old.scene,
@@ -62,20 +64,25 @@ fn stage_bed(
                     Geometry::from_surface(view, models, Some((&changes, cover)), gi, normals)
                         .map_err(|e| e.to_string())
                 })?;
+            edit_timing::step("wait_idle");
             if !renderer.wait_idle(WAIT)? {
                 return Err("waiting for terrain edit boundary".into());
             }
+            edit_timing::step("collect_repaint");
             if let Some(probes) = &mut rt.probes {
                 probes.collect_repaint(renderer)?;
             }
+            edit_timing::step("surface");
             let maps = rt
                 .maps
                 .prepare(renderer, (old, view), &changes, None, &rt.grass, false);
+            edit_timing::step("mesh_join");
             Ok((
                 geo.join().map_err(|_| "terrain mesh worker panicked")??,
                 maps?,
             ))
         });
+        edit_timing::step("worker_join");
         let physics = physics
             .join()
             .map_err(|_| "terrain physics worker panicked")??;
@@ -84,6 +91,7 @@ fn stage_bed(
             .map_err(|_| "terrain channel worker panicked")??;
         Ok((physics, channel, habitat, prepared?))
     })?;
+    edit_timing::step("drainage_join");
     Ok(StagedBed {
         changes,
         physics,
@@ -107,7 +115,13 @@ impl Stage {
         if changed {
             studio::restore_palette(&self.map_root, &cook)?;
         }
-        let result = self.install_prepared(renderer, cook, baseline, publish);
+        let result = self.install_prepared(renderer, cook, baseline, || {
+            edit_timing::step("publish");
+            let status = publish();
+            edit_timing::step("activate");
+            status
+        });
+        edit_timing::step("after_edit");
         if result.is_err() && changed {
             studio::restore_palette(&self.map_root, &self.cook)?;
         }
@@ -167,6 +181,7 @@ impl Stage {
                     habitat,
                     physics,
                 };
+                edit_timing::step("water_mesh");
                 let water = geometry::finish_water(channel, &ground, self.rt.bounds)?;
                 return Ok((ground, changes, Some((geo, water, surface))));
             }
@@ -182,7 +197,9 @@ impl Stage {
         baseline: Option<&sashiko::environment::water::TerrainWater>,
         publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        edit_timing::step("prepare_bed");
         let (ground, mut changes, staged) = self.prepare_edit(renderer, &cook)?;
+        edit_timing::step("prepare_change");
         let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
         let base_changed = self.cook.document().substrate != cook.document().substrate;
         let scene_changed = ground.scene != self.rt.ground.scene;
@@ -244,6 +261,7 @@ impl Stage {
                 .probes
                 .as_mut()
                 .filter(|_| !changes.samples.is_empty());
+            edit_timing::step("paint_surface");
             self.rt.maps.repaint(
                 renderer,
                 (&self.rt.ground, &ground, &self.rt.grass),
@@ -252,6 +270,7 @@ impl Stage {
                 &self.rt.handles,
                 |renderer| match repaint {
                     Some(probes) => {
+                        edit_timing::step("paint_gi");
                         let rays = self.rt.cover.rays(&ground);
                         probes.repaint(renderer, &rays.materials, publish)
                     }
@@ -286,13 +305,16 @@ impl Stage {
         new_water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
         let camera = self.rt.lens.view(self.rt.extent)?;
         if staged.is_none() {
+            edit_timing::step("wait_idle");
             if !renderer.wait_idle(WAIT)? {
                 return Err("waiting for terrain edit boundary".into());
             }
+            edit_timing::step("collect_repaint");
             if let Some(probes) = &mut self.rt.probes {
                 probes.collect_repaint(renderer)?;
             }
         }
+        edit_timing::step("prepare_assets");
         let atlas = (palette_changed || base_changed || plants_changed)
             .then(|| {
                 textures::Maps::prepare_atlas(
@@ -346,6 +368,7 @@ impl Stage {
                 refresh_grass,
             )
         };
+        edit_timing::step("prepare_draw");
         let prepared = if let Some(draw) = staged {
             Ok(draw)
         } else {
@@ -362,7 +385,9 @@ impl Stage {
                 let geo = std::thread::Builder::new()
                     .name("terrain-mesh".into())
                     .spawn_scoped(scope, || geometry().map_err(|e| e.to_string()))?;
+                edit_timing::step("surface");
                 let surface = maps();
+                edit_timing::step("worker_join");
                 let mesh = water.join().map_err(|_| "water mesh worker panicked");
                 let pages = geo.join().map_err(|_| "terrain mesh worker panicked");
                 Ok((pages??, mesh??, surface?))
@@ -377,6 +402,7 @@ impl Stage {
                 return Err(e);
             }
         };
+        edit_timing::step("register_meshes");
         let mut water_mesh = None;
         let mut objects = self.rt.objects.clone();
         let mut probes = None;
@@ -406,6 +432,7 @@ impl Stage {
             if let Some(mesh) = water_mesh {
                 ready.preload_mesh(mesh);
             }
+            edit_timing::step("prepare_scene");
             if let Some(rays) = geo.rays {
                 // The probe volume prepares the complete scene with its passes.
                 let (p, types) = TerrainRenderer::prepare_probes(renderer, ready, rays)?;
@@ -416,6 +443,7 @@ impl Stage {
             } else {
                 renderer.prepare_scene(ready)?;
             }
+            edit_timing::step("cut_camera");
             renderer.cut_camera(camera)?;
             // The case may have changed since the brush was released. Keep
             // the old scene available until the durable commit succeeds.
@@ -459,6 +487,7 @@ impl Stage {
             }
             return Err(error);
         }
+        edit_timing::step("retire");
         renderer.retire_probes(&mut self.rt.probes)?;
         for (old, new) in self.rt.objects.iter().zip(&objects) {
             if old.mesh != new.mesh {
@@ -476,6 +505,7 @@ impl Stage {
             std::mem::replace(&mut self.rt.grass, g)
                 .release(&mut self.rt.meshes, &mut self.rt.materials)?;
         }
+        edit_timing::step("install");
         self.rt.water_mesh = water_mesh;
         self.rt.objects = objects;
         self.rt.probes = probes;

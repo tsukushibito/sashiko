@@ -80,8 +80,12 @@ pub(super) fn run(
         check.map(|root| check::Workflow::new(root, options.edit_samples, options.vary_brush));
     let mut frame = 0;
     while !editor.exit {
+        let capture = scripted.as_ref().and_then(|w| w.begin_timing(frame + 1));
         let start = Instant::now();
         host.pump(Duration::ZERO);
+        if capture.is_some() {
+            sashiko_world_review_core::edit_timing::step("script");
+        }
         if host.closed() {
             break;
         }
@@ -91,6 +95,9 @@ pub(super) fn run(
         if let Some(test) = &mut scripted {
             test.before(frame, input, &mut editor, &stage)?;
             test.rollback(frame, &mut editor, &mut stage, &mut renderer)?;
+        }
+        if capture.is_some() {
+            sashiko_world_review_core::edit_timing::step("input");
         }
         let was_typing = input.typing;
         editor.input(input, &mut stage, &mut renderer, scripted.is_some())?;
@@ -110,9 +117,16 @@ pub(super) fn run(
                 );
             }
         }
+        if capture.is_some() {
+            sashiko_world_review_core::edit_timing::step("update");
+        }
         editor.update(&mut stage, &mut renderer, scripted.is_some())?;
         if let Some(test) = &mut scripted {
-            test.after(frame, &editor, &stage, start.elapsed())?;
+            let end = Instant::now();
+            if let Some(capture) = capture {
+                test.end_timing(frame, capture, start, end);
+            }
+            test.after(frame, &editor, &stage, end - start)?;
         }
         let output = scripted
             .as_ref()
@@ -148,7 +162,7 @@ pub(super) fn run(
         }
     }
     if let Some(test) = scripted {
-        test.finish(frame, &editor, assets)?;
+        test.finish(frame, &editor, assets, options.vulkan)?;
     }
     // A closed window never publishes an outstanding edit. Reclaim the
     // single bounded worker before releasing the host and its review data.
