@@ -5,6 +5,8 @@
     any(feature = "vulkan", all(windows, feature = "d3d12"))
 ))]
 
+#[path = "virtual_textures/generation.rs"]
+mod generation;
 #[path = "virtual_textures/pbr.rs"]
 mod pbr;
 mod validation {
@@ -32,6 +34,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+#[cfg(feature = "memory-profiling")]
+#[global_allocator]
+static ALLOC: sashiko_renderer::core::measurement::CountingAllocator<std::alloc::System> =
+    sashiko_renderer::core::measurement::CountingAllocator::new(std::alloc::System);
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 struct TestSurface(PageLayout);
@@ -198,7 +205,7 @@ fn pipelined(mut config: RuntimeConfig) -> PipelineResult<()> {
     let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
     stream.begin_requests();
     for x in 0..3 {
-        stream.prefetch(id, PageKey::leaf([x, 0]), u32::from(3 - x))?;
+        stream.prefetch(id, PageKey::leaf([x, 0]), 3 - x)?;
     }
     assert_eq!(stream.dispatch()?, 3);
     ready.recv_timeout(TIMEOUT)?;

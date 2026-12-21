@@ -3,7 +3,7 @@
 #[path = "../../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use super::{
-    Args, DIVISOR, TIMEOUT,
+    Args, TIMEOUT,
     report::{Results, Timings, Trace},
     residency::{Bindings, FRAMES},
     validation,
@@ -21,7 +21,10 @@ use sashiko_renderer::{
     pipeline::*,
     scene::RenderObject,
 };
-use std::{path::Path, time::Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use sashiko_renderer::core::profiling::{GpuTiming, PassProfiler};
 fn duration(t: GpuTiming) -> PipelineResult<std::time::Duration> {
@@ -59,6 +62,7 @@ pub fn run(
     scene: &Workload,
     mode: Residency,
     trace: &mut Trace,
+    reference: Option<&Trace>,
 ) -> PipelineResult<serde_json::Value> {
     let (mut maps, mut rt) = Bindings::load(opts, scene, mode)?;
     let mut meshes = Meshes::new(MeshCapacity {
@@ -92,7 +96,7 @@ pub fn run(
         Some(FeedbackRaster::new(
             program,
             opts.screen,
-            DIVISOR,
+            opts.divisor,
             objects.len(),
         )?)
     } else {
@@ -118,8 +122,7 @@ pub fn run(
     )?)?;
     if let Some(pass) = &feedback {
         pass.prepare(prep)?;
-        let [w, h] = pass.extent();
-        setup.reserve_readback("feedback", ImageDesc::rgba8(w, h))?;
+        setup.reserve_readback("feedback", pass.readback_desc())?;
     }
     if opts.capture {
         setup.reserve_readback(
@@ -140,12 +143,36 @@ pub fn run(
     let mut results = Results::new(opts, mode);
     const WARMUP: usize = 12;
     let mut queue = std::collections::VecDeque::with_capacity(2);
+    let states = if reference.is_some() { opts.frames } else { 2 };
+    let mut deferred = Vec::with_capacity(if reference.is_some() { opts.frames } else { 0 });
+    let mut snapshots = maps
+        .stream
+        .as_ref()
+        .filter(|_| opts.pipelined)
+        .map(|stream| {
+            (0..states)
+                .map(|_| stream.feedback_state())
+                .collect::<Vec<_>>()
+        });
     // A paired run submits the next view before collecting the older one.
     // Keep transfer retirement independent of the view fence.
     let mut graph_times = Vec::with_capacity(2 * (WARMUP + opts.frames) + 4);
     let mut view_ids = Vec::with_capacity(opts.frames);
     let count = WARMUP + opts.frames;
+    let mut previous = Instant::now();
+    let mut next_view = previous;
     for step in 0..count + usize::from(opts.pipelined) {
+        // Let workers progress between views at the same rate used by the
+        // camera. Never burst after a late frame. This wait is outside the
+        // work timer, but remains visible in wall cadence.
+        if opts.pace && (WARMUP..count).contains(&step) {
+            if let Some(wait) = next_view.checked_duration_since(Instant::now()) {
+                std::thread::sleep(wait);
+            } else {
+                next_view = Instant::now();
+            }
+            next_view += Duration::from_secs_f64(1. / 60.);
+        }
         #[cfg(feature = "memory-profiling")]
         let memory = sashiko_renderer::core::measurement::Snapshot::now();
         let start = Instant::now();
@@ -202,7 +229,11 @@ pub fn run(
             if active {
                 view_ids.push(ticket.graph_id());
             }
-            queue.push_back((ticket.id(), step, request, capture, start.elapsed()));
+            let submit = start.elapsed();
+            if let (Some(saved), Some(stream)) = (&mut snapshots, &maps.stream) {
+                stream.save_feedback_state(&mut saved[index % states])?;
+            }
+            queue.push_back((ticket.id(), step, request, capture, submit));
             if opts.pipelined && queue.len() < 2 {
                 continue;
             }
@@ -211,6 +242,7 @@ pub fn run(
         let active = issued >= WARMUP;
         let index = issued.saturating_sub(WARMUP);
         let mut still = results.capture(index);
+        let collect = Instant::now();
         let mut done = renderer
             .runtime()
             .wait_for_frame(frame, TIMEOUT)?
@@ -225,23 +257,34 @@ pub fn run(
             if active {
                 stream.begin_requests();
                 stream.feedback(samples)?;
+                scene.predict(opts.prefetch, pass, stream)?;
                 stream.dispatch()?;
             }
         }
         let feedback_time = feedback_start.elapsed();
         drop(done);
+        let now = Instant::now();
         let times = Timings {
-            interval: start.elapsed(),
+            cadence: now.duration_since(previous),
+            interval: submit + collect.elapsed(),
             gpu,
             submit,
             feedback: feedback_time,
         };
-        if active {
-            #[cfg(feature = "memory-profiling")]
-            let delta = sashiko_renderer::core::measurement::Snapshot::now().since(memory);
-            let coverage = trace.measure(index, &maps, feedback.as_ref(), still)?;
-            results.record(&maps, times, coverage)?;
-            #[cfg(feature = "memory-profiling")]
+        previous = now;
+        // In pipelined mode the first measured submission collects the last
+        // warm-up view. Include that step, as well as the final drain.
+        #[cfg(feature = "memory-profiling")]
+        let delta = sashiko_renderer::core::measurement::Snapshot::now().since(memory);
+        if active && reference.is_some() {
+            deferred.push(times);
+        } else if active {
+            let saved = snapshots.as_ref().map(|v| &v[index % states]);
+            let coverage = trace.measure(index, &maps, feedback.as_ref(), saved, still)?;
+            results.record(&maps, times, coverage, saved)?;
+        }
+        #[cfg(feature = "memory-profiling")]
+        if step >= WARMUP {
             results.memory.accumulate(delta);
         }
         if let Some(c) = &collector {
@@ -252,6 +295,15 @@ pub fn run(
     maps.drain(renderer.runtime())?;
     if let Some(c) = &collector {
         drain_profiles(c, &mut graph_times)?;
+    }
+    if let Some(reference) = reference {
+        let stream = maps.stream.as_ref().ok_or("reference requires VT")?;
+        let saved = snapshots.as_ref().ok_or("reference requires snapshots")?;
+        for (index, times) in deferred.into_iter().enumerate() {
+            let state = Some(&saved[index]);
+            let coverage = stream.inspect_at(state, reference.view(index), None)?;
+            results.record(&maps, times, coverage, state)?;
+        }
     }
     results.set_profiles(&view_ids, &graph_times)?;
     let mut rt = renderer.into_runtime()?;

@@ -185,7 +185,8 @@ Lucy、Bistro、Sponza、Namaqualand は同じ自動配置を使う。既定の�
 [vt-inspect](../src/bin/vt-inspect/main.rs) は画面を開かず、
 3 方式で同じカメラを動かしてから、水平の向きを一度に 180 度変えます。
 `terrain` は 512 m 四方の固有画像、`shared` は同じ地形を 144 区画に分けて
-同じ画像を繰り返す例です。この 2 つは外部データ不要です。Windows での実行例です。
+同じ画像を繰り返す例です。`charts` は 16 枚の UV2 照度マップを同じ地形に割り当てます。
+この 3 つと後述の `wide` は外部データ不要です。Windows での実行例です。
 
 ```powershell
 $out = $taskRun
@@ -193,6 +194,8 @@ cargo build --locked --release -p renderer-scenes --features scene-stream-metric
 $vt = "target/release/vt-inspect.exe"
 & $vt --scene terrain --backend vulkan --frames 300 --repeats 3 --output "$out/terrain-vk"
 & $vt --scene shared --backend d3d12 --frames 300 --capture --output "$out/shared-dx"
+& $vt --scene charts --backend vulkan --repeats 3 --profile --output "$out/charts-pool"
+& $vt --scene charts --backend vulkan --repeats 3 --profile --separate-charts --output "$out/charts-each"
 ```
 
 Bistro の照度マップを調べる場合は、[標準シーンの手順](#standard-daylight)で
@@ -203,19 +206,76 @@ Vulkan だけの環境では上のビルドから `d3d12` を外します。Wind
 & $vt --scene bistro --package $package --backend vulkan --capture --output "$out/bistro-vk"
 ```
 
-- 出力には新しいディレクトリを指定します。各方式で使う原本からページを切り出し、
+- 出力には新しいディレクトリを指定します。`wide` 以外では各方式で使う原本からページを切り出し、
   画像ごとに `texture-N.vt` を作ります。Bistro は 1 回あたり約 2.5 GB の空きが必要です。
-- `--budget-mib` は比較するテクスチャの上限です。既定は地形 16、共有 10、Bistro 192 MiB。
+- `--budget-mib` は要求用の画像を含むテクスチャの上限です。既定は地形 16、共有 10、
+  照度 24、Bistro 192、広域 256 MiB。
   `--transfer-kib` は 1 更新の転送上限で、既定は 2,048 KiB です。
-  `--separate-charts` で Bistro の物理枠を各照度マップに固定配分できます。
+  `--separate-charts` で `charts` と Bistro の物理枠を各照度マップに固定配分できます。
 - `results.json` の `results` は試行と方式ごとに、フレーム別の要求と供給、占有枠、転送量、
   所要時間、集計値を記録します。`recovery_95` は 3 フレーム連続で要求の 95% 以上を満たした
-  最初のフレームまでの時間です。旋回直後から達成なら 0、未到達なら `null` です。
+  最初のフレームまでの枚数と処理時間の和です。旋回直後から達成なら 0、
+  未到達または経路に旋回もジャンプもない場合は `null` です。
 - `--capture` は最終試行の旋回直前・直後・最終フレームで描画結果と `*.coverage.png` を保存します。
   緑は要求を満たした場所、黄は粗い表示、赤は VT の最粗ページによる代替です。
   VT では `*.requested.png` と `*.supplied.png` で要求と表示の Mip を比較できます。
   `*.residency.png` は常駐が緑、処理中が青、更新待ちが紫、未常駐が赤です。
   速度比較用の実行では `--capture` を省き、追加の読み戻しを避けてください。
+
+### 広域の負荷と要求の遅れを測る
+
+`wide` は 1 m あたり 120 texel で 4、16、32 km 四方を扱う VT 専用の試験です。
+CPU の手続き生成器が必要なページだけを作ります。地形の幾何と材質は比較用に簡略化しています。
+次の例は両 API の測定後に [集計ツール](../vt_report.py) で予算と Mip 分布、充足率を検算し、
+新しいディレクトリに `index.html`、`summary.csv`、`summary.json` を作ります。
+Python 3.10 以降の標準ライブラリだけで実行できます。
+
+```powershell
+$runs = @()
+foreach ($api in 'vulkan','d3d12') {
+    foreach ($km in 4,16,32) {
+        $dir = "$out/wide-$km-$api"
+        & $vt --scene wide --km $km --backend $api --async --profile --width 1920 --budget-mib 128 --transfer-kib 2048 --frames 300 --repeats 3 --output $dir
+        if ($LASTEXITCODE) { throw $dir }
+        $runs += $dir
+    }
+}
+python -B verification/scenes/renderer/vt_report.py --output "$out/report" @runs
+```
+
+- `--route tour` が既定です。前進後に水平 180 度旋回します。`jump` は中央フレームで
+  一辺の 88% を移動します。`walk`、`dash`、`drive`、`flight` は 1.6、6.2、40、100 m/s です。
+  高度を変える飛行を含め、カメラの移動量は仮想の 60 fps で固定します。
+- `drive` と `flight` に `--prefetch-frames 3` を付けると、現在の要求を進行方向に
+  3 フレーム分移したページも候補にします。設定範囲は 0～12 で既定は 0 です。
+  要求点を 4 点ごとに取り、連続した重複を省き、各 Mip のページ単位に丸めます。
+  運動は等速と仮定し、未来の要求画像は使いません。図表の `+3f` はこの先読みを示します。
+- `--queue` は同時処理できるページ数です。1～128 で既定は 32 です。例えば RGBA8 の
+  128 角を一度に 8 MiB まで送る比較では `--transfer-kib 8192 --queue 128` とします。
+  表の更新や未完了の処理がある場合、上限まで転送できるとは限りません。
+- `--page-side 128` または `256` を選びます。ページの端の余白は各 4 texel です。
+  `--divisor 4`、`8`（既定）、`16` で要求画像の幅と高さをそれぞれ割ります。
+  `--width` は 1280（既定）または 1920。縦横比は 16 対 9 です。
+- 分母を変えると評価に使う点も変わります。同じ点で比べる場合は `--reference-grid` を加えます。
+  同じカメラの要求を縦横 1/4 で一度記録し、本測定では各描画の表を保存しておいて、
+  終了後に照合します。配信の決定には当該フレームで測った要求だけを使います。
+  集計ツールは同じ API・経路・寸法に対して保存済みの要求列の SHA-256 を照合します。
+  画面 1920×1080 で 300 枚の要求列だけで約 297 MiB、別に各時点の表が必要です。
+  対象は `wide --async`、300 枚以下、256 MiB 以下、撮影なしです。
+  さらに `--pace-60` を付けると、投入開始を毎秒 60 回に合わせてワーカーに時間を与えます。
+  画面は開かず、遅れたときは追いつくために連続投入しません。実際の間隔は `cadence_us` で確認します。
+- `--vt-only` で通常方式の再生を省きます。`--async` は VT だけを対象に次の描画を先に投入します。
+  描画時点の表を保存し、完了後の要求と照合します。`us` は投入とそのフレームの回収の和で待ちを含み、
+  `cadence_us` は診断集計も含めた完了間隔です。両方とも画面表示の速度ではありません。
+- `--profile` では各描画の `gpu_us` に要求と不透明パスを含め、転送は
+  `transfer_gpu_us` に Graph ごとに記録します。CPU の `worker_us` は別スレッドの累計です。
+  一覧では条件ごとに各試行の値の中央値を取り、個々の試行も選べます。
+  計測には開発検証を外し、検査には `development-validation` を加えてください。
+  別構成でテストした後は、計測直前に上の `cargo build` を再実行します。
+  同じ出力先の実行ファイルがテスト時の構成に替わることがあります。
+  起動時に開発検証・メモリ計数・GPU 時刻の有効状態を表示します。
+  時間とメモリの集計前に `results.json` の `validation` が `false` で、
+  各試行の `allocations` に計数値があることを確認します。
 
 [配信方式の選択と入力のクック](../../../../docs/design/asset-pipeline.md#virtual-textures)・[各方式の測定結果と適用範囲](../../../../docs/verification/assets.md#vt-evaluation)
 

@@ -20,7 +20,6 @@ use sashiko_renderer::{
 };
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
-const QUEUE: usize = 32;
 pub const FRAMES: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 enum Promotion {
@@ -124,7 +123,7 @@ impl Bindings {
                 transfer_bytes: opts.transfer,
                 ..Default::default()
             },
-            QUEUE,
+            opts.queue,
         );
         let mut choices = Vec::new();
         let mut images = Vec::new();

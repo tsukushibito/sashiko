@@ -1,9 +1,9 @@
-//! Diagnostics are written after the measured loop. Timings include the
-//! completion of one headless view and submitted feedback work. PNG output
-//! and coverage analysis never contribute to the reported frame times.
+//! The measured work sums submission and collection of the same view.
+//! Separate wall cadence includes inline diagnostics and any overlap. PNG
+//! encoding runs only after measurement.
 use super::{Args, residency::Bindings, workload::Workload};
 use sashiko_asset::vt::Residency;
-use sashiko_asset_renderer::vt::{Coverage, DebugView};
+use sashiko_asset_renderer::vt::{Coverage, DebugView, FeedbackState};
 use sashiko_renderer::{
     PipelineResult,
     passes::vt::{FeedbackRaster, FeedbackSample},
@@ -19,11 +19,11 @@ pub struct Trace {
     stride: usize,
 }
 impl Trace {
-    pub fn new(opts: &Args, charts: usize) -> Self {
+    pub fn new(opts: &Args, charts: usize, retain: bool) -> Self {
         Self {
             pixels: vec![
                 0;
-                if opts.vt_only {
+                if !retain {
                     opts.feedback_bytes()
                 } else {
                     opts.frames * opts.feedback_bytes()
@@ -34,6 +34,9 @@ impl Trace {
             charts,
         }
     }
+    pub fn view(&self, frame: usize) -> &[u8] {
+        &self.pixels[frame * self.stride..][..self.stride]
+    }
     pub fn previous(&self, frame: usize) -> &[u32] {
         &self.counts[frame * self.charts..][..self.charts]
     }
@@ -42,6 +45,7 @@ impl Trace {
         frame: usize,
         maps: &Bindings,
         feedback: Option<&FeedbackRaster>,
+        saved: Option<&FeedbackState>,
         mut capture: Option<&mut Capture>,
     ) -> PipelineResult<Coverage> {
         let start = if self.pixels.len() == self.stride {
@@ -55,10 +59,11 @@ impl Trace {
             pixels.copy_from_slice(feedback.pixels());
             if let Some(still) = &mut capture {
                 for ((view, _), image) in DIAGNOSTICS.into_iter().zip(&mut still.diagnostics) {
-                    stream.inspect(pixels, Some((view, image)))?;
+                    stream.inspect_at(saved, pixels, Some((view, image)))?;
                 }
             }
-            let result = stream.inspect(
+            let result = stream.inspect_at(
+                saved,
                 pixels,
                 capture.map(|c| (DebugView::Fallback, c.overlay.as_mut_slice())),
             )?;
@@ -110,6 +115,11 @@ struct Row {
     frame: usize,
     captured: bool,
     us: f64,
+    cadence_us: f64,
+    root_fallback: u64,
+    dropped_votes: u64,
+    directory_bytes: u64,
+    deferred: u64,
     gpu_us: Option<f64>,
     submit_us: f64,
     feedback_us: f64,
@@ -123,6 +133,7 @@ struct Row {
     waiting_for_copy: usize,
     published: u64,
     uploads: u64,
+    worker_us: f64,
     evictions: u64,
     demand: [u64; 32],
     supplied: [u64; 32],
@@ -143,6 +154,7 @@ pub struct Capture {
 #[derive(Default)]
 pub struct Timings {
     pub interval: Duration,
+    pub cadence: Duration,
     pub gpu: Option<Duration>,
     pub submit: Duration,
     pub feedback: Duration,
@@ -195,6 +207,7 @@ impl Results {
         maps: &Bindings,
         times: Timings,
         coverage: Coverage,
+        saved: Option<&FeedbackState>,
     ) -> PipelineResult<()> {
         if coverage.requested == 0 {
             return Err("empty feedback image".into());
@@ -207,6 +220,8 @@ impl Results {
             gpu_us: times.gpu.map(|v| v.as_secs_f64() * 1e6),
             submit_us: times.submit.as_secs_f64() * 1e6,
             feedback_us: times.feedback.as_secs_f64() * 1e6,
+            cadence_us: times.cadence.as_secs_f64() * 1e6,
+            root_fallback: coverage.root_fallback,
             samples: coverage.requested,
             exact: coverage.exact,
             bytes: maps.transferred,
@@ -215,17 +230,22 @@ impl Results {
             ..Default::default()
         };
         if let Some(stream) = &maps.stream {
-            let stats = stream.stats();
+            let stats = saved.map_or_else(|| stream.stats(), FeedbackState::stats);
+            row.bytes = stats.transfer_bytes;
             if stats.failed != 0 {
                 return Err("tile read failure".into());
             }
+            row.worker_us = stats.worker_time.as_secs_f64() * 1e6;
             row.uploads = stats.uploaded;
             row.evictions = stats.evicted;
-            let usage = stream.usage();
+            let usage = saved.map_or_else(|| stream.usage(), FeedbackState::usage);
             row.resident_slots = usage.resident;
             row.pending_reads = usage.pending_reads;
             row.waiting_for_copy = usage.waiting_for_copy;
             row.published = stats.published;
+            row.dropped_votes = usage.dropped_votes;
+            row.directory_bytes = stats.directory_bytes;
+            row.deferred = stats.deferred;
         }
         self.frames.push(row);
         Ok(())
@@ -257,7 +277,9 @@ impl Results {
     pub fn finish(self, opts: &Args, mode: Residency, bytes: u64) -> PipelineResult<Value> {
         let turn = opts.frames / 2;
         let frames = &self.frames;
-        let recovery = recover(&frames[turn..]);
+        let recovery = matches!(opts.route.as_str(), "tour" | "jump")
+            .then(|| recover(&frames[turn..]))
+            .flatten();
         let last = frames.last().unwrap();
         let mut times = frames
             .iter()
@@ -286,8 +308,8 @@ impl Results {
             "recovery_95":recovery,"median_ms":times[times.len()/2]/1000.,
             "p95_ms":times[(95*times.len()).div_ceil(100)-1]/1000., "max_ms":times.last().unwrap()/1000.,
             "p99_ms":times[(99*times.len()).div_ceil(100)-1]/1000.,
-            "image_bytes":bytes,"feedback_bytes":feedback,"transfer_bytes":last.bytes,
-            "uploads":last.uploads,"evictions":last.evictions,
+            "directory_bytes":last.directory_bytes,"dropped_votes":last.dropped_votes,"deferred":last.deferred,"image_bytes":bytes,"feedback_bytes":feedback,"transfer_bytes":last.bytes,
+            "worker_us":last.worker_us,"uploads":last.uploads,"evictions":last.evictions,
         });
         #[cfg(feature = "memory-profiling")]
         let allocations = json!({
@@ -361,12 +383,19 @@ fn write_png(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()>
     writer.finish()?;
     Ok(())
 }
-pub fn save(opts: &Args, scene: &Workload, results: Vec<Value>) -> PipelineResult<()> {
+pub fn save(
+    opts: &Args,
+    scene: &Workload,
+    results: Vec<Value>,
+    reference: Option<&Trace>,
+) -> PipelineResult<()> {
     let assets=scene.assets.iter().map(|a|json!({
-        "sha256":a.digest,"size":a.layout().pixels(),"slots":a.slots,"first_mip":a.first,"pinned_mip":a.layout().root().mip
+        "page_side":a.layout().side(),"planes":a.layout().plane_count(),"virtual_pages":a.layout().page_count(),"sha256":a.digest,"size":a.layout().pixels(),"slots":a.slots,"first_mip":a.first,"pinned_mip":a.layout().root().mip
     })).collect::<Vec<_>>();
     let data = json!({
-        "route":opts.route,"km":opts.km,"pipelined":opts.pipelined,"profile":opts.profile,"scene":opts.scene,"backend":opts.backend,"screen":opts.screen,"feedback":opts.feedback(),"turn":opts.frames/2,
+        "paced_60":opts.pace,
+        "reference_grid":reference.map(|t|sashiko_asset::Digest::of(&t.pixels)),
+        "queue":opts.queue,"prefetch_frames":opts.prefetch,"divisor":opts.divisor,"route":opts.route,"km":opts.km,"pipelined":opts.pipelined,"profile":opts.profile,"scene":opts.scene,"backend":opts.backend,"screen":opts.screen,"feedback":opts.feedback(),"turn":opts.frames/2,
         "separate_charts":opts.separate,"placements":scene.placements,"draws":scene.pieces.len(),"assets":assets,
         "budget":opts.budget,"transfer_limit":opts.transfer,"results":results,
         "repeats":opts.repeats,"capture":opts.capture,"validation":cfg!(feature="development-validation"),

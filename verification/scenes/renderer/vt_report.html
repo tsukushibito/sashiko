@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VT 配信と描画の実測</title>
+<style>
+:root{font:15px/1.55 system-ui,sans-serif;background:#f6f8f9;color:#182f42}
+body{margin:3vw auto;max-width:1460px;padding:0 3vw}
+header,nav{display:flex;align-items:center;flex-wrap:wrap;gap:1rem}
+header{justify-content:space-between;border-bottom:2px solid #204458}
+h1{font-size:1.65rem;margin:.2rem 0 .75rem}
+a{color:#03695e}p,details{max-width:90ch}nav{margin:1.5rem 0 1rem}
+label{display:grid;gap:.2rem;font-weight:600;font-size:.82rem;color:#426071}
+select{font:inherit;font-size:.95rem;color:#133140;border:1px solid #b1c6cf;padding:.48rem;border-radius:5px;background:white}
+section{overflow:auto;max-height:68vh;background:white;border:1px solid #cad8dd;border-radius:7px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;font-size:.9rem}
+td,th{text-align:right;white-space:nowrap;padding:.7rem;border-bottom:1px solid #dfebef}
+th{position:sticky;top:0;z-index:1;background:#23475b;color:white;font-weight:500}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0}
+th:first-child{z-index:2}td:first-child{background:white;font-weight:600}
+tr:hover td{background-color:#f0f7fa}
+.bar{background:linear-gradient(90deg,#c6eee1 var(--pct),transparent var(--pct)) no-repeat center/100% 55%}
+.warn{color:#973510;font-weight:600}
+summary{cursor:pointer;font-weight:600}small{color:#567}footer{margin-top:1.4rem}
+@media(max-width:680px){td:first-child,th:first-child{position:static}nav{gap:.45rem}h1{font-size:1.3rem}}
+</style>
+<header><h1>VT 配信と描画の実測</h1><div><a href="summary.csv">CSV</a>　<a href="summary.json">JSON</a></div></header>
+<p>色の帯は画面上の要求解像度を満たした割合です。条件ごとに各試行の中央値を表示します。経路を切り替えると、連続移動時の画質やジャンプ後の復帰を比較できます。</p>
+<nav id="filters" aria-label="表示条件"></nav>
+<section><table><thead id="head"></thead><tbody id="body"></tbody></table></section>
+<footer>
+<p id="count" aria-live="polite"></p>
+<details open><summary>読み方</summary>
+<ul>
+<li>全体と終盤は背景を除いたサンプルの充足率です。終盤は最後の 10% です。</li>
+<li>Q は同時に処理できるページ数、+3f は 3 フレーム分の先読みです。分母が 8 の場合、要求画像は縦横とも描画の 1/8 です。</li>
+<li>REF は同じ経路の縦横 1/4 の要求画像で計測後に採点した結果です。通常の行では各分母で得た要求点を採点します。GPU の表示がある行はパス別計測を有効にしています。</li>
+<li>REF 60 では描画投入の間隔を毎秒 60 回に合わせます。実際の完了間隔は CSV に記録しています。</li>
+<li>直後と復帰は旋回とジャンプに限ります。95% 以上が 3 枚続く先頭までの枚数で、0 は直後に達成、未達は一部または全部の試行が未到達です。</li>
+<li>GPU は描画 Graph の時間です。要求パスと不透明パスを含み、転送 Graph は別に集計します。各列の分位点は加算できません。</li>
+<li>処理は投入と同じフレームの回収に要した時間です。待ちを含みます。診断を含む完了間隔は CSV の cadence_us で確認できます。</li>
+<li>予算と使用量には要求用の画像を含みます。転送量は初期配置を除く累計です。記号「—」は対象外または未計測を表します。</li>
+</ul></details></footer>
+<script id="data" type="application/json">__VT_ROWS__</script>
+<script>
+"use strict";
+const rows = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const filters = {};
+function add(label, key, options) {
+  const element = document.createElement("label");
+  element.textContent = label;
+  const select = document.createElement("select");
+  for (const [value,text] of options) select.add(new Option(text,value));
+  filters[key] = select;
+  select.onchange = render;
+  element.append(select);
+  $("filters").append(element);
+}
+for (const [key,label] of Object.entries({scene:"シーン",backend:"API",route:"経路",mode:"配信",screen:"解像度"})) {
+  const choices = [...new Set(rows.map(r=>r[key]))];
+  add(label,key,[["","すべて"],...choices.map(c=>[c,c])]);
+}
+add("指標","view",[["main","画質とGPU"],["timing","処理時間（µs）"],["cache","配信とメモリ"]]);
+const grid = r => r.reference_grid ? (r.paced_60 ? "REF 60" : "REF") : "通常";
+const grids = new Set(rows.map(grid));
+if(grids.size > 1) add("採点","grid",[["","すべて"],...[...grids].map(v=>[v,v])]);
+add("集計","group",[["yes","試行の中央値"],["no","試行ごと"]]);
+function median(a) {
+  if (a.some(x=>x==null)) return null;
+  a.sort((x,y)=>x-y);
+  return (a[(a.length-1)>>1]+a[a.length>>1])/2;
+}
+const columns = {
+  main:[["全体 %","mean_target_pct",1,"bar"],["終盤 %","settled_pct",1,"bar"],
+    ["直後 %","at_turn_pct"],["復帰 枚","recovery_frames"],["GPU µs","gpu_us_p50"],
+    ["GPU p95","gpu_us_p95"],["要求 µs","feedback_gpu_us_p50"],["不透明 µs","opaque_gpu_us_p50"],
+    ["転送 MiB","transfer_bytes",2**20]],
+  timing:[["処理","us_p50"],["処理 p95","us_p95"],["処理 p99","us_p99"],["投入","submit_us_p50"],
+    ["要求回収","feedback_us_p50"],["完了間隔","cadence_us_p50"],["転送 GPU","transfer_gpu_us_p50"],
+    ["描画 GPU","gpu_us_p50"],["GPU p99","gpu_us_p99"]],
+  cache:[["使用 MiB","allocated_bytes",2**20],["表 MiB","directory_bytes",2**20],["枠","slots"],
+    ["最大常駐","peak_resident"],["転送 MiB","transfer_bytes",2**20],["最大転送 KiB","peak_bytes",1024],
+    ["追い出し","evictions"],["要求破棄","dropped_votes",1,"warn"],["最粗代替 %","root_pct"],
+    ["Rust 操作","rust_calls",1,"warn"],["VMA 操作","vma_host_calls",1,"warn"],["リソース操作","resource_events",1,"warn"]]
+};
+
+function render(){
+  const keys = ["scene","backend","route","mode","screen"];
+  const matching = rows.filter(r=>
+    (!filters.grid?.value || grid(r)===filters.grid.value) &&
+    keys.every(k=>!filters[k].value || filters[k].value===r[k]));
+  const groups = new Map();
+  for(const row of matching){
+    const key = [row.input,row.mode,filters.group.value==="yes"?"":row.repeat].join("/");
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  const cols = columns[filters.view.value];
+  $("head").replaceChildren();
+  $("body").replaceChildren();
+  const header = $("head").insertRow();
+  for (const name of ["条件","API","ページ","予算 MiB","KiB/回","分母",...cols.map(c=>c[0])]){
+    const th = document.createElement("th");
+    th.textContent = name;
+    header.append(th);
+  }
+  for(const runs of groups.values()){
+    const r = runs[0], tr = $("body").insertRow();
+    const label = [r.km?r.km+" km":r.scene,r.route,r.mode,r.reference_grid?grid(r):"",r.prefetch_frames?"+"+r.prefetch_frames+"f":"",r.separate?"個別":""].filter(Boolean);
+    const sub = ["#"+r.input,r.mode==="virtual"?"Q"+r.queue:"",r.screen,r.profile?"GPU":"",r.pipelined?"非同期":"同期",r.validation?"検証":"",r.capture?"撮影":"",
+      runs.length>1?"×"+runs.length:"試行 "+(r.repeat+1)];
+    const cell = tr.insertCell();
+    const note = document.createElement("small");
+    note.textContent = sub.filter(Boolean).join(" · ");
+    cell.append(label.join(" "),document.createElement("br"),note);
+    for(const v of [r.backend,r.page_side,r.budget/2**20,r.transfer_limit/1024,r.divisor]){
+      tr.insertCell().textContent = v??"—";
+    }
+    for(const [,key,scale=1,kind] of cols){
+      const td = tr.insertCell(), val = median(runs.map(a=>a[key]));
+      const turn = ["tour","jump"].includes(r.route);
+      if(!turn && ["at_turn_pct","recovery_frames"].includes(key)) td.textContent="—";
+      else if(val===null) td.textContent=key==="recovery_frames"?"未達":"—";
+      else {
+        td.textContent = (val/scale).toLocaleString("ja-JP",{maximumFractionDigits:2});
+        if(kind==="bar"){
+          td.className="bar";
+          td.style.setProperty("--pct",val+"%");
+        }else if(kind==="warn" && val>0) td.className="warn";
+      }
+    }
+  }
+  $("count").textContent = groups.size+" 行　"+matching.length+" 試行　"+matching.reduce((s,r)=>s+r.frames,0).toLocaleString()+" フレーム";
+}
+render();
+</script>
+</html>

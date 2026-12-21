@@ -46,7 +46,7 @@
 | [ゲームの統合・操作・音声](gameplay.md) | 制作 API、HUD、ライブインスペクタ、音声の合成 |
 | [アニメーション](animation.md) | 接地、動作検索、ポーズ評価、スキニング |
 | [物理](physics.md) | 剛体、並列処理、再生の一致、CPU と GPU の切り替え |
-| [アセット](assets.md) | 仮想テクスチャ、worktree 間の共有、変換・公開・配信 |
+| [アセット](assets.md) | [広域の仮想テクスチャと配信方式の比較](assets.md#vt-evaluation)、worktree 間の共有、変換・公開・配信 |
 | [加速構造と静的ライトマップ](lightmaps.md) | BLAS と TLAS、容量指定、UV とミップ、Cycles との比較 |
 | [光源・プローブと反射](lighting.md) | 配置と遮蔽、測光、間接影、反射モデル |
 | [動的 GI](ddgi.md) | バックエンド間の一致、距離場、追跡の負荷 |

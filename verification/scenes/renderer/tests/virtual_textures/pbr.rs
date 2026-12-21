@@ -287,7 +287,7 @@ fn compare(
     #[cfg(feature = "scene-stream-metrics")]
     {
         feedback.prepare(setup.preparation_mut())?;
-        setup.reserve_readback("feedback", ImageDesc::rgba8(30, 30))?;
+        setup.reserve_readback("feedback", feedback.readback_desc())?;
     }
     setup.prepare_runtime(&mut rt)?;
     let mut renderer = setup.begin_with_runtime(rt)?.wait()?;
@@ -302,7 +302,7 @@ fn compare(
             if stage <= 2 {
                 for id in [wall, baked] {
                     for x in 0..2 {
-                        stream.prefetch(id, PageKey::leaf([x, stage - 1]), 1)?;
+                        stream.prefetch(id, PageKey::leaf([x, u32::from(stage - 1)]), 1)?;
                     }
                 }
             } else {
@@ -346,7 +346,8 @@ fn compare(
         {
             use sashiko_asset_renderer::vt::DebugView::*;
             assert_eq!(feedback.read(&mut done, requests)?.count(), 900);
-            let mut rgba = vec![0; feedback.readback_bytes()];
+            assert_eq!(feedback.readback_bytes(), 900 * 8);
+            let mut rgba = vec![0; 900 * 4];
             for mode in [RequestedMip, SuppliedMip, Fallback, Residency] {
                 let result = stream.inspect(feedback.pixels(), Some((mode, &mut rgba)))?;
                 assert_eq!(result.requested, 900);
@@ -360,7 +361,7 @@ fn compare(
             assert!(usage.resident_bytes <= usage.resident_limit);
             assert_eq!(usage.transfer_limit, budget);
             assert!(stream.inspect(&[0; 3], None).is_err());
-            assert!(stream.inspect(&[255; 4], None).is_err());
+            assert!(stream.inspect(&[255; 8], None).is_err());
         }
         let mut peak = 0f32;
         for (i, pixel) in hdr.as_chunks::<8>().0.iter().enumerate() {

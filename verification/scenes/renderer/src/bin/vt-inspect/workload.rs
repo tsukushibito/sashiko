@@ -1,4 +1,5 @@
 //! Capture-independent source data, shared by the three GPU trials.
+mod charts;
 mod wide;
 use super::Args;
 use sashiko_asset::{
@@ -115,11 +116,50 @@ impl Workload {
             "terrain" => Self::ground(opts, false),
             "shared" => Self::ground(opts, true),
             "bistro" => Self::bistro(opts),
-            _ => Err("expected terrain, shared, or bistro".into()),
+            "charts" => charts::build(opts),
+            _ => Err("expected terrain, shared, wide, charts, or bistro".into()),
         }
     }
 
-    // Move, hold, turn around in one frame and hold again. No look-ahead.
+    /// Translate current screen requests by a constant velocity along +Z.
+    /// Sample every fourth hit for a lower weight than visible demand. No
+    /// future camera, geometry or second feedback raster is consulted.
+    pub fn predict(
+        &self,
+        frames: u8,
+        raster: &sashiko_renderer::passes::vt::FeedbackRaster,
+        stream: &mut sashiko_asset_renderer::vt::VirtualTextures,
+    ) -> PipelineResult<()> {
+        if frames == 0 {
+            return Ok(());
+        }
+        let route = self
+            .route
+            .as_ref()
+            .ok_or("prediction requires wide terrain")?;
+        let layout = self.assets[0].layout();
+        let advance = route.speed() * f32::from(frames) / 60. * 120. / f32::from(layout.inner());
+        let shifts: [u32; 17] =
+            std::array::from_fn(|m| (advance / (1u32 << m) as f32).round() as u32);
+        let mut prior = None;
+        for sample in raster.samples().step_by(4) {
+            if prior == Some(sample) {
+                continue;
+            }
+            prior = Some(sample);
+            let (id, mut key) = stream.address(sample).ok_or("invalid prediction input")?;
+            let shift = shifts[key.mip as usize];
+            if shift != 0 {
+                key.xy[1] += shift;
+                if key.xy[1] < layout.tiles()[1].div_ceil(1 << key.mip) {
+                    stream.prefetch(id, key, 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Move, hold, turn around in one frame and hold again.
     pub fn camera(&self, frame: usize, frames: usize) -> PipelineResult<CameraView> {
         if let Some(route) = &self.route {
             return route.camera(self, frame, frames);
@@ -161,7 +201,7 @@ impl Workload {
             },
             size,
         )?;
-        let pieces = ground_mesh(shared, 512.)?;
+        let pieces = ground_mesh(if shared { 12 } else { 1 }, 512., height, false)?;
         Ok(Self {
             screen: opts.screen,
             route: None,
@@ -290,16 +330,26 @@ fn height(x: f32, z: f32) -> f32 {
         + 1.5 * ((x + z) * 0.097).sin()
         + 0.24 * (x * 0.27 - z * 0.41).cos()
 }
-fn ground_mesh(shared: bool, width: f32) -> PipelineResult<Vec<Piece>> {
-    let pieces = if shared { 12 } else { 1 };
+fn ground_mesh(
+    pieces: u32,
+    width: f32,
+    height: fn(f32, f32) -> f32,
+    charts: bool,
+) -> PipelineResult<Vec<Piece>> {
     let n = 384 / pieces;
     let mut output = Vec::new();
     for pz in 0..pieces {
         for px in 0..pieces {
             let mut piece = Piece::default();
+            if charts {
+                piece.asset = output.len();
+            }
             for y in 0..=n {
                 for x in 0..=n {
                     let [u, v] = [x, y].map(|i| i as f32 / n as f32);
+                    if charts {
+                        piece.uv2.push([u, v]);
+                    }
                     let x = ((px as f32 + u) / pieces as f32 - 0.5) * width;
                     let z = ((pz as f32 + v) / pieces as f32 - 0.5) * width;
                     let h = height(x, z);

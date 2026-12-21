@@ -41,7 +41,7 @@ fn check(config: RuntimeConfig) -> PipelineResult<()> {
         [1., 2.],
         Projection::Orthographic,
     )?;
-    for odd in [false, true] {
+    for (odd, wide) in [(false, false), (true, false), (false, true)] {
         let mut reads = Vec::new();
         for secondary in [false, true] {
             let mut g = pool.begin()?;
@@ -85,6 +85,17 @@ fn check(config: RuntimeConfig) -> PipelineResult<()> {
                 draw.target = FeedbackTarget::new(2035, [481, 241], 120, [false; 2])?;
                 draw.uv_transform = [0., 3., 0.9999, 1.];
             }
+            if wide {
+                // Highest owner and XY fields at mip 0, and the root at
+                // mip 16. The two variants use the same unwrapped transform.
+                draw.target = FeedbackTarget::new(
+                    FeedbackTarget::MAX_OWNER,
+                    [65536 * 120; 2],
+                    120,
+                    [false; 2],
+                )?;
+                draw.uv_transform = [0., 4., 1., 1.];
+            }
             if secondary {
                 let uv = g.buffer("surface", BufferDesc { size: 32 })?;
                 g.upload_buffer(
@@ -103,11 +114,16 @@ fn check(config: RuntimeConfig) -> PipelineResult<()> {
             let mut complete = rt
                 .wait_for_frame(id, Duration::from_secs(15))?
                 .ok_or("feedback timeout")?;
-            if odd {
-                let (mip, expected) = if secondary { (0, [4, 2]) } else { (1, [2, 1]) };
+            if odd || wide {
+                let (owner, mip, expected) = match (wide, secondary) {
+                    (true, true) => (FeedbackTarget::MAX_OWNER, 0, [65535; 2]),
+                    (true, false) => (FeedbackTarget::MAX_OWNER, 16, [0; 2]),
+                    (false, true) => (2035, 0, [4, 2]),
+                    (false, false) => (2035, 1, [2, 1]),
+                };
                 let mut count = 0;
                 for s in raster.read(&mut complete, pass)? {
-                    assert_eq!((s.owner, s.mip, s.xy), (2035, mip, expected));
+                    assert_eq!((s.owner, s.mip, s.xy), (owner, mip, expected));
                     count += 1;
                 }
                 assert_eq!(count, 1024);

@@ -4,6 +4,10 @@ use super::*;
 use sashiko_asset::vt::{PageFormat, PageKey};
 use std::io;
 
+// Long wavelengths keep the slope field resolved even on the 32 km mesh.
+pub(super) fn ground(x: f32, z: f32) -> f32 {
+    32. * (x * 0.002).sin() * (z * 0.001).cos() + 8. * ((x + z) * 0.004).sin()
+}
 struct Field(PageLayout);
 impl PageProducer for Field {
     fn layout(&self) -> PageLayout {
@@ -25,16 +29,26 @@ impl PageProducer for Field {
                 + 0.5)
                 * ((1u32 << key.mip) as f32 / 120.)
         };
-        // Two frequencies of stripes and contour lines expose seams and UV drift.
+        // Evaluate the separable trigonometric terms once per row and
+        // column. The same global texel (including a gutter) has one color.
+        let mut columns = [[0f32; 5]; 256];
+        for (i, column) in columns[..edge].iter_mut().enumerate() {
+            let x = coord(0, i);
+            let h = (x * 0.21).sin() + (x * 0.032).sin();
+            let (s, c) = (h * 11.).sin_cos();
+            let (a, b) = (x * 3.1).sin_cos();
+            *column = [h, s, c, a, b];
+        }
+        let fade = (1. - key.mip as f32 * 0.125).max(0.);
         for (y, row) in out.chunks_exact_mut(edge * 4).enumerate() {
             let z = coord(1, y);
-            let a = (z * 0.19).sin();
-            let b = 0.45 * (z * 0.027).cos();
-            for (x, dst) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let x = coord(0, x);
-                let h = (x * 0.21).sin() + a + b + (x * 0.032).sin();
-                let grain = (x * 3.1 + z * 1.6).cos() * (1. - key.mip as f32 * 0.125).max(0.);
-                let stripe = (h * 11.).sin();
+            let hz = (z * 0.19).sin() + 0.45 * (z * 0.027).cos();
+            let (s, c) = (hz * 11.).sin_cos();
+            let (a, b) = (z * 1.6).sin_cos();
+            for (&[hx, sx, cx, ax, bx], dst) in columns.iter().zip(row.as_chunks_mut::<4>().0) {
+                let h = hx + hz;
+                let grain = (bx * b - ax * a) * fade;
+                let stripe = sx * c + cx * s;
                 *dst = [
                     (103. + 21. * h + 21. * grain) as u8,
                     (122. + 25. * stripe + 14. * grain) as u8,
@@ -51,6 +65,15 @@ pub(super) struct Route {
     kind: String,
 }
 impl Route {
+    pub(super) fn speed(&self) -> f32 {
+        match self.kind.as_str() {
+            "walk" => 1.6,
+            "dash" => 6.2,
+            "drive" => 40.,
+            "flight" => 100.,
+            _ => 0.,
+        }
+    }
     pub(super) fn camera(
         &self,
         scene: &Workload,
@@ -64,12 +87,11 @@ impl Route {
         let mut altitude = 5.;
         let mut direction = 1.;
         let z = match self.kind.as_str() {
-            "drive" => seconds * 40.,
-            "dash" => seconds * 6.2,
+            "drive" | "walk" | "dash" => seconds * self.speed(),
             "flight" => {
                 altitude = 20. + (t * std::f32::consts::PI).sin() * 400.;
                 dy = -0.84;
-                seconds * 100.
+                seconds * self.speed()
             }
             "jump" => {
                 if t < 0.5 {
@@ -90,18 +112,19 @@ impl Route {
         } else {
             z
         };
-        v.position = [-2., altitude + height(-2., z), z];
+        v.position = [-2., altitude + ground(-2., z), z];
         v.forward = [0.1 * direction, dy, direction];
         v.camera(scene.screen, [0.1, self.span * 1.5])
     }
 }
 
 pub(super) fn build(opts: &Args) -> PipelineResult<Workload> {
-    let span = opts.km * 1024;
-    let l = PageLayout::image(
+    let span = opts.km * 1000;
+    let l = PageLayout::image_with_side(
         [span * 120; 2],
         PageFormat::Image(ImageBlobFormat::Rgba8Srgb),
         [false; 2],
+        opts.page_side,
     )?;
     let bytes = opts.texture_budget()?;
     let slots = (1..=(bytes / l.bytes() as u64).min(u16::MAX as u64) as u16)
@@ -122,7 +145,7 @@ pub(super) fn build(opts: &Args) -> PipelineResult<Workload> {
             kind: opts.route.clone(),
         }),
         screen: opts.screen,
-        pieces: ground_mesh(false, span as f32)?,
+        pieces: ground_mesh(1, span as f32, ground, false)?,
         placements: 1,
         assets: vec![asset],
         view: PerspectiveView {
