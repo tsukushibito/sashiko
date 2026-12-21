@@ -383,6 +383,88 @@ VT 更新を含み、各分類の平均差を足した値が合計の平均差�
 停止試験は別の出力先に `--settle-at 210` を加える。`check_ground_pages.py` の 2 引数に変更前後の
 出力先を順に渡す。停止試験は比較時にも `--settle-at 210` を指定する。細部の比率の分母は変更前の全域 VT になる。
 
+[受光・影・画面空間の比較](../../../docs/verification/world.md#terrain-lighting)は
+`e3305fda` を一括比較の変更前とする。個別試験と負荷の切り分けには `76af2ac0` を使い、
+[材質診断](../../../docs/guides/profiling.md#material-diagnostics)の `no-ddgi`、
+`no-directional`、`no-shadow` を個別に適用し、全条件で `--ground-vt 960` を保つ。
+変更前後の本計測では `SASHIKO_MATERIAL_DIAGNOSTIC` を解除し、両方を
+`cargo build --release --locked -p terrain-lab --features native,memory-profiling` でビルドする。
+変更前→後→後→前の組と、順序を入れ替えた後→前→前→後の組を走らせ、各版の 4 走を集計する。
+前半は最初の 2 走で D3D12 → Vulkan、次の 2 走で Vulkan → D3D12 の順とし、後半は API の順も逆にする。
+Vulkan の垂直同期ありは別の比較として `--no-vsync` を外し、前→後→後→前の順に走らせる。
+`ground_pages.py` の `--against` で不透明描画 `scene_opaque` と画面空間の処理 `ao_ssr` を分けて確認する。
+通常集計の `ms.shadow_requests` は受光点から仮想シャドウの必要ページを登録するパスの時間。
+`ms.ao` と `ms.ssr` はそれぞれの処理時間、`ms.ao_ssr` はフレーム内で両方を足してから求めた分位点を示す。
+同じパス名が複数回現れる深度の縮約も合算に含む。
+
+初期化の切り分けでは、通常版の承認済み標準シェーダー一式と地形用の材質一式を別々に扱う。
+標準側は `standard-reviewed.json` と各 API の標準モジュール、
+地形側は本シーンと `crates/sashiko/src/landscape/render` の両方の `materials.sha256`、
+`materials-<api>.review` と一覧内のモジュールを同じ版で揃える。
+作業用の別チェックアウトで 4 通りの組み合わせの実行ファイルを作り、
+対応する資産で 841 枚ずつ計測する。初期化は標準出力の `terrain renderer open` を読む。
+
+実行履歴による変動は、各走に未使用のファイル名を割り当て、同じ 2,941 枚の同期なしの比較を繰り返して調べる。
+起動順の確認では、未使用の実行ファイル名二つで、片方は前→後→後→前、もう片方は後→前→前→後と
+各 91 枚ずつ走らせる。初期化の内訳は調査用ビルドだけで、Vulkan バックエンドの
+`program/creation.rs` の `create_graphics_pipelines` と `managed.rs` の `create_compute_pipelines`
+の直前と成功直後に `Instant` で経過時間を取り、起動時のログまでの回数と合計を集計する。
+表示用のパイプラインは集計外。実行ファイル名を `terrain-lab.exe` に戻し、
+前→後→後→前の順、各 91 枚の 2 走ずつの平均を取る。
+
+間接光の拡大による細部の変化を再現するには、同じ `@common` の `--width` を 1920、960 の順に設定し、
+各回で `--ground-vt 960 --indirect --shots <出力先>` を使う。代表 10 枚の 960×540 画像を
+OpenCV の `INTER_LINEAR` で 1920×1080 に拡大し、元の 1920×1080 画像と
+[`check_ground_pages.py`](check_ground_pages.py) の `measure` で輝度の SSIM を比べる。
+210 枚目の細部は停止試験と同じく左下 960×432 の輝度から `blur` を引いた標準偏差の比で確認する。
+表示画像の縮小・拡大だけの影響は、元の 1920×1080 画像を `INTER_AREA` で縦横半分にしてから同様に測る。
+この試験は材質と合成した後の画像を使う。照度だけを半解像度で計算し、材質を原寸で適用する場合の負荷や誤差は測れない。
+
+Vulkan の長時間試験では両版を順番に同じパスの `terrain-lab.exe` にコピーし、
+それぞれ対応する `--assets` を用い、`--frames 2941` で前→後→後→前と走らせる。
+垂直同期ありでは同じ順で `--no-vsync` を外し、提示間隔でのフィルターも使わない。
+`ground_pages.py` には同じ版の 2 走を渡す。`ms.combined_gpu` の `p95` と `p99` は
+それぞれ昇順で枚数の 95%、99% を切り上げた順位、`max` は最大値。
+上記の `$left` に同じ版の 2 走のパスを設定して、遅延の枚数と最長のパスを確認する。しきい値は GPU 合計に適用する。
+
+```powershell
+@'
+from collections import Counter
+from pathlib import Path
+import sys
+sys.path.insert(0, "verification/scenes/terrain")
+from ground_pages import samples
+
+slow = Counter()
+missed = 0
+for path in sys.argv[1:]:
+    for times, _, draw in samples(Path(path), 60):
+        ns = times["combined_gpu"]
+        if ns >= 10_000_000:
+            label, _ = max(draw["passes"], key=lambda p: p[1]["ns"])
+            slow[label] += 1
+        missed += ns * 60 > 1_000_000_000
+print(sum(slow.values()), slow, missed)
+'@ | python -B - @left
+```
+
+実機検査では、[試験用材質](../../../docs/development/shaders.md#合成材質をコンパイルする)の出力に
+`SASHIKO_MATERIAL_FIXTURE` を設定し、次のコマンドを共有 GPU の排他内で実行する。
+
+```powershell
+cargo xtask test --release -p sashiko-renderer --features vulkan,d3d12,development-validation --test virtual_shadow --test camera_exposure --test material_graph -- --ignored --test-threads=1
+cargo xtask test --release -p sashiko-lighting --features vulkan,d3d12,development-validation --test ddgi_camera --test ddgi_portable -- --ignored --test-threads=1
+cargo xtask verify webgpu --channel chrome --development-validation --material-fixture $env:SASHIKO_MATERIAL_FIXTURE
+cargo xtask verify webgpu --channel chrome --development-validation --ddgi
+```
+
+Terrain Lab の開発検証には `cargo build --release --locked -p terrain-lab --features native,development-validation`
+を使う。通常の `@common` に `--frames 72 --profile-warmup 8`、`--frame-profile` と `--cpu-times` の
+出力先を指定する。`--terrain-only` で `--ground-vt 960`、`--ground-vt 30001`（80 枚）、
+`--ground-vt 480 --ground-hybrid`、`--ground-vt 960` で幅 1904 の 4 条件を実行する。
+5 条件目は幅 1920、全域 960 に戻して `--terrain-only` と `--without-grass` を外す。
+`ground_pages.py --warmup 0` で開始時から全投入の GPU 時間を確認する。
+
 #### 最近景の画質と負荷を比較する
 
 上記の `$api`、`$lab`、`$common`、`$profile` を使う。通常版だけで比較できる。

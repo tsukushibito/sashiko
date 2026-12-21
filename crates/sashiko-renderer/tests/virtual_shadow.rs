@@ -351,7 +351,18 @@ fn check_requests(mut config: RuntimeConfig) {
     drop(plan);
     // Slot zero already owns the coarse page (-1,-1). Other requested
     // pages must be cleared, adjacent unallocated and matching slots retained.
-    for mode in 0..4 {
+    // Exercise the receiver's level selection independently of the page requests.
+    // At each transition keep a lit fine page and a shadowed coarse ancestor.
+    // With the eye at -0.01, depth 0.63 reaches the threshold exactly.
+    let transition = 0.63_f32;
+    let boundaries = (1..=7).flat_map(|bias| {
+        [
+            (1, bias, transition.next_down(), false),
+            (1, bias, transition, true),
+        ]
+    });
+    let cases = (0..4).map(|mode| (mode, 0, 0.5, mode == 2));
+    for (mode, bias, z, shadowed) in cases.chain(boundaries) {
         let mut graph = pool.begin().unwrap();
         let depth = graph.image("depth", depth).unwrap();
         let view = graph.image_view(depth, 0, 0).unwrap();
@@ -363,7 +374,7 @@ fn check_requests(mut config: RuntimeConfig) {
                     color_resolves: &[],
                     depth: Some(Attachment {
                         view,
-                        load: LoadOp::Clear(0.5),
+                        load: LoadOp::Clear(z),
                         store: StoreOp::Store,
                     }),
                 },
@@ -371,20 +382,31 @@ fn check_requests(mut config: RuntimeConfig) {
             )
             .unwrap();
         let requests = programs
-            .request_pages(&mut graph, view, camera, sun, bounds, settings(60.))
+            .request_pages(
+                &mut graph,
+                view,
+                camera,
+                sun,
+                bounds,
+                ShadowSettings {
+                    virtual_lod_bias: bias,
+                    ..settings(60.)
+                },
+            )
             .unwrap();
         if mode != 0 {
             // Keep four coarse tiles; optionally keep only the centre fine tile.
             // An absent fine centre must resolve its whole footprint in the coarse tile.
+            let fine = (bias - 1).max(0) as usize;
             let mut sparse = vec![0u8; REQUEST_BYTES];
             for (level, x, y) in [
                 (7, 63, 63),
                 (7, 63, 64),
                 (7, 64, 63),
                 (7, 64, 64),
-                (0, 64, 64),
+                (fine, 64, 64),
             ] {
-                if level == 0 && mode == 2 {
+                if level == fine && mode == 2 {
                     continue;
                 }
                 let index = (level * 128 + y) * 128 + x;
@@ -414,7 +436,7 @@ fn check_requests(mut config: RuntimeConfig) {
                 .map(u32::to_le_bytes)
                 .as_flattened(),
         );
-        if mode == 2 {
+        if mode == 2 || bias > 0 {
             prior_bytes[3 * 16..4 * 16]
                 .copy_from_slice([8u32, 0, 0, 1].map(u32::to_le_bytes).as_flattened());
         }
@@ -500,7 +522,11 @@ fn check_requests(mut config: RuntimeConfig) {
             assert_eq!(flags, [1, 1, 0]);
         }
         let red = u16::from_le_bytes([result[0], result[1]]);
-        assert_eq!(red, if mode == 2 { 0 } else { 0x3c00 }, "mode {mode}");
+        assert_eq!(
+            red,
+            if shadowed { 0 } else { 0x3c00 },
+            "mode {mode}, bias {bias}, depth {z}"
+        );
         let Some(capture) = capture else {
             continue;
         };

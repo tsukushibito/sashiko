@@ -27,6 +27,9 @@ cargo xtask shaders materials
   `--project renderer`（描画試験・デモ）、`--project valley`（残響の谷）、
   `--project vegetation`（植生ツール）で対象を絞れます。
   `--verify` はコンパイラーを起動せず、現在の計画、アプリの承認値とローカルの全ファイルを照合します。
+  共有 HLSL を変更してもモジュール名が同じなら、変更前の承認値と生成物の組でもこの照合を通ります。
+  共通の照明や頂点処理を変更したときは、影響するプロファイルと[試験用の合成材質](#合成材質をコンパイルする)を
+  改めてクックし、変更した段と ABI を確認してから各承認値を更新します。
   実行時ディレクトリを入れ替える場合、API ごとの `materials/` と
   ルートの `materials-<api>.review` も一緒に配置します。
 - 材質用の VSM 頂点シェーダーもタイル境界でクリップする場合、[Terrain Lab の例](../../verification/scenes/terrain/materials.json)

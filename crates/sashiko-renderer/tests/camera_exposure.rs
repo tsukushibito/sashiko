@@ -243,7 +243,13 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
         pbr::Transform,
         techniques::Technique,
     };
-    for technique in [Technique::ForwardPlus, Technique::VisibilityBuffer] {
+    // Both GTAO tap counts and SSR step budgets must also handle the
+    // partial 8x8 groups produced by dynamic resolution.
+    for (technique, post_quality) in [
+        (Technique::ForwardPlus, PostProcessQuality::Balanced),
+        (Technique::VisibilityBuffer, PostProcessQuality::Balanced),
+        (Technique::ForwardPlus, PostProcessQuality::High),
+    ] {
         let extent = [64, 64];
         let camera = CameraView {
             id: ViewId(0),
@@ -359,6 +365,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
                 auto_exposure: false,
                 object_blur: 1.,
                 shutter_degrees: 360.,
+                quality: post_quality,
                 ssr: 0.5,
                 gtao: 0.5,
                 vignette: 0.3,

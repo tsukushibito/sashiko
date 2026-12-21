@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from ground_pages import compare
+from ground_pages import compare, summarize
 
 
 def frame(index, opaque=4, vfx=(), interval=6):
@@ -39,6 +39,37 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(groups["combined_gpu"]["mean_delta"], .001)
         self.assertAlmostEqual(sum(v["mean_delta"] for k, v in groups.items() if k != "combined_gpu"),
                                groups["combined_gpu"]["mean_delta"])
+
+    def test_shadow_requests_and_post_effects_sum_within_each_frame(self):
+        rows = [frame(i) for i in range(1, 4)]
+        for row, passes in zip(rows, [
+            [("post_horizon.comp", 9), ("post_occlude.comp", 1), ("mark virtual shadow receivers", 7)],
+            [("post_zpair.comp", 1), ("post_zreduce.comp", 3), ("post_zreduce.comp", 2),
+             ("post_trace.comp", 1), ("post_reflect.comp", 1)],
+            [("post_horizon.comp", 1), ("post_trace.comp", 2)],
+        ], strict=True):
+            draw = row["submissions"][0]
+            for name, us in passes:
+                draw["passes"].append((name, {"ns": us * 1000}))
+                draw["gpu"]["ns"] += us * 1000
+        self.run_pair(rows, rows)
+        timing = summarize([self.a], 0)["ms"]
+        self.assertEqual(timing["shadow_requests"]["median"], 0)
+        self.assertEqual(timing["shadow_requests"]["p95"], .007)
+        self.assertEqual(timing["ao"]["median"], .001)
+        self.assertEqual(timing["ssr"]["median"], .002)
+        self.assertEqual(timing["ao_ssr"]["median"], .008)
+        self.assertEqual(timing["ao_ssr"]["p95"], .010)
+
+    def test_tail_includes_stalls_and_excludes_warmup(self):
+        rows = [frame(1, opaque=40000)] + [frame(i) for i in range(2, 102)]
+        rows[2] = frame(3, opaque=11000)
+        rows[17] = frame(18, opaque=20000)
+        self.run_pair(rows, rows)
+        timing = summarize([self.a], 1)["ms"]["combined_gpu"]
+        self.assertEqual(timing["p95"], .010)
+        self.assertEqual(timing["p99"], 11.006)
+        self.assertEqual(timing["max"], 20.006)
 
     def test_mismatched_work_is_rejected_even_on_slow_frames(self):
         for key in ("draws", "passes", "vt"):

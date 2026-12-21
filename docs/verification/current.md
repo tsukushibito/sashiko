@@ -2,6 +2,7 @@
 
 ## 確認済みの範囲と制限
 
+- **[DDGI 受光・太陽の影・AO と SSR](world.md#terrain-lighting)**　Terrain Lab の雨天・草なし、全域 VT 960、RTX 3060、1080p で、GPU 合計の中央値は D3D12 で 0.264 ms、Vulkan で 0.165 ms 短縮しました。両 API とも差が最も大きい処理は AO と SSR です。Vulkan では垂直同期を切ったときに不透明描画が連続して遅くなる場合があり、原因は未特定です。
 - **[草の遠景](vegetation.md#grass-tufts)**　LOD 3・4 の十字板を立体の草束に変更しました。RTX 3060、1080p の雨天 Terrain Lab で簡易 GPU 復元とインスタンシングの GPU 中央値の差は 0.03 ms 未満。標準のインスタンシングでは旧版から D3D12 で 0.223 ms、Vulkan で 0.267 ms 増えました。試験草原では両方式とも 60 fps です。
 
 - **[土・砂利の法線補間](world.md#ground-bed)**　全域 VT 960 の下地法線をまとめて補間し、GPU 合計の中央値が D3D12 で 0.059 ms、Vulkan で 0.070 ms 短縮しました。Terrain Lab の雨天・草なし、RTX 3060、1080p で測定しました。D3D12 の不透明描画の p95 は 0.012 ms 増えています。

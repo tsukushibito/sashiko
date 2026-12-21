@@ -8,7 +8,7 @@ RWStructuredBuffer<uint> requested : register(u2);
 // before contending with other tiles for those same device words.
 groupshared uint tile_mask[4096];
 
-void mark_receiver(float3 position) {
+void mark_receiver(float3 position, inout uint4 previous) {
     float distance = length(position - eye_distance.xyz);
     if (!(distance <= eye_distance.w)) return;
     float2 light_uv = float2(dot(light_x.xyz, position), dot(light_y.xyz, position));
@@ -26,6 +26,16 @@ void mark_receiver(float3 position) {
         uint2 hi = min(uint2(min(texel + radius, 16384.0)) >> 7, 127u);
         // Most footprints fit inside one page.
         if (all(lo == hi)) {
+#ifndef __spirv__
+            // Adjacent pixels often repeat the same coarse page. The tile
+            // mask is only ORed until the next barrier. A lane can skip its
+            // own repeated writes without reading the shared word.
+            if (level >= 4u) {
+                uint page = lo.y * 128u + lo.x;
+                if (previous[level - 4u] == page) continue;
+                previous[level - 4u] = page;
+            }
+#endif
             uint word = level * 512u + lo.y * 4u + (lo.x >> 5);
             InterlockedOr(tile_mask[word], 1u << (lo.x & 31u));
             continue;
@@ -61,12 +71,15 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint index : 
     uint2 blocks = (extent + size - 1) / size;
     uint2 start = (blocks * group.xy / 32) * size + lane.xy;
     uint2 end = min((blocks * (group.xy + 1) / 32) * size, extent);
+    // One lane-local entry per level 4..7. The sentinel cannot name
+    // any of the 128x128 pages. SPIR-V eliminates the unused state.
+    uint4 previous = 0xffffffffu;
     for (uint y = start.y; y < end.y; y += size.y) {
         for (uint x = start.x; x < end.x; x += size.x) {
             float depth = depth_image.Load(int3(x, y, 0));
             if (!(depth >= 0.0 && depth < 1.0)) continue;
             float4 world = receiver_world(uint2(x, y), uint2(w, h), depth);
-            if (abs(world.w) > 1e-20) mark_receiver(world.xyz / world.w);
+            if (abs(world.w) > 1e-20) mark_receiver(world.xyz / world.w, previous);
         }
     }
     GroupMemoryBarrierWithGroupSync();

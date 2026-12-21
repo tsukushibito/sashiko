@@ -5,6 +5,9 @@ from collections import Counter
 from pathlib import Path
 from statistics import mean, median
 
+AO_PASSES = ("post_horizon.comp", "post_occlude.comp")
+SSR_PASSES = ("post_zpair.comp", "post_zreduce.comp", "post_trace.comp", "post_reflect.comp")
+
 
 def samples(path, warmup):
     with path.open(encoding="utf-8") as stream:
@@ -52,8 +55,7 @@ def pass_group(name):
         return "fog"
     if "motion" in name.lower() or "temporal" in name.lower():
         return "temporal"
-    if name in ("post_horizon.comp", "post_occlude.comp", "post_zpair.comp",
-                "post_zreduce.comp", "post_trace.comp", "post_reflect.comp"):
+    if name in AO_PASSES or name in SSR_PASSES:
         return "ao_ssr"
     if "particle" in name or "vfx" in name.lower():
         return "vfx"
@@ -118,7 +120,14 @@ def summarize(paths, warmup):
     count = None
     for path in paths:
         n = 0
-        for times, counters, _ in samples(path, warmup):
+        for times, counters, draw in samples(path, warmup):
+            # Sum repeated reductions before taking percentiles. A disabled
+            # effect contributes zero to that frame, including in the total.
+            _, passes = breakdown(times, draw)
+            times["shadow_requests"] = passes["mark virtual shadow receivers"]
+            times["ao"] = sum(passes[name] for name in AO_PASSES)
+            times["ssr"] = sum(passes[name] for name in SSR_PASSES)
+            times["ao_ssr"] = times["ao"] + times["ssr"]
             n += 1
             totals.update(counters)
             for name, ns in times.items():
@@ -128,9 +137,12 @@ def summarize(paths, warmup):
         count = n
 
     def report(values):
-        p95 = sorted(values)[(95 * len(values) - 1) // 100]
+        values.sort()
+        p95 = values[(95 * len(values) - 1) // 100]
+        p99 = values[(99 * len(values) - 1) // 100]
         # Keep the half-nanosecond in even-sized samples until the final comparison.
-        return dict(median=round(median(values), 7), p95=round(p95, 6), mean=round(mean(values), 7))
+        return dict(median=round(median(values), 7), p95=round(p95, 6), p99=round(p99, 6),
+                    max=round(values[-1], 6), mean=round(mean(values), 7))
 
     return dict(frames=count * len(paths), counters=dict(totals),
                 ms={key: report(values) for key, values in intervals.items()})

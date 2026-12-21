@@ -14,7 +14,8 @@ float2 virtual_page_texel(float2 light_uv, uint level, int2 origin) {
 // The receiver advances to the next coarser level at equality.
 #define VSM_LEVEL_END(level) (1.28 * float(1u << (level)))
 uint virtual_receiver_level(float distance) {
-    uint level = 0;
-    while (level < 7 && distance >= VSM_LEVEL_END(level)) ++level;
-    return level;
+    // Each positive f32 threshold doubles, advancing the exponent by one
+    // with the same mantissa. The unsigned difference also handles equality.
+    if (!(distance >= VSM_LEVEL_END(0))) return 0u;
+    return min(7u, 1u + ((asuint(distance) - asuint(VSM_LEVEL_END(0))) >> 23u));
 }

@@ -89,6 +89,9 @@ impl Pass {
         let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
         // SAFETY: the digest selects the fixed ABI above. The 8x8 kernel bounds
         // every read by the selected input and writes only its own output pixel.
+        // Occlude initializes its 6x6 tile once per cell. All 64 lanes reach
+        // the barrier before bounds checks. The 4x4 cells and halo cover
+        // every 3x3 neighborhood, including at partial group edges.
         unsafe {
             ManagedProgram::from_trusted_owned_descriptor(ComputeProgramDescriptor {
                 entry: "main",

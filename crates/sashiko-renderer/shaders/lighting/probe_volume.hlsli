@@ -14,12 +14,13 @@ float4 probe_load(uint index, uint2 dims) {
 // The DDGI publication image stores bordered octahedral irradiance and distance tiles.
 // Header float components are four exact bytes each so translation and small
 // spacing do not lose precision at large world coordinates.
-float ddgi_header(uint i, uint2 dims) {
-    uint4 b = (uint4)clamp(probe_load(i, dims),0,255);
+// Both 16-texel headers fit in the first row after the DDGI width check.
+float ddgi_header(uint i) {
+    uint4 b = (uint4)clamp(irradiance_image.Load(int3(i,0,0)),0,255);
     return asfloat(b.x | b.y << 8 | b.z << 16 | b.w << 24);
 }
-float2 ddgi_uv(float3 n) {
-    n /= max(dot(abs(n),float3(1,1,1)),1e-10);
+float2 ddgi_uv(float3 n, float floorLength = 1e-10) {
+    n /= max(dot(abs(n),float3(1,1,1)),floorLength);
     float2 uv = n.z < 0 ? (1-abs(n.yx))*float2(n.x<0 ? -1:1,n.y<0 ? -1:1) : n.xy;
     return uv*0.5+0.5;
 }
@@ -52,9 +53,9 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
                   out float edge, out float4 radiance) {
     edge=0;
     radiance=0;
-    float3 origin = float3(ddgi_header(header+1u,dims),ddgi_header(header+2u,dims),ddgi_header(header+3u,dims));
-    float3 step_m = float3(ddgi_header(header+4u,dims),ddgi_header(header+5u,dims),ddgi_header(header+6u,dims));
-    float bias = ddgi_header(header+7u,dims), limit = ddgi_header(header+8u,dims);
+    float3 origin = float3(ddgi_header(header+1u),ddgi_header(header+2u),ddgi_header(header+3u));
+    float3 step_m = float3(ddgi_header(header+4u),ddgi_header(header+5u),ddgi_header(header+6u));
+    float bias = ddgi_header(header+7u), limit = ddgi_header(header+8u);
     float3 local = p - origin;
     float3 tolerance = max(step_m*1e-5,abs(origin)*2.4e-7);
     if (any(local < -bias-tolerance) || any(local > step_m*(counts-1u)+bias+tolerance))
@@ -84,10 +85,11 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         float3 probeLocal = (float3(ijk)+data.xyz)*step_m;
         float3 delta = biased-probeLocal;
         float dist=length(delta);
-        float3 dir=delta/max(dist,1e-7);
         uint2 lightTile = uint2(id%256u,id/256u)*8u + uint2(0u,rows.x);
         uint2 depthTile = uint2(id%128u,id/128u)*16u + uint2(0u,rows.y);
-        float2 depthUV = 1.0 + 14.0*ddgi_uv(dir);
+        // The L2 normalization cancels in the octahedral projection.
+        // Since L1 >= L2, only the product of the two floors is needed.
+        float2 depthUV = 1.0 + 14.0*ddgi_uv(delta,1e-17);
         float2 m = irradiance_image.SampleLevel(linearSampler,(depthTile+depthUV)*invDims,0).xy;
 #ifndef FROXEL_INDIRECT
         float3 light = irradiance_image.SampleLevel(linearSampler,(lightTile+lightUV)*invDims,0).rgb;
@@ -98,9 +100,10 @@ float4 ddgi_level(float3 p, float3 n, float3 geometric, uint2 dims,uint header,u
         float visibility=ratio*ratio*ratio;
         float3 trilinear=max(0.001,lerp(1-f,f,float3(offset)));
         float3 toProbe=probeLocal-local;
-        float wrap=0.5+0.5*dot(toProbe/max(length(toProbe),1e-8),n);
+        float wrap=0.5+0.5*dot(toProbe,n)*rsqrt(max(dot(toProbe,toProbe),1e-16));
         float w=max(1e-6,(wrap*wrap+0.2)*max(0.05,visibility));
-        if(w<0.2) w*=w*w*25;
+        // Suppress small weights cubically below 0.2.
+        w *= min(1.0, w*w*25.0);
         w*=trilinear.x*trilinear.y*trilinear.z;
 #ifdef FROXEL_INDIRECT
         sum+=w*ddgi_air(lightTile,invDims,linearSampler);
@@ -130,7 +133,7 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
         return 0;
     }
     dims.x = width;
-    float4 desc=probe_load(0,dims);
+    float4 desc=irradiance_image.Load(int3(0,0,0));
     uint3 counts=(uint3)clamp(desc.xyz,2,256);
     bool hemisphere = desc.w > 8;
     float tag = hemisphere ? desc.w - 8 : desc.w;
@@ -174,7 +177,7 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
         sceneReflection*=coverage;
         sceneReflection.a=coverage*saturate(diffuseWeight+radiance.a*directionalWeight);
         if (coverage < 1.0) {
-            float3 sky=probe_load(9u,dims).rgb;
+            float3 sky=irradiance_image.Load(int3(9,0,0)).rgb;
             light.rgb=lerp(sky*saturate(0.5+0.5*n.y),light.rgb,coverage);
         }
     }

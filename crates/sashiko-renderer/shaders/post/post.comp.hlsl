@@ -92,17 +92,11 @@ float4 world_at(int2 pixel,int2 size){
 float integrate_arc(float a,float n){
     return (cos(n)+2.*a*sin(n)-cos(2.*a-n))*0.25;
 }
-float4 horizon(int2 pixel){
-    int2 size=depth_size();
-    int2 q=min(pixel*2+1,size-1);
-    float4 center=world_at(q,size);
-    float3 N=tap(source,q,extent_of(source)-1).xyz;
-    if(center.w>=65504.||dot(N,N)<0.1)return float4(1.,center.w,0.,0.);
-    float3 V=normalize(effect[9].xyz-center.xyz);
-    float radius=clamp(effect[0].y*size.y*effect[9].w/center.w,2.,48.);
+// Specialize the tap count once per quality setting. The rays in a
+// slice are independent and can issue their depth loads together.
+float4 integrate_horizon(int2 pixel, int2 size, int2 q, float4 center, float3 N,
+                         float3 V, float radius, int slices, int steps){
     float visibility=0.;
-    int slices=effect[0].w>0.?4:2;
-    int steps=effect[0].w>0.?5:3;
     float phase=frac(52.982*frac(dot(float2(pixel),float2(0.06711,0.00584))));
     for(int i=0;i<slices;i++){
         float r=(i+phase)*3.14159265/slices;
@@ -113,7 +107,7 @@ float4 horizon(int2 pixel){
         float2 slice=float2(dot(N,V),dot(N,tangent));
         float n=atan2(slice.y,max(slice.x,1.e-5));
         float2 best=-1.;
-        for(int j=1;j<=steps;j++){
+        [unroll] for(int j=1;j<=steps;j++){
             int2 offset=int2(round(D*max(1.,radius*float(j*j)/(steps*steps))));
             [unroll]for(int side=0;side<2;side++){
                 float3 delta=world_at(q+(side==0?-offset:offset),size).xyz-center.xyz;
@@ -127,6 +121,17 @@ float4 horizon(int2 pixel){
         visibility+=length(slice)*(integrate_arc(max(-angle.x,n-1.570796),n)+integrate_arc(min(angle.y,n+1.570796),n));
     }
     return float4(saturate(visibility/slices),center.w,0.,0.);
+}
+float4 horizon(int2 pixel){
+    int2 size=depth_size();
+    int2 q=min(pixel*2+1,size-1);
+    float4 center=world_at(q,size);
+    float3 N=tap(source,q,extent_of(source)-1).xyz;
+    if(center.w>=65504.||dot(N,N)<0.1)return float4(1.,center.w,0.,0.);
+    float3 V=normalize(effect[9].xyz-center.xyz);
+    float radius=clamp(effect[0].y*size.y*effect[9].w/center.w,2.,48.);
+    [branch] if(effect[0].w>0.)return integrate_horizon(pixel,size,q,center,N,V,radius,4,5);
+    return integrate_horizon(pixel,size,q,center,N,V,radius,2,3);
 }
 #endif
 #if defined(POST_DEFOCUS) || defined(POST_FOCUS)
@@ -178,32 +183,38 @@ float4 trace_reflection(int2 pixel){
     float slope=length(dp);
     if(slope<1.e-4)return 0.;
     float2 axis=dp/slope;
-    float t=2.5, front=0.;
+    float t=2.5;
     int level=0;
     int budget=effect[0].w>0.?36:18;
+    int2 fine_end=extent_of(fine_z)-1;
+    int2 mid_end=extent_of(mid_z)-1;
+    int2 coarse_end=extent_of(coarse_z)-1;
     // Traverse successively larger min/max cells. Convert projected
     // distance to ray length before comparing linear camera depths.
     for(int i=0;i<budget;i++){
         float2 at=screen+axis*t;
         float k=slope-dir.w*t;
-        if(any(at<0.)||any(at>=size)||k<=1.e-4)break;
+        if(!all(at>=0.)||!all(at<size)||!(k>1.e-4))break;
         float travel=pos.w*t/k;
         float z=pos.w+travel*dir.w;
         if(travel>90.||z<=0.05)break;
         int2 xy=int2(at);
-        float2 bounds;
-        if(level==2)bounds=tap(coarse_z,xy/8,extent_of(coarse_z)-1).xy;
-        else if(level==1)bounds=tap(mid_z,xy/4,extent_of(mid_z)-1).xy;
-        else bounds=tap(fine_z,xy/2,extent_of(fine_z)-1).xy;
-        float thickness=0.055+0.012*z;
-        if(z>=bounds.x && level>0 && (z<=bounds.y+thickness || front>0.)){
-            level--;
-            t=max(2.5,t-float(1u<<level));
-            continue;
-        }
-        if(z>=bounds.x && level==0){
+        // Step zero always tests the fine level. A coarse cell is only
+        // reached after advancing, so its nearest depth suffices to
+        // decide whether to descend. Confirm hits at full resolution.
+        float nearest;
+        if(level==2)nearest=coarse_z.Load(int3(min(xy>>3,coarse_end),0)).x;
+        else if(level==1)nearest=mid_z.Load(int3(min(xy>>2,mid_end),0)).x;
+        else nearest=fine_z.Load(int3(min(xy>>1,fine_end),0)).x;
+        if(z>=nearest){
+            if(level>0){
+                level--;
+                t=max(2.5,t-float(1u<<level));
+                continue;
+            }
+            float thickness=0.055+0.012*z;
             float delta=z-world_at(xy,size).w;
-            if(delta>=0. && delta<thickness && front>0.){
+            if(delta>=0. && delta<thickness && i>0){
                 float3 n=tap(normals,xy,extent_of(normals)-1).xyz;
                 float2 edge=min(at,size-at)/size;
                 float conf=saturate(min(edge.x,edge.y)*12.)*saturate(-dot(ray,n)*4.);
@@ -212,15 +223,34 @@ float4 trace_reflection(int2 pixel){
             }
             if(delta>thickness)break;
         }
-        front=t;
         t+=float(1u<<level);
         level=min(2,level+1);
     }
     return 0.;
 }
 #endif
+#ifdef POST_OCCLUDE
+// Each 8x8 group needs 4x4 half-resolution samples plus a one-cell
+// border. Keep the clamped source location for the spatial weights.
+groupshared float4 ao_tile[36];
+groupshared float3 ao_normals[36];
+void load_occlusion_tile(uint2 origin,uint lane){
+    if(lane<36u){
+        int2 q=int2(origin)/2 + int2(lane%6u,lane/6u) - 1;
+        q=clamp(q,0,extent_of(occlusion)-1);
+        ao_tile[lane]=float4(occlusion.Load(int3(q,0)).rg,float2(q*2+1));
+        ao_normals[lane]=tap(normals,q*2+1,extent_of(normals)-1).xyz;
+    }
+    // Include out-of-bounds lanes at the right and bottom edges.
+    GroupMemoryBarrierWithGroupSync();
+}
+#endif
 [numthreads(8,8,1)]
 void main(uint3 id:SV_DispatchThreadID){
+#ifdef POST_OCCLUDE
+    uint2 local=id.xy%8u;
+    load_occlusion_tile(id.xy-local,local.y*8u+local.x);
+#endif
     uint w,h;result.GetDimensions(w,h);
     if(id.x>=w||id.y>=h)return;
     int2 p=int2(id.xy),end=extent_of(source)-1;
@@ -237,14 +267,15 @@ void main(uint3 id:SV_DispatchThreadID){
     float4 bounce=tap(indirect,p,extent_of(indirect)-1);
     if(z<65504. && dot(n,n)>0.1){
         float sum=0.,weight=0.;
-        int2 lowEnd=extent_of(occlusion)-1;
+        float depthScale=32./max(1.,z*0.1);
         [unroll]for(int j=-1;j<=1;j++) [unroll]for(int i=-1;i<=1;i++){
-            int2 q=clamp(p/2+int2(i,j),0,lowEnd);
-            float2 sample_ao=tap(occlusion,q,lowEnd).rg;
-            float3 normal=tap(normals,q*2+1,extent_of(normals)-1).xyz;
+            int2 tile=int2(local/2u)+1+int2(i,j);
+            int at=tile.y*6+tile.x;
+            float4 sample_ao=ao_tile[at];
+            float3 normal=ao_normals[at];
             float w0=saturate(dot(normal,n));
-            float2 delta=float2(q*2+1-p);
-            float wt=w0*w0*exp2(-abs(z-sample_ao.y)*32./max(1.,z*0.1)-0.23*dot(delta,delta));
+            float2 delta=sample_ao.zw-float2(p);
+            float wt=w0*w0*exp2(-abs(z-sample_ao.y)*depthScale-0.23*dot(delta,delta));
             sum+=wt*sample_ao.x; weight+=wt;
         }
         float ao=weight>0.0001?sum/weight:1.;
@@ -269,24 +300,38 @@ void main(uint3 id:SV_DispatchThreadID){
     result[p]=trace_reflection(p);
     return;
 #elif defined(POST_REFLECT)
-    float4 n=tap(normals,p,extent_of(normals)-1);
-    float4 fallback=tap(specular,p,extent_of(specular)-1);
-    if(n.w<effect[18].w && fallback.w>0.){
-        float z=world_at(p,depth_size()).w;
-        float4 sum=0.; float weight=0.;
-        [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){
-            int2 q=clamp((p+1)/2-1+int2(i,j),0,extent_of(hits)-1);
-            float4 hit=tap(hits,q,extent_of(hits)-1);
-            float3 other=tap(normals,q*2+1,extent_of(normals)-1).xyz;
-            float d=world_at(q*2+1,depth_size()).w;
-            float2 delta=float2(q*2+1-p);
-            float wt=exp2(-0.5*dot(delta,delta))*saturate(20.*dot(n.xyz,other)-19.);
-            wt*=saturate(1.-abs(d-z)/max(0.05,z*0.025));
-            sum+=float4(hit.rgb,1.)*(hit.w*wt);
-            weight+=wt;
+    float4 taps[4];
+    int2 neighbors[4];
+    float confidence=0.;
+    [unroll]for(int j=0;j<2;j++)[unroll]for(int i=0;i<2;i++){
+        int2 q=clamp((p+1)/2-1+int2(i,j),0,extent_of(hits)-1);
+        float4 hit=hits.Load(int3(q,0));
+        neighbors[j*2+i]=q;
+        taps[j*2+i]=hit;
+        confidence+=hit.w;
+    }
+    // If all four rays missed, the environment reflection in base is final.
+    [branch] if(confidence>0.){
+        float4 n=tap(normals,p,extent_of(normals)-1);
+        float4 fallback=tap(specular,p,extent_of(specular)-1);
+        [branch] if(n.w<effect[18].w && fallback.w>0.){
+            float z=world_at(p,depth_size()).w;
+            // Even a miss contributes its geometric weight to the denominator.
+            float4 sum=0.; float weight=0.;
+            [unroll]for(int k=0;k<4;k++){
+                int2 q=neighbors[k];
+                float4 hit=taps[k];
+                float3 other=tap(normals,q*2+1,extent_of(normals)-1).xyz;
+                float d=world_at(q*2+1,depth_size()).w;
+                float2 delta=float2(q*2+1-p);
+                float wt=exp2(-0.5*dot(delta,delta))*saturate(20.*dot(n.xyz,other)-19.);
+                wt*=saturate(1.-abs(d-z)/max(0.05,z*0.025));
+                sum+=float4(hit.rgb,1.)*(hit.w*wt);
+                weight+=wt;
+            }
+            // Replace only the part of the environment covered by a reliable hit.
+            c+=effect[16].w*(sum.rgb*fallback.w-sum.w*fallback.rgb)/max(0.25,weight);
         }
-        // Replace only the part of the environment covered by a reliable hit.
-        c+=effect[16].w*(sum.rgb*fallback.w-sum.w*fallback.rgb)/max(0.25,weight);
     }
 #elif defined(POST_FLARE)
     float2 sun=effect[17].xy;
