@@ -270,7 +270,7 @@ impl Levels {
             } else if l < 3 {
                 Arc::new(lod::blades(d, g, l, &cancel)?)
             } else {
-                Arc::new(lod::projection::cards(d, height, l)?)
+                Arc::new(lod::projection::frames(d, height, l)?)
             };
             layers.push(level);
         }

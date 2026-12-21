@@ -228,7 +228,7 @@ fn lod_derivatives_keep_population_and_reduce_draw_size() {
         if l < 3 {
             lod::blades(d, &sk, l, || false)
         } else {
-            lod::projection::cards(d, reference.height, l)
+            lod::projection::frames(d, reference.height, l)
         }
     };
     let mut last = usize::MAX;
@@ -290,16 +290,47 @@ fn atlas_samples_masks_and_can_remove_only_middle_plumes() {
 }
 
 #[test]
-fn projected_cards_and_ground_keep_a_pressed_path_open() {
-    use lod::projection::{SIDE, bake, cards};
+fn coarse_tufts_do_not_pair_roots_or_cross_at_right_angles() {
+    let mut d = GrassDesign::preset("mixed-grass").unwrap();
+    d.stand.side = 4.;
+    d.stand.track = 0.;
+    for l in 3..=4 {
+        d.lod[l].detail = Some(1.);
+        let level = lod::projection::frames(&d, 1., l).unwrap();
+        let frames = level.cells[0].mesh.vertices.as_chunks::<4>().0;
+        let count = if l == 3 { 64 } else { 16 };
+        let mut separated = 0;
+        let mut oblique = 0;
+        for i in 0..count {
+            let (a, b) = if l == 3 {
+                (i, count + i)
+            } else {
+                (i * 3, i * 3 + 1)
+            };
+            let root = |j: usize| (frames[j][0].position + frames[j][2].position) * 0.5;
+            let axis =
+                |j: usize| (frames[j][2].position - frames[j][0].position).normalize_or_zero();
+            separated += usize::from((root(a) - root(b)).length() > 0.05);
+            oblique += usize::from(axis(a).dot(axis(b)).abs() > 0.1);
+        }
+        assert!(separated > count / 2 && oblique > count / 2);
+    }
+}
+
+#[test]
+fn projected_tufts_and_ground_keep_a_pressed_path_open() {
+    use lod::projection::{SIDE, bake, frames};
     let mut d = GrassDesign::preset("trail").unwrap();
     d.stand.direction = 0.;
     d.stand.pressure = 1.;
     d.stand.track = 0.8;
     for l in 3..=4 {
-        let layer = cards(&d, 0.9, l).unwrap();
-        for v in &layer.cells[0].mesh.vertices {
-            assert!(v.position.x().abs() > 0.3);
+        let layer = frames(&d, 0.9, l).unwrap();
+        for frame in layer.cells[0].mesh.vertices.as_chunks::<4>().0 {
+            let depth = (frame[2].position.z() - frame[0].position.z()).abs() * 0.54;
+            for v in frame {
+                assert!(v.position.x().abs() - depth > 0.3);
+            }
         }
     }
     let sk = grow(&d).unwrap();

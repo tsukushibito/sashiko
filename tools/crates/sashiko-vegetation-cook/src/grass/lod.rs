@@ -40,7 +40,7 @@ impl Knob {
     pub fn range(self, l: usize) -> (&'static str, f32, f32, usize) {
         match self {
             Detail if l == 5 => ("地表へのなじみ", 0., 1., 2),
-            Detail if l >= 3 => ("カード密度", 0.15, 1., 2),
+            Detail if l >= 3 => ("草束の密度", 0.15, 1., 2),
             Detail => ("葉の分割倍率", 0.55, 1.5, 2),
             Retention if l >= 3 => ("被覆率補正", 0.5, 1.5, 2),
             Retention if l == 1 => ("葉の残存率", 0.15, 1., 2),

@@ -124,8 +124,11 @@ impl History {
     }
 }
 
+mod tuft;
+pub use tuft::Tuft;
+
 const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 106, 116, 128];
-const GRIDS: [(usize, usize); 10] = [
+const GRIDS: [(usize, usize); 8] = [
     (8, 2),
     (26, 2),
     (1, 3),
@@ -134,13 +137,12 @@ const GRIDS: [(usize, usize); 10] = [
     (11, 6),
     (9, 1),
     (5, 1),
-    (1, 1),
-    (1, 1),
 ];
 const fn grid_bytes() -> (u64, u64) {
     let mut i = 0;
-    let mut result = (0, 0);
-    while i < 10 {
+    let blades = (Tuft::Near.blades() + Tuft::Far.blades()) as u64;
+    let mut result = (blades * 5 * 48, blades * Tuft::INDICES.len() as u64 * 4);
+    while i < GRIDS.len() {
         let (n, w) = GRIDS[i];
         result.0 += ((n + 1) * (w + 1) * 48) as u64;
         result.1 += (n * w * 6 * 4) as u64;
@@ -335,21 +337,74 @@ fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
 }
 impl Workspace {
     /// Longest authored strip in each bank and bin. When the editor
-    /// shares all banks, their lengths must be identical.
+    /// shares all banks, their lengths must be identical. The last two
+    /// bins use one frame per tuft. Profiling builds can select a vertex
+    /// reconstruction of the same template before creating the workspace.
     pub fn new(segments: [[usize; 10]; 3]) -> Result<Self, GraphError> {
+        #[cfg(feature = "memory-profiling")]
+        if let Some(mode) = std::env::var_os("SASHIKO_MEADOW_TUFT") {
+            match mode.to_str() {
+                Some("mesh") => {}
+                Some("procedural") => return Self::prepare(segments, true),
+                _ => {
+                    return Err(GraphError::invalid_input(
+                        "expected SASHIKO_MEADOW_TUFT=mesh or procedural",
+                    ));
+                }
+            }
+        }
+        Self::prepare(segments, false)
+    }
+
+    fn prepare(segments: [[usize; 10]; 3], procedural: bool) -> Result<Self, GraphError> {
         let (v, i) = grid_bytes();
         let mut vertices = Vec::with_capacity(v as usize);
         let mut indices = Vec::with_capacity(i as usize);
-        let full = GRIDS.map(|(n, w)| {
+        let mut vertex = |point: [f32; 3]| {
+            let id = (vertices.len() / 48) as u32;
+            for f in point
+                .into_iter()
+                .chain([0., 1., 0., 1., 0., 0., -1., 0., 0.])
+            {
+                vertices.extend_from_slice(&f.to_le_bytes());
+            }
+            id
+        };
+        let full = std::array::from_fn(|bin| {
             let first_index = (indices.len() / 4) as u32;
+            if bin >= GRIDS.len() {
+                let tuft = if bin == GRIDS.len() {
+                    Tuft::Near
+                } else {
+                    Tuft::Far
+                };
+                for blade in 0..tuft.blades() {
+                    let points = if procedural {
+                        // Negative Y distinguishes (strip, corner, count)
+                        // from local coordinates in both vertex passes.
+                        std::array::from_fn(|i| {
+                            [blade as f32, -1. - i as f32, tuft.blades() as f32]
+                        })
+                    } else {
+                        tuft.blade(blade)
+                    };
+                    let base = vertex(points[0]);
+                    for &point in &points[1..] {
+                        vertex(point);
+                    }
+                    for index in Tuft::INDICES {
+                        indices.extend_from_slice(&(base + index).to_le_bytes());
+                    }
+                }
+                return IndexedIndirectTemplate {
+                    first_index,
+                    index_count: (tuft.blades() * Tuft::INDICES.len()) as u32,
+                };
+            }
+            let (n, w) = GRIDS[bin];
             for i in 0..=n {
                 for j in 0..=w {
-                    let id = (vertices.len() / 48) as u32;
-                    for f in [
-                        j as f32, i as f32, w as f32, 0., 1., 0., 1., 0., 0., -1., 0., 0.,
-                    ] {
-                        vertices.extend_from_slice(&f.to_le_bytes());
-                    }
+                    let id = vertex([j as f32, i as f32, w as f32]);
                     if i > 0 && j > 0 {
                         let b = id - 1 - w as u32;
                         for index in [b - 1, id - 1, b, b, id - 1, id] {
@@ -367,6 +422,9 @@ impl Workspace {
         // uses a prefix of the same verified range in the immutable grid.
         let mut ranges = [full; 3];
         for (bank, limits) in ranges.iter_mut().zip(segments) {
+            if limits[GRIDS.len()..] != [1, 1] {
+                return Err(GraphError::invalid_input("invalid meadow tuft segments"));
+            }
             for ((item, (max, width)), count) in bank.iter_mut().zip(GRIDS).zip(limits) {
                 if !(1..=max).contains(&count) {
                     return Err(GraphError::invalid_input("meadow strip exceeds grid"));
@@ -495,11 +553,15 @@ mod tests {
         assert!(Workspace::new(grids).is_err());
         grids[2][6] = 0;
         assert!(Workspace::new(grids).is_err());
+        grids[2][6] = 1;
+        grids[2][8] = 2;
+        assert!(Workspace::new(grids).is_err());
     }
 
     #[test]
     fn every_draw_fits_one_authored_grid_and_one_transform_page() {
-        let work = Workspace::new([GRIDS.map(|(n, _)| n); 3]).unwrap();
+        let limits = std::array::from_fn(|i| GRIDS.get(i).map_or(1, |g| g.0));
+        let work = Workspace::prepare([limits; 3], false).unwrap();
         assert_eq!(
             PAGE as usize,
             crate::pbr::instances::InstanceTier::Full.bytes()
@@ -516,6 +578,46 @@ mod tests {
             }
             base = end;
         }
+        let gpu = Workspace::prepare([limits; 3], true).unwrap();
+        assert_eq!(work.indices, gpu.indices);
+        assert_eq!(&work.vertices[..base * 48], &gpu.vertices[..base * 48]);
+        for (tuft, range) in [Tuft::Near, Tuft::Far]
+            .into_iter()
+            .zip(&work.ranges[0][8..])
+        {
+            assert_eq!(range.index_count as usize, 9 * tuft.blades());
+            for blade in 0..tuft.blades() {
+                let start = range.first_index as usize * 4 + blade * 36;
+                for (&bytes, index) in work.indices[start..start + 36]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(Tuft::INDICES)
+                {
+                    assert_eq!(u32::from_le_bytes(bytes), base as u32 + index);
+                }
+                for (i, point) in tuft.blade(blade).into_iter().enumerate() {
+                    let offset = base * 48;
+                    let read = |w: &Workspace| -> [f32; 3] {
+                        std::array::from_fn(|k| {
+                            f32::from_le_bytes(
+                                w.vertices[offset + k * 4..][..4].try_into().unwrap(),
+                            )
+                        })
+                    };
+                    assert_eq!(read(&work), point);
+                    assert_eq!(
+                        read(&gpu),
+                        [blade as f32, -1. - i as f32, tuft.blades() as f32]
+                    );
+                    base += 1;
+                }
+            }
+        }
         assert_eq!(base * 48, work.vertices.len());
+        assert_eq!(
+            (work.vertices.len() as u64, work.indices.len() as u64),
+            grid_bytes()
+        );
     }
 }

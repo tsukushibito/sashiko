@@ -10,11 +10,39 @@ use crate::{
 };
 use grass::SurfaceMaps;
 use sashiko_environment::WindField;
+use sashiko_renderer::meadow::Tuft;
 use sashiko_renderer::{
     model::{LodLayer, LodSelection, ScreenLod},
     pbr::PbrVertex,
 };
+use sashiko_vegetation_cook::Mesh;
 use sashiko_vegetation_cook::grass::{GrassDesign, lod::Knob};
+
+// The cooked four corners delimit a projection and its ground footprint.
+// Expand the same indexed prototype for the studio's CPU reference view.
+fn expand_tufts(mesh: &Mesh, tuft: Tuft) -> Mesh {
+    let mut result = Mesh::default();
+    for &[p, q, r, s] in mesh.vertices.as_chunks::<4>().0 {
+        let edge = r.position - p.position;
+        let depth = Vec3::new(-edge.z(), 0., edge.x());
+        for strip in tuft.strips() {
+            let base = result.vertices.len() as u32;
+            for [u, t, d] in strip {
+                let bottom = p.position + edge * u;
+                let top = q.position + (s.position - q.position) * u;
+                let mut vertex = p;
+                vertex.position = bottom + (top - bottom) * t + depth * d;
+                vertex.uv = [u, t];
+                for (i, x) in vertex.uv.iter_mut().enumerate() {
+                    *x = p.uv[i] + (s.uv[i] - p.uv[i]) * *x;
+                }
+                result.vertices.push(vertex);
+            }
+            result.indices.extend(Tuft::INDICES.map(|i| base + i));
+        }
+    }
+    result
+}
 
 const MAX_TILES: usize = 86 * 86;
 // Up to three layers per macro tile, plus visible metre cells within
@@ -199,7 +227,8 @@ impl Group {
             }
             let batch = &mut self.layers[l];
             for patch in &cpu.cells {
-                let mesh = &patch.mesh;
+                let expanded = Tuft::level(l).map(|tuft| expand_tufts(&patch.mesh, tuft));
+                let mesh = expanded.as_ref().unwrap_or(&patch.mesh);
                 let side = design.stand.side;
                 let repeat = (prairie::stride(side) / side) as usize;
                 if l >= 3 && repeat > 1 {
@@ -508,7 +537,7 @@ impl Output<'_> {
         let first = it.next().unwrap();
         let next = it.next();
         // Gradually replace bare trial soil by projected ground cover.
-        // Neither ground layer is cut out when the last cards disappear.
+        // Neither ground layer is cut out when the last tufts disappear.
         let outgoing = first.level + 2;
         let side = d.stand.side as usize;
         let width = if self.wide {

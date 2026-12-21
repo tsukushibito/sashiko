@@ -260,7 +260,7 @@ impl Table {
                 } else {
                     let (quads, tail) = c.vertices.as_chunks::<4>();
                     if !tail.is_empty() || quads.len() * 6 != c.faces.len() {
-                        return Err("invalid meadow card");
+                        return Err("invalid meadow tuft frame");
                     }
                     self.0.resize(start + quads.len(), [0.; 4]);
                     for (j, verts) in quads.iter().enumerate() {

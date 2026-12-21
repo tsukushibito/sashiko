@@ -116,7 +116,7 @@ impl Reference {
                 }
                 continue;
             } else {
-                // Each projected quad belongs to the metre containing its base.
+                // Each tuft frame belongs to the metre containing its base.
                 for part in &layers.layers[l].cells {
                     for (j, q) in part.mesh.vertices.as_chunks::<4>().0.iter().enumerate() {
                         let p = (q[0].position + q[2].position) * 0.5;

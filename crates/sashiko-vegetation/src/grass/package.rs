@@ -1,5 +1,5 @@
 //! A stand owns one local skeleton. LODs select existing axes, and only
-//! distant cards have vertices. Textures are verified object references.
+//! distant tuft frames have vertices. Textures are verified object references.
 use super::blade::{Axis, Collar, Part};
 use super::interaction::GrassResponse;
 use crate::Vec3;

@@ -257,11 +257,12 @@ pub fn bake(
     })
 }
 
-/// Keep the actual footprint, including empty strips crossing the stand.
-pub fn cards(d: &GrassDesign, height: f32, l: usize) -> Result<Level, Error> {
+/// The four corners store a tuft's placement and material coordinates.
+/// Only the ground footprint (level 5) is rendered as a flat quad.
+pub fn frames(d: &GrassDesign, height: f32, l: usize) -> Result<Level, Error> {
     d.validate()?;
     if !(3..=5).contains(&l) {
-        return Err(Error::Invalid("invalid card level"));
+        return Err(Error::Invalid("invalid projection level"));
     }
     let mut mesh = Mesh::default();
     let side = d.stand.side;
@@ -291,29 +292,29 @@ pub fn cards(d: &GrassDesign, height: f32, l: usize) -> Result<Level, Error> {
                     if unit(d.seed ^ key, 300 + i as u64 + copy * 13) >= density {
                         continue;
                     }
-                    let yaw = (i + copy as usize) as f32 * std::f32::consts::FRAC_PI_2
-                        + std::f32::consts::TAU * unit(d.seed ^ key, 404);
-                    let offset = if l == 3 { 0.14 } else { 0.23 };
-                    let p = p + Vec3::new(
-                        unit(d.seed ^ key, 501 + copy) - 0.5,
-                        0.,
-                        unit(d.seed ^ key, 510 + copy) - 0.5,
-                    ) * offset;
+                    // Each projection samples its own root and orientation.
+                    // Do not pair orthogonal copies at the same grid point.
+                    let seed = d.seed ^ key ^ ((i as u64 + 1) << 32) ^ (copy << 48);
+                    let yaw = std::f32::consts::TAU * unit(seed, 404);
+                    let offset = if l == 3 { 0.38 } else { 0.82 };
+                    let p =
+                        p + Vec3::new(unit(seed, 501) - 0.5, 0., unit(seed, 510) - 0.5) * offset;
 
                     let (sn, cs) = yaw.sin_cos();
                     let a = Vec3::new(cs, 0., -sn) * (view.span * 0.5);
-                    let tilt =
-                        Vec3::new(sn, 0., cs) * (0.3 + unit(d.seed ^ key, 405 + copy) * 0.45);
+                    let tilt = Vec3::new(sn, 0., cs) * (0.09 + unit(seed, 405) * 0.25);
                     let b = (Vec3::Y + tilt) * view.height;
                     let n = Vec3::new(sn, 2.8, cs).normalize_or_zero();
                     let mut points = [p - a, p - a + b, p + a, p + a + b];
-                    // A wide card can cover both shoulders even when there
-                    // are no upright plants on the path. Keep it on its side.
+                    // Keep both the projection and its perpendicular spread
+                    // on the same shoulder. Sliding along the track normal
+                    // leaves the edge's component parallel to the track intact.
                     if d.stand.track > 0. && d.stand.pressure > 0. {
                         let stand = &d.stand;
                         let (s, c) = stand.direction.to_radians().sin_cos();
                         let sign = stand.track_distance(cx, cz).signum();
-                        let edge = stand.track * 0.39 * stand.pressure;
+                        let depth = 0.54 * view.span * (sn * c - cs * s).abs();
+                        let edge = stand.track * 0.39 * stand.pressure + depth;
                         let flatten = 1. - stand.pressure_at(cx, cz, 0.) * 0.85;
                         for v in &mut points {
                             let offset = stand.track_distance(v.x(), v.z()) * sign;

@@ -292,7 +292,7 @@ fn run() -> Result<()> {
                 println!("{vertices} reference vertices");
                 if let Some(levels) = &model.levels {
                     println!(
-                        "LOD triangles {:?}",
+                        "LOD source triangles (3/4 use two per tuft frame) {:?}",
                         levels.layers.each_ref().map(|l| l.triangles())
                     );
                 }

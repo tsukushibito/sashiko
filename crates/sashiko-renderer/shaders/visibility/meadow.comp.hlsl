@@ -167,11 +167,11 @@ float4 clip_margin(float3 pt) {
 }
 bool outside_view(Blade v,bool card) {
     // A quadratic blade is in its control hull. The radial offset is
-    // bounded by half its width plus fold and ridge. A bilinear card
-    // uses all four corners instead. Reject only behind a common plane.
+    // bounded by half its width plus fold and ridge. Tufts span the
+    // projection frame plus at most 544/1024 of its width in depth.
     float4 margin=max(max(clip_margin(v.p.xyz),clip_margin(v.q.xyz)),clip_margin(v.r.xyz));
     if(card || v.meta.y>=6.) margin=max(margin,clip_margin(v.axis.xyz));
-    float radius=card ? 0. : (.56+.5*abs(v.q.w))*v.p.w;
+    float radius=card ? .54*length(v.r.xz-v.p.xz) : (.56+.5*abs(v.q.w))*v.p.w;
     float slack=(radius+.025)*(1.+max(right_width.w,up_height.w));
     return any(margin < -slack);
 }
