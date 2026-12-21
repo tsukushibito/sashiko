@@ -187,12 +187,21 @@ pub enum Layer {
         weights: String,
         extra: String,
         water: String,
+        /// Existing substrate map with the same extent as one weight plane.
+        /// Enables cooking a hybrid variant with packed site data.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hybrid_grid: Option<String>,
     },
     /// Static cover resolved from a shared, four-plane linear RGBA8 atlas.
     /// The site detail, meadow footprint and surface water remain live.
     GroundPages {
         pages: String,
+        /// Weight mask, or just the grid reference when `near` is set.
         weights: String,
+        /// Color and relief inputs for direct shading. In this mode `extra`
+        /// packs site detail, weights and optional meadow in adjacent planes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<[String; 2]>,
         extra: String,
         water: String,
     },
@@ -261,13 +270,24 @@ impl MaterialGraph {
     /// Derive the streamed variant of a ground surface without duplicating
     /// the substrate graph. The atlas name uses the weights name with a `_pages` suffix.
     pub fn paged_ground(&self) -> Option<Self> {
+        self.streamed_ground(false)
+    }
+
+    /// Keep full-resolution material samples where a pixel covers very little ground.
+    pub fn hybrid_ground(&self) -> Option<Self> {
+        self.streamed_ground(true)
+    }
+
+    fn streamed_ground(&self, hybrid: bool) -> Option<Self> {
         let Node::Layer {
             layer:
                 Layer::GroundCover {
                     weights,
                     extra,
                     water,
-                    ..
+                    color,
+                    relief,
+                    hybrid_grid,
                 },
             ..
         } = self.nodes.get(self.output.0)?
@@ -278,8 +298,17 @@ impl MaterialGraph {
         if let Node::Layer { layer, .. } = &mut result.nodes[self.output.0] {
             *layer = Layer::GroundPages {
                 pages: format!("{weights}_pages"),
-                weights: weights.clone(),
-                extra: extra.clone(),
+                weights: if hybrid {
+                    hybrid_grid.clone()?
+                } else {
+                    weights.clone()
+                },
+                near: hybrid.then(|| [color.clone(), relief.clone()]),
+                extra: if hybrid {
+                    format!("{extra}_packed")
+                } else {
+                    extra.clone()
+                },
                 water: water.clone(),
             };
         }

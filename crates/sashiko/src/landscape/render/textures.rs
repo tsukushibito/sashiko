@@ -478,29 +478,51 @@ impl Baked {
         Ok(())
     }
 
-    fn paired(&self) -> ImageDesc {
-        let [w, h] = self.cells.map(|v| (v * COVER_RATE) as u32);
-        if h <= 8192 {
-            ImageDesc::rgba8(w, h * 2)
+    // Planes share one descriptor. The page producer reads the first plane
+    // with the separate weight grid. Hybrid drawing samples weights here too,
+    // so it can reuse both source atlases without a thirteenth material map.
+    fn site_layout(&self, planes: usize) -> (ImageDesc, usize) {
+        let [w, h] = self.cells.map(|v| v * COVER_RATE);
+        // Baked::new caps the area at 4096^2, so one axis always fits.
+        if h * planes <= 16384 {
+            (
+                ImageDesc::rgba8(w as u32, (h * planes) as u32),
+                self.extra.len(),
+            )
         } else {
-            ImageDesc::rgba8(w * 2, h)
+            (ImageDesc::rgba8((w * planes) as u32, h as u32), w * 4)
         }
     }
-    fn upload_extra(&self, r: &mut WindowRenderer, field: &meadow::Field) -> Result<ManagedImage> {
-        if field.far.is_empty() {
+
+    fn upload_extra(
+        &self,
+        r: &mut WindowRenderer,
+        field: &meadow::Field,
+        hybrid: bool,
+    ) -> Result<ManagedImage> {
+        let planes = 1 + usize::from(hybrid) + usize::from(!field.far.is_empty());
+        if planes == 1 {
             return upload(r, self.mask(), &self.extra);
         }
-        let mut pixels = Vec::with_capacity(2 * self.extra.len());
-        let pitch = if self.cells[1] * COVER_RATE <= 8192 {
-            self.extra.len()
-        } else {
-            self.cells[0] * COVER_RATE * 4
-        };
-        for (row, canopy) in self.extra.chunks(pitch).zip(field.far.chunks(pitch)) {
-            pixels.extend_from_slice(row);
-            pixels.extend_from_slice(canopy);
+        let (desc, pitch) = self.site_layout(planes);
+        let pixels = self.pack_site(pitch, hybrid, &field.far);
+        upload(r, desc, &pixels)
+    }
+
+    fn pack_site(&self, pitch: usize, hybrid: bool, meadow: &[u8]) -> Vec<u8> {
+        let mut pixels =
+            Vec::with_capacity(self.extra.len() * (1 + usize::from(hybrid)) + meadow.len());
+        for start in (0..self.extra.len()).step_by(pitch) {
+            let range = start..start + pitch;
+            pixels.extend_from_slice(&self.extra[range.clone()]);
+            if hybrid {
+                pixels.extend_from_slice(&self.habitat[range.clone()]);
+            }
+            if !meadow.is_empty() {
+                pixels.extend_from_slice(&meadow[range]);
+            }
         }
-        upload(r, self.paired(), &pixels)
+        pixels
     }
     fn replace(
         self,
@@ -513,7 +535,7 @@ impl Baked {
         let ch = h * COVER_RATE;
         let b = &old.baked;
         let extra = if old.field.far.len() != field.far.len() {
-            Arc::new(self.upload_extra(r, &field)?)
+            Arc::new(self.upload_extra(r, &field, false)?)
         } else {
             let offset = if ch <= 8192 {
                 [0, ch as u32]
@@ -574,13 +596,18 @@ impl Baked {
             baked: self,
         })
     }
-    fn upload(self, renderer: &mut WindowRenderer, field: meadow::Field) -> Result<SurfaceMaps> {
+    fn upload(
+        self,
+        renderer: &mut WindowRenderer,
+        field: meadow::Field,
+        hybrid: bool,
+    ) -> Result<SurfaceMaps> {
         Ok(SurfaceMaps {
             images: [
                 upload(renderer, self.tint(), &self.color)?.into(),
                 upload(renderer, self.mask(), &self.cover)?.into(),
                 upload(renderer, self.mask(), &self.habitat)?.into(),
-                self.upload_extra(renderer, &field)?.into(),
+                self.upload_extra(renderer, &field, hybrid)?.into(),
             ],
             horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?.into(),
             chart: upload(renderer, self.reflected(), self.chart.as_flattened())?.into(),
@@ -974,6 +1001,7 @@ impl Maps {
         // The final two maps are immutable generation inputs in the VT
         // variant. Upload both in strips and retain their usual indices,
         // without reserving a second pair for edits in the working set.
+        let hybrid = plan.as_ref().is_some_and(|p| p.hybrid);
         let paged = plan.map(|plan| {
             let relief = sources.pop().unwrap();
             let color = sources.pop().unwrap();
@@ -999,8 +1027,13 @@ impl Maps {
             baked.reflected(),
             baked.reflected(),
         ];
-        if interactive || ground.scene.meadow.is_some() {
-            descs.extend([baked.paired(); 2]);
+        if hybrid {
+            descs.push(baked.site_layout(2).0);
+            if ground.scene.meadow.is_some() {
+                descs.push(baked.site_layout(3).0);
+            }
+        } else if interactive || ground.scene.meadow.is_some() {
+            descs.extend([baked.site_layout(2).0; 2]);
         }
         if interactive {
             descs.extend([ImageDesc::rgba8(1024, 1024); 2]);
@@ -1044,7 +1077,7 @@ impl Maps {
             meadow::PlacementUpdate::Full,
         )?;
         field.upload(renderer, ground.surface(), &descs)?;
-        let surface = baked.upload(renderer, field)?;
+        let surface = baked.upload(renderer, field, hybrid)?;
 
         let pages = if let Some((plan, inputs)) = paged {
             let (pages, registered) =
@@ -1073,12 +1106,19 @@ impl Maps {
                 "water",
                 MaterialTexture::frame_rgba8(ground.pools.map().dimensions().map(|n| n as u32))?,
             ),
-            ("habitat", fixed(&surface.images[2])?),
-            ("habitat_extra", fixed(&surface.images[3])?),
         ];
+        if hybrid {
+            soil.push(("habitat_extra_packed", fixed(&surface.images[3])?));
+        } else {
+            soil.extend([
+                ("habitat", fixed(&surface.images[2])?),
+                ("habitat_extra", fixed(&surface.images[3])?),
+            ]);
+        }
         if let Some(pages) = &pages {
             soil.push(("habitat_pages", pages.material()?));
-        } else {
+        }
+        if hybrid || pages.is_none() {
             soil.extend([
                 ("sward", tex("sward")?),
                 ("sward_relief", tex("sward_relief")?),
@@ -1316,5 +1356,50 @@ impl Maps {
             field.upload(renderer, surface, &self.reservations)?;
         }
         baked.replace(renderer, field, &self.surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::GridSpec;
+
+    #[test]
+    fn packed_ground_planes_follow_the_sampling_axis() -> Result<()> {
+        for height in [2, 2300] {
+            let mut baked = Baked::new(
+                GridSpec {
+                    origin: [0, 0],
+                    spacing_mm: 250,
+                    tile_cells: 1,
+                    tiles: [1, height],
+                }
+                .try_into()?,
+            )?;
+            baked.extra.fill(1);
+            baked.habitat.fill(2);
+            let grass = vec![3; baked.extra.len()];
+            for (hybrid, far, expected) in [
+                (true, &[][..], &[1, 2][..]),
+                (true, &grass[..], &[1, 2, 3][..]),
+                (false, &grass[..], &[1, 3][..]),
+            ] {
+                let (desc, pitch) = baked.site_layout(expected.len());
+                let pixels = baked.pack_site(pitch, hybrid, far);
+                let w = COVER_RATE;
+                let h = usize::from(height) * COVER_RATE;
+                let stride = desc.width as usize;
+                assert_eq!(pixels.len(), stride * desc.height as usize * 4);
+                assert_eq!(stride == w, height == 2);
+                for (i, &value) in expected.iter().enumerate() {
+                    let offset = if stride == w { i * h * w } else { i * w };
+                    for y in 0..h {
+                        let start = 4 * (offset + y * stride);
+                        assert!(pixels[start..start + 4 * w].iter().all(|&x| x == value));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

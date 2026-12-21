@@ -316,7 +316,8 @@ python -B "$project/check_rain.py" @series
 
 固定した地形の撮影と計測では `--ground-vt 960` で
 [地表被覆の GPU 合成](../../../docs/design/terrain.md#ground-pages)を有効にする。値は 1 m あたりの希望テクセル数。
-省略時は直接描画。制作画面、盛り土、侵食によって地形を入れ替えるシーンとは併用できない。
+省略時は直接描画。`--ground-vt 480 --ground-hybrid` で最近景を直接合成し、それ以外を VT で描く。
+`--ground-hybrid` 単独では使用できない。両 VT 版とも制作画面、盛り土、侵食によって地形を入れ替えるシーンとは併用できない。
 
 [立体草の作例](../../../docs/guides/terrain-runtime.md#ノシバとチガヤを配置する) の `$meadow` と、
 [材質診断の準備](../../../docs/guides/profiling.md#material-diagnostics) で作った計測用の
@@ -350,6 +351,46 @@ foreach ($mode in 'direct','vt','off') {
 python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct" "$taskRun/$api-vt"
 ```
 
+#### 最近景の画質と負荷を比較する
+
+上記の `$api`、`$lab`、`$common`、`$profile` を使う。通常版だけで比較できる。
+両 API で先に時間を測り、画質は別起動で確認する。次の例は未使用の出力先で実行する。
+
+```powershell
+$modes = @{
+    direct = @()
+    vt = @('--ground-vt','960')
+    h480 = @('--ground-vt','480','--ground-hybrid')
+    h240 = @('--ground-vt','240','--ground-hybrid')
+}
+foreach ($tag in 'direct1','vt1','h4801','h2401','h2402','h4802','vt2','direct2') {
+    $extra = $modes[$tag.Substring(0,$tag.Length-1)]
+    $out = "$taskRun/$api-$tag"
+    & $lab @common @profile @extra --frame-profile "$out.json" --cpu-times "$out-cpu.json"
+    if ($LASTEXITCODE) { throw $tag }
+}
+foreach ($mode in 'direct','vt','h480','h240') {
+    python -B verification/scenes/terrain/ground_pages.py "$taskRun/$api-${mode}1.json" "$taskRun/$api-${mode}2.json"
+    $extra = $modes[$mode]
+    $out = "$taskRun/$api-$mode"
+    & $lab @common @extra --shots "$out-motion" --all-frames
+    if ($LASTEXITCODE) { throw $mode }
+    & $lab @common @extra --shots "$out-stop" --settle-at 210
+    if ($LASTEXITCODE) { throw $mode }
+    if ($mode -ne 'direct') {
+        python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct-motion" "$out-motion"
+        python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct-stop" "$out-stop" --settle-at 210
+    }
+}
+```
+
+`--settle-at N` は `--shots` と `--grass-route` で N 枚目まで移動し、視点・天候のシミュレーションを止める。
+ページの要求・生成・公開と描画は 120 枚分続ける。1、10、30、60、120 枚後に `hold-*.png` と公開数を記録する。
+比較スクリプトは各時点で同じ位置の左下 960×432 画素を切り出し、輝度からぼかしを引いた値の標準偏差を直接版で割る。
+値が 1 に近くても同じ模様とは限らないので SSIM と原画を併用する。
+
+#### その他の視点と計測項目
+
 固定視点の計測では `--grass-route` を `--camera 6` に換え、別の出力先で実行する。
 乾いた地表の 5 素材を並べて見るには、撮影の `$common` から `--grass-route --without-grass` を外し、
 `--bare-ground --survey strip --ground-style strip --dry --still` を加える。
@@ -370,6 +411,8 @@ python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direc
 候補の前後を含め、継ぎ目、急なぼけ、濡れと反射を目視で確認する。
 
 GPU の検証は計測と別に行う。上の撮影・計測用の `$common` をそのまま使い、API ごとに実行する。
+併用版の検査では下のループを `foreach ($rate in 480,240)` に変更し、`$n = 72` として
+`--ground-vt $rate` に `--ground-hybrid` を追加する。
 同じ 256 m 四方に対して、960 では 1 辺 2,048 ページ、30001 では 64,003 ページを扱う。
 後者は仮想アドレスの端数と容量を調べる設定で、実用向けの解像度ではない。
 

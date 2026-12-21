@@ -36,7 +36,7 @@
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
-- [地形の生成・編集と水系](design/terrain.md)、[地表被覆の GPU 合成と仮想テクスチャ](design/terrain.md#ground-pages)
+- [地形の生成・編集と水系](design/terrain.md)、[地表被覆の GPU 合成と仮想テクスチャ](design/terrain.md#ground-pages)、[最近景の比較](verification/world.md#ground-hybrid)
 - [川、水たまり、水際](design/water.md)
 - [時刻・天候・風・雨と夜空](design/environment.md)
 - [森林のクックと広域描画](design/forest.md)

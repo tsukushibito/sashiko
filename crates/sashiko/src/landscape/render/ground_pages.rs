@@ -60,6 +60,7 @@ impl GpuPageProducer for Producer {
     }
 }
 pub(super) struct Plan {
+    pub hybrid: bool,
     producer: Arc<Producer>,
     plan: VirtualPlan,
     id: TextureId,
@@ -76,6 +77,7 @@ impl Plan {
         program: CoverProgram,
         lens: Lens,
         extent: [u32; 2],
+        hybrid: bool,
     ) -> Result<Self> {
         let start = Instant::now();
         let grid = detail.base().grid();
@@ -105,12 +107,13 @@ impl Plan {
         )?;
         Ok(Self {
             producer,
+            hybrid,
             plan,
             id,
             chart: chart::Chart::build(detail)?,
             preparation: start.elapsed(),
             cells,
-            view: View::new(detail, lens, extent),
+            view: View::new(detail, lens, extent, hybrid),
         })
     }
     pub fn prepare(&self, prep: &mut Preparation) -> Result<()> {
@@ -176,6 +179,7 @@ impl Plan {
             id: self.id,
             layout,
             _chart: chart,
+            hybrid: self.hybrid,
             view: None,
             requested: None,
             cooldown: false,
@@ -224,6 +228,7 @@ pub(super) struct Pages {
     id: TextureId,
     layout: PageLayout,
     _chart: ManagedImage,
+    hybrid: bool,
     view: Option<View>,
     requested: Option<View>,
     cooldown: bool,
@@ -294,7 +299,7 @@ impl Pages {
     ) -> Result<()> {
         #[cfg(feature = "frame-profiling")]
         let _timer = trace::zone("ground_vt");
-        let view = View::new(detail, lens, extent);
+        let view = View::new(detail, lens, extent, self.hybrid);
         // Pace moving views at one batch per two draws. Retain the last
         // pose so lookahead is in frame units even when we skip a batch.
         if std::mem::take(&mut self.cooldown) && self.view != Some(view) {

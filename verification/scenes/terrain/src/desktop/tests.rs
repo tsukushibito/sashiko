@@ -2,6 +2,32 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+    };
+    assert!(parse(&["--shots", "out", "--ground-hybrid"]).is_err());
+    assert!(parse(&["--shots", "out", "--ground-hybrid", "--ground-vt", "0"]).is_err());
+    assert!(parse(&["--shots", "out", "--settle-at", "210"]).is_err());
+    assert!(parse(&["--grass-route", "--settle-at", "210"]).is_err());
+    assert!(parse(&["--shots", "out", "--grass-route", "--settle-at", "0"]).is_err());
+    let args = parse(&[
+        "--shots",
+        "out",
+        "--grass-route",
+        "--settle-at",
+        "210",
+        "--ground-hybrid",
+        "--ground-vt",
+        "480",
+    ])
+    .unwrap();
+    assert_eq!(args.options.ground_vt, Some(480));
+    assert!(args.options.ground_hybrid);
+    assert_eq!(args.options.settle_at, Some(210));
+}
+
+#[test]
 fn split_requires_a_vulkan_frame_profile() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(

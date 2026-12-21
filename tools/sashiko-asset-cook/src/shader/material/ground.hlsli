@@ -2,22 +2,12 @@
 #define SASHIKO_GROUND_COVER
 #include "ground_grain.hlsli"
 MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
-    UvGradient chart, float4 mask, float2 world_uv, Texture2D<float4> details, SamplerState ds, Texture2D<float4> weights_map, float4 water,
+    UvGradient chart, GroundSite surface_data, float4 water,
     Texture2D<float4> colors, SamplerState cs, Texture2D<float4> relief, SamplerState rs) {
 #ifdef SASHIKO_DIAG_NO_COVER
     return bed;
 #else
-    // Optional second page shares the same sampler and descriptor as
-    // site detail. Clamp each page independently at terrain edges.
-    uint w,h,sw,sh;
-    weights_map.GetDimensions(w,h);
-    details.GetDimensions(sw,sh);
-    float2 dims=float2(w,h);
-    float2 site_uv=clamp(world_uv*dims,.5,dims-.5)/float2(sw,sh);
-    float4 site=details.SampleLevel(ds,site_uv,0);
-    float4 meadow=0.;
-    if(w!=sw || h!=sh)
-        meadow=details.SampleLevel(ds,site_uv+1.-dims/float2(sw,sh),0);
+    float4 mask=surface_data.mask, site=surface_data.detail, meadow=surface_data.meadow;
     float fraction=dot(mask,1.0.xxxx)+site.x;
     // The clumps fade to a diffuse footprint. Keep the wet substrate,
     // micro-relief and rut lighting between stems.

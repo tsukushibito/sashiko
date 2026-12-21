@@ -28,7 +28,7 @@
         {"op":"blend","a":12,"b":10,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"a","factor":{"fixed":1}}},
         {"op":"blend","a":8,"b":13,"weight":{"texture":{"image":"water","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"g","factor":{"fixed":1}}},
         {"op":"blend","a":14,"b":4,"weight":{"texture":{"image":"cover","sampler":{"u":"clamp","v":"clamp","mip":null}},"channel":"r","factor":{"fixed":1}}},
-        {"op":"layer","base":15,"layer":{"kind":"ground_cover","color":"sward","relief":"sward_relief","weights":"habitat","extra":"habitat_extra","water":"water"}}
+        {"op":"layer","base":15,"layer":{"kind":"ground_cover","hybrid_grid":"cover","color":"sward","relief":"sward_relief","weights":"habitat","extra":"habitat_extra","water":"water"}}
       ],
       "output": 16
     },

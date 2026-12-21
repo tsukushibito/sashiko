@@ -102,6 +102,8 @@ pub struct TerrainSettings {
     /// Opt into GPU-composed ground pages on a static terrain window.
     /// Requested texels per metre, rounded up to whole pages on each axis.
     pub ground_texels_per_metre: Option<u32>,
+    /// Retain direct sampling for sub-millimetre footprints on a paged terrain.
+    pub ground_hybrid: bool,
     pub extent: [u32; 2],
     pub light: Light,
     pub virtual_shadows: bool,
@@ -118,6 +120,7 @@ impl Default for TerrainSettings {
     fn default() -> Self {
         Self {
             ground_texels_per_metre: None,
+            ground_hybrid: false,
             extent: [1280, 720],
             light: Light::Ibl,
             virtual_shadows: true,
@@ -189,6 +192,7 @@ impl TerrainRenderer {
         } = scene;
         let TerrainSettings {
             ground_texels_per_metre,
+            ground_hybrid,
             extent,
             light,
             virtual_shadows,
@@ -202,6 +206,9 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if ground_hybrid && ground_texels_per_metre.is_none() {
+            return Err("hybrid cover requires ground VT".into());
+        }
         if interactive && ground_texels_per_metre.is_some() {
             return Err("ground VT requires an immutable terrain window".into());
         }
@@ -243,7 +250,12 @@ impl TerrainRenderer {
         for name in geometry::NAMES {
             let graph = graphs.get(name).ok_or("missing terrain material")?;
             let graph = if name == "ground" && ground_texels_per_metre.is_some() {
-                graph.paged_ground().ok_or("missing terrain cover layer")?
+                if ground_hybrid {
+                    graph.hybrid_ground()
+                } else {
+                    graph.paged_ground()
+                }
+                .ok_or("missing terrain cover layer or grid")?
             } else {
                 graph.clone()
             };
@@ -415,7 +427,7 @@ impl TerrainRenderer {
             .map(|rate| {
                 use sashiko_renderer::passes::ground::{CoverProgram, MODULE};
                 let program = CoverProgram::import(fmt, &read(MODULE)?)?;
-                ground_pages::Plan::new(&ground.detail, rate, program, lens, extent)
+                ground_pages::Plan::new(&ground.detail, rate, program, lens, extent, ground_hybrid)
             })
             .transpose()?;
         let extra = if let Some(plan) = &pages {
@@ -577,12 +589,18 @@ impl TerrainRenderer {
         }
         Ok(())
     }
-    pub fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
-        self.tick += 1;
-        renderer.set_camera(self.lens.view(self.extent)?);
+    /// Continue page requests for a frozen view without advancing simulation time.
+    pub fn update_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
         if let Some(pages) = &mut self.maps.pages {
             pages.advance(renderer, &self.ground.detail, self.lens, self.extent)?;
         }
+        Ok(())
+    }
+
+    pub fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
+        self.tick += 1;
+        renderer.set_camera(self.lens.view(self.extent)?);
+        self.update_ground_pages(renderer)?;
         self.sky = self.maps.sky.at(&self.snapshot);
         self.sun = Sun::from_lux(
             self.sky.light_direction.to_array(),

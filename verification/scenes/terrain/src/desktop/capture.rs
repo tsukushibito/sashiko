@@ -137,6 +137,9 @@ pub(super) fn shots(
     } else {
         65
     };
+    if options.settle_at.is_some_and(|n| n > frames) {
+        return Err("--settle-at exceeds the shot count".into());
+    }
     let mut log = if let Some(survey) = options.survey {
         let mut file =
             std::io::BufWriter::new(std::fs::File::create(output.join("survey.ndjson"))?);
@@ -188,6 +191,7 @@ pub(super) fn shots(
             }
         }
         let save = options.all_frames
+            || options.settle_at == Some(n)
             || (stage.steady && (n == frames || n == stage.rt.display_hz * 5))
             || (stage.grass_demo && matches!(n, 260 | 360 | 480 | 600 | 720))
             || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
@@ -210,6 +214,30 @@ pub(super) fn shots(
         // including those without PNG output. Timing runs never take this path.
         if !renderer.wait_idle(WAIT)? {
             return Err("display capture did not retire".into());
+        }
+        if options.settle_at == Some(n) {
+            // Repeat presentation, including actual page dispatch and publication,
+            // without stepping the camera, weather or audio simulation.
+            for elapsed in 1..=120 {
+                stage.rt.tick += 1;
+                stage.rt.update_ground_pages(&mut renderer)?;
+                let capture = matches!(elapsed, 1 | 10 | 30 | 60 | 120);
+                present(
+                    &mut host,
+                    &mut renderer,
+                    &mut stage,
+                    n + elapsed,
+                    capture.then_some(CapturePlane::DisplayColor),
+                    |_, image| save_png(&output.join(format!("hold-{elapsed:03}.png")), image),
+                )?;
+                if !renderer.wait_idle(WAIT)? {
+                    return Err("settled capture did not retire".into());
+                }
+                if capture && let Some(stats) = stage.rt.ground_page_stats() {
+                    println!("hold {elapsed}: {:?}", stats.stream);
+                }
+            }
+            break;
         }
         if let Some(file) = &mut log {
             let stats = stage.rt.weather.drops.stats();

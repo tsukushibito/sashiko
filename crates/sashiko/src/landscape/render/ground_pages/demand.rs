@@ -12,10 +12,11 @@ pub(super) struct View {
     yaw: f32,
     pitch: f32,
     extent: [u32; 2],
+    hybrid: bool,
 }
 
 impl View {
-    pub fn new(detail: &TerrainDetail, lens: Lens, extent: [u32; 2]) -> Self {
+    pub fn new(detail: &TerrainDetail, lens: Lens, extent: [u32; 2], hybrid: bool) -> Self {
         let [min, max] = detail.base().grid().bounds();
         let size = [max[0] - min[0], max[1] - min[1]];
         let [x, y, z] = lens.eye.to_array();
@@ -27,6 +28,7 @@ impl View {
             yaw: lens.yaw,
             pitch: lens.pitch,
             extent,
+            hybrid,
         }
     }
 
@@ -93,6 +95,16 @@ impl View {
                         let t = (v * ahead + b * altitude).abs() - depth * half_y;
                         // Keep a halo for motion, slopes and page corners.
                         if depth < -1. || u.max(t) > 1.2 {
+                            continue;
+                        }
+                        // On the tangent plane the horizontal pixel span is depth/focal.
+                        // Omit a leaf only if even its far corner is well inside the
+                        // direct region (0.8 mm). Keep parents for slopes and sudden cuts.
+                        if self.hybrid
+                            && mip == 0
+                            && (depth + std::f32::consts::FRAC_1_SQRT_2) * side
+                                < 0.00075 * focal_pixels
+                        {
                             continue;
                         }
                         // At grazing angles the footprint grows with both

@@ -234,6 +234,18 @@ impl Builder {
         self.map(&map, SampleKind::Linear)
     }
 
+    fn ground_sources(&mut self, color: &str, relief: &str) -> Result<[usize; 2]> {
+        let atlas = |image: &str| {
+            let mut map = texture(image);
+            map.uv.set = 1;
+            map
+        };
+        Ok([
+            self.map(&atlas(color), SampleKind::Srgb)?,
+            self.map(&atlas(relief), SampleKind::Linear)?,
+        ])
+    }
+
     pub fn op(&mut self, node: &Node, index: impl Fn(SurfaceId) -> usize) -> Result<Operation> {
         Ok(match node {
             Node::Mix { a, b, weight } => Operation::Mix {
@@ -249,12 +261,17 @@ impl Builder {
             Node::Layer { base, layer } => match layer {
                 Layer::GroundPages {
                     pages,
+                    near,
                     weights,
                     extra,
                     water,
                 } => Operation::GroundPages {
                     base: index(*base),
                     pages: self.ground_map(pages)?,
+                    near: near
+                        .as_ref()
+                        .map(|[c, r]| self.ground_sources(c, r))
+                        .transpose()?,
                     weights: self.ground_map(weights)?,
                     extra: self.ground_map(extra)?,
                     water: self.ground_map(water)?,
@@ -265,22 +282,19 @@ impl Builder {
                     weights,
                     extra,
                     water,
+                    ..
                 } => {
                     let weights = self.ground_map(weights)?;
                     let extra = self.ground_map(extra)?;
                     let water = self.ground_map(water)?;
-                    let atlas = |image: &str| {
-                        let mut map = texture(image);
-                        map.uv.set = 1;
-                        map
-                    };
+                    let [color, relief] = self.ground_sources(color, relief)?;
                     Operation::GroundCover {
                         base: index(*base),
                         weights,
                         extra,
                         water,
-                        color: self.map(&atlas(color), SampleKind::Srgb)?,
-                        relief: self.map(&atlas(relief), SampleKind::Linear)?,
+                        color,
+                        relief,
                     }
                 }
                 Layer::Coat(c) => Operation::Coat {

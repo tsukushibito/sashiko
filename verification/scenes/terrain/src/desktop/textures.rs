@@ -222,6 +222,45 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_shares_site_grid_but_retains_the_source_atlases() -> Result<()> {
+        let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?;
+        let graph = &graphs["ground"];
+        assert!(graphs["boulder"].hybrid_ground().is_none());
+        let t = graph.hybrid_ground().unwrap().compile()?;
+        assert_eq!(t.maps().len(), ir::MAX_MATERIAL_MAPS);
+        assert_eq!(t.normal_uv_set(), Some(1));
+        assert_eq!(t.coverage_key(), graph.compile()?.coverage_key());
+        assert_ne!(
+            t.shader_key(),
+            graph.paged_ground().unwrap().compile()?.shader_key()
+        );
+        let ir::Operation::GroundPages {
+            pages,
+            near: Some([color, relief]),
+            weights,
+            extra,
+            water,
+            ..
+        } = *t.operations().last().unwrap()
+        else {
+            panic!("expected hybrid pages");
+        };
+        assert_eq!(
+            [pages, color, relief, weights, extra, water]
+                .map(|i| t.maps()[i].texture.image.as_str()),
+            [
+                "habitat_pages",
+                "sward",
+                "sward_relief",
+                "cover",
+                "habitat_extra_packed",
+                "water"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn wet_and_dry_ground_share_the_same_five_grain_samples() {
         let graphs =
             ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();

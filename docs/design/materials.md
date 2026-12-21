@@ -82,6 +82,10 @@ door.set(Scope::Instance, "wet", &[0.8])?;
   ネイティブの材質プロファイルで出力が `ground_cover` の場合、`MaterialGraph::paged_ground` で
   この版もクックする。色と凹凸の入力を、重みの名前に `_pages` を付けた
   4 面の VT 1 枚に置き換える。深度用のキー、UV1 の接線、下地と水の入力は共通。
+  `ground_cover.hybrid_grid` に重みと同じ寸法の下地マップ名を指定すると、
+  `MaterialGraph::hybrid_ground` の版もクックする。`ground_pages.near` は色と凹凸の入力名で、
+  このときの `weights` は格子の寸法を与える。`extra` の名前に `_packed` を付けた画像から
+  補助情報、4 種の重み、任意の遠景の草をこの順で読む。各面は同じ大きさで縦か横に連結する。
   画像の登録時に形式と面数を検査する。任意の Graph の画像ビューを束ねる
   `MaterialArguments`、静的な参照評価、照明ベイクでは使用できない。
 - 形状を抜く `coverage` は全体に一つ。モードは `opaque`、`mask`、`blend`。

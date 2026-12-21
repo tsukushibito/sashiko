@@ -14,20 +14,13 @@ float2 ground_shift(MaterialFrame f, float3 view, UvGradient chart, UvGradient s
     return clamp((screen.x*site.dx+screen.y*site.dy)*resolution,-3.5,3.5);
 }
 MaterialClosure ground_pages(MaterialClosure bed, MaterialFrame f, float3 view, UvGradient chart,
-    UvGradient world, float4 mask, Texture2D<float4> weights, Texture2D<float4> details,
-    SamplerState ds, float4 water, Texture2D<float4> pages, SamplerState ps) {
+    UvGradient world, GroundSite surface_data, float4 water, Texture2D<float4> pages, SamplerState ps) {
 #ifdef SASHIKO_DIAG_NO_COVER
     return bed;
 #else
-    uint2 dims, ext, physical;
-    weights.GetDimensions(dims.x,dims.y);
-    details.GetDimensions(ext.x,ext.y);
-    float2 site_uv=clamp(world.uv*dims,.5,float2(dims)-.5)/float2(ext);
-    float4 site=details.SampleLevel(ds,site_uv,0);
+    uint2 physical;
+    float4 mask=surface_data.mask, site=surface_data.detail, meadow=surface_data.meadow;
     float span=max(length(chart.dx),length(chart.dy))*.8;
-    float4 meadow=0.;
-    if(any(ext!=dims))
-        meadow=details.SampleLevel(ds,site_uv+1.-float2(dims)/float2(ext),0);
     float canopy=meadow.a*smoothstep(.012,.060,span);
     float fraction=dot(mask,1.0.xxxx)+site.x;
     if(fraction<.001 && canopy<=0.) return bed;

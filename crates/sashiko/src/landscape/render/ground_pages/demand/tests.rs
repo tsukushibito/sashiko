@@ -9,6 +9,7 @@ fn sample() -> View {
         yaw: 0.,
         pitch: -0.32,
         extent: [1920, 1080],
+        hybrid: false,
     }
 }
 
@@ -102,6 +103,25 @@ fn motion_keeps_intermediate_pages_under_backpressure() -> io::Result<()> {
     let total: u32 = counts.iter().sum();
     assert!(total > 0 && counts[0] * 3 >= total * 2);
     assert!(counts[2] * 100 < total);
+    Ok(())
+}
+
+#[test]
+fn hybrid_skips_only_near_leaves_and_preserves_transition_and_parents() -> io::Result<()> {
+    let shape = [1024; 2];
+    let full = requests(sample(), shape)?;
+    let hybrid = requests(
+        View {
+            hybrid: true,
+            ..sample()
+        },
+        shape,
+    )?;
+    assert!(hybrid.is_subset(&full));
+    assert!(full.difference(&hybrid).all(|key| key.mip == 0));
+    let near = PageKey::leaf([512, 513]);
+    assert!(full.contains(&near) && !hybrid.contains(&near));
+    assert!(hybrid.contains(&PageKey::leaf([512, 516])));
     Ok(())
 }
 

@@ -319,14 +319,13 @@ pub(super) fn prepare(
     for target in targets.into_iter().filter(|t| !t.materials.is_empty()) {
         let modules = super::plan(format, [&target.settings])?;
         for (name, graph) in target.materials {
-            // Terrain chooses between direct evaluation and a generated
-            // cover atlas at load. Both share all substrate and depth code.
-            let paged = if format == ShaderFormat::Wgsl {
-                None
+            // The two native VT variants share the direct graph's substrate and depth.
+            let streamed = if format == ShaderFormat::Wgsl {
+                [None, None]
             } else {
-                graph.paged_ground()
+                [graph.paged_ground(), graph.hybrid_ground()]
             };
-            for graph in std::iter::once(graph).chain(paged) {
+            for graph in std::iter::once(graph).chain(streamed.into_iter().flatten()) {
                 let levels = graph
                     .plan_lods()
                     .and_then(|plan| plan.compile())

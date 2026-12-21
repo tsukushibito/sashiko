@@ -130,14 +130,26 @@ fn operations(
             Operation::GroundPages {
                 base,
                 pages,
+                near,
                 weights,
                 extra,
                 water,
             } => {
+                declarations.push_str(include_str!("ground_site.hlsli"));
                 declarations.push_str(include_str!("ground_pages.hlsli"));
-                format!(
-                    "ground_pages(c{base},frame,view,uv1,uv0,texel{weights},map{weights},map{extra},state{extra},texel{water},map{pages},state{pages})"
-                )
+                let packed = near.is_some();
+                let args = format!(
+                    "c{base},frame,view,uv1,uv0,ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},{packed}),texel{water},map{pages},state{pages}"
+                );
+                if let Some([color, relief]) = near {
+                    declarations.push_str(include_str!("ground.hlsli"));
+                    declarations.push_str(include_str!("ground_hybrid.hlsli"));
+                    format!(
+                        "ground_hybrid({args},map{color},state{color},map{relief},state{relief})"
+                    )
+                } else {
+                    format!("ground_pages({args})")
+                }
             }
             Operation::GroundCover {
                 base,
@@ -147,9 +159,10 @@ fn operations(
                 extra,
                 water,
             } => {
+                declarations.push_str(include_str!("ground_site.hlsli"));
                 declarations.push_str(include_str!("ground.hlsli"));
                 format!(
-                    "ground_cover(c{base},frame,view,uv1,texel{weights},uv0.uv,map{extra},state{extra},map{weights},texel{water},map{color},state{color},map{relief},state{relief})"
+                    "ground_cover(c{base},frame,view,uv1,ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},false),texel{water},map{color},state{color},map{relief},state{relief})"
                 )
             }
             Operation::Mix { a, b, weight } | Operation::Blend { a, b, weight } => {

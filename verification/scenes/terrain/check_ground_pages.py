@@ -38,6 +38,20 @@ def measure(a, b):
                 below_20=int((ratio < 0.2).sum()), below_45=int((ratio < 0.45).sum()))
 
 
+def compare_hold(direct, paged, frame):
+    """Same lower-left native crop as the close-up comparison video."""
+    rows = []
+    for elapsed in (0, 1, 10, 30, 60, 120):
+        name = f"hold-{elapsed:03}.png" if elapsed else f"{frame:03}.png"
+        a, b = (read(root / name)[1][648:, :960] for root in (direct, paged))
+        ref = float((a - blur(a)).std())
+        if ref <= 1.5:
+            raise ValueError(f"{name}: insufficient reference detail")
+        rows.append(dict(elapsed=elapsed, contrast_ratio=round(float((b - blur(b)).std()) / ref, 5),
+                         **measure(a, b)))
+    return rows
+
+
 def compare(direct, paged, still=False):
     def indices(root):
         return tuple(sorted(int(p.stem) for p in root.glob("*.png")))
@@ -84,7 +98,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("direct", type=Path)
     parser.add_argument("paged", type=Path)
-    parser.add_argument("--still", action="store_true", help="compare two single-frame captures")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--still", action="store_true", help="compare two single-frame captures")
+    scope.add_argument("--settle-at", type=int, help="compare the 960x432 crop on a frozen shot")
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    print(json.dumps(compare(args.direct, args.paged, args.still), indent=2))
+    if args.settle_at is not None:
+        result = compare_hold(args.direct, args.paged, args.settle_at)
+    else:
+        result = compare(args.direct, args.paged, args.still)
+    print(json.dumps(result, indent=2))

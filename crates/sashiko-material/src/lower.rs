@@ -117,6 +117,8 @@ pub enum Operation {
     GroundPages {
         base: usize,
         pages: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        near: Option<[usize; 2]>,
         weights: usize,
         extra: usize,
         water: usize,

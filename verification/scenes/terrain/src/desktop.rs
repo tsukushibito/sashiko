@@ -102,6 +102,9 @@ pub(super) struct Options {
     /// Compose static ground cover on the GPU at this many texels per metre.
     #[arg(long,value_name="TEXELS_PER_METRE",value_parser=clap::value_parser!(u32).range(1..),conflicts_with="studio_check")]
     ground_vt: Option<u32>,
+    /// Evaluate the finest visible ground material directly, transitioning to VT.
+    #[arg(long, requires = "ground_vt")]
+    ground_hybrid: bool,
     /// Inspect the terrain, river and pools without props or their GI proxies.
     #[arg(long, conflicts_with = "terrain_only")]
     bare_ground: bool,
@@ -111,6 +114,9 @@ pub(super) struct Options {
     /// Repeat a ground-relative pass from the meadow to the edge of the road.
     #[arg(long,conflicts_with_all=["camera","survey"])]
     grass_route: bool,
+    /// End the route on this shot and render 120 more frames with frozen weather and camera.
+    #[arg(long, requires_all = ["shots", "grass_route"], conflicts_with_all = ["grass_demo","still"], value_parser=clap::value_parser!(u32).range(1..))]
+    settle_at: Option<u32>,
     /// Observe two crossings through the meadow followed by recovery.
     #[arg(long,conflicts_with_all=["camera","survey","studio_check"])]
     grass_demo: bool,
@@ -401,6 +407,7 @@ fn open(
     let water = lab::water(&cook, &ground)?;
     let settings = TerrainSettings {
         ground_texels_per_metre: options.ground_vt,
+        ground_hybrid: options.ground_hybrid,
         extent,
         light,
         virtual_shadows: options.shadows != Some(Shadows::Off),
