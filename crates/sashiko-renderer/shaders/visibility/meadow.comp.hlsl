@@ -30,6 +30,35 @@ cbuffer Meadow : register(b0) {
 Texture2D<float4> field : register(t1);
 Texture2D<float4> atlas : register(t2);
 #ifndef BUDGET
+// The first 20 words are the snapped world origin, wetness and three
+// pairs of species profiles. Two species share each 8-byte texel.
+StructuredBuffer<uint> contacts : register(t6);
+float4 response_cell(int2 c,uint n,uint base,uint species) {
+    uint2 uv=uint2(clamp(c,0,int(n)-1));
+    uint bits=contacts[base+2u*(uv.y*n+uv.x)+species];
+    return float4(float(int(bits<<24)>>24)/127.,float(int(bits<<16)>>24)/127.,
+                  float((bits>>16)&255u)/255.,float(bits>>24)/255.);
+}
+float4 sample_contact(float2 wp,uint species) {
+    float2 offset=wp-asfloat(uint2(contacts[0],contacts[1]));
+    float edge=max(abs(offset.x),abs(offset.y));
+    if (edge>=25.) return 0.;
+    bool closeRange=edge<3.87;
+    uint n=closeRange ? 128u:64u;
+    uint base=closeRange ? 20u:32788u;
+    float2 cell=offset*(closeRange ? 16.:1.25)+float(n)*.5-.5;
+    int2 p=int2(floor(cell));
+    float2 f=frac(cell);
+    float4 a=lerp(response_cell(p,n,base,species),response_cell(p+int2(1,0),n,base,species),f.x);
+    float4 b=lerp(response_cell(p+int2(0,1),n,base,species),response_cell(p+1,n,base,species),f.x);
+    return lerp(a,b,f.y);
+}
+float3 bend_organ(float3 pt,float3 pivot,float2 slope,float sag) {
+    float3 d=pt-pivot;
+    float height=max(0.,d.y);
+    float3 moved=d+float3(slope.x*height,-height*sag,slope.y*height);
+    return pivot + moved*sqrt(max(1.e-12,dot(d,d))/max(1.e-12,dot(moved,moved)));
+}
 RWStructuredBuffer<Blade> blades : register(u3);
 StructuredBuffer<uint> decisions : register(t5);
 #else
@@ -236,21 +265,53 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 origin.y=height_at(anchor,foot.y);
                 // One response per rooted plant, including all plume
                 // filaments. Blend back to the patch wind on the next LOD.
-                float2 localShear=shear;
-                if(lod==0u) {
-                    float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
-                    float weight=saturate(1.5-length(anchor-eye_focal.xz));
-                    localShear=lerp(shear,breeze*response,weight);
-                    if(v.p.w==2.) localShear=0.;
+                uint species=card ? (kind==1u ? 0u:1u):uint(v.axis.w>=8.);
+                uint param=8u+kind*4u+2u*species;
+                float flex=saturate(asfloat(contacts[param]));
+                float wet=saturate(asfloat(contacts[2u+kind*2u+species]));
+                float load=wet*saturate(asfloat(contacts[param+1u]));
+                float rangeM=length(anchor-eye_focal.xz);
+                float4 force=0.;
+                if(rangeM<24.) {
+                    force=sample_contact(anchor,species)*(1.-smoothstep(18.,24.,rangeM));
                 }
+                float2 push=force.xy;
+                float drop=force.w;
+                float2 localShear=shear;
+                if(!card){
+                    float reach=saturate((8.-rangeM)*.2);
+                    float sway=sin(front_time.w*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
+                    float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
+                    localShear=lerp(shear,breeze*response*(.78+.42*flex+.14*sway),reach);
+                    // Horizontal runners remain grounded.
+                    if(v.p.w==2.){push=0.;drop=0.;localShear=0.;}
+                }
+                localShear*=1.-.75*drop;
+                float2 windSlope=localShear;
+                localShear=card ? localShear+push:0.;
                 float3 end=place(v.r.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.p.xyz=place(v.p.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.q.xyz=place(v.q.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.r.xyz=end;
+                if(!card && v.p.w!=2.) {
+                    float3 pivot=float3(anchor.x,origin.y,anchor.y);
+                    float2 slope=windSlope+push*1.36;
+                    float sag=min(.94,.84*drop+.16*load);
+                    v.p.xyz=bend_organ(v.p.xyz,pivot,slope,sag);
+                    v.q.xyz=bend_organ(v.q.xyz,pivot,slope,sag);
+                    v.r.xyz=bend_organ(v.r.xyz,pivot,slope,sag);
+                    if(v.p.w==1.) {
+                        float fall=load*.12*length(v.r.xyz-v.p.xyz);
+                        v.r.y=max(origin.y+.0008,v.r.y-fall);
+                        v.q.y=max(origin.y+.0008,v.q.y-.25*fall);
+                    }
+                }
+                uint leafFlags=mask|(uint(round(wet*255.))<<9);
+                if(!card && v.p.w==1. && rangeM<2.)leafFlags|=(1u+(uint(more.y)%63u))<<17;
                 if(card) {
-                    v.axis.xyz=place(v.axis.xyz,part.zw,rot,origin,scale,tall,shear);
+                    v.axis.xyz=place(v.axis.xyz,part.zw,rot,origin,scale,tall,localShear);
                     v.meta=float4(1.,4.,0.,0.);
-                    v.state=float4(rotate2(root.xz,rot),root.y,mask).xzyw;
+                    v.state=float4(rotate2(root.xz,rot),root.y,float(leafFlags)).xzyw;
                 } else {
                     float type=v.p.w;
                     if(type==2. && abs(end.y-v.p.y)<.001) {
@@ -260,7 +321,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.axis.xz=rotate2(v.axis.xz,rot);
                     v.p.w=strip.z*scale;
                     v.meta=float4(strip.y,type,root.w,more.x);
-                    v.state=float4(more.y,0.,0.,mask);
+                    v.state=float4(more.y,0.,0.,float(leafFlags));
                 }
                 if(!outside_view(v,card)) append_blade(kind,bin,v);
             }

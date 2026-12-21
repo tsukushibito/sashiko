@@ -4,6 +4,59 @@
 [格子単位の積分](#froxel-integration-dispatch)には変更前後の起動数と画素の照合結果がある。
 木の遠景と旧表示限界の比較は [森林 LOD](forest.md)、移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。以下の過去の測定にある木の距離フェードと表示範囲は当時の設定。
 
+<a id="grass-interaction"></a>
+
+## 立体草の風・接触・雨
+
+`sashiko-wioa.45`。RTX 3060、1920 × 1080、Release。
+[渓谷の配布手順](../guides/terrain-runtime.md#ノシバとチガヤを配置する)と
+[植生スタジオの反応設定](../development/production-tools.md#grass-response)を使った。
+渓谷は同じ地形、混生・ノシバ・チガヤ、雨天 DDGI、VSM。変更前は `ac2f8162`。
+各 3 起動の中央値。渓谷は同期なしの 541 フレームから最初の 60 を除外して GPU 時間を集計した。草原はノシバの同期あり 241 フレーム。
+
+| 条件 | 渓谷 GPU p50 / p95 (ms) | 渓谷 fps | 草原 GPU p95 (ms) |
+| --- | ---: | ---: | ---: |
+| D3D12 変更前 | 10.214 / 10.660 | 98.1 | 6.536 |
+| D3D12 変更後 | 10.382 / 10.748 | 96.6 | 6.473 |
+| Vulkan 変更前 | 10.478 / 11.128 | 93.7 | 6.212 |
+| Vulkan 変更後 | 10.617 / 14.805 | 91.9 | 6.279 |
+
+Vulkan では遅いフレームが増えた。3 起動を合わせた各パスの p95 は `scene_opaque` が 3.25 → 7.05 ms、
+`meadow_cull` が 0.58 → 0.59 ms、`meadow surfaces` が 0.70 → 0.71 ms。発生箇所を示す値で、原因は未確定。
+60 fps は平均の目標。Vulkan では 16.67 ms を超えるフレームもあった。
+
+- 固定視点で歩いて走って戻るシナリオの 440 フレーム中、予熱後 381 サンプルの GPU p95 は D3D12 10.74 ms、Vulkan 14.48 ms。
+  CPU の `terrain_grass` は各 0.145 / 0.141 ms、`terrain_drops` は 0.106 / 0.111 ms、更新全体は 0.747 / 0.786 ms。
+  ルートと往復の各起動で、準備後から描画の回収まで Rust ヒープ、VMA ホスト操作、ネイティブ資源の生成・破棄はいずれも 0 件。
+- 音声付きの 720 フレームで草の上の着地 9 回、葉への衝撃 1,099 回、しずくの放出 127 回。停止後は草擦れのゲインが 0 に戻り、音声エラー 0。
+  同一経路の比較では変更前後 241 フレームの視点座標が一致。別にカメラ 10 で雨天を収録した。
+  30 cm の静止画は `turf`、`cogon`、`mixed-grass`、`plumes` の変更前と変更後の乾燥・濡れを比較した。
+- 配布ゲームは `--check` と各 API の `--ddgi --rain --frames 121` を通過。両方で雨の接触 201 回と歩行後の位置が一致。
+  スタジオは両 API で `edit --clean --preset mixed-grass --exercise --breeze` の 118 フレームを実行。
+  ノシバの復元時間を 4 → 12.5 → 4 秒に変えた出力では、ヘッダーの該当値だけが変化し、3 群落の画像 15 枚の更新はなかった。
+- Terrain Lab の `--studio-check` は通常版 D3D12 と開発用検証版 Vulkan で各 208 フレームを通過した。初期・編集・採用の各リビジョンが一致した。
+  開発用検証を有効にした往復シナリオも両 API で 180 フレーム実行した。
+- 地形の通常描画と植生の材質、[地形診断の全16組](../guides/profiling.md#material-diagnostics)を再生成し、既存の材質の承認値に一致した。
+
+### 再現手順
+
+`$project` に上記の渓谷の案件を指定し、`$taskRun` にその検査用の空きディレクトリを指定する。
+Vulkan には `--vulkan` を追加する。往復を測る場合は `--grass-route` を `--grass-demo` に、フレーム数を 440 に変更する。
+
+```powershell
+cargo build --locked --release -p terrain-lab --features native,memory-profiling
+$lab = "target/release/terrain-lab.exe"
+$scene = @("--source","$project/terrain.json","--assets","$project/.sashiko/assets","--scene","terrain-rain-gi","--width","1920","--mute","--frame-thread","high-qos")
+& $lab @scene --grass-route --no-vsync --frames 541 --profile-warmup 60 --memory-start 60 --frame-profile "$taskRun/render.json" --cpu-times "$taskRun/cpu.json"
+& $lab @scene --grass-route --shots "$taskRun/route" --all-frames
+& $lab @scene --grass-demo --shots "$taskRun/passage" --all-frames
+& $lab @scene --camera 10 --shots "$taskRun/rain" --all-frames
+```
+
+撮影ディレクトリの `grass.ndjson` には着地、葉への衝撃、しずく、群落ごとの濡れ、音声ゲイン、障害件数、影、視点を記録する。
+草原は `vegetation edit --clean --preset turf --prairie --gpu-grass --benchmark`、接写は
+`--prairie --benchmark` を `--camera near --shot <png>` に替え、濡れは `--wet` を加える。
+
 <a id="grass-gpu"></a>
 
 ## 群落の原本と GPU 描画の比較

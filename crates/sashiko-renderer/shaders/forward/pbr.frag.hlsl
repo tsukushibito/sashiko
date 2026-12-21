@@ -6,6 +6,9 @@
 #endif
 #include RENDERER_MATERIAL_INCLUDE
 #include "pbr_lighting.hlsli"
+#if defined(SASHIKO_LEAF_CARDS) && defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_COMPUTE_MATERIAL) && !defined(SASHIKO_NO_TANGENT) && !defined(SASHIKO_NO_UV0)
+#include "meadow_water.hlsli"
+#endif
 
 #if defined(BISTRO_LOCAL_LIGHTS)
 #include "local_light_pbr.hlsli"
@@ -131,10 +134,17 @@ float4 main(PixelInput input) : SV_Target0 {
     );
 #endif
 #if defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_COMPUTE_MATERIAL)
+#ifdef SASHIKO_LEAF_CARDS
+    apply_lod_coverage(input.mirrored & 1023u, input.pixel.xy);
+#else
     apply_lod_coverage(input.mirrored, input.pixel.xy);
+#endif
 #endif
     Surface surface = sampled.surface;
 #ifdef SASHIKO_LEAF_CARDS
+#if defined(BISTRO_TRANSFORMED_DIRECTIONS) && !defined(SASHIKO_COMPUTE_MATERIAL) && !defined(SASHIKO_NO_TANGENT) && !defined(SASHIKO_NO_UV0)
+    meadow_water(surface,input.mirrored,input.texcoord,input.world_tangent,input.world_position,camera.eye.xyz);
+#endif
     leaf_receiver(surface, receiver_plane, camera.light_color.w > 0.0
         ? -camera.camera_forward_blend.xyz : camera.eye.xyz - input.world_position);
 #else

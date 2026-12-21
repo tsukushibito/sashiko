@@ -23,6 +23,12 @@ pub enum Command {
     Promote,
     Blossom,
     Climate(usize),
+    Response(usize),
+    Rain,
+    WalkMode,
+    Try(bool),
+    Clear,
+    Pace,
 }
 pub const CLIMATE: [(&str, f32, f32); 8] = [
     ("濡れ", 0., 1.),
@@ -54,6 +60,13 @@ pub struct View {
     pub initial: Option<Plot>,
     pub clean: bool,
     pub elapsed: f32,
+    pub rain: usize,
+    pub walking: bool,
+    pub running: bool,
+    pub test: Option<bool>,
+    pub action: u64,
+    pub click: Option<[f32; 2]>,
+    pub reset: u64,
 }
 impl View {
     pub fn new(p: &Preview) -> Self {
@@ -77,6 +90,13 @@ impl View {
             initial: None,
             clean: false,
             elapsed: 0.,
+            rain: 0,
+            walking: false,
+            running: false,
+            test: None,
+            action: 0,
+            click: None,
+            reset: 0,
         };
         if let Preview::Grass(g) = p {
             v.reset(&g.design)
@@ -100,7 +120,38 @@ impl Editor {
     pub(super) fn grass(&mut self, c: Command) -> Result<()> {
         use Command::*;
         match c {
-            Tab(n) => self.meadow.tab = n,
+            Tab(n) => {
+                self.meadow.tab = n;
+                if n == 7 && matches!(self.shown().as_ref(),Preview::Grass(g) if g.levels.is_some())
+                {
+                    self.meadow.gpu = true;
+                    self.mode = Mode::Tree;
+                }
+            }
+            Response(_) => unreachable!(),
+            Rain => {
+                self.meadow.rain = (self.meadow.rain + 1) % 4;
+                self.wind = true;
+            }
+            WalkMode => {
+                self.meadow.walking ^= true;
+                self.wind = true;
+            }
+            Pace => self.meadow.running ^= true,
+            Clear => {
+                self.meadow.reset += 1;
+                self.meadow.click = None;
+                self.meadow.test = None;
+                self.meadow.rain = 0;
+            }
+            Try(rain) => {
+                self.meadow.test = if self.meadow.test == Some(rain) {
+                    None
+                } else {
+                    Some(rain)
+                };
+                self.wind = true;
+            }
             Stage(level) => {
                 self.mode = Mode::Tree;
                 self.meadow.level = level;

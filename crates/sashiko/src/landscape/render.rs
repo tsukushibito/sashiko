@@ -542,12 +542,12 @@ impl TerrainRenderer {
         )?;
         self.maps.ibl.nits_per_unit = self.sky.sky_lux;
         self.weather.tick(
+            self.grass.split(&self.maps.surface.field),
             &self.ground,
             &self.snapshot,
             &self.sky,
             (self.lens, moving),
-            &mut self.materials,
-            self.handles,
+            (&mut self.materials, self.handles),
         )?;
         if self.models.as_ref().is_some_and(Models::is_project) {
             let pivots = self.cover.pivots();

@@ -32,6 +32,7 @@ pub fn profile(d: &GrassDesign) -> Profile {
     let ratio = d.stand.ratio;
     Profile {
         side,
+        response: d.response,
         flex: 1. - 0.84 * (d.plants[0].stiffness * (1. - ratio) + d.plants[1].stiffness * ratio),
         ends: std::array::from_fn(|l| lod::Knob::End.value(d.lod[l], l)),
         fade: std::array::from_fn(|l| lod::Knob::Fade.value(d.lod[l], l)),

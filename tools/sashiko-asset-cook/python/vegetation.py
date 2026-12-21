@@ -138,6 +138,7 @@ def mesh_design(design):
     # Switching distances affect the header only. An absent lod array is
     # identical to an array of default controls.
     shape = copy.deepcopy(design)
+    shape.pop('response', None)
     for level in shape.get('lod', []):
         level.pop('end', None)
         level.pop('fade', None)

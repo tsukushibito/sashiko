@@ -19,6 +19,7 @@ use std::{
 #[derive(Default)]
 struct Input {
     keys: [bool; 8],
+    fast: bool,
     rain: bool,
     night: bool,
     exit: bool,
@@ -29,6 +30,7 @@ impl WindowControls for Input {
     fn key(&mut self, key: KeyCode, down: bool) {
         use KeyCode::*;
         match key {
+            ShiftLeft | ShiftRight => self.fast = down,
             Escape => self.exit = down,
             KeyR if down => self.rain = !self.rain,
             KeyN if down => self.night = !self.night,
@@ -46,6 +48,7 @@ impl WindowControls for Input {
     }
     fn focus_lost(&mut self) {
         self.keys.fill(false);
+        self.fast = false;
         self.drag = false;
     }
     fn mouse_button(&mut self, _: u16, pressed: bool) {
@@ -106,7 +109,7 @@ pub fn run(
         ..Default::default()
     };
     let mut host = WindowHost::open(
-        "Sashiko • Terrain Walk   |   WASD   Drag   R Rain   N Night",
+        "Sashiko • Terrain Walk   |   WASD   Shift Run   Drag   R Rain   N Night",
         settings.extent,
         Input {
             rain: has("--rain"),
@@ -183,7 +186,9 @@ pub fn run(
         let (sin, cos) = lens.yaw.sin_cos();
         let step = Vec3::new(cos, 0., sin) * (d - a)
             + Vec3::new(sin, 0., -cos) * (w - s + if frames.is_some() { 1. } else { 0. });
-        let next = world.ground.walk(feet, step * 0.046);
+        let next = world
+            .ground
+            .walk(feet, step * if input.fast { 5.5 / 60. } else { 0.046 });
         if world.ground.query([next.x(), next.z()]).is_some() {
             world.weather.walk(feet, next);
             feet = next;

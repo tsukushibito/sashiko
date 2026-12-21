@@ -35,7 +35,7 @@ pub(super) fn desc(img: &Image) -> ImageDesc {
 impl Preview {
     pub fn matches(&self, g: &Reference, wide: bool) -> bool {
         self.wide == wide
-            && self.design == g.design
+            && self.design.lod == g.design.lod
             && g.levels
                 .as_ref()
                 .is_some_and(|l| Arc::ptr_eq(l, &self.source))
@@ -66,6 +66,7 @@ impl Preview {
             frame,
             self.images.each_ref().map(|i| i.snapshot()),
             field.view,
+            field.motion.bytes(),
             field.materials(),
         )?)
     }

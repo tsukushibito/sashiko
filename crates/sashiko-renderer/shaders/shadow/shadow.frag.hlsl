@@ -55,7 +55,12 @@ void main(
     sample_shadow_material(texcoord, front_facing);
 #endif
 #ifdef RENDERER_CAMERA_DEPTH
+#ifdef SASHIKO_GRAPH
     apply_lod_coverage(mirrored, pixel.xy);
+#else
+    // The meadow carries water and droplet identity above the coverage bits.
+    apply_lod_coverage(mirrored & 1023u, pixel.xy);
+#endif
 #endif
 #ifdef SASHIKO_VISIBILITY
     // A u32 index count describes fewer than 2^31 triangle-list primitives.

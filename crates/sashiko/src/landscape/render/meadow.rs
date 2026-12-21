@@ -43,13 +43,16 @@ struct Part {
     object: RenderObject,
     triangles: usize,
 }
+pub(super) mod canopy;
 struct Stand {
+    leaves: canopy::Leaves,
     profile: Profile,
     footprint: Vec<[u8; 4]>,
     casters: Vec<Option<Part>>,
 }
 #[derive(Default)]
 pub struct Grass {
+    pub motion: crate::vegetation::grass::interaction::GrassInteractionField,
     stands: Vec<Stand>,
     owners: Vec<ManagedImage>,
     atlas: Option<ManagedImage>,
@@ -255,6 +258,7 @@ impl Grass {
         }
         self.stands.push(Stand {
             profile: proto.profile,
+            leaves: canopy::Leaves::new(&proto),
             footprint: proto.footprint.to_vec(),
             casters,
         });
@@ -303,6 +307,16 @@ impl Grass {
             -1.,
         ];
         view[6..].copy_from_slice(&env.wind.uniforms());
+        self.motion.prepare(
+            [eye.x(), eye.z()],
+            std::array::from_fn(|i| {
+                self.stands
+                    .get(i)
+                    .unwrap_or(&self.stands[0])
+                    .profile
+                    .response
+            }),
+        );
         let draw = self
             .work
             .as_mut()
@@ -314,6 +328,7 @@ impl Grass {
                     self.atlas.as_ref().ok_or("meadow missing")?.snapshot(),
                 ],
                 view,
+                self.motion.bytes(),
                 std::array::from_fn(|i| self.materials[(i / 5) * 2 + usize::from(i % 5 >= 3)]),
             )?;
         // The shadow pass has its own conservative reach. A camera rotation
@@ -336,12 +351,20 @@ impl Grass {
                 let (cos, sin) = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][cell.turn];
                 let [dx, dz] = cell.gradient;
                 let transform = |anchor: Vec3, h: f32, site: field::Site| {
+                    let contact = self
+                        .motion
+                        .bend([anchor.x(), anchor.z()], usize::from(site.kind != 1));
+                    let down = 0.76 * (contact[0] * contact[0] + contact[1] * contact[1]).min(1.);
+                    let bend = [
+                        bend[0] * (1. - down) + contact[0],
+                        bend[1] * (1. - down) + contact[1],
+                    ];
                     let scale = 0.42 + 0.58 * site.fill as f32 / 255.;
                     Transform::new([
                         [cos * scale, bend[0], sin * scale, anchor.x()],
                         [
                             (dx * cos - dz * sin) * scale,
-                            site.height as f32 / 150.,
+                            site.height as f32 / 150. * (1. - down),
                             (dx * sin + dz * cos) * scale,
                             h - 0.004,
                         ],

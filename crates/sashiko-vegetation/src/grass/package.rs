@@ -1,6 +1,7 @@
 //! A stand owns one local skeleton. LODs select existing axes, and only
 //! distant cards have vertices. Textures are verified object references.
 use super::blade::{Axis, Part};
+use super::interaction::GrassResponse;
 use crate::Vec3;
 use std::io::{self, Write};
 
@@ -9,13 +10,14 @@ pub const MAP_BYTES: usize = 2048 * 2048 + 1024 * 1024 + 512 * 512 + 256 * 256 +
 pub const FAR: usize = 64;
 const AXIS_BYTES: usize = 114;
 const STRIP_BYTES: usize = 10;
-const TAG: &[u8; 8] = b"SASGRS03";
+const TAG: &[u8; 8] = b"SASGRS04";
 pub const DIVISIONS: [usize; 5] = [4, 2, 2, 1, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
     pub side: usize,
     pub flex: f32,
+    pub response: [GrassResponse; 2],
     pub ends: [f32; 5],
     pub fade: [f32; 5],
 }
@@ -26,7 +28,12 @@ impl Profile {
     pub fn write(self, out: &mut impl Write) -> io::Result<()> {
         out.write_all(TAG)?;
         out.write_all(&(self.side as u32).to_le_bytes())?;
-        for value in [self.flex].into_iter().chain(self.ends).chain(self.fade) {
+        for value in [self.flex]
+            .into_iter()
+            .chain(self.ends)
+            .chain(self.fade)
+            .chain(self.response.into_iter().flat_map(|r| r.0))
+        {
             out.write_all(&value.to_le_bytes())?;
         }
         Ok(())
@@ -153,7 +160,17 @@ impl<'a> Prototype<'a> {
         for v in &mut nums {
             *v = f32::from_bits(word(&mut src)? as u32);
         }
+        let mut response = GrassResponse::presets();
+        for r in &mut response {
+            for v in &mut r.0 {
+                *v = f32::from_bits(word(&mut src)? as u32);
+            }
+            if !r.valid() {
+                return Err(bad());
+            }
+        }
         let profile = Profile {
+            response,
             side,
             flex: nums[0],
             ends: nums[1..6].try_into().unwrap(),
@@ -272,6 +289,7 @@ mod tests {
         Profile {
             side: 1,
             flex: 0.6,
+            response: GrassResponse::presets(),
             ends: [1., 4., 12., 30., 60.],
             fade: [0.25; 5],
         }
@@ -365,11 +383,26 @@ mod tests {
     }
 
     #[test]
+    fn reaction_header_is_checked_and_independent_of_geometry() {
+        let (mut bytes, _, _) = sample();
+        let mut p = Prototype::read(&bytes).unwrap().profile;
+        assert_eq!(p.response, GrassResponse::presets());
+        p.response[1].0[2] = 7.;
+        p.write(&mut bytes.as_mut_slice()).unwrap();
+        assert_eq!(Prototype::read(&bytes).unwrap().profile, p);
+        p.response[0].0[3] = f32::NAN;
+        p.write(&mut bytes.as_mut_slice()).unwrap();
+        assert!(Prototype::read(&bytes).is_err());
+        bytes[7] = b'3';
+        assert!(Prototype::read(&bytes).is_err());
+    }
+    #[test]
     fn incomplete_and_unbounded_packages_are_rejected() {
         let mut bytes = vec![];
         Profile {
             side: 4,
             flex: 0.6,
+            response: GrassResponse::presets(),
             ends: [1., 5., 15., 40., 100.],
             fade: [0.2; 5],
         }

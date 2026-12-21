@@ -122,6 +122,9 @@ impl Stage {
             status
         });
         edit_timing::step("after_edit");
+        if result.is_ok() {
+            self.rt.grass.motion.invalidate();
+        }
         if result.is_err() && changed {
             studio::restore_palette(&self.map_root, &self.cook)?;
         }

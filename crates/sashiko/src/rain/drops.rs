@@ -13,10 +13,12 @@ use std::{collections::BTreeMap, sync::Arc};
 const BIRTHS: usize = 20;
 const TICKS: usize = 84;
 const SPLASH_TICKS: usize = 10;
-const RIBBONS: usize = BIRTHS * TICKS;
+// At most one released drop per tick. It shares the optical path but
+// never feeds interception or changes the precipitation budget.
+const RIBBONS: usize = (BIRTHS + 1) * TICKS;
 const STEP_TICKS: usize = 19;
 const STEP_FANS: usize = 4;
-const SPLASHES: usize = RIBBONS + BIRTHS * (SPLASH_TICKS - 1);
+const SPLASHES: usize = RIBBONS + (BIRTHS + 1) * (SPLASH_TICKS - 1);
 const VOLUME_LIMIT: u32 = 32768;
 
 #[derive(Debug, Clone, Copy)]
@@ -41,6 +43,7 @@ impl Default for RainSettings {
     }
 }
 struct Drop {
+    released: bool,
     position: Vec3,
     velocity: Vec3,
     diameter_mm: f32,
@@ -351,7 +354,17 @@ impl Rain {
         weather: &Snapshot,
         radiance: f32,
         mut trace: impl FnMut(Vec3, Vec3) -> Option<RainContact>,
+        on_impact: impl FnMut(RainImpact),
+    ) -> PipelineResult<()> {
+        self.tick_canopy(weather, radiance, |a, b, _| trace(a, b), on_impact, None)
+    }
+    pub fn tick_canopy(
+        &mut self,
+        weather: &Snapshot,
+        radiance: f32,
+        mut trace: impl FnMut(Vec3, Vec3, bool) -> Option<RainContact>,
         mut on_impact: impl FnMut(RainImpact),
+        drip: Option<Vec3>,
     ) -> PipelineResult<()> {
         self.layer.set_radiance_scale(radiance)?;
         self.layer.rain.clear();
@@ -378,9 +391,12 @@ impl Rain {
                 * (1. / (1. + d.diameter_mm * 0.22));
             let old = Vec3::new(d.velocity.x(), 0., d.velocity.z());
             d.velocity += (target - old) * (0.09 / d.diameter_mm);
+            if d.released {
+                d.velocity = d.velocity - Vec3::Y * (9.81 / 60.);
+            }
             let step = d.velocity * (1. / 60.);
             let next = d.position + step;
-            let hit = trace(d.position, next);
+            let hit = trace(d.position, next, d.released);
             let head = hit.map_or(next, |c| c.point);
             let fraction = ((d.position.y() - head.y()) / (-step.y())).clamp(0., 1.);
             let visible = (fraction + shutter - 1.).max(0.);
@@ -416,6 +432,16 @@ impl Rain {
         }
         let base = self.ticks.wrapping_mul(0x9e3779b9) ^ self.seed;
         self.ticks = self.ticks.wrapping_add(1);
+        if let Some(position) = drip {
+            self.drops.push(Drop {
+                released: true,
+                position,
+                velocity: Vec3::Y * -0.27,
+                diameter_mm: 2.8,
+                age: 0,
+                seed: base ^ 0xa4ab,
+            });
+        }
         if weather.background.rain_mm_h == 0. {
             return Ok(());
         }
@@ -441,6 +467,7 @@ impl Rain {
                 RainModel::new(rate).resolved_drop(u)
             };
             self.drops.push(Drop {
+                released: false,
                 position,
                 velocity: class.velocity(s.velocity),
                 diameter_mm: class.diameter_mm,

@@ -65,6 +65,7 @@ impl Cache {
     fn geometry_key(d: &GrassDesign) -> GrassDesign {
         let mut geometry = d.clone();
         geometry.lod = Default::default();
+        geometry.response = GrassResponse::presets();
         for p in &mut geometry.plants {
             p.pigment = 1.;
             p.veins = 0.;
@@ -127,6 +128,7 @@ impl Cache {
         let mut verge = None;
         let levels = if d.single().is_none() {
             let mut config = d.clone();
+            config.response = GrassResponse::presets();
             config.lod = config.lod.map(lod::Settings::geometry);
             if self.levels.as_ref().is_none_or(|old| old.design != config) {
                 let levels = Levels::cook(

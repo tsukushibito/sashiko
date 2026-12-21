@@ -1,4 +1,6 @@
+use super::meadow::canopy::Canopy;
 use super::*;
+use crate::vegetation::grass::interaction::{GrassInteractionField, GrassInteractor};
 use crate::{
     environment::water::{Receiver, Response, SurfaceWater, TerrainWater},
     rain::{Footfall, Footsteps, Patch, Rain, RainContact, RainSurface, RippleField, WetMaterial},
@@ -20,6 +22,10 @@ pub struct Storm {
     pub uptake: [f32; 2],
 
     steps: Footsteps,
+    motion: [Option<GrassInteractor>; 8],
+    release: Option<Vec3>,
+    pub drips: u64,
+    grass_tick: u64,
     next_step: Option<Footfall>,
     pub foot_impacts: u32,
     pub foot_sprays: u32,
@@ -67,11 +73,13 @@ impl Storm {
             6.7,
             426781,
         )?;
+        let mut sound = crate::audio::ambience::Sound::new(audio)?;
+        sound.prepare_grass()?;
         let count = water.map().cells().len();
         Ok(Self {
             water,
             drops,
-            sound: crate::audio::ambience::Sound::new(audio)?,
+            sound,
             rings: RippleField::new(patch, [WAVE_SIZE; 2], WaterImpulses::CAPACITY)?,
             receivers: [receiver(Response::ROCK)?, receiver(Response::LEAF)?],
             levels: WaterLevels::default(),
@@ -80,6 +88,10 @@ impl Storm {
             uptake: [1.; 2],
 
             steps: Footsteps::default(),
+            motion: [None; 8],
+            release: None,
+            drips: 0,
+            grass_tick: 0,
             next_step: None,
             foot_impacts: 0,
             foot_sprays: 0,
@@ -98,6 +110,10 @@ impl Storm {
         self.drops.reset();
         self.rings.clear();
         self.steps = Footsteps::default();
+        self.motion.fill(None);
+        self.release = None;
+        self.drips = 0;
+        self.grass_tick = 0;
         self.next_step = None;
         self.foot_impacts = 0;
         self.foot_sprays = 0;
@@ -110,15 +126,42 @@ impl Storm {
     pub fn walk(&mut self, from: Vec3, to: Vec3) {
         let xz = |p: Vec3| Vec2::new(p.x(), p.z());
         self.next_step = self.steps.walk(xz(from), xz(to));
+        self.motion[0] = Some(GrassInteractor {
+            id: 0,
+            from: xz(from).to_array(),
+            to: xz(to).to_array(),
+            foot: self.next_step.map(|p| p.position.to_array()),
+            radius: 0.25,
+            height: 1.65,
+            speed: (xz(to) - xz(from)).length() * 60.,
+            grounded: true,
+        });
     }
-    pub fn tick(
+    /// Queue a second character for the next simulation tick. Slot zero
+    /// belongs to walk(). Replacing a sweep does not duplicate a footprint.
+    pub fn interact(&mut self, actor: GrassInteractor) -> bool {
+        if actor.id == 0 || !actor.moving() {
+            return false;
+        }
+        let slots = &mut self.motion[1..];
+        let Some(slot) = slots
+            .iter()
+            .position(|s| s.is_some_and(|p| p.id == actor.id))
+            .or_else(|| slots.iter().position(Option::is_none))
+        else {
+            return false;
+        };
+        slots[slot] = Some(actor);
+        true
+    }
+    pub(super) fn tick(
         &mut self,
+        (canopy, grass): (Canopy<'_>, &mut GrassInteractionField),
         ground: &Ground,
         s: &Snapshot,
         sky: &SkyFrame,
         camera: (Lens, bool),
-        materials: &mut Materials,
-        handles: [MaterialHandle; 5],
+        (materials, handles): (&mut Materials, [MaterialHandle; 5]),
     ) -> Result<()> {
         let (lens, moving) = camera;
         let eye = lens.eye;
@@ -142,7 +185,49 @@ impl Storm {
             handles[geometry::TWIGS],
             self.receivers[1].wetness(),
         )?;
+        let mut gains = [0.; 4];
+        let mut pan = 0.;
         if moving {
+            let input = std::mem::take(&mut self.motion);
+            if canopy.active() {
+                self.grass_tick += 1;
+                let drying = (1. - sampled.weather.humidity) * 1.5
+                    + sampled.velocity.length() * 0.08
+                    + 0.15
+                    + s.sun.direction.y().max(0.) * 0.35;
+                grass.advance(sampled.weather.rain_mm_h, drying, canopy.profiles());
+                let mut closest = f32::INFINITY;
+                for i in input.into_iter().flatten().filter(|i| i.moving()) {
+                    let dx = i.to[0] - eye.x();
+                    let dz = i.to[1] - eye.z();
+                    let distance = dx * dx + dz * dz;
+                    let levels = canopy.touch(grass, i);
+                    for (gain, level) in gains.iter_mut().zip(levels) {
+                        *gain += level / (1. + distance * 0.45);
+                    }
+                    if let Some(p) = i.foot {
+                        let right = lens.axes()[0];
+                        if distance < closest {
+                            pan =
+                                ((p[0] - eye.x()) * right.x() + (p[1] - eye.z()) * right.z()) * 3.;
+                            closest = distance;
+                        }
+                        if let Some(leaf) = canopy.trace(p, ground)
+                            && grass.water[leaf.kind][leaf.species] > 0.36
+                        {
+                            self.release = Some(leaf.tip);
+                            if i.id == 0
+                                && i.speed > 3.
+                                && ground
+                                    .contact(p, self.water.ponds())
+                                    .is_some_and(|(_, depth)| depth < 0.0005)
+                            {
+                                self.drops.foot_spray(leaf.tip, 0.2)?;
+                            }
+                        }
+                    }
+                }
+            }
             self.rings.tick();
             let ahead = eye + lens.axes()[2] * 1.55
                 - Vec3::new(sampled.velocity.x(), 0., sampled.velocity.z()) * 0.39;
@@ -162,11 +247,31 @@ impl Storm {
                     .map_or([0.; 2], |q| q.flow);
                 Vec2::new(x, z)
             };
-            self.drops.tick(
+            let water = grass.water;
+            let drip = self.release.take().filter(|_| canopy.active());
+            self.drips += u64::from(drip.is_some());
+            self.drops.tick_canopy(
                 s,
                 radiance,
-                |a, b| {
-                    let point = ground.impact(a, b, levels)?;
+                |a, b, released| {
+                    let hit = ground.impact(a, b, levels);
+                    if !released && canopy.active() && (b - eye).length() < 3. {
+                        let pos = [b.x(), b.z()];
+                        if let Some(leaf) = canopy.trace(pos, ground)
+                            && a.y() >= leaf.y
+                            && b.y() <= leaf.y
+                            && hit.is_none_or(|p| p.y() < leaf.y)
+                        {
+                            let point =
+                                a + (b - a) * ((a.y() - leaf.y) / (a.y() - b.y()).max(1e-6));
+                            return Some(RainContact {
+                                surface: RainSurface::Leaf,
+                                film: water[leaf.kind][leaf.species],
+                                ..RainContact::at(point)
+                            });
+                        }
+                    }
+                    let point = hit?;
                     let xz = [point.x(), point.z()];
                     let (_, depth) = ground.contact(xz, levels)?;
                     let q = ground.detail.base().query(xz)?;
@@ -204,6 +309,23 @@ impl Storm {
                 |hit| {
                     let c = hit.contact;
                     let p = c.point;
+                    if c.surface == RainSurface::Leaf {
+                        let xz = [p.x(), p.z()];
+                        if let Some(leaf) = canopy.trace(xz, ground) {
+                            grass.hit(
+                                xz,
+                                [hit.velocity.x(), hit.velocity.z()],
+                                (hit.energy_j() / 0.00035).sqrt(),
+                                leaf.response,
+                            );
+                            if water[leaf.kind][leaf.species] > 0.56
+                                && self.release.is_none()
+                                && grass.strikes.is_multiple_of(13)
+                            {
+                                self.release = Some(leaf.tip);
+                            }
+                        }
+                    }
                     if c.depth_m > 0.0005
                         && self.rings.disturb(
                             Vec2::new(p.x(), p.z()),
@@ -215,7 +337,20 @@ impl Storm {
                         self.rain_impacts += 1;
                     }
                 },
+                drip,
             )?;
+            if canopy.active() && self.grass_tick.is_multiple_of(7) && self.release.is_none() {
+                let n = self.grass_tick as f32;
+                let xz = [
+                    ahead.x() + 1.3 * (n * 1.13).sin(),
+                    ahead.z() + 1.3 * (n * 1.31).cos(),
+                ];
+                if let Some(leaf) = canopy.trace(xz, ground)
+                    && water[leaf.kind][leaf.species] > 0.45
+                {
+                    self.release = Some(leaf.tip);
+                }
+            }
             if let Some(step) = self.next_step.take() {
                 let xz = step.position.to_array();
                 if let Some((y, depth)) = ground.contact(xz, levels) {
@@ -234,6 +369,7 @@ impl Storm {
             }
         } else {
             self.next_step = None;
+            self.motion.fill(None);
         }
         #[cfg(feature = "frame-profiling")]
         drop(impacts);
@@ -287,6 +423,7 @@ impl Storm {
             *soil = [level.max(coverage), coverage, gloss, level];
         }
         self.waves.update(self.rings.waves())?;
+        self.sound.rustle(gains, pan)?;
         self.sound.update(sampled.ambience(1.))?;
         Ok(())
     }

@@ -311,6 +311,25 @@ impl Session {
                 96 => Action::Grass(Isolate),
                 97 => Action::Grass(Automatic),
                 98 => Action::Grass(Prairie),
+                100 => Action::Grass(Tab(7)),
+                101 => Action::Grass(Rain),
+                102 => Action::Grass(Try(false)),
+                103 | 105 => {
+                    self.editor.meadow.click = Some([0.55, 0.62]);
+                    self.editor.meadow.action += 1;
+                    return Ok(());
+                }
+                104 => Action::Grass(Try(true)),
+                106 => Action::Grass(Clear),
+                107 => Action::Grass(Prairie),
+                108 => Action::Grass(WalkMode),
+                109 => Action::Grass(Pace),
+                110..=115 => {
+                    self.editor.meadow.walk.advance(0., 0.08, 0.);
+                    return Ok(());
+                }
+                116 => Action::Grass(Clear),
+                117 => Action::Grass(Prairie),
                 _ => return Ok(()),
             }
         } else {
@@ -743,7 +762,7 @@ fn open(
         Some(301)
     } else {
         exercise.then_some(if matches!(editor.studio.document(), Document::Grass(_)) {
-            100
+            118
         } else {
             93
         })

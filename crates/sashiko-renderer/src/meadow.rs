@@ -15,6 +15,7 @@ const PASS: &str = "meadow";
 pub(crate) const PAGES: usize = 384;
 const PAGE: u64 = 1024 * 96;
 const COUNTS: u64 = 512 * 4;
+const CONTACTS: u64 = 80 + 8 * (128 * 128 + 64 * 64);
 const VIEW: u64 = 14 * 16;
 const HISTORY: u64 = 512 * 512 * 4;
 static EMPTY_HISTORY: [u8; HISTORY as usize] = [0; HISTORY as usize];
@@ -224,6 +225,7 @@ impl Programs {
                     (3, StorageReadWrite, size),
                     (4, StorageReadWrite, COUNTS),
                     (5, StorageRead, HISTORY),
+                    (6, StorageRead, CONTACTS),
                 ],
             )?,
         })
@@ -238,6 +240,7 @@ impl Programs {
             v,
             i,
             VIEW,
+            CONTACTS,
             templates.size,
             commands.size,
         ] {
@@ -249,11 +252,11 @@ impl Programs {
         prep.reserve_dispatch(PASS, &ManagedProgram::indexed_indirect_encoder())?;
         prep.add_graph_requirements(GraphRequirements::imports(PASS, 4, 1)?)?;
         prep.add_graph_requirements(GraphRequirements {
-            resources: 10,
-            passes: 9,
-            accesses: 14 + 6 * PAGES,
-            initial_ranges: 6,
-            upload_bytes: (v + i + VIEW + HISTORY + COUNTS + templates.size) as usize,
+            resources: 11,
+            passes: 10,
+            accesses: 16 + 6 * PAGES,
+            initial_ranges: 7,
+            upload_bytes: (v + i + VIEW + CONTACTS + HISTORY + COUNTS + templates.size) as usize,
             name_bytes: 512,
             ..Default::default()
         })?;
@@ -382,9 +385,16 @@ impl Workspace {
         frame: &mut crate::Frame<'_>,
         images: [&ImportImage; 2],
         view: [[f32; 4]; 13],
+        contacts: &[u8],
         materials: [MaterialHandle; 15],
     ) -> Result<Draw<'a>, GraphError> {
+        if contacts.len() != CONTACTS as usize {
+            return Err(GraphError::invalid_input(
+                "invalid meadow interaction window",
+            ));
+        }
         let (g, programs, history) = frame.meadow_resources()?;
+        let contact = upload(g, contacts)?;
         let (
             Buffers {
                 history: h,
@@ -427,6 +437,7 @@ impl Workspace {
             bind(3, table, size),
             bind(4, counts, COUNTS),
             bind(5, h, HISTORY),
+            bind(6, contact, CONTACTS),
         ];
         g.dispatch(
             "meadow_budget",

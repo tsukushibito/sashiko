@@ -729,7 +729,11 @@ impl Editor {
                 self.refresh = true;
             }
             Sound(j) => {
-                s.rt.weather.sound.enabled[j] ^= true;
+                if j == 2 {
+                    s.rt.weather.sound.grass_enabled ^= true;
+                } else {
+                    s.rt.weather.sound.enabled[j] ^= true;
+                }
                 self.refresh = true;
             }
             Pause => self.paused = !self.paused,
@@ -739,6 +743,7 @@ impl Editor {
             }
             Reset => {
                 s.rt.weather.reset();
+                s.rt.grass.motion.clear();
                 self.rain = 0;
                 s.env = self.climate()?;
                 self.refresh = true;

@@ -35,7 +35,37 @@ fn clip(rain: bool) -> Result<AudioClip, AudioError> {
     AudioClip::pcm(samples, RATE)?.with_loop(0, LENGTH as u64)
 }
 
+// Deterministic, seamless rustle beds. The envelope follows contacts,
+// not the camera speed. Longer blades carry a slower burst of noise.
+fn rustle_clip(kind: usize) -> Result<AudioClip, AudioError> {
+    let wet = kind % 2 == 1;
+    let tall = kind >= 2;
+    let mut frames = vec![[0.; 2]; LENGTH];
+    let (mut low, mut high, mut grain) = (0., 0., 0.);
+    for _ in 0..2 {
+        let mut seed = 0x58f2a17u32 ^ (kind as u32 * 36261);
+        for frame in &mut frames {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let x = (seed >> 8) as f32 / 8388608. - 1.;
+            grain = if seed & 255 == 0 {
+                1.
+            } else {
+                grain * if tall { 0.996 } else { 0.985 }
+            };
+            low += (x - low) * if tall { 0.071 } else { 0.16 };
+            high += (x - high) * if wet { 0.32 } else { 0.79 };
+            *frame = [(high - low) * (0.095 + 0.29 * grain); 2];
+        }
+    }
+    AudioClip::pcm(frames, RATE)?.with_loop(0, LENGTH as u64)
+}
 pub struct Sound {
+    leaves: Option<[VoiceId; 4]>,
+    pub grass_enabled: bool,
+    pub grass_levels: [f32; 4],
+    grass_pan: f32,
     control: AudioController,
     voices: [VoiceId; 2],
     offline: Option<AudioRenderer>,
@@ -76,6 +106,10 @@ impl Sound {
         Ok(Self {
             control,
             voices,
+            leaves: None,
+            grass_enabled: true,
+            grass_levels: [0.; 4],
+            grass_pan: 0.,
             device,
             offline,
             enabled: [true; 2],
@@ -85,6 +119,52 @@ impl Sound {
         })
     }
 
+    pub fn prepare_grass(&mut self) -> Result<(), AudioError> {
+        if self.leaves.is_none() {
+            let mut ids = [self.voices[0]; 4];
+            for (i, id) in ids.iter_mut().enumerate() {
+                let source = self.control.register(rustle_clip(i)?)?;
+                *id = self.control.play(
+                    source,
+                    Play {
+                        bus: BusId::AMBIENCE,
+                        looping: true,
+                        gain: 0.,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            self.leaves = Some(ids);
+        }
+        Ok(())
+    }
+    pub fn rustle(&mut self, gains: [f32; 4], pan: f32) -> Result<(), AudioError> {
+        let Some(voices) = self.leaves else {
+            return Ok(());
+        };
+        let pan = pan.clamp(-0.82, 0.82);
+        for (i, id) in voices.into_iter().enumerate() {
+            let target = if self.grass_enabled {
+                gains[i].clamp(0., 1.)
+            } else {
+                0.
+            };
+            if self.grass_levels[i] != target {
+                let fade = if target > self.grass_levels[i] {
+                    RATE / 100
+                } else {
+                    RATE / 15
+                };
+                self.control.gain(id, target, fade)?;
+                self.grass_levels[i] = target;
+            }
+            if self.grass_pan != pan && target > 0. {
+                self.control.pan(id, pan)?;
+            }
+        }
+        self.grass_pan = pan;
+        Ok(())
+    }
     pub fn live(&self) -> bool {
         self.device.is_some()
     }
@@ -92,7 +172,13 @@ impl Sound {
     pub fn update(&mut self, input: Ambience) -> Result<(), AudioError> {
         if self.device.as_ref().is_some_and(AudioOutput::disconnected) {
             let enabled = self.enabled;
+            let leaves = self.leaves.is_some();
+            let active = self.grass_enabled;
             *self = Self::new(false)?;
+            if leaves {
+                self.prepare_grass()?;
+            }
+            self.grass_enabled = active;
             self.enabled = enabled;
         }
         for (i, gain) in [input.rain, input.wind].into_iter().enumerate() {
@@ -121,6 +207,28 @@ impl Sound {
 mod tests {
     use super::*;
 
+    #[test]
+    fn contact_envelopes_return_to_silence() {
+        let mut sound = Sound::new(false).unwrap();
+        sound.prepare_grass().unwrap();
+        for i in 0..4 {
+            let mut g = [0.; 4];
+            g[i] = 0.83;
+            sound
+                .rustle(g, if i % 2 == 0 { -0.75 } else { 0.75 })
+                .unwrap();
+            sound.update(Ambience::default()).unwrap();
+            assert!(sound.rms > 0.);
+            let power = |ch: usize| sound.block.iter().map(|f| f[ch] * f[ch]).sum::<f32>();
+            assert!(power(i % 2) > power(1 - i % 2));
+            sound.rustle([0.; 4], 0.).unwrap();
+            for _ in 0..7 {
+                sound.update(Ambience::default()).unwrap();
+            }
+            assert_eq!(sound.rms, 0.);
+        }
+        assert_eq!(sound.faults(), 0);
+    }
     #[test]
     fn offline_mix_tracks_each_source_without_gaps_or_clipping() {
         let mut sound = Sound::new(false).unwrap();

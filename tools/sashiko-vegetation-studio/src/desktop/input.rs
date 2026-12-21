@@ -92,7 +92,16 @@ impl Input {
     pub fn walk(&self, e: &mut Editor, seconds: f32) {
         if e.in_field() && !self.ctrl && e.entry.is_none() {
             let [w, s, a, d, q, r, fast] = self.movement.map(|b| i32::from(b) as f32);
-            let step = seconds.min(0.1) * (3. + 9. * fast);
+            let step = seconds.min(0.1)
+                * if e.meadow.walking {
+                    if e.meadow.running || fast > 0. {
+                        5.5
+                    } else {
+                        2.5
+                    }
+                } else {
+                    3. + 9. * fast
+                };
             e.meadow
                 .walk
                 .advance((d - a) * step, (w - s) * step, (r - q) * step);

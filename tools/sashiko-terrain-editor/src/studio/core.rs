@@ -400,7 +400,8 @@ impl Editor {
             }
             s.rt.simulate(renderer, advance)?;
         } else {
-            // Pausing leaves the water, impacts, audio gains and wind unchanged.
+            // Keep the weather steady. A contact voice must never loop on pause.
+            s.rt.weather.sound.rustle([0.; 4], 0.)?;
             // DDGI can still converge while comparing the same wet surface.
             renderer.set_camera(s.rt.lens.view(s.rt.extent)?);
             s.rt.tick += 1;

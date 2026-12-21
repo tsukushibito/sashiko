@@ -585,6 +585,7 @@ impl Panel {
             [
                 ("雨音", Action::Sound(0), sound.enabled[0]),
                 ("風音", Action::Sound(1), sound.enabled[1]),
+                ("草擦れ", Action::Sound(2), sound.grass_enabled),
             ],
         )?;
         self.line([1120., 582.], [1404., 582.], 1., BUTTON);

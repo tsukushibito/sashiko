@@ -105,6 +105,7 @@ pub enum Action {
 pub enum Drag {
     Orbit(bool),
     Climate(usize, Rect),
+    Response(usize, Rect, bool),
     Adjust(Field, Rect, bool, bool),
 }
 #[derive(Default)]
@@ -298,11 +299,25 @@ impl Editor {
             return Err("編集側 B に戻してください".into());
         }
         match action {
+            Grass(super::meadow::Command::Response(i)) => {
+                self.drag = Some(Drag::Response(i, area, false));
+                self.motion(self.cursor, 1.)?;
+            }
             Grass(super::meadow::Command::Climate(i)) => {
                 self.drag = Some(Drag::Climate(i, area));
                 self.motion(self.cursor, 1.)?;
             }
             Grass(c) => self.grass(c)?,
+            Canvas
+                if button == MouseButton::Left
+                    && self.meadow.tab == 7
+                    && self.meadow.test.is_some()
+                    && self.meadow.gpu =>
+            {
+                let size = [area.max[0], area.max[1] + 76.];
+                self.meadow.click = Some([self.cursor[0] / size[0], self.cursor[1] / size[1]]);
+                self.meadow.action += 1;
+            }
             Canvas => self.drag = Some(Drag::Orbit(button != MouseButton::Left)),
             Slide(f) | Curve(f) => {
                 self.drag = Some(Drag::Adjust(f, area, matches!(action, Curve(_)), false));
@@ -457,6 +472,17 @@ impl Editor {
     pub fn motion(&mut self, point: [f32; 2], height: f32) -> Result<()> {
         let [x, y] = std::mem::replace(&mut self.cursor, point);
         match self.drag {
+            Some(Drag::Response(i, area, merge)) => {
+                let mut d = self.studio.document().clone();
+                if let Document::Grass(g) = &mut d {
+                    let t = ((point[0] - area.min[0]) / area.size()[0]).clamp(0., 1.);
+                    let (lo, hi) = sashiko_vegetation_cook::grass::GrassResponse::LIMITS[i];
+                    g.response[self.meadow.species].0[i] = lo + t * (hi - lo);
+                    if self.change(d, merge, false)? {
+                        self.drag = Some(Drag::Response(i, area, true));
+                    }
+                }
+            }
             Some(Drag::Climate(i, area)) => {
                 self.change_climate(i, (point[0] - area.min[0]) / area.size()[0])
             }
@@ -668,6 +694,17 @@ mod tests {
         press(&mut e, Action::Grass(Command::ResetLod(None)))?;
         settle(&mut e.studio)?;
         assert_eq!(e.studio.document(), &Document::Grass(Box::new(original)));
+        press(&mut e, Action::Grass(Command::Tab(7)))?;
+        e.cursor = [0.65, 0.];
+        press(&mut e, Action::Grass(Command::Response(2)))?;
+        e.release();
+        settle(&mut e.studio)?;
+        let Document::Grass(d) = e.studio.document() else {
+            unreachable!()
+        };
+        assert!((d.response[e.meadow.species].0[2] - 10.1).abs() < 0.001);
+        press(&mut e, Action::Undo)?;
+        settle(&mut e.studio)?;
         press(&mut e, Action::Grass(Command::Prairie))?;
         assert!(e.in_field() && e.meadow.automatic);
         e.key(KeyCode::Digit6, false, "")?;

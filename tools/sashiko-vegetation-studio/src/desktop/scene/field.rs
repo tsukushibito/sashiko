@@ -38,6 +38,12 @@ struct Batch {
 
 pub(super) struct Field {
     pub view: [[f32; 4]; 13],
+    pub motion: sashiko::vegetation::grass::interaction::GrassInteractionField,
+    pub last_step: u64,
+    pub last_input: u64,
+    pub last_position: Option<[f32; 2]>,
+    last_reset: u64,
+    steps: sashiko::rain::Footsteps,
     plot: Group,
     verge: Option<Group>,
     history: Vec<History>,
@@ -58,6 +64,12 @@ impl Field {
     ) -> Result<Self> {
         Ok(Self {
             view: [[0.; 4]; 13],
+            motion: Default::default(),
+            last_step: 0,
+            last_input: 0,
+            last_position: None,
+            last_reset: 0,
+            steps: Default::default(),
             plot: Group::new(levels, v, r, m)?,
             verge: None,
             history: vec![History::default(); MAX_TILES],
@@ -395,6 +407,7 @@ fn select<const N: usize>(
 }
 struct Output<'a> {
     group: &'a Group,
+    motion: Option<&'a sashiko::vegetation::grass::interaction::GrassInteractionField>,
     ground: RenderObject,
     counts: &'a mut [usize; 6],
     objects: &'a mut Vec<RenderObject>,
@@ -423,9 +436,19 @@ impl Output<'_> {
                 self.seconds,
             )
         };
+        let mut proxy = *tile;
+        let mut bend = bend;
+        if let Some(motion) = self.motion
+            && l == 2
+        {
+            let contact = motion.bend([root.x(), root.z()], usize::from(self.stiffness > 0.56));
+            proxy.h *= 1. - 0.75 * (contact[0].powi(2) + contact[1].powi(2)).min(1.);
+            bend[0] += contact[0];
+            bend[1] += contact[1];
+        }
         let obj = sashiko::vegetation::grass::render::instance(
             patch.object,
-            tile.transform(bend, 1.)?,
+            proxy.transform(bend, 1.)?,
             l,
             layer,
         );
@@ -573,6 +596,121 @@ impl Output<'_> {
 }
 
 impl Field {
+    fn simulate_contact(&mut self, e: &Editor, d: &GrassDesign, eye: Vec3) {
+        use sashiko::vegetation::grass::interaction::GrassInteractor;
+        let v = &e.meadow;
+        let now = (v.elapsed * 60.).round() as u64;
+        if self.last_reset != v.reset || now < self.last_step {
+            self.motion.clear();
+            self.last_reset = v.reset;
+            self.last_position = None;
+            self.steps = Default::default();
+        }
+        let pos = [eye.x(), eye.z()];
+        let elapsed = now.saturating_sub(self.last_step).min(12);
+        let start = self.last_position.unwrap_or(pos);
+        let active = e.in_field() && v.walking;
+        let rain = [0., 5., 25., 90.][v.rain];
+        for k in 0..elapsed {
+            self.motion
+                .advance(rain, 0.48 + v.values[1] * 0.09, [d.response; 3]);
+            if active {
+                let point = |i: u64| {
+                    std::array::from_fn::<_, 2, _>(|j| {
+                        start[j] + (pos[j] - start[j]) * i as f32 / elapsed as f32
+                    })
+                };
+                let a = point(k);
+                let b = point(k + 1);
+                let foot = self
+                    .steps
+                    .walk(a.into(), b.into())
+                    .map(|p| p.position.to_array());
+                self.motion.touch(
+                    GrassInteractor {
+                        id: 0,
+                        from: a,
+                        to: b,
+                        foot,
+                        radius: 0.25,
+                        height: 1.65,
+                        speed: (b[0] - a[0]).hypot(b[1] - a[1]) * 60.,
+                        grounded: true,
+                    },
+                    d.response,
+                );
+            }
+            let tick = self.last_step + k;
+            if rain > 0. && tick.is_multiple_of((90. / rain).ceil() as u64) {
+                let arg = tick as f32 * 1.76;
+                let center = if e.in_field() { pos } else { [0.; 2] };
+                self.motion.hit(
+                    [
+                        center[0] + arg.sin() * 0.46,
+                        center[1] + (arg * 1.73).cos() * 0.46,
+                    ],
+                    [0.7, 0.2],
+                    0.95,
+                    d.response,
+                );
+            }
+        }
+        self.last_step = now;
+        if elapsed > 0 || !e.wind {
+            self.last_position = active.then_some(pos);
+        }
+        if !active {
+            self.steps = Default::default();
+        }
+        if self.last_input != v.action
+            && let Some([x, y]) = v.click
+        {
+            self.last_input = v.action;
+            let vector = |i: usize| Vec3::new(self.view[i][0], self.view[i][1], self.view[i][2]);
+            let ray = vector(3)
+                + vector(1) * ((x * 2. - 1.) * self.view[1][3])
+                + vector(2) * ((1. - y * 2.) * self.view[2][3]);
+            if ray.y() < -0.001 {
+                let mut h = if active || e.in_field() {
+                    eye.y() - v.walk.height
+                } else {
+                    0.
+                };
+                let mut pt = eye;
+                for _ in 0..4 {
+                    pt = eye + ray * ((h - eye.y()) / ray.y());
+                    if e.in_field() {
+                        h = Plane::under(pt.x(), pt.z(), prairie::stride(d.stand.side))
+                            .height(pt.x(), pt.z());
+                    }
+                }
+                let p = [pt.x(), pt.z()];
+                if v.test == Some(true) {
+                    self.motion.hit(p, [ray.x(), ray.z()], 1., d.response);
+                } else {
+                    self.motion.touch(
+                        GrassInteractor {
+                            id: 1,
+                            from: [p[0] - 0.02, p[1] + 0.03],
+                            to: p,
+                            foot: Some(p),
+                            radius: 0.22,
+                            height: 1.5,
+                            speed: if v.running { 5.5 } else { 2.5 },
+                            grounded: true,
+                        },
+                        d.response,
+                    );
+                }
+            }
+        }
+        if v.values[0] > 0. {
+            for w in self.motion.water.iter_mut().flatten() {
+                *w = w.max(v.values[0]);
+            }
+        }
+        self.motion.prepare(pos, [d.response; 3]);
+    }
     pub fn draw(
         &mut self,
         e: &Editor,
@@ -592,17 +730,6 @@ impl Field {
         let stiffness =
             1. - 0.84 * (d.plants[0].stiffness * (1. - mix) + d.plants[1].stiffness * mix);
         self.counts = [0; 6];
-        let mut out = Output {
-            group: &self.plot,
-            ground,
-            wind,
-            seconds,
-            stiffness,
-            wide: e.in_field(),
-            gpu: view.gpu,
-            counts: &mut self.counts,
-            objects,
-        };
         let eye: Vec3 = camera.camera.eye().into();
         let focal = (camera.extent[1] as f32 / 1080.).clamp(0.75, 1.4);
         if view.gpu {
@@ -614,7 +741,20 @@ impl Field {
                 wind,
                 seconds,
             );
+            self.simulate_contact(e, d, eye);
         }
+        let mut out = Output {
+            group: &self.plot,
+            motion: view.gpu.then_some(&self.motion),
+            ground,
+            wind,
+            seconds,
+            stiffness,
+            wide: e.in_field(),
+            gpu: view.gpu,
+            counts: &mut self.counts,
+            objects,
+        };
         if !e.in_field() {
             let t = Tile::new(
                 Plane {

@@ -108,6 +108,9 @@ pub(super) struct Options {
     /// Repeat a ground-relative pass from the meadow to the edge of the road.
     #[arg(long,conflicts_with_all=["camera","survey"])]
     grass_route: bool,
+    /// Observe two crossings through the meadow followed by recovery.
+    #[arg(long,conflicts_with_all=["camera","survey","studio_check"])]
+    grass_demo: bool,
     /// Force one mesh level within the closest two metres for a diagnostic capture.
     #[arg(long,requires="shots",value_parser=clap::value_parser!(u8).range(0..5),conflicts_with_all=["without_grass","bare_ground"])]
     grass_level: Option<u8>,
@@ -248,6 +251,7 @@ struct Stage {
     scene: Scene,
     choice: Option<usize>,
     grass_route: bool,
+    grass_demo: bool,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
     steady: bool,
@@ -408,6 +412,7 @@ fn open(
         scene,
         choice: options.camera,
         grass_route: options.grass_route,
+        grass_demo: options.grass_demo,
         survey: options.survey,
         sun_minute: options.sun_minute,
         steady: options.rain_mm_h.is_some(),
@@ -429,7 +434,7 @@ impl Stage {
         self.replace_with(renderer, cook, None, || Ok(()))
     }
     fn update(&mut self, renderer: &mut WindowRenderer, tick: u32, _quality: bool) -> Result<()> {
-        let n = if self.steady {
+        let n = if self.steady || self.grass_demo {
             tick
         } else if self.scene.storm() {
             (tick - 1) % 241 + 1
@@ -439,6 +444,7 @@ impl Stage {
         if n == 1 {
             self.feet = self.rt.ground.feet([-4.5, 0.])?;
             self.rt.weather.reset();
+            self.rt.grass.motion.clear();
             if let Some(p) = &mut self.rt.probes {
                 p.cut();
             }
@@ -505,6 +511,22 @@ impl Stage {
                 yaw: 0.27 - 0.6 * f,
                 pitch: -0.32 - 0.2 * f,
             };
+        }
+        if self.grass_demo {
+            // A real, grounded actor, independent of the observing lens.
+            // Two crossings at walk and run speeds, then ten seconds of recovery.
+            let path = |frame: u32| {
+                let phase = frame.saturating_sub(24) as f32 / 60.;
+                let x = -10.7 + (phase * 2.5).min(3.) - ((phase - 1.54).max(0.) * 5.5).min(3.);
+                [x, 2.55]
+            };
+            let from = self.rt.ground.feet(path(n - 1))?;
+            self.feet = self.rt.ground.feet(path(n))?;
+            self.rt.weather.walk(from, self.feet);
+            if !self.grass_route {
+                let y = self.rt.ground.feet([-9.3, 2.55])?.y();
+                self.rt.lens = Lens::look([-9.3, y + 0.76, 3.12], [-9.3, y + 0.07, 2.55]);
+            }
         }
         if n == 1 {
             renderer.cut_camera(self.rt.lens.view(self.rt.extent)?)?;

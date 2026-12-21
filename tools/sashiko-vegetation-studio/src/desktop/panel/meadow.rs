@@ -125,12 +125,14 @@ impl Panel {
         self.label(rect(20., 177., 60., 28.), "シード", 14., MUTED, false)?;
         self.number(e, rect(80., 177., 168., 28.), None)?;
         self.button(rect(255., 177., 51., 28.), "+ 1", Action::Next, false)?;
-        for (i, name) in ["形態", "生育", "材質", "群落", "環境", "比較", "LOD"]
-            .into_iter()
-            .enumerate()
+        for (i, name) in [
+            "形態", "生育", "材質", "群落", "環境", "比較", "LOD", "反応",
+        ]
+        .into_iter()
+        .enumerate()
         {
             self.button(
-                rect(20. + 41. * i as f32, 215., 39., 32.),
+                rect(20. + 36. * i as f32, 215., 34., 32.),
                 name,
                 Action::Grass(Tab(i)),
                 v.tab == i,
@@ -138,7 +140,7 @@ impl Panel {
         }
         let species = g.single().unwrap_or(v.species);
         let mut top = 263.;
-        if v.tab < 3 && g.single().is_none() {
+        if (v.tab < 3 || v.tab == 7) && g.single().is_none() {
             for (i, name) in ["ノシバ", "チガヤ"].into_iter().enumerate() {
                 self.button(
                     rect(20. + i as f32 * 145., top, 141., 31.),
@@ -148,6 +150,76 @@ impl Panel {
                 )?;
             }
             top += 44.;
+        }
+        if v.tab == 7 {
+            if g.single().is_some() {
+                return self.button(
+                    rect(20., top, 286., 36.),
+                    "群落を作成して反応を編集",
+                    Action::Grass(Promote),
+                    true,
+                );
+            }
+            for (i, (name, cmd, on)) in [
+                (
+                    ["雨なし", "小雨 5", "雨 25", "豪雨 90"][v.rain],
+                    Rain,
+                    v.rain > 0,
+                ),
+                ("接地歩行", WalkMode, v.walking),
+                ("走行", Pace, v.running),
+                ("踏む", Try(false), v.test == Some(false)),
+                ("雨粒", Try(true), v.test == Some(true)),
+                ("初期化", Clear, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.button(
+                    rect(
+                        20. + 96. * (i % 3) as f32,
+                        top + (i / 3) as f32 * 34.,
+                        92.,
+                        31.,
+                    ),
+                    name,
+                    Action::Grass(cmd),
+                    on,
+                )?;
+            }
+            top += 75.;
+            for (i, name) in [
+                "曲げやすさ",
+                "減衰",
+                "復元時間 s",
+                "踏圧耐性",
+                "保水量",
+                "乾燥速度",
+                "雨の衝撃",
+                "草擦れ音",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (low, high) = sashiko_vegetation_cook::grass::GrassResponse::LIMITS[i];
+                let val = g.response[species].0[i];
+                let y = top + i as f32 * ((h - top - 24.) / 8.).min(55.);
+                let x = 24. + 277. * (val - low) / (high - low);
+                self.label(rect(20., y, 185., 20.), name, 14., LIGHT, false)?;
+                self.label(
+                    rect(210., y, 94., 20.),
+                    &format!("{val:.2}"),
+                    14.,
+                    GREEN,
+                    true,
+                )?;
+                self.line([24., y + 27.], [301., y + 27.], 3., 0x4b645b);
+                self.line([24., y + 27.], [x, y + 27.], 3., GREEN);
+                self.fill(rect(x - 5., y + 22., 10., 10.), GREEN, 5.);
+                self.hit
+                    .push((rect(24., y + 18., 277., 18.), Action::Grass(Response(i))));
+            }
+            return Ok(());
         }
         let fields: &[_] = match v.tab {
             0 if species == 0 => &[

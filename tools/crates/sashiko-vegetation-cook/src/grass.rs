@@ -6,6 +6,7 @@ mod mesh;
 use crate::Error;
 pub use growth::{Axis, GrassSkeleton, Part, Site, distribute, grow, grow_sites};
 pub use mesh::{GrassReference, Joint, Section, tessellate, tessellate_with};
+pub use sashiko_vegetation::grass::interaction::GrassResponse;
 use serde::{Deserialize, Serialize};
 
 pub const FIBRE: &str = "b231877c0e8c3eb6006102f3178cb506b84c5e8b8f002dc5ed66954c879431ca";
@@ -74,6 +75,11 @@ pub struct GrassDesign {
     pub seed: u64,
     pub plants: [Plant; 2],
     pub stand: GrassStandDesign,
+    #[serde(
+        default = "GrassResponse::presets",
+        skip_serializing_if = "GrassResponse::standard"
+    )]
+    pub response: [GrassResponse; 2],
     #[serde(default, skip_serializing_if = "lod::automatic")]
     pub lod: [lod::Settings; 6],
 }
@@ -128,6 +134,7 @@ impl GrassDesign {
             seed: 42,
             plants,
             lod: Default::default(),
+            response: GrassResponse::presets(),
             stand: GrassStandDesign {
                 side: if k >= 4 { 4. } else { 1. },
                 density: 1.,
@@ -159,6 +166,9 @@ impl GrassDesign {
         self.single().map_or("grass-stand", |i| PRESETS[i])
     }
     pub fn validate(&self) -> Result<(), Error> {
+        if self.response.iter().any(|r| !r.valid()) {
+            return Err(Error::Invalid("grass response"));
+        }
         for (l, s) in self.lod.iter().enumerate() {
             s.validate(l)?;
         }

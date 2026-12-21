@@ -126,7 +126,9 @@ pub(super) fn shots(
     std::fs::create_dir(output)?;
     let (mut host, mut renderer, mut stage) =
         open(assets, backend, scene, extent, false, options, None)?;
-    let frames = if stage.steady {
+    let frames = if stage.grass_demo {
+        720
+    } else if stage.steady {
         10 * stage.rt.display_hz
     } else if options.still {
         1
@@ -178,7 +180,7 @@ pub(super) fn shots(
                 }
             }
         }
-        if (log.is_some() || options.grass_route) && n == 1 {
+        if (log.is_some() || options.grass_route || options.grass_demo) && n == 1 {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
                 present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
@@ -187,6 +189,7 @@ pub(super) fn shots(
         }
         let save = options.all_frames
             || (stage.steady && (n == frames || n == stage.rt.display_hz * 5))
+            || (stage.grass_demo && matches!(n, 260 | 360 | 480 | 600 | 720))
             || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
         present(
             &mut host,
@@ -200,7 +203,7 @@ pub(super) fn shots(
             writeln!(
                 file,
                 "{}",
-                json!({"frame":n,"shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,"eye":stage.rt.lens.eye.to_array()})
+                json!({"frame":n,"steps":stage.rt.grass.motion.steps,"leaf_impacts":stage.rt.grass.motion.strikes,"drips":stage.rt.weather.drips,"water":stage.rt.grass.motion.water,"rustle":stage.rt.weather.sound.grass_levels,"faults":stage.rt.weather.sound.faults(),"shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,"eye":stage.rt.lens.eye.to_array()})
             )?;
         }
         // Make the previous exposure measurement available at every step,

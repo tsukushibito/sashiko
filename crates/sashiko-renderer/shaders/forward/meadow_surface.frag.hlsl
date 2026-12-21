@@ -4,6 +4,7 @@
 #include "lod.hlsli"
 #include "material_sampling.hlsli"
 #include "octahedral.hlsli"
+#include "meadow_water.hlsli"
 
 ConstantBuffer<CameraData> camera : register(b0, space0);
 
@@ -33,7 +34,8 @@ Sample main(Input i) {
     // Derivatives belong to this triangle, even at a subpixel silhouette.
     float3 plane = unit_or(cross(ddx(i.position), ddy(i.position)), float3(0, 0, 0));
     Surface s = sample_material(i.normal, i.tangent, i.uv, i.front).surface;
-    apply_lod_coverage(i.flags, i.pixel.xy);
+    apply_lod_coverage(i.flags & 1023u, i.pixel.xy);
+    meadow_water(s,i.flags,i.uv,i.tangent,i.position,camera.eye.xyz);
     leaf_receiver(s, plane, camera.light_color.w > 0.0
         ? -camera.camera_forward_blend.xyz : camera.eye.xyz - i.position);
 
