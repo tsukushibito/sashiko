@@ -14,6 +14,8 @@ pub(super) struct Job {
     pub source: Source,
     pub payload: usize,
     pub failed: bool,
+    #[cfg(feature = "metrics")]
+    pub elapsed: std::time::Duration,
 }
 
 pub(super) struct Worker {
@@ -32,10 +34,16 @@ impl Worker {
                 while let Ok(mut job) = rx.recv() {
                     // Use the payload reserved by the plan. Never ask a
                     // provider for a new buffer size after preparation.
+                    #[cfg(feature = "metrics")]
+                    let start = std::time::Instant::now();
                     job.failed = job
                         .source
                         .produce(job.ticket.key(), &mut job.bytes[..job.payload])
                         .is_err();
+                    #[cfg(feature = "metrics")]
+                    {
+                        job.elapsed = start.elapsed();
+                    }
                     // The two bounded queues share exactly n buffers.
                     if tx.send(job).is_err() {
                         break;

@@ -1,6 +1,5 @@
 //! Opt-in feedback inspection. Decode into storage owned by the caller.
-//! Report the current table for a completed request image, not a prediction
-//! of what will be loaded, or the frame in which feedback was submitted.
+//! Inspect a live table or the bounded state retained with a submitted view.
 use super::*;
 use crate::vt::PageUse;
 
@@ -35,6 +34,7 @@ impl Coverage {
 pub struct CacheUsage {
     pub resident: usize,
     pub slots: usize,
+    pub dropped_votes: u64,
     pub resident_bytes: u64,
     pub resident_limit: u64,
     pub transfer_limit: u64,
@@ -56,7 +56,7 @@ const PENDING: [u8; 3] = [51, 158, 249];
 const STALE: [u8; 3] = [195, 132, 248];
 fn level(mip: u8) -> [u8; 3] {
     // Categorical colors for adjacent mip levels, finest to coarsest.
-    const COLORS: [[u8; 3]; 16] = [
+    const COLORS: [[u8; 3]; 17] = [
         [68, 214, 241],
         [54, 121, 234],
         [121, 90, 235],
@@ -73,6 +73,7 @@ fn level(mip: u8) -> [u8; 3] {
         [158, 77, 69],
         [126, 114, 61],
         [96, 129, 89],
+        [226, 224, 186],
     ];
     COLORS[usize::from(mip)]
 }
@@ -107,11 +108,61 @@ impl Sample {
     }
 }
 
+/// Optional per-in-flight-view storage. A readback arriving after another
+/// transfer must be attributed to the mappings available at draw time.
+pub struct FeedbackState {
+    plan: u64,
+    active: std::collections::HashMap<(usize, PageKey), (PageUse, bool)>,
+    stats: StreamStats,
+    usage: CacheUsage,
+}
+impl FeedbackState {
+    pub fn stats(&self) -> StreamStats {
+        self.stats
+    }
+    pub fn usage(&self) -> CacheUsage {
+        self.usage
+    }
+}
 impl VirtualTextures {
+    /// Allocate at preparation time, once per in-flight diagnostic view.
+    pub fn feedback_state(&self) -> FeedbackState {
+        let usage = self.usage();
+        let mut state = FeedbackState {
+            plan: self.plan,
+            active: std::collections::HashMap::with_capacity(2 * usage.slots),
+            stats: self.stats,
+            usage,
+        };
+        self.save_feedback_state(&mut state).expect("same plan");
+        state
+    }
+    pub fn save_feedback_state(&self, state: &mut FeedbackState) -> io::Result<()> {
+        if self.plan != state.plan {
+            return Err(invalid("VT feedback state belongs to another plan"));
+        }
+        state.active.clear();
+        state.stats = self.stats;
+        state.usage = self.usage();
+        for pool in &self.pools {
+            pool.table.visit_active(|i, key, status, published| {
+                state
+                    .active
+                    .insert((pool.first + i, key), (status, published));
+            });
+        }
+        Ok(())
+    }
+
     pub fn usage(&self) -> CacheUsage {
         CacheUsage {
             resident: self.pools.iter().map(|pool| pool.table.occupancy()).sum(),
             slots: self.pools.iter().map(|pool| pool.table.capacity()).sum(),
+            dropped_votes: self
+                .pools
+                .iter()
+                .map(|pool| pool.table.dropped_votes())
+                .fold(0u64, u64::saturating_add),
             resident_bytes: self.stats.resident_bytes,
             resident_limit: self.resident_limit,
             transfer_limit: self.budget,
@@ -125,8 +176,21 @@ impl VirtualTextures {
     pub fn inspect(
         &self,
         pixels: &[u8],
+        overlay: Option<(DebugView, &mut [u8])>,
+    ) -> io::Result<Coverage> {
+        self.inspect_at(None, pixels, overlay)
+    }
+    /// Pass the snapshot associated with the submitted view for pipelined
+    /// readback. Without one, inspect the current physical cache.
+    pub fn inspect_at(
+        &self,
+        saved: Option<&FeedbackState>,
+        pixels: &[u8],
         mut overlay: Option<(DebugView, &mut [u8])>,
     ) -> io::Result<Coverage> {
+        if saved.is_some_and(|s| s.plan != self.plan) {
+            return Err(invalid("mismatched VT plan"));
+        }
         if !pixels.len().is_multiple_of(FeedbackSample::BYTES)
             || overlay
                 .as_ref()
@@ -146,14 +210,40 @@ impl VirtualTextures {
                     .address(sample)
                     .ok_or_else(|| invalid("invalid VT feedback address"))?;
                 let table = self.table(id)?;
-                let (supplied, _) = table
-                    .lookup(requested)
-                    .ok_or_else(|| invalid("VT root not resident"))?;
+                let root = table.layout().root();
+                let (supplied, state) = if let Some(snapshot) = saved {
+                    let get = |key| {
+                        snapshot
+                            .active
+                            .get(&(id.index, key))
+                            .copied()
+                            .unwrap_or((PageUse::Missing, false))
+                    };
+                    let (status, available) = get(requested);
+                    let mut page = requested;
+                    let mut hit = available;
+                    while !hit {
+                        if page == root {
+                            return Err(invalid("missing saved VT root"));
+                        }
+                        page = page.parent().unwrap();
+                        hit = get(page).1;
+                    }
+                    (page, status)
+                } else {
+                    (
+                        table
+                            .lookup(requested)
+                            .ok_or_else(|| invalid("VT root not resident"))?
+                            .0,
+                        table.status(requested)?,
+                    )
+                };
                 let sample = Sample {
                     requested,
                     supplied,
-                    state: table.status(requested)?,
-                    root: supplied == table.layout().root(),
+                    state,
+                    root: supplied == root,
                 };
                 sample.count(&mut report);
                 overlay.as_ref().map(|(view, _)| {
@@ -168,5 +258,14 @@ impl VirtualTextures {
             }
         }
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn largest_root_is_visible_in_the_debug_palette() {
+        assert_ne!(level(15), level(16));
     }
 }

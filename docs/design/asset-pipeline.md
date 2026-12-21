@@ -199,9 +199,8 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
   `TextureChoice::bind` から既存ローダーへ先頭 Mip を渡す。常駐は常に 0 から。
   空の計画は準備を増やさず、`load` は `None` を返す。この場合には要求パスも作らない。
 - `sashiko-asset-cook vt INPUT OUTPUT color auto clamp` は画像を用途別の Mip に変換し、
-  新規ファイルに格納する。出力された索引の SHA-256 をパスとともに資産の版に記録し、
-  `TilePack::open` へ渡す。各ページのハッシュは読出し時に照合する。
-  128×128 のうち周囲 4 texel は隣の内容を持つ。RGBA8、BC1、BC3、BC5 に対応し、
+  新規ファイルに格納する。1 辺は既定の 128 または `--page-side 256` で指定する 256。
+  周囲 4 texel に隣の内容を入れるので有効幅は 120 または 248。RGBA8、BC1、BC3、BC5 に対応し、
   BC の繰り返し軸は最粗ページまで 4 の倍数が必要。端数があれば RGBA8 を選ぶ。
   BC5 の仮想法線は `NormalEncoding::Xy` を選ぶ。サンプルした XY から正の Z を復元する。
   Y が逆向きの画像には `NormalEncoding::XyDirectX` を指定する。
@@ -211,10 +210,25 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
   VT の格納形式は RGBA32F。複数キー・表裏別の配置では従来の常駐方式を選ぶ。
   `VirtualPlan::register_lightmaps` に同じ予算で扱うマップを渡すと、最粗ページを各 1 枠に
   固定し、残りを画面内の要求数に応じて共有する。別々に配分するときは `register` を使う。
+- [TilePack](../../crates/sashiko-asset/src/vt/pack.rs) の形式は `SVTPACK2`。
+  旧パックは再クックする。索引の SHA-256 をパスとともに資産の版に記録し、
+  `TilePack::open` へ渡す。索引は寸法、形式、アドレスモード、ページ幅、
+  [検査値の木](../../crates/sashiko-asset/src/vt/pack/directory.rs)のルートを持つ。
+  4 KiB のブロックごとに 128 個の SHA-256 を格納し、開く際に索引と全長を照合する。
+  取得時にルートから対象までのブロックとページ本体を照合する。クックは全ページを書き出すため、
+  巨大な手続き地形には要求時に生成する `PageProducer` も選べる。
 - [LayerStack](../../crates/sashiko-asset/src/vt/layers.rs) は RGBA8 の原本に順番に重ねる。
   位置は最詳細ページ単位。変更しない層は複製して再利用し、内容を変えた層は新しく作る。
   `revise` は挿入、削除、移動、順序変更の影響が及ぶ余白・反対端・親を含めて無効化する。
-  原本が異なれば全体を更新し、寸法が異なる場合は計画を再構成する。
+  常駐中と処理中のページだけを検査し、次に読み込むページは新しい版から取得する。
+  原本が異なれば全常駐・処理中ページを対象にし、寸法が異なる場合は計画を再構成する。
+- [GpuPageProducer](../../crates/sashiko-asset-renderer/src/vt/stream/generation.rs) は
+  線形 RGBA8 を 1～4 面まとめて供給する。`VirtualPlan::register_gpu` で物理枠数と
+  1 更新の生成数を指定する。CPU の `produce` が起動用の最粗ページを用意し、
+  `prepare` が 1 ページ分の入力と処理を予約する。出力、コピー、ページ表は配信側が予約する。
+  `record` は指定された版を使い、面ごとの余白を含む縦長の画像全体に書く。
+  `revise_gpu` には各 Mip と余白を含む変更判定を渡す。投入を再試行できるようにし、
+  対応する GPU 処理が終わるまでその版の入力を保持する。
 
 ゲームは [共通の転送と同期](vulkan.md#vt-streaming) を使い、フレームの要求を
 `begin_requests`、`feedback`、`prefetch`、`dispatch` の順に渡す。画面外の先読みは任意。
@@ -230,6 +244,9 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
 要求 Mip と供給 Mip を同じ配色で表示できる。代替表示では緑が要求通り、黄が親、
 赤が最粗ページ。常駐表示では青が処理中、紫が更新待ち、赤が未常駐。
 `usage` は占有枠、予約容量、予算と待ち件数を返す。
+複数の描画を並行させる場合は `feedback_state` で描画数分の保存領域を事前に用意する。
+投入時の `save_feedback_state` と回収時の `inspect_at` を同じ描画に対応させると、
+回収までに入れ替わったページを当時の表示に数えずに済む。保存領域は物理枠数に比例する。
 [比較ツールの実行方法](../../verification/scenes/renderer/docs/viewer.md#vt-inspect)・[用途別の実測と選び方](../verification/assets.md#vt-evaluation)
 
 ### ID、版、依存の粒度

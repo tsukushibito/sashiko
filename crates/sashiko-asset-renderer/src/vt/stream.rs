@@ -1,10 +1,13 @@
 //! Budgeted native streaming. Resources and provider lifetimes are scoped
 //! to a plan. A stopped stream can be replaced at a setup boundary.
 use crate::TextureFormat;
+use sashiko_asset::vt::AtlasMapping;
 #[cfg(feature = "metrics")]
 mod metrics;
 #[cfg(feature = "metrics")]
-pub use metrics::{CacheUsage, Coverage, DebugView};
+pub use metrics::{CacheUsage, Coverage, DebugView, FeedbackState};
+mod generation;
+pub use generation::{GpuPage, GpuPageProducer};
 mod transfer;
 mod worker;
 
@@ -87,6 +90,7 @@ pub struct VirtualPlan {
     jobs: usize,
 }
 struct Image {
+    generation: Option<generation::Generation>,
     pool: usize,
     source: Source,
     atlas: AtlasLayout,
@@ -142,6 +146,7 @@ impl VirtualPlan {
         let pool = self.reserve_pool(atlas, 1)?;
         let index = self.entries.len();
         self.entries.push(Image {
+            generation: None,
             source,
             atlas,
             pool,
@@ -173,6 +178,7 @@ impl VirtualPlan {
                 .cloned()
                 .zip(parts)
                 .map(|(source, atlas)| Image {
+                    generation: None,
                     source,
                     atlas,
                     pool,
@@ -196,7 +202,8 @@ impl VirtualPlan {
             .resident
             .checked_add(atlas.bytes() as u64)
             .ok_or_else(|| invalid("VT budget overflow"))?;
-        let transfer = atlas.pages().bytes() + atlas.pages().format().block().1;
+        let transfer =
+            atlas.pages().bytes() + atlas.max_patches() * atlas.pages().format().block().1;
         if next > self.policy.resident_bytes || transfer as u64 > self.policy.transfer_bytes {
             return Err(invalid("insufficient VT atlas or transfer budget"));
         }
@@ -224,7 +231,7 @@ impl VirtualPlan {
             .iter()
             .map(|e| {
                 let l = e.atlas.pages();
-                (l.bytes() + 2 * l.format().block().1) as u64
+                (l.bytes() + 2 * e.atlas.max_patches() * l.format().block().1) as u64
             })
             .max()
             .unwrap_or(0);
@@ -248,7 +255,15 @@ impl VirtualPlan {
         else {
             return 0;
         };
-        self.batch_bytes() * padding as u64 + 1536 * self.jobs as u64
+        self.batch_bytes() * padding as u64 + 512 * self.passes_per_job() as u64 * self.jobs as u64
+    }
+    fn passes_per_job(&self) -> usize {
+        1 + 2 * self
+            .entries
+            .iter()
+            .map(|e| e.atlas.max_patches())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Reserve one bounded batch, including during initial atlas upload.
@@ -262,16 +277,25 @@ impl VirtualPlan {
                 ..Default::default()
             })?;
         }
+        for image in &self.entries {
+            if let Some(gpu) = &image.generation {
+                for _ in 0..gpu.limit {
+                    prep.reserve_transient_image(generation::GENERATED, gpu.output)?;
+                    gpu.producer.prepare(prep)?;
+                    prep.reserve_copy(generation::COPY)?;
+                }
+            }
+        }
         let jobs = self.jobs;
         prep.add_graph_requirements(GraphRequirements {
             // Publish one finished batch while evicting and uploading
             // another, potentially across disjoint sets of physical pools.
             resources: 2 * jobs,
-            passes: 3 * jobs,
-            accesses: 3 * jobs,
+            passes: self.passes_per_job() * jobs,
+            accesses: self.passes_per_job() * jobs,
             initial_ranges: 2 * jobs,
             upload_bytes: usize::try_from(self.batch_bytes())?,
-            name_bytes: jobs * 192,
+            name_bytes: jobs * self.passes_per_job() * 64,
             ..Default::default()
         })?;
         Ok(())
@@ -291,10 +315,12 @@ impl VirtualPlan {
         let batch = self.batch_bytes();
         let mut pools = Vec::with_capacity(self.pools.len());
         let mut max_page = 0;
+        let mut directory_bytes = 0;
         for range in self.pools {
             let first = range.start;
             let images = &self.entries[range];
             let atlas = images[0].atlas;
+            directory_bytes += atlas.directory_bytes() as u64;
             let layouts = images.iter().map(|e| e.atlas.pages()).collect::<Vec<_>>();
             let table = PageTable::shared(&layouts, atlas.slots())?;
             let mut bytes = vec![0; atlas.bytes()];
@@ -314,8 +340,12 @@ impl VirtualPlan {
                     break image;
                 }
             };
-            max_page = max_page.max(atlas.pages().bytes());
+            if images[0].generation.is_none() {
+                max_page = max_page.max(atlas.pages().bytes());
+            }
             pools.push(Pool {
+                generated: 0,
+                mapping: AtlasMapping::new(atlas, self.jobs),
                 first,
                 table,
                 live: StreamingImage::new(image.snapshot())?,
@@ -328,7 +358,9 @@ impl VirtualPlan {
             images: self.entries,
             pools,
             touched: Vec::with_capacity(2 * self.jobs),
-            worker: Worker::start(self.jobs)?,
+            worker: (max_page > 0)
+                .then(|| Worker::start(self.jobs))
+                .transpose()?,
             capacity: self.jobs,
             free: (0..self.jobs)
                 .map(|_| vec![0u8; max_page].into_boxed_slice())
@@ -341,6 +373,7 @@ impl VirtualPlan {
             #[cfg(feature = "metrics")]
             resident_limit: self.policy.resident_bytes,
             stats: StreamStats {
+                directory_bytes,
                 resident_bytes: self.resident,
                 ..Default::default()
             },
@@ -349,6 +382,8 @@ impl VirtualPlan {
 }
 
 struct Pool {
+    generated: usize,
+    mapping: AtlasMapping,
     first: usize,
     destination: Option<sashiko_renderer::core::graph::ImageHandle>,
     table: PageTable,
@@ -358,9 +393,14 @@ struct Pool {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamStats {
+    pub directory_bytes: u64,
     pub resident_bytes: u64,
     pub transfer_bytes: u64,
+    #[cfg(feature = "metrics")]
+    pub worker_time: Duration,
     pub uploaded: u64,
+    pub generated: u64,
+    pub device_copy_bytes: u64,
     pub published: u64,
     pub evicted: u64,
     pub failed: u64,
@@ -372,7 +412,7 @@ pub struct VirtualTextures {
     images: Vec<Image>,
     pools: Vec<Pool>,
     touched: Vec<usize>,
-    worker: Worker,
+    worker: Option<Worker>,
     capacity: usize,
     free: Vec<Box<[u8]>>,
     ready: Vec<Job>,
@@ -404,7 +444,7 @@ impl VirtualTextures {
     pub fn material_texture(&self, id: TextureId) -> PipelineResult<MaterialTexture> {
         let image = &self.images[self.index(id)?];
         let l = image.atlas.pages();
-        if (l.side(), l.gutter(), l.plane_count()) != (128, 4, 1) {
+        if !matches!(l.side(), 128 | 256) || l.gutter() != 4 || l.plane_count() != 1 {
             return Err("incompatible virtual material layout".into());
         }
         Ok(MaterialTexture::virtual_image(
@@ -537,8 +577,14 @@ impl VirtualTextures {
                     bytes: self.free.pop().unwrap(),
                     payload: image.atlas.pages().bytes(),
                     failed: false,
+                    #[cfg(feature = "metrics")]
+                    elapsed: Duration::ZERO,
                 };
-                self.worker.submit(job)?;
+                if image.generation.is_some() {
+                    self.ready.push(job);
+                } else {
+                    self.worker.as_ref().expect("CPU producer").submit(job)?;
+                }
                 count += 1;
                 misses = 0;
             } else {
@@ -548,7 +594,14 @@ impl VirtualTextures {
         Ok(count)
     }
     fn collect_reads(&mut self) -> io::Result<()> {
-        while let Some(job) = self.worker.poll()? {
+        let Some(worker) = &self.worker else {
+            return Ok(());
+        };
+        while let Some(job) = worker.poll()? {
+            #[cfg(feature = "metrics")]
+            {
+                self.stats.worker_time += job.elapsed;
+            }
             let table = &mut self.pools[self.images[job.texture.index].pool].table;
             let current = table.ready_to_upload(job.ticket);
             if current && !job.failed {

@@ -3,7 +3,7 @@
 //! be chained and share the caller's generation, upload and retirement gate.
 mod atlas;
 mod layers;
-pub use atlas::AtlasLayout;
+pub use atlas::{AtlasLayout, AtlasMapping, AtlasPatch};
 pub use layers::{LayerStack, RuntimeLayer};
 mod pack;
 pub use pack::{ImageTiles, TilePack};

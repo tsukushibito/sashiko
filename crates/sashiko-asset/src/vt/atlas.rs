@@ -5,7 +5,38 @@ use super::{PageFormat, PageKey, PageLayout, PageProducer};
 use crate::{ImageBlobFormat, invalid};
 use std::io;
 
-const HEADER: usize = 2;
+mod mapping;
+pub use mapping::{AtlasMapping, AtlasPatch};
+
+const HEADER: usize = 4;
+const NODE: usize = 256;
+const BITS: u32 = 4;
+
+// Inline the top 1..16 rows and columns of every mip. Additional levels
+// consume one node per distinct group of 16x16 child addresses, never more
+// than one path per physical page. Nodes are addressed in absolute blocks.
+fn shape(pages: PageLayout, mip: u8) -> (u32, [usize; 2]) {
+    let depth = u32::from((pages.root().mip - mip).saturating_sub(1)) / BITS;
+    let extent = pages.dims(mip).map(|n| n.div_ceil(1 << (BITS * depth)));
+    (depth, extent)
+}
+fn directory_size(pages: PageLayout) -> usize {
+    let root = pages.root().mip;
+    HEADER
+        + usize::from(root)
+        + 1
+        + (0..=root)
+            .map(|mip| shape(pages, mip).1.into_iter().product::<usize>())
+            .sum::<usize>()
+}
+fn level_start(pages: PageLayout, mip: u8) -> usize {
+    HEADER
+        + usize::from(pages.root().mip)
+        + 1
+        + (0..mip)
+            .map(|m| shape(pages, m).1.into_iter().product::<usize>())
+            .sum::<usize>()
+}
 const LIMIT: usize = 16384;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +46,10 @@ pub struct AtlasLayout {
     member: u16,
     directory: u32,
     columns: usize,
+    first_node: usize,
+    nodes: usize,
+    words: usize,
+    max_depth: usize,
     extent: [usize; 2],
 }
 
@@ -22,30 +57,18 @@ impl AtlasLayout {
     /// Minimize wasted slots first and physical aspect ratio second. A texel
     /// or one entire BC block holds one independently replaceable table word.
     pub fn new(pages: PageLayout, slots: u16) -> io::Result<Self> {
-        let n = usize::from(slots);
-        if n == 0 || n > pages.page_count() || pages.pixels().iter().any(|&p| p > 65535) {
-            return Err(invalid("invalid VT atlas capacity"));
-        }
-        Self::fit(pages, slots, HEADER + pages.page_count())
+        Self::fit(&[pages], slots)
     }
-
     /// Independent directories in the same physical texture. Root pages
     /// occupy the first N slots, which are never eviction candidates.
     pub fn lightmaps(layouts: &[PageLayout], slots: u16) -> io::Result<Vec<Self>> {
-        if layouts.is_empty()
-            || layouts.len() > usize::from(slots)
-            || layouts.len() > 4095
-            || layouts
-                .iter()
-                .any(|l| l.format() != PageFormat::Lightmap || l.repeat() != [false; 2])
+        if layouts
+            .iter()
+            .any(|l| l.format() != PageFormat::Lightmap || l.repeat() != [false; 2])
         {
-            return Err(invalid("invalid lightmap group or root capacity"));
+            return Err(invalid("invalid lightmap group"));
         }
-        let count = layouts.iter().map(|l| l.page_count()).sum::<usize>();
-        if usize::from(slots) > count {
-            return Err(invalid("more slots than lightmap pages"));
-        }
-        let common = Self::fit(layouts[0], slots, count + HEADER * layouts.len())?;
+        let common = Self::fit(layouts, slots)?;
         let mut directory = 0;
         Ok(layouts
             .iter()
@@ -57,14 +80,50 @@ impl AtlasLayout {
                     directory,
                     ..common
                 };
-                directory += (HEADER + pages.page_count()) as u32;
+                directory += directory_size(pages) as u32;
                 part
             })
             .collect())
     }
-
-    fn fit(pages: PageLayout, slots: u16, words: usize) -> io::Result<Self> {
+    fn fit(layouts: &[PageLayout], slots: u16) -> io::Result<Self> {
         let n = usize::from(slots);
+        let Some(&pages) = layouts.first() else {
+            return Err(invalid("empty VT pool"));
+        };
+        if layouts.len() > n
+            || !matches!(pages.side(), 128 | 256)
+            || pages.gutter() != 4
+            || layouts.iter().any(|l| {
+                l.extent() != pages.extent() || l.format() != pages.format() || l.gutter() != 4
+            })
+            || slots as u64 > layouts.iter().map(|l| l.page_count() as u64).sum::<u64>()
+        {
+            return Err(invalid("invalid VT atlas capacity or page shape"));
+        }
+        let mut inline = 0usize;
+        let mut max_depth = 0;
+        let mut possible = 0u64;
+        for &l in layouts {
+            inline += directory_size(l);
+            let depth = shape(l, 0).0;
+            max_depth = max_depth.max(depth as usize);
+            for mip in 0..=l.root().mip {
+                for d in 1..=shape(l, mip).0 {
+                    let [x, y] = l.dims(mip).map(|n| n.div_ceil(1 << (d * BITS)) as u64);
+                    possible += x * y;
+                }
+            }
+        }
+        let nodes = possible.min(((n - layouts.len()) * max_depth) as u64) as usize;
+        let first_node = inline.div_ceil(NODE);
+        if nodes != 0 && first_node + nodes > 65536 || inline >= 1 << 28 {
+            return Err(invalid("VT directory does not fit this pool"));
+        }
+        let words = if nodes == 0 {
+            inline
+        } else {
+            (first_node + nodes) * NODE
+        };
         let [w, h] = pages.extent().map(|n| n as usize);
         let edge = pages.format().block().0;
         let (columns, extent) = (1..=n.min(LIMIT / w))
@@ -76,12 +135,22 @@ impl AtlasLayout {
             })
             .min_by_key(|(_, [width, height])| (width * height, width.abs_diff(*height)))
             .ok_or_else(|| invalid("VT atlas exceeds 2D image limits"))?;
+        // Initialization owns the complete physical image. Even a legal GPU
+        // extent can exceed the maximum contiguous vector on a 32-bit host.
+        let blocks = (extent[0] / edge) * (extent[1] / edge);
+        if blocks > isize::MAX as usize / pages.format().block().1 {
+            return Err(invalid("VT atlas exceeds host allocation limit"));
+        }
         Ok(Self {
             pages,
             slots,
             member: 0,
             directory: 0,
             columns,
+            first_node,
+            nodes,
+            words,
+            max_depth,
             extent,
         })
     }
@@ -115,11 +184,37 @@ impl AtlasLayout {
             (slot / self.columns) as u32 * h,
         ])
     }
+    /// Physical bytes reserved for directory rows, including row padding.
+    pub fn directory_bytes(self) -> usize {
+        let (edge, stride) = self.pages.format().block();
+        let row = self.extent[0] / edge;
+        self.words.div_ceil(row) * row * stride
+    }
+    pub fn max_patches(self) -> usize {
+        self.max_depth + 1
+    }
+    fn head(self, page: PageKey) -> io::Result<(usize, u32)> {
+        self.pages.index(page)?;
+        let (depth, [width, _]) = shape(self.pages, page.mip);
+        let [x, y] = page.xy.map(|n| (n >> (depth * BITS)) as usize);
+        Ok((
+            self.directory as usize + level_start(self.pages, page.mip) + y * width + x,
+            depth,
+        ))
+    }
+    /// Fixed location for a directly indexed page (including every root).
+    /// Deeper leaves acquire a physical address only when published.
     pub fn entry(self, page: PageKey) -> io::Result<[u32; 2]> {
-        Ok(self.word_origin(HEADER + self.pages.index(page)?))
+        let (word, depth) = self.head(page)?;
+        if depth != 0 {
+            return Err(invalid("page uses dynamic VT directory nodes"));
+        }
+        Ok(self.absolute_origin(word))
     }
     fn word_origin(self, word: usize) -> [u32; 2] {
-        let word = word + self.directory as usize;
+        self.absolute_origin(word + self.directory as usize)
+    }
+    fn absolute_origin(self, word: usize) -> [u32; 2] {
         let edge = self.pages.format().block().0;
         let [w, h] = self.extent;
         [
@@ -172,14 +267,31 @@ impl AtlasLayout {
         {
             dest[..row].copy_from_slice(source);
         }
-        for (pos, value) in [
-            (self.word_origin(0), l.pixels()[0] as u16),
-            (self.word_origin(1), l.pixels()[1] as u16),
-            (self.entry(l.root())?, self.member + 1),
-        ] {
-            let index = self.offset(pos);
-            bytes[index..index + stride].copy_from_slice(&self.encode(value)[..stride]);
+        let mut write = |pos, value| {
+            let i = self.offset(pos);
+            bytes[i..i + stride].copy_from_slice(&self.encode(value)[..stride]);
+        };
+        let [w, h] = l.pixels();
+        let flags = u16::from(l.root().mip)
+            | (u16::from(l.side() == 256) << 5)
+            | (u16::from(l.plane_count() - 1) << 6);
+        for (i, word) in [
+            w as u16,
+            h as u16,
+            ((w >> 16) | ((h >> 16) << 8)) as u16,
+            flags,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            write(self.word_origin(i), word);
         }
+        for mip in 0..=l.root().mip {
+            let (depth, _) = shape(l, mip);
+            let head = level_start(l, mip) as u16 | ((depth as u16) << 14);
+            write(self.word_origin(HEADER + usize::from(mip)), head);
+        }
+        write(self.entry(l.root())?, self.member + 1);
         Ok(())
     }
 }
@@ -210,7 +322,7 @@ mod tests {
         let mut occupied = BTreeSet::new();
         for (i, &part) in parts.iter().enumerate() {
             part.initialize_member(&Chart(layouts[i], i as u8 + 1), &mut data)?;
-            for w in 0..HEADER + layouts[i].page_count() {
+            for w in 0..directory_size(layouts[i]) {
                 assert!(occupied.insert(part.word_origin(w)));
             }
         }
@@ -239,7 +351,7 @@ mod tests {
             let pages = PageLayout::image([30001, 7742], PageFormat::Image(format), [false; 2])?;
             let atlas = AtlasLayout::new(pages, 19)?;
             let mut unique = BTreeSet::new();
-            for j in 0..pages.page_count() + HEADER {
+            for j in 0..atlas.words {
                 let [x, y] = atlas.word_origin(j);
                 let edge = pages.format().block().0 as u32;
                 assert!(x + edge <= atlas.extent()[0] && y + edge <= atlas.extent()[1]);

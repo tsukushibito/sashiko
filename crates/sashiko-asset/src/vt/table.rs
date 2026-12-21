@@ -247,6 +247,35 @@ impl PageTable {
     pub fn capacity(&self) -> usize {
         self.slots.len()
     }
+    /// Visit each active mapping once, including reads that reserve an
+    /// occupied slot. A dirty page may be sampled while its refresh is pending.
+    #[cfg(feature = "metrics")]
+    pub fn visit_active(&self, mut visit: impl FnMut(usize, PageKey, PageUse, bool)) {
+        for (i, slot) in self.slots.iter().enumerate() {
+            let pending = slot.reservation.map(|t| t.address);
+            if let Some(page) = slot.published.filter(|&page| Some(page) != pending) {
+                let state = if self.entries[page.index].dirty {
+                    PageUse::Dirty(i as u16)
+                } else {
+                    PageUse::Resident(i as u16)
+                };
+                visit(page.member as usize, page.key, state, true);
+            }
+            if let Some(page) = pending {
+                let state = if slot.submitted {
+                    PageUse::Transferring
+                } else {
+                    PageUse::Reading
+                };
+                visit(
+                    page.member as usize,
+                    page.key,
+                    state,
+                    slot.published == Some(page),
+                );
+            }
+        }
+    }
     #[cfg(feature = "metrics")]
     pub fn occupancy(&self) -> usize {
         self.slots.iter().filter(|s| s.published.is_some()).count()
@@ -460,7 +489,7 @@ impl PageTable {
         entry.dirty = false;
         true
     }
-    /// Demand that could not be tracked separately this epoch. Hits remain
+    /// Cumulative demand that could not be tracked separately. Hits remain
     /// protected, and the next demand set may admit these addresses again.
     pub fn dropped_votes(&self) -> u64 {
         self.saturated

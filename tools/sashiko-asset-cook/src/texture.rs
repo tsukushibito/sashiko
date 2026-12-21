@@ -115,10 +115,16 @@ pub(crate) const POLICY_FILE: &str = "texture-policy.json";
 /// encoder as scene import. Keep the index hash outside the replaceable pack.
 pub(crate) fn cook_virtual(args: &[std::ffi::OsString]) -> Result<(), Error> {
     use sashiko_asset::vt::{ImageTiles, TilePack};
-    let [input, output, role, codec, address] = args else {
+    let [input, output, role, codec, address, options @ ..] = args else {
         return Err(
-            "vt INPUT OUTPUT (color|normal|orm) (auto|rgba8|bc1|bc3|bc5) (repeat|clamp)".into(),
+            "vt INPUT OUTPUT (color|normal|orm) (auto|rgba8|bc1|bc3|bc5) (repeat|clamp) [--page-side 128|256]".into(),
         );
+    };
+    let side = match options {
+        [] => 128,
+        [flag, value] if flag == "--page-side" && value == "128" => 128,
+        [flag, value] if flag == "--page-side" && value == "256" => 256,
+        _ => return Err("expected --page-side 128 or --page-side 256".into()),
     };
     let role = match role.to_str() {
         Some("color") => ImageRole::Color,
@@ -136,7 +142,7 @@ pub(crate) fn cook_virtual(args: &[std::ffi::OsString]) -> Result<(), Error> {
         _ => return Err("invalid VT address mode".into()),
     };
     let blob = recipe.pixels(&fs::read(input)?, &Encoder::cpu(), |_, _| {})?;
-    let source = ImageTiles::new(&blob, [wrap; 2])?;
+    let source = ImageTiles::with_side(&blob, [wrap; 2], side)?;
     let digest = TilePack::cook(Path::new(output), &source)?;
     println!("{digest}");
     Ok(())

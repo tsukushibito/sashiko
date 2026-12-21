@@ -764,6 +764,16 @@
       "group": "standard",
       "native_only": true
     },
+    "vt_generate.comp": {
+      "source": "material/vt_generate.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
+    "vt_probe.comp": {
+      "source": "material/vt_probe.comp.hlsl",
+      "defines": [],
+      "group": "standard"
+    },
     "vt_feedback.vert": {
       "source": "material/vt_feedback.vert.hlsl",
       "defines": [],

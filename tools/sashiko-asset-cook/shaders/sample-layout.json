@@ -67,6 +67,8 @@
   "qa_ao_pbr_forward_plus.frag": "crates/sashiko-renderer/quality-shaders",
   "qa_ao_pbr_forward_plus_transformed.frag": "crates/sashiko-renderer/quality-shaders",
   "qa_temporal_resolve.comp": "crates/sashiko-renderer/quality-shaders",
+  "vt_generate.comp": "crates/sashiko-renderer/tests/fixtures/shaders",
+  "vt_probe.comp": "crates/sashiko-renderer/tests/fixtures/shaders",
   "vt_feedback.vert": "crates/sashiko-renderer/standard-shaders",
   "vt_feedback.frag": "crates/sashiko-renderer/standard-shaders",
   "exposure_meter.comp": "crates/sashiko-renderer/standard-shaders",

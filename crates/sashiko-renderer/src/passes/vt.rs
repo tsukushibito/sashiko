@@ -211,6 +211,9 @@ impl FeedbackRaster {
     pub fn extent(&self) -> [u32; 2] {
         self.extent
     }
+    pub fn readback_desc(&self) -> ImageDesc {
+        ImageDesc::rg32_uint(self.extent[0],self.extent[1])
+    }
     pub fn readback_bytes(&self) -> usize {
         self.pixels.len()
     }
