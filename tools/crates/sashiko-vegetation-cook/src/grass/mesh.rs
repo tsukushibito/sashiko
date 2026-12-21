@@ -20,6 +20,7 @@ pub(super) fn divisions(a: &Axis, stand: bool) -> (usize, usize) {
     let bend = 1. - (y - x).normalize_or_zero().dot((z - y).normalize_or_zero());
     match a.part {
         Part::Silk => (if stand { 3 } else { 5 }, 1),
+        Part::Stem if a.sheath() => (a.rings(), if stand { 6 } else { 24 }),
         Part::Stem | Part::Culm => (1, 3),
         Part::Leaf => {
             let n = (bend * 5. + a.twist.abs() * 1.5) as usize;
@@ -69,7 +70,7 @@ pub fn tessellate_with(
             },
             matches!(a.part, Part::Silk | Part::Culm),
         );
-        if last != Some(key) || (!g.stand && a.part == Part::Leaf) {
+        if last != Some(key) {
             if sections.last().unwrap().joints.len() == 127 {
                 sections.push(Section::default())
             }

@@ -2245,6 +2245,7 @@
         "material/surface.hlsli",
         "geometry/transforms.hlsli",
         "meadow.hlsli",
+        "meadow_collar.hlsli",
         "forward/meadow_water.hlsli",
         "shadow/virtual_shadow_lookup.hlsli",
         "shadow/virtual_shadow_math.hlsli",

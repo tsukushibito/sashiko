@@ -1,6 +1,6 @@
 //! A stand owns one local skeleton. LODs select existing axes, and only
 //! distant cards have vertices. Textures are verified object references.
-use super::blade::{Axis, Part};
+use super::blade::{Axis, Collar, Part};
 use super::interaction::GrassResponse;
 use crate::Vec3;
 use std::io::{self, Write};
@@ -8,9 +8,9 @@ use std::io::{self, Write};
 pub const SIDE: usize = 2048;
 pub const MAP_BYTES: usize = 2048 * 2048 + 1024 * 1024 + 512 * 512 + 256 * 256 + 128 * 128;
 pub const FAR: usize = 64;
-const AXIS_BYTES: usize = 114;
+const AXIS_BYTES: usize = 115;
 const STRIP_BYTES: usize = 10;
-const TAG: &[u8; 8] = b"SASGRS04";
+const TAG: &[u8; 8] = b"SASGRS05";
 pub const DIVISIONS: [usize; 5] = [4, 2, 2, 1, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,9 +81,10 @@ impl Axis {
         {
             out.write_all(&n.to_le_bytes())?;
         }
-        Ok(())
+        // The blades follow their sheath in descending ring order.
+        out.write_all(&[self.collar.map_or(0, Collar::code)])
     }
-    fn read(src: &mut &[u8]) -> io::Result<Self> {
+    fn read(src: &mut &[u8], previous: &[Axis]) -> io::Result<Self> {
         let part = match take(src, 1)?[0] {
             0 => Part::Culm,
             1 => Part::Leaf,
@@ -109,6 +110,39 @@ impl Axis {
             return Err(bad());
         }
         let v = |i: usize| Vec3::new(a[i], a[i + 1], a[i + 2]);
+        let code = take(src, 1)?[0];
+        let collar = if code == 0 {
+            if part == Part::Leaf {
+                return Err(bad());
+            }
+            None
+        } else {
+            let ring = code / 6;
+            let count = if tile >= 8 { 11 } else { 5 };
+            if part != Part::Leaf || !(1..=count).contains(&ring) {
+                return Err(bad());
+            }
+            let index = previous
+                .len()
+                .checked_sub(usize::from(count + 1 - ring))
+                .ok_or_else(bad)?;
+            let stem = &previous[index];
+            if !stem.sheath()
+                || stem.tile / 8 != tile / 8
+                || stem.plant != plant
+                || stem.root != v(12)
+                || stem.origin != v(15)
+                || stem.stiffness != a[21]
+            {
+                return Err(bad());
+            }
+            Some(Collar {
+                tip: stem.curve[2],
+                diameter: stem.width,
+                ring,
+                sector: code % 6,
+            })
+        };
         Ok(Self {
             curve: [v(0), v(3), v(6)],
             side: v(9),
@@ -120,6 +154,7 @@ impl Axis {
             stiffness: a[21],
             ambient: a[22],
             damage: a[23],
+            collar,
             part,
             tile,
             seed,
@@ -193,9 +228,10 @@ impl<'a> Prototype<'a> {
         if count == 0 || count > 875_000 || count > src.len() / AXIS_BYTES {
             return Err(bad());
         }
-        let axes = (0..count)
-            .map(|_| Axis::read(&mut src))
-            .collect::<io::Result<Vec<_>>>()?;
+        let mut axes = Vec::with_capacity(count);
+        for _ in 0..count {
+            axes.push(Axis::read(&mut src, &axes)?);
+        }
         let mut lod = std::array::from_fn(|_| Vec::new());
         for (level, (cells, n)) in lod.iter_mut().zip(DIVISIONS).enumerate() {
             let mut remaining = 3_500_000usize;
@@ -216,15 +252,20 @@ impl<'a> Prototype<'a> {
                         }
                         // The shader can collapse excess rings of a template
                         // but cannot invent missing segments or cross sections.
-                        let ok = matches!(
-                            (axes[axis].part, level, grid),
-                            (Part::Leaf, 0, (3..=26, 2))
-                                | (Part::Leaf, 1, (1..=9, 1))
-                                | (Part::Leaf, 2, (1..=5, 1))
-                                | (Part::Silk, _, (1..=3, 1))
-                                | (Part::Culm | Part::Stem, 0, (1, 3))
-                                | (Part::Culm, 1 | 2, (1, 2))
-                        );
+                        let organ = axes[axis];
+                        let ok = if organ.sheath() {
+                            level == 0 && grid == (organ.rings(), 6)
+                        } else {
+                            matches!(
+                                (axes[axis].part, level, grid),
+                                (Part::Leaf, 0, (3..=26, 2))
+                                    | (Part::Leaf, 1, (1..=9, 1))
+                                    | (Part::Leaf, 2, (1..=5, 1))
+                                    | (Part::Silk, _, (1..=3, 1))
+                                    | (Part::Culm | Part::Stem, 0, (1, 3))
+                                    | (Part::Culm, 1 | 2, (1, 2))
+                            )
+                        };
                         if !ok {
                             return Err(bad());
                         }
@@ -297,10 +338,9 @@ mod tests {
         .unwrap();
         out.extend_from_slice(&[0; FAR * FAR * 4]);
         out.extend_from_slice(&[91; 160]);
-        out.extend_from_slice(&1u32.to_le_bytes());
-        let offset = out.len();
-        Axis {
-            part: Part::Leaf,
+        out.extend_from_slice(&2u32.to_le_bytes());
+        let stem = Axis {
+            part: Part::Stem,
             side: Vec3::X,
             curve: [Vec3::ZERO, Vec3::Y, Vec3::Y * 2.],
             width: 0.005,
@@ -310,10 +350,23 @@ mod tests {
             stiffness: 0.7,
             ambient: 0.4,
             damage: 0.05,
+            collar: None,
             root: Vec3::ZERO,
             origin: Vec3::ZERO,
             fold: 0.45,
             twist: 1.,
+        };
+        stem.write(&mut out).unwrap();
+        let offset = out.len();
+        Axis {
+            part: Part::Leaf,
+            collar: Some(Collar {
+                tip: stem.curve[2],
+                diameter: stem.width,
+                ring: 5,
+                sector: 2,
+            }),
+            ..stem
         }
         .write(&mut out)
         .unwrap();
@@ -321,13 +374,22 @@ mod tests {
         let strip = out.len() + 4;
         for (i, dim) in DIVISIONS.into_iter().enumerate() {
             for j in 0..dim * dim {
-                let n = u32::from(i < 3 && j == 0);
+                let n = u32::from(i < 3 && j == 0) + u32::from(i == 0 && j == 0);
                 out.extend_from_slice(&n.to_le_bytes());
-                if n == 1 {
+                if n > 0 {
                     Strip {
-                        axis: 0,
+                        axis: 1,
                         width: 0.005,
                         grid: [(8, 2), (4, 1), (2, 1)][i],
+                    }
+                    .write(&mut out)
+                    .unwrap();
+                }
+                if n == 2 {
+                    Strip {
+                        axis: 0,
+                        width: stem.width,
+                        grid: (5, 6),
                     }
                     .write(&mut out)
                     .unwrap();
@@ -343,17 +405,21 @@ mod tests {
     fn one_axis_supports_three_lods_and_five_external_maps() {
         let (mut out, axis, strip) = sample();
         let p = Prototype::read(&out).unwrap();
-        assert_eq!(p.axes.len(), 1);
+        assert_eq!(p.axes.len(), 2);
+        assert_eq!(p.axes[1].collar.unwrap().sector, 2);
         assert_eq!(p.axes[0].seed, 48);
         assert_eq!(p.images, [[91; 32]; 5]);
         for (i, n) in [8, 4, 2].into_iter().enumerate() {
             assert_eq!(p.lod[i][0].strips[0].grid.0, n);
         }
         for (offset, wrong) in [
-            (7, b'2'),
+            (7, b'4'),
+            (axis + AXIS_BYTES - 1, 6),
             (axis, 8),
             (axis + 1, 16),
-            (strip, 1),
+            (strip, 2),
+            (axis + AXIS_BYTES - 1, 0),
+            (strip + 18, 1),
             (strip + 8, 27),
             (strip + 9, 3),
         ] {
@@ -371,7 +437,7 @@ mod tests {
         let (bytes, _, _) = sample();
         let mut p = Prototype::read(&bytes).unwrap();
         let mut table = super::super::render::atlas::Table::stands();
-        assert_eq!(table.add(0, &p).unwrap(), [8, 1, 1, 1, 4, 2, 1, 1]);
+        assert_eq!(table.add(0, &p).unwrap(), [8, 1, 1, 1, 5, 1, 4, 2, 1, 1]);
         // Put both longer and shorter strips in the last subcell. The
         // earlier subcell still determines the minimum usable length.
         let mut strip = p.lod[0][0].strips[0];
@@ -379,7 +445,10 @@ mod tests {
             strip.grid.0 = n;
             p.lod[0].last_mut().unwrap().strips.push(strip);
         }
-        assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 4, 2, 1, 1]);
+        assert!(table.add(1, &p).is_err());
+        let parent = p.lod[0][0].strips[1];
+        p.lod[0].last_mut().unwrap().strips.push(parent);
+        assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 5, 1, 4, 2, 1, 1]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use super::{GrassDesign, Plant};
 use crate::{Error, Vec3, mix, unit};
+use sashiko_vegetation::grass::blade::Collar;
 use std::f32::consts::TAU;
 
 pub use sashiko_vegetation::grass::blade::{Axis, Part};
@@ -137,6 +138,7 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant, ambient: f32) {
         },
         width: w,
         part: Part::Stem,
+        collar: None,
         tile: if cogon { 13 } else { 5 },
         seed: key,
         root: a,
@@ -211,6 +213,13 @@ fn shoot(g: &mut GrassSkeleton, s: Site, p: &Plant, ambient: f32) {
                 root: foot,
                 side,
                 part: Part::Leaf,
+                collar: Some(Collar {
+                    tip,
+                    diameter: 0.68 * p.width,
+                    ring: (count - i) as u8,
+                    sector: ((out.z().atan2(out.x()) * (6. / TAU)).round() as i32).rem_euclid(6)
+                        as u8,
+                }),
                 width: p.width * (0.72 + 0.46 * u(10)),
                 twist: p.twist * (u(11) - 0.5) * 4.,
                 fold: p.fold * (0.5 + 0.75 * u(12)),
