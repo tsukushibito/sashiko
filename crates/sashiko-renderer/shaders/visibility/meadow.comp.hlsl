@@ -307,7 +307,6 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     }
                 }
                 uint leafFlags=mask|(uint(round(wet*255.))<<9);
-                if(!card && v.p.w==1. && rangeM<2.)leafFlags|=(1u+(uint(more.y)%63u))<<17;
                 if(card) {
                     v.axis.xyz=place(v.axis.xyz,part.zw,rot,origin,scale,tall,localShear);
                     v.meta=float4(1.,4.,0.,0.);
