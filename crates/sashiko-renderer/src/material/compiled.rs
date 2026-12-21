@@ -755,6 +755,7 @@ mod tests {
         let t = MaterialGraph::from(Material::dielectric())
             .layer(ir::Layer::GroundPages {
                 pages: "atlas".into(),
+                linear_bed_normals: false,
                 near: None,
                 weights: "weights".into(),
                 extra: "extra".into(),

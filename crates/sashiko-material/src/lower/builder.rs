@@ -262,12 +262,14 @@ impl Builder {
                 Layer::GroundPages {
                     pages,
                     near,
+                    linear_bed_normals,
                     weights,
                     extra,
                     water,
                 } => Operation::GroundPages {
                     base: index(*base),
                     pages: self.ground_map(pages)?,
+                    linear_bed_normals: *linear_bed_normals,
                     near: near
                         .as_ref()
                         .map(|[c, r]| self.ground_sources(c, r))

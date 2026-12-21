@@ -36,7 +36,81 @@ def samples(path, warmup):
                 times[f"{stage}_cpu"] = row["spans"].get(stage, {}).get("ns", 0)
             for stage, ns in draw["cpu_ns"].items():
                 times[f"draw_{stage}_cpu"] = ns
-            yield times, counters
+            yield times, counters, draw
+
+
+def pass_group(name):
+    if name == "scene_opaque":
+        return name
+    if name in ("scene_depth", "virtual shadow receivers"):
+        return "depth"
+    if "DDGI" in name:
+        return "ddgi"
+    if "shadow" in name:
+        return "shadows"
+    if "froxel" in name or name == "fog volumes":
+        return "fog"
+    if "motion" in name.lower() or "temporal" in name.lower():
+        return "temporal"
+    if name in ("post_horizon.comp", "post_occlude.comp", "post_zpair.comp",
+                "post_zreduce.comp", "post_trace.comp", "post_reflect.comp"):
+        return "ao_ssr"
+    if "particle" in name or "vfx" in name.lower():
+        return "vfx"
+    return "other"
+
+
+def breakdown(times, draw):
+    # Repeated pass names are separate intervals of the same frame.
+    passes = Counter()
+    for label, interval in draw["passes"]:
+        passes[label] += interval["ns"]
+    groups = Counter(ground_vt=times["ground_vt"], present=times["present"],
+                     other=times["graph"] - sum(passes.values()))
+    for label, ns in passes.items():
+        groups[pass_group(label)] += ns
+    groups["combined_gpu"] = times["combined_gpu"]
+    return groups, passes
+
+
+def compare(left, right, warmup, limit):
+    """Match work before filtering. A long interval removes both sides of a pair."""
+    groups, passes = [], Counter()
+    count = 0
+    for a, b in zip(left, right, strict=True):
+        start = count
+        for first, second in zip(samples(a, warmup), samples(b, warmup), strict=True):
+            count += 1
+            ta, ca, da = first
+            tb, cb, db = second
+            if (ca != cb or da["draws"] != db["draws"] or
+                    [k for k, _ in da["passes"]] != [k for k, _ in db["passes"]]):
+                raise ValueError(f"{a} vs {b}: different work at frame {warmup + count - start}")
+            if limit is not None and max(ta["interval"], tb["interval"]) >= limit * 1e6:
+                continue
+            ga, pa = breakdown(ta, da)
+            gb, pb = breakdown(tb, db)
+            groups.append((ga, gb))
+            for key in pa:
+                # Use all retained frames as the denominator, including absent passes.
+                passes[key] += pb[key] - pa[key]
+        if count == start:
+            raise ValueError(f"{a} vs {b}: empty capture after warmup")
+    used = len(groups)
+    if not used:
+        raise ValueError("no matched frames within the interval limit")
+
+    def report(key):
+        a = [x[key] for x, _ in groups]
+        b = [y[key] for _, y in groups]
+        delta = [y - x for x, y in zip(a, b)]
+        return dict(left_mean=mean(a) / 1e6, right_mean=mean(b) / 1e6,
+                    mean_delta=mean(delta) / 1e6, median_delta=median(delta) / 1e6)
+
+    keys = sorted({k for a, _ in groups for k in a})
+    return dict(pairs=count, retained=used,
+                ms={k: report(k) for k in keys},
+                pass_mean_delta_ms={k: ns / used / 1e6 for k, ns in passes.items()})
 
 
 def summarize(paths, warmup):
@@ -44,7 +118,7 @@ def summarize(paths, warmup):
     count = None
     for path in paths:
         n = 0
-        for times, counters in samples(path, warmup):
+        for times, counters, _ in samples(path, warmup):
             n += 1
             totals.update(counters)
             for name, ns in times.items():
@@ -66,7 +140,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("captures", nargs="+", type=Path, help="same API, mode and camera route")
     parser.add_argument("--warmup", type=int, default=60, help="frames to discard per capture")
+    parser.add_argument("--against", nargs="+", type=Path, help="compare paired captures, second minus first")
+    parser.add_argument("--interval-under-ms", type=float, help="keep pairs with both presentation intervals below this limit")
     args = parser.parse_args()
     if args.warmup < 0:
         parser.error("warmup must be non-negative")
-    print(json.dumps(summarize(args.captures, args.warmup), indent=2))
+    limit = args.interval_under_ms
+    if limit is not None and (not args.against or not 0 < limit < float("inf")):
+        parser.error("--interval-under-ms requires --against and a positive finite limit")
+    if args.against:
+        data = compare(args.captures, args.against, args.warmup, limit)
+    else:
+        data = summarize(args.captures, args.warmup)
+    print(json.dumps(data, indent=2))

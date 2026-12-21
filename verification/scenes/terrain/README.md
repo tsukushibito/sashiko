@@ -351,12 +351,34 @@ foreach ($mode in 'direct','vt','off') {
 python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct" "$taskRun/$api-vt"
 ```
 
+#### 同じ描画内容で GPU 時間差を調べる
+
+[API 別の内訳](../../../docs/verification/world.md#ground-api)の再現では、基準 `56cf510c` で
+上記の `@common @profile --ground-vt 960` を使う。D3D12、Vulkan、Vulkan、D3D12 の順に実行し、
+各 API の出力に走行順で 1、2 を付ける。Vulkan の走行時だけ `--vulkan` を追加する。
+
+```powershell
+$left = @("$taskRun/d3d12-1.json", "$taskRun/d3d12-2.json")
+$right = @("$taskRun/vulkan-1.json", "$taskRun/vulkan-2.json")
+python -B verification/scenes/terrain/ground_pages.py @left --against @right
+python -B verification/scenes/terrain/ground_pages.py @left --against @right --interval-under-ms 10
+```
+
+`--against` は同じ順のファイルと同じフレーム番号を対応させ、右から左の時間を引く。
+各組のドロー数、パスとその順序、VT の作業量が異なる場合は集計を中止する。
+同じ名前のパスが複数あれば 1 枚ごとに合算する。`pass_mean_delta_ms` は該当パスのないフレームを
+ゼロとして含む。描画の末尾と分類外のパスは `other` に含める。`combined_gpu` は表示と別投入の
+VT 更新を含み、各分類の平均差を足した値が合計の平均差になる。
+`--interval-under-ms 10` は両方の提示間隔が 10 ms 未満の組だけを残す。通常の集計は全組を使う。
+パス内の切り分けは [Vulkan の追加計測](../../../docs/guides/profiling.md#vulkan-pass-split)を参照。
+
 #### 全域 VT 960 の変更前後を比較する
 
 [全域 VT の計測結果](../../../docs/verification/world.md#ground-vt-960)の再現では、変更前の
 `e2a7e241` と比較対象の両方で同じ地形から実行ファイルと承認済みのシェーダーを用意する。
 各版の実行ファイルと `--assets` を組にして、上の `@common @profile --ground-vt 960` で
-変更前、変更後、変更後、変更前の順に走らせる。`ground_pages.py` には同じ版・同じ API の 2 回分を渡す。
+変更前、変更後、変更後、変更前の順に走らせる。[下地法線の補間](../../../docs/verification/world.md#ground-bed)の比較では変更前に `56cf510c` を使う。
+`ground_pages.py` には同じ版・同じ API の 2 回分を渡す。
 撮影は両版で `@common --ground-vt 960 --shots <出力先>` とし、全 241 枚は `--all-frames`、
 停止試験は別の出力先に `--settle-at 210` を加える。`check_ground_pages.py` の 2 引数に変更前後の
 出力先を順に渡す。停止試験は比較時にも `--settle-at 210` を指定する。細部の比率の分母は変更前の全域 VT になる。

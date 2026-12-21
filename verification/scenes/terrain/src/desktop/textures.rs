@@ -204,6 +204,7 @@ mod tests {
         }
         let ir::Operation::GroundPages {
             pages,
+            linear_bed_normals: true,
             weights,
             extra,
             water,
@@ -237,6 +238,7 @@ mod tests {
         let ir::Operation::GroundPages {
             pages,
             near: Some([color, relief]),
+            linear_bed_normals: false,
             weights,
             extra,
             water,

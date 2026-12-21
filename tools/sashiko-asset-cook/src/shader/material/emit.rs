@@ -83,7 +83,7 @@ fn sample(out: &mut String, i: usize, m: &MapBinding) {
     .unwrap();
 }
 
-fn surface(t: &MaterialTemplate, m: &Substrate) -> String {
+fn surface(t: &MaterialTemplate, m: &Substrate, i: usize, linear: bool) -> String {
     let roughness = scalar(m.roughness);
     let diff = m
         .diffuse_roughness
@@ -101,7 +101,7 @@ fn surface(t: &MaterialTemplate, m: &Substrate) -> String {
             normal(t, m.detail_normal)
         );
     }
-    format!(
+    let mut expr = format!(
         "material_base(frame, {n}, {color}, {}, {roughness}, {}, {}, {}, lerp(1., {}, {}), {}, {}u, {diff})",
         scalar(m.metallic),
         scalar(m.ior),
@@ -111,7 +111,12 @@ fn surface(t: &MaterialTemplate, m: &Substrate) -> String {
         scalar(m.ao_strength),
         rgb(m.emission_nits),
         m.diffuse_model as u32
-    )
+    );
+    if linear {
+        // Keep the decoded tangent normal. DXC discards the unused world transform.
+        write!(expr, "; c{i}.n={n}").unwrap();
+    }
+    expr
 }
 
 fn operations(
@@ -121,22 +126,34 @@ fn operations(
     direct: &mut String,
     rect: &mut String,
 ) {
+    // Graph validation guarantees that only surfaces and blends feed this output.
+    let linear = matches!(
+        t.operations().last(),
+        Some(Operation::GroundPages {
+            linear_bed_normals: true,
+            ..
+        })
+    );
     for (i, op) in t.operations().iter().enumerate() {
         writeln!(declarations, "static MaterialClosure c{i};").unwrap();
         let mut response = format!("material_response(c{i},v,l,h,vh)");
         let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
-            Operation::Surface(m) => surface(t, m),
+            Operation::Surface(m) => surface(t, m, i, linear),
             Operation::GroundPages {
                 base,
                 pages,
                 near,
+                linear_bed_normals: _,
                 weights,
                 extra,
                 water,
             } => {
                 declarations.push_str(include_str!("ground_site.hlsli"));
                 declarations.push_str(include_str!("ground_pages.hlsli"));
+                if linear {
+                    writeln!(body, "    c{base}.n=material_world(frame,c{base}.n);").unwrap();
+                }
                 let packed = near.is_some();
                 let args = format!(
                     "c{base},frame,view,uv1,uv0,ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},{packed}),texel{water},map{pages},state{pages}"
@@ -172,7 +189,11 @@ fn operations(
                     response = format!("lerp(r{a},r{b},w{i})");
                     area.clone_from(&response);
                 }
-                format!("interpolate_closure(c{a},c{b},w{i})")
+                let mut expr = format!("interpolate_closure(c{a},c{b},w{i})");
+                if linear {
+                    write!(expr, "; c{i}.n=lerp(c{a}.n,c{b}.n,w{i})").unwrap();
+                }
+                expr
             }
             Operation::Coat {
                 base,
@@ -361,6 +382,47 @@ float3 graph_rect(RectGeometry rect, float3 v) {{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linear_bed_projects_only_the_final_blend() {
+        let grain = |name: &str| {
+            let mut map = texture(name);
+            map.uv.set = 1;
+            Material::dielectric().normal(map)
+        };
+        let mut g = MaterialGraph::from(grain("soil"));
+        let b = g.push(grain("gravel"));
+        g.output = g.push(Node::Blend {
+            a: g.output,
+            b,
+            weight: 0.6.into(),
+        });
+        let pages = |linear_bed_normals| Layer::GroundPages {
+            pages: "pages".into(),
+            weights: "weights".into(),
+            extra: "extra".into(),
+            water: "water".into(),
+            near: None,
+            linear_bed_normals,
+        };
+        let old = g.clone().layer(pages(false)).compile().unwrap();
+        let new = g.layer(pages(true)).compile().unwrap();
+        assert_eq!(
+            include(&old, true, None).unwrap(),
+            include(&new, true, None).unwrap()
+        );
+        let regular = include(&old, false, None).unwrap();
+        let linear = include(&new, false, None).unwrap();
+        assert!(!regular.contains("c2.n=lerp("));
+        assert!(linear.contains("c0.n=decode_material_normal("));
+        assert!(linear.contains("c1.n=decode_material_normal("));
+        assert!(linear.contains("c2.n=lerp(c0.n,c1.n,w2);"));
+        assert_eq!(
+            linear.matches("c2.n=material_world(frame,c2.n);").count(),
+            1
+        );
+        assert!(linear.contains("c3=ground_pages(c2,frame,"));
+    }
+
     #[test]
     fn material_source_is_data_only_and_coverage_is_independent() {
         let bad = "a\"; #include <fake>";

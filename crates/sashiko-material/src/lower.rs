@@ -119,6 +119,8 @@ pub enum Operation {
         pages: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         near: Option<[usize; 2]>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        linear_bed_normals: bool,
         weights: usize,
         extra: usize,
         water: usize,

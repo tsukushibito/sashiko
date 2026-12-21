@@ -191,6 +191,9 @@ pub enum Layer {
         /// Enables cooking a hybrid variant with packed site data.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hybrid_grid: Option<String>,
+        /// Opt in to linear substrate normal blending for the fully paged variant.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linear_bed_normals: bool,
     },
     /// Static cover resolved from a shared, four-plane linear RGBA8 atlas.
     /// The site detail, meadow footprint and surface water remain live.
@@ -202,6 +205,9 @@ pub enum Layer {
         /// packs site detail, weights and optional meadow in adjacent planes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         near: Option<[String; 2]>,
+        /// Interpolate substrate normals in tangent space before one world transform.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linear_bed_normals: bool,
         extra: String,
         water: String,
     },
@@ -288,6 +294,7 @@ impl MaterialGraph {
                     color,
                     relief,
                     hybrid_grid,
+                    linear_bed_normals,
                 },
             ..
         } = self.nodes.get(self.output.0)?
@@ -304,6 +311,7 @@ impl MaterialGraph {
                     weights.clone()
                 },
                 near: hybrid.then(|| [color.clone(), relief.clone()]),
+                linear_bed_normals: !hybrid && *linear_bed_normals,
                 extra: if hybrid {
                     format!("{extra}_packed")
                 } else {
@@ -399,8 +407,27 @@ impl MaterialGraph {
             };
             let kind = match node {
                 Node::Surface { material } => Some(material.diffuse_model),
-                Node::Layer { base, .. } => {
+                Node::Layer { base, layer } => {
                     check(*base)?;
+                    let linear = matches!(
+                        layer,
+                        Layer::GroundCover {
+                            linear_bed_normals: true,
+                            ..
+                        } | Layer::GroundPages {
+                            linear_bed_normals: true,
+                            ..
+                        }
+                    );
+                    if linear
+                        && (self.output.0 != i
+                            || substrate[base.0].is_none()
+                            || matches!(layer, Layer::GroundPages { near: Some(_), .. }))
+                    {
+                        return reject(
+                            "linear bed normals require a fully paged output over surfaces and blends",
+                        );
+                    }
                     None
                 }
                 Node::Mix { a, b, .. } | Node::Blend { a, b, .. } => {

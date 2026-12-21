@@ -26,6 +26,70 @@ fn prune_dead_layers_collapse_identical_branches_and_share_code() -> Result<()> 
 }
 
 #[test]
+fn linear_bed_normals_only_affect_fully_paged_blends() -> Result<()> {
+    let layer = |enabled| Layer::GroundCover {
+        color: "color".into(),
+        relief: "relief".into(),
+        weights: "weights".into(),
+        extra: "extra".into(),
+        water: "water".into(),
+        hybrid_grid: Some("weights".into()),
+        linear_bed_normals: enabled,
+    };
+    let base = MaterialGraph::from(Material::dielectric());
+    let off = base.clone().layer(layer(false));
+    let on = base.clone().layer(layer(true));
+    let encoded = String::from_utf8(off.to_json()?).unwrap();
+    assert!(!encoded.contains("linear_bed_normals"));
+    assert_eq!(MaterialGraph::from_json(encoded.as_bytes())?, off);
+    assert_eq!(off.compile()?.shader_key(), on.compile()?.shader_key());
+    assert_eq!(
+        off.hybrid_ground().unwrap().compile()?.shader_key(),
+        on.hybrid_ground().unwrap().compile()?.shader_key()
+    );
+    let a = off.paged_ground().unwrap().compile()?;
+    let b = on.paged_ground().unwrap().compile()?;
+    assert_ne!(a.shader_key(), b.shader_key());
+    assert_eq!(a.coverage_key(), b.coverage_key());
+    assert_eq!(a.maps(), b.maps());
+
+    let mut hybrid = on.hybrid_ground().unwrap();
+    let Node::Layer {
+        layer: Layer::GroundPages {
+            linear_bed_normals, ..
+        },
+        ..
+    } = &mut hybrid.nodes[hybrid.output.0]
+    else {
+        unreachable!()
+    };
+    *linear_bed_normals = true;
+    assert!(hybrid.compile().is_err());
+    let coat = Layer::Coat(Coat::new());
+    assert!(
+        on.paged_ground()
+            .unwrap()
+            .layer(coat.clone())
+            .compile()
+            .is_err()
+    );
+    assert!(
+        base.clone()
+            .layer(coat)
+            .layer(layer(true))
+            .compile()
+            .is_err()
+    );
+    assert!(
+        base.mix(Material::metal(), 0.5)
+            .layer(layer(true))
+            .compile()
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn reject_invalid_edges_values_and_blends_before_sampling() {
     for data in [
         r#"{"version":1,"output":0,"nodes":[{"op":"mix","a":0,"b":0,"weight":0.4}]}"#,

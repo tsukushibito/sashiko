@@ -82,6 +82,14 @@ door.set(Scope::Instance, "wet", &[0.8])?;
   ネイティブの材質プロファイルで出力が `ground_cover` の場合、`MaterialGraph::paged_ground` で
   この版もクックする。色と凹凸の入力を、重みの名前に `_pages` を付けた
   4 面の VT 1 枚に置き換える。深度用のキー、UV1 の接線、下地と水の入力は共通。
+  `ground_cover.linear_bed_normals` を `true` にすると、全域 VT 版の下地だけが
+  接線空間で法線を線形補間し、全ての `blend` の後で一度だけワールド空間への変換と正規化を行う。
+  個々の法線の復号、ディテール合成、地表被覆との合成は従来どおり。途中で正規化しないので、
+  向きの異なる法線を何段も混ぜる箇所では、反射の向きが変わり得る。打ち消し合った場合は幾何法線に戻る。
+  省略時は各段で正規化する。直接版と併用版はこの指定で変わらない。指定できるのは
+  `surface` と `blend` から成る下地に重ねた出力層に限る。`ground_pages` を直接記述する場合も
+  同名の項目を使用し、`near` との同時指定はできない。
+  [Terrain Lab の測定値](../verification/world.md#ground-bed)を参照。
   `ground_cover.hybrid_grid` に重みと同じ寸法の下地マップ名を指定すると、
   `MaterialGraph::hybrid_ground` の版もクックする。`ground_pages.near` は色と凹凸の入力名で、
   このときの `weights` は格子の寸法を与える。`extra` の名前に `_packed` を付けた画像から
