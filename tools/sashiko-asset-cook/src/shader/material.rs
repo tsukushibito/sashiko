@@ -113,6 +113,37 @@ impl Recipe {
     }
 }
 
+/// Offline-only substitutions. No source text comes from the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Diagnostic {
+    Flat,
+    NoCover,
+    NoNormal,
+    Unlit,
+    NoDdgi,
+    NoDirectional,
+    NoShadow,
+    Minimal,
+}
+impl Diagnostic {
+    pub(super) fn parse(name: &str) -> Result<Self, Error> {
+        Ok(match name {
+            "flat" => Self::Flat,
+            "no-cover" => Self::NoCover,
+            "no-normal" => Self::NoNormal,
+            "unlit" => Self::Unlit,
+            "no-ddgi" => Self::NoDdgi,
+            "no-directional" => Self::NoDirectional,
+            "no-shadow" => Self::NoShadow,
+            "minimal" => Self::Minimal,
+            _ => return Err(
+                "expected flat|no-cover|no-normal|unlit|no-ddgi|no-directional|no-shadow|minimal"
+                    .into(),
+            ),
+        })
+    }
+}
+
 struct Job {
     source: String,
     stage: Stage,
@@ -169,6 +200,7 @@ fn append(
     clip_distance: bool,
     templates: impl IntoIterator<Item = (String, sashiko_material::MaterialTemplate)>,
     jobs: &mut BTreeMap<String, Job>,
+    diagnostic: Option<Diagnostic>,
 ) -> Result<(), Error> {
     let entries: Vec<_> = modules
         .modules
@@ -185,7 +217,7 @@ fn append(
         .any(|(_, e)| e.pass == MaterialPass::Receiver);
     for (label, t) in templates {
         let transparent = t.coverage().mode == AlphaMode::Blend;
-        let mut projections = [None, None];
+        let mut projections = [None, None, None];
         for &(name, entry) in &entries {
             if matches!(
                 (transparent, entry.usage),
@@ -217,9 +249,23 @@ fn append(
                         None
                     } else {
                         let coverage = pass != MaterialPass::Surface;
-                        let projected = &mut projections[usize::from(coverage)];
+                        // Keep capture, visibility, depth, motion, shadow and blend programs identical.
+                        let mode = diagnostic.filter(|_| {
+                            !coverage
+                                && !transparent
+                                && entry.stage == Stage::Fragment
+                                && !catalog.modules[name].defines("SASHIKO_QUALITY")
+                        });
+                        let [surface, coverage_code, diagnostic_code] = &mut projections;
+                        let projected = if coverage {
+                            coverage_code
+                        } else if mode.is_some() {
+                            diagnostic_code
+                        } else {
+                            surface
+                        };
                         if projected.is_none() {
-                            *projected = Some(emit::include(&t, coverage)?.into());
+                            *projected = Some(emit::include(&t, coverage, mode)?.into());
                         }
                         projected.clone()
                     };
@@ -251,6 +297,7 @@ pub(super) fn prepare(
     targets: Vec<super::Selection>,
     files: &[&Path],
     scenes: &[&Path],
+    diagnostic: Option<Diagnostic>,
 ) -> Result<Jobs, Error> {
     let catalog = catalog()?;
     let mut stages = BTreeMap::new();
@@ -264,6 +311,7 @@ pub(super) fn prepare(
                 .any(|t| t.clip_distance && t.settings.virtual_shadows),
             templates(files, scenes)?,
             &mut stages,
+            diagnostic,
         )?;
     } else if targets.iter().all(|t| t.materials.is_empty()) {
         return Err("material cook requires --material, --scene or a target with materials".into());
@@ -285,6 +333,7 @@ pub(super) fn prepare(
                 target.clip_distance,
                 entries,
                 &mut stages,
+                diagnostic,
             )?;
         }
     }
@@ -320,6 +369,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diagnostic_only_changes_forward_color_includes() -> Result<(), Error> {
+        let scratch = crate::store::Scratch::new(&std::env::temp_dir())?;
+        let path = scratch.0.join("probe.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+              "materials":{"opaque":{"version":1,"nodes":[{"op":"surface","material":{}}],"output":0}},
+              "targets":[{"backends":["vulkan","d3d12"],"settings":{"virtual_shadows":true,
+              "geometry":[{"techniques":["forward_plus"],"max_transforms":16,"shadows":true}]}}]
+            }))?,
+        )?;
+        for format in [ShaderFormat::SpirV, ShaderFormat::Dxil] {
+            let build = |mode| {
+                prepare(
+                    format,
+                    super::super::read_profiles(&[&path], format)?,
+                    &[],
+                    &[],
+                    mode,
+                )
+            };
+            let normal = build(None)?;
+            let test = build(Some(Diagnostic::NoShadow))?;
+            assert!(normal.stages.keys().eq(test.stages.keys()));
+            let mut changes = 0;
+            for (key, job) in normal.stages {
+                let other = &test.stages[&key];
+                if job.include != other.include {
+                    assert!(
+                        job.stage == Stage::Fragment && job.variant.pass == MaterialPass::Surface
+                    );
+                    assert!(
+                        other
+                            .include
+                            .as_ref()
+                            .unwrap()
+                            .contains("#define SASHIKO_DIAG_NO_SHADOW")
+                    );
+                    changes += 1;
+                }
+            }
+            assert!(changes > 0);
+        }
+        assert!(Diagnostic::parse("flat\n#include").is_err());
+        Ok(())
+    }
+
+    #[test]
     fn clipped_shadow_vertices_supplement_opted_in_vulkan_profiles() -> Result<(), Error> {
         let scratch = crate::store::Scratch::new(&std::env::temp_dir())?;
         let path = scratch.0.join("shadow.json");
@@ -334,7 +431,7 @@ mod tests {
         });
         let vertices = |format| -> Result<_, Error> {
             let targets = super::super::read_profiles(&[&path], format)?;
-            let jobs = prepare(format, targets, &[], &[])?;
+            let jobs = prepare(format, targets, &[], &[], None)?;
             Ok(jobs
                 .stages
                 .into_values()

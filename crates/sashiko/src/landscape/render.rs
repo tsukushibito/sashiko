@@ -310,12 +310,32 @@ impl TerrainRenderer {
         )?;
         // SAFETY: The reviewed inventory pins the ground and prop material graphs
         // and the exact AO, quality and reflection stage binaries for both APIs.
-        let pbr = unsafe {
+        let standard = || unsafe {
             sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_directory(
                 fmt,
                 &shaders,
                 include_str!("render/materials.sha256"),
-            )?
+            )
+        };
+        #[cfg(not(feature = "material-diagnostics"))]
+        let pbr = standard()?;
+        #[cfg(feature = "material-diagnostics")]
+        let pbr = match std::env::var("SASHIKO_MATERIAL_DIAGNOSTIC") {
+            Err(std::env::VarError::NotPresent) => standard()?,
+            Err(e) => return Err(e.into()),
+            Ok(mode) => {
+                eprintln!("material diagnostic: {mode}");
+                // SAFETY: Only reviewed native variants of this material profile
+                // are listed. No pin is read from the scene or the environment.
+                unsafe {
+                    sashiko_renderer::passes::pbr::PbrShaderAssets::from_reviewed_diagnostic(
+                        fmt,
+                        &shaders,
+                        &mode,
+                        include_str!("render/diagnostics.sha256"),
+                    )?
+                }
+            }
         };
         let mut config = StandardConfig::new(extent);
         config.fxaa = false;

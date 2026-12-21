@@ -6,7 +6,11 @@
 
 #ifndef BISTRO_MATERIAL_SHADOW
 float3 decode_material_normal(float3 texel, float scale, uint encoding) {
+#ifdef SASHIKO_DIAG_NO_NORMAL
+    return float3(0.,0.,1.);
+#else
     return unit_or(unpack_normal(texel, scale, encoding), float3(0.,0.,1.));
+#endif
 }
 float3 orient_normal(float3 n, float4 rows) {
     return float3(dot(rows.xy,n.xy), dot(rows.zw,n.xy), n.z);

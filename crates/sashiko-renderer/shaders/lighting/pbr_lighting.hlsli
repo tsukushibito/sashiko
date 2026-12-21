@@ -212,8 +212,12 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         bool ddgi = camera.shadow_bias.w == 16.0 || camera.shadow_bias.w == 17.0;
         [branch]
         if (ddgi) {
+#ifdef SASHIKO_DIAG_NO_DDGI
+            irradiance = 0.;
+#else
             irradiance = PI * ddgi_lighting(position, n, surface.geometric_normal,
                                             environment_sampler, reflected, roughness, scene_reflection);
+#endif
         } else if (camera.shadow_bias.w >= 1.0) {
             irradiance = surface.occlusion > 0.0 ? probe_irradiance(position, n, surface.geometric_normal, baked_blend()) : 0.0;
         } else {
@@ -301,7 +305,9 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     }
     // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;
+#ifndef SASHIKO_DIAG_NO_SHADOW
     if (nl != 0.0 || through != 0.0) { shadow_visibility = sun_visibility(position, receiver, l); }
+#endif
     return direct * shadow_visibility + indirect + surface.emissive;
 #endif
 }

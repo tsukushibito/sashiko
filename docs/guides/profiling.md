@@ -107,6 +107,80 @@ D3D12 では API 呼び出し時間を誤差の目安に使う。これは絶対
 GPU 描画は描画グラフのコマンド区間。提示用の GPU 処理を分離し、未計測の処理もあり得る空白をそのまま残す。
 時間軸の重なりだけで待ちの原因やハードウェア全体の稼働率を決めない。
 
+<a id="material-diagnostics"></a>
+
+### 不透明描画の材質と受光を切り分ける
+
+Vulkan と D3D12 の Forward+ で、同じ材質グラフから処理を一部省いた比較版を作れます。
+通常の `scene_opaque` と比較し、どの処理を詳しく調べるか判断します。
+不透明・マスク材質の共通 PBR フラグメントが対象です。半透明、深度、影生成、モーション、画質検査用のプログラム、
+Visibility Buffer の計算シェーダーと専用の草の描画は変更しません。
+
+| 指定 | 比較版で変わる処理 |
+|---|---|
+| `flat` | 材質を一定色・粗さ 0.65 の誘電体に置換し、照明を計算 |
+| `no-cover` | 地表被覆レイヤーを省き、下地を使用 |
+| `no-normal` | 材質の法線マップと地表被覆の凹凸による法線の変化を省略 |
+| `unlit` | 材質を評価し、照明の代わりに色・遮蔽・発光・法線・粗さ・反射率を合成 |
+| `no-ddgi` | 受光時の DDGI の拡散光と方向性反射の参照を省略。プローブ更新は継続 |
+| `no-directional` | DDGI の方向性反射を省き、拡散光からの近似を使用 |
+| `no-shadow` | 太陽の影の参照を省略。影の生成は継続 |
+| `minimal` | 一定色を出力。被覆判定と付随する出力形式は維持 |
+
+#### Terrain Lab での例
+
+[立体草の作例](terrain-runtime.md#ノシバとチガヤを配置する)から作業用に用意した素材を使います。
+`$assets` は計測専用にコピーした `$meadow/.sashiko/assets` です。通常の素材や出荷パッケージは上書きしません。
+[固定 SDK](../development/shaders.md#sample-cook) と [共有 GPU の排他](../development/testing.md#shared-gpu)を使います。
+
+```powershell
+$mode = "no-cover"
+foreach ($api in "vulkan", "d3d12") {
+    cargo run --locked -p sashiko-asset-cook -- shader material --profile verification/scenes/terrain/materials.json --backend $api --diagnostic $mode --output "$assets/shaders/diagnostics/$mode"
+}
+cargo build --locked --release -p terrain-lab --features material-diagnostics,memory-profiling
+$options = @("--source","$meadow/terrain.json","--assets",$assets,"--scene","terrain-rain-gi","--without-grass","--terrain-only","--grass-route","--width","1920","--mute","--no-vsync","--frames","541","--profile-warmup","60","--memory-start","60","--frame-thread","high-qos")
+try {
+    $env:SASHIKO_MATERIAL_DIAGNOSTIC = $null
+    & target/release/terrain-lab.exe @options --frame-profile "$taskRun/base.json" --cpu-times "$taskRun/base-cpu.json"
+    $env:SASHIKO_MATERIAL_DIAGNOSTIC = $mode
+    & target/release/terrain-lab.exe @options --frame-profile "$taskRun/$mode.json" --cpu-times "$taskRun/$mode-cpu.json"
+} finally {
+    $env:SASHIKO_MATERIAL_DIAGNOSTIC = $null
+}
+```
+
+Vulkan では両方に `--vulkan` を追加し、出力先を変えます。初めの 60 枚を除き、同じ視点で描画数と深度パスを照合します。
+診断名と API は保存先に残してください。比較で変わるのはコンパイラーの最適化や後続の画素の内容も含みます。
+差は処理を省いた場合の実測値であり、個別の命令の所要時間として足し合わせることはできません。
+
+地表のシェーダーを変更したときは [作例の承認一覧](../../crates/sashiko/src/landscape/render/diagnostics.sha256) の
+全行を次のように再検査できます。差が出た行は内容を審査してから更新します。
+
+```powershell
+cargo build --locked -p sashiko-asset-cook
+foreach ($line in Get-Content crates/sashiko/src/landscape/render/diagnostics.sha256) {
+    $mode, $api, $expected = $line.Split(' ')
+    $dir = "$taskRun/check/$mode"
+    & target/debug/sashiko-asset-cook.exe shader material --profile verification/scenes/terrain/materials.json --backend $api --diagnostic $mode --output $dir
+    if ($LASTEXITCODE) { throw "$mode $api" }
+    if ((Get-FileHash "$dir/materials-$api.review").Hash -ne $expected) { Write-Warning "$mode $api" }
+}
+```
+
+#### ゲームへの組み込み
+
+1. ゲーム用の `shader material` と同じプロファイル、必要なら `--material` や `--scene` を使い、比較ごとに別のディレクトリへ生成します。
+2. [通常と同じ審査](../development/shaders.md#material-cook)を行い、各 `materials-<api>.review` の SHA-256 を
+   `no-cover vulkan <sha256>` のように比較名、API、ハッシュの順で 1 行ずつアプリに組み込みます。
+   [Terrain Lab の承認一覧](../../crates/sashiko/src/landscape/render/diagnostics.sha256)はこの作例専用です。
+   省略対象を使わない材質では通常版と同じコードになることがあります。通常版の一覧との差分を確認してください。
+3. `sashiko-renderer/frame-profiling` を有効にした計測ビルドで、起動時に
+   `PbrShaderAssets::from_reviewed_diagnostic(format, shader_root, mode, pins)` を使います。
+   `pins` は審査したファイルを `include_str!` で渡し、実行時の素材から取得しません。
+   通常は従来の `from_reviewed_directory` を使います。環境変数による選択は作例の実装です。
+   比較版は `shader_root/diagnostics/<比較名>` にだけ配置して、出荷用の素材からは除きます。
+
 <a id="vulkan-pass-split"></a>
 
 ### Vulkan のパス内の追加計測

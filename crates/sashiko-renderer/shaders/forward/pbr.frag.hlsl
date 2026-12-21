@@ -145,6 +145,13 @@ float4 main(PixelInput input) : SV_Target0 {
     if (input.lightmap_slot == 0u) discard;
     return half_receiver(input.world_position, surface.geometric_normal, input.pixel.xyz);
 #else
+#if defined(SASHIKO_DIAG_MINIMAL)
+    float3 color = 0.32;
+#elif defined(SASHIKO_DIAG_UNLIT)
+    // Consume the material projection even without lighting or auxiliary targets.
+    float3 color = surface.base_color * surface.occlusion + surface.emissive
+        + 0.01 * (abs(surface.normal) + surface.roughness + material_projection().f0);
+#else
     apply_lightmap(surface,input.lightmap_slot,input.front_facing,input.lightmap_uv, lightmap_grad, input.world_position
 #ifdef INDIRECT_SHADOW
         , input.pixel.xyz
@@ -163,6 +170,7 @@ float4 main(PixelInput input) : SV_Target0 {
 #endif
     if (camera.shadow_bias.w != 17.0 && baked_debug() == 0u && abs(camera.environment.w) < 4.0) color += local_light_radiance(
         pixel_center, input.world_position, surface.normal, brdf.view, brdf.f0, brdf.diffuse_color, surface.roughness, surface.diffuse_model, surface.diffuse_roughness);
+#endif
 #endif
     // The ideal low-roughness peak may exceed binary16's finite range. Preserve
     // finite linear target values; final SDR clamping remains a separate pass.

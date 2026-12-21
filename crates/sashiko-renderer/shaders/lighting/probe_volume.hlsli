@@ -142,6 +142,9 @@ float3 ddgi_lighting(float3 p,float3 n,float3 geometric,SamplerState linearSampl
     uint headers=levels*16u;
     uint3 rows=ddgi_rows(levels*count,headers);
     if (!directional || roughness<=0.25 || roughness>=1.0) rows.z=0u;
+#ifdef SASHIKO_DIAG_NO_DIRECTIONAL
+    rows.z=0u;
+#endif
     float2 tileUV=1.0+8.0*ddgi_uv(reflected);
     float edge;
     float4 radiance;

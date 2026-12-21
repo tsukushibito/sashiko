@@ -1,5 +1,6 @@
 //! Material graph to HLSL 2021. Only opcodes, integer slots and finite literals
 //! reach the source, including in diagnostics-free builds.
+use super::Diagnostic;
 use sashiko_material::*;
 use sashiko_renderer::material::{ArgumentLayout, MaterialProjection};
 use std::fmt::Write;
@@ -204,6 +205,7 @@ fn operations(
 pub(super) fn include(
     t: &MaterialTemplate,
     coverage_only: bool,
+    diagnostic: Option<Diagnostic>,
 ) -> std::result::Result<String, crate::Error> {
     let layout = ArgumentLayout::for_template(
         t,
@@ -271,6 +273,30 @@ void graph_mask(float2 a, float2 b, bool front) {{
         let mut rect = String::new();
         operations(t, &mut output, &mut body, &mut direct, &mut rect);
         let root = t.operations().len() - 1;
+        if let Some(mode) = diagnostic {
+            match mode {
+                Diagnostic::Flat | Diagnostic::Minimal => {
+                    // Keep graph coverage and the ABI. DXC removes unreachable texels.
+                    writeln!(
+                        body,
+                        "    c{root}=material_base(frame,float3(0,0,1),0.32,0.,0.65,1.5,1.,1.,1.,0.,0u,0.65);"
+                    )?;
+                    direct = format!("    float3 r{root}=material_response(c{root},v,l,h,vh);");
+                    rect = format!("    float3 r{root}=rect_response(rect,v,c{root});");
+                    if mode == Diagnostic::Minimal {
+                        output.push_str("\n#define SASHIKO_DIAG_MINIMAL\n");
+                    }
+                }
+                Diagnostic::NoCover => output.insert_str(0, "#define SASHIKO_DIAG_NO_COVER\n"),
+                Diagnostic::NoNormal => output.insert_str(0, "#define SASHIKO_DIAG_NO_NORMAL\n"),
+                Diagnostic::Unlit => output.push_str("\n#define SASHIKO_DIAG_UNLIT\n"),
+                Diagnostic::NoDdgi => output.push_str("\n#define SASHIKO_DIAG_NO_DDGI\n"),
+                Diagnostic::NoDirectional => {
+                    output.push_str("\n#define SASHIKO_DIAG_NO_DIRECTIONAL\n")
+                }
+                Diagnostic::NoShadow => output.push_str("\n#define SASHIKO_DIAG_NO_SHADOW\n"),
+            }
+        }
         let opacity = if coverage.mode == AlphaMode::Blend {
             "alpha"
         } else {
@@ -325,13 +351,13 @@ mod tests {
             ..Coverage::default()
         };
         let t = g.compile().unwrap();
-        let color = include(&t, false).unwrap();
+        let color = include(&t, false, None).unwrap();
         assert!(!color.contains("fake"));
         assert_eq!(color.matches("material_texel(").count(), 2);
         assert!(color.contains("coat_response"));
         assert!(color.contains("orient_normal(decode_material_normal("));
         assert!(color.contains("rect_coat("));
-        let depth = include(&t, true).unwrap();
+        let depth = include(&t, true, None).unwrap();
         assert!(!depth.contains("coat_response"));
         assert!(!depth.contains("graph_rect"));
         assert!(!depth.contains("orient_normal"));
@@ -342,5 +368,22 @@ mod tests {
             )
         );
         assert!(depth.contains("discard"));
+        for mode in [
+            "flat",
+            "no-cover",
+            "no-normal",
+            "unlit",
+            "no-ddgi",
+            "no-directional",
+            "no-shadow",
+            "minimal",
+        ] {
+            let diagnostic = Some(Diagnostic::parse(mode).unwrap());
+            assert_eq!(include(&t, true, diagnostic).unwrap(), depth);
+            let variant = include(&t, false, diagnostic).unwrap();
+            assert!(variant.contains("discard"));
+            assert!(!variant.contains("fake"));
+            assert_ne!(variant, color);
+        }
     }
 }

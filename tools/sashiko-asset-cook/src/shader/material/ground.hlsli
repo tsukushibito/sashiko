@@ -5,6 +5,9 @@
 MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     UvGradient chart, float4 mask, float2 world_uv, Texture2D<float4> details, SamplerState ds, Texture2D<float4> weights_map, float4 water,
     Texture2D<float4> colors, SamplerState cs, Texture2D<float4> relief, SamplerState rs) {
+#ifdef SASHIKO_DIAG_NO_COVER
+    return bed;
+#else
     // Optional second page shares the same sampler and descriptor as
     // site detail. Clamp each page independently at terrain edges.
     uint w,h,sw,sh;
@@ -87,6 +90,9 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     float inv=rcp(max(sum,1.e-5));
     float3 color=albedo*inv*(.68+.52*site.y);
     float r=rough*inv;
+#ifdef SASHIKO_DIAG_NO_NORMAL
+    normal=float3(0.,0.,1.);
+#endif
     MaterialClosure organic=material_base(f,unit_or(normal,float3(0,0,1)),color,0.,r,
         lerp(1.47,1.333,water.y),1.,1.,lerp(1.,ao*inv,.74),0.,0u,r);
     float cover=saturate(fraction+min(fraction,1.-saturate(fraction))*clamp(log2(max(sum/max(fraction,1.e-5),.01)),-1.,1.));
@@ -94,5 +100,6 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     float3 meadow_color=meadow.rgb*meadow.rgb*(1.-.33*max(water.x,site.w));
     MaterialClosure stems=material_base(f,unit_or(normal,float3(0,0,1)),meadow_color,0.,.76,1.47,1.,1.,.9,0.,0u,.76);
     return interpolate_closure(substrate,stems,canopy);
+#endif
 }
 #endif

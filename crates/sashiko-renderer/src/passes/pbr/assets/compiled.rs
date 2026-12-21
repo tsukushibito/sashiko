@@ -55,6 +55,32 @@ fn invalid() -> GraphError {
     GraphError::invalid_input("invalid material shader inventory")
 }
 
+#[cfg(feature = "frame-profiling")]
+fn diagnostic_pin(
+    pins: &'static str,
+    mode: &str,
+    backend: &str,
+) -> Result<&'static str, GraphError> {
+    if mode.is_empty() || !mode.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+        return Err(invalid());
+    }
+    let mut matches = pins.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        if fields.next()? != mode || fields.next()? != backend {
+            return None;
+        }
+        let digest = fields.next()?;
+        fields.next().is_none().then_some(digest)
+    });
+    let pin = matches.next().ok_or_else(|| {
+        GraphError::invalid_input(format!("unapproved {backend} material diagnostic {mode}"))
+    })?;
+    if matches.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(pin)
+}
+
 impl PbrShaderAssets {
     #[cfg(all(test, any(feature = "vulkan", all(windows, feature = "d3d12"))))]
     pub(crate) fn fixture(format: ShaderFormat) -> Result<Self, GraphError> {
@@ -99,6 +125,46 @@ impl PbrShaderAssets {
         // the inventory nor the stages can authorize their own contents.
         let approved = unsafe { ReviewedMaterials::pinned(expected, &inventory) }?;
         Self::from_directory(format, root).with_materials(approved, &[])
+    }
+
+    /// Select a named offline comparison at setup. Only the material modules
+    /// come from diagnostics/<mode>, the rest use the ordinary shader root.
+    /// Pins have one "mode backend sha256" line per approved comparison.
+    ///
+    /// # Safety
+    /// All diagnostic pins must be reviewed and compiled into the application
+    /// independently of runtime input, as for [Self::from_reviewed_directory].
+    #[cfg(feature = "frame-profiling")]
+    pub unsafe fn from_reviewed_diagnostic(
+        format: ShaderFormat,
+        root: impl AsRef<std::path::Path>,
+        mode: &str,
+        pins: &'static str,
+    ) -> Result<Self, GraphError> {
+        let backend = format.asset_directory();
+        let expected = diagnostic_pin(pins, mode, backend)?;
+        let root = root.as_ref();
+        let directory = root.join("diagnostics").join(mode);
+        let inventory =
+            std::fs::read_to_string(directory.join(format!("materials-{backend}.review")))
+                .map_err(|e| {
+                    GraphError::invalid_input(format!("material diagnostic {mode}: {e}"))
+                })?;
+        // SAFETY: The caller vouches for every entry. The requested mode only
+        // selects an existing pin and cannot provide its own digest.
+        let approved = unsafe { ReviewedMaterials::pinned(expected, &inventory) }?;
+        let standard = root.join(backend);
+        let diagnostic = directory.join(backend);
+        Self::new(format, move |name| {
+            let source = if name.starts_with("materials/") {
+                &diagnostic
+            } else {
+                &standard
+            };
+            let path = source.join(format!("{name}.{}", format.extension()));
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .with_materials(approved, &[])
     }
 
     /// Include procedural structures that are not in the initial object set.
@@ -474,6 +540,16 @@ impl PbrShaderAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(feature = "frame-profiling")]
+    fn diagnostic_selects_only_one_approved_mode_and_backend() {
+        const PINS: &str = "flat vulkan a\nflat d3d12 b\nunlit vulkan c";
+        assert_eq!(diagnostic_pin(PINS, "flat", "d3d12").unwrap(), "b");
+        for mode in ["", "../flat", "unlit", "flat ", "other"] {
+            assert!(diagnostic_pin(PINS, mode, "d3d12").is_err());
+        }
+        assert!(diagnostic_pin("flat vulkan a\nflat vulkan b", "flat", "vulkan").is_err());
+    }
     #[test]
     fn inventory_pin_covers_the_entire_review() {
         let empty = "SASHIKO_MATERIAL_SHADERS_1\n";

@@ -15,7 +15,7 @@ use std::{
 };
 
 type ModuleMap = BTreeMap<String, String>;
-const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR (cook or material)]";
+const USAGE: &str = "shader plan|cook|package|material-plan|material --profile FILE [--profile FILE ...] --backend vulkan|d3d12|webgpu [--material FILE ...] [--scene COOKED_DIR ...] [--output DIR] [--source DIR (package)] [--sdk DIR (cook or material)] [--diagnostic MODE (native material only)]";
 
 // An installed tool resolves its own resources before any checkout fallback.
 fn shader_cooker() -> Result<PathBuf, Error> {
@@ -130,12 +130,16 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let mut materials = Vec::new();
     let mut scenes = Vec::new();
     let mut sdk = None;
+    let mut diagnostic = None;
     let mut profiles = Vec::new();
     let (mut format, mut output, mut source) = (None, None, None);
     let (pairs, remainder) = flags.as_chunks::<2>();
     for pair in pairs {
         let value = Path::new(&pair[1]);
         match pair[0].to_str() {
+            Some("--diagnostic") if operation == "material" && diagnostic.is_none() => {
+                diagnostic = Some(material::Diagnostic::parse(pair[1].to_str().ok_or(USAGE)?)?);
+            }
             Some("--profile") => profiles.push(value),
             Some("--material") if with_inputs => materials.push(value),
             Some("--scene") if with_inputs => scenes.push(value),
@@ -160,7 +164,10 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
     let format = format.ok_or(USAGE)?;
     let targets = read_profiles(&profiles, format)?;
     if specialize {
-        let jobs = material::prepare(format, targets, &materials, &scenes)?;
+        if diagnostic.is_some() && format == ShaderFormat::Wgsl {
+            return Err("material diagnostics require a native backend".into());
+        }
+        let jobs = material::prepare(format, targets, &materials, &scenes, diagnostic)?;
         return match operation {
             "material-plan" => jobs.print(),
             _ => jobs.cook(format, output.ok_or(USAGE)?, sdk),
@@ -179,7 +186,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), Error> {
                 || !scenes.is_empty()
                 || targets.iter().any(|t| !t.materials.is_empty());
             let jobs = include_materials
-                .then(|| material::prepare(format, targets, &materials, &scenes))
+                .then(|| material::prepare(format, targets, &materials, &scenes, None))
                 .transpose()?;
             let mut compiler_flags = Vec::new();
             if let Some(path) = sdk {
