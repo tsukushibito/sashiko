@@ -21,13 +21,22 @@ pub(super) struct Chart {
 impl Chart {
     pub fn build(detail: &TerrainDetail) -> Result<Self> {
         let grid = detail.base().grid();
-        let [w, h] = grid.dimensions();
+        Self::region(detail, [0; 2], grid.dimensions().map(|v| v - 1))
+    }
+    pub(super) fn region(
+        detail: &TerrainDetail,
+        offset: [usize; 2],
+        extent: [usize; 2],
+    ) -> Result<Self> {
+        let grid = detail.base().grid();
+        let [w, h] = extent.map(|v| v + 1);
+        let global = |[i, j]: [usize; 2]| [i + offset[0], j + offset[1]];
         if w > LIMIT || h > LIMIT || w * h > MAX_BYTES / STRIDE {
             return Err("ground VT chart exceeds the resident terrain window".into());
         }
         let cells = || (0..h - 1).flat_map(|z| (0..w - 1).map(move |x| [x, z]));
         let count = cells()
-            .filter(|&ij| detail.cell(ij).unwrap().1.len() > 2)
+            .filter(|&ij| detail.cell(global(ij)).unwrap().1.len() > 2)
             .count();
         // Leave whole blocks below the grid. Very narrow terrains still
         // need enough columns for all of their refined patches.
@@ -40,15 +49,15 @@ impl Chart {
         let mut data = vec![0; STRIDE * width * height];
         let mut next = 0;
         for [x, z] in cells() {
-            let (tile, faces) = detail.cell([x, z]).unwrap();
+            let (tile, faces) = detail.cell(global([x, z])).unwrap();
             let mut store = |i: usize, j: usize, uv: [f32; 2]| {
                 let at = STRIDE * (i + j * width);
                 data[at..at + 8].copy_from_slice(uv.map(f32::to_le_bytes).as_flattened());
             };
-            let origin = grid.world([x, z]);
-            let end = grid.world([x + 1, z + 1]);
+            let origin = grid.world(global([x, z]));
+            let end = grid.world(global([x + 1, z + 1]));
             let mut corner = |i: usize, j: usize| {
-                let q = grid.world([i, j]);
+                let q = grid.world(global([i, j]));
                 let p = faces
                     .iter()
                     .flatten()

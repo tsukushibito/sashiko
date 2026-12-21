@@ -171,6 +171,16 @@ CPU では `sashiko` の既定機能を無効にし、`asset,terrain` を選択�
 Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulkan` を選択します。
 [ゲームの初期化と更新](../../examples/terrain-walk/src/play.rs)が照明や天候を変更する例です。
 
+固定地形の地表を全域 VT 960 で描くには `TerrainSettings` の `ground_texels_per_metre` に
+`Some(960)` を指定します。さらに `ground_source_cache` に書き込み可能なディレクトリを指定すると、
+[重み・詳細と UV1 格子を 64 m 四方ずつ入れ替えます](../design/terrain.md#ground-streaming)。
+既定値の `None` は全域常駐です。配信を使えるのは立体草の群落を含まない正方形の固定地形で、
+`ground_hybrid` は無効にします。移動中は一時的に粗い親ページが見えることがあります。
+`TerrainRenderer::simulate` が視点に合わせて更新します。時刻を止めたままページの到着を待つ場合は
+`update_ground_pages` を呼びます。終了前に `drain_ground_pages` で最後の投入を回収します。
+`ground_page_stats()` の `inputs` から区画数や転送量、読み込み失敗数を確認できます。
+[負荷と使用量の比較](../verification/world.md#ground-inputs)も参照してください。
+
 [原本の scene](../../crates/sashiko-terrain/src/layout.rs) に開始点 start（XZ）、cameras（eye と target）、rocks（XZ、向き、寸法）、plants、probes（min、max、counts、updates）を設定します。
 向きはラジアンです。地形と水系は長方形にも対応し、描画用の詳細面は最大 160 万三角形です。
 樹木と従来の草花は常駐 4,096 個体、木と草花がそれぞれ最大 16 素材、計 90 万三角形までです。

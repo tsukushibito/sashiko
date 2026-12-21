@@ -102,6 +102,9 @@ pub(super) struct Options {
     /// Compose static ground cover on the GPU at this many texels per metre.
     #[arg(long,value_name="TEXELS_PER_METRE",value_parser=clap::value_parser!(u32).range(1..),conflicts_with="studio_check")]
     ground_vt: Option<u32>,
+    /// Stream 64 m ground inputs from a content-addressed directory.
+    #[arg(long, requires = "ground_vt", conflicts_with = "ground_hybrid")]
+    ground_source_cache: Option<PathBuf>,
     /// Evaluate the finest visible ground material directly, transitioning to VT.
     #[arg(long, requires = "ground_vt")]
     ground_hybrid: bool,
@@ -114,6 +117,9 @@ pub(super) struct Options {
     /// Repeat a ground-relative pass from the meadow to the edge of the road.
     #[arg(long,conflicts_with_all=["camera","survey"])]
     grass_route: bool,
+    /// Extend the ground-relative camera route across 64 m tile boundaries.
+    #[arg(long, requires = "grass_route", conflicts_with = "grass_demo")]
+    wide_route: bool,
     /// End the route on this shot and render 120 more frames with frozen weather and camera.
     #[arg(long, requires_all = ["shots", "grass_route"], conflicts_with_all = ["grass_demo","still"], value_parser=clap::value_parser!(u32).range(1..))]
     settle_at: Option<u32>,
@@ -261,6 +267,7 @@ struct Stage {
     scene: Scene,
     choice: Option<usize>,
     grass_route: bool,
+    wide_route: bool,
     grass_demo: bool,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
@@ -353,6 +360,7 @@ fn open(
             options.survey,
             options.camera,
             options.grass_route,
+            options.wide_route,
             1,
             1,
         )?
@@ -408,6 +416,7 @@ fn open(
     let settings = TerrainSettings {
         ground_texels_per_metre: options.ground_vt,
         ground_hybrid: options.ground_hybrid,
+        ground_source_cache: options.ground_source_cache.clone(),
         extent,
         light,
         virtual_shadows: options.shadows != Some(Shadows::Off),
@@ -457,6 +466,7 @@ fn open(
         scene,
         choice: options.camera,
         grass_route: options.grass_route,
+        wide_route: options.wide_route,
         grass_demo: options.grass_demo,
         survey: options.survey,
         sun_minute: options.sun_minute,
@@ -479,6 +489,7 @@ fn capture_lens(
     survey: Option<camera::Survey>,
     choice: Option<usize>,
     grass_route: bool,
+    wide_route: bool,
     tick: u32,
     n: u32,
 ) -> Result<Option<Lens>> {
@@ -497,14 +508,23 @@ fn capture_lens(
         return Ok(Some(lens));
     }
     let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
-    let x = -9.5 + 5. * f;
-    let z = 3.5 - 6. * f;
+    let [x, z] = if wide_route {
+        let [min, max] = ground.detail.base().grid().bounds();
+        let radius = ((max[0] - min[0]).min(max[1] - min[1]) * 0.375).min(224.);
+        let distance = radius * (2. * f - 1.);
+        [
+            (max[0] + min[0]) * 0.5 + distance,
+            (max[1] + min[1]) * 0.5 - distance,
+        ]
+    } else {
+        [-9.5 + 5. * f, 3.5 - 6. * f]
+    };
     let h = ground
         .detail
         .height([x, z])
         .ok_or("meadow route outside terrain")?;
     Ok(Some(Lens {
-        eye: Vec3::new(x, h + 0.40 + 1.2 * f, z),
+        eye: Vec3::new(x, h + if wide_route { 2. } else { 0.40 + 1.2 * f }, z),
         yaw: 0.27 - 0.6 * f,
         pitch: -0.32 - 0.2 * f,
     }))
@@ -567,6 +587,7 @@ impl Stage {
             self.survey,
             self.choice,
             self.grass_route,
+            self.wide_route,
             tick,
             n,
         )?

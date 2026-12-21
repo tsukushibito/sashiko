@@ -601,13 +601,27 @@ impl Baked {
         renderer: &mut WindowRenderer,
         field: meadow::Field,
         hybrid: bool,
+        tiled: Option<[Texture; 2]>,
     ) -> Result<SurfaceMaps> {
+        let [weights, details] = if let Some(pair) = tiled {
+            renderer.prepare_initial_images(pair.iter().map(|i| i.desc))?;
+            let mut queue = renderer.transfer_queue()?;
+            let mut load =
+                |t: Texture| queue.upload_initial("ground tiles", t.desc, &t.data, 3 << 20, WAIT);
+            let [a, b] = pair;
+            [load(a)?, load(b)?]
+        } else {
+            [
+                upload(renderer, self.mask(), &self.habitat)?,
+                self.upload_extra(renderer, &field, hybrid)?,
+            ]
+        };
         Ok(SurfaceMaps {
             images: [
                 upload(renderer, self.tint(), &self.color)?.into(),
                 upload(renderer, self.mask(), &self.cover)?.into(),
-                upload(renderer, self.mask(), &self.habitat)?.into(),
-                self.upload_extra(renderer, &field, hybrid)?.into(),
+                weights.into(),
+                details.into(),
             ],
             horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?.into(),
             chart: upload(renderer, self.reflected(), self.chart.as_flattened())?.into(),
@@ -633,7 +647,7 @@ pub struct Maps {
 pub struct SurfaceMaps {
     pub(super) field: meadow::Field,
     baked: Baked,
-    images: [Arc<ManagedImage>; 4],
+    pub(super) images: [Arc<ManagedImage>; 4],
     pub horizon: Arc<ManagedImage>,
     pub chart: Arc<ManagedImage>,
 }
@@ -1002,31 +1016,36 @@ impl Maps {
         // variant. Upload both in strips and retain their usual indices,
         // without reserving a second pair for edits in the working set.
         let hybrid = plan.as_ref().is_some_and(|p| p.hybrid);
-        let paged = plan.map(|plan| {
+        let mut paged = plan.map(|plan| {
             let relief = sources.pop().unwrap();
             let color = sources.pop().unwrap();
             (plan, [color, relief])
         });
-        // Both the active and one incoming version of the four baked maps.
-        let mut descs = vec![
-            stars,
-            drops,
-            diffuse,
-            reflection,
-            lut,
-            baked.tint(),
-            baked.mask(),
-            baked.mask(),
-            baked.mask(),
-            baked.reflected(),
-            baked.reflected(),
-            baked.tint(),
-            baked.mask(),
-            baked.mask(),
-            baked.mask(),
-            baked.reflected(),
-            baked.reflected(),
-        ];
+        let mut descs = vec![stars, drops, diffuse, reflection, lut];
+        // Streamed masks have their own fixed pool. Do not also reserve the
+        // full-world pair, or an edit replacement for an immutable terrain.
+        if paged
+            .as_ref()
+            .is_some_and(|(plan, _)| plan.streams_inputs())
+        {
+            descs.extend([
+                baked.tint(),
+                baked.mask(),
+                baked.reflected(),
+                baked.reflected(),
+            ]);
+        } else {
+            for _ in 0..2 {
+                descs.extend([
+                    baked.tint(),
+                    baked.mask(),
+                    baked.mask(),
+                    baked.mask(),
+                    baked.reflected(),
+                    baked.reflected(),
+                ]);
+            }
+        }
         if hybrid {
             descs.push(baked.site_layout(2).0);
             if ground.scene.meadow.is_some() {
@@ -1077,7 +1096,12 @@ impl Maps {
             meadow::PlacementUpdate::Full,
         )?;
         field.upload(renderer, ground.surface(), &descs)?;
-        let surface = baked.upload(renderer, field, hybrid)?;
+        let tiled = if let Some((plan, _)) = &mut paged {
+            plan.prepare_inputs(&ground.detail, &mut baked)?
+        } else {
+            None
+        };
+        let surface = baked.upload(renderer, field, hybrid, tiled)?;
 
         let pages = if let Some((plan, inputs)) = paged {
             let (pages, registered) =
@@ -1270,11 +1294,14 @@ impl Maps {
         &self.fixed[11]
     }
     pub fn composition(&self, p: [f32; 2]) -> [u8; 5] {
-        let [cw, ch] = self.surface.baked.cells.map(|n| n * COVER_RATE);
+        // Streamed terrain retains only the overview for CPU swatches.
+        let full = self.surface.baked.cells.map(|n| n * COVER_RATE);
+        let step = (full[0] * full[1] * 4 / self.surface.baked.habitat.len()).isqrt();
+        let [cw, ch] = full.map(|n| n / step);
         let [x, z] = self
             .grid
             .lattice(p)
-            .map(|v| (v * COVER_RATE as f32) as usize);
+            .map(|v| (v * COVER_RATE as f32) as usize / step);
         let (x, z) = (x.min(cw - 1), z.min(ch - 1));
         let i = ((ch - 1 - z) * cw + x) * 4;
         std::array::from_fn(|k| {

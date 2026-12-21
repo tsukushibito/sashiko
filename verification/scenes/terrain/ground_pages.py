@@ -28,7 +28,8 @@ def samples(path, warmup):
             # A missing timestamp for a submitted batch cannot be counted as zero.
             submitted = counters.get("submissions", 0)
             if (not opaque or submitted != int("gpu_ns" in counters)
-                    or (not submitted and counters.get("transfer_bytes", 0))):
+                    or (not submitted and (counters.get("transfer_bytes", 0)
+                                            or counters.get("source_bytes", 0)))):
                 raise ValueError(f"{path}: incomplete GPU timing at {index}")
             batch = counters.pop("gpu_ns", 0)
             graph = draw["gpu"]["ns"]

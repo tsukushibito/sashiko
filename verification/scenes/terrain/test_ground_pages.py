@@ -61,6 +61,17 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(timing["ao_ssr"]["median"], .008)
         self.assertEqual(timing["ao_ssr"]["p95"], .010)
 
+    def test_source_transfer_requires_a_timed_submission(self):
+        row = frame(1)
+        row["counters"]["ground_vt.source_bytes"] = 256
+        self.run_pair([row], [row])
+        summary = summarize([self.a], 0)
+        self.assertEqual(summary["counters"]["source_bytes"], 256)
+        self.assertEqual(summary["ms"]["combined_gpu"]["median"], .010)
+        row["counters"] = {"ground_vt.source_bytes": 256}
+        with self.assertRaisesRegex(ValueError, "incomplete GPU timing"):
+            self.run_pair([row], [row])
+
     def test_tail_includes_stalls_and_excludes_warmup(self):
         rows = [frame(1, opaque=40000)] + [frame(i) for i in range(2, 102)]
         rows[2] = frame(3, opaque=11000)

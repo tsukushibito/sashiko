@@ -154,9 +154,17 @@ fn operations(
                 if linear {
                     writeln!(body, "    c{base}.n=material_world(frame,c{base}.n);").unwrap();
                 }
-                let packed = near.is_some();
+                let site = if near.is_some() {
+                    format!(
+                        "ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},true)"
+                    )
+                } else {
+                    format!(
+                        "ground_page_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights})"
+                    )
+                };
                 let args = format!(
-                    "c{base},frame,view,uv1,uv0,ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},{packed}),texel{water},map{pages},state{pages}"
+                    "c{base},frame,view,uv1,uv0,{site},texel{water},map{pages},state{pages}"
                 );
                 if let Some([color, relief]) = near {
                     declarations.push_str(include_str!("ground.hlsli"));

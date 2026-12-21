@@ -1,6 +1,9 @@
 //! Static habitat composition in a bounded native VT. Dynamic water,
 //! parallax, canopy and lighting remain consumers of the current frame.
-use super::{Lens, Result, TerrainDetail, WAIT, WindowRenderer, textures::Texture};
+use super::{
+    Lens, Result, TerrainDetail, WAIT, WindowRenderer,
+    textures::{self, Texture},
+};
 use sashiko_asset::vt::{PageKey, PageLayout, PageProducer, TexturePolicy};
 use sashiko_asset_renderer::vt::{
     GpuPage, GpuPageProducer, StreamStats, TextureId, VirtualPlan, VirtualTextures,
@@ -13,14 +16,18 @@ use sashiko_renderer::{
 };
 use std::{
     io,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, RwLock},
     time::{Duration, Instant},
 };
 mod chart;
 mod demand;
+mod sources;
 use demand::View;
 #[cfg(feature = "frame-profiling")]
 use sashiko_renderer::core::profiling::trace;
+use sashiko_renderer::core::runtime::FrameId;
+pub use sources::GroundSourceStats;
+use sources::Sources;
 
 const SLOTS: usize = 512;
 // At 256 KiB per page, leave the last 256 KiB of the 3 MiB transfer
@@ -30,7 +37,7 @@ const BATCH: usize = 11;
 struct Producer {
     layout: PageLayout,
     program: CoverProgram,
-    sources: OnceLock<CoverSources>,
+    sources: OnceLock<RwLock<CoverSources>>,
 }
 
 impl PageProducer for Producer {
@@ -52,11 +59,16 @@ impl GpuPageProducer for Producer {
         Ok(self.program.prepare(p)?)
     }
     fn record(&self, g: &mut Graph, page: GpuPage) -> Result<()> {
-        let sources = self.sources.get().ok_or("missing ground inputs")?;
+        let sources = self
+            .sources
+            .get()
+            .ok_or("missing ground inputs")?
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         let pixels = self.layout.pixels().map(|n| (n >> page.key.mip).max(1));
         Ok(self
             .program
-            .record(g, sources, page.key.xy, pixels, page.output)?)
+            .record(g, &sources, page.key.xy, pixels, page.output)?)
     }
 }
 pub(super) struct Plan {
@@ -64,7 +76,9 @@ pub(super) struct Plan {
     producer: Arc<Producer>,
     plan: VirtualPlan,
     id: TextureId,
-    chart: chart::Chart,
+    chart: Option<chart::Chart>,
+    cache: Option<std::path::PathBuf>,
+    inputs: Option<Sources>,
     preparation: Duration,
     cells: [u32; 2],
     view: View,
@@ -78,6 +92,7 @@ impl Plan {
         lens: Lens,
         extent: [u32; 2],
         hybrid: bool,
+        cache: Option<std::path::PathBuf>,
     ) -> Result<Self> {
         let start = Instant::now();
         let grid = detail.base().grid();
@@ -110,14 +125,48 @@ impl Plan {
             hybrid,
             plan,
             id,
-            chart: chart::Chart::build(detail)?,
+            chart: if cache.is_some() {
+                None
+            } else {
+                Some(chart::Chart::build(detail)?)
+            },
+            cache,
+            inputs: None,
             preparation: start.elapsed(),
             cells,
             view: View::new(detail, lens, extent, hybrid),
         })
     }
     pub fn prepare(&self, prep: &mut Preparation) -> Result<()> {
-        self.plan.prepare_updates(prep)
+        self.plan.prepare_updates(prep)?;
+        if self.cache.is_some() {
+            // Source patches reuse the VT transfer slot between batches.
+            // The latter may use the entire transfer budget.
+            prep.add_graph_requirements(sashiko_renderer::core::capacity::GraphRequirements {
+                upload_bytes: sources::TRANSFER - self.plan.batch_bytes() as usize,
+                ..Default::default()
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn streams_inputs(&self) -> bool {
+        self.cache.is_some()
+    }
+    pub fn prepare_inputs(
+        &mut self,
+        detail: &TerrainDetail,
+        baked: &mut textures::Baked,
+    ) -> Result<Option<[Texture; 2]>> {
+        let Some(path) = &self.cache else {
+            return Ok(None);
+        };
+        let start = Instant::now();
+        let (inputs, images, chart) = Sources::prepare(path, detail, baked, self.view)?;
+        self.inputs = Some(inputs);
+        self.chart = Some(chart);
+        self.preparation += start.elapsed();
+        Ok(Some(images))
     }
 
     pub fn load(
@@ -128,11 +177,12 @@ impl Plan {
         details: &ManagedImage,
     ) -> Result<(Pages, [ManagedImage; 2])> {
         let start = Instant::now();
+        let initial = self.chart.ok_or("missing prepared ground chart")?;
         // Reserve after any foliage uploads that replace asset capacity.
         renderer.prepare_initial_images(
             self.plan
                 .images()
-                .chain([self.chart.desc])
+                .chain([initial.desc])
                 .chain(inputs.iter().map(|src| src.desc)),
         )?;
         let mut queue = renderer.transfer_queue()?;
@@ -150,23 +200,23 @@ impl Plan {
         let relief = upload(b)?;
         let chart = queue.upload_initial(
             "ground chart",
-            self.chart.desc,
-            &self.chart.data,
+            initial.desc,
+            &initial.data,
             self.plan.batch_bytes(),
             WAIT,
         )?;
-        let chart_bytes = self.chart.data.len();
-        drop(self.chart.data);
+        let chart_bytes = initial.data.len();
+        drop(initial.data);
         self.producer
             .sources
-            .set(CoverSources {
+            .set(RwLock::new(CoverSources {
                 color: color.snapshot().clone(),
                 relief: relief.snapshot().clone(),
                 weights: weights.snapshot().clone(),
                 details: details.snapshot().clone(),
                 lattice: chart.snapshot().clone(),
                 cells: self.cells,
-            })
+            }))
             .map_err(|_| "ground input already loaded")?;
         let layout = self.producer.layout;
         let mut stream = self
@@ -178,7 +228,11 @@ impl Plan {
             stream,
             id: self.id,
             layout,
-            _chart: chart,
+            chart,
+            producer: self.producer,
+            inputs: self.inputs,
+            patch: None,
+            allow_patch: true,
             hybrid: self.hybrid,
             view: None,
             requested: None,
@@ -217,6 +271,7 @@ pub struct GroundPageStats {
     /// scene loading, input decoding and renderer construction.
     pub setup_time: Duration,
     pub chart_bytes: usize,
+    pub inputs: GroundSourceStats,
     pub submissions: u64,
     pub gpu_samples: u64,
     pub gpu_time: Duration,
@@ -227,7 +282,11 @@ pub(super) struct Pages {
     stream: VirtualTextures,
     id: TextureId,
     layout: PageLayout,
-    _chart: ManagedImage,
+    chart: ManagedImage,
+    producer: Arc<Producer>,
+    inputs: Option<Sources>,
+    patch: Option<FrameId>,
+    allow_patch: bool,
     hybrid: bool,
     view: Option<View>,
     requested: Option<View>,
@@ -244,6 +303,7 @@ impl Pages {
     pub fn stats(&self) -> GroundPageStats {
         GroundPageStats {
             stream: self.stream.stats(),
+            inputs: self.inputs.as_ref().map(|s| s.stats).unwrap_or_default(),
             ..self.stats
         }
     }
@@ -256,6 +316,12 @@ impl Pages {
         }
         self.stream.begin_requests();
         predicted.visit(self.layout, |page, weight| {
+            if let Some(inputs) = &mut self.inputs
+                && !inputs.ready(page)
+            {
+                inputs.stats.blocked_requests += 1;
+                return Ok(());
+            }
             self.stream.prefetch(self.id, page, weight)
         })?;
         self.requested = Some(predicted);
@@ -263,7 +329,7 @@ impl Pages {
     }
 
     fn collect(&mut self, queue: &mut TransferQueue<'_>, timeout: Duration) -> Result<bool> {
-        let Some(id) = self.stream.pending_frame() else {
+        let Some(id) = self.patch.or_else(|| self.stream.pending_frame()) else {
             return Ok(true);
         };
         let Some(done) = queue.wait(id, timeout)? else {
@@ -272,7 +338,9 @@ impl Pages {
             }
             return Err("ground page submission timed out".into());
         };
-        self.stream.observe(&done);
+        if self.patch.take().is_none() {
+            self.stream.observe(&done);
+        }
         self.stats.submissions += 1;
         #[cfg(feature = "frame-profiling")]
         let issued = self.issued.take();
@@ -296,7 +364,8 @@ impl Pages {
         detail: &TerrainDetail,
         lens: Lens,
         extent: [u32; 2],
-    ) -> Result<()> {
+        surface: &mut textures::SurfaceMaps,
+    ) -> Result<bool> {
         #[cfg(feature = "frame-profiling")]
         let _timer = trace::zone("ground_vt");
         let view = View::new(detail, lens, extent, self.hybrid);
@@ -304,19 +373,51 @@ impl Pages {
         // pose so lookahead is in frame units even when we skip a batch.
         if std::mem::take(&mut self.cooldown) && self.view != Some(view) {
             self.view = Some(view);
-            return Ok(());
+            return Ok(false);
         }
+        let pending = if let Some(inputs) = &mut self.inputs {
+            inputs.poll(view)?
+        } else {
+            false
+        };
         let moved = self.request(view)?;
-        if !moved && !self.stream.has_work() {
-            return Ok(());
+        if !moved && !self.stream.has_work() && !pending && self.patch.is_none() {
+            return Ok(false);
         }
+        let mut changed = false;
         let mut queue = renderer.transfer_queue()?;
         if self.collect(&mut queue, Duration::ZERO)? {
             #[cfg(feature = "frame-profiling")]
             let before = self.stream.stats();
-            self.stream.dispatch()?;
-            self.stream.update_on(&mut queue)?;
-            self.cooldown = self.stream.pending_frame().is_some();
+            // A retained VT batch (backpressure) must consume its original
+            // source revision before a slot may be reassigned.
+            if pending
+                && self.allow_patch
+                && let Some(inputs) = &mut self.inputs
+            {
+                if let Some(id) = inputs.upload(&mut queue, surface, &mut self.chart)? {
+                    self.patch = Some(id);
+                    let mut sources = self
+                        .producer
+                        .sources
+                        .get()
+                        .unwrap()
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner());
+                    sources.weights = surface.images[2].snapshot().clone();
+                    sources.details = surface.images[3].snapshot().clone();
+                    sources.lattice = self.chart.snapshot().clone();
+                    self.requested = None;
+                    self.allow_patch = false;
+                    changed = true;
+                }
+            } else {
+                self.stream.dispatch()?;
+                let deferred = self.stream.stats().deferred;
+                self.stream.update_on(&mut queue)?;
+                self.allow_patch = self.stream.stats().deferred == deferred;
+            }
+            self.cooldown = self.patch.is_some() || self.stream.pending_frame().is_some();
             #[cfg(feature = "frame-profiling")]
             if let Some(row) = trace::FrameCounters::current() {
                 let after = self.stream.stats();
@@ -328,13 +429,19 @@ impl Pages {
                     "ground_vt.transfer_bytes",
                     after.transfer_bytes - before.transfer_bytes,
                 );
-                if self.stream.pending_frame().is_some() {
+                if changed {
+                    row.count(
+                        "ground_vt.source_bytes",
+                        self.inputs.as_ref().unwrap().last_bytes,
+                    );
+                }
+                if self.cooldown {
                     row.count("ground_vt.submissions", 1);
                     self.issued = Some(row);
                 }
             }
         }
-        Ok(())
+        Ok(changed)
     }
 
     pub fn drain(&mut self, renderer: &mut WindowRenderer) -> Result<()> {

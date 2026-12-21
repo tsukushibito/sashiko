@@ -115,6 +115,17 @@ fn main() -> Result<()> {
             .ok_or("expected a new output directory")?,
     );
     fs::create_dir(&out)?;
+    // Keep 50 cm spacing while exceeding the 24-slot input pool. Retain
+    // the four-by-four mesh grouping; source tiles are independent of it.
+    let mut dense = control(256)?;
+    dense.recipe.grid = GridSpec {
+        origin: [-384; 2],
+        tile_cells: 192,
+        ..dense.recipe.grid.spec()
+    }
+    .try_into()?;
+    dense.validate()?;
+    fs::write(out.join("384.json"), serde_json::to_vec_pretty(&dense)?)?;
     for metres in [256, 1024, 2048, 4096] {
         let doc = control(metres)?;
         let layout = PageLayout::new([(metres * 960 / 120) as u32; 2], 128, 4, 4)?;

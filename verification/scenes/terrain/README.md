@@ -361,6 +361,86 @@ foreach ($api in 'd3d12','vulkan') {
 `renderer memory` の `native.registered_bytes`・`native.device_local_process_usage_bytes` を使う。
 [結果と適用範囲](../../../docs/verification/world.md#wide-terrain)を参照。
 
+<a id="ground-inputs"></a>
+
+### 全域 VT 960 の固定入力と区画配信を比較する
+
+上の `wide` は 384 m 四方、50 cm 間隔の `384.json` も生成する。64 m 区画が 6×6 個あり、
+24 枠を使い切った後の入れ替えと全域常駐を同じ地形で比較できる。
+`--wide-route` は `--grass-route` と組み合わせ、中央から各軸に一辺の 3/8（最大 224 m）ずつ
+離れた 2 点の間を、地表から 2 m の高さで 240 フレームごとに往復する。
+以下は上の `$lab`、`$common` と入力を使う。実機の排他枠内で実行する。
+
+```powershell
+foreach ($pass in 'd3d12-a','vulkan-a','vulkan-b','d3d12-b') {
+    $api,$take = $pass.Split('-')
+    $sizes = @(384,1024,4096)
+    $modes = @('fixed','tiles')
+    if ($take -eq 'b') {
+        [array]::Reverse($sizes)
+        [array]::Reverse($modes)
+    }
+    foreach ($m in $sizes) {
+        foreach ($mode in $modes) {
+            $out = "$taskRun/$api-$m-$mode-$take"
+            $flags = @('--wide-route','--source',"$taskRun/wide/$m.json")
+            if ($api -eq 'vulkan') { $flags += '--vulkan' }
+            if ($mode -eq 'tiles') { $flags += @('--ground-source-cache',"$taskRun/cache") }
+            & $lab @common @flags --frame-profile "$out.json" --cpu-times "$out-cpu.json" *> "$out.log"
+            if ($LASTEXITCODE) { throw $out }
+        }
+    }
+}
+foreach ($api in 'd3d12','vulkan') {
+    foreach ($m in 384,1024,4096) {
+        foreach ($mode in 'fixed','tiles') {
+            $out = "$taskRun/$api-$m-$mode"
+            python -B verification/scenes/terrain/ground_pages.py "$out-a.json" "$out-b.json"
+            if ($LASTEXITCODE) { throw $out }
+        }
+    }
+}
+```
+
+固定版と配信版ではページ要求が変わるため個別に集計する。`ground VT final` の `inputs` が
+区画の統計。GPU の入力容量は `site_bytes` と `chart_bytes` の和で、固定版の画像 2 枚は
+セル総数 × 128 バイトを別に加える。`transferred` は初期転送後の全走行分、
+フレームログの `ground_vt.source_bytes` は各描画での入力転送分。
+`ground_vt.transfer_bytes` は合成したページと表の分で、`ground_vt.gpu_ns` は両種の投入を含む。
+
+開発検証は `native,development-validation` で再ビルドし、`--memory-start` を外す。
+配信版だけを各 API で 145 枚、`--profile-warmup 8` で実行する。
+`ravine.json` は `--wide-route` を外し、近接経路で追加確認する。
+`ground_pages.py --warmup 0` の `counters.source_bytes`（省略時は 0）が `inputs.transferred` と、
+`counters.submissions` が `gpu_samples` と一致することを調べる。
+
+分割転送用には次の 2 入力を追加する。幅 960、上の開発検証と同じ設定で
+`--wide-route` と `--ground-source-cache` を付け、谷は 301 枚、林道は 146 枚で確認する。
+谷は 50 cm 格子のまま 320 m に広げる。林道は 384 m の入力に 1 本だけ追加し、
+最初の 16 区画の外に細分セルを集中させる。PowerShell 7 を使う。
+
+```powershell
+$project = 'verification/scenes/terrain'
+$valley = Get-Content "$project/ravine.json" -Raw | ConvertFrom-Json
+$valley.recipe.grid.origin = @(-320,-320)
+$valley.recipe.grid.tile_cells = 160
+$valley | ConvertTo-Json -Depth 99 -Compress | Set-Content -Encoding utf8NoBOM "$taskRun/wide/detailed.json"
+$stress = Get-Content "$taskRun/wide/384.json" -Raw | ConvertFrom-Json
+$stress.layers = @( (Get-Content "$project/ravine.json" -Raw | ConvertFrom-Json).layers[1] )
+$stress.layers[0].strokes = @($stress.layers[0].strokes[0])
+$road = $stress.layers[0].strokes[0]
+$road.area.points = @(@(96,-54),@(96,54))
+$road.area.radius = 5.4
+$road.area.spline = $false
+$road.effect.elevations = @(0.1,-0.2)
+$stress | ConvertTo-Json -Depth 99 -Compress | Set-Content -Encoding utf8NoBOM "$taskRun/wide/stress.json"
+```
+
+画像の比較は `$common` の `--terrain-only` 以降と計測用の引数を外し、同じ `$flags` で
+`--shots <新しい出力先>` を指定する。停止時はさらに `--settle-at 210` を加える。
+両方の `210.png` 同士、`hold-120.png` 同士を [qa diff](../../../docs/guides/visual-qa.md#単独の-png-を検査する)
+で比較する。[結果と制約](../../../docs/verification/world.md#ground-inputs)を参照。
+
 <a id="ground-pages"></a>
 
 ## 地表被覆の VT 比較

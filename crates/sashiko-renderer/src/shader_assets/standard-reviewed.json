@@ -38,7 +38,7 @@
     "material/character_skin.hlsli": "3c69bcf4628a6ab785944ae5161af80772e936980ea84eea9621294c3d019395",
     "material/closure.hlsli": "8a182750805cc2d9eb563a5f34c13bdc402f95c43b6a34f0732fd27d2f3f12c7",
     "material/ground_grain.hlsli": "d5b12c4d7fda82858e376a16cf834ccf2b1eb8c148c6a5f11a64cd66d9e29010",
-    "material/ground_page.comp.hlsl": "225d2c0655f02ed68dbc3cb27d53b8d73b533ae8cd3b3aa31dbb880195aa374e",
+    "material/ground_page.comp.hlsl": "93b505f32f163bddd1a747bb202f2839a94752fcdbbc8faa7d47c00027d01db7",
     "material/material_sampling.hlsli": "a5d08a4b4e4b20994fe61d252f8443a9592d2adc98887b7fc97cf726a405d247",
     "material/sampling.hlsli": "1add2fa39cb41b9eede7deb73708e2e8cae7cf1ccd42eeeed2463669f439bbea",
     "material/surface.hlsli": "2baef073ee0019a2402553bc8b4146232f36eb27de50de97e021710faa06008e",
@@ -583,9 +583,9 @@
       "spirv-reflection.json": "dd665cf04375fc2a87f8957f720a4e3e88feedeb24903b579ad5050e0cd0dd00"
     },
     "ground_page.comp": {
-      "spv": "9c6a434aa206c5e340b5121257b22584d8e3ae241bac4466943429e0e203ae78",
-      "dxil": "bd1e6afe634b13fbec72f8171854634ddb1a82acc50d7c0540ebcd7388adb23e",
-      "reflection.txt": "15d2a9e3d53ecd04b1c0b247608fc759a7b317c3c7326475f2f12372ff7567d1",
+      "spv": "796c20747caad943a893279241074bdc54ff16c45336dc0590d1bf24907b0706",
+      "dxil": "588260be48ec7fa765ecb37d8073cbfe365958c5997ad2889c3f92471928c7f6",
+      "reflection.txt": "e8dc17beea2725470095bc4b2681e41ed553d2e6370abe45e60098cd56fcdd5e",
       "spirv-reflection.json": "f48aa09c952a9e1b2596f9c72cc633ab2cba9253ab9318defde361fecb63b18c"
     },
     "vt_generate.comp": {

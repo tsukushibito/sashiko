@@ -5,7 +5,7 @@ use sashiko_renderer::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
 mod ground_pages;
-pub use ground_pages::GroundPageStats;
+pub use ground_pages::{GroundPageStats, GroundSourceStats};
 pub mod meadow;
 pub mod textures;
 pub mod weather;
@@ -104,6 +104,9 @@ pub struct TerrainSettings {
     pub ground_texels_per_metre: Option<u32>,
     /// Retain direct sampling for sub-millimetre footprints on a paged terrain.
     pub ground_hybrid: bool,
+    /// Cook and stream static ground masks and UV1 from this cache directory.
+    /// Requires full VT at 960 texels/m and no dynamic meadow.
+    pub ground_source_cache: Option<std::path::PathBuf>,
     pub extent: [u32; 2],
     pub light: Light,
     pub virtual_shadows: bool,
@@ -121,6 +124,7 @@ impl Default for TerrainSettings {
         Self {
             ground_texels_per_metre: None,
             ground_hybrid: false,
+            ground_source_cache: None,
             extent: [1280, 720],
             light: Light::Ibl,
             virtual_shadows: true,
@@ -193,6 +197,7 @@ impl TerrainRenderer {
         let TerrainSettings {
             ground_texels_per_metre,
             ground_hybrid,
+            ground_source_cache,
             extent,
             light,
             virtual_shadows,
@@ -206,6 +211,13 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if ground_source_cache.is_some()
+            && (ground_texels_per_metre != Some(960)
+                || ground_hybrid
+                || ground.scene.meadow.is_some())
+        {
+            return Err("ground source streaming requires full VT 960 without meadow".into());
+        }
         if ground_hybrid && ground_texels_per_metre.is_none() {
             return Err("hybrid cover requires ground VT".into());
         }
@@ -427,7 +439,15 @@ impl TerrainRenderer {
             .map(|rate| {
                 use sashiko_renderer::passes::ground::{CoverProgram, MODULE};
                 let program = CoverProgram::import(fmt, &read(MODULE)?)?;
-                ground_pages::Plan::new(&ground.detail, rate, program, lens, extent, ground_hybrid)
+                ground_pages::Plan::new(
+                    &ground.detail,
+                    rate,
+                    program,
+                    lens,
+                    extent,
+                    ground_hybrid,
+                    ground_source_cache,
+                )
             })
             .transpose()?;
         let extra = if let Some(plan) = &pages {
@@ -591,8 +611,16 @@ impl TerrainRenderer {
     }
     /// Continue page requests for a frozen view without advancing simulation time.
     pub fn update_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
-        if let Some(pages) = &mut self.maps.pages {
-            pages.advance(renderer, &self.ground.detail, self.lens, self.extent)?;
+        if let Some(pages) = &mut self.maps.pages
+            && pages.advance(
+                renderer,
+                &self.ground.detail,
+                self.lens,
+                self.extent,
+                &mut self.maps.surface,
+            )?
+        {
+            self.maps.surface.bind(&mut self.materials, &self.handles)?;
         }
         Ok(())
     }

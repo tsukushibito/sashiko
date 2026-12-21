@@ -6,7 +6,7 @@ use crate::landscape::render::FOCAL;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct View {
-    uv: [f32; 2],
+    pub(super) uv: [f32; 2],
     size: [f32; 2],
     height: f32,
     yaw: f32,

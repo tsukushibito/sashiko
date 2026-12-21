@@ -25,16 +25,17 @@ RWTexture2D<unorm float4> target : register(u0,space1);
 // The coarse grid has one UV1 pair per vertex. A cell containing extra
 // triangles also points at a local 9x9 lattice. Follow the mesh diagonal,
 // not a bilinear approximation that would swim across sloping triangles.
-UvGradient grain_chart(float2 uv, uint2 limit) {
-    float2 at=float2(uv.x,1.-uv.y)*float2(cells);
-    uint2 cell=min(uint2(at),cells-1u);
+UvGradient grain_chart(float2 uv, uint2 limit, uint2 origin, uint2 count, uint2 density) {
+    float2 at=float2(uv.x,1.-uv.y)*float2(count);
+    uint2 cell=min(uint2(at),count-1u);
     float2 f=at-float2(cell);
+    cell+=origin;
     float4 base=lattice.Load(int3(cell,0));
-    float2 step_uv=float2(cells)/float2(pixels);
-    if(base.w>0. && all(base.zw>=0.) && all(base.zw+9.<=float2(limit))) {
+    float2 step_uv=float2(density)/float2(pixels);
+    if(base.w>0. && all(base.zw>=0.) && all(base.zw+9.<=float2(limit-origin))) {
         float2 sub=f*8.;
         uint2 pos=min(uint2(sub),7u);
-        cell=uint2(base.zw)+pos;
+        cell=origin+uint2(base.zw)+pos;
         f=sub-float2(pos);
         step_uv*=8.;
     }
@@ -64,7 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint2 bounds,material_size;
     lattice.GetDimensions(bounds.x,bounds.y);
     relief.GetDimensions(material_size.x,material_size.y);
-    if(any(cells==0u) || any(cells>=bounds) || any(pixels==0u) ||
+    if(any(cells==0u) || any(pixels==0u) ||
        any(material_size<uint2(4101,2050))) {
         target[id.xy]=0.;
         return;
@@ -77,11 +78,42 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint2 dims,ext;
     weights.GetDimensions(dims.x,dims.y);
     details.GetDimensions(ext.x,ext.y);
-    float4 site=details.SampleLevel(linear_clamp,clamp(uv*dims,.5,float2(dims)-.5)/float2(ext),0);
-    float4 mask=weights.SampleLevel(linear_clamp,uv,0);
+    float2 local=uv, mask_uv=uv;
+    uint2 origin=0, count=cells, density=cells;
+    float2 detail_uv=clamp(uv*dims,.5,float2(dims)-.5)/float2(ext);
+    // Streamed inputs have four rows of six padded tiles, an overview,
+    // a 64x64 directory and a header. Fixed masks have a multiple of four rows.
+    if((dims.y&3u)==1u && dims.y>=65u && dims.x>=18u) {
+        uint n=clamp(uint(round(weights.Load(int3(0,dims.y-1u,0)).x*255.)),1u,64u);
+        uint pitch=dims.x/6u;
+        uint side=(pitch-2u)/4u;
+        uint small=(dims.y-65u-min(dims.y-65u,4u*pitch))/4u;
+        uint2 key=min(uint2(uv*n),n-1u);
+        uint2 entry=min(key+uint2(0,dims.y-65u),dims-1u);
+        uint slot=uint(round(weights.Load(int3(entry,0)).x*255.));
+        // Coarser mips are independent of transient slot residency.
+        if(pixels.x>120u*n && slot>0u && slot<=24u && bounds.y>small) {
+            uint2 tile=uint2((slot-1u)%6u,(slot-1u)/6u);
+            local=saturate(uv*n-float2(key));
+            mask_uv=(tile*pitch+1u+local*(pitch-2u))/float2(dims);
+            count=side;
+            origin=tile*uint2(side+1u,(bounds.y-small-1u)/4u);
+        } else {
+            count=density=small;
+            origin.y=bounds.y-min(bounds.y,small+1u);
+            mask_uv=(float2(0,4u*pitch)+clamp(uv*(4u*small),.5,4.*small-.5))/float2(dims);
+        }
+        detail_uv=mask_uv;
+    }
+    if(any(count==0u) || any(origin>=bounds) || any(count>=bounds-origin)) {
+        for(uint y=id.y;y<size.y;y+=stride) target[uint2(id.x,y)]=0.;
+        return;
+    }
+    float4 site=details.SampleLevel(linear_clamp,detail_uv,0);
+    float4 mask=weights.SampleLevel(linear_clamp,mask_uv,0);
     float w[5]={mask.x,mask.y,mask.z,mask.w,site.x};
     float fraction=dot(mask,1.0.xxxx)+site.x;
-    UvGradient chart=grain_chart(uv,bounds);
+    UvGradient chart=grain_chart(local,bounds,origin,count,density);
     float sum=0.,ao=0.,height=0.,film=0.;
     float4 base=0.,loss=0.;
     float3 dry_n=0.,wet_n=0.;
