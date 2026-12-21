@@ -10,7 +10,12 @@ pub struct PreparedTerrain {
     pub detail: TerrainDetail,
     pub pools: Option<Arc<PoolNetwork>>,
 }
-type Cached = Arc<OnceLock<PreparedTerrain>>;
+#[derive(Debug)]
+struct Preparation {
+    data: PreparedTerrain,
+    plan: Option<sashiko_terrain::DrainagePlan>,
+}
+type Cached = Arc<OnceLock<Preparation>>;
 
 /// Keeps the expensive immutable input separate from the composited surface.
 /// Clones share all unchanged tiles, including those held by older readers.
@@ -59,7 +64,7 @@ impl TerrainCook {
     fn prepare_detail(&self, previous: Option<&Self>) -> io::Result<&PreparedTerrain> {
         if self.prepared.get().is_none() {
             let reuse = previous.and_then(|old| {
-                let detail = &old.prepared.get()?.detail;
+                let detail = &old.prepared.get()?.data.detail;
                 (old.document.recipe == self.document.recipe
                     && old.document.rivers == self.document.rivers)
                     .then(|| (detail, relief_changes(old, self)))
@@ -86,14 +91,25 @@ impl TerrainCook {
                     return Err(invalid("invalid terrain collision face"));
                 }
             }
-            let pools = self
-                .hydrology()
-                .map(|m| detail.drainage(m.clone()).map(Arc::new))
-                .transpose()
-                .map_err(invalid)?;
-            let _ = self.prepared.set(PreparedTerrain { detail, pools });
+            let (pools, plan) = match (self.hydrology(), previous) {
+                (Some(map), Some(old)) => {
+                    let plan = old.prepared.get().and_then(|p| p.plan.as_ref());
+                    let (pools, plan) =
+                        detail.drainage_after(map.clone(), plan).map_err(invalid)?;
+                    (Some(Arc::new(pools)), Some(plan))
+                }
+                (Some(map), None) => (
+                    Some(Arc::new(detail.drainage(map.clone()).map_err(invalid)?)),
+                    None,
+                ),
+                (None, _) => (None, None),
+            };
+            let _ = self.prepared.set(Preparation {
+                data: PreparedTerrain { detail, pools },
+                plan,
+            });
         }
-        Ok(self.prepared.get().unwrap())
+        Ok(&self.prepared.get().unwrap().data)
     }
     pub fn checked_changes(
         &self,
@@ -189,10 +205,13 @@ impl TerrainCook {
         };
         let prepared = Cached::default();
         if paint_only && let Some(prev) = self.prepared.get() {
-            let detail = prev.detail.with_materials(&surface).map_err(invalid)?;
-            let _ = prepared.set(PreparedTerrain {
-                detail,
-                pools: prev.pools.clone(),
+            let detail = prev.data.detail.with_materials(&surface).map_err(invalid)?;
+            let _ = prepared.set(Preparation {
+                data: PreparedTerrain {
+                    detail,
+                    pools: prev.data.pools.clone(),
+                },
+                plan: prev.plan.clone(),
             });
         }
         let mut changes = TerrainChangeSet::between(&self.surface, &surface);

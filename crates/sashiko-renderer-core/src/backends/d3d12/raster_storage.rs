@@ -851,6 +851,7 @@ impl RasterStorage {
         descriptors: DescriptorBudget,
         buffer_capacity: usize,
         allocate_images: bool,
+        refit: &mut super::registry::Refit<'_>,
     ) -> Result<Self, D3D12RuntimeError> {
         owner.ensure_active()?;
         let DescriptorBudget {
@@ -947,7 +948,7 @@ impl RasterStorage {
         for (class, allocate) in classes {
             for _ in 0..class.count {
                 let native = if allocate && allocate_images {
-                    super::registry::PhysicalRef::image(DeviceImage::graph(owner, class.desc)?)
+                    refit.image(owner, class.desc)?
                 } else {
                     super::registry::PhysicalRef::default()
                 };

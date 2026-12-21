@@ -126,32 +126,6 @@ impl Stage {
         let rebuild_water = !std::sync::Arc::ptr_eq(&ground.pools, &prior.pools)
             || !ground.detail.shares_geometry(&prior.detail);
         let bounds = self.rt.bounds;
-        let (geo, water_data) = std::thread::scope(|scope| -> Result<_> {
-            let water = rebuild_water
-                .then(|| {
-                    std::thread::Builder::new()
-                        .name("terrain-water".into())
-                        .spawn_scoped(scope, || {
-                            geometry::water(&ground, bounds).map_err(|e| e.to_string())
-                        })
-                })
-                .transpose()?;
-            let geo = Geometry::build(
-                &ground,
-                new_models.as_ref().or(self.rt.models.as_ref()),
-                (!plants_changed).then_some((&changes, &self.rt.cover)),
-                self.rt.light != Light::Ibl,
-                mineral
-                    .as_ref()
-                    .map(|v| &v.0)
-                    .unwrap_or(&self.rt.stone_normals),
-            );
-            let mesh = match water {
-                Some(job) => job.join().map_err(|_| "water mesh worker panicked")??,
-                None => None,
-            };
-            Ok((geo?, mesh))
-        })?;
         let mut new_water = lab::water(&cook, &ground)?;
         new_water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
         let camera = self.rt.lens.view(self.rt.extent)?;
@@ -189,14 +163,50 @@ impl Stage {
             None
         };
         let grass = next_grass.as_ref().unwrap_or(&self.rt.grass);
-        let surface = match self.rt.maps.prepare(
-            renderer,
-            &ground,
-            &changes,
-            atlas.as_ref(),
-            grass,
-            refresh_grass,
-        ) {
+        // Two bounded CPU tasks only for a bed change. All renderer operations
+        // remain on the owning thread. Even on failure join both jobs before
+        // discarding the unpublished textures or releasing any plant handles.
+        let geometry = || {
+            Geometry::build(
+                &ground,
+                new_models.as_ref().or(self.rt.models.as_ref()),
+                (!plants_changed).then_some((&changes, &self.rt.cover)),
+                self.rt.light != Light::Ibl,
+                mineral
+                    .as_ref()
+                    .map(|v| &v.0)
+                    .unwrap_or(&self.rt.stone_normals),
+            )
+        };
+        let maps = || {
+            self.rt.maps.prepare(
+                renderer,
+                (prior, &ground),
+                &changes,
+                atlas.as_ref(),
+                grass,
+                refresh_grass,
+            )
+        };
+        let prepared = std::thread::scope(|scope| -> Result<_> {
+            let mut maps = maps;
+            if !rebuild_water {
+                return Ok((geometry()?, None, maps()?));
+            }
+            let water = std::thread::Builder::new()
+                .name("terrain-water".into())
+                .spawn_scoped(scope, || {
+                    geometry::water(&ground, bounds).map_err(|e| e.to_string())
+                })?;
+            let geo = std::thread::Builder::new()
+                .name("terrain-mesh".into())
+                .spawn_scoped(scope, || geometry().map_err(|e| e.to_string()))?;
+            let surface = maps();
+            let mesh = water.join().map_err(|_| "water mesh worker panicked");
+            let pages = geo.join().map_err(|_| "terrain mesh worker panicked");
+            Ok((pages??, mesh??, surface?))
+        });
+        let (geo, water_data, surface) = match prepared {
             Ok(s) => s,
             Err(e) => {
                 if let Some(g) = next_grass {

@@ -110,32 +110,35 @@ mod tests {
         }
         assert!(counts.iter().all(|n| *n > 32), "{counts:?}");
         let mut incremental = initial.clone();
+        let mut runtime = lab::prepare(&original)?;
         let mut previous = original.detail(lab::FACE_BUDGET)?;
         let mut edited = original.clone();
         for (brush, start, end) in [
+            (lab::Brush::Raise, [-7.35, 0.], [-6.65, 0.]),
             (lab::Brush::Road, [-9., -4.], [-7., 4.]),
             (lab::Brush::River, [-2., -12.], [3., -8.]),
             (lab::Brush::Rock, [-9., -1.5], [-7., 1.5]),
             (lab::Brush::Grass, [-7., -1.5], [-7., 1.5]),
         ] {
             let op = brush.draw(&edited, 3, &[start, end], 1.8, 0.42)?;
-            edited = edited.apply(&[op])?.cooked;
-            let next = edited.detail(lab::FACE_BUDGET)?;
+            let update = edited.apply(&[op])?.cooked;
+            update.prepared_after(&edited)?;
+            edited = update;
+            let clean = TerrainCook::new(edited.document().clone())?;
+            let reference = lab::prepare(&clean)?;
+            let next = reference.detail;
             let delta = next.changes_from(&previous);
             assert!(delta.shading.len() >= 2);
             if brush == lab::Brush::Rock {
                 assert!(delta.collision.is_empty());
             }
-            incremental.fill(
-                &lab::Habitat::new(
-                    &next,
-                    edited.hydrology().unwrap(),
-                    &edited.document().palette,
-                ),
-                &next,
-                &stone,
-                Some(&delta),
-            )?;
+            let (ground, changes) = lab::rebuild(&runtime, &edited)?;
+            for id in next.base().grid().tiles() {
+                assert!(ground.detail.tile(id) == next.tile(id));
+            }
+            assert!(ground.pools.encode() == reference.pools.encode());
+            incremental.update(&runtime.detail, &ground, &stone, &changes)?;
+            runtime = ground;
             let mut fresh = initial.clone();
             fresh.fill(
                 &lab::Habitat::new(
@@ -147,7 +150,10 @@ mod tests {
                 &stone,
                 None,
             )?;
-            assert!(fresh.cover != initial.cover);
+            assert_eq!(fresh.sites, incremental.sites);
+            if brush != lab::Brush::Raise {
+                assert!(fresh.cover != initial.cover);
+            }
             assert!(incremental.cover == fresh.cover);
             assert!(incremental.habitat == fresh.habitat && incremental.extra == fresh.extra);
             assert!(incremental.color == fresh.color);

@@ -88,124 +88,178 @@ pub(super) fn prepare(
     limit: usize,
     mut refine: impl FnMut([usize; 2]) -> DetailLevel,
     mut relief: impl FnMut(DetailSite) -> GroundRelief,
+    previous: Option<(&TerrainDetail, &[bool])>,
 ) -> Result<TerrainDetail, &'static str> {
     let grid = base.grid();
     let [width, height] = grid.dimensions().map(|d| d - 1);
-    let cells = || (0..height).flat_map(|z| (0..width).map(move |x| [x, z]));
-    let layout = Layout {
+    let n = grid.cells();
+    let mut layout = Layout {
         grid,
         width,
         height,
-        levels: cells().map(&mut refine).collect(),
+        levels: vec![DetailLevel::Base; width * height],
     };
+    let cached = |id| {
+        let (old, changed) = previous?;
+        let [x, z] = grid.tile_origin(id);
+        let x0 = x.saturating_sub(1);
+        let x1 = (x + n + 1).min(width);
+        if (z.saturating_sub(1)..=(z + n + 1).min(height))
+            .any(|j| changed[j * (width + 1) + x0..=j * (width + 1) + x1].contains(&true))
+        {
+            return None;
+        }
+        old.tile(id)
+    };
+    // Re-evaluate resolution only on rebuilt tiles and their immediate
+    // neighbours. Call the recipe at most once per cell in row-major order.
+    let mut needed = vec![previous.is_none(); width * height];
+    if previous.is_some() {
+        for id in grid.tiles().filter(|&id| cached(id).is_none()) {
+            let [x, z] = grid.tile_origin(id);
+            for j in z.saturating_sub(1)..(z + n + 1).min(height) {
+                needed[j * width + x.saturating_sub(1)..j * width + (x + n + 1).min(width)]
+                    .fill(true);
+            }
+        }
+    }
+    for (k, level) in layout.levels.iter_mut().enumerate() {
+        if needed[k] {
+            *level = refine([k % width, k / width]);
+        }
+    }
     let mut remaining = limit;
-    for p in cells() {
-        layout.quads(p, |_, _, _, sides| {
-            let faces = if sides == [1; 4] {
-                2
-            } else {
-                sides.iter().sum()
-            };
+    for id in grid.tiles() {
+        if let Some(tile) = cached(id) {
             remaining = remaining
-                .checked_sub(faces)
+                .checked_sub(tile.faces.len())
                 .ok_or("terrain detail triangle budget")?;
-            Ok(())
-        })?;
+            continue;
+        }
+        let [x, z] = grid.tile_origin(id);
+        for p in (z..z + n).flat_map(|j| (x..x + n).map(move |i| [i, j])) {
+            layout.quads(p, |_, _, _, sides| {
+                let faces = if sides == [1; 4] {
+                    2
+                } else {
+                    sides.iter().sum()
+                };
+                remaining = remaining
+                    .checked_sub(faces)
+                    .ok_or("terrain detail triangle budget")?;
+                Ok(())
+            })?;
+        }
     }
 
     let mut tiles = Vec::with_capacity(grid.tile_count());
-    let mut seams = BTreeMap::<[usize; 2], (Vec3, f32, Vec3)>::new();
+    let mut seams = BTreeMap::<[u32; 2], (Vec3, f32, Vec3)>::new();
     let mut boundary = Vec::new();
-    let n = grid.cells();
     let side = n * N + 1;
     // Only the last row of one strip is needed by the next strip.
     let last_row = side * BLOCK * N;
     let mut slots = vec![u32::MAX; last_row + side];
     for (page, id) in grid.tiles().enumerate() {
         let [ox, oz] = grid.tile_origin(id);
-        let mut tile = DetailTile {
-            points: Vec::with_capacity((n + 1).pow(2)),
-            normals: Vec::new(),
-            wear: Vec::with_capacity((n + 1).pow(2)),
-            faces: Vec::with_capacity(2 * n * n),
-            cells: vec![0..0; n * n],
-        };
-        slots[..side].fill(u32::MAX);
         let first = boundary.len();
-        for bz in (0..n).step_by(BLOCK) {
-            if bz > 0 {
-                slots.copy_within(last_row.., 0);
+        let mut tile = if let Some(old) = cached(id) {
+            let mut tile = old.clone();
+            tile.normals.clear();
+            let lo = grid.world([ox, oz]);
+            let hi = grid.world([ox + n, oz + n]);
+            for (i, p) in tile.points.iter().enumerate() {
+                if p.x() == lo[0] || p.z() == lo[1] || p.x() == hi[0] || p.z() == hi[1] {
+                    boundary.push((page, i, [p.x().to_bits(), p.z().to_bits()]));
+                }
             }
-            slots[side..].fill(u32::MAX);
-            let mut point = |x: usize, z: usize| -> Result<u32, &'static str> {
-                let slot = &mut slots[(z - bz * N) * side + x];
-                if *slot != u32::MAX {
-                    return Ok(*slot);
-                }
-                let at = [ox * N + x, oz * N + z];
-                let site = layout.site(at);
-                let s = if layout.touches(at) {
-                    relief(site)
-                } else {
-                    // Transition centres retain the original diagonal.
-                    let elevation = if x.is_multiple_of(N) && z.is_multiple_of(N) {
-                        base.vertex(at.map(|i| i / N)).elevation
-                    } else {
-                        base.height(site.world).ok_or("detail outside grid")?
-                    };
-                    GroundRelief {
-                        elevation,
-                        compaction: 0.,
-                    }
-                };
-                if !(s.elevation.abs() <= 100_000. && (0. ..=1.).contains(&s.compaction)) {
-                    return Err("invalid terrain relief");
-                }
-                *slot = tile.points.len() as u32;
-                tile.points
-                    .push(Vec3::new(site.world[0], s.elevation, site.world[1]));
-                tile.wear.push(s.compaction);
-                if x == 0 || z == 0 || x + 1 == side || z + 1 == side {
-                    boundary.push((page, *slot as usize, at));
-                }
-                Ok(*slot)
+            tile
+        } else {
+            let mut tile = DetailTile {
+                points: Vec::with_capacity((n + 1).pow(2)),
+                normals: Vec::new(),
+                wear: Vec::with_capacity((n + 1).pow(2)),
+                faces: Vec::with_capacity(2 * n * n),
+                cells: vec![0..0; n * n],
             };
-            // Keep strips short for post-transform cache locality.
-            for bx in (0..n).step_by(BLOCK) {
-                for j in bz..(bz + BLOCK).min(n) {
-                    for i in bx..(bx + BLOCK).min(n) {
-                        let p = [ox + i, oz + j];
-                        let start = tile.faces.len() as u32;
-                        let [x, z] = [i * N, j * N];
-                        layout.quads(p, |u, v, step, sides| {
-                            let (x, z) = (x + u, z + v);
-                            if sides == [1; 4] {
-                                let (a, b) = (point(x, z)?, point(x + step, z)?);
-                                let (c, d) = (point(x, z + step)?, point(x + step, z + step)?);
-                                tile.faces.extend([[a, c, b], [b, c, d]]);
-                            } else {
-                                let center = point(x + step / 2, z + step / 2)?;
-                                let mut last = point(x, z)?;
-                                for (k, pieces) in sides.into_iter().enumerate() {
-                                    let a = SIDES[k];
-                                    let b = SIDES[(k + 1) % 4];
-                                    for s in 1..=pieces {
-                                        let at = |k: usize| {
-                                            (a[k] * (pieces - s) + b[k] * s) * step / pieces
-                                        };
-                                        let next = point(x + at(0), z + at(1))?;
-                                        tile.faces.push([center, last, next]);
-                                        last = next;
+            slots[..side].fill(u32::MAX);
+            for bz in (0..n).step_by(BLOCK) {
+                if bz > 0 {
+                    slots.copy_within(last_row.., 0);
+                }
+                slots[side..].fill(u32::MAX);
+                let mut point = |x: usize, z: usize| -> Result<u32, &'static str> {
+                    let slot = &mut slots[(z - bz * N) * side + x];
+                    if *slot != u32::MAX {
+                        return Ok(*slot);
+                    }
+                    let at = [ox * N + x, oz * N + z];
+                    let site = layout.site(at);
+                    let s = if layout.touches(at) {
+                        relief(site)
+                    } else {
+                        // Transition centres retain the original diagonal.
+                        let elevation = if x.is_multiple_of(N) && z.is_multiple_of(N) {
+                            base.vertex(at.map(|i| i / N)).elevation
+                        } else {
+                            base.height(site.world).ok_or("detail outside grid")?
+                        };
+                        GroundRelief {
+                            elevation,
+                            compaction: 0.,
+                        }
+                    };
+                    if !(s.elevation.abs() <= 100_000. && (0. ..=1.).contains(&s.compaction)) {
+                        return Err("invalid terrain relief");
+                    }
+                    *slot = tile.points.len() as u32;
+                    tile.points
+                        .push(Vec3::new(site.world[0], s.elevation, site.world[1]));
+                    tile.wear.push(s.compaction);
+                    if x == 0 || z == 0 || x + 1 == side || z + 1 == side {
+                        boundary.push((page, *slot as usize, site.world.map(f32::to_bits)));
+                    }
+                    Ok(*slot)
+                };
+                // Keep strips short for post-transform cache locality.
+                for bx in (0..n).step_by(BLOCK) {
+                    for j in bz..(bz + BLOCK).min(n) {
+                        for i in bx..(bx + BLOCK).min(n) {
+                            let p = [ox + i, oz + j];
+                            let start = tile.faces.len() as u32;
+                            let [x, z] = [i * N, j * N];
+                            layout.quads(p, |u, v, step, sides| {
+                                let (x, z) = (x + u, z + v);
+                                if sides == [1; 4] {
+                                    let (a, b) = (point(x, z)?, point(x + step, z)?);
+                                    let (c, d) = (point(x, z + step)?, point(x + step, z + step)?);
+                                    tile.faces.extend([[a, c, b], [b, c, d]]);
+                                } else {
+                                    let center = point(x + step / 2, z + step / 2)?;
+                                    let mut last = point(x, z)?;
+                                    for (k, pieces) in sides.into_iter().enumerate() {
+                                        let a = SIDES[k];
+                                        let b = SIDES[(k + 1) % 4];
+                                        for s in 1..=pieces {
+                                            let at = |k: usize| {
+                                                (a[k] * (pieces - s) + b[k] * s) * step / pieces
+                                            };
+                                            let next = point(x + at(0), z + at(1))?;
+                                            tile.faces.push([center, last, next]);
+                                            last = next;
+                                        }
                                     }
                                 }
-                            }
-                            Ok(())
-                        })?;
-                        tile.cells[j * n + i] = start..tile.faces.len() as u32;
+                                Ok(())
+                            })?;
+                            tile.cells[j * n + i] = start..tile.faces.len() as u32;
+                        }
                     }
                 }
             }
-        }
+            tile
+        };
+        // Recompute unnormalised sums in the original triangle order.
+        // A changed neighbour can affect a shared normal on a reused page.
         tile.normals.resize(tile.points.len(), Vec3::ZERO);
         for face in &tile.faces {
             let [a, b, c] = face.map(|i| tile.points[i as usize]);

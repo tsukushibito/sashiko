@@ -1472,6 +1472,13 @@ globalな準備数で、execution数を自動で掛けない。登録済み資�
 空のworking setを、登録資源の将来のdeleteまで含む恒久的なpool禁止としては扱わない。
 登録資源のkey・内容revision・初期化範囲・provenanceとnative資源を保持する。
 再準備後のGraphには、既存の`ImportBuffer`と`ImportImage`をそのまま渡せる。
+
+再準備では、旧registryが単独で所有する未登録のDEFAULT資源のうち、要求する物理classと一致するものを
+候補ごとに一度だけ借りる。登録済み、外部で参照中、世代番号が上限に達したスロットは除く。
+registryのロックを保ったまま不足分の確保と容量検査を終えた後に所有権を移す。
+スロットの世代は維持し、未登録資源の初期化範囲・内容revision・provenanceは新規準備時と同じ状態にする。
+失敗時は候補の参照を解放し、元の構成を維持する。
+
 各execution leaseは物理資源を共有registryから借り、専用のRTV/DSVと画像View用の枠を所有する。
 samplerはDeviceのshader-visible heapに明示準備する。Graphのsampler operandが指定する不変のslotを使い、
 新classにない登録画像のdescriptor枠も補う。

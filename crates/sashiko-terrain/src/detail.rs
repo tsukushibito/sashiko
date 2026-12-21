@@ -8,7 +8,9 @@ mod archive;
 mod build;
 mod pools;
 mod sheet;
-pub use pools::{Depression, PoolFace, PoolNetwork, PoolOutlet, PoolSample, PoolShare};
+pub use pools::{
+    Depression, DrainagePlan, PoolFace, PoolNetwork, PoolOutlet, PoolSample, PoolShare,
+};
 pub use sheet::WaterSheet;
 
 /// Segment count on each side of a base cell. The coarser neighbour
@@ -45,7 +47,7 @@ pub struct DetailHit {
     bc: [f32; 2],
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DetailTile {
     points: Vec<Vec3>,
     normals: Vec<Vec3>,
@@ -86,7 +88,26 @@ impl TerrainDetail {
         refine: impl FnMut([usize; 2]) -> DetailLevel,
         relief: impl FnMut(DetailSite) -> GroundRelief,
     ) -> Result<Self, &'static str> {
-        build::prepare(base, max_triangles, refine, relief)
+        build::prepare(base, max_triangles, refine, relief, None)
+    }
+
+    /// Incremental variant of sample. Mark every base vertex influenced by
+    /// the old or new recipe, including the input stencil of the relief
+    /// function. A one-cell halo protects edge fans and diagonal neighbours.
+    /// Coarse and detailed surface data must use the same grid as before.
+    pub fn resample(
+        &self,
+        base: &TerrainSnapshot,
+        max_triangles: usize,
+        changed: &[bool],
+        refine: impl FnMut([usize; 2]) -> DetailLevel,
+        relief: impl FnMut(DetailSite) -> GroundRelief,
+    ) -> Result<TerrainDetail, &'static str> {
+        let [w, h] = base.grid().dimensions();
+        if self.base.grid() != base.grid() || changed.len() != w * h {
+            return Err("incompatible relief mask");
+        }
+        build::prepare(base, max_triangles, refine, relief, Some((self, changed)))
     }
 
     /// Reuse immutable collision geometry for a surface-only edit.

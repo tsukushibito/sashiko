@@ -46,7 +46,11 @@ impl TerrainPhysics {
                 Some((old, delta)) if !delta.collision.contains(&id) => old.parts[i].clone(),
                 _ => {
                     let tile = detail.tile(id).unwrap();
-                    PreparedStaticMesh::new(Pose3::IDENTITY, tile.vertices(), tile.triangles())?
+                    if let Some((old, _)) = previous {
+                        old.parts[i].edited(tile.vertices(), tile.triangles())?
+                    } else {
+                        PreparedStaticMesh::new(Pose3::IDENTITY, tile.vertices(), tile.triangles())?
+                    }
                 }
             };
             part.install(&mut world)?;
@@ -175,6 +179,12 @@ impl TerrainRuntime {
                 }
                 Arc::new(h)
             }
+            Some((old, delta))
+                if old.habitat.palette == *palette
+                    && old.pools.map().stride() == pools.map().stride() =>
+            {
+                Arc::new(Habitat::rebuild(old, &detail, pools.map(), delta))
+            }
             _ => Arc::new(Habitat::new(&detail, pools.map(), palette)),
         };
         Ok(Self {
@@ -289,6 +299,62 @@ pub struct Habitat {
     pub phase: Vec<f32>,
 }
 impl Habitat {
+    // A raised ridge can redirect runoff well outside the edited tiles.
+    // Compare the routed catchment and bank values for the whole grid, but
+    // evaluate the material rules only where an input actually changed.
+    fn rebuild(
+        old: &TerrainRuntime,
+        detail: &TerrainDetail,
+        map: &crate::terrain::HydrologyMap,
+        delta: &TerrainChangeSet,
+    ) -> Self {
+        let surface = detail.base();
+        let grid = surface.grid();
+        let [w, h] = grid.dimensions();
+        let mut changed = vec![false; w * h];
+        for &id in &delta.samples {
+            let [x, z] = grid.tile_origin(id);
+            for j in z..=z + grid.cells() {
+                for i in x..=x + grid.cells() {
+                    let p = surface.vertex([i, j]);
+                    let q = old.detail.base().vertex([i, j]);
+                    if p != q {
+                        changed[j * w + i] = true;
+                        // Central height differences affect adjacent sites.
+                        if p.elevation != q.elevation {
+                            for y in j.saturating_sub(1)..=(j + 1).min(h - 1) {
+                                changed[y * w + i.saturating_sub(1)..=y * w + (i + 1).min(w - 1)]
+                                    .fill(true);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let bank = banks(detail);
+        let mut sites = old.habitat.sites.clone();
+        let before = old.pools.map().cells();
+        let previous = &old.habitat;
+        for (i, site) in sites.iter_mut().enumerate() {
+            let p = [i % w, i / w];
+            if changed[i]
+                || previous.bank[i] != bank[i]
+                || map
+                    .index(grid.world(p))
+                    .is_some_and(|k| before[k].catchment_m2 != map.cells()[k].catchment_m2)
+            {
+                *site =
+                    crate::terrain::GroundCover::at(surface, map, p, bank[i], &previous.palette);
+            }
+        }
+        Self {
+            sites,
+            bank,
+            palette: previous.palette.clone(),
+            phase: previous.phase.clone(),
+        }
+    }
+
     pub fn new(
         detail: &TerrainDetail,
         drainage: &crate::terrain::HydrologyMap,

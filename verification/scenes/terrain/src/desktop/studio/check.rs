@@ -337,7 +337,10 @@ impl<'a> Workflow<'a> {
             {
                 return Err(format!("unexpected brush state at frame {n}: {}", e.message).into());
             }
-            if n < START + CYCLE.len() as u32 && matches!(action, 170 | 178) && self.meadow {
+            if n < START + CYCLE.len() as u32
+                && matches!(action, 14 | 20 | 170 | 178)
+                && self.meadow
+            {
                 s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
             }
             if n >= START + CYCLE.len() as u32 && matches!(action, 10 | 14 | 20 | 170 | 178) {

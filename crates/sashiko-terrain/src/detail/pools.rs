@@ -213,24 +213,141 @@ struct Vertex {
     pool: u32,
     drain: PoolOutlet,
 }
+#[derive(Debug)]
 struct Triangle {
     key: u32,
     cell: u32,
     points: [u32; 3],
 }
 
+/// Editor-only connectivity for a subsequent bed edit. The key references
+/// the current bed only. No predecessor, flood result or runtime water state
+/// is retained or written into a cooked network.
+#[derive(Debug, Clone)]
+pub struct DrainagePlan {
+    bed: TerrainDetail,
+    topology: Arc<Topology>,
+}
+
+#[derive(Debug)]
+enum Seed {
+    Duplicate,
+    Bed,
+    River,
+    Edge,
+}
+
+#[derive(Debug)]
+struct Topology {
+    stride: u16,
+    seeds: Vec<Seed>,
+    faces: Vec<Triangle>,
+    offsets: Vec<usize>,
+    edges: Vec<u32>,
+}
+
+impl DrainagePlan {
+    fn matches(&self, bed: &TerrainDetail, stride: u16) -> bool {
+        let g = bed.base.grid();
+        if self.topology.stride != stride || self.bed.base.grid() != g {
+            return false;
+        }
+        // Every seam, seed and face key depends only on planar connectivity
+        // and the authored river field. Spill heights are never reused.
+        let [w, h] = g.dimensions();
+        self.bed.tiles.iter().zip(bed.tiles.iter()).all(|(a, b)| {
+            a.cells == b.cells
+                && a.faces == b.faces
+                && a.points.len() == b.points.len()
+                && a.points.iter().zip(&b.points).all(|(p, q)| {
+                    p.x().to_bits() == q.x().to_bits() && p.z().to_bits() == q.z().to_bits()
+                })
+        }) && (0..h).all(|z| {
+            (0..w).all(|x| {
+                self.bed.base.vertex([x, z]).river_depth == bed.base.vertex([x, z]).river_depth
+            })
+        })
+    }
+}
+
 impl TerrainDetail {
     /// Flood the resident bed, letting water leave through river vertices and
     /// open edges. Pool membership and intake do not depend on the camera.
     pub fn drainage(&self, map: Arc<HydrologyMap>) -> Result<PoolNetwork, &'static str> {
+        Ok(self.drainage_after(map, None)?.0)
+    }
+
+    /// Reuse only identical connectivity and route the entire bed again,
+    /// including changed outlets beyond the brush footprint.
+    pub fn drainage_after(
+        &self,
+        map: Arc<HydrologyMap>,
+        previous: Option<&DrainagePlan>,
+    ) -> Result<(PoolNetwork, DrainagePlan), &'static str> {
         let g = self.base.grid();
         if g != map.grid() {
             return Err("drainage grid mismatch");
         }
-        let [lo, hi] = g.bounds();
-        let mut points = Vec::with_capacity(self.tiles.iter().map(|t| t.points.len()).sum());
-        let mut seams = BTreeMap::new();
+        let topology = match previous.filter(|p| p.matches(self, map.stride())) {
+            Some(p) => p.topology.clone(),
+            None => Arc::new(self.drainage_topology(&map)?),
+        };
+        let mut points = Vec::with_capacity(topology.offsets.len() - 1);
         let mut queue = BinaryHeap::new();
+        for (&p, seed) in self
+            .tiles
+            .iter()
+            .flat_map(|tile| &tile.points)
+            .zip(&topology.seeds)
+        {
+            let drain = match seed {
+                Seed::Duplicate => continue,
+                Seed::River => PoolOutlet::River,
+                Seed::Edge | Seed::Bed => PoolOutlet::Edge,
+            };
+            let spill = if matches!(seed, Seed::Bed) {
+                f32::INFINITY
+            } else {
+                queue.push(Node(p.y(), points.len() as u32));
+                p.y()
+            };
+            points.push(Vertex {
+                p,
+                spill,
+                pool: NONE,
+                drain,
+            });
+        }
+        let stride = usize::from(map.stride());
+        let mut network = flood(map, points, queue, &topology)?;
+        let width = network.map.dimensions()[0];
+        let area = network.map.cell_width().powi(2);
+        network.river = self.river_sheet(|[x, z], bed, surface| {
+            let i = z / stride * width + x / stride;
+            let [a, b, c] = bed;
+            let mut relative = std::array::from_fn(|k| f64::from(bed[k].y() - surface[k].y()));
+            relative.sort_unstable_by(f64::total_cmp);
+            let wet = 0.5 * (b - a).cross(c - a).y().abs() * submerged(relative, 0.) as f32;
+            network.channel_cover[i] = (network.channel_cover[i] + wet / area).min(1.);
+            for p in surface {
+                network.ceiling[i] = network.ceiling[i].max(p.y());
+            }
+        });
+        Ok((
+            network,
+            DrainagePlan {
+                bed: self.clone(),
+                topology,
+            },
+        ))
+    }
+
+    fn drainage_topology(&self, map: &HydrologyMap) -> Result<Topology, &'static str> {
+        let g = self.base.grid();
+        let [lo, hi] = g.bounds();
+        let mut seeds = Vec::with_capacity(self.tiles.iter().map(|t| t.points.len()).sum());
+        let mut count = 0usize;
+        let mut seams = BTreeMap::new();
         let mut faces = Vec::with_capacity(self.tiles.iter().map(|t| t.faces.len()).sum());
         let stride = usize::from(map.stride());
         for id in g.tiles() {
@@ -243,31 +360,24 @@ impl TerrainDetail {
                 let xz = [p.x(), p.z()];
                 let edge =
                     |a: [f32; 2], b: [f32; 2]| (0..2).any(|k| xz[k] == a[k] || xz[k] == b[k]);
-                let index = u32::try_from(points.len()).map_err(|_| "too many drainage points")?;
+                let index = u32::try_from(count).map_err(|_| "too many drainage points")?;
                 if edge(min, max) && !edge(lo, hi) {
                     let k = *seams.entry(xz.map(f32::to_bits)).or_insert(index);
                     if k != index {
                         indices.push(k);
+                        seeds.push(Seed::Duplicate);
                         continue;
                     }
                 }
                 let river = self.base.river_depth(xz).is_some_and(|d| d > 0.);
-                let spill = if river || edge(lo, hi) {
-                    queue.push(Node(p.y(), index));
-                    p.y()
+                seeds.push(if river {
+                    Seed::River
+                } else if edge(lo, hi) {
+                    Seed::Edge
                 } else {
-                    f32::INFINITY
-                };
-                points.push(Vertex {
-                    p,
-                    spill,
-                    pool: NONE,
-                    drain: if river {
-                        PoolOutlet::River
-                    } else {
-                        PoolOutlet::Edge
-                    },
+                    Seed::Bed
                 });
+                count += 1;
                 indices.push(index);
             }
             for (i, range) in tile.cells.iter().enumerate() {
@@ -286,21 +396,34 @@ impl TerrainDetail {
                 }
             }
         }
-        let mut network = flood(map, points, queue, faces)?;
-        let width = network.map.dimensions()[0];
-        let area = network.map.cell_width().powi(2);
-        network.river = self.river_sheet(|[x, z], bed, surface| {
-            let i = z / stride * width + x / stride;
-            let [a, b, c] = bed;
-            let mut relative = std::array::from_fn(|k| f64::from(bed[k].y() - surface[k].y()));
-            relative.sort_unstable_by(f64::total_cmp);
-            let wet = 0.5 * (b - a).cross(c - a).y().abs() * submerged(relative, 0.) as f32;
-            network.channel_cover[i] = (network.channel_cover[i] + wet / area).min(1.);
-            for p in surface {
-                network.ceiling[i] = network.ceiling[i].max(p.y());
+        // Every interior edge has the opposite winding on its neighbouring
+        // triangle. Boundary vertices are already seeded.
+        let mut offsets = vec![0usize; count + 1];
+        for face in &faces {
+            for i in face.points {
+                offsets[i as usize] += 1;
             }
-        });
-        Ok(network)
+        }
+        let mut total = 0;
+        for i in &mut offsets {
+            total += *i;
+            *i = total;
+        }
+        let mut edges = vec![0u32; total];
+        for face in &faces {
+            for k in 0..3 {
+                let n = &mut offsets[face.points[k] as usize];
+                *n -= 1;
+                edges[*n] = face.points[(k + 1) % 3];
+            }
+        }
+        Ok(Topology {
+            stride: map.stride(),
+            seeds,
+            faces,
+            offsets,
+            edges,
+        })
     }
 }
 
@@ -308,29 +431,14 @@ fn flood(
     map: Arc<HydrologyMap>,
     mut points: Vec<Vertex>,
     mut queue: BinaryHeap<Node>,
-    faces: Vec<Triangle>,
+    topology: &Topology,
 ) -> Result<PoolNetwork, &'static str> {
-    // Every interior edge has the opposite winding on its neighbouring
-    // triangle. Boundary vertices are already seeded.
-    let mut offsets = vec![0usize; points.len() + 1];
-    for face in &faces {
-        for i in face.points {
-            offsets[i as usize] += 1;
-        }
-    }
-    let mut total = 0;
-    for i in &mut offsets {
-        total += *i;
-        *i = total;
-    }
-    let mut edges = vec![0u32; total];
-    for face in &faces {
-        for k in 0..3 {
-            let n = &mut offsets[face.points[k] as usize];
-            *n -= 1;
-            edges[*n] = face.points[(k + 1) % 3];
-        }
-    }
+    let Topology {
+        faces,
+        offsets,
+        edges,
+        ..
+    } = topology;
     let mut pools = Vec::new();
     let mut stack = Vec::new();
     while let Some(Node(h, index)) = queue.pop() {
@@ -388,7 +496,7 @@ fn flood(
     let mut parts = BTreeMap::new();
     let mut wet_faces = Vec::new();
     let mut ceiling = vec![f32::NEG_INFINITY; map.cells().len()];
-    for f in &faces {
+    for f in faces {
         let max = &mut ceiling[f.cell as usize];
         for k in f.points {
             let v = &points[k as usize];
@@ -434,7 +542,7 @@ fn flood(
     for &(i, _) in parts.keys() {
         active[i as usize] = true;
     }
-    for f in &faces {
+    for f in faces {
         if !active[f.cell as usize] {
             continue;
         }
@@ -531,7 +639,31 @@ mod tests {
             },
         )
         .unwrap();
-        let net = ground.drainage(Arc::new(map)).unwrap();
+        let map = Arc::new(map);
+        let (net, plan) = ground.drainage_after(map.clone(), None).unwrap();
+        // Fill the rut while retaining every seam and outlet. A cached
+        // connection must not carry the previous basin or its capacity.
+        let flat = TerrainDetail::sample(
+            &base,
+            10000,
+            |_| DetailLevel::Eighth,
+            |_| GroundRelief {
+                elevation: 0.,
+                compaction: 0.,
+            },
+        )
+        .unwrap();
+        let (filled, next) = flat.drainage_after(map.clone(), Some(&plan)).unwrap();
+        assert!(Arc::ptr_eq(&plan.topology, &next.topology));
+        assert!(filled.pools().is_empty());
+        assert!(filled.encode() == flat.drainage(map).unwrap().encode());
+        let (_, restored) = ground
+            .drainage_after(
+                Arc::new(HydrologyMap::build(&base, 2).unwrap()),
+                Some(&next),
+            )
+            .unwrap();
+        assert!(!Arc::ptr_eq(&restored.topology, &next.topology));
         assert_eq!(net.pools.len(), 1);
         let basin = &net.pools[0];
         assert_eq!(basin.outlet, PoolOutlet::Edge);

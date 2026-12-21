@@ -301,7 +301,7 @@ impl D3D12Runtime {
             capacity,
             buffers,
             images,
-            &[],
+            &mut registry::Refit::default(),
             programs,
             compute_programs,
         )?;
@@ -383,13 +383,13 @@ impl D3D12Runtime {
                 ),
             ));
         }
-        let registered_images = registry.registered_images()?;
+        let mut refit = registry.refit()?;
         let mut pool = frame::FramePool::with_graph(
             Arc::clone(&self.device),
             capacity,
             buffers.unwrap_or_else(|| self.pool.buffer_classes()),
             images,
-            &registered_images,
+            &mut refit,
             programs,
             compute_programs,
         )?;
@@ -407,7 +407,8 @@ impl D3D12Runtime {
             .registry
             .get_mut()
             .unwrap_or_else(|e| e.into_inner());
-        registry.replace_prepared(replacement)?;
+        let claimed = refit.finish();
+        registry.replace_prepared(replacement, &claimed)?;
         // Preserve the canonical registry, including its owner, registered native
         // resources and prepared token anchors, only after all preparation succeeds.
         std::mem::swap(&mut *registry, replacement);

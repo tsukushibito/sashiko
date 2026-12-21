@@ -194,7 +194,7 @@ pub(super) struct ExecutionSlot {
 // allocator and resources are never reset/reused before actual GPU completion.
 unsafe impl Send for ExecutionSlot {}
 
-fn reserved<T>(capacity: usize) -> Result<Vec<T>, D3D12RuntimeError> {
+pub(super) fn reserved<T>(capacity: usize) -> Result<Vec<T>, D3D12RuntimeError> {
     let mut values = Vec::new();
     values.try_reserve_exact(capacity).map_err(|_| {
         D3D12RuntimeError::capacity_with(
@@ -447,12 +447,14 @@ impl FramePool {
                 size: capacity.buffer_bytes,
                 count,
             }],
+            &mut super::registry::Refit::default(),
         )
     }
     fn with_buffers(
         owner: Arc<DeviceOwner>,
         capacity: D3D12FrameCapacity,
         classes: &[D3D12BufferClass],
+        refit: &mut super::registry::Refit<'_>,
     ) -> Result<Arc<Self>, D3D12RuntimeError> {
         owner.ensure_active()?;
         if capacity.executions == 0
@@ -479,7 +481,7 @@ impl FramePool {
         }
         validate_buffer_classes(capacity, classes)?;
         let mut registry = super::registry::Registry::new(capacity)?;
-        registry.prepare_buffers(&owner, classes)?;
+        registry.prepare_buffers(&owner, classes, refit)?;
         let mut executions = reserved(capacity.executions)?;
         for _ in 0..capacity.executions {
             executions.push(ExecutionEntry::Available(Box::new(ExecutionSlot::new(
@@ -626,7 +628,7 @@ impl FramePool {
         capacity: D3D12FrameCapacity,
         buffers: &[D3D12BufferClass],
         classes: &[D3D12ImageClass],
-        registered_images: &[crate::graph::ImageDesc],
+        refit: &mut super::registry::Refit<'_>,
         programs: &[RasterPipelineRequest],
         compute_programs: &[crate::program::ManagedProgram],
     ) -> Result<Arc<Self>, D3D12RuntimeError> {
@@ -667,7 +669,8 @@ impl FramePool {
             unique_programs[program_count] = Some(program);
             program_count += 1;
         }
-        let mut pool = Self::with_buffers(owner, capacity, buffers)?;
+        let mut pool = Self::with_buffers(owner, capacity, buffers, refit)?;
+        let registered_images = std::mem::take(&mut refit.registered_images);
         let pool_mut = Arc::get_mut(&mut pool).expect("new unshared pool");
         let class_count = classes
             .len()
@@ -837,10 +840,11 @@ impl FramePool {
             slot.raster = Some(RasterStorage::new(
                 &pool_mut.owner,
                 classes,
-                registered_images,
+                &registered_images,
                 descriptors,
                 capacity.buffers,
                 slot_index == 0,
+                refit,
             )?);
             slot.common_barriers
                 .prepare_capacity(super::graph::common_capacity(

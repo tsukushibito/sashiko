@@ -9,7 +9,7 @@ use sashiko_renderer::{
     material::{MaterialHandle, MaterialTexture},
     pipeline::{AssetPreparation, EnvironmentMaps},
 };
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 pub const ROCK_SIZE: usize = 1024;
 pub(super) const COVER_RATE: usize = 4;
@@ -143,6 +143,11 @@ fn patches([cw, ch]: [usize; 2]) -> Vec<i8> {
         })
         .collect()
 }
+enum Update<'a> {
+    Tiles,
+    Cover,
+    Cells(&'a [bool]),
+}
 impl Baked {
     pub fn new(grid: crate::terrain::TerrainGrid) -> Result<Self> {
         let cells = grid.dimensions().map(|n| n - 1);
@@ -171,15 +176,91 @@ impl Baked {
         map: &Texture,
         changes: Option<&TerrainChangeSet>,
     ) -> Result<()> {
-        self.fill_cells(site, detail, map, changes, false, &detail.river())
+        self.fill_cells(site, detail, map, changes, Update::Tiles, &detail.river())
     }
+    /// Re-evaluate the exact chart inputs of an edit with the same atlas.
+    /// A moved channel influences neighbouring dry corners, and downhill
+    /// catchments can change habitat far beyond the brush.
+    pub fn update(
+        &mut self,
+        before: &TerrainDetail,
+        ground: &Ground,
+        map: &Texture,
+        delta: &TerrainChangeSet,
+    ) -> Result<()> {
+        let detail = &ground.detail;
+        let grid = detail.base().grid();
+        let [w, h] = self.cells;
+        if grid != before.base().grid()
+            || grid.dimensions() != [w + 1, h + 1]
+            || self.sites.is_empty()
+        {
+            return Err("incompatible terrain edit".into());
+        }
+        let mut dirty = vec![false; w * h];
+        for (k, site) in ground.habitat.sites.iter().enumerate() {
+            if *site != self.sites[k] || ground.habitat.bank[k] != self.bank[k] {
+                let (x, z) = (k % (w + 1), k / (w + 1));
+                for row in z.saturating_sub(1)..z.min(h - 1) + 1 {
+                    dirty[row * w + x.saturating_sub(1)..=row * w + x.min(w - 1)].fill(true);
+                }
+            }
+        }
+        for &id in &delta.samples {
+            let [ox, oz] = grid.tile_origin(id);
+            for z in oz..=oz + grid.cells() {
+                for x in ox..=ox + grid.cells() {
+                    if detail.base().vertex([x, z]) != before.base().vertex([x, z]) {
+                        // A cell uses four corners and the one-vertex halo for normal and river levels.
+                        for row in z.saturating_sub(2)..=(z + 1).min(h - 1) {
+                            dirty[row * w + x.saturating_sub(2)..=row * w + (x + 1).min(w - 1)]
+                                .fill(true);
+                        }
+                    }
+                }
+            }
+        }
+        // Compare the actual triangle data, not tile-local vertex indices:
+        // inserting a single refined cell can renumber an entire page.
+        for &id in &delta.shading {
+            let [ox, oz] = grid.tile_origin(id);
+            for z in oz..oz + grid.cells() {
+                for x in ox..ox + grid.cells() {
+                    if dirty[z * w + x] {
+                        continue;
+                    }
+                    let (a, af) = before.cell([x, z]).ok_or("missing prior cell")?;
+                    let (b, bf) = detail.cell([x, z]).ok_or("missing edited cell")?;
+                    dirty[z * w + x] = af.len() != bf.len()
+                        || af
+                            .iter()
+                            .flatten()
+                            .zip(bf.iter().flatten())
+                            .any(|(&i, &j)| {
+                                let (i, j) = (i as usize, j as usize);
+                                a.vertices()[i] != b.vertices()[j]
+                                    || a.compaction()[i] != b.compaction()[j]
+                            });
+                }
+            }
+        }
+        self.fill_cells(
+            &ground.habitat,
+            detail,
+            map,
+            None,
+            Update::Cells(&dirty),
+            ground.pools.river(),
+        )
+    }
+
     fn fill_cells(
         &mut self,
         site: &super::super::Habitat,
         detail: &TerrainDetail,
         map: &Texture,
         changes: Option<&TerrainChangeSet>,
-        cover_only: bool,
+        update: Update<'_>,
         river: &crate::terrain::WaterSheet,
     ) -> Result<()> {
         let [cw, ch] = self.cells.map(|n| n * COVER_RATE);
@@ -204,7 +285,12 @@ impl Baked {
             }
             for j in oz..oz + grid.cells() {
                 for i in ox..ox + grid.cells() {
-                    if cover_only {
+                    if let Update::Cells(cells) = update
+                        && !cells[j * self.cells[0] + i]
+                    {
+                        continue;
+                    }
+                    if matches!(update, Update::Cover) {
                         let k = j * w + i;
                         if [k, k + 1, k + w, k + w + 1]
                             .iter()
@@ -405,16 +491,88 @@ impl Baked {
         }
         upload(r, self.paired(), &pixels)
     }
+    fn replace(
+        self,
+        r: &mut WindowRenderer,
+        field: meadow::Field,
+        old: &SurfaceMaps,
+    ) -> Result<SurfaceMaps> {
+        let [w, h] = self.cells;
+        let cw = w * COVER_RATE;
+        let ch = h * COVER_RATE;
+        let b = &old.baked;
+        let extra = if old.field.far.len() != field.far.len() {
+            Arc::new(self.upload_extra(r, &field)?)
+        } else {
+            let offset = if ch <= 8192 {
+                [0, ch as u32]
+            } else {
+                [cw as u32, 0]
+            };
+            let mut patches = Vec::with_capacity(2);
+            if let Some(rows) = changed_rows(&b.extra, &self.extra, cw * 4) {
+                patches.push(strip(&self.extra, cw, 4, rows, [0; 2]));
+            }
+            if let Some(rows) = changed_rows(&old.field.far, &field.far, cw * 4) {
+                patches.push(strip(&field.far, cw, 4, rows, offset));
+            }
+            if patches.is_empty() {
+                old.images[3].clone()
+            } else {
+                Arc::new(transfer(r, |r| {
+                    r.patch_texture("terrain", &old.images[3], &patches)
+                })?)
+            }
+        };
+        let mut patch = |image: &Arc<ManagedImage>,
+                         before: &[u8],
+                         after: &[u8],
+                         width,
+                         size|
+         -> Result<Arc<ManagedImage>> {
+            let Some(rows) = changed_rows(before, after, width * size) else {
+                return Ok(image.clone());
+            };
+            let area = strip(after, width, size, rows, [0; 2]);
+            Ok(Arc::new(transfer(r, |r| {
+                r.patch_texture("terrain", image, &[area])
+            })?))
+        };
+        Ok(SurfaceMaps {
+            images: [
+                patch(&old.images[0], &b.color, &self.color, w * 2, 4)?,
+                patch(&old.images[1], &b.cover, &self.cover, cw, 4)?,
+                patch(&old.images[2], &b.habitat, &self.habitat, cw, 4)?,
+                extra,
+            ],
+            horizon: patch(
+                &old.horizon,
+                b.horizon.as_flattened(),
+                self.horizon.as_flattened(),
+                w * 2,
+                8,
+            )?,
+            chart: patch(
+                &old.chart,
+                b.chart.as_flattened(),
+                self.chart.as_flattened(),
+                w * 2,
+                8,
+            )?,
+            field,
+            baked: self,
+        })
+    }
     fn upload(self, renderer: &mut WindowRenderer, field: meadow::Field) -> Result<SurfaceMaps> {
         Ok(SurfaceMaps {
             images: [
-                upload(renderer, self.tint(), &self.color)?,
-                upload(renderer, self.mask(), &self.cover)?,
-                upload(renderer, self.mask(), &self.habitat)?,
-                self.upload_extra(renderer, &field)?,
+                upload(renderer, self.tint(), &self.color)?.into(),
+                upload(renderer, self.mask(), &self.cover)?.into(),
+                upload(renderer, self.mask(), &self.habitat)?.into(),
+                self.upload_extra(renderer, &field)?.into(),
             ],
-            horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?,
-            chart: upload(renderer, self.reflected(), self.chart.as_flattened())?,
+            horizon: upload(renderer, self.reflected(), self.horizon.as_flattened())?.into(),
+            chart: upload(renderer, self.reflected(), self.chart.as_flattened())?.into(),
             field,
             baked: self,
         })
@@ -436,9 +594,9 @@ pub struct Maps {
 pub struct SurfaceMaps {
     pub(super) field: meadow::Field,
     baked: Baked,
-    images: [ManagedImage; 4],
-    pub horizon: ManagedImage,
-    pub chart: ManagedImage,
+    images: [Arc<ManagedImage>; 4],
+    pub horizon: Arc<ManagedImage>,
+    pub chart: Arc<ManagedImage>,
 }
 impl SurfaceMaps {
     /// Expensive offline diagnostic. Compare incremental placement, including
@@ -752,7 +910,7 @@ impl Maps {
             &ground.detail,
             &stone,
             None,
-            false,
+            Update::Tiles,
             ground.pools.river(),
         )?;
         let names = [
@@ -948,7 +1106,7 @@ impl Maps {
                 &ground.detail,
                 &self.stone,
                 Some(delta),
-                true,
+                Update::Cover,
                 ground.pools.river(),
             )?;
             let mut field = self.surface.field.clone();
@@ -1002,11 +1160,11 @@ impl Maps {
             Ok((cover, extra, field)) => {
                 self.surface.field = field;
                 if let Some((mask, horizon)) = cover {
-                    self.surface.images[2] = mask;
-                    self.surface.horizon = horizon;
+                    self.surface.images[2] = Arc::new(mask);
+                    self.surface.horizon = Arc::new(horizon);
                 }
                 if let Some(extra) = extra {
-                    self.surface.images[3] = extra;
+                    self.surface.images[3] = Arc::new(extra);
                 }
                 Ok(())
             }
@@ -1052,24 +1210,29 @@ impl Maps {
     pub fn prepare(
         &self,
         renderer: &mut WindowRenderer,
-        surface: &Ground,
+        surfaces: (&Ground, &Ground),
         changes: &TerrainChangeSet,
         atlas: Option<&AtlasUpdate>,
         grass: &meadow::Grass,
         refresh: bool,
     ) -> Result<SurfaceMaps> {
+        let (before, surface) = surfaces;
         let mut baked = self.surface.baked.clone();
-        baked.fill_cells(
-            &surface.habitat,
-            &surface.detail,
-            atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
-            Some(changes),
-            false,
-            surface.pools.river(),
-        )?;
+        if atlas.is_none() {
+            baked.update(&before.detail, surface, &self.stone, changes)?;
+        } else {
+            baked.fill_cells(
+                &surface.habitat,
+                &surface.detail,
+                atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
+                Some(changes),
+                Update::Tiles,
+                surface.pools.river(),
+            )?;
+        }
         let mut field = self.surface.field.clone();
         field.update(surface, &baked, grass, (!refresh).then_some(changes), None)?;
         field.upload(renderer, surface, &self.reservations)?;
-        baked.upload(renderer, field)
+        baked.replace(renderer, field, &self.surface)
     }
 }

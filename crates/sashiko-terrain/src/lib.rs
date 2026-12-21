@@ -14,8 +14,8 @@ pub use meadow::{GrassOverride, GrassPaint, GrassStroke, Meadow};
 mod lod;
 mod snapshot;
 pub use detail::{
-    Depression, DetailHit, DetailLevel, DetailSite, DetailTile, GroundRelief, PoolFace,
-    PoolNetwork, PoolOutlet, PoolSample, PoolShare, TerrainDetail, WaterSheet,
+    Depression, DetailHit, DetailLevel, DetailSite, DetailTile, DrainagePlan, GroundRelief,
+    PoolFace, PoolNetwork, PoolOutlet, PoolSample, PoolShare, TerrainDetail, WaterSheet,
 };
 pub use elevation::TerrainEdits;
 pub use grid::{GridSpec, TerrainGrid, TileId};

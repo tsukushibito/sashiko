@@ -243,6 +243,12 @@ impl TerrainDocument {
                 compaction: state.compaction.clamp(0., 1.),
             }
         };
-        TerrainDetail::sample(src, triangle_limit, refine, sample).map_err(invalid)
+        if let Some((previous, dirty)) = &reuse {
+            previous
+                .resample(src, triangle_limit, dirty, refine, sample)
+                .map_err(invalid)
+        } else {
+            TerrainDetail::sample(src, triangle_limit, refine, sample).map_err(invalid)
+        }
     }
 }

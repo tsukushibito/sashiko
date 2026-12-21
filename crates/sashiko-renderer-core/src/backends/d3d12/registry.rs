@@ -45,7 +45,7 @@ enum Native {
     Image(DeviceImage),
     HostImage(ID3D12Resource),
 }
-struct Physical(Native);
+pub(super) struct Physical(Native);
 // SAFETY: Only DEFAULT resources enter this store, never mapped host buffers.
 // Native objects are free-threaded; queue access is serialized by queue_gate,
 // and each recorder's mutable descriptor/state storage is exclusively leased.
@@ -143,12 +143,81 @@ impl<P> Entry<P> {
     }
 }
 
+// At an idle refit the canonical registry is locked until commit. Lend
+// only unused DEFAULT allocations of exactly the requested physical class.
+// No logical contents, provenance, descriptors or generations are inherited.
+// A failed candidate drops its temporary references and leaves the old
+// registry intact. No recording or external owner can acquire a new lease.
+pub(super) struct Refit<'a, P = Physical> {
+    pub(super) registered_images: Vec<crate::graph::ImageDesc>,
+    spare: Vec<(ReuseClass, usize, Option<&'a Arc<P>>)>,
+    claimed: Vec<usize>,
+}
+impl<P> Default for Refit<'_, P> {
+    fn default() -> Self {
+        Self {
+            registered_images: Vec::new(),
+            spare: Vec::new(),
+            claimed: Vec::new(),
+        }
+    }
+}
+impl<'a, P> Refit<'a, P> {
+    fn new(
+        entries: &'a [Entry<P>],
+        registered_images: Vec<crate::graph::ImageDesc>,
+    ) -> Result<Self, Error> {
+        let mut spare = super::frame::reserved(entries.len())?;
+        for (i, e) in entries.iter().enumerate() {
+            if e.prepared
+                && e.replaceable()
+                && let Some(value) = &e.physical
+            {
+                spare.push((e.class, i, Some(value)));
+            }
+        }
+        spare.sort_unstable_by_key(|v| (v.0, v.1));
+        let claimed = super::frame::reserved(spare.len())?;
+        Ok(Self {
+            registered_images,
+            spare,
+            claimed,
+        })
+    }
+    fn take(&mut self, desc: ResourceDesc) -> Option<Arc<P>> {
+        let class = ReuseClass::from(desc);
+        let pos = self.spare.partition_point(|v| v.0 < class);
+        let (index, value) = self.spare[pos..]
+            .iter_mut()
+            .take_while(|v| v.0 == class)
+            .find_map(|(_, index, slot)| slot.take().map(|v| (*index, v)))?;
+        self.claimed.push(index);
+        Some(Arc::clone(value))
+    }
+    pub(super) fn finish(self) -> Vec<usize> {
+        self.claimed
+    }
+}
+impl Refit<'_> {
+    pub(super) fn image(
+        &mut self,
+        owner: &super::device::DeviceOwner,
+        desc: crate::graph::ImageDesc,
+    ) -> Result<PhysicalRef, Error> {
+        match self.take(ResourceDesc::Image(desc)) {
+            Some(value) => Ok(PhysicalRef(Some(value))),
+            None => Ok(PhysicalRef::image(DeviceImage::graph(owner, desc)?)),
+        }
+    }
+}
+
 fn replace_entries<P>(
     entries: &mut Vec<Entry<P>>,
     prepared: &mut Vec<Entry<P>>,
     capacity: usize,
+    claimed: &[usize],
 ) -> Result<(), Error> {
-    let replaceable = entries.iter().filter(|entry| entry.replaceable()).count();
+    let replaceable = entries.iter().filter(|entry| entry.replaceable()).count() + claimed.len();
     let additional = prepared.len().saturating_sub(replaceable);
     if entries
         .len()
@@ -167,6 +236,13 @@ fn replace_entries<P>(
     }
     // All allocation/native creation and the whole index-budget check precede
     // mutation. Registered indices are never shifted or replaced.
+    // Each loan has exactly two anchors up to this point. Detach the old
+    // one only after the last fallible check, even if its slot moves.
+    for &index in claimed {
+        let old = &mut entries[index];
+        debug_assert!(!old.registered && Arc::strong_count(old.physical()) == 2);
+        old.physical = None;
+    }
     let mut incoming = std::mem::take(prepared).into_iter();
     for entry in entries.iter_mut().filter(|entry| !entry.registered) {
         if entry.replaceable()
@@ -369,20 +445,26 @@ impl Registry {
             capacity,
         })
     }
+    pub(super) fn refit(&self) -> Result<Refit<'_>, Error> {
+        Refit::new(&self.entries, self.registered_images()?)
+    }
     pub(super) fn prepare_buffers(
         &mut self,
         owner: &super::device::DeviceOwner,
         classes: &[D3D12BufferClass],
+        refit: &mut Refit<'_>,
     ) -> Result<(), Error> {
         // The complete class/count budget was checked before any native work.
         for class in classes {
             for _ in 0..class.count {
-                let buffer = DeviceBuffer::storage(owner, class.size)?;
-                self.entries.push(Entry::new(
-                    Arc::new(Physical(Native::Buffer(buffer))),
-                    ResourceDesc::Buffer(BufferDesc { size: class.size }),
-                    self.capacity,
-                ));
+                let desc = ResourceDesc::Buffer(BufferDesc { size: class.size });
+                let native = match refit.take(desc) {
+                    Some(value) => value,
+                    None => Arc::new(Physical(Native::Buffer(DeviceBuffer::storage(
+                        owner, class.size,
+                    )?))),
+                };
+                self.entries.push(Entry::new(native, desc, self.capacity));
             }
         }
         self.rebuild_reuse_index();
@@ -483,7 +565,11 @@ impl Registry {
     }
     /// All allocation/native creation has completed in `prepared`. Check the
     /// index budget before moving anything; the commit below cannot fail.
-    pub(super) fn replace_prepared(&mut self, prepared: &mut Self) -> Result<(), Error> {
+    pub(super) fn replace_prepared(
+        &mut self,
+        prepared: &mut Self,
+        claimed: &[usize],
+    ) -> Result<(), Error> {
         let capacity = prepared.capacity;
         self.entries
             .try_reserve_exact(
@@ -500,6 +586,7 @@ impl Registry {
             &mut self.entries,
             &mut prepared.entries,
             capacity.resource_capacity,
+            claimed,
         )?;
         self.capacity = capacity;
         if let Some(ranges) = ranges {
@@ -999,6 +1086,46 @@ mod tests {
     }
 
     #[test]
+    fn idle_refit_lends_exact_storage_once_and_preserves_keys_on_failure() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let mut entries: Vec<_> = [64, 64, 64, 128].map(|n| entry(buffer(n), &drops)).into();
+        entries[0].registered = true;
+        let lease = Arc::clone(entries[1].physical());
+        entries[2].generation = 41;
+        entries[2].initialized.push(0..64);
+        entries[3].generation = u32::MAX;
+        let address = Arc::as_ptr(entries[2].physical());
+        let mut refit = Refit::new(&entries, Vec::new()).unwrap();
+        assert!(refit.take(buffer(32)).is_none());
+        assert!(refit.take(buffer(128)).is_none());
+        let loan = refit.take(buffer(64)).unwrap();
+        assert_eq!(Arc::as_ptr(&loan), address);
+        assert!(refit.take(buffer(64)).is_none());
+        let claimed = refit.finish();
+        let mut prepared = vec![
+            Entry::new(loan, buffer(64), D3D12FrameCapacity::default()),
+            entry(buffer(256), &drops),
+        ];
+        assert!(replace_entries(&mut entries, &mut prepared, 4, &claimed).is_err());
+        assert_eq!(Arc::as_ptr(entries[2].physical()), address);
+        assert_eq!(entries[2].initialized, std::slice::from_ref(&(0..64)));
+        drop(prepared);
+        assert!(entries[2].replaceable());
+        let mut refit = Refit::new(&entries, Vec::new()).unwrap();
+        let mut prepared = vec![Entry::new(
+            refit.take(buffer(64)).unwrap(),
+            buffer(64),
+            D3D12FrameCapacity::default(),
+        )];
+        let claimed = refit.finish();
+        replace_entries(&mut entries, &mut prepared, 4, &claimed).unwrap();
+        assert!(entries[0].registered && Arc::ptr_eq(entries[1].physical(), &lease));
+        assert_eq!(Arc::as_ptr(entries[2].physical()), address);
+        assert_eq!(entries[2].generation, 41);
+        assert!(entries[2].initialized.is_empty());
+        assert_eq!(Arc::strong_count(entries[2].physical()), 1);
+    }
+    #[test]
     fn preparation_shrink_retires_surplus_native_storage_and_preserves_registered_identity() {
         let drops = Arc::new(AtomicUsize::new(0));
         let mut entries = vec![
@@ -1014,7 +1141,7 @@ mod tests {
         entries[2].initialized.push(0..128);
         let registered = Arc::as_ptr(entries[2].physical());
         let mut prepared = vec![entry(buffer(8), &drops)];
-        replace_entries(&mut entries, &mut prepared, 3).unwrap();
+        replace_entries(&mut entries, &mut prepared, 3, &[]).unwrap();
         assert!(prepared.is_empty());
         assert!(entries[0].fits(buffer(8)));
         assert!(!entries[0].fits(buffer(64)));
@@ -1030,7 +1157,7 @@ mod tests {
         );
         assert_eq!(drops.load(Ordering::Relaxed), 2);
 
-        replace_entries(&mut entries, &mut vec![], 3).unwrap();
+        replace_entries(&mut entries, &mut vec![], 3, &[]).unwrap();
         assert!(!entries[0].fits(buffer(1)));
         assert!(entries[0].physical.is_none());
         assert_eq!(drops.load(Ordering::Relaxed), 3);
@@ -1042,7 +1169,7 @@ mod tests {
                 &drops,
             ),
         ];
-        replace_entries(&mut entries, &mut prepared, 3).unwrap();
+        replace_entries(&mut entries, &mut prepared, 3, &[]).unwrap();
         assert_eq!((entries[0].generation, entries[1].generation), (7, 9));
         assert!(entries[0].fits(buffer(16)));
         assert!(entries[1].fits(ResourceDesc::Image(crate::graph::ImageDesc::rgba8(2, 2))));
@@ -1055,20 +1182,20 @@ mod tests {
         let mut entries = vec![entry(buffer(512), &drops)];
         let escaped = Arc::clone(entries[0].physical());
         let mut prepared = vec![entry(buffer(8), &drops)];
-        assert!(replace_entries(&mut entries, &mut prepared, 1).is_err());
+        assert!(replace_entries(&mut entries, &mut prepared, 1, &[]).is_err());
         assert!(entries[0].prepared);
         assert_eq!(prepared.len(), 1);
         assert_eq!(drops.load(Ordering::Relaxed), 0);
 
-        replace_entries(&mut entries, &mut vec![], 1).unwrap();
+        replace_entries(&mut entries, &mut vec![], 1, &[]).unwrap();
         assert!(!entries[0].fits(buffer(1)));
         assert!(entries[0].physical.is_some());
         drop(escaped);
         assert_eq!(drops.load(Ordering::Relaxed), 0);
-        replace_entries(&mut entries, &mut vec![], 1).unwrap();
+        replace_entries(&mut entries, &mut vec![], 1, &[]).unwrap();
         assert!(entries[0].physical.is_none());
         assert_eq!(drops.load(Ordering::Relaxed), 1);
-        replace_entries(&mut entries, &mut prepared, 1).unwrap();
+        replace_entries(&mut entries, &mut prepared, 1, &[]).unwrap();
         assert!(entries[0].fits(buffer(8)));
     }
 
@@ -1077,11 +1204,11 @@ mod tests {
         let drops = Arc::new(AtomicUsize::new(0));
         let mut entries = vec![entry(buffer(8), &drops)];
         entries[0].generation = u32::MAX;
-        replace_entries(&mut entries, &mut vec![], 1).unwrap();
+        replace_entries(&mut entries, &mut vec![], 1, &[]).unwrap();
         assert!(entries[0].physical.is_none());
         assert_eq!(drops.load(Ordering::Relaxed), 1);
         let mut prepared = vec![entry(buffer(8), &drops)];
-        assert!(replace_entries(&mut entries, &mut prepared, 1).is_err());
+        assert!(replace_entries(&mut entries, &mut prepared, 1, &[]).is_err());
         assert_eq!(entries[0].generation, u32::MAX);
         assert_eq!(prepared.len(), 1);
     }
@@ -1141,6 +1268,30 @@ mod tests {
             );
             key
         };
+        // A fit with the same class transfers only the two idle allocations.
+        // Compare addresses without retaining a lease across preparation.
+        let idle = |runtime: &D3D12Runtime| {
+            let registry = runtime.pool.registry.lock().unwrap();
+            let mut values = registry
+                .entries
+                .iter()
+                .filter(|entry| !entry.registered && entry.fits(buffer(64)))
+                .map(|entry| Arc::as_ptr(entry.physical()))
+                .collect::<Vec<_>>();
+            values.sort_unstable();
+            values
+        };
+        let before = idle(&runtime);
+        assert_eq!(before.len(), 2);
+        runtime
+            .prepare_graph_working_set(
+                Some(&[D3D12BufferClass { size: 64, count: 2 }]),
+                &[],
+                &[],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(idle(&runtime), before);
         runtime
             .prepare_graph_working_set(
                 Some(&[D3D12BufferClass { size: 8, count: 1 }]),

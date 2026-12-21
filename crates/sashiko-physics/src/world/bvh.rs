@@ -145,6 +145,14 @@ pub(super) struct Mesh {
 
 impl Mesh {
     pub fn prepare(vertices: &[Vec3], faces: &[[u32; 3]]) -> Result<Self, PhysicsError> {
+        Self::prepare_after(vertices, faces, None)
+    }
+
+    pub(super) fn prepare_after(
+        vertices: &[Vec3],
+        faces: &[[u32; 3]],
+        old: Option<&Self>,
+    ) -> Result<Self, PhysicsError> {
         if faces.is_empty() || !vertices.iter().all(|&p| finite(p)) {
             return Err(PhysicsError::InvalidGeometry);
         }
@@ -162,10 +170,29 @@ impl Mesh {
             }
             triangles.push(tri);
         }
-        let mut tree = Tree::prepare(faces.len())?;
-        tree.rebuild(triangles.iter().enumerate().map(|(i, t)| (i, t.bounds())));
-        // Static meshes never refit or rebuild.
-        tree.leaves = Vec::new();
+        // Only an unchanged XZ footprint in exactly the same face order
+        // can use the previous partition. Never mutate the live query tree.
+        let tree = if let Some(prior) = old.filter(|m| {
+            m.triangles.len() == triangles.len()
+                && m.triangles.iter().zip(&triangles).all(|(a, b)| {
+                    a.0.iter()
+                        .zip(&b.0)
+                        .all(|(p, q)| p.x() == q.x() && p.z() == q.z())
+                })
+        }) {
+            let mut tree = Tree {
+                nodes: reserved(prior.tree.nodes.len())?,
+                leaves: Vec::new(),
+            };
+            tree.copy_topology(&prior.tree);
+            tree.refit(|i| (prior.triangles[i].0 != triangles[i].0).then(|| triangles[i].bounds()));
+            tree
+        } else {
+            let mut tree = Tree::prepare(faces.len())?;
+            tree.rebuild(triangles.iter().enumerate().map(|(i, t)| (i, t.bounds())));
+            tree.leaves = Vec::new();
+            tree
+        };
         Ok(Self {
             digest: digest::mesh(&triangles),
             triangles,
