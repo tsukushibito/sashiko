@@ -117,7 +117,7 @@
     "visibility/classify.comp.hlsl": "03e679ca29acccff59008267a3de43243be3ac994852a46a320f5435ed2f1c1e",
     "visibility/dispatch_sizes.hlsli": "db3147b94310f42e47f1d7f3274da639114dce7e1b39fd94ab578363e9b546d2",
     "visibility/frustum_visibility.comp.hlsl": "643714e08683efcfd72a7b86ae3db3149165d00235689c83e2718a3c6ea1623f",
-    "visibility/meadow.comp.hlsl": "54ee3cbbb1d880e27763197178412be522d5aaea978f07a92e903e9033c9a66d",
+    "visibility/meadow.comp.hlsl": "6c6fad9ed9ae99c111d79fc507d0c561d435a8143b1f3d4ef5eea7adcba58c79",
     "visibility/occlusion.comp.hlsl": "75580adbd82b2fac0e1d76658c41ec4353c6fb2717c64ef908b4e4ea24868c3c",
     "visibility/occlusion_pack.comp.hlsl": "8c3fce5551d7f70337c21e0121a5fa5053c7aee2ecaafe8ba51db20c2b2f084b",
     "visibility/pixel_list.hlsli": "a0d03fd9c1b9d229731f2f8e8f091173460fd0e02cd3f97726b9800bcacb2cdb",
@@ -1720,9 +1720,9 @@
       "spirv-reflection.json": "a87e10e70f695516869442eecb147d6fca7d8d1a44b742082769119777d8fdac"
     },
     "meadow_cull.comp": {
-      "spv": "82af6e4788913ce13ce94afdc825b4ec02be5c4bd5cb2df55e4d692a1301b885",
-      "dxil": "03f8b9585306237893e082900ade1d320dc3c6af63562bb0b644afe9fce0ea8c",
-      "reflection.txt": "6d95bc00eba72e9d6d141b1a2ed34c728eaad433b9e58ac78b3aa452a393d081",
+      "spv": "1304a40f61e476e3649b53deffbca2f7cd93af30e8cbed9ec8d6bf1401fa9a38",
+      "dxil": "12fcae4face72182c035892fd63344492d4305fd907edb28069a5d57a761fa11",
+      "reflection.txt": "751e5b2b813063a7c2d3716debb3f7cb3432036f43b07606293faa8502c89127",
       "spirv-reflection.json": "04c7f29878312af3abf1cb55e3217adc7a5142d4ab48edb8632a0cf780bbf2c1"
     },
     "world_init.comp": {
