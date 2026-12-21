@@ -10,6 +10,7 @@ fn sample() -> View {
         pitch: -0.32,
         extent: [1920, 1080],
         hybrid: false,
+        travel: 0.,
     }
 }
 
@@ -122,6 +123,40 @@ fn hybrid_skips_only_near_leaves_and_preserves_transition_and_parents() -> io::R
     let near = PageKey::leaf([512, 513]);
     assert!(full.contains(&near) && !hybrid.contains(&near));
     assert!(hybrid.contains(&PageKey::leaf([512, 516])));
+    Ok(())
+}
+
+#[test]
+fn fast_motion_defers_leaves_but_stopping_and_cuts_restore_full_demand() -> io::Result<()> {
+    let now = sample();
+    let previous = |distance: f32| View {
+        uv: [now.uv[0] - distance / now.size[0], now.uv[1]],
+        ..now
+    };
+    let shape = [2048; 2];
+    let stationary = |view: View| requests(View { travel: 0., ..view }, shape);
+    let fast = now.ahead(Some(previous(0.05)));
+    let reduced = requests(fast, shape)?;
+    assert!(reduced.is_subset(&stationary(fast)?));
+    assert!(reduced.iter().all(|key| key.mip > 0));
+    assert!(reduced.iter().any(|key| key.mip == 1));
+
+    // A slower translation drops only the fringe. The same fast translation
+    // across larger pages also keeps the finest level.
+    let slow = now.ahead(Some(previous(0.01)));
+    let inner = requests(slow, shape)?;
+    assert!(inner.len() < stationary(slow)?.len());
+    assert!(inner.iter().any(|key| key.mip == 0));
+    assert!(requests(fast, [1024; 2])?.iter().any(|key| key.mip == 0));
+
+    let hybrid = View {
+        hybrid: true,
+        ..fast
+    };
+    assert_eq!(requests(hybrid, shape)?, stationary(hybrid)?);
+    let full = requests(now, shape)?;
+    assert_eq!(requests(now.ahead(Some(now)), shape)?, full);
+    assert_eq!(requests(now.ahead(Some(previous(1.))), shape)?, full);
     Ok(())
 }
 

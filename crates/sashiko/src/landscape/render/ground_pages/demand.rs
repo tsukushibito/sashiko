@@ -13,6 +13,8 @@ pub(super) struct View {
     pitch: f32,
     extent: [u32; 2],
     hybrid: bool,
+    // Horizontal displacement through the publication horizon, in metres.
+    travel: f32,
 }
 
 impl View {
@@ -29,6 +31,7 @@ impl View {
             pitch: lens.pitch,
             extent,
             hybrid,
+            travel: 0.,
         }
     }
 
@@ -46,9 +49,11 @@ impl View {
         }
         // Allow for copy and publication on separate updates, each
         // two draws apart, and the second draw that shares a batch.
-        let predicted = |a: f32, b: f32| a + 5. * (a - b);
+        const HORIZON: f32 = 5.;
+        let predicted = |a: f32, b: f32| a + HORIZON * (a - b);
         Self {
             uv: std::array::from_fn(|k| predicted(self.uv[k], old.uv[k])),
+            travel: HORIZON * (delta(0) * self.size[0]).hypot(delta(1) * self.size[1]),
             height: predicted(self.height, old.height).max(0.1),
             yaw: predicted(self.yaw, old.yaw),
             pitch: predicted(self.pitch, old.pitch),
@@ -77,12 +82,20 @@ impl View {
         let mut sx = self.size[0] / nx;
         let mut sy = self.size[1] / ny;
         let [mut px, mut py] = [self.uv[0] * nx, self.uv[1] * ny];
+        // When tracking a moving view, keep the high-priority footprint
+        // and its parents. At rest, include the lower-priority halo too.
+        const PRIORITY_RHO: f32 = 2.2;
+        let moving = !self.hybrid && self.travel > 0.;
+        let max_rho = if moving { PRIORITY_RHO } else { 2.65 };
         // The root is already pinned. Inspect at most a 31x31 window per
         // level, regardless of virtual dimensions or camera altitude.
         for mip in 0..layout.root().mip {
             let side = sx.max(sy);
             let altitude = self.height / side;
-            if altitude < 4. * focal_pixels / texels {
+            // Defer new leaves beyond 1.5 pages of predicted travel.
+            // Resident leaves remain readable. Never skip a parent level.
+            let defer = moving && mip == 0 && self.travel > 1.5 * side;
+            if !defer && altitude < 4. * focal_pixels / texels {
                 let [cx, cy] = focus.map(|i| (i >> mip) as i32);
                 let [mx, my] = layout.page_dimensions(mip).unwrap().map(|n| n as i32 - 1);
                 for y in (cy - 15).max(0)..=(cy + 15).min(my) {
@@ -111,7 +124,7 @@ impl View {
                         // depth and the reciprocal cosine to the ground.
                         let length = (dx * dx + z * z + altitude * altitude).sqrt();
                         let rho = depth.max(0.) * texels * length / (focal_pixels * altitude);
-                        if rho > 2.65 && length > 1.5 {
+                        if rho > max_rho && length > 1.5 {
                             continue;
                         }
                         // Protect the intermediate mips before asking for
@@ -131,7 +144,7 @@ impl View {
                             + u32::from(mip)
                             + footprint
                             + 64 * u32::from(visible)
-                            + 32 * u32::from(rho < 2.2)
+                            + 32 * u32::from(rho < PRIORITY_RHO)
                             + 128 * u32::from(interior)
                             + 128 * u32::from(fallback)
                             + 256 * u32::from(support);

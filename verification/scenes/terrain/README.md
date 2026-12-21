@@ -351,6 +351,16 @@ foreach ($mode in 'direct','vt','off') {
 python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct" "$taskRun/$api-vt"
 ```
 
+#### 全域 VT 960 の変更前後を比較する
+
+[全域 VT の計測結果](../../../docs/verification/world.md#ground-vt-960)の再現では、変更前の
+`e2a7e241` と比較対象の両方で同じ地形から実行ファイルと承認済みのシェーダーを用意する。
+各版の実行ファイルと `--assets` を組にして、上の `@common @profile --ground-vt 960` で
+変更前、変更後、変更後、変更前の順に走らせる。`ground_pages.py` には同じ版・同じ API の 2 回分を渡す。
+撮影は両版で `@common --ground-vt 960 --shots <出力先>` とし、全 241 枚は `--all-frames`、
+停止試験は別の出力先に `--settle-at 210` を加える。`check_ground_pages.py` の 2 引数に変更前後の
+出力先を順に渡す。停止試験は比較時にも `--settle-at 210` を指定する。細部の比率の分母は変更前の全域 VT になる。
+
 #### 最近景の画質と負荷を比較する
 
 上記の `$api`、`$lab`、`$common`、`$profile` を使う。通常版だけで比較できる。
