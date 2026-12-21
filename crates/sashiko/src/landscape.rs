@@ -97,6 +97,29 @@ impl TerrainPhysics {
         })
     }
 }
+/// Inputs shared by placement, rendering and ground queries. The authored
+/// channel is available before the standing water has finished routing.
+#[derive(Clone, Copy)]
+pub struct TerrainSurface<'a> {
+    pub scene: &'a crate::terrain::TerrainLayout,
+    pub detail: &'a TerrainDetail,
+    pub habitat: &'a Habitat,
+    pub river: &'a crate::terrain::WaterSheet,
+    pub drainage: &'a crate::terrain::HydrologyMap,
+}
+impl TerrainSurface<'_> {
+    pub fn query(&self, p: [f32; 2]) -> Option<TerrainQuery> {
+        let mut q = self.detail.base().query(p)?;
+        let hit = self.detail.hit(p)?;
+        q.elevation = hit.ground.elevation;
+        q.river_depth = self
+            .river
+            .visible_height(hit, 0.)
+            .map_or(0., |y| y - q.elevation);
+        Some(q)
+    }
+}
+
 pub struct TerrainRuntime {
     pub scene: crate::terrain::TerrainLayout,
     pub detail: TerrainDetail,
@@ -117,6 +140,41 @@ impl TerrainRuntime {
     }
     pub fn water(&self, key: [u8; 32], seconds: u16) -> Result<TerrainWater> {
         Ok(TerrainWater::detailed(self.pools.clone(), key, 0, seconds)?)
+    }
+    /// Stage collision on an edited surface before pooling completes.
+    /// The scene is unchanged and the delta is relative to this runtime.
+    #[cfg(feature = "physics")]
+    pub fn edited_physics(
+        &self,
+        detail: &TerrainDetail,
+        delta: &TerrainChangeSet,
+    ) -> Result<Arc<TerrainPhysics>> {
+        if detail.base().grid() != self.detail.base().grid() {
+            return Err("terrain edit changed collision grid".into());
+        }
+        if delta.collision.is_empty() {
+            return Ok(self.physics.clone());
+        }
+        Ok(Arc::new(TerrainPhysics::build(
+            detail,
+            &self.scene,
+            Some((&self.physics, delta)),
+        )?))
+    }
+    /// Recompute changed sites using the existing palette and the new runoff.
+    pub fn edited_habitat(
+        &self,
+        detail: &TerrainDetail,
+        map: &crate::terrain::HydrologyMap,
+        delta: &TerrainChangeSet,
+    ) -> Result<Arc<Habitat>> {
+        if detail.base().grid() != self.detail.base().grid()
+            || map.grid() != detail.base().grid()
+            || map.stride() != self.pools.map().stride()
+        {
+            return Err("terrain edit changed habitat grid".into());
+        }
+        Ok(Arc::new(Habitat::rebuild(self, detail, map, delta)))
     }
     pub fn build(
         detail: TerrainDetail,
@@ -183,7 +241,7 @@ impl TerrainRuntime {
                 if old.habitat.palette == *palette
                     && old.pools.map().stride() == pools.map().stride() =>
             {
-                Arc::new(Habitat::rebuild(old, &detail, pools.map(), delta))
+                old.edited_habitat(&detail, pools.map(), delta)?
             }
             _ => Arc::new(Habitat::new(&detail, pools.map(), palette)),
         };
@@ -206,15 +264,16 @@ impl TerrainRuntime {
     /// Preserve the authored biome distribution. Place props and test river
     /// depth on the same detailed faces seen by the capsule.
     pub fn query(&self, p: [f32; 2]) -> Option<TerrainQuery> {
-        let mut q = self.detail.base().query(p)?;
-        let hit = self.detail.hit(p)?;
-        q.elevation = hit.ground.elevation;
-        q.river_depth = self
-            .pools
-            .river()
-            .visible_height(hit, 0.)
-            .map_or(0., |y| y - q.elevation);
-        Some(q)
+        self.surface().query(p)
+    }
+    pub fn surface(&self) -> TerrainSurface<'_> {
+        TerrainSurface {
+            detail: &self.detail,
+            scene: &self.scene,
+            habitat: &self.habitat,
+            river: self.pools.river(),
+            drainage: self.pools.map(),
+        }
     }
     #[cfg(feature = "physics")]
     pub fn feet(&self, [x, z]: [f32; 2]) -> Result<Vec3> {

@@ -808,7 +808,7 @@ impl VulkanRuntime {
             max_operands,
             false,
         )?;
-        replacement.prepare_rasters(programs, depth_samples)?;
+        replacement.prepare_rasters(programs, depth_samples, self.programs.as_deref())?;
         Ok(replacement)
     }
 
@@ -937,6 +937,7 @@ impl VulkanRuntime {
             direct
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(u32::MAX),
+            self.compute_programs.as_deref(),
         )
     }
 

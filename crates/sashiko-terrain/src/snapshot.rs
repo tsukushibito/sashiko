@@ -260,6 +260,20 @@ impl TerrainSnapshot {
         let [dx, dz, _] = self.gradient(at);
         Vec3::new(-dx, 1., -dz).normalize_or_zero()
     }
+    /// Per-vertex mesh preparation doesn't need curvature or central
+    /// derivatives. Keep the same diagonal and blend order as a full query.
+    pub fn rock_weight(&self, p: [f32; 2]) -> Option<f32> {
+        let (at, w) = self.triangle(p)?;
+        let [a, b, c] = at.map(|v| self.vertex(v).material[0] as f32);
+        Some((a * w[0] + b * w[1] + c * w[2]) / 255.)
+    }
+    pub fn flow_at(&self, p: [f32; 2]) -> Option<[f32; 2]> {
+        let (at, w) = self.triangle(p)?;
+        let [a, b, c] = at.map(|v| self.vertex(v).flow);
+        Some(std::array::from_fn(|i| {
+            a[i] * w[0] + b[i] * w[1] + c[i] * w[2]
+        }))
+    }
     /// Piecewise triangular elevations and interpolated central derivatives.
     /// Use vertex normals for shading and the mesh faces for rigid contacts.
     pub fn query(&self, p: [f32; 2]) -> Option<TerrainQuery> {

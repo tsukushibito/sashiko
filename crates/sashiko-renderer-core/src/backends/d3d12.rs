@@ -302,8 +302,8 @@ impl D3D12Runtime {
             buffers,
             images,
             &mut registry::Refit::default(),
-            programs,
-            compute_programs,
+            (programs, compute_programs),
+            None,
         )?;
         Self::from_pool(device, pool)
     }
@@ -371,6 +371,12 @@ impl D3D12Runtime {
                 ),
             ));
         }
+        let mut retained =
+            if self.pool.capacity() == capacity && Arc::get_mut(&mut self.pool).is_some() {
+                Some(frame::reserved(capacity.executions)?)
+            } else {
+                None
+            };
         let mut registry = self.pool.registry.lock().unwrap_or_else(|e| e.into_inner());
         if !registry.metadata_is_idle() {
             return Err(D3D12RuntimeError::capacity_with(
@@ -390,17 +396,19 @@ impl D3D12Runtime {
             buffers.unwrap_or_else(|| self.pool.buffer_classes()),
             images,
             &mut refit,
-            programs,
-            compute_programs,
+            (programs, compute_programs),
+            retained.as_mut(),
         )?;
-        if let Some((_, batches)) = &self.recording_jobs {
-            pool.prepare_bundles(batches.get())?;
-        }
-        if let Some(c) = self.pool.pass_profiler() {
-            pool.prepare_timestamps(Some(c))?;
-        }
-        if self.pool.profiling_enabled() {
-            pool.set_profiling(true)?;
+        if retained.is_none() {
+            if let Some((_, batches)) = &self.recording_jobs {
+                pool.prepare_bundles(batches.get())?;
+            }
+            if let Some(c) = self.pool.pass_profiler() {
+                pool.prepare_timestamps(Some(c))?;
+            }
+            if self.pool.profiling_enabled() {
+                pool.set_profiling(true)?;
+            }
         }
         let replacement = Arc::get_mut(&mut pool)
             .expect("new unshared pool")
@@ -413,6 +421,12 @@ impl D3D12Runtime {
         // resources and prepared token anchors, only after all preparation succeeds.
         std::mem::swap(&mut *registry, replacement);
         drop(registry);
+        if let Some(slots) = retained {
+            Arc::get_mut(&mut pool).expect("new pool").transfer_slots(
+                Arc::get_mut(&mut self.pool).expect("exclusive idle pool"),
+                slots,
+            );
+        }
         self.pool = pool;
         Ok(())
     }

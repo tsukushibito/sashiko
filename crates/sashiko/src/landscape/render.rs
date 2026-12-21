@@ -1,5 +1,5 @@
 //! Prepared rendering, virtual shadows, water and wet ray-query lighting.
-use super::TerrainRuntime as Ground;
+use super::{TerrainRuntime as Ground, TerrainSurface};
 use crate::environment::water::TerrainWater;
 use sashiko_renderer::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};

@@ -70,18 +70,34 @@ fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32) -> (usize, u8, f32) {
     };
     (kind, (density.sqrt() * 255.).round() as u8, height)
 }
+pub(in crate::landscape::render) enum PlacementUpdate<'a> {
+    Full,
+    Cover(&'a Ground),
+    Cells(&'a [bool]),
+}
 impl Field {
+    pub(in crate::landscape::render) fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
     pub(in crate::landscape::render) fn upload(
         &mut self,
         r: &mut WindowRenderer,
-        ground: &Ground,
+        ground: TerrainSurface<'_>,
         other: &[ImageDesc],
     ) -> Result<()> {
         if self.cells.is_empty() {
             self.gpu = None;
             return Ok(());
         }
-        let mut table = Self::bed_table(ground)?;
+        self.upload_table(r, Self::bed_table(ground)?, other)
+    }
+
+    pub(in crate::landscape::render) fn upload_table(
+        &mut self,
+        r: &mut WindowRenderer,
+        mut table: Table,
+        other: &[ImageDesc],
+    ) -> Result<()> {
         self.placement_start = table.begin_field();
         for c in &self.cells {
             table.placement(
@@ -153,9 +169,9 @@ impl Field {
                 return Ok(());
             }
         }
-        self.upload(r, ground, other)
+        self.upload(r, ground.surface(), other)
     }
-    fn bed_table(ground: &Ground) -> Result<Table> {
+    pub(in crate::landscape::render) fn bed_table(ground: TerrainSurface<'_>) -> Result<Table> {
         let grid = ground.detail.base().grid();
         let [w, h] = grid.dimensions().map(|n| n - 1);
         let mut table = Table::ground(grid.bounds()[0], grid.spacing(), [w, h]);
@@ -191,11 +207,10 @@ impl Field {
     }
     pub(in crate::landscape::render) fn update(
         &mut self,
-        ground: &Ground,
+        ground: TerrainSurface<'_>,
         baked: &textures::Baked,
         grass: &Grass,
-        changes: Option<&TerrainChangeSet>,
-        prior_cover: Option<&Ground>,
+        update: PlacementUpdate<'_>,
     ) -> Result<()> {
         let Some(spec) = ground
             .scene
@@ -212,7 +227,7 @@ impl Field {
         if dim[0].saturating_mul(dim[1]) > 1_048_576 {
             return Err("meadow exceeds resident area".into());
         }
-        let full = changes.is_none()
+        let full = matches!(update, PlacementUpdate::Full)
             || self.origin != min
             || self.dim != dim
             || self
@@ -242,7 +257,7 @@ impl Field {
             for s in old[same..].iter().chain(&spec.strokes[same..]) {
                 mark(s.bounds());
             }
-            if let Some(prior) = prior_cover {
+            if let PlacementUpdate::Cover(prior) = update {
                 // A cover-only change affects the four cells sharing a
                 // lattice point. Include the bilinear footprint before
                 // snapping to meadow metres (the two grids need not align).
@@ -262,16 +277,13 @@ impl Field {
                         ]);
                     }
                 }
-            } else if let Some(c) = changes {
-                for &id in c
-                    .samples
-                    .iter()
-                    .chain(&c.shading)
-                    .chain(&c.drainage)
-                    .chain(&c.collision)
-                {
-                    let a = grid.tile_origin(id);
-                    mark([grid.world(a), grid.world(a.map(|x| x + grid.cells()))]);
+            } else if let PlacementUpdate::Cells(cells) = update {
+                // Reuse the chart's exact dependency mask (including changed
+                // banks and distant runoff), expanded to whole meadow cells.
+                let width = grid.dimensions()[0] - 1;
+                for (k, _) in cells.iter().enumerate().filter(|(_, v)| **v) {
+                    let a = [k % width, k / width];
+                    mark([grid.world(a), grid.world(a.map(|x| x + 1))]);
                 }
             }
         }
@@ -317,8 +329,7 @@ impl Field {
                         return Site::default();
                     };
                     if ground
-                        .pools
-                        .river()
+                        .river
                         .visible_height(hit, 0.)
                         .is_some_and(|y| y > hit.ground.elevation)
                     {

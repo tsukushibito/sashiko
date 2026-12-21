@@ -61,7 +61,54 @@ impl TerrainCook {
     pub fn prepared_after(&self, previous: &Self) -> io::Result<&PreparedTerrain> {
         self.prepare_detail(Some(previous))
     }
+    /// Adopt a validated bed for the exact same authored document and
+    /// samples. Rebind the snapshot to the new generation (including undo).
+    pub fn reuse_bed(&self, saved: &Self) -> bool {
+        let Some(prev) = saved.prepared.get() else {
+            return false;
+        };
+        if self.prepared.get().is_some()
+            || self.document != saved.document
+            || self.surface.tiles() != saved.surface.tiles()
+        {
+            return false;
+        }
+        let Ok(detail) = prev.data.detail.with_materials(&self.surface) else {
+            return false;
+        };
+        self.prepared
+            .set(Preparation {
+                data: PreparedTerrain {
+                    detail,
+                    pools: prev.data.pools.clone(),
+                },
+                plan: prev.plan.clone(),
+            })
+            .is_ok()
+    }
+    /// Run independent preparation once, only when this edit needs a new
+    /// drainage network. Cached, paint-only and offline loads stay serial.
+    pub fn prepare_edit<T>(
+        &self,
+        previous: &Self,
+        work: impl FnOnce(&TerrainDetail, &HydrologyMap, &sashiko_terrain::WaterSheet) -> T,
+    ) -> io::Result<Option<T>> {
+        self.prepare_inner(Some(previous), Some(work))
+    }
+
     fn prepare_detail(&self, previous: Option<&Self>) -> io::Result<&PreparedTerrain> {
+        self.prepare_inner(
+            previous,
+            None::<fn(&TerrainDetail, &HydrologyMap, &sashiko_terrain::WaterSheet)>,
+        )?;
+        Ok(&self.prepared.get().unwrap().data)
+    }
+    fn prepare_inner<T>(
+        &self,
+        previous: Option<&Self>,
+        work: Option<impl FnOnce(&TerrainDetail, &HydrologyMap, &sashiko_terrain::WaterSheet) -> T>,
+    ) -> io::Result<Option<T>> {
+        let mut staged = None;
         if self.prepared.get().is_none() {
             let reuse = previous.and_then(|old| {
                 let detail = &old.prepared.get()?.data.detail;
@@ -94,8 +141,15 @@ impl TerrainCook {
             let (pools, plan) = match (self.hydrology(), previous) {
                 (Some(map), Some(old)) => {
                     let plan = old.prepared.get().and_then(|p| p.plan.as_ref());
-                    let (pools, plan) =
-                        detail.drainage_after(map.clone(), plan).map_err(invalid)?;
+                    let (pools, plan) = if let Some(work) = work {
+                        let (pools, plan, extra) = detail
+                            .drainage_while(map.clone(), plan, |river| work(&detail, map, river))
+                            .map_err(invalid)?;
+                        staged = Some(extra);
+                        (pools, plan)
+                    } else {
+                        detail.drainage_after(map.clone(), plan).map_err(invalid)?
+                    };
                     (Some(Arc::new(pools)), Some(plan))
                 }
                 (Some(map), None) => (
@@ -109,7 +163,7 @@ impl TerrainCook {
                 plan,
             });
         }
-        Ok(&self.prepared.get().unwrap().data)
+        Ok(staged)
     }
     pub fn checked_changes(
         &self,

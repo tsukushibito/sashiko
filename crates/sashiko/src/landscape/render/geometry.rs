@@ -113,10 +113,10 @@ impl Rays {
             self.types.push(kind);
         }
     }
-    fn terrain(&mut self, ground: &Ground) {
+    fn terrain(&mut self, ground: TerrainSurface<'_>) {
         let g = ground.detail.base().grid();
         self.bounds = g.bounds();
-        self.water = ground.pools.map().dimensions().map(|n| n as u32);
+        self.water = ground.drainage.dimensions().map(|n| n as u32);
         self.probes = ground.scene.probes;
         // Cover the stream, bank, valley walls and visible sheltering rocks.
         let point = |i, j| {
@@ -188,6 +188,15 @@ impl Geometry {
         gi: bool,
         normals: &textures::Texture,
     ) -> Result<Self> {
+        Self::from_surface(ground.surface(), models, previous, gi, normals)
+    }
+    pub fn from_surface(
+        ground: TerrainSurface<'_>,
+        models: Option<&Models>,
+        previous: Option<(&TerrainChangeSet, &Cover)>,
+        gi: bool,
+        normals: &textures::Texture,
+    ) -> Result<Self> {
         let surface = ground.detail.base();
         let tiles: Vec<_> = surface.grid().tiles().collect();
         let groups = [tiles.as_slice()];
@@ -204,7 +213,7 @@ impl Geometry {
             }) {
                 continue;
             }
-            let (patch, detail_uv) = patch_surface(&ground.detail, ids, Some(normals))?;
+            let (patch, detail_uv) = patch_surface(ground.detail, ids, Some(normals))?;
             let mesh = MeshData::pbr_uv1_with_shadow_meshlets(
                 &patch.vertices,
                 &detail_uv,
@@ -224,14 +233,23 @@ impl Geometry {
         } else {
             Cover::default()
         };
-        let rays = gi.then(|| cover.rays(ground));
+        let rays = gi.then(|| cover.surface_rays(ground));
         pages.sort_unstable_by_key(|p| p.slot);
         Ok(Self { pages, rays, cover })
     }
 }
 
 pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
-    use sashiko_renderer::passes::water::{WaterMesh, WaterVertex};
+    finish_water(
+        channel(&ground.detail, ground.pools.river())?,
+        ground,
+        bounds,
+    )
+}
+
+use sashiko_renderer::passes::water::{WaterMesh, WaterVertex};
+/// Build the river portion while the priority flood is still running.
+pub fn channel(detail: &TerrainDetail, sheet: &crate::terrain::WaterSheet) -> Result<WaterMesh> {
     let mut mesh = WaterMesh::default();
     // Several triangles in the refined cell share the same river corner.
     // Reuse the detailed ground and flow queries only for this generation.
@@ -243,22 +261,24 @@ pub fn water(ground: &Ground, bounds: Bounds) -> Result<Option<MeshData>> {
         }
         let xz = [p.x(), p.z()];
         let vertex = WaterVertex {
-            bed: [p.x(), ground.detail.height(xz).expect("channel bed"), p.z()],
+            bed: [p.x(), detail.height(xz).expect("channel bed"), p.z()],
             river_level: p.y(),
-            current: ground
-                .detail
-                .base()
-                .query(xz)
-                .expect("water inside terrain")
-                .flow,
+            current: detail.base().flow_at(xz).expect("water inside terrain"),
         };
         recent[cursor] = Some((p, vertex));
         cursor = (cursor + 1) % recent.len();
         vertex
     };
-    for face in ground.pools.river().triangles() {
+    for face in sheet.triangles() {
         mesh.triangle(face.map(&mut river), None)?;
     }
+    Ok(mesh)
+}
+pub fn finish_water(
+    mut mesh: WaterMesh,
+    ground: &Ground,
+    bounds: Bounds,
+) -> Result<Option<MeshData>> {
     for face in ground.pools.faces() {
         // The prepared depression already carries its exact bed vertices.
         let points = face.bed.map(|p| WaterVertex {
@@ -292,8 +312,8 @@ fn patch_surface(
             // Rock relief modifies shading only. Keep collision, flow and brush hits on the detailed bed.
             let mut shading = n;
             if let Some(map) = normals
-                && let Some(q) = detail.base().query([p.x(), p.z()])
-                && q.material[0] > 0.
+                && let Some(rock) = detail.base().rock_weight([p.x(), p.z()])
+                && rock > 0.
             {
                 let [x, y, z] = p.to_array();
                 let [a, b, c] = n.to_array().map(|v| v.powi(4));
@@ -302,7 +322,7 @@ fn patch_surface(
                 let [s, t, _] = sample(x, -z);
                 let [l, m, _] = sample(x, -y);
                 let slope = Vec3::new(b * s + c * l, -a * v - c * m, a * u - b * t) / (a + b + c);
-                shading = (n + (slope - n * n.dot(slope)) * q.material[0]).normalize_or_zero();
+                shading = (n + (slope - n * n.dot(slope)) * rock).normalize_or_zero();
             }
             patch.add(p, shading, uv(detail.base().grid(), p))?;
             detail_uv.push(grain_chart(p));

@@ -76,7 +76,8 @@ pub(super) fn run(
     stage.env = editor.climate()?;
     let incoming = editor.inbox();
     editor.report(incoming, check.is_some())?;
-    let mut scripted = check.map(|root| check::Workflow::new(root, options.edit_samples));
+    let mut scripted =
+        check.map(|root| check::Workflow::new(root, options.edit_samples, options.vary_brush));
     let mut frame = 0;
     while !editor.exit {
         let start = Instant::now();

@@ -1,4 +1,99 @@
 use super::*;
+use sashiko::landscape::{Habitat, TerrainPhysics, TerrainSurface};
+use sashiko::terrain::{HydrologyMap, TerrainChangeSet, WaterSheet};
+use sashiko_renderer::passes::water::WaterMesh;
+use std::sync::Arc;
+
+type PreparedDraw = (
+    Geometry,
+    Option<sashiko_renderer::mesh::MeshData>,
+    textures::SurfaceMaps,
+);
+type PreparedEdit = (lab::Ground, TerrainChangeSet, Option<PreparedDraw>);
+
+// Results that do not depend on final pool membership. No renderer
+// reference crosses the thread boundary, including on the error paths.
+struct StagedBed {
+    changes: TerrainChangeSet,
+    physics: Arc<TerrainPhysics>,
+    habitat: Arc<Habitat>,
+    geo: Geometry,
+    surface: textures::SurfaceMaps,
+    channel: WaterMesh,
+}
+
+fn stage_bed(
+    rt: &mut TerrainRenderer,
+    renderer: &mut WindowRenderer,
+    detail: &TerrainDetail,
+    drainage: &HydrologyMap,
+    river: &WaterSheet,
+) -> Result<StagedBed> {
+    let old = &rt.ground;
+    let changes = detail.changes_from(&old.detail);
+    let models = rt.models.as_ref();
+    let cover = &rt.cover;
+    let normals = &rt.stone_normals;
+    let gi = rt.light != Light::Ibl;
+    let (physics, channel, habitat, (geo, surface)) = std::thread::scope(|scope| -> Result<_> {
+        let physics = std::thread::Builder::new()
+            .name("terrain-physics".into())
+            .spawn_scoped(scope, || {
+                old.edited_physics(detail, &changes)
+                    .map_err(|e| e.to_string())
+            })?;
+        let water = std::thread::Builder::new()
+            .name("terrain-channel".into())
+            .spawn_scoped(scope, || {
+                geometry::channel(detail, river).map_err(|e| e.to_string())
+            })?;
+        let habitat = old.edited_habitat(detail, drainage, &changes)?;
+        let view = TerrainSurface {
+            scene: &old.scene,
+            detail,
+            habitat: &habitat,
+            river,
+            drainage,
+        };
+        let prepared = std::thread::scope(|scope| -> Result<_> {
+            let geo = std::thread::Builder::new()
+                .name("terrain-mesh".into())
+                .spawn_scoped(scope, || {
+                    Geometry::from_surface(view, models, Some((&changes, cover)), gi, normals)
+                        .map_err(|e| e.to_string())
+                })?;
+            if !renderer.wait_idle(WAIT)? {
+                return Err("waiting for terrain edit boundary".into());
+            }
+            if let Some(probes) = &mut rt.probes {
+                probes.collect_repaint(renderer)?;
+            }
+            let maps = rt
+                .maps
+                .prepare(renderer, (old, view), &changes, None, &rt.grass, false);
+            Ok((
+                geo.join().map_err(|_| "terrain mesh worker panicked")??,
+                maps?,
+            ))
+        });
+        let physics = physics
+            .join()
+            .map_err(|_| "terrain physics worker panicked")??;
+        let channel = water
+            .join()
+            .map_err(|_| "terrain channel worker panicked")??;
+        Ok((physics, channel, habitat, prepared?))
+    })?;
+    Ok(StagedBed {
+        changes,
+        physics,
+        habitat,
+        geo,
+        surface,
+        channel,
+    })
+}
+
 impl Stage {
     pub(super) fn replace_with(
         &mut self,
@@ -18,6 +113,68 @@ impl Stage {
         }
         result
     }
+    fn prepare_edit(
+        &mut self,
+        renderer: &mut WindowRenderer,
+        cook: &TerrainCook,
+    ) -> Result<PreparedEdit> {
+        let old = &self.rt.ground;
+        let doc = cook.document();
+        // One reversible CPU bed, with neither GPU registrations nor simulation
+        // state. The new case revision always owns its own coarse snapshot.
+        if let Some((cached, prior)) = &self.previous_bed
+            && cook.reuse_bed(cached)
+        {
+            let detail = cook.prepared()?.detail.clone();
+            let delta = detail.changes_from(&old.detail);
+            let ground = lab::Ground {
+                detail,
+                scene: doc.scene.clone(),
+                pools: prior.pools.clone(),
+                physics: prior.physics.clone(),
+                habitat: prior.habitat.clone(),
+            };
+            return Ok((ground, delta, None));
+        }
+        // Only overlap independent work on the same scene and material set.
+        // Other changes use the complete asset transaction below.
+        if doc.scene == old.scene
+            && doc.palette == old.habitat.palette
+            && doc.substrate == self.cook.document().substrate
+            && doc != self.cook.document()
+            && doc.recipe.grid == old.detail.base().grid()
+            && cook
+                .hydrology()
+                .is_some_and(|m| m.stride() == old.pools.map().stride())
+        {
+            let staged = cook.prepare_edit(&self.cook, |detail, drainage, river| {
+                stage_bed(&mut self.rt, renderer, detail, drainage, river)
+            })?;
+            if let Some(result) = staged {
+                let StagedBed {
+                    changes,
+                    physics,
+                    habitat,
+                    geo,
+                    surface,
+                    channel,
+                } = result?;
+                let bed = cook.prepared()?;
+                let ground = lab::Ground {
+                    detail: bed.detail.clone(),
+                    scene: doc.scene.clone(),
+                    pools: bed.pools.clone().ok_or("missing drainage")?,
+                    habitat,
+                    physics,
+                };
+                let water = geometry::finish_water(channel, &ground, self.rt.bounds)?;
+                return Ok((ground, changes, Some((geo, water, surface))));
+            }
+        }
+        cook.prepared_after(&self.cook)?;
+        let (ground, changes) = lab::rebuild(&self.rt.ground, cook)?;
+        Ok((ground, changes, None))
+    }
     fn install_prepared(
         &mut self,
         renderer: &mut WindowRenderer,
@@ -25,8 +182,7 @@ impl Stage {
         baseline: Option<&sashiko::environment::water::TerrainWater>,
         publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        cook.prepared_after(&self.cook)?;
-        let (ground, mut changes) = crate::lab::rebuild(&self.rt.ground, &cook)?;
+        let (ground, mut changes, staged) = self.prepare_edit(renderer, &cook)?;
         let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
         let base_changed = self.cook.document().substrate != cook.document().substrate;
         let scene_changed = ground.scene != self.rt.ground.scene;
@@ -129,11 +285,13 @@ impl Stage {
         let mut new_water = lab::water(&cook, &ground)?;
         new_water.transfer_from(baseline.unwrap_or(&self.rt.weather.water))?;
         let camera = self.rt.lens.view(self.rt.extent)?;
-        if !renderer.wait_idle(WAIT)? {
-            return Err("waiting for terrain edit boundary".into());
-        }
-        if let Some(probes) = &mut self.rt.probes {
-            probes.collect_repaint(renderer)?;
+        if staged.is_none() {
+            if !renderer.wait_idle(WAIT)? {
+                return Err("waiting for terrain edit boundary".into());
+            }
+            if let Some(probes) = &mut self.rt.probes {
+                probes.collect_repaint(renderer)?;
+            }
         }
         let atlas = (palette_changed || base_changed || plants_changed)
             .then(|| {
@@ -181,31 +339,35 @@ impl Stage {
         let maps = || {
             self.rt.maps.prepare(
                 renderer,
-                (prior, &ground),
+                (prior, ground.surface()),
                 &changes,
                 atlas.as_ref(),
                 grass,
                 refresh_grass,
             )
         };
-        let prepared = std::thread::scope(|scope| -> Result<_> {
-            let mut maps = maps;
-            if !rebuild_water {
-                return Ok((geometry()?, None, maps()?));
-            }
-            let water = std::thread::Builder::new()
-                .name("terrain-water".into())
-                .spawn_scoped(scope, || {
-                    geometry::water(&ground, bounds).map_err(|e| e.to_string())
-                })?;
-            let geo = std::thread::Builder::new()
-                .name("terrain-mesh".into())
-                .spawn_scoped(scope, || geometry().map_err(|e| e.to_string()))?;
-            let surface = maps();
-            let mesh = water.join().map_err(|_| "water mesh worker panicked");
-            let pages = geo.join().map_err(|_| "terrain mesh worker panicked");
-            Ok((pages??, mesh??, surface?))
-        });
+        let prepared = if let Some(draw) = staged {
+            Ok(draw)
+        } else {
+            std::thread::scope(|scope| -> Result<_> {
+                let mut maps = maps;
+                if !rebuild_water {
+                    return Ok((geometry()?, None, maps()?));
+                }
+                let water = std::thread::Builder::new()
+                    .name("terrain-water".into())
+                    .spawn_scoped(scope, || {
+                        geometry::water(&ground, bounds).map_err(|e| e.to_string())
+                    })?;
+                let geo = std::thread::Builder::new()
+                    .name("terrain-mesh".into())
+                    .spawn_scoped(scope, || geometry().map_err(|e| e.to_string()))?;
+                let surface = maps();
+                let mesh = water.join().map_err(|_| "water mesh worker panicked");
+                let pages = geo.join().map_err(|_| "terrain mesh worker panicked");
+                Ok((pages??, mesh??, surface?))
+            })
+        };
         let (geo, water_data, surface) = match prepared {
             Ok(s) => s,
             Err(e) => {
@@ -327,8 +489,11 @@ impl Stage {
         }
         self.rt.cover = geo.cover;
         self.rt.weather.water = new_water;
-        self.rt.ground = ground;
-        self.cook = cook;
+        let old = std::mem::replace(&mut self.rt.ground, ground);
+        let prior = std::mem::replace(&mut self.cook, cook);
+        if rebuild_water {
+            self.previous_bed = Some((prior, old));
+        }
         Ok(())
     }
 }

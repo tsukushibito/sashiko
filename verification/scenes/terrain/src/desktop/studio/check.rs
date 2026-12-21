@@ -13,6 +13,7 @@ pub(super) struct Workflow<'a> {
     preview: Option<f32>,
     changed: Vec<(u32, f64)>,
     samples: Option<u32>,
+    vary_brush: bool,
 }
 
 const END: u32 = 181;
@@ -30,10 +31,11 @@ fn event(n: u32) -> u32 {
 }
 
 impl<'a> Workflow<'a> {
-    pub(super) fn new(root: &'a Path, samples: Option<u32>) -> Self {
+    pub(super) fn new(root: &'a Path, samples: Option<u32>, vary_brush: bool) -> Self {
         Self {
             root,
             samples,
+            vary_brush,
             plant_count: None,
             meadow: false,
             initial: None,
@@ -64,6 +66,14 @@ impl<'a> Workflow<'a> {
         };
         let world =
             |p| Panel::project(s.rt.lens, &s.rt.ground.detail, p).ok_or("unprojectable brush");
+        let offset = if self.vary_brush && n >= START {
+            let i = (n - START) / CYCLE.len() as u32;
+            // Sample a two-metre band, in a repeatable order. Keep press,
+            // movement and release together for the entire stroke.
+            ((i * 97 + 100) % 201) as f32 * 0.01 - 1.
+        } else {
+            0.
+        };
         let n = if self.samples.is_some() { event(n) } else { n };
         let click = match n {
             1 => {
@@ -83,15 +93,15 @@ impl<'a> Workflow<'a> {
                 None
             }
             10 => {
-                pointer(i, world([-7.35, 0.])?, Some(true));
+                pointer(i, world([-7.35, offset])?, Some(true));
                 None
             }
             11..=13 => {
-                pointer(i, world([-7., 0.])?, None);
+                pointer(i, world([-7., offset])?, None);
                 None
             }
             14 => {
-                pointer(i, world([-6.65, 0.])?, Some(false));
+                pointer(i, world([-6.65, offset])?, Some(false));
                 None
             }
             20 => Some(Action::History(false)),
@@ -337,7 +347,13 @@ impl<'a> Workflow<'a> {
             {
                 return Err(format!("unexpected brush state at frame {n}: {}", e.message).into());
             }
-            if n < START + CYCLE.len() as u32
+            if self.vary_brush && action == 14 {
+                if self.edited == Some(base) {
+                    return Err("varied brush repeated the previous edit".into());
+                }
+                self.edited = Some(base);
+            }
+            if (n < START + CYCLE.len() as u32 || (self.vary_brush && matches!(action, 14 | 20)))
                 && matches!(action, 14 | 20 | 170 | 178)
                 && self.meadow
             {
@@ -551,7 +567,7 @@ impl<'a> Workflow<'a> {
             if !self.finished(n) || Some(reopened.data().base) != self.initial {
                 return Err("incomplete brush benchmark".into());
             }
-            let mut summary = serde_json::json!({"samples":count, "initial":self.initial,"update_ms":self.changed});
+            let mut summary = serde_json::json!({"samples":count, "vary_brush":self.vary_brush, "initial":self.initial,"update_ms":self.changed});
             for (action, name) in [
                 (10, "preview"),
                 (14, "raise"),

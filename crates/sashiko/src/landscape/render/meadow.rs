@@ -33,7 +33,7 @@ fn upload(
     }
     textures::upload_group(r, desc, &img.bytes, group)
 }
-pub(super) use field::Field;
+pub(super) use field::{Field, PlacementUpdate};
 // At most four shadow proxies in each of the 11 x 11 visited cells.
 const LIMIT: usize = 4 * 11 * 11;
 pub(super) const MESHES: usize = 3 * 16 * 4;

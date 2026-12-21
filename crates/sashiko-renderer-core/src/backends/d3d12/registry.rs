@@ -470,14 +470,15 @@ impl Registry {
         self.rebuild_reuse_index();
         Ok(())
     }
-    pub(super) fn install(&mut self, slot: &mut ExecutionSlot) -> Result<(), Error> {
-        let images = slot.raster.as_ref().map_or(0, |r| {
-            r.images
-                .iter()
-                .filter(|image| image.native.0.is_some())
-                .count()
-        });
-        let additional = images;
+    pub(super) fn install(
+        &mut self,
+        storage: &mut super::raster_storage::RasterStorage,
+    ) -> Result<(), Error> {
+        let additional = storage
+            .images
+            .iter()
+            .filter(|img| img.native.0.is_some())
+            .count();
         if self
             .entries
             .len()
@@ -497,15 +498,13 @@ impl Registry {
                 ),
             ));
         }
-        if let Some(storage) = &mut slot.raster {
-            for image in &mut storage.images {
-                if let Some(native) = image.native.0.take() {
-                    self.entries.push(Entry::new(
-                        native,
-                        ResourceDesc::Image(image.desc),
-                        self.capacity,
-                    ));
-                }
+        for image in &mut storage.images {
+            if let Some(native) = image.native.0.take() {
+                self.entries.push(Entry::new(
+                    native,
+                    ResourceDesc::Image(image.desc),
+                    self.capacity,
+                ));
             }
         }
         self.rebuild_reuse_index();
@@ -1281,6 +1280,7 @@ mod tests {
             values.sort_unstable();
             values
         };
+        let slots = runtime.pool.idle_slot_addresses();
         let before = idle(&runtime);
         assert_eq!(before.len(), 2);
         runtime
@@ -1292,6 +1292,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(idle(&runtime), before);
+        assert_eq!(runtime.pool.idle_slot_addresses(), slots);
         runtime
             .prepare_graph_working_set(
                 Some(&[D3D12BufferClass { size: 8, count: 1 }]),

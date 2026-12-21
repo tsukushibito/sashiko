@@ -145,13 +145,13 @@ fn region(x: f32, z: f32) -> usize {
     usize::from(x.abs() > 10. || z.abs() > 13.)
 }
 impl Cover {
-    pub(super) fn scatter(surface: &Ground, models: &Models) -> Result<Self> {
+    pub(super) fn scatter(surface: TerrainSurface<'_>, models: &Models) -> Result<Self> {
         if let Some(catalog) = &models.catalog {
             return catalog.scatter(surface);
         }
         Ok(Self::sample(surface))
     }
-    fn sample(surface: &Ground) -> Self {
+    fn sample(surface: TerrainSurface<'_>) -> Self {
         let mut cover = Self::default();
         for i in 1..=1320_u32 {
             // Stable per-instance streams prevent a change on one bank from
@@ -304,6 +304,9 @@ impl Cover {
     }
 
     pub fn rays(&self, surface: &Ground) -> Rays {
+        self.surface_rays(surface.surface())
+    }
+    pub(super) fn surface_rays(&self, surface: TerrainSurface<'_>) -> Rays {
         let mut g = Rays::default();
         g.terrain(surface);
         let first = g.len();

@@ -188,7 +188,17 @@ impl Baked {
         map: &Texture,
         delta: &TerrainChangeSet,
     ) -> Result<()> {
-        let detail = &ground.detail;
+        self.update_surface(before, ground.surface(), map, delta)
+            .map(drop)
+    }
+    fn update_surface(
+        &mut self,
+        before: &TerrainDetail,
+        ground: TerrainSurface<'_>,
+        map: &Texture,
+        delta: &TerrainChangeSet,
+    ) -> Result<Vec<bool>> {
+        let detail = ground.detail;
         let grid = detail.base().grid();
         let [w, h] = self.cells;
         if grid != before.base().grid()
@@ -245,13 +255,14 @@ impl Baked {
             }
         }
         self.fill_cells(
-            &ground.habitat,
+            ground.habitat,
             detail,
             map,
             None,
             Update::Cells(&dirty),
-            ground.pools.river(),
-        )
+            ground.river,
+        )?;
+        Ok(dirty)
     }
 
     fn fill_cells(
@@ -603,7 +614,12 @@ impl SurfaceMaps {
     /// the distant footprint, to a full rebuild without the camera history.
     pub fn verify_meadow(&self, ground: &Ground, grass: &meadow::Grass) -> Result<()> {
         let mut fresh = meadow::Field::default();
-        fresh.update(ground, &self.baked, grass, None, None)?;
+        fresh.update(
+            ground.surface(),
+            &self.baked,
+            grass,
+            meadow::PlacementUpdate::Full,
+        )?;
         self.field.compare(&fresh)
     }
     pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 5]) -> Result<()> {
@@ -1012,8 +1028,13 @@ impl Maps {
             images.push(upload(renderer, src.desc, &src.data)?);
         }
         let mut field = meadow::Field::default();
-        field.update(ground, &baked, grass, None, None)?;
-        field.upload(renderer, ground, &descs)?;
+        field.update(
+            ground.surface(),
+            &baked,
+            grass,
+            meadow::PlacementUpdate::Full,
+        )?;
+        field.upload(renderer, ground.surface(), &descs)?;
         let surface = baked.upload(renderer, field)?;
 
         let tex = |name: &str| {
@@ -1110,7 +1131,12 @@ impl Maps {
                 ground.pools.river(),
             )?;
             let mut field = self.surface.field.clone();
-            field.update(ground, b, grass, Some(delta), Some(old))?;
+            field.update(
+                ground.surface(),
+                b,
+                grass,
+                meadow::PlacementUpdate::Cover(old),
+            )?;
             field.repaint(renderer, ground, &self.surface.field, &self.reservations)?;
             let [cw, ch] = [w, h].map(|n| n * COVER_RATE);
             let mut patches = Vec::with_capacity(2);
@@ -1210,29 +1236,59 @@ impl Maps {
     pub fn prepare(
         &self,
         renderer: &mut WindowRenderer,
-        surfaces: (&Ground, &Ground),
+        surfaces: (&Ground, TerrainSurface<'_>),
         changes: &TerrainChangeSet,
         atlas: Option<&AtlasUpdate>,
         grass: &meadow::Grass,
         refresh: bool,
     ) -> Result<SurfaceMaps> {
         let (before, surface) = surfaces;
-        let mut baked = self.surface.baked.clone();
-        if atlas.is_none() {
-            baked.update(&before.detail, surface, &self.stone, changes)?;
+        // The packed bed depends only on the detail triangles. Build it
+        // alongside the chart when an existing meadow will need it again.
+        let (baked, mut field, table) = std::thread::scope(|scope| -> Result<_> {
+            let table = if !refresh && !self.surface.field.is_empty() {
+                Some(
+                    std::thread::Builder::new()
+                        .name("terrain-bed-table".into())
+                        .spawn_scoped(scope, move || {
+                            meadow::Field::bed_table(surface).map_err(|e| e.to_string())
+                        })?,
+                )
+            } else {
+                None
+            };
+            let mut baked = self.surface.baked.clone();
+            let mask;
+            let update = if atlas.is_none() && !refresh {
+                mask = baked.update_surface(&before.detail, surface, &self.stone, changes)?;
+                meadow::PlacementUpdate::Cells(&mask)
+            } else {
+                baked.fill_cells(
+                    surface.habitat,
+                    surface.detail,
+                    atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
+                    Some(changes),
+                    Update::Tiles,
+                    surface.river,
+                )?;
+                meadow::PlacementUpdate::Full
+            };
+            let mut field = self.surface.field.clone();
+            field.update(surface, &baked, grass, update)?;
+            let table = match table {
+                Some(t) => Some(
+                    t.join()
+                        .map_err(|_| "terrain bed table worker panicked")??,
+                ),
+                None => None,
+            };
+            Ok((baked, field, table))
+        })?;
+        if let Some(t) = table.filter(|_| !field.is_empty()) {
+            field.upload_table(renderer, t, &self.reservations)?;
         } else {
-            baked.fill_cells(
-                &surface.habitat,
-                &surface.detail,
-                atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
-                Some(changes),
-                Update::Tiles,
-                surface.pools.river(),
-            )?;
+            field.upload(renderer, surface, &self.reservations)?;
         }
-        let mut field = self.surface.field.clone();
-        field.update(surface, &baked, grass, (!refresh).then_some(changes), None)?;
-        field.upload(renderer, surface, &self.reservations)?;
         baked.replace(renderer, field, &self.surface)
     }
 }

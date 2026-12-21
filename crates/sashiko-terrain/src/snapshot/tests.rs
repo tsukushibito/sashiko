@@ -50,6 +50,24 @@ fn diagonal_matches_contact_faces_and_normals_cross_tile_boundaries() {
 }
 
 #[test]
+fn mesh_inputs_match_full_queries_across_diagonals_and_seams() {
+    let s = TerrainSnapshot::from_fn(grid(), 0, |[x, z]| {
+        let rock = (x * z) as u8;
+        TerrainSample {
+            material: [rock, 255 - rock, 0, 0],
+            flow: [x as f32 * 0.021, z as f32 * -0.035],
+            ..TerrainSample::soil(1.)
+        }
+    })
+    .unwrap();
+    for p in [[-0.43, 0.13], [-0.02, 0.3], [0., 1.], [2., 3.], [3., 0.]] {
+        let q = s.query(p);
+        assert_eq!(s.rock_weight(p), q.as_ref().map(|v| v.material[0]));
+        assert_eq!(s.flow_at(p), q.map(|v| v.flow));
+    }
+}
+
+#[test]
 fn non_binary_far_grid_and_change_classes() {
     let g = TerrainGrid::try_from(GridSpec {
         origin: [100_000, -125_000],

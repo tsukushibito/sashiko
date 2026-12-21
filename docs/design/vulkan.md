@@ -690,6 +690,9 @@ pipelineとviewportを設定してから、owned draw列の順にbuffer binding�
 空listにはclear-onlyの既存経路を使い、Raster Programの作成を要求しない。
 単一drawも同じ列で記録する。Engineの標準opaqueは従来どおりClear/Storeを明示する。
 ProgramのSPIR-Vは管理下manifestからfactoryへ渡し、native pipelineは準備済み`ShaderPrograms`が保持する。
+再準備では同じメモリ所有者の下で、管理下のProgram IDが一致する不変のパイプラインを共有できる。
+Rasterは深度の有無とサンプル数も照合する。ComputeのうちRay Queryは新しいシーンのデバイスを検査して作り直す。
+記述子のプールとバインド先は新しい構成に合わせて用意し、準備失敗時には以前の構成を保持する。
 GraphのProgram IDから準備済みのnative Programを選び、WorkのProgram・資源とplanをGPU完了まで保持する。
 color-only、depth-only、RGBA16Fとdescriptor-bound Programも同じowned列を使う。
 MRTは最大8色と任意のD32を一つのDynamic Rendering区間に設定し、Program切り替えも同じ区間で記録する。

@@ -30,7 +30,7 @@ use super::{
 };
 
 /// Native and CPU capacities reserved before normal frame processing begins.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct D3D12FrameCapacity {
     pub executions: usize,
     pub results: usize,
@@ -391,6 +391,12 @@ enum ExecutionEntry {
     Poisoned { _slot: Box<ExecutionSlot> },
     Quarantined(DetachedWork),
 }
+/// New descriptor storage and transition capacity staged for an idle slot.
+/// Buffer allocation, command lists, completion values and timing stay paired.
+pub(super) struct SlotUpdate {
+    raster: RasterStorage,
+    barriers: super::graph::TransitionBatch,
+}
 struct PoolState {
     executions: Vec<ExecutionEntry>,
     results: Vec<Option<ResultSlot>>,
@@ -448,6 +454,7 @@ impl FramePool {
                 count,
             }],
             &mut super::registry::Refit::default(),
+            true,
         )
     }
     fn with_buffers(
@@ -455,6 +462,7 @@ impl FramePool {
         capacity: D3D12FrameCapacity,
         classes: &[D3D12BufferClass],
         refit: &mut super::registry::Refit<'_>,
+        allocate_slots: bool,
     ) -> Result<Arc<Self>, D3D12RuntimeError> {
         owner.ensure_active()?;
         if capacity.executions == 0
@@ -483,20 +491,16 @@ impl FramePool {
         let mut registry = super::registry::Registry::new(capacity)?;
         registry.prepare_buffers(&owner, classes, refit)?;
         let mut executions = reserved(capacity.executions)?;
-        for _ in 0..capacity.executions {
-            executions.push(ExecutionEntry::Available(Box::new(ExecutionSlot::new(
-                &owner, capacity,
-            )?)));
-        }
         let mut results = reserved(capacity.results)?;
-        for _ in 0..capacity.results {
-            results.push(Some(ResultSlot::new(&owner, capacity)?));
-        }
-        for entry in &mut executions {
-            let ExecutionEntry::Available(slot) = entry else {
-                unreachable!()
-            };
-            registry.install(slot)?;
+        if allocate_slots {
+            for _ in 0..capacity.executions {
+                executions.push(ExecutionEntry::Available(Box::new(ExecutionSlot::new(
+                    &owner, capacity,
+                )?)));
+            }
+            for _ in 0..capacity.results {
+                results.push(Some(ResultSlot::new(&owner, capacity)?));
+            }
         }
         Ok(Arc::new(Self {
             registry: Mutex::new(registry),
@@ -615,6 +619,14 @@ impl FramePool {
         self.timestamps_prepared.store(true, Ordering::Relaxed);
         Ok(())
     }
+    #[cfg(test)]
+    pub(super) fn idle_slot_addresses(&self) -> (*const ExecutionSlot, *const ResultSlot) {
+        let state = self.state();
+        let ExecutionEntry::Available(slot) = &state.executions[0] else {
+            unreachable!()
+        };
+        (&**slot, state.results[0].as_ref().unwrap())
+    }
     pub(super) fn is_idle(&self) -> bool {
         let state = self.state();
         state
@@ -629,9 +641,10 @@ impl FramePool {
         buffers: &[D3D12BufferClass],
         classes: &[D3D12ImageClass],
         refit: &mut super::registry::Refit<'_>,
-        programs: &[RasterPipelineRequest],
-        compute_programs: &[crate::program::ManagedProgram],
+        shaders: (&[RasterPipelineRequest], &[crate::program::ManagedProgram]),
+        mut retained: Option<&mut Vec<SlotUpdate>>,
     ) -> Result<Arc<Self>, D3D12RuntimeError> {
+        let (programs, compute_programs) = shaders;
         if compute_programs
             .iter()
             .any(|program| program.dxil().is_none())
@@ -669,7 +682,7 @@ impl FramePool {
             unique_programs[program_count] = Some(program);
             program_count += 1;
         }
-        let mut pool = Self::with_buffers(owner, capacity, buffers, refit)?;
+        let mut pool = Self::with_buffers(owner, capacity, buffers, refit, retained.is_none())?;
         let registered_images = std::mem::take(&mut refit.registered_images);
         let pool_mut = Arc::get_mut(&mut pool).expect("new unshared pool");
         let class_count = classes
@@ -826,18 +839,16 @@ impl FramePool {
             raster_images,
             compute_images,
         )?;
-        for (slot_index, entry) in pool_mut
+        let state = pool_mut
             .state
             .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .executions
-            .iter_mut()
-            .enumerate()
-        {
-            let ExecutionEntry::Available(slot) = entry else {
-                unreachable!()
-            };
-            slot.raster = Some(RasterStorage::new(
+            .unwrap_or_else(|error| error.into_inner());
+        let registry = pool_mut
+            .registry
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        for slot_index in 0..capacity.executions {
+            let mut raster = RasterStorage::new(
                 &pool_mut.owner,
                 classes,
                 &registered_images,
@@ -845,19 +856,42 @@ impl FramePool {
                 capacity.buffers,
                 slot_index == 0,
                 refit,
-            )?);
-            slot.common_barriers
-                .prepare_capacity(super::graph::common_capacity(
-                    capacity.buffers,
-                    slot.raster.as_ref().unwrap().images.len(),
-                )?)?;
-            pool_mut
-                .registry
-                .get_mut()
-                .unwrap_or_else(|e| e.into_inner())
-                .install(slot)?;
+            )?;
+            let maximum = super::graph::common_capacity(capacity.buffers, raster.images.len())?;
+            registry.install(&mut raster)?;
+            if let Some(slots) = retained.as_deref_mut() {
+                slots.push(SlotUpdate {
+                    raster,
+                    barriers: super::graph::TransitionBatch::new(maximum)?,
+                });
+            } else {
+                let ExecutionEntry::Available(slot) = &mut state.executions[slot_index] else {
+                    unreachable!()
+                };
+                slot.common_barriers.prepare_capacity(maximum)?;
+                slot.raster = Some(raster);
+            }
         }
         Ok(pool)
+    }
+    // Both pools are uniquely owned and no execution/result leases remain.
+    // Transfer only after registry publication. The next recording runs the
+    // normal slot reset, preserving the monotonic fence and timestamp owners.
+    pub(super) fn transfer_slots(&mut self, old: &mut Self, updates: Vec<SlotUpdate>) {
+        debug_assert_eq!(self.capacity, old.capacity);
+        std::mem::swap(&mut self.state, &mut old.state);
+        std::mem::swap(&mut self.profiling, &mut old.profiling);
+        std::mem::swap(&mut self.timestamps_prepared, &mut old.timestamps_prepared);
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        debug_assert_eq!(updates.len(), state.executions.len());
+        for (entry, update) in state.executions.iter_mut().zip(updates) {
+            let ExecutionEntry::Available(slot) = entry else {
+                unreachable!()
+            };
+            slot.raster = Some(update.raster);
+            slot.common_barriers = update.barriers;
+            slot.compute_descriptors_used = 0;
+        }
     }
     pub(super) fn capacity(&self) -> D3D12FrameCapacity {
         self.capacity

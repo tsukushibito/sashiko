@@ -19,7 +19,7 @@ struct PreparedProgram {
     uses_ray_query: bool,
     indirect: bool,
     capacity: u32,
-    native: ComputePipeline,
+    native: Arc<ComputePipeline>,
 }
 
 struct Arena {
@@ -203,6 +203,7 @@ impl ComputePrograms {
         slots: usize,
         capacity: u32,
         direct_capacity: u32,
+        previous: Option<&Self>,
     ) -> Result<Arc<Self>, RuntimeError> {
         let mut result = Self {
             owner,
@@ -218,7 +219,20 @@ impl ComputePrograms {
             if result.supports(managed.identity()) {
                 continue;
             }
-            let native = ComputePipeline::create(Arc::clone(&result.owner), managed)?;
+            // Always prepare ray queries through create, including validation
+            // of the incoming scene's device owner.
+            let existing = previous
+                .filter(|p| !managed.uses_ray_query() && Arc::ptr_eq(&p.owner, &result.owner))
+                .and_then(|p| {
+                    p.programs.iter().find(|candidate| {
+                        candidate.managed.identity() == managed.identity()
+                            && candidate.uses_ray_query == managed.uses_ray_query()
+                    })
+                });
+            let native = match existing {
+                Some(p) => p.native.clone(),
+                None => Arc::new(ComputePipeline::create(Arc::clone(&result.owner), managed)?),
+            };
             let indirect = matches!(
                 managed.dispatch_contract().workgroups,
                 DispatchWorkgroups::Indirect

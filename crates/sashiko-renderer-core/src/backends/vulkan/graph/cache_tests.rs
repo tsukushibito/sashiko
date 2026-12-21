@@ -370,6 +370,22 @@ fn vulkan_graph_working_set_program_failure_rolls_back_resources() {
                 },
             )
             .unwrap();
+        // Replacement allocates a fresh binding budget but can keep the
+        // immutable pipeline through failed proposals and an extent change.
+        let next = runtime.programs.as_ref().unwrap();
+        assert!(!Arc::ptr_eq(&raster, next));
+        let find = |set: &ShaderPrograms| {
+            set.select_raster_program(
+                ManagedRasterProgram::mesh().identity(),
+                false,
+                crate::graph::SampleCount::X1,
+            )
+            .unwrap()
+        };
+        assert!(std::ptr::eq(
+            raster.raster_program(find(&raster)),
+            next.raster_program(find(next))
+        ));
         let after = runtime.stats();
         assert_eq!(after.resources_reused, before.resources_reused + 1);
         assert_eq!(after.resources_created, before.resources_created + 1);

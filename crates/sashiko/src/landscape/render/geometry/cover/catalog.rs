@@ -96,7 +96,7 @@ pub(super) fn atlas(uv: [f32; 2], variant: usize, count: usize) -> [f32; 2] {
     [axis(uv[0], variant % n), axis(uv[1], variant / n)]
 }
 impl Catalog {
-    pub(super) fn scatter(&self, surface: &Ground) -> Result<Cover> {
+    pub(super) fn scatter(&self, surface: TerrainSurface<'_>) -> Result<Cover> {
         let mut c = Cover::default();
         let origin = surface.scene.spawn(surface.detail.base().grid());
         for rock in &surface.scene.rocks {

@@ -86,6 +86,9 @@ pub(super) struct Options {
     /// Repeat a raise, grass paint and their undos instead of the full studio workflow.
     #[arg(long, requires = "studio_check", conflicts_with = "all_frames", value_parser = clap::value_parser!(u32).range(1..=200))]
     edit_samples: Option<u32>,
+    /// Move each repeat to a different point on the road before undoing it.
+    #[arg(long, requires = "edit_samples")]
+    vary_brush: bool,
     /// Window width (16:9). Defaults to 1920 for frame profiling and 1280 for editing and shots.
     #[arg(long)]
     width: Option<u32>,
@@ -249,6 +252,7 @@ struct Stage {
     sun_minute: Option<u16>,
     steady: bool,
     feet: Vec3,
+    previous_bed: Option<(TerrainCook, lab::Ground)>,
     cook: TerrainCook,
     base: TerrainCook,
     env: Environment,
@@ -408,6 +412,7 @@ fn open(
         sun_minute: options.sun_minute,
         steady: options.rain_mm_h.is_some(),
         feet,
+        previous_bed: None,
         cook,
         base,
         env,

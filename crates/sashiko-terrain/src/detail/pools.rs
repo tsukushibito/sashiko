@@ -5,7 +5,6 @@ mod archive;
 use super::{DetailHit, TerrainDetail, Vec3, WaterSheet};
 use crate::HydrologyMap;
 use std::{
-    cmp::Ordering,
     collections::{BTreeMap, BinaryHeap},
     sync::Arc,
 };
@@ -189,20 +188,23 @@ fn mean_depth([a, b, c]: [f64; 3], h: f64) -> f64 {
     }
 }
 
-#[derive(PartialEq)]
-struct Node(f32, u32);
-impl Eq for Node {}
-impl Ord for Node {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .0
-            .total_cmp(&self.0)
-            .then_with(|| other.1.cmp(&self.1))
+// The minimum (height.total_cmp, vertex index) must always win, including
+// on plateaus and across signed zero. Encode once per insertion so every
+// heap comparison is a single integer comparison, with no quantisation.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Node(u64);
+impl Node {
+    fn new(h: f32, index: u32) -> Self {
+        let bits = h.to_bits();
+        let ordered = if h.is_sign_negative() {
+            !bits
+        } else {
+            bits ^ (1 << 31)
+        };
+        Self(!((u64::from(ordered) << 32) | u64::from(index)))
     }
-}
-impl PartialOrd for Node {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+    fn index(self) -> usize {
+        (!self.0 as u32) as usize
     }
 }
 
@@ -284,6 +286,50 @@ impl TerrainDetail {
         map: Arc<HydrologyMap>,
         previous: Option<&DrainagePlan>,
     ) -> Result<(PoolNetwork, DrainagePlan), &'static str> {
+        let (mut network, plan) = self.standing(map, previous)?;
+        self.add_channel(&mut network);
+        Ok((network, plan))
+    }
+
+    /// The river follows authored levels independently of the priority flood.
+    /// Permit editor work on that exact channel while the basins are routed.
+    /// No partial network is observable, even if a worker fails.
+    pub fn drainage_while<T>(
+        &self,
+        map: Arc<HydrologyMap>,
+        previous: Option<&DrainagePlan>,
+        prepare: impl FnOnce(&WaterSheet) -> T,
+    ) -> Result<(PoolNetwork, DrainagePlan, T), &'static str> {
+        // The channel reader starts before the worker can report an error.
+        if map.grid() != self.base.grid() {
+            return Err("drainage grid mismatch");
+        }
+        std::thread::scope(|scope| {
+            let worker = std::thread::Builder::new()
+                .name("terrain-drainage".into())
+                .spawn_scoped(scope, || self.standing(map.clone(), previous))
+                .map_err(|_| "cannot start terrain drainage")?;
+            let mut cover = vec![0.; map.cells().len()];
+            let mut ceiling = vec![f32::NEG_INFINITY; map.cells().len()];
+            let river = self.channel(&map, &mut cover, &mut ceiling);
+            let candidate = prepare(&river);
+            let (mut network, plan) = worker
+                .join()
+                .map_err(|_| "terrain drainage worker panicked")??;
+            network.channel_cover = cover;
+            network.river = river;
+            for (a, b) in network.ceiling.iter_mut().zip(ceiling) {
+                *a = a.max(b);
+            }
+            Ok((network, plan, candidate))
+        })
+    }
+
+    fn standing(
+        &self,
+        map: Arc<HydrologyMap>,
+        previous: Option<&DrainagePlan>,
+    ) -> Result<(PoolNetwork, DrainagePlan), &'static str> {
         let g = self.base.grid();
         if g != map.grid() {
             return Err("drainage grid mismatch");
@@ -308,7 +354,7 @@ impl TerrainDetail {
             let spill = if matches!(seed, Seed::Bed) {
                 f32::INFINITY
             } else {
-                queue.push(Node(p.y(), points.len() as u32));
+                queue.push(Node::new(p.y(), points.len() as u32));
                 p.y()
             };
             points.push(Vertex {
@@ -318,21 +364,7 @@ impl TerrainDetail {
                 drain,
             });
         }
-        let stride = usize::from(map.stride());
-        let mut network = flood(map, points, queue, &topology)?;
-        let width = network.map.dimensions()[0];
-        let area = network.map.cell_width().powi(2);
-        network.river = self.river_sheet(|[x, z], bed, surface| {
-            let i = z / stride * width + x / stride;
-            let [a, b, c] = bed;
-            let mut relative = std::array::from_fn(|k| f64::from(bed[k].y() - surface[k].y()));
-            relative.sort_unstable_by(f64::total_cmp);
-            let wet = 0.5 * (b - a).cross(c - a).y().abs() * submerged(relative, 0.) as f32;
-            network.channel_cover[i] = (network.channel_cover[i] + wet / area).min(1.);
-            for p in surface {
-                network.ceiling[i] = network.ceiling[i].max(p.y());
-            }
-        });
+        let network = flood(map, points, queue, &topology)?;
         Ok((
             network,
             DrainagePlan {
@@ -340,6 +372,30 @@ impl TerrainDetail {
                 topology,
             },
         ))
+    }
+
+    fn add_channel(&self, network: &mut PoolNetwork) {
+        network.river = self.channel(
+            &network.map,
+            &mut network.channel_cover,
+            &mut network.ceiling,
+        );
+    }
+    fn channel(&self, map: &HydrologyMap, cover: &mut [f32], ceiling: &mut [f32]) -> WaterSheet {
+        let stride = usize::from(map.stride());
+        let width = map.dimensions()[0];
+        let area = map.cell_width().powi(2);
+        self.river_sheet(|[x, z], bed, surface| {
+            let i = z / stride * width + x / stride;
+            let [a, b, c] = bed;
+            let mut relative = std::array::from_fn(|k| f64::from(bed[k].y() - surface[k].y()));
+            relative.sort_unstable_by(f64::total_cmp);
+            let wet = 0.5 * (b - a).cross(c - a).y().abs() * submerged(relative, 0.) as f32;
+            cover[i] = (cover[i] + wet / area).min(1.);
+            for p in surface {
+                ceiling[i] = ceiling[i].max(p.y());
+            }
+        })
     }
 
     fn drainage_topology(&self, map: &HydrologyMap) -> Result<Topology, &'static str> {
@@ -441,8 +497,9 @@ fn flood(
     } = topology;
     let mut pools = Vec::new();
     let mut stack = Vec::new();
-    while let Some(Node(h, index)) = queue.pop() {
-        let i = index as usize;
+    while let Some(node) = queue.pop() {
+        let i = node.index();
+        let h = points[i].spill;
         let drain = points[i].drain;
         for &neighbor in &edges[offsets[i]..offsets[i + 1]] {
             let v = &mut points[neighbor as usize];
@@ -452,7 +509,7 @@ fn flood(
             v.drain = drain;
             if v.p.y() >= h {
                 v.spill = v.p.y();
-                queue.push(Node(v.spill, neighbor));
+                queue.push(Node::new(v.spill, neighbor));
                 continue;
             }
             // Fill all connected points below this saddle in one pass.
@@ -478,7 +535,7 @@ fn flood(
                         stack.push(m);
                     } else {
                         w.drain = PoolOutlet::Pool(id);
-                        queue.push(Node(w.spill, m));
+                        queue.push(Node::new(w.spill, m));
                     }
                 }
             }
@@ -603,6 +660,31 @@ mod tests {
     use super::*;
     use crate::{DetailLevel, GridSpec, GroundRelief, TerrainSample, TerrainSnapshot};
     #[test]
+    fn priority_preserves_height_and_vertex_order() {
+        let elevations = [
+            1.,
+            0.,
+            -0.,
+            f32::MAX,
+            -1.,
+            0.,
+            f32::MIN,
+            -1.,
+            f32::MIN_POSITIVE,
+        ];
+        let mut heap = BinaryHeap::new();
+        let mut order = Vec::new();
+        for (i, h) in elevations.into_iter().enumerate() {
+            heap.push(Node::new(h, i as u32));
+            order.push(i);
+        }
+        order.sort_by(|&a, &b| elevations[a].total_cmp(&elevations[b]).then(a.cmp(&b)));
+        for i in order {
+            assert_eq!(heap.pop().unwrap().index(), i);
+        }
+    }
+
+    #[test]
     fn clipped_depth_integral() {
         assert_eq!(submerged([0.; 3], 0.), 0.);
         assert_eq!(submerged([0.; 3], 1.), 1.);
@@ -640,6 +722,18 @@ mod tests {
         )
         .unwrap();
         let map = Arc::new(map);
+        let smaller = GridSpec {
+            tiles: [1, 1],
+            ..g.spec()
+        }
+        .try_into()
+        .unwrap();
+        let other = TerrainSnapshot::from_fn(smaller, 1, |_| TerrainSample::soil(0.)).unwrap();
+        let wrong = Arc::new(HydrologyMap::build(&other, 4).unwrap());
+        assert!(matches!(
+            ground.drainage_while(wrong, None, |_| panic!("invalid grid reached the editor")),
+            Err("drainage grid mismatch")
+        ));
         let (net, plan) = ground.drainage_after(map.clone(), None).unwrap();
         // Fill the rut while retaining every seam and outlet. A cached
         // connection must not carry the previous basin or its capacity.

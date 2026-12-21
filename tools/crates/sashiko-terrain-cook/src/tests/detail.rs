@@ -183,3 +183,62 @@ fn edited_relief_matches_a_clean_bake_across_seams_and_undo() {
         prior = next;
     }
 }
+
+#[test]
+fn concurrent_drainage_and_reversible_bed_match_checked_rebuilds() {
+    let mut doc = document();
+    doc.rivers = Some(RiverSettings {
+        stride: 4,
+        min_catchment_m2: None,
+        width_m: 1.,
+        depth_m: 0.2,
+        speed_m_s: 0.3,
+    });
+    let base = TerrainCook::new(doc.clone()).unwrap();
+    let original = base.prepared().unwrap();
+    let mut prior = base.clone();
+    for k in 0..4 {
+        let edit = draw(
+            1,
+            k + 1,
+            [-0.45 + k as f32 * 0.3, 0.],
+            1.65,
+            TerrainEffect::Raise { metres: 0.42 },
+        );
+        let next = prior.apply(&[edit]).unwrap().cooked;
+        assert!(!next.reuse_bed(&base));
+        let river = next
+            .prepare_edit(&prior, |detail, map, river| {
+                assert_eq!(detail.base().grid(), map.grid());
+                river.triangles().collect::<Vec<_>>()
+            })
+            .unwrap()
+            .unwrap();
+        let clean = TerrainCook::new(next.document().clone()).unwrap();
+        let fast = next.prepared().unwrap();
+        let reference = clean.prepared().unwrap();
+        compare(&fast.detail, &reference.detail);
+        let pools = reference.pools.as_ref().unwrap();
+        assert!(river.into_iter().eq(pools.river().triangles()));
+        assert!(fast.pools.as_ref().unwrap().encode() == pools.encode());
+        assert!(
+            next.prepare_edit(&prior, |_, _, _| panic!("already prepared"))
+                .unwrap()
+                .is_none()
+        );
+        prior = next;
+    }
+    let undo = prior.update(doc).unwrap().cooked;
+    assert!(undo.reuse_bed(&base));
+    let restored = undo.prepared().unwrap();
+    assert!(restored.detail.shares_geometry(&original.detail));
+    assert!(std::sync::Arc::ptr_eq(
+        restored.pools.as_ref().unwrap(),
+        original.pools.as_ref().unwrap()
+    ));
+    assert!(restored.detail.base().generation() > original.detail.base().generation());
+    assert_eq!(
+        restored.detail.base().generation(),
+        undo.surface().generation()
+    );
+}

@@ -82,8 +82,8 @@ fn name_object<H: vk::Handle>(
 /// retain immutable programs; ordinary recording reads them without locking.
 pub(super) struct ShaderPrograms {
     owner: Arc<MemoryOwner>,
-    raster: OnceLock<Program>,
-    rasters: [OnceLock<Program>; RASTER_VARIANT_COUNT],
+    raster: OnceLock<Arc<Program>>,
+    rasters: [OnceLock<Arc<Program>>; RASTER_VARIANT_COUNT],
     initialization: Mutex<()>,
     bindings: BindingPool,
     implicit_raster: bool,
@@ -143,7 +143,7 @@ impl ShaderPrograms {
                 vk::SampleCountFlags::TYPE_1,
             )?;
             self.raster
-                .set(program)
+                .set(Arc::new(program))
                 .map_err(|_| RuntimeError::invalid("implicit Raster unexpectedly published"))?;
         }
         Ok(())
@@ -205,6 +205,7 @@ impl ShaderPrograms {
         &self,
         programs: &[impl Clone + Into<RasterPipelineRequest>],
         depth_samples: vk::SampleCountFlags,
+        previous: Option<&Self>,
     ) -> Result<(), RuntimeError> {
         let requests: Vec<_> = programs.iter().cloned().map(Into::into).collect();
         let distinct_programs = requests.iter().enumerate().filter(|(index, program)| {
@@ -265,8 +266,29 @@ impl ShaderPrograms {
                             ),
                         )
                     })?;
-                let program =
-                    Program::new_raster(Arc::clone(&self.owner), managed, depth, samples)?;
+                // Rebuild the descriptor budget every time. Only immutable
+                // variants on this device with the exact sample mask survive.
+                let existing = previous
+                    .filter(|p| Arc::ptr_eq(&p.owner, &self.owner))
+                    .and_then(|prev| {
+                        prev.rasters.iter().filter_map(OnceLock::get).find(|p| {
+                            p.raster_asset.same(managed)
+                                && p.raster_depth == depth
+                                && [SampleCount::X1, SampleCount::X4].into_iter().all(|s| {
+                                    p.raster_pipeline(s).is_some()
+                                        == samples.contains(sample_count_flags(s))
+                                })
+                        })
+                    });
+                let program = match existing {
+                    Some(p) => p.clone(),
+                    None => Arc::new(Program::new_raster(
+                        Arc::clone(&self.owner),
+                        managed,
+                        depth,
+                        samples,
+                    )?),
+                };
                 slot.set(program)
                     .map_err(|_| RuntimeError::invalid("Raster unexpectedly published"))?;
             }
