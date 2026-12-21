@@ -310,6 +310,57 @@ python -B "$project/check_rain.py" @series
 開始時に差が少なく、豪雨時に RGB のいずれかが 8 階調を超えて変わる画素があることを検査する。
 これは差分の検出であり、雨筋の連続性、飛沫の形や明滅は等倍の静止画と動画で判断する。
 
+<a id="wide-terrain"></a>
+
+### 広域地形の入力と描画を分けて測る
+
+[wide.rs](examples/wide.rs) は 256、1,024、2,048、4,096 m 四方で二つの検査を行う。
+地形は同じ種、同じメートル単位の起伏で、原点を中心とする。侵食、河道の掘削、ブラシは使わない。GPU 版では降雨用の排水網を作る。
+
+- 50 cm 間隔の全域を 64 m 四方ずつ生成する。斜度の計算用に外側を 1 サンプル広げ、
+  共有辺の全頂点で高さ・材質を含む `TerrainSample` を比較する。各辺の両端を含む。
+  中央 256 m も単独生成した 511² 個の内点と照合する。単独生成の外周には隣の試料がないので除く。
+  この検査に描画、細分化、流域計算や移動時の読み込みは含まない。
+- GPU 用の JSON では全域を 512² セルに固定し、格子間隔を 0.5、2、4、8 m に変える。
+  VT の密度、視野角、描画距離、地面からの視点の高さと経路を揃える。地表や影の形、
+  光線用メッシュの密度は一致しない。50 cm 間隔の全域同時描画とは区別する。
+
+[初回の準備](../../../docs/guides/terrain-lab.md#初回の準備)で作った Terrain Lab の `$assets` と
+新しい出力先を使う。実機計測は[排他手順](../../../docs/development/testing.md#shared-gpu)に従う。
+
+```powershell
+cargo test --release --locked -p terrain-lab --example wide
+cargo run --release --locked -p terrain-lab --example wide -- "$taskRun/wide"
+cargo build --release --locked -p terrain-lab --features native,memory-profiling
+$lab = 'target/release/terrain-lab.exe'
+$common = @('--assets',$assets,'--scene','terrain-rain-gi','--grass-route','--without-grass',
+    '--width','1920','--mute','--no-vsync','--frame-thread','high-qos','--ground-vt','960',
+    '--terrain-only','--frames','541','--profile-warmup','60','--memory-start','60')
+foreach ($pass in 'd3d12-a','vulkan-a','vulkan-b','d3d12-b') {
+    $api,$take = $pass.Split('-')
+    $flags = @()
+    if ($api -eq 'vulkan') { $flags = @('--vulkan') }
+    $sizes = @(256,1024,2048,4096)
+    if ($pass -in 'vulkan-a','d3d12-b') { [array]::Reverse($sizes) }
+    foreach ($m in $sizes) {
+        $out = "$taskRun/$api-$m-$take"
+        & $lab @common @flags --source "$taskRun/wide/$m.json" --frame-profile "$out.json" --cpu-times "$out-cpu.json" *> "$out.log"
+        if ($LASTEXITCODE) { throw $out }
+    }
+}
+foreach ($api in 'd3d12','vulkan') {
+    foreach ($m in 256,1024,2048,4096) {
+        python -B verification/scenes/terrain/ground_pages.py "$taskRun/$api-$m-a.json" "$taskRun/$api-$m-b.json"
+        if ($LASTEXITCODE) { throw "$api $m" }
+    }
+}
+```
+
+生成時の標準出力は 1 行 1 条件。50 cm 間隔でのバイト数は**全域分を展開した場合の計算値**。
+実測は各ログ末尾の `ground VT final` の `resident_bytes`・`chart_bytes` と
+`renderer memory` の `native.registered_bytes`・`native.device_local_process_usage_bytes` を使う。
+[結果と適用範囲](../../../docs/verification/world.md#wide-terrain)を参照。
+
 <a id="ground-pages"></a>
 
 ## 地表被覆の VT 比較
