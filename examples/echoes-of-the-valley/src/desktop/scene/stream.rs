@@ -130,7 +130,7 @@ impl Decoded {
             .collect();
         let beds = herbs::Beds::build(r, &surface, world_page, radii);
         let page = surface.layout.landscape.as_ref().and_then(|scene| {
-            let key = sashiko::asset::vt::PageKey::leaf([r.x as u16, r.z as u16]);
+            let key = sashiko::asset::vt::PageKey::leaf([r.x as u32, r.z as u32]);
             scene
                 .surface_page(key)
                 .inspect_err(|e| eprintln!("VT {key:?}: {e}; using resident root"))
@@ -200,7 +200,7 @@ impl Upload {
         let [soil, stone] = paints;
         let [diffuse, specular, page] = self.images;
         let r = self.request.region();
-        let key = PageKey::leaf([r.x as u16, r.z as u16]);
+        let key = PageKey::leaf([r.x as u32, r.z as u32]);
         let mut detail = None;
         let ground = if let Some(scene) = &self.data.surface.layout.landscape {
             // Upload::poll has observed the last accepted image completion.

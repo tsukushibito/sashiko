@@ -63,7 +63,7 @@ impl Trace {
                 capture.map(|c| (DebugView::Fallback, c.overlay.as_mut_slice())),
             )?;
             for sample in feedback.samples() {
-                self.counts[(frame + 1) * self.charts + usize::from(sample.owner) - 1] += 1;
+                self.counts[(frame + 1) * self.charts + sample.owner as usize - 1] += 1;
             }
             Ok(result)
         } else {
@@ -78,11 +78,16 @@ impl Trace {
 
 fn ordinary(pixels: &[u8], levels: &[u8], mut overlay: Option<&mut [u8]>) -> Coverage {
     let mut result = Coverage::default();
-    for (i, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+    for (i, &pixel) in pixels
+        .as_chunks::<{ FeedbackSample::BYTES }>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let Some(sample) = FeedbackSample::decode(pixel) else {
             continue;
         };
-        let finest = levels[usize::from(sample.owner) - 1];
+        let finest = levels[sample.owner as usize - 1];
         let exact = finest <= sample.mip;
         result.requested += 1;
         result.exact += u64::from(exact);
@@ -119,8 +124,8 @@ struct Row {
     published: u64,
     uploads: u64,
     evictions: u64,
-    demand: [u64; 16],
-    supplied: [u64; 16],
+    demand: [u64; 32],
+    supplied: [u64; 32],
 }
 
 const DIAGNOSTICS: [(DebugView, &str); 3] = [
@@ -388,7 +393,7 @@ mod tests {
     #[test]
     fn ordinary_uses_each_charts_own_mip_and_excludes_background() {
         let image =
-            [0u32, 1 << 20, (2 << 20) | (2 << 16), (2 << 20) | (1 << 16)].map(u32::to_le_bytes);
+            [0u64, 1 << 37, (2 << 37) | (2 << 32), (2 << 37) | (1 << 32)].map(u64::to_le_bytes);
         let result = ordinary(image.as_flattened(), &[0, 2], None);
         assert_eq!((result.requested, result.exact), (3, 2));
     }

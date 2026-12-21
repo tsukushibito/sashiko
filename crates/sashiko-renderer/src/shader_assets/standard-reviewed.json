@@ -42,7 +42,7 @@
     "material/surface.hlsli": "2baef073ee0019a2402553bc8b4146232f36eb27de50de97e021710faa06008e",
     "material/uv_gradient.hlsli": "22702c5bafa5cce84cded37ec62883d861291a6a89b97e5734c0e7cb2e218d19",
     "material/virtual_texture.hlsli": "44518a4040b7dd91bac69c2a2c83ac2afd0a8078d5d79f82d4018dfb81179e0a",
-    "material/vt_feedback.frag.hlsl": "d413cbf18c3938e3ad5076b42edf03b8b5f1491ec25f12669fe9e57ce9b8e925",
+    "material/vt_feedback.frag.hlsl": "c34397833024d30c0277ac79e55203e9a8fce75d7ba36f07e1d3316d6530ebb6",
     "material/vt_feedback.vert.hlsl": "23e89f40b5113bc1f2a79363d3d9944e172ce47979dd3198745e79935e65192c",
     "meadow.hlsli": "31d7be3b6e9bd7320c6409126cfb6851c538b2bb2805ce8ee9763007cba40563",
     "picking/pick.frag.hlsl": "ecb93c20751b346db2bff11a5c6a4fd071bfc138ba01ce635bd0ea6e59d81a1c",
@@ -584,10 +584,10 @@
       "spirv-reflection.json": "6c0b097b5f496801da6b29beae24a99a990b1cbad37ef7ef2e48ac2863f2f4dc"
     },
     "vt_feedback.frag": {
-      "spv": "5d59a548f3e92ad94a1d9251cd1a53ab5c5f35f7ae3a533bf70559a3ba114229",
-      "dxil": "ff328ac8d535a40b602ab12dd1c79ebbcef7f1e90de06d6a8f1e09a3f9b90783",
-      "reflection.txt": "8ffd8c32b6d48d682cf8abc54469404662685abfb05250eebcf6a202799c46d9",
-      "spirv-reflection.json": "4726835f2c4a1552624ce792ec4dae5ee1528634d9608db3451eaa7010a91949"
+      "spv": "28babbb143cbbf31aa4756243b1c521a4eacad70941c59c9462661cd3df4887b",
+      "dxil": "59148800fcfcaf672d2b6912278bf7c8abaaaf7e5788d56ab16bcd409a8f0ad5",
+      "reflection.txt": "667496b6cb1ad05af4aa699bd05457ea28587f623171ffe6bd9297bb9a0a5efe",
+      "spirv-reflection.json": "89fc17e910a5eafecf8b86859d0c92d940438a9f3cb873d832d90316f0fb5aa4"
     },
     "exposure_meter.comp": {
       "spv": "a14a0cb02d6974ad6eae65c31b2952aff0bde0b855ec32d5190abd5f1c53eb8f",

@@ -133,7 +133,7 @@ impl Args {
         self.feedback().into_iter().product::<u32>() as usize * 4
     }
     fn feedback_bytes(&self) -> usize {
-        self.overlay_bytes()
+        self.overlay_bytes() * 2
     }
     fn reserve(&self) -> u64 {
         (self.overlay_bytes() + self.feedback_bytes()) as u64 * residency::FRAMES.get() as u64

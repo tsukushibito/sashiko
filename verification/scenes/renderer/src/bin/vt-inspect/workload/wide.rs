@@ -18,7 +18,7 @@ impl PageProducer for Field {
         let width = (l.pixels()[0] >> key.mip).max(1);
         let edge = usize::from(l.side());
         let coord = |axis: usize, i: usize| {
-            let base = key.xy[axis] as u32 * u32::from(l.inner());
+            let base = key.xy[axis] * u32::from(l.inner());
             ((base + i as u32)
                 .saturating_sub(l.gutter().into())
                 .min(width - 1) as f32

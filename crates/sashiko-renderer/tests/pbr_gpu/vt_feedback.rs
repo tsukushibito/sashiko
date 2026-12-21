@@ -104,10 +104,10 @@ fn check(config: RuntimeConfig) -> PipelineResult<()> {
                 .wait_for_frame(id, Duration::from_secs(15))?
                 .ok_or("feedback timeout")?;
             if odd {
-                let (mip, expected) = if secondary { (0, 14) } else { (1, 5) };
+                let (mip, expected) = if secondary { (0, [4, 2]) } else { (1, [2, 1]) };
                 let mut count = 0;
                 for s in raster.read(&mut complete, pass)? {
-                    assert_eq!((s.owner, s.mip, s.index), (2035, mip, expected));
+                    assert_eq!((s.owner, s.mip, s.xy), (2035, mip, expected));
                     count += 1;
                 }
                 assert_eq!(count, 1024);
@@ -116,7 +116,7 @@ fn check(config: RuntimeConfig) -> PipelineResult<()> {
             let mut counts = [0; 4];
             for sample in raster.read(&mut complete, pass)? {
                 assert_eq!((sample.owner, sample.mip), (2034, 0));
-                counts[usize::from(sample.index)] += 1;
+                counts[(sample.xy[1] * 2 + sample.xy[0]) as usize] += 1;
             }
             assert_eq!(counts, if secondary { [0, 0, 0, 1024] } else { [256; 4] });
         }

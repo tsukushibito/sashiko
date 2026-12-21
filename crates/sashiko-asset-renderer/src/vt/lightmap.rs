@@ -126,7 +126,7 @@ impl PageProducer for LightmapTiles {
         let [w, h] = l.pixels().map(|v| (v >> page.mip).max(1) as usize);
         let [x, y] = page
             .xy
-            .map(|n| i32::from(n) * i32::from(l.inner()) - i32::from(l.gutter()) + 1);
+            .map(|n| n as i32 * i32::from(l.inner()) - i32::from(l.gutter()) + 1);
         let side = usize::from(l.side());
         for (i, dest) in out.as_chunks_mut::<16>().0.iter_mut().enumerate() {
             let col = (x + (i % side) as i32).clamp(0, w as i32 + 1);

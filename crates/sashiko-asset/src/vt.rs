@@ -23,11 +23,11 @@ pub use table::{PageTable, PageTicket, PageUse, PageView, PinnedPages};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PageKey {
     pub mip: u8,
-    pub xy: [u16; 2],
+    pub xy: [u32; 2],
 }
 
 impl PageKey {
-    pub fn leaf(xy: [u16; 2]) -> Self {
+    pub fn leaf(xy: [u32; 2]) -> Self {
         Self { mip: 0, xy }
     }
     pub fn parent(self) -> Option<Self> {
@@ -46,7 +46,7 @@ impl PageKey {
 /// may end part way through the last page. Stored blocks never straddle pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageLayout {
-    tiles: [u16; 2],
+    tiles: [u32; 2],
     side: u16,
     gutter: u8,
     planes: u8,
@@ -77,34 +77,51 @@ impl PageFormat {
 }
 
 impl PageLayout {
-    pub fn new(tiles: [u16; 2], side: u16, gutter: u8, planes: u8) -> io::Result<Self> {
+    pub fn new(tiles: [u32; 2], side: u16, gutter: u8, planes: u8) -> io::Result<Self> {
         if tiles.contains(&0)
             || !side.is_power_of_two()
             || side > 2048
             || gutter == 0
             || u16::from(gutter) * 2 >= side
             || !(1..=4).contains(&planes)
-            || u32::from(tiles[0]) * u32::from(tiles[1]) > 65536
+            || tiles.into_iter().any(|n| n > 65536)
         {
             return Err(invalid("invalid virtual texture layout"));
         }
-        Ok(Self {
+        let layout = Self {
             tiles,
             side,
             gutter,
             planes,
-            pixels: tiles.map(|t| u32::from(t) * u32::from(side - 2 * u16::from(gutter))),
+            pixels: tiles.map(|t| t * u32::from(side - 2 * u16::from(gutter))),
             format: PageFormat::Image(ImageBlobFormat::Rgba8),
             repeat: [false; 2],
-        })
+        };
+        // A full 65536-square pyramid fits u64, but not a 32-bit host.
+        let count = (0..=layout.root().mip)
+            .map(|m| {
+                let [w, h] = layout.dims(m);
+                w as u64 * h as u64
+            })
+            .sum::<u64>();
+        usize::try_from(count).map_err(|_| invalid("VT address exceeds this host"))?;
+        Ok(layout)
     }
-    /// The streaming atlas ABI uses 128² pages with one BC block of padding.
+    /// Default physical page, including the full block of padding per edge.
     pub fn image(pixels: [u32; 2], format: PageFormat, repeat: [bool; 2]) -> io::Result<Self> {
-        if pixels.iter().any(|&n| !(1..=65535).contains(&n)) {
-            return Err(invalid("invalid VT pixel extent"));
+        Self::image_with_side(pixels, format, repeat, 128)
+    }
+    pub fn image_with_side(
+        pixels: [u32; 2],
+        format: PageFormat,
+        repeat: [bool; 2],
+        side: u16,
+    ) -> io::Result<Self> {
+        if !matches!(side, 128 | 256) || pixels.contains(&0) {
+            return Err(invalid("invalid VT page side or pixel extent"));
         }
-        let tiles = pixels.map(|n| n.div_ceil(120) as u16);
-        let mut layout = Self::new(tiles, 128, 4, 1)?;
+        let tiles = pixels.map(|n| n.div_ceil(u32::from(side - 8)));
+        let mut layout = Self::new(tiles, side, 4, 1)?;
         // Wrapping a partial compressed block changes the phase of all the
         // following texels. Require aligned mips, or use the RGBA cook path.
         if format.block().0 == 4
@@ -130,7 +147,7 @@ impl PageLayout {
     pub fn pixels(self) -> [u32; 2] {
         self.pixels
     }
-    pub fn tiles(self) -> [u16; 2] {
+    pub fn tiles(self) -> [u32; 2] {
         self.tiles
     }
     pub fn inner(self) -> u16 {
@@ -158,7 +175,7 @@ impl PageLayout {
             // finest page, even when a mip floors an odd pixel extent.
             let n = self.pixels[i];
             let leaf = ((coord * n as f32) as u32).min(n - 1) / u32::from(self.inner());
-            (leaf >> mip) as u16
+            leaf >> mip
         });
         Some(PageKey { xy, mip })
     }
@@ -179,7 +196,7 @@ impl PageLayout {
         (usize::from(self.side) / edge).pow(2) * bytes * usize::from(self.planes)
     }
     pub fn root(self) -> PageKey {
-        let span = u32::from(self.tiles[0].max(self.tiles[1])).next_power_of_two();
+        let span = self.tiles[0].max(self.tiles[1]).next_power_of_two();
         PageKey {
             mip: span.ilog2() as u8,
             xy: [0, 0],
@@ -189,7 +206,7 @@ impl PageLayout {
         (mip <= self.root().mip).then(|| self.dims(mip))
     }
     fn dims(self, mip: u8) -> [usize; 2] {
-        self.tiles.map(|n| usize::from(n).div_ceil(1usize << mip))
+        self.tiles.map(|n| (n as usize).div_ceil(1usize << mip))
     }
     pub fn pages(self) -> impl Iterator<Item = PageKey> {
         (0..=self.root().mip).flat_map(move |mip| {
@@ -197,7 +214,7 @@ impl PageLayout {
             (0..h).flat_map(move |z| {
                 (0..w).map(move |x| PageKey {
                     mip,
-                    xy: [x as u16, z as u16],
+                    xy: [x as u32, z as u32],
                 })
             })
         })
@@ -206,7 +223,7 @@ impl PageLayout {
         if key.mip > self.root().mip {
             return Err(invalid("invalid VT mip"));
         }
-        let [x, z] = key.xy.map(usize::from);
+        let [x, z] = key.xy.map(|v| v as usize);
         let [w, h] = self.dims(key.mip);
         if x >= w || z >= h {
             return Err(invalid("invalid VT page"));
@@ -243,12 +260,12 @@ impl PageLayout {
         Ok([
             scale,
             scale,
-            g - f32::from(page.xy[0]) * s,
-            g - f32::from(page.xy[1]) * s,
+            g - page.xy[0] as f32 * s,
+            g - page.xy[1] as f32 * s,
         ])
     }
     fn regular_lattice(self) -> bool {
-        self.pixels == self.tiles.map(|n| u32::from(n) * u32::from(self.inner()))
+        self.pixels == self.tiles.map(|n| n * u32::from(self.inner()))
             && !self.repeat.contains(&true)
     }
     /// Rasterize into caller-owned storage. Adjacent gutters and corners
@@ -270,9 +287,7 @@ impl PageLayout {
         let size = self.pixels.map(|v| (v >> page.mip).max(1) as f32);
         let step = (1u32 << page.mip) as f32 / inner as f32;
         let regular = self.regular_lattice();
-        let origin = page
-            .xy
-            .map(|v| i32::from(v) * inner - i32::from(self.gutter));
+        let origin = page.xy.map(|v| v as i32 * inner - i32::from(self.gutter));
         let mut pixel = [0; 16];
         for y in 0..side {
             for x in 0..side {
@@ -286,7 +301,7 @@ impl PageLayout {
                     let texel = origin[i] + [x, y][i] as i32;
                     if regular {
                         // Preserve the world lattice even in the last partial mip.
-                        return ((texel as f32 + 0.5) * step).clamp(0., f32::from(self.tiles[i]));
+                        return ((texel as f32 + 0.5) * step).clamp(0., self.tiles[i] as f32);
                     }
                     let uv = (texel as f32 + 0.5) / size[i];
                     let coord = if self.repeat[i] {
@@ -321,7 +336,7 @@ pub trait PageProducer {
 #[serde(deny_unknown_fields)]
 struct Directory {
     version: u8,
-    tiles: [u16; 2],
+    tiles: [u32; 2],
     side: u16,
     gutter: u8,
     planes: u8,

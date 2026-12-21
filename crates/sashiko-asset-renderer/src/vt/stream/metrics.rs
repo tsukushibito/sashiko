@@ -19,8 +19,8 @@ pub struct Coverage {
     pub root_fallback: u64,
     pub in_flight: u64,
     pub dirty: u64,
-    pub demand: [u64; 16],
-    pub supplied: [u64; 16],
+    pub demand: [u64; 32],
+    pub supplied: [u64; 32],
 }
 
 impl Coverage {
@@ -127,15 +127,20 @@ impl VirtualTextures {
         pixels: &[u8],
         mut overlay: Option<(DebugView, &mut [u8])>,
     ) -> io::Result<Coverage> {
-        if !pixels.len().is_multiple_of(4)
+        if !pixels.len().is_multiple_of(FeedbackSample::BYTES)
             || overlay
                 .as_ref()
-                .is_some_and(|(_, dst)| dst.len() != pixels.len())
+                .is_some_and(|(_, dst)| dst.len() != pixels.len() / FeedbackSample::BYTES * 4)
         {
             return Err(invalid("VT feedback or overlay extent mismatch"));
         }
         let mut report = Coverage::default();
-        for (i, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        for (i, &pixel) in pixels
+            .as_chunks::<{ FeedbackSample::BYTES }>()
+            .0
+            .iter()
+            .enumerate()
+        {
             let color = if let Some(sample) = FeedbackSample::decode(pixel) {
                 let (id, requested) = self
                     .address(sample)

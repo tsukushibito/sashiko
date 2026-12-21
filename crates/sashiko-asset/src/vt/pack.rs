@@ -1,7 +1,9 @@
 //! Seekable page store. The manifest digest authenticates the file layout
-//! and each tile, so the first visible tile needs only two bounded reads.
+//! and each tile without loading all checksums at startup.
+mod directory;
 use super::{PageFormat, PageKey, PageLayout, PageProducer};
 use crate::{Digest, ImageBlob, invalid};
+use directory::Directory;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -18,8 +20,12 @@ pub struct ImageTiles<'a> {
 
 impl<'a> ImageTiles<'a> {
     pub fn new(image: &'a ImageBlob, repeat: [bool; 2]) -> io::Result<Self> {
+        Self::with_side(image, repeat, 128)
+    }
+    pub fn with_side(image: &'a ImageBlob, repeat: [bool; 2], side: u16) -> io::Result<Self> {
         let pixels = [image.width, image.height];
-        let layout = PageLayout::image(pixels, PageFormat::Image(image.format), repeat)?;
+        let layout =
+            PageLayout::image_with_side(pixels, PageFormat::Image(image.format), repeat, side)?;
         if image.mip_levels <= u32::from(layout.root().mip)
             || image.mip_levels > image.width.max(image.height).ilog2() + 1
         {
@@ -63,7 +69,7 @@ impl PageProducer for ImageTiles<'_> {
             .pixels()
             .map(|n| ((n >> page.mip).max(1) as usize).div_ceil(edge));
         let first = page.xy.map(|p| {
-            (usize::from(p) * usize::from(l.inner()) / edge) as i32
+            (p as usize * usize::from(l.inner()) / edge) as i32
                 - (usize::from(l.gutter()) / edge) as i32
         });
         let span = usize::from(l.side()) / edge;
@@ -96,8 +102,8 @@ impl PageProducer for ImageTiles<'_> {
     }
 }
 
-const FOOTER: &[u8; 8] = b"SVTPACK1";
-const MAX_DIRECTORY: usize = 16 << 20;
+const FOOTER: &[u8; 8] = b"SVTPACK2";
+const MAX_DIRECTORY: usize = 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,38 +111,47 @@ struct Index {
     pixels: [u32; 2],
     format: PageFormat,
     repeat: [bool; 2],
-    hashes: Vec<Digest>,
+    side: u16,
+    root: Digest,
 }
 
 /// One open descriptor per revision. The file cursor is serialized only
-/// for seek/read, never for hashing, decompression or runtime overlays.
+/// for the index walk and seek/read. Page hashing and painting run unlocked.
 pub struct TilePack {
     file: Mutex<File>,
     layout: PageLayout,
-    hashes: Vec<Digest>,
+    directory: Directory,
+    root: Digest,
 }
 
 impl TilePack {
     /// Write into a new staging file. Publish the file and returned digest together.
     pub fn cook(file: &Path, source: &impl PageProducer) -> io::Result<Digest> {
         let layout = source.layout();
-        let mut index = Index {
+        if layout
+            != PageLayout::image_with_side(
+                layout.pixels(),
+                layout.format(),
+                layout.repeat(),
+                layout.side(),
+            )?
+        {
+            return Err(invalid("expected a single VT image plane"));
+        }
+        let mut writer = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(file)?;
+        let directory = Directory::new(layout)?;
+        let root = directory.write(&mut writer, source)?;
+        let index = Index {
             pixels: layout.pixels(),
             format: layout.format(),
             repeat: layout.repeat(),
-            hashes: Vec::with_capacity(layout.page_count()),
+            side: layout.side(),
+            root,
         };
-        if layout != PageLayout::image(index.pixels, index.format, index.repeat)? {
-            return Err(invalid("expected a single VT image plane"));
-        }
-        let mut writer = io::BufWriter::new(File::create_new(file)?);
-        let mut page = vec![0; layout.bytes()];
-        for key in layout.pages() {
-            page.fill(0);
-            source.produce(key, &mut page)?;
-            index.hashes.push(Digest::of(&page));
-            writer.write_all(&page)?;
-        }
         let bytes = serde_json::to_vec(&index)?;
         if bytes.len() > MAX_DIRECTORY {
             return Err(invalid("VT directory overflow"));
@@ -145,7 +160,7 @@ impl TilePack {
         writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
         writer.write_all(FOOTER)?;
         writer.flush()?;
-        writer.get_ref().sync_all()?;
+        writer.sync_all()?;
         Ok(Digest::of(&bytes))
     }
     pub fn open(path: &Path, expected: Digest) -> io::Result<Self> {
@@ -165,16 +180,17 @@ impl TilePack {
             return Err(invalid("corrupt VT manifest"));
         }
         let index: Index = serde_json::from_slice(&bytes)?;
-        let layout = PageLayout::image(index.pixels, index.format, index.repeat)?;
-        if index.hashes.len() != layout.page_count()
-            || payload != layout.bytes() as u64 * index.hashes.len() as u64
-        {
+        let layout =
+            PageLayout::image_with_side(index.pixels, index.format, index.repeat, index.side)?;
+        let directory = Directory::new(layout)?;
+        if payload != directory.end {
             return Err(invalid("invalid VT pack length"));
         }
         Ok(Self {
             file: Mutex::new(file),
             layout,
-            hashes: index.hashes,
+            directory,
+            root: index.root,
         })
     }
 }
@@ -188,12 +204,16 @@ impl PageProducer for TilePack {
         if out.len() != self.layout.bytes() {
             return Err(invalid("wrong VT output size"));
         }
-        {
+        let expected = {
             let mut reader = self.file.lock().unwrap_or_else(|e| e.into_inner());
+            let expected = self
+                .directory
+                .page_digest(&mut reader, i as u64, self.root)?;
             reader.seek(SeekFrom::Start(i as u64 * out.len() as u64))?;
             reader.read_exact(out)?;
-        }
-        if Digest::of(out) != self.hashes[i] {
+            expected
+        };
+        if Digest::of(out) != expected {
             return Err(invalid("VT page digest mismatch"));
         }
         Ok(())
@@ -237,7 +257,7 @@ mod tests {
                 for (i, b) in out.chunks_exact(len).enumerate() {
                     let xy = [i % (128 / edge), i / (128 / edge)];
                     let coord = |j: usize| {
-                        ((usize::from(p.xy[j]) * 120 / edge + xy[j]) as i32) - (4 / edge) as i32
+                        ((p.xy[j] as usize * 120 / edge + xy[j]) as i32) - (4 / edge) as i32
                     };
                     assert_eq!(
                         b[..4],
@@ -253,6 +273,43 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn seekable_tree_rejects_damage_only_under_the_affected_branch() -> io::Result<()> {
+        struct Pages(PageLayout);
+        impl PageProducer for Pages {
+            fn layout(&self) -> PageLayout {
+                self.0
+            }
+            fn produce(&self, key: PageKey, out: &mut [u8]) -> io::Result<()> {
+                out.fill(self.0.index(key)? as u8);
+                Ok(())
+            }
+        }
+        let path = std::env::temp_dir().join(format!(
+            "sashiko-vt-tree-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let l = PageLayout::image_with_side(
+            [248 * 12; 2],
+            PageFormat::Image(ImageBlobFormat::Bc1),
+            [false; 2],
+            256,
+        )?;
+        let hash = TilePack::cook(&path, &Pages(l))?;
+        let pack = TilePack::open(&path, hash)?;
+        let mut out = vec![0; l.bytes()];
+        pack.produce(PageKey::leaf([0, 0]), &mut out)?;
+        let mut file = File::options().write(true).open(&path)?;
+        file.seek(SeekFrom::Start(l.page_count() as u64 * l.bytes() as u64))?;
+        file.write_all(&[0; 32])?;
+        assert!(pack.produce(PageKey::leaf([0, 0]), &mut out).is_err());
+        pack.produce(l.root(), &mut out)?;
+        assert!(out.iter().all(|&v| v == l.index(l.root()).unwrap() as u8));
+        drop((pack, file));
+        std::fs::remove_file(path)
+    }
+
     #[test]
     fn corrupt_detail_is_isolated_and_the_root_remains_readable() -> io::Result<()> {
         let path = std::env::temp_dir().join(format!(

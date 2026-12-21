@@ -1,7 +1,9 @@
 //! Fixed-capacity page residency. The owner retains each ticket until the
 //! read is cancelled or its transfer completes. A read never evicts a page.
+mod sparse;
 use super::{PageKey, PageLayout};
 use crate::invalid;
+use sparse::Sparse;
 use std::{
     io,
     sync::atomic::{AtomicU64, Ordering},
@@ -55,31 +57,31 @@ struct Slot {
     obsolete: bool,
 }
 
-/// Dense addresses retain both the owner and its local key. Different charts
+/// Virtual addresses retain both the owner and its local key. Different charts
 /// can request the same XY and mip without aliasing a slot or an invalidation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Address {
-    index: usize,
+    index: u64,
     member: u16,
     key: PageKey,
 }
 
 struct Directory {
     layout: PageLayout,
-    // The largest legal axis is u16::MAX. Store the start of each mip once
+    // Up to 65536 pages per axis. Store the start of each mip once
     // instead of summing all preceding areas for every feedback sample.
-    start: [usize; 17],
+    start: [u64; 17],
     root: Address,
 }
 
 impl Directory {
-    fn new(layout: PageLayout, member: u16, cursor: &mut usize) -> Self {
+    fn new(layout: PageLayout, member: u16, cursor: &mut u64) -> Self {
         let key = layout.root();
         let mut start = [0; 17];
         for mip in 0..=key.mip {
             start[usize::from(mip)] = *cursor;
             let [w, h] = layout.dims(mip);
-            *cursor += w * h;
+            *cursor += w as u64 * h as u64;
         }
         Self {
             layout,
@@ -95,14 +97,14 @@ impl Directory {
         if key.mip > self.root.key.mip {
             return Err(invalid("invalid VT mip"));
         }
-        let [x, y] = key.xy.map(usize::from);
+        let [x, y] = key.xy.map(|v| v as usize);
         let [w, h] = self.layout.dims(key.mip);
         if x >= w || y >= h {
             return Err(invalid("invalid VT page"));
         }
         Ok(Address {
             key,
-            index: self.start[usize::from(key.mip)] + y * w + x,
+            index: self.start[usize::from(key.mip)] + (y * w + x) as u64,
             member: self.root.member,
         })
     }
@@ -170,7 +172,8 @@ pub struct PageTable {
     serial: u64,
     directories: Box<[Directory]>,
     epoch: u64,
-    entries: Box<[Entry]>,
+    entries: Sparse,
+    saturated: u64,
     slots: Box<[Slot]>,
     requests: Vec<Address>,
     candidates: Vec<u16>,
@@ -185,7 +188,7 @@ impl PageTable {
     }
     pub fn shared(layouts: &[PageLayout], capacity: u16) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        if layouts.is_empty() || layouts.len() > usize::from(capacity) || layouts.len() > 4095 {
+        if layouts.is_empty() || layouts.len() > usize::from(capacity) {
             return Err(invalid("invalid VT pool or pinned root count"));
         }
         let mut count = 0;
@@ -194,19 +197,21 @@ impl PageTable {
             .enumerate()
             .map(|(i, &layout)| Directory::new(layout, i as u16, &mut count))
             .collect::<Box<[_]>>();
-        if usize::from(capacity) > count {
+        if u64::from(capacity) > count {
             return Err(invalid("invalid VT page capacity"));
         }
         let id = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .map_err(|_| invalid("VT table id exhausted"))?;
-        let mut entries = std::iter::repeat_with(Entry::default)
-            .take(count)
-            .collect::<Box<[_]>>();
+        // Allow visible misses in addition to the published and in-flight
+        // slots. At saturation keep existing votes, hits and pinned roots.
+        let slots = usize::from(capacity);
+        let limit = count.min((2 * slots + (4 * slots).max(4096)) as u64) as usize;
+        let mut entries = Sparse::new(limit);
         let mut slots = (0..capacity).map(|_| Slot::default()).collect::<Box<[_]>>();
         for dir in &directories {
             slots[usize::from(dir.root.member)].published = Some(dir.root);
-            entries[dir.root.index].slot = Some(dir.root.member);
+            entries.admit(dir.root.index).unwrap().slot = Some(dir.root.member);
         }
         Ok(Self {
             id,
@@ -214,8 +219,9 @@ impl PageTable {
             directories,
             epoch: 1,
             entries,
+            saturated: 0,
             slots,
-            requests: Vec::with_capacity(count),
+            requests: Vec::with_capacity(limit),
             candidates: Vec::with_capacity(capacity as usize),
             cursor: 0,
             sorted: false,
@@ -259,6 +265,7 @@ impl PageTable {
     pub fn begin_requests(&mut self) {
         self.epoch = self.epoch.checked_add(1).expect("VT epoch exhausted");
         self.requests.clear();
+        self.entries.begin(self.epoch);
         self.cursor = 0;
         self.sorted = false;
         for i in 0..self.directories.len() {
@@ -277,7 +284,10 @@ impl PageTable {
         Ok(())
     }
     fn vote(&mut self, page: Address, weight: u32) {
-        let entry = &mut self.entries[page.index];
+        let Some(entry) = self.entries.admit(page.index) else {
+            self.saturated = self.saturated.saturating_add(u64::from(weight));
+            return;
+        };
         if entry.touched != self.epoch {
             entry.touched = self.epoch;
             entry.votes = 0;
@@ -408,6 +418,7 @@ impl PageTable {
             return false;
         }
         self.slots[t.slot as usize].reservation = None;
+        self.entries.retire();
         let entry = &mut self.entries[t.address.index];
         entry.pending = None;
         entry.retry = self.epoch.saturating_add(u64::from(backoff));
@@ -421,6 +432,7 @@ impl PageTable {
         }
         if let Some(old) = self.replaced(t) {
             self.entries[old.index].slot = None;
+            self.entries.retire();
             self.slots[t.slot as usize].published = None;
         }
         self.slots[t.slot as usize].submitted = true;
@@ -440,6 +452,7 @@ impl PageTable {
         s.reservation = None;
         entry.pending = None;
         if s.obsolete {
+            self.entries.retire();
             return false;
         }
         s.published = Some(t.address);
@@ -447,9 +460,44 @@ impl PageTable {
         entry.dirty = false;
         true
     }
+    /// Demand that could not be tracked separately this epoch. Hits remain
+    /// protected, and the next demand set may admit these addresses again.
+    pub fn dropped_votes(&self) -> u64 {
+        self.saturated
+    }
+
+    /// Only active pages depend on an old revision. Unrequested pages will
+    /// already read from the next source. Iterate physical slots, not the map.
+    pub fn invalidate_where(
+        &mut self,
+        mut dirty: impl FnMut(PageKey) -> bool,
+    ) -> io::Result<usize> {
+        if self.directories.len() != 1 {
+            return Err(invalid("expected a single VT revision"));
+        }
+        let mut n = 0;
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            let published = slot.published;
+            let pending = slot
+                .reservation
+                .map(|t| t.address)
+                .filter(|&p| Some(p) != published);
+            for address in [published, pending].into_iter().flatten() {
+                if dirty(address.key) {
+                    self.invalidate(address.key)?;
+                    n += 1;
+                }
+            }
+        }
+        Ok(n)
+    }
     /// Mark the content as out of date. A late worker cannot clear this mark.
     pub fn invalidate(&mut self, key: PageKey) -> io::Result<()> {
         let index = self.directories[0].address(key)?.index;
+        if self.entries[index].slot.is_none() && self.entries[index].pending.is_none() {
+            return Ok(());
+        }
         let entry = &mut self.entries[index];
         entry.dirty = true;
         entry.retry = 0;
@@ -519,12 +567,13 @@ impl<T> PinnedPages<T> {
     /// The host has withdrawn this material. Its owner can now follow the
     /// host's usual frame retirement path, independent of the slot number.
     pub fn detach(&mut self, key: PageKey) -> Option<T> {
-        let index = self.table.layout().index(key).ok()?;
+        let index = self.table.layout().index(key).ok()? as u64;
         let slot = self.table.entries[index].slot?;
         if slot == 0 {
             return None;
         }
         self.table.entries[index] = Entry::default();
+        self.table.entries.retire();
         self.table.slots[usize::from(slot)] = Slot::default();
         self.images[usize::from(slot)].take()
     }
@@ -533,6 +582,59 @@ impl<T> PinnedPages<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn huge_sparse_world_reclaims_demand_and_keeps_live_revisions() -> io::Result<()> {
+        let l = PageLayout::new([32768; 2], 128, 4, 1)?;
+        assert_eq!(l.page_count(), 1_431_655_765);
+        let mut table = PageTable::new(l, 8)?;
+        let a = PageKey::leaf([32500, 31000]);
+        let first = reserve(&mut table, a);
+        for x in 0..10000 {
+            table.request(PageKey::leaf([x, 0]), 1)?;
+        }
+        assert!(table.dropped_votes() > 0);
+        assert!(table.entries.len() <= 4112);
+        assert_eq!(table.status(a)?, PageUse::Reading);
+        table.begin_requests();
+        assert_eq!(table.entries.len(), 2);
+        assert_eq!(table.invalidate_where(|p| p == a)?, 1);
+        assert!(!table.ready_to_upload(first));
+        assert!(table.cancel(first, 2));
+        assert!(table.reserve().is_none());
+        table.begin_requests();
+        table.request(a, 3)?;
+        assert!(table.reserve().is_none());
+        for i in 0..1024 {
+            let request = PageKey::leaf([i, i * 3]);
+            let t = reserve(&mut table, request);
+            assert!(table.submitted(t) && table.completed(t));
+            assert_eq!(table.lookup(request), Some((request, t.slot())));
+            assert!(table.entries.len() <= 9);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn largest_pyramid_and_second_directory_do_not_wrap() -> io::Result<()> {
+        let l = PageLayout::new([65536; 2], 128, 4, 1)?;
+        assert!(l.page_count() > u32::MAX as usize);
+        let mut table = PageTable::shared(&[l, l], 4)?;
+        let last = PageKey::leaf([65535; 2]);
+        assert_eq!(l.index(last)?, u32::MAX as usize);
+        assert_eq!(l.at_uv([1., 1.], 0), Some(last));
+        assert_eq!(l.root().mip, 16);
+        for member in [0, 1] {
+            table.request_in(member, last, 1)?;
+            let ticket = table.reserve().unwrap();
+            assert_eq!(ticket.member(), member as usize);
+            assert!(table.submitted(ticket) && table.completed(ticket));
+        }
+        assert_ne!(table.view(0)?.lookup(last), table.view(1)?.lookup(last));
+        assert!(PageLayout::new([65537, 2], 128, 4, 1).is_err());
+        Ok(())
+    }
+
     #[test]
     fn regional_pages_cannot_evict_a_published_draw_or_lose_their_root() -> io::Result<()> {
         let layout = PageLayout::new([5, 5], 128, 2, 2)?;

@@ -49,7 +49,7 @@ impl RuntimeLayer {
             } else {
                 span / (l.pixels[i] >> page.mip).max(1) as f32
             };
-            let first = (f32::from(page.xy[i]) * inner - f32::from(l.gutter)) * scale;
+            let first = (page.xy[i] as f32 * inner - f32::from(l.gutter)) * scale;
             let length = f32::from(l.side) * scale;
             let lo = self.min[i];
             let hi = self.max[i];
@@ -100,17 +100,23 @@ impl LayerStack {
         }
     }
 
+    #[cfg(test)]
+    fn changed_pages(&self, previous: &Self) -> io::Result<Vec<PageKey>> {
+        let changed = self.changes_from(previous)?;
+        Ok(self.layout().pages().filter(|&p| changed(p)).collect())
+    }
     /// Compute only at an edit boundary. A move invalidates both footprints.
     /// Equal prefix and suffix layers keep their contribution even on insert
     /// and removal. A new base requires a complete refresh.
-    pub fn changes_from(&self, previous: &Self) -> io::Result<Vec<PageKey>> {
+    pub fn changes_from<'a>(
+        &'a self,
+        previous: &'a Self,
+    ) -> io::Result<impl Fn(PageKey) -> bool + 'a> {
         let layout = self.layout();
         if layout != previous.layout() {
             return Err(invalid("changed VT dimensions require a new plan"));
         }
-        if !Arc::ptr_eq(&self.base, &previous.base) {
-            return Ok(layout.pages().collect());
-        }
+        let replace = !Arc::ptr_eq(&self.base, &previous.base);
         let same = |(a, b): &(&RuntimeLayer, &RuntimeLayer)| Arc::ptr_eq(&a.paint, &b.paint);
         let prefix = self
             .layers
@@ -123,13 +129,7 @@ impl LayerStack {
         let suffix = a.iter().rev().zip(b.iter().rev()).take_while(same).count();
         let a = &a[..a.len() - suffix];
         let b = &b[..b.len() - suffix];
-        if a.is_empty() && b.is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(layout
-            .pages()
-            .filter(|&p| a.iter().chain(b).any(|l| l.intersects(layout, p)))
-            .collect())
+        Ok(move |p| replace || a.iter().chain(b).any(|l| l.intersects(layout, p)))
     }
 }
 
@@ -186,8 +186,8 @@ mod tests {
         };
         let old = LayerStack::new(base.clone(), vec![road.clone(), mark(1.)?])?;
         let new = LayerStack::new(base.clone(), vec![road.clone(), mark(4.)?])?;
-        assert!(old.changes_from(&old.clone())?.is_empty());
-        let dirty = new.changes_from(&old)?;
+        assert!(old.changed_pages(&old.clone())?.is_empty());
+        let dirty = new.changed_pages(&old)?;
         assert_eq!(dirty.iter().filter(|p| p.mip == 0).count(), 8);
         assert!(!dirty.contains(&PageKey::leaf([2, 2])));
         assert!(dirty.contains(&layout.root()));
@@ -211,7 +211,7 @@ mod tests {
         let removed = LayerStack::new(base, vec![road])?;
         assert_eq!(
             removed
-                .changes_from(&old)?
+                .changed_pages(&old)?
                 .iter()
                 .filter(|k| k.mip == 0)
                 .count(),
@@ -231,7 +231,7 @@ mod tests {
         let old = LayerStack::new(base.clone(), vec![])?;
         let mark = RuntimeLayer::new([0., 1.3], [0.02, 1.6], |_, c| c[0] = 255)?;
         let painted = LayerStack::new(base, vec![mark])?;
-        let affected = painted.changes_from(&old)?;
+        let affected = painted.changed_pages(&old)?;
         for x in [0, 3, 4] {
             assert!(affected.contains(&PageKey::leaf([x, 1])));
         }
@@ -240,7 +240,7 @@ mod tests {
         painted.produce(PageKey::leaf([4, 1]), &mut out)?;
         assert!(out.contains(&255));
         let new = LayerStack::new(Arc::new(Blank(PageLayout::new([1; 2], 128, 4, 1)?)), vec![])?;
-        assert!(new.changes_from(&old).is_err());
+        assert!(new.changed_pages(&old).is_err());
         assert!(RuntimeLayer::new([f32::NAN, 0.], [1.; 2], |_, _| {}).is_err());
         Ok(())
     }

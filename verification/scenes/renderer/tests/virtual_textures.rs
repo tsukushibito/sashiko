@@ -309,7 +309,8 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     assert_eq!(stream.dispatch()?, 2);
     // Failure from the obsolete revision must not throttle the new one.
     let first = update(181)?;
-    assert_eq!(stream.revise(id, &old, first.clone())?, 3);
+    // Only the pending leaf and pinned root have old content.
+    assert_eq!(stream.revise(id, &old, first.clone())?, 2);
     assert!(stream.revise(id, &old, first.clone()).is_err());
     settle(&mut stream, &mut rt, &mut pool, budget)?;
     assert_eq!(stream.table(id)?.status(near)?, PageUse::Missing);
@@ -319,7 +320,7 @@ fn revisions(mut config: RuntimeConfig) -> PipelineResult<()> {
     let mut previous = None;
     for (current, red) in [(first, 181), (update(217)?, 217)] {
         if let Some(ref prior) = previous {
-            assert_eq!(stream.revise(id, prior, current.clone())?, 3);
+            assert_eq!(stream.revise(id, prior, current.clone())?, 2);
         }
         stream.begin_requests();
         stream.prefetch(id, near, 1)?;

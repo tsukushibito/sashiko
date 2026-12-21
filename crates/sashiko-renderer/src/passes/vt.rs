@@ -1,6 +1,6 @@
-//! Reduced-resolution texture feedback. A color texel is a 12-bit owner,
-//! 4-bit mip and 16-bit row-major page address. No fragment atomics or
-//! per-draw storage buffers are required. Occluders write owner zero.
+//! Reduced-resolution texture feedback. RG32_UINT carries independent XY
+//! coordinates (16 bits each) plus a 27-bit owner and 5-bit mip. All shader
+//! operations use ordinary 32-bit integers. Zero owner denotes an occluder.
 use crate::{
     core::{
         ImageFormat,
@@ -34,7 +34,7 @@ const PRIMARY: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
     },
     bindings: &[projection::LAYOUT],
     binding_bytes: &[projection::BYTES],
-    color_outputs: &[ImageFormat::Rgba8Unorm],
+    color_outputs: &[ImageFormat::Rg32Uint],
     sampling_pairs: &[],
     shaders: ShaderBinaries::metadata_only(),
     ..SHADOW
@@ -80,7 +80,7 @@ impl FeedbackProgram {
             &[],
         )?;
         // SAFETY: verified shader bytes. Both templates supply position and UV
-        // at 0/3, a 64-byte matrix, 22 vertex words, one UNORM color and D32.
+        // at 0/3, a 64-byte matrix, 22 vertex words, one uint2 color and D32.
         // The fragment shader has no descriptor accesses or side effects.
         unsafe {
             Ok(Self {
@@ -96,26 +96,30 @@ impl FeedbackProgram {
 #[derive(Clone, Copy, Debug)]
 pub struct FeedbackTarget([u32; 4]);
 impl FeedbackTarget {
+    pub const MAX_OWNER: u32 = (1 << 27) - 1;
     pub const OCCLUDER: Self = Self([1, 1, 0, 1]);
     pub fn new(
-        owner: u16,
+        owner: u32,
         pixels: [u32; 2],
         inner: u16,
         repeat: [bool; 2],
     ) -> Result<Self, GraphError> {
-        if !(1..4096).contains(&owner) || inner == 0 || pixels.contains(&0) {
+        if !(1..=Self::MAX_OWNER).contains(&owner) || inner == 0 || pixels.contains(&0) {
             return Err(GraphError::invalid_input("invalid VT feedback target"));
         }
         let tiles = pixels.map(|n| n.div_ceil(u32::from(inner)));
-        if u64::from(tiles[0]) * u64::from(tiles[1]) > 65536 || tiles[0].max(tiles[1]) > 32768 {
+        if tiles[0].max(tiles[1]) > 65536 {
             return Err(GraphError::invalid_input("VT feedback page range exceeded"));
         }
         let root = tiles[0].max(tiles[1]).next_power_of_two().ilog2();
         Ok(Self([
             pixels[0],
             pixels[1],
-            u32::from(owner) | (u32::from(repeat[0]) << 16) | (u32::from(repeat[1]) << 17),
-            u32::from(inner) | (root << 16),
+            owner,
+            u32::from(inner)
+                | (root << 16)
+                | (u32::from(repeat[0]) << 24)
+                | (u32::from(repeat[1]) << 25),
         ]))
     }
 }
@@ -153,18 +157,21 @@ pub struct FeedbackRaster {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeedbackSample {
-    pub owner: u16,
+    pub owner: u32,
     pub mip: u8,
-    pub index: u16,
+    pub xy: [u32; 2],
 }
 impl FeedbackSample {
-    pub fn decode(bytes: [u8; 4]) -> Option<Self> {
-        let value = u32::from_le_bytes(bytes);
-        let owner = (value >> 20) as u16;
+    pub const BYTES: usize = 8;
+    pub fn decode(bytes: [u8; Self::BYTES]) -> Option<Self> {
+        let bits = u64::from_le_bytes(bytes);
+        let pos = bits as u32;
+        let tag = (bits >> 32) as u32;
+        let owner = tag >> 5;
         (owner != 0).then_some(Self {
             owner,
-            mip: ((value >> 16) & 15) as u8,
-            index: value as u16,
+            mip: (tag & 31) as u8,
+            xy: [pos & 65535, pos >> 16],
         })
     }
 }
@@ -182,7 +189,7 @@ impl FeedbackRaster {
             ));
         }
         let extent = screen.map(|n| n.div_ceil(divisor));
-        let bytes = ImageDesc::rgba8(extent[0], extent[1])
+        let bytes = ImageDesc::rg32_uint(extent[0], extent[1])
             .byte_len()
             .and_then(|n| usize::try_from(n).ok())
             .ok_or_else(|| GraphError::invalid_input("feedback size overflow"))?;
@@ -218,7 +225,7 @@ impl FeedbackRaster {
         })?;
         let [w, h] = self.extent;
         prep.reserve_raster_pass(COLOR, SampleCount::X1, |pass| {
-            pass.transient_attachment(COLOR, ImageDesc::rgba8(w, h))?;
+            pass.transient_attachment(COLOR, ImageDesc::rg32_uint(w, h))?;
             pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
             pass.draws_sharing_bindings(&self.programs.primary, self.limit, 1)?;
             pass.draws_sharing_bindings(&self.programs.secondary, self.limit, 1)
@@ -280,7 +287,7 @@ impl FeedbackRaster {
             }
         }
         let [w, h] = self.extent;
-        let color = graph.image(COLOR, ImageDesc::rgba8(w, h))?;
+        let color = graph.image(COLOR, ImageDesc::rg32_uint(w, h))?;
         let depth = graph.image(DEPTH, ImageDesc::depth32(w, h))?;
         graph.raster(
             COLOR,
@@ -319,7 +326,7 @@ impl FeedbackRaster {
     }
     pub fn samples(&self) -> impl Iterator<Item = FeedbackSample> + '_ {
         self.pixels
-            .as_chunks::<4>()
+            .as_chunks::<{ FeedbackSample::BYTES }>()
             .0
             .iter()
             .filter_map(|&p| FeedbackSample::decode(p))
@@ -334,17 +341,18 @@ mod tests {
     use super::*;
     #[test]
     fn request_fields_do_not_alias_the_empty_value_or_each_other() {
-        assert_eq!(FeedbackSample::decode([0; 4]), None);
+        assert_eq!(FeedbackSample::decode([0; 8]), None);
         assert_eq!(
-            FeedbackSample::decode([0xff; 4]),
+            FeedbackSample::decode([0xff; 8]),
             Some(FeedbackSample {
-                owner: 4095,
-                mip: 15,
-                index: 65535
+                owner: FeedbackTarget::MAX_OWNER,
+                mip: 31,
+                xy: [65535; 2]
             })
         );
         assert!(FeedbackTarget::new(0, [128; 2], 120, [false; 2]).is_err());
-        assert!(FeedbackTarget::new(4096, [128; 2], 120, [false; 2]).is_err());
-        assert!(FeedbackTarget::new(1, [32768; 2], 120, [false; 2]).is_err());
+        assert!(FeedbackTarget::new(1 << 27, [128; 2], 120, [false; 2]).is_err());
+        assert!(FeedbackTarget::new(4096, [65536 * 120; 2], 120, [false; 2]).is_ok());
+        assert!(FeedbackTarget::new(1, [65536 * 120 + 1; 2], 120, [false; 2]).is_err());
     }
 }

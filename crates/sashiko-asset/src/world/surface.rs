@@ -11,6 +11,6 @@ pub struct SurfacePaging {
 }
 impl SurfacePaging {
     pub fn layout(self, grid: &Grid) -> io::Result<PageLayout> {
-        PageLayout::new(grid.dimensions, self.side, self.gutter, 2)
+        PageLayout::new(grid.dimensions.map(u32::from), self.side, self.gutter, 2)
     }
 }

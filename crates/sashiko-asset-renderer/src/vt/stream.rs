@@ -160,7 +160,7 @@ impl VirtualPlan {
         sources: &[Source],
         slots: u16,
     ) -> io::Result<Vec<TextureId>> {
-        if sources.len() > 4095 {
+        if sources.len() > usize::from(slots) {
             return Err(invalid("too many streamed charts"));
         }
         let layouts = sources.iter().map(|s| s.layout()).collect::<Vec<_>>();
@@ -188,7 +188,8 @@ impl VirtualPlan {
 
     fn reserve_pool(&mut self, atlas: AtlasLayout, count: usize) -> io::Result<usize> {
         let first = self.entries.len();
-        if first + count > 4095 || self.jobs == 0 || self.jobs > 4095 {
+        if first + count > FeedbackTarget::MAX_OWNER as usize || self.jobs == 0 || self.jobs > 4095
+        {
             return Err(invalid("invalid VT stream or queue capacity"));
         }
         let next = self
@@ -436,7 +437,7 @@ impl VirtualTextures {
     pub fn target(&self, id: TextureId) -> PipelineResult<FeedbackTarget> {
         let l = self.table(id)?.layout();
         Ok(FeedbackTarget::new(
-            id.index as u16 + 1,
+            id.index as u32 + 1,
             l.pixels(),
             l.inner(),
             l.repeat(),
@@ -458,12 +459,11 @@ impl VirtualTextures {
         if !Arc::ptr_eq(&old, &image.source) {
             return Err(invalid("stale runtime texture revision"));
         }
-        let dirty = next.changes_from(previous)?;
-        for &key in &dirty {
-            self.pools[image.pool].table.invalidate(key)?;
-        }
+        let n = self.pools[image.pool]
+            .table
+            .invalidate_where(next.changes_from(previous)?)?;
         image.source = next;
-        Ok(dirty.len())
+        Ok(n)
     }
     pub fn begin_requests(&mut self) {
         for pool in &mut self.pools {
@@ -480,11 +480,10 @@ impl VirtualTextures {
     /// Reject a mismatched or out-of-range feedback address before it can
     /// index CPU state. Caller associates the completion with this plan.
     pub fn address(&self, sample: FeedbackSample) -> Option<(TextureId, PageKey)> {
-        let i = usize::from(sample.owner).checked_sub(1)?;
+        let i = (sample.owner as usize).checked_sub(1)?;
         let l = self.images.get(i)?.atlas.pages();
         let [w, h] = l.page_dimensions(sample.mip)?;
-        let n = usize::from(sample.index);
-        if n >= w * h {
+        if sample.xy[0] as usize >= w || sample.xy[1] as usize >= h {
             return None;
         }
         Some((
@@ -494,7 +493,7 @@ impl VirtualTextures {
             },
             PageKey {
                 mip: sample.mip,
-                xy: [(n % w) as u16, (n / w) as u16],
+                xy: sample.xy,
             },
         ))
     }
