@@ -238,6 +238,12 @@ PNG と 8-bit RGB・グレースケールの JPEG を入力にできる。JPEG �
 `VirtualPlan::prepare` で Graph と常駐画像、`staging_bytes` で配置の余白を含めた
 転送用メモリを見積もる。要求パスの画像と読み戻し、他の資産の容量は別途確保する。
 
+通常の材質入力には `VirtualTextures::material_texture` で単面の画像を渡す。
+[地表被覆](terrain.md#ground-pages)のように複数面を一緒に読む層は `material_planes(id, 4)` のように
+必要な面数を指定する。計画に登録したページの面数と、材質が要求する形式・面数の両方を束縛時に照合する。
+ウィンドウから独立に転送を進める場合は、[転送用の実行枠](vulkan.md#vt-streaming)を準備して
+`VirtualPlan::load_on` と `VirtualTextures::update_on` に同じ描画器のキューを渡す。
+
 `metrics` を有効にした検証用ビルドでは、完了した要求画像を `VirtualTextures::inspect`
 へ渡すと、現在の常駐表で満たせる画面上のサンプル数と Mip 分布が得られる。
 背景を分母に含めず、対象がない場合は割合を返さない。任意の RGBA8 出力先に

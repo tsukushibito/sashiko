@@ -182,6 +182,46 @@ mod tests {
     }
 
     #[test]
+    fn paged_ground_preserves_the_substrate_and_dynamic_inputs() -> Result<()> {
+        let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?;
+        assert!(graphs["boulder"].paged_ground().is_none());
+        let direct = graphs["ground"].compile()?;
+        let paged = graphs["ground"].paged_ground().unwrap();
+        assert!(paged.paged_ground().is_none());
+        let paged = paged.compile()?;
+        assert_ne!(direct.shader_key(), paged.shader_key());
+        assert_eq!(paged.normal_uv_set(), Some(1));
+        assert_eq!(paged.maps().len(), 11);
+        assert_eq!(paged.coverage_key(), direct.coverage_key());
+        for map in direct.maps() {
+            let name = &map.texture.image;
+            let keep = !matches!(name.as_str(), "sward" | "sward_relief");
+            assert_eq!(
+                paged.maps().iter().any(|m| m.texture.image == *name),
+                keep,
+                "{name}"
+            );
+        }
+        let ir::Operation::GroundPages {
+            pages,
+            weights,
+            extra,
+            water,
+            ..
+        } = paged.operations().last().unwrap()
+        else {
+            panic!("expected ground pages")
+        };
+        let names =
+            [*pages, *weights, *extra, *water].map(|i| paged.maps()[i].texture.image.as_str());
+        assert_eq!(
+            names,
+            ["habitat_pages", "habitat", "habitat_extra", "water"]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn wet_and_dry_ground_share_the_same_five_grain_samples() {
         let graphs =
             ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();

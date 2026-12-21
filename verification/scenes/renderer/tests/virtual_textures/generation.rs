@@ -105,6 +105,9 @@ fn generated(mut config: RuntimeConfig, side: u16) -> PipelineResult<()> {
     )?;
     let mut pool = GraphPool::new(prep.graph_capacity(Default::default())?, 2)?;
     let mut stream = plan.load(&mut rt, &mut pool, TIMEOUT)?.unwrap();
+    assert!(stream.material_texture(id).is_err());
+    assert!(stream.material_planes(id, 3).is_err());
+    stream.material_planes(id, 4)?;
     #[cfg(feature = "scene-stream-metrics")]
     let mut state = stream.feedback_state();
     let key = PageKey::leaf([31998, 30001]);

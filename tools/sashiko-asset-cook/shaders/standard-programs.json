@@ -764,6 +764,12 @@
       "group": "standard",
       "native_only": true
     },
+    "ground_page.comp": {
+      "source": "material/ground_page.comp.hlsl",
+      "defines": [],
+      "group": "standard",
+      "native_only": true
+    },
     "vt_generate.comp": {
       "source": "material/vt_generate.comp.hlsl",
       "defines": [],
@@ -2230,6 +2236,7 @@
         "material/sampling.hlsli",
         "material/material_sampling.hlsli",
         "material/closure.hlsli",
+        "material/ground_grain.hlsli",
         "material/virtual_texture.hlsli",
         "geometry/octahedral.hlsli",
         "lighting/pbr_lighting.hlsli",

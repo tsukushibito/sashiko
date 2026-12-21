@@ -127,6 +127,18 @@ fn operations(
         let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
             Operation::Surface(m) => surface(t, m),
+            Operation::GroundPages {
+                base,
+                pages,
+                weights,
+                extra,
+                water,
+            } => {
+                declarations.push_str(include_str!("ground_pages.hlsli"));
+                format!(
+                    "ground_pages(c{base},frame,view,uv1,uv0,texel{weights},map{weights},map{extra},state{extra},texel{water},map{pages},state{pages})"
+                )
+            }
             Operation::GroundCover {
                 base,
                 color,

@@ -72,3 +72,19 @@ fn retries_and_late_delivery_preserve_draw_identity() {
     assert_eq!(report.draws[2].frame, 2);
     assert!(report.draws[2].presentation.is_none());
 }
+#[test]
+fn delayed_counter_tracks_the_issuing_frame_and_session() {
+    let now = std::time::Instant::now();
+    let first = super::Session::start(2, now).unwrap();
+    let row = super::FrameCounters::current().unwrap();
+    super::presented(now, std::time::Duration::ZERO);
+    row.count("transfer", 2);
+    super::presented(now, std::time::Duration::ZERO);
+    row.count("transfer", 3);
+    let report = first.finish();
+    assert_eq!(report.frames[0].counters, [("transfer", 5)]);
+    assert!(report.frames[1].counters.is_empty());
+    let next = super::Session::start(2, now).unwrap();
+    row.count("transfer", 4);
+    assert!(next.finish().frames[0].counters.is_empty());
+}

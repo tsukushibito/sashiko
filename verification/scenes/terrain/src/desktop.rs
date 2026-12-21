@@ -99,6 +99,9 @@ pub(super) struct Options {
     /// Isolate the grid's raster passes, keeping weather and GI updates intact.
     #[arg(long, requires = "frames")]
     terrain_only: bool,
+    /// Compose static ground cover on the GPU at this many texels per metre.
+    #[arg(long,value_name="TEXELS_PER_METRE",value_parser=clap::value_parser!(u32).range(1..),conflicts_with="studio_check")]
+    ground_vt: Option<u32>,
     /// Inspect the terrain, river and pools without props or their GI proxies.
     #[arg(long, conflicts_with = "terrain_only")]
     bare_ground: bool,
@@ -212,6 +215,7 @@ pub(super) fn run(
             &options.profile,
             extent,
             !matches!(scene, Scene::Edit | Scene::Erosion),
+            |stage, renderer| stage.rt.drain_ground_pages(renderer),
             || open(assets, backend, scene, extent, false, options, None),
         );
     }
@@ -295,6 +299,12 @@ fn open(
         base.clone()
     };
     let light = Light::for_scene(scene);
+    if options.ground_vt.is_some() && (interactive || matches!(scene, Scene::Edit | Scene::Erosion))
+    {
+        return Err(
+            "--ground-vt requires a static terrain scene and shots, QA or a profile".into(),
+        );
+    }
     let mut ground = crate::lab::prepare(&cook)?;
     let models = if options.bare_ground {
         None
@@ -314,17 +324,34 @@ fn open(
     }
     let start = ground.scene.spawn(ground.detail.base().grid());
     let feet = ground.feet(start)?;
-    let mut lens = match options.camera {
-        Some(i) => Lens::preset(i),
-        None if options.night => camera::Survey::Grazing.lens(1),
-        None => Lens::scripted(scene, 1, feet),
+    let initial = || {
+        if options.night {
+            camera::Survey::Grazing.lens(1)
+        } else {
+            Lens::scripted(scene, 1, feet)
+        }
     };
-    if interactive && !matches!(scene, Scene::Walk) {
-        lens.place_on(&ground);
-    }
-    if matches!(options.camera, Some(10 | 12..=16)) {
-        lens.close_to(&ground);
-    }
+    let lens = if interactive {
+        let mut lens = options.camera.map(Lens::preset).unwrap_or_else(initial);
+        if !matches!(scene, Scene::Walk) {
+            lens.place_on(&ground);
+        }
+        if matches!(options.camera, Some(10 | 12..=16)) {
+            lens.close_to(&ground);
+        }
+        lens
+    } else {
+        // Warm the same initial view used for the first draw on both paths.
+        capture_lens(
+            &ground,
+            options.survey,
+            options.camera,
+            options.grass_route,
+            1,
+            1,
+        )?
+        .unwrap_or_else(initial)
+    };
     let controls = Controls {
         interactive,
         ..Controls::default()
@@ -373,6 +400,7 @@ fn open(
     let snapshot = env.snapshot(lab::instant(0, 0));
     let water = lab::water(&cook, &ground)?;
     let settings = TerrainSettings {
+        ground_texels_per_metre: options.ground_vt,
         extent,
         light,
         virtual_shadows: options.shadows != Some(Shadows::Off),
@@ -389,6 +417,7 @@ fn open(
             quality.then_some(CapturePlane::Quality)
         },
     };
+    let opening = std::time::Instant::now();
     let (renderer, mut rt) = TerrainRenderer::open(
         window,
         assets,
@@ -403,7 +432,16 @@ fn open(
             models,
         },
     )?;
+    if !interactive {
+        println!(
+            "terrain renderer open {:.3} ms",
+            opening.elapsed().as_secs_f64() * 1000.
+        );
+    }
     rt.grass.close_level = options.grass_level;
+    if let Some(pages) = rt.ground_page_stats() {
+        println!("ground VT loaded {pages:?}");
+    }
     rt.display_hz = options.rain_hz.as_deref().unwrap_or("60").parse()?;
     rt.water_view = options.water_view.map(Into::into).unwrap_or_default();
     let stage = Stage {
@@ -428,6 +466,41 @@ fn open(
         },
     };
     Ok((host, renderer, stage))
+}
+fn capture_lens(
+    ground: &Ground,
+    survey: Option<camera::Survey>,
+    choice: Option<usize>,
+    grass_route: bool,
+    tick: u32,
+    n: u32,
+) -> Result<Option<Lens>> {
+    if !grass_route {
+        let Some(mut lens) = survey
+            .map(|s| s.lens(n))
+            .or_else(|| choice.map(Lens::preset))
+        else {
+            return Ok(None);
+        };
+        if matches!(survey, Some(camera::Survey::Meadow))
+            || survey.is_none() && matches!(choice, Some(6..=10 | 12..=16))
+        {
+            lens.close_to(ground);
+        }
+        return Ok(Some(lens));
+    }
+    let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
+    let x = -9.5 + 5. * f;
+    let z = 3.5 - 6. * f;
+    let h = ground
+        .detail
+        .height([x, z])
+        .ok_or("meadow route outside terrain")?;
+    Ok(Some(Lens {
+        eye: Vec3::new(x, h + 0.40 + 1.2 * f, z),
+        yaw: 0.27 - 0.6 * f,
+        pitch: -0.32 - 0.2 * f,
+    }))
 }
 impl Stage {
     fn replace(&mut self, renderer: &mut WindowRenderer, cook: TerrainCook) -> Result<()> {
@@ -482,36 +555,15 @@ impl Stage {
             }
             self.rt.weather.walk(from, self.feet);
         }
-        self.rt.lens = match self.survey {
-            Some(survey) => survey.lens(n),
-            None => self
-                .choice
-                .map(Lens::preset)
-                .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet)),
-        };
-        if matches!(self.survey, Some(camera::Survey::Meadow))
-            || self.survey.is_none() && matches!(self.choice, Some(6..=10 | 12..=16))
-        {
-            let eye = self.rt.lens.eye;
-            let y = self.rt.ground.detail.height([eye.x(), eye.z()]).unwrap();
-            self.rt.lens.eye = Vec3::new(eye.x(), y + 0.4, eye.z());
-        }
-        if self.grass_route {
-            let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
-            let x = -9.5 + 5. * f;
-            let z = 3.5 - 6. * f;
-            let h = self
-                .rt
-                .ground
-                .detail
-                .height([x, z])
-                .ok_or("meadow route outside terrain")?;
-            self.rt.lens = Lens {
-                eye: Vec3::new(x, h + 0.40 + 1.2 * f, z),
-                yaw: 0.27 - 0.6 * f,
-                pitch: -0.32 - 0.2 * f,
-            };
-        }
+        self.rt.lens = capture_lens(
+            &self.rt.ground,
+            self.survey,
+            self.choice,
+            self.grass_route,
+            tick,
+            n,
+        )?
+        .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet));
         if self.grass_demo {
             // A real, grounded actor, independent of the observing lens.
             // Two crossings at walk and run speeds, then ten seconds of recovery.
@@ -567,7 +619,11 @@ impl Stage {
         }
         Ok(())
     }
-    fn finish(mut self, renderer: WindowRenderer) -> Result<()> {
+    fn finish(mut self, mut renderer: WindowRenderer) -> Result<()> {
+        self.rt.drain_ground_pages(&mut renderer)?;
+        if let Some(pages) = self.rt.ground_page_stats() {
+            println!("ground VT final {pages:?}");
+        }
         let mut rt = renderer.into_runtime()?;
         if let Some(p) = self.rt.probes.take() {
             p.release(&mut rt)?;

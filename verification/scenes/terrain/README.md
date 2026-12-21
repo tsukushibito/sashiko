@@ -310,6 +310,81 @@ python -B "$project/check_rain.py" @series
 開始時に差が少なく、豪雨時に RGB のいずれかが 8 階調を超えて変わる画素があることを検査する。
 これは差分の検出であり、雨筋の連続性、飛沫の形や明滅は等倍の静止画と動画で判断する。
 
+<a id="ground-pages"></a>
+
+## 地表被覆の VT 比較
+
+固定した地形の撮影と計測では `--ground-vt 960` で
+[地表被覆の GPU 合成](../../../docs/design/terrain.md#ground-pages)を有効にする。値は 1 m あたりの希望テクセル数。
+省略時は直接描画。制作画面、盛り土、侵食によって地形を入れ替えるシーンとは併用できない。
+
+[立体草の作例](../../../docs/guides/terrain-runtime.md#ノシバとチガヤを配置する) の `$meadow` と、
+[材質診断の準備](../../../docs/guides/profiling.md#material-diagnostics) で作った計測用の
+`$assets`、比較用の `no-cover`、実行ファイルを使う。[共有 GPU の排他](../../../docs/development/testing.md#shared-gpu)
+の中で下の例を実行する。Vulkan では `$api` を変えて `$common` に `--vulkan` を追加する。
+
+```powershell
+$api = 'd3d12'
+$lab = 'target/release/terrain-lab.exe'
+$common = @('--source',"$meadow/terrain.json",'--assets',$assets,'--scene','terrain-rain-gi',
+    '--grass-route','--without-grass','--width','1920','--mute','--no-vsync','--frame-thread','high-qos')
+$profile = @('--terrain-only','--frames','541','--profile-warmup','60','--memory-start','60')
+try {
+    foreach ($run in 'direct1','vt1','off1','off2','vt2','direct2') {
+        $out = "$taskRun/$api-$run"
+        $extra = @()
+        $env:SASHIKO_MATERIAL_DIAGNOSTIC = $null
+        if ($run.StartsWith('off')) { $env:SASHIKO_MATERIAL_DIAGNOSTIC = 'no-cover' }
+        if ($run.StartsWith('vt')) { $extra = @('--ground-vt','960') }
+        & $lab @common @profile @extra --frame-profile "$out.json" --cpu-times "$out-cpu.json"
+        if ($LASTEXITCODE) { throw $run }
+    }
+} finally {
+    $env:SASHIKO_MATERIAL_DIAGNOSTIC = $null
+}
+foreach ($mode in 'direct','vt','off') {
+    python -B verification/scenes/terrain/ground_pages.py "$taskRun/$api-${mode}1.json" "$taskRun/$api-${mode}2.json"
+}
+& $lab @common --shots "$taskRun/$api-direct" --all-frames
+& $lab @common --shots "$taskRun/$api-vt" --all-frames --ground-vt 960
+python -B verification/scenes/terrain/check_ground_pages.py "$taskRun/$api-direct" "$taskRun/$api-vt"
+```
+
+固定視点の計測では `--grass-route` を `--camera 6` に換え、別の出力先で実行する。
+乾いた地表の 5 素材を並べて見るには、撮影の `$common` から `--grass-route --without-grass` を外し、
+`--bare-ground --survey strip --ground-style strip --dry --still` を加える。
+別の出力先に `--all-frames` なしで撮り、比較スクリプトに `--still` を付ける。
+
+`ground_vt` は CPU 区間、`ground_vt.gpu_ns` は生成・コピー・ページ表の更新を含む別投入の GPU 時間。
+完了を回収した時点で投入元のフレームに記録する。`combined_gpu` は描画 Graph、別投入、表示処理の時間を
+各フレームで合計してから集計する。並行実行があり得るため、実時間は `interval` も確認する。
+`ground_vt.transfer_bytes` は GPU 内のページコピーと表のパッチの合計。ロード中の転送は含まない。
+`graph_build_cpu` と `compile_cpu` は描画用 Graph の構築とコンパイル、
+`draw_*_cpu` は同じ投入に対応するネイティブの準備・記録・投入・回収。区間が重なるので合計しない。
+撮影は毎回 GPU 完了を待つ。移動中の画質とタイミングは別に記録する。
+
+`check_ground_pages.py` は全 241 枚、代表 10 枚または静止画 1 枚の同じ組で、RGB の平均絶対差と輝度の SSIM を集計する。
+輝度からガウスぼかし（11×11、σ=1.5）を引き、画面下端を基準に重複しない 32×32 画素ごとに標準偏差を測る。
+直接版で 1.5 階調を超えた区画のうち、VT 版で 20% 未満または 45% 未満に下がった数を示す。
+全フレームがあるときは連続する 2 枚で輝度の変化量の差も測る。いずれも見直す場所を探す指標なので、
+候補の前後を含め、継ぎ目、急なぼけ、濡れと反射を目視で確認する。
+
+GPU の検証は計測と別に行う。上の撮影・計測用の `$common` をそのまま使い、API ごとに実行する。
+同じ 256 m 四方に対して、960 では 1 辺 2,048 ページ、30001 では 64,003 ページを扱う。
+後者は仮想アドレスの端数と容量を調べる設定で、実用向けの解像度ではない。
+
+```powershell
+cargo build --release --locked -p terrain-lab --features native,development-validation
+foreach ($rate in 960,30001) {
+    $n = if ($rate -eq 960) { 72 } else { 80 }
+    $out = "$taskRun/$api-validate-$rate.json"
+    & $lab @common --terrain-only --frames $n --profile-warmup 8 --ground-vt $rate --frame-profile $out --cpu-times "$taskRun/$api-validate-$rate-cpu.json"
+    if ($LASTEXITCODE) { throw "ground VT $rate" }
+    python -B verification/scenes/terrain/ground_pages.py --warmup 0 $out
+    if ($LASTEXITCODE) { throw "missing GPU timing at $rate" }
+}
+```
+
 ## 定常計測
 
 ```powershell

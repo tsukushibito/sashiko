@@ -16,7 +16,11 @@ pub(super) fn run(args: Options, assets: &Path, backend: RuntimeConfig) -> Resul
     } else {
         SIZE
     };
-    measurement::run(&args.measurement, extent, scene.rain(), || {
-        open(assets, backend, scene, extent, false, &args.options)
-    })
+    measurement::run(
+        &args.measurement,
+        extent,
+        scene.rain(),
+        |_, _| Ok(()),
+        || open(assets, backend, scene, extent, false, &args.options),
+    )
 }

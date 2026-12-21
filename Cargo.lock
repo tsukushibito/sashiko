@@ -2337,6 +2337,7 @@ dependencies = [
  "sashiko-animation-character",
  "sashiko-animation-motion-matching",
  "sashiko-asset",
+ "sashiko-asset-renderer",
  "sashiko-audio",
  "sashiko-environment",
  "sashiko-heap",

@@ -525,6 +525,31 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         })
     }
 
+    #[cfg(all(
+        windows,
+        feature = "presentation",
+        any(feature = "vulkan", feature = "d3d12")
+    ))]
+    pub(crate) fn prepare_initial_images(
+        &mut self,
+        images: impl IntoIterator<Item = ImageDesc>,
+    ) -> PipelineResult<()> {
+        let mut setup = Preparation::new(self.configured.frames_in_flight());
+        setup.add_requirements(
+            self.configured.graph_requirements(),
+            self.configured.working_set(),
+        )?;
+        let transfer = self.include_streaming(&mut setup)?;
+        for desc in images {
+            self.check_texture_support(desc, false)?;
+            setup.add_working_set(WorkingSet {
+                resources: &[ResourceClass::Image { desc, count: 1 }],
+                ..Default::default()
+            })?;
+        }
+        self.apply_native_set(&setup, transfer)
+    }
+
     /// Reserve additional physical images and upload space at a capacity-change boundary.
     /// Include old and candidate versions that may overlap. Call once per added capacity.
     pub fn prepare_texture(

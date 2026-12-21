@@ -105,6 +105,7 @@ pub(super) fn run(
     args: &Options,
     extent: [u32; 2],
     steady_state: bool,
+    retire_streams: impl FnOnce(&mut Stage, &mut WindowRenderer) -> Result<()>,
     open: impl FnOnce() -> Result<(WindowHost<Controls>, WindowRenderer, Stage)>,
 ) -> Result<()> {
     #[cfg(not(feature = "memory-profiling"))]
@@ -155,9 +156,11 @@ pub(super) fn run(
     game.sample_cpu();
     host.run(&mut game, Some(end), WAIT)?;
     #[cfg(feature = "memory-profiling")]
+    let before_drain = Snapshot::now();
+    retire_streams(&mut game.stage, &mut game.renderer)?;
+    #[cfg(feature = "memory-profiling")]
     {
         let steady = game.samples[1].since(game.samples[0]);
-        let before_drain = Snapshot::now();
         if !game.renderer.wait_idle(WAIT)? {
             return Err("memory profile drain timed out".into());
         }

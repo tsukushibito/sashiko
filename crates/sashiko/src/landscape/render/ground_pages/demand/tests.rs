@@ -1,0 +1,156 @@
+use super::*;
+use std::collections::HashSet;
+
+fn sample() -> View {
+    View {
+        uv: [0.5; 2],
+        size: [256.; 2],
+        height: 0.4,
+        yaw: 0.,
+        pitch: -0.32,
+        extent: [1920, 1080],
+    }
+}
+
+fn requests(view: View, shape: [u32; 2]) -> io::Result<HashSet<PageKey>> {
+    let layout = PageLayout::new(shape, 128, 4, 4)?;
+    let expected = layout.at_uv(view.uv, 0).unwrap().xy;
+    let mut pages = HashSet::new();
+    let focus = view.visit(layout, |key, votes| {
+        assert!(votes > 0 && key != layout.root());
+        let dims = layout.page_dimensions(key.mip).unwrap();
+        for i in 0..2 {
+            assert!((key.xy[i] as usize) < dims[i]);
+            assert!(key.xy[i].abs_diff(expected[i] >> key.mip) <= 15);
+        }
+        assert!(pages.insert(key));
+        Ok(())
+    })?;
+    assert_eq!(focus, expected);
+    Ok(pages)
+}
+
+// A return trip reveals near terrain before the most detailed pages can
+// all arrive. Model one accepted batch every other frame and sample the
+// bottom half of the image on a plane. No rendered pixel data is needed.
+#[test]
+fn motion_keeps_intermediate_pages_under_backpressure() -> io::Result<()> {
+    use super::super::{BATCH, SLOTS};
+    use sashiko_asset::vt::PageTable;
+    let layout = PageLayout::new([2048; 2], 128, 4, 4)?;
+    let mut table = PageTable::new(layout, SLOTS as u16)?;
+    let mut pending = Vec::new();
+    let mut last = None;
+    let mut counts = [0u32; 17];
+    for tick in 0..=240 {
+        let f = 0.5 - 0.5 * (tick as f32 * std::f32::consts::TAU / 240.).cos();
+        let v = View {
+            uv: [0.5 + (-9.5 + 5. * f) / 256., 0.5 - (3.5 - 6. * f) / 256.],
+            height: 0.4 + 1.2 * f,
+            yaw: 0.27 - 0.6 * f,
+            pitch: -0.32 - 0.2 * f,
+            ..sample()
+        };
+        let predict = v.ahead(last);
+        last = Some(v);
+        if tick % 2 == 0 {
+            table.begin_requests();
+            predict.visit(layout, |k, w| table.request(k, w))?;
+            for t in pending.drain(..) {
+                assert!(table.completed(t));
+            }
+            let limit = if tick == 0 { SLOTS } else { BATCH };
+            for _ in 0..limit {
+                let Some(t) = table.reserve() else { break };
+                assert!(table.submitted(t));
+                if tick == 0 {
+                    assert!(table.completed(t));
+                } else {
+                    pending.push(t);
+                }
+            }
+        }
+        let (s, c) = v.yaw.sin_cos();
+        let (a, b) = v.pitch.sin_cos();
+        let focal = 540. * FOCAL;
+        let project = |x: f32, y: f32| {
+            let distance = v.height / (y * b / focal - a);
+            let front = distance * (b + y * a / focal);
+            let right = distance * x / focal;
+            [
+                v.uv[0] + (s * front + c * right) / 256.,
+                v.uv[1] + (c * front - s * right) / 256.,
+            ]
+        };
+        for y in (15..540).step_by(60) {
+            for x in (-930..960).step_by(60) {
+                let (x, y) = (x as f32, y as f32);
+                let uv = project(x, y);
+                let derivative = |p: [f32; 2]| (p[0] - uv[0]).hypot(p[1] - uv[1]);
+                let rho = derivative(project(x + 1., y)).max(derivative(project(x, y + 1.)))
+                    * layout.pixels()[0] as f32;
+                let key = layout.at_uv(uv, rho.log2().max(0.) as u8).unwrap();
+                let (hit, _) = table.lookup(key).unwrap();
+                assert!(
+                    hit.mip <= key.mip + 2,
+                    "tick {tick} at ({x}, {y}) requested {key:?}, got {hit:?}"
+                );
+                counts[(hit.mip - key.mip) as usize] += 1;
+            }
+        }
+    }
+    let total: u32 = counts.iter().sum();
+    assert!(total > 0 && counts[0] * 3 >= total * 2);
+    assert!(counts[2] * 100 < total);
+    Ok(())
+}
+
+#[test]
+fn cuts_do_not_extrapolate() {
+    let v = sample();
+    let mut next = v;
+    next.uv[0] += 0.1;
+    assert!(next.ahead(Some(v)) == next);
+    next = v;
+    next.yaw += 0.2;
+    assert!(next.ahead(Some(v)) == next);
+    next = v;
+    next.height += 1.;
+    assert!(next.ahead(Some(v)) == next);
+}
+
+#[test]
+fn projection_prioritizes_visible_fine_tiles_and_skips_them_at_altitude() -> io::Result<()> {
+    let mut v = sample();
+    let front = PageKey::leaf([1024, 1028]);
+    let behind = PageKey::leaf([1024, 1019]);
+    let shape = [2048; 2];
+    let near = requests(v, shape)?;
+    assert!(near.contains(&front) && !near.contains(&behind));
+    v.yaw = std::f32::consts::PI;
+    let turn = requests(v, shape)?;
+    assert!(turn.contains(&behind) && !turn.contains(&front));
+    v.height = 50.;
+    let far = requests(v, shape)?;
+    assert!(!far.is_empty() && far.iter().all(|key| key.mip > 0));
+    Ok(())
+}
+
+#[test]
+fn bounded_across_odd_edges_and_maximum_extent() -> io::Result<()> {
+    for shape in [[1, 1], [1, 17], [127, 63], [65536, 65535]] {
+        for uv in [[0., 0.], [1., 1.], [0.51, 0.5], [-0.1, 1.1]] {
+            let v = View {
+                uv,
+                size: shape.map(|n| n as f32 / 8.),
+                ..sample()
+            };
+            let out = requests(v, shape)?;
+            assert!(out.len() < super::super::SLOTS);
+            if shape == [1, 1] {
+                assert!(out.is_empty())
+            }
+        }
+    }
+    Ok(())
+}

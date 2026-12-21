@@ -66,7 +66,7 @@ pub struct MaterialTexture {
 #[derive(Clone, Debug)]
 enum TextureImage {
     Fixed(ImportImage),
-    Atlas(StreamingImage, u8),
+    Atlas(StreamingImage, u8, u8),
     Frame(ImageDesc, Box<[[u8; 4]]>),
 }
 
@@ -84,7 +84,7 @@ impl MaterialTexture {
     fn snapshot(&self) -> Option<ImportImage> {
         match &self.image {
             TextureImage::Fixed(image) => Some(image.clone()),
-            TextureImage::Atlas(atlas, _) => Some(atlas.snapshot()),
+            TextureImage::Atlas(atlas, ..) => Some(atlas.snapshot()),
             TextureImage::Frame(..) => None,
         }
     }
@@ -92,7 +92,7 @@ impl MaterialTexture {
     fn desc(&self) -> ImageDesc {
         match &self.image {
             TextureImage::Fixed(image) => image.desc(),
-            TextureImage::Atlas(atlas, _) => atlas.snapshot().desc(),
+            TextureImage::Atlas(atlas, ..) => atlas.snapshot().desc(),
             TextureImage::Frame(desc, _) => *desc,
         }
     }

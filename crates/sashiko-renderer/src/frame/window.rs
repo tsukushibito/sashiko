@@ -23,6 +23,9 @@ use std::{
 #[derive(Clone, Copy, Debug)]
 pub struct WindowRendererConfig {
     pub frames_in_flight: NonZeroUsize,
+    /// Add one execution slot for an independently retired host stream.
+    /// Size its graph and resources in the host preparation callback.
+    pub transfer_slot: bool,
     pub presentation: PresentationConfig,
     /// Optional initial 3D extent, independent of the window and HUD.
     /// As with [WindowRenderer::set_scene_extent], this overrides render scale.
@@ -37,6 +40,7 @@ impl WindowRendererConfig {
     pub fn new(frames_in_flight: NonZeroUsize) -> Self {
         Self {
             frames_in_flight,
+            transfer_slot: false,
             presentation: PresentationConfig::default(),
             scene_extent: None,
             #[cfg(feature = "window-capture")]
@@ -46,6 +50,7 @@ impl WindowRendererConfig {
 }
 
 pub struct WindowRenderer {
+    transfer_pool: Option<crate::core::graph::GraphPool>,
     presenter: WindowPresenter,
     renderer: Renderer,
     accepted: VecDeque<(FrameId, Option<super::ExposureReadback>)>,
@@ -259,6 +264,7 @@ impl WindowRenderer {
         config.display.get_or_insert_with(Default::default);
         let WindowRendererConfig {
             frames_in_flight,
+            transfer_slot,
             presentation,
             scene_extent,
             #[cfg(feature = "window-capture")]
@@ -310,9 +316,26 @@ impl WindowRenderer {
                 Ok(buffer)
             })
             .transpose()?;
+        let mut limits = plan.owned_runtime_limits()?;
+        let transfer_pool = if transfer_slot {
+            // A separate Graph lease and execution slot let transfers
+            // overlap fully queued draws without a third set of raster
+            // targets. The host's working set is already in the plan.
+            limits.frames = limits
+                .frames
+                .checked_add(1)
+                .ok_or("too many window slots")?;
+            limits.results = limits.results.max(limits.frames);
+            Some(crate::core::graph::GraphPool::new(
+                host.replacement_limits(Default::default())?.graph,
+                1,
+            )?)
+        } else {
+            None
+        };
         let (runtime, presenter) = Runtime::for_window(
             backend,
-            plan.owned_runtime_limits()?,
+            limits,
             plan.preparation().working_set(),
             window,
             presentation,
@@ -321,6 +344,7 @@ impl WindowRenderer {
         let mut drawing = plan.begin_with_runtime(runtime)?.wait()?;
         let eye = frame_programs.create_eye(&mut drawing, config.display, agx_lut)?;
         Ok(Self {
+            transfer_pool,
             presenter,
             renderer: Renderer {
                 config,
@@ -357,6 +381,30 @@ impl WindowRenderer {
     /// Read runtime limits and on-demand backend telemetry at observation boundaries.
     pub fn runtime_info(&mut self) -> &Runtime {
         self.renderer.drawing.runtime()
+    }
+
+    /// Add one-time upload destinations before loading the scene. Reserve
+    /// upload capacity in the host callback. Register the images before
+    /// the next working-set change, which drops these temporary classes.
+    pub fn prepare_initial_images(
+        &mut self,
+        images: impl IntoIterator<Item = ImageDesc>,
+    ) -> PipelineResult<()> {
+        self.ready_for_change()?;
+        self.renderer.drawing.prepare_initial_images(images)
+    }
+
+    /// Share the prepared pool with a bounded, independently retired asset
+    /// stream. Poll draws first so a busy presenter cannot starve the stream.
+    /// The stream must leave capacity for a draw and collect its own receipts.
+    pub fn transfer_queue(&mut self) -> PipelineResult<crate::pipeline::TransferQueue<'_>> {
+        self.presenter.poll()?;
+        self.retire_graph(Duration::ZERO)?;
+        let (_, pool, runtime) = self.renderer.drawing.parts_mut();
+        Ok(crate::pipeline::TransferQueue::new(
+            runtime,
+            self.transfer_pool.as_mut().unwrap_or(pool),
+        ))
     }
 
     /// Retire a static ray scene and its persistent buffers at an idle scene
@@ -956,7 +1004,8 @@ impl WindowRenderer {
         }
         // Asset transfers share the native execution slots with window frames.
         if self.accepted.len() >= self.max_accepted
-            || self.renderer.drawing.runtime().pending_frames() >= self.max_accepted
+            || self.renderer.drawing.runtime().pending_frames()
+                >= self.max_accepted + usize::from(self.transfer_pool.is_some())
         {
             #[cfg(feature = "frame-profiling")]
             trace::count("retry.graph_slot", 1);

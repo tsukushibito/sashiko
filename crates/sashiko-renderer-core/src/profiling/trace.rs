@@ -32,6 +32,7 @@ pub struct Draw {
     pub outcome: &'static str,
 }
 pub struct Recording {
+    session: u64,
     pub origin: Instant,
     pub frames: Vec<Frame>,
     pub draws: Vec<Draw>,
@@ -70,7 +71,12 @@ impl Recording {
         span.elapsed += b.saturating_sub(a);
     }
     fn add(&mut self, name: &'static str, value: u64) {
-        let Some(row) = self.current() else { return };
+        self.add_at(self.completed, name, value)
+    }
+    fn add_at(&mut self, index: usize, name: &'static str, value: u64) {
+        let Some(row) = self.frames.get_mut(index) else {
+            return;
+        };
         if let Some((_, n)) = row.counters.iter_mut().find(|(key, _)| *key == name) {
             *n = n.saturating_add(value)
         } else if row.counters.len() < row.counters.capacity() {
@@ -106,7 +112,13 @@ impl Session {
                     ..Frame::default()
                 })
                 .collect();
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let session = NEXT
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .map_err(|_| "trace session IDs exhausted")?;
             *state = Some(Recording {
+                session,
                 origin,
                 frames,
                 draws: Vec::with_capacity(count + 32),
@@ -139,6 +151,32 @@ pub fn interval(name: &'static str, start: Instant, end: Instant) {
 }
 pub fn count(name: &'static str, value: u64) {
     active(|t| t.add(name, value))
+}
+/// Attach delayed counters to the frame that issued the work. Use on the
+/// recording thread before session finish. Cancelled sessions cannot write
+/// to a subsequent recording, even when both used the same frame index.
+#[derive(Clone, Copy)]
+pub struct FrameCounters {
+    session: u64,
+    index: usize,
+}
+impl FrameCounters {
+    pub fn current() -> Option<Self> {
+        ACTIVE.with_borrow(|s| {
+            let t = s.as_ref()?;
+            (t.completed < t.frames.len()).then_some(Self {
+                session: t.session,
+                index: t.completed,
+            })
+        })
+    }
+    pub fn count(self, name: &'static str, value: u64) {
+        active(|t| {
+            if self.session == t.session {
+                t.add_at(self.index, name, value)
+            }
+        })
+    }
 }
 pub fn presented(now: Instant, elapsed: std::time::Duration) {
     active(|t| {

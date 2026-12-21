@@ -4,6 +4,8 @@ use crate::environment::water::TerrainWater;
 use sashiko_renderer::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
+mod ground_pages;
+pub use ground_pages::GroundPageStats;
 pub mod meadow;
 pub mod textures;
 pub mod weather;
@@ -97,6 +99,9 @@ const MAX_EXPOSURE_EV: f32 = 4.;
 const NIGHT_GRAIN: f32 = 0.025;
 
 pub struct TerrainSettings {
+    /// Opt into GPU-composed ground pages on a static terrain window.
+    /// Requested texels per metre, rounded up to whole pages on each axis.
+    pub ground_texels_per_metre: Option<u32>,
     pub extent: [u32; 2],
     pub light: Light,
     pub virtual_shadows: bool,
@@ -112,6 +117,7 @@ pub struct TerrainSettings {
 impl Default for TerrainSettings {
     fn default() -> Self {
         Self {
+            ground_texels_per_metre: None,
             extent: [1280, 720],
             light: Light::Ibl,
             virtual_shadows: true,
@@ -182,6 +188,7 @@ impl TerrainRenderer {
             models,
         } = scene;
         let TerrainSettings {
+            ground_texels_per_metre,
             extent,
             light,
             virtual_shadows,
@@ -195,6 +202,9 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if interactive && ground_texels_per_metre.is_some() {
+            return Err("ground VT requires an immutable terrain window".into());
+        }
         let quality = matches!(capture, Some(CapturePlane::Quality));
         let [origin, end] = ground.detail.base().grid().bounds();
         let source = textures::MaterialSource {
@@ -231,9 +241,13 @@ impl TerrainRenderer {
         let graphs = ir::MaterialGraph::named_from_json(include_bytes!("render/materials.json"))?;
         let mut handles = Vec::new();
         for name in geometry::NAMES {
-            handles.push(
-                materials.reserve_pbr(graphs.get(name).ok_or("missing lab material")?.clone())?,
-            );
+            let graph = graphs.get(name).ok_or("missing terrain material")?;
+            let graph = if name == "ground" && ground_texels_per_metre.is_some() {
+                graph.paged_ground().ok_or("missing terrain cover layer")?
+            } else {
+                graph.clone()
+            };
+            handles.push(materials.reserve_pbr(graph)?);
         }
         let handles: [MaterialHandle; 5] =
             handles.try_into().map_err(|_| "wrong material count")?;
@@ -360,6 +374,7 @@ impl TerrainRenderer {
         }
         let mut wc = WindowRendererConfig::new(2usize.try_into()?);
         wc.capture = capture;
+        wc.transfer_slot = ground_texels_per_metre.is_some();
         if matches!(backend, RuntimeConfig::Vulkan(_)) {
             wc.presentation.max_frames = 1;
         }
@@ -396,6 +411,21 @@ impl TerrainRenderer {
             let p = sashiko_renderer::meadow::Programs::import(fmt, read)?;
             scene_assets = scene_assets.with_meadow_programs(p);
         }
+        let pages = ground_texels_per_metre
+            .map(|rate| {
+                use sashiko_renderer::passes::ground::{CoverProgram, MODULE};
+                let program = CoverProgram::import(fmt, &read(MODULE)?)?;
+                ground_pages::Plan::new(&ground.detail, rate, program, lens, extent)
+            })
+            .transpose()?;
+        let extra = if let Some(plan) = &pages {
+            let mut prep =
+                sashiko_renderer::core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
+            plan.prepare(&mut prep)?;
+            Some(prep)
+        } else {
+            None
+        };
         let mut renderer = WindowRenderer::new_configured(
             window,
             backend,
@@ -407,7 +437,12 @@ impl TerrainRenderer {
             config,
             scene_assets,
             wc,
-            |_| Ok(()),
+            |p| {
+                if let Some(extra) = extra {
+                    p.add_requirements(extra.graph_requirements(), extra.working_set())?;
+                }
+                Ok(())
+            },
         )?;
 
         let grass = if models.is_some() && !terrain_only {
@@ -428,7 +463,7 @@ impl TerrainRenderer {
             &ground,
             &mut materials,
             &handles,
-            (interactive, moonlit),
+            (interactive, moonlit, pages),
             &grass,
         )?;
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
@@ -531,9 +566,23 @@ impl TerrainRenderer {
         )?;
         Ok((probes, geo.types))
     }
+    pub fn ground_page_stats(&self) -> Option<GroundPageStats> {
+        self.maps.pages.as_ref().map(ground_pages::Pages::stats)
+    }
+    /// Retire outstanding page work before ending profiling or releasing
+    /// the terrain's resources. No new demand is issued here.
+    pub fn drain_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        if let Some(pages) = &mut self.maps.pages {
+            pages.drain(renderer)?;
+        }
+        Ok(())
+    }
     pub fn simulate(&mut self, renderer: &mut WindowRenderer, moving: bool) -> Result<()> {
         self.tick += 1;
         renderer.set_camera(self.lens.view(self.extent)?);
+        if let Some(pages) = &mut self.maps.pages {
+            pages.advance(renderer, &self.ground.detail, self.lens, self.extent)?;
+        }
         self.sky = self.maps.sky.at(&self.snapshot);
         self.sun = Sun::from_lux(
             self.sky.light_direction.to_array(),

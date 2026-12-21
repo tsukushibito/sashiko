@@ -1,7 +1,6 @@
 #ifndef SASHIKO_GROUND_COVER
 #define SASHIKO_GROUND_COVER
-// One metre is 1.25 periods on the shared grain chart. Atlas tiles are
-// 2048 square including a 64 texel wrapped border on each side.
+#include "ground_grain.hlsli"
 MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     UvGradient chart, float4 mask, float2 world_uv, Texture2D<float4> details, SamplerState ds, Texture2D<float4> weights_map, float4 water,
     Texture2D<float4> colors, SamplerState cs, Texture2D<float4> relief, SamplerState rs) {
@@ -38,40 +37,8 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     [unroll] for(uint k=0;k<5;k++){
         float w=weights[k];
         [branch] if(w>.0001){
-            // Two RGBA8 texels per entry in the unused sixth atlas tile.
-            // Read mip zero explicitly. Filtered material samples never enter it.
-            float4 a=relief.Load(int3(4096+k,2048,0));
-            float4 surface=relief.Load(int3(4096+k,2049,0));
-            float width=max(.0625,dot(round(a.xy*255.),float2(1.,256.))/4096.);
-            float2 cell=float2(k%3,k/3);
-            float2 grid=float2(3.,2.);
-            float2 uv=chart.uv*.8/width;
-            // Smoothly change the phase between patches, never across a tile seam.
-            uv+=float2(.19,-.13)*(site.z-.5);
-            float2 scale=(.9375*.8/width)/grid;
-            float2 dx=chart.dx*scale,dy=chart.dy*scale;
-            float2 at=(cell+.03125+.9375*frac(uv))/grid;
-            float4 h=relief.SampleGrad(rs,at,dx,dy);
-            [branch] if(fade>0.){
-                at=(cell+.03125+.9375*frac(uv+parallax*(h.b-.5)/width))/grid;
-                h=relief.SampleGrad(rs,at,dx,dy);
-            }
-            float4 c=colors.SampleGrad(cs,at,dx,dy);
-            // Crossfade a rotated patch, using height to retain distinct
-            // cracks and leaf silhouettes at the transition. Rotate the
-            // tangent normal back into the original frame as well.
-            float alternate=smoothstep(.27,.69,site.z);
-            [branch] if(alternate>0.){
-                float2 off=uv+parallax*(h.b-.5)/width;
-                float2 other=(cell+.03125+.9375*frac(float2(-off.y,off.x)+float2(.17,.41)))/grid;
-                float2 sx=float2(-chart.dx.y,chart.dx.x)*scale;
-                float2 sy=float2(-chart.dy.y,chart.dy.x)*scale;
-                float4 b=relief.SampleGrad(rs,other,sx,sy);
-                b.rg=float2(b.g,1.-b.r);
-                alternate=smoothstep(0.,1.,alternate+min(alternate,1.-alternate)*2.4*(b.b-h.b));
-                h=lerp(h,b,alternate);
-                c=lerp(c,colors.SampleGrad(cs,other,sx,sy),alternate);
-            }
+            GroundGrain grain=ground_grain(k,chart,site.z,parallax,fade>0.,colors,cs,relief,rs);
+            float4 a=grain.response,surface=grain.surface,c=grain.color,h=grain.relief;
             float damp=max(water.x,site.w);
             damp=lerp(damp,sqrt(damp),a.w);
             float wet=saturate(damp*a.z*(1.28-.48*h.b));
@@ -95,7 +62,7 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
 #endif
     MaterialClosure organic=material_base(f,unit_or(normal,float3(0,0,1)),color,0.,r,
         lerp(1.47,1.333,water.y),1.,1.,lerp(1.,ao*inv,.74),0.,0u,r);
-    float cover=saturate(fraction+min(fraction,1.-saturate(fraction))*clamp(log2(max(sum/max(fraction,1.e-5),.01)),-1.,1.));
+    float cover=ground_fraction(fraction,sum);
     MaterialClosure substrate=interpolate_closure(bed,organic,cover);
     float3 meadow_color=meadow.rgb*meadow.rgb*(1.-.33*max(water.x,site.w));
     MaterialClosure stems=material_base(f,unit_or(normal,float3(0,0,1)),meadow_color,0.,.76,1.47,1.,1.,.9,0.,0u,.76);

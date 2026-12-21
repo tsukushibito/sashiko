@@ -254,6 +254,15 @@ pub struct MaterialArguments {
 impl MaterialArguments {
     pub fn new(instance: &ir::MaterialInstance) -> Result<Self, GraphError> {
         let t = instance.template();
+        // Ordinary graph-local views cannot express a multi-plane atlas.
+        if t.operations()
+            .iter()
+            .any(|op| matches!(op, ir::Operation::GroundPages { .. }))
+        {
+            return Err(GraphError::invalid_input(
+                "ground pages require a streamed material",
+            ));
+        }
         let layout = ArgumentLayout::for_template(t, MaterialProjection::Surface)?;
         Ok(Self {
             template: t.clone(),
@@ -483,10 +492,26 @@ impl PbrMaterial {
         let mode = MaterialMode::Graph(template.coverage().mode);
         let mut tags = [0u32; 4];
         let mut maps = Vec::with_capacity(layout.maps);
+        let mut ground = [false; MAX_MATERIAL_MAPS];
+        for op in template.operations() {
+            if let ir::Operation::GroundPages { pages, .. } = op {
+                ground[*pages] = true;
+            }
+        }
         for (i, binding) in template.maps().iter().enumerate() {
             let image = resolve(binding)?;
             image.validate()?;
             MaterialTexture::check_format(image.desc().format, binding)?;
+            if ground[i]
+                && !matches!(
+                    image.image,
+                    TextureImage::Atlas(_, 1, crate::passes::ground::PLANES)
+                )
+            {
+                return Err(GraphError::invalid_input(
+                    "ground pages require a clamped four-plane linear RGBA8 virtual texture",
+                ));
+            }
             if matches!(image.image, TextureImage::Frame(..))
                 && (i < template.coverage().maps
                     || template
@@ -500,7 +525,12 @@ impl PbrMaterial {
                     "frame map requires one surface-only binding",
                 ));
             }
-            if let TextureImage::Atlas(_, tag) = &image.image {
+            if let TextureImage::Atlas(_, tag, planes) = &image.image {
+                if !ground[i] && *planes != 1 {
+                    return Err(GraphError::invalid_input(
+                        "ordinary maps require one virtual plane",
+                    ));
+                }
                 tags[i / 6] |= u32::from(*tag) << (i % 6 * 5);
             }
             maps.push((image, graph_sampler(binding.texture.sampler)));
@@ -719,6 +749,23 @@ impl Materials {
 mod tests {
     use super::*;
     use ir::{Coverage, Material, MaterialGraph, Scalar};
+
+    #[test]
+    fn ground_pages_require_typed_atlas() {
+        let t = MaterialGraph::from(Material::dielectric())
+            .layer(ir::Layer::GroundPages {
+                pages: "atlas".into(),
+                weights: "weights".into(),
+                extra: "extra".into(),
+                water: "water".into(),
+            })
+            .compile()
+            .unwrap();
+        assert!(MaterialArguments::new(&t.instantiate()).is_err());
+        let result =
+            PbrMaterial::from_graph(t.instantiate(), |_| MaterialTexture::frame_rgba8([64, 17]));
+        assert!(matches!(result,Err(e) if e.to_string().contains("four-plane")));
+    }
 
     #[test]
     fn frame_maps_are_exclusive_surface_inputs_with_fixed_storage() {

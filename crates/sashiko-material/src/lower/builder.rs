@@ -219,6 +219,21 @@ impl Builder {
         })
     }
 
+    fn ground_map(&mut self, image: &str) -> Result<usize> {
+        if self.normal_uv.is_some_and(|set| set != 1) {
+            return reject("ground cover needs UV1 tangents");
+        }
+        self.normal_uv = Some(1);
+        let mut map = texture(image);
+        map.sampler = Sampler {
+            u: Address::Clamp,
+            v: Address::Clamp,
+            mip: None,
+            ..Default::default()
+        };
+        self.map(&map, SampleKind::Linear)
+    }
+
     pub fn op(&mut self, node: &Node, index: impl Fn(SurfaceId) -> usize) -> Result<Operation> {
         Ok(match node {
             Node::Mix { a, b, weight } => Operation::Mix {
@@ -232,6 +247,18 @@ impl Builder {
                 weight: self.unit(weight)?,
             },
             Node::Layer { base, layer } => match layer {
+                Layer::GroundPages {
+                    pages,
+                    weights,
+                    extra,
+                    water,
+                } => Operation::GroundPages {
+                    base: index(*base),
+                    pages: self.ground_map(pages)?,
+                    weights: self.ground_map(weights)?,
+                    extra: self.ground_map(extra)?,
+                    water: self.ground_map(water)?,
+                },
                 Layer::GroundCover {
                     color,
                     relief,
@@ -239,28 +266,14 @@ impl Builder {
                     extra,
                     water,
                 } => {
-                    let mut site = |image: &str| {
-                        let mut map = texture(image);
-                        map.sampler = Sampler {
-                            u: Address::Clamp,
-                            v: Address::Clamp,
-                            mip: None,
-                            ..Default::default()
-                        };
-                        self.map(&map, SampleKind::Linear)
-                    };
-                    let weights = site(weights)?;
-                    let extra = site(extra)?;
-                    let water = site(water)?;
+                    let weights = self.ground_map(weights)?;
+                    let extra = self.ground_map(extra)?;
+                    let water = self.ground_map(water)?;
                     let atlas = |image: &str| {
                         let mut map = texture(image);
                         map.uv.set = 1;
                         map
                     };
-                    if self.normal_uv.is_some_and(|set| set != 1) {
-                        return reject("ground cover needs UV1 tangents");
-                    }
-                    self.normal_uv = Some(1);
                     Operation::GroundCover {
                         base: index(*base),
                         weights,

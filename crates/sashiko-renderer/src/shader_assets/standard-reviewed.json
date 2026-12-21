@@ -37,11 +37,13 @@
     "material/character_eye.hlsli": "af0ef6fcb7ff0e91ab53a7ce98bd31b899ab5f9c0b87db3fa2710efe2d47fc01",
     "material/character_skin.hlsli": "3c69bcf4628a6ab785944ae5161af80772e936980ea84eea9621294c3d019395",
     "material/closure.hlsli": "8a182750805cc2d9eb563a5f34c13bdc402f95c43b6a34f0732fd27d2f3f12c7",
+    "material/ground_grain.hlsli": "d5b12c4d7fda82858e376a16cf834ccf2b1eb8c148c6a5f11a64cd66d9e29010",
+    "material/ground_page.comp.hlsl": "225d2c0655f02ed68dbc3cb27d53b8d73b533ae8cd3b3aa31dbb880195aa374e",
     "material/material_sampling.hlsli": "a5d08a4b4e4b20994fe61d252f8443a9592d2adc98887b7fc97cf726a405d247",
     "material/sampling.hlsli": "1add2fa39cb41b9eede7deb73708e2e8cae7cf1ccd42eeeed2463669f439bbea",
     "material/surface.hlsli": "2baef073ee0019a2402553bc8b4146232f36eb27de50de97e021710faa06008e",
     "material/uv_gradient.hlsli": "22702c5bafa5cce84cded37ec62883d861291a6a89b97e5734c0e7cb2e218d19",
-    "material/virtual_texture.hlsli": "c73dacea0e0f79c7806ee1807d857ca54a002dd233f0b182f36a892653c6d7e3",
+    "material/virtual_texture.hlsli": "f67253e29354ac78a22657c2e511126e777fbb015b924e9628d380168c45b9a6",
     "material/vt_feedback.frag.hlsl": "c34397833024d30c0277ac79e55203e9a8fce75d7ba36f07e1d3316d6530ebb6",
     "material/vt_feedback.vert.hlsl": "23e89f40b5113bc1f2a79363d3d9944e172ce47979dd3198745e79935e65192c",
     "material/vt_generate.comp.hlsl": "3858c7c1024b2506842dc749679badc97d7f25a5393f0dd89de88f61ebcac8bd",
@@ -579,6 +581,12 @@
       "dxil": "4502fcca04386984e3057f226579838c4f000e32b283c8457c3c4165f91bf9f6",
       "reflection.txt": "1a01342a1537b171102483c7e921864d3235fac21f4d5226c61d9a3e425fec36",
       "spirv-reflection.json": "dd665cf04375fc2a87f8957f720a4e3e88feedeb24903b579ad5050e0cd0dd00"
+    },
+    "ground_page.comp": {
+      "spv": "9c6a434aa206c5e340b5121257b22584d8e3ae241bac4466943429e0e203ae78",
+      "dxil": "bd1e6afe634b13fbec72f8171854634ddb1a82acc50d7c0540ebcd7388adb23e",
+      "reflection.txt": "15d2a9e3d53ecd04b1c0b247608fc759a7b317c3c7326475f2f12372ff7567d1",
+      "spirv-reflection.json": "f48aa09c952a9e1b2596f9c72cc633ab2cba9253ab9318defde361fecb63b18c"
     },
     "vt_generate.comp": {
       "spv": "7c1580eff3db10cbc466af5c8efa9a8495d3f79c88056d7554f4c7a68635f878",
@@ -1799,5 +1807,5 @@
     "post/output/licenses/Godot-MIT.txt": "b0435e3b3e4e55238f05f4b306f30524a1b2e20147810d436eaa554fa6855c80",
     "post/output/licenses/Khronos-ToneMapping-Apache-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
   },
-  "programs_sha256": "3c9f4440546b8edd9e37ae7dc6209b4e81151bb4dd7b7cfe59b9d733ade42bb2"
+  "programs_sha256": "9d60abd5e250cd7cc78687b46e45067c8954b57e550e29ab66ea3bd11e2b1449"
 }

@@ -51,6 +51,7 @@ uint vt_entry(Texture2D<float4> atlas, uint2 dims, uint kind, uint directory,
 // occupy consecutive vertical slices of the same physical slot.
 struct VtLocation {
     float2 texel;
+    float2 resolution; // Actual mip after walking to a resident parent.
     uint side;
     uint planes;
 };
@@ -94,10 +95,12 @@ VtLocation vt_resolve(Texture2D<float4> atlas, uint2 dims, uint tag, uint direct
                 if ((tag & 16u) == 0u) pos.y = clamp(pos.y, 0.5, float(size.y) - 0.5);
             }
             location.texel = float2(origin + 4u) + pos - float2(tile * inner);
+            location.resolution = float2(size);
             return location;
         }
     }
     location.texel = float2(4.5, 4.5);
+    location.resolution = 1.;
     return location;
 }
 float2 vt_position(Texture2D<float4> atlas, uint2 dims, uint tag, uint directory,

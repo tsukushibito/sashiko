@@ -26,7 +26,7 @@ cargo xtask test --release -p sashiko -p sashiko-lighting -p sashiko-renderer --
 ゲームの既定値は固定常駐で、資産ごとに Mip 配信と VT を選べる。
 広域の試験で選んだ初期値は 128 角、要求画像は縦横 1/8。
 256 角は旋回前後で同じページを使いやすい一方、1 ページの転送が 4 倍になる。
-ここで扱うのは配信基盤で、地表被覆の事前合成やゲームの材質切り替えは未実施。
+地表被覆にこの配信基盤を使った結果は [Terrain Lab の GPU 合成](world.md#ground-pages)を参照。
 
 ### 比較方法
 

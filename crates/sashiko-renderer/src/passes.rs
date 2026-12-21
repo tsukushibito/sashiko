@@ -2,6 +2,7 @@
 
 pub mod bloom;
 pub mod froxel;
+pub mod ground;
 pub mod output;
 pub mod pbr;
 pub mod picking;

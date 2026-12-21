@@ -114,6 +114,13 @@ pub struct Substrate {
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Operation {
+    GroundPages {
+        base: usize,
+        pages: usize,
+        weights: usize,
+        extra: usize,
+        water: usize,
+    },
     GroundCover {
         base: usize,
         color: usize,

@@ -591,6 +591,7 @@ impl Baked {
 }
 
 pub struct Maps {
+    pub(super) pages: Option<super::ground_pages::Pages>,
     pub sky: PreparedSky,
     grid: crate::terrain::TerrainGrid,
     pub atlas: ManagedImage,
@@ -897,13 +898,13 @@ impl Maps {
             self.stone = stone;
         }
     }
-    pub fn load(
+    pub(super) fn load(
         renderer: &mut WindowRenderer,
         source: MaterialSource<'_>,
         ground: &Ground,
         materials: &mut Materials,
         handles: &[MaterialHandle; 5],
-        (interactive, moonlit): (bool, bool),
+        (interactive, moonlit, plan): (bool, bool, Option<super::ground_pages::Plan>),
         grass: &meadow::Grass,
     ) -> Result<Self> {
         let sky = ravine_sky(moonlit)?;
@@ -968,8 +969,16 @@ impl Maps {
             })
             .into_iter()
             .collect::<Result<Vec<_>>>()?;
-        let relief = &mut sources[names.iter().position(|&n| n == "sward_relief").unwrap()].data;
-        stamp_response(relief, ground);
+        debug_assert!(names.ends_with(&["sward", "sward_relief"]));
+        stamp_response(&mut sources.last_mut().unwrap().data, ground);
+        // The final two maps are immutable generation inputs in the VT
+        // variant. Upload both in strips and retain their usual indices,
+        // without reserving a second pair for edits in the working set.
+        let paged = plan.map(|plan| {
+            let relief = sources.pop().unwrap();
+            let color = sources.pop().unwrap();
+            (plan, [color, relief])
+        });
         // Both the active and one incoming version of the four baked maps.
         let mut descs = vec![
             stars,
@@ -1037,6 +1046,14 @@ impl Maps {
         field.upload(renderer, ground.surface(), &descs)?;
         let surface = baked.upload(renderer, field)?;
 
+        let pages = if let Some((plan, inputs)) = paged {
+            let (pages, registered) =
+                plan.load(renderer, inputs, &surface.images[2], &surface.images[3])?;
+            images.extend(registered);
+            Some(pages)
+        } else {
+            None
+        };
         let tex = |name: &str| {
             let i = names
                 .iter()
@@ -1044,28 +1061,30 @@ impl Maps {
                 .expect("lab texture");
             fixed(&images[i])
         };
-        materials.bind_pbr(
-            handles[SOIL],
-            &[
-                ("soil", tex("soil")?),
-                ("soil_n", tex("soil_n")?),
-                ("gravel", tex("gravel")?),
-                ("gravel_n", tex("gravel_n")?),
-                ("relief", tex("relief")?),
-                ("tint", fixed(&surface.images[0])?),
-                ("cover", fixed(&surface.images[1])?),
-                (
-                    "water",
-                    MaterialTexture::frame_rgba8(
-                        ground.pools.map().dimensions().map(|n| n as u32),
-                    )?,
-                ),
-                ("habitat", fixed(&surface.images[2])?),
-                ("habitat_extra", fixed(&surface.images[3])?),
+        let mut soil = vec![
+            ("soil", tex("soil")?),
+            ("soil_n", tex("soil_n")?),
+            ("gravel", tex("gravel")?),
+            ("gravel_n", tex("gravel_n")?),
+            ("relief", tex("relief")?),
+            ("tint", fixed(&surface.images[0])?),
+            ("cover", fixed(&surface.images[1])?),
+            (
+                "water",
+                MaterialTexture::frame_rgba8(ground.pools.map().dimensions().map(|n| n as u32))?,
+            ),
+            ("habitat", fixed(&surface.images[2])?),
+            ("habitat_extra", fixed(&surface.images[3])?),
+        ];
+        if let Some(pages) = &pages {
+            soil.push(("habitat_pages", pages.material()?));
+        } else {
+            soil.extend([
                 ("sward", tex("sward")?),
                 ("sward_relief", tex("sward_relief")?),
-            ],
-        )?;
+            ]);
+        }
+        materials.bind_pbr(handles[SOIL], &soil)?;
         materials.bind_pbr(
             handles[ROCK],
             &[("rock", tex("rock")?), ("rock_n", tex("stone_n")?)],
@@ -1091,6 +1110,7 @@ impl Maps {
             max_prefilter_lod: 4,
         };
         Ok(Self {
+            pages,
             sky,
             grid: ground.detail.base().grid(),
             atlas,
@@ -1113,6 +1133,9 @@ impl Maps {
         handles: &[MaterialHandle; 5],
         publish: impl FnOnce(&mut WindowRenderer) -> Result<()>,
     ) -> Result<()> {
+        if self.pages.is_some() {
+            return Err("ground VT requires an immutable terrain window".into());
+        }
         // Only the CPU staging pixels are writable during preparation.
         // The old registrations remain owned and bound until all uploads finish.
         let result = (|| -> Result<_> {
@@ -1242,6 +1265,9 @@ impl Maps {
         grass: &meadow::Grass,
         refresh: bool,
     ) -> Result<SurfaceMaps> {
+        if self.pages.is_some() {
+            return Err("ground VT requires an immutable terrain window".into());
+        }
         let (before, surface) = surfaces;
         // The packed bed depends only on the detail triangles. Build it
         // alongside the chart when an existing meadow will need it again.

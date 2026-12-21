@@ -48,9 +48,13 @@ impl StreamingImage {
 // The low three bits select the format in virtual_texture.hlsli.
 const BC5: u8 = 5;
 impl MaterialTexture {
-    /// Software atlas with 128² slots, a four-texel border and an embedded
+    /// Software atlas with 128² or 256² slots, a four-texel border and an embedded
     /// page directory. Addressing occurs before translation into the atlas.
-    pub fn virtual_image(atlas: StreamingImage, repeat: [bool; 2]) -> Result<Self, GraphError> {
+    pub fn virtual_image(
+        atlas: StreamingImage,
+        repeat: [bool; 2],
+        planes: u8,
+    ) -> Result<Self, GraphError> {
         use ImageFormat::*;
         let d = atlas.snapshot().desc();
         let kind = match d.format {
@@ -65,12 +69,15 @@ impl MaterialTexture {
                 ));
             }
         };
-        if !d.width.is_multiple_of(128) || d.height <= 128 {
+        if !(1..=4).contains(&planes)
+            || !d.width.is_multiple_of(128)
+            || d.height <= 128 * u32::from(planes)
+        {
             return Err(GraphError::invalid_input("invalid virtual image extent"));
         }
         let tag = kind | (u8::from(repeat[0]) << 3) | (u8::from(repeat[1]) << 4);
         Ok(Self {
-            image: super::TextureImage::Atlas(atlas, tag),
+            image: super::TextureImage::Atlas(atlas, tag, planes),
             mips: 0..1,
         })
     }

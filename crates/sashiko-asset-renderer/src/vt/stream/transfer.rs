@@ -34,7 +34,7 @@ fn patch(
     Ok(bytes)
 }
 
-fn try_submit(rt: &mut Runtime, g: Graph) -> PipelineResult<Option<FrameSubmission>> {
+fn try_submit(rt: &mut TransferQueue<'_>, g: Graph) -> PipelineResult<Option<FrameSubmission>> {
     let plan = g.compile()?;
     match rt.submit(&plan) {
         Ok(frame) => Ok(Some(frame)),
@@ -67,9 +67,13 @@ impl VirtualTextures {
     /// Poll only this stream's submission. Call once per update before
     /// recording views so each material obtains the latest image revision.
     pub fn update(&mut self, rt: &mut Runtime, pool: &mut GraphPool) -> PipelineResult<()> {
+        self.update_on(&mut TransferQueue::new(rt, pool))
+    }
+    /// As [Self::update], using the prepared slots of a window or other host.
+    pub fn update_on(&mut self, queue: &mut TransferQueue<'_>) -> PipelineResult<()> {
         self.collect_reads()?;
         if let Some(id) = self.pending_frame() {
-            let Some(done) = rt.wait_for_frame(id, Duration::ZERO)? else {
+            let Some(done) = queue.wait(id, Duration::ZERO)? else {
                 return Ok(());
             };
             self.observe(&done);
@@ -77,7 +81,7 @@ impl VirtualTextures {
         if self.copying.is_empty() && self.ready.is_empty() {
             return Ok(());
         }
-        let mut graph = match pool.begin() {
+        let mut graph = match queue.begin() {
             Ok(graph) => graph,
             Err(e)
                 if e.capacity()
@@ -101,7 +105,7 @@ impl VirtualTextures {
         let mut bytes = self.publish(&mut graph)?;
         let count = self.copy(&mut graph, &mut bytes)?;
         if bytes > 0 {
-            let Some(receipt) = try_submit(rt, graph)? else {
+            let Some(receipt) = try_submit(queue, graph)? else {
                 self.stats.deferred += 1;
                 return Ok(());
             };
@@ -131,7 +135,7 @@ impl VirtualTextures {
             self.copying.push((job.texture, job.ticket));
             self.free.push(job.bytes);
         }
-        self.refresh(rt)
+        self.refresh(queue)
     }
 
     fn publish(&mut self, graph: &mut Graph) -> PipelineResult<u64> {
@@ -241,10 +245,10 @@ impl VirtualTextures {
         Ok(count)
     }
 
-    fn refresh(&mut self, rt: &Runtime) -> PipelineResult<()> {
+    fn refresh(&mut self, queue: &TransferQueue<'_>) -> PipelineResult<()> {
         for &i in &self.touched {
             let asset = &mut self.pools[i];
-            asset.image.refresh(rt)?;
+            queue.refresh(&mut asset.image)?;
             asset.live.publish(asset.image.snapshot())?;
         }
         Ok(())

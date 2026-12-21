@@ -21,10 +21,11 @@ use sashiko_renderer::{
     core::{
         capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
         graph::{GraphPool, ImageDesc, ImportImage},
-        runtime::{FrameId, ManagedImage, Runtime, TextureUpload},
+        runtime::{FrameId, ManagedImage, Runtime},
     },
     material::{MaterialTexture, StreamingImage},
     passes::vt::{FeedbackSample, FeedbackTarget},
+    pipeline::TransferQueue,
 };
 use std::{
     io,
@@ -225,7 +226,8 @@ impl VirtualPlan {
         self.entries.is_empty()
     }
 
-    fn batch_bytes(&self) -> u64 {
+    /// Graph upload bytes for one batch, also available to initial uploads.
+    pub fn batch_bytes(&self) -> u64 {
         let largest = self
             .entries
             .iter()
@@ -277,6 +279,15 @@ impl VirtualPlan {
                 ..Default::default()
             })?;
         }
+        self.prepare_updates(prep)
+    }
+
+    /// A host that prepares the physical atlas images separately at load
+    /// can keep just these reservations across later scene changes.
+    pub fn prepare_updates(&self, prep: &mut Preparation) -> PipelineResult<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
         for image in &self.entries {
             if let Some(gpu) = &image.generation {
                 for _ in 0..gpu.limit {
@@ -309,6 +320,15 @@ impl VirtualPlan {
         pool: &mut GraphPool,
         timeout: Duration,
     ) -> PipelineResult<Option<VirtualTextures>> {
+        self.load_on(&mut TransferQueue::new(rt, pool), timeout)
+    }
+
+    /// Initialize the same plan through the host's prepared transfer slots.
+    pub fn load_on(
+        self,
+        queue: &mut TransferQueue<'_>,
+        timeout: Duration,
+    ) -> PipelineResult<Option<VirtualTextures>> {
         if self.is_empty() {
             return Ok(None);
         }
@@ -331,15 +351,8 @@ impl VirtualPlan {
             }
             // A full-size scratch arena per frame would erase the savings
             // of a shared pool. Fill it in bounded strips before publication.
-            let mut upload = TextureUpload::new(atlas.image_desc());
-            let image = loop {
-                let (frame, owner) = upload.submit_next(rt, pool, "VT atlas", &bytes, batch)?;
-                rt.wait_for_frame(frame, timeout)?
-                    .ok_or("VT root upload timed out")?;
-                if let Some(image) = owner {
-                    break image;
-                }
-            };
+            let image =
+                queue.upload_initial("VT atlas", atlas.image_desc(), &bytes, batch, timeout)?;
             if images[0].generation.is_none() {
                 max_page = max_page.max(atlas.pages().bytes());
             }
@@ -442,14 +455,20 @@ impl VirtualTextures {
             .snapshot())
     }
     pub fn material_texture(&self, id: TextureId) -> PipelineResult<MaterialTexture> {
+        self.material_planes(id, 1)
+    }
+    /// A custom graph layer resolves the atlas once for all its planes.
+    /// Ordinary material slots still accept exactly one plane.
+    pub fn material_planes(&self, id: TextureId, planes: u8) -> PipelineResult<MaterialTexture> {
         let image = &self.images[self.index(id)?];
         let l = image.atlas.pages();
-        if !matches!(l.side(), 128 | 256) || l.gutter() != 4 || l.plane_count() != 1 {
+        if !matches!(l.side(), 128 | 256) || l.gutter() != 4 || l.plane_count() != planes {
             return Err("incompatible virtual material layout".into());
         }
         Ok(MaterialTexture::virtual_image(
             self.pools[image.pool].live.clone(),
             l.repeat(),
+            planes,
         )?)
     }
     pub fn bind_lightmap(

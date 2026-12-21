@@ -188,6 +188,14 @@ pub enum Layer {
         extra: String,
         water: String,
     },
+    /// Static cover resolved from a shared, four-plane linear RGBA8 atlas.
+    /// The site detail, meadow footprint and surface water remain live.
+    GroundPages {
+        pages: String,
+        weights: String,
+        extra: String,
+        water: String,
+    },
 }
 
 /// Edges always reference earlier nodes. Shared substrates need only one evaluation.
@@ -250,6 +258,34 @@ impl From<Material> for MaterialGraph {
     }
 }
 impl MaterialGraph {
+    /// Derive the streamed variant of a ground surface without duplicating
+    /// the substrate graph. The atlas name uses the weights name with a `_pages` suffix.
+    pub fn paged_ground(&self) -> Option<Self> {
+        let Node::Layer {
+            layer:
+                Layer::GroundCover {
+                    weights,
+                    extra,
+                    water,
+                    ..
+                },
+            ..
+        } = self.nodes.get(self.output.0)?
+        else {
+            return None;
+        };
+        let mut result = self.clone();
+        if let Node::Layer { layer, .. } = &mut result.nodes[self.output.0] {
+            *layer = Layer::GroundPages {
+                pages: format!("{weights}_pages"),
+                weights: weights.clone(),
+                extra: extra.clone(),
+                water: water.clone(),
+            };
+        }
+        Some(result)
+    }
+
     pub fn with_lod(mut self, lod: LodPolicy) -> Self {
         self.lod = lod;
         self

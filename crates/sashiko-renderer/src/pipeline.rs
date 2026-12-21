@@ -36,6 +36,7 @@ mod scene_pairs;
 mod scene_renderer;
 mod setup;
 mod surface_upload;
+mod transfer;
 mod view;
 mod virtual_history;
 
@@ -51,6 +52,7 @@ pub use scene_pairs::{FrameScene, PipelineId};
 pub use scene_renderer::{CompiledSceneFrame, RetiredViewError, SceneFrame, SceneRenderer};
 pub use setup::*;
 pub use surface_upload::SurfaceUpload;
+pub use transfer::TransferQueue;
 pub use view::{StandardViewOutput, StandardViewState, StandardViewTimings};
 
 use record::Resolved;

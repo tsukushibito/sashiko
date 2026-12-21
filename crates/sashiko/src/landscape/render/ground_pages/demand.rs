@@ -1,0 +1,146 @@
+//! Predict coverage on the tangent plane below the eye. This is only a
+//! prefetch hint. The pixel shader chooses the actual mip from derivatives
+//! and always has a published ancestor for hills, cuts and off-axis views.
+use super::{Lens, PageKey, PageLayout, TerrainDetail, io};
+use crate::landscape::render::FOCAL;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct View {
+    uv: [f32; 2],
+    size: [f32; 2],
+    height: f32,
+    yaw: f32,
+    pitch: f32,
+    extent: [u32; 2],
+}
+
+impl View {
+    pub fn new(detail: &TerrainDetail, lens: Lens, extent: [u32; 2]) -> Self {
+        let [min, max] = detail.base().grid().bounds();
+        let size = [max[0] - min[0], max[1] - min[1]];
+        let [x, y, z] = lens.eye.to_array();
+        let level = detail.height([x, z]).unwrap_or(0.);
+        Self {
+            uv: [(x - min[0]) / size[0], (max[1] - z) / size[1]],
+            size,
+            height: (y - level).max(0.10),
+            yaw: lens.yaw,
+            pitch: lens.pitch,
+            extent,
+        }
+    }
+
+    /// Predict through the copy and publication steps. Do not extrapolate
+    /// across a cut or a large rotation.
+    pub fn ahead(self, old: Option<Self>) -> Self {
+        let Some(old) = old else { return self };
+        let delta = |k: usize| self.uv[k] - old.uv[k];
+        if (0..2).any(|k| (delta(k) * self.size[k]).abs() > 0.5)
+            || (self.yaw - old.yaw).abs() > 0.1
+            || (self.pitch - old.pitch).abs() > 0.1
+            || (self.height - old.height).abs() > 0.25
+        {
+            return self;
+        }
+        // Allow for copy and publication on separate updates, each
+        // two draws apart, and the second draw that shares a batch.
+        let predicted = |a: f32, b: f32| a + 5. * (a - b);
+        Self {
+            uv: std::array::from_fn(|k| predicted(self.uv[k], old.uv[k])),
+            height: predicted(self.height, old.height).max(0.1),
+            yaw: predicted(self.yaw, old.yaw),
+            pitch: predicted(self.pitch, old.pitch),
+            ..self
+        }
+    }
+    pub fn visit(
+        self,
+        layout: PageLayout,
+        mut request: impl FnMut(PageKey, u32) -> io::Result<()>,
+    ) -> io::Result<[u32; 2]> {
+        let focus = layout
+            .at_uv(self.uv, 0)
+            .ok_or_else(|| io::Error::other("invalid terrain camera"))?
+            .xy;
+        let [w, h] = self.extent.map(|n| n.max(1) as f32);
+        let half_x = w / (FOCAL * h);
+        let half_y = 1. / FOCAL;
+        let focal_pixels = 0.5 * h * FOCAL;
+        let texels = layout.inner() as f32;
+        let (s, c) = self.yaw.sin_cos();
+        let (v, b) = self.pitch.sin_cos();
+        let [nx, ny] = layout.tiles().map(|n| n as f32);
+        // Measure distances in pages of the current mip. Account for rounding
+        // to complete pages on each axis, including narrow terrain strips.
+        let mut sx = self.size[0] / nx;
+        let mut sy = self.size[1] / ny;
+        let [mut px, mut py] = [self.uv[0] * nx, self.uv[1] * ny];
+        // The root is already pinned. Inspect at most a 31x31 window per
+        // level, regardless of virtual dimensions or camera altitude.
+        for mip in 0..layout.root().mip {
+            let side = sx.max(sy);
+            let altitude = self.height / side;
+            if altitude < 4. * focal_pixels / texels {
+                let [cx, cy] = focus.map(|i| (i >> mip) as i32);
+                let [mx, my] = layout.page_dimensions(mip).unwrap().map(|n| n as i32 - 1);
+                for y in (cy - 15).max(0)..=(cy + 15).min(my) {
+                    let z = (y as f32 + 0.5 - py) * sy / side;
+                    for x in (cx - 15).max(0)..=(cx + 15).min(mx) {
+                        let dx = (x as f32 + 0.5 - px) * sx / side;
+                        let ahead = dx * s + z * c;
+                        let depth = b * ahead - v * altitude;
+                        let u = (dx * c - z * s).abs() - depth * half_x;
+                        let t = (v * ahead + b * altitude).abs() - depth * half_y;
+                        // Keep a halo for motion, slopes and page corners.
+                        if depth < -1. || u.max(t) > 1.2 {
+                            continue;
+                        }
+                        // At grazing angles the footprint grows with both
+                        // depth and the reciprocal cosine to the ground.
+                        let length = (dx * dx + z * z + altitude * altitude).sqrt();
+                        let rho = depth.max(0.) * texels * length / (focal_pixels * altitude);
+                        if rho > 2.65 && length > 1.5 {
+                            continue;
+                        }
+                        // Protect the intermediate mips before asking for
+                        // fine detail. Otherwise a fast return trip can
+                        // jump straight to the root between adjacent tiles.
+                        let visible = depth > 0. && u.max(t) < 0.8;
+                        let fallback = mip > 0 && (rho < 0.95 || length < 1.5);
+                        // A parent's center may be just outside the visible
+                        // frustum even when several of its children are in it.
+                        let support = mip > 0 && rho < 0.55;
+                        // Prefer pages fully inside the view to fringe
+                        // requests. Within a tier, prefer larger projected
+                        // footprints instead of the page table's slot order.
+                        let interior = depth > 0. && u.max(t) < -0.5;
+                        let footprint = ((2.65 - rho).max(0.) * 10.) as u32;
+                        let vote = 1
+                            + u32::from(mip)
+                            + footprint
+                            + 64 * u32::from(visible)
+                            + 32 * u32::from(rho < 2.2)
+                            + 128 * u32::from(interior)
+                            + 128 * u32::from(fallback)
+                            + 256 * u32::from(support);
+                        request(
+                            PageKey {
+                                xy: [x as u32, y as u32],
+                                mip,
+                            },
+                            vote,
+                        )?;
+                    }
+                }
+            }
+            sx *= 2.;
+            sy *= 2.;
+            px *= 0.5;
+            py *= 0.5;
+        }
+        Ok(focus)
+    }
+}
+
+#[cfg(test)]
+mod tests;

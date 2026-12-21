@@ -32,7 +32,7 @@ fn registers(ops: &[Operation]) -> Result<Vec<usize>> {
             }
             Operation::Coat { base, .. } | Operation::Sheen { base, .. } => last[base] = i,
             Operation::Surface(_) => (),
-            Operation::GroundCover { .. } => {
+            Operation::GroundCover { .. } | Operation::GroundPages { .. } => {
                 return Err("ground cover requires the live terrain projection".into());
             }
         }
@@ -110,7 +110,7 @@ pub(super) fn encode(
             let out = regs[i] as f32;
             let r = |j: usize| regs[j] as f32;
             match op {
-                Operation::GroundCover { .. } => {
+                Operation::GroundCover { .. } | Operation::GroundPages { .. } => {
                     return Err("cannot bake live terrain cover".into());
                 }
                 Operation::Surface(s) => {

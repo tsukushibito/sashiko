@@ -319,22 +319,31 @@ pub(super) fn prepare(
     for target in targets.into_iter().filter(|t| !t.materials.is_empty()) {
         let modules = super::plan(format, [&target.settings])?;
         for (name, graph) in target.materials {
-            let levels = graph
-                .plan_lods()
-                .and_then(|plan| plan.compile())
-                .map_err(|e| format!("material {name}: {e}"))?;
-            let entries = levels
-                .templates()
-                .enumerate()
-                .map(|(lod, t)| (format!("{name} LOD {lod}"), t.clone()));
-            append(
-                &catalog,
-                &modules,
-                target.clip_distance,
-                entries,
-                &mut stages,
-                diagnostic,
-            )?;
+            // Terrain chooses between direct evaluation and a generated
+            // cover atlas at load. Both share all substrate and depth code.
+            let paged = if format == ShaderFormat::Wgsl {
+                None
+            } else {
+                graph.paged_ground()
+            };
+            for graph in std::iter::once(graph).chain(paged) {
+                let levels = graph
+                    .plan_lods()
+                    .and_then(|plan| plan.compile())
+                    .map_err(|e| format!("material {name}: {e}"))?;
+                let entries = levels
+                    .templates()
+                    .enumerate()
+                    .map(|(lod, t)| (format!("{name} LOD {lod}"), t.clone()));
+                append(
+                    &catalog,
+                    &modules,
+                    target.clip_distance,
+                    entries,
+                    &mut stages,
+                    diagnostic,
+                )?;
+            }
         }
     }
     if stages.is_empty() {
