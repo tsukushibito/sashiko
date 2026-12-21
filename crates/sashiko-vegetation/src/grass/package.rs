@@ -1,5 +1,5 @@
-//! A stand owns one local skeleton. LODs select existing axes, and only
-//! distant tuft frames have vertices. Textures are verified object references.
+//! All five geometric levels select strips from a common local skeleton.
+//! Only the projected ground footprint remains at level 5.
 use super::blade::{Axis, Collar, Part};
 use super::interaction::GrassResponse;
 use crate::Vec3;
@@ -10,7 +10,7 @@ pub const MAP_BYTES: usize = 2048 * 2048 + 1024 * 1024 + 512 * 512 + 256 * 256 +
 pub const FAR: usize = 64;
 const AXIS_BYTES: usize = 115;
 const STRIP_BYTES: usize = 10;
-const TAG: &[u8; 8] = b"SASGRS05";
+const TAG: &[u8; 8] = b"SASGRS06";
 pub const DIVISIONS: [usize; 5] = [4, 2, 2, 1, 1];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,17 +162,15 @@ impl Axis {
         })
     }
 }
-pub struct Cell<'a> {
+pub struct Cell {
     pub strips: Vec<Strip>,
-    pub vertices: &'a [[u8; 48]],
-    pub faces: &'a [[u8; 4]],
 }
 pub struct Prototype<'a> {
     pub profile: Profile,
     pub axes: Vec<Axis>,
     pub footprint: &'a [[u8; 4]],
-    pub images: [[u8; 32]; 5],
-    pub lod: [Vec<Cell<'a>>; 5],
+    pub images: [[u8; 32]; 3],
+    pub lod: [Vec<Cell>; 5],
 }
 fn take<'a>(src: &mut &'a [u8], count: usize) -> io::Result<&'a [u8]> {
     let (part, rest) = src.split_at_checked(count).ok_or_else(bad)?;
@@ -220,7 +218,7 @@ impl<'a> Prototype<'a> {
             return Err(bad());
         }
         let footprint = take(&mut src, FAR * FAR * 4)?.as_chunks::<4>().0;
-        let mut images = [[0; 32]; 5];
+        let mut images = [[0; 32]; 3];
         for map in &mut images {
             map.copy_from_slice(take(&mut src, 32)?);
         }
@@ -237,76 +235,51 @@ impl<'a> Prototype<'a> {
             let mut remaining = 3_500_000usize;
             for _ in 0..(side * n).pow(2) {
                 let v = word(&mut src)?;
-                if n > 1 {
-                    if v > count || v > src.len() / STRIP_BYTES {
+                if v > count || v > src.len() / STRIP_BYTES {
+                    return Err(bad());
+                }
+                let mut strips = Vec::with_capacity(v);
+                for _ in 0..v {
+                    let axis = word(&mut src)?;
+                    let width = f32::from_bits(word(&mut src)? as u32);
+                    let shape = take(&mut src, 2)?;
+                    let grid = (shape[0] as usize, shape[1] as usize);
+                    if axis >= count || !(0.000001..=1.).contains(&width) {
                         return Err(bad());
                     }
-                    let mut strips = Vec::with_capacity(v);
-                    for _ in 0..v {
-                        let axis = word(&mut src)?;
-                        let width = f32::from_bits(word(&mut src)? as u32);
-                        let shape = take(&mut src, 2)?;
-                        let grid = (shape[0] as usize, shape[1] as usize);
-                        if axis >= count || !(0.000001..=1.).contains(&width) {
-                            return Err(bad());
-                        }
-                        // The shader can collapse excess rings of a template
-                        // but cannot invent missing segments or cross sections.
-                        let organ = axes[axis];
-                        let ok = if organ.sheath() {
-                            level == 0 && grid == (organ.rings(), 6)
-                        } else {
-                            matches!(
-                                (axes[axis].part, level, grid),
-                                (Part::Leaf, 0, (3..=26, 2))
-                                    | (Part::Leaf, 1, (1..=9, 1))
-                                    | (Part::Leaf, 2, (1..=5, 1))
-                                    | (Part::Silk, _, (1..=3, 1))
-                                    | (Part::Culm | Part::Stem, 0, (1, 3))
-                                    | (Part::Culm, 1 | 2, (1, 2))
-                            )
-                        };
-                        if !ok {
-                            return Err(bad());
-                        }
-                        remaining = remaining
-                            .checked_sub((grid.0 + 1) * (grid.1 + 1))
-                            .ok_or_else(bad)?;
-                        strips.push(Strip {
-                            axis: axis as u32,
-                            width,
-                            grid,
-                        });
+                    // The shader can collapse excess rings of a template
+                    // but cannot invent missing segments or cross sections.
+                    let organ = axes[axis];
+                    let ok = if level >= 3 {
+                        matches!(organ.part, Part::Leaf | Part::Culm | Part::Silk)
+                            && grid == (6 - level, 1)
+                            && (0.002..=0.254).contains(&width)
+                    } else if organ.sheath() {
+                        level == 0 && grid == (organ.rings(), 6)
+                    } else {
+                        matches!(
+                            (axes[axis].part, level, grid),
+                            (Part::Leaf, 0, (3..=26, 2))
+                                | (Part::Leaf, 1, (1..=9, 1))
+                                | (Part::Leaf, 2, (1..=5, 1))
+                                | (Part::Silk, _, (1..=3, 1))
+                                | (Part::Culm | Part::Stem, 0, (1, 3))
+                                | (Part::Culm, 1 | 2, (1, 2))
+                        )
+                    };
+                    if !ok {
+                        return Err(bad());
                     }
-                    cells.push(Cell {
-                        vertices: &[],
-                        faces: &[],
-                        strips,
+                    remaining = remaining
+                        .checked_sub((grid.0 + 1) * (grid.1 + 1))
+                        .ok_or_else(bad)?;
+                    strips.push(Strip {
+                        axis: axis as u32,
+                        width,
+                        grid,
                     });
-                    continue;
                 }
-                let i = word(&mut src)?;
-                remaining = remaining.checked_sub(v).ok_or_else(bad)?;
-                if !v.is_multiple_of(4) || i != v / 4 * 6 {
-                    return Err(bad());
-                }
-                let vertices = take(&mut src, v * 48)?.as_chunks::<48>().0;
-                let faces = take(&mut src, i * 4)?.as_chunks::<4>().0;
-                if vertices.iter().any(|v| {
-                    v.as_chunks::<4>()
-                        .0
-                        .iter()
-                        .any(|&f| !(-32.0..=32.).contains(&f32::from_le_bytes(f)))
-                }) || faces.iter().enumerate().any(|(j, &w)| {
-                    u32::from_le_bytes(w) as usize != j / 6 * 4 + [0, 1, 2, 2, 1, 3][j % 6]
-                }) {
-                    return Err(bad());
-                }
-                cells.push(Cell {
-                    vertices,
-                    faces,
-                    strips: vec![],
-                });
+                cells.push(Cell { strips });
             }
         }
         if !src.is_empty() {
@@ -337,7 +310,7 @@ mod tests {
         .write(&mut out)
         .unwrap();
         out.extend_from_slice(&[0; FAR * FAR * 4]);
-        out.extend_from_slice(&[91; 160]);
+        out.extend_from_slice(&[91; 96]);
         out.extend_from_slice(&2u32.to_le_bytes());
         let stem = Axis {
             part: Part::Stem,
@@ -374,13 +347,13 @@ mod tests {
         let strip = out.len() + 4;
         for (i, dim) in DIVISIONS.into_iter().enumerate() {
             for j in 0..dim * dim {
-                let n = u32::from(i < 3 && j == 0) + u32::from(i == 0 && j == 0);
+                let n = u32::from(j == 0) + u32::from(i == 0 && j == 0);
                 out.extend_from_slice(&n.to_le_bytes());
                 if n > 0 {
                     Strip {
                         axis: 1,
                         width: 0.005,
-                        grid: [(8, 2), (4, 1), (2, 1)][i],
+                        grid: [(8, 2), (4, 1), (2, 1), (3, 1), (2, 1)][i],
                     }
                     .write(&mut out)
                     .unwrap();
@@ -394,26 +367,23 @@ mod tests {
                     .write(&mut out)
                     .unwrap();
                 }
-                if i >= 3 {
-                    out.extend_from_slice(&0u32.to_le_bytes());
-                }
             }
         }
         (out, offset, strip)
     }
     #[test]
-    fn one_axis_supports_three_lods_and_five_external_maps() {
+    fn one_axis_supports_five_lods_and_three_external_maps() {
         let (mut out, axis, strip) = sample();
         let p = Prototype::read(&out).unwrap();
         assert_eq!(p.axes.len(), 2);
         assert_eq!(p.axes[1].collar.unwrap().sector, 2);
         assert_eq!(p.axes[0].seed, 48);
-        assert_eq!(p.images, [[91; 32]; 5]);
-        for (i, n) in [8, 4, 2].into_iter().enumerate() {
+        assert_eq!(p.images, [[91; 32]; 3]);
+        for (i, n) in [8, 4, 2, 3, 2].into_iter().enumerate() {
             assert_eq!(p.lod[i][0].strips[0].grid.0, n);
         }
         for (offset, wrong) in [
-            (7, b'4'),
+            (7, b'5'),
             (axis + AXIS_BYTES - 1, 6),
             (axis, 8),
             (axis + 1, 16),
@@ -437,7 +407,7 @@ mod tests {
         let (bytes, _, _) = sample();
         let mut p = Prototype::read(&bytes).unwrap();
         let mut table = super::super::render::atlas::Table::stands();
-        assert_eq!(table.add(0, &p).unwrap(), [8, 1, 1, 1, 5, 1, 4, 2, 1, 1]);
+        assert_eq!(table.add(0, &p).unwrap(), [8, 1, 1, 1, 5, 1, 4, 2, 3, 2]);
         // Put both longer and shorter strips in the last subcell. The
         // earlier subcell still determines the minimum usable length.
         let mut strip = p.lod[0][0].strips[0];
@@ -448,7 +418,7 @@ mod tests {
         assert!(table.add(1, &p).is_err());
         let parent = p.lod[0][0].strips[1];
         p.lod[0].last_mut().unwrap().strips.push(parent);
-        assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 5, 1, 4, 2, 1, 1]);
+        assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 5, 1, 4, 2, 3, 2]);
     }
 
     #[test]
@@ -464,6 +434,23 @@ mod tests {
         assert!(Prototype::read(&bytes).is_err());
         bytes[7] = b'3';
         assert!(Prototype::read(&bytes).is_err());
+    }
+    #[test]
+    fn packed_levels_reject_invalid_grids_widths_and_stems() {
+        let (mut bytes, _, _) = sample();
+        let end = bytes.len();
+        for (index, n) in [(end - 10, 2), (end - 24, 3)] {
+            let saved = bytes[index..index + 10].to_vec();
+            for (offset, bad) in [(0, 0), (8, 5 - n), (9, 2)] {
+                bytes[index + offset] = bad;
+                assert!(Prototype::read(&bytes).is_err());
+                bytes[index..index + 10].copy_from_slice(&saved);
+            }
+            bytes[index + 4..index + 8].copy_from_slice(&0.255f32.to_le_bytes());
+            assert!(Prototype::read(&bytes).is_err());
+            bytes[index..index + 10].copy_from_slice(&saved);
+        }
+        assert!(Prototype::read(&bytes).is_ok());
     }
     #[test]
     fn incomplete_and_unbounded_packages_are_rejected() {

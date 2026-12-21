@@ -4,25 +4,39 @@
 #include "meadow_collar.hlsli"
 struct BladeVertex { float3 position; float3 normal; float4 tangent; float2 uv; uint mask; };
 float3 grass_unit(float3 v) { return v*rsqrt(max(dot(v,v),1.e-20)); }
-// Canonical fan of rooted, tapered blades. Integer arithmetic keeps the
-// reconstructed and instanced local coordinates bit-identical (tuft.rs).
-float3 tuft_point(uint blade, uint corner, uint count) {
-    uint seed = (blade + 17u) * 2654435769u;
-    seed = (seed ^ (seed >> 16)) * 2246822519u;
-    int across = int((seed >> 16) & 127u) - 63;
-    int along = int((seed >> 23) & 127u) - 63;
-    int x = 128 + int((blade * 477u + 113u) % 768u);
-    int z = int((blade * 283u + 417u) % 704u) - 352;
-    int tip = 800 + int(seed & 223u);
-    int h = corner == 4u ? tip : (corner >= 2u ? tip / 2 : 0);
-    int side = corner == 4u ? 0 : ((corner & 1u) == 0u ? -1 : 1);
-    int width = count == 16u ? 72 : 100;
-    int bend = corner == 4u ? 3 : (corner >= 2u ? 1 : 0);
-    x += across * bend + side * width;
-    z += along * bend + side * (int((seed >> 8) & 127u) - 63);
-    return float3(clamp(x,0,1024), h, z) * (1./1024.);
+// Four independent blades share a cell-relative origin. Each has three
+// quadratic controls, its own material tile, width and transverse axis.
+// A zero width marks padding. All loads stay inside this 96-byte record.
+BladeVertex distant_leaf(uint address, float3 grid) {
+    uint slot=min(uint(-grid.z-1.),3u);
+    uint4 header=transform_table.Load4(address);
+    uint4 packed=transform_table.Load4(address+16u+slot*16u);
+    uint tail=transform_table.Load(address+80u+slot*4u);
+    float4 a=f16tof32(packed);
+    float4 b=f16tof32(packed>>16);
+    float3 p=float3(a.x,a.w,b.x);
+    float3 q=float3(a.y,b.w,b.y);
+    float3 r=float3(a.z,f16tof32(tail),b.z);
+    uint tile=(tail>>23)&15u;
+    float width=float((tail>>16)&127u)*.002;
+    float sn,cs;
+    sincos(float(tail>>27)*0.19634954,sn,cs);
+    float t=grid.y;
+    float3 dir=grass_unit(lerp(q-p,r-q,t));
+    float3 normal=grass_unit(cross(dir,float3(cs,0.,sn)));
+    float3 side=cross(normal,dir);
+    float3 center=lerp(lerp(p,q,t),lerp(q,r,t),t);
+    float taper=lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
+    BladeVertex v;
+    v.position=asfloat(header.xyz)+center+side*((grid.x-.5)*width*taper);
+    v.normal=normal;
+    v.tangent=float4(side,-1.);
+    v.uv=float2((float(tile)+.04+.92*grid.x)/16.,.002+.996*t);
+    v.mask=(header.w&511u)|(((header.w>>(tile>=8u ? 17u:9u))&255u)<<9);
+    return v;
 }
 BladeVertex blade_vertex(uint address,float3 grid) {
+    [branch] if(grid.z<0.) return distant_leaf(address,grid);
     float4 p=asfloat(transform_table.Load4(address));
     float4 q=asfloat(transform_table.Load4(address+16));
     float4 r=asfloat(transform_table.Load4(address+32));
@@ -35,20 +49,6 @@ BladeVertex blade_vertex(uint address,float3 grid) {
     float t=i/n;
     BladeVertex v;
     v.mask=uint(state.w);
-    if (meta.y==4.) {
-        float3 local=grid;
-        // Uniform per draw. Negative heights encode a procedural template.
-        [branch] if (grid.y<0.) local=tuft_point(uint(grid.x),uint(-grid.y-1.),uint(grid.z));
-        float3 edge=r.xyz-p.xyz;
-        float3 depth=float3(-edge.z,0.,edge.x);
-        float3 bottom=lerp(p.xyz,r.xyz,local.x);
-        float3 top=lerp(q.xyz,axis.xyz,local.x);
-        v.position=lerp(bottom,top,local.y)+depth*local.z;
-        v.uv=lerp(float2(p.w,q.w),float2(r.w,axis.w),local.xy);
-        v.normal=state.xyz;
-        v.tangent=float4(grass_unit(edge-v.normal*dot(v.normal,edge)),-1.);
-        return v;
-    }
     bool attached=meta.y>=6.;
     if(meta.y==5.) {
         SheathRing ring=sheath_ring(p.xyz,r.xyz,p.w,i,n);

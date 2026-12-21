@@ -148,11 +148,11 @@ def mesh_design(design):
 
 
 def stand_files(key):
-    return [key + '.grass'] + [f'{key}.{i}.gmap' for i in range(5)]
+    return [key + '.grass'] + [f'{key}.{i}.gmap' for i in range(3)]
 
 
 def stage_stands(root, cache, exe):
-    """Cache the local skeleton and five checked map references for each stand."""
+    """Cache the local skeleton and three checked map references for each stand."""
     records = catalog.load(root / 'library.json')['materials']
     selected = {catalog.identity(k): v for k, v in records.items() if v['kind'] == 'grass-stand'}
     old = catalog.load(cache) if cache.exists() else {}

@@ -370,10 +370,7 @@ impl Panel {
                 if let crate::studio::Preview::Grass(source) = e.shown().as_ref()
                     && let Some(levels) = &source.levels
                 {
-                    let source_triangles = levels.layers[l].triangles();
-                    let tufts = source_triangles / 2;
-                    let tri = sashiko_renderer::meadow::Tuft::level(l)
-                        .map_or(source_triangles, |t| tufts * t.blades() * 3);
+                    let tri = levels.layers[l].triangles();
                     let base = levels.layers[0].triangles().max(1);
                     self.label(
                         rect(20., top + 39., 286., 26.),
@@ -386,18 +383,16 @@ impl Panel {
                         false,
                     )?;
                     if l >= 3 {
-                        self.label(
-                            rect(20., top + 66., 286., 24.),
-                            &format!(
-                                "{} 束   被覆 {:.1}%    白穂 {:.2}%",
-                                if l == 5 { 0 } else { tufts },
-                                levels.projected.coverage[l - 3] * 100.,
-                                levels.projected.white[l - 3] * 100.
-                            ),
-                            13.,
-                            LIGHT,
-                            false,
-                        )?;
+                        let label = if l == 5 {
+                            format!(
+                                "地表被覆 {:.1}%    白穂 {:.2}%",
+                                levels.projected.coverage * 100.,
+                                levels.projected.white * 100.
+                            )
+                        } else {
+                            format!("葉・穂・穂軸  {} 本", tri / (2 * (6 - l)))
+                        };
+                        self.label(rect(20., top + 66., 286., 24.), &label, 13., LIGHT, false)?;
                     }
                 }
                 self.label(

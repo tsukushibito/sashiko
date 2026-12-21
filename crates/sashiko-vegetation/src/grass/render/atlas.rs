@@ -190,15 +190,16 @@ impl Table {
             let center = |i: usize| (i as f32 + 0.5) / div as f32 - side as f32 * 0.5;
             for (i, c) in cells.iter().enumerate() {
                 let start = self.0.len();
-                let ranges = if l < 3 {
+                let ranges = {
                     // A visible cell contributes to a small set of grid shapes.
                     // Contiguous ranges let the budget pass count them without
                     // visiting individual blades. Keep a stable, spatially mixed
                     // prefix if an exceptionally dense plot exhausts its quota.
-                    let mut by_shape: [Vec<_>; 8] = Default::default();
+                    let mut by_shape: [Vec<_>; 10] = Default::default();
                     for s in &c.strips {
                         let a = &p.axes[s.axis as usize];
                         let shape = match (a.part, l) {
+                            (_, 3 | 4) => 5 + l,
                             (Part::Stem, 0) if a.sheath() => 4 + usize::from(a.tile >= 8),
                             (Part::Culm | Part::Stem, _) => 2,
                             (Part::Silk, 0) => 3,
@@ -227,7 +228,14 @@ impl Table {
                             let a = &p.axes[s.axis as usize];
                             // A positive address points to the parent frame and its
                             // position in the deterministic capacity-limited prefix.
-                            let link = if let Some(c) = a.collar.filter(|_| l == 0) {
+                            let link = if l >= 3 {
+                                // Local blade azimuth in 32 sectors and the leaf-atlas tile.
+                                // The GPU applies the site's reflection and quarter turn.
+                                let sector = (a.side.z().atan2(a.side.x())
+                                    * (32. / std::f32::consts::TAU))
+                                    .round() as i32;
+                                ((sector & 31) * 16 + i32::from(a.tile)) as f32
+                            } else if let Some(c) = a.collar.filter(|_| l == 0) {
                                 let parent = s
                                     .axis
                                     .checked_sub(a.rings() as u32 + 1 - u32::from(c.ring))
@@ -257,32 +265,12 @@ impl Table {
                         }
                     }
                     n
-                } else {
-                    let (quads, tail) = c.vertices.as_chunks::<4>();
-                    if !tail.is_empty() || quads.len() * 6 != c.faces.len() {
-                        return Err("invalid meadow tuft frame");
-                    }
-                    self.0.resize(start + quads.len(), [0.; 4]);
-                    for (j, verts) in quads.iter().enumerate() {
-                        self.0[start + j] = [self.0.len() as f32, 1., 0., 0.];
-                        let f =
-                            |a: usize, b: usize| f32::from_le_bytes(verts[a].as_chunks::<4>().0[b]);
-                        for (k, t) in [f(0, 10), f(0, 11), f(3, 10), f(3, 11)]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            self.0.push([f(k, 0), f(k, 1), f(k, 2), t]);
-                        }
-                        self.0.push([f(0, 3), f(0, 4), f(0, 5), 0.]);
-                        self.0.push([0.; 4]);
-                    }
-                    quads.len()
                 };
                 self.0[cursor] = [
                     start as f32,
                     ranges as f32,
-                    if l < 3 { center(i % width) } else { 0. },
-                    if l < 3 { center(i / width) } else { 0. },
+                    center(i % width),
+                    center(i / width),
                 ];
                 cursor += 1;
             }

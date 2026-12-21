@@ -24,7 +24,7 @@ fn encode(mut pixels: &[u8], srgb: bool) -> Vec<u8> {
 }
 
 use lod::package::{DIVISIONS, Profile};
-use sashiko_vegetation_cook::Mesh;
+
 use std::io::{BufWriter, Write};
 
 pub fn profile(d: &GrassDesign) -> Profile {
@@ -47,17 +47,13 @@ impl Reference {
             .ok_or("choose a stand, not a single plant")?;
         profile(d).write(out)?;
         out.write_all(layers.projected.footprint.as_flattened())?;
-        for i in 0..5 {
-            let rgba = if i < 3 {
-                self.maps.levels(i)
-            } else {
-                layers.projected.maps.levels(i - 3)
-            };
+        for i in 0..3 {
+            let rgba = self.maps.levels(i);
             let bytes = encode(&rgba, i == 0 || i == 3);
             out.write_all(&Sha256::digest(&bytes))?;
             fs::write(folder.join(format!("stand.{i}.gmap")), bytes)?;
         }
-        Self::geometry(out, d, layers, &self.skeleton)
+        Self::geometry(out, d, &self.skeleton)
     }
 
     // The editor runs the same spatial partition and topology selection as the
@@ -68,21 +64,16 @@ impl Reference {
         let d = &self.design;
         profile(d).write(&mut out)?;
         out.extend_from_slice(layers.projected.footprint.as_flattened());
-        out.extend_from_slice(&[0; 160]);
+        out.extend_from_slice(&[0; 96]);
         if verge {
-            Self::geometry(&mut out, d, layers, &grow(&layers.design)?)?;
+            Self::geometry(&mut out, d, &grow(&layers.design)?)?;
         } else {
-            Self::geometry(&mut out, d, layers, &self.skeleton)?;
+            Self::geometry(&mut out, d, &self.skeleton)?;
         }
         Ok(out)
     }
 
-    fn geometry(
-        out: &mut impl Write,
-        d: &GrassDesign,
-        layers: &Levels,
-        skeleton: &GrassSkeleton,
-    ) -> Result<()> {
+    fn geometry(out: &mut impl Write, d: &GrassDesign, skeleton: &GrassSkeleton) -> Result<()> {
         let side = d.stand.side as usize;
         out.write_all(&(skeleton.axes.len() as u32).to_le_bytes())?;
         for a in &skeleton.axes {
@@ -90,66 +81,28 @@ impl Reference {
         }
         for (l, div) in DIVISIONS.into_iter().enumerate() {
             let width = side * div;
-            let mut cells: Vec<Mesh> = (0..width * width).map(|_| Mesh::default()).collect();
+
             let index = |[x, z]: [f32; 2]| {
                 let cell = |x: f32| {
                     ((x * div as f32 + width as f32 * 0.5).floor() as usize).min(width - 1)
                 };
                 cell(x) + cell(z) * width
             };
-            if l < 3 {
-                let mut strips = vec![Vec::new(); width * width];
-                for (i, axis) in skeleton.axes.iter().enumerate() {
-                    if let Some((a, grid)) = lod::strip(axis, l, d.lod[l]) {
-                        strips[index([a.origin.x(), a.origin.z()])].push(lod::package::Strip {
-                            axis: i as u32,
-                            width: a.width,
-                            grid,
-                        });
-                    }
-                }
-                for cell in strips {
-                    out.write_all(&(cell.len() as u32).to_le_bytes())?;
-                    for strip in cell {
-                        strip.write(out)?;
-                    }
-                }
-                continue;
-            } else {
-                // Each tuft frame belongs to the metre containing its base.
-                for part in &layers.layers[l].cells {
-                    for (j, q) in part.mesh.vertices.as_chunks::<4>().0.iter().enumerate() {
-                        let p = (q[0].position + q[2].position) * 0.5;
-                        let cell = &mut cells[index([p.x(), p.z()])];
-                        let base = cell.vertices.len() as u32;
-                        cell.vertices.extend_from_slice(q);
-                        cell.indices.extend(
-                            part.mesh.indices[6 * j..6 * j + 6]
-                                .iter()
-                                .map(|&i| base + (i - 4 * j as u32)),
-                        );
-                    }
+
+            let mut strips = vec![Vec::new(); width * width];
+            for (i, axis) in skeleton.axes.iter().enumerate() {
+                if let Some((a, grid)) = lod::strip(axis, l, d.lod[l]) {
+                    strips[index([a.origin.x(), a.origin.z()])].push(lod::package::Strip {
+                        axis: i as u32,
+                        width: a.width,
+                        grid,
+                    });
                 }
             }
-            for (idx, cell) in cells.iter().enumerate() {
-                let offset = |v: usize| (v as f32 + 0.5) / div as f32 - side as f32 * 0.5;
-                let center = Vec3::new(offset(idx % width), 0., offset(idx / width));
-                for n in [cell.vertices.len(), cell.indices.len()] {
-                    out.write_all(&(n as u32).to_le_bytes())?;
-                }
-                for v in &cell.vertices {
-                    for f in (v.position - center)
-                        .to_array()
-                        .into_iter()
-                        .chain(v.normal.to_array())
-                        .chain(v.tangent)
-                        .chain(v.uv)
-                    {
-                        out.write_all(&f.to_le_bytes())?;
-                    }
-                }
-                for i in &cell.indices {
-                    out.write_all(&i.to_le_bytes())?;
+            for cell in strips {
+                out.write_all(&(cell.len() as u32).to_le_bytes())?;
+                for strip in cell {
+                    strip.write(out)?;
                 }
             }
         }

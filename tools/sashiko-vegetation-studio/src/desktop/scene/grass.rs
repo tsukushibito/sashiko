@@ -31,15 +31,8 @@ impl SurfaceMaps {
         } else {
             [0.44, 0.51, 0.61]
         };
-        if l >= 3 {
-            // A card represents a volume of many differently oriented leaves.
-            // Its outward normal must be independent of which face is visible.
-            if l < 5 {
-                let wet = 1. - 0.27 * v.values[0];
-                leaf.tint = [0.41 * wet, 0.43 * wet, 0.36 * wet, 1.];
-            } else {
-                leaf.tint = [0.62, 0.65, 0.58, 1.];
-            }
+        if l == 5 {
+            leaf.tint = [0.62, 0.65, 0.58, 1.];
         }
         if v.colors {
             let [r, g, b] = [
@@ -52,9 +45,6 @@ impl SurfaceMaps {
             ][l];
             leaf.tint = [r, g, b, 1.];
             leaf.fill_nits = [r * 6., g * 3., b * 12.];
-        }
-        if (3..5).contains(&l) && v.channel == 0 {
-            return Ok(leaf.material()?);
         }
         Ok(leaf.blade(image(2), v.values[0], v.channel)?)
     }

@@ -40,9 +40,10 @@ impl Knob {
     pub fn range(self, l: usize) -> (&'static str, f32, f32, usize) {
         match self {
             Detail if l == 5 => ("地表へのなじみ", 0., 1., 2),
-            Detail if l >= 3 => ("草束の密度", 0.15, 1., 2),
+            Detail if l >= 3 => ("葉の密度", 0.15, 1., 2),
             Detail => ("葉の分割倍率", 0.55, 1.5, 2),
-            Retention if l >= 3 => ("被覆率補正", 0.5, 1.5, 2),
+            Retention if l == 5 => ("被覆率補正", 0.5, 1.5, 2),
+            Retention if l >= 3 => ("葉幅の補正", 0.5, 1.5, 2),
             Retention if l == 1 => ("葉の残存率", 0.15, 1., 2),
             Retention => ("株の残存率", 0.08, 1., 2),
             Plumes if l == 0 => ("穂の繊維密度", 0.3, 1., 2),
@@ -58,7 +59,7 @@ impl Knob {
     }
     fn base(self, l: usize) -> f32 {
         match self {
-            Detail => [1., 1., 1., 1., 0.42, 0.74][l],
+            Detail => [1., 1., 1., 1., 1., 0.74][l],
             Retention => [1., 0.78, 0.54, 1., 1., 1.][l],
             Plumes => [1., 1., 1., 1., 0.85, 0.][l],
             End => [1.5, 5., 15., 40., 100.][l],
@@ -167,11 +168,58 @@ fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
     Some((b, divisions))
 }
 
+// Keep a nested, stable subset of the default LOD 2 population. Selecting
+// individual leaves by seed preserves the track and the original clumps.
+// A culm and its plume spine share a plant key. Omit individual silk fibres.
+fn distant(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
+    let mut b = *a;
+    let density = Detail.value(s, l);
+    let far = l == 4;
+    let width = match a.part {
+        Part::Leaf => {
+            let tall = a.tile >= 8;
+            let (fraction, multiplier) = match (tall, far) {
+                (true, false) => (0.57, 4.35),
+                (true, true) => (0.31, 7.55),
+                (false, false) => (0.235, 10.8),
+                (false, true) => (0.127, 18.5),
+            };
+            if unit(a.plant, 79) >= 0.54
+                || unit(a.seed, 80) > if tall { 0.64 } else { 0.34 }
+                || unit(a.seed, 81) >= fraction * density
+            {
+                return None;
+            }
+            a.width * multiplier / density.sqrt()
+        }
+        Part::Culm | Part::Silk => {
+            if a.part == Part::Silk && !spine(a) {
+                return None;
+            }
+            let keep = Plumes.value(s, l) * if far { 0.22 } else { 0.65 };
+            if unit(a.plant, 181) >= keep {
+                return None;
+            }
+            if a.part == Part::Culm {
+                a.width * 2.
+            } else if far {
+                0.034
+            } else {
+                0.021
+            }
+        }
+        _ => return None,
+    };
+    b.width = (width * Retention.value(s, l)).clamp(0.002, 0.254);
+    Some((b, (6 - l, 1)))
+}
+
 /// The exact subset and topology for both reference meshes and runtime skeletons.
 pub fn strip(a: &Axis, l: usize, settings: Settings) -> Option<(Axis, (usize, usize))> {
     match l {
         0 => fine(a, true, settings).map(|v| (*a, v)),
         1 | 2 => reduced(a, l, settings),
+        3 | 4 => distant(a, l, settings),
         _ => None,
     }
 }
@@ -194,10 +242,17 @@ pub fn subdivide(
     cancel: impl Fn() -> bool,
 ) -> Result<Level, Error> {
     d.validate()?;
-    if l > 2 || !(1..=4).contains(&div) {
+    if l > 4 || !(1..=4).contains(&div) {
         return Err(Error::Invalid("invalid blade level"));
     }
-    let side = d.stand.side as usize * div;
+    // Distant studio layers repeat the entire stand as a single mesh.
+    // Packaged axes are independently binned into metre cells by the writer.
+    let whole = l >= 3 && div == 1;
+    let side = if whole {
+        1
+    } else {
+        d.stand.side as usize * div
+    };
     let settings = d.lod[l];
     let mut parts: Vec<_> = (0..side * side).map(|_| Section::default()).collect();
     let cell = |x: f32| ((x * div as f32 + side as f32 * 0.5).floor() as usize).min(side - 1);

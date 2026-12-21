@@ -1,6 +1,6 @@
 #include "environment.hlsli"
 // 128 pages per stand. Tickets are local to each representation, so
-// distant impostors cannot consume the space reserved for nearby leaves.
+// distant blades cannot consume the space reserved for nearby leaves.
 struct Blade { float4 p,q,r,axis,meta,state; };
 #ifdef RESET
 #ifdef __spirv__
@@ -165,19 +165,18 @@ float4 clip_margin(float3 pt) {
     float2 projected=float2(dot(d,right_width.xyz),dot(d,up_height.xyz));
     return float4(halfSize+projected,halfSize-projected);
 }
-bool outside_view(Blade v,bool card) {
+bool outside_view(Blade v) {
     // A quadratic blade is in its control hull. The radial offset is
-    // bounded by half its width plus fold and ridge. Tufts span the
-    // projection frame plus at most 544/1024 of its width in depth.
+    // bounded by half its width plus fold and ridge.
     float4 margin=max(max(clip_margin(v.p.xyz),clip_margin(v.q.xyz)),clip_margin(v.r.xyz));
-    if(card || v.meta.y>=6.) margin=max(margin,clip_margin(v.axis.xyz));
-    float radius=card ? .54*length(v.r.xz-v.p.xz) : (.56+.5*abs(v.q.w))*v.p.w;
+    if(v.meta.y>=6.) margin=max(margin,clip_margin(v.axis.xyz));
+    float radius=(.56+.5*abs(v.q.w))*v.p.w;
     float slack=(radius+.025)*(1.+max(right_width.w,up_height.w));
     return any(margin < -slack);
 }
 void append_blade(uint stand,uint bin,Blade v) {
     // One species in the editor may use all three banks. The material
-    // array repeats the same five handles in that case.
+    // array repeats the same material in that case.
     uint ticket;
     InterlockedAdd(counts[384u+stand*10u+bin],1u,ticket);
     uint start=boundary[bin],end=boundary[bin+1];
@@ -190,6 +189,69 @@ void append_blade(uint stand,uint bin,Blade v) {
     uint offset=(128u*stand+start)*1024u+ticket;
     blades[offset]=v;
     InterlockedAdd(counts[offset>>10],1u);
+}
+// Keep the same page allocation as the near blades. Four leaves share
+// one 96-byte record. Store half offsets, never half world coordinates.
+uint pair16(float2 v) {
+    uint2 bits=f32tof16(v);
+    return bits.x|(bits.y<<16);
+}
+void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
+             float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
+             float scale,float tall,float2 breeze,uint thread,uint stride) {
+    // If a crowded vista exhausts its pages, the stable prefix contains
+    // fewer blades than the cooked LOD. Compensate only for that loss.
+    // Keep the original size in isolated plots and bound distant width.
+    float retained=max(1.,float(groups*4u));
+    float widthScale=scale*sqrt(clamp(float(count)/retained,1.,3.24));
+    uint wet=mask;
+    [unroll] for(uint s=0;s<2u;s++)
+        wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*255.))<<(9u+8u*s);
+    [loop] for(uint group=thread;group<groups;group+=stride) {
+        uint4 packed[4];
+        uint4 tails=0u;
+        [unroll] for(uint k=0;k<4u;k++) {
+            packed[k]=0u;
+            uint index=group*4u+k;
+            if(index>=count) continue;
+            float4 strip=data(first+index);
+            uint id=uint(strip.x);
+            float3 p=data(id).xyz;
+            float3 q=data(id+1u).xyz;
+            float3 r=data(id+2u).xyz;
+            float3 root=data(id+4u).xyz;
+            if(mirror) {
+                p.z=2.*shift.y-p.z; q.z=2.*shift.y-q.z;
+                r.z=2.*shift.y-r.z; root.z=2.*shift.y-root.z;
+            }
+            uint attr=uint(strip.w);
+            uint tile=attr&15u;
+            uint angle=attr>>4;
+            if(mirror) angle=16u-angle;
+            angle=(angle+32u-8u*turn)&31u;
+            float2 anchor=rotate2((root.xz-shift)*scale,rot);
+            float3 origin=float3(0.,height_at(foot.xz+anchor,foot.y)-foot.y,0.);
+            float3 pivot=float3(anchor.x,origin.y+root.y*tall,anchor.y);
+            uint species=uint(tile>=8u);
+            float rangeM=length(foot.xz+anchor-eye_focal.xz);
+            float4 force=0.;
+            if(rangeM<24.) force=sample_contact(foot.xz+anchor,species)*(1.-smoothstep(18.,24.,rangeM));
+            float load=asfloat(contacts[2u+kind*2u+species])*asfloat(contacts[9u+kind*4u+2u*species]);
+            float2 slope=breeze*(1.-.75*force.w)+force.xy*1.36;
+            float sag=min(.94,.84*force.w+.16*load);
+            p=bend_organ(place(p,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
+            q=bend_organ(place(q,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
+            r=bend_organ(place(r,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
+            packed[k]=uint4(pair16(p.xz),pair16(q.xz),pair16(r.xz),pair16(float2(p.y,q.y)));
+            uint width=uint(clamp(round(strip.z*widthScale*500.),1.,127.));
+            tails[k]=f32tof16(r.y)|(width<<16)|(tile<<23)|(angle<<27);
+        }
+        Blade v;
+        v.p=float4(foot,asfloat(wet));
+        v.q=asfloat(packed[0]); v.r=asfloat(packed[1]);
+        v.axis=asfloat(packed[2]); v.meta=asfloat(packed[3]); v.state=asfloat(tails);
+        append_blade(kind,bin,v);
+    }
 }
 #endif
 void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,uint workers,float2 breeze) {
@@ -232,11 +294,12 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
         float tall=float((packed>>10)&255u)/150.;
         float3 foot=center+float3((float2(k)+.5)/float(n)-.5,0.).xzy;
         float2 shear=breeze*info.y;
-        uint ranges=lod>=3u ? 1u:min(8u,uint(part.y));
+        uint ranges=min(8u,uint(part.y));
         [loop] for(uint batch=0;batch<ranges;++batch) {
-            float3 range=lod>=3u ? float3(part.xy,float(lod+5u)):data(uint(part.x)+batch).xyz;
+            float3 range=data(uint(part.x)+batch).xyz;
             uint bin=min(9u,uint(range.z));
-            uint count=min(uint(range.y),875000u);
+            uint organs=min(uint(range.y),875000u);
+            uint count=lod>=3u ? (organs+3u)/4u : organs;
             // A forced full-detail 4 m plot can exceed a bank. Allocate
             // the immediate metre first so distant leaves never erase a
             // filament in a 30 cm close-up. Thin both rings proportionally.
@@ -246,6 +309,11 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
             InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:30u)],count);
 #else
             count=granted(bin,demandIndex,count,nearRoot);
+            if(lod>=3u) {
+                distant(kind,bin,uint(range.x),organs,count,mask,foot,part.zw,rot,turn,
+                        mirror,scale,tall,shear,thread,stride);
+                continue;
+            }
             [loop] for(uint i=thread;i<count;i+=stride) {
                 float4 strip=data(uint(range.x)+i);
                 uint a=uint(strip.x);
@@ -270,19 +338,17 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     v.p.z=2.*part.w-v.p.z;
                     v.q.z=2.*part.w-v.q.z;
                     v.r.z=2.*part.w-v.r.z;
-                    v.axis.z=lod>=3u ? -v.axis.z:v.axis.z;
-                    root.z=lod>=3u ? -root.z:2.*part.w-root.z;
+                    root.z=2.*part.w-root.z;
                     // Preserve the up vector of a reflected folded blade.
-                    if(lod<3u) {v.axis.xy=-v.axis.xy; v.r.w=-v.r.w;}
+                    v.axis.xy=-v.axis.xy; v.r.w=-v.r.w;
                 }
                 float3 origin=foot;
-                bool card=lod>=3u;
-                float2 localRoot=card ? (v.p.xz+v.r.xz)*.5 : root.xz-part.zw;
+                float2 localRoot=root.xz-part.zw;
                 float2 anchor=foot.xz+rotate2(localRoot*scale,rot);
                 origin.y=height_at(anchor,foot.y);
                 // One response per rooted plant, including all plume
                 // filaments. Blend back to the patch wind on the next LOD.
-                uint species=card ? (kind==1u ? 0u:1u):uint(v.axis.w>=8.);
+                uint species=uint(v.axis.w>=8.);
                 uint param=8u+kind*4u+2u*species;
                 float flex=saturate(asfloat(contacts[param]));
                 float wet=saturate(asfloat(contacts[2u+kind*2u+species]));
@@ -298,8 +364,8 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 // A runner connects two ground nodes at equal height in the
                 // source plot. Upright sheaths share its stem tag, but must
                 // bend with the leaves attached along their centre line.
-                bool runner=!card && v.p.w==2. && v.p.y==v.r.y;
-                if(!card){
+                bool runner=v.p.w==2. && v.p.y==v.r.y;
+                {
                     float reach=saturate((8.-rangeM)*.2);
                     float sway=sin(front_time.w*6.1+dot(foot.xz,float2(3.,2.)) + frac(more.w*.0001)*6.28);
                     float response=(1.-.84*more.z)*(.78+.32*frac(more.w/16777216.));
@@ -307,7 +373,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 }
                 localShear*=1.-.75*drop;
                 float2 windSlope=localShear;
-                localShear=card ? localShear+push:0.;
+                localShear=0.;
                 float3 end=place(v.r.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.p.xyz=place(v.p.xyz,part.zw,rot,origin,scale,tall,localShear);
                 v.q.xyz=place(v.q.xyz,part.zw,rot,origin,scale,tall,localShear);
@@ -316,7 +382,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                 if(runner) {
                     v.r.y=height_at(end.xz,origin.y)+root.y*tall;
                     v.q.y=(v.r.y+v.p.y)*.5;
-                } else if(!card) {
+                } else {
                     // Bend about the actual node, including its offset above
                     // the soil. Collinear attachment points stay collinear.
                     float3 pivot=float3(anchor.x,origin.y+root.y*tall,anchor.y);
@@ -337,11 +403,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     }
                 }
                 uint leafFlags=mask|(uint(round(wet*255.))<<9);
-                if(card) {
-                    v.axis.xyz=place(v.axis.xyz,part.zw,rot,origin,scale,tall,localShear);
-                    v.meta=float4(1.,4.,0.,0.);
-                    v.state=float4(rotate2(root.xz,rot),root.y,float(leafFlags)).xzyw;
-                } else {
+                {
                     float type=v.p.w;
                     v.axis.xz=rotate2(v.axis.xz,rot);
                     v.p.w=strip.z*scale;
@@ -360,7 +422,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                         v.meta.w=float(12u-3u*turn);
                     }
                 }
-                if(!outside_view(v,card)) append_blade(kind,bin,v);
+                if(!outside_view(v)) append_blade(kind,bin,v);
             }
 #endif
         }

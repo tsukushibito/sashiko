@@ -124,11 +124,10 @@ impl History {
     }
 }
 
-mod tuft;
-pub use tuft::Tuft;
-
+// A distant record packs four independent axes into the same 96 bytes.
+const PACK: usize = 4;
 const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 106, 116, 128];
-const GRIDS: [(usize, usize); 8] = [
+const GRIDS: [(usize, usize); 10] = [
     (8, 2),
     (26, 2),
     (1, 3),
@@ -137,15 +136,17 @@ const GRIDS: [(usize, usize); 8] = [
     (11, 6),
     (9, 1),
     (5, 1),
+    (3, 1),
+    (2, 1),
 ];
 const fn grid_bytes() -> (u64, u64) {
     let mut i = 0;
-    let blades = (Tuft::Near.blades() + Tuft::Far.blades()) as u64;
-    let mut result = (blades * 5 * 48, blades * Tuft::INDICES.len() as u64 * 4);
+    let mut result = (0, 0);
     while i < GRIDS.len() {
         let (n, w) = GRIDS[i];
-        result.0 += ((n + 1) * (w + 1) * 48) as u64;
-        result.1 += (n * w * 6 * 4) as u64;
+        let copies = if i >= 8 { PACK } else { 1 };
+        result.0 += (copies * (n + 1) * (w + 1) * 48) as u64;
+        result.1 += (copies * n * w * 6 * 4) as u64;
         i += 1;
     }
     result
@@ -338,25 +339,8 @@ fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
 impl Workspace {
     /// Longest authored strip in each bank and bin. When the editor
     /// shares all banks, their lengths must be identical. The last two
-    /// bins use one frame per tuft. Profiling builds can select a vertex
-    /// reconstruction of the same template before creating the workspace.
+    /// bins use fixed longitudinal grids for four independent leaves.
     pub fn new(segments: [[usize; 10]; 3]) -> Result<Self, GraphError> {
-        #[cfg(feature = "memory-profiling")]
-        if let Some(mode) = std::env::var_os("SASHIKO_MEADOW_TUFT") {
-            match mode.to_str() {
-                Some("mesh") => {}
-                Some("procedural") => return Self::prepare(segments, true),
-                _ => {
-                    return Err(GraphError::invalid_input(
-                        "expected SASHIKO_MEADOW_TUFT=mesh or procedural",
-                    ));
-                }
-            }
-        }
-        Self::prepare(segments, false)
-    }
-
-    fn prepare(segments: [[usize; 10]; 3], procedural: bool) -> Result<Self, GraphError> {
         let (v, i) = grid_bytes();
         let mut vertices = Vec::with_capacity(v as usize);
         let mut indices = Vec::with_capacity(i as usize);
@@ -372,62 +356,44 @@ impl Workspace {
         };
         let full = std::array::from_fn(|bin| {
             let first_index = (indices.len() / 4) as u32;
-            if bin >= GRIDS.len() {
-                let tuft = if bin == GRIDS.len() {
-                    Tuft::Near
-                } else {
-                    Tuft::Far
-                };
-                for blade in 0..tuft.blades() {
-                    let points = if procedural {
-                        // Negative Y distinguishes (strip, corner, count)
-                        // from local coordinates in both vertex passes.
-                        std::array::from_fn(|i| {
-                            [blade as f32, -1. - i as f32, tuft.blades() as f32]
-                        })
-                    } else {
-                        tuft.blade(blade)
-                    };
-                    let base = vertex(points[0]);
-                    for &point in &points[1..] {
-                        vertex(point);
-                    }
-                    for index in Tuft::INDICES {
-                        indices.extend_from_slice(&(base + index).to_le_bytes());
-                    }
-                }
-                return IndexedIndirectTemplate {
-                    first_index,
-                    index_count: (tuft.blades() * Tuft::INDICES.len()) as u32,
-                };
-            }
             let (n, w) = GRIDS[bin];
-            for i in 0..=n {
-                for j in 0..=w {
-                    let id = vertex([j as f32, i as f32, w as f32]);
-                    if i > 0 && j > 0 {
-                        let b = id - 1 - w as u32;
-                        for index in [b - 1, id - 1, b, b, id - 1, id] {
-                            indices.extend_from_slice(&index.to_le_bytes());
+            let copies = if bin >= 8 { PACK } else { 1 };
+            for leaf in 0..copies {
+                for i in 0..=n {
+                    for j in 0..=w {
+                        let point = if bin >= 8 {
+                            [j as f32, i as f32 / n as f32, -1. - leaf as f32]
+                        } else {
+                            [j as f32, i as f32, w as f32]
+                        };
+                        let id = vertex(point);
+                        if i > 0 && j > 0 {
+                            let b = id - 1 - w as u32;
+                            for index in [b - 1, id - 1, b, b, id - 1, id] {
+                                indices.extend_from_slice(&index.to_le_bytes());
+                            }
                         }
                     }
                 }
             }
             IndexedIndirectTemplate {
                 first_index,
-                index_count: (6 * n * w) as u32,
+                index_count: (copies * 6 * n * w) as u32,
             }
         });
         // The indices are generated root to tip. Every shorter template
         // uses a prefix of the same verified range in the immutable grid.
         let mut ranges = [full; 3];
         for (bank, limits) in ranges.iter_mut().zip(segments) {
-            if limits[GRIDS.len()..] != [1, 1] {
-                return Err(GraphError::invalid_input("invalid meadow tuft segments"));
-            }
-            for ((item, (max, width)), count) in bank.iter_mut().zip(GRIDS).zip(limits) {
+            for (bin, ((item, (max, width)), count)) in
+                bank.iter_mut().zip(GRIDS).zip(limits).enumerate()
+            {
                 if !(1..=max).contains(&count) {
                     return Err(GraphError::invalid_input("meadow strip exceeds grid"));
+                }
+                if bin >= 8 {
+                    // Empty distant bins also use the fixed four-leaf layout.
+                    continue;
                 }
                 item.index_count = (6 * count * width) as u32;
             }
@@ -554,14 +520,14 @@ mod tests {
         grids[2][6] = 0;
         assert!(Workspace::new(grids).is_err());
         grids[2][6] = 1;
-        grids[2][8] = 2;
+        grids[2][8] = 4;
         assert!(Workspace::new(grids).is_err());
     }
 
     #[test]
     fn every_draw_fits_one_authored_grid_and_one_transform_page() {
         let limits = std::array::from_fn(|i| GRIDS.get(i).map_or(1, |g| g.0));
-        let work = Workspace::prepare([limits; 3], false).unwrap();
+        let work = Workspace::new([limits; 3]).unwrap();
         assert_eq!(
             PAGE as usize,
             crate::pbr::instances::InstanceTier::Full.bytes()
@@ -569,49 +535,26 @@ mod tests {
         assert_eq!(END[9] * 3, PAGES);
         assert!(END.windows(2).all(|w| w[0] < w[1]));
         let mut base = 0;
-        for ((n, w), range) in GRIDS.into_iter().zip(work.ranges[0]) {
-            let end = base + (n + 1) * (w + 1);
-            let bytes = &work.indices[range.first_index as usize * 4..][..n * w * 6 * 4];
-            assert_eq!(range.index_count as usize, n * w * 6);
-            for &word in bytes.as_chunks::<4>().0 {
-                assert!((base..end).contains(&(u32::from_le_bytes(word) as usize)));
-            }
-            base = end;
-        }
-        let gpu = Workspace::prepare([limits; 3], true).unwrap();
-        assert_eq!(work.indices, gpu.indices);
-        assert_eq!(&work.vertices[..base * 48], &gpu.vertices[..base * 48]);
-        for (tuft, range) in [Tuft::Near, Tuft::Far]
-            .into_iter()
-            .zip(&work.ranges[0][8..])
-        {
-            assert_eq!(range.index_count as usize, 9 * tuft.blades());
-            for blade in 0..tuft.blades() {
-                let start = range.first_index as usize * 4 + blade * 36;
-                for (&bytes, index) in work.indices[start..start + 36]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(Tuft::INDICES)
-                {
-                    assert_eq!(u32::from_le_bytes(bytes), base as u32 + index);
-                }
-                for (i, point) in tuft.blade(blade).into_iter().enumerate() {
-                    let offset = base * 48;
-                    let read = |w: &Workspace| -> [f32; 3] {
-                        std::array::from_fn(|k| {
+        for (bin, ((n, w), range)) in GRIDS.into_iter().zip(work.ranges[0]).enumerate() {
+            let copies = if bin >= 8 { PACK } else { 1 };
+            assert_eq!(range.index_count as usize, copies * n * w * 6);
+            for leaf in 0..copies {
+                let end = base + (n + 1) * (w + 1);
+                let start = (range.first_index as usize + leaf * n * w * 6) * 4;
+                for &word in work.indices[start..start + n * w * 24].as_chunks::<4>().0 {
+                    let idx = u32::from_le_bytes(word) as usize;
+                    assert!((base..end).contains(&idx));
+                    if bin >= 8 {
+                        let offset = idx * 48 + 8;
+                        assert_eq!(
                             f32::from_le_bytes(
-                                w.vertices[offset + k * 4..][..4].try_into().unwrap(),
-                            )
-                        })
-                    };
-                    assert_eq!(read(&work), point);
-                    assert_eq!(
-                        read(&gpu),
-                        [blade as f32, -1. - i as f32, tuft.blades() as f32]
-                    );
-                    base += 1;
+                                work.vertices[offset..offset + 4].try_into().unwrap()
+                            ),
+                            -1. - leaf as f32
+                        );
+                    }
                 }
+                base = end;
             }
         }
         assert_eq!(base * 48, work.vertices.len());

@@ -12,8 +12,8 @@ use std::{fs, path::Path, sync::Arc};
 pub struct Projections {
     pub footprint: Vec<[u8; 4]>,
     pub maps: Maps,
-    pub coverage: [f32; 3],
-    pub white: [f32; 3],
+    pub coverage: f32,
+    pub white: f32,
 }
 #[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
 pub struct Levels {
@@ -254,29 +254,21 @@ impl Levels {
         let same =
             previous.filter(|prev| Cache::geometry_key(&prev.design) == Cache::geometry_key(d));
         let mut layers = Vec::with_capacity(6);
-        // A common height keeps the projection coordinates stable across LOD edits.
-        let height = g
-            .axes
-            .iter()
-            .flat_map(|a| (0..=8).map(move |i| a.point(i as f32 * 0.125).y()))
-            .fold(0.03, f32::max)
-            * 1.025;
         for l in 0..6 {
             if cancel() {
                 return Err("cancelled".into());
             }
             let level = if let Some(old) = same.filter(|p| p.design.lod[l] == d.lod[l]) {
                 old.layers[l].clone()
-            } else if l < 3 {
+            } else if l < 5 {
                 Arc::new(lod::blades(d, g, l, &cancel)?)
             } else {
-                Arc::new(lod::projection::frames(d, height, l)?)
+                Arc::new(lod::projection::ground(d)?)
             };
             layers.push(level);
         }
         let projected = if let Some(old) = same.filter(|p| {
-            p.design.lod[3..] == d.lod[3..]
-                && Cache::material_key(&p.design) == Cache::material_key(d)
+            p.design.lod[5] == d.lod[5] && Cache::material_key(&p.design) == Cache::material_key(d)
         }) {
             old.projected.clone()
         } else {
@@ -286,7 +278,7 @@ impl Levels {
                 let y = ((v * side as f32) as usize).min(side - 1);
                 [&maps.color, &maps.detail, &maps.orm].map(|m| m.at(x, y))
             };
-            let atlas = lod::projection::bake(d, g, height, sample, cancel)?;
+            let atlas = lod::projection::bake(d, g, sample, cancel)?;
             let [color, detail, orm] = atlas.maps.map(|pixels| Image {
                 pixels,
                 side: lod::projection::SIDE,

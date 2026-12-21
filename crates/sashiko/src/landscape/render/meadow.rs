@@ -66,11 +66,11 @@ pub struct Grass {
     pub shadow_triangles: usize,
     pub shadow_instances: usize,
 }
-fn images() -> [ImageDesc; 5] {
+fn images() -> [ImageDesc; 3] {
     use sashiko_renderer::core::ImageFormat;
     let color = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaSrgb);
     let linear = ImageDesc::texture_2d(2048, 2048, ImageFormat::Bc3RgbaUnorm);
-    [color, linear, linear, color, linear].map(|d| d.with_mip_levels(5))
+    [color, linear, linear].map(|d| d.with_mip_levels(5))
 }
 impl Grass {
     pub fn active(&self) -> bool {
@@ -136,7 +136,7 @@ impl Grass {
                 };
                 let data = load(&format!("{id}.grass"))?;
                 let proto = Prototype::read(&data)?;
-                let mut slots = [0; 5];
+                let mut slots = [0; 3];
                 for (i, key) in images().into_iter().zip(proto.images).enumerate() {
                     let name = format!("{id}.{i}.gmap");
                     if let Some(slot) = set.keys.iter().position(|k| *k == key) {
@@ -190,7 +190,7 @@ impl Grass {
     fn add(
         &mut self,
         proto: Prototype<'_>,
-        slots: [usize; 5],
+        slots: [usize; 3],
         m: &mut Meshes,
         a: &mut Materials,
     ) -> Result<()> {
@@ -203,15 +203,6 @@ impl Grass {
         blade.fill_nits = [0.045, 0.055, 0.066];
         let fine = a.insert_pbr(blade.blade(tex(2)?, 0., 0)?);
         self.materials.push(fine);
-        let mut cards = LeafCluster::new(
-            tex(3)?,
-            tex(4)?,
-            crate::vegetation::cooked::ALPHA_CUTOFF as f32,
-        );
-        cards.tint = [0.41, 0.43, 0.36, 1.];
-        cards.fill_nits = [0.045, 0.055, 0.066];
-        let coarse = a.insert_pbr(cards.material()?);
-        self.materials.push(coarse);
         // Only the half-metre VSM proxy needs a CPU mesh. LOD 0 through 4
         // in the camera pass are entirely generated from the atlas.
         let n = DIVISIONS[2];
@@ -329,7 +320,7 @@ impl Grass {
                 ],
                 view,
                 self.motion.bytes(),
-                std::array::from_fn(|i| self.materials[(i / 5) * 2 + usize::from(i % 5 >= 3)]),
+                std::array::from_fn(|i| self.materials[i / 5]),
             )?;
         // The shadow pass has its own conservative reach. A camera rotation
         // must never remove a caster between the sun and a visible receiver.
