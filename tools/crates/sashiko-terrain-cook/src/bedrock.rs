@@ -10,6 +10,9 @@ pub struct BedrockSettings {
     pub joint_azimuth_deg: f32,
     pub joint_spacing_m: f32,
     pub weathering: f32,
+    /// Local overrides of the derived geology. Never reshape the height field.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<BedrockPatch>,
     /// Magnitude of bed-scale exfoliation before loose sediment moves.
     pub exfoliation_m: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -23,10 +26,22 @@ impl Default for BedrockSettings {
             joint_azimuth_deg: 21.,
             joint_spacing_m: 2.35,
             weathering: 0.45,
+            patches: vec![],
             exfoliation_m: 0.,
             rocks: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BedrockPatch {
+    pub id: u64,
+    pub area: BrushPath,
+    pub geology: Geology,
+    pub joint_azimuth_deg: f32,
+    pub joint_spacing_m: f32,
+    pub weathering: f32,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -67,6 +82,22 @@ impl BedrockSettings {
         }
         Ok(())
     }
+    pub(crate) fn validate_patches(&self, grid: TerrainGrid) -> io::Result<()> {
+        let mut ids = std::collections::BTreeSet::new();
+        for p in &self.patches {
+            if p.id == 0
+                || !ids.insert(p.id)
+                || ids.len() > 4096
+                || !(-360. ..=360.).contains(&p.joint_azimuth_deg)
+                || !(0.05..=100.).contains(&p.joint_spacing_m)
+                || !(0. ..=1.).contains(&p.weathering)
+            {
+                return Err(invalid("invalid local bedrock settings"));
+            }
+            p.area.validate(grid)?;
+        }
+        Ok(())
+    }
 
     /// A placement heuristic, not a simulation of geological time. Static moisture
     /// potential supplements the live water layer and never changes its mass.
@@ -76,6 +107,7 @@ impl BedrockSettings {
         bed: &TerrainSnapshot,
         drainage: Option<&DrainageCell>,
         site: Site,
+        patches: &[(&BedrockPatch, edit::Path)],
     ) -> BedrockSample {
         let p = site.point;
         let s = bed.vertex(p);
@@ -83,7 +115,22 @@ impl BedrockSettings {
         let [dx, dz, curvature] = bed.gradient(p);
         let slope_rad = dx.hypot(dz).atan();
         let history = site.movement;
-        let geology = history.rock.unwrap_or(self.fallback);
+        let mut geology = history.rock.unwrap_or(self.fallback);
+        let mut age = self.weathering;
+        let mut angle = self.joint_azimuth_deg;
+        let mut pitch = self.joint_spacing_m;
+        for (patch, path) in patches {
+            if let Some(hit) = path.hit([x, z]) {
+                if hit.weight >= 0.5 {
+                    geology = patch.geology;
+                }
+                age = edit::mix(age, patch.weathering, hit.weight);
+                // The direction of a joint is invariant to a half turn.
+                let delta = (patch.joint_azimuth_deg - angle + 90.).rem_euclid(180.) - 90.;
+                angle += hit.weight * delta;
+                pitch = edit::mix(pitch, patch.joint_spacing_m, hit.weight);
+            }
+        }
         let (resistance, spacing) = match geology {
             Geology::Granite => (1., 1.),
             Geology::Sandstone => (0.82, 0.52),
@@ -95,15 +142,13 @@ impl BedrockSettings {
         let retention = (1. - s.permeability * 0.65) * (1. - 0.65 * slope_rad.sin());
         let wetness = (bank + retention * (catchment_m2.ln_1p() * 0.083 + 0.25 * hollows)).min(1.);
         let alteration = geology::noise(seed ^ 0x1c4b, x / 16., z / 16.);
-        let weathering = (self.weathering
-            + 0.32 * wetness
-            + 0.16 * alteration
-            + (history.weathered * 8.).min(0.25)
-            - 0.14 * slope_rad.sin())
-        .clamp(0., 1.);
+        let weathering =
+            (age + 0.32 * wetness + 0.16 * alteration + (history.weathered * 8.).min(0.25)
+                - 0.14 * slope_rad.sin())
+            .clamp(0., 1.);
         let strike = geology::noise(seed ^ 0x2eaf, x / 64., z / 64.);
-        let joint_azimuth_rad = (self.joint_azimuth_deg + strike * 15.).to_radians();
-        let joint_spacing_m = self.joint_spacing_m * spacing * (1. + 0.28 * alteration);
+        let joint_azimuth_rad = (angle + strike * 15.).to_radians();
+        let joint_spacing_m = pitch * spacing * (1. + 0.28 * alteration);
         let cut = (-site.earthwork_m).clamp(0., 2.);
         // A graded bank already carries the corresponding soil displacement.
         let blanket = (s.soil_depth + (site.earthwork_m - site.graded_m)).max(0.);

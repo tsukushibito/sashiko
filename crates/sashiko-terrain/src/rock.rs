@@ -4,6 +4,7 @@ use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod contact;
+mod pick;
 
 /// Normalized around the local origin. Shared topology includes all split faces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

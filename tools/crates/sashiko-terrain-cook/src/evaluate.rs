@@ -35,6 +35,7 @@ pub struct TerrainCook {
 }
 
 pub struct TerrainUpdate {
+    pub placement_work: granite::PlacementWork,
     pub cooked: TerrainCook,
     pub changes: TerrainChangeSet,
     pub recomputed: Vec<TileId>,
@@ -67,7 +68,7 @@ impl TerrainCook {
             surface,
         };
         cook.rebuild_strata(None, &mut TerrainChangeSet::default(), &[])?;
-        cook.rocks = granite::prepare(&cook, previous)?;
+        cook.rocks = granite::prepare(&cook, previous, None, &mut Default::default())?;
         Ok(cook)
     }
     /// Share the exact preflight result between the editor, CLI and publisher.
@@ -219,7 +220,11 @@ impl TerrainCook {
         self.drainage.as_ref()
     }
     pub fn apply(&self, operations: &[TerrainOperation]) -> io::Result<TerrainUpdate> {
-        self.update(self.document.apply(operations)?)
+        let update = self.update(self.document.apply(operations)?)?;
+        // Check the final transforms against the final bed, even when the
+        // batch also edits a road. Existing authored overhangs remain intact.
+        granite::check_pins(self, &update.cooked, operations)?;
+        Ok(update)
     }
     pub fn update(&self, document: TerrainDocument) -> io::Result<TerrainUpdate> {
         document.check_layers()?;
@@ -327,13 +332,15 @@ impl TerrainCook {
             surface,
         };
         cooked.rebuild_strata(Some(self), &mut changes, &dirty)?;
-        cooked.rocks = granite::prepare(&cooked, Some(self))?;
+        let mut placement_work = granite::PlacementWork::default();
+        cooked.rocks = granite::prepare(&cooked, Some(self), Some(&changes), &mut placement_work)?;
         changes.rocks = sashiko_terrain::RockChanges::between(
             g,
             self.rocks.as_deref(),
             cooked.rocks.as_deref(),
         );
         Ok(TerrainUpdate {
+            placement_work,
             changes,
             recomputed: g
                 .tiles()

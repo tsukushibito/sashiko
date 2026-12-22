@@ -28,6 +28,27 @@ impl TerrainCook {
                     && b.weathering == settings.weathering
             });
         let mut recompute = vec![old.is_none() || !same_sites; g.tile_count()];
+        let patches: Vec<_> = settings
+            .patches
+            .iter()
+            .map(|p| (p, Path::new(&p.area)))
+            .collect();
+        if same_sites && let Some(before) = previous.and_then(|p| p.document.bedrock.as_ref()) {
+            // Old and new extents both matter on deletion, reordering and undo.
+            let a = &before.patches;
+            let b = &settings.patches;
+            for index in 0..a.len().max(b.len()) {
+                if a.get(index) == b.get(index) {
+                    continue;
+                }
+                for patch in [a.get(index), b.get(index)].into_iter().flatten() {
+                    let area = Region::around(g, &Path::new(&patch.area));
+                    for (id, mark) in g.tiles().zip(&mut recompute) {
+                        *mark |= area.intersect(Region::tile(g, id)).is_some();
+                    }
+                }
+            }
+        }
         for (mark, changed) in recompute.iter_mut().zip(dirty) {
             *mark |= changed.is_some();
         }
@@ -103,6 +124,7 @@ impl TerrainCook {
                             bank: pixel.bank,
                             protection: pixel.protection,
                         },
+                        &patches,
                     )
                 })
                 .collect();

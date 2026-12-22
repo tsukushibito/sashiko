@@ -3,7 +3,7 @@ use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, 
 use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
 mod bedrock;
-pub use bedrock::BedrockSettings;
+pub use bedrock::{BedrockPatch, BedrockSettings};
 mod detail;
 mod document;
 mod edit;

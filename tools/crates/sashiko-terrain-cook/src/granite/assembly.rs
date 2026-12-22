@@ -8,10 +8,20 @@ use std::sync::Arc;
 #[serde(default, deny_unknown_fields)]
 pub struct RockRecipe {
     pub pins: Vec<RockPin>,
+    /// Captured generated forms keep their neighbours. A manual transform
+    /// promotes a snapshot to a pin with its own clearance.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub frozen: Vec<RockPin>,
     /// World-space rules are independent of the tile layout. Pins take
     /// precedence over all procedural candidates, including pinned IDs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<RockRule>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub guides: Vec<RockGuide>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reserves: Vec<RockReserve>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<u64>,
     /// Keep the same silhouettes for the neutral material comparison.
     pub mineral_surface: bool,
 }
@@ -20,7 +30,11 @@ impl Default for RockRecipe {
     fn default() -> Self {
         Self {
             pins: vec![],
+            frozen: vec![],
             rules: vec![],
+            guides: vec![],
+            reserves: vec![],
+            excluded: vec![],
             mineral_surface: true,
         }
     }
@@ -35,6 +49,17 @@ pub struct RockPin {
     pub pose: RockPose,
 }
 
+impl From<&RockInstance> for RockPin {
+    fn from(rock: &RockInstance) -> Self {
+        Self {
+            id: rock.id,
+            kind: rock.kind,
+            prototype: rock.prototype,
+            pose: rock.pose,
+        }
+    }
+}
+
 impl RockRecipe {
     pub(crate) fn validate(&self, grid: TerrainGrid) -> io::Result<()> {
         let mut rules = std::collections::BTreeSet::new();
@@ -45,11 +70,36 @@ impl RockRecipe {
             }
             candidates = candidates.saturating_add(rule.validate(grid)?);
         }
-        if candidates > 1_048_576 {
+        let mut ids = std::collections::BTreeSet::new();
+        for guide in &self.guides {
+            if !ids.insert(guide.id) {
+                return Err(invalid("duplicate rock guide"));
+            }
+            candidates = candidates.saturating_add(guide.validate(grid)?);
+        }
+        if candidates
+            .saturating_add(self.pins.len() as u64)
+            .saturating_add(self.frozen.len() as u64)
+            > 1_048_576
+            || self.reserves.len() > 4096
+            || self.excluded.len() > 1_048_576
+        {
             return Err(invalid("rock candidates exceed cook window"));
         }
-        let mut ids = std::collections::BTreeSet::new();
-        for pin in &self.pins {
+        ids.clear();
+        for region in &self.reserves {
+            if region.id == 0 || !ids.insert(region.id) {
+                return Err(invalid("invalid rock reservation"));
+            }
+            region.area.validate(grid)?;
+        }
+        ids.clear();
+        for &id in &self.excluded {
+            if id == 0 || !ids.insert(id) {
+                return Err(invalid("invalid excluded rock"));
+            }
+        }
+        for pin in self.pins.iter().chain(&self.frozen) {
             let c = pin.pose.center;
             if !pin.pose.valid()
                 || pin.id == 0
@@ -67,6 +117,8 @@ impl RockRecipe {
 pub(crate) fn prepare(
     cook: &TerrainCook,
     previous: Option<&TerrainCook>,
+    changes: Option<&sashiko_terrain::TerrainChangeSet>,
+    work: &mut PlacementWork,
 ) -> io::Result<Option<Arc<RockField>>> {
     let doc = cook.document();
     let Some(region) = &doc.bedrock else {
@@ -79,19 +131,18 @@ pub(crate) fn prepare(
         .bedrock()
         .ok_or_else(|| invalid("missing rock strata"))?;
     let grid = strata.grid();
-    let mut instances = Vec::with_capacity(recipe.pins.len());
-    for &RockPin {
-        id,
-        prototype,
-        kind,
-        pose,
-    } in &recipe.pins
-    {
+    let anchored = |&RockPin {
+                        id,
+                        prototype,
+                        kind,
+                        pose,
+                    }: &RockPin|
+     -> io::Result<RockInstance> {
         let xz = [pose.center.x(), pose.center.z()];
         let s = strata
             .nearest(xz)
             .ok_or_else(|| invalid("rock center outside terrain"))?;
-        instances.push(RockInstance {
+        Ok(RockInstance {
             id,
             parent: None,
             owner: grid
@@ -102,8 +153,13 @@ pub(crate) fn prepare(
             pose,
             weathering: s.weathering,
             wetness: s.wetness,
-        });
-    }
+        })
+    };
+    let mut instances = recipe
+        .pins
+        .iter()
+        .map(anchored)
+        .collect::<io::Result<Vec<_>>>()?;
     // Authored transforms and regional directions never invalidate the immutable
     // shells and mineral maps. Share them across edits, including undo.
     let cached = previous
@@ -119,14 +175,28 @@ pub(crate) fn prepare(
         Some(old) => old.library.clone(),
         None => Arc::new(library(doc.recipe.seed, region.weathering)?),
     };
-    distribution::scatter(
-        cook.surface(),
-        strata,
+    let prior = previous
+        .zip(changes)
+        .filter(|_| cached.is_some())
+        .and_then(|(p, c)| distribution::Prior::new(p, c, recipe, &library, grid));
+    distribution::Reach::new(cook.surface(), strata, &library, recipe).scatter(
         doc.recipe.seed,
-        &library,
-        recipe,
+        prior.as_ref(),
+        work,
         &mut instances,
     )?;
+    if !recipe.frozen.is_empty() {
+        let mut absent: std::collections::BTreeSet<_> =
+            recipe.frozen.iter().map(|p| p.id).collect();
+        for r in &instances {
+            absent.remove(&r.id);
+        }
+        for pin in &recipe.frozen {
+            if absent.contains(&pin.id) {
+                instances.push(anchored(pin)?);
+            }
+        }
+    }
     // Match published page order without ever separating a child from its
     // owner. Within a page keep the author's order and then the rule order.
     instances.sort_by_key(|p| [p.owner[1], p.owner[0]]);

@@ -181,6 +181,14 @@ pub(crate) struct Path {
 }
 
 impl Path {
+    pub(crate) fn segments(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2], f32)> + '_ {
+        self.points.windows(2).filter_map(|p| {
+            let [x, z] = [p[1][0] - p[0][0], p[1][1] - p[0][1]];
+            let length = x.hypot(z);
+            (length > 0.).then(|| (p[0], [x / length, z / length], length))
+        })
+    }
+
     pub fn for_stroke(s: &TerrainStroke) -> Self {
         let mut path = Self::new(&s.area);
         if let TerrainEffect::Road {

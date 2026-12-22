@@ -73,8 +73,12 @@ fn address(seed: u64, rule: u32, x: i32, z: i32, foot: bool) -> u64 {
     mix_id(pair ^ stream)
 }
 
+mod guide;
+mod reuse;
 #[cfg(test)]
 mod tests;
+pub use reuse::PlacementWork;
+pub(super) use reuse::Prior;
 
 fn feature(key: u64, part: u8) -> u64 {
     // Reserve zero for invalid manual anchors. The hash is also checked
@@ -82,11 +86,52 @@ fn feature(key: u64, part: u8) -> u64 {
     (1 << 63) | (mix_id(key ^ mix_id(u64::from(part) + 301)) >> 1)
 }
 
-struct Reach<'a> {
+pub(super) struct Reach<'a> {
     bed: &'a TerrainSnapshot,
     strata: &'a BedrockMap,
     library: &'a RockLibrary,
     recipe: &'a RockRecipe,
+    excluded: std::collections::BTreeSet<u64>,
+    frozen: std::collections::BTreeMap<u64, super::RockPin>,
+    reserves: Vec<crate::edit::Path>,
+    radii: Vec<f32>,
+}
+
+impl<'a> Reach<'a> {
+    pub(super) fn new(
+        bed: &'a TerrainSnapshot,
+        strata: &'a BedrockMap,
+        library: &'a RockLibrary,
+        recipe: &'a RockRecipe,
+    ) -> Self {
+        let reserves: Vec<_> = recipe
+            .reserves
+            .iter()
+            .map(|r| crate::edit::Path::new(&r.area))
+            .collect();
+        let mut radii = Vec::new();
+        if !reserves.is_empty() {
+            radii.extend(library.prototypes.iter().map(|p| {
+                p.lods
+                    .iter()
+                    .chain([&p.collision])
+                    .flat_map(|m| &m.positions)
+                    .map(|p| p.dot(*p))
+                    .fold(0_f32, f32::max)
+                    .sqrt()
+            }));
+        }
+        Self {
+            bed,
+            strata,
+            library,
+            recipe,
+            reserves,
+            radii,
+            excluded: recipe.excluded.iter().copied().collect(),
+            frozen: recipe.frozen.iter().map(|p| (p.id, *p)).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -236,6 +281,19 @@ impl Reach<'_> {
     fn place(&self, mut rock: RockInstance) -> Option<RockInstance> {
         let mut pose = rock.pose;
         let p = pose.center;
+        if self.excluded.contains(&rock.id) {
+            return None;
+        }
+        if let Some(radius) = self.radii.get(rock.prototype as usize) {
+            let pad = radius * pose.size.x().max(pose.size.y()).max(pose.size.z());
+            if self
+                .reserves
+                .iter()
+                .any(|path| path.project([p.x(), p.z()], pad).is_some())
+            {
+                return None;
+            }
+        }
         // Reserve the footprint of artist-placed forms, even when the
         // selected prototype has a deep notch. IDs can be pinned explicitly.
         if self.recipe.pins.iter().any(|pin| {
@@ -264,6 +322,13 @@ impl Reach<'_> {
                 return None;
             }
             rock.pose = pose;
+        }
+        if let Some(pin) = self.frozen.get(&rock.id)
+            && pin != &super::RockPin::from(&rock)
+        {
+            // The pinned pose is emitted by the assembly. Children cannot
+            // remain attached to a new root at a different location.
+            return None;
         }
         Some(rock)
     }
@@ -425,48 +490,58 @@ impl Reach<'_> {
     }
 }
 
-pub(super) fn scatter(
-    bed: &TerrainSnapshot,
-    strata: &BedrockMap,
-    seed: u64,
-    library: &RockLibrary,
-    recipe: &RockRecipe,
-    instances: &mut Vec<RockInstance>,
-) -> io::Result<()> {
-    let reach = Reach {
-        bed,
-        strata,
-        library,
-        recipe,
-    };
-    let mut rules = recipe.rules.clone();
-    rules.sort_unstable_by_key(|r| r.id);
-    for rule in rules {
-        let [[x0, z0], [x1, z1]] = rule.cells(bed.grid());
-        for z in z0..z1 {
-            for x in x0..x1 {
-                for foot in [false, true] {
-                    let key = address(seed, rule.id, x, z, foot);
-                    let Some(site) = reach.pick(rule, key, x, z, foot) else {
-                        continue;
-                    };
-                    let Some(root) = reach.root(key, site, foot) else {
-                        continue;
-                    };
-                    instances
-                        .try_reserve(1 + usize::from(rule.fragments))
-                        .map_err(|_| invalid("rock field capacity"))?;
-                    instances.push(root);
-                    let toe = (!foot && rule.fragments >= 3)
-                        .then(|| reach.toe(site, root.pose))
-                        .flatten();
-                    instances.extend(
-                        (1..=rule.fragments)
-                            .filter_map(|part| reach.fragment(key, part, root, site, toe)),
-                    );
+impl Reach<'_> {
+    pub(super) fn scatter(
+        &self,
+        seed: u64,
+        prior: Option<&Prior<'_>>,
+        work: &mut PlacementWork,
+        instances: &mut Vec<RockInstance>,
+    ) -> io::Result<()> {
+        let mut rules = self.recipe.rules.clone();
+        rules.sort_unstable_by_key(|r| r.id);
+        for rule in rules {
+            let cached = prior.filter(|p| p.recipe.rules.contains(&rule));
+            let span = f32::from(rule.spacing_m);
+            let [[x0, z0], [x1, z1]] = rule.cells(self.bed.grid());
+            for z in z0..z1 {
+                for x in x0..x1 {
+                    let center = [x, z].map(|v| (v as f32 + 0.5) * span);
+                    for foot in [false, true] {
+                        let key = address(seed, rule.id, x, z, foot);
+                        if cached.is_some_and(|p| p.copy_group(key, center, span * 0.5, instances))
+                        {
+                            work.reused += 1;
+                            continue;
+                        }
+                        work.evaluated += 1;
+                        let Some(site) = self.pick(rule, key, x, z, foot) else {
+                            continue;
+                        };
+                        let Some(root) = self.root(key, site, foot) else {
+                            continue;
+                        };
+                        instances
+                            .try_reserve(1 + usize::from(rule.fragments))
+                            .map_err(|_| invalid("rock field capacity"))?;
+                        instances.push(root);
+                        let toe = (!foot && rule.fragments >= 3)
+                            .then(|| self.toe(site, root.pose))
+                            .flatten();
+                        instances.extend(
+                            (1..=rule.fragments)
+                                .filter_map(|part| self.fragment(key, part, root, site, toe)),
+                        );
+                    }
                 }
             }
         }
+        let mut guides: Vec<_> = self.recipe.guides.iter().collect();
+        guides.sort_unstable_by_key(|g| g.id);
+        for guide in guides {
+            let cached = prior.filter(|p| p.recipe.guides.contains(guide));
+            self.along(guide, seed, cached, work, instances)?;
+        }
+        Ok(())
     }
-    Ok(())
 }

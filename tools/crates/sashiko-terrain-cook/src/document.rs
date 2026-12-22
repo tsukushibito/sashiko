@@ -130,6 +130,7 @@ pub struct TerrainDocument {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TerrainOperation {
+    Rocks { edit: granite::RockEdit },
     Add { layer: u64, name: String },
     Duplicate { layer: u64, copy: u64, name: String },
     Delete { layer: u64 },
@@ -146,6 +147,11 @@ pub enum TerrainOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TerrainAddress {
+    RockRule(u32),
+    Rock(u64),
+    Guide(u64),
+    Reserve(u64),
+    Strata(u64),
     Layer(u64),
     Stroke(u64, u64),
     Elevation([usize; 2]),
@@ -162,6 +168,7 @@ impl TerrainOperation {
             return Err(invalid("terrain review selection exceeds address limit"));
         }
         let (layer, stroke) = match self {
+            Rocks { edit } => return Ok(vec![edit.address()]),
             Draw { layer, stroke } | Replace { layer, stroke } => (*layer, stroke),
             Remove { layer, stroke } => return Ok(vec![A::Stroke(*layer, *stroke)]),
             Duplicate { copy, .. } => return Ok(vec![A::Layer(*copy)]),
@@ -245,6 +252,7 @@ impl TerrainDocument {
     pub(crate) fn check_layers(&self) -> io::Result<()> {
         if let Some(settings) = &self.bedrock {
             settings.validate()?;
+            settings.validate_patches(self.recipe.grid)?;
             if let Some(rocks) = &settings.rocks {
                 rocks.validate(self.recipe.grid)?;
             }
@@ -317,6 +325,7 @@ impl TerrainDocument {
     fn apply_one(&mut self, action: &TerrainOperation) -> io::Result<()> {
         use TerrainOperation::*;
         let id = match action {
+            Rocks { edit } => return edit.apply(self.bedrock.get_or_insert_default()),
             Add { layer, name } => {
                 if self.layers.len() >= 128 || self.layers.iter().any(|l| l.id == *layer) {
                     return Err(invalid("cannot add layer"));
@@ -346,7 +355,7 @@ impl TerrainDocument {
             return Err(invalid("terrain layer is locked"));
         }
         match action {
-            Add { .. } => unreachable!(),
+            Rocks { .. } | Add { .. } => unreachable!(),
             Duplicate { copy, name, .. } => {
                 let mut layer = source.clone();
                 layer.id = *copy;

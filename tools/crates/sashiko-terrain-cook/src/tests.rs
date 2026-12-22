@@ -5,6 +5,7 @@ mod detail;
 mod generation;
 mod grading;
 mod granite;
+mod outcrops;
 use sashiko_terrain::GridSpec;
 
 fn document() -> TerrainDocument {

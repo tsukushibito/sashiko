@@ -31,11 +31,18 @@ impl GeneratedSectors {
                 "regional cook requires a world-space landform without closed-boundary operations",
             ));
         }
-        if let Some(recipe) = source.bedrock.as_ref().and_then(|b| b.rocks.as_ref())
-            && (!recipe.pins.is_empty() || recipe.rules.iter().any(|r| r.spacing_m > 56))
-        {
+        if source.bedrock.as_ref().is_some_and(|b| {
+            !b.patches.is_empty()
+                || b.rocks.as_ref().is_some_and(|r| {
+                    !r.pins.is_empty()
+                        || !r.frozen.is_empty()
+                        || !r.guides.is_empty()
+                        || !r.reserves.is_empty()
+                        || r.rules.iter().any(|rule| rule.spacing_m > 56)
+                })
+        }) {
             return Err(invalid(
-                "use a precomposed sector source for pinned or long-range formations",
+                "use a precomposed sector source for local edits or long-range formations",
             ));
         }
         let mut s = Self {
