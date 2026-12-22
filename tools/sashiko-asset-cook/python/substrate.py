@@ -42,9 +42,9 @@ def create(
         for k, im in [(role, rgb), (role + '_n', normals)]:
             data = np.asarray(im, np.float32) / 255.0
             if k == role:
-                m.write_chain(f, m.linear(data), m.srgb)
+                m.write_color(f, data, grain=role != 'stone')
             else:
-                m.write_chain(f, m.unit(data * 2 - 1), lambda p: m.unit(p) * 0.5 + 0.5)
+                m.write_normal(f, data, grain=role != 'stone')
             files[k + '.rgba'] = catalog.put(root, f)
             im.save(f, format='PNG')
             files[k + '.rgba.png'] = catalog.put(root, f)
@@ -112,11 +112,10 @@ def bake(root, out, records, selection):
                 if not target.is_file() or catalog.sha(target) != record['images'][name]:
                     shutil.copyfile(source(name), target)
             elif suffix:
-                normal = scan(name + '.png', 'RGB') * 2 - 1
-                normal[:, :, :2] *= settings['normal_scale']
-                m.write_chain(target, m.unit(normal), lambda x: m.unit(x) * 0.5 + 0.5)
+                m.write_normal(target, scan(name + '.png', 'RGB'),
+                               scale=settings['normal_scale'], grain=role != 'stone')
             else:
-                m.write_chain(target, m.linear(scan(name + '.png', 'RGB')), m.srgb)
+                m.write_color(target, scan(name + '.png', 'RGB'), grain=role != 'stone')
         if role != 'stone':
             pair.append((scan('height'), scan('ao'), scan('roughness') * settings['roughness']))
     settings = [records[selection[k]]['settings'] for k in ('soil', 'gravel')]

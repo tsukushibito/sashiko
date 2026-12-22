@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
-from terrain_material import Scan, ground_pair, relief, unit
+from terrain_material import Scan, grain_detail, ground_pair, relief, unit
 
 
 class GroundPair(unittest.TestCase):
@@ -42,6 +42,45 @@ class GroundPair(unittest.TestCase):
             self.assertEqual(packed[:2, 3].tolist(), [0, 255])
             with self.assertRaisesRegex(ValueError, "unaligned"):
                 ground_pair(root, soil, gravel, 4)
+
+    def test_grain_filter_preserves_mean_and_small_details_across_wrap(self):
+        y, x = np.indices((256, 256), dtype=np.float32)
+        bands = np.cos(2 * np.pi * y / 256)
+        fine = (-1.) ** x
+        raw = np.stack([.5 + .15 * bands, .4 + .1 * fine, .2 + .1 * bands * fine], axis=2)
+        detail = grain_detail(raw)
+        np.testing.assert_allclose(detail.mean((0, 1), dtype=np.float64),
+                                   raw.mean((0, 1), dtype=np.float64), atol=1e-6)
+        self.assertLess(detail[:, :, 0].std(), .025 * raw[:, :, 0].std())
+        self.assertGreater(detail[:, :, 1].std(), .99 * raw[:, :, 1].std())
+        shifted = np.roll(raw, (33, -11), axis=(0, 1))
+        np.testing.assert_allclose(grain_detail(shifted), np.roll(detail, (33, -11), axis=(0, 1)),
+                                   atol=1e-6)
+
+    def test_uniform_normals_and_height_selection_survive_filtering(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            y, x = np.indices((128, 128), dtype=np.uint8)
+            ramp = y + 90
+            paths = []
+            for i, layer in enumerate([ramp, 255 - ramp, x * 2, y * 2]):
+                path = root / f"{i}.png"
+                Image.fromarray(layer).save(path)
+                paths.append(path)
+            normal = root / "normal.png"
+            Image.new("RGB", (128, 128), (204, 128, 230)).save(normal)
+            a, b, h0, h1 = paths
+            ground_pair(root, Scan(a, normal, a, a, h0), Scan(b, normal, b, b, h1), 128)
+
+            def texels(name):
+                return np.fromfile(root / (name + ".rgba"), np.uint8, offset=12).reshape(-1, 4)
+
+            np.testing.assert_array_equal(texels("soil_n")[:, :3].min(0), [204, 128, 230])
+            np.testing.assert_array_equal(texels("soil_n")[:, :3].max(0), [204, 128, 230])
+            packed = texels("relief")[:128**2].reshape(128, 128, 4)
+            t = np.clip(.35 + 2.8 * (relief((y * 2) / 255.) - .55 * relief((x * 2) / 255.)), 0, 1)
+            np.testing.assert_array_equal(packed[:, :, 3], np.rint(t * t * (3 - 2 * t) * 255))
+            self.assertLess(packed[:, :, 0].std(), .3 * ramp.std())
 
     def test_plane_and_periodic_edges(self):
         x = np.zeros((128, 128), np.float32)

@@ -449,6 +449,37 @@ $stress | ConvertTo-Json -Depth 99 -Compress | Set-Content -Encoding utf8NoBOM "
 `--grass-route` を使い、`--wide-route` を外す。
 [結果と制約](../../../docs/verification/world.md#ground-inputs)を参照。
 
+<a id="ground-stripes"></a>
+
+#### 土と砂利の反復模様を撮る
+
+[変更前と変更後の比較](../../../docs/verification/world.md#ground-stripes)には、両版の実行ファイルと
+それぞれでクックした `$assets` を使う。基準 `597c22b1` で停止中の全枚を記録するときは
+`src/desktop/capture.rs` の停止中の保存条件だけに `options.all_frames ||` を加える。
+以下は 1,024 m 四方での例。版ごとに別の空の出力先を指定する。384 m 四方は入力を
+`384.json` に換え、谷では `ravine.json` を使い `--wide-route` を外す。Vulkan では `--vulkan` を加える。
+
+```powershell
+& $lab --assets $assets --scene terrain-rain-gi --grass-route --without-grass --width 1920 `
+    --mute --no-vsync --frame-thread high-qos --ground-vt 960 --ground-source-cache "$taskRun/cache" `
+    --wide-route --source "$taskRun/wide/1024.json" --shots "$taskRun/stripes" --settle-at 210 --all-frames
+```
+
+動画では各版の中央 960×1080 画素を同じフレーム番号で左右に並べる。移動中 210 枚に
+停止後の 120 枚を続ける。60 fps が等速、30 fps が半速。画質の測定には動画圧縮前の
+`210.png` と `hold-120.png` を使い、以下の手順で斜面の縞と手前の細部を分ける。
+
+1. [経路](src/desktop.rs)の 210 枚目の視点を原点とし、X 方向に −7 m 以上 8 m 未満、
+   −Z 方向に 3 m 以上 20 m 未満を 3 cm 刻みで取る。[広域地形](examples/wide.rs)の 2 m 格子の頂点で
+   [UV1](../../../crates/sashiko/src/landscape/render/geometry.rs) を計算し、高さと UV1 を三角形内で線形補間する。
+2. 各点を[カメラ](../../../crates/sashiko/src/landscape/render.rs)で画面に投影する。
+   OpenCV の `IMREAD_GRAYSCALE` で読み、浮動小数点に変換して双線形補間した値を L とする。
+   左上原点で `10 < x < 1910`、`202 < y < 635`、−Z 方向に画面の y が減る点を 1、ほかを 0 とするマスク M を作る。
+3. G(s) を標準偏差 s サンプルのガウスぼかしとする。地表の格子上で
+   `D = G(1.2)L − G(10)L`、`W = M × G(4)M` を計算する。UV1 の V を使うと、
+   `2 × |Σ W D exp(2πi V)| / Σ W` が反復模様の基本波の振幅になる。画面上の縞の間隔は遠近で変わる。
+4. 手前の細部は元の画面で測る。グレー画像から標準偏差 2 画素のガウスぼかしを引き、下端 236 行の標準偏差を取る。
+
 <a id="ground-pages"></a>
 
 ## 地表被覆の VT 比較
@@ -638,7 +669,8 @@ foreach ($mode in 'direct','vt','h480','h240') {
 ```
 
 `--settle-at N` は `--shots` と `--grass-route` で N 枚目まで移動し、視点・天候のシミュレーションを止める。
-ページの要求・生成・公開と描画は 120 枚分続ける。1、10、30、60、120 枚後に `hold-*.png` と公開数を記録する。
+ページの要求・生成・公開と描画は 120 枚分続ける。既定では 1、10、30、60、120 枚後に
+`hold-*.png` と公開数を記録する。`--all-frames` を併用すると停止後も 120 枚すべてを記録する。
 比較スクリプトは各時点で同じ位置の左下 960×432 画素を切り出し、輝度からぼかしを引いた値の標準偏差を直接版で割る。
 値が 1 に近くても同じ模様とは限らないので SSIM と原画を併用する。
 

@@ -77,7 +77,7 @@ pub(super) struct Options {
     mute: bool,
     #[arg(long, group = "capture_output")]
     shots: Option<PathBuf>,
-    /// Capture all frames of the scripted scene or studio workflow.
+    /// Capture every scene or studio frame, including all 120 updates after --settle-at.
     #[arg(long, requires = "capture_output")]
     all_frames: bool,
     /// Run the native editing workflow in a new, isolated workspace.

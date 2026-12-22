@@ -15,6 +15,7 @@ fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
         "--shots",
         "out",
         "--grass-route",
+        "--all-frames",
         "--settle-at",
         "210",
         "--ground-hybrid",
@@ -24,6 +25,7 @@ fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
     .unwrap();
     assert_eq!(args.options.ground_vt, Some(480));
     assert!(args.options.ground_hybrid);
+    assert!(args.options.all_frames);
     assert_eq!(args.options.settle_at, Some(210));
 }
 

@@ -119,22 +119,34 @@ pub struct Baked {
     pub extra: Vec<u8>,
 }
 
-// Cache broad and small patches in the terrain chart. They never depend
-// on the tile or camera, and are shared by every edit and undo.
-fn patches([cw, ch]: [usize; 2]) -> Vec<i8> {
+fn noise(x: f32, y: f32) -> f32 {
     let value = |x: u32, y: u32| {
         let mut n = x.wrapping_mul(0x237b_f2a5) ^ y.wrapping_mul(0x8235_db87);
         n = (n ^ (n >> 16)).wrapping_mul(0x7feb_352d);
         n = (n ^ (n >> 15)).wrapping_mul(0x846c_a68b);
         ((n ^ (n >> 16)) as i32) as f32 / i32::MAX as f32
     };
-    let smooth = |x: f32| x * x * (3. - 2. * x);
-    let noise = |x: f32, y: f32| {
-        let (i, j) = (x as u32, y as u32);
-        let (u, v) = (smooth(x.fract()), smooth(y.fract()));
-        let row = |j| value(i, j) * (1. - u) + value(i + 1, j) * u;
-        row(j) * (1. - v) + row(j + 1) * v
-    };
+    let smooth = |t: f32| t * t * (3. - 2. * t);
+    let [i, j] = [x, y].map(|v| v.floor() as i32 as u32);
+    let [u, v] = [x, y].map(|v| smooth(v - v.floor()));
+    let row = |j| value(i, j) * (1. - u) + value(i.wrapping_add(1), j) * u;
+    row(j) * (1. - v) + row(j.wrapping_add(1)) * v
+}
+
+// Replace the broad contrast removed from the repeating scans at cook
+// time. Sample in metres so the pattern survives tile and grid changes.
+fn mineral_tint(x: f32, z: f32, patch: f32) -> f32 {
+    let broad = noise((0.8 * x + 0.6 * z) / 17., (0.8 * z - 0.6 * x) / 17.);
+    let local = noise(
+        (0.6 * x - 0.8 * z) / 5. + 17.,
+        (0.8 * x + 0.6 * z) / 5. - 9.,
+    );
+    224. + 36. * patch + 11. * broad + 8. * local
+}
+
+// Cache broad and small patches in the terrain chart. They never depend
+// on the tile or camera, and are shared by every edit and undo.
+fn patches([cw, ch]: [usize; 2]) -> Vec<i8> {
     (0..cw * ch)
         .map(|i| {
             let x = (i % cw) as f32;
@@ -417,7 +429,7 @@ impl Baked {
                             let pixel =
                                 (ch - 1 - j * COVER_RATE - 2 * y1) * cw + i * COVER_RATE + 2 * x1;
                             let m = self.variation[pixel] as f32 / 127.;
-                            let value = 224. + 36. * m;
+                            let value = mineral_tint(x, z, m);
                             let rock = (b.material[0] as f32 + c.material[0] as f32) / 510.;
                             for k in 0..3 {
                                 let wall = (ax * px[k] + ay * py[k] + az * pz[k]) / (ax + ay + az);
@@ -1395,6 +1407,21 @@ impl Maps {
 mod tests {
     use super::*;
     use crate::terrain::GridSpec;
+
+    #[test]
+    fn mineral_contrast_is_continuous_across_negative_and_positive_cells() {
+        for edge in -8..=8 {
+            let x = edge as f32;
+            for step in [-0.001, 0.001] {
+                assert!((noise(x, -1.25) - noise(x + step, -1.25)).abs() < 0.0001);
+                assert!((noise(-2.75, x) - noise(-2.75, x + step)).abs() < 0.0001);
+            }
+        }
+        // A repeated photograph must not also repeat the site's tint.
+        let t = mineral_tint(-8., -4., 0.);
+        assert_ne!(t, mineral_tint(-8., -3.2, 0.));
+        assert_ne!(t, mineral_tint(-7.2, -4., 0.));
+    }
 
     #[test]
     fn packed_ground_planes_follow_the_sampling_axis() -> Result<()> {

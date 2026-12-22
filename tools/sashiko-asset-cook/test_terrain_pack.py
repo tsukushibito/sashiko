@@ -1,9 +1,12 @@
 """Project boundaries, immutable image references and material selection."""
 
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
 import terrain_pack as pack
@@ -24,6 +27,30 @@ class TerrainLibrary(unittest.TestCase):
             self.src,
             dict(id="loam", images={"preview.png": self.digest}, surface=dict(id="loam", name="Loam")),
         )
+
+    def test_mineral_edits_use_verified_scans_but_preview_uses_cooked_color(self):
+        self.dst.mkdir()
+        origins = {}
+        for suffix in ("ao", "disp", "rough", "diff", "nor_gl"):
+            path = self.src / f"loam_{suffix}_2k.jpg"
+            pixel = (140, 130, 245) if suffix == "nor_gl" else (75, 102, 160)
+            Image.new("RGB", (8, 8), pixel).save(path)
+            origins[path.name] = ("", pack.sha(path))
+        mip_chain = bytes([128, 128, 128, 255]) * (8**2 + 4**2 + 2**2 + 1)
+        for name in pack.BASE["soil"]:
+            (self.src / name).write_bytes(struct.pack("<III", 8, 8, 4) + mip_chain)
+
+        files = pack.mineral_images(self.src, self.src, origins, "soil", "loam", self.dst)
+        for name, suffix in [("soil", "diff"), ("soil_n", "nor_gl")]:
+            with Image.open(files[name + ".rgba.png"]) as editable:
+                with Image.open(self.src / f"loam_{suffix}_2k.jpg") as scan:
+                    self.assertEqual(editable.convert("RGB").tobytes(), scan.convert("RGB").tobytes())
+        with Image.open(files["preview.png"]) as preview:
+            self.assertEqual(preview.getpixel((0, 0))[:3], (128, 128, 128))
+
+        (self.src / "loam_nor_gl_2k.jpg").write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "ground original mismatch"):
+            pack.mineral_images(self.src, self.src, origins, "soil", "loam", self.dst)
 
     def test_import_clone_and_isolation(self):
         pack.import_material(self.src, self.dst, "loam")

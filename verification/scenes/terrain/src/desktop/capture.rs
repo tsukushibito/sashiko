@@ -221,7 +221,7 @@ pub(super) fn shots(
             for elapsed in 1..=120 {
                 stage.rt.tick += 1;
                 stage.rt.update_ground_pages(&mut renderer)?;
-                let capture = matches!(elapsed, 1 | 10 | 30 | 60 | 120);
+                let capture = options.all_frames || matches!(elapsed, 1 | 10 | 30 | 60 | 120);
                 present(
                     &mut host,
                     &mut renderer,

@@ -51,6 +51,39 @@ def write_chain(path, data, encode):
             data = cv2.resize(data, (n, n), interpolation=cv2.INTER_AREA)
 
 
+def grain_detail(data):
+    """Remove broad bands from a repeating scan, retaining its channel means."""
+    # Two centred box passes form a triangular low pass. At 2048 texels
+    # per 80 cm, each window spans about 5 cm. Wrap both passes so a
+    # feature crossing a tile edge gets the same treatment on either side.
+    radius = data.shape[0] // 32
+    if not radius:
+        return data
+    border = 2 * radius
+    size = (2 * radius + 1,) * 2
+    pad = np.pad(data, ((border, border), (border, border), (0, 0)), mode="wrap")
+    low = cv2.blur(cv2.blur(pad, size), size)[border:-border, border:-border]
+    mean = data.mean(axis=(0, 1), dtype=np.float64).astype(data.dtype)
+    return data - low + mean
+
+
+def write_color(path, rgb, *, grain=True):
+    color = linear(rgb)
+    if grain:
+        color = np.clip(grain_detail(color), 0., 1.)
+    write_chain(path, color, srgb)
+
+
+def write_normal(path, rgb, *, scale=1., grain=True):
+    normal = rgb * 2 - 1
+    normal[:, :, :2] *= scale
+    normal = unit(normal)
+    if grain:
+        normal[:, :, :2] = grain_detail(normal[:, :, :2])
+        normal = unit(normal)
+    write_chain(path, normal, lambda v: unit(v) * .5 + .5)
+
+
 def relief(height):
     # Remove broad undulations from the scan before comparing grains. The
     # displacement ranges and reference planes of two scans are unrelated.
@@ -78,9 +111,8 @@ def ground_pair(out, soil, gravel, side):
             return np.asarray(image.convert(mode), dtype=np.float32) / 255
 
     for name, scan in [("soil", soil), ("gravel", gravel)]:
-        write_chain(out / f"{name}.rgba", linear(read(scan.diffuse, "RGB")), srgb)
-        write_chain(out / f"{name}_n.rgba", unit(2 * read(scan.normal, "RGB") - 1),
-                    lambda v: unit(v) * .5 + .5)
+        write_color(out / f"{name}.rgba", read(scan.diffuse, "RGB"))
+        write_normal(out / f"{name}_n.rgba", read(scan.normal, "RGB"))
 
     combine(out, *((read(m.height), read(m.visibility),read(m.roughness)) for m in (soil,gravel)))
 
@@ -93,4 +125,7 @@ def combine(out,soil,gravel,scales=(1.,1.)):
     crown = np.clip(.55 + a * (1 - mask) + b * mask, 0, 1)
     packed = np.stack((soil[2], gravel[2],
                        .72 * visibility + .28 * crown, mask), axis=2)
+    # Filter the two roughnesses and visibility together, preserving
+    # the height-based grain selection in alpha and the wetting response.
+    packed[:, :, :3] = np.clip(grain_detail(packed[:, :, :3]), 0., 1.)
     write_chain(out / "relief.rgba", packed, lambda v: v)

@@ -67,6 +67,39 @@ def atlas_tile(source, slot, dest):
                 out.write(slab[i : i + n * 4])
 
 
+def mineral_images(assets, scans, origins, key, prefix, out):
+    # Width and normal-strength changes start from the unfiltered scan.
+    # Decoding the cooked first mip would filter soil and gravel twice.
+    def original(suffix):
+        name = f'{prefix}_{suffix}_2k.jpg'
+        if sha(scans / name) != origins[name][1]:
+            raise ValueError('ground original mismatch')
+        return scans / name
+
+    files = {n: assets / n for n in BASE[key]}
+    if key != 'stone':
+        files.update(ao=original('ao'), height=original('disp'), roughness=original('rough'))
+    for name, suffix in zip(BASE[key], ('diff', 'nor_gl')):
+        png = name + '.png'
+        files[png] = out / png
+        if key == 'stone':
+            size = (1024, 1024)
+        else:
+            with Image.open(original(suffix)) as scan:
+                size = scan.size
+                scan.convert('RGB').save(files[png], compress_level=2)
+        if key == 'stone' or suffix == 'diff':
+            with files[name].open('rb') as f:
+                f.seek(12)
+                cooked = Image.frombytes('RGBA', size, f.read(size[0] * size[1] * 4))
+            if key == 'stone':
+                cooked.save(files[png], compress_level=2)
+            if suffix == 'diff':
+                files['preview.png'] = out / 'preview.png'
+                cooked.resize((192, 192)).save(files['preview.png'])
+    return files
+
+
 def packs(assets, sources, folder, scans=None):
     scans = scans or assets.parent / 'source'
     origins = load(sources)
@@ -94,25 +127,8 @@ def packs(assets, sources, folder, scans=None):
     essential = folder / 'terrain-essentials'
     temperate = folder / 'temperate-ground'
     for key, prefix in zip(BASE, ['rocky_trail_02', 'forest_ground_04', 'cliff_side']):
-        files = {n: assets / n for n in BASE[key]}
-
-        if key != 'stone':
-            for role, suffix in [('ao', 'ao'), ('height', 'disp'), ('roughness', 'rough')]:
-                name = f'{prefix}_{suffix}_2k.jpg'
-                if sha(scans / name) != origins[name][1]:
-                    raise ValueError('ground original mismatch')
-                files[role] = scans / name
         with tempfile.TemporaryDirectory() as t:
-            n = 1024 if key == 'stone' else 2048
-            for name, path in list(files.items()):
-                if name.endswith('.rgba'):
-                    im = Image.frombytes('RGBA', (n, n), path.read_bytes()[12 : 12 + n * n * 4])
-                    png = name + '.png'
-                    files[png] = Path(t) / png
-                    im.save(files[png], compress_level=2)
-                    if name == key + '.rgba':
-                        files['preview.png'] = Path(t) / 'preview.png'
-                        im.resize((192, 192)).save(files['preview.png'])
+            files = mineral_images(assets, scans, origins, key, prefix, Path(t))
             register(essential, key, files, [prefix, 'goegap'] if key == 'soil' else [prefix])
     doc = load(essential / 'library.json')
     doc['environment'] = {name: put(essential, assets / name) for name in SKY}
