@@ -2,6 +2,7 @@ use super::*;
 
 pub use sashiko::landscape::render::{FOCAL, Lens};
 pub(super) const PLUMES: usize = 18;
+pub(super) const VERGE_SHADOW: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(super) enum GrassRoute {
@@ -47,29 +48,6 @@ impl GrassRoute {
             yaw,
             pitch,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verge_moves_both_ways_through_the_former_shadow_limit() {
-        let distance = |r: GrassRoute, n| (r.at(0.41, n).eye - Vec3::new(-5.5, 0.41, 4.5)).length();
-        let near = distance(GrassRoute::Inside, 1);
-        let far = distance(GrassRoute::Outside, 1);
-        assert!((distance(GrassRoute::Rise, 1) - 14.).abs() < 1.e - 4);
-        assert!((distance(GrassRoute::Rise, 241) - 108.).abs() < 1.e - 4);
-        assert!(near < 4.5 && far > 4.5 && far - near <= 0.002);
-        assert!(distance(GrassRoute::Verge, 1) > far && distance(GrassRoute::Verge, 241) < near);
-        assert!(
-            distance(GrassRoute::Retreat, 1) < near && distance(GrassRoute::Retreat, 241) > 12.
-        );
-        assert_eq!(
-            distance(GrassRoute::Verge, 241),
-            distance(GrassRoute::Verge, 960)
-        );
     }
 }
 
@@ -186,6 +164,17 @@ pub(super) trait Presets {
             Some(17) => self.close_to(ground, 0.3),
             Some(PLUMES) => self.close_to(ground, 1.35),
             Some(19) => self.close_to(ground, 0.6),
+            Some(VERGE_SHADOW) => {
+                // Retain the interactive terrain's placement and floor
+                // clearance if the stand has moved since the comparison.
+                if let Ok(reference) = GrassRoute::Inside.verge(ground, 1) {
+                    let p = self.eye;
+                    let floor = ground.detail.height([p.x(), p.z()]).unwrap_or(0.);
+                    self.eye = Vec3::new(p.x(), reference.eye.y().max(floor + 0.18), p.z());
+                } else {
+                    self.close_to(ground, 1.37);
+                }
+            }
             _ => {}
         }
     }
@@ -216,6 +205,7 @@ impl Presets for Lens {
             17 => Self::look([-5.6, 0.3, 4.1], [-6.2, 0.13, 4.4]),
             PLUMES => Self::look([-5.6, 1.35, 4.1], [-6.6, 1.52, 4.6]),
             19 => Self::look([-4.15, 0.6, 3.95], [-5.55, 0.08, 4.18]),
+            VERGE_SHADOW => GrassRoute::Inside.at(0., 1),
             10 => Survey::Meadow.lens(1),
             11 => Survey::Strip.lens(1),
             12..=16 => {
@@ -256,5 +246,30 @@ impl Presets for Lens {
             Scene::Water => Self::preset(2),
             _ => Self::preset(0),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verge_moves_both_ways_through_the_former_shadow_limit() {
+        let distance = |r: GrassRoute, n| (r.at(0.41, n).eye - Vec3::new(-5.5, 0.41, 4.5)).length();
+        let near = distance(GrassRoute::Inside, 1);
+        let far = distance(GrassRoute::Outside, 1);
+        let lens = Lens::preset(VERGE_SHADOW);
+        assert_eq!(lens.eye, GrassRoute::Inside.at(0., 1).eye);
+        assert!((distance(GrassRoute::Rise, 1) - 14.).abs() < 1e-4);
+        assert!((distance(GrassRoute::Rise, 241) - 108.).abs() < 1e-4);
+        assert!(near < 4.5 && far > 4.5 && far - near <= 0.002);
+        assert!(distance(GrassRoute::Verge, 1) > far && distance(GrassRoute::Verge, 241) < near);
+        assert!(
+            distance(GrassRoute::Retreat, 1) < near && distance(GrassRoute::Retreat, 241) > 12.
+        );
+        assert_eq!(
+            distance(GrassRoute::Verge, 241),
+            distance(GrassRoute::Verge, 960)
+        );
     }
 }

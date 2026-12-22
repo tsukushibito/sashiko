@@ -48,7 +48,8 @@ pub(super) fn run(
     let mut editor = Editor::new(review, Light::for_scene(scene));
     // At 16:30 the ridge already hides the sun behind the plumes.
     // A saved climate or an explicit night launch takes precedence.
-    if options.camera == Some(camera::PLUMES) {
+    let afternoon = matches!(options.camera, Some(camera::PLUMES | camera::VERGE_SHADOW));
+    if afternoon {
         editor.hour = BACKLIGHT_HOUR;
     }
     if let Some(next) = other_season(&editor.review.cook().document().scene) {
@@ -139,10 +140,10 @@ pub(super) fn run(
             if let Some(capture) = capture {
                 test.end_timing(frame, capture, start, end);
             }
-            if frame == 1 && options.camera == Some(camera::PLUMES) {
+            if frame == 1 && afternoon {
                 let minute = if options.night { 1320 } else { 910 };
                 if stage.rt.snapshot.time.solar != minute * 60 * SECOND {
-                    return Err("unexpected initial solar time at the plume camera".into());
+                    return Err("unexpected initial solar time at the afternoon camera".into());
                 }
             }
             test.after(frame, &editor, &stage, end - start)?;

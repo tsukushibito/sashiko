@@ -7,10 +7,20 @@ from pathlib import Path
 import numpy as np
 
 from grass_distance import check_lighting, measure
-from grass_boundary import difference
+from grass_boundary import difference, mask_contrast
 
 
 class GrassDistance(unittest.TestCase):
+    def test_screen_locked_noise_uses_absolute_pixel_coordinates(self):
+        x, y = 1232, 308
+        field = np.zeros((48, 48), dtype=np.float32)
+        self.assertEqual(mask_contrast(field, x, y), 0.)
+        for (row, col), _ in np.ndenumerate(field):
+            phase = ((x + col) * .06711 + (y + row) * .00584) % 1
+            field[row, col] = 90. if (52.982 * phase) % 1 < .5 else 60.
+        self.assertGreater(mask_contrast(field, x, y), 29.)
+        self.assertLess(mask_contrast(field, x + 1, y), 29.)
+
     def test_registered_caster_change_keeps_lighting_and_translation_strict(self):
         with tempfile.TemporaryDirectory() as temp:
             a, b = [Path(temp) / name / "001.png" for name in ("inside", "outside")]
