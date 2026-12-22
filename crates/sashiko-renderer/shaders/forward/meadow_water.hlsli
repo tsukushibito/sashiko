@@ -20,6 +20,10 @@ void meadow_surface(inout Surface s, uint flags, float2 uv) {
         s.transmission *= lerp(.36, 1.70, openness);
         s.overhead += (1. - s.overhead) * (.38 * (1. - openness));
     }
+    // As the normal converges to the top of a stand, light the exposed
+    // layer too. Applying the full understorey loss to an unresolved
+    // ribbon makes a single dark pixel stand in for several lit leaves.
+    s.overhead *= 1. - .84 * canopy;
     s.occlusion *= 1. - .48 * s.overhead;
     // Average the unresolved, two-sided foliage towards the upper
     // hemisphere. Keep the triangle normal for shadow bias and the actual
