@@ -24,10 +24,12 @@ fn fixture() -> TerrainAtlas {
     let layout = AtlasLayout::new([-2; 2], 4).unwrap();
     let fallback = tile(33, false);
     let near = tile(129, true);
+    let floor = vec![0; 33 * 33 * 4];
     let index = AtlasIndex {
         version: ATLAS_VERSION,
         layout,
         overview: BlobRef::of(&fallback),
+        floor: BlobRef::of(&floor),
         pages: vec![BlobRef::of(&near); 16],
         sites: None,
         rocks: None,
@@ -36,6 +38,8 @@ fn fixture() -> TerrainAtlas {
     let store = ObjectStore::with_reader(".", move |_, n| {
         Ok(if n == near.len() as u64 {
             near.clone()
+        } else if n == floor.len() as u64 {
+            floor.clone()
         } else {
             fallback.clone()
         })

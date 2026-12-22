@@ -28,6 +28,7 @@ use sashiko_renderer::core::profiling::trace;
 use sashiko_renderer::core::runtime::FrameId;
 pub use sources::GroundSourceStats;
 use sources::Sources;
+pub(super) use sources::apron_width;
 
 const SLOTS: usize = 512;
 // At 256 KiB per page, leave the last 256 KiB of the 3 MiB transfer
@@ -155,14 +156,21 @@ impl Plan {
     }
     pub fn prepare_inputs(
         &mut self,
-        detail: &TerrainDetail,
+        ground: &super::Ground,
         baked: &mut textures::Baked,
     ) -> Result<Option<[Texture; 2]>> {
         let Some(path) = &self.cache else {
             return Ok(None);
         };
         let start = Instant::now();
-        let (inputs, images, chart) = Sources::prepare(path, detail, baked, self.view)?;
+        let (inputs, images, chart) = Sources::prepare(
+            path,
+            &ground.detail,
+            baked,
+            self.view,
+            ground.atlas.as_ref().map(|a| (ground, a.source())),
+        )?;
+        self.cells = [inputs.resolution(); 2];
         self.inputs = Some(inputs);
         self.chart = Some(chart);
         self.preparation += start.elapsed();

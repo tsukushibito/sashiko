@@ -902,10 +902,22 @@ impl WindowRenderer {
         &mut self,
         draw: impl FnOnce(&mut Frame<'_>) -> PipelineResult<()>,
     ) -> PipelineResult<PresentOutcome> {
+        self.draw_with_pacing(draw, || {})
+    }
+
+    /// Give the application a pacing point after the scene is queued,
+    /// before its first presentation attempt. Neither callback runs
+    /// again on a pending-image retry. The renderer supplies no delay.
+    pub fn draw_with_pacing(
+        &mut self,
+        draw: impl FnOnce(&mut Frame<'_>) -> PipelineResult<()>,
+        before_present: impl FnOnce(),
+    ) -> PipelineResult<PresentOutcome> {
         self.draw_inner(
             #[cfg(feature = "window-capture")]
             None,
             draw,
+            before_present,
         )
     }
 
@@ -972,7 +984,7 @@ impl WindowRenderer {
             return Err("quality capture was not prepared".into());
         }
         plane.check_samples(self.renderer.config.samples)?;
-        self.draw_inner(Some((tag, plane)), draw)
+        self.draw_inner(Some((tag, plane)), draw, || {})
     }
 
     /// Poll once and borrow tightly packed top-down texels. Display color is
@@ -1005,6 +1017,7 @@ impl WindowRenderer {
         &mut self,
         #[cfg(feature = "window-capture")] tag: Option<(u64, super::CapturePlane)>,
         draw: impl FnOnce(&mut Frame<'_>) -> PipelineResult<()>,
+        before_present: impl FnOnce(),
     ) -> PipelineResult<PresentOutcome> {
         #[cfg(feature = "frame-profiling")]
         let poll = trace::zone("poll");
@@ -1124,6 +1137,7 @@ impl WindowRenderer {
         }
         self.accepted.push_back((receipt.id(), feedback));
         self.presenter.queue_frame(&mut receipt)?;
+        before_present();
         self.present_pending()
     }
 

@@ -7,7 +7,7 @@ static HEAP: CountingAllocator<std::alloc::System> = CountingAllocator::new(std:
 use super::{Controls, Result, Stage, WAIT, WindowHost, WindowRenderer};
 use sashiko::{
     profiling::{FrameProfiler, cpu_times},
-    window::{FrameThread, Presentation, WindowGame},
+    window::{FrameSchedule, FrameThread, Presentation, WindowGame},
 };
 use sashiko_renderer::core::{PresentMode, PresentOutcome};
 use serde_json::json;
@@ -31,6 +31,9 @@ pub(super) struct Options {
     /// Cap new update starts per second, independently of presentation.
     #[arg(long)]
     pub(super) max_fps: Option<std::num::NonZeroU16>,
+    /// Earliest presentation attempt in microseconds from the scheduled frame start.
+    #[arg(long, requires_all = ["max_fps", "frames"], value_parser = clap::value_parser!(u32).range(1..))]
+    present_offset_us: Option<u32>,
     #[arg(long)]
     pub(super) frames: Option<usize>,
     #[arg(long, default_value_t = 0)]
@@ -75,6 +78,8 @@ struct Run {
     renderer: WindowRenderer,
     profiler: Option<FrameProfiler>,
     intervals: Vec<f64>,
+    offset: Option<Duration>,
+    schedule: Option<FrameSchedule>,
     completed: usize,
     warmup: usize,
     end: usize,
@@ -95,6 +100,9 @@ impl Run {
 }
 impl WindowGame<Controls> for Run {
     type Error = Box<dyn std::error::Error>;
+    fn scheduled(&mut self, schedule: FrameSchedule) {
+        self.schedule = Some(schedule);
+    }
     fn resize(&mut self, size: [u32; 2], _: bool) -> Result<()> {
         if size != self.extent {
             return Err("measurement interrupted by resize".into());
@@ -106,7 +114,14 @@ impl WindowGame<Controls> for Run {
             .update(&mut self.renderer, self.completed as u32 + 1, false)
     }
     fn draw(&mut self) -> Result<Presentation> {
-        let result = self.renderer.draw(|frame| self.stage.draw(frame))?;
+        let result = self.renderer.draw_with_pacing(
+            |frame| self.stage.draw(frame),
+            || {
+                if let Some((clock, offset)) = self.schedule.zip(self.offset) {
+                    clock.wait_before_present(offset);
+                }
+            },
+        )?;
         if let Some(p) = &mut self.profiler {
             p.poll(&mut self.renderer, self.completed);
         }
@@ -169,6 +184,10 @@ pub(super) fn run(
             0
         }),
         completed: 0,
+        offset: args
+            .present_offset_us
+            .map(|us| Duration::from_micros(us.into())),
+        schedule: None,
         warmup,
         end,
         cpu: [None, None],

@@ -18,13 +18,24 @@ fn grade(s: BedrockSample) -> f32 {
     if s.geology == Geology::Sandstone || reserved(s) {
         return 0.;
     }
-    // A thin deposit over the toe can still expose the underlying bed on
-    // a steep cut. Use a broad continuous transition through this band.
-    let slope = ((s.slope_rad - 0.28) * 1.48).clamp(0., 1.);
+    // Small bumps in the soil must not seed a full metre of crushed
+    // stone. Reserve the apron for a real cut or exposed steep slope.
+    let slope = ((s.slope_rad - 0.60) * 2.37).clamp(0., 1.);
     slope + (1. - slope) * s.exposure * (0.22 + 0.42 * slope)
 }
 
 const EXPOSED: f32 = 0.33;
+
+pub(super) fn exposed(face: [BedrockSample; 3]) -> bool {
+    face.into_iter().any(|s| grade(s) > EXPOSED) && !face.into_iter().all(reserved)
+}
+
+/// Values above one represent an increasingly thick sediment mantle.
+pub(super) fn controls(s: BedrockSample) -> [f32; 2] {
+    let coat = ((0.83 - grade(s)) / (0.83 - EXPOSED)).clamp(0., 1.);
+    let age = s.weathering + coat * (2. - s.weathering);
+    [age.min(2.), s.wetness]
+}
 
 /// One uninterrupted apron across all tiles. Both material passes evaluate
 /// the same gravel on the first two rings (the incident triangle and the
@@ -33,12 +44,32 @@ const EXPOSED: f32 = 0.33;
 pub(in crate::landscape::render) fn apron(map: &BedrockMap, contacts: &[u8]) -> Vec<u8> {
     let grid = map.grid();
     let [w, h] = grid.dimensions();
-    let site = |i: usize| map.nearest(grid.world([i % w, i / w])).unwrap();
+    apron_region(
+        grid,
+        [0; 2],
+        [w, h],
+        |p| map.nearest(grid.world(p)).unwrap(),
+        |[x, z]| contacts.get(z * w + x) == Some(&255),
+    )
+}
+
+/// The largest possible run including both transition rings is < 5 m.
+/// Cooking a rectangle with an extra border reproduces the full distance
+/// field on its interior, without allocating it for the rest of the map.
+pub(in crate::landscape::render) fn apron_region(
+    grid: crate::terrain::TerrainGrid,
+    [x0, z0]: [usize; 2],
+    [w, h]: [usize; 2],
+    samples: impl Fn([usize; 2]) -> BedrockSample,
+    contact: impl Fn([usize; 2]) -> bool,
+) -> Vec<u8> {
+    let coords = |i: usize| [x0 + i % w, z0 + i / w];
+    let site = |i: usize| samples(coords(i));
     let mut distance = (0..w * h)
         .map(|i| {
             if grade(site(i)) > EXPOSED {
                 0_u16
-            } else if contacts.get(i) == Some(&255) {
+            } else if contact(coords(i)) {
                 // Also put coarse fragments at the foot of an isolated
                 // boulder. Unlike a material boundary, no full ring is needed.
                 18
@@ -71,10 +102,10 @@ pub(in crate::landscape::render) fn apron(map: &BedrockMap, contacts: &[u8]) -> 
         .enumerate()
         .map(|(i, d)| {
             let s = site(i);
-            let [x, z] = grid.world([i % w, i / w]);
+            let [x, z] = grid.world(coords(i));
             let lobe = (x * 0.72 + z * 0.49 + 1.7 * (z * 0.5 - x * 0.14).sin()).sin();
-            let run = 0.99
-                + 0.44 * lobe
+            let run = 0.52
+                + 0.28 * lobe
                 + 1.37 * s.deposited_m.min(1.)
                 + 0.29 * s.wetness
                 + 0.56 * s.curvature.clamp(0., 1.);
@@ -121,8 +152,7 @@ pub(super) fn partition(
         for &face in mesh.triangles() {
             // Include all triangles incident to an exposed vertex. The
             // outside edge is then made entirely of buried vertices.
-            let exposed = face.iter().any(|&i| grade(sites[i as usize]) > EXPOSED);
-            if !exposed || face.iter().all(|&i| reserved(sites[i as usize])) {
+            if !exposed(face.map(|i| sites[i as usize])) {
                 patch.indices[kept..kept + 3].copy_from_slice(&face.map(|i| i + offset));
                 kept += 3;
                 continue;
@@ -130,12 +160,8 @@ pub(super) fn partition(
             for i in face.map(|i| i as usize) {
                 if remap[i] == u32::MAX {
                     let sample = sites[i];
-                    // The first lane over 1 means that the weathered outer
-                    // layer carries a progressively thicker sediment mantle.
-                    let coat = ((0.83 - grade(sample)) / (0.83 - EXPOSED)).clamp(0., 1.);
-                    let age = sample.weathering + coat * (2. - sample.weathering);
                     remap[i] = u32::try_from(stone.vertices.len())?;
-                    stone.add(mesh.vertices()[i], mesh.normals()[i], [age, sample.wetness])?;
+                    stone.add(mesh.vertices()[i], mesh.normals()[i], controls(sample))?;
                 }
                 stone.indices.push(remap[i]);
             }

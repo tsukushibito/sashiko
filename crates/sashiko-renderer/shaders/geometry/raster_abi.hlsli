@@ -26,10 +26,14 @@ void transform_patch(inout float3 position, inout float2 uv, uint weights) {
     precise float w = lerp(rows.x, rows.y, p.y) * (1. / 31.);
     precise float y = uv.x + (position.y - uv.x) * w;
     position.y = w <= 0. ? uv.x : (w >= 1. ? position.y : y);
-    uint cell = uint(clamp(uv.y, 0., 16777215.));
-    float width = float((cell >> 16u) + 1u);
-    uv = (float2(cell & 255u, (cell >> 8u) & 255u) + p) / width;
-    uv.y = 1. - uv.y;
+    uint cell = asuint(uv.y) - 0x00800000u;
+    if ((weights & 0x100000u) != 0u) {
+        uv = float2((cell >> 18u) & 63u, (cell >> 24u) & 63u) * float2(2.,1.) / 63.;
+    } else {
+        float width = float(((cell >> 12u) & 63u) + 1u);
+        uv = (float2(cell & 63u, (cell >> 6u) & 63u) + p) / width;
+        uv.y = 1. - uv.y;
+    }
 }
 
 // Terrain uses the parent height and planar UV scale stored in UV0.

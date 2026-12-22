@@ -1,5 +1,5 @@
 //! Row-major cook with one row of edge samples. The sink gets each payload
-//! as soon as it is ready, with a single small coarse lattice kept in memory.
+//! as soon as it is ready, retaining just the coarse bed and its pond floor.
 use super::*;
 use crate::invalid;
 use sashiko_asset::terrain::{
@@ -12,6 +12,7 @@ use sashiko_terrain::{
     atlas::{AtlasLayout, DETAIL_CELLS, DOWNSAMPLE, OVERVIEW_CELLS},
 };
 use std::collections::BTreeSet;
+mod floor;
 mod generated;
 pub use generated::GeneratedSectors;
 
@@ -105,6 +106,7 @@ pub fn cook_atlas(
     let n = usize::from(DETAIL_CELLS);
     let m = usize::from(OVERVIEW_CELLS);
     let mut overview = vec![TerrainSample::soil(0.); grid.sample_count()];
+    let mut floor = vec![f32::INFINITY; grid.sample_count()];
     let mut pages = Vec::with_capacity(grid.tile_count());
     let mut strata = Vec::new();
     let mut distant = Vec::new();
@@ -138,6 +140,7 @@ pub fn cook_atlas(
                     bed[(j * (n + 1) + i) * DOWNSAMPLE];
             }
         }
+        floor::include(&mut floor, layout, id, bed);
         pages.push(emit(&encode(&sector.ground))?);
         if let Some(s) = sector.sites {
             strata.push(emit(&encode_sites(&s))?);
@@ -163,10 +166,15 @@ pub fn cook_atlas(
         }
     }
     let tile = TerrainTile::new(layout.overview(), overview).map_err(invalid)?;
+    let floor = floor
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
     let sites = (!strata.is_empty()).then_some(strata);
     AtlasIndex::new(
         layout,
         emit(&encode(&tile))?,
+        emit(&floor)?,
         pages,
         sites,
         catalog,

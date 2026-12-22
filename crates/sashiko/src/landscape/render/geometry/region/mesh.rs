@@ -8,22 +8,30 @@ use crate::terrain::{
 };
 const N: usize = DETAIL_CELLS as usize;
 const C: usize = OVERVIEW_CELLS as usize;
+pub(super) const INDICES: u32 = (6 * N * N) as u32;
 
 pub(super) fn patch(
     atlas: &TerrainAtlas,
     id: TileId,
     page: Option<&Sector>,
-) -> Result<(MeshData, TerrainSnapshot)> {
+) -> Result<(MeshData, TerrainSnapshot, u32)> {
     let layout = atlas.index().layout();
     let g = layout.window(id, [1, 1])?;
     let tile = if let Some(p) = page {
         p.tile().clone()
     } else {
         // Reserve the same buffer classes even if an initial read failed.
-        std::sync::Arc::new(crate::terrain::TerrainTile::new(
-            g,
-            vec![atlas.overview().vertex([0, 0]); (N + 1).pow(2)],
-        )?)
+        let far = atlas.overview();
+        let mut samples = Vec::with_capacity((N + 1).pow(2));
+        for j in 0..=N {
+            for i in 0..=N {
+                let p = g.world([i, j]);
+                samples.push(crate::terrain::TerrainSample::soil(
+                    far.height(p).ok_or("missing fallback elevation")?,
+                ));
+            }
+        }
+        std::sync::Arc::new(crate::terrain::TerrainTile::new(g, samples)?)
     };
     let bed = TerrainSnapshot::from_tiles(g, 1, vec![tile])?;
     let mut b = Buffer {
@@ -31,6 +39,10 @@ pub(super) fn patch(
         indices: Vec::with_capacity(6 * N * N),
     };
     let mut chart = Vec::with_capacity(b.vertices.capacity());
+    let sites = page
+        .filter(|_| atlas.index().rocks().is_some_and(|r| r.mineral_surface))
+        .and_then(Sector::sites);
+    let mut exposed = Vec::new();
     for j in 0..=N {
         for i in 0..=N {
             let [x, z] = g.world([i, j]);
@@ -44,21 +56,31 @@ pub(super) fn patch(
             let local = Vec3::new(i as f32 / N as f32, y, j as f32 / N as f32);
             let normal = Vec3::new(n.x() * METRES, n.y(), n.z() * METRES).normalize_or_zero();
             let a = b.vertices.len() as u32;
+            let controls = sites.map_or([0.; 2], |s| mineral::controls(s[a as usize]));
             b.add(
                 local,
                 normal,
-                PbrVertex::patch_uv(parent, id, layout.side())?,
+                PbrVertex::patch_uv(parent, id, layout.side(), controls)?,
             )?;
-            chart.push(grain_chart(Vec3::new(x, y, z)));
+            chart.push(grain_chart([x, z]));
             if i < N && j < N {
                 let c = a + N as u32 + 1;
-                b.indices.extend([a, c, a + 1, a + 1, c, c + 1]);
+                for face in [[a, c, a + 1], [a + 1, c, c + 1]] {
+                    if sites.is_some_and(|s| mineral::exposed(face.map(|i| s[i as usize]))) {
+                        exposed.extend(face);
+                    } else {
+                        b.indices.extend(face);
+                    }
+                }
             }
         }
     }
+    let soil = b.indices.len() as u32;
+    b.indices.extend(exposed);
     Ok((
         MeshData::terrain_patch(&b.vertices, &chart, &b.indices)?,
         bed,
+        soil,
     ))
 }
 
@@ -71,7 +93,7 @@ impl Bed<'_> {
     fn vertex(&mut self, [x, z]: [f32; 2]) -> Result<u32> {
         let q = self.base.query([x, z]).ok_or("outside coarse atlas")?;
         let p = Vec3::new(x, q.elevation, z);
-        self.chart.push(grain_chart(p));
+        self.chart.push(grain_chart([x, z]));
         let i = self.geometry.vertices.len() as u32;
         self.geometry.add(p, q.normal, uv(self.base.grid(), p))?;
         Ok(i)
@@ -185,24 +207,14 @@ impl Shell {
     ) -> Result<()> {
         let offset = b.vertices.len() as u32;
         let world = self.vertices.map(|(p, _)| r.pose.point(p));
-        let clearance = world
-            .iter()
-            .filter_map(|v| base.height([v.x(), v.z()]).map(|y| v.y() - y))
-            .fold(f32::INFINITY, f32::min);
-        // Immerse the bottom of an envelope that would float on the coarse bed.
-        let correction = Vec3::Y
-            * if clearance.is_finite() {
-                (clearance + 0.18).max(0.)
-            } else {
-                0.
-            };
+        let shift = Vec3::Y * seat(world, base, r.pose.size.y()).min(0.);
         for (&(p, n), v) in self.vertices.iter().zip(world) {
             let uv = if mineral {
                 [r.weathering, r.wetness]
             } else {
                 [p.x(), -p.z()]
             };
-            b.add(v - correction, r.pose.normal(n), uv)?;
+            b.add(v + shift, r.pose.normal(n), uv)?;
         }
         b.indices.extend(self.indices.map(|i| i + offset));
         Ok(())

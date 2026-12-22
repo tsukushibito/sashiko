@@ -21,7 +21,7 @@ mod tests {
                     for (&index, &local) in faces.next().unwrap().iter().zip(face) {
                         let p = source.vertices()[local as usize];
                         assert_eq!(data.vertices[index as usize].position(), p.to_array());
-                        assert_eq!(chart[index as usize], grain_chart(p));
+                        assert_eq!(chart[index as usize], grain_chart([p.x(), p.z()]));
                     }
                 }
             }

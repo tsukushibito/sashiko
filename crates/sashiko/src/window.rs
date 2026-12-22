@@ -29,6 +29,7 @@ pub use frame_thread::{FrameThread, FrameThreadStatus, PerformanceCores};
 mod gamepad;
 mod pacing;
 pub use gamepad::poll_gamepad;
+pub use pacing::FrameSchedule;
 use pacing::Pacer;
 
 pub trait WindowControls {
@@ -181,6 +182,11 @@ impl<A: WindowControls> WindowHost<A> {
         self.pacer = fps.map(Pacer::new);
     }
 
+    /// After pump_frame, the current update's schedule, if capped.
+    pub fn frame_schedule(&self) -> Option<FrameSchedule> {
+        self.pacer.as_ref().and_then(Pacer::schedule)
+    }
+
     /// Start one frame of a custom loop. Dispatch events while waiting for
     /// the next frame, returning early on close. Use pump for draw retries.
     pub fn pump_frame(&mut self) {
@@ -230,6 +236,8 @@ pub enum Presentation {
 
 pub trait WindowGame<A> {
     type Error: From<Box<dyn std::error::Error>>;
+    /// Called just before a capped update, never on a presentation retry.
+    fn scheduled(&mut self, _schedule: FrameSchedule) {}
     fn resize(&mut self, size: [u32; 2], retrying: bool) -> Result<(), Self::Error>;
     fn update(&mut self, controls: &mut A, elapsed: Duration) -> Result<(), Self::Error>;
     fn draw(&mut self) -> Result<Presentation, Self::Error>;
@@ -399,6 +407,9 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
             #[cfg(feature = "tracy")]
             let _update_zone = tracy_client::Client::running()
                 .map(|c| c.span(tracy_client::span_location!("sashiko.update"), 0));
+            if let Some(schedule) = self.pacer.as_ref().and_then(Pacer::schedule) {
+                self.game.scheduled(schedule);
+            }
             self.game
                 .update(&mut self.state.controls, start.duration_since(self.clock))?;
             self.clock = start;

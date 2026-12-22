@@ -14,15 +14,40 @@ use sashiko_renderer::{
 use std::io;
 mod light;
 mod mesh;
+#[cfg(test)]
+mod tests;
 
 const METRES: f32 = SECTOR_METRES as f32;
-const WIDTH: u16 = 6;
+const WIDTH: u16 = crate::landscape::atlas::NEAR_SIDE;
 const SLOTS: usize = (WIDTH * WIDTH) as usize;
 // Two contiguous ranges per row. Every near replacement can split one
-// bed and one rock run and add a near mesh and a partially faded proxy.
-pub(super) const MAX_DRAWS: usize = 2 * 64 + 4 * SLOTS;
+// bed and one rock run and add a faded proxy, two material ranges and
+// one complete meshlet caster.
+pub(super) const MAX_DRAWS: usize = 2 * 64 + 6 * SLOTS;
 const UPLOAD: u64 = 3 * 1024 * 1024;
 const STEP: u8 = 17;
+
+pub(super) fn supports(hull: &crate::terrain::RockMesh) -> [Vec3; 14] {
+    mesh::Shell::new(hull).vertices.map(|(p, _)| p)
+}
+
+// Seat a proxy on a footprint, even if a single uphill corner already
+// intersects the coarse bed. Use only in-bounds samples at map edges.
+pub(super) fn seat(points: [Vec3; 14], base: &crate::terrain::TerrainSnapshot, height: f32) -> f32 {
+    let gaps = points.map(|p| base.height([p.x(), p.z()]).map(|y| y - p.y()));
+    support_level(gaps) - (height * 0.08).min(0.18)
+}
+
+fn support_level(gaps: [Option<f32>; 14]) -> f32 {
+    let mut heights = gaps.map(|g| g.unwrap_or(f32::NEG_INFINITY));
+    heights.sort_unstable_by(|a, b| b.total_cmp(a));
+    heights[..4]
+        .iter()
+        .copied()
+        .rev()
+        .find(|s| s.is_finite())
+        .unwrap_or(0.)
+}
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct AtlasStats {
@@ -31,6 +56,8 @@ pub struct AtlasStats {
     pub visible_patches: usize,
     pub coarse_patches: usize,
     pub aggregates: usize,
+    pub peak_instances: usize,
+    pub dropped: u64,
     pub meshes: u64,
     pub ray_bytes: u64,
     pub ray_triangles: usize,
@@ -47,15 +74,53 @@ pub struct AtlasStats {
 
 struct Prepared {
     mesh: Option<MeshData>,
+    soil: u32,
     light: Option<light::Payload>,
     sites: outcrops::Sites,
 }
 
 struct Slot {
     template: RenderObject,
+    outcrop: Option<RenderObject>,
+    soil: u32,
     light: Option<light::Pair>,
     id: Option<TileId>,
     fine: u8,
+    rocks: ClusterFade,
+}
+
+/// A fractional morph of terrain heights is meaningful at rest. A
+/// fractional coverage of a rock leaves holes in its silhouette. Use
+/// a short, finite transition for whole clusters with a dead band.
+#[derive(Clone, Copy, Default)]
+struct ClusterFade {
+    near: bool,
+    coverage: u8,
+}
+impl ClusterFade {
+    fn distance(layout: AtlasLayout, id: TileId, eye: Vec3) -> f32 {
+        if layout.side() <= WIDTH {
+            return 0.;
+        }
+        let [lo, _] = layout.grid().bounds();
+        let [x, z] = [0, 1].map(|i| lo[i] + (f32::from(id[i]) + 0.5) * METRES);
+        (x - eye.x()).abs().max((z - eye.z()).abs())
+    }
+    fn initial(distance: f32) -> Self {
+        let near = distance <= 112.;
+        Self {
+            near,
+            coverage: if near { 255 } else { 0 },
+        }
+    }
+    fn advance(&mut self, distance: f32) {
+        self.near = distance <= if self.near { 120. } else { 108. };
+        self.coverage = if self.near {
+            self.coverage.saturating_add(STEP)
+        } else {
+            self.coverage.saturating_sub(STEP)
+        };
+    }
 }
 
 pub(in crate::landscape::render) struct Region {
@@ -90,10 +155,11 @@ fn prepare(
     library: &outcrops::Library,
     light: Option<&light::Library>,
 ) -> Result<Prepared> {
-    let (mesh, bed) = mesh::patch(atlas, page.id(), Some(page))?;
+    let (mesh, bed, soil) = mesh::patch(atlas, page.id(), Some(page))?;
     let sites = library.prepare(page.rocks(), atlas.overview(), &bed)?;
     Ok(Prepared {
         mesh: Some(mesh),
+        soil,
         light: light
             .map(|l| light::geometry(&bed, page.rocks(), l))
             .transpose()?,
@@ -143,14 +209,16 @@ impl Region {
         for id in stream.window().sectors() {
             let data = stream.prepared_mut(id).and_then(|p| p.mesh.take());
             let visible = data.is_some();
-            let (data, lighting) = if let Some(m) = data {
-                (m, stream.prepared_mut(id).unwrap().light.take())
+            let (data, lighting, soil) = if let Some(m) = data {
+                let p = stream.prepared_mut(id).unwrap();
+                (m, p.light.take(), p.soil)
             } else {
-                let (m, b) = mesh::patch(atlas, id, None)?;
+                let (m, b, soil) = mesh::patch(atlas, id, None)?;
                 (
                     m,
                     gi.then(|| light::geometry(&b, &[], &light::Library::new(None)))
                         .transpose()?,
+                    soil,
                 )
             };
             let mut template = RenderObject::new(meshes.create(data)?, material[0]);
@@ -158,11 +226,21 @@ impl Region {
 
             slots[address(id, width)] = Some(Slot {
                 template,
+                soil,
+                outcrop: atlas
+                    .index()
+                    .rocks()
+                    .filter(|r| r.mineral_surface)
+                    .map(|_| RenderObject {
+                        material: material[1],
+                        ..template
+                    }),
                 light: lighting
                     .map(|p| light::Pair::create(p, meshes))
                     .transpose()?,
                 id: visible.then_some(id),
                 fine: if visible { 255 } else { 0 },
+                rocks: ClusterFade::initial(ClusterFade::distance(layout, id, lens.eye)),
             });
         }
         stream.advance(255);
@@ -188,6 +266,10 @@ impl Region {
         let mut count = 0;
         for p in &self.slots {
             scene.add_object(p.template);
+            if let Some(stone) = p.outcrop {
+                scene.add_object(stone);
+                count += 1;
+            }
             if let Some(pair) = &p.light {
                 for mesh in pair.handles {
                     scene.preload_mesh(mesh);
@@ -313,6 +395,10 @@ impl Region {
         self.stream.move_to(focus(self.layout, lens.eye));
         for s in &mut self.slots {
             s.fine = s.fine.saturating_add(STEP);
+            if let Some(id) = s.id {
+                s.rocks
+                    .advance(ClusterFade::distance(self.layout, id, lens.eye));
+            }
         }
         self.stream.advance(STEP);
         if self.uploading.is_none()
@@ -322,6 +408,7 @@ impl Region {
             let id = event.id;
             let slot = &mut self.slots[address(id, self.width)];
             let prepared = self.stream.prepared_mut(id).expect("published sector");
+            slot.soil = prepared.soil;
             if let Some(p) = &mut slot.light {
                 p.stage(prepared.light.take().expect("sector ray data"), meshes)?;
             }
@@ -378,10 +465,11 @@ impl Region {
             bytes = progress.submitted_bytes;
             self.pending = progress.submission;
             if progress.remaining_bytes == 0 {
+                let pairs = [slot.template, slot.outcrop.unwrap_or(slot.template)];
                 renderer.register_streamed_pairs(SceneInput::new(
                     meshes,
                     materials,
-                    &[slot.template],
+                    &pairs[..1 + usize::from(slot.outcrop.is_some())],
                 ))?;
                 self.relighting = slot.light.is_some();
                 publish = !self.relighting;
@@ -401,10 +489,16 @@ impl Region {
         if publish {
             self.slots[i].id = Some(id);
             self.slots[i].fine = 0;
+            self.slots[i].rocks = ClusterFade::default();
             self.uploading = None;
             self.stats.meshes += 1;
         }
         Ok(self.pending.is_some())
+    }
+
+    pub(super) fn count(&mut self, draws: RockDraws) {
+        self.stats.peak_instances = self.stats.peak_instances.max(draws.instances);
+        self.stats.dropped = self.stats.dropped.saturating_add(draws.dropped as u64);
     }
 
     fn weight(&self, id: TileId) -> u8 {
@@ -497,9 +591,29 @@ impl Region {
                         if self.quality {
                             transform = transform.with_capture_token(1)?;
                         }
-                        draws.push(slot.template.with_transform(transform));
-                        let frac = packed.into_iter().map(u16::from).sum::<u16>();
-                        let coverage = ((u32::from(frac) * 255 + 62) / 124) as u8;
+                        if slot.soil == mesh::INDICES {
+                            draws.push(slot.template.with_transform(transform));
+                        } else {
+                            let mut stone = slot
+                                .outcrop
+                                .expect("prepared mineral surface")
+                                .with_transform(transform.with_patch_controls(weights));
+                            if slot.soil == 0 {
+                                draws.push(stone);
+                            } else {
+                                let mut soil = slot.template.with_transform(transform);
+                                stone.casts_shadow = false;
+                                soil.casts_shadow = false;
+                                draws.push(soil.with_index_range(0..slot.soil)?);
+                                draws.push(stone.with_index_range(slot.soil..mesh::INDICES)?);
+                                // Share the meshlet ordering across both material
+                                // ranges. No face is submitted to VSM twice.
+                                let mut caster = slot.template.with_transform(transform);
+                                caster.camera_visible = false;
+                                draws.push(caster);
+                            }
+                        }
+                        let coverage = slot.rocks.coverage;
                         let distance = (x0 + 32. - eye.x()).powi(2) + (z0 + 32. - eye.z()).powi(2);
                         patches[n] = (id, packed, coverage, distance);
                         n += 1;
@@ -545,6 +659,9 @@ impl Region {
         debug_assert!(draws.len() - start <= MAX_DRAWS);
         patches[..n].sort_unstable_by(|a, b| a.3.total_cmp(&b.3));
         for &(id, weights, fade, _) in &patches[..n] {
+            if fade == 0 {
+                continue;
+            }
             let payload = self
                 .stream
                 .prepared_mut(id)

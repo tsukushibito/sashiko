@@ -1,4 +1,4 @@
-//! Gate new updates only. A late frame never accumulates catch-up credit.
+//! Gate new updates. A late frame never accumulates catch-up credit.
 use std::{
     num::NonZeroU16,
     time::{Duration, Instant},
@@ -8,6 +8,40 @@ pub(super) struct Pacer {
     interval: Duration,
     next: Option<Instant>,
     waiting: bool,
+}
+
+/// A single capped update. The nominal start excludes ordinary timer
+/// jitter, but follows a reset or a missed deadline.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameSchedule {
+    start: Instant,
+    period: Duration,
+}
+
+impl FrameSchedule {
+    fn remaining(self, offset: Duration, now: Instant) -> Duration {
+        (self.start + offset.min(self.period / 2)).saturating_duration_since(now)
+    }
+
+    /// Optional application pacing point for WindowRenderer::draw_with_pacing.
+    /// Wait until an offset from the scheduled update start, capped at half
+    /// a period. Late submissions proceed immediately. Only the last
+    /// 700 microseconds may use cooperative yielding instead of a timer.
+    pub fn wait_before_present(self, offset: Duration) {
+        let now = Instant::now();
+        let left = self.remaining(offset, now);
+        if !left.is_zero() {
+            #[cfg(feature = "frame-profiling")]
+            let _wait = super::trace::zone("present_delay");
+            let target = now + left;
+            if let Some(sleep) = left.checked_sub(Duration::from_micros(700)) {
+                std::thread::sleep(sleep);
+            }
+            while Instant::now() < target {
+                std::thread::yield_now();
+            }
+        }
+    }
 }
 
 impl Pacer {
@@ -22,6 +56,13 @@ impl Pacer {
     pub(super) fn reset(&mut self) {
         self.next = None;
         self.waiting = false;
+    }
+
+    pub(super) fn schedule(&self) -> Option<FrameSchedule> {
+        self.next.map(|next| FrameSchedule {
+            start: next - self.interval,
+            period: self.interval,
+        })
     }
 
     /// A message can wake the event loop before the deadline. Keep waiting
@@ -49,6 +90,25 @@ impl Pacer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_submit_wait_only_uses_the_unused_part_of_the_budget() {
+        let mut p = Pacer::new(NonZeroU16::new(50).unwrap());
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        assert!(p.schedule().is_none());
+        p.defer(t);
+        p.defer(t + ms(8));
+        p.defer(t + ms(22));
+        let f = p.schedule().unwrap();
+        assert_eq!(f.remaining(ms(8), t + ms(25)), ms(3));
+        assert_eq!(f.remaining(ms(8), t + ms(29)), Duration::ZERO);
+        assert_eq!(f.remaining(Duration::MAX, t + ms(25)), ms(5));
+        p.defer(t + ms(50));
+        assert_eq!(p.schedule().unwrap().remaining(ms(8), t + ms(55)), ms(3));
+        p.reset();
+        assert!(p.schedule().is_none());
+    }
 
     #[test]
     fn early_wakeups_do_not_advance_the_deadline() {

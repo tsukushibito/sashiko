@@ -388,12 +388,17 @@ fn retry_with_one_presentation_slot(
     // can still submit. Draining the sample must unblock that same image.
     assert!(r.wait_idle(WAIT)?);
     assert!(r.pending_draws().next().is_none());
+    let mut paced = 0;
     let err = r
-        .draw(|f| {
-            f.draw_scene(scene, 1.)?;
-            Ok(())
-        })
+        .draw_with_pacing(
+            |f| {
+                f.draw_scene(scene, 1.)?;
+                Ok(())
+            },
+            || paced += 1,
+        )
         .unwrap_err();
+    assert_eq!(paced, 1);
     assert_eq!(
         err.downcast_ref::<ExecutionError>()
             .and_then(ExecutionError::capacity)
@@ -409,7 +414,10 @@ fn retry_with_one_presentation_slot(
     let deadline = Instant::now() + WAIT;
     loop {
         events.pump_app_events(Some(Duration::ZERO), host);
-        match r.draw(|_| panic!("queued image was lost"))? {
+        match r.draw_with_pacing(
+            |_| panic!("queued image was lost"),
+            || panic!("paced a retry"),
+        )? {
             PresentOutcome::Presented { .. } => {
                 assert!(r.wait_idle(WAIT)?);
                 assert!(!r.pending_draws().any(|id| id == last_use));

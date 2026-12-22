@@ -230,6 +230,14 @@ impl TerrainSnapshot {
         let [a, b, c] = at.map(|v| self.vertex(v).elevation);
         Some(a * w[0] + b * w[1] + c * w[2])
     }
+    /// Elevation and authored channel depth on the same face. Rain
+    /// and contacts do not require derivatives or material weights.
+    pub fn bed_and_depth(&self, p: [f32; 2]) -> Option<(f32, f32)> {
+        let (at, w) = self.triangle(p)?;
+        let s = at.map(|v| self.vertex(v));
+        let mix = |[a, b, c]: [f32; 3]| a * w[0] + b * w[1] + c * w[2];
+        Some((mix(s.map(|v| v.elevation)), mix(s.map(|v| v.river_depth))))
+    }
     /// Same triangle and interpolation as query(), without gathering slope,
     /// curvature or materials for each drainage vertex.
     pub(crate) fn river_depth(&self, p: [f32; 2]) -> Option<f32> {

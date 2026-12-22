@@ -195,6 +195,28 @@ Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulk
 [負荷と使用量の比較](../verification/world.md#ground-inputs)と
 [移動中の負荷と瞬間移動後の画質](../verification/world.md#ground-motion)も参照してください。
 
+### 地形と岩を区画ごとに読む
+
+広い地形は [64 m 区画の索引](../design/terrain.md#terrain-atlas)を使えます。
+公開フォルダーを `TerrainAtlas::open` で開き、`TerrainRuntime::from_atlas` に
+地形の索引、配置、パレットを渡します。全域の地形を 50 cm 間隔で展開する必要はありません。
+
+Windows の `terrain-rendering` 構成では、素材を配布する前に
+`TerrainRuntime::bake_ground_sources` を一度実行します。戻り値の `.ground` ファイルと、
+公開フォルダーの `atlas.json`、参照する `revisions` と `objects` を配布してください。
+入力画像の版は地形の索引とパレットで決まります。クックをやり直したときは
+古いキャッシュの名前を変えて使い回さず、再生成してください。
+ゲーム側では `ground_source_cache` に配布したファイルのディレクトリを指定します。
+配布物は読み取り専用で利用できます。確認には [Terrain Lab の再現手順](../../verification/scenes/terrain/README.md#sector-atlas) が使えます。
+
+描画の更新で視点の近くにある地盤、岩、衝突、間接光を入れ替えます。
+描画していない地形で物理判定だけを使う場合は、`open_collision` で読み込みを開始し、
+シミュレーションごとに `CollisionStream::advance` を呼びます。
+`collision_ready` で移動先の準備を確認し、地面には `bed_height`、岩の上下の接地には
+`feet_below`、カメラには `camera_position` を使います。
+`atlas_stats` と `collision_stats` で読み取り失敗や未到着の区画を確認できます。
+読み取り元を復旧してから `retry_sector` でその座標を再要求してください。
+
 [原本の scene](../../crates/sashiko-terrain/src/layout.rs) に開始点 start（XZ）、cameras（eye と target）、rocks（XZ、向き、寸法）、plants、probes（min、max、counts、updates）を設定します。
 向きはラジアンです。地形と水系は長方形にも対応し、描画用の詳細面は最大 160 万三角形です。
 樹木と従来の草花は常駐 4,096 個体、木と草花がそれぞれ最大 16 素材、計 90 万三角形までです。

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from ground_pages import compare, summarize
+from sector_report import snapshot, vt_counters
 
 
 def frame(index, opaque=4, vfx=(), interval=6):
@@ -15,6 +16,22 @@ def frame(index, opaque=4, vfx=(), interval=6):
                 present={"gpu": {"ns": 2000}}, cpu_ns={})
     return dict(frame=index, start=0, end=interval * 1_000_000, spans={}, submissions=[draw],
                 counters={"ground_vt.submissions": 1, "ground_vt.gpu_ns": 3000})
+
+
+class ReportTests(unittest.TestCase):
+    def test_physical_evictions_are_separate_from_input_replacement(self):
+        values = vt_counters("stream: StreamStats { evicted: 20, failed: 0 }, "
+                             "inputs: GroundSourceStats { evicted: 1, failed: 2 }, submissions: 24 ")
+        self.assertEqual(values, {"evicted": 20, "failed": 0, "submissions": 24,
+                                  "inputs": {"evicted": 1, "failed": 2}})
+
+    def test_reset_is_not_a_resource_change(self):
+        line = "calls: 0, " * 7 + "native: [0,0,0,0,0,0,0,1,72], overflowed: false"
+        self.assertEqual(snapshot(line), {"rust": 0, "vma": 0, "native": 1})
+        with self.assertRaises(ValueError):
+            snapshot(line.replace('false', 'true'))
+        with self.assertRaises(ValueError):
+            snapshot('calls: 1')
 
 
 class CompareTests(unittest.TestCase):

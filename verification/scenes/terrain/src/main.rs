@@ -30,6 +30,9 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Cook the immutable VT source file for an atlas without opening a graphics device.
+    #[cfg(all(windows, feature = "native"))]
+    BakeGround { atlas: PathBuf, output: PathBuf },
     /// Local terrain source, history, proposals, publication and import/export.
     #[command(subcommand)]
     Review(TerrainCommand),
@@ -46,6 +49,19 @@ fn main() -> Result<()> {
             >(&std::fs::read(path)?)?)
         })
         .transpose()?;
+    #[cfg(all(windows, feature = "native"))]
+    if let Some(Command::BakeGround { atlas, output }) = &args.command {
+        use sashiko::landscape::{TerrainAtlas, TerrainRuntime};
+        let doc = source.ok_or("bake-ground requires the source palette (--source FILE)")?;
+        let runtime =
+            TerrainRuntime::from_atlas(TerrainAtlas::open(atlas)?, &doc.scene, &doc.palette)?;
+        let published = runtime.bake_ground_sources(output)?;
+        println!(
+            "{}",
+            serde_json::json!({"bytes":published.metadata()?.len(),"path":published})
+        );
+        return Ok(());
+    }
     if let Some(Command::Review(cmd)) = args.command {
         let folder = args.workspace.ok_or("review requires --workspace DIR")?;
         println!(

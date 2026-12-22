@@ -18,7 +18,7 @@ pub use window::{Arrival, AtlasWindow, Sector, StreamStats, Ticket};
 mod tests;
 
 pub const ATLAS_CURRENT: &str = "atlas.json";
-const ATLAS_VERSION: u32 = 1;
+const ATLAS_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +26,7 @@ pub struct AtlasIndex {
     version: u32,
     layout: AtlasLayout,
     overview: BlobRef,
+    floor: BlobRef,
     pages: Vec<BlobRef>,
     sites: Option<Vec<BlobRef>>,
     rocks: Option<RockCatalog>,
@@ -36,6 +37,7 @@ pub struct AtlasIndex {
 pub struct TerrainAtlas {
     pub(crate) index: Arc<AtlasIndex>,
     fallback: TerrainSnapshot,
+    floor: Arc<[f32]>,
     store: ObjectStore,
 }
 
@@ -56,6 +58,7 @@ impl AtlasIndex {
     pub fn new(
         layout: AtlasLayout,
         overview: BlobRef,
+        floor: BlobRef,
         pages: Vec<BlobRef>,
         sites: Option<Vec<BlobRef>>,
         rocks: Option<RockCatalog>,
@@ -65,6 +68,7 @@ impl AtlasIndex {
             version: ATLAS_VERSION,
             layout,
             overview,
+            floor,
             pages,
             sites,
             rocks,
@@ -89,7 +93,8 @@ impl AtlasIndex {
         self.rocks.as_ref()
     }
     pub fn objects(&self) -> impl Iterator<Item = &BlobRef> {
-        std::iter::once(&self.overview)
+        [&self.overview, &self.floor]
+            .into_iter()
             .chain(&self.pages)
             .chain(self.sites.iter().flatten())
             .chain(self.rocks.iter().flat_map(RockCatalog::objects))
@@ -129,6 +134,7 @@ impl AtlasIndex {
                 .any(|p| p.size < 2 || p.size > distant::MAX_ROW)
             || self.pages.len() != count
             || !valid(&self.overview, self.layout.overview())
+            || self.floor.size != (self.layout.overview().sample_count() * 4) as u64
             || self.pages.iter().any(|r| !valid(r, near))
             || self
                 .sites
@@ -149,10 +155,25 @@ impl AtlasIndex {
         self.check()?;
         let grid = self.layout.overview();
         let tile = decode(grid, &store.load(&self.overview)?)?;
+        let floor = store
+            .load(&self.floor)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| f32::from_le_bytes(*v))
+            .collect::<Vec<_>>();
+        if floor
+            .iter()
+            .zip(tile.samples())
+            .any(|(&f, p)| !(-100_000. ..=p.elevation).contains(&f))
+        {
+            return Err(invalid("invalid terrain atlas pond floor"));
+        }
         let fallback = TerrainSnapshot::from_tiles(grid, 1, vec![tile]).map_err(invalid)?;
         Ok(TerrainAtlas {
             index: Arc::new(self),
             fallback,
+            floor: floor.into(),
             store,
         })
     }
@@ -167,6 +188,10 @@ impl TerrainAtlas {
     }
     pub fn overview(&self) -> &TerrainSnapshot {
         &self.fallback
+    }
+    /// Conservative standing-water bed on the overview lattice.
+    pub fn pond_floor(&self) -> &[f32] {
+        &self.floor
     }
     pub fn store(&self) -> &ObjectStore {
         &self.store

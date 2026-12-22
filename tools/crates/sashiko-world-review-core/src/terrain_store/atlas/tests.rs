@@ -18,7 +18,7 @@ fn publication_is_bounded_repeatable_and_atomic_on_bad_seams_or_interruption() -
     let layout = AtlasLayout::new([-2, -2], 4).unwrap();
     let publish_bed = |base| publish(&root, base, layout, None, source);
     let built = publish_bed(None)?;
-    assert_eq!(built.written, 8);
+    assert_eq!(built.written, 9); // Seven distinct pages, overview and pond floor.
     let base = Some(built.revision);
     assert!(publish_bed(None).is_err());
     let again = publish_bed(base)?;
@@ -46,6 +46,13 @@ fn publication_is_bounded_repeatable_and_atomic_on_bad_seams_or_interruption() -
     });
     assert_eq!(stopped.unwrap_err().kind(), io::ErrorKind::Interrupted);
     let atlas = TerrainAtlas::open(&root)?;
+    for (floor, point) in atlas
+        .pond_floor()
+        .iter()
+        .zip(atlas.overview().tiles()[0].samples())
+    {
+        assert_eq!(*floor, point.elevation, "a plane needs no adjustment");
+    }
     assert_eq!(atlas.index().revision(), built.revision);
     let mut window = AtlasWindow::new(atlas.clone(), [-127.; 2], 3)?;
     while let Some(t) = window.request() {

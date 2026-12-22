@@ -364,7 +364,7 @@ impl<'a> Workflow<'a> {
             let op = Brush::Grass.draw(e.review.cook(), 3, &[[-7., 0.]], 1.8, 0.4)?;
             let paint = e.review.prepare_edit(&[op])?;
             rejected(s.install_edit(renderer, paint), "terrain case changed")?;
-            s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
+            s.rt.maps.verify_meadow(&s.rt.ground, &s.rt.grass)?;
         } else {
             let op = Brush::Lower.draw(e.review.cook(), 3, &[[32., 0.]], 36., 0.5)?;
             rejected(
@@ -406,7 +406,7 @@ impl<'a> Workflow<'a> {
                 && matches!(action, 14 | 20 | 170 | 178)
                 && self.meadow
             {
-                s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
+                s.rt.maps.verify_meadow(&s.rt.ground, &s.rt.grass)?;
             }
             return Ok(());
         }
@@ -421,7 +421,7 @@ impl<'a> Workflow<'a> {
                 176 | 181 | 185 | 188 | 191 | 194 | 196 | 200 | 201 | 202 | 204 | 207..=212
             )
         {
-            s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
+            s.rt.maps.verify_meadow(&s.rt.ground, &s.rt.grass)?;
         }
         let ok = match n {
             10 => !e.path.is_empty() && Some(base) == self.initial,

@@ -290,7 +290,7 @@ mod tests {
                     p,
                     [0., 1., 0.],
                     [1., 0., 0., 1.],
-                    PbrVertex::patch_uv(coarse, [255, 255], 256).unwrap(),
+                    PbrVertex::patch_uv(coarse, [63; 2], 64, [0.; 2]).unwrap(),
                 )
                 .unwrap(),
             );
@@ -302,10 +302,26 @@ mod tests {
         assert_eq!(g.min(), mesh.bounds.min());
         assert_eq!(g.max(), mesh.bounds.max());
         assert_eq!(
-            PbrVertex::patch_uv(4., [255; 2], 256).unwrap(),
-            [4., 16777215.]
+            PbrVertex::patch_uv(4., [63; 2], 64, [2., 1.]).unwrap(),
+            [4., f32::from_bits(0x407f_ffff)]
         );
-        assert!(PbrVertex::patch_uv(0., [0, 4], 4).is_err());
+        assert!(PbrVertex::patch_uv(0., [0, 4], 4, [0.; 2]).is_err());
+        assert!(PbrVertex::patch_uv(0., [0, 0], 4, [0., f32::NAN]).is_err());
+        for i in 0..64 {
+            let packed = PbrVertex::patch_uv(
+                -1.,
+                [i, 63 - i],
+                64,
+                [f32::from(i) / 31.5, 1. - f32::from(i) / 63.],
+            )
+            .unwrap()[1];
+            assert!(packed.is_normal());
+            let key = packed.to_bits() - 0x0080_0000;
+            assert_eq!(
+                [0, 6, 12, 18, 24].map(|shift| ((key >> shift) & 63u32) as u16),
+                [i, 63 - i, 63, i, 63 - i]
+            );
+        }
     }
 
     #[test]

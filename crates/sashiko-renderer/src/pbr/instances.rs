@@ -305,6 +305,15 @@ impl Transform {
         self
     }
 
+    /// Same patch positions as [Self::with_patch_weights], but emit the
+    /// vertex material controls as UV0 in place of the planar coordinate.
+    #[must_use]
+    pub fn with_patch_controls(self, fine: [u8; 4]) -> Self {
+        let mut t = self.with_patch_weights(fine);
+        t.normal[2][3] += 1.;
+        t
+    }
+
     // Character vertices have ordinary UVs and no terrain morph. The shared
     // depth and shadow shaders must project them exactly like character.vert.
     pub(crate) fn for_character(mut self) -> Self {
@@ -579,6 +588,10 @@ mod tests {
                 let a = t.with_lod_coverage(42, false).with_patch_weights(corners);
                 let p = ((u32::from(v) * 31 + 127) / 255) << (5 * shift);
                 assert_eq!(a.shadow_controls(), 0x8000_0001 | (p << 1));
+                assert_eq!(
+                    t.with_patch_controls(corners).shadow_controls(),
+                    0x8020_0001 | (p << 1)
+                );
                 assert_eq!(a.virtual_shadow_controls(), a.shadow_controls());
                 assert_eq!((a.normal[2][3] - 3.) * 1_048_576., p as f32);
                 assert_eq!(a.normal[1][3], 42.);

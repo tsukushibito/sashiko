@@ -98,7 +98,7 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
         [1920, 1080],
         false,
     );
-    let (mut sources, sites, chart) = Sources::prepare(&dir, &detail, &mut baked, view)?;
+    let (mut sources, sites, chart) = Sources::prepare(&dir, &detail, &mut baked, view, None)?;
     let l = sources.layout;
     assert_eq!(l.n, 8);
     for i in 0..=16 {
@@ -201,7 +201,7 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
     drop(archive);
     // A bad nonresident tile must not stop the worker or retry forever.
     let mut fresh = fresh;
-    let (mut sources, _, _) = Sources::prepare(&dir, &detail, &mut fresh, view)?;
+    let (mut sources, _, _) = Sources::prepare(&dir, &detail, &mut fresh, view, None)?;
     let start = std::time::Instant::now();
     while !sources.poll(far, true)? {
         assert!(start.elapsed() < std::time::Duration::from_secs(10));

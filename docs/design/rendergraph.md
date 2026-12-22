@@ -666,6 +666,13 @@ import／exportしたbufferは後のGraphでindexに使えるため、元の入�
 管理下要約はprivate markerに結び付け、一般writeでは失効する。位置を保つ完全copyだけが保証を継承する。
 全countより短いdrawや部分copyを要約だけから保証済みとみなさず、証明できなければ`UnknownContents`として拒否する。
 任意の部分byte更新・copy・将来のindex importに必要なprovenanceは、safe入力の保証として製品にも残る。
+
+`Graph::upload_non_index_buffer` は、間接光の反射色などインデックスに使わないデータの転送に使う。
+通常のアップロードと同じ境界・整列・依存関係の検査を行う。部分更新でも転送先全体の
+インデックスの証明を破棄する。転送後の検証用に Graph のペイロードを保持しないので、
+1 枠の転送プールを回収後に再利用できる。この範囲をインデックスに使うには
+証明を再確立する書き込みが必要になる。Vulkan と D3D12 は証明がない入力を
+`Unsupported`、証明された範囲外の参照を `InvalidInput` として投入前に拒否する。
 全Graph uploadのCPU保持を削除した実装とは説明しない。
 [保証の移動](../development/validation-policy.md#guarantees)と[Graphの分類](../development/validation-policy.md#graph)を参照する。
 

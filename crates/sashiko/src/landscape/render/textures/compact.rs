@@ -2,7 +2,60 @@
 //! Decode in ground_compact_site before evaluating the substrate.
 use super::{Baked, COVER_RATE};
 
+/// Bilinear taps on the coarse grid, clamped at world edges.
+fn taps(side: usize, width: usize) -> Vec<(usize, usize, f32)> {
+    (0..width)
+        .map(|i| {
+            let u = ((i as f32 + 0.5) * side as f32 / width as f32 - 0.5).max(0.);
+            let j = u as usize;
+            (j, (j + 1).min(side - 1), u - j as f32)
+        })
+        .collect()
+}
+
 impl Baked {
+    /// Expand only the two static raster inputs. The VT archive, river,
+    /// grass suitability and reflection grid retain their own layouts.
+    pub(in crate::landscape::render) fn apply_apron(&mut self, fringe: &[u8]) -> super::Result<()> {
+        let n = self.apron_width;
+        if n * n != fringe.len() || self.cells[0] != self.cells[1] || n == 0 {
+            return Err("incompatible contact field".into());
+        }
+        let filter = |bytes: &[u8], side: usize, target: [Option<u8>; 4]| {
+            let taps = taps(side, n);
+            let data = bytes.as_chunks::<4>().0;
+            let mut out = Vec::with_capacity(4 * n * n);
+            for (row, &(y0, y1, v)) in taps.iter().enumerate() {
+                for (col, &(x0, x1, u)) in taps.iter().enumerate() {
+                    let cover = f32::from(fringe[row * n + col]) / 255.;
+                    for (k, &goal) in target.iter().enumerate() {
+                        let line = |y: usize| {
+                            let a = f32::from(data[y * side + x0][k]);
+                            let b = f32::from(data[y * side + x1][k]);
+                            a + (b - a) * u
+                        };
+                        let top = line(y0);
+                        let base = top + (line(y1) - top) * v;
+                        let value = goal.map_or(base, |g| base + (f32::from(g) - base) * cover);
+                        out.push((value + 0.5) as u8);
+                    }
+                }
+            }
+            out
+        };
+        self.cover = filter(
+            &self.cover,
+            self.cells[0] * COVER_RATE,
+            [None, Some(0), Some(255), Some(255)],
+        );
+        self.color = filter(
+            &self.color,
+            self.cells[0] * 2,
+            [Some(196), Some(218), Some(252), None],
+        );
+        Ok(())
+    }
+
     // Static paged terrain does not need rut depth on the GPU after
     // placement and reflection baking. The bed uses cover.rba and tint.rgb.
     // Preserve all five layers for the producer. Only their sum survives
@@ -99,6 +152,42 @@ mod tests {
     use super::super::Result;
     use super::*;
     use crate::terrain::GridSpec;
+
+    #[test]
+    fn expanded_talus_matches_gravel_and_leaves_bank_and_light_alone() -> Result<()> {
+        let mut b = Baked::new(
+            GridSpec {
+                origin: [0, 0],
+                spacing_mm: 8000,
+                tile_cells: 1,
+                tiles: [1, 1],
+            }
+            .try_into()?,
+        )?;
+        for q in b.cover.as_chunks_mut::<4>().0 {
+            *q = [103, 200, 0, 0];
+        }
+        for q in b.color.as_chunks_mut::<4>().0 {
+            *q = [74, 82, 103, 151];
+        }
+        b.apron_width = 8;
+        assert!(b.apply_apron(&[255; 63]).is_err());
+        let mut talus = [0; 64];
+        talus[0] = 255;
+        talus[7] = 128;
+        talus[63] = 255;
+        b.apply_apron(&talus)?;
+        let cover = b.cover.as_chunks::<4>().0;
+        let tint = b.color.as_chunks::<4>().0;
+        for i in [0, 63] {
+            assert_eq!(cover[i], [103, 0, 255, 255]);
+            assert_eq!(tint[i], [196, 218, 252, 151]);
+        }
+        assert_eq!(cover[7], [103, 100, 128, 128]);
+        assert_eq!(cover[8], [103, 200, 0, 0]);
+        assert_eq!(tint[8], [74, 82, 103, 151]);
+        Ok(())
+    }
 
     #[test]
     fn static_site_preserves_bank_weights_and_producer_inputs() -> Result<()> {

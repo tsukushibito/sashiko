@@ -10,6 +10,8 @@ use sashiko_renderer::core::graph::ImageDesc;
 use std::path::Path;
 
 mod archive;
+mod compact;
+pub(in crate::landscape::render) use compact::apron_width;
 mod upload;
 use archive::{Archive, Tile, Worker};
 #[cfg(test)]
@@ -222,19 +224,37 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    pub(super) fn resolution(&self) -> u32 {
+        (self.layout.cells * self.layout.n) as u32
+    }
     pub fn prepare(
         path: &Path,
         detail: &TerrainDetail,
         baked: &mut Baked,
         view: View,
+        atlas: Option<(
+            &crate::landscape::TerrainRuntime,
+            &crate::landscape::TerrainAtlas,
+        )>,
     ) -> Result<(Self, [Texture; 2], Chart)> {
-        let l = Layout::new(detail)?;
-        let mut archive = Archive::cook(path, detail, baked, l)?;
+        let (l, mut archive) = if let Some((ground, atlas)) = atlas {
+            compact::archive(path, ground, atlas)?
+        } else {
+            let l = Layout::new(detail)?;
+            (l, Archive::cook(path, detail, baked, l)?)
+        };
+        if !archive.apron.is_empty() {
+            baked.apply_apron(&archive.apron)?;
+            archive.apron = Vec::new();
+        }
         let [w, h] = l.size();
-        let step = l.cells * l.n / l.small;
+        let base_cells = detail.base().grid().dimensions()[0] - 1;
+        let step = base_cells / l.small;
         let images = [&mut baked.habitat, &mut baked.extra];
         let mut sites = images.map(|input| {
-            *input = overview(input, l.cells * l.n * 4, step);
+            if step > 1 {
+                *input = overview(input, base_cells * 4, step);
+            }
             let mut data = vec![0; 4 * w * h];
             blit(&mut data, w, [0, ROWS * l.pitch()], 4, input, l.small * 4);
             data[4 * w * (h - 1)] = l.n as u8;
@@ -251,9 +271,7 @@ impl Sources {
         let grid = detail.base().grid();
         for j in 0..=l.small {
             for i in 0..=l.small {
-                let [x, z] = grid.world([i * step, j * step]);
-                let y = detail.base().vertex([i * step, j * step]).elevation;
-                let uv = super::super::geometry::grain_chart(crate::math::Vec3::new(x, y, z));
+                let uv = super::super::geometry::grain_chart(grid.world([i * step, j * step]));
                 let at = 16 * (i + (ROWS * l.height + j) * cw);
                 chart.data[at..at + 8].copy_from_slice(uv.map(f32::to_le_bytes).as_flattened());
             }
@@ -293,7 +311,7 @@ impl Sources {
         let stats = GroundSourceStats {
             resident: WINDOW * WINDOW,
             site_bytes: 8 * w * h,
-            staging_bytes: l.max_bytes(),
+            staging_bytes: l.max_bytes() + archive.decode_bytes(),
             ..Default::default()
         };
         Ok((

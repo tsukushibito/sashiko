@@ -191,7 +191,10 @@ fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<Mesh
     let gravel = buffer
         .vertices
         .iter()
-        .map(|v| grain_chart(Vec3::from(v.position())))
+        .map(|v| {
+            let [x, _, z] = v.position();
+            grain_chart([x, z])
+        })
         .collect::<Vec<_>>();
     Ok(MeshData::pbr_uv1_with_shadow_meshlets(
         &buffer.vertices,
@@ -383,7 +386,7 @@ fn patch_surface(
                 shading = (n + (slope - n * n.dot(slope)) * rock).normalize_or_zero();
             }
             patch.add(p, shading, uv(detail.base().grid(), p))?;
-            detail_uv.push(grain_chart(p));
+            detail_uv.push(grain_chart([p.x(), p.z()]));
         }
         patch
             .indices
@@ -400,16 +403,14 @@ fn uv(g: crate::terrain::TerrainGrid, p: Vec3) -> [f32; 2] {
     ]
 }
 
-// One repeat per 80 cm, with a gradual warp along both axes. Supply the
-// final chart once per vertex for all five grain maps. UV0 stays metric
-// over the entire 256 m terrain for weather, cover and macro colour.
-pub fn grain_chart(p: Vec3) -> [f32; 2] {
-    let [x, y, z] = p.to_array();
+// One repeat per 80 cm. A vertical shear can cancel a whole texture
+// axis on a slope. Keep the gravel warp a contraction in XZ (both
+// absolute derivative row sums below 0.47), also during a height morph.
+// Exposed rock uses a separate triplanar projection in metres.
+pub fn grain_chart([x, z]: [f32; 2]) -> [f32; 2] {
     [
-        x + 0.78 * y * (x / 17.).clamp(-1., 1.)
-            + 0.19 * (z * 0.86 + x * 0.51).sin()
-            + 0.053 * (x * 2.13 - z * 1.57).cos(),
-        -z - 0.25 * y + 0.16 * (x * 0.91 - z * 0.58).cos() + 0.061 * (z * 2.04 + x * 1.36).sin(),
+        x + 0.19 * (z * 0.86 + x * 0.51).sin() + 0.053 * (x * 2.13 - z * 1.57).cos(),
+        -z + 0.16 * (x * 0.91 - z * 0.58).cos() + 0.061 * (z * 2.04 + x * 1.36).sin(),
     ]
     .map(|v| v * 1.25)
 }

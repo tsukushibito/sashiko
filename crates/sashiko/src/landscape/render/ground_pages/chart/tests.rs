@@ -4,6 +4,21 @@ use crate::terrain::{
 };
 
 #[test]
+fn gravel_axes_do_not_collapse_on_either_side_of_the_valley() {
+    for i in -256..=256 {
+        for j in -18..=18 {
+            let x = i as f32 * 8.;
+            let z = j as f32 * 5.5;
+            let [u, v] = grain_chart([x, z]);
+            let a = grain_chart([x + 0.5, z]);
+            let b = grain_chart([x, z + 0.5]);
+            let det = (a[0] - u) * (v - b[1]) - (b[0] - u) * (v - a[1]);
+            assert!(det > 0.5 * 0.625_f32.powi(2), "at {x}, {z}: {det}");
+        }
+    }
+}
+
+#[test]
 fn coarse_vertices_fans_and_eighth_cells_share_one_chart() -> Result<()> {
     let grid = TerrainGrid::try_from(GridSpec {
         origin: [-3, -4],
@@ -42,8 +57,7 @@ fn coarse_vertices_fans_and_eighth_cells_share_one_chart() -> Result<()> {
     for j in 0..h {
         for i in 0..w {
             let [x, z] = grid.world([i, j]);
-            let y = detail.height([x, z]).unwrap();
-            let expected = grain_chart(Vec3::new(x, y, z));
+            let expected = grain_chart([x, z]);
             let p = get(i, j);
             for k in 0..2 {
                 assert!((p[k] - expected[k]).abs() < 1e-5);

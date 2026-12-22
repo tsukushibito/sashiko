@@ -55,6 +55,7 @@ fn mesh_inputs_match_full_queries_across_diagonals_and_seams() {
         let rock = (x * z) as u8;
         TerrainSample {
             material: [rock, 255 - rock, 0, 0],
+            river_depth: 0.1 * x as f32,
             flow: [x as f32 * 0.021, z as f32 * -0.035],
             ..TerrainSample::soil(1.)
         }
@@ -63,6 +64,10 @@ fn mesh_inputs_match_full_queries_across_diagonals_and_seams() {
     for p in [[-0.43, 0.13], [-0.02, 0.3], [0., 1.], [2., 3.], [3., 0.]] {
         let q = s.query(p);
         assert_eq!(s.rock_weight(p), q.as_ref().map(|v| v.material[0]));
+        assert_eq!(
+            s.bed_and_depth(p),
+            q.as_ref().map(|v| (v.elevation, v.river_depth))
+        );
         assert_eq!(s.flow_at(p), q.map(|v| v.flow));
     }
 }

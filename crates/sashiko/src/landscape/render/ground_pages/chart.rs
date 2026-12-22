@@ -58,24 +58,17 @@ impl Chart {
             let end = grid.world(global([x + 1, z + 1]));
             let mut corner = |i: usize, j: usize| {
                 let q = grid.world(global([i, j]));
-                let p = faces
-                    .iter()
-                    .flatten()
-                    .map(|&v| tile.vertices()[v as usize])
-                    .find(|p| [p.x(), p.z()] == q)
-                    .ok_or("missing ground chart vertex")?;
-                store(i, j, grain_chart(p));
-                Ok::<_, &str>(())
+                store(i, j, grain_chart(q));
             };
-            corner(x, z)?;
+            corner(x, z);
             if x + 2 == w {
-                corner(x + 1, z)?
+                corner(x + 1, z);
             }
             if z + 2 == h {
-                corner(x, z + 1)?
+                corner(x, z + 1);
             }
             if x + 2 == w && z + 2 == h {
-                corner(x + 1, z + 1)?
+                corner(x + 1, z + 1);
             }
             if faces.len() == 2 {
                 continue;
@@ -124,7 +117,7 @@ fn interpolate([a, b, c]: [Vec3; 3], [x, z]: [f64; 2]) -> Option<[f32; 2]> {
     if s < -1e-6 || t < -1e-6 || s + t > 1.000001 {
         return None;
     }
-    let [a, b, c] = [a, b, c].map(grain_chart);
+    let [a, b, c] = [a, b, c].map(|p| grain_chart([p.x(), p.z()]));
     Some(std::array::from_fn(|k| {
         a[k] + (b[k] - a[k]) * s as f32 + (c[k] - a[k]) * t as f32
     }))

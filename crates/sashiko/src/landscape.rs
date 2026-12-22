@@ -152,7 +152,7 @@ impl TerrainSurface<'_> {
 }
 
 pub struct TerrainRuntime {
-    /// A streamed world keeps only its overview and shared assets here.
+    /// Published world. Outside the resident range the overview supplies the bed.
     pub atlas: Option<AtlasTerrain>,
     pub bedrock: Option<BedrockMap>,
     pub rocks: Option<Arc<RockField>>,
@@ -419,12 +419,21 @@ impl TerrainRuntime {
     /// Topmost exposed contact and vertical depth above the identical bed.
     /// The channel keeps its authored free surface through every storm.
     pub fn contact(&self, p: [f32; 2], ponds: &[Pond]) -> Option<(f32, f32)> {
-        let hit = self.detail.hit(p)?;
         #[cfg(feature = "physics")]
-        if let Some(bed) = self.local().and_then(|l| l.bed(p)) {
-            let q = bed.query(p)?;
-            return Some((q.elevation + q.river_depth, q.river_depth));
+        if let Some(local) = self.local().and_then(|l| l.bed(p)) {
+            let (bed, depth) = local.bed_and_depth(p)?;
+            if depth > 0. || ponds.is_empty() {
+                return Some((bed + depth, depth));
+            }
+            let level = self
+                .detail
+                .hit(p)
+                .and_then(|hit| self.pools.at(hit))
+                .and_then(|i| ponds.get(i as usize))
+                .map_or(bed, |pool| pool.level_m.max(bed));
+            return Some((level, level - bed));
         }
+        let hit = self.detail.hit(p)?;
         let bed = hit.ground.elevation;
         let y = self
             .pools
@@ -597,7 +606,7 @@ impl Habitat {
         let phase = (0..bank.len())
             .map(|i| {
                 let [x, z] = grid.world([i % w, i / w]);
-                (x * 0.85 + z * 1.25).sin() * 0.57 + (z * 0.31 - x * 1.28).cos() * 0.43
+                cover_phase(x, z)
             })
             .collect();
         Self {
@@ -609,6 +618,10 @@ impl Habitat {
         }
     }
 }
+fn cover_phase(x: f32, z: f32) -> f32 {
+    (x * 0.85 + z * 1.25).sin() * 0.57 + (z * 0.31 - x * 1.28).cos() * 0.43
+}
+
 // Influence falls away with both distance and height above the channel.
 // Bake across tile boundaries so moving a river clears its old banks.
 fn banks(surface: &TerrainDetail) -> Vec<f32> {

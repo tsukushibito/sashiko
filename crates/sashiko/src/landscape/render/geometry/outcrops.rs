@@ -198,6 +198,7 @@ fn extent(prototype: &RockPrototype) -> Vec3 {
 pub(super) struct Library {
     field: Option<std::sync::Arc<RockField>>,
     extents: Vec<Vec3>,
+    supports: Vec<[Vec3; 14]>,
     quality: bool,
 }
 impl Library {
@@ -207,9 +208,15 @@ impl Library {
             .flat_map(|f| &f.library.prototypes)
             .map(extent)
             .collect();
+        let supports = field
+            .iter()
+            .flat_map(|f| &f.library.prototypes)
+            .map(|p| region::supports(&p.indirect))
+            .collect();
         Self {
             field,
             extents,
+            supports,
             quality,
         }
     }
@@ -231,6 +238,10 @@ impl Library {
                 let local = std::array::from_fn(|i| (a[i] - lo[i]) / (hi[i] - lo[i]));
                 let lift = coarse.height(a).ok_or("missing coarse surface")?
                     - bed.height(a).ok_or("missing sector")?;
+                // The centre is insufficient on a steep slope. Use the
+                // same footprint as the aggregate at the start of a morph.
+                let samples = self.supports[family].map(|v| r.pose.point(v));
+                let lift = lift.min(region::seat(samples, coarse, r.pose.size.y()));
                 sites.push(Placement {
                     family,
                     site,
@@ -332,9 +343,15 @@ impl Selection<'_> {
             LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.)
         };
         for (k, layer) in selection.layers(coverage).enumerate() {
+            // During the short aggregate handoff the complementary
+            // coverage belongs to the distant hull. Keep only the
+            // primary per-object level until the handoff is done.
+            if fade < 255 && !layer.casts_shadow {
+                continue;
+            }
             let lod = camera.fixed.unwrap_or(layer.level);
             let level = &levels[lod];
-            let t = if fade < 255 && selection.layers(coverage).nth(1).is_none() {
+            let t = if fade < 255 {
                 transform.with_lod_coverage(coverage, false)
             } else {
                 layer.transform(transform)
@@ -348,7 +365,7 @@ impl Selection<'_> {
             self.output.emit(family, lod, draw);
             counts.camera[lod] += 1;
             counts.triangles += level.triangles;
-            counts.transitions += k;
+            counts.transitions += usize::from(k > 0 && fade == 255);
         }
     }
 }
@@ -561,6 +578,7 @@ impl Outcrops {
                 select.site(k, &self.families[k].levels, &mut p.site, fade, lift);
             }
         })?;
+        region.count(self.counts);
         self.output.append(&mut self.visible);
         Ok(&self.visible)
     }

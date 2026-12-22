@@ -10,7 +10,7 @@
 | ゲームの設定と使えるコマンドを調べる | [プロジェクトと CLI](guides/projects.md) |
 | 残響の谷を遊ぶ、エンジンの機能を一つずつ試す | [サンプルゲームと機能別の検証](guides/examples.md) |
 | 渓谷を生成して歩く、マウスで編集する、Codex の提案や雨天の照明を比べる | [Terrain Lab](guides/terrain-lab.md) |
-| 地表素材を選び、編集した地形を配布する | [地形をゲームに組み込む](guides/terrain-runtime.md) |
+| 地表素材を選び、編集した地形を配布する | [地形をゲームに組み込む](guides/terrain-runtime.md)、[地形と岩の区画配信](design/terrain.md#terrain-atlas) |
 | 素材を取得・変換し、ゲームに渡す | [素材の準備](guides/assets.md) |
 | 同じ操作を再生し、描画の差を調べる | [画質検査](guides/visual-qa.md) |
 | 遅いフレームを特定し、条件を揃えて比べる | [性能計測](guides/profiling.md) |

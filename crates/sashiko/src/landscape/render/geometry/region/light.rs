@@ -13,6 +13,7 @@ const GROUND: usize = 2 * GRID * GRID;
 const ROCKS: usize = 24 * MASSES;
 const TOTAL: usize = GROUND + ROCKS;
 const RECORD: usize = 32;
+const SCENES: usize = 5;
 
 pub(super) struct Library(Vec<mesh::Shell>);
 impl Library {
@@ -170,11 +171,12 @@ impl Region {
         let class = |h| -> Result<_> {
             Ok(GeometryClass {
                 layout: meshes.ray_layout(h, false)?,
-                // The prepared compute programs retain the seed TLAS
-                // for future working-set changes. Allow the entire live
-                // window to diverge from those children, two outstanding
-                // frames to refer to older versions and one staged edit.
-                slots: 2 * n + 3,
+                // A retired draw slot may keep a complete old scene
+                // until the next use of its graph, even across many
+                // replacements on another slot. Reserve disjoint children
+                // for preparation, both frame slots and the active TLAS,
+                // plus one new BLAS of this class in the staged scene.
+                slots: (SCENES - 1) * n + 1,
             })
         };
         let classes = [class(handles[0])?, class(handles[1])?];
@@ -184,7 +186,7 @@ impl Region {
                 geometries: &classes,
                 compact: &[],
                 instances: (n * 2) as u32,
-                scenes: 5,
+                scenes: SCENES,
                 hit_records: ((n * TOTAL) as u32).try_into()?,
                 max_bytes: 256 << 20,
             },

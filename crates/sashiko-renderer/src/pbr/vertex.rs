@@ -88,17 +88,34 @@ impl PbrVertex {
         self.position
     }
 
-    /// Parent elevation and sector address in the existing UV0 pair.
-    /// The address is an exactly representable 24-bit integer. The shader
-    /// recovers a continuous +X, -Z material coordinate across the world.
-    pub fn patch_uv(parent: f32, [x, z]: [u16; 2], side: u16) -> Result<[f32; 2], GraphError> {
-        if !parent.is_finite() || !(1..=256).contains(&side) || x >= side || z >= side {
+    /// Parent elevation, sector address and two per-vertex controls in
+    /// UV0. Each field uses six bits. Shift the payload into the range of
+    /// positive normal floats, with no infinities, NaNs or denormals. The
+    /// vertex shader decodes before interpolation. Controls range over
+    /// [0,2] for weathering/sediment and [0,1] for persistent wetness.
+    pub fn patch_uv(
+        parent: f32,
+        [x, z]: [u16; 2],
+        side: u16,
+        [age, wet]: [f32; 2],
+    ) -> Result<[f32; 2], GraphError> {
+        if !parent.is_finite()
+            || !(1..=64).contains(&side)
+            || x >= side
+            || z >= side
+            || !(0.0..=2.).contains(&age)
+            || !(0.0..=1.).contains(&wet)
+        {
             return Err(GraphError::invalid_input(
-                "invalid terrain patch address or height",
+                "invalid terrain patch address, height or material controls",
             ));
         }
-        let key = u32::from(x) | (u32::from(z) << 8) | (u32::from(side - 1) << 16);
-        Ok([parent, key as f32])
+        let key = u32::from(x)
+            | (u32::from(z) << 6)
+            | (u32::from(side - 1) << 12)
+            | (((age * 31.5).round() as u32) << 18)
+            | (((wet * 63.).round() as u32) << 24);
+        Ok([parent, f32::from_bits(key + 0x0080_0000)])
     }
 
     pub(crate) fn parent_position(self) -> [f32; 3] {

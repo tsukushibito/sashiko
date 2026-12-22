@@ -360,11 +360,22 @@ fn open(
         if options.bare_ground || options.without_grass {
             doc.scene.meadow = None;
         }
-        (
-            None,
-            None,
-            Ground::from_atlas(atlas, &doc.scene, &doc.palette)?,
-        )
+        let ground = Ground::from_atlas(atlas, &doc.scene, &doc.palette)?;
+        // The lab is also a cooker. Shipping consumers open the prepared
+        // file directly and can operate with a read-only content volume.
+        let start = std::time::Instant::now();
+        let cached = ground.bake_ground_sources(
+            options
+                .ground_source_cache
+                .as_deref()
+                .ok_or("missing terrain cache")?,
+        )?;
+        println!(
+            "terrain source preparation {} {:.3} ms",
+            cached.display(),
+            start.elapsed().as_secs_f64() * 1000.
+        );
+        (None, None, ground)
     } else {
         let base = match source {
             Some(cook) => cook,

@@ -156,10 +156,12 @@ foreach ($api in 'd3d12','vulkan') {
 }
 ```
 
+<a id="sector-atlas"></a>
+
 ### 64 m 区画の配信
 
 上記の `groups.json` を生成し、公開先が空の作業用ディレクトリで実行する。
-4,096 m の生成物は約 6.54 GB。完成した索引を上書きしない。
+4,096 m の区画は約 6.55 GB、地表被覆の入力は約 579 MB。完成した索引を上書きしない。
 
 ```powershell
 $out = "$taskRun/travel"
@@ -178,6 +180,52 @@ cargo test --release --locked -p sashiko-asset --features terrain,world-encode t
 `travel-<m>-<幅>.csv` に窓を移すごとの読み込み量、常駐量、到着までの時間を記録する。
 起動直後に対角の隅へ飛び、対角線と外周を 16 m 刻みで進んでから、隅と中心に飛ぶ。
 各移動先で到着を待ち、共有辺の高さを照合する CPU の配信試験。GPU の時間は含めない。
+
+同じ公開版から衝突と描画を検査する。下の例は `native,memory-profiling` でビルドした
+実行ファイルを使う。ゲーム向けには `bake-ground` の出力も配布する。
+Lab は入力がない場合に限って起動前に生成する。クックの時間は表示時間に含めない。
+
+```powershell
+foreach ($m in 256,384,1024,4096) {
+    $tiles = "$out/tiles-$m"
+    & $lab --source "$taskRun/groups.json" bake-ground $tiles "$out/cache-$m"
+    if ($LASTEXITCODE) { throw "bake-ground $m" }
+    cargo run --locked --release -p terrain-lab --example sector_collision -- "$taskRun/groups.json" $tiles "$out/contacts-$m.json"
+    if ($LASTEXITCODE) { throw "contact $m" }
+}
+$profiles = @()
+foreach ($api in 'd3d12','vulkan') {
+    $backend = @('--max-fps','60','--present-offset-us','8000')
+    if ($api -eq 'vulkan') { $backend = @('--vulkan') }
+    foreach ($case in @('256 walk 241','384 turn 661','1024 drive 661','4096 jump 831','1024 loop 4101')) {
+        $m,$motion,$frames = $case.Split(' ')
+        $p = "$out/$m-$motion-$api"
+        $check = @()
+        if ($motion -eq 'walk') { $check = @('--memory-start','60') }
+        & $lab --source "$taskRun/groups.json" --assets $assets --scene terrain-rain-gi `
+            --atlas "$out/tiles-$m" --ground-vt 960 --ground-source-cache "$out/cache-$m" `
+            --width 1920 --rain-mm-h 25 --wind-mps 3 --bare-ground --mute `
+            --grass-route diagonal --wide-route $motion --frames $frames --profile-warmup 60 `
+            --present-mode fifo --frame-thread high-qos @backend @check `
+            --frame-profile "$p.ndjson" --cpu-times "$p.json" *> "$p.log"
+        if ($LASTEXITCODE) { throw $p }
+        $profiles += "$p.ndjson"
+    }
+}
+python -B verification/scenes/terrain/sector_report.py --warmup 60 --output "$out/results.json" @profiles
+```
+
+D3D12 の比較では `--present-offset-us 8000` を付けた場合と外した場合を別に収録する。
+指定は予定した更新開始から提示を試みるまでの最短時間（µs）。上限の半周期を超える指定は
+半周期に丸める。描画が遅れたら待たずに提示する。実際の待ち時間は `draw` 内の `present_delay`。
+[提示タイミングの設定](../../../docs/design/game-engine.md#frame-pacing)を参照。
+
+集計には 3 ファイルの拡張子を除く名前を揃える。全フレームでのフォーカス、
+GPU 計時の回収、描画資源の寿命、読込失敗と岩の上限を検査する。
+`passed` は FPS、合算した GPU 時間と提示要求の受理間隔の判定。
+`complete` は最終視点への到着を表す。高速移動の途中で停止すると
+未着の区画が残ることがある。区画の準備と解放を含む期間の CPU ヒープ操作は、
+入れ替えのない歩行と分ける。
 
 ### 同じ構図で比べる
 

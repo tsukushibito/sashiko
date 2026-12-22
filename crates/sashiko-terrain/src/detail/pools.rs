@@ -286,7 +286,7 @@ impl TerrainDetail {
         map: Arc<HydrologyMap>,
         previous: Option<&DrainagePlan>,
     ) -> Result<(PoolNetwork, DrainagePlan), &'static str> {
-        let (mut network, plan) = self.standing(map, previous)?;
+        let (mut network, plan) = self.standing(map, previous, None)?;
         self.add_channel(&mut network);
         Ok((network, plan))
     }
@@ -307,7 +307,7 @@ impl TerrainDetail {
         std::thread::scope(|scope| {
             let worker = std::thread::Builder::new()
                 .name("terrain-drainage".into())
-                .spawn_scoped(scope, || self.standing(map.clone(), previous))
+                .spawn_scoped(scope, || self.standing(map.clone(), previous, None))
                 .map_err(|_| "cannot start terrain drainage")?;
             let mut cover = vec![0.; map.cells().len()];
             let mut ceiling = vec![f32::NEG_INFINITY; map.cells().len()];
@@ -325,10 +325,34 @@ impl TerrainDetail {
         })
     }
 
+    /// Use a conservative floor for depressions on a regular mesh. The
+    /// priority flood, storage curves, visible pond triangles and outlets
+    /// all use this floor. Channels retain their authored levels. The
+    /// opaque terrain clips the inundated area to the current LOD.
+    pub fn drainage_below(
+        &self,
+        map: Arc<HydrologyMap>,
+        floor: &[f32],
+    ) -> Result<PoolNetwork, &'static str> {
+        let grid = self.base.grid();
+        if floor.len() != grid.sample_count()
+            || self
+                .tiles
+                .iter()
+                .any(|tile| tile.points.len() != (grid.cells() + 1).pow(2))
+        {
+            return Err("pond floor requires a regular bed of equal dimensions");
+        }
+        let (mut network, _) = self.standing(map, None, Some(floor))?;
+        self.add_channel(&mut network);
+        Ok(network)
+    }
+
     fn standing(
         &self,
         map: Arc<HydrologyMap>,
         previous: Option<&DrainagePlan>,
+        floor: Option<&[f32]>,
     ) -> Result<(PoolNetwork, DrainagePlan), &'static str> {
         let g = self.base.grid();
         if g != map.grid() {
@@ -350,6 +374,16 @@ impl TerrainDetail {
                 Seed::Duplicate => continue,
                 Seed::River => PoolOutlet::River,
                 Seed::Edge | Seed::Bed => PoolOutlet::Edge,
+            };
+            let p = if let Some(surface) = floor {
+                let [x, z] = g.lattice([p.x(), p.z()]).map(|a| a.round() as usize);
+                let [w, h] = g.dimensions();
+                if x >= w || z >= h || !(-100_000. ..=p.y()).contains(&surface[z * w + x]) {
+                    return Err("invalid pond floor");
+                }
+                Vec3::new(p.x(), surface[z * w + x], p.z())
+            } else {
+                p
             };
             let spill = if matches!(seed, Seed::Bed) {
                 f32::INFINITY
@@ -695,6 +729,37 @@ mod tests {
         assert!((mean_depth([0., 1., 1.], 0.5) - 1. / 24.).abs() < 1e-12);
         assert!((mean_depth([0., 0., 1.], 0.5) - 5. / 24.).abs() < 1e-12);
     }
+    #[test]
+    fn conservative_floor_changes_only_the_storage_bed() {
+        let g = GridSpec {
+            origin: [-1, -1],
+            spacing_mm: 8000,
+            tile_cells: 2,
+            tiles: [1, 1],
+        }
+        .try_into()
+        .unwrap();
+        let base = TerrainSnapshot::from_fn(g, 1, |_| TerrainSample::soil(5.)).unwrap();
+        let map = Arc::new(HydrologyMap::build(&base, 1).unwrap());
+        let bed =
+            TerrainDetail::sample(&base, 8, |_| DetailLevel::Base, |_| unreachable!()).unwrap();
+        let mut lower = [5.; 9];
+        assert!(bed.drainage_below(map.clone(), &lower[..8]).is_err());
+        for v in [5.5, f32::NEG_INFINITY, f32::NAN] {
+            lower[4] = v;
+            assert!(bed.drainage_below(map.clone(), &lower).is_err());
+        }
+        lower[4] = 3.;
+        let ponds = bed.drainage_below(map.clone(), &lower).unwrap();
+        assert_eq!(ponds.pools().len(), 1);
+        let pool = &ponds.pools()[0];
+        assert_eq!((pool.bottom, pool.spill), (3., 5.));
+        assert!(pool.capacity_m3() > 0.);
+        assert_eq!(ponds.at(bed.hit([0., 0.]).unwrap()), Some(0));
+        assert_eq!(bed.height([0., 0.]), Some(5.));
+        assert!(bed.drainage(map).unwrap().pools().is_empty());
+    }
+
     #[test]
     fn buried_rut_crosses_four_tiles_without_double_counting() {
         let g = GridSpec {

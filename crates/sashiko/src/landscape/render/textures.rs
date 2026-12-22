@@ -107,6 +107,7 @@ impl Texture {
 pub struct Baked {
     cells: [usize; 2],
     apron: Vec<u8>,
+    apron_width: usize,
     pub color: Vec<u8>,
     pub cover: Vec<u8>,
     // Preserve the matching offscreen terrain and grain coordinates. A
@@ -147,14 +148,16 @@ fn mineral_tint(x: f32, z: f32, patch: f32) -> f32 {
 
 // Cache broad and small patches in the terrain chart. They never depend
 // on the tile or camera, and are shared by every edit and undo.
+pub(super) fn surface_patch(x: f32, y: f32) -> i8 {
+    (47. * noise(x / 27., y / 33.) + 55. * noise(x / 5.1, y / 7.3) + 25. * noise(x / 1.6, y / 1.8))
+        as i8
+}
 fn patches([cw, ch]: [usize; 2]) -> Vec<i8> {
     (0..cw * ch)
         .map(|i| {
             let x = (i % cw) as f32;
             let y = (i / cw) as f32;
-            (47. * noise(x / 27., y / 33.)
-                + 55. * noise(x / 5.1, y / 7.3)
-                + 25. * noise(x / 1.6, y / 1.8)) as i8
+            surface_patch(x, y)
         })
         .collect()
 }
@@ -174,6 +177,7 @@ impl Baked {
         Ok(Self {
             cells,
             apron: Vec::new(),
+            apron_width: 0,
             color: vec![0; rw * rh * 4],
             cover: vec![0; cw * ch * 4],
             horizon: vec![[0; 8]; rw * rh],
@@ -185,6 +189,20 @@ impl Baked {
             extra: vec![0; cw * ch * 4],
         })
     }
+    fn for_ground(ground: &Ground, stone: &Texture) -> Result<Self> {
+        let mut baked = Baked::new(ground.detail.base().grid())?;
+        baked.prepare_apron(ground.surface());
+        baked.fill_cells(
+            &ground.habitat,
+            &ground.detail,
+            stone,
+            None,
+            Update::Tiles,
+            ground.pools.river(),
+        )?;
+        Ok(baked)
+    }
+
     fn prepare_apron(&mut self, ground: TerrainSurface<'_>) -> Vec<u8> {
         let next = mineral::map(ground)
             .map(|m| mineral::apron(m, &ground.habitat.contacts))
@@ -519,7 +537,7 @@ impl Baked {
         let rgb = crate::terrain::GroundCover(weights).albedo(rgb, palette);
         let index = j * rw + i;
         self.horizon[index] = WaterSurface::land_texel(rgb, y);
-        let [u, v] = grain_chart(Vec3::new(p[0], y, p[1]));
+        let [u, v] = grain_chart(p);
         let compaction = self.cover[pixel + 1] as f32 / 255.;
         let retention = 1. - 0.34 * f - 0.09 * compaction;
         self.chart[index] =
@@ -701,18 +719,6 @@ pub struct SurfaceMaps {
     pub chart: Arc<ManagedImage>,
 }
 impl SurfaceMaps {
-    /// Expensive offline diagnostic. Compare incremental placement, including
-    /// the distant footprint, to a full rebuild without the camera history.
-    pub fn verify_meadow(&self, ground: &Ground, grass: &meadow::Grass) -> Result<()> {
-        let mut fresh = meadow::Field::default();
-        fresh.update(
-            ground.surface(),
-            &self.baked,
-            grass,
-            meadow::PlacementUpdate::Full,
-        )?;
-        self.field.compare(&fresh)
-    }
     pub fn bind(&self, materials: &mut Materials, handles: &[MaterialHandle; 5]) -> Result<()> {
         let handle = handles[SOIL];
         {
@@ -821,10 +827,16 @@ pub fn color() -> ImageDesc {
 }
 impl Baked {
     fn tint(&self) -> ImageDesc {
+        if self.apron_width > 0 {
+            return ImageDesc::rgba8_srgb(self.apron_width as u32, self.apron_width as u32);
+        }
         let [x, y] = self.cells.map(|n| n as u32 * 2);
         ImageDesc::rgba8_srgb(x, y)
     }
     fn mask(&self) -> ImageDesc {
+        if self.apron_width > 0 {
+            return ImageDesc::rgba8(self.apron_width as u32, self.apron_width as u32);
+        }
         let [x, y] = self.cells.map(|n| (n * COVER_RATE) as u32);
         ImageDesc::rgba8(x, y)
     }
@@ -1035,16 +1047,7 @@ impl Maps {
             Texture::parse(name, bytes)
         };
         let stone = read("stone")?;
-        let mut baked = Baked::new(ground.detail.base().grid())?;
-        baked.prepare_apron(ground.surface());
-        baked.fill_cells(
-            &ground.habitat,
-            &ground.detail,
-            &stone,
-            None,
-            Update::Tiles,
-            ground.pools.river(),
-        )?;
+        let mut baked = Baked::for_ground(ground, &stone)?;
         let names = [
             "soil",
             "soil_n",
@@ -1102,6 +1105,9 @@ impl Maps {
             .as_ref()
             .is_some_and(|(plan, _)| plan.streams_inputs());
         if compact {
+            if let Some(atlas) = &ground.atlas {
+                baked.apron_width = super::ground_pages::apron_width(atlas.source());
+            }
             descs.extend([
                 baked.tint(),
                 baked.mask(),
@@ -1190,11 +1196,24 @@ impl Maps {
             baked.pack_static_site();
         }
         let tiled = if let Some((plan, _)) = &mut paged {
-            plan.prepare_inputs(&ground.detail, &mut baked)?
+            plan.prepare_inputs(ground, &mut baked)?
         } else {
             None
         };
-        let surface = baked.upload(renderer, field, hybrid, tiled)?;
+        let mut surface = baked.upload(renderer, field, hybrid, tiled)?;
+        if paged.is_some() {
+            // The immutable path has no staging edits. Retain only the
+            // overview weights and dimensions needed by the swatches.
+            let b = &mut surface.baked;
+            b.apron = Vec::new();
+            b.color = Vec::new();
+            b.cover = Vec::new();
+            b.chart = Vec::new();
+            b.horizon = Vec::new();
+            b.bank = Vec::new();
+            b.sites = Vec::new();
+            b.variation = Default::default();
+        }
 
         let pages = if let Some((plan, inputs)) = paged {
             let (pages, registered) =
@@ -1399,6 +1418,25 @@ impl Maps {
                 Err(e)
             }
         }
+    }
+    /// Expensive offline diagnostic. Compare incremental placement, including
+    /// the distant footprint, to a full rebuild without the camera history.
+    pub fn verify_meadow(&self, ground: &Ground, grass: &meadow::Grass) -> Result<()> {
+        let baseline;
+        let baked = if self.pages.is_some() {
+            baseline = Baked::for_ground(ground, &self.stone)?;
+            &baseline
+        } else {
+            &self.surface.baked
+        };
+        let mut fresh = meadow::Field::default();
+        fresh.update(
+            ground.surface(),
+            baked,
+            grass,
+            meadow::PlacementUpdate::Full,
+        )?;
+        self.surface.field.compare(&fresh)
     }
     pub fn swatches(&self) -> &ManagedImage {
         &self.fixed[11]

@@ -2,6 +2,20 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn scheduled_presentation_needs_a_capped_foreground_run() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(
+            ["terrain-lab", "--present-offset-us", "8000"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    assert!(parse(&["--frames", "661"]).is_err());
+    assert!(parse(&["--max-fps", "60", "--shots", "out"]).is_err());
+    parse(&["--max-fps", "60", "--frames", "661"]).unwrap();
+}
+
+#[test]
 fn grass_lighting_shots_keep_cloud_cover_separate_from_rain() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
