@@ -1041,9 +1041,10 @@ impl Editor {
                     Action::NodeMove => stroke.area.points[k] = self.focus,
                     Action::NodeWidth => stroke.area.radius = self.radius,
                     Action::NodeHeight(v) => match &mut stroke.effect {
-                        Effect::Road { elevations: levels } | Effect::River { levels, .. } => {
-                            levels[k] += self.power * v as f32
+                        Effect::Road {
+                            elevations: levels, ..
                         }
+                        | Effect::River { levels, .. } => levels[k] += self.power * v as f32,
                         _ => unreachable!(),
                     },
                     Action::NodeDepth => {

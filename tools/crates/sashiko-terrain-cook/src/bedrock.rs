@@ -10,6 +10,8 @@ pub struct BedrockSettings {
     pub joint_azimuth_deg: f32,
     pub joint_spacing_m: f32,
     pub weathering: f32,
+    /// Magnitude of bed-scale exfoliation before loose sediment moves.
+    pub exfoliation_m: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rocks: Option<granite::RockRecipe>,
 }
@@ -21,6 +23,7 @@ impl Default for BedrockSettings {
             joint_azimuth_deg: 21.,
             joint_spacing_m: 2.35,
             weathering: 0.45,
+            exfoliation_m: 0.,
             rocks: None,
         }
     }
@@ -40,16 +43,25 @@ pub(crate) struct Site {
     pub point: [usize; 2],
     pub movement: Transport,
     pub earthwork_m: f32,
+    pub graded_m: f32,
     pub road: f32,
     pub bank: f32,
     pub protection: f32,
 }
 
 impl BedrockSettings {
+    pub(crate) fn relief_key(&self) -> Option<[f32; 3]> {
+        (self.exfoliation_m > 0.).then_some([
+            self.exfoliation_m,
+            self.joint_azimuth_deg,
+            self.joint_spacing_m,
+        ])
+    }
     pub(crate) fn validate(&self) -> io::Result<()> {
         if !(-360. ..=360.).contains(&self.joint_azimuth_deg)
             || !(0.05..=100.).contains(&self.joint_spacing_m)
             || !(0. ..=1.).contains(&self.weathering)
+            || !(0. ..=3.).contains(&self.exfoliation_m)
         {
             return Err(invalid("invalid bedrock parameters"));
         }
@@ -93,7 +105,8 @@ impl BedrockSettings {
         let joint_azimuth_rad = (self.joint_azimuth_deg + strike * 15.).to_radians();
         let joint_spacing_m = self.joint_spacing_m * spacing * (1. + 0.28 * alteration);
         let cut = (-site.earthwork_m).clamp(0., 2.);
-        let blanket = (s.soil_depth + site.earthwork_m).max(0.);
+        // A graded bank already carries the corresponding soil displacement.
+        let blanket = (s.soil_depth + (site.earthwork_m - site.graded_m)).max(0.);
         let exposed = ((slope_rad - 0.35) * 1.35
             + (0.18 - blanket).clamp(-0.4, 0.18) * 1.7
             + 0.23 * cut

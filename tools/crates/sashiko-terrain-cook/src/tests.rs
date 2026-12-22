@@ -3,6 +3,7 @@ use TerrainOperation::*;
 mod bedrock;
 mod detail;
 mod generation;
+mod grading;
 mod granite;
 use sashiko_terrain::GridSpec;
 
@@ -181,6 +182,7 @@ fn protected_road_and_downhill_river_share_control_points() {
                 1,
                 TerrainEffect::Road {
                     elevations: vec![3., 2.5, 2.],
+                    grading: None,
                 },
             ),
             draw(1, 2, [0.; 2], 1., TerrainEffect::Protect { value: 1. }),

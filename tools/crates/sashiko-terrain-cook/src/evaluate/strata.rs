@@ -38,15 +38,28 @@ impl TerrainCook {
             }
         }
         let mut masks = prepare_layers(&self.document);
+        // Grading depends on earlier elevations. Replay those layers with
+        // exactly the same smoothing halo used for the final surface.
+        let graded = masks.iter().flat_map(|l| &l.strokes).any(|(_, _, e)| {
+            matches!(
+                e,
+                TerrainEffect::Road {
+                    grading: Some(_),
+                    ..
+                }
+            )
+        });
+        let pad = if graded { halo(&self.document) } else { 0 };
         for layer in &mut masks {
             layer.strokes.retain(|(_, _, e)| {
-                matches!(
-                    e,
-                    TerrainEffect::Protect { .. }
-                        | TerrainEffect::Restore
-                        | TerrainEffect::Road { .. }
-                        | TerrainEffect::River { .. }
-                )
+                graded
+                    || matches!(
+                        e,
+                        TerrainEffect::Protect { .. }
+                            | TerrainEffect::Restore
+                            | TerrainEffect::Road { .. }
+                            | TerrainEffect::River { .. }
+                    )
             });
         }
         let mut tiles = Vec::with_capacity(g.tile_count());
@@ -58,14 +71,14 @@ impl TerrainCook {
                 continue;
             }
             let region = Region::tile(g, id);
-            let mut mask = Raster::new(&self.source, region, &self.document.palette);
+            let mut mask = Raster::new(&self.source, region.expand(g, pad), &self.document.palette);
             for layer in &masks {
                 mask.apply(layer);
             }
             let sites: Arc<[_]> = region
                 .points()
-                .zip(mask.data)
-                .map(|(p, pixel)| {
+                .map(|p| {
+                    let pixel = mask.data[mask.region.index(p)];
                     let drainage = self
                         .drainage
                         .as_ref()
@@ -77,6 +90,7 @@ impl TerrainCook {
                         bedrock::Site {
                             point: p,
                             movement: history[p[1] * width + p[0]],
+                            graded_m: pixel.graded_m,
                             earthwork_m: self.layers.vertex(p).elevation
                                 - self.source.vertex(p).elevation,
                             road: pixel.road,

@@ -12,6 +12,7 @@ fn road(x: f32) -> TerrainStroke {
         },
         effect: TerrainEffect::Road {
             elevations: vec![2., 2.],
+            grading: None,
         },
     }
 }

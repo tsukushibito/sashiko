@@ -150,6 +150,61 @@ fn hash(seed: u64, x: i64, z: i64) -> f32 {
     ((n ^ (n >> 31)) >> 40) as f32 * (2. / 16_777_216.) - 1.
 }
 
+/// Sculpt only the exposed granite shoulders before rainfall. At a given
+/// point both the strike and the faults are defined in metres, independent
+/// of the number and order of tiles. A one-sample halo covers the stencil.
+pub(crate) fn exfoliate(
+    grid: TerrainGrid,
+    seed: u64,
+    terrain: &mut [TerrainSample],
+    sites: &[bedrock::Transport],
+    [amount, azimuth, period]: [f32; 3],
+) {
+    let [w, h] = grid.dimensions();
+    let heights: Vec<_> = terrain.iter().map(|s| s.elevation).collect();
+    let spacing = grid.spacing();
+    let period = period.max(2. * spacing);
+    let (s, c) = azimuth.to_radians().sin_cos();
+    for j in 0..h {
+        for i in 0..w {
+            let k = j * w + i;
+            if sites[k].rock != Some(Geology::Granite) {
+                continue;
+            }
+            let [a, b, l, r] = [
+                heights[j * w + i.saturating_sub(1)],
+                heights[j * w + (i + 1).min(w - 1)],
+                heights[j.saturating_sub(1) * w + i],
+                heights[(j + 1).min(h - 1) * w + i],
+            ];
+            let y = heights[k];
+            let grade = (b - a).hypot(r - l) / (2. * spacing);
+            let ridge = (y - (a + b + l + r) * 0.25).max(0.);
+            let active = ((grade + ridge / spacing - 0.34) * 1.8).clamp(0., 1.);
+            if active <= 0. {
+                continue;
+            }
+            let [x, z] = grid.world([i, j]);
+            let across = (c * x + s * z) / period;
+            let along = (-s * x + c * z) / period;
+            let offset = noise(seed ^ 0x2eaf, x / 13., z / 13.);
+            let flake = noise(seed ^ 0x4552, across * 0.61 + 0.38 * offset, along * 0.26);
+            let scar = noise(seed ^ 0x6f14, along * 0.85, across * 0.37);
+            let phase = y / (period * 1.26) + 0.055 * along + 0.31 * offset;
+            let t = phase - phase.floor();
+            let shelf = ((t - 0.27) * 2.18).clamp(0., 1.);
+            let lip = shelf * shelf * (3. - 2. * shelf) - t;
+            let split = (1. - scar.abs() * 5.).max(0.).powi(2);
+            let m = active * amount;
+            let shift = lip * 1.85 + 0.31 * flake - 0.27 * split;
+            terrain[k].elevation += m * (shift - 0.47 * ridge.min(1.));
+            // More friable material reaches the existing downhill transport
+            // on flake edges. No extra mass is added to the erosion ledger.
+            terrain[k].hardness *= 1. - (0.28 * m * split).min(0.42);
+        }
+    }
+}
+
 pub(crate) fn noise(seed: u64, x: f32, z: f32) -> f32 {
     let (i, j) = (x.floor() as i64, z.floor() as i64);
     let smooth = |t: f32| t * t * t * (t * (t * 6. - 15.) + 10.);

@@ -85,6 +85,7 @@ fn masked_cut_and_upstream_edits_match_a_clean_cook() {
             },
             effect: TerrainEffect::Road {
                 elevations: vec![-2., -2.],
+                grading: None,
             },
         },
     };

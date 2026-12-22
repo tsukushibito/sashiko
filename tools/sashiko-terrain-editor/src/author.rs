@@ -92,7 +92,7 @@ impl Brush {
                 let elevations = (0..points.len())
                     .map(|i| first + (last - first) * i as f32 / (points.len() - 1) as f32)
                     .collect();
-                TerrainEffect::Road { elevations }
+                TerrainEffect::Road { elevations, grading: None }
             }
             Self::River => {
                 let mut levels = Vec::with_capacity(points.len());

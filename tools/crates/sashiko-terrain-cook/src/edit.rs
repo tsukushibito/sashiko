@@ -41,6 +41,8 @@ pub enum TerrainEffect {
     /// Target centre-line heights in metres, one per control point.
     Road {
         elevations: Vec<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grading: Option<RoadGrading>,
     },
     River {
         levels: Vec<f32>,
@@ -108,7 +110,10 @@ impl TerrainStroke {
                     && (0. ..=1.).contains(permeability)
             }
             Protect { value } => (0. ..=1.).contains(value),
-            Road { elevations } => valid_levels(elevations),
+            Road {
+                elevations,
+                grading,
+            } => valid_levels(elevations) && grading.is_none_or(RoadGrading::valid),
             River {
                 levels,
                 depth,
@@ -176,6 +181,37 @@ pub(crate) struct Path {
 }
 
 impl Path {
+    pub fn for_stroke(s: &TerrainStroke) -> Self {
+        let mut path = Self::new(&s.area);
+        if let TerrainEffect::Road {
+            grading: Some(profile),
+            ..
+        } = s.effect
+        {
+            path.lo = path.lo.map(|x| x - profile.reach_m);
+            path.hi = path.hi.map(|x| x + profile.reach_m);
+        }
+        path
+    }
+
+    /// Additional distance along the tangent of either terminal. A shared
+    /// spline knot inside the path must never be treated as a road end.
+    pub fn beyond_end(&self, hit: Hit, point: [f32; 2]) -> f32 {
+        let tip = if hit.index == 0 && hit.t == 0. {
+            self.points[0]
+        } else if (hit.index + 1) * self.steps + 1 == self.points.len() && hit.t == 1. {
+            *self.points.last().unwrap()
+        } else {
+            return 0.;
+        };
+        ((point[0] - tip[0]) * hit.tangent[0] + (point[1] - tip[1]) * hit.tangent[1]).abs()
+    }
+    pub fn shoulder(&self) -> f32 {
+        self.radius * self.core
+    }
+    pub fn beyond_brush(&self, hit: Hit) -> f32 {
+        (hit.distance - self.radius).max(0.)
+    }
     pub fn new(p: &BrushPath) -> Self {
         let raw = &p.points;
         let steps = if p.spline && raw.len() > 2 { 8 } else { 1 };

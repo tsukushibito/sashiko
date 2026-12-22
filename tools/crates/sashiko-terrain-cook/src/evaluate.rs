@@ -45,7 +45,7 @@ impl TerrainCook {
         document.check_layers()?;
         let (source, report, history) = document
             .recipe
-            .generate_tracked(document.bedrock.is_some())?;
+            .generate_tracked(document.bedrock.as_ref())?;
         let layers = document.compose(&source)?;
         let (surface, drainage) = document.channels(&layers)?;
         let mut cook = Self {
@@ -218,6 +218,15 @@ impl TerrainCook {
         document.check_layers()?;
         let g = document.recipe.grid;
         let same = self.document.recipe == document.recipe
+            && self
+                .document
+                .bedrock
+                .as_ref()
+                .and_then(BedrockSettings::relief_key)
+                == document
+                    .bedrock
+                    .as_ref()
+                    .and_then(BedrockSettings::relief_key)
             && self.history.is_some() == document.bedrock.is_some();
         let (source, report, history, dirty) = if same {
             (
@@ -229,7 +238,7 @@ impl TerrainCook {
         } else {
             let (s, r, h) = document
                 .recipe
-                .generate_tracked(document.bedrock.is_some())?;
+                .generate_tracked(document.bedrock.as_ref())?;
             (s, r, h, all_tiles(g))
         };
         let generation = self
@@ -367,7 +376,7 @@ fn affected(old: &TerrainDocument, new: &TerrainDocument) -> Vec<Option<Region>>
     // the entire chain in both the old and the new order, also on undo.
     let radius = halo(old).max(halo(new));
     changed_strokes(old, new, |s| {
-        let area = Region::around(g, &Path::new(&s.area)).expand(g, radius);
+        let area = Region::around(g, &Path::for_stroke(s)).expand(g, radius);
         for (id, target) in g.tiles().zip(&mut dirty) {
             if let Some(part) = area.intersect(Region::tile(g, id)) {
                 *target = Some(target.map_or(part, |r| Region {
@@ -395,7 +404,7 @@ fn relief_changes(old: &TerrainCook, new: &TerrainCook) -> Vec<bool> {
         }
     };
     changed_strokes(&old.document, &new.document, |s| {
-        mark(Region::around(g, &Path::new(&s.area)));
+        mark(Region::around(g, &Path::for_stroke(s)));
     });
     for (id, (before, after)) in g
         .tiles()
@@ -507,7 +516,7 @@ fn prepare_layers(doc: &TerrainDocument) -> Vec<Prepared<'_>> {
                 .strokes
                 .iter()
                 .map(|s| {
-                    let path = Path::new(&s.area);
+                    let path = Path::for_stroke(s);
                     (Region::around(g, &path), path, &s.effect)
                 })
                 .collect(),
@@ -583,6 +592,7 @@ fn compose(
 #[derive(Clone, Copy)]
 struct Pixel {
     sample: TerrainSample,
+    graded_m: f32,
     protection: f32,
     road: f32,
     bank: f32,
@@ -621,7 +631,7 @@ fn modify(
             s.hardness = *hardness;
             s.permeability = *permeability;
         }
-        Road { elevations } => {
+        Road { elevations, .. } => {
             s.elevation = hit.level(elevations);
             s.cover = [0; 5];
             s.material = [0, 211, 0, 44];
@@ -696,6 +706,7 @@ impl<'a> Raster<'a> {
             .points()
             .map(|p| Pixel {
                 sample: base.vertex(p),
+                graded_m: 0.,
                 protection: 0.,
                 road: 0.,
                 bank: 0.,
@@ -730,6 +741,33 @@ impl<'a> Raster<'a> {
                     .extend(self.data.iter().map(|c| c.sample.elevation));
             }
             for p in edit.points() {
+                if let TerrainEffect::Road {
+                    elevations,
+                    grading: Some(profile),
+                } = effect
+                    && !(profile.authored_crossings && self.data[r.index(p)].bank > 0.)
+                {
+                    let point = g.world(p);
+                    if let Some(hit) = path.project(point, profile.reach_m) {
+                        let cell = &mut self.data[r.index(p)];
+                        // Water and previously reserved corridors take priority,
+                        // including the part beyond the visible carriageway.
+                        if cell.protection < 1.
+                            && cell.sample.river_depth <= 0.
+                            && cell.bank <= 0.
+                            && (hit.weight > 0. || cell.road <= 0.)
+                        {
+                            let next =
+                                profile.apply(cell.sample, path, hit, point, hit.level(elevations));
+                            let opacity = 1. - cell.protection;
+                            let previous_height = cell.sample.elevation;
+                            cell.sample = blend_sample(cell.sample, next, opacity);
+                            cell.graded_m += cell.sample.elevation - previous_height;
+                            cell.road = mix(cell.road, 1., hit.weight * opacity);
+                        }
+                    }
+                    continue;
+                }
                 let Some(hit) = path.hit(g.world(p)) else {
                     continue;
                 };
@@ -749,7 +787,10 @@ impl<'a> Raster<'a> {
                 }
                 let mut next = cell.sample;
                 match effect {
-                    TerrainEffect::Restore => next = self.base.vertex(p),
+                    TerrainEffect::Restore => {
+                        cell.graded_m *= 1. - weight;
+                        next = self.base.vertex(p);
+                    }
                     TerrainEffect::Smooth => {
                         let [x, z] = p;
                         let q = [
@@ -802,6 +843,7 @@ impl<'a> Raster<'a> {
                 let a = self.before[i];
                 let b = &mut self.data[i];
                 b.sample = blend_sample(a.sample, b.sample, t);
+                b.graded_m = mix(a.graded_m, b.graded_m, t);
                 b.protection = mix(a.protection, b.protection, t);
                 b.road = mix(a.road, b.road, t);
                 b.bank = mix(a.bank, b.bank, t);

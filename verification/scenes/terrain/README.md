@@ -38,6 +38,15 @@ Vulkan では `--vulkan` を付けて出力名を変える。静止画と動画�
 末尾に 2 本目のディレクトリを加えると、視点・露出・時刻・雨量を照合して左右に並べる。
 出力をデコードして 241 枚そろうことも確認する。
 
+### 林道の断面
+
+`cargo run --release --locked -p terrain-lab --example cutting -- $taskRun` で
+従来の地盤に法面を加えた `graded.json` と、さらに岩盤の段差を有効にした
+`rocky.json` を作る。末尾に任意の原本を指定できる。川の水位と流向、道路中心の高さが維持され、
+法面が変化する渓谷で使う。`grading.json` と `relief.json` は元の地形からの差分で、
+面積は外周の格子点を半分、四隅を 1/4 として換算する。
+各原本で `sections` を実行し、`road` の横断と `end` の縦断を比べる。
+
 ### 地質図
 
 `cargo run --locked --release -p terrain-lab --example bedrock -- "$taskRun/bedrock.html"`

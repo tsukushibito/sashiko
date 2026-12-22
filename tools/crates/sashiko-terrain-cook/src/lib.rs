@@ -10,6 +10,8 @@ mod edit;
 mod erosion;
 mod evaluate;
 mod geology;
+mod grading;
+pub use grading::RoadGrading;
 pub mod granite;
 pub mod heightmap;
 pub mod planting;

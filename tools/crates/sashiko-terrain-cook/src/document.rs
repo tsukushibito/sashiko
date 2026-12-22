@@ -47,16 +47,16 @@ impl TerrainRecipe {
         self.generate_with_report().map(|pair| pair.0)
     }
     pub fn generate_with_report(&self) -> io::Result<(TerrainSnapshot, ErosionReport)> {
-        self.generate_tracked(false).map(|(s, r, _)| (s, r))
+        self.generate_tracked(None).map(|(s, r, _)| (s, r))
     }
     pub(crate) fn generate_tracked(
         &self,
-        track: bool,
+        strata: Option<&BedrockSettings>,
     ) -> io::Result<(TerrainSnapshot, ErosionReport, bedrock::History)> {
         self.validate()?;
         let w = self.grid.dimensions()[0];
         let mut history =
-            track.then(|| vec![bedrock::Transport::default(); self.grid.sample_count()]);
+            strata.map(|_| vec![bedrock::Transport::default(); self.grid.sample_count()]);
         let mut data = match &self.source {
             TerrainSource::Uniform { sample } => vec![*sample; self.grid.sample_count()],
             TerrainSource::Raster { samples } => samples.to_vec(),
@@ -64,6 +64,12 @@ impl TerrainRecipe {
                 landform.generate(self.grid, self.seed, history.as_deref_mut())
             }
         };
+        if let Some(key) = strata.and_then(BedrockSettings::relief_key)
+            && matches!(self.source, TerrainSource::Generated { .. })
+            && let Some(sites) = history.as_deref_mut()
+        {
+            geology::exfoliate(self.grid, self.seed, &mut data, sites, key);
+        }
         let report = self
             .erosion
             .run(self.grid, &mut data, history.as_deref_mut())?;
