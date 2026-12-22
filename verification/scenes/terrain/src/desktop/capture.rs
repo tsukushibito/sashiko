@@ -178,7 +178,7 @@ pub(super) fn shots(
                 }
             }
         }
-        if (log.is_some() || options.grass_route || options.grass_demo) && n == 1 {
+        if (log.is_some() || options.grass_route.is_some() || options.grass_demo) && n == 1 {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
                 if options.survey.is_some() {
@@ -214,7 +214,8 @@ pub(super) fn shots(
                     "drips":stage.rt.weather.drips,"water":stage.rt.grass.motion.water,
                     "rustle":stage.rt.weather.sound.grass_levels,"faults":stage.rt.weather.sound.faults(),
                     "shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,
-                    "eye":stage.rt.lens.eye.to_array(),"sun":stage.rt.sky.sun.direction.to_array(),
+                    "eye":stage.rt.lens.eye.to_array(),"yaw":stage.rt.lens.yaw,"pitch":stage.rt.lens.pitch,
+                    "sun":stage.rt.sky.sun.direction.to_array(),
                     "cloud_cover":stage.rt.snapshot.background.cloud_cover,
                     "sky_ev":options.sky_exposure.then(|| survey_ev(&stage.rt.sky))
                 })

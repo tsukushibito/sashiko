@@ -3,6 +3,67 @@ use super::*;
 pub use sashiko::landscape::render::{FOCAL, Lens};
 pub(super) const PLUMES: usize = 18;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum GrassRoute {
+    Diagonal,
+    Verge,
+    Retreat,
+    Inside,
+    Outside,
+}
+impl GrassRoute {
+    // Same patch as the close-up of the summer roots and autumn plumes.
+    // The two static cameras straddle its former 4.5 m caster boundary.
+    // Use the actual terrain elevation of the one-metre cell for both.
+    pub fn verge(self, ground: &Ground, tick: u32) -> Result<Lens> {
+        let floor = ground
+            .detail
+            .height([-5.5, 4.5])
+            .ok_or("verge outside terrain")?;
+        Ok(self.at(floor, tick))
+    }
+
+    fn at(self, floor: f32, tick: u32) -> Lens {
+        let t = tick.saturating_sub(1).min(240) as f32 / 240.;
+        let (z, y, yaw, pitch) = match self {
+            Self::Verge => (7.2 - 6.4 * t, 1.37, -0.22, -0.34),
+            Self::Retreat => (0.45 + 14. * t, 0.64 + 1.12 * t, -0.09, -0.36 + 0.25 * t),
+            Self::Inside | Self::Outside => {
+                let dz = (4.5_f32.powi(2) - 1.25_f32.powi(2) - 1.37_f32.powi(2)).sqrt();
+                let offset = if self == Self::Inside { -0.001 } else { 0.001 };
+                (dz + offset, 1.37, -0.22, -0.34)
+            }
+            Self::Diagonal => unreachable!("the diagonal follows the ground"),
+        };
+        Lens {
+            eye: Vec3::new(-4.25, floor + y, 4.5 + z),
+            yaw,
+            pitch,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verge_moves_both_ways_through_the_former_shadow_limit() {
+        let distance = |r: GrassRoute, n| (r.at(0.41, n).eye - Vec3::new(-5.5, 0.41, 4.5)).length();
+        let near = distance(GrassRoute::Inside, 1);
+        let far = distance(GrassRoute::Outside, 1);
+        assert!(near < 4.5 && far > 4.5 && far - near <= 0.002);
+        assert!(distance(GrassRoute::Verge, 1) > far && distance(GrassRoute::Verge, 241) < near);
+        assert!(
+            distance(GrassRoute::Retreat, 1) < near && distance(GrassRoute::Retreat, 241) > 12.
+        );
+        assert_eq!(
+            distance(GrassRoute::Verge, 241),
+            distance(GrassRoute::Verge, 960)
+        );
+    }
+}
+
 /// Absolute coordinates keep before/after captures registered when new ruts
 /// change the surface. The editor's close view instead follows the ground.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]

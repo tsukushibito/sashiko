@@ -44,7 +44,7 @@ mod support;
 #[cfg(test)]
 #[path = "desktop/textures.rs"]
 mod texture_tests;
-use camera::Presets;
+use camera::{GrassRoute, Presets};
 use sashiko::landscape::render::{
     Light, TerrainRenderer, TerrainScene, TerrainSettings, geometry, textures,
 };
@@ -121,9 +121,9 @@ pub(super) struct Options {
     /// Stage both seasonal stands plus turf and cogon in assets/plants.
     #[arg(long, value_parser = ["summer", "autumn"], conflicts_with_all = ["bare_ground", "without_grass", "terrain_only"])]
     susuki: Option<String>,
-    /// Repeat a ground-relative pass from the meadow to the edge of the road.
-    #[arg(long,conflicts_with_all=["camera","survey"])]
-    grass_route: bool,
+    /// Repeat the diagonal grass route, follow the verge, or inspect a transition.
+    #[arg(long, value_enum, num_args=0..=1, default_missing_value="diagonal", conflicts_with_all=["camera","survey"])]
+    grass_route: Option<GrassRoute>,
     /// Extend the ground-relative route. With no name, repeat the diagonal sweep.
     #[arg(long, value_enum, num_args=0..=1, default_missing_value="sweep",
           requires = "grass_route", conflicts_with = "grass_demo", group = "weather_route")]
@@ -293,7 +293,7 @@ struct Stage {
     map_root: PathBuf,
     scene: Scene,
     choice: Option<usize>,
-    grass_route: bool,
+    grass_route: Option<GrassRoute>,
     wide_route: Option<WideRoute>,
     grass_demo: bool,
     survey: Option<camera::Survey>,
@@ -327,6 +327,13 @@ fn open(
     source: Option<TerrainCook>,
 ) -> Result<(WindowHost<Controls>, WindowRenderer, Stage)> {
     let interactive = source.is_some();
+    if options
+        .grass_route
+        .is_some_and(|r| r != GrassRoute::Diagonal)
+        && (options.wide_route.is_some() || options.grass_demo || interactive)
+    {
+        return Err("the selected grass route requires a standalone capture or profile".into());
+    }
     let base = match source {
         Some(cook) => cook,
         None => TerrainCook::new(options.document())?,
@@ -521,12 +528,12 @@ fn capture_lens(
     ground: &Ground,
     survey: Option<camera::Survey>,
     choice: Option<usize>,
-    grass_route: bool,
+    grass_route: Option<GrassRoute>,
     wide_route: Option<WideRoute>,
     tick: u32,
     n: u32,
 ) -> Result<Option<Lens>> {
-    if !grass_route {
+    let Some(route) = grass_route else {
         let Some(mut lens) = survey
             .map(|s| s.lens(n))
             .or_else(|| choice.map(Lens::preset))
@@ -539,6 +546,9 @@ fn capture_lens(
             lens.set_preset_height(ground, choice);
         }
         return Ok(Some(lens));
+    };
+    if route != GrassRoute::Diagonal {
+        return Ok(Some(route.verge(ground, tick)?));
     }
     let ([x, z], yaw, pitch, height) = if let Some(route) = wide_route {
         let [min, max] = ground.detail.base().grid().bounds();
@@ -636,7 +646,7 @@ impl Stage {
             let from = self.rt.ground.feet(path(n - 1))?;
             self.feet = self.rt.ground.feet(path(n))?;
             self.rt.weather.walk(from, self.feet);
-            if !self.grass_route {
+            if self.grass_route.is_none() {
                 let y = self.rt.ground.feet([-9.3, 2.55])?.y();
                 self.rt.lens = Lens::look([-9.3, y + 0.76, 3.12], [-9.3, y + 0.07, 2.55]);
             }
