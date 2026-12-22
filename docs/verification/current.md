@@ -4,7 +4,7 @@
 
 - **[全域 VT 960 の合成元を区画配信](world.md#ground-inputs)**　50 cm 間隔の 384 m 四方で重み・詳細と UV1 格子の GPU 容量は 81.02 → 69.57 MiB。GPU 合計の中央値は D3D12 で 0.054 ms、Vulkan で 0.044 ms 増えました。[4,096 m 四方](world.md#wide-terrain)の実機確認は 8 m 間隔です。起動時の全域展開とメッシュの制限は残ります。
 - **[DDGI 受光・太陽の影・AO と SSR](world.md#terrain-lighting)**　Terrain Lab の雨天・草なし、全域 VT 960、RTX 3060、1080p で、GPU 合計の中央値は D3D12 で 0.264 ms、Vulkan で 0.165 ms 短縮しました。両 API とも差が最も大きい処理は AO と SSR です。Vulkan では垂直同期を切ったときに不透明描画が連続して遅くなる場合があり、原因は未特定です。
-- **[草の遠景](vegetation.md#grass-tufts)**　LOD 3・4 で GPU が葉を個別に展開します。9.5 m の固定比較で LOD 2 から 3 に切り替えたときの画素数の変化は、2 草種・2 方向で最大 110.9% から 11.4% に縮まりました。RTX 3060、1080p の試験草原では D3D12 と Vulkan の全 6 条件で平均 60 fps です。
+- **[草の遠景](vegetation.md#grass-tufts)**　標準の 1080p では約 11〜20 m でノシバを地表に移し、チガヤの立体を残します。Terrain Lab の晴天の対岸で、周囲より極端に暗い画素が 7.06% から 0.11% に減りました。
 
 - **[土・砂利の法線補間](world.md#ground-bed)**　全域 VT 960 の下地法線をまとめて補間し、GPU 合計の中央値が D3D12 で 0.059 ms、Vulkan で 0.070 ms 短縮しました。Terrain Lab の雨天・草なし、RTX 3060、1080p で測定しました。D3D12 の不透明描画の p95 は 0.012 ms 増えています。
 - **[Terrain Lab の API 間の時間差](world.md#ground-api)**　下地の変更前、両 API の提示間隔が 10 ms 未満の 944 組で、Vulkan の GPU 合計は平均 0.665 ms 長く、うち不透明描画が 0.247 ms、画面空間の遮蔽・反射が 0.132 ms、地表 VT の更新が 0.016 ms でした。ドライバーや GPU 内部の要因の特定は残っています。

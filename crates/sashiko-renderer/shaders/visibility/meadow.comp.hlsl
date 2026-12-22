@@ -149,12 +149,24 @@ float3 place(float3 p,float2 shift,float2 turn,float3 origin,float scale,float h
 static const uint boundary[11]={0,12,20,22,30,33,34,58,106,116,128};
 #ifndef BUDGET
 #include "meadow_collar.hlsli"
-uint granted(uint bin,uint demandIndex,uint count,bool nearRoot) {
+uint granted(uint bin,uint demandIndex,uint count,bool nearRoot,uint patches) {
     uint capacity=(boundary[bin+1]-boundary[bin])*(field_rect.z<0. ? 3072u:1024u);
     uint closest=counts[demandIndex];
     uint demand=nearRoot ? closest:counts[demandIndex+30u];
     if(!nearRoot) capacity-=min(closest,capacity);
-    return demand>capacity ? uint(float(count)*(float(capacity)/float(max(1u,demand)))) : count;
+    // Reserve one group per nonempty distant patch when they all fit.
+    // Both transition levels contribute to the corresponding counters.
+    // Near bins (patches == 0) use the original proportional split.
+    uint reserve=uint(patches>0u && patches<=capacity && count>0u);
+    uint used=reserve*patches;
+    float fraction=float(capacity-used)/float(max(demand-used,1u));
+    return demand>capacity ? reserve+uint(float(count-reserve)*fraction) : count;
+}
+// The footprint used to select LOD also controls normal filtering. Quantize
+// once per cell. 60 fits in six bits without creating a NaN in the header.
+uint canopy_weight(float3 center) {
+    float d=length(center-eye_focal.xyz)/max(.01,eye_focal.w);
+    return uint(round(60.*smoothstep(3.5,16.,d)));
 }
 float4 clip_margin(float3 pt) {
     float3 d=pt-eye_focal.xyz;
@@ -197,14 +209,26 @@ uint pair16(float2 v) {
     return bits.x|(bits.y<<16);
 }
 void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
+             uint cogon,uint turf,uint keptCogon,
              float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
              float scale,float tall,float2 breeze,uint thread,uint stride) {
     // If a crowded vista exhausts its pages, the stable prefix contains
     // fewer blades than the cooked LOD. Compensate only for that loss.
     // Keep the original size in isolated plots and bound distant width.
     float retained=max(1.,float(groups*4u));
-    float widthScale=scale*sqrt(clamp(float(count)/retained,1.,3.24));
-    uint wet=mask;
+    float pressure=max(1.,float(count)/retained);
+    float widthScale=scale*min(1.35,sqrt(pressure));
+    // Start at a different seed rank in each metre. Adjacent copies of
+    // an oversubscribed stand should not all keep the very same roots.
+    uint2 cell=asuint(int2(floor(foot.xz)));
+    uint hash=cell.x*0x9e3779b9u+cell.y*0x85ebca6bu;
+    hash=(hash^(hash>>16u))*0x7feb352du;
+    // Rotate within the full species ranges. Changing the turf count
+    // must not reshuffle either species as the viewer moves.
+    hash^=hash>>15u;
+    uint cogonStart=hash%max(1u,cogon);
+    uint turfStart=hash%max(1u,turf);
+    uint wet=mask|(canopy_weight(foot)<<25u);
     [unroll] for(uint s=0;s<2u;s++)
         wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*255.))<<(9u+8u*s);
     [loop] for(uint group=thread;group<groups;group+=stride) {
@@ -214,6 +238,14 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             packed[k]=0u;
             uint index=group*4u+k;
             if(index>=count) continue;
+            if(index<keptCogon) {
+                index+=cogonStart;
+                if(index>=cogon) index-=cogon;
+            } else {
+                index=index-keptCogon+turfStart;
+                if(index>=turf) index-=turf;
+                index+=cogon;
+            }
             float4 strip=data(first+index);
             uint id=uint(strip.x);
             float3 p=data(id).xyz;
@@ -254,7 +286,7 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
     }
 }
 #endif
-void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,uint workers,float2 breeze) {
+void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,uint workers,float2 breeze,bool forced) {
     if(lod>=5u || coverage==0u) return;
     uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
     uint mask=coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
@@ -296,26 +328,44 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
         float2 shear=breeze*info.y;
         uint ranges=min(8u,uint(part.y));
         [loop] for(uint batch=0;batch<ranges;++batch) {
-            float3 range=data(uint(part.x)+batch).xyz;
+            float4 range=data(uint(part.x)+batch);
             uint bin=min(9u,uint(range.z));
             uint organs=min(uint(range.y),875000u);
+            uint cogon=min(organs,uint(range.w));
+            uint turf=organs-cogon;
+            // Let the ground take over the short canopy at roughly 6 to 4
+            // pixels. Include L2 because overhead views extend its range.
+            // Forced editor plots always show the complete authored LOD.
+            if(lod>=2u && !forced && turf>0u) {
+                float d=length(foot-eye_focal.xyz)/max(.01,eye_focal.w);
+                float fade=smoothstep(11.,20.,d/clamp(tall,.72,1.24));
+                organs=cogon+uint(round(float(turf)*(1.-fade)));
+            }
             uint count=lod>=3u ? (organs+3u)/4u : organs;
             // A forced full-detail 4 m plot can exceed a bank. Allocate
             // the immediate metre first so distant leaves never erase a
             // filament in a 30 cm close-up. Thin both rings proportionally.
             bool nearRoot=lod==0u && length(foot.xz-eye_focal.xz)<1.;
             uint demandIndex=414u+kind*10u+bin;
+            uint patchIndex=474u+kind*2u+(lod==4u ? 1u:0u);
 #ifdef BUDGET
             InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:30u)],count);
+            if(lod>=3u && count>0u) InterlockedAdd(counts[patchIndex],1u);
 #else
-            count=granted(bin,demandIndex,count,nearRoot);
+            uint patches=lod>=3u ? counts[patchIndex]:0u;
+            count=granted(bin,demandIndex,count,nearRoot,patches);
+            uint live=min(organs,lod>=3u ? count*4u:count);
+            uint keptCogon=min(cogon,uint(ceil(float(live)*(float(cogon)/float(max(organs,1u))))));
             if(lod>=3u) {
-                distant(kind,bin,uint(range.x),organs,count,mask,foot,part.zw,rot,turn,
+                distant(kind,bin,uint(range.x),organs,count,mask,cogon,turf,keptCogon,
+                        foot,part.zw,rot,turn,
                         mirror,scale,tall,shear,thread,stride);
                 continue;
             }
+            uint canopy=lod==2u ? canopy_weight(foot):0u;
             [loop] for(uint i=thread;i<count;i+=stride) {
-                float4 strip=data(uint(range.x)+i);
+                uint index=i<keptCogon ? i:i+(cogon-keptCogon);
+                float4 strip=data(uint(range.x)+index);
                 uint a=uint(strip.x);
                 Blade v;
                 v.p=data(a); v.q=data(a+1); v.r=data(a+2); v.axis=data(a+3);
@@ -328,7 +378,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                     float4 parent=data(uint(strip.w));
                     link=data(uint(strip.w)+1u);
                     uint family=4u+uint(v.axis.w>=8.);
-                    if(uint(link.z)>=granted(family,414u+kind*10u+family,uint(link.w),nearRoot)) continue;
+                    if(uint(link.z)>=granted(family,414u+kind*10u+family,uint(link.w),nearRoot,0u)) continue;
                     // Carry the parent tip through the very same placement and
                     // node deformation as the tube. Keep the blade controls.
                     v.p.xyz=parent.xyz;
@@ -402,7 +452,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
                         v.q.y=max(origin.y+.0008,v.q.y-.25*fall);
                     }
                 }
-                uint leafFlags=mask|(uint(round(wet*255.))<<9);
+                uint leafFlags=mask|(uint(round(wet*255.))<<9)|(canopy<<17u);
                 {
                     float type=v.p.w;
                     v.axis.xz=rotate2(v.axis.xz,rot);
@@ -493,7 +543,7 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         float overhead=saturate((-front_time.y-.5)*6.5);
         float d=dist/max(.01,eye_focal.w);
         if(!forced && d>last.x*(1.+last.y)) continue;
-        // Retain blade silhouettes under the camera. Attenuate cards
+        // Retain blade silhouettes under the camera. Attenuate distant leaves
         // past the extended blade range without revealing a bare chart.
         ends.z=min(ends.z*(1.+overhead*1.15),ends.w-.1);
         float cov=1.-.52*overhead*saturate((d/ends.z-.88)*2.5);
@@ -515,19 +565,20 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         uint total=uint(round(cov*255.));
         uint fine=uint(round(ratio*total));
         if(total==0u) continue;
-        decisions[slot]=level|(fine<<3)|(total<<11);
+        decisions[slot]=level|(fine<<3)|(total<<11)|(uint(forced)<<19);
         float2 bend=0.;
 #else
         uint level=previous&7u;
         uint fine=(previous>>3)&255u;
         uint total=(previous>>11)&255u;
+        bool forced=(previous&(1u<<19))!=0u;
         float2 flow=wind_bend(wind,head.xyz);
         float phase=front_time.w*5.648+head.x*12.+head.z*9.+2.97;
         float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
         float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
 #endif
-        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,workers,bend);
-        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,workers,bend);
+        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,workers,bend,forced);
     }
 }
 #endif

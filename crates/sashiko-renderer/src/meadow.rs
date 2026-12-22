@@ -184,7 +184,7 @@ impl Programs {
             // SAFETY: digest-pinned native shaders. Reset covers exactly 384*1024
             // six-row records and all 512 counters. Cull reads the two texture
             // views with Load and only writes bounded, independently ticketed
-            // records. Budget and cull restrict counter addresses to 0..474.
+            // records. Budget and cull restrict counter addresses to 0..480.
             // The extra cull groups split 13x13 cells among 32 groups
             // each. Tickets still check both the bank and the bin limit.
             // The budget kernel owns one cell per lane in a window no

@@ -214,14 +214,23 @@ impl Table {
                     let mut at = start;
                     let key = |idx: u32| (p.axes[idx as usize].seed, idx);
                     for batch in &mut by_shape {
-                        batch.sort_unstable_by_key(|s| key(s.axis));
+                        // L2+ keeps the cogon prefix independent of turf thinning.
+                        // L0 parent lookups still use the unmodified seed order.
+                        batch.sort_unstable_by_key(|s| {
+                            (l >= 2 && p.axes[s.axis as usize].tile < 8, key(s.axis))
+                        });
                     }
                     for (shape, batch) in by_shape.iter().enumerate() {
                         if batch.is_empty() {
                             continue;
                         }
                         let first = self.0.len();
-                        self.0[at] = [first as f32, batch.len() as f32, shape as f32, 0.];
+                        let cogon = if l >= 2 {
+                            batch.partition_point(|s| p.axes[s.axis as usize].tile >= 8)
+                        } else {
+                            0
+                        };
+                        self.0[at] = [first as f32, batch.len() as f32, shape as f32, cogon as f32];
                         at += 1;
                         self.0.resize(first + batch.len(), [0.; 4]);
                         for (j, s) in batch.iter().enumerate() {

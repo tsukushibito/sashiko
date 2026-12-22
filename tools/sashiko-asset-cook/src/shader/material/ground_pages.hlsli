@@ -111,7 +111,7 @@ MaterialClosure ground_pages(MaterialClosure bed, MaterialFrame f, float3 view, 
     uint2 physical;
     float4 mask=surface_data.mask, site=surface_data.detail, meadow=surface_data.meadow;
     float span=max(length(chart.dx),length(chart.dy))*.8;
-    float canopy=meadow.a*smoothstep(.012,.060,span);
+    float canopy=ground_canopy(meadow.a,abs(dot(view,f.n)),span);
     float fraction=dot(mask,1.0.xxxx)+site.x;
     if(fraction<.001 && canopy<=0.) return bed;
     pages.GetDimensions(physical.x,physical.y);

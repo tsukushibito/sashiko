@@ -1,0 +1,30 @@
+"""Synthetic checks for the spatial metrics, independent of the renderer."""
+import unittest
+
+import numpy as np
+
+from grass_distance import measure
+
+
+class GrassDistance(unittest.TestCase):
+    def test_uniform_shade_does_not_count_as_dark_specks(self):
+        pixels = np.full((18, 18, 3), 20., dtype=np.float32)
+        pixels[8, 8] = 5.
+        self.assertEqual(measure(pixels, (4, 4, 14, 14))["dark_percent"], 0.)
+
+    def test_region_edge_uses_the_neighboring_pixels_outside_the_crop(self):
+        pixels = np.full((16, 16, 3), 120., dtype=np.float32)
+        pixels[3, 3] = 50.
+        pixels[12, 12] = 60.
+        self.assertEqual(measure(pixels, (3, 3, 13, 13))["dark_percent"], 1.)
+
+    def test_relative_green_ignores_uniform_gain(self):
+        reference = np.full((16, 16, 3), 100., dtype=np.float32)
+        pixels = reference * .5
+        pixels[3:8, 3:13, 1] = 90.
+        result = measure(pixels, (3, 3, 13, 13), reference)
+        self.assertEqual(result["greener_percent"], 50.)
+
+
+if __name__ == "__main__":
+    unittest.main()

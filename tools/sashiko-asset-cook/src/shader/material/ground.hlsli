@@ -9,13 +9,10 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
 #else
     float4 mask=surface_data.mask, site=surface_data.detail, meadow=surface_data.meadow;
     float fraction=dot(mask,1.0.xxxx)+site.x;
-    // The clumps fade to a diffuse footprint. Keep the wet substrate,
-    // micro-relief and rut lighting between stems.
-    float span=max(length(chart.dx),length(chart.dy))*.8;
-    float canopy=meadow.a*smoothstep(.012,.060,span);
-    if(fraction<0.001 && canopy<=0.) return bed;
-    float3 eye=float3(dot(view,f.t),dot(view,f.b),abs(dot(view,f.n)));
     float footprint=max(length(chart.dx),length(chart.dy))*.8;
+    float3 eye=float3(dot(view,f.t),dot(view,f.b),abs(dot(view,f.n)));
+    float canopy=ground_canopy(meadow.a,eye.z,footprint);
+    if(fraction<0.001 && canopy<=0.) return bed;
     float close=1.-smoothstep(.001,.005,footprint);
     float fade=close*smoothstep(.12,.45,eye.z);
     float2 parallax=eye.xy/max(.35,eye.z)*.006*fade;

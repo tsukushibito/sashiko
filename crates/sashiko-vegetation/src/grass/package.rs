@@ -421,6 +421,40 @@ mod tests {
         assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 5, 1, 4, 2, 3, 2]);
     }
 
+    #[cfg(feature = "renderer")]
+    #[test]
+    fn mixed_ranges_keep_cogon_when_turf_returns_to_the_ground() {
+        let (bytes, _, _) = sample();
+        let mut p = Prototype::read(&bytes).unwrap();
+        // The cogon seed sorts after turf if species grouping is lost.
+        let mut cogon = p.axes[1];
+        cogon.tile = 8;
+        cogon.seed += 1;
+        p.axes.push(cogon);
+        for cells in &mut p.lod[2..] {
+            let strips = &mut cells[0].strips;
+            strips.push(Strip {
+                axis: 2,
+                ..strips[0]
+            });
+        }
+        let mut table = super::super::render::atlas::Table::stands();
+        table.add(0, &p).unwrap();
+        let image = table.finish().unwrap();
+        let word = |row: usize, channel: usize| {
+            let i = row * 16 + channel * 4;
+            f32::from_le_bytes(image.bytes[i..i + 4].try_into().unwrap()) as usize
+        };
+        let base = word(0, 2);
+        for offset in [20, 24, 25] {
+            let range = word(base + offset, 0);
+            assert_eq!((word(range, 1), word(range, 3)), (2, 1));
+            let first = word(range, 0);
+            assert_eq!(word(word(first, 0) + 3, 3), 8);
+            assert_eq!(word(word(first + 1, 0) + 3, 3), 7);
+        }
+    }
+
     #[test]
     fn reaction_header_is_checked_and_independent_of_geometry() {
         let (mut bytes, _, _) = sample();

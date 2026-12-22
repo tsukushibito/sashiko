@@ -1,5 +1,14 @@
 #ifndef SASHIKO_GROUND_SITE
 #define SASHIKO_GROUND_SITE
+// Vertical coverage comes from the stand's top view. A grazing ray
+// crosses more foliage before reaching soil. Scale the interception odds,
+// bounding the path at the horizon. Empty/fully covered sites stay so.
+float ground_canopy(float vertical, float cosine, float span) {
+    float projected=vertical/(vertical+(1.-vertical)*clamp(cosine,.24,1.));
+    // A 20 m overhead view covers about 19 mm per pixel at 1080p.
+    // Finish the handoff there, allowing for longer grazing footprints.
+    return projected*smoothstep(.008,.019/max(cosine,.45),span);
+}
 struct GroundSite {
     float4 mask;
     float4 detail;

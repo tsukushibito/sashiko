@@ -32,7 +32,8 @@ BladeVertex distant_leaf(uint address, float3 grid) {
     v.normal=normal;
     v.tangent=float4(side,-1.);
     v.uv=float2((float(tile)+.04+.92*grid.x)/16.,.002+.996*t);
-    v.mask=(header.w&511u)|(((header.w>>(tile>=8u ? 17u:9u))&255u)<<9);
+    v.mask=(header.w&511u)|(((header.w>>(tile>=8u ? 17u:9u))&255u)<<9)
+          |((header.w>>25u)<<17u);
     return v;
 }
 BladeVertex blade_vertex(uint address,float3 grid) {
