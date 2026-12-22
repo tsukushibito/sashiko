@@ -435,7 +435,7 @@ impl Stage {
                 object.mesh = self.rt.meshes.create(page.mesh)?;
             }
             if let Some(p) = &atlas {
-                p.bind(&mut self.rt.materials, self.rt.handles)?;
+                p.bind(&mut self.rt.materials, self.rt.handles, self.rt.outcrop)?;
             }
             surface.bind(&mut self.rt.materials, &self.rt.handles)?;
             let mut ready = SceneAssets::new(&mut self.rt.meshes, &mut self.rt.materials, &objects);
@@ -463,9 +463,11 @@ impl Stage {
         if let Err(error) = prepare {
             renderer.retire_probes(&mut probes)?;
             if atlas.is_some() {
-                self.rt
-                    .maps
-                    .restore_atlas(&mut self.rt.materials, self.rt.handles)?;
+                self.rt.maps.restore_atlas(
+                    &mut self.rt.materials,
+                    self.rt.handles,
+                    self.rt.outcrop,
+                )?;
             }
             self.rt
                 .maps

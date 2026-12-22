@@ -5,6 +5,7 @@ use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
+pub(super) mod mineral;
 pub use cover::{Cover, Models};
 
 pub const SOIL: usize = 0;
@@ -161,6 +162,7 @@ impl Rays {
                 });
                 let rgb = ground.habitat.sites[j * g.dimensions()[0] + i]
                     .albedo(rgb, &ground.habitat.palette);
+                let rgb = mineral::indirect(ground, [a.x(), a.z()], rgb);
                 self.push([a, c, b], rgb);
                 self.push([b, c, d], rgb);
             }
@@ -176,8 +178,7 @@ pub struct Page {
     pub mesh: MeshData,
 }
 
-fn outcrop(field: &crate::terrain::RockField) -> Result<MeshData> {
-    let mut buffer = Buffer::default();
+fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<MeshData> {
     let mut normals = vec![None; field.library.prototypes.len()];
     for rock in &field.instances {
         let i = rock.prototype as usize;
@@ -200,7 +201,21 @@ fn outcrop(field: &crate::terrain::RockField) -> Result<MeshData> {
             .indices
             .extend(shell.triangles.iter().flatten().map(|&v| start + v));
     }
-    buffer.caster()
+    if !field.mineral_surface {
+        return buffer.caster();
+    }
+    buffer.ensure_triangle()?;
+    let gravel = buffer
+        .vertices
+        .iter()
+        .map(|v| grain_chart(Vec3::from(v.position())))
+        .collect::<Vec<_>>();
+    Ok(MeshData::pbr_uv1_with_shadow_meshlets(
+        &buffer.vertices,
+        &gravel,
+        &buffer.indices,
+        sashiko_renderer::mesh::ShadowPartition::Spatial,
+    )?)
 }
 pub struct Geometry {
     pub pages: Vec<Page>,
@@ -234,14 +249,26 @@ impl Geometry {
             &groups[..]
         };
         let mut pages = Vec::with_capacity(OBJECTS + 1);
+        let mut stone = Buffer::default();
+        let strata = mineral::map(ground);
         for (slot, ids) in layout.iter().enumerate() {
-            if previous.is_some_and(|(c, _)| {
-                !ids.iter()
-                    .any(|id| c.collision.contains(id) || c.shading.contains(id))
-            }) {
+            if strata.is_none()
+                && previous.is_some_and(|(c, _)| {
+                    !ids.iter()
+                        .any(|id| c.collision.contains(id) || c.shading.contains(id))
+                })
+            {
                 continue;
             }
-            let (patch, detail_uv) = patch_surface(ground.detail, ids, Some(normals))?;
+            let (mut patch, mut detail_uv) =
+                patch_surface(ground.detail, ids, strata.is_none().then_some(normals))?;
+            if let Some(map) = strata {
+                mineral::partition(ground.detail, ids, map, &mut patch, &mut stone)?;
+                if patch.indices.is_empty() {
+                    patch.ensure_triangle()?;
+                    detail_uv.resize(patch.vertices.len(), [0.; 2]);
+                }
+            }
             let mesh = MeshData::pbr_uv1_with_shadow_meshlets(
                 &patch.vertices,
                 &detail_uv,
@@ -254,11 +281,14 @@ impl Geometry {
                 mesh,
             });
         }
-        if let Some(field) = ground.rocks.filter(|r| !r.instances.is_empty()) {
+        if let Some(field) = ground
+            .rocks
+            .filter(|r| r.mineral_surface || !r.instances.is_empty())
+        {
             pages.push(Page {
                 slot: OUTCROP,
                 kind: ROCK,
-                mesh: outcrop(field)?,
+                mesh: outcrop(field, stone)?,
             });
         }
         let cover = if let Some(models) = models {

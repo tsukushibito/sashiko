@@ -282,11 +282,7 @@ impl TerrainRenderer {
         let mut objects = Vec::new();
         // Stable motion and QA IDs, even when prop pages are absent.
         let mut indices = [usize::MAX; geometry::OBJECTS + 1];
-        let outcrop = if let Some(field) = ground
-            .rocks
-            .as_ref()
-            .filter(|r| r.mineral_surface && !r.instances.is_empty())
-        {
+        let outcrop = if let Some(field) = ground.rocks.as_ref().filter(|r| r.mineral_surface) {
             let graph = graphs.get("outcrop").ok_or("missing mineral material")?;
             if !matches!(&graph.nodes[graph.output.0], ir::Node::Layer {
                 layer: ir::Layer::Mineral { period_m, .. }, ..

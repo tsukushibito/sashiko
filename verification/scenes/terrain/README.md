@@ -62,6 +62,34 @@ cargo run --locked --release -p terrain-lab --example granite -- "$taskRun/speci
 出力先を分け、同じ設定で `--vulkan` も確認する。
 `--rock-lod 0`、`1`、`2` は表示用の形状を固定する。衝突面と間接光用の形状はそのままにする。
 
+### 岩壁の試作
+
+`cargo run --locked --release -p terrain-lab --example walls -- $taskRun` で
+基準の渓谷から `material.json`、`shape.json`、`walls.json` を作る。
+右岸の岩棚、左手前の岩塊、林道終端の支持点と保護域の判定を `support.csv` に残す。
+接地しない場合や保護域に重なる場合は原本の出力前に停止する。
+下と上の床、天井、カメラの停止高さ、歩行距離は `contact.csv` に残す。
+この試作での `--bare-ground` は植生と小物を外し、地質設定で配置した岩を残す。
+`--survey under-shelf` と `--survey on-shelf` は同じ XZ の岩棚の下と上を確認する追加の固定視点。
+上記の定点と動画の `--source` だけを切り替え、静止画を
+`$taskRun/版-視点-天候`、動画の連番を `$taskRun/版-ravine-pass-pass` に出力する。
+基準の `ravine.json` には版名 `base` を使う。
+
+```powershell
+New-Item -ItemType Directory -Force "$taskRun/review"
+python verification/scenes/terrain/ravine_video.py "$taskRun/review/before-after.mp4" "$taskRun/base-ravine-pass-pass" "$taskRun/walls-ravine-pass-pass"
+python verification/scenes/terrain/survey_review.py --ravine $taskRun "$taskRun/review" "base=現行" "material=材質のみ" "shape=形状のみ" "walls=岩壁と材質"
+cargo test --release --locked -p terrain-lab shelf_keeps
+```
+
+岩棚の下から見える対岸は反復模様も確認する。正午固定、1920 × 1080、左上原点で
+`under-shelf` の X 365〜1169、Y 346〜645 を OpenCV のグレースケールで読み、
+float32 に変換する。標準偏差 1.4 と 9 ピクセルのガウス平滑化の差を取り、四辺を
+76 ピクセルずつ除いた部分をテンプレートに `TM_CCOEFF_NORMED` で元の差分画像を検索する。
+移動距離 20〜76 ピクセルの最大相関と変位を残す。近景の細部は `west-spur` の
+X 585〜825、Y 120〜387 から標準偏差 1.45 ピクセルの平滑化を引いた残差の標準偏差を使う。
+構図・光源・配置を維持して材質の変更前後を比べる指標で、実写真との一致度は示さない。
+
 ### 同じ構図で比べる
 
 調査画像の出力先を `$taskRun/版-視点-天候`（例 `before-east-wall-noon`）とし、

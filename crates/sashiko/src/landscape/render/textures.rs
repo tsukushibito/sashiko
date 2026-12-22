@@ -106,6 +106,7 @@ impl Texture {
 #[derive(Clone)]
 pub struct Baked {
     cells: [usize; 2],
+    apron: Vec<u8>,
     pub color: Vec<u8>,
     pub cover: Vec<u8>,
     // Preserve the matching offscreen terrain and grain coordinates. A
@@ -172,6 +173,7 @@ impl Baked {
         }
         Ok(Self {
             cells,
+            apron: Vec::new(),
             color: vec![0; rw * rh * 4],
             cover: vec![0; cw * ch * 4],
             horizon: vec![[0; 8]; rw * rh],
@@ -182,6 +184,10 @@ impl Baked {
             habitat: vec![0; cw * ch * 4],
             extra: vec![0; cw * ch * 4],
         })
+    }
+    fn prepare_apron(&mut self, ground: TerrainSurface<'_>) -> Vec<u8> {
+        let next = mineral::map(ground).map(mineral::apron).unwrap_or_default();
+        std::mem::replace(&mut self.apron, next)
     }
     pub fn fill(
         &mut self,
@@ -222,8 +228,12 @@ impl Baked {
             return Err("incompatible terrain edit".into());
         }
         let mut dirty = vec![false; w * h];
+        let previous_apron = self.prepare_apron(ground);
         for (k, site) in ground.habitat.sites.iter().enumerate() {
-            if *site != self.sites[k] || ground.habitat.bank[k] != self.bank[k] {
+            if *site != self.sites[k]
+                || ground.habitat.bank[k] != self.bank[k]
+                || previous_apron.get(k) != self.apron.get(k)
+            {
                 let (x, z) = (k % (w + 1), k / (w + 1));
                 for row in z.saturating_sub(1)..z.min(h - 1) + 1 {
                     dirty[row * w + x.saturating_sub(1)..=row * w + x.min(w - 1)].fill(true);
@@ -330,6 +340,21 @@ impl Baked {
                     let d = ground.vertex([i + 1, j + 1]);
                     let [x, z] = grid.world([i, j]);
                     let detailed = detail.cell([i, j]).unwrap().1.len() > 2;
+                    let k = j * w + i;
+                    let stones = if self.apron.is_empty() {
+                        [0; 4]
+                    } else {
+                        [k, k + 1, k + w, k + w + 1].map(|i| self.apron[i])
+                    };
+                    let talus = |u: f32, v: f32, variation: f32| {
+                        if stones == [0; 4] {
+                            return 0.;
+                        }
+                        let [a, b, c, d] = stones;
+                        let row = |x: u8, y: u8| f32::from(x) * (1. - u) + f32::from(y) * u;
+                        let w = (row(a, b) * (1. - v) + row(c, d) * v) / 255.;
+                        (w + 3.1 * variation * w * (1. - w)).clamp(0., 1.)
+                    };
                     let margin = |u: f32, v: f32| {
                         let row = |j: usize| bank[j * w + i] * (1. - u) + bank[j * w + i + 1] * u;
                         row(j) * (1. - v) + row(j + 1) * v
@@ -347,6 +372,7 @@ impl Baked {
                             let pixel = (ch - 1 - j * COVER_RATE - y1) * cw + i * COVER_RATE + x1;
                             let m = self.variation[pixel] as f32 / 127.;
                             let gravel = weight(3);
+                            let debris = talus(u, v, m);
                             let rut = if detailed {
                                 detail
                                     .sample_at([x + u * grid.spacing(), z + v * grid.spacing()])
@@ -378,6 +404,7 @@ impl Baked {
                                 (row(index) * (1. - v) + row(index + w) * v)
                                     * (1. - rut)
                                     * (1. - water)
+                                    * (1. - debris)
                             });
                             let density =
                                 (1. + 0.42 * m).min(1. / habitat.iter().sum::<f32>().max(0.01));
@@ -400,6 +427,7 @@ impl Baked {
                                 + 0.91 * bank
                                 + 0.5 * m)
                                 .clamp(0., 1.);
+                            let fraction = fraction + debris * (1. - fraction);
                             let weights = [water * 0.80, rut, fraction * 2., fraction * 2. - 1.];
                             self.cover[4 * pixel..4 * pixel + 4]
                                 .copy_from_slice(&weights.map(|w| (w * 255. + 0.5) as u8));
@@ -430,13 +458,15 @@ impl Baked {
                                 (ch - 1 - j * COVER_RATE - 2 * y1) * cw + i * COVER_RATE + 2 * x1;
                             let m = self.variation[pixel] as f32 / 127.;
                             let value = mineral_tint(x, z, m);
+                            let debris = talus(u, v, m);
                             let rock = (b.material[0] as f32 + c.material[0] as f32) / 510.;
                             for k in 0..3 {
                                 let wall = (ax * px[k] + ay * py[k] + az * pz[k]) / (ax + ay + az);
                                 let lowland = value;
                                 let mineral = (wall * [1.9, 2.0, 2.3][k]).min(255.);
-                                self.color[index + k] =
-                                    ((1. - rock) * lowland + rock * mineral) as u8;
+                                let base = (1. - rock) * lowland + rock * mineral;
+                                // sRGB 224 decodes to .745, also used by the mineral base.
+                                self.color[index + k] = (base + (224. - base) * debris) as u8;
                             }
                             self.color[index + 3] = 255;
                             self.landscape(&site.palette, detail, 2 * i + x1, 2 * j + y1)?;
@@ -869,11 +899,31 @@ fn binding(slot: usize) -> (usize, &'static str) {
         _ => unreachable!(),
     }
 }
+fn bind_atlas_image(
+    m: &mut Materials,
+    handles: [MaterialHandle; 5],
+    outcrop: Option<MaterialHandle>,
+    slot: usize,
+    image: &ManagedImage,
+) -> Result<()> {
+    let (kind, key) = binding(slot);
+    m.set_image(handles[kind], key, fixed(image)?)?;
+    if let Some(rock) = outcrop
+        && matches!(slot, 2..=4)
+    {
+        m.set_image(rock, key, fixed(image)?)?;
+    }
+    Ok(())
+}
 impl AtlasUpdate {
-    pub fn bind(&self, m: &mut Materials, handles: [MaterialHandle; 5]) -> Result<()> {
+    pub fn bind(
+        &self,
+        m: &mut Materials,
+        handles: [MaterialHandle; 5],
+        outcrop: Option<MaterialHandle>,
+    ) -> Result<()> {
         for (slot, image) in &self.replacements {
-            let (kind, key) = binding(*slot);
-            m.set_image(handles[kind], key, fixed(image)?)?;
+            bind_atlas_image(m, handles, outcrop, *slot, image)?;
         }
         Ok(())
     }
@@ -938,10 +988,14 @@ impl Maps {
             stone,
         })
     }
-    pub fn restore_atlas(&self, m: &mut Materials, handles: [MaterialHandle; 5]) -> Result<()> {
-        for i in [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12] {
-            let (kind, key) = binding(i);
-            m.set_image(handles[kind], key, fixed(&self.fixed[i])?)?;
+    pub fn restore_atlas(
+        &self,
+        m: &mut Materials,
+        handles: [MaterialHandle; 5],
+        outcrop: Option<MaterialHandle>,
+    ) -> Result<()> {
+        for i in 0..13 {
+            bind_atlas_image(m, handles, outcrop, i, &self.fixed[i])?;
         }
         Ok(())
     }
@@ -977,6 +1031,7 @@ impl Maps {
         };
         let stone = read("stone")?;
         let mut baked = Baked::new(ground.detail.base().grid())?;
+        baked.prepare_apron(ground.surface());
         baked.fill_cells(
             &ground.habitat,
             &ground.detail,
@@ -1202,6 +1257,9 @@ impl Maps {
                     ("mineral", fixed(&color)?),
                     ("fracture", fixed(&relief)?),
                     ("stain", fixed(&weather)?),
+                    ("gravel", tex("gravel")?),
+                    ("gravel_n", tex("gravel_n")?),
+                    ("relief", tex("relief")?),
                 ],
             )?;
             images.extend([color, relief, weather]);
@@ -1403,11 +1461,12 @@ impl Maps {
                 mask = baked.update_surface(&before.detail, surface, &self.stone, changes)?;
                 meadow::PlacementUpdate::Cells(&mask)
             } else {
+                let before = baked.prepare_apron(surface);
                 baked.fill_cells(
                     surface.habitat,
                     surface.detail,
                     atlas.and_then(|a| a.stone.as_ref()).unwrap_or(&self.stone),
-                    Some(changes),
+                    (before == baked.apron).then_some(changes),
                     Update::Tiles,
                     surface.river,
                 )?;

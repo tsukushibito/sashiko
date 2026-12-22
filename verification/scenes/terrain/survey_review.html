@@ -35,6 +35,7 @@ footer {justify-content:space-between;color:#bdc5bf;font-size:.9rem}
 <label id="l">左<select id="left"></select></label>
 <label id="r">右<select id="right"></select></label>
 <button id="swap" type="button">左右を入れ替える</button>
+<!--MOVIE-->
 </nav>
 <main>
 <figure><img id="after" alt=""><img id="before" alt=""><span id="rule"></span>
@@ -51,6 +52,7 @@ footer {justify-content:space-between;color:#bdc5bf;font-size:.9rem}
 const rows=/*SHOTS*/;
 const id=x=>document.getElementById(x);
 const names={valley:'渓谷全景','east-wall':'右の岩壁','west-spur':'左手前の斜面','road-cut':'林道終点',
+    'under-shelf':'右岸の岩棚の下','on-shelf':'右岸の岩棚の上',
     quarry:'原型 12 種',specimen:'節理と接地',mineral:'鉱物粒子',noon:'正午',dusk:'夕方',rain:'雨天',cloud:'曇天',night:'夜間'};
 const view=id('view'), sky=id('sky'), left=id('left'), right=id('right'), cut=id('cut');
 const row=()=>rows.find(x=>x.view===view.value && x.weather===sky.value);

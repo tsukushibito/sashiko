@@ -222,7 +222,12 @@ impl Editor {
                 return;
             };
             let floor = y + 0.18;
-            lens.eye = Vec3::new(x, p.y().min(250.).max(floor), z);
+            let target = Vec3::new(x, p.y().min(250.).max(floor), z);
+            lens.eye = if self.mode == Mode::Fly {
+                s.rt.ground.camera_position(lens.eye, target, 0.09)
+            } else {
+                target
+            };
         }
     }
     fn key(
@@ -518,7 +523,10 @@ impl Editor {
             }
             Mode(m) => {
                 if m.grounded() {
-                    s.feet = s.rt.ground.feet([s.rt.lens.eye.x(), s.rt.lens.eye.z()])?;
+                    s.feet =
+                        s.rt.ground
+                            .feet_below(s.rt.lens.eye, 512.)
+                            .ok_or("no walk surface under camera")?;
                     m.follow(s);
                     s.rt.lens.pitch = if m == super::Mode::Close {
                         s.rt.lens.pitch.min(-0.76)

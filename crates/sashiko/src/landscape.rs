@@ -19,8 +19,13 @@ pub mod render;
 pub use render::{TerrainRenderer, TerrainSettings};
 
 #[cfg(feature = "physics")]
+mod collision;
+#[cfg(feature = "physics")]
 pub struct TerrainPhysics {
     parts: Vec<PreparedStaticMesh>,
+    field: Option<Arc<RockField>>,
+    outcrops: Vec<collision::SolidPatch>,
+    highest_rock: f32,
     world: PhysicsWorld,
     walking: Option<PhysicsWorld>,
     motor: CapsuleMotor,
@@ -36,6 +41,7 @@ impl TerrainPhysics {
     fn build(
         detail: &TerrainDetail,
         scene: &crate::terrain::TerrainLayout,
+        field: Option<Arc<RockField>>,
         previous: Option<(&Self, &TerrainChangeSet)>,
     ) -> Result<Self> {
         let grid = detail.base().grid();
@@ -56,14 +62,17 @@ impl TerrainPhysics {
             part.install(&mut world)?;
             parts.push(part);
         }
+        let outcrops = collision::prepare(field.as_deref(), previous.map(|p| p.0))?;
+        Self::install_rocks(&outcrops, &mut world)?;
         world.synchronize();
-        // Picking and feet must always hit the original detailed surface.
-        // The walking world shares its prepared mesh indices and adds trunks.
+        // Picking and walking share both the detailed bed and the solid
+        // outcrops. Only the walking and camera world adds tree trunks.
         let walking = if scene.plants.iter().any(|p| p.trunk > 0.) {
             let mut solid = PhysicsWorld::new(Vec3::ZERO, 1. / 60.);
             for part in &parts {
                 part.install(&mut solid)?;
             }
+            Self::install_rocks(&outcrops, &mut solid)?;
             let mut vertices = Vec::new();
             let mut triangles = Vec::new();
             for tree in scene.plants.iter().filter(|p| p.trunk > 0.) {
@@ -91,6 +100,12 @@ impl TerrainPhysics {
 
         Ok(Self {
             parts,
+            field,
+            highest_rock: outcrops
+                .iter()
+                .map(|part| part.top)
+                .fold(f32::NEG_INFINITY, f32::max),
+            outcrops,
             world,
             walking,
             motor,
@@ -164,6 +179,7 @@ impl TerrainRuntime {
         Ok(Arc::new(TerrainPhysics::build(
             detail,
             &self.scene,
+            self.rocks.clone(),
             Some((&self.physics, delta)),
         )?))
     }
@@ -214,13 +230,20 @@ impl TerrainRuntime {
         #[cfg(feature = "physics")]
         let physics = match previous {
             Some((old, delta))
-                if delta.collision.is_empty() && old.scene.plants == scene.plants =>
+                if delta.collision.is_empty()
+                    && old.scene.plants == scene.plants
+                    && match (&old.rocks, &rocks) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    } =>
             {
                 old.physics.clone()
             }
             _ => Arc::new(TerrainPhysics::build(
                 &detail,
                 scene,
+                rocks.clone(),
                 previous.map(|(o, d)| (&*o.physics, d)),
             )?),
         };
@@ -305,10 +328,13 @@ impl TerrainRuntime {
     }
     #[cfg(feature = "physics")]
     pub fn feet(&self, [x, z]: [f32; 2]) -> Result<Vec3> {
-        Ok(self
-            .ray(Vec3::new(x, 256., z), -Vec3::Y * 512.)
-            .ok_or("no ground at walk start")?
-            + Vec3::Y * 0.02)
+        let bed = self
+            .detail
+            .height([x, z])
+            .ok_or("outside the walkable terrain")?;
+        let start = bed.max(self.physics.highest_rock) + 1.;
+        self.feet_below(Vec3::new(x, start, z), start - bed + 1.)
+            .ok_or_else(|| "no ground at walk start".into())
     }
     #[cfg(feature = "physics")]
     pub fn walk(&self, feet: Vec3, step: Vec3) -> Vec3 {

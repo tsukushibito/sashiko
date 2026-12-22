@@ -59,9 +59,16 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
         529,
     );
     let (inclusion, rim) = grains(seed ^ 13, u + 0.002 * fleck, v - 0.013 * warp, 127);
-    let quartz = smooth((mineral - 0.50 + 0.15 * band) * 5.);
-    let mica = smooth((0.17 + 0.13 * grain_flow - 0.09 * band - mineral) * 9.);
-    let feldspar = smooth((inclusion - 0.79) * 10.) * (1. - mica);
+    // Coarse feldspar twins and clusters of small dark flakes. Keep the
+    // association at millimetre scale, independent of the broad colour bands.
+    let cluster = smooth((0.36 + 0.22 * fleck - inclusion) * 4.);
+    let mica = smooth(
+        (0.117 + 0.18 * grain_flow + 0.39 * cluster - 0.086 * band - mineral + 0.095 * sand) * 12.,
+    );
+    let quartz = smooth((mineral - 0.53 + 0.19 * band) * 6.) * (1. - mica);
+    let feldspar = smooth((inclusion - 0.71 + 0.085 * fleck) * 8.)
+        * (1. - mica)
+        * (0.48 + 0.52 * smooth(mineral * 2.));
     let vein = smooth(1. - (band + 0.33 * drift + 0.07 * fleck).abs() * 14.) * smooth(0.57 + drift);
     // Finite, branched joints. Following a noise contour alone produces
     // conspicuous closed rings when neighbouring walls use the same chart.
@@ -81,15 +88,16 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
         (0.33 + 0.58 * fracture + 0.22 * loose - 0.17 * quartz).clamp(0., 1.),
     ];
     // Reflectance is independent of the surface orientation, sun and relief.
-    let light = 0.47 + 0.113 * drift + 0.079 * band + 0.078 * fleck + 0.063 * sand + 0.081 * quartz
-        - 0.192 * mica
-        + 0.079 * feldspar
-        + 0.161 * vein
-        - 0.106 * fracture;
+    let light =
+        0.536 + 0.081 * drift + 0.082 * band + 0.095 * fleck + 0.077 * sand + 0.134 * quartz
+            - 0.335 * mica
+            + 0.161 * feldspar
+            + 0.161 * vein
+            - 0.106 * fracture;
     let color = [
-        light + 0.053 * stain + 0.023 * feldspar,
+        light + 0.047 * stain + 0.022 * feldspar - 0.011 * quartz,
         light - 0.008 * feldspar,
-        light + 0.016 * quartz - 0.066 * stain - 0.049 * feldspar,
+        light + 0.032 * quartz - 0.062 * stain - 0.033 * feldspar,
     ];
     let roughness = (0.71 + 0.11 * stain + 0.09 * loose - 0.21 * quartz - 0.15 * mica
         + 0.12 * fleck)
@@ -160,6 +168,7 @@ pub fn material(seed: u64, edge: u32) -> io::Result<RockMaterial> {
         );
     }
     drop(field);
+    separate_grain(&mut color, n);
     mip_chain(&mut color, n, true);
     mip_chain(&mut relief, n, false);
     mip_chain(&mut weather, n, false);
@@ -174,18 +183,63 @@ pub fn material(seed: u64, edge: u32) -> io::Result<RockMaterial> {
     Ok(result)
 }
 
-// Filter reflectance in linear space. Normal XY, roughness and the mask
-// channels are already linear. Z is reconstructed after texture filtering.
-fn mip_chain(pixels: &mut Vec<u8>, mut n: usize, color: bool) {
-    pixels.reserve(4 * (n * n - 1) / 3);
-    let decode: [f32; 256] = std::array::from_fn(|i| {
+fn reflectance() -> [f32; 256] {
+    std::array::from_fn(|i| {
         let x = i as f32 / 255.;
         if x <= 0.04045 {
             x / 12.92
         } else {
             ((x + 0.055) / 1.055).powf(2.4)
         }
-    });
+    })
+}
+
+fn srgb(linear: f32) -> u8 {
+    lane(if linear <= 0.0031308 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1. / 2.4) - 0.055
+    })
+}
+
+// A repeated albedo should carry crystal-scale variation. Staining at
+// cliff scale belongs to the wider charts in the mineral shader. Compute
+// a low pass at 8 cm and sample it periodically even at the tile border.
+// Scale linear light to preserve dark mica and the colour of each fleck.
+fn separate_grain(color: &mut [u8], n: usize) {
+    const SIDE: usize = 32;
+    let step = n / SIDE;
+    let decode = reflectance();
+    let encode: [u8; 4096] = std::array::from_fn(|i| srgb(i as f32 / 4095.));
+    let mut low = [0.; SIDE * SIDE];
+    for (i, px) in color.as_chunks::<4>().0.iter().enumerate() {
+        let [r, g, b, _] = px.map(|k| decode[k as usize]);
+        low[(i / n / step) * SIDE + i % n / step] += 0.213 * r + 0.715 * g + 0.072 * b;
+    }
+    let mean = low.iter().sum::<f32>() / low.len() as f32;
+    let axis = |i: usize| {
+        let t = (i as f32 + 0.5) / step as f32 - 0.5;
+        let lo = (t.floor() as isize).rem_euclid(SIDE as isize) as usize;
+        (lo, (lo + 1) % SIDE, t - t.floor())
+    };
+    for (i, px) in color.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, r, u) = axis(i % n);
+        let (y, b, v) = axis(i / n);
+        let row = |y| lerp(low[y * SIDE + x], low[y * SIDE + r], u);
+        let light = lerp(row(y), row(b), v);
+        let gain = lerp(1., (mean / light.max(0.0001)).clamp(0.48, 1.95), 0.94);
+        for k in &mut px[..3] {
+            let idx = (decode[*k as usize] * gain * 4095. + 0.5) as usize;
+            *k = encode[idx.min(4095)];
+        }
+    }
+}
+
+// Filter reflectance in linear space. Normal XY, roughness and the mask
+// channels are already linear. Z is reconstructed after texture filtering.
+fn mip_chain(pixels: &mut Vec<u8>, mut n: usize, color: bool) {
+    pixels.reserve(4 * (n * n - 1) / 3);
+    let decode = reflectance();
     while n > 1 {
         let start = pixels.len() - n * n * 4;
         for y in (0..n).step_by(2) {
@@ -200,11 +254,7 @@ fn mip_chain(pixels: &mut Vec<u8>, mut n: usize, color: bool) {
                     ];
                     let value = if color && c < 3 {
                         let linear = 0.25 * quad.map(|b| decode[b as usize]).iter().sum::<f32>();
-                        lane(if linear <= 0.0031308 {
-                            linear * 12.92
-                        } else {
-                            1.055 * linear.powf(1. / 2.4) - 0.055
-                        })
+                        srgb(linear)
                     } else {
                         ((quad.map(u16::from).iter().sum::<u16>() + 2) / 4) as u8
                     };
@@ -219,6 +269,22 @@ fn mip_chain(pixels: &mut Vec<u8>, mut n: usize, color: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grain_keeps_local_contrast_and_rejects_chart_scale_bands() {
+        let mut data = Vec::new();
+        for i in 0..128 * 128 {
+            let x = i % 128;
+            let base = if x < 64 { 105 } else { 154 };
+            let l = base + 28 * (x % 2) as u8;
+            data.extend([l, l, l, 173u8]);
+        }
+        separate_grain(&mut data, 128);
+        let at = |x: usize| i16::from(data[4 * x]);
+        assert!((at(32) - at(96)).abs() < 9);
+        assert!((at(33) - at(32)).abs() > 19);
+        assert!(data.chunks_exact(4).all(|v| v[3] == 173));
+        assert_eq!(at(0), at(128 * 127));
+    }
     #[test]
     fn final_texel_keeps_linear_light_and_independent_roughness() {
         let mut chart = [0, 0, 0, 0, 255, 255, 255, 255].repeat(2);

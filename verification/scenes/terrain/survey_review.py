@@ -34,10 +34,12 @@ def shot(folder):
 def collect(root, items):
     views = {}
     copies = []
+    seen = set()
     for item in items:
         key, title = item.split("=", 1)
-        if not re.fullmatch("[a-z0-9_]+", key):
+        if not re.fullmatch("[a-z0-9_]+", key) or key in seen:
             raise ValueError(f"bad group {key}")
+        seen.add(key)
         found = False
         for file in sorted(root.glob(f"{key}-*/survey.ndjson")):
             folder = file.parent
@@ -58,18 +60,31 @@ def collect(root, items):
     return list(views.values()), copies
 
 
+def require_ravine(views, count):
+    complete = {(row["view"], row["weather"]) for row in views if len(row["images"]) == count}
+    for view in ("valley", "east-wall", "west-spur", "road-cut"):
+        for sky in ("noon", "dusk", "cloud", "rain"):
+            if (view, sky) not in complete:
+                raise ValueError(f"missing comparison at {view} in {sky}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("variants", nargs="+", help="key=label for key-view-weather folders")
+    parser.add_argument("--ravine", action="store_true", help="require all four views and skies in each group")
     args = parser.parse_args()
     views, copies = collect(args.input, args.variants)
+    if args.ravine:
+        require_ravine(views, len(args.variants))
     for source, rel in copies:
         dest = args.output / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf8")
+    if (args.output / "before-after.mp4").is_file():
+        page = page.replace("<!--MOVIE-->", '<a href="before-after.mp4">左右比較の動画を開く ↗</a>')
     data = json.dumps(views, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     (args.output / "index.html").write_text(page.replace("/*SHOTS*/", data), encoding="utf8")
     print(f"{len(copies)} images in {len(views)} registered views")
