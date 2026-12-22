@@ -1,6 +1,6 @@
 //! Static rock placements. Only the exposed ground is a unique mesh. The
-//! immutable prototypes are reused for colour and for one independent
-//! shadow LOD. The ray scene has its own much smaller closed shells.
+//! colour and shadow passes share each visible silhouette. The ray scene
+//! has its own much smaller closed shells.
 use super::*;
 use crate::terrain::{RockField, RockInstance, RockKind, RockPose, RockPrototype};
 use sashiko_renderer::{
@@ -10,6 +10,8 @@ use sashiko_renderer::{
 };
 
 const LEVELS: usize = 3;
+#[cfg(test)]
+mod tests;
 
 struct Site {
     center: Vec3,
@@ -76,9 +78,11 @@ struct Camera {
     slopes: [f32; 2],
     norms: [f32; 2],
     focal: f32,
+    sun: Option<Vec3>,
+    fixed: Option<usize>,
 }
 impl Camera {
-    fn new(lens: Lens, [width, height]: [u32; 2]) -> Self {
+    fn new(lens: Lens, [width, height]: [u32; 2], sun: Option<Vec3>, fixed: Option<usize>) -> Self {
         let focal = 0.5 * FOCAL * height as f32;
         // Include temporal jitter and raster sample positions at the edge.
         let slopes = [width, height].map(|n| (0.5 * n as f32 + 2.) / focal);
@@ -88,6 +92,8 @@ impl Camera {
             slopes,
             norms: slopes.map(|s| s.hypot(1.)),
             focal,
+            sun,
+            fixed,
         }
     }
     fn depth(&self, p: Vec3, radius: f32) -> Option<f32> {
@@ -102,6 +108,47 @@ impl Camera {
             return None;
         }
         Some(depth - radius)
+    }
+    // VSM requests come from visible depths within SHADOW_DISTANCE of
+    // the eye. Sweep the caster toward those receivers along the sunlight.
+    // First intersect the range sphere, then clip that interval against
+    // each frustum half-space expanded by the caster and filter footprint.
+    fn casts(&self, p: Vec3, radius: f32) -> bool {
+        let Some(sun) = self.sun else {
+            return false;
+        };
+        let radius = radius + 1.;
+        let v = p - self.eye;
+        let closest = v.dot(sun);
+        let q = v - sun * closest;
+        let d = (SHADOW_DISTANCE + radius).powi(2) - q.dot(q);
+        if d < 0. {
+            return false;
+        }
+        let mut enter = (closest - d.sqrt()).max(0.);
+        let mut leave = closest + d.sqrt();
+        if leave < enter {
+            return false;
+        }
+        let f = self.axes[2];
+        let mut clip = |normal: Vec3, pad: f32| {
+            let origin = v.dot(normal) + pad;
+            let k = sun.dot(normal);
+            if k > 0. {
+                leave = leave.min(origin / k);
+            } else if k < 0. {
+                enter = enter.max(origin / k);
+            } else if origin < 0. {
+                return false;
+            }
+            leave >= enter
+        };
+        clip(f, radius)
+            && (0..2).all(|i| {
+                let a = f * self.slopes[i];
+                let pad = radius * self.norms[i];
+                clip(a + self.axes[i], pad) && clip(a - self.axes[i], pad)
+            })
     }
 }
 
@@ -137,23 +184,21 @@ impl Family {
         }
         for s in &mut self.sites {
             counts.instances += 1;
-            let distance = (s.center - camera.eye).length() - s.radius;
-            // Off-screen solids still occlude sunlit receivers. A stable
-            // caster also avoids invalidating the VSM during a camera fade.
-            let shadow = match s.kind {
-                RockKind::Wall => Some(1),
-                RockKind::Block => Some(2),
-                RockKind::Scree => (distance < 32.).then_some(2),
-            };
-            if let Some(i) = shadow {
-                let level = &mut self.levels[i];
-                let mut draw = level.template.with_transform(s.transform);
-                draw.camera_visible = false;
-                level.shadows.push(draw);
-                counts.shadows += 1;
-                counts.shadow_triangles += level.triangles;
-            }
-            let Some(depth) = camera.depth(s.center, s.radius) else {
+            let screen = camera.depth(s.center, s.radius);
+            let casts = (s.kind != RockKind::Scree
+                || (s.center - camera.eye).length() - s.radius < 32.)
+                && camera.casts(s.center, s.radius);
+            let Some(depth) = screen else {
+                if casts {
+                    // Occluders behind the camera can still shadow the bed.
+                    // Never pair a simplified caster with a visible surface.
+                    let level = &mut self.levels[if s.kind == RockKind::Wall { 1 } else { 2 }];
+                    let mut draw = level.template.with_transform(s.transform);
+                    draw.camera_visible = false;
+                    level.shadows.push(draw);
+                    counts.shadows += 1;
+                    counts.shadow_triangles += level.triangles;
+                }
                 continue;
             };
             let coverage = if s.kind == RockKind::Scree && depth > 0. {
@@ -162,13 +207,22 @@ impl Family {
             } else {
                 255
             };
-            let selection = LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.);
+            let selection = if camera.fixed.is_some() {
+                LodSelection::FINEST
+            } else {
+                LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.)
+            };
             for (k, layer) in selection.layers(coverage).enumerate() {
-                let level = &mut self.levels[layer.level];
+                let lod = camera.fixed.unwrap_or(layer.level);
+                let level = &mut self.levels[lod];
                 let mut draw = level.template.with_transform(layer.transform(s.transform));
-                draw.casts_shadow = false;
+                draw.casts_shadow = casts && layer.casts_shadow;
+                if draw.casts_shadow {
+                    counts.shadows += 1;
+                    counts.shadow_triangles += level.triangles;
+                }
                 level.camera.push(draw);
-                counts.camera[layer.level] += 1;
+                counts.camera[lod] += 1;
                 counts.triangles += level.triangles;
                 counts.transitions += k;
             }
@@ -182,6 +236,7 @@ pub struct Outcrops {
     visible: Vec<RenderObject>,
     limit: usize,
     pub counts: RockDraws,
+    fixed: Option<usize>,
 }
 
 impl Outcrops {
@@ -198,7 +253,7 @@ impl Outcrops {
             return Ok(Self::default());
         };
         let n = field.instances.len();
-        let limit = n.checked_mul(3).ok_or("rock instance capacity")?;
+        let limit = n.checked_mul(2).ok_or("rock instance capacity")?;
         let mut set = Self {
             visible: Vec::with_capacity(limit + super::super::meadow::MAX_CASTERS + OBJECTS + 1),
             limit,
@@ -256,7 +311,7 @@ impl Outcrops {
                     // All instanced vertices have a site below one. The
                     // sediment transition and its UV1 chart only cover bed.
                     let chart = vec![[0.; 2]; b.vertices.len()];
-                    if i == 1 {
+                    if i < 2 {
                         MeshData::pbr_uv1_with_shadow_meshlets(
                             &b.vertices,
                             &chart,
@@ -295,10 +350,20 @@ impl Outcrops {
         grass.register(scene, self.limit);
     }
 
+    /// Survey override for the camera. Collision and GI stay unchanged.
+    pub fn force_lod(&mut self, level: Option<u8>) -> Result<()> {
+        if level.is_some_and(|v| usize::from(v) >= LEVELS) {
+            return Err("unknown rock LOD".into());
+        }
+        self.fixed = level.map(usize::from);
+        Ok(())
+    }
+
     pub(in crate::landscape::render) fn draw<'a>(
         &'a mut self,
         lens: Lens,
         extent: [u32; 2],
+        sun: Option<Vec3>,
         base: &'a [RenderObject],
     ) -> &'a [RenderObject] {
         if self.families.is_empty() {
@@ -307,7 +372,7 @@ impl Outcrops {
         self.visible.clear();
         self.visible.extend_from_slice(base);
         self.counts = RockDraws::default();
-        let camera = Camera::new(lens, extent);
+        let camera = Camera::new(lens, extent, sun, self.fixed);
         for family in &mut self.families {
             family.select(camera, &mut self.counts);
             for level in &family.levels {

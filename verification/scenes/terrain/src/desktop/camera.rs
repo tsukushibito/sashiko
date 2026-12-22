@@ -78,6 +78,8 @@ pub(super) enum Survey {
     UnderShelf,
     OnShelf,
     RavinePass,
+    /// Traverse both ways continuously, even during long profiling runs.
+    RavineLoop,
     Quarry,
     Specimen,
     Mineral,
@@ -109,9 +111,16 @@ impl Survey {
             Self::RoadCut => Lens::look([-11.8, 5.1, -83.], [-14., 5.5, -95.]),
             Self::UnderShelf => Lens::look([16.5, 3.91, -40.], [12., 4.93, -43.]),
             Self::OnShelf => Lens::look([16.5, 12.2, -40.], [14.8, 9.9, -41.]),
-            Self::RavinePass => {
-                // Fixed world-space dolly. Repeat with a hold for longer measurements.
-                let t = (n.saturating_sub(1).min(240) as f32) / 240.;
+            Self::RavinePass | Self::RavineLoop => {
+                // Preserve the original 241-frame pass and hold. The loop
+                // avoids counting a stationary tail as part of a moving test.
+                let frame = n.saturating_sub(1);
+                let offset = if matches!(self, Self::RavineLoop) {
+                    240 - (frame % 480).abs_diff(240)
+                } else {
+                    frame.min(240)
+                };
+                let t = offset as f32 / 240.;
                 let u = t * t * (3. - 2. * t);
                 Lens::look(
                     [-11. + 20. * u, 7. - u, 14. - 39. * u],
@@ -263,6 +272,25 @@ impl Presets for Lens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ravine_loop_reverses_without_duplicating_a_frame() {
+        for n in [1, 7, 120, 240, 241] {
+            let p = Survey::RavinePass.lens(n);
+            for i in [n, 482 - n, n + 480] {
+                let q = Survey::RavineLoop.lens(i);
+                assert_eq!((p.eye, p.yaw, p.pitch), (q.eye, q.yaw, q.pitch));
+            }
+        }
+        assert_ne!(
+            Survey::RavineLoop.lens(241).eye,
+            Survey::RavineLoop.lens(242).eye
+        );
+        assert_eq!(
+            Survey::RavinePass.lens(241).eye,
+            Survey::RavinePass.lens(661).eye
+        );
+    }
 
     #[test]
     fn verge_moves_both_ways_through_the_former_shadow_limit() {

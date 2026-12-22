@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>渓谷の岩と所有区画 | Terrain Lab</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,"Yu Gothic UI",sans-serif;background:#f7f6ef;color:#202d2e;margin:0}
+main{max-width:1110px;margin:auto;padding:clamp(14px,3vw,38px)}
+a{color:#256160;text-underline-offset:4px}header{display:flex;justify-content:space-between;gap:12px;font:600 .86rem system-ui}
+h1{font-size:clamp(1.65rem,4vw,2.6rem);letter-spacing:.04em;margin:.52em 0 .2em}
+p{font-size:.94rem;line-height:1.75;margin:.4rem 0 1rem}h2{margin:0;font-size:1.18rem}
+article{display:grid;grid-template-columns:minmax(0,1fr) 345px;gap:30px}
+canvas{display:block;width:100%;aspect-ratio:1;cursor:crosshair;border:1px solid #a2b3a4;border-radius:5px}
+label,select,button{font:inherit}
+button,select{border:1px solid #8ca19c;padding:.5rem .72rem;color:#183837;background:#fff;border-radius:6px}
+button{cursor:pointer}button:hover{background:#e0eeee}select{max-width:100%}
+.controls,.legend{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin:1rem 0}
+.legend span:before{display:inline-block;content:"";width:10px;height:10px;background:var(--dot);border-radius:50%;margin-right:.38rem}
+.legend{font-size:.9rem}
+aside{padding:20px;background:#fff;border:1px solid #e2e1d9;border-radius:8px;align-self:start}
+dl{margin:.8rem 0;display:grid;grid-template-columns:auto 1fr;gap:.8rem .6rem;font-size:.88rem;font-variant-numeric:tabular-nums}
+dt{color:#5c6869}dd{margin:0;text-align:right;overflow-wrap:anywhere}strong{color:#b13f19}
+dd:nth-of-type(-n+2){font: .83rem ui-monospace,Consolas,monospace}
+small,figcaption{font-size:.84rem;line-height:1.65;color:#4c5f60}figure{margin:0}figcaption{margin:.6rem 0}
+@media(max-width:770px){article{grid-template-columns:1fr;gap:8px}aside{padding:15px}.controls{gap:8px;font-size:.88rem}header{font-size:.78rem}}
+</style>
+<main>
+<header><span>TERRAIN LAB　／　花崗岩</span><a href="index.html">比較画像を見る ↗</a></header>
+<h1>岩壁から川岸まで</h1>
+<p id="intro"></p>
+<div class="controls">
+<label>表示　<select id="kind"><option value="all">すべて</option><option value="Wall">岩壁</option><option value="Block">岩塊</option><option value="Scree">小石</option><option value="pins">手置き</option><option value="seams">区画をまたぐ子</option></select></label>
+<button id="prev">前の岩</button><button id="next">次の岩</button>
+<output id="count"></output>
+</div>
+<article>
+<figure><canvas width="1440" height="1440" id="map" aria-label="岩の平面位置。前後のボタンでも選択できます"></canvas>
+<div class="legend" id="legend"></div>
+<figcaption>上端が −Z、右端が ＋X。格子の一辺は 64 m。点の大きさは岩の幅と奥行きの目安で、小石は拡大しています。川と道は原本の制御点を結んだ概略線です。</figcaption></figure>
+<aside>
+<h2 id="name"></h2>
+<p><small>地図の点を選ぶと同じ群の岩を線で結び、所有区画を薄く塗ります。</small></p>
+<dl id="detail" aria-live="polite"></dl>
+<p id="note"></p>
+<small>地中と地上の数は接地検査に使う頂点数。小石は歩行とカメラの衝突から除外されます。</small>
+</aside>
+</article>
+</main>
+<script>
+const {rocks,paths,origin,span,pins}=/*PLACEMENTS*/;
+const byId = new Map(rocks.map(r=>[r.id,r])),fixed=new Set(pins),$=s=>document.querySelector(s);
+const labels={Wall:"岩壁",Block:"岩塊",Scree:"小石",river:"川",road:"林道"};
+const colors={Wall:"#354a51",Block:"#997242",Scree:"#59694f",river:"#328ebe",road:"#c99456"};
+const map=$("#map"),c=map.getContext("2d"),scale=map.width/span;
+const x=r=>(r.x-origin[0])*scale,z=r=>(r.z-origin[1])*scale;
+const crossed=r=>Math.floor(x(r)*4/map.width)!==r.owner_x||Math.floor(z(r)*4/map.width)!==r.owner_z;
+const parent=r=>r.parent==="0"?r.id:r.parent;
+let rows=rocks,sel=rocks[0];
+$("#intro").textContent=span+" m 四方に "+rocks.length.toLocaleString("ja")+" 個。親の区画から外に出る子が "+rocks.filter(crossed).length+" 個あります。";
+for(const [key,title] of Object.entries(labels)){
+ const n=document.createElement("span");n.style.setProperty("--dot",colors[key]);n.textContent=title;
+ if(["Wall","Block","Scree"].includes(key))n.textContent+=" "+rocks.filter(p=>p.kind===key).length.toLocaleString("ja");
+ $("#legend").append(n);
+}
+function paint(){
+ c.fillStyle="#ebede3";c.fillRect(0,0,map.width,map.height);
+ const side=64*scale;
+ c.fillStyle="#f5dbb6"; c.fillRect(sel.owner_x*side,sel.owner_z*side,side,side);
+ c.strokeStyle="#adbaad";c.lineWidth=1.6;
+ for(let a=side;a<map.width;a+=side){c.beginPath();c.moveTo(a,0);c.lineTo(a,map.height);c.moveTo(0,a);c.lineTo(map.width,a);c.stroke();}
+ for(const {kind,points,radius} of paths){
+   c.beginPath();c.strokeStyle=colors[kind];c.lineWidth=Math.max(3,radius*scale);c.lineJoin="round";c.lineCap="round";
+   for(const [u,v] of points)c.lineTo((u-origin[0])*scale,(v-origin[1])*scale);
+   c.stroke();
+ }
+ const dot=(p,color,r)=>{c.fillStyle=color;c.beginPath();c.arc(x(p),z(p),r,0,2*Math.PI);c.fill()};
+ for(const p of rows)dot(p,colors[p.kind],Math.max(2,Math.sqrt(p.width*p.depth)*scale*.41));
+ const root=byId.get(parent(sel)),group=rocks.filter(p=>parent(p)===root.id);
+ for(const p of group){
+   c.beginPath();c.moveTo(x(root),z(root));c.lineTo(x(p),z(p));c.lineWidth=3.6;c.strokeStyle="#bb3b12";c.stroke();
+   dot(p,"#bd3612",8);
+ }
+ dot(sel,"#fff",17);dot(sel,"#be3a0e",11);
+ const pos=rows.indexOf(sel);
+ $("#count").textContent=(pos+1)+" / "+rows.length;
+ $("#name").textContent=labels[sel.kind]+"　"+(fixed.has(sel.id)?"手置き":sel.parent==="0"?"親":"子");
+ $("#detail").replaceChildren();
+ const metres=n=>n.toFixed(2);
+ const info=[["配置 ID",sel.id],["親の ID",sel.parent==="0"?"—":sel.parent],["所有区画",[sel.owner_x,sel.owner_z].join(", ")],
+ ["群の総数",group.length+" 個"],["原型",sel.prototype],["中心 X / Y / Z",[sel.x,sel.y,sel.z].map(metres).join(" / ")+" m"],
+ ["幅 × 高さ × 奥行き",[sel.width,sel.height,sel.depth].map(metres).join(" × ")+" m"],["地中 / 地上",sel.embedded+" / "+sel.exposed],
+ ["地面との差",metres(sel.min_m)+" 〜 "+metres(sel.max_m)+" m"]];
+ for(const [key,val] of info){
+   const k=document.createElement("dt"),v=document.createElement("dd");k.textContent=key;v.textContent=val;$("#detail").append(k,v);
+ }
+ $("#note").textContent=crossed(sel)?"隣の区画に中心があります。配置データは親と一緒に読み込みます。":"中心は所有区画内にあります。";
+}
+$("#kind").onchange=e=>{
+ const filter=e.target.value;
+ const kept=rocks.filter(p=>filter==="all"||filter===p.kind||(filter==="seams"&&crossed(p))||(filter==="pins"&&fixed.has(p.id)));
+ if(!kept.length){e.target.value="all";rows=rocks;}else rows=kept;
+ sel=rows[0];paint();
+};
+function step(d){sel=rows[(rows.indexOf(sel)+rows.length+d)%rows.length];paint()}
+$("#prev").onclick=()=>step(-1);$("#next").onclick=()=>step(1);
+map.onclick=e=>{
+ const b=map.getBoundingClientRect(),u=(e.clientX-b.left)*map.width/b.width,v=(e.clientY-b.top)*map.height/b.height;
+ const dist=p=>(x(p)-u)**2+(z(p)-v)**2;
+ sel=rows.reduce((a,p)=>dist(p)<dist(a)?p:a);paint();
+};
+sel=rocks.find(r=>fixed.has(r.id))||sel;paint();
+</script></html>

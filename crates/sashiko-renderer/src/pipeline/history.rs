@@ -151,9 +151,10 @@ fn observe_caster(
                 _ => 0,
             },
         ),
-        // Camera dither is absent from the shadow program. Preserve the
-        // model, tile / morph / VSM coverage, pose, image registration and revision.
-        transform: if revision.lod_caster.is_some() {
+        // The PBR shadow programs never sample camera LOD coverage. A
+        // change of that threshold alone cannot dirty a depth page. Keep
+        // tile, morph, VSM coverage and the full custom material key.
+        transform: if matches!(material, MaterialInstance::Pbr(_)) {
             object.transform.with_lod_coverage(255, false)
         } else {
             object.transform
@@ -373,6 +374,17 @@ mod tests {
         let object = RenderObject::new(mesh, mat);
         let input = SceneInput::new(&meshes, &materials, &[]);
         let a = observe_caster(&mut graph, input, &object)?;
+        for coarse in [false, true] {
+            let transition = object.with_transform(object.transform.with_lod_coverage(88, coarse));
+            assert!(a == observe_caster(&mut graph, input, &transition)?);
+        }
+        let tile = crate::pbr::AtlasTile::new(16, 3, 6)?;
+        for transform in [
+            object.transform.with_terrain_morph(8),
+            object.transform.with_atlas_tile(tile),
+        ] {
+            assert!(a != observe_caster(&mut graph, input, &object.with_transform(transform))?);
+        }
         // No wind, pose or mesh change. Moving only the observer changes
         // the per-caster threshold and must invalidate the covered tiles.
         let mut faded = object;

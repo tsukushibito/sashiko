@@ -356,18 +356,8 @@ fn open(
         );
     }
     let mut ground = crate::lab::prepare(&cook)?;
-    if let Some(level) = options.rock_lod {
-        let field = std::sync::Arc::make_mut(
-            ground
-                .rocks
-                .as_mut()
-                .ok_or("--rock-lod requires a rock library")?,
-        );
-        for p in &mut std::sync::Arc::make_mut(&mut field.library).prototypes {
-            let fixed = p.lods[usize::from(level)].clone();
-            p.lods.fill(fixed);
-            p.error = [0.; 3];
-        }
+    if options.rock_lod.is_some() && ground.rocks.is_none() {
+        return Err("--rock-lod requires a rock library".into());
     }
     let models = if options.bare_ground {
         None
@@ -511,6 +501,7 @@ fn open(
         );
     }
     rt.grass.close_level = options.grass_level;
+    rt.rocks.force_lod(options.rock_lod)?;
     if let Some(pages) = rt.ground_page_stats() {
         println!("ground VT loaded {pages:?}");
     }
@@ -551,7 +542,13 @@ fn capture_lens(
 ) -> Result<Option<Lens>> {
     let Some(route) = grass_route else {
         let Some(mut lens) = survey
-            .map(|s| s.lens(n))
+            .map(|s| {
+                s.lens(if matches!(s, camera::Survey::RavineLoop) {
+                    tick
+                } else {
+                    n
+                })
+            })
             .or_else(|| choice.map(Lens::preset))
         else {
             return Ok(None);

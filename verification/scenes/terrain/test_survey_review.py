@@ -4,7 +4,7 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from survey_review import FRAME, PARAMS, collect, require_ravine
+from survey_review import FRAME, PARAMS, collect, groups, require_ravine
 
 
 class Review(unittest.TestCase):
@@ -29,6 +29,23 @@ class Review(unittest.TestCase):
         self.assertEqual(len(copies), 2)
         self.assertEqual(rows[0]["view"], "east-wall")
         self.assertEqual(rows[0]["images"][1]["label"], "New")
+
+    def test_map_resolves_distinct_64_bit_parents(self):
+        grid = dict(tiles=[4, 4], origin=[-256, -256], tile_cells=128, spacing_mm=500)
+        first = 11481054978660630952
+        source = dict(recipe=dict(grid=grid), layers=[],
+                      bedrock=dict(rocks=dict(pins=[dict(id=first)])))
+        (self.root / "groups.json").write_text(json.dumps(source))
+        path = self.root / "groups.csv"
+        header = f"id,parent,kind\n{first},0,Wall\n"
+        path.write_text(header + f"{first+1},{first},Block\n")
+        page = groups(self.root)
+        self.assertIn(f'"id": "{first+1}", "parent": "{first}"', page)
+        self.assertIn(f'"pins": ["{first}"]', page)
+        for bad_row in (f"{first},0,Wall", f"{first+1},{first+2},Block"):
+            path.write_text(header + bad_row)
+            with self.assertRaisesRegex(ValueError, "unresolved rock group"):
+                groups(self.root)
 
     def test_all_conditions_need_each_group_once(self):
         with self.assertRaises(ValueError):

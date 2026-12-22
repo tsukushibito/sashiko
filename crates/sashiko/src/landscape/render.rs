@@ -51,6 +51,7 @@ pub struct Lens {
     pub pitch: f32,
 }
 pub const FOCAL: f32 = 1.84;
+const SHADOW_DISTANCE: f32 = 70.;
 
 impl Lens {
     pub fn look(at: [f32; 3], target: [f32; 3]) -> Self {
@@ -142,6 +143,7 @@ impl Default for TerrainSettings {
 pub struct TerrainRenderer {
     pub grass: meadow::Grass,
     pub rocks: geometry::Outcrops,
+    rock_shadows: bool,
     pub models: Option<Models>,
     pub indices: [usize; geometry::OBJECTS + 1],
     terrain_draws: usize,
@@ -413,7 +415,7 @@ impl TerrainRenderer {
         let mut config = StandardConfig::new(extent);
         config.fxaa = false;
         config.shadows = virtual_shadows.then_some(ShadowSettings {
-            distance: 70.,
+            distance: SHADOW_DISTANCE,
             ..Default::default()
         });
         if virtual_shadows {
@@ -552,6 +554,7 @@ impl TerrainRenderer {
         let mut stage = Self {
             grass,
             rocks,
+            rock_shadows: virtual_shadows,
             models,
             indices,
             terrain_draws,
@@ -774,7 +777,10 @@ impl TerrainRenderer {
         } else {
             &self.objects[..]
         };
-        let objects = self.rocks.draw(self.lens, self.extent, objects);
+        let sun = self
+            .rock_shadows
+            .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
+        let objects = self.rocks.draw(self.lens, self.extent, sun, objects);
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);

@@ -121,6 +121,41 @@ cargo run --release --locked -p terrain-lab --example groups -- $taskRun "$taskR
 群を加えた `groups.json`。後者の個別の支持点は `groups.csv`、親子と越境の集計は
 `distribution.json`、道路・河道と岩棚の上下の再検査は `contact.csv` に出す。
 
+上記の定点撮影の手順で `manual` に `walls.json`、`groups` に `groups.json` を使い、
+各 4 視点・4 天候を収録したら、配置図付きの比較ページを生成できる。
+配置図では岩を選んで親子関係と地盤の上下への張り出しを調べる。
+隣の所有区画に属する子は「区画をまたぐ子」の一覧で確認できる。
+
+```powershell
+python -B verification/scenes/terrain/survey_review.py $taskRun "$taskRun/review" "manual=手置き36個" "groups=渓谷全体" --ravine --groups
+```
+
+標準は岩壁が規則 1（16 m、確率 0.72、子 8 個まで）、転石が規則 2
+（9 m、確率 0.91、子 6 個まで）。任意の規則を渡したときはその 1 件だけを使う。
+`--survey ravine-pass` は 241 フレーム目で停止し、`--survey ravine-loop` は
+同じ経路を 480 フレームごとに往復する。`--rock-lod 0` から `2` はカメラの
+形状を固定する比較用で、衝突や DDGI の形状を変更しない。
+`rock draws` は最終視点の CPU 選別後の件数。カメラの合計には遷移中の両方が含まれる。
+GPU 側の追加の選別と実際の処理時間はフレーム記録で調べる。
+
+```powershell
+$flags = @('--scene','terrain-rain-gi','--assets',$assets,'--width','1920','--mute',
+    '--bare-ground','--ground-vt','960','--ground-source-cache',"$taskRun/cache",
+    '--rain-mm-h','24','--frame-thread','high-qos','--present-mode','fifo',
+    '--frames','661','--profile-warmup','60','--memory-start','60')
+foreach ($api in 'd3d12','vulkan') {
+    $backend = @()
+    if ($api -eq 'vulkan') { $backend = @('--vulkan') }
+    foreach ($v in 'valley','ravine-loop') {
+        foreach ($variant in 'walls','groups') {
+            $out = "$taskRun/$variant-$api-$v"
+            & $lab @flags @backend --source "$taskRun/$variant.json" --survey $v --frame-profile "$out.json" --cpu-times "$out-cpu.json" *> "$out.log"
+            if ($LASTEXITCODE) { throw $out }
+        }
+    }
+}
+```
+
 ### 同じ構図で比べる
 
 調査画像の出力先を `$taskRun/版-視点-天候`（例 `before-east-wall-noon`）とし、

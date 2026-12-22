@@ -1,5 +1,6 @@
 """Verify registered views and publish a portable comparison of unmodified PNG shots."""
 import argparse
+import csv
 import json
 from pathlib import Path
 import re
@@ -68,12 +69,40 @@ def require_ravine(views, count):
                 raise ValueError(f"missing comparison at {view} in {sky}")
 
 
+def groups(root):
+    source = json.loads((root / "groups.json").read_bytes())
+    grid = source["recipe"]["grid"]
+    if grid["tiles"] != [4, 4] or grid["tile_cells"] * grid["spacing_mm"] != 64000:
+        raise ValueError("group review requires the 256 m pilot")
+    roads = []
+    for layer in source["layers"]:
+        for stroke in layer["strokes"]:
+            kind = stroke["effect"]["kind"]
+            if layer["enabled"] and kind in ("river", "road"):
+                roads.append(dict(kind=kind, points=stroke["area"]["points"],
+                                  radius=stroke["area"]["radius"]))
+    # IDs are 64-bit. Preserve them as strings across the JSON/JS boundary.
+    with (root / "groups.csv").open(encoding="utf8", newline="") as f:
+        rocks = [{k: v if k in ("id", "parent", "kind") else float(v)
+                  for k, v in row.items()} for row in csv.DictReader(f)]
+    ids = {p["id"] for p in rocks}
+    if (not rocks or len(ids) != len(rocks)
+            or any(p["parent"] != "0" and p["parent"] not in ids for p in rocks)):
+        raise ValueError("unresolved rock group")
+    data = dict(rocks=rocks, paths=roads, span=256,
+                origin=[v * grid["spacing_mm"] / 1000 for v in grid["origin"]],
+                pins=[str(p["id"]) for p in source["bedrock"]["rocks"]["pins"]])
+    page = Path(__file__).with_name("group_review.html").read_text(encoding="utf8")
+    return page.replace("/*PLACEMENTS*/", json.dumps(data, allow_nan=False).replace("<", "\\u003c"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("variants", nargs="+", help="key=label for key-view-weather folders")
     parser.add_argument("--ravine", action="store_true", help="require all four views and skies in each group")
+    parser.add_argument("--groups", action="store_true", help="include the group ownership map")
     args = parser.parse_args()
     views, copies = collect(args.input, args.variants)
     if args.ravine:
@@ -83,6 +112,9 @@ def main():
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf8")
+    if args.groups:
+        (args.output / "groups.html").write_text(groups(args.input), encoding="utf8")
+        page = page.replace("<!--SECTIONS-->", '<a href="groups.html">岩の配置と接地を見る ↗</a>')
     if (args.output / "sections.html").is_file():
         page = page.replace("<!--SECTIONS-->", '<a href="sections.html">地形の断面を見る ↗</a>')
         page = page.replace("岩の形と質感を比べる", "林道と岩肌を比べる")
