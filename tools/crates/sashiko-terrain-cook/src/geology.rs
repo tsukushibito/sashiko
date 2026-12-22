@@ -1,29 +1,7 @@
 use super::*;
 use edit::{Path, mix};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Geology {
-    Granite,
-    Sandstone,
-    Alluvium,
-}
-
-impl Geology {
-    pub fn sample(self, elevation: f32) -> TerrainSample {
-        let (hardness, permeability, soil_depth) = match self {
-            Self::Granite => (0.92, 0.12, 0.22),
-            Self::Sandstone => (0.61, 0.44, 0.65),
-            Self::Alluvium => (0.14, 0.73, 2.2),
-        };
-        TerrainSample {
-            hardness,
-            permeability,
-            soil_depth,
-            ..TerrainSample::soil(elevation)
-        }
-    }
-}
+pub use sashiko_terrain::Geology;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
@@ -84,7 +62,12 @@ impl Landform {
         Ok(())
     }
 
-    pub(crate) fn generate(&self, g: TerrainGrid, seed: u64) -> Vec<TerrainSample> {
+    pub(crate) fn generate(
+        &self,
+        g: TerrainGrid,
+        seed: u64,
+        mut history: Option<&mut [bedrock::Transport]>,
+    ) -> Vec<TerrainSample> {
         let [w, d] = g.dimensions();
         let mut data = Vec::with_capacity(w * d);
         let stamps: Vec<_> = self
@@ -106,6 +89,7 @@ impl Landform {
                 let height =
                     self.datum + self.relief * (0.46 * broad + 0.58 * ridge * ridge + 0.32 * rock);
                 let mut s = self.geology.sample(height + self.detail * fine);
+                let mut lithology = self.geology;
                 if self.geology == Geology::Sandstone {
                     // Bedding follows an inclined plane rather than grid rows.
                     let phase = s.elevation * 0.52 + x * 0.061 + z * 0.028;
@@ -136,6 +120,9 @@ impl Landform {
                             s.soil_depth *= 1. - 0.88 * wall;
                         }
                         StampKind::Deposit { geology } => {
+                            if t >= 0.5 {
+                                lithology = geology;
+                            }
                             let b = geology.sample(0.);
                             s.hardness = mix(s.hardness, b.hardness, t);
                             s.permeability = mix(s.permeability, b.permeability, t);
@@ -144,6 +131,9 @@ impl Landform {
                     }
                 }
                 s.elevation += x * self.grade[0] + z * self.grade[1];
+                if let Some(sites) = &mut history {
+                    sites[j * w + i].rock = Some(lithology);
+                }
                 data.push(s);
             }
         }

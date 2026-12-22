@@ -47,20 +47,32 @@ impl TerrainRecipe {
         self.generate_with_report().map(|pair| pair.0)
     }
     pub fn generate_with_report(&self) -> io::Result<(TerrainSnapshot, ErosionReport)> {
+        self.generate_tracked(false).map(|(s, r, _)| (s, r))
+    }
+    pub(crate) fn generate_tracked(
+        &self,
+        track: bool,
+    ) -> io::Result<(TerrainSnapshot, ErosionReport, bedrock::History)> {
         self.validate()?;
         let w = self.grid.dimensions()[0];
+        let mut history =
+            track.then(|| vec![bedrock::Transport::default(); self.grid.sample_count()]);
         let mut data = match &self.source {
             TerrainSource::Uniform { sample } => vec![*sample; self.grid.sample_count()],
             TerrainSource::Raster { samples } => samples.to_vec(),
-            TerrainSource::Generated { landform } => landform.generate(self.grid, self.seed),
+            TerrainSource::Generated { landform } => {
+                landform.generate(self.grid, self.seed, history.as_deref_mut())
+            }
         };
-        let report = self.erosion.run(self.grid, &mut data)?;
+        let report = self
+            .erosion
+            .run(self.grid, &mut data, history.as_deref_mut())?;
         if matches!(self.source, TerrainSource::Generated { .. }) {
             geology::classify(self.grid, &mut data);
         }
         let terrain =
             TerrainSnapshot::from_fn(self.grid, 0, |[x, z]| data[z * w + x]).map_err(invalid)?;
-        Ok((terrain, report))
+        Ok((terrain, report, history.map(Arc::from)))
     }
 }
 
@@ -94,6 +106,9 @@ impl TerrainLayer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainDocument {
+    /// Enable derived strata for this source. Existing projects keep their original bed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bedrock: Option<BedrockSettings>,
     #[serde(default, skip_serializing_if = "sashiko_terrain::TerrainLayout::empty")]
     pub scene: sashiko_terrain::TerrainLayout,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +211,7 @@ pub fn default_palette() -> sashiko_terrain::GroundPalette {
 impl TerrainDocument {
     pub fn new(recipe: TerrainRecipe) -> Self {
         Self {
+            bedrock: None,
             scene: Default::default(),
             substrate: None,
             format: TERRAIN_FORMAT,
@@ -210,6 +226,9 @@ impl TerrainDocument {
         self.check_layers()
     }
     pub(crate) fn check_layers(&self) -> io::Result<()> {
+        if let Some(settings) = &self.bedrock {
+            settings.validate()?;
+        }
         self.scene.validate(self.recipe.grid).map_err(invalid)?;
         if self
             .substrate

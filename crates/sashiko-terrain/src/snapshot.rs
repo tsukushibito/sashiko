@@ -237,7 +237,9 @@ impl TerrainSnapshot {
         let [a, b, c] = at.map(|v| self.vertex(v).river_depth);
         Some(a * w[0] + b * w[1] + c * w[2])
     }
-    fn gradient(&self, [x, z]: [usize; 2]) -> [f32; 3] {
+    /// Elevation derivatives along X and Z followed by the Laplacian in 1/m.
+    /// Differences cross internal tile boundaries. Uses one-sided slopes at the outer edge.
+    pub fn gradient(&self, [x, z]: [usize; 2]) -> [f32; 3] {
         let [w, d] = self.grid.dimensions();
         let [a, b, c, e] = [
             [x.saturating_sub(1), z],
@@ -307,6 +309,8 @@ pub struct TerrainChangeSet {
     pub shading: Vec<TileId>,
     pub collision: Vec<TileId>,
     pub drainage: Vec<TileId>,
+    /// Geological or construction state, including changed protection masks.
+    pub bedrock: Vec<TileId>,
 }
 
 impl TerrainChangeSet {

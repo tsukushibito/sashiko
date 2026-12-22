@@ -1,5 +1,6 @@
 use super::*;
 use TerrainOperation::*;
+mod bedrock;
 mod detail;
 mod generation;
 use sashiko_terrain::GridSpec;

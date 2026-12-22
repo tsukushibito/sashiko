@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Terrain Lab 地質断面図</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f3ed;color:#202b30;font:15px/1.6 system-ui,sans-serif}
+main{margin:0 auto;width:min(96%,1060px);padding:24px}h1{font-size:25px;letter-spacing:.06em;margin:0}
+small,output{font:13px ui-monospace,monospace;color:#52676d;font-variant-numeric:tabular-nums}
+section{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:34px;margin-top:18px}
+canvas{width:100%;display:block;image-rendering:pixelated;cursor:crosshair}
+figure{margin:0;position:relative;align-self:start;overflow:hidden;background:#111b25}
+fieldset{border:0;padding:0;margin:0}legend{font-weight:bold;font-size:19px;margin-bottom:8px}
+button{display:flex;align-items:center;justify-content:space-between;border:0;border-top:1px solid #d3dbd8;background:transparent;color:inherit;width:100%;text-align:left;font:inherit;padding:6px 10px;cursor:pointer}
+button:hover{background:#e1e7e2}button[aria-pressed=true]{background:#233d40;color:white}
+button[aria-pressed=true] output{color:#cff0eb}
+#mark{width:15px;height:15px;box-shadow:0 0 0 1.5px #11252f,0 0 0 3px #fff;position:absolute;transform:translate(-50%,-50%);pointer-events:none;border-radius:100%}
+#grid{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(90deg,#ffffff63 1px,transparent 1px),linear-gradient(#ffffff63 1px,transparent 1px)}
+#ramp{height:10px;margin-top:14px;border-radius:2px}
+header,footer,#key{display:flex;align-items:baseline;gap:12px;justify-content:space-between;flex-wrap:wrap}footer{margin-top:15px;color:#475559;font-size:13px}
+@media(max-width:780px){section{grid-template-columns:1fr}main{padding:12px}button{padding-block:9px}}
+</style>
+<main>
+<header><h1>岩盤と地表</h1><small id="spec"></small></header>
+<section>
+<div>
+<figure><canvas id="map"></canvas><div id="grid"></div><div id="mark"></div></figure>
+<div id="ramp"></div><div id="key"></div>
+<footer><span>右が +X、下が +Z。地図上で調べたい地点を選択できます。</span>
+<label><input id="tile" type="checkbox" checked>区画の境界</label></footer>
+</div>
+<fieldset id="layers"><legend id="position"></legend></fieldset>
+</section>
+<footer>侵食量と堆積量は崩落を含む累計です。造成高は負が切土、正が盛土です。湿潤度は静的な推定値で、現在の雨量や水深とは異なります。</footer>
+</main>
+<script>
+const dataset=/*COOK*/;
+const {nx,nz,step,origin,end,tiles,seed}=dataset;
+const rockNames=["花崗岩","砂岩","沖積土"];
+const fields=[
+ ["岩盤露出率",0,1,"％"],["風化度",0,1,"％"],["侵食量",0,.3,"m"],["堆積量",0,.3,"m"],
+ ["造成高",-3,3,"m"],["道路",0,1,"％"],["河岸・河床",0,1,"％"],["湿潤度",0,1,"％"],
+ ["集水面積",0,10000,"m²"],["勾配",0,90,"°"],["曲率",-1,1,"/m"],
+ ["節理方向",-5,45,"°"],["節理間隔",0,4,"m"],["地質",0,2,""],["保護率",0,1,"％"]
+];
+const $=id=>document.getElementById(id);
+const canvas=$("map"), ctx=canvas.getContext("2d");
+canvas.width=nx;canvas.height=nz;
+$("spec").textContent="Seed "+seed+"　 "+nx+" × "+nz+"　 "+step.toFixed(3)+" m";
+$("grid").style.backgroundSize=(100/tiles[0])+"% "+(100/tiles[1])+"%";
+$("tile").onchange=()=>{$("grid").hidden=!$("tile").checked};
+const format=(v,k)=>k===13?rockNames[v]:(fields[k][3]==="％"?(v*100).toFixed(1):v.toFixed(3))+" "+fields[k][3];
+const buttons=fields.map(([name],k)=>{
+ const btn=document.createElement("button");
+ btn.append(name,document.createElement("output"));
+ btn.onclick=()=>draw(k);
+ $("layers").append(btn);
+ return btn;
+});
+function select(i,j){
+ const x=Math.min(end[0],origin[0]+i*step), z=Math.min(end[1],origin[1]+j*step);
+ $("position").textContent="X "+x.toFixed(2)+"　Z "+z.toFixed(2)+" m";
+ $("mark").style.left=100*(i+.5)/nx+"%";
+ $("mark").style.top=100*(j+.5)/nz+"%";
+ buttons.forEach((b,k)=>b.lastChild.textContent=format(sites[(j*nx+i)*fields.length+k],k));
+}
+canvas.onpointerdown=e=>select(Math.min(nx-1,Math.floor(nx*e.offsetX/canvas.clientWidth)),Math.min(nz-1,Math.floor(nz*e.offsetY/canvas.clientHeight)));
+function draw(k){
+ const [,lo,hi]=fields[k];
+ const colors=k===13?[[157,177,190],[188,125,80],[237,211,154]]:lo<0?[[222,125,54],[27,38,46],[70,194,199]]:[[21,36,50],[44,118,128],[113,185,153],[255,225,146]];
+ const rgb=c=>"rgb("+c.join(",")+")";
+ $("ramp").style.background="linear-gradient(90deg,"+colors.map(rgb).join(",")+")";
+ const ticks=k===13?[0,1,2]:[lo,k===8?99:(lo+hi)/2,hi];
+ $("key").replaceChildren(...ticks.map(v=>{const t=document.createElement("small");t.textContent=format(v,k);return t}));
+ buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===k));
+ const image=ctx.createImageData(nx,nz);
+ for(let i=0;i<nx*nz;i++){
+   const v=sites[i*fields.length+k];
+   const r=k===8?Math.log1p(v)/Math.log1p(hi):(v-lo)/(hi-lo);
+   const t=Math.min(1,Math.max(0,r))*(colors.length-1);
+   const a=Math.min(colors.length-2,Math.floor(t));
+   for(let c=0;c<3;c++)image.data[i*4+c]=colors[a][c]+(t-a)*(colors[a+1][c]-colors[a][c]);
+   image.data[i*4+3]=255;
+ }
+ ctx.putImageData(image,0,0);
+}
+draw(0);select(Math.floor(nx/2),Math.floor(nz/2));
+</script></html>

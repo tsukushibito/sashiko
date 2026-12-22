@@ -3,6 +3,7 @@ use edit::{Hit, Path, mix};
 use sashiko_terrain::HydrologyMap;
 use sashiko_terrain::{PoolNetwork, TerrainChangeSet, TerrainDetail};
 use std::sync::OnceLock;
+mod strata;
 
 pub const FACE_BUDGET: usize = 1_600_000;
 #[derive(Debug, Clone)]
@@ -24,6 +25,8 @@ pub struct TerrainCook {
     prepared: Cached,
     document: Arc<TerrainDocument>,
     source: TerrainSnapshot,
+    history: bedrock::History,
+    bedrock: Option<sashiko_terrain::BedrockMap>,
     report: ErosionReport,
     layers: TerrainSnapshot,
     drainage: Option<Arc<HydrologyMap>>,
@@ -39,18 +42,24 @@ pub struct TerrainUpdate {
 impl TerrainCook {
     pub fn new(document: TerrainDocument) -> io::Result<Self> {
         document.check_layers()?;
-        let (source, report) = document.recipe.generate_with_report()?;
+        let (source, report, history) = document
+            .recipe
+            .generate_tracked(document.bedrock.is_some())?;
         let layers = document.compose(&source)?;
         let (surface, drainage) = document.channels(&layers)?;
-        Ok(Self {
+        let mut cook = Self {
             prepared: Default::default(),
             document: Arc::new(document),
             source,
+            history,
+            bedrock: None,
             report,
             layers,
             drainage,
             surface,
-        })
+        };
+        cook.rebuild_strata(None, &mut TerrainChangeSet::default(), &[])?;
+        Ok(cook)
     }
     /// Share the exact preflight result between the editor, CLI and publisher.
     pub fn prepared(&self) -> io::Result<&PreparedTerrain> {
@@ -175,6 +184,7 @@ impl TerrainCook {
             .detail
             .changes_from(&old.prepared()?.detail);
         delta.drainage = changes.drainage;
+        delta.bedrock = changes.bedrock;
         Ok(delta)
     }
     pub fn document(&self) -> &TerrainDocument {
@@ -189,6 +199,9 @@ impl TerrainCook {
     pub fn erosion(&self) -> ErosionReport {
         self.report
     }
+    pub fn bedrock(&self) -> Option<&sashiko_terrain::BedrockMap> {
+        self.bedrock.as_ref()
+    }
     pub fn hydrology(&self) -> Option<&Arc<HydrologyMap>> {
         self.drainage.as_ref()
     }
@@ -198,16 +211,20 @@ impl TerrainCook {
     pub fn update(&self, document: TerrainDocument) -> io::Result<TerrainUpdate> {
         document.check_layers()?;
         let g = document.recipe.grid;
-        let same = self.document.recipe == document.recipe;
-        let (source, report, dirty) = if same {
+        let same = self.document.recipe == document.recipe
+            && self.history.is_some() == document.bedrock.is_some();
+        let (source, report, history, dirty) = if same {
             (
                 self.source.clone(),
                 self.report,
+                self.history.clone(),
                 affected(&self.document, &document),
             )
         } else {
-            let (s, r) = document.recipe.generate_with_report()?;
-            (s, r, all_tiles(g))
+            let (s, r, h) = document
+                .recipe
+                .generate_tracked(document.bedrock.is_some())?;
+            (s, r, h, all_tiles(g))
         };
         let generation = self
             .surface
@@ -275,6 +292,18 @@ impl TerrainCook {
             self.drainage.as_deref(),
             drainage.as_deref(),
         );
+        let mut cooked = Self {
+            prepared,
+            document: Arc::new(document),
+            source,
+            history,
+            bedrock: None,
+            report,
+            layers,
+            drainage,
+            surface,
+        };
+        cooked.rebuild_strata(Some(self), &mut changes, &dirty)?;
         Ok(TerrainUpdate {
             changes,
             recomputed: g
@@ -282,15 +311,7 @@ impl TerrainCook {
                 .zip(dirty)
                 .filter_map(|(id, changed)| changed.map(|_| id))
                 .collect(),
-            cooked: Self {
-                prepared,
-                document: Arc::new(document),
-                source,
-                report,
-                layers,
-                drainage,
-                surface,
-            },
+            cooked,
         })
     }
 }
@@ -555,6 +576,8 @@ fn compose(
 struct Pixel {
     sample: TerrainSample,
     protection: f32,
+    road: f32,
+    bank: f32,
 }
 
 fn modify(
@@ -666,6 +689,8 @@ impl<'a> Raster<'a> {
             .map(|p| Pixel {
                 sample: base.vertex(p),
                 protection: 0.,
+                road: 0.,
+                bank: 0.,
             })
             .collect();
         Self {
@@ -731,6 +756,23 @@ impl<'a> Raster<'a> {
                     _ => modify(&mut next, effect, &hit, self.palette),
                 }
                 cell.sample = blend_sample(cell.sample, next, weight);
+                if matches!(
+                    effect,
+                    TerrainEffect::Road { .. }
+                        | TerrainEffect::River { .. }
+                        | TerrainEffect::Restore
+                ) {
+                    cell.road = mix(
+                        cell.road,
+                        f32::from(matches!(effect, TerrainEffect::Road { .. })),
+                        weight,
+                    );
+                    cell.bank = mix(
+                        cell.bank,
+                        f32::from(matches!(effect, TerrainEffect::River { .. })),
+                        weight,
+                    );
+                }
                 if let TerrainEffect::River { levels, depth, .. } = effect {
                     // The banks meet the same water surface as the centreline.
                     // Interpolating depth alone would put water up the banks.
@@ -753,6 +795,8 @@ impl<'a> Raster<'a> {
                 let b = &mut self.data[i];
                 b.sample = blend_sample(a.sample, b.sample, t);
                 b.protection = mix(a.protection, b.protection, t);
+                b.road = mix(a.road, b.road, t);
+                b.bank = mix(a.bank, b.bank, t);
             }
         }
     }

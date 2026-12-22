@@ -86,6 +86,7 @@ impl Erosion {
         &self,
         g: TerrainGrid,
         samples: &mut [TerrainSample],
+        mut history: Option<&mut [bedrock::Transport]>,
     ) -> io::Result<ErosionReport> {
         let [w, d] = g.dimensions();
         let dx = f64::from(g.spacing());
@@ -108,11 +109,14 @@ impl Erosion {
             .collect();
         let mut delta = vec![Delta::default(); cells.len()];
         for _ in 0..self.steps {
-            for (c, s) in cells.iter_mut().zip(samples.iter()) {
+            for (i, (c, s)) in cells.iter_mut().zip(samples.iter()).enumerate() {
                 // Weathering converts exposed rock to loose soil at constant height.
                 let loose = self.weathering_m as f64 * (1. - s.hardness as f64) / (1. + c.soil);
                 c.soil += loose;
                 result.weathered_m3 += loose * area;
+                if let Some(sites) = &mut history {
+                    sites[i].weathered += loose as f32;
+                }
                 c.water += self.rain_m as f64 * (1. - 0.65 * s.permeability as f64);
             }
             for z in 0..d {
@@ -170,6 +174,11 @@ impl Erosion {
                     result.slumped_m3 += slump * area;
                     result.eroded_m3 += detach * area;
                     result.deposited_m3 += settle * area;
+                    if let Some(sites) = &mut history {
+                        sites[i].eroded += (detach + slump) as f32;
+                        sites[i].deposited += settle as f32;
+                        sites[slide].deposited += slump as f32;
+                    }
                     delta[i].earth += settle - detach - slump;
                     delta[slide].earth += slump;
                     delta[i].water -= flux;
@@ -186,7 +195,10 @@ impl Erosion {
                 *a = Delta::default();
             }
         }
-        for (s, c) in samples.iter_mut().zip(cells) {
+        for (i, (s, c)) in samples.iter_mut().zip(cells).enumerate() {
+            if let Some(sites) = &mut history {
+                sites[i].deposited += c.load as f32;
+            }
             let elevation = (c.elevation + c.load) as f32;
             result.stored_drift_m3 += (elevation as f64 - s.elevation as f64) * area;
             result.deposited_m3 += c.load * area;
