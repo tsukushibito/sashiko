@@ -33,6 +33,10 @@ foreach ($view in 'valley','east-wall','west-spur','road-cut') {
 `--rain-mm-h 24` に替える。雲量をそろえ、定常の水分を準備して 2 秒経過した画像を保存する。
 測定には `native,memory-profiling` でビルドした実行ファイルを使い、
 Vulkan では `--vulkan` を付けて出力名を変える。静止画と動画の保存時間は計測に含めない。
+動画は PyAV、NumPy、OpenCV のある環境で
+`python verification/scenes/terrain/ravine_video.py "$taskRun/pass.mp4" "$taskRun/pass"`。
+末尾に 2 本目のディレクトリを加えると、視点・露出・時刻・雨量を照合して左右に並べる。
+出力をデコードして 241 枚そろうことも確認する。
 
 ## 固定シナリオ
 
