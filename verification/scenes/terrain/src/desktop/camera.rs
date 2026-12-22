@@ -89,7 +89,16 @@ pub(super) trait Presets {
     fn preset(i: usize) -> Self;
     fn scripted(scene: Scene, frame: u32, feet: Vec3) -> Self;
     fn place_on(&mut self, ground: &Ground);
-    fn close_to(&mut self, ground: &Ground);
+    fn close_to(&mut self, ground: &Ground, clearance: f32);
+    fn set_preset_height(&mut self, ground: &Ground, choice: Option<usize>) {
+        match choice {
+            Some(10 | 12..=16) => self.close_to(ground, 0.4),
+            Some(17) => self.close_to(ground, 0.3),
+            Some(18) => self.close_to(ground, 1.35),
+            Some(19) => self.close_to(ground, 0.6),
+            _ => {}
+        }
+    }
 }
 impl Presets for Lens {
     fn place_on(&mut self, ground: &Ground) {
@@ -103,16 +112,20 @@ impl Presets for Lens {
         let floor = ground.detail.height([x, z]).unwrap_or_default();
         self.eye = Vec3::new(x, self.eye.y().max(floor + 0.18), z);
     }
-    fn close_to(&mut self, ground: &Ground) {
+    fn close_to(&mut self, ground: &Ground, clearance: f32) {
         let p = self.eye;
         self.eye = Vec3::new(
             p.x(),
-            ground.detail.height([p.x(), p.z()]).unwrap_or(p.y()) + 0.4,
+            ground.detail.height([p.x(), p.z()]).unwrap_or(p.y()) + clearance,
             p.z(),
         );
     }
     fn preset(index: usize) -> Self {
         match index {
+            // The same western verge, first at the roots and then against the afternoon sun.
+            17 => Self::look([-5.6, 0.3, 4.1], [-6.2, 0.13, 4.4]),
+            18 => Self::look([-5.6, 1.35, 4.1], [-6.6, 1.52, 4.6]),
+            19 => Self::look([-4.15, 0.6, 3.95], [-5.55, 0.08, 4.18]),
             10 => Survey::Meadow.lens(1),
             11 => Survey::Strip.lens(1),
             12..=16 => {

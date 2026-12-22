@@ -104,16 +104,7 @@ pub(super) fn qa(
     support::serve(root, run, &routes, settings, host, renderer, stage)
 }
 
-// Meter a horizontal neutral reference, independent of the ground's colour.
-// Both versions receive the same exposure even as the cloud front passes.
-pub(super) fn survey_ev(sky: &SkyFrame) -> f32 {
-    let lux = sky.sky_lux + sky.direct_lux * sky.light_direction.y().abs();
-    // Never brighten a night survey beyond the studio's adaptation limit.
-    // Moonless and moonlit views must expose the difference in actual light.
-    (std::f32::consts::PI * 1.65 / lux.max(0.0001))
-        .log2()
-        .min(MAX_EXPOSURE_EV)
-}
+pub(super) use sashiko::landscape::render::survey_ev;
 
 pub(super) fn shots(
     output: &Path,
@@ -207,7 +198,15 @@ pub(super) fn shots(
             writeln!(
                 file,
                 "{}",
-                json!({"frame":n,"steps":stage.rt.grass.motion.steps,"leaf_impacts":stage.rt.grass.motion.strikes,"drips":stage.rt.weather.drips,"water":stage.rt.grass.motion.water,"rustle":stage.rt.weather.sound.grass_levels,"faults":stage.rt.weather.sound.faults(),"shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,"eye":stage.rt.lens.eye.to_array()})
+                json!({
+                    "frame":n,"steps":stage.rt.grass.motion.steps,"leaf_impacts":stage.rt.grass.motion.strikes,
+                    "drips":stage.rt.weather.drips,"water":stage.rt.grass.motion.water,
+                    "rustle":stage.rt.weather.sound.grass_levels,"faults":stage.rt.weather.sound.faults(),
+                    "shadow_triangles":stage.rt.grass.shadow_triangles,"shadow_instances":stage.rt.grass.shadow_instances,
+                    "eye":stage.rt.lens.eye.to_array(),"sun":stage.rt.sky.sun.direction.to_array(),
+                    "cloud_cover":stage.rt.snapshot.background.cloud_cover,
+                    "sky_ev":options.sky_exposure.then(|| survey_ev(&stage.rt.sky))
+                })
             )?;
         }
         // Make the previous exposure measurement available at every step,

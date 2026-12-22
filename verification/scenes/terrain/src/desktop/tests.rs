@@ -2,6 +2,39 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn grass_lighting_shots_keep_cloud_cover_separate_from_rain() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+    };
+    let args = parse(&[
+        "--shots",
+        "out",
+        "--camera",
+        "18",
+        "--dry",
+        "--sky-exposure",
+        "--cloud-cover",
+        "92",
+        "--sun-minute",
+        "945",
+    ])
+    .unwrap();
+    assert_eq!(args.options.cloud_cover, Some(92));
+    assert_eq!(args.options.sun_minute, Some(945));
+    assert_eq!(args.options.rain_mm_h, None);
+    assert!(args.options.sky_exposure);
+    assert!(parse(&["--sky-exposure"]).is_err());
+    let noon = crate::lab::instant_at(23, 171, Some(720));
+    let morning = crate::lab::instant(23, 171);
+    assert_eq!(noon.solar, 12 * 3600 * sashiko::environment::SECOND);
+    assert_eq!((noon.weather, noon.wind), (morning.weather, morning.wind));
+    assert!(parse(&["--shots", "out", "--cloud-cover", "92"]).is_err());
+    assert!(parse(&["--shots", "out", "--dry", "--cloud-cover", "101"]).is_err());
+    assert!(parse(&["--shots", "out", "--sun-minute", "1440"]).is_err());
+    assert!(parse(&["--sun-minute", "945"]).is_err());
+}
+
+#[test]
 fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))

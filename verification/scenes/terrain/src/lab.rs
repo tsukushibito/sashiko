@@ -126,8 +126,12 @@ pub fn timeline(storm: bool) -> Result<Environment> {
 }
 
 pub fn instant(frame: u64, weather_time: u64) -> Time {
+    instant_at(frame, weather_time, None)
+}
+
+pub fn instant_at(frame: u64, weather_time: u64, minute: Option<u16>) -> Time {
     Time {
-        solar: (9 * 3600 + 45 * 60) * SECOND,
+        solar: u64::from(minute.unwrap_or(9 * 60 + 45)) * 60 * SECOND,
         weather: weather_time,
         wind: frame * SECOND / 60,
     }
@@ -136,8 +140,17 @@ pub fn instant(frame: u64, weather_time: u64) -> Time {
 /// The last 80 ticks compress the dry-down period, leaving the real weather
 /// and film evolution independent of presentation frame time.
 pub fn advance(water: &mut TerrainWater, env: &Environment, frame: u64) -> Result<Snapshot> {
+    advance_at(water, env, frame, None)
+}
+
+pub fn advance_at(
+    water: &mut TerrainWater,
+    env: &Environment,
+    frame: u64,
+    minute: Option<u16>,
+) -> Result<Snapshot> {
     let at = water.time() + u64::from(STEP) * SECOND;
-    let snapshot = env.snapshot(instant(frame, at));
+    let snapshot = env.snapshot(instant_at(frame, at, minute));
     if frame >= 160 && snapshot.background.rain_mm_h == 0. {
         let age = (frame - 160) as f32;
         water.step(RainFlux {

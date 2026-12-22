@@ -23,7 +23,7 @@ use crate::{
 use camera::Lens;
 use geometry::{Geometry, Models};
 use sashiko::{
-    environment::{Environment, sky::SkyFrame},
+    environment::Environment,
     math::{Vec2, Vec3},
     terrain::TerrainDetail,
 };
@@ -145,12 +145,18 @@ pub(super) struct Options {
     /// Use the studio meter and record the completed EV instead of metering the light.
     #[arg(long, requires = "survey")]
     auto_exposure: bool,
+    /// Meter the same neutral surface under the sky, independent of frame contents.
+    #[arg(long, requires = "shots", conflicts_with = "auto_exposure")]
+    sky_exposure: bool,
     /// Inspect one water channel with a registered camera.
     #[arg(long, requires = "survey", value_enum)]
     water_view: Option<WaterChannel>,
-    /// Hold clear weather during a survey, including on a GI route.
+    /// Hold dry weather during capture, including on a GI route.
     #[arg(long, requires = "shots")]
     dry: bool,
+    /// Set dry-sky cloud cover in percent, keeping the dry route's wind.
+    #[arg(long, requires = "dry", value_parser = clap::value_parser!(u8).range(0..=100))]
+    cloud_cover: Option<u8>,
     /// Hold rainfall and cloud cover constant for a survey or wide route.
     #[arg(long, requires="weather_route", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
     rain_mm_h: Option<u8>,
@@ -162,7 +168,8 @@ pub(super) struct Options {
     /// Launch the interactive editor in heavy rain.
     #[arg(long,conflicts_with_all=["shots","visual_qa","frames","studio_check"])]
     downpour: bool,
-    #[arg(long, requires = "survey", value_parser = clap::value_parser!(u16).range(0..1440))]
+    /// Override the solar clock for a fixed shot or a camera route.
+    #[arg(long, requires = "shots", value_parser = clap::value_parser!(u16).range(0..1440))]
     sun_minute: Option<u16>,
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
     #[arg(long, requires = "survey", value_enum)]
@@ -266,6 +273,7 @@ impl From<WaterChannel> for WaterView {
         }
     }
 }
+#[cfg(test)]
 const MAX_EXPOSURE_EV: f32 = 4.;
 
 struct Stage {
@@ -356,9 +364,7 @@ fn open(
         if !matches!(scene, Scene::Walk) {
             lens.place_on(&ground);
         }
-        if matches!(options.camera, Some(10 | 12..=16)) {
-            lens.close_to(&ground);
-        }
+        lens.set_preset_height(&ground, options.camera);
         lens
     } else {
         // Warm the same initial view used for the first draw on both paths.
@@ -408,9 +414,16 @@ fn open(
     } else {
         None
     };
-    let env = if let Some(rate) = options.rain_mm_h {
-        let mut weather = lab::weather(rate.into(), options.wind_mps.unwrap_or(3).into());
-        weather.cloud_cover = 0.89;
+    let env = if options.rain_mm_h.is_some() || options.cloud_cover.is_some() {
+        let mut weather = lab::weather(
+            options.rain_mm_h.unwrap_or(0).into(),
+            if options.dry {
+                1.
+            } else {
+                options.wind_mps.unwrap_or(3).into()
+            },
+        );
+        weather.cloud_cover = options.cloud_cover.map_or(0.89, |c| f32::from(c) / 100.);
         Environment::new(
             Default::default(),
             [sashiko::environment::Keyframe { at: 0, weather }],
@@ -418,7 +431,7 @@ fn open(
     } else {
         lab::timeline(scene.storm() && !options.dry)?
     };
-    let snapshot = env.snapshot(lab::instant(0, 0));
+    let snapshot = env.snapshot(lab::instant_at(0, 0, options.sun_minute));
     let water = lab::water(&cook, &ground)?;
     let settings = TerrainSettings {
         ground_texels_per_metre: options.ground_vt,
@@ -427,7 +440,8 @@ fn open(
         extent,
         light,
         virtual_shadows: options.shadows != Some(Shadows::Off),
-        automatic_exposure: options.survey.is_none() || options.auto_exposure,
+        automatic_exposure: !options.sky_exposure
+            && (options.survey.is_none() || options.auto_exposure),
         screen_reflections: !options.no_ssr,
         moonlit: !options.moonless,
         audio: interactive && !options.mute && options.studio_check.is_none(),
@@ -507,10 +521,10 @@ fn capture_lens(
         else {
             return Ok(None);
         };
-        if matches!(survey, Some(camera::Survey::Meadow))
-            || survey.is_none() && matches!(choice, Some(6..=10 | 12..=16))
-        {
-            lens.close_to(ground);
+        if matches!(survey, Some(camera::Survey::Meadow)) || matches!(choice, Some(6..=9)) {
+            lens.close_to(ground, 0.4);
+        } else if survey.is_none() {
+            lens.set_preset_height(ground, choice);
         }
         return Ok(Some(lens));
     }
@@ -630,26 +644,27 @@ impl Stage {
                 for _ in 0..120 {
                     let at = self.rt.weather.water.time()
                         + u64::from(lab::STEP) * sashiko::environment::SECOND;
-                    let mut time = lab::instant(0, at);
-                    if let Some(m) = self.sun_minute {
-                        time.solar = u64::from(m) * 60 * sashiko::environment::SECOND;
-                    }
+                    let time = lab::instant_at(0, at, self.sun_minute);
                     self.rt.weather.water.advance(&self.env.snapshot(time))?;
                 }
             }
-            self.env
-                .snapshot(lab::instant((n - 1).into(), self.rt.weather.water.time()))
+            self.env.snapshot(lab::instant_at(
+                (n - 1).into(),
+                self.rt.weather.water.time(),
+                self.sun_minute,
+            ))
         } else if self.scene.storm() && n > 1 {
             let _zone = sashiko::profiling::zone("terrain_water");
-            lab::advance(&mut self.rt.weather.water, &self.env, (n - 1).into())?
+            lab::advance_at(
+                &mut self.rt.weather.water,
+                &self.env,
+                (n - 1).into(),
+                self.sun_minute,
+            )?
         } else {
-            self.env.snapshot(lab::instant((n - 1).into(), 0))
+            self.env
+                .snapshot(lab::instant_at((n - 1).into(), 0, self.sun_minute))
         };
-        if let Some(m) = self.sun_minute {
-            let mut t = self.rt.snapshot.time;
-            t.solar = u64::from(m) * 60 * sashiko::environment::SECOND;
-            self.rt.snapshot = self.env.snapshot(t);
-        }
         self.simulate(renderer, true)
     }
     fn draw(&mut self, frame: &mut Frame<'_>) -> Result<()> {
@@ -726,8 +741,6 @@ impl Options {
 fn camera_at(n: usize, ground: &Ground) -> Lens {
     let mut lens = Lens::preset(n);
     lens.place_on(ground);
-    if matches!(n, 10 | 12..=16) {
-        lens.close_to(ground);
-    }
+    lens.set_preset_height(ground, Some(n));
     lens
 }

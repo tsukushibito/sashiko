@@ -154,6 +154,29 @@ cargo sashiko --project $project run --assets $assets -- @opts --width 1280 --su
 撮影時は `--dry` を外して雨天、`--camera 5` で全景を確認できる。
 `--studio-check` の代わりに `--workspace` と新しい案件のパスを渡せば、対話的に切り替えられる。
 
+### 草の光と影を同条件で撮る
+
+林道西側の同じ群落を、`--camera 17` は地上 30 cm の株の中から、
+`--camera 18` は地上 1.35 m で穂に向かって、`--camera 19` は地上 60 cm の道側から見る。
+地上高と個々の葉までの距離は異なる。葉をカメラから 30 cm で見るには、植生エディタで
+`edit --preset susuki-summer --camera near --gpu-grass --lod 0 --clean` を使う。
+
+`--shots` に `--sky-exposure` を加えると、水平面の基準照度から露出を決める。
+同じ天気・太陽時なら、画面内の草の色や量が変わっても同じ EV を使う。
+通常の撮影と同じ自動露出も別に確認するには、この指定を外す。
+`--sun-minute` は太陽時を午前 0 時からの分数で指定する。既定は 585 分（09:45）。
+`--dry --cloud-cover 95` では乾燥時の風と降水量を保ったまま雲量を 95 % にする。
+
+```powershell
+$lighting = @('--susuki','autumn','--width',1920,'--sky-exposure','--dry')
+cargo sashiko --project $project run --assets $assets -- @opts @lighting --camera 19 --shots "$taskRun/verge"
+cargo sashiko --project $project run --assets $assets -- @opts @lighting --camera 17 --cloud-cover 95 --shots "$taskRun/cloud"
+cargo sashiko --project $project run --assets $assets -- @opts @lighting --camera 18 --sun-minute 910 --shots "$taskRun/back"
+```
+
+各フォルダーの `grass.ndjson` に視点、太陽方向、雲量と、`--sky-exposure` 指定時の基準 EV を記録する。
+雨は `--dry` と `--cloud-cover` を外し、120 枚目の強雨と 168 枚目の雨上がりを比べる。
+
 遠景は変更前後で群落をそれぞれ再クックし、同じ地形、視点、季節で撮影する。
 比較の基準は `--susuki $season` を `--without-grass` に替えて撮影する。
 全景では [grass_distance.py](grass_distance.py) に
