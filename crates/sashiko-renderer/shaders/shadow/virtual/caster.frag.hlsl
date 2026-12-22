@@ -27,7 +27,18 @@ void main(
 #endif
     graph_mask(uv, uv1, front_facing);
 #else
-    sample_shadow_material(uv, !front_facing != (mirrored != 0));
+    sample_shadow_material(uv, !front_facing != ((mirrored & 1u) != 0u));
+    // Stable light texels, including the gutters. Each interior is 128
+    // texels wide. A page eviction or a new physical slot cannot resample
+    // this mask. Adjacent shadow proxies own disjoint sets of texels.
+    uint code = mirrored >> 16u;
+    if (code != 0u) {
+        uint2 p = (uint2(pixel.xy) - virtual_tile_origin(tile) - VSM_GUTTER) & 127u;
+        float rank = frac(52.982 * frac(dot(float2(p), float2(.06711, .00584))));
+        uint mode = code - 1u;
+        bool fine = rank < float(mode & 255u) / 255.;
+        if (fine == ((mode & 256u) != 0u)) discard;
+    }
 #endif
     if (any(uint2(pixel.xy) - virtual_tile_origin(tile) >= VSM_TILE)) discard;
 }

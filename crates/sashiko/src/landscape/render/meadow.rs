@@ -34,9 +34,9 @@ fn upload(
     textures::upload_group(r, desc, &img.bytes, group)
 }
 pub(super) use field::{Field, PlacementUpdate};
-// At most four shadow proxies in each of the 11 x 11 visited cells.
-const LIMIT: usize = 4 * 11 * 11;
-pub(super) const MESHES: usize = 3 * 16 * 4;
+mod shadow;
+use shadow::LIMIT;
+pub(super) const MESHES: usize = 3 * 16 * (4 + 1);
 
 #[derive(Clone, Copy)]
 struct Part {
@@ -48,7 +48,7 @@ struct Stand {
     leaves: canopy::Leaves,
     profile: Profile,
     footprint: field::Footprint,
-    casters: Vec<Option<Part>>,
+    casters: shadow::Casters,
 }
 #[derive(Default)]
 pub struct Grass {
@@ -81,7 +81,7 @@ impl Grass {
             return;
         }
         for stand in &self.stands {
-            for p in stand.casters.iter().flatten() {
+            for p in stand.casters.parts() {
                 scene.add_object(p.object);
             }
         }
@@ -203,50 +203,7 @@ impl Grass {
         blade.fill_nits = [0.045, 0.055, 0.066];
         let fine = a.insert_pbr(blade.blade(tex(2)?, 0., 0)?);
         self.materials.push(fine);
-        // Only the half-metre VSM proxy needs a CPU mesh. LOD 0 through 4
-        // in the camera pass are entirely generated from the atlas.
-        let n = DIVISIONS[2];
-        let width = proto.profile.side * n;
-        let off = |i: usize| (i as f32 + 0.5) / n as f32 - proto.profile.side as f32 * 0.5;
-        let mut casters = Vec::with_capacity(width * width);
-        for (id, cell) in proto.lod[2].iter().enumerate() {
-            if cell.strips.is_empty() {
-                casters.push(None);
-                continue;
-            }
-            let center = Vec3::new(off(id % width), 0., off(id / width));
-            let mut mesh = crate::vegetation::Mesh::default();
-            for strip in &cell.strips {
-                let mut axis = proto.axes[strip.axis as usize];
-                axis.width = strip.width;
-                axis.emit(&mut mesh, strip.grid);
-            }
-            let mut vertices = Vec::with_capacity(mesh.vertices.len());
-            for v in mesh.vertices {
-                vertices.push(PbrVertex::new(
-                    (v.position - center).to_array(),
-                    v.normal.to_array(),
-                    v.tangent,
-                    v.uv,
-                )?);
-            }
-            // Wind invalidates overlapping virtual tiles. Bound replay by
-            // nearby leaves in the same XZ ranges, keeping the full proxy
-            // available for renderers without grouped shadow draws.
-            let h = m.create(MeshData::pbr_with_shadow_meshlets(
-                &vertices,
-                &mesh.indices,
-                sashiko_renderer::mesh::ShadowPartition::Ground,
-            )?)?;
-            self.meshes.push(h);
-            let mut object = RenderObject::new(h, fine);
-            object.casts_shadow = true;
-            object.camera_visible = false;
-            casters.push(Some(Part {
-                object,
-                triangles: mesh.indices.len() / 3,
-            }));
-        }
+        let casters = shadow::Casters::build(&proto, fine, m, &mut self.meshes)?;
         self.stands.push(Stand {
             profile: proto.profile,
             leaves: canopy::Leaves::new(&proto),
@@ -308,6 +265,7 @@ impl Grass {
                     .response
             }),
         );
+        self.cast(field, ground, eye, env, seconds)?;
         let draw = self
             .work
             .as_mut()
@@ -322,80 +280,6 @@ impl Grass {
                 self.motion.bytes(),
                 std::array::from_fn(|i| self.materials[i / 5]),
             )?;
-        // The shadow pass has its own conservative reach. A camera rotation
-        // must never remove a caster between the sun and a visible receiver.
-        let center = field.index([eye.x(), eye.z()]);
-        let [nx, nz] = field.dim;
-        for z in (center[1] - 5).max(0)..(center[1] + 6).min(nz as i32) {
-            for x in (center[0] - 5).max(0)..(center[0] + 6).min(nx as i32) {
-                let cell = &field.cells[z as usize * nx + x as usize];
-                if (cell.center - eye).length() >= 4.5 {
-                    continue;
-                }
-                let (cos, sin) = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][cell.turn];
-                let [dx, dz] = cell.gradient;
-                let flow = env.wind.bend(cell.center).to_array();
-                let transform = |anchor: Vec3, h: f32, site: field::Site| {
-                    let bend = render::bend(
-                        cell.center,
-                        self.stands[site.kind as usize].profile.flex,
-                        flow,
-                        seconds,
-                    );
-                    let contact = self
-                        .motion
-                        .bend([anchor.x(), anchor.z()], usize::from(site.kind != 1));
-                    let down = 0.76 * (contact[0] * contact[0] + contact[1] * contact[1]).min(1.);
-                    let bend = [
-                        bend[0] * (1. - down) + contact[0],
-                        bend[1] * (1. - down) + contact[1],
-                    ];
-                    let scale = 0.42 + 0.58 * site.fill as f32 / 255.;
-                    Transform::new([
-                        [cos * scale, bend[0], sin * scale, anchor.x()],
-                        [
-                            (dx * cos - dz * sin) * scale,
-                            site.height as f32 / 150. * (1. - down),
-                            (dx * sin + dz * cos) * scale,
-                            h - 0.004,
-                        ],
-                        [-sin * scale, bend[1], cos * scale, anchor.z()],
-                    ])
-                };
-                // VSM replays casters over several overlapping clip levels.
-                // Give the shadow a single, stable representative per half metre,
-                // independent of camera cutout transitions.
-                let index = |n: usize, j: usize, side: usize| {
-                    let [u, v] = field::rotate(
-                        x as usize * n + j % n,
-                        z as usize * n + j / n,
-                        n * side,
-                        cell.turn,
-                    );
-                    v * n * side + u
-                };
-                for j in 0..4 {
-                    let site = field::Site::half(&cell.sites, j);
-                    if site.fill == 0 {
-                        continue;
-                    }
-                    let source = &self.stands[site.kind as usize];
-                    let Some(part) = source.casters[index(2, j, source.profile.side)] else {
-                        continue;
-                    };
-                    let anchor = cell.center
-                        + Vec3::new((j % 2) as f32 * 0.5 - 0.25, 0., (j / 2) as f32 * 0.5 - 0.25);
-                    let Some(hit) = ground.detail.hit([anchor.x(), anchor.z()]) else {
-                        continue;
-                    };
-                    let mut shade = part.object;
-                    shade.transform = transform(anchor, hit.ground.elevation, site)?;
-                    self.visible.push(shade);
-                    self.shadow_triangles += part.triangles;
-                    self.shadow_instances += 1;
-                }
-            }
-        }
         Ok((&self.visible, draw))
     }
 }

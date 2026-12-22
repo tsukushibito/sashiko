@@ -152,7 +152,7 @@ fn observe_caster(
             },
         ),
         // Camera dither is absent from the shadow program. Preserve the
-        // model, atlas tile / morph, pose, image registration and revision.
+        // model, tile / morph / VSM coverage, pose, image registration and revision.
         transform: if revision.lod_caster.is_some() {
             object.transform.with_lod_coverage(255, false)
         } else {
@@ -373,6 +373,14 @@ mod tests {
         let object = RenderObject::new(mesh, mat);
         let input = SceneInput::new(&meshes, &materials, &[]);
         let a = observe_caster(&mut graph, input, &object)?;
+        // No wind, pose or mesh change. Moving only the observer changes
+        // the per-caster threshold and must invalidate the covered tiles.
+        let mut faded = object;
+        faded.transform = object.transform.with_virtual_shadow_coverage(191, true);
+        let f = observe_caster(&mut graph, input, &faded)?;
+        assert!(a != f);
+        faded.transform = object.transform.with_virtual_shadow_coverage(190, true);
+        assert!(f != observe_caster(&mut graph, input, &faded)?);
         let b = Caster {
             geometry_revision: 2,
             ..a

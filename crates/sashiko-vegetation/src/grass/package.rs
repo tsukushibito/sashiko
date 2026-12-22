@@ -428,6 +428,41 @@ mod tests {
 
     #[cfg(feature = "renderer")]
     #[test]
+    fn atlas_transitions_follow_the_axis_even_for_non_nested_levels() {
+        let (bytes, _, _) = sample();
+        let mut p = Prototype::read(&bytes).unwrap();
+        // Remove L2, and use deliberately different adjacent widths.
+        p.lod[1][0].strips[0].width = 0.000001;
+        p.lod[2][0].strips.clear();
+        p.lod[4][0].strips[0].width = 0.2539;
+        let mut table = super::super::render::atlas::Table::stands();
+        table.add(0, &p).unwrap();
+        let image = table.finish().unwrap();
+        let word = |row: usize, channel: usize| {
+            let i = row * 16 + channel * 4;
+            f32::from_le_bytes(image.bytes[i..i + 4].try_into().unwrap()) as u32
+        };
+        let base = word(0, 2) as usize;
+        for (offset, current, finer, next, width) in [
+            (0, 8, false, 4, 0.000001),
+            (16, 4, true, 0, 0.),
+            (24, 3, false, 2, 0.2539),
+            (25, 2, true, 0, 0.),
+        ] {
+            let range = word(base + offset, 0) as usize;
+            let first = word(range, 0) as usize;
+            let bits = word(first, 1);
+            assert!(bits < 1 << 24);
+            assert_eq!(bits & 31, current);
+            assert_eq!((bits >> 5) & 15, next);
+            assert_eq!(bits & 512 != 0, finer);
+            let decoded = f32::from_bits((bits >> 10) << 16);
+            assert!((decoded - width).abs() <= width * 0.004);
+        }
+    }
+
+    #[cfg(feature = "renderer")]
+    #[test]
     fn light_samples_share_the_axis_and_range_words_without_changing_the_draws() {
         let (bytes, _, _) = sample();
         let mut stand = Prototype::read(&bytes).unwrap();

@@ -41,6 +41,13 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
 #endif
             uint instance : SV_InstanceID) {
     Vertex v;
+    // Only the standard caster consumes light-space coverage. Projected
+    // material layouts retain their existing atlas and parity contract.
+#if !defined(SASHIKO_NO_UV0) && !defined(SASHIKO_UV1) && !defined(SASHIKO_NO_PARITY) && !defined(SASHIKO_NO_TANGENT)
+    v.uv = atlas_uv(uv, (placement.mirrored & 65535u) >> 1u);
+    v.tile = 0;
+    v.mirrored = placement.mirrored & 0xffff0001u;
+#else
 #ifndef SASHIKO_NO_UV0
     v.uv = atlas_uv(uv, placement.mirrored >> 1u);
 #endif
@@ -50,6 +57,7 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
     v.tile = 0;
 #ifndef SASHIKO_NO_PARITY
     v.mirrored = placement.mirrored & 1u;
+#endif
 #endif
 #if !defined(__spirv__) || defined(VSM_CLIP_TILE)
     v.tile_planes = -1.0;

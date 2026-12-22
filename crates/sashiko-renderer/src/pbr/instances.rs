@@ -197,7 +197,7 @@ impl Transform {
     }
 
     /// Apply a per-instance UV tile to the standard PBR material, camera
-    /// depth and shadow passes. Replaces any terrain morph on this transform.
+    /// depth and shadow passes. Replaces terrain morph or virtual shadow fade.
     /// Uses the existing fourth component, preserving the 96-byte stride.
     #[must_use]
     pub fn with_atlas_tile(mut self, tile: AtlasTile) -> Self {
@@ -234,9 +234,35 @@ impl Transform {
         (tile << 1) | u32::from(self.mirrored())
     }
 
+    /// Complementary light-space coverage for two shadow-only standard PBR
+    /// casters. Omit a caster with zero coverage. The camera, CSM, and graph
+    /// materials do not apply this mask. Replaces terrain morph or atlas tile.
+    #[must_use]
+    pub fn with_virtual_shadow_coverage(mut self, fine: u8, coarse: bool) -> Self {
+        // (0,1) is unused between negative atlas tiles and terrain morph.
+        // Keep the exact threshold in the instance key so even a motionless
+        // caster dirties cached pages when the observer crosses the fade.
+        self.normal[2][3] = if (!coarse && fine == 255) || (coarse && fine == 0) {
+            0.
+        } else {
+            f32::from(1 + u16::from(fine) + 256 * u16::from(coarse)) / 1024.
+        };
+        self
+    }
+
+    pub(crate) fn virtual_shadow_controls(self) -> u32 {
+        let mode = self.normal[2][3];
+        if mode > 0. && mode < 1. {
+            // The low 16 bits retain the conventional atlas and parity.
+            (((mode * 1024.) as u32) << 16) | u32::from(self.mirrored())
+        } else {
+            self.shadow_controls()
+        }
+    }
+
     /// Standard PBR and CSM terrain layout. Vertices carry [parent height,
     /// planar UV scale] in UV0. The local bounds must contain both surfaces.
-    /// Replaces any atlas tile.
+    /// Replaces any atlas tile or virtual shadow fade.
     #[must_use]
     pub fn with_terrain_morph(mut self, parent_weight: u8) -> Self {
         self.normal[2][3] = 1. + parent_weight as f32 / 255.;
@@ -467,6 +493,44 @@ mod tests {
                 0.0,
             ]
         );
+    }
+
+    #[test]
+    fn virtual_shadow_fade_is_cache_keyed_and_independent_of_camera_coverage() {
+        let base = Transform::new([[-1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]])
+            .unwrap()
+            .with_lod_coverage(42, false);
+        for coarse in [false, true] {
+            for fine in 0..=255u8 {
+                let t = base.with_virtual_shadow_coverage(fine, coarse);
+                let full = fine == if coarse { 0 } else { 255 };
+                let tag = if full {
+                    0
+                } else {
+                    1 + u32::from(fine) + 256 * u32::from(coarse)
+                };
+                assert_eq!(t.virtual_shadow_controls(), (tag << 16) | 1);
+                assert_eq!(t.shadow_controls(), base.shadow_controls());
+                assert_eq!(t.instance_key() == base.instance_key(), full);
+                assert_eq!(t.normal[1][3], 42.);
+                assert!(!t.uses_atlas());
+                if fine != 0 {
+                    assert_ne!(
+                        t.instance_key(),
+                        base.with_virtual_shadow_coverage(fine - 1, coarse)
+                            .instance_key()
+                    );
+                }
+            }
+        }
+        let t = base.with_virtual_shadow_coverage(42, true);
+        for other in [
+            t.with_atlas_tile(AtlasTile::new(16, 15, 15).unwrap()),
+            t.with_terrain_morph(127),
+        ] {
+            assert_eq!(other.virtual_shadow_controls(), other.shadow_controls());
+            assert_eq!(other.virtual_shadow_controls() >> 16, 0);
+        }
     }
 
     #[test]

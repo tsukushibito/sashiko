@@ -4,6 +4,9 @@
 #include "meadow_collar.hlsli"
 struct BladeVertex { float3 position; float3 normal; float4 tangent; float2 uv; uint mask; };
 float3 grass_unit(float3 v) { return v*rsqrt(max(dot(v,v),1.e-20)); }
+float ribbon_taper(float t) {
+    return lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
+}
 // Only fill a deficit across the projected blade. Keep the original
 // longitudinal curve, shading frame and taper. The perspective Jacobian
 // magnifies by at most focal * distance / depth^2, including at the edges.
@@ -41,11 +44,16 @@ BladeVertex distant_leaf(uint address, float3 grid, CameraData camera) {
     float sn,cs;
     sincos(float(tail>>27)*0.19634954,sn,cs);
     float t=grid.y;
+    // The two inner rings of L3 converge on the single L4 midpoint.
+    // Incoming L3, forced plots, and the last fade never exceed 30.
+    uint profile=(header.w>>25u)&63u;
+    float collapse=saturate((float(profile)-30.)/30.);
+    t=lerp(t,round(t*2.)*.5,collapse);
     float3 dir=grass_unit(lerp(q-p,r-q,t));
     float3 normal=grass_unit(cross(dir,float3(cs,0.,sn)));
     float3 side=cross(normal,dir);
     float3 center=lerp(lerp(p,q,t),lerp(q,r,t),t);
-    float taper=culm ? 1.-.18*t : lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
+    float taper=culm ? 1.-.18*t : ribbon_taper(t);
     center+=asfloat(header.xyz);
     float3 span=side*(width*taper);
     uint focal=((header.w>>9u)&15u)*256u;
@@ -67,7 +75,7 @@ BladeVertex distant_leaf(uint address, float3 grid, CameraData camera) {
     bool plume=!culm && (tail&(1u<<22u))==0u;
     uint low=plume ? 0u:shade;
     uint high=low/2u;
-    v.mask=(header.w&511u)|(((wet<<3u)|(wet>>2u))<<9u)|(((header.w>>25u)&63u)<<17u)
+    v.mask=(header.w&511u)|(((wet<<3u)|(wet>>2u))<<9u)|(min(30u,profile)<<18u)
           |(low<<23u)|(high<<26u)|(1u<<29u)|(uint(plume)<<30u);
     return v;
 }
@@ -79,7 +87,8 @@ BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
     float4 axis=asfloat(transform_table.Load4(address+48));
     float4 meta=asfloat(transform_table.Load4(address+64));
     float4 state=asfloat(transform_table.Load4(address+80));
-    float n=max(meta.x,1.);
+    uint rings=uint(meta.x);
+    float n=max(float(rings&31u),1.);
     float i=min(n,grid.y);
     float u=grid.x/max(grid.z,1.);
     float t=i/n;
@@ -127,7 +136,16 @@ BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
     }
     bool leaf=meta.y==1. || attached;
     bool stem=meta.y==0. || meta.y==2.;
+    float collapse=float(rings>>9u)/255.;
+    float coarse=max(float((rings>>5u)&15u),1.);
+    // Collapse the redundant samples, not just the centre line. All
+    // attributes (including damaged edges) meet at the target ring. Keep
+    // both support rings of attached blades fixed to the sheath.
+    float target=round(t*coarse);
+    float u2=target/coarse;
     if(leaf && n>=4.) t+=.055*sin(t*6.28318531);
+    if(leaf && coarse>=4.) u2+=.055*sin(u2*6.28318531);
+    t=lerp(t,u2,collapse);
     float3 dir=grass_unit(lerp(q.xyz-p.xyz,r.xyz-q.xyz,t));
     float3 face=grass_unit(cross(dir,axis.xyz));
     float sn,cs;
@@ -137,13 +155,17 @@ BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
     float3 center=lerp(lerp(p.xyz,q.xyz,t),lerp(q.xyz,r.xyz,t),t);
     float taper=stem ? 1.-.2*t : (leaf ? (.58+.42*saturate(t*5.))*(1.-.985*pow(t,2.25)) : 1.-.79*t);
     float x=u*2.-1.;
-    float ridge=leaf && axis.w>=8. ? .108:0.;
+    float ribbon=meta.y==1. ? state.y:0.;
+    taper=lerp(taper,ribbon_taper(t),ribbon);
+    float ridge=leaf && axis.w>=8. ? .108*(1.-ribbon):0.;
     float steep=2.*x*q.w-(abs(x)<.27 ? ridge*3.6*sign(x):0.);
     float relief=q.w*x*x+ridge*max(0.,1.-abs(x)*4.);
     // Quantized damage stream is fixed to this organ and longitudinal ring.
     uint h=uint(state.x)^uint(i)*2654435769u;
     h=(h^(h>>16))*0x7feb352du;
-    float ragged=abs(x)>.9 && t>.61 ? meta.w*float(h>>8)/16777216.:0.;
+    uint h2=uint(state.x)^uint(target)*2654435769u;
+    h2=(h2^(h2>>16))*0x7feb352du;
+    float ragged=abs(x)>.9 && t>.61 ? meta.w*lerp(float(h>>8),float(h2>>8),collapse)/16777216.:0.;
     float3 offset=across*x*(1.-ragged)+up*relief;
     float3 tangent=across+up*steep;
     v.normal=grass_unit(up-across*steep);

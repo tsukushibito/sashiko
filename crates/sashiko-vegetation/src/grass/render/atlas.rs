@@ -55,6 +55,11 @@ impl Site {
         Self::representative(&Self::quadrant(sites, i))
     }
 
+    /// One metre, shared by the distant camera population and shadow proxy.
+    pub fn metre(sites: &[Self; 16]) -> Self {
+        Self::representative(sites)
+    }
+
     fn bits(self) -> u32 {
         u32::from(self.kind.min(2)) | u32::from(self.fill) << 2 | u32::from(self.height) << 10
     }
@@ -70,6 +75,28 @@ pub struct Image {
 }
 fn row(p: Vec3, w: f32) -> [f32; 4] {
     [p.x(), p.y(), p.z(), w]
+}
+
+// Index by organ, never by its seed (a plume and culm can share one).
+// Adjacent cuts need not be nested, even for an artist-edited LOD. One
+// scratch word per axis at upload, no extra texels or on-disk data.
+fn neighbours(p: &Prototype<'_>, level: usize, words: &mut [u32]) {
+    words.fill(0);
+    if level > 0 {
+        for s in p.lod[level - 1].iter().flat_map(|c| &c.strips) {
+            words[s.axis as usize] = 1 << 9;
+        }
+    }
+    if let Some(next) = p.lod.get(level + 1) {
+        for s in next.iter().flat_map(|c| &c.strips) {
+            // Current grid: 5 bits, next grid (1..9 or absent): 4 bits.
+            // A positive width <= 1 rounded to bfloat16 fits in 14 bits.
+            // Shifting its high half back costs one shift and an asfloat.
+            let width = (s.width.to_bits() + 0x8000) >> 16;
+            let word = &mut words[s.axis as usize];
+            *word = (*word & (1 << 9)) | (s.grid.0 as u32) << 5 | width << 10;
+        }
+    }
 }
 
 // Return (stored texels, stride). A zero stride retains the original triangles.
@@ -184,7 +211,7 @@ impl Table {
     /// the spare six bits of XYZ carry the half-metre sample (see meadow.comp).
     pub fn placement_texels(center: Vec3, turn: usize, sites: &[Site; 16]) -> [[f32; 4]; 5] {
         let mut texels = [[0.; 4]; 5];
-        let main = Site::representative(sites);
+        let main = Site::metre(sites);
         texels[0] = row(
             center,
             if main.fill == 0 {
@@ -259,7 +286,9 @@ impl Table {
         }
         self.0[0][3] = reach;
         let mut cursor = base;
+        let mut adjacent = vec![0u32; p.axes.len()];
         for (l, cells) in p.lod.iter().enumerate() {
+            neighbours(p, l, &mut adjacent);
             let div = DIVISIONS[l];
             let width = side * div;
             let center = |i: usize| (i as f32 + 0.5) / div as f32 - side as f32 * 0.5;
@@ -342,9 +371,10 @@ impl Table {
                             let a = &p.axes[s.axis as usize];
                             // A positive address points to the parent frame and its
                             // position in the deterministic capacity-limited prefix.
-                            let link = if l >= 3 {
+                            let link = if l >= 2 {
                                 // Local blade azimuth in 32 sectors and the leaf-atlas tile.
-                                // The GPU applies the site's reflection and quarter turn.
+                                // L2 uses the same code when it unfolds into a distant
+                                // ribbon. The GPU applies the site's reflection and turn.
                                 let sector = (a.side.z().atan2(a.side.x())
                                     * (32. / std::f32::consts::TAU))
                                     .round() as i32;
@@ -372,7 +402,7 @@ impl Table {
                             };
                             self.0[first + j] = [
                                 (axes + 6 * s.axis as usize) as f32,
-                                s.grid.0 as f32,
+                                (s.grid.0 as u32 | adjacent[s.axis as usize]) as f32,
                                 s.width,
                                 link,
                             ];

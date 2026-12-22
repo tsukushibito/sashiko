@@ -208,10 +208,42 @@ uint pair16(float2 v) {
     uint2 bits=f32tof16(v);
     return bits.x|(bits.y<<16);
 }
+// Shared strips move toward their authored neighbour. The high 14 bits
+// of the atlas word are the positive bfloat16 width, not a width boost.
+float target_width(uint shape) {
+    return asfloat((shape>>10u)<<16u);
+}
+// Fade a missing organ over a finite subinterval of the transition.
+// Use the local identity and metre only, never the frame or append order.
+float leaf_rank(uint organ,uint seed) {
+    uint x=organ^seed;
+    x=(x^(x>>16u))*0x7feb352du;
+    x=(x^(x>>15u))*0x846ca68bu;
+    return float(x>>16u)/65536.;
+}
+float retention(float weight,uint organ,uint seed) {
+    float start=.64*leaf_rank(organ,seed);
+    return smoothstep(start,start+.36,weight);
+}
+// Stage a matched organ's handoff within its own interval. At the
+// midpoint one copy already covers the full width of the other. This
+// avoids leaving a screen-door pattern where the two samplings differ
+// (a mixed verge, a blade culled by the budget, or different wind).
+float handoff(float weight,bool outgoing,uint organ,uint seed) {
+    float at=.53+.32*leaf_rank(organ,seed);
+    float t=outgoing ? 1.-weight:weight;
+    return outgoing ? 1.-smoothstep(at,at+.15,t):smoothstep(at-.22,at,t);
+}
+uint azimuth(uint attr,bool mirror,uint turn) {
+    uint angle=attr>>4u;
+    if(mirror) angle=16u-angle;
+    return (angle+32u-8u*turn)&31u;
+}
 void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint shade,
              uint cogon,uint turf,uint keptCogon,uint pairs,
              float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
-             float scale,float tall,float2 breeze,uint thread,uint stride) {
+             float scale,float tall,float2 breeze,uint thread,uint stride,
+             float weight,bool outgoing,uint seed) {
     // Start at a different seed rank in each metre. Adjacent copies of
     // an oversubscribed stand should not all keep the very same roots.
     uint2 cell=asuint(int2(floor(foot.xz)));
@@ -229,10 +261,13 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint
     uint headStart=2u*(hash%max(1u,pairs));
     uint cogonStart=hash%max(1u,leaves);
     uint turfStart=hash%max(1u,turf);
-    // Share one metre's light interception between four strips. Two
-    // 5-bit wetness values leave bits 23,24,31 for shade. The normal
-    // filter (0..60) keeps the float exponent below 255.
-    uint wet=mask|(uint(reuse.y)<<9u)|(canopy_weight(foot)<<25u)
+    // Reserve the second half of the six-bit range for the L3 ring
+    // collapse after normal filtering saturates. Independent of the
+    // overhead screen mask. Codes <= 60 keep the header finite.
+    float d=length(foot-eye_focal.xyz)/max(.01,eye_focal.w);
+    float collapse=bin==8u && outgoing ? (1.-weight)*smoothstep(16.,19.,d):0.;
+    uint profile=uint(round(30.*(smoothstep(3.5,16.,d)+collapse)));
+    uint wet=mask|(uint(reuse.y)<<9u)|(profile<<25u)
              |((shade&3u)<<23u)|((shade>>2u)<<31u);
     [unroll] for(uint s=0;s<2u;s++)
         wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*31.))<<(13u+5u*s);
@@ -260,6 +295,19 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint
             float4 strip=data(first+index);
             uint id=uint(strip.x);
             float4 firstPoint=data(id);
+            uint organ=uint(firstPoint.w)&3u;
+            float span=strip.z;
+            if(weight<1.) {
+                uint shape=uint(strip.y);
+                bool matched=outgoing ? (shape&480u)!=0u : (shape&512u)!=0u;
+                // Keep the supporting stem and its plume on one clock.
+                uint key=organ==1u ? id:uint(data(id+5u).w);
+                if(matched && outgoing) {
+                    span=lerp(span,target_width(shape),smoothstep(0.,.8,1.-weight));
+                }
+                span*=matched ? handoff(weight,outgoing,key,seed):retention(weight,key,seed);
+                if(span*scale<.0005) continue;
+            }
             float3 p=firstPoint.xyz;
             float3 q=data(id+1u).xyz;
             float3 r=data(id+2u).xyz;
@@ -270,9 +318,7 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint
             }
             uint attr=uint(strip.w);
             uint tile=attr&15u;
-            uint angle=attr>>4;
-            if(mirror) angle=16u-angle;
-            angle=(angle+32u-8u*turn)&31u;
+            uint angle=azimuth(attr,mirror,turn);
             float2 anchor=rotate2((root.xz-shift)*scale,rot);
             float3 origin=float3(0.,height_at(foot.xz+anchor,foot.y)-foot.y,0.);
             float3 pivot=float3(anchor.x,origin.y+root.y*tall,anchor.y);
@@ -289,18 +335,18 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint
             // A straight supporting culm needs no horizontal midpoint.
             // Reserve two maximum finite halfs (impossible local XZ) as
             // its tag without sacrificing blade precision or record space.
-            uint organ=uint(firstPoint.w)&3u;
             uint middle=organ==0u ? 0x7bff7bffu : pair16(q.xz);
             packed[k]=uint4(pair16(p.xz),middle,pair16(r.xz),pair16(float2(p.y,q.y)));
             // Spend a bit on organ identity: old leaves and panicles
             // can use the same tile. Millimetre precision up to 32 mm,
             // then 2 mm up to 64 mm and a coarse tail to the pack limit.
-            float mm=strip.z*scale*1000.;
+            float mm=span*scale*1000.;
             float code=mm<=32. ? mm : (mm<=64. ? 16.+.5*mm : 48.+(mm-64.)*(15./190.));
             uint width=uint(clamp(round(code),1.,63.));
             uint leaf=uint(organ==1u);
             tails[k]=f32tof16(r.y)|(width<<16)|(leaf<<22)|(tile<<23)|(angle<<27);
         }
+        if(!any(tails)) continue;
         Blade v;
         v.p=float4(foot,asfloat(wet));
         v.q=asfloat(packed[0]); v.r=asfloat(packed[1]);
@@ -319,10 +365,20 @@ uint placement_sample(uint base,uint header,uint n,uint2 k) {
     if(n==4u) return sites[(k.x&1u)+2u*(k.y&1u)]&0x3ffffu;
     return (sites.x>>18u)|((sites.y>>18u)<<6u)|((sites.z>>18u)<<12u);
 }
-void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,uint lane,uint workers,float2 breeze,bool forced) {
+uint pixel_mask(uint lod,uint coverage) {
+    return coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
+}
+void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,uint total,bool outgoing,uint lane,uint workers,float2 breeze,bool forced) {
     if(lod>=5u || coverage==0u) return;
     uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
-    uint mask=coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
+    float weight=float(coverage)/float(total);
+    float morph=outgoing ? 1.-weight:0.;
+    // Only the 3D sheath/leaf assembly needs a common screen mask.
+    // At other distances every organ owns its width. The independent
+    // overhead attenuation must use the same samples on both sides.
+    bool collar=lod==0u || (lod==1u && !outgoing);
+    uint mask=collar ? pixel_mask(lod,coverage):pixel_mask(0u,total);
+    uint seed=xz.x*0x9e3779b9u+xz.y*0x85ebca6bu;
     bool mirror=(header&4u)!=0u;
     uint turn=header&3u;
     float2 rot=float2(turn==0u ? 1.:(turn==2u ? -1.:0.),turn==1u ? 1.:(turn==3u ? -1.:0.));
@@ -357,6 +413,20 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
         float scale=.42+.58*float(fill)/255.;
         float tall=float((packed>>10)&255u)/150.;
         float3 foot=center+float3((float2(k)+.5)/float(n)-.5,0.).xzy;
+        // A change of sample pitch must not translate the roots in a
+        // single step. Collapse the offset from the parent centre using
+        // its fill scale, in world space after the rotation/reflection.
+        // Treat unlike habitats as separate populations.
+        if(morph>0. && (lod==0u || lod==2u)) {
+            uint parent=placement_sample(base,header,n/2u,k/2u);
+            if((parent&3u)==kind) {
+                float parentScale=.42+.58*float((parent>>2u)&255u)/255.;
+                float2 mid=center.xz+(float2(k/2u)+.5)/float(n/2u)-.5;
+                foot.xz=lerp(foot.xz,mid+(foot.xz-mid)*parentScale,morph);
+                scale=lerp(scale,parentScale,morph);
+                tall=lerp(tall,float((parent>>10u)&255u)/150.,morph);
+            }
+        }
         float2 shear=breeze*info.y;
         uint ranges=min(8u,uint(part.y)&15u);
         [loop] for(uint batch=0;batch<ranges;++batch) {
@@ -392,7 +462,7 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 uint shade=uint(round(float(uint(part.y)>>4)*scale));
                 distant(kind,bin,uint(range.x),organs,count,mask,shade,cogon,turf,keptCogon,min(cogon/2u,uint(range.z)>>4u),
                         foot,part.zw,rot,turn,
-                        mirror,scale,tall,shear,thread,stride);
+                        mirror,scale,tall,shear,thread,stride,weight,outgoing,seed);
                 continue;
             }
             uint canopy=lod==2u ? canopy_weight(foot):0u;
@@ -406,6 +476,31 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 v.p.w=float(tag&3u);
                 float4 root=data(a+4);
                 float4 more=data(a+5);
+                uint shape=uint(strip.y);
+                uint next=(shape>>5u)&15u;
+                uint bladeMask=mask;
+                float span=strip.z;
+                float collapse=0.;
+                if(weight<1.) {
+                    uint key=v.p.w==1. ? a:uint(more.w);
+                    if(outgoing ? next!=0u : (shape&512u)!=0u) {
+                        if(outgoing) {
+                            collapse=smoothstep(0.,.80,morph);
+                            span=lerp(span,target_width(shape),collapse);
+                        }
+                        if(!collar) {
+                            span*=handoff(weight,outgoing,key,seed);
+                            if(span==0.) continue;
+                        }
+                    } else if(lod!=0u || (strip.w==0. && v.p.w!=2.)) {
+                        // Keep the sheath and its attachment in the same
+                        // screen mask for the entire first transition.
+                        float keep=retention(weight,key,seed);
+                        if(keep==0.) continue;
+                        span*=keep;
+                        bladeMask=pixel_mask(0u,total);
+                    }
+                }
                 bool attached=lod==0u && strip.w>0.;
                 float4 link=0.;
                 float diameter=0.;
@@ -445,6 +540,7 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 }
                 float2 push=force.xy;
                 float drop=force.w;
+                float ribbon=lod==2u && v.p.w==1. ? collapse:0.;
                 float2 localShear=shear;
                 // A runner connects two ground nodes at equal height in the
                 // source plot. Upright sheaths share its stem tag, but must
@@ -482,7 +578,7 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                         v.p.xyz=sheath_ring(node,tip,diameter,link.x,species==0u ? 5.:11.).center;
                     }
                     if(v.p.w==1.) {
-                        float fall=load*.12*length(v.r.xyz-v.p.xyz);
+                        float fall=(1.-ribbon)*load*.12*length(v.r.xyz-v.p.xyz);
                         v.r.y=max(origin.y+.0008,v.r.y-fall);
                         v.q.y=max(origin.y+.0008,v.q.y-.25*fall);
                     }
@@ -491,14 +587,26 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 // Keep the sky samples independent of camera culling and
                 // the LOD dither. Bit 29 tags a live blade (exponent 64..127).
                 uint2 shade=uint2(round(float2((tag>>2u)&7u,tag>>5u)*scale));
-                uint leafFlags=mask|(uint(round(wet*255.))<<9)|(canopy<<17u)
+                uint leafFlags=bladeMask|(uint(round(wet*255.))<<9)|(canopy<<17u)
                               |(shade.x<<23u)|(shade.y<<26u)|(1u<<29u);
                 {
                     float type=v.p.w;
                     v.axis.xz=rotate2(v.axis.xz,rot);
-                    v.p.w=strip.z*scale;
-                    v.meta=float4(strip.y,type,root.w,more.x);
-                    v.state=float4(more.y,0.,0.,asfloat(leafFlags));
+                    // Match the quantized transverse direction of the
+                    // packed 3-segment ribbon, including its clean edges.
+                    if(ribbon>0.) {
+                        float sn,cs;
+                        sincos(float(azimuth(uint(strip.w),mirror,turn))*.19634954,sn,cs);
+                        v.axis.xyz=lerp(v.axis.xyz,float3(cs,0.,sn),ribbon);
+                        v.q.w*=1.-ribbon;
+                        v.r.w*=1.-ribbon;
+                        root.w=lerp(root.w,1.,ribbon);
+                        more.x*=1.-ribbon;
+                    }
+                    v.p.w=span*scale;
+                    uint rings=(shape&31u)|(next<<5u)|(uint(round(255.*collapse))<<9u);
+                    v.meta=float4(float(rings),type,root.w,more.x);
+                    v.state=float4(more.y,ribbon,0.,asfloat(leafFlags));
                     if(attached) {
                         // One integer-valued float encodes the insertion ring
                         // and its azimuth. The horizontal side carries diameter.
@@ -607,7 +715,7 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         // material replacement, diagnostic forcing and disjoint window moves.
         if(!forced && reuse.x!=0. && (previous&7u)==level) {
             float prior=float((previous>>3)&255u)/max(1.,float((previous>>11)&255u));
-            if(abs(ratio-prior)<.028 && ratio>0. && ratio<1.) ratio=prior;
+            if(abs(ratio-prior)<.005 && ratio>0. && ratio<1.) ratio=prior;
         }
         uint total=uint(round(cov*255.));
         uint fine=uint(round(ratio*total));
@@ -624,8 +732,8 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
         float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
 #endif
-        layer(uint2(cell),base,head.xyz,uint(head.w),level,fine,lane,workers,bend,forced);
-        layer(uint2(cell),base,head.xyz,uint(head.w),level+1u,total-fine,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level,fine,total,true,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level+1u,total-fine,total,false,lane,workers,bend,forced);
     }
 }
 #endif
