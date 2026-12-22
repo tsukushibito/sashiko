@@ -7,6 +7,13 @@ from grass_distance import measure
 
 
 class GrassDistance(unittest.TestCase):
+    def test_vertical_contrast_only_uses_row_pairs_within_the_crop(self):
+        pixels = np.full((18, 18, 3), 250., dtype=np.float32)
+        pixels[4:12, 4:14] = 80.
+        pixels[8:12, 4:14] = 100.
+        self.assertEqual(measure(pixels, (4, 4, 14, 12))["vertical_contrast_4px"], 20.)
+        self.assertNotIn("vertical_contrast_4px", measure(pixels, (4, 4, 14, 8)))
+
     def test_uniform_shade_does_not_count_as_dark_specks(self):
         pixels = np.full((18, 18, 3), 20., dtype=np.float32)
         pixels[8, 8] = 5.

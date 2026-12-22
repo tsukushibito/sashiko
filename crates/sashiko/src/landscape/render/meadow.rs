@@ -47,7 +47,7 @@ pub(super) mod canopy;
 struct Stand {
     leaves: canopy::Leaves,
     profile: Profile,
-    footprint: Vec<[u8; 4]>,
+    footprint: field::Footprint,
     casters: Vec<Option<Part>>,
 }
 #[derive(Default)]
@@ -250,7 +250,7 @@ impl Grass {
         self.stands.push(Stand {
             profile: proto.profile,
             leaves: canopy::Leaves::new(&proto),
-            footprint: proto.footprint.to_vec(),
+            footprint: field::Footprint::from_stand(&proto),
             casters,
         });
         Ok(())
@@ -329,19 +329,19 @@ impl Grass {
         for z in (center[1] - 5).max(0)..(center[1] + 6).min(nz as i32) {
             for x in (center[0] - 5).max(0)..(center[0] + 6).min(nx as i32) {
                 let cell = &field.cells[z as usize * nx + x as usize];
-                if cell.main.fill == 0 || (cell.center - eye).length() >= 4.5 {
+                if (cell.center - eye).length() >= 4.5 {
                     continue;
                 }
-                let d = self.stands[cell.main.kind as usize].profile;
-                let bend = render::bend(
-                    cell.center,
-                    d.flex,
-                    env.wind.bend(cell.center).to_array(),
-                    seconds,
-                );
                 let (cos, sin) = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][cell.turn];
                 let [dx, dz] = cell.gradient;
+                let flow = env.wind.bend(cell.center).to_array();
                 let transform = |anchor: Vec3, h: f32, site: field::Site| {
+                    let bend = render::bend(
+                        cell.center,
+                        self.stands[site.kind as usize].profile.flex,
+                        flow,
+                        seconds,
+                    );
                     let contact = self
                         .motion
                         .bend([anchor.x(), anchor.z()], usize::from(site.kind != 1));
@@ -375,7 +375,7 @@ impl Grass {
                     v * n * side + u
                 };
                 for j in 0..4 {
-                    let site = cell.sites[(j % 2) * 2 + (j / 2) * 8 + 5];
+                    let site = field::Site::half(&cell.sites, j);
                     if site.fill == 0 {
                         continue;
                     }

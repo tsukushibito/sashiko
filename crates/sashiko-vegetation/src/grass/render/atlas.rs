@@ -6,6 +6,59 @@ use super::super::{
 };
 use crate::Vec3;
 
+/// One 25 cm sample of a terrain stand. Fill is normalized to 255,
+/// height is relative to the authored grass in units of 1/150.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Site {
+    pub kind: u8,
+    pub fill: u8,
+    pub height: u8,
+}
+
+impl Site {
+    // Account for gaps when estimating coverage, but never average
+    // heights across species (e.g. a lawn and tall flowering grass).
+    fn representative(samples: &[Self]) -> Self {
+        let mut mass = [0u32; 3];
+        let mut height = [0u32; 3];
+        for s in samples {
+            let k = usize::from(s.kind.min(2));
+            let w = u32::from(s.fill);
+            mass[k] += w;
+            height[k] += w * u32::from(s.height);
+        }
+        let mut k = 0;
+        for i in [2, 1] {
+            if mass[i] > mass[k] {
+                k = i;
+            }
+        }
+        if mass[k] == 0 {
+            return Self::default();
+        }
+        let n = samples.len() as u32;
+        Self {
+            kind: k as u8,
+            fill: ((mass.iter().sum::<u32>() + n / 2) / n).max(1) as u8,
+            height: ((height[k] + mass[k] / 2) / mass[k]) as u8,
+        }
+    }
+
+    fn quadrant(sites: &[Self; 16], i: usize) -> [Self; 4] {
+        let start = 2 * (i % 2) + 8 * (i / 2);
+        [0, 1, 4, 5].map(|j| sites[start + j])
+    }
+
+    /// The shadow proxy and both intermediate camera levels use the same half metre.
+    pub fn half(sites: &[Self; 16], i: usize) -> Self {
+        Self::representative(&Self::quadrant(sites, i))
+    }
+
+    fn bits(self) -> u32 {
+        u32::from(self.kind.min(2)) | u32::from(self.fill) << 2 | u32::from(self.height) << 10
+    }
+}
+
 pub const PITCH: usize = 2048;
 const MAX: usize = 1 << 24;
 #[derive(Default)]
@@ -120,28 +173,31 @@ impl Table {
         self.0[1][1] = self.0.len() as f32;
         self.0.len()
     }
-    pub fn placement(
-        &mut self,
-        center: Vec3,
-        kind: Option<usize>,
-        turn: usize,
-        sites: [[u8; 3]; 16],
-    ) {
-        self.0
-            .extend(Self::placement_texels(center, kind, turn, sites));
+    pub fn placement(&mut self, center: Vec3, turn: usize, sites: &[Site; 16]) {
+        self.0.extend(Self::placement_texels(center, turn, sites));
     }
-    /// The same five records are used for both baking and partial uploads.
-    pub fn placement_texels(
-        center: Vec3,
-        kind: Option<usize>,
-        turn: usize,
-        sites: [[u8; 3]; 16],
-    ) -> [[f32; 4]; 5] {
+
+    /// Exactly five float4s per metre for both full and partial uploads.
+    /// The header holds the metre sample and turn. Each remaining texel
+    /// stores one quadrant. Its low 18 bits per channel retain fine samples,
+    /// the spare six bits of XYZ carry the half-metre sample (see meadow.comp).
+    pub fn placement_texels(center: Vec3, turn: usize, sites: &[Site; 16]) -> [[f32; 4]; 5] {
         let mut texels = [[0.; 4]; 5];
-        texels[0] = row(center, kind.map_or(-1., |k| (k * 8 + turn) as f32));
-        for (out, group) in texels[1..].iter_mut().zip(sites.as_chunks::<4>().0) {
-            *out = group
-                .map(|[k, fill, h]| f32::from(k) + 4. * f32::from(fill) + 1024. * f32::from(h));
+        let main = Site::representative(sites);
+        texels[0] = row(
+            center,
+            if main.fill == 0 {
+                -1.
+            } else {
+                ((main.bits() << 3) | (turn as u32 & 7)) as f32
+            },
+        );
+        for (i, out) in texels[1..].iter_mut().enumerate() {
+            let quadrant = Site::quadrant(sites, i);
+            let half = Site::representative(&quadrant).bits();
+            *out = std::array::from_fn(|j| {
+                (quadrant[j].bits() | ((half >> (6 * j)) & 63) << 18) as f32
+            });
         }
         texels
     }
@@ -228,7 +284,15 @@ impl Table {
                         // L2+ keeps the cogon prefix independent of turf thinning.
                         // L0 parent lookups still use the unmodified seed order.
                         batch.sort_unstable_by_key(|s| {
-                            (l >= 2 && p.axes[s.axis as usize].tile < 8, key(s.axis))
+                            let axis = &p.axes[s.axis as usize];
+                            // Distant flower heads and their supporting culms
+                            // share a seed. Arrange complete pairs before leaves
+                            // so pressure can reduce them in units of two.
+                            (
+                                l >= 2 && axis.tile < 8,
+                                l >= 3 && axis.part == Part::Leaf,
+                                key(s.axis),
+                            )
                         });
                     }
                     for (shape, batch) in by_shape.iter().enumerate() {
@@ -241,7 +305,29 @@ impl Table {
                         } else {
                             0
                         };
-                        self.0[at] = [first as f32, batch.len() as f32, shape as f32, cogon as f32];
+                        let pairs = if l >= 3 {
+                            batch[..cogon]
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .take_while(|pair| {
+                                    let a = &p.axes[pair[0].axis as usize];
+                                    let b = &p.axes[pair[1].axis as usize];
+                                    a.part == Part::Culm
+                                        && b.part == Part::Silk
+                                        && a.plant == b.plant
+                                })
+                                .count()
+                        } else {
+                            0
+                        };
+                        // The strip budget keeps this below 24 significant bits.
+                        self.0[at] = [
+                            first as f32,
+                            batch.len() as f32,
+                            (shape | pairs << 4) as f32,
+                            cogon as f32,
+                        ];
                         at += 1;
                         self.0.resize(first + batch.len(), [0.; 4]);
                         for (j, s) in batch.iter().enumerate() {
@@ -424,15 +510,75 @@ mod tests {
     }
 
     #[test]
+    fn mixed_quadrants_survive_packing_without_point_sampling() {
+        let full = Site {
+            kind: 0,
+            fill: 240,
+            height: 165,
+        };
+        let short = Site {
+            kind: 1,
+            fill: 240,
+            height: 80,
+        };
+        let mut sites = [full; 16];
+        for i in [2, 3, 6, 7, 10] {
+            sites[i] = short;
+        }
+        sites[0] = Site::default();
+        sites[15] = Site {
+            height: 135,
+            ..full
+        };
+        let words = Table::placement_texels(Vec3::ZERO, 5, &sites);
+        assert_eq!(words[0][3] as u32 & 7, 5);
+        assert_eq!(
+            (words[0][3] as u32) >> 3,
+            Site {
+                fill: 225,
+                height: 162,
+                ..full
+            }
+            .bits()
+        );
+        for i in 0..4 {
+            let q = words[i + 1].map(|v| v as u32);
+            let half = (q[0] >> 18) | ((q[1] >> 18) << 6) | ((q[2] >> 18) << 12);
+            assert_eq!(half, Site::half(&sites, i).bits());
+        }
+        for z in 0..4 {
+            for x in 0..4 {
+                assert_eq!(
+                    words[1 + x / 2 + 2 * (z / 2)][x % 2 + 2 * (z % 2)] as u32 & 0x3ffff,
+                    sites[x + z * 4].bits()
+                );
+            }
+        }
+        assert_eq!(Site::half(&sites, 0), Site { fill: 180, ..full });
+        assert_eq!(Site::half(&sites, 1), short);
+        assert_eq!(
+            Site::half(&sites, 3),
+            Site {
+                height: 155,
+                ..full
+            }
+        );
+    }
+    #[test]
     fn placement_is_exact_at_the_maximum_field_density() {
         let mut t = Table::ground([-1., -1.], 2., [1, 1]);
         t.triangles(0, [[Vec3::ZERO, Vec3::Z, Vec3::X]].into_iter());
         t.begin_field();
-        t.placement(Vec3::ZERO, Some(2), 3, [[2, 255, 255]; 16]);
-        t.placement(Vec3::X, None, 0, [[0; 3]; 16]);
+        let site = Site {
+            kind: 2,
+            fill: 255,
+            height: 255,
+        };
+        t.placement(Vec3::ZERO, 3, &[site; 16]);
+        t.placement(Vec3::X, 0, &[Site::default(); 16]);
         let first = t.0[1][1] as usize;
         assert_eq!(first, 6);
-        assert_eq!(t.0[first][3] as usize, 19);
+        assert_eq!(t.0[first][3] as u32, (site.bits() << 3) | 3);
         assert_eq!(t.0[first + 5][3], -1.);
         for &word in t.0[first + 1..first + 5].as_flattened() {
             let value = word as u32;

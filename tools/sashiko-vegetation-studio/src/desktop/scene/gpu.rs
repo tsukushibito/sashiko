@@ -7,7 +7,7 @@ use crate::{
 };
 use sashiko::vegetation::grass::{
     package::Prototype,
-    render::atlas::{Image, PITCH, Table},
+    render::atlas::{Image, PITCH, Site, Table},
 };
 use sashiko_environment::WindField;
 use sashiko_renderer::meadow::{Draw, Workspace};
@@ -139,9 +139,12 @@ pub(super) fn prepare(g: &Reference, wide: bool) -> Result<Prepared> {
             };
             ground.placement(
                 Vec3::new(a, p.height(a, b), b),
-                Some(kind),
                 turn,
-                [[kind as u8, 255, (height * 150.).round() as u8]; 16],
+                &[Site {
+                    kind: kind as u8,
+                    fill: 255,
+                    height: (height * 150.).round() as u8,
+                }; 16],
             );
         }
     }

@@ -120,7 +120,7 @@
     "visibility/classify.comp.hlsl": "03e679ca29acccff59008267a3de43243be3ac994852a46a320f5435ed2f1c1e",
     "visibility/dispatch_sizes.hlsli": "db3147b94310f42e47f1d7f3274da639114dce7e1b39fd94ab578363e9b546d2",
     "visibility/frustum_visibility.comp.hlsl": "643714e08683efcfd72a7b86ae3db3149165d00235689c83e2718a3c6ea1623f",
-    "visibility/meadow.comp.hlsl": "16becf590088f9468f06e13156c0942f99835630928fd180cc6e3d7c41537e08",
+    "visibility/meadow.comp.hlsl": "cc1c57900c3574f49bc906b5d1375381f5e586a68a1530ecfae45e6cde16c9ac",
     "visibility/occlusion.comp.hlsl": "75580adbd82b2fac0e1d76658c41ec4353c6fb2717c64ef908b4e4ea24868c3c",
     "visibility/occlusion_pack.comp.hlsl": "8c3fce5551d7f70337c21e0121a5fa5053c7aee2ecaafe8ba51db20c2b2f084b",
     "visibility/pixel_list.hlsli": "a0d03fd9c1b9d229731f2f8e8f091173460fd0e02cd3f97726b9800bcacb2cdb",
@@ -1723,15 +1723,15 @@
       "spirv-reflection.json": "b6dcc70670c71aefd89f5475f2a4bc86bb88411fe1d164433bccf9e316542d72"
     },
     "meadow_budget.comp": {
-      "spv": "51d7c0384364d0c1cce33e5f9ca2919caeb117ff485bf8157343a9520a46e7f1",
-      "dxil": "af84ae93c4c20072361f2d0b048cc4666fe05f5d55c53f560978a491a47a3ca6",
-      "reflection.txt": "8bac92f55b0f36964c5a84c967e7eabd40b6b2389e7bea3a31a003656f10b583",
+      "spv": "d657d7501805bcf52d1d5770fd81bbaae2a12bfd00cc8c42aee77b35cda1cd1f",
+      "dxil": "43fa6597ff567f9da129a2c51313bd300aa1fadf3ef873d8bdf75d0d7df3e6fb",
+      "reflection.txt": "d9b2dfc9c4f0dc6be10e7440fd9cc2cc1e2f979f96e907eae9bd29f48c68d34d",
       "spirv-reflection.json": "a87e10e70f695516869442eecb147d6fca7d8d1a44b742082769119777d8fdac"
     },
     "meadow_cull.comp": {
-      "spv": "b029be3a09f08c12bd68f46b1061f9319d2b5018de63147e564fc9709113b16c",
-      "dxil": "46c0175844f9f1d75126fb69ba1cd59673479820be6934c7d94ffc809c507c0c",
-      "reflection.txt": "b9e70bbeb5d5a45f30bbb776e64ffc374f2fe789216515ce20db432aff06abe2",
+      "spv": "796175679f8972503b13b2d6103455a983ac3499868750063f0301adea9bc5ec",
+      "dxil": "372e91cd5aec10bab6c6ef3e7dc412a4c433be985a4673b797bc02b38d08ddcf",
+      "reflection.txt": "7acf3b61c3b2288434d73507b7ba5c884e84372318645ff4ae033c4a9620882a",
       "spirv-reflection.json": "04c7f29878312af3abf1cb55e3217adc7a5142d4ab48edb8632a0cf780bbf2c1"
     },
     "world_init.comp": {

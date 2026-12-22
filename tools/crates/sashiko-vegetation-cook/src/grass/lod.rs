@@ -66,7 +66,8 @@ impl Knob {
             Detail => [1., 1., 1., 1., 1., 0.74][l],
             Retention => [1., 0.78, 0.54, 1., 1., 1.][l],
             Plumes => [1., 1., 1., 1., 0.85, 0.][l],
-            End => [1.5, 5., 15., 40., 100.][l],
+            End => [1., 3.2, 9.5, 25., 64.][l],
+            Fade if l >= 3 => 0.32,
             Fade => 0.28,
         }
     }
@@ -79,7 +80,34 @@ impl Knob {
             Fade => &mut s.fade,
         }
     }
-    pub fn value(self, mut s: Settings, l: usize) -> f32 {
+    /// Keep the editor readout, reference meshes and runtime pack on
+    /// the same automatic profile. Short turf within a mixed stand is
+    /// additionally thinned per blade in the camera kernel.
+    pub fn for_design(self, d: &GrassDesign, l: usize) -> f32 {
+        let mut settings = d.lod[l];
+        if let Some(value) = *self.slot(&mut settings) {
+            return value;
+        }
+        // Use the leafy silhouette, not bloom count: the same crown must
+        // not switch at a different distance when seasons change.
+        let tall = &d.plants[1];
+        let height = if d.stand.ratio == 0. {
+            d.plants[0].length
+        } else if tall.susuki.is_some() {
+            tall.internode * 11. + tall.length * 0.8
+        } else {
+            tall.length
+        };
+        let rise = ((height - 0.455) / 0.55).clamp(0., 1.);
+        let extension = match self {
+            End => [0., 0., 1., 4., 20.][l],
+            Fade if l >= 3 => 0.06,
+            _ => 0.,
+        };
+        self.base(l) + extension * rise
+    }
+
+    fn value(self, mut s: Settings, l: usize) -> f32 {
         self.slot(&mut s).unwrap_or_else(|| self.base(l))
     }
 }

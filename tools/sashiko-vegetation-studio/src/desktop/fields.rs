@@ -91,7 +91,7 @@ macro_rules! fields {
             }
             pub fn read(self, doc: &Document) -> f32 {
                 let d=match (self,doc){
-                    (Self::GrassLod(f,i),Document::Grass(d))=>return f.value(d.lod[i],i),(Self::Grass(f,i,_),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
+                    (Self::GrassLod(f,i),Document::Grass(d))=>return f.for_design(d,i),(Self::Grass(f,i,_),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
                     (_,Document::Tree(t))=>t,
                     _=>return 0.,
                 };

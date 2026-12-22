@@ -403,8 +403,7 @@ fn select<const N: usize>(
 ) -> LodSelection {
     sashiko::vegetation::grass::render::select(history, distance, focal, |i| {
         let l = start + i;
-        let s = d.lod[l];
-        (Knob::End.value(s, l), Knob::Fade.value(s, l))
+        (Knob::End.for_design(d, l), Knob::Fade.for_design(d, l))
     })
 }
 struct Output<'a> {
@@ -868,7 +867,7 @@ mod tests {
         let doc = GrassDesign::preset("plumes").unwrap();
         let mut history = [ScreenLod::default(); 5];
         for i in (0..5).chain((0..5).rev()) {
-            let end = Knob::End.value(doc.lod[i], i);
+            let end = Knob::End.for_design(&doc, i);
             for f in [0.75, 1., 1.4] {
                 let layers: Vec<_> = select(&mut history, &doc, 0, end * f, f)
                     .layers(255)

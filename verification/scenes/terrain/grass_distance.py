@@ -13,6 +13,8 @@ VIEWS = {
         "bank": (935, 464, 1130, 516),
         "far": (675, 395, 928, 411),
         "middle": (170, 602, 630, 807),
+        # Open strip below the tall clumps in the camera 5 summer/autumn shots.
+        "short_grass": (1460, 612, 1640, 638),
     },
     "road": {
         "slope": (30, 458, 262, 493),
@@ -48,6 +50,10 @@ def measure(frame, bounds, bare=None):
     # An absolute gate also rejects quantization noise in deep shade.
     dark = (light < .5 * local) & (local - light >= 18)
     result = {"dark_percent": float(dark.mean() * 100), "mean_luma": float(light.mean())}
+    # At this scale the old colour steps cross several rows. Compare
+    # within the crop only. This is contrast, not a vegetation count.
+    if light.shape[0] > 4:
+        result["vertical_contrast_4px"] = float(np.abs(light[4:] - light[:-4]).mean())
     if bare is not None:
         delta = green_share(region) - green_share(bare[y:bottom, x:right])
         # Includes projected ground cover as well as leaf geometry.

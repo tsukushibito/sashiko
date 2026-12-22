@@ -459,6 +459,59 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "renderer")]
+    #[test]
+    fn distant_ranges_group_each_panicle_with_its_support_before_leaves() {
+        let (bytes, _, _) = sample();
+        let mut p = Prototype::read(&bytes).unwrap();
+        let mut blade = p.axes[1];
+        blade.tile = 8;
+        blade.collar = None;
+        // Include a leaf whose seed sorts in front of both flowering stems.
+        for (part, plant) in [
+            (Part::Leaf, 1),
+            (Part::Culm, 13),
+            (Part::Silk, 13),
+            (Part::Culm, 7),
+            (Part::Silk, 7),
+        ] {
+            p.axes.push(Axis {
+                part,
+                plant,
+                seed: plant,
+                ..blade
+            });
+        }
+        for cells in &mut p.lod[3..] {
+            let strips = &mut cells[0].strips;
+            for axis in [2, 4, 6, 3, 5] {
+                strips.push(Strip { axis, ..strips[0] });
+            }
+        }
+        let mut table = super::super::render::atlas::Table::stands();
+        table.add(0, &p).unwrap();
+        let image = table.finish().unwrap();
+        let word = |row: usize, channel: usize| {
+            let i = row * 16 + channel * 4;
+            f32::from_le_bytes(image.bytes[i..i + 4].try_into().unwrap()) as usize
+        };
+        for offset in [24, 25] {
+            let range = word(word(0, 2) + offset, 0);
+            let packed = word(range, 2);
+            assert_eq!(packed & 15, offset - 16);
+            assert_eq!(packed >> 4, 2);
+            assert_eq!((word(range, 1), word(range, 3)), (6, 5));
+            let first = word(range, 0);
+            let axis = |i| word(first + i, 0);
+            let stride = axis(1) - axis(0);
+            assert!(stride > 0);
+            assert_eq!(axis(3) - axis(2), stride);
+            assert_eq!(axis(0), axis(2) + 2 * stride);
+            assert_eq!(axis(2), axis(4) + stride);
+            assert_eq!(axis(4), axis(5) + stride);
+        }
+    }
+
     #[test]
     fn reaction_header_is_checked_and_independent_of_geometry() {
         let (mut bytes, _, _) = sample();

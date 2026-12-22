@@ -209,7 +209,7 @@ uint pair16(float2 v) {
     return bits.x|(bits.y<<16);
 }
 void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
-             uint cogon,uint turf,uint keptCogon,
+             uint cogon,uint turf,uint keptCogon,uint pairs,
              float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
              float scale,float tall,float2 breeze,uint thread,uint stride) {
     // If a crowded vista exhausts its pages, the stable prefix contains
@@ -226,7 +226,14 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
     // Rotate within the full species ranges. Changing the turf count
     // must not reshuffle either species as the viewer moves.
     hash^=hash>>15u;
-    uint cogonStart=hash%max(1u,cogon);
+    // Rotate whole culm/head pairs independently of the leaf ranges.
+    // The stable fractional tie break avoids one identical plume per cell.
+    uint heads=2u*pairs;
+    uint leaves=cogon-heads;
+    float share=float(pairs)*float(keptCogon)/float(max(1u,cogon));
+    uint liveHeads=2u*min(keptCogon/2u,uint(share+float(hash&65535u)/65536.));
+    uint headStart=2u*(hash%max(1u,pairs));
+    uint cogonStart=hash%max(1u,leaves);
     uint turfStart=hash%max(1u,turf);
     uint wet=mask|(canopy_weight(foot)<<25u);
     [unroll] for(uint s=0;s<2u;s++)
@@ -238,9 +245,15 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             packed[k]=0u;
             uint index=group*4u+k;
             if(index>=count) continue;
-            if(index<keptCogon) {
+            if(index<liveHeads) {
+                index+=headStart;
+                if(index>=heads) index-=heads;
+            } else if(index<keptCogon) {
+                index-=liveHeads;
+                if(index>=leaves) continue;
                 index+=cogonStart;
-                if(index>=cogon) index-=cogon;
+                if(index>=leaves) index-=leaves;
+                index+=heads;
             } else {
                 index=index-keptCogon+turfStart;
                 if(index>=turf) index-=turf;
@@ -291,12 +304,22 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
     }
 }
 #endif
-void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uint lane,uint workers,float2 breeze,bool forced) {
+// The same site drives both LOD selection and the metre representation.
+// The high six bits in each of XYZ store the representative of four
+// quarter-metre samples. This costs one load at either fine scale.
+uint placement_sample(uint base,uint header,uint n,uint2 k) {
+    if(n==1u) return header>>3u;
+    uint2 q=n==4u ? k/2u:k;
+    uint4 sites=uint4(site(base+1u+q.x+2u*q.y));
+    if(n==4u) return sites[(k.x&1u)+2u*(k.y&1u)]&0x3ffffu;
+    return (sites.x>>18u)|((sites.y>>18u)<<6u)|((sites.z>>18u)<<12u);
+}
+void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,uint lane,uint workers,float2 breeze,bool forced) {
     if(lod>=5u || coverage==0u) return;
     uint n=lod==0u ? 4u : (lod<=2u ? 2u:1u);
     uint mask=coverage==255u ? 0u : ((lod&1u)!=0u ? 511u-coverage:coverage);
-    bool mirror=(turn&4u)!=0u;
-    turn&=3u;
+    bool mirror=(header&4u)!=0u;
+    uint turn=header&3u;
     float2 rot=float2(turn==0u ? 1.:(turn==2u ? -1.:0.),turn==1u ? 1.:(turn==3u ? -1.:0.));
     // The budget pass counts each occupied range once. The expansion
     // pass distributes neighbouring subcells first, then splits their
@@ -312,8 +335,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
 #endif
     [loop] for(uint j=first;j<n*n;j+=step) {
         uint2 k=uint2(j%n,j/n);
-        uint2 sample_cell=(k*4u+2u)/n;
-        uint packed=uint(site(base+1u+sample_cell.y)[sample_cell.x]);
+        uint packed=placement_sample(base,header,n,k);
         uint fill=(packed>>2)&255u;
         if(fill==0u) continue;
         uint kind=min(packed&3u,2u);
@@ -334,7 +356,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
         uint ranges=min(8u,uint(part.y));
         [loop] for(uint batch=0;batch<ranges;++batch) {
             float4 range=data(uint(part.x)+batch);
-            uint bin=min(9u,uint(range.z));
+            uint bin=min(9u,uint(range.z)&15u);
             uint organs=min(uint(range.y),875000u);
             uint cogon=min(organs,uint(range.w));
             uint turf=organs-cogon;
@@ -362,7 +384,7 @@ void layer(uint2 xz,uint base,float3 center,uint turn,uint lod,uint coverage,uin
             uint live=min(organs,lod>=3u ? count*4u:count);
             uint keptCogon=min(cogon,uint(ceil(float(live)*(float(cogon)/float(max(organs,1u))))));
             if(lod>=3u) {
-                distant(kind,bin,uint(range.x),organs,count,mask,cogon,turf,keptCogon,
+                distant(kind,bin,uint(range.x),organs,count,mask,cogon,turf,keptCogon,min(cogon/2u,uint(range.z)>>4u),
                         foot,part.zw,rot,turn,
                         mirror,scale,tall,shear,thread,stride);
                 continue;
@@ -531,7 +553,6 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
 #endif
         uint base=uint(site(1).y)+5u*(uint(cell.y)*uint(abs(field_rect.z))+uint(cell.x));
         float4 head=site(base);
-        uint turn=uint(head.w)&7u;
 #ifdef BUDGET
         if(head.w<0.) continue;
         float3 delta=head.xyz-eye_focal.xyz;
@@ -542,7 +563,7 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         float reach=data(0).w;
         if(z< -reach || abs(dot(delta,right_width.xyz))>z*right_width.w+reach || abs(dot(delta,up_height.xyz))>z*up_height.w+reach) continue;
         float dist=length(delta);
-        uint kind=min(uint(head.w)>>3,2u);
+        uint kind=min((uint(head.w)>>3)&3u,2u);
         bool focus=studio ? (controls.y==0. || all(floor(head.xz/max(1.,abs(controls.y)))==controls.zw)) : dist<2.;
         if(controls.y<0. && !focus) continue;
         bool forced=controls.x>=0. && focus;
@@ -551,6 +572,10 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         float2 last=data(4u*kind+3).xy;
         float overhead=saturate((-front_time.y-.5)*6.5);
         float d=dist/max(.01,eye_focal.w);
+        // Lower edges merge into the ground before the tall core.
+        // Never expand the dispatch radius or shorten close-up detail.
+        float growth=float((uint(head.w)>>13u)&255u)/150.;
+        d*=1.+smoothstep(ends.z,ends.w,d)*.22*saturate((1.-growth)*2.);
         if(!forced && d>last.x*(1.+last.y)) continue;
         // Retain blade silhouettes under the camera. Attenuate distant leaves
         // past the extended blade range without revealing a bare chart.
@@ -586,8 +611,8 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         float ripple=sin(phase)*.12+sin(phase*1.61)*.026;
         float2 bend=.69*(flow*(1.+ripple)+float2(-flow.y,flow.x)*ripple);
 #endif
-        layer(uint2(cell),base,head.xyz,turn,level,fine,lane,workers,bend,forced);
-        layer(uint2(cell),base,head.xyz,turn,level+1u,total-fine,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level,fine,lane,workers,bend,forced);
+        layer(uint2(cell),base,head.xyz,uint(head.w),level+1u,total-fine,lane,workers,bend,forced);
     }
 }
 #endif

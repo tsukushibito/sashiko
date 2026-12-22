@@ -83,9 +83,8 @@ def grass_pack(root, dest):
             with Image.open(next(work.glob('*.png'))) as im:
                 im.resize((192, 96), Image.Resampling.LANCZOS).save(work / 'preview.png')
             design = catalog.load(work / 'design.json')
-            if design['plot'] == 'stand':
-                # Keep full blades at 30 cm and thin the distant strips and shadows.
-                design['lod'] = [dict(end=v) for v in [1., 3.2, 9.5, 25., 64.]] + [{}]
+            # Leave distances automatic. The editor and the exported
+            # profile resolve them from the same authored blade height.
             catalog.insert(dest, dict(
                 id=key, kind='grass-stand' if design['plot'] == 'stand' else 'grass-reference',
                 version=1, design=design,

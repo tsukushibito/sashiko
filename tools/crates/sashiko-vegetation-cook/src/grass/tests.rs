@@ -1,5 +1,29 @@
 use super::*;
 #[test]
+fn automatic_distances_follow_height_and_respect_local_overrides() {
+    use lod::Knob::{End, Fade};
+    let cogon = GrassDesign::preset("cogon").unwrap();
+    let mut reed = GrassDesign::preset("susuki-summer").unwrap();
+    let autumn = GrassDesign::preset("susuki-autumn").unwrap();
+    for level in 0..5 {
+        for k in [End, Fade] {
+            let v = k.for_design(&reed, level);
+            let (_, min, max, _) = k.range(level);
+            assert!((min..=max).contains(&v));
+            assert_eq!(v, k.for_design(&autumn, level));
+        }
+    }
+    assert_eq!(End.for_design(&cogon, 4), 64.);
+    assert_eq!(End.for_design(&reed, 4), 84.);
+    reed.lod[3].end = Some(31.);
+    reed.lod[4].fade = Some(0.21);
+    assert_eq!(End.for_design(&reed, 3), 31.);
+    assert_eq!(Fade.for_design(&reed, 4), 0.21);
+    reed.plants[1].length = 0.40;
+    assert!(End.for_design(&reed, 4) < 84.);
+    assert_eq!(End.for_design(&reed, 3), 31.);
+}
+#[test]
 fn botanical_references_are_repeatable_and_well_formed() {
     for (i, name) in [(0, "noshiba"), (1, "chigaya"), (1, "susuki")] {
         let mut d = GrassDesign::preset(name).unwrap();
