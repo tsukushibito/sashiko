@@ -141,7 +141,13 @@ pub(super) struct Options {
     #[arg(long, value_parser=["meadow","green","dry","moss","litter","strip"],requires="bare_ground",conflicts_with_all=["studio_check","visual_qa"])]
     ground_style: Option<String>,
     /// Repeatable ground comparison with light-based exposure and a fixed camera path.
-    #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera", group="weather_route")]
+    #[arg(
+        long,
+        value_enum,
+        requires = "bare_ground",
+        conflicts_with = "camera",
+        group = "weather_route"
+    )]
     survey: Option<camera::Survey>,
     /// Use the studio meter and record the completed EV instead of metering the light.
     #[arg(long, requires = "survey")]
@@ -164,7 +170,7 @@ pub(super) struct Options {
     #[arg(long,requires="rain_mm_h",value_parser=clap::value_parser!(u8).range(0..=15))]
     wind_mps: Option<u8>,
     /// Presentation frequency for a fixed-rate survey. Rain ticks stay at 60 Hz.
-    #[arg(long,requires_all=["rain_mm_h","survey"],value_parser=["30","60","120"])]
+    #[arg(long,requires_all=["rain_mm_h","survey","shots"],value_parser=["30","60","120"])]
     rain_hz: Option<String>,
     /// Launch the interactive editor in heavy rain.
     #[arg(long,conflicts_with_all=["shots","visual_qa","frames","studio_check"])]
@@ -175,8 +181,8 @@ pub(super) struct Options {
     /// Compare real sun shadows under identical lighting. Only for ground surveys.
     #[arg(long, requires = "survey", value_enum)]
     shadows: Option<Shadows>,
-    /// Capture just the first settled dry frame when checking a shadow angle.
-    #[arg(long, requires = "dry", conflicts_with = "all_frames")]
+    /// Capture a settled dry frame or one frame after two seconds of steady weather.
+    #[arg(long, requires = "shots", conflicts_with_all = ["all_frames", "grass_demo"])]
     still: bool,
     #[arg(long, requires = "inspect_stdio", conflicts_with = "scene")]
     visual_qa: Option<PathBuf>,
@@ -230,10 +236,15 @@ pub(super) fn run(
     if let Some(root) = &options.visual_qa {
         return capture::qa(root, assets, backend, options);
     }
+    if options.survey.is_some()
+        && (!scene.storm() || (options.shots.is_none() && options.profile.frames.is_none()))
+    {
+        return Err("ground survey needs a water or rain route with --shots or --frames".into());
+    }
+    if options.still && !options.dry && options.rain_mm_h.is_none() {
+        return Err("--still requires --dry or --rain-mm-h".into());
+    }
     if let Some(folder) = &options.shots {
-        if options.survey.is_some() && !scene.storm() {
-            return Err("ground survey needs a water or rain route".into());
-        }
         return capture::shots(folder, assets, backend, scene, options);
     }
     if options.profile.frames.is_some() {

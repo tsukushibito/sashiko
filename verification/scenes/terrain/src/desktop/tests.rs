@@ -35,6 +35,37 @@ fn grass_lighting_shots_keep_cloud_cover_separate_from_rain() {
 }
 
 #[test]
+fn ravine_dolly_registers_with_fixed_views_and_holds_in_steady_rain() {
+    use super::camera::Survey;
+    for (tick, reference) in [
+        (1, Survey::Valley),
+        (241, Survey::EastWall),
+        (600, Survey::EastWall),
+    ] {
+        let eye = Survey::RavinePass.lens(tick);
+        let still = reference.lens(1);
+        assert_eq!(eye.eye, still.eye);
+        assert!((eye.yaw - still.yaw).abs() < 1e-5 && (eye.pitch - still.pitch).abs() < 1e-5);
+    }
+    for output in [["--frames", "661"], ["--shots", "out"]] {
+        let args = Args::try_parse_from(
+            [
+                "terrain-lab",
+                "--survey",
+                "ravine-pass",
+                "--bare-ground",
+                "--rain-mm-h",
+                "24",
+            ]
+            .into_iter()
+            .chain(output),
+        )
+        .unwrap();
+        assert!(matches!(args.options.survey, Some(Survey::RavinePass)));
+    }
+}
+
+#[test]
 fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))

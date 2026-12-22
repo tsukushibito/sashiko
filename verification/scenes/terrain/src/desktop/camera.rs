@@ -23,6 +23,11 @@ pub(super) enum Survey {
     Rut,
     Wade,
     Pan,
+    Valley,
+    EastWall,
+    WestSpur,
+    RoadCut,
+    RavinePass,
 }
 impl Survey {
     /// Horizontal motor input, independent of the lens. The rain sequence
@@ -42,6 +47,19 @@ impl Survey {
     }
     pub fn lens(self, n: u32) -> Lens {
         match self {
+            Self::Valley => Lens::preset(5),
+            Self::EastWall => Lens::look([9., 6., -25.], [24.5, 11., -40.]),
+            Self::WestSpur => Lens::look([-13., 6.7, -14.], [-19., 8.2, -19.]),
+            Self::RoadCut => Lens::look([-11.8, 5.1, -83.], [-14., 5.5, -95.]),
+            Self::RavinePass => {
+                // Fixed world-space dolly. Repeat with a hold for longer measurements.
+                let t = (n.saturating_sub(1).min(240) as f32) / 240.;
+                let u = t * t * (3. - 2. * t);
+                Lens::look(
+                    [-11. + 20. * u, 7. - u, 14. - 39. * u],
+                    [24.5 * u, 1.1 + 9.9 * u, -8. - 32. * u],
+                )
+            }
             Self::Meadow => Lens::look([-7.62, 0.733, 0.17], [-8.07, 0.33, 0.]),
             Self::Strip => Lens::look([-17., 8.8, 0.], [-7.4, 0.33, 0.]),
             Self::Sweep => {

@@ -5,6 +5,35 @@
 地形、ロードするモデル、環境の時系列をそろえた独立プロジェクトで、「残響の谷」の素材やセーブは使わない。
 GPU を占有する検証は[実機を共有する手順](../../../docs/development/testing.md#shared-gpu)に従う。
 
+<a id="ravine-surveys"></a>
+
+## 渓谷の断面と定点
+
+`cargo run --locked --release -p terrain-lab --example sections -- $project/ravine.json`
+で、右岸の岩壁、左手前、林道の横断・終端、浅瀬を 0.5 m ごとに CSV に出力する。
+`step_m` は前の点との詳細面の高低差、`angle_deg` はその区間の傾斜角。先頭は両方 0。
+地盤の変化を追うため、独立した岩や植生を含めない。
+
+同じ原本の地表と構造物を比較するには、ネイティブ版で次の引数を使う。
+各出力先は新しいディレクトリにする。動画は `ravine-pass` の 1〜241 枚目を 60 Hz で読む。
+
+```powershell
+$route = @('--assets', $assets, '--source', "$project/ravine.json", '--width', '1920',
+    '--scene', 'terrain-rain-gi', '--bare-ground', '--mute', '--ground-vt', '960',
+    '--ground-source-cache', "$taskRun/cache")
+foreach ($view in 'valley','east-wall','west-spur','road-cut') {
+    & $lab @route --survey $view --shots "$taskRun/$view" --dry --sun-minute 720 --still
+}
+& $lab @route --survey ravine-pass --shots "$taskRun/pass" --dry --sun-minute 855 --all-frames
+& $lab @route --survey valley --rain-mm-h 24 --present-mode fifo --frame-thread high-qos --frames 661 --profile-warmup 60 --memory-start 60 --frame-profile "$taskRun/valley.json" --cpu-times "$taskRun/valley-cpu.json"
+```
+
+`valley` はカメラ 5 と同じ俯瞰。移動は俯瞰から `east-wall` へ進み、定常降雨では終点で止まる。
+夕方は太陽時 1030 分。曇天と雨天の定点では `--dry` をそれぞれ `--rain-mm-h 0` と
+`--rain-mm-h 24` に替える。雲量をそろえ、定常の水分を準備して 2 秒経過した画像を保存する。
+測定には `native,memory-profiling` でビルドした実行ファイルを使い、
+Vulkan では `--vulkan` を付けて出力名を変える。静止画と動画の保存時間は計測に含めない。
+
 ## 固定シナリオ
 
 | 経路 | 枚数 | 観察するもの |

@@ -119,10 +119,14 @@ pub(super) fn shots(
         open(assets, backend, scene, extent, false, options, None)?;
     let frames = if stage.grass_demo {
         720
+    } else if options.still {
+        if stage.steady {
+            2 * stage.rt.display_hz
+        } else {
+            1
+        }
     } else if stage.steady {
         10 * stage.rt.display_hz
-    } else if options.still {
-        1
     } else if scene.storm() {
         241
     } else {
@@ -177,15 +181,22 @@ pub(super) fn shots(
         if (log.is_some() || options.grass_route || options.grass_demo) && n == 1 {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
+                if options.survey.is_some() {
+                    stage.rt.update_ground_pages(&mut renderer)?;
+                }
                 present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;
                 stage.rt.tick += 1;
             }
         }
-        let save = options.all_frames
-            || options.settle_at == Some(n)
-            || (stage.steady && (n == frames || n == stage.rt.display_hz * 5))
-            || (stage.grass_demo && matches!(n, 260 | 360 | 480 | 600 | 720))
-            || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241);
+        let save = if options.still {
+            n == frames
+        } else {
+            options.all_frames
+                || options.settle_at == Some(n)
+                || (stage.steady && (n == frames || n == stage.rt.display_hz * 5))
+                || (stage.grass_demo && matches!(n, 260 | 360 | 480 | 600 | 720))
+                || matches!(n, 1 | 17 | 32 | 48 | 65 | 96 | 120 | 168 | 210 | 241)
+        };
         present(
             &mut host,
             &mut renderer,
