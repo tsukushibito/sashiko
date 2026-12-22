@@ -114,6 +114,14 @@ pub struct Substrate {
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Operation {
+    Mineral {
+        base: usize,
+        color: usize,
+        relief: usize,
+        weather: usize,
+        inverse_period: f32,
+        film: Value,
+    },
     GroundPages {
         base: usize,
         #[serde(skip_serializing_if = "std::ops::Not::not")]

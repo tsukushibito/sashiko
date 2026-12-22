@@ -252,8 +252,10 @@ impl ProjectionScratch {
         let light = optics::Light::new(directions)?;
         for (i, op) in template.operations().iter().enumerate() {
             self.samples[i] = match op {
-                Operation::GroundCover { .. } | Operation::GroundPages { .. } => {
-                    return reject("ground cover requires the live terrain projection");
+                Operation::GroundCover { .. }
+                | Operation::GroundPages { .. }
+                | Operation::Mineral { .. } => {
+                    return reject("terrain layers require the live terrain projection");
                 }
                 Operation::Surface(base) => optics::Sample::base::<DIRECT>(&p, base, &light),
                 Operation::Blend { a, b, weight } => {

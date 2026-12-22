@@ -112,6 +112,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (transformed && chart == 0u) input.lightmap_slot = uint(abs(normal.x.w))-1u;
 #endif
     Gradients grad;
+#ifdef SASHIKO_TRIPLANAR
+    grad.world_dx = INTERPOLATE(world,w.dx);
+    grad.world_dy = INTERPOLATE(world,w.dy);
+#endif
     grad.primary = GRADIENT(uv);
     grad.secondary = GRADIENT(uv1);
     grad.lightmap = GRADIENT(chart.xy);

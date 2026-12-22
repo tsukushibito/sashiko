@@ -149,6 +149,9 @@ pub(super) struct Options {
         group = "weather_route"
     )]
     survey: Option<camera::Survey>,
+    /// Force one prepared silhouette in a survey without changing the physics or probe proxies.
+    #[arg(long, requires = "survey", value_parser = clap::value_parser!(u8).range(0..=2))]
+    rock_lod: Option<u8>,
     /// Use the studio meter and record the completed EV instead of metering the light.
     #[arg(long, requires = "survey")]
     auto_exposure: bool,
@@ -346,6 +349,17 @@ fn open(
         );
     }
     let mut ground = crate::lab::prepare(&cook)?;
+    if let Some(level) = options.rock_lod {
+        let field = std::sync::Arc::make_mut(
+            ground
+                .rocks
+                .as_mut()
+                .ok_or("--rock-lod requires a rock library")?,
+        );
+        for p in &mut std::sync::Arc::make_mut(&mut field.library).prototypes {
+            p.lods.swap(0, usize::from(level));
+        }
+    }
     let models = if options.bare_ground {
         None
     } else if ground.scene.meadow.is_some()

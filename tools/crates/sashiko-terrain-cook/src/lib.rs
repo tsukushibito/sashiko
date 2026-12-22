@@ -10,6 +10,7 @@ mod edit;
 mod erosion;
 mod evaluate;
 mod geology;
+pub mod granite;
 pub mod heightmap;
 pub mod planting;
 mod river;

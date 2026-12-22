@@ -1,6 +1,31 @@
 use sashiko_material::*;
 
 #[test]
+fn mineral_projection_preserves_units_and_color_spaces() -> Result<()> {
+    let layer = |period_m| {
+        MaterialGraph::from(Material::dielectric()).layer(Layer::Mineral {
+            color: "albedo".into(),
+            relief: "height".into(),
+            weather: "age".into(),
+            film: Scalar::parameter("film", Scope::Instance, 0.),
+            period_m,
+        })
+    };
+    let g = layer(2.56);
+    assert_eq!(MaterialGraph::from_json(&g.to_json()?)?, g);
+    let p = g.compile()?;
+    assert_eq!(p.maps().len(), 3);
+    assert_eq!(p.maps()[0].kind, SampleKind::Srgb);
+    assert!(p.maps()[1..].iter().all(|t| t.kind == SampleKind::Linear));
+    assert_ne!(p.shader_key(), layer(1.).compile()?.shader_key());
+    assert_eq!(p.coverage_key(), layer(1.).compile()?.coverage_key());
+    for invalid in [0., f32::NAN, f32::INFINITY, -1., 2048.] {
+        assert!(layer(invalid).compile().is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn prune_dead_layers_collapse_identical_branches_and_share_code() -> Result<()> {
     let dead = Material::metal().base_color(texture("unused"));
     let input = |name: &str, r: f32| {

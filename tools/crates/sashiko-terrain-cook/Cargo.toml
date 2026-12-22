@@ -8,6 +8,7 @@ description = "Reproducible terrain generation, non-destructive editing and catc
 
 [dependencies]
 png = "0.18"
+sashiko-math = { version = "0.1.0", path = "../../../crates/sashiko-math" }
 sashiko-terrain = { version = "0.1.0", path = "../../../crates/sashiko-terrain" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

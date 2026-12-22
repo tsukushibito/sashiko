@@ -51,6 +51,10 @@ struct PixelInput {
 #ifdef SASHIKO_COMPUTE_MATERIAL
 // The raster pass has already applied sidedness, masks and LOD coverage.
 struct Gradients {
+#ifdef SASHIKO_TRIPLANAR
+    float3 world_dx;
+    float3 world_dy;
+#endif
     float3 plane;
     float4 primary;
     float4 secondary;
@@ -120,7 +124,17 @@ float4 main(PixelInput input) : SV_Target0 {
 #else
     float4 tangent = input.world_tangent;
 #endif
+#ifdef SASHIKO_TRIPLANAR
+#ifdef SASHIKO_COMPUTE_MATERIAL
+    float3 world_dx = grad.world_dx, world_dy = grad.world_dy;
+#else
+    float3 world_dx = ddx(input.world_position), world_dy = ddy(input.world_position);
+#endif
+    MaterialSample sampled = graph_sample(input.world_normal,tangent,uv0,uv1,input.front_facing,view,
+        input.world_position,world_dx,world_dy);
+#else
     MaterialSample sampled = graph_sample(input.world_normal,tangent,uv0,uv1,input.front_facing,view);
+#endif
 #endif
 #else
     MaterialSample sampled = sample_material(

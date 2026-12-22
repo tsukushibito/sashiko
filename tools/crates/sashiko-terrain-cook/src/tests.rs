@@ -3,6 +3,7 @@ use TerrainOperation::*;
 mod bedrock;
 mod detail;
 mod generation;
+mod granite;
 use sashiko_terrain::GridSpec;
 
 fn document() -> TerrainDocument {

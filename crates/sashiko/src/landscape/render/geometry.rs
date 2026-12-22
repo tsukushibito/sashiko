@@ -24,6 +24,7 @@ pub const TILES: [&[TileId]; 6] = [
     &[[2, 2]],
 ];
 pub const OBJECTS: usize = TILES.len() + 6;
+pub const OUTCROP: usize = OBJECTS;
 // Fixed IDs used by the water motion/depth captures, independent of prop counts.
 pub const WATER_TOKENS: [u32; 2] = [14, 15];
 
@@ -174,6 +175,33 @@ pub struct Page {
     pub kind: usize,
     pub mesh: MeshData,
 }
+
+fn outcrop(field: &crate::terrain::RockField) -> Result<MeshData> {
+    let mut buffer = Buffer::default();
+    let mut normals = vec![None; field.library.prototypes.len()];
+    for rock in &field.instances {
+        let i = rock.prototype as usize;
+        let shell = &field.library.prototypes[i].lods[0];
+        let n = normals[i].get_or_insert_with(|| shell.normals());
+        let start = u32::try_from(buffer.vertices.len())?;
+        start
+            .checked_add(u32::try_from(shell.positions.len())?)
+            .ok_or("rock vertex budget")?;
+        for (&v, &normal) in shell.positions.iter().zip(n.iter()) {
+            let p = rock.pose.point(v);
+            let uv = if field.mineral_surface {
+                [rock.weathering, rock.wetness]
+            } else {
+                [p.x() / 3., -p.z() / 3.]
+            };
+            buffer.add(p, rock.pose.normal(normal), uv)?;
+        }
+        buffer
+            .indices
+            .extend(shell.triangles.iter().flatten().map(|&v| start + v));
+    }
+    buffer.caster()
+}
 pub struct Geometry {
     pub pages: Vec<Page>,
     pub cover: Cover,
@@ -205,7 +233,7 @@ impl Geometry {
         } else {
             &groups[..]
         };
-        let mut pages = Vec::with_capacity(OBJECTS);
+        let mut pages = Vec::with_capacity(OBJECTS + 1);
         for (slot, ids) in layout.iter().enumerate() {
             if previous.is_some_and(|(c, _)| {
                 !ids.iter()
@@ -226,6 +254,13 @@ impl Geometry {
                 mesh,
             });
         }
+        if let Some(field) = ground.rocks.filter(|r| !r.instances.is_empty()) {
+            pages.push(Page {
+                slot: OUTCROP,
+                kind: ROCK,
+                mesh: outcrop(field)?,
+            });
+        }
         let cover = if let Some(models) = models {
             let cover = Cover::scatter(ground, models)?;
             cover.raster(models, previous.map(|(_, c)| c), &mut pages)?;
@@ -234,7 +269,8 @@ impl Geometry {
             Cover::default()
         };
         let rays = gi.then(|| cover.surface_rays(ground));
-        pages.sort_unstable_by_key(|p| p.slot);
+        // Terrain-only draws include exposed bedrock even without decorative props.
+        pages.sort_unstable_by_key(|p| (p.slot >= TILES.len() && p.slot != OUTCROP, p.slot));
         Ok(Self { pages, rays, cover })
     }
 }

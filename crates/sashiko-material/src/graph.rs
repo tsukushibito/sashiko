@@ -180,6 +180,15 @@ impl Default for Sheen {
 pub enum Layer {
     Coat(Coat),
     Sheen(Sheen),
+    /// Metre-scale triplanar projection. UV0 holds local weathering and
+    /// static moisture. Runtime rain controls the independent film input.
+    Mineral {
+        color: String,
+        relief: String,
+        weather: String,
+        period_m: f32,
+        film: Scalar,
+    },
     /// Five ground communities in a 3x2 atlas. UV0 is the site, UV1 the detail chart.
     GroundCover {
         color: String,

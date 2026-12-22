@@ -10,6 +10,8 @@ pub struct BedrockSettings {
     pub joint_azimuth_deg: f32,
     pub joint_spacing_m: f32,
     pub weathering: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rocks: Option<granite::RockRecipe>,
 }
 
 impl Default for BedrockSettings {
@@ -19,6 +21,7 @@ impl Default for BedrockSettings {
             joint_azimuth_deg: 21.,
             joint_spacing_m: 2.35,
             weathering: 0.45,
+            rocks: None,
         }
     }
 }

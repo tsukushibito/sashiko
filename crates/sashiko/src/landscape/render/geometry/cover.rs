@@ -329,6 +329,20 @@ impl Cover {
                 );
             }
         }
+        if let Some(field) = surface.rocks {
+            for rock in &field.instances {
+                if rock.kind == crate::terrain::RockKind::Scree {
+                    continue;
+                }
+                let mesh = &field.library.prototypes[rock.prototype as usize].indirect;
+                for face in &mesh.triangles {
+                    g.push(
+                        face.map(|index| rock.pose.point(mesh.positions[index as usize])),
+                        [0.215, 0.213, 0.203],
+                    );
+                }
+            }
+        }
         g.group(ROCK, first);
         let first = g.len();
         for &Instance {
