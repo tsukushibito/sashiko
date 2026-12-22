@@ -1,6 +1,11 @@
 #ifndef BISTRO_SURFACE_HLSLI
 #define BISTRO_SURFACE_HLSLI
 
+#ifdef SASHIKO_LEAF_CARDS
+static const uint GRASS_LEAF = 1u;
+static const uint GRASS_PLUME = 2u;
+#endif
+
 struct Surface {
     float3 base_color;
     float3 normal;
@@ -13,6 +18,11 @@ struct Surface {
     float occlusion;
     bool leaf_cluster;
     float transmission;
+#ifdef SASHIKO_LEAF_CARDS
+    // Local only. A zero kind preserves the outward-facing tree canopy.
+    uint grass_kind;
+    float overhead;
+#endif
     // Local shading state. Keep incident light separate from material emission.
     float3 baked_incident;
     bool lightmapped_reflection;

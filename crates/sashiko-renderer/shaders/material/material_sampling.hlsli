@@ -1,5 +1,8 @@
 // Default entry points are reserved for typed terrain and leaf resources.
 // The material compiler supplies the surface program for every graph instance.
+#ifndef BISTRO_MATERIAL_SHADOW
+#define SASHIKO_LEAF_CARDS
+#endif
 #include "sampling.hlsli"
 
 #ifdef BISTRO_MATERIAL_SHADOW
@@ -29,7 +32,6 @@ SamplerState normal_sampler : register(s5, space1);
 SamplerState orm_sampler : register(s6, space1);
 SamplerState emissive_sampler : register(s7, space1);
 
-#define SASHIKO_LEAF_CARDS
 void leaf_receiver(inout Surface surface, float3 plane, float3 to_eye) {
     if (surface.leaf_cluster && dot(plane, plane) > 0.0) {
         surface.geometric_normal = dot(plane, to_eye) < 0.0 ? -plane : plane;
@@ -136,6 +138,9 @@ MaterialSample sample_material(
         result.surface.metallic = 0.0;
         result.surface.occlusion = lerp(1.0, saturate(detail.z), material.metallic_roughness_occlusion_cutoff.z);
         result.surface.transmission = saturate(detail.w);
+        // The editor also uses these bindings for opaque trial soil.
+        // Generated blades carry an explicit organ tag in meadow_surface.
+        if (material.flags.w == 1u && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
         if (material.flags.w != 0u) {
             float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
             float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);

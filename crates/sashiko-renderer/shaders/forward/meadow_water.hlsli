@@ -1,18 +1,42 @@
-// The meadow grid supplies 8-bit wetness above parity and LOD coverage.
-void meadow_water(inout Surface s, uint flags) {
+// Both the split meadow pass and its forward fallback use this response.
+// Preserve the original material channels in the editor's inspection modes.
+void meadow_surface(inout Surface s, uint flags, float2 uv) {
+    if (material.flags.w != 1u || (flags & (1u<<30u)) == 0u) return;
+    bool plume = (flags & (1u<<31u)) != 0u;
+    s.grass_kind = plume ? GRASS_PLUME : GRASS_LEAF;
+    float2 shade = float2((flags >> 24u) & 7u, (flags >> 27u) & 7u) / 7.;
+    // Follow the strand in material space. Neither the wind nor a cut
+    // should make the self-occlusion slide over a blade.
+    s.overhead = lerp(shade.x, shade.y, smoothstep(.05, .82, uv.y));
+    float canopy = float((flags >> 18u) & 63u) / 60.;
+    if (plume) {
+        // A dense rachis carries loose lateral hairs. Use the original
+        // atlas coordinate (16 strips, 4% gutters) to estimate how much
+        // material the light crosses. Average this detail at distance.
+        float radius = abs(frac(uv.x * 16.) - .5) / .46;
+        float fringe = smoothstep(.08, .78, radius);
+        float tips = smoothstep(.04, .96, uv.y);
+        float openness = lerp(.48 * fringe + .52 * tips, .5, canopy);
+        s.transmission *= lerp(.36, 1.70, openness);
+        s.overhead += (1. - s.overhead) * (.38 * (1. - openness));
+    }
+    s.occlusion *= 1. - .48 * s.overhead;
     // Average the unresolved, two-sided foliage towards the upper
     // hemisphere. Keep the triangle normal for shadow bias and the actual
     // leaf colour, light sources and visibility for the lighting pass.
-    float canopy = float((flags >> 18u) & 63u) / 60.0;
-    if (canopy > 0.0 && s.leaf_cluster) {
+    if (canopy > 0.0) {
         float3 up = float3(0., 1., 0.);
         float3 hemisphere = float3(s.normal.x, abs(s.normal.y), s.normal.z);
         float3 mean = unit_or(lerp(hemisphere, up, .66), up);
         s.normal = unit_or(lerp(s.normal, mean, canopy), up);
     }
     float wet = float((flags >> 10) & 255u) / 255.0;
-    if (wet <= 0.0) return;
     s.base_color *= 1.0 - 0.19 * wet;
     s.roughness = lerp(s.roughness, 0.21, 0.78 * wet);
-    s.transmission *= 1.0 + 0.09 * wet;
+    // The unresolved bundle contains many normals. Broaden its specular
+    // lobe instead of turning wet leaves and fine hairs into pin lights.
+    s.roughness = max(s.roughness, plume ? .51 : lerp(.24, .49, canopy));
+    s.diffuse_roughness = s.roughness;
+    s.transmission = saturate(s.transmission * (1.0 + 0.09 * wet));
+    s.emissive = material.emissive_normal_scale.rgb * s.base_color * s.occlusion;
 }

@@ -96,7 +96,7 @@ MaterialClosure ground_pages(MaterialClosure bed, MaterialFrame f, float3 view, 
     float span=max(length(chart.dx),length(chart.dy))*.8;
     float canopy=ground_canopy(meadow.a,abs(dot(view,f.n)),span);
     float fraction=dot(mask,1.0.xxxx)+site.x;
-    if(fraction<.001 && canopy<=0.) return bed;
+    if(fraction<.001 && canopy<=0.) return ground_contact(bed,meadow.a);
     pages.GetDimensions(physical.x,physical.y);
     VtLocation p=ground_resolve(pages,physical,world);
     float2 scale=1./float2(physical);
@@ -129,7 +129,7 @@ MaterialClosure ground_pages(MaterialClosure bed, MaterialFrame f, float3 view, 
     MaterialClosure substrate=interpolate_closure(bed,organic,cover);
     float3 meadow_color=meadow.rgb*meadow.rgb*(1.-.33*damp);
     MaterialClosure stems=material_base(f,normal,meadow_color,0.,.76,1.47,1.,1.,.9,0.,0u,.76);
-    return interpolate_closure(substrate,stems,canopy);
+    return interpolate_closure(ground_contact(substrate,meadow.a),stems,canopy);
 #endif
 }
 #endif

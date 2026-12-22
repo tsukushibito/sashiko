@@ -208,7 +208,7 @@ uint pair16(float2 v) {
     uint2 bits=f32tof16(v);
     return bits.x|(bits.y<<16);
 }
-void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
+void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,uint shade,
              uint cogon,uint turf,uint keptCogon,uint pairs,
              float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
              float scale,float tall,float2 breeze,uint thread,uint stride) {
@@ -229,11 +229,13 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
     uint headStart=2u*(hash%max(1u,pairs));
     uint cogonStart=hash%max(1u,leaves);
     uint turfStart=hash%max(1u,turf);
-    // 9 mask, 4 focal, two 6-bit wetness values, 6 canopy. Keep the
-    // entire canopy code in the float exponent so it cannot be all ones.
-    uint wet=mask|(uint(reuse.y)<<9u)|(canopy_weight(foot)<<25u);
+    // Share one metre's light interception between four strips. Two
+    // 5-bit wetness values leave bits 23,24,31 for shade. The normal
+    // filter (0..60) keeps the float exponent below 255.
+    uint wet=mask|(uint(reuse.y)<<9u)|(canopy_weight(foot)<<25u)
+             |((shade&3u)<<23u)|((shade>>2u)<<31u);
     [unroll] for(uint s=0;s<2u;s++)
-        wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*63.))<<(13u+6u*s);
+        wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*31.))<<(13u+5u*s);
     [loop] for(uint group=thread;group<groups;group+=stride) {
         uint4 packed[4];
         uint4 tails=0u;
@@ -287,7 +289,8 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             // A straight supporting culm needs no horizontal midpoint.
             // Reserve two maximum finite halfs (impossible local XZ) as
             // its tag without sacrificing blade precision or record space.
-            uint middle=firstPoint.w==0. ? 0x7bff7bffu : pair16(q.xz);
+            uint organ=uint(firstPoint.w)&3u;
+            uint middle=organ==0u ? 0x7bff7bffu : pair16(q.xz);
             packed[k]=uint4(pair16(p.xz),middle,pair16(r.xz),pair16(float2(p.y,q.y)));
             // Spend a bit on organ identity: old leaves and panicles
             // can use the same tile. Millimetre precision up to 32 mm,
@@ -295,7 +298,7 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             float mm=strip.z*scale*1000.;
             float code=mm<=32. ? mm : (mm<=64. ? 16.+.5*mm : 48.+(mm-64.)*(15./190.));
             uint width=uint(clamp(round(code),1.,63.));
-            uint leaf=uint(firstPoint.w==1.);
+            uint leaf=uint(organ==1u);
             tails[k]=f32tof16(r.y)|(width<<16)|(leaf<<22)|(tile<<23)|(angle<<27);
         }
         Blade v;
@@ -355,7 +358,7 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
         float tall=float((packed>>10)&255u)/150.;
         float3 foot=center+float3((float2(k)+.5)/float(n)-.5,0.).xzy;
         float2 shear=breeze*info.y;
-        uint ranges=min(8u,uint(part.y));
+        uint ranges=min(8u,uint(part.y)&15u);
         [loop] for(uint batch=0;batch<ranges;++batch) {
             float4 range=data(uint(part.x)+batch);
             uint bin=min(9u,uint(range.z)&15u);
@@ -386,7 +389,8 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
             uint live=min(organs,lod>=3u ? count*4u:count);
             uint keptCogon=min(cogon,uint(ceil(float(live)*(float(cogon)/float(max(organs,1u))))));
             if(lod>=3u) {
-                distant(kind,bin,uint(range.x),organs,count,mask,cogon,turf,keptCogon,min(cogon/2u,uint(range.z)>>4u),
+                uint shade=uint(round(float(uint(part.y)>>4)*scale));
+                distant(kind,bin,uint(range.x),organs,count,mask,shade,cogon,turf,keptCogon,min(cogon/2u,uint(range.z)>>4u),
                         foot,part.zw,rot,turn,
                         mirror,scale,tall,shear,thread,stride);
                 continue;
@@ -398,6 +402,8 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                 uint a=uint(strip.x);
                 Blade v;
                 v.p=data(a); v.q=data(a+1); v.r=data(a+2); v.axis=data(a+3);
+                uint tag=uint(v.p.w);
+                v.p.w=float(tag&3u);
                 float4 root=data(a+4);
                 float4 more=data(a+5);
                 bool attached=lod==0u && strip.w>0.;
@@ -481,13 +487,18 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                         v.q.y=max(origin.y+.0008,v.q.y-.25*fall);
                     }
                 }
-                uint leafFlags=mask|(uint(round(wet*255.))<<9)|(canopy<<17u);
+                // The authored stand is thinned by its placement scale.
+                // Keep the sky samples independent of camera culling and
+                // the LOD dither. Bit 29 tags a live blade (exponent 64..127).
+                uint2 shade=uint2(round(float2((tag>>2u)&7u,tag>>5u)*scale));
+                uint leafFlags=mask|(uint(round(wet*255.))<<9)|(canopy<<17u)
+                              |(shade.x<<23u)|(shade.y<<26u)|(1u<<29u);
                 {
                     float type=v.p.w;
                     v.axis.xz=rotate2(v.axis.xz,rot);
                     v.p.w=strip.z*scale;
                     v.meta=float4(strip.y,type,root.w,more.x);
-                    v.state=float4(more.y,0.,0.,float(leafFlags));
+                    v.state=float4(more.y,0.,0.,asfloat(leafFlags));
                     if(attached) {
                         // One integer-valued float encodes the insertion ring
                         // and its azimuth. The horizontal side carries diameter.

@@ -2,9 +2,10 @@
 //! All offsets are element counts, kept in the exactly representable f32 range.
 use super::super::{
     blade::Part,
-    package::{DIVISIONS, Prototype},
+    package::{DIVISIONS, MAX_STAND_SIDE, Prototype},
 };
 use crate::Vec3;
+mod overhead;
 
 /// One 25 cm sample of a terrain stand. Fill is normalized to 255,
 /// height is relative to the authored grass in units of 1/150.
@@ -212,6 +213,9 @@ impl Table {
         let base = self.0.len();
         let profile = p.profile;
         let side = profile.side;
+        if !(1..=MAX_STAND_SIDE).contains(&side) {
+            return Err("unsupported grass stand dimensions");
+        }
         let mut reach = self.0[0][3].max(1.65);
         self.0[4 * slot] = [side as f32, profile.flex, base as f32, 0.];
         self.0[4 * slot + 1].copy_from_slice(&profile.ends[..4]);
@@ -219,6 +223,7 @@ impl Table {
         self.0[4 * slot + 3] = [profile.ends[4], profile.fade[4], 0., 0.];
         self.0.resize(base + side * side * 26, [0.; 4]);
         let axes = self.0.len();
+        let light = overhead::Overhead::new(side, &p.axes);
         for a in &p.axes {
             // Compute once at upload. Wind and contact bend about the
             // foot while preserving radial distance. Allow 0.71 m from
@@ -230,13 +235,16 @@ impl Table {
                 reach = reach.max(0.71 + offset + extent + a.width);
             }
             let kind = match a.part {
-                Part::Culm => 0.,
-                Part::Leaf => 1.,
-                Part::Stem => 2.,
-                Part::Silk => 3.,
+                Part::Culm => 0,
+                Part::Leaf => 1,
+                Part::Stem => 2,
+                Part::Silk => 3,
             };
+            // Unused bits in the organ code carry both sky samples. All
+            // fields are exact integers in the existing floating-point atlas.
+            let tag = kind | (light.endpoints(a) << 2);
             self.0.extend([
-                row(a.curve[0], kind),
+                row(a.curve[0], tag as f32),
                 row(a.curve[1], a.fold),
                 row(a.curve[2], a.twist),
                 row(a.side, f32::from(a.tile)),
@@ -372,9 +380,10 @@ impl Table {
                     }
                     n
                 };
+                let shade = if l >= 3 { light.metre(i) } else { 0 };
                 self.0[cursor] = [
                     start as f32,
-                    ranges as f32,
+                    (ranges | (shade as usize) << 4) as f32,
                     center(i % width),
                     center(i / width),
                 ];

@@ -22,6 +22,19 @@ pub(super) struct SurfaceMaps {
     images: Vec<ManagedImage>,
     pub(super) material: MaterialHandle,
 }
+
+// Field::simulate_contact already includes the manual setting in the
+// per-species water passed to meadow_surface. Only the lit GPU strips
+// use that path. The original mesh, projected ground and channel views
+// still read their wetting mask from the material.
+fn layer_wetness(gpu: bool, level: usize, channel: u32, manual: f32) -> f32 {
+    if gpu && level < 5 && channel == 0 {
+        0.
+    } else {
+        manual
+    }
+}
+
 impl SurfaceMaps {
     pub(super) fn layer(&self, v: &View, l: usize) -> Result<PbrMaterial> {
         let image = |i: usize| self.images[i].snapshot().clone().into();
@@ -46,7 +59,8 @@ impl SurfaceMaps {
             leaf.tint = [r, g, b, 1.];
             leaf.fill_nits = [r * 6., g * 3., b * 12.];
         }
-        Ok(leaf.blade(image(2), v.values[0], v.channel)?)
+        let wetness = layer_wetness(v.gpu, l, v.channel, v.values[0]);
+        Ok(leaf.blade(image(2), wetness, v.channel)?)
     }
     fn params(images: &[ManagedImage], v: &View, soil: bool) -> Result<PbrMaterial> {
         let image = |i: usize| images[i].snapshot().clone().into();
@@ -339,5 +353,22 @@ impl Meadow {
             objects.push(*o);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layer_wetness;
+
+    #[test]
+    fn manual_wetness_is_not_reapplied_to_lit_gpu_blades() {
+        for lod in 0..5 {
+            assert_eq!(layer_wetness(true, lod, 0, 0.75), 0.);
+            assert_eq!(layer_wetness(false, lod, 0, 0.75), 0.75);
+            for channel in 1..=5 {
+                assert_eq!(layer_wetness(true, lod, channel, 0.75), 0.75);
+            }
+        }
+        assert_eq!(layer_wetness(true, 5, 0, 0.75), 0.75);
     }
 }

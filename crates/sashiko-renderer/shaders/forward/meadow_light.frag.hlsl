@@ -1,5 +1,6 @@
 // Light only the closest surviving leaf. The scene supplies a single fill
 // colour and the usual PBR light, probe, reflection and shadow bindings.
+#define SASHIKO_LEAF_CARDS
 #include "octahedral.hlsli"
 #include "pbr_lighting.hlsli"
 
@@ -20,15 +21,16 @@ ShadedPixel main(float4 pixel : SV_Position) {
     float3 world = asfloat(uint3(xy.Load(addr), receiver.x));
     float4 base = albedo.Load(addr);
     uint2 leaf = detail.Load(addr);
-    float2 response = unpack_pair(leaf.y) / 65535.0;
 
     Surface s = (Surface)0;
     s.base_color = base.rgb;
     s.normal = oct_decode(unpack_pair(leaf.x) * (2.0 / 65535.0) - 1.0);
     s.geometric_normal = oct_decode((unpack_pair(receiver.y) - 1.0) * (2.0 / 65534.0) - 1.0);
     s.diffuse_roughness = s.roughness = base.w;
-    s.occlusion = response.x;
-    s.transmission = response.y;
+    s.occlusion = float(leaf.y & 255u) / 255.;
+    s.overhead = float((leaf.y >> 8u) & 63u) / 63.;
+    s.grass_kind = (leaf.y >> 14u) & 3u;
+    s.transmission = float(leaf.y >> 16u) / 65535.;
     s.emissive = material.emissive_normal_scale.rgb * s.base_color * s.occlusion;
     s.leaf_cluster = true;
     // Same defaults as apply_lightmap with slot zero.

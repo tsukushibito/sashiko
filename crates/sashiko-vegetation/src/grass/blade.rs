@@ -53,6 +53,11 @@ impl Axis {
         a * ((1. - t) * (1. - t)) + b * (2. * t * (1. - t)) + c * (t * t)
     }
 }
+/// Width relative to the authored ribbon. Also used for leaf area at upload.
+pub(super) fn leaf_taper(t: f32) -> f32 {
+    (0.58 + 0.42 * (t * 5.).min(1.)) * (1. - 0.985 * t.powf(2.25))
+}
+
 /// Independent streams indexed by bud identity. Culling one limb never shifts
 /// the random sequence of a sibling.
 pub fn mix(mut value: u64) -> u64 {
@@ -175,7 +180,7 @@ impl Axis {
             let taper = if stem {
                 1. - 0.2 * t
             } else if leaf {
-                (0.58 + 0.42 * (t * 5.).min(1.)) * (1. - 0.985 * t.powf(2.25))
+                leaf_taper(t)
             } else {
                 1. - 0.79 * t
             };

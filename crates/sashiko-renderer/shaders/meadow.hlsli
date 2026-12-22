@@ -59,8 +59,16 @@ BladeVertex distant_leaf(uint address, float3 grid, CameraData camera) {
     v.normal=normal;
     v.tangent=float4(side,-1.);
     v.uv=float2((float(tile)+.04+.92*grid.x)/16.,.002+.996*t);
-    uint wet=(header.w>>(tile>=8u ? 19u:13u))&63u;
-    v.mask=(header.w&511u)|(((wet<<2u)|(wet>>4u))<<9u)|((header.w>>25u)<<17u);
+    uint wet=(header.w>>(tile>=8u ? 18u:13u))&31u;
+    uint shade=((header.w>>23u)&3u)|((header.w>>31u)<<2u);
+    // LOD 3/4 contain only leaf ribbons and intact culm/plume pairs.
+    // A plume clears the canopy. Half the ground value approximates
+    // the exposed end of the remaining leaf ribbons after filtering.
+    bool plume=!culm && (tail&(1u<<22u))==0u;
+    uint low=plume ? 0u:shade;
+    uint high=low/2u;
+    v.mask=(header.w&511u)|(((wet<<3u)|(wet>>2u))<<9u)|(((header.w>>25u)&63u)<<17u)
+          |(low<<23u)|(high<<26u)|(1u<<29u)|(uint(plume)<<30u);
     return v;
 }
 BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
@@ -76,7 +84,7 @@ BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
     float u=grid.x/max(grid.z,1.);
     float t=i/n;
     BladeVertex v;
-    v.mask=uint(state.w);
+    v.mask=asuint(state.w)|(uint(meta.y==3.)<<30u);
     bool attached=meta.y>=6.;
     if(meta.y==5.) {
         SheathRing ring=sheath_ring(p.xyz,r.xyz,p.w,i,n);

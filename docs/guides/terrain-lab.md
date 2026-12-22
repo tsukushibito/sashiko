@@ -42,6 +42,10 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 `--susuki autumn` を指定して新しい案件を開きます。既存の案件では保存済みの設定から再開します。
 **Y** または「植生」→「立体草」の季節ボタンで切り替えます。Ctrl+Z で取り消し、Ctrl+Y でやり直せます。
 ススキの株の位置は同じです。林道の縁や対岸に残るノシバとチガヤには季節の切り替えが及びません。
+
+起動時の `--camera 19` で林道から株元と裸地を並べて確認できます。`17` は地上 30 cm から群落の内側、
+`18` は地上 1.35 m から穂を見上げる位置です。時刻と雲量を揃えて画像を比較する場合は
+[草の光と影の撮影手順](../../verification/scenes/terrain/README.md#草の光と影を同条件で撮る)を使います。
 背丈や出穂量は[植生スタジオ](../development/production-tools.md#grass-reference)で調整します。
 
 ## まず林道に小さな丘を作る

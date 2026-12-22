@@ -1,12 +1,52 @@
 """Synthetic checks for the spatial metrics, independent of the renderer."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
-from grass_distance import measure
+from grass_distance import check_lighting, measure
 
 
 class GrassDistance(unittest.TestCase):
+    def test_display_extremes_require_all_channels_and_stay_inside_the_crop(self):
+        pixels = np.full((16, 16, 3), 80., dtype=np.float32)
+        pixels[2:4, 3:13] = 5.
+        pixels[4:6, 3:13] = 250.
+        pixels[6, 3] = [0., 255., 0.]
+        result = measure(pixels, (3, 3, 13, 13))
+        self.assertEqual(result["near_black_percent"], 10.)
+        self.assertEqual(result["near_white_percent"], 20.)
+        self.assertLess(result["p10_luma"], 80.)
+        self.assertEqual(result["p90_luma"], 250.)
+
+    def test_light_check_rejects_different_history_or_auto_exposure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a, b = [Path(temp) / name / "002.png" for name in ("before", "after")]
+            first = dict(frame=1, eye=[0, 1, 2], sun=[0, 1, 0], cloud_cover=.3,
+                         sky_ev=-12., faults=0)
+
+            def write(path, start):
+                path.parent.mkdir(exist_ok=True)
+                rows = [start, dict(first, frame=2)]
+                (path.parent / "grass.ndjson").write_text("\n".join(map(json.dumps, rows)))
+
+            write(a, first)
+            write(b, first)
+            check_lighting(a, b)
+            write(b, dict(first, cloud_cover=.4))
+            with self.assertRaisesRegex(ValueError, "frame 1 differs in cloud_cover"):
+                check_lighting(a, b)
+            write(a, dict(first, sky_ev=None))
+            write(b, dict(first, sky_ev=None))
+            with self.assertRaisesRegex(ValueError, "sky-exposure"):
+                check_lighting(a, b)
+            write(a, first)
+            write(b, dict(first, frame=2))
+            with self.assertRaisesRegex(ValueError, "out-of-order"):
+                check_lighting(a, b)
+
     def test_vertical_contrast_only_uses_row_pairs_within_the_crop(self):
         pixels = np.full((18, 18, 3), 250., dtype=np.float32)
         pixels[4:12, 4:14] = 80.

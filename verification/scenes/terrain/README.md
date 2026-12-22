@@ -158,8 +158,9 @@ cargo sashiko --project $project run --assets $assets -- @opts --width 1280 --su
 
 林道西側の同じ群落を、`--camera 17` は地上 30 cm の株の中から、
 `--camera 18` は地上 1.35 m で穂に向かって、`--camera 19` は地上 60 cm の道側から見る。
-地上高と個々の葉までの距離は異なる。葉をカメラから 30 cm で見るには、植生エディタで
-`edit --preset susuki-summer --camera near --gpu-grass --lod 0 --clean` を使う。
+地上高と個々の葉までの距離は異なる。葉をカメラから 30 cm で見るには、
+[植生エディタ](../../../docs/development/production-tools.md)を `--features capture` でビルドし、
+`edit --preset susuki-summer --camera near --gpu-grass --lod 0 --clean --out DIR --shot DIR/frame.png` を使う。
 
 `--shots` に `--sky-exposure` を加えると、水平面の基準照度から露出を決める。
 同じ天気・太陽時なら、画面内の草の色や量が変わっても同じ EV を使う。
@@ -176,6 +177,18 @@ cargo sashiko --project $project run --assets $assets -- @opts @lighting --camer
 
 各フォルダーの `grass.ndjson` に視点、太陽方向、雲量と、`--sky-exposure` 指定時の基準 EV を記録する。
 雨は `--dry` と `--cloud-cover` を外し、120 枚目の強雨と 168 枚目の雨上がりを比べる。
+
+同じ原本を使い、変更前後で出力先を分ける。比較する PNG の隣に `grass.ndjson` を置いたまま、
+[草の比較スクリプト](grass_distance.py)にカメラ 17 は `thicket`、19 は `verge`、
+秋の 18（15:10）は `backlight` を指定する。以下は `$before` と `$after` に各版の撮影先を指定した例。
+
+```powershell
+python -B verification/scenes/terrain/grass_distance.py backlight "$before/back/168.png" "$after/back/168.png" --check-lighting
+```
+
+`--check-lighting` は 1 枚目から指定した番号までの撮影記録と露出を照合する。画像は 1920 × 1080 の原寸を使う。
+明るさは表示色の RGB に重みを掛けた値で、各成分が 5 以下、250 以上の画素の割合も出力する。
+比較領域には葉や穂の隙間に見える土や岩も含まれる。草だけを抽出した測定ではない。
 
 遠景は変更前後で群落をそれぞれ再クックし、同じ地形、視点、季節で撮影する。
 比較の基準は `--susuki $season` を `--without-grass` に替えて撮影する。

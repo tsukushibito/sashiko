@@ -1,5 +1,16 @@
 #ifndef SASHIKO_GROUND_SITE
 #define SASHIKO_GROUND_SITE
+// Between the stems the soil still sees less sky, even when the 3D
+// blades are fully resolved. Use the filtered vertical cover, not the
+// angle-dependent handoff to the distant canopy. Leave the water film,
+// specular lobe and actual holes in the placement mask untouched.
+MaterialClosure ground_contact(MaterialClosure soil, float vertical) {
+    float intercepted = saturate(vertical);
+    soil.ao *= 1. - .62 * intercepted;
+    soil.diffuse *= 1. - .33 * intercepted;
+    return soil;
+}
+
 // Vertical coverage comes from the stand's top view. A grazing ray
 // crosses more foliage before reaching soil. Scale the interception odds,
 // bounding the path at the horizon. Empty/fully covered sites stay so.

@@ -35,7 +35,7 @@ Sample main(Input i) {
     float3 plane = unit_or(cross(ddx(i.position), ddy(i.position)), float3(0, 0, 0));
     Surface s = sample_material(i.normal, i.tangent, i.uv, i.front).surface;
     apply_lod_coverage(i.flags & 1023u, i.pixel.xy);
-    meadow_water(s, i.flags);
+    meadow_surface(s, i.flags, i.uv);
     leaf_receiver(s, plane, camera.light_color.w > 0.0
         ? -camera.camera_forward_blend.xyz : camera.eye.xyz - i.position);
 
@@ -43,12 +43,16 @@ Sample main(Input i) {
     // Reserve zero in the receiver word for the cleared background.
     float2 receiver = saturate(oct_encode(s.geometric_normal) * 0.5 + 0.5);
     float2 normal = saturate(oct_encode(s.normal) * 0.5 + 0.5);
-    float2 response = saturate(float2(s.occlusion, s.transmission));
+    // Keep the two normal words and FP32 shadow address intact. The
+    // source AO is 8-bit. Reuse its high byte for sky loss and organ.
+    uint response = uint(round(saturate(s.occlusion) * 255.))
+                  | (uint(round(s.overhead * 63.)) << 8u)
+                  | (s.grass_kind << 14u)
+                  | (uint(round(saturate(s.transmission) * 65535.)) << 16u);
     Sample o;
     o.xy = asuint(i.position.xy);
     o.z_plane = uint2(asuint(i.position.z), pack_pair(1u + uint2(round(receiver * 65534.0))));
     o.albedo = float4(min(s.base_color, 65504.0), s.roughness);
-    o.detail = uint2(pack_pair(uint2(round(normal * 65535.0))),
-                     pack_pair(uint2(round(response * 65535.0))));
+    o.detail = uint2(pack_pair(uint2(round(normal * 65535.0))), response);
     return o;
 }

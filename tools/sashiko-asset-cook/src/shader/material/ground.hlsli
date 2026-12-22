@@ -12,7 +12,7 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     float footprint=max(length(chart.dx),length(chart.dy))*.8;
     float3 eye=float3(dot(view,f.t),dot(view,f.b),abs(dot(view,f.n)));
     float canopy=ground_canopy(meadow.a,eye.z,footprint);
-    if(fraction<0.001 && canopy<=0.) return bed;
+    if(fraction<0.001 && canopy<=0.) return ground_contact(bed,meadow.a);
     float close=1.-smoothstep(.001,.005,footprint);
     float fade=close*smoothstep(.12,.45,eye.z);
     float2 parallax=eye.xy/max(.35,eye.z)*.006*fade;
@@ -53,7 +53,7 @@ MaterialClosure ground_cover(MaterialClosure bed, MaterialFrame f, float3 view,
     MaterialClosure substrate=interpolate_closure(bed,organic,cover);
     float3 meadow_color=meadow.rgb*meadow.rgb*(1.-.33*max(water.x,site.w));
     MaterialClosure stems=material_base(f,unit_or(normal,float3(0,0,1)),meadow_color,0.,.76,1.47,1.,1.,.9,0.,0u,.76);
-    return interpolate_closure(substrate,stems,canopy);
+    return interpolate_closure(ground_contact(substrate,meadow.a),stems,canopy);
 #endif
 }
 #endif

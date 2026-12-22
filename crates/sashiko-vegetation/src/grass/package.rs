@@ -12,6 +12,7 @@ const AXIS_BYTES: usize = 115;
 const STRIP_BYTES: usize = 10;
 const TAG: &[u8; 8] = b"SASGRS06";
 pub const DIVISIONS: [usize; 5] = [4, 2, 2, 1, 1];
+pub(super) const MAX_STAND_SIDE: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
@@ -209,7 +210,7 @@ impl<'a> Prototype<'a> {
             ends: nums[1..6].try_into().unwrap(),
             fade: nums[6..].try_into().unwrap(),
         };
-        if !(1..=4).contains(&side)
+        if !(1..=MAX_STAND_SIDE).contains(&side)
             || !(0.0..=1.).contains(&profile.flex)
             || !profile.ends.iter().all(|x| (0.1..=112.).contains(x))
             || !profile.ends.windows(2).all(|x| x[0] < x[1])
@@ -423,6 +424,47 @@ mod tests {
         let parent = p.lod[0][0].strips[1];
         p.lod[0].last_mut().unwrap().strips.push(parent);
         assert_eq!(table.add(1, &p).unwrap(), [8, 17, 1, 1, 5, 1, 4, 2, 3, 2]);
+    }
+
+    #[cfg(feature = "renderer")]
+    #[test]
+    fn light_samples_share_the_axis_and_range_words_without_changing_the_draws() {
+        let (bytes, _, _) = sample();
+        let mut stand = Prototype::read(&bytes).unwrap();
+        let mut table = super::super::render::atlas::Table::stands();
+        stand.profile.side = MAX_STAND_SIDE + 1;
+        assert!(table.add(0, &stand).is_err());
+        stand.profile.side = 1;
+        // This elevated canopy shields the lower part of the original
+        // shoot. Its light interception is independent of LOD selection.
+        let upper = Axis {
+            curve: [-0.4, 0., 0.4].map(|x| Vec3::new(x, 1., 0.)),
+            width: 0.02,
+            collar: None,
+            ..stand.axes[1]
+        };
+        stand.axes.extend([upper; 100]);
+        assert_eq!(
+            table.add(0, &stand).unwrap(),
+            [8, 1, 1, 1, 5, 1, 4, 2, 3, 2]
+        );
+        let image = table.finish().unwrap();
+        let word = |row: usize, channel: usize| {
+            let i = row * 16 + channel * 4;
+            f32::from_le_bytes(image.bytes[i..i + 4].try_into().unwrap()) as usize
+        };
+        let base = word(0, 2);
+        for offset in [16, 20, 24, 25] {
+            let first = word(word(base + offset, 0), 0);
+            let tag = word(word(first, 0), 3);
+            assert_eq!(tag & 3, 1); // leaf
+            assert_ne!((tag >> 2) & 7, 0); // shaded base
+            assert_eq!(tag >> 5, 0); // exposed tip
+            let ranges = word(base + offset, 1);
+            assert_eq!(ranges & 15, 1);
+            assert_eq!(ranges >> 4 > 0, offset >= 24);
+            assert!(ranges >> 4 <= 7);
+        }
     }
 
     #[cfg(feature = "renderer")]

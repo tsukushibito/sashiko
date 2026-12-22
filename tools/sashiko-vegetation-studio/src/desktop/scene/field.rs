@@ -56,6 +56,7 @@ struct Group {
     charts: SurfaceMaps,
     layers: Vec<Batch>,
     color: bool,
+    gpu: bool,
 }
 impl Field {
     pub fn new(
@@ -143,10 +144,11 @@ impl Group {
             charts,
             layers: Vec::new(),
             color: v.colors,
+            gpu: v.gpu,
         })
     }
     pub fn matches(&self, levels: &Arc<Levels>, v: &View) -> bool {
-        Arc::ptr_eq(levels, &self.levels) && self.color == v.colors
+        Arc::ptr_eq(levels, &self.levels) && self.color == v.colors && self.gpu == v.gpu
     }
     pub fn register(&self, a: &mut SceneAssets<'_>) {
         for b in &self.layers {
@@ -260,6 +262,7 @@ impl Group {
         }
         self.levels = levels.clone();
         self.color = v.colors;
+        self.gpu = v.gpu;
         Ok(())
     }
 }

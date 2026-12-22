@@ -199,6 +199,21 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 f0 = brdf_inputs.f0;
     float3 diffuse_color = brdf_inputs.diffuse_color;
     float roughness = surface.roughness;
+#ifdef SASHIKO_LEAF_CARDS
+    bool blade = surface.grass_kind != 0u;
+    bool plume = surface.grass_kind == GRASS_PLUME;
+    if (blade) {
+        // A waxy blade transmits part of its diffuse response. A panicle
+        // has air gaps and scatters through several layers of pale fibres.
+        // Keep the transmission colour independent of the reflected share.
+        diffuse_color *= 1. - surface.transmission * (plume ? .46 : .30);
+        // At grazing angles a filtered canopy normal can point away from
+        // the eye. Integrate over a small cone instead of using N.V = 0
+        // as the GGX visibility and the prefiltered environment lookup.
+        float cone = plume ? .22 : .12;
+        nv = sqrt(lerp(cone * cone, 1., saturate(nv * nv)));
+    }
+#endif
 #ifndef SASHIKO_GRAPH_LIGHTING
     float3 direct_brdf = evaluate_brdf(nl, nv, nh, vh, f0, 1.0, diffuse_color, roughness, surface.diffuse_model, surface.diffuse_roughness);
 #endif
@@ -231,12 +246,17 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float2 lut_size = texture_size(brdf_image);
         float2 lut_uv = clamp(float2(nv, roughness), 0.5 / lut_size, 1.0 - 0.5 / lut_size);
         float2 brdf = brdf_image.SampleLevel(environment_sampler, lut_uv, 0.0).rg;
-        // AO attenuates only diffuse environment light.
-        float3 indirect_diffuse = irradiance * diffuse_color / PI * surface.occlusion;
+        // Approximate broad sky and bounce illumination on both sides
+        // with one irradiance lookup. The transmitted share still reaches
+        // the viewer, so only directional light splits the two lobes.
+        float3 indirect_diffuse = irradiance * brdf_inputs.diffuse_color / PI * surface.occlusion;
 #ifdef SASHIKO_GRAPH_LIGHTING
         float3 split_sum = f0 * brdf.x + material_projection().f90 * brdf.y;
 #else
         float3 split_sum = f0 * brdf.x + brdf.y;
+#endif
+#ifdef SASHIKO_LEAF_CARDS
+        if (blade) split_sum *= 1. - .36 * surface.overhead;
 #endif
         if (camera.shadow_bias.w == 17.0)
             return indirect_diffuse + scene_reflection.rgb * split_sum;
@@ -300,8 +320,32 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         receiver = dot(receiver, l) < 0.0 ? -receiver : receiver;
         float back = saturate(-dot(v, l));
         float wrap = saturate(-dot(n, l));
-        through = surface.transmission * wrap * (0.18 + 0.62 * back * back);
-        direct += diffuse_color * camera.light_color.rgb * (through / PI);
+#ifdef SASHIKO_LEAF_CARDS
+        if (blade) {
+            float aligned = back * back;
+            // A broad transmitted lobe follows the back face. A smaller
+            // forward lobe follows the sun, including on an edge-on ribbon.
+            // Unresolved silk gathers light from many fibre orientations.
+            float projected = plume ? .18 + .65 * wrap : saturate((.12 - dot(n, l)) / 1.12);
+            float phase = plume ? .26 + 1.68 * aligned * aligned : .45 + .91 * aligned * aligned;
+            through = surface.transmission * projected * phase;
+            // Forward scattering from pale fibres retains more of the
+            // illuminant's colour than light passing through a green blade.
+            float3 tint = plume ? lerp(surface.base_color, 1., .34 * aligned * surface.transmission)
+                                : surface.base_color;
+            direct += tint * camera.light_color.rgb * (through / PI);
+            // VSM resolves the local shadow near the camera. Account for
+            // the missing fine foliage and fade in the full estimate as
+            // the individual shadow proxies leave the neighbourhood.
+            float unresolved = smoothstep(2.5, 6., length(camera.eye.xyz - position));
+            float loss = lerp(.27, .56, unresolved) * surface.overhead;
+            direct *= 1. - loss;
+        } else
+#endif
+        {
+            through = surface.transmission * wrap * (0.18 + 0.62 * back * back);
+            direct += diffuse_color * camera.light_color.rgb * (through / PI);
+        }
     }
     // Reflected and transmitted sunlight share one visibility query.
     float shadow_visibility = 1.0;
