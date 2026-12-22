@@ -88,12 +88,37 @@ fn envelope(mesh: &mut Mesh, strips: &[Strip], axes: &[Axis], center: Vec3) {
 }
 
 const NEAR: f32 = 2.5;
-const CROSS: f32 = 5.;
+const CROSS: i32 = 5;
 const THIN: f32 = 7.;
 const END: i32 = 11;
-const FINE_SIDE: usize = 2 * CROSS as usize + 1;
-const SIDE: usize = 2 * END as usize + 1;
-pub(super) const LIMIT: usize = 4 * FINE_SIDE * FINE_SIDE + SIDE * SIDE;
+// Round the eye to the nearest metre boundary. Its displacement is at
+// most half a cell, so the closest possible centre in row k or -1-k
+// is k metres away. Include both sides; height can only reduce the set.
+const ROWS: usize = 2 * END as usize;
+const fn half_widths(radius: i32) -> [i32; ROWS] {
+    let mut rows = [0; ROWS];
+    let mut z = 0;
+    while z < radius {
+        let mut x = 0;
+        while x * x + z * z < radius * radius {
+            x += 1;
+        }
+        rows[(END + z) as usize] = x;
+        rows[(END - 1 - z) as usize] = x;
+        z += 1;
+    }
+    rows
+}
+const FINE: [i32; ROWS] = half_widths(CROSS);
+const BROAD: [i32; ROWS] = half_widths(END);
+pub(super) const LIMIT: usize = {
+    let (mut row, mut count) = (0, 0);
+    while row < ROWS {
+        count += 2 * (4 * FINE[row] + BROAD[row]);
+        row += 1;
+    }
+    count as usize
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Weights {
@@ -106,7 +131,7 @@ fn weights(distance: f32) -> Weights {
         let t: f32 = ((distance - lo) / (hi - lo)).clamp(0., 1.);
         (255. * (1. - t * t * (3. - 2. * t))).round() as u8
     };
-    let fine = keep(NEAR, CROSS);
+    let fine = keep(NEAR, CROSS as f32);
     Weights {
         fine,
         broad: (255 - fine).min(keep(THIN, END as f32)),
@@ -197,10 +222,19 @@ impl Grass {
     ) -> Result<()> {
         // Include contributors behind the camera. The sun may project their
         // shadow onto a visible path, rock or leaf.
-        let center = field.index([eye.x(), eye.z()]);
+        let x0 = (eye.x() - field.origin[0]).round() as i32;
+        let z0 = (eye.z() - field.origin[1]).round() as i32;
         let [nx, nz] = field.dim;
-        for z in (center[1] - END).max(0)..(center[1] + END + 1).min(nz as i32) {
-            for x in (center[0] - END).max(0)..(center[0] + END + 1).min(nx as i32) {
+        if x0 < -END || z0 < -END || x0 > nx as i32 + END || z0 > nz as i32 + END {
+            return Ok(());
+        }
+        for (row, reach) in BROAD.into_iter().enumerate() {
+            let z = z0 - END + row as i32;
+            if !(0..nz as i32).contains(&z) {
+                continue;
+            }
+            let near = x0 - FINE[row]..x0 + FINE[row];
+            for x in (x0 - reach).max(0)..(x0 + reach).min(nx as i32) {
                 let cell = &field.cells[z as usize * nx + x as usize];
                 let distance = (cell.center - eye).length();
                 if distance >= END as f32 {
@@ -271,7 +305,7 @@ impl Grass {
                     self.shadow_instances += 1;
                     Ok(())
                 };
-                if w.fine != 0 {
+                if w.fine != 0 && near.contains(&x) {
                     for j in 0..4 {
                         add(field::Site::half(&cell.sites, j), j, false)?;
                     }
@@ -358,6 +392,24 @@ mod tests {
     }
 
     #[test]
+    fn row_bounds_keep_every_active_cell_even_at_half_metre_ties() {
+        assert_eq!(LIMIT, 768);
+        for z in -END - 1..=END {
+            for x in -END - 1..=END {
+                // Exact minimum distance to any eye in the rounding square.
+                let delta = |i: i32| ((i as f32 + 0.5).abs() - 0.5).max(0.);
+                let d = delta(x).hypot(delta(z));
+                for (cells, radius) in [(&BROAD, END), (&FINE, CROSS)] {
+                    if d < radius as f32 {
+                        let reach = cells[(z + END) as usize];
+                        assert!((-reach..reach).contains(&x));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn no_caster_cliff_and_no_double_coverage() {
         let mut prev = weights(0.);
         assert_eq!(
@@ -375,7 +427,7 @@ mod tests {
             if d <= THIN {
                 assert_eq!(w.fine, 255 - w.broad);
             }
-            if d >= CROSS {
+            if d >= CROSS as f32 {
                 assert_eq!(w.fine, 0);
             }
             if d >= END as f32 {

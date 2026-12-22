@@ -164,6 +164,9 @@ pub(super) trait Presets {
     fn scripted(scene: Scene, frame: u32, feet: Vec3) -> Self;
     fn place_on(&mut self, ground: &Ground);
     fn close_to(&mut self, ground: &Ground, clearance: f32);
+    fn set_preset_height(&mut self, ground: &Ground, choice: Option<usize>);
+}
+impl Presets for Lens {
     fn set_preset_height(&mut self, ground: &Ground, choice: Option<usize>) {
         match choice {
             Some(10 | 12..=16) => self.close_to(ground, 0.4),
@@ -184,8 +187,6 @@ pub(super) trait Presets {
             _ => {}
         }
     }
-}
-impl Presets for Lens {
     fn place_on(&mut self, ground: &Ground) {
         let g = ground.detail.base().grid();
         let [lo, hi] = g.bounds();

@@ -80,15 +80,19 @@ impl Grass {
         if self.stands.is_empty() {
             return;
         }
+        let mut registered = 0;
         for stand in &self.stands {
             for p in stand.casters.parts() {
                 scene.add_object(p.object);
+                registered += 1;
             }
         }
         for &handle in &self.materials {
             scene.preload_material(handle);
         }
-        scene.reserve_repeated_pbr_instances(LIMIT);
+        // add_object already reserves one PBR draw, transform and caster
+        // per template. Only the copies beyond those slots are additional.
+        scene.reserve_repeated_pbr_instances(LIMIT.saturating_sub(registered));
     }
     pub fn release(self, m: &mut Meshes, a: &mut Materials) -> Result<()> {
         for h in self.meshes {
