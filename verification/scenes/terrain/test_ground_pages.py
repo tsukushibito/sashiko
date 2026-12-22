@@ -28,6 +28,21 @@ class CompareTests(unittest.TestCase):
             path.write_text("{}\n" + "".join(json.dumps(f) + "\n" for f in frames), encoding="utf-8")
         return compare([self.a], [self.b], 0, limit)
 
+    def test_mesh_transfers_require_a_timestamp_and_count_once(self):
+        right = frame(1)
+        right["counters"].update({"terrain_stream.submissions": 1,
+                                  "terrain_stream.transfer_bytes": 1048576})
+        with self.assertRaisesRegex(ValueError, "sector GPU timing"):
+            self.run_pair([frame(1)], [right])
+        left = frame(1)
+        left["counters"].update(right["counters"])
+        left["counters"]["terrain_stream.gpu_ns"] = 1000
+        right["counters"]["terrain_stream.gpu_ns"] = 751000
+        groups = self.run_pair([left], [right])["ms"]
+        self.assertEqual(groups["combined_gpu"]["mean_delta"], .75)
+        self.assertEqual(groups["terrain_stream"]["mean_delta"], .75)
+        self.assertEqual(groups["ground_vt"]["mean_delta"], 0.)
+
     def test_repeated_and_absent_passes_and_pairwise_filter(self):
         left = [frame(1, vfx=(2, 4)), frame(2), frame(3, interval=10), frame(4)]
         right = [frame(1, vfx=(4, 6)), frame(2, opaque=2), frame(3), frame(4, interval=12)]

@@ -4,6 +4,7 @@ use crate::environment::water::TerrainWater;
 use sashiko_renderer::pbr::{Projection, ViewInput};
 use std::{path::Path, time::Duration};
 pub mod geometry;
+pub use geometry::AtlasStats;
 mod ground_pages;
 pub use ground_pages::{GroundPageStats, GroundSourceStats};
 pub mod meadow;
@@ -141,6 +142,8 @@ impl Default for TerrainSettings {
     }
 }
 pub struct TerrainRenderer {
+    region: Option<geometry::Region>,
+    collision: Option<super::CollisionStream>,
     pub grass: meadow::Grass,
     pub rocks: geometry::Outcrops,
     rock_shadows: bool,
@@ -193,7 +196,7 @@ impl TerrainRenderer {
     ) -> Result<(WindowRenderer, Self)> {
         let TerrainScene {
             package,
-            ground,
+            mut ground,
             water,
             lens,
             snapshot,
@@ -216,6 +219,9 @@ impl TerrainRenderer {
             overlay,
         } = settings;
         let interactive = overlay.is_some();
+        if ground.atlas.is_some() && ground_source_cache.is_none() {
+            return Err("terrain atlas requires streamed ground sources".into());
+        }
         if ground_source_cache.is_some()
             && (ground_texels_per_metre != Some(960)
                 || ground_hybrid
@@ -250,7 +256,11 @@ impl TerrainRenderer {
             0
         };
         let rock_slots = geometry::Outcrops::mesh_count(ground.rocks.as_deref());
-        let capacity = (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2;
+        let sectors = ground
+            .atlas
+            .as_ref()
+            .map_or(0, |a| geometry::Region::capacity(a.source()));
+        let capacity = (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2 + sectors;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: capacity,
@@ -299,12 +309,45 @@ impl TerrainRenderer {
         } else {
             None
         };
-        let rocks = geometry::Outcrops::load(
+        let rocks = geometry::Outcrops::registered(
             &mut meshes,
             ground.rocks.as_deref(),
             outcrop.unwrap_or(handles[geometry::ROCK]),
             quality,
+            ground.atlas.is_some(),
         )?;
+        let region = ground
+            .atlas
+            .as_ref()
+            .map(|a| {
+                geometry::Region::new(
+                    &ground,
+                    a.source(),
+                    lens,
+                    &mut meshes,
+                    [
+                        handles[geometry::SOIL],
+                        outcrop.unwrap_or(handles[geometry::ROCK]),
+                    ],
+                    quality,
+                    light != Light::Ibl,
+                )
+            })
+            .transpose()?;
+        let collision = if ground.atlas.is_some() {
+            let point = [
+                lens.eye.x().clamp(origin[0], end[0]),
+                lens.eye.z().clamp(origin[1], end[1]),
+            ];
+            Some(ground.open_collision(point)?)
+        } else {
+            None
+        };
+        let mut prep =
+            sashiko_renderer::core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
+        if let Some(r) = &region {
+            r.reserve(&meshes, &mut prep)?;
+        }
         let terrain_draws = geo
             .pages
             .iter()
@@ -372,7 +415,7 @@ impl TerrainRenderer {
                 fmt,
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
-                objects.len(),
+                objects.len().max(1),
                 &[],
             )?
         };
@@ -461,6 +504,9 @@ impl TerrainRenderer {
             )?)
             .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
         rocks.register(&mut scene_assets, &meadow::Grass::default());
+        if let Some(r) = &region {
+            r.register(&mut scene_assets);
+        }
         if let Some(mesh) = water_mesh {
             scene_assets.preload_mesh(mesh);
         }
@@ -493,8 +539,6 @@ impl TerrainRenderer {
             })
             .transpose()?;
         let extra = if let Some(plan) = &pages {
-            let mut prep =
-                sashiko_renderer::core::capacity::Preparation::new(std::num::NonZeroUsize::MIN);
             plan.prepare(&mut prep)?;
             Some(prep)
         } else {
@@ -542,6 +586,9 @@ impl TerrainRenderer {
         )?;
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
         rocks.register(&mut ready, &grass);
+        if let Some(r) = &region {
+            r.register(&mut ready);
+        }
         if let Some(mesh) = water_mesh {
             ready.preload_mesh(mesh);
         }
@@ -552,6 +599,8 @@ impl TerrainRenderer {
         let mut weather = weather::Storm::new(water, audio)?;
         weather.uptake = uptake;
         let mut stage = Self {
+            region,
+            collision,
             grass,
             rocks,
             rock_shadows: virtual_shadows,
@@ -596,12 +645,29 @@ impl TerrainRenderer {
         Ok((renderer, stage))
     }
     pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
+        if let Some(r) = &mut self.region {
+            r.build_scene(renderer, &self.meshes, self.lens.eye)?;
+        }
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
         self.rocks.register(&mut assets, &self.grass);
+        if let Some(r) = &self.region {
+            r.register(&mut assets);
+        }
         if let Some(mesh) = self.water_mesh {
             assets.preload_mesh(mesh);
         }
-        let (probes, groups) = Self::prepare_probes(renderer, assets, geo)?;
+        let (probes, groups) = if let Some(r) = &self.region {
+            let [x, y, z] = self.lens.eye.to_array();
+            let volume = DdgiVolume::new(
+                [x - 15., y - 6., z - 15.],
+                [x + 15., y + 6., z + 15.],
+                [10, 4, 10],
+            )?;
+            let tracking = DdgiTracking::new(volume, 80, None, true)?.with_rough_reflections();
+            r.probes(renderer, assets, tracking, &geo)?
+        } else {
+            Self::prepare_probes(renderer, assets, geo)?
+        };
         self.probes = Some(probes);
         self.gi_groups = groups;
         Ok(())
@@ -644,12 +710,25 @@ impl TerrainRenderer {
         )?;
         Ok((probes, geo.types))
     }
+    pub fn atlas_stats(&self) -> Option<AtlasStats> {
+        self.region.as_ref().map(geometry::Region::stats)
+    }
+    pub fn collision_stats(&self) -> Option<super::CollisionStats> {
+        self.collision.as_ref().map(super::CollisionStream::stats)
+    }
+    pub fn retry_sector(&mut self, id: crate::terrain::TileId) -> bool {
+        let retry = self.region.as_mut().is_some_and(|r| r.retry(id));
+        self.collision.as_mut().is_some_and(|c| c.retry(id)) || retry
+    }
     pub fn ground_page_stats(&self) -> Option<GroundPageStats> {
         self.maps.pages.as_ref().map(ground_pages::Pages::stats)
     }
     /// Retire outstanding page work before ending profiling or releasing
     /// the terrain's resources. No new demand is issued here.
     pub fn drain_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        if let Some(region) = &mut self.region {
+            region.drain(renderer, &mut self.meshes)?;
+        }
         if let Some(pages) = &mut self.maps.pages {
             pages.drain(renderer)?;
         }
@@ -657,7 +736,30 @@ impl TerrainRenderer {
     }
     /// Continue page requests for a frozen view without advancing simulation time.
     pub fn update_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
+        if let Some(reader) = &mut self.collision {
+            let [origin, end] = self.ground.detail.base().grid().bounds();
+            let eye = self.lens.eye;
+            reader.advance(
+                &mut self.ground,
+                [
+                    eye.x().clamp(origin[0], end[0]),
+                    eye.z().clamp(origin[1], end[1]),
+                ],
+            )?;
+        }
         if let Some(pages) = &mut self.maps.pages {
+            if let Some(region) = &mut self.region
+                && region.advance(
+                    renderer,
+                    &mut self.meshes,
+                    &self.materials,
+                    pages,
+                    self.lens,
+                    self.probes.as_mut(),
+                )?
+            {
+                return Ok(());
+            }
             pages.advance(
                 renderer,
                 &self.ground.detail,
@@ -780,7 +882,12 @@ impl TerrainRenderer {
         let sun = self
             .rock_shadows
             .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
-        let objects = self.rocks.draw(self.lens, self.extent, sun, objects);
+        let objects = if let Some(region) = &mut self.region {
+            self.rocks
+                .draw_region(self.lens, self.extent, sun, objects, region)?
+        } else {
+            self.rocks.draw(self.lens, self.extent, sun, objects)
+        };
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);

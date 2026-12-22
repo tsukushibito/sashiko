@@ -378,7 +378,7 @@ impl<'a> Workflow<'a> {
             || data.base != base
             || data.undo != undo
             || data.redo != redo
-            || s.cook.document() != e.review.cook().document()
+            || s.active_cook().document() != e.review.cook().document()
             || (n != 165 && s.rt.probes.is_none())
         {
             return Err("failed edit replaced the live scene or its saved history".into());
@@ -391,7 +391,7 @@ impl<'a> Workflow<'a> {
             let action = event(n);
             let editing = matches!(action, 14 | 170);
             if editing == (Some(base) == self.initial)
-                || e.review.cook().document() != s.cook.document()
+                || e.review.cook().document() != s.active_cook().document()
                 || (action == 10 && e.path.is_empty())
             {
                 return Err(format!("unexpected brush state at frame {n}: {}", e.message).into());
@@ -427,7 +427,8 @@ impl<'a> Workflow<'a> {
             10 => !e.path.is_empty() && Some(base) == self.initial,
             14 => {
                 self.edited = Some(base);
-                Some(base) != self.initial && s.cook.document() == e.review.cook().document()
+                Some(base) != self.initial
+                    && s.active_cook().document() == e.review.cook().document()
             }
             20 => Some(base) == self.initial,
             23 => Some(base) == self.edited,
@@ -441,7 +442,7 @@ impl<'a> Workflow<'a> {
             54 => e.candidate.as_ref().is_some_and(|p| p.keys() == ["t001"]),
             57 => {
                 self.adopted = Some(base);
-                let doc = s.cook.document();
+                let doc = s.active_cook().document();
                 Some(base) != self.edited
                     && Some(height) == self.preview
                     && doc.layers[2].strokes.len() == 2
@@ -472,20 +473,24 @@ impl<'a> Workflow<'a> {
             132 => e.mode == Mode::Walk && (s.rt.lens.eye.y() - s.feet.y() - 1.55).abs() < 0.001,
             136 => s.rt.weather.sound.enabled == [false; 2],
             138 => s.rt.weather.water.stored_m3() == 0.,
-            139 => s.cook.document().layers.len() == 4,
-            141 => s.cook.document().layers[3].locked,
-            143 => !s.cook.document().layers[3].enabled,
+            139 => s.active_cook().document().layers.len() == 4,
+            141 => s.active_cook().document().layers[3].locked,
+            143 => !s.active_cook().document().layers[3].enabled,
             149 | 161 | 163 => Some(base) == self.adopted,
             152 => s.rt.snapshot.time.solar == HOURS[2].0 * 60 * SECOND,
             154 => !e.path.is_empty() && Some(base) == self.adopted,
             158 => {
-                let area = &s.cook.document().layers[2].strokes.last().unwrap().area;
+                let area = &s.active_cook().document().layers[2]
+                    .strokes
+                    .last()
+                    .unwrap()
+                    .area;
                 Some(base) != self.adopted
                     && area.points.first().is_some_and(|p| p[1] < -1.)
                     && area.points.last().is_some_and(|p| p[1] > 1.)
             }
-            170..=173 | 178 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
-            176 | 177 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
+            170..=173 | 178 => s.active_cook().surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
+            176 | 177 => s.active_cook().surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
             209..=212 if self.alternate.is_some() => {
                 let layout =
                     s.rt.ground
@@ -497,7 +502,7 @@ impl<'a> Workflow<'a> {
                 (Some(layout.stands[0].as_str()) == self.alternate) == changed
                     && (Some(base) != self.adopted) == changed
                     && s.rt.grass.active()
-                    && s.cook.document() == e.review.cook().document()
+                    && s.active_cook().document() == e.review.cook().document()
             }
             182..=208 if self.meadow => {
                 let v =

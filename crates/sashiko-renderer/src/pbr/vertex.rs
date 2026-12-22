@@ -88,6 +88,23 @@ impl PbrVertex {
         self.position
     }
 
+    /// Parent elevation and sector address in the existing UV0 pair.
+    /// The address is an exactly representable 24-bit integer. The shader
+    /// recovers a continuous +X, -Z material coordinate across the world.
+    pub fn patch_uv(parent: f32, [x, z]: [u16; 2], side: u16) -> Result<[f32; 2], GraphError> {
+        if !parent.is_finite() || !(1..=256).contains(&side) || x >= side || z >= side {
+            return Err(GraphError::invalid_input(
+                "invalid terrain patch address or height",
+            ));
+        }
+        let key = u32::from(x) | (u32::from(z) << 8) | (u32::from(side - 1) << 16);
+        Ok([parent, key as f32])
+    }
+
+    pub(crate) fn parent_position(self) -> [f32; 3] {
+        [self.position[0], self.texcoord[0], self.position[2]]
+    }
+
     pub(crate) fn skinned(
         self,
         joints: impl Iterator<Item = (super::Transform, f32)>,

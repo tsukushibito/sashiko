@@ -659,7 +659,7 @@ pub(super) fn prepare(
                                 ..
                             } => provenance.write_mesh_indices(target, *byte_len, *maximum),
                             Operation::UploadBuffer {
-                                mesh: Some(crate::graph::MeshUpload::Vertices),
+                                mesh: Some(crate::graph::MeshUpload::NonIndex),
                                 ..
                             } => provenance.clear(),
                             _ => provenance

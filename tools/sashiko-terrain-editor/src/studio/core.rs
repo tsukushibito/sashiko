@@ -308,10 +308,10 @@ impl Editor {
     ) -> Result<()> {
         if self.sync {
             if self.after && self.comparison.is_none() {
-                let mut original = lab::water(&s.cook, &s.rt.ground)?;
+                let mut original = lab::water(s.active_cook(), &s.rt.ground)?;
                 original.restore(s.rt.weather.water.checkpoint())?;
                 self.comparison = Some(Comparison {
-                    origin: s.cook.clone(),
+                    origin: s.active_cook().clone(),
                     water: original,
                     soil: s.rt.weather.soil.clone(),
                 });
@@ -323,7 +323,7 @@ impl Editor {
             }
             .unwrap_or_else(|| self.review.cook());
             self.sync = false;
-            if s.cook.document() != showing.document()
+            if s.active_cook().document() != showing.document()
                 && let Err(err) = s.replace_with(
                     renderer,
                     showing.clone(),
@@ -340,13 +340,13 @@ impl Editor {
             }
             if !self.sync
                 && !self.after
-                && s.cook.document() == self.review.cook().document()
+                && s.active_cook().document() == self.review.cook().document()
                 && let Some(Comparison {
                     origin,
                     water,
                     soil,
                 }) = self.comparison.take()
-                && origin.document() == s.cook.document()
+                && origin.document() == s.active_cook().document()
             {
                 s.rt.weather.water = water;
                 s.rt.weather.soil = soil;

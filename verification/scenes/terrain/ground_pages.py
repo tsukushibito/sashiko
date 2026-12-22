@@ -1,4 +1,4 @@
-"""Pool matched Terrain Lab NDJSON captures, including offscreen VT work."""
+"""Pool matched Terrain Lab captures, including offscreen VT and geometry transfers."""
 import argparse
 import json
 from collections import Counter
@@ -38,11 +38,21 @@ def samples(path, warmup, through=None):
                                             or counters.get("source_bytes", 0)))):
                 raise ValueError(f"{path}: incomplete GPU timing at {index}")
             batch = counters.pop("gpu_ns", 0)
+            sector = {k.removeprefix("terrain_stream."): v for k, v in row["counters"].items()
+                      if k.startswith("terrain_stream.")}
+            sent = sector.get("submissions", 0)
+            if (sent != int("gpu_ns" in sector)
+                    or (not sent and sector.get("transfer_bytes", 0))):
+                raise ValueError(f"{path}: incomplete sector GPU timing at {index}")
+            meshes = sector.pop("gpu_ns", 0)
+            counters.update({f"sector_{k}": v for k, v in sector.items()
+                             if k in ("submissions", "transfer_bytes")})
             graph = draw["gpu"]["ns"]
             display = draw["present"]["gpu"]["ns"]
             times = dict(scene_opaque=opaque, graph=graph, ground_vt=batch, present=display,
-                         combined_gpu=graph + batch + display, interval=row["end"] - row["start"])
-            for stage in ("graph_build", "compile", "ground_vt"):
+                         terrain_stream=meshes, combined_gpu=graph + batch + meshes + display,
+                         interval=row["end"] - row["start"])
+            for stage in ("graph_build", "compile", "ground_vt", "terrain_stream"):
                 times[f"{stage}_cpu"] = row["spans"].get(stage, {}).get("ns", 0)
             for stage, ns in draw["cpu_ns"].items():
                 times[f"draw_{stage}_cpu"] = ns
@@ -78,7 +88,8 @@ def breakdown(times, draw):
     passes = Counter()
     for label, interval in draw["passes"]:
         passes[label] += interval["ns"]
-    groups = Counter(ground_vt=times["ground_vt"], present=times["present"],
+    groups = Counter(ground_vt=times["ground_vt"], terrain_stream=times["terrain_stream"],
+                     present=times["present"],
                      other=times["graph"] - sum(passes.values()))
     for label, ns in passes.items():
         groups[pass_group(label)] += ns
@@ -143,7 +154,8 @@ def summarize(paths, warmup, through=None):
             totals.update(counters)
             # Report absolute issue frames. A pause in generation need
             # not mean publication or a pending tile upload has finished.
-            for key in ("generated", "published", "source_bytes", "blocked_requests", "submissions"):
+            for key in ("generated", "published", "source_bytes", "blocked_requests", "submissions",
+                        "sector_submissions"):
                 if counters.get(key, 0):
                     frame = warmup + n
                     event = events.setdefault(key, dict(first=frame, last=frame))

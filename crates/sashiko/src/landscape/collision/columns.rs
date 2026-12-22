@@ -38,6 +38,13 @@ impl Columns {
         grid: crate::terrain::TerrainGrid,
         field: Option<&RockField>,
     ) -> Self {
+        Self::for_sites(grid, field, field.map_or(&[], |f| f.instances.as_slice()))
+    }
+    pub(super) fn for_sites(
+        grid: crate::terrain::TerrainGrid,
+        field: Option<&RockField>,
+        rocks: &[RockInstance],
+    ) -> Self {
         let [origin, far] = grid.bounds();
         // At most 128 KiB. Clamp geometry *and* rays to the same end cells,
         // so queries just outside the resident bed are conservative too.
@@ -54,11 +61,11 @@ impl Columns {
         let Some(field) = field else {
             return table;
         };
-        if field.instances.iter().all(|p| p.kind == RockKind::Scree) {
+        if rocks.iter().all(|p| p.kind == RockKind::Scree) {
             return table;
         }
         table.ranges = vec![Extent::default(); width * height].into_boxed_slice();
-        for p in field.instances.iter().filter(|p| p.kind != RockKind::Scree) {
+        for p in rocks.iter().filter(|p| p.kind != RockKind::Scree) {
             let mesh = &field.library.prototypes[p.prototype as usize].collision;
             let mut span = [Extent::default(); 3];
             for &v in &mesh.positions {

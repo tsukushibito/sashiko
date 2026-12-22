@@ -7,6 +7,9 @@ use sashiko_terrain::{
     atlas::{AtlasLayout, DETAIL_CELLS, DOWNSAMPLE, OVERVIEW_CELLS},
 };
 
+mod distant;
+#[cfg(feature = "world-encode")]
+pub use distant::distant_rocks;
 mod stream;
 mod window;
 pub use stream::{AtlasStream, Update};
@@ -26,6 +29,7 @@ pub struct AtlasIndex {
     pages: Vec<BlobRef>,
     sites: Option<Vec<BlobRef>>,
     rocks: Option<RockCatalog>,
+    distant: Vec<BlobRef>,
 }
 
 #[derive(Clone)]
@@ -55,6 +59,7 @@ impl AtlasIndex {
         pages: Vec<BlobRef>,
         sites: Option<Vec<BlobRef>>,
         rocks: Option<RockCatalog>,
+        distant: Vec<BlobRef>,
     ) -> io::Result<Self> {
         let index = Self {
             version: ATLAS_VERSION,
@@ -63,6 +68,7 @@ impl AtlasIndex {
             pages,
             sites,
             rocks,
+            distant,
         };
         index.check()?;
         Ok(index)
@@ -87,6 +93,7 @@ impl AtlasIndex {
             .chain(&self.pages)
             .chain(self.sites.iter().flatten())
             .chain(self.rocks.iter().flat_map(RockCatalog::objects))
+            .chain(&self.distant)
     }
     pub fn open(root: &Path) -> io::Result<Self> {
         let expected: Digest = serde_json::from_slice(&bounded(&root.join(ATLAS_CURRENT), 128)?)?;
@@ -111,6 +118,15 @@ impl AtlasIndex {
                 .any(|b| r.size == ((g.cells() + 1).pow(2) * b) as u64)
         };
         if self.version != ATLAS_VERSION
+            || self.distant.len()
+                != self
+                    .rocks
+                    .as_ref()
+                    .map_or(0, |_| usize::from(self.layout.side()))
+            || self
+                .distant
+                .iter()
+                .any(|p| p.size < 2 || p.size > distant::MAX_ROW)
             || self.pages.len() != count
             || !valid(&self.overview, self.layout.overview())
             || self.pages.iter().any(|r| !valid(r, near))

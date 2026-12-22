@@ -378,12 +378,12 @@ pub(crate) struct IndexedDrawOperands {
     pub index_count: u32,
     pub instance_count: u32,
 }
-/// Internal provenance for trusted immutable streams. Public byte uploads
-/// cannot establish this metadata.
+/// Non-index writes discard any previous guarantee. Only trusted immutable
+/// index streams can supply a prevalidated maximum.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(not(feature = "vulkan"), allow(dead_code))]
 pub(crate) enum MeshUpload {
-    Vertices,
+    NonIndex,
     Indices { byte_len: u64, maximum: u32 },
 }
 

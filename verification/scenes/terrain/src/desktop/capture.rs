@@ -57,8 +57,8 @@ impl Stage {
         let state = json!({
             "route":self.scene.name(),"clock":self.snapshot.time.weather,"sun":self.sky.direct_lux,
             "lighting":format!("{:?}",self.light),"ddgi":self.probes.is_some(),"wet_gi":self.light==Light::Dynamic,
-            "erosion_m3":self.cook.erosion().eroded_m3, "elevation":self.ground.detail.height([-7.,0.]),
-            "generation":self.cook.surface().generation(),"tiles":self.cook.surface().tiles().len(),
+            "erosion_m3":self.cook.as_ref().map(|c| c.erosion().eroded_m3), "elevation":self.ground.detail.height([-7.,0.]),
+            "generation":self.ground.detail.base().generation(),"tiles":self.ground.detail.base().tiles().len(),
             "feet":p.to_array(),"ground":q.elevation,"river_depth":q.river_depth,
             "rain": self.snapshot.background.rain_mm_h,"wind":self.snapshot.background.wind.to_array(),
             "water":water.stored_m3(),"pool":water.pool_m3(),"infiltration":water.balance().infiltration_m3,

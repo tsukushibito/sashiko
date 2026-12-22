@@ -16,11 +16,29 @@ float2 atlas_uv(float2 uv, uint code) {
     return (uv + cell) / float(max(code >> 8u, 1u));
 }
 
+// Normalised XZ unit patch. The four five-bit weights survive packing
+// in both a float transform lane and the compact shadow placement.
+void transform_patch(inout float3 position, inout float2 uv, uint weights) {
+    float2 p = position.xz;
+    float4 corners = float4(weights & 31u, (weights >> 5u) & 31u,
+                            (weights >> 10u) & 31u, (weights >> 15u) & 31u);
+    precise float2 rows = lerp(corners.xz, corners.yw, p.x);
+    precise float w = lerp(rows.x, rows.y, p.y) * (1. / 31.);
+    precise float y = uv.x + (position.y - uv.x) * w;
+    position.y = w <= 0. ? uv.x : (w >= 1. ? position.y : y);
+    uint cell = uint(clamp(uv.y, 0., 16777215.));
+    float width = float((cell >> 16u) + 1u);
+    uv = (float2(cell & 255u, (cell >> 8u) & 255u) + p) / width;
+    uv.y = 1. - uv.y;
+}
+
 // Terrain uses the parent height and planar UV scale stored in UV0.
 // Negative codes address a vegetation atlas. Keep depth, color and
 // reconstruction in lockstep at geometry LOD transitions.
 void transform_mesh_uv(inout float3 position, inout float2 uv, float morph) {
-    if (morph >= 1.) {
+    if (morph >= 3.) {
+        transform_patch(position, uv, uint((morph - 3.) * 1048576.));
+    } else if (morph >= 1.) {
         position.y = lerp(position.y,uv.x,morph-1.);
         uv = position.xz*uv.y;
     } else if (morph < 0.) {

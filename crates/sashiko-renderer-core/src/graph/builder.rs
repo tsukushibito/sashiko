@@ -71,6 +71,32 @@ impl Graph {
         offset: u64,
         bytes: &[u8],
     ) -> Result<PassHandle, GraphError> {
+        self.upload_bytes(name, dst, offset, bytes, None)
+    }
+
+    /// Upload storage or vertex data that will never provide draw indices.
+    /// Discards index validation metadata for the entire destination, even
+    /// for a partial write. This avoids pinning a streaming graph to retain
+    /// the original CPU bytes. Any subsequent indexed draw still needs a
+    /// fresh, complete proof of its index range.
+    pub fn upload_non_index_buffer(
+        &mut self,
+        name: &str,
+        dst: BufferHandle,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<PassHandle, GraphError> {
+        self.upload_bytes(name, dst, offset, bytes, Some(MeshUpload::NonIndex))
+    }
+
+    fn upload_bytes(
+        &mut self,
+        name: &str,
+        dst: BufferHandle,
+        offset: u64,
+        bytes: &[u8],
+        mesh: Option<MeshUpload>,
+    ) -> Result<PassHandle, GraphError> {
         self.build_pass(name, |graph| {
             let dst = graph.buffer_id(dst)?;
             let range = graph.buffer_range(dst, offset, bytes.len() as u64, true)?;
@@ -80,7 +106,7 @@ impl Graph {
                     dst,
                     offset,
                     data,
-                    mesh: None,
+                    mesh,
                 },
                 graph.append_accesses([write(dst, range, AccessPurpose::CopyDestination)])?,
                 false,

@@ -1,5 +1,7 @@
 //! Prepared landscape for games and live previews. No dependency on a generator or editor.
 pub use crate::asset::terrain::TerrainAsset;
+pub use crate::asset::terrain::atlas::TerrainAtlas;
+mod atlas;
 use crate::{
     environment::water::{Pond, TerrainWater},
     math::Vec3,
@@ -10,6 +12,9 @@ use crate::{
     math::Pose3,
     physics::{Bodies, CapsuleMotor, PhysicsWorld, PreparedStaticMesh},
 };
+pub use atlas::AtlasTerrain;
+#[cfg(feature = "physics")]
+pub use collision::stream::{CollisionStats, CollisionStream};
 use std::sync::Arc;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -147,6 +152,8 @@ impl TerrainSurface<'_> {
 }
 
 pub struct TerrainRuntime {
+    /// A streamed world keeps only its overview and shared assets here.
+    pub atlas: Option<AtlasTerrain>,
     pub bedrock: Option<BedrockMap>,
     pub rocks: Option<Arc<RockField>>,
     pub scene: crate::terrain::TerrainLayout,
@@ -333,6 +340,7 @@ impl TerrainRuntime {
             Habitat::stamp(&mut habitat, rocks.as_deref(), &detail, pools.map());
         }
         Ok(Self {
+            atlas: None,
             detail,
             bedrock,
             rocks,
@@ -345,6 +353,11 @@ impl TerrainRuntime {
     }
     #[cfg(feature = "physics")]
     pub fn ray(&self, eye: Vec3, delta: Vec3) -> Option<Vec3> {
+        if let Some(local) = self.local()
+            && local.covers(eye, eye + delta, 0.)
+        {
+            return local.world.ray(eye, delta, Bodies::Fixed).map(|h| h.point);
+        }
         self.physics
             .world
             .ray(eye, delta, Bodies::Fixed)
@@ -353,6 +366,10 @@ impl TerrainRuntime {
     /// Preserve the authored biome distribution. Place props and test river
     /// depth on the same detailed faces seen by the capsule.
     pub fn query(&self, p: [f32; 2]) -> Option<TerrainQuery> {
+        #[cfg(feature = "physics")]
+        if let Some(bed) = self.local().and_then(|l| l.bed(p)) {
+            return bed.query(p);
+        }
         self.surface().query(p)
     }
     pub fn surface(&self) -> TerrainSurface<'_> {
@@ -369,30 +386,45 @@ impl TerrainRuntime {
     #[cfg(feature = "physics")]
     pub fn feet(&self, [x, z]: [f32; 2]) -> Result<Vec3> {
         let bed = self
-            .detail
-            .height([x, z])
+            .bed_height([x, z])
             .ok_or("outside the walkable terrain")?;
-        let start = bed.max(self.physics.highest_rock) + 1.;
+        let start = bed.max(self.local().map_or(self.physics.highest_rock, |l| l.top)) + 1.;
         self.feet_below(Vec3::new(x, start, z), start - bed + 1.)
             .ok_or_else(|| "no ground at walk start".into())
     }
     #[cfg(feature = "physics")]
     pub fn walk(&self, feet: Vec3, step: Vec3) -> Vec3 {
+        let world = if self.atlas.is_some() {
+            let Some(local) = self.local() else {
+                return feet;
+            };
+            if !local.covers(feet, feet + step, 2.)
+                || self
+                    .detail
+                    .height([feet.x() + step.x(), feet.z() + step.z()])
+                    .is_none()
+            {
+                return feet;
+            }
+            &local.world
+        } else {
+            self.physics.walking.as_ref().unwrap_or(&self.physics.world)
+        };
         feet + self
             .physics
             .motor
-            .resolve(
-                self.physics.walking.as_ref().unwrap_or(&self.physics.world),
-                feet,
-                step - Vec3::Y * 0.055,
-                Bodies::Fixed,
-            )
+            .resolve(world, feet, step - Vec3::Y * 0.055, Bodies::Fixed)
             .translation
     }
     /// Topmost exposed contact and vertical depth above the identical bed.
     /// The channel keeps its authored free surface through every storm.
     pub fn contact(&self, p: [f32; 2], ponds: &[Pond]) -> Option<(f32, f32)> {
         let hit = self.detail.hit(p)?;
+        #[cfg(feature = "physics")]
+        if let Some(bed) = self.local().and_then(|l| l.bed(p)) {
+            let q = bed.query(p)?;
+            return Some((q.elevation + q.river_depth, q.river_depth));
+        }
         let bed = hit.ground.elevation;
         let y = self
             .pools
@@ -409,7 +441,7 @@ impl TerrainRuntime {
     /// slanting drop may cross multiple faces and a receding shoreline.
     pub fn impact(&self, mut a: Vec3, mut b: Vec3, levels: &[Pond]) -> Option<Vec3> {
         let cell = self.pools.map().index([b.x(), b.z()])?;
-        if b.y() > self.pools.ceiling()[cell] + 0.0001 {
+        if self.atlas.is_none() && b.y() > self.pools.ceiling()[cell] + 0.0001 {
             return None;
         }
         let distance = |p: Vec3| self.contact([p.x(), p.z()], levels).map(|(y, _)| p.y() - y);

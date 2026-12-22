@@ -7,13 +7,13 @@ use std::{
     thread,
 };
 
-struct Request {
+struct Request<T> {
     ticket: Ticket,
-    retire: Option<Sector>,
+    retire: Option<(Sector, T)>,
 }
-struct Response {
+struct Response<T> {
     ticket: Ticket,
-    result: Result<Sector, io::ErrorKind>,
+    result: Result<(Sector, T), io::ErrorKind>,
 }
 
 #[derive(Debug)]
@@ -28,36 +28,59 @@ pub struct Update {
 /// Thread startup and shutdown are idle-boundary operations. Poll once or
 /// more per tick up to the caller's publish budget. Failure leaves the
 /// coarse page visible until an explicit retry or a change of view.
-pub struct AtlasStream {
+pub struct AtlasStream<T = ()> {
     view: AtlasWindow,
-    requests: Option<SyncSender<Request>>,
-    replies: Receiver<Response>,
+    prepared: Box<[Option<T>]>,
+    requests: Option<SyncSender<Request<T>>>,
+    replies: Receiver<Response<T>>,
     reader: Option<thread::JoinHandle<()>>,
-    retire: Vec<Sector>,
+    retire: Vec<(Sector, T)>,
     limit: usize,
     pending: usize,
 }
 
 impl AtlasStream {
     pub fn new(atlas: TerrainAtlas, point: [f32; 2], width: u16, limit: usize) -> io::Result<Self> {
+        Self::with_preparation(atlas, point, width, limit, |_| Ok(()))
+    }
+}
+
+impl<T: Send + 'static> AtlasStream<T> {
+    /// Build a consumer's payload on the reading thread. A page and its
+    /// payload are installed together. Failed, cancelled and displaced work
+    /// follow the same return path, including when a slot is reused.
+    pub fn with_preparation(
+        atlas: TerrainAtlas,
+        point: [f32; 2],
+        width: u16,
+        limit: usize,
+        mut prepare: impl FnMut(&Sector) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<Self> {
         if !(1..=4).contains(&limit) {
             return Err(invalid("atlas read-ahead capacity"));
         }
         let view = AtlasWindow::new(atlas.clone(), point, width)?;
-        let (tx, rx) = mpsc::sync_channel::<Request>(limit);
+        let (tx, rx) = mpsc::sync_channel::<Request<T>>(limit);
         let (out, replies) = mpsc::sync_channel(limit);
         let reader = thread::Builder::new()
             .name("terrain-atlas".into())
             .spawn(move || {
                 while let Ok(Request { ticket, retire }) = rx.recv() {
                     drop(retire);
-                    let result = atlas.read(ticket.id()).map_err(|e| e.kind());
+                    let result = atlas
+                        .read(ticket.id())
+                        .and_then(|sector| {
+                            let payload = prepare(&sector)?;
+                            Ok((sector, payload))
+                        })
+                        .map_err(|e| e.kind());
                     if out.send(Response { ticket, result }).is_err() {
                         break;
                     }
                 }
             })?;
         Ok(Self {
+            prepared: view.sectors().map(|_| None).collect(),
             view,
             requests: Some(tx),
             replies,
@@ -69,6 +92,14 @@ impl AtlasStream {
     }
     pub fn window(&self) -> &AtlasWindow {
         &self.view
+    }
+    pub fn prepared(&self, id: TileId) -> Option<&T> {
+        self.view.get(id)?;
+        self.prepared[self.view.address(id)].as_ref()
+    }
+    pub fn prepared_mut(&mut self, id: TileId) -> Option<&mut T> {
+        self.view.get(id)?;
+        self.prepared[self.view.address(id)].as_mut()
     }
     pub fn move_to(&mut self, point: [f32; 2]) -> bool {
         self.view.move_to(point)
@@ -95,15 +126,19 @@ impl AtlasStream {
                     transferred: 0,
                 };
                 match result {
-                    Ok(page) => {
+                    Ok((page, payload)) => {
                         event.transferred = page.bytes();
                         let (status, unused) = self.view.complete(ticket, page);
                         event.status = status;
-                        if let Some(page) = unused {
-                            if event.status == Arrival::Published {
-                                event.evicted = Some(page.id());
-                            }
-                            self.retire.push(page);
+                        let spare = if event.status == Arrival::Published {
+                            event.evicted = unused.as_ref().map(Sector::id);
+                            self.prepared[self.view.address(id)].replace(payload)
+                        } else {
+                            Some(payload)
+                        };
+                        debug_assert_eq!(unused.is_some(), spare.is_some());
+                        if let Some(pair) = unused.zip(spare) {
+                            self.retire.push(pair);
                         }
                     }
                     Err(kind) => {
@@ -142,7 +177,7 @@ impl AtlasStream {
         Ok(event)
     }
 }
-impl Drop for AtlasStream {
+impl<T> Drop for AtlasStream<T> {
     fn drop(&mut self) {
         drop(self.requests.take());
         // There is a reply slot for each outstanding request, so closing

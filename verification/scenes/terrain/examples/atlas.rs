@@ -241,6 +241,13 @@ fn main() -> Check<()> {
     let atlas = TerrainAtlas::open(&path)?;
     let catalog = atlas.index();
     assert_eq!(catalog.revision(), publication.revision);
+    let mut far_rocks = 0;
+    for row in 0..n {
+        for rocks in atlas.distant_row(row)? {
+            far_rocks += rocks.len();
+        }
+    }
+    assert!(far_rocks > 0 && far_rocks <= usize::from(n).pow(2) * 16);
     let mut routes = Vec::new();
     for width in [4, 6] {
         if width > n {
@@ -254,7 +261,7 @@ fn main() -> Check<()> {
         routes.push(exercise(&path, width, &mut trace)?);
     }
     let summary = json!({"metres":size,"side":n,"sectors":n*n,"total_placements":total,"cook_s":cook_s,
-        "written":publication.written,"bytes":publication.bytes,"revision":publication.revision,
+        "distant":far_rocks,"written":publication.written,"bytes":publication.bytes,"revision":publication.revision,
         "objects":catalog.objects().count(),"overview_samples":layout.overview().sample_count(),
         "max_bed":catalog.pages().iter().map(|p|p.size).max(),"routes":routes});
     serde_json::to_writer_pretty(

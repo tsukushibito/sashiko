@@ -316,10 +316,24 @@ fn standard_recipes(graph: &mut Graph, quad: RasterDraw, expected: &mut Vec<Expe
     ));
 }
 
-fn shared_graph(invalid_last_index: bool) -> (GraphPool, CompiledGraph, Vec<Expected>) {
+#[derive(Clone, Copy)]
+enum Indices {
+    Valid,
+    OutOfBounds,
+    Unproven,
+}
+
+fn shared_graph(indices: Indices) -> (GraphPool, CompiledGraph, Vec<Expected>) {
     let mut pool = GraphPool::new(GraphCapacity::default(), 1).unwrap();
     let mut graph = pool.begin().unwrap();
+    let invalid_last_index = matches!(indices, Indices::OutOfBounds);
     let quad = quad(&mut graph, invalid_last_index);
+    if matches!(indices, Indices::Unproven) {
+        // Even in-range bytes must not inherit an earlier index guarantee.
+        graph
+            .upload_non_index_buffer("patch", quad.indices, 20, &3u32.to_le_bytes())
+            .unwrap();
+    }
     let mut expected = Vec::new();
 
     let order = graph.image("color-only", ImageDesc::rgba8(4, 4)).unwrap();
@@ -866,26 +880,36 @@ fn run(strict: bool) {
         )
         .expect("D3D12 prepared graphics resources");
 
-    let (invalid_pool, invalid, _) = shared_graph(true);
-    assert_eq!(
-        vulkan
-            .submit(&invalid)
-            .err()
-            .expect("late invalid index rejected")
-            .kind(),
-        RuntimeErrorKind::InvalidInput
-    );
-    assert_eq!(
-        d3d12
-            .prepare(&invalid)
-            .err()
-            .expect("late invalid index rejected")
-            .kind(),
-        D3D12RuntimeErrorKind::InvalidInput
-    );
-    drop((invalid, invalid_pool));
+    for indices in [Indices::OutOfBounds, Indices::Unproven] {
+        let (invalid_pool, invalid, _) = shared_graph(indices);
+        assert_eq!(
+            vulkan
+                .submit(&invalid)
+                .err()
+                .expect("invalid or unproven index rejected")
+                .kind(),
+            if matches!(indices, Indices::Unproven) {
+                RuntimeErrorKind::Unsupported
+            } else {
+                RuntimeErrorKind::InvalidInput
+            }
+        );
+        assert_eq!(
+            d3d12
+                .prepare(&invalid)
+                .err()
+                .expect("invalid or unproven index rejected")
+                .kind(),
+            if matches!(indices, Indices::Unproven) {
+                D3D12RuntimeErrorKind::Unsupported
+            } else {
+                D3D12RuntimeErrorKind::InvalidInput
+            }
+        );
+        drop((invalid, invalid_pool));
+    }
 
-    let (_pool, plan, expected) = shared_graph(false);
+    let (_pool, plan, expected) = shared_graph(Indices::Valid);
     let recording = d3d12.prepare(&plan).expect("record without submitting");
     assert_eq!(
         d3d12
@@ -932,7 +956,7 @@ fn run(strict: bool) {
     // Separate plans built from identical inputs let each backend lose every
     // public plan handle before observing completion, with native runs still
     // sequential. Only each GraphPool's prepared backing owner remains public.
-    let (vk_pool, vk_plan, vk_expected) = shared_graph(false);
+    let (vk_pool, vk_plan, vk_expected) = shared_graph(Indices::Valid);
     let mut vk_submission = vulkan
         .submit(&vk_plan)
         .expect("Vulkan escaped-owner submit");
@@ -949,7 +973,7 @@ fn run(strict: bool) {
     );
     drop((vk_result, vk_submission));
     drop(vk_pool);
-    let (dx_pool, dx_plan, dx_expected) = shared_graph(false);
+    let (dx_pool, dx_plan, dx_expected) = shared_graph(Indices::Valid);
     let mut dx_submission = d3d12.submit(&dx_plan).expect("D3D12 escaped-owner submit");
     drop(dx_plan);
     d3d12.shutdown().unwrap();

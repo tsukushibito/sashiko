@@ -134,7 +134,7 @@ impl IndexBounds {
                             Some(MeshUpload::Indices { byte_len, maximum }) => {
                                 proof.write_mesh_indices(range, *byte_len, *maximum)
                             }
-                            Some(MeshUpload::Vertices) => proof.clear(),
+                            Some(MeshUpload::NonIndex) => proof.clear(),
                             None => proof
                                 .write_graph_slice(range, graph, p, 0..size)
                                 .map_err(exceeded)?,

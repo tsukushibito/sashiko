@@ -28,6 +28,29 @@ fn expect_buffer(runtime: &mut Runtime, pool: &mut GraphPool, snapshot: &ImportB
     assert_eq!(output, BYTES);
 }
 
+fn stream_non_indices(runtime: &mut Runtime, limits: RuntimeLimits) {
+    let mut pool = GraphPool::new(limits.graph, 1).unwrap();
+    let key = runtime
+        .register_buffer("stream", BufferDesc { size: 8 })
+        .unwrap();
+    for (offset, bytes) in [(0, BYTES.as_slice()), (4, &[0; 4]), (4, &BYTES[4..])] {
+        let mut graph = pool.begin().unwrap();
+        let input = graph
+            .import_buffer("stream", &runtime.refresh_buffer(key).unwrap())
+            .unwrap();
+        graph
+            .upload_non_index_buffer("patch", input, offset, bytes)
+            .unwrap();
+        graph.export_buffer(input).unwrap();
+        let id = runtime.submit(&graph.compile().unwrap()).unwrap().id();
+        runtime.wait_for_frame(id, WAIT).unwrap().unwrap();
+        assert!(pool.is_idle(), "surface bytes must not pin the graph slot");
+    }
+    let snapshot = runtime.refresh_buffer(key).unwrap();
+    expect_buffer(runtime, &mut pool, &snapshot);
+    runtime.delete(key).unwrap();
+}
+
 fn reprepare(runtime: &mut Runtime, limits: RuntimeLimits) {
     // The exported buffer can retain the upload bytes as index provenance.
     // Keep a second Graph slot for plans that consume the registration.
@@ -213,6 +236,8 @@ fn run(strict: bool) {
     );
     let vk_monitor = vk_device.validation_monitor();
     let dx_monitor = dx_device.validation_monitor();
+    stream_non_indices(&mut vk, limits);
+    stream_non_indices(&mut dx, limits);
     reprepare(&mut vk, limits);
     reprepare(&mut dx, limits);
     drop((vk, dx));

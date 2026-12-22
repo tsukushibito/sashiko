@@ -88,7 +88,7 @@ impl Editor {
                     s.rt.ground
                         .contact(p, water.ponds())
                         .ok_or("地形の範囲外です")?;
-                let protection = s.cook.protection(p).unwrap_or_default();
+                let protection = s.active_cook().protection(p).unwrap_or_default();
                 self.message = format!(
                     "地点 {:.1}, {:.1} m    傾斜 {:.1}°    飽和 {:.0}%    集水 {:.0} m²    水深 {:.1} mm    保護 {:.0}%",
                     p[0],
@@ -779,7 +779,7 @@ impl Editor {
                 self.inbox()?;
             }
             Publish => {
-                if self.after || s.cook.document() != self.review.cook().document() {
+                if self.after || s.active_cook().document() != self.review.cook().document() {
                     return Err("提案を採用するか元の地形に戻してから保存してください".into());
                 }
                 let snapshot = super::water::Saved::capture(self, s);
@@ -844,7 +844,7 @@ impl Editor {
                 let [x, z] = r.at;
                 self.focus = r.at;
                 let y = s
-                    .cook
+                    .active_cook()
                     .surface()
                     .height([x, z])
                     .ok_or("選択範囲が地形外です")?;
@@ -866,7 +866,7 @@ impl Editor {
                     || self
                         .candidate
                         .as_ref()
-                        .is_none_or(|p| p.cook().document() != s.cook.document())
+                        .is_none_or(|p| p.cook().document() != s.active_cook().document())
                 {
                     return Err("選んだ案を表示してから採用してください".into());
                 }

@@ -60,7 +60,7 @@ struct Stage {
     map_root: PathBuf,
     feet: Vec3,
     previous_bed: Option<(TerrainCook, lab::Ground)>,
-    cook: TerrainCook,
+    cook: Option<TerrainCook>,
     env: Environment,
     panel: Option<studio::Panel>,
 }
@@ -192,7 +192,7 @@ fn open(
             map_root: assets.to_owned(),
             feet,
             previous_bed: None,
-            cook,
+            cook: Some(cook),
             env,
             panel: Some(studio::Panel::new()?),
         },

@@ -108,6 +108,9 @@ pub(super) struct Options {
     /// Stream 64 m ground inputs from a content-addressed directory.
     #[arg(long, requires = "ground_vt", conflicts_with = "ground_hybrid")]
     ground_source_cache: Option<PathBuf>,
+    /// Open a published sector atlas. Use the source document only for layout and palette.
+    #[arg(long,requires="ground_source_cache",conflicts_with_all=["studio_check","ground_style","visual_qa","workspace"])]
+    atlas: Option<PathBuf>,
     /// Evaluate the finest visible ground material directly, transitioning to VT.
     #[arg(long, requires = "ground_vt")]
     ground_hybrid: bool,
@@ -224,6 +227,13 @@ pub(super) fn run(
     let assets = args.assets.as_deref().ok_or("required --assets DIR")?;
     let options = &args.options;
     let scene = Scene::parse(args.scene.as_deref().unwrap_or("terrain-rain"))?;
+    if options.atlas.is_some()
+        && (options.shots.is_none() && options.profile.frames.is_none()
+            || matches!(scene, Scene::Edit | Scene::Erosion)
+            || options.ground_vt != Some(960))
+    {
+        return Err("--atlas requires a static capture or profile with --ground-vt 960".into());
+    }
     let backend = if options.vulkan {
         RuntimeConfig::Vulkan(sashiko_renderer::core::runtime::VulkanConfig {
             window_ray_query: Light::for_scene(scene) != Light::Ibl
@@ -304,8 +314,8 @@ struct Stage {
     steady: bool,
     feet: Vec3,
     previous_bed: Option<(TerrainCook, lab::Ground)>,
-    cook: TerrainCook,
-    base: TerrainCook,
+    cook: Option<TerrainCook>,
+    base: Option<TerrainCook>,
     env: Environment,
     panel: Option<studio::Panel>,
 }
@@ -337,17 +347,6 @@ fn open(
     {
         return Err("the selected grass route requires a standalone capture or profile".into());
     }
-    let base = match source {
-        Some(cook) => cook,
-        None => TerrainCook::new(options.document())?,
-    };
-    let cook = if scene == Scene::Erosion && !interactive {
-        let mut raw = base.document().clone();
-        raw.recipe.erosion.steps = 0;
-        TerrainCook::new(raw)?
-    } else {
-        base.clone()
-    };
     let light = Light::for_scene(scene);
     if options.ground_vt.is_some() && (interactive || matches!(scene, Scene::Edit | Scene::Erosion))
     {
@@ -355,7 +354,32 @@ fn open(
             "--ground-vt requires a static terrain scene and shots, QA or a profile".into(),
         );
     }
-    let mut ground = crate::lab::prepare(&cook)?;
+    let (base, cook, mut ground) = if let Some(root) = &options.atlas {
+        let atlas = sashiko::landscape::TerrainAtlas::open(root)?;
+        let mut doc = options.document();
+        if options.bare_ground || options.without_grass {
+            doc.scene.meadow = None;
+        }
+        (
+            None,
+            None,
+            Ground::from_atlas(atlas, &doc.scene, &doc.palette)?,
+        )
+    } else {
+        let base = match source {
+            Some(cook) => cook,
+            None => TerrainCook::new(options.document())?,
+        };
+        let cook = if scene == Scene::Erosion && !interactive {
+            let mut raw = base.document().clone();
+            raw.recipe.erosion.steps = 0;
+            TerrainCook::new(raw)?
+        } else {
+            base.clone()
+        };
+        let ground = crate::lab::prepare(&cook)?;
+        (Some(base), Some(cook), ground)
+    };
     if options.rock_lod.is_some() && ground.rocks.is_none() {
         return Err("--rock-lod requires a rock library".into());
     }
@@ -457,7 +481,11 @@ fn open(
         lab::timeline(scene.storm() && !options.dry)?
     };
     let snapshot = env.snapshot(lab::instant_at(0, 0, options.sun_minute));
-    let water = lab::water(&cook, &ground)?;
+    let water = if let Some(atlas) = &ground.atlas {
+        ground.water(atlas.source().index().revision().to_bytes(), lab::STEP)?
+    } else {
+        lab::water(cook.as_ref().ok_or("missing terrain source")?, &ground)?
+    };
     let settings = TerrainSettings {
         ground_texels_per_metre: options.ground_vt,
         ground_hybrid: options.ground_hybrid,
@@ -579,8 +607,7 @@ fn capture_lens(
         )
     };
     let h = ground
-        .detail
-        .height([x, z])
+        .bed_height([x, z])
         .ok_or("meadow route outside terrain")?;
     Ok(Some(Lens {
         eye: Vec3::new(x, h + height, z),
@@ -606,18 +633,29 @@ impl Stage {
             self.rt.grass.motion.clear();
         }
         if self.scene == Scene::Erosion && (n == 32 || n == 1 && tick > 1) {
-            let mut doc = self.base.document().clone();
+            let mut doc = self
+                .base
+                .as_ref()
+                .ok_or("missing editable terrain")?
+                .document()
+                .clone();
             if n == 1 {
                 doc.recipe.erosion.steps = 0;
             }
-            let update = self.cook.update(doc)?;
+            let update = self.active_cook().update(doc)?;
             self.replace(renderer, update.cooked)?;
         }
         if self.scene == Scene::Edit && (n == 18 || n == 49) {
             let update = if n == 18 {
-                self.cook.apply(&[lab::mound()])?
+                self.active_cook().apply(&[lab::mound()])?
             } else {
-                self.cook.update(self.base.document().clone())?
+                self.active_cook().update(
+                    self.base
+                        .as_ref()
+                        .ok_or("missing editable terrain")?
+                        .document()
+                        .clone(),
+                )?
             };
             self.replace(renderer, update.cooked)?;
         }
@@ -711,6 +749,12 @@ impl Stage {
     }
     fn finish(mut self, mut renderer: WindowRenderer) -> Result<()> {
         self.rt.drain_ground_pages(&mut renderer)?;
+        if let Some(stats) = self.rt.collision_stats() {
+            println!("terrain collision final {stats:?}");
+        }
+        if let Some(stats) = self.rt.atlas_stats() {
+            println!("terrain atlas final {stats:?}");
+        }
         if self.rt.rocks.counts.instances > 0 {
             println!("rock draws {:?}", self.rt.rocks.counts);
         }

@@ -146,6 +146,19 @@ impl AccelerationStructureManager {
     pub fn current(&self) -> Option<&RayTracingSceneView> {
         self.current.as_ref()
     }
+    /// For consumers writing table patches directly into the build graph.
+    /// An older published view cannot address the new record contents.
+    #[cfg(all(
+        windows,
+        feature = "vulkan",
+        feature = "d3d12",
+        feature = "presentation"
+    ))]
+    pub(crate) fn built_replacement(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|p| p.view.is_some() && p.stats.deferred == 0)
+    }
     /// Content revision for temporal consumers. A pure compact copy preserves it.
     pub fn revision(&self) -> u64 {
         self.revision

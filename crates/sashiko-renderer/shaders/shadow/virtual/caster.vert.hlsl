@@ -33,23 +33,23 @@ Vertex main(BISTRO_LOCATION(0) float3 pos : TEXCOORD0,
 #ifdef VSM_MESHLETS
             uint vertex : SV_VertexID,
 #endif
-#ifndef SASHIKO_NO_UV0
             BISTRO_LOCATION(3) float2 uv : TEXCOORD3,
-#endif
 #ifdef SASHIKO_UV1
             BISTRO_LOCATION(5) float2 uv1 : TEXCOORD5,
 #endif
             uint instance : SV_InstanceID) {
     Vertex v;
+    bool is_patch = (placement.mirrored & 0x80000000u) != 0u;
+    if (is_patch) transform_patch(pos, uv, placement.mirrored >> 1u);
     // Only the standard caster consumes light-space coverage. Projected
     // material layouts retain their existing atlas and parity contract.
 #if !defined(SASHIKO_NO_UV0) && !defined(SASHIKO_UV1) && !defined(SASHIKO_NO_PARITY) && !defined(SASHIKO_NO_TANGENT)
-    v.uv = atlas_uv(uv, (placement.mirrored & 65535u) >> 1u);
+    v.uv = is_patch ? uv : atlas_uv(uv, (placement.mirrored & 65535u) >> 1u);
     v.tile = 0;
-    v.mirrored = placement.mirrored & 0xffff0001u;
+    v.mirrored = placement.mirrored & (is_patch ? 1u : 0xffff0001u);
 #else
 #ifndef SASHIKO_NO_UV0
-    v.uv = atlas_uv(uv, placement.mirrored >> 1u);
+    v.uv = is_patch ? uv : atlas_uv(uv, placement.mirrored >> 1u);
 #endif
 #ifdef SASHIKO_UV1
     v.uv1 = uv1;

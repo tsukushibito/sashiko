@@ -6,7 +6,10 @@ use sashiko_renderer::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
 mod outcrops;
+mod region;
 pub use outcrops::{Outcrops, RockDraws};
+pub use region::AtlasStats;
+pub(super) use region::Region;
 pub(super) mod mineral;
 pub use cover::{Cover, Models};
 
@@ -211,6 +214,15 @@ impl Geometry {
         gi: bool,
         normals: &textures::Texture,
     ) -> Result<Self> {
+        if ground.atlas.is_some() {
+            let cover = Cover::default();
+            let rays = gi.then(|| cover.surface_rays(ground.surface()));
+            return Ok(Self {
+                pages: Vec::new(),
+                cover,
+                rays,
+            });
+        }
         Self::from_surface(ground.surface(), models, previous, gi, normals)
     }
     pub fn from_surface(

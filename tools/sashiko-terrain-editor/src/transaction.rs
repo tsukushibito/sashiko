@@ -105,6 +105,11 @@ fn stage_bed(
 }
 
 impl Stage {
+    pub(super) fn active_cook(&self) -> &TerrainCook {
+        self.cook
+            .as_ref()
+            .expect("editor and change scenes have a source cook")
+    }
     pub(super) fn replace_with(
         &mut self,
         renderer: &mut WindowRenderer,
@@ -112,8 +117,11 @@ impl Stage {
         baseline: Option<&sashiko::environment::water::TerrainWater>,
         publish: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        let changed = self.cook.document().palette != cook.document().palette
-            || self.cook.document().substrate != cook.document().substrate;
+        if self.cook.is_none() {
+            return Err("published terrain is immutable".into());
+        }
+        let changed = self.active_cook().document().palette != cook.document().palette
+            || self.active_cook().document().substrate != cook.document().substrate;
         if changed {
             studio::restore_palette(&self.map_root, &cook)?;
         }
@@ -128,7 +136,7 @@ impl Stage {
             self.rt.grass.motion.invalidate();
         }
         if result.is_err() && changed {
-            studio::restore_palette(&self.map_root, &self.cook)?;
+            studio::restore_palette(&self.map_root, self.active_cook())?;
         }
         result
     }
@@ -147,6 +155,7 @@ impl Stage {
             let detail = cook.prepared()?.detail.clone();
             let delta = old.changes_to(&detail, cook.bedrock(), cook.rocks().map(AsRef::as_ref));
             let ground = lab::Ground {
+                atlas: None,
                 bedrock: cook.bedrock().cloned(),
                 rocks: cook.rocks().cloned(),
                 detail,
@@ -163,14 +172,15 @@ impl Stage {
             && doc.bedrock.is_none()
             && old.bedrock.is_none()
             && doc.palette == old.habitat.palette
-            && doc.substrate == self.cook.document().substrate
-            && doc != self.cook.document()
+            && doc.substrate == self.active_cook().document().substrate
+            && doc != self.active_cook().document()
             && doc.recipe.grid == old.detail.base().grid()
             && cook
                 .hydrology()
                 .is_some_and(|m| m.stride() == old.pools.map().stride())
         {
-            let staged = cook.prepare_edit(&self.cook, |detail, drainage, river| {
+            let current = self.cook.as_ref().ok_or("missing editable terrain")?;
+            let staged = cook.prepare_edit(current, |detail, drainage, river| {
                 stage_bed(&mut self.rt, renderer, detail, drainage, river)
             })?;
             if let Some(result) = staged {
@@ -184,6 +194,7 @@ impl Stage {
                 } = result?;
                 let bed = cook.prepared()?;
                 let ground = lab::Ground {
+                    atlas: None,
                     bedrock: cook.bedrock().cloned(),
                     rocks: cook.rocks().cloned(),
                     detail: bed.detail.clone(),
@@ -197,7 +208,7 @@ impl Stage {
                 return Ok((ground, changes, Some((geo, water, surface))));
             }
         }
-        cook.prepared_after(&self.cook)?;
+        cook.prepared_after(self.active_cook())?;
         let (ground, changes) = lab::rebuild(&self.rt.ground, cook)?;
         Ok((ground, changes, None))
     }
@@ -212,7 +223,7 @@ impl Stage {
         let (ground, mut changes, staged) = self.prepare_edit(renderer, &cook)?;
         edit_timing::step("prepare_change");
         let palette_changed = ground.habitat.palette != self.rt.ground.habitat.palette;
-        let base_changed = self.cook.document().substrate != cook.document().substrate;
+        let base_changed = self.active_cook().document().substrate != cook.document().substrate;
         let scene_changed = ground.scene != self.rt.ground.scene;
         let only_paint = scene_changed
             && ground.scene.meadow.is_some()
@@ -223,7 +234,7 @@ impl Stage {
                 a.meadow = self.rt.ground.scene.meadow.clone();
                 a == self.rt.ground.scene
             };
-        let refresh = self.cook.document() == cook.document();
+        let refresh = self.active_cook().document() == cook.document();
         let rocks_changed = !changes.bedrock.is_empty()
             || changes.rocks.surface
             || !changes.rocks.shading.is_empty();
@@ -249,7 +260,7 @@ impl Stage {
             publish()?;
             self.rt.weather.water = water;
             self.rt.ground = ground;
-            self.cook = cook;
+            self.cook = Some(cook);
             return Ok(());
         }
         let prior = &self.rt.ground;
@@ -295,7 +306,7 @@ impl Stage {
             )?;
             self.rt.weather.water = water;
             self.rt.ground = ground;
-            self.cook = cook;
+            self.cook = Some(cook);
             return Ok(());
         }
         let new_models = if plants_changed {
@@ -556,7 +567,7 @@ impl Stage {
         self.rt.cover = geo.cover;
         self.rt.weather.water = new_water;
         let old = std::mem::replace(&mut self.rt.ground, ground);
-        let prior = std::mem::replace(&mut self.cook, cook);
+        let prior = self.cook.replace(cook).expect("editable terrain");
         if rebuild_water {
             self.previous_bed = Some((prior, old));
         }

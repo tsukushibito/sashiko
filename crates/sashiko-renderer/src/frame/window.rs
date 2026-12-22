@@ -407,6 +407,21 @@ impl WindowRenderer {
         ))
     }
 
+    /// Check and register the new resident revisions of streamed meshes
+    /// for the current view. Call after the final accepted upload, before
+    /// the first draw of the replacement. Uses the existing scene limits
+    /// and pipelines, without waiting for the previous version's frames.
+    pub fn register_streamed_pairs(
+        &mut self,
+        changed: crate::pipeline::SceneInput<'_>,
+    ) -> PipelineResult<()> {
+        let view = self.renderer.camera.id;
+        let (driver, _, _) = self.renderer.drawing.parts_mut();
+        let id = driver.pipeline_for_view(view)?;
+        driver.prepare_scene(id, changed)?;
+        Ok(())
+    }
+
     /// Retire a static ray scene and its persistent buffers at an idle scene
     /// boundary. Keep ownership on a busy renderer so the caller can retry.
     #[cfg(all(feature = "vulkan", feature = "d3d12"))]

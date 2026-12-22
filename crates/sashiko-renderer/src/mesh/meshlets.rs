@@ -85,7 +85,7 @@ impl MeshData {
         indices: &[u32],
         partition: ShadowPartition<'_>,
     ) -> Result<Self, GraphError> {
-        Self::pack_shadow_meshlets(vertices, None, indices, partition)
+        Self::pack_shadow_meshlets(vertices, None, indices, partition, false)
     }
 
     /// Spatially partition a rigid caster with a second material chart.
@@ -101,7 +101,26 @@ impl MeshData {
                 "material UV1 must provide a finite pair per vertex",
             ));
         }
-        Self::pack_shadow_meshlets(vertices, Some(uv1), indices, partition)
+        Self::pack_shadow_meshlets(vertices, Some(uv1), indices, partition, false)
+    }
+
+    /// Normalised unit square with the parent surface in UV0. Keep the
+    /// extrema of both surfaces in every independently culled VSM group.
+    pub fn terrain_patch(
+        vertices: &[PbrVertex],
+        uv1: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<Self, GraphError> {
+        if vertices.len() != uv1.len()
+            || !uv1.iter().flatten().copied().all(f32::is_finite)
+            || vertices.iter().any(|v| {
+                let [x, _, z] = v.position();
+                !(0.0..=1.).contains(&x) || !(0.0..=1.).contains(&z)
+            })
+        {
+            return Err(GraphError::invalid_input("invalid terrain patch lattice"));
+        }
+        Self::pack_shadow_meshlets(vertices, Some(uv1), indices, ShadowPartition::Ground, true)
     }
 
     fn pack_shadow_meshlets(
@@ -109,6 +128,7 @@ impl MeshData {
         uv1: Option<&[[f32; 2]]>,
         indices: &[u32],
         partition: ShadowPartition<'_>,
+        patch: bool,
     ) -> Result<Self, GraphError> {
         if indices.is_empty()
             || !indices.len().is_multiple_of(3)
@@ -204,8 +224,13 @@ impl MeshData {
                     "shadow group exceeds meshlet limits",
                 ));
             }
+            let mut bounds = indexed_bounds(&stream[start..], |i| packed[i].position())?;
+            if patch {
+                let parent = indexed_bounds(&stream[start..], |i| packed[i].parent_position())?;
+                bounds = union(bounds, parent)?;
+            }
             meshlets.push(ShadowMeshlet {
-                bounds: indexed_bounds(&stream[start..], |i| packed[i].position())?,
+                bounds,
                 first_index: start as u32,
                 index_count: (stream.len() - start) as u32,
             });
@@ -222,9 +247,21 @@ impl MeshData {
         } else {
             Self::pbr(&packed, &stream)?
         };
+        if patch {
+            for group in &meshlets {
+                data.bounds = union(data.bounds, group.bounds)?;
+            }
+        }
         data.shadow_meshlets = Some(meshlets.into());
         Ok(data)
     }
+}
+
+fn union(a: Bounds, b: Bounds) -> Result<Bounds, GraphError> {
+    Bounds::new(
+        std::array::from_fn(|i| a.min()[i].min(b.min()[i])),
+        std::array::from_fn(|i| a.max()[i].max(b.max()[i])),
+    )
 }
 
 impl Meshes {
@@ -243,6 +280,33 @@ impl Meshes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_shadow_groups_cover_the_parent_extrema() {
+        let mut vertices = Vec::new();
+        for (p, coarse) in [([0., 0., 0.], -7.), ([0., 1., 1.], 9.), ([1., -1., 0.], 2.)] {
+            vertices.push(
+                PbrVertex::new(
+                    p,
+                    [0., 1., 0.],
+                    [1., 0., 0., 1.],
+                    PbrVertex::patch_uv(coarse, [255, 255], 256).unwrap(),
+                )
+                .unwrap(),
+            );
+        }
+        let mesh = MeshData::terrain_patch(&vertices, &[[0.; 2]; 3], &[0, 1, 2]).unwrap();
+        assert_eq!(mesh.bounds.min(), [0., -7., 0.]);
+        assert_eq!(mesh.bounds.max(), [1., 9., 1.]);
+        let g = mesh.shadow_meshlets.unwrap()[0].bounds;
+        assert_eq!(g.min(), mesh.bounds.min());
+        assert_eq!(g.max(), mesh.bounds.max());
+        assert_eq!(
+            PbrVertex::patch_uv(4., [255; 2], 256).unwrap(),
+            [4., 16777215.]
+        );
+        assert!(PbrVertex::patch_uv(0., [0, 4], 4).is_err());
+    }
 
     #[test]
     fn shadow_meshlets_keep_secondary_uvs_at_shared_vertices() {

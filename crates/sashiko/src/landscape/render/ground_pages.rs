@@ -359,7 +359,11 @@ impl Pages {
         Ok(true)
     }
 
-    fn collect(&mut self, queue: &mut TransferQueue<'_>, timeout: Duration) -> Result<bool> {
+    pub(super) fn collect(
+        &mut self,
+        queue: &mut TransferQueue<'_>,
+        timeout: Duration,
+    ) -> Result<bool> {
         let Some(id) = self.patch.or_else(|| self.stream.pending_frame()) else {
             return Ok(true);
         };

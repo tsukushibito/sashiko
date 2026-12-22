@@ -148,12 +148,12 @@ impl AtlasWindow {
     pub fn origin(&self) -> TileId {
         self.origin
     }
-    pub fn sectors(&self) -> impl ExactSizeIterator<Item = TileId> {
+    pub fn sectors(&self) -> impl ExactSizeIterator<Item = TileId> + use<> {
         let w = self.width;
         let [x, z] = self.origin;
         (0..w * w).map(move |i| [x + i % w, z + i / w])
     }
-    fn address(&self, [x, z]: TileId) -> usize {
+    pub(super) fn address(&self, [x, z]: TileId) -> usize {
         usize::from((z % self.width) * self.width + x % self.width)
     }
     fn wanted(&self, id: TileId) -> bool {

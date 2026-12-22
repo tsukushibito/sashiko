@@ -24,6 +24,11 @@ impl<'a> TransferQueue<'a> {
     pub fn begin(&mut self) -> Result<Graph, GraphError> {
         self.pool.begin()
     }
+    /// A completed transfer may still be pinned by the native recorder.
+    /// Use this on a single-slot stream to defer work without waiting.
+    pub fn is_idle(&mut self) -> bool {
+        self.pool.is_idle()
+    }
     pub fn submit(&mut self, plan: &CompiledGraph) -> Result<FrameSubmission, ExecutionError> {
         self.runtime.submit(plan)
     }
@@ -36,6 +41,26 @@ impl<'a> TransferQueue<'a> {
     }
     pub fn refresh(&self, image: &mut ManagedImage) -> Result<(), ExecutionError> {
         image.refresh(self.runtime)
+    }
+    /// Stage a bounded set of geometry changes with the same prepared
+    /// submission slot used by image transfers. Collect the returned
+    /// submission through this queue, just like an image upload.
+    pub fn stream_meshes(
+        &mut self,
+        meshes: &mut crate::mesh::Meshes,
+        selection: &[crate::mesh::MeshHandle],
+        byte_budget: u64,
+    ) -> Result<crate::mesh::MeshUploadProgress, crate::AssetPrepareError> {
+        meshes.stream_gpu(self.runtime, self.pool, selection, byte_budget)
+    }
+
+    /// After consuming or dropping the graphs that reference the old
+    /// versions, let the runtime retire them under its usual frame fences.
+    pub fn collect_meshes(
+        &mut self,
+        meshes: &mut crate::mesh::Meshes,
+    ) -> Result<(), ExecutionError> {
+        meshes.collect_gpu(self.runtime)
     }
     /// Fill a registration at load time in bounded strips. Wait for each
     /// strip before reusing the same transfer capacity.

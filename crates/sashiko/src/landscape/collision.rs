@@ -4,6 +4,7 @@ use super::*;
 use crate::terrain::{RockInstance, RockKind, TileId};
 use std::collections::BTreeMap;
 pub(super) mod columns;
+pub(super) mod stream;
 
 pub(super) struct SolidPatch {
     tile: TileId,
@@ -58,24 +59,32 @@ pub(super) fn prepare(
             });
             continue;
         }
-        let mut vertices = Vec::new();
-        let mut triangles = Vec::new();
-        for actor in actors {
-            let shape = &field.library.prototypes[actor.prototype as usize].collision;
-            let base = u32::try_from(vertices.len())?;
-            base.checked_add(u32::try_from(shape.positions.len())?)
-                .ok_or("rock collision index overflow")?;
-            vertices.extend(shape.positions.iter().map(|&p| actor.pose.point(p)));
-            triangles.extend(shape.triangles.iter().map(|t| t.map(|i| i + base)));
-        }
-        let mesh = PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?;
-        let top = vertices
-            .iter()
-            .map(|p| p.y())
-            .fold(f32::NEG_INFINITY, f32::max);
-        patches.push(SolidPatch { tile, mesh, top });
+        patches.push(solids(field, tile, actors.into_iter())?);
     }
     Ok(patches)
+}
+
+fn solids<'a>(
+    field: &RockField,
+    tile: TileId,
+    actors: impl Iterator<Item = &'a RockInstance>,
+) -> Result<SolidPatch> {
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for actor in actors {
+        let shape = &field.library.prototypes[actor.prototype as usize].collision;
+        let base = u32::try_from(vertices.len())?;
+        base.checked_add(u32::try_from(shape.positions.len())?)
+            .ok_or("rock collision index overflow")?;
+        vertices.extend(shape.positions.iter().map(|&p| actor.pose.point(p)));
+        triangles.extend(shape.triangles.iter().map(|t| t.map(|i| i + base)));
+    }
+    let mesh = PreparedStaticMesh::new(Pose3::IDENTITY, &vertices, &triangles)?;
+    let top = vertices
+        .iter()
+        .map(|p| p.y())
+        .fold(f32::NEG_INFINITY, f32::max);
+    Ok(SolidPatch { tile, mesh, top })
 }
 
 impl TerrainPhysics {
@@ -93,6 +102,9 @@ impl TerrainRuntime {
     /// The nearest solid must actually be a rock. The bed and water have
     /// separate impact responses and a tree trunk is not a wet cliff.
     pub fn rock_hit(&self, from: Vec3, delta: Vec3) -> Option<crate::physics::Hit> {
+        if let Some(local) = self.local() {
+            return local.hit(from, delta);
+        }
         if !self.physics.columns.touches(from, from + delta) {
             return None;
         }
@@ -104,7 +116,7 @@ impl TerrainRuntime {
     /// Local rain sampling starts a few metres above the camera. Do not
     /// seed artificial drops between an overhanging roof and the ground.
     pub fn sheltered(&self, point: Vec3) -> bool {
-        let ceiling = self.physics.highest_rock;
+        let ceiling = self.local().map_or(self.physics.highest_rock, |l| l.top);
         point.y() <= ceiling
             && self
                 .rock_hit(point, Vec3::Y * (ceiling - point.y() + 0.1))
@@ -128,7 +140,14 @@ impl TerrainRuntime {
         if length <= 1e-6 || !length.is_finite() || !(radius > 0. && radius.is_finite()) {
             return origin;
         }
-        let scene = self.physics.walking.as_ref().unwrap_or(&self.physics.world);
+        let scene = if let Some(local) = self.local() {
+            if !local.covers(origin, target, radius) {
+                return origin;
+            }
+            &local.world
+        } else {
+            self.physics.walking.as_ref().unwrap_or(&self.physics.world)
+        };
         match scene.sweep_ball(origin, radius, delta, Bodies::Fixed) {
             None => target,
             Some(hit) => origin + delta * (hit.fraction - 0.002 / length).clamp(0., 1.),

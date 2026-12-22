@@ -751,7 +751,7 @@ impl GraphWork {
                             let target = *offset..*offset + slice.len() as u64;
                             let provenance = &mut states[*dst].as_mut().unwrap().provenance;
                             match mesh {
-                                Some(MeshUpload::Vertices) => provenance.clear(),
+                                Some(MeshUpload::NonIndex) => provenance.clear(),
                                 Some(MeshUpload::Indices { byte_len, maximum }) => {
                                     provenance.write_mesh_indices(target, *byte_len, *maximum);
                                 }

@@ -3,7 +3,7 @@
 use super::*;
 use crate::invalid;
 use sashiko_asset::terrain::{
-    atlas::AtlasIndex,
+    atlas::{AtlasIndex, distant_rocks},
     formations::{RockCatalog, encode_sites},
 };
 use sashiko_terrain::{
@@ -107,6 +107,8 @@ pub fn cook_atlas(
     let mut overview = vec![TerrainSample::soil(0.); grid.sample_count()];
     let mut pages = Vec::with_capacity(grid.tile_count());
     let mut strata = Vec::new();
+    let mut distant = Vec::new();
+    let mut row = Vec::with_capacity(side);
     let mut ids = BTreeSet::new();
     let mut north: Vec<Option<Edge>> = (0..side).map(|_| None).collect();
     let mut west = None;
@@ -151,11 +153,23 @@ pub fn cook_atlas(
             }
             r.placements
                 .push(emit(&serde_json::to_vec(&sector.rocks)?)?);
+            row.push(distant_rocks(near, &sector.rocks));
+            if x + 1 == side {
+                distant.push(emit(&serde_json::to_vec(&row)?)?);
+                row.clear();
+            }
         } else if !sector.rocks.is_empty() {
             return Err(invalid("sector missing shared rock library"));
         }
     }
     let tile = TerrainTile::new(layout.overview(), overview).map_err(invalid)?;
     let sites = (!strata.is_empty()).then_some(strata);
-    AtlasIndex::new(layout, emit(&encode(&tile))?, pages, sites, catalog)
+    AtlasIndex::new(
+        layout,
+        emit(&encode(&tile))?,
+        pages,
+        sites,
+        catalog,
+        distant,
+    )
 }

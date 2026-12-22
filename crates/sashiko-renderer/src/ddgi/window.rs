@@ -1,4 +1,4 @@
-//! Scrolling DDGI over static, opaque geometry for windowed native scenes.
+//! Scrolling DDGI over static or streamed opaque geometry in a native window.
 use crate::{
     Frame, PipelineResult as Result, WindowRenderer,
     core::{
@@ -15,6 +15,7 @@ use crate::{
     pipeline::SceneAssets,
 };
 
+mod streaming;
 mod wet;
 use wet::SurfaceMap;
 pub use wet::WetLayout;
@@ -111,6 +112,18 @@ impl WindowProbes {
         } else {
             PreparedDdgi::new(scene, &placement, 1)?
         };
+        Self::install(renderer, assets, tracking, placement, materials, wet, plan)
+    }
+
+    fn install(
+        renderer: &mut WindowRenderer,
+        assets: SceneAssets<'_>,
+        tracking: DdgiTracking,
+        placement: DdgiPlacement,
+        materials: &[u8],
+        wet: Option<SurfaceMap>,
+        plan: PreparedDdgi,
+    ) -> Result<Self> {
         let sizes = [
             materials.len() as u64,
             placement.initial_data().len() as u64,

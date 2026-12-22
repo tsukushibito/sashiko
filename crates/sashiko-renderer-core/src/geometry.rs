@@ -250,13 +250,13 @@ impl GeometryData {
                     .storage
                     .as_ref()
                     .ok_or_else(|| GraphError::invalid_input("mesh has no storage stream"))?;
-                graph.upload_mesh_slice(name, dst, bytes, range, MeshUpload::Vertices)
+                graph.upload_mesh_slice(name, dst, bytes, range, MeshUpload::NonIndex)
             }
             GeometryStream::SecondaryVertices => {
                 let bytes = self.secondary.as_ref().ok_or_else(|| {
                     GraphError::invalid_input("mesh has no secondary vertex stream")
                 })?;
-                graph.upload_mesh_slice(name, dst, bytes, range, MeshUpload::Vertices)
+                graph.upload_mesh_slice(name, dst, bytes, range, MeshUpload::NonIndex)
             }
             GeometryStream::Vertices | GeometryStream::Indices => {
                 self.upload_graph_slice(graph, name, dst, stream == GeometryStream::Indices, range)
@@ -283,7 +283,7 @@ impl GeometryData {
                 },
             )
         } else {
-            (&self.vertices, MeshUpload::Vertices)
+            (&self.vertices, MeshUpload::NonIndex)
         };
         graph.upload_mesh_slice(name.as_ref(), dst, bytes, source, provenance)
     }

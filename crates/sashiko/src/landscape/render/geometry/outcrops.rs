@@ -72,8 +72,8 @@ impl Site {
 }
 
 #[derive(Clone, Copy)]
-struct Camera {
-    eye: Vec3,
+pub(super) struct Camera {
+    pub(super) eye: Vec3,
     axes: [Vec3; 3],
     slopes: [f32; 2],
     norms: [f32; 2],
@@ -96,7 +96,7 @@ impl Camera {
             fixed,
         }
     }
-    fn depth(&self, p: Vec3, radius: f32) -> Option<f32> {
+    pub(super) fn depth(&self, p: Vec3, radius: f32) -> Option<f32> {
         let v = p - self.eye;
         let depth = v.dot(self.axes[2]);
         if depth + radius < 0.075
@@ -113,7 +113,7 @@ impl Camera {
     // the eye. Sweep the caster toward those receivers along the sunlight.
     // First intersect the range sphere, then clip that interval against
     // each frustum half-space expanded by the caster and filter footprint.
-    fn casts(&self, p: Vec3, radius: f32) -> bool {
+    pub(super) fn casts(&self, p: Vec3, radius: f32) -> bool {
         let Some(sun) = self.sun else {
             return false;
         };
@@ -157,6 +157,7 @@ impl Camera {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RockDraws {
     pub instances: usize,
+    pub dropped: usize,
     pub camera: [usize; LEVELS],
     pub transitions: usize,
     pub shadows: usize,
@@ -172,60 +173,182 @@ struct Family {
 struct Level {
     template: RenderObject,
     triangles: usize,
-    camera: Vec<RenderObject>,
-    shadows: Vec<RenderObject>,
 }
 
-impl Family {
-    fn select(&mut self, camera: Camera, counts: &mut RockDraws) {
-        for l in &mut self.levels {
-            l.camera.clear();
-            l.shadows.clear();
+// Prepared on the reader. Track LOD history per placement, independently
+// of the lifetime of a camera draw and of the shared prototype.
+pub(super) struct Sites(Vec<Placement>);
+struct Placement {
+    family: usize,
+    site: Site,
+    local: [f32; 2],
+    lift: f32,
+}
+
+fn extent(prototype: &RockPrototype) -> Vec3 {
+    let mut dims = [0_f32; 3];
+    for point in prototype.lods.iter().flat_map(|m| &m.positions) {
+        for i in 0..3 {
+            dims[i] = dims[i].max(point[i].abs());
         }
-        for s in &mut self.sites {
-            counts.instances += 1;
-            let screen = camera.depth(s.center, s.radius);
-            let casts = (s.kind != RockKind::Scree
-                || (s.center - camera.eye).length() - s.radius < 32.)
-                && camera.casts(s.center, s.radius);
-            let Some(depth) = screen else {
-                if casts {
-                    // Occluders behind the camera can still shadow the bed.
-                    // Never pair a simplified caster with a visible surface.
-                    let level = &mut self.levels[if s.kind == RockKind::Wall { 1 } else { 2 }];
-                    let mut draw = level.template.with_transform(s.transform);
-                    draw.camera_visible = false;
-                    level.shadows.push(draw);
-                    counts.shadows += 1;
-                    counts.shadow_triangles += level.triangles;
-                }
-                continue;
-            };
-            let coverage = if s.kind == RockKind::Scree && depth > 0. {
-                let diameter = 2. * s.radius * camera.focal / depth;
-                ((diameter - 1.5) * 102.).clamp(0., 255.) as u8
-            } else {
-                255
-            };
-            let selection = if camera.fixed.is_some() {
-                LodSelection::FINEST
-            } else {
-                LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.)
-            };
-            for (k, layer) in selection.layers(coverage).enumerate() {
-                let lod = camera.fixed.unwrap_or(layer.level);
-                let level = &mut self.levels[lod];
-                let mut draw = level.template.with_transform(layer.transform(s.transform));
-                draw.casts_shadow = casts && layer.casts_shadow;
-                if draw.casts_shadow {
-                    counts.shadows += 1;
-                    counts.shadow_triangles += level.triangles;
-                }
-                level.camera.push(draw);
-                counts.camera[lod] += 1;
-                counts.triangles += level.triangles;
-                counts.transitions += k;
+    }
+    dims.into()
+}
+
+pub(super) struct Library {
+    field: Option<std::sync::Arc<RockField>>,
+    extents: Vec<Vec3>,
+    quality: bool,
+}
+impl Library {
+    pub(super) fn new(field: Option<std::sync::Arc<RockField>>, quality: bool) -> Self {
+        let extents = field
+            .iter()
+            .flat_map(|f| &f.library.prototypes)
+            .map(extent)
+            .collect();
+        Self {
+            field,
+            extents,
+            quality,
+        }
+    }
+    pub(super) fn prepare(
+        &self,
+        rocks: &[RockInstance],
+        coarse: &crate::terrain::TerrainSnapshot,
+        bed: &crate::terrain::TerrainSnapshot,
+    ) -> Result<Sites> {
+        let mut sites = Vec::with_capacity(rocks.len());
+        let [lo, hi] = bed.grid().bounds();
+        if let Some(f) = &self.field {
+            for r in rocks {
+                let family = r.prototype as usize;
+                let p = &f.library.prototypes[family];
+                let site = Site::new(r, p, self.extents[family], f.mineral_surface, self.quality)?;
+                let [x, _, z] = site.center.to_array();
+                let a = [x.clamp(lo[0], hi[0]), z.clamp(lo[1], hi[1])];
+                let local = std::array::from_fn(|i| (a[i] - lo[i]) / (hi[i] - lo[i]));
+                let lift = coarse.height(a).ok_or("missing coarse surface")?
+                    - bed.height(a).ok_or("missing sector")?;
+                sites.push(Placement {
+                    family,
+                    site,
+                    local,
+                    lift,
+                });
             }
+        }
+        // Keep silhouettes in front of loose debris if a dense page
+        // exhausts the fixed draw reservation.
+        sites.sort_by_key(|p| match p.site.kind {
+            RockKind::Wall => 0,
+            RockKind::Scree => 2,
+            _ => 1,
+        });
+        Ok(Sites(sites))
+    }
+}
+
+#[derive(Default)]
+struct Draws {
+    counts: Vec<usize>,
+    draws: Vec<(usize, RenderObject)>,
+}
+
+impl Draws {
+    fn clear(&mut self) {
+        self.counts.fill(0);
+        self.draws.clear();
+    }
+    fn emit(&mut self, family: usize, level: usize, draw: RenderObject) {
+        let key = 2 * (family * LEVELS + level) + usize::from(!draw.camera_visible);
+        self.counts[key] += 1;
+        self.draws.push((key, draw));
+    }
+    // Stable bucket order lets camera and shadow draws share one
+    // transform page per run, even across several dozen sectors.
+    fn append(&mut self, visible: &mut Vec<RenderObject>) {
+        if let Some(&(_, draw)) = self.draws.first() {
+            let mut offset = visible.len();
+            for n in &mut self.counts {
+                let count = *n;
+                *n = offset;
+                offset += count;
+            }
+            visible.resize(offset, draw);
+            for &(key, draw) in &self.draws {
+                visible[self.counts[key]] = draw;
+                self.counts[key] += 1;
+            }
+        }
+    }
+}
+
+struct Selection<'a> {
+    camera: Camera,
+    counts: &'a mut RockDraws,
+    output: &'a mut Draws,
+}
+impl Selection<'_> {
+    fn site(&mut self, family: usize, levels: &[Level], s: &mut Site, fade: u8, lift: f32) {
+        let camera = self.camera;
+        let counts = &mut *self.counts;
+        let center = s.center + Vec3::Y * lift;
+        counts.instances += 1;
+        let screen = camera.depth(center, s.radius);
+        let casts = fade >= 128
+            && (s.kind != RockKind::Scree || (center - camera.eye).length() - s.radius < 32.)
+            && camera.casts(center, s.radius);
+        if screen.is_none() && !casts {
+            return;
+        }
+        let transform = if lift == 0. {
+            s.transform
+        } else {
+            s.transform
+                .with_translation(center.to_array())
+                .expect("finite terrain lift")
+        };
+        let Some(depth) = screen else {
+            let k = if s.kind == RockKind::Wall { 1 } else { 2 };
+            let level = &levels[k];
+            let mut draw = level.template.with_transform(transform);
+            draw.camera_visible = false;
+            self.output.emit(family, k, draw);
+            counts.shadows += 1;
+            counts.shadow_triangles += level.triangles;
+            return;
+        };
+        let coverage = if s.kind == RockKind::Scree && depth > 0. {
+            let diameter = 2. * s.radius * camera.focal / depth;
+            ((diameter - 1.5) * 102.).clamp(0., f32::from(fade)) as u8
+        } else {
+            fade
+        };
+        let selection = if camera.fixed.is_some() {
+            LodSelection::FINEST
+        } else {
+            LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.)
+        };
+        for (k, layer) in selection.layers(coverage).enumerate() {
+            let lod = camera.fixed.unwrap_or(layer.level);
+            let level = &levels[lod];
+            let t = if fade < 255 && selection.layers(coverage).nth(1).is_none() {
+                transform.with_lod_coverage(coverage, false)
+            } else {
+                layer.transform(transform)
+            };
+            let mut draw = level.template.with_transform(t);
+            draw.casts_shadow = casts && layer.casts_shadow;
+            if draw.casts_shadow {
+                counts.shadows += 1;
+                counts.shadow_triangles += level.triangles;
+            }
+            self.output.emit(family, lod, draw);
+            counts.camera[lod] += 1;
+            counts.triangles += level.triangles;
+            counts.transitions += k;
         }
     }
 }
@@ -233,6 +356,7 @@ impl Family {
 #[derive(Default)]
 pub struct Outcrops {
     families: Vec<Family>,
+    output: Draws,
     visible: Vec<RenderObject>,
     limit: usize,
     pub counts: RockDraws,
@@ -249,17 +373,41 @@ impl Outcrops {
         material: MaterialHandle,
         quality: bool,
     ) -> Result<Self> {
-        let Some(field) = field.filter(|f| !f.instances.is_empty()) else {
+        Self::registered(meshes, field, material, quality, false)
+    }
+    pub(in crate::landscape::render) fn registered(
+        meshes: &mut Meshes,
+        field: Option<&RockField>,
+        material: MaterialHandle,
+        quality: bool,
+        stream: bool,
+    ) -> Result<Self> {
+        let extra = if stream { super::region::MAX_DRAWS } else { 0 };
+        let Some(field) = field.filter(|f| stream || !f.instances.is_empty()) else {
+            if stream {
+                return Ok(Self {
+                    visible: Vec::with_capacity(
+                        extra + super::super::meadow::MAX_CASTERS + OBJECTS + 1,
+                    ),
+                    ..Self::default()
+                });
+            }
             return Ok(Self::default());
         };
-        let n = field.instances.len();
+        let n = if stream { 4096 } else { field.instances.len() };
         let limit = n.checked_mul(2).ok_or("rock instance capacity")?;
         let mut set = Self {
-            visible: Vec::with_capacity(limit + super::super::meadow::MAX_CASTERS + OBJECTS + 1),
+            output: Draws {
+                counts: vec![0; field.library.prototypes.len() * LEVELS * 2],
+                draws: Vec::with_capacity(limit),
+            },
+            visible: Vec::with_capacity(
+                extra + limit + super::super::meadow::MAX_CASTERS + OBJECTS + 1,
+            ),
             limit,
             ..Default::default()
         };
-        if let Err(e) = set.populate(meshes, field, material, quality) {
+        if let Err(e) = set.populate(meshes, field, material, quality, stream) {
             set.release(meshes)?;
             return Err(e);
         }
@@ -271,6 +419,7 @@ impl Outcrops {
         field: &RockField,
         material: MaterialHandle,
         quality: bool,
+        stream: bool,
     ) -> Result<()> {
         for (id, prototype) in field.library.prototypes.iter().enumerate() {
             let mut rocks = field
@@ -278,19 +427,13 @@ impl Outcrops {
                 .iter()
                 .filter(|r| r.prototype as usize == id)
                 .peekable();
-            if rocks.peek().is_none() {
+            if !stream && rocks.peek().is_none() {
                 continue;
             }
-            let mut dims = [0_f32; 3];
-            for point in prototype.lods.iter().flat_map(|m| &m.positions) {
-                for i in 0..3 {
-                    dims[i] = dims[i].max(point[i].abs());
-                }
-            }
+            let dims = extent(prototype);
             let sites = rocks
-                .map(|r| Site::new(r, prototype, dims.into(), field.mineral_surface, quality))
+                .map(|r| Site::new(r, prototype, dims, field.mineral_surface, quality))
                 .collect::<Result<Vec<_>>>()?;
-            let count = sites.len();
             self.families.push(Family {
                 sites,
                 levels: Vec::with_capacity(LEVELS),
@@ -329,8 +472,6 @@ impl Outcrops {
                 family.levels.push(Level {
                     template,
                     triangles: shell.triangles.len(),
-                    camera: Vec::with_capacity(count),
-                    shadows: Vec::with_capacity(if i == 0 { 0 } else { count }),
                 });
             }
         }
@@ -373,13 +514,54 @@ impl Outcrops {
         self.visible.extend_from_slice(base);
         self.counts = RockDraws::default();
         let camera = Camera::new(lens, extent, sun, self.fixed);
-        for family in &mut self.families {
-            family.select(camera, &mut self.counts);
-            for level in &family.levels {
-                self.visible.extend_from_slice(&level.camera);
-                self.visible.extend_from_slice(&level.shadows);
+        self.output.clear();
+        let mut select = Selection {
+            camera,
+            counts: &mut self.counts,
+            output: &mut self.output,
+        };
+        for (id, family) in self.families.iter_mut().enumerate() {
+            for site in &mut family.sites {
+                select.site(id, &family.levels, site, 255, 0.);
             }
         }
+        self.output.append(&mut self.visible);
         &self.visible
+    }
+
+    pub(in crate::landscape::render) fn draw_region(
+        &mut self,
+        lens: Lens,
+        extent: [u32; 2],
+        sun: Option<Vec3>,
+        base: &[RenderObject],
+        region: &mut super::Region,
+    ) -> Result<&[RenderObject]> {
+        self.visible.clear();
+        self.visible.extend_from_slice(base);
+        self.counts = RockDraws::default();
+        self.output.clear();
+        let camera = Camera::new(lens, extent, sun, self.fixed);
+        let mut select = Selection {
+            camera,
+            counts: &mut self.counts,
+            output: &mut self.output,
+        };
+        region.render(camera, &mut self.visible, |sites, weights, fade| {
+            for p in &mut sites.0 {
+                if select.output.draws.len() + 2 > self.limit {
+                    select.counts.dropped += 1;
+                    continue;
+                }
+                let k = p.family;
+                let [x, z] = p.local;
+                let [a, b, c, d] = weights.map(|w| f32::from(w) / 31.);
+                let lod = (a + (b - a) * x) * (1. - z) + (c + (d - c) * x) * z;
+                let lift = p.lift * (1. - lod.clamp(0., 1.));
+                select.site(k, &self.families[k].levels, &mut p.site, fade, lift);
+            }
+        })?;
+        self.output.append(&mut self.visible);
+        Ok(&self.visible)
     }
 }

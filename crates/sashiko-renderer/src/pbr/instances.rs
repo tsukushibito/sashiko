@@ -119,6 +119,18 @@ impl Transform {
         })
     }
 
+    /// Move an already prepared rigid instance. Its normal matrix and
+    /// per-instance controls are independent of the translation.
+    pub fn with_translation(mut self, position: [f32; 3]) -> Result<Self, GraphError> {
+        if !position.into_iter().all(f32::is_finite) {
+            return Err(GraphError::invalid_input("nonfinite PBR translation"));
+        }
+        for (row, value) in self.model.iter_mut().zip(position) {
+            row[3] = value;
+        }
+        Ok(self)
+    }
+
     /// Transform a local point into render-world coordinates.
     pub fn transform_point(self, p: [f32; 3]) -> [f32; 3] {
         self.model
@@ -231,6 +243,12 @@ impl Transform {
     }
 
     pub(crate) fn shadow_controls(self) -> u32 {
+        // Patch weights use a mode outside the atlas and light-coverage
+        // domains. Only the low bit is shared (mirror parity).
+        if self.normal[2][3] >= 3. {
+            let packed = ((self.normal[2][3] - 3.) * 1_048_576.) as u32;
+            return 0x8000_0000 | (packed << 1) | u32::from(self.mirrored());
+        }
         let tile = (-self.normal[2][3]) as u32;
         (tile << 1) | u32::from(self.mirrored())
     }
@@ -269,6 +287,21 @@ impl Transform {
     #[must_use]
     pub fn with_terrain_morph(mut self, parent_weight: u8) -> Self {
         self.normal[2][3] = 1. + parent_weight as f32 / 255.;
+        self
+    }
+
+    /// Rigid terrain patch with XZ in [0,1] and UV0 from
+    /// [super::PbrVertex::patch_uv]. Order the fine weights as (0,0),
+    /// (1,0), (0,1), (1,1). Neighbours must share both edge weights.
+    /// Replaces an atlas tile, global morph or virtual-shadow transition.
+    /// Camera and shadow projections use the same five bits per corner.
+    #[must_use]
+    pub fn with_patch_weights(mut self, fine: [u8; 4]) -> Self {
+        let packed = fine
+            .into_iter()
+            .rev()
+            .fold(0u32, |p, w| (p << 5) | ((u32::from(w) * 31 + 127) / 255));
+        self.normal[2][3] = 3. + packed as f32 / 1_048_576.;
         self
     }
 
@@ -534,6 +567,27 @@ mod tests {
             assert_eq!(other.virtual_shadow_controls(), other.shadow_controls());
             assert_eq!(other.virtual_shadow_controls() >> 16, 0);
         }
+    }
+
+    #[test]
+    fn sector_corners_round_trip_in_full_and_compact_transforms() {
+        let t = Transform::new([[-1., 0., 0., 0.], IDENTITY_ROWS[1], IDENTITY_ROWS[2]]).unwrap();
+        for shift in 0..4 {
+            for v in 0..=255u8 {
+                let mut corners = [0; 4];
+                corners[shift] = v;
+                let a = t.with_lod_coverage(42, false).with_patch_weights(corners);
+                let p = ((u32::from(v) * 31 + 127) / 255) << (5 * shift);
+                assert_eq!(a.shadow_controls(), 0x8000_0001 | (p << 1));
+                assert_eq!(a.virtual_shadow_controls(), a.shadow_controls());
+                assert_eq!((a.normal[2][3] - 3.) * 1_048_576., p as f32);
+                assert_eq!(a.normal[1][3], 42.);
+            }
+        }
+        assert_eq!(
+            t.with_patch_weights([255; 4]).shadow_controls(),
+            0x801f_ffff
+        );
     }
 
     #[test]
