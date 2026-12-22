@@ -1,6 +1,7 @@
 //! Terrain samples and mesh topology shared by collision, placement and drawing.
 //! All coordinates use metres with +Y up. No renderer or physics handles.
 use sashiko_math::Vec3;
+pub mod atlas;
 mod bedrock;
 pub use bedrock::{BedrockMap, BedrockSample, Geology};
 mod cover;

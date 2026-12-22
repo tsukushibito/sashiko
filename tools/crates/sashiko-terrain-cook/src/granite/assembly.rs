@@ -1,6 +1,6 @@
 use super::*;
 use crate::TerrainCook;
-use sashiko_terrain::{RockField, RockInstance, RockKind, RockPose, TerrainGrid, TileId};
+use sashiko_terrain::{RockField, RockInstance, RockKind, RockPose, TerrainGrid};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -64,11 +64,6 @@ impl RockRecipe {
     }
 }
 
-pub(super) fn owner(g: TerrainGrid, xz: [f32; 2]) -> TileId {
-    let q = g.lattice(xz);
-    std::array::from_fn(|i| ((q[i] as usize / g.cells()) as u16).min(g.spec().tiles[i] - 1))
-}
-
 pub(crate) fn prepare(
     cook: &TerrainCook,
     previous: Option<&TerrainCook>,
@@ -99,7 +94,9 @@ pub(crate) fn prepare(
         instances.push(RockInstance {
             id,
             parent: None,
-            owner: owner(grid, xz),
+            owner: grid
+                .tile_at(xz)
+                .ok_or_else(|| invalid("pin outside terrain"))?,
             prototype,
             kind,
             pose,

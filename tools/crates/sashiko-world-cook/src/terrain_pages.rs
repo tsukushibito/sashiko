@@ -7,25 +7,50 @@ use sashiko_asset::{
 };
 use sashiko_terrain::TerrainSnapshot;
 use std::{io, sync::Arc};
+pub mod atlas;
+mod formations;
 
 pub struct TerrainBuild {
     surface: TerrainSnapshot,
     index: TerrainIndex,
     encoded: usize,
     images: Vec<std::path::PathBuf>,
-    extra: Vec<Vec<u8>>,
+    extra: Vec<formations::Payload>,
+    shared: Option<Arc<formations::Shared>>,
 }
 
 impl TerrainBuild {
     pub fn new(cook: &TerrainCook, prior: Option<&Self>) -> io::Result<Self> {
-        Self::from_parts(cook.document(), cook.surface(), cook.prepared()?, prior)
+        Self::assemble(cook.document(), cook.prepared()?, Some(cook), prior)
     }
+    /// Staged recipes transport the prepared bed, but not erosion history.
+    /// Derive geology only when requested and check the entire cached surface.
     pub fn from_parts(
         doc: &crate::terrain::TerrainDocument,
-        surface: &TerrainSnapshot,
         prepared: &crate::terrain::PreparedTerrain,
+    ) -> io::Result<Self> {
+        let physical = doc
+            .bedrock
+            .as_ref()
+            .map(|_| TerrainCook::new(doc.clone()))
+            .transpose()?;
+        if physical
+            .as_ref()
+            .is_some_and(|c| c.surface().tiles() != prepared.detail.base().tiles())
+        {
+            return Err(crate::invalid(
+                "staged surface differs from geological model",
+            ));
+        }
+        Self::assemble(doc, prepared, physical.as_ref(), None)
+    }
+    fn assemble(
+        doc: &crate::terrain::TerrainDocument,
+        prepared: &crate::terrain::PreparedTerrain,
+        cook: Option<&TerrainCook>,
         prior: Option<&Self>,
     ) -> io::Result<Self> {
+        let surface = prepared.detail.base();
         doc.validate()?;
         if surface.grid() != doc.recipe.grid {
             return Err(crate::invalid("terrain recipe grid mismatch"));
@@ -49,11 +74,7 @@ impl TerrainBuild {
             .collect();
 
         let mut extra = Vec::new();
-        let mut record = |bytes: Vec<u8>| {
-            let reference = BlobRef::of(&bytes);
-            extra.push(bytes);
-            reference
-        };
+        let mut record = |bytes| formations::record(&mut extra, bytes);
         let detail = surface
             .grid()
             .tiles()
@@ -67,7 +88,9 @@ impl TerrainBuild {
         } else {
             None
         };
+        let (formations, shared) = formations::encode(&mut extra, cook, prior)?;
         let resources = sashiko_asset::terrain::TerrainResources {
+            formations,
             uptake: [1.; 2],
             palette: doc.palette.clone(),
             scene: doc.scene.clone(),
@@ -82,6 +105,7 @@ impl TerrainBuild {
             index,
             encoded,
             extra,
+            shared,
             images: vec![],
         })
     }
@@ -148,7 +172,7 @@ impl TerrainBuild {
         } else {
             let k = i - self.surface.tiles().len();
             if k < self.extra.len() {
-                self.extra.get(k).cloned()
+                Some(self.extra[k].bytes().to_vec())
             } else {
                 std::fs::read(self.images.get(k - self.extra.len())?).ok()
             }

@@ -1,7 +1,7 @@
 //! Deterministic jointed outcrops and debris. Candidate cells are fixed in
 //! metres in the world, independent of mesh tessellation or traversal order.
 //! A root and its children have a single home even across a tile boundary.
-use super::{RockLibrary, RockRecipe, RockSupport, Vec3, assembly::owner, invalid, mix_id, unit};
+use super::{RockLibrary, RockRecipe, RockSupport, Vec3, invalid, mix_id, unit};
 use sashiko_terrain::{
     BedrockMap, BedrockSample, Geology, RockInstance, RockKind, RockPose, TerrainGrid,
     TerrainSnapshot,
@@ -223,7 +223,7 @@ impl Reach<'_> {
         let instance = RockInstance {
             id: feature(key, 0),
             parent: None,
-            owner: owner(self.bed.grid(), [x, z]),
+            owner: self.bed.grid().tile_at([x, z])?,
             prototype: shape,
             pose,
             kind,

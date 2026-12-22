@@ -156,6 +156,29 @@ foreach ($api in 'd3d12','vulkan') {
 }
 ```
 
+### 64 m 区画の配信
+
+上記の `groups.json` を生成し、公開先が空の作業用ディレクトリで実行する。
+4,096 m の生成物は約 6.54 GB。完成した索引を上書きしない。
+
+```powershell
+$out = "$taskRun/travel"
+foreach ($m in 256,384,1024,4096) {
+    cargo run --release --locked -p terrain-lab --example atlas -- "$taskRun/groups.json" $out $m
+    if ($LASTEXITCODE) { throw "atlas $m" }
+}
+cargo test --release --locked -p sashiko-asset --features terrain,world-encode terrain::atlas
+```
+
+`tiles-<m>/atlas.json` が現行版を指す。256 m は編集済みの渓谷。384 m 以上は同じ地質と岩の規則で、
+局所的なスタンプ、侵食、編集、河川、固定配置を外し、傾斜を (0.003, −0.004)、波長を 106 m、
+起伏を 18 m にした連続地形を使う。384 m では全面を一括計算した結果とも全区画を照合する。
+
+`atlas-<m>.json` に公開した版、サイズ、岩数、再読込の集計を、
+`travel-<m>-<幅>.csv` に窓を移すごとの読み込み量、常駐量、到着までの時間を記録する。
+起動直後に対角の隅へ飛び、対角線と外周を 16 m 刻みで進んでから、隅と中心に飛ぶ。
+各移動先で到着を待ち、共有辺の高さを照合する CPU の配信試験。GPU の時間は含めない。
+
 ### 同じ構図で比べる
 
 調査画像の出力先を `$taskRun/版-視点-天候`（例 `before-east-wall-noon`）とし、

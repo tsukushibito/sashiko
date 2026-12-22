@@ -188,6 +188,21 @@ def refresh(world, assets):
         shutil.copyfile(world / 'objects' / ref['hash'], assets / 'plants' / name)
 
 
+def formation_pages(formations):
+    if formations is None:
+        return
+    yield from formations['sites']
+    rocks = formations['rocks']
+    if rocks is None:
+        return
+    yield from rocks['maps']
+    for prototype in rocks['prototypes']:
+        yield from prototype['lods']
+        yield prototype['collision']
+        yield prototype['indirect']
+    yield from rocks['placements']
+
+
 def emit(world, assets, out):
     rev = pack.load(world / 'terrain.json')
     catalog = pack.load(world / 'revisions' / rev)
@@ -196,10 +211,14 @@ def emit(world, assets, out):
         catalog['pages']
         + resources['detail']
         + (resources['water'] or [])
+        + list(formation_pages(resources['formations']))
         + list(resources['maps'].values())
         + list(resources['vegetation'].values())
     )
-    files = ['terrain.json', 'revisions/' + rev] + ['objects/' + ref['hash'] for ref in blobs]
+    # Empty tiles and repeated prototypes can point to the same object.
+    files = ['terrain.json', 'revisions/' + rev] + list(
+        dict.fromkeys('objects/' + ref['hash'] for ref in blobs)
+    )
     for name in files:
         path = out / 'terrain' / name
         path.parent.mkdir(exist_ok=True, parents=True)

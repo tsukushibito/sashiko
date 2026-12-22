@@ -5,11 +5,16 @@ use sashiko_terrain::{TerrainGrid, TerrainSample, TerrainSnapshot, TerrainTile, 
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
+pub mod atlas;
+pub mod formations;
+use formations::Formations;
 use sashiko_terrain::{HydrologyMap, PoolNetwork, TerrainDetail};
 
 #[derive(Debug, Clone)]
 pub struct TerrainAsset {
+    pub bedrock: Option<sashiko_terrain::BedrockMap>,
+    pub rocks: Option<Arc<sashiko_terrain::RockField>>,
     pub uptake: [f32; 2],
     pub scene: sashiko_terrain::TerrainLayout,
     pub detail: TerrainDetail,
@@ -28,6 +33,7 @@ impl TerrainAsset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainResources {
+    pub formations: Option<Formations>,
     pub uptake: [f32; 2],
     pub scene: sashiko_terrain::TerrainLayout,
     pub palette: sashiko_terrain::GroundPalette,
@@ -78,7 +84,8 @@ fn validate_map(name: &str, data: &[u8]) -> io::Result<()> {
 const PAINTED: usize = BYTES + 5;
 const BYTES: usize = 32;
 pub const CURRENT: &str = "terrain.json";
-pub const MAX_INDEX: usize = 1024 * 1024;
+// Four 4096-entry page tables plus image references and the patch manifest.
+pub const MAX_INDEX: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +115,12 @@ impl TerrainIndex {
             .iter()
             .chain(&self.resources.detail)
             .chain(self.resources.water.iter().flatten())
+            .chain(
+                self.resources
+                    .formations
+                    .iter()
+                    .flat_map(Formations::objects),
+            )
             .chain(self.resources.maps.values())
             .chain(self.resources.vegetation.values())
     }
@@ -136,7 +149,17 @@ impl TerrainIndex {
         } else {
             None
         };
+        let formations = self.resources.formations.as_ref();
+        let bedrock = formations
+            .map(|f| f.geology(store, self.grid))
+            .transpose()?;
+        let rocks = formations
+            .and_then(|f| f.rocks.as_ref())
+            .map(|r| r.load(store, self.grid))
+            .transpose()?;
         Ok(TerrainAsset {
+            bedrock,
+            rocks,
             detail,
             pools,
             palette: self.resources.palette.clone(),
@@ -162,6 +185,9 @@ impl TerrainIndex {
         Digest::of(&serde_json::to_vec(self).expect("serializable terrain index"))
     }
     pub fn check(&self) -> io::Result<()> {
+        if let Some(f) = &self.resources.formations {
+            f.check(self.grid)?;
+        }
         if !self.resources.vegetation.is_empty()
             && self
                 .resources

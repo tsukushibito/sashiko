@@ -163,8 +163,8 @@ impl TerrainRuntime {
             &asset.scene,
             &asset.palette,
             asset.pools.clone().ok_or("missing drainage")?,
-            None,
-            None,
+            asset.bedrock.clone(),
+            asset.rocks.clone(),
             None,
         )
     }

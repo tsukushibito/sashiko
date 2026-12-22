@@ -42,6 +42,12 @@ pub struct TerrainUpdate {
 
 impl TerrainCook {
     pub fn new(document: TerrainDocument) -> io::Result<Self> {
+        Self::neighbour(document, None)
+    }
+
+    /// Build an independent cook for another region, sharing compatible
+    /// immutable prototypes and mineral maps, never the neighbouring bed.
+    pub fn neighbour(document: TerrainDocument, previous: Option<&Self>) -> io::Result<Self> {
         document.check_layers()?;
         let (source, report, history) = document
             .recipe
@@ -61,7 +67,7 @@ impl TerrainCook {
             surface,
         };
         cook.rebuild_strata(None, &mut TerrainChangeSet::default(), &[])?;
-        cook.rocks = granite::prepare(&cook, None)?;
+        cook.rocks = granite::prepare(&cook, previous)?;
         Ok(cook)
     }
     /// Share the exact preflight result between the editor, CLI and publisher.

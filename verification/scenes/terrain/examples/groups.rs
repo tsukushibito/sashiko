@@ -75,9 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let [x, y, z] = pose.center.to_array();
         let [w, h, d] = pose.size.to_array();
-        let local = grid
-            .lattice([x, z])
-            .map(|p| (p as usize / grid.cells()) as u16);
+        let local = grid.tile_at([x, z]).ok_or("rock outside terrain")?;
         boundary += usize::from(local != r.owner);
         *groups.entry(parent.unwrap_or(id)).or_insert(0_usize) += 1;
         counts[match kind {

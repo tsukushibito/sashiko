@@ -76,3 +76,81 @@ fn delta_full_and_rollback_publish_only_verified_terrain() -> Result<()> {
     fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn moving_one_outcrop_only_publishes_its_owner_and_preserves_the_shared_library() -> Result<()> {
+    use sashiko_terrain::{RockKind, RockPose};
+    use sashiko_world_cook::terrain::granite::{RockPin, RockRecipe};
+    let root = std::env::temp_dir().join(format!("sashiko-strata-{}", crate::storage::unique()));
+    let mut doc = TerrainDocument::new(TerrainRecipe {
+        grid: GridSpec {
+            origin: [-32, -32],
+            spacing_mm: 500,
+            tile_cells: 32,
+            tiles: [2, 2],
+        }
+        .try_into()
+        .unwrap(),
+        seed: 52,
+        erosion: Erosion::default(),
+        source: TerrainSource::Uniform {
+            sample: Geology::Granite.sample(0.),
+        },
+    });
+    let grid = doc.recipe.grid;
+    let pin = |id, x| RockPin {
+        id,
+        prototype: 1,
+        kind: RockKind::Block,
+        pose: RockPose {
+            center: [x, 0., 1.].into(),
+            size: [2., 2., 2.].into(),
+            yaw: 0.,
+            tilt: 0.,
+        },
+    };
+    doc.bedrock.get_or_insert_default().rocks = Some(RockRecipe {
+        pins: vec![pin(7, 0.), pin(2, -9.)],
+        ..Default::default()
+    });
+    let cook = TerrainCook::new(doc.clone())?;
+    let build = TerrainBuild::new(&cook, None)?;
+    let first = publish(&root, &build, None)?;
+    let index = TerrainIndex::open(&root)?;
+    let store = ObjectStore::new(&root);
+    let loaded = index.load_asset(&store, 100_000)?;
+    let reference = cook.rocks().unwrap();
+    let rocks = loaded.rocks.unwrap();
+    assert_eq!(loaded.bedrock.as_ref(), cook.bedrock());
+    assert_eq!(rocks.instances, reference.instances);
+    assert_eq!(rocks.library.material, reference.library.material);
+    assert_eq!(rocks.library.prototypes, reference.library.prototypes);
+    let forms = index.resources().formations.as_ref().unwrap();
+    let catalog = forms.rocks.as_ref().unwrap();
+    assert_eq!(catalog.group(&store, grid, [1, 1])?[0].id, 7);
+    assert!(catalog.group(&store, grid, [1, 2]).is_err());
+    let mut wrong = catalog.clone();
+    wrong.placements.swap(2, 3);
+    assert!(wrong.group(&store, grid, [1, 1]).is_err());
+    doc.bedrock.as_mut().unwrap().rocks.as_mut().unwrap().pins[0] = pin(7, 1.5);
+    let moved = cook.update(doc)?.cooked;
+    let next = TerrainBuild::new(&moved, Some(&build))?;
+    let second = publish(&root, &next, Some(first.revision))?;
+    assert_eq!(second.written, 1);
+    let revised = next.index().resources().formations.as_ref().unwrap();
+    assert_eq!(forms.sites, revised.sites);
+    let newer = revised.rocks.as_ref().unwrap();
+    assert_eq!(catalog.maps, newer.maps);
+    assert_eq!(catalog.prototypes, newer.prototypes);
+    assert_eq!(second.bytes, newer.placements[3].size);
+    assert_eq!(newer.group(&store, grid, [1, 1])?[0].pose, pin(7, 1.5).pose);
+    let p = &newer.prototypes[1];
+    let path = root.join("objects").join(p.lods[0].hash.to_string());
+    fs::write(&path, b"bad")?;
+    assert!(p.load(&store).is_err());
+    assert!(sashiko_asset::terrain::formations::PrototypePages::mesh(&store, &p.lods[2]).is_ok());
+    assert!(publish(&root, &build, Some(second.revision)).is_err());
+    assert_eq!(TerrainIndex::open(&root)?.revision(), second.revision);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}

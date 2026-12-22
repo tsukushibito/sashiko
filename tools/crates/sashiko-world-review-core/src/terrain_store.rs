@@ -12,6 +12,7 @@ use sashiko_asset::{
 use sashiko_world_cook::terrain_pages::TerrainBuild;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, io, path::Path};
+pub mod atlas;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +52,9 @@ fn install(
     mut load: impl FnMut(usize) -> Result<Vec<u8>>,
 ) -> Result<Publication> {
     index.check()?;
+    if serde_json::to_vec_pretty(&index)?.len() + 1 > MAX_INDEX {
+        return Err(invalid("terrain catalog too large to load"));
+    }
     fs::create_dir_all(root.join("objects"))?;
     fs::create_dir_all(root.join("revisions"))?;
     let _lock = lock(&root.join("terrain.lock"))?;

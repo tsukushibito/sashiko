@@ -73,6 +73,29 @@ impl TerrainGrid {
     pub fn tile_origin(self, id: TileId) -> [usize; 2] {
         id.map(|v| self.cells() * v as usize)
     }
+    /// Half-open tile ownership, including the final outer edge. Compare
+    /// against the actual world vertices. Subtracting the lattice origin
+    /// first can round a point just before a boundary onto the next tile.
+    pub fn tile_at(self, point: [f32; 2]) -> Option<TileId> {
+        self.contains(point).then(|| {
+            std::array::from_fn(|axis| {
+                let mut lo = 0_u16;
+                let mut hi = self.0.tiles[axis];
+                while hi - lo > 1 {
+                    let mid = lo + (hi - lo) / 2;
+                    let edge = (self.0.origin[axis] as f32
+                        + (self.cells() * usize::from(mid)) as f32)
+                        * self.spacing();
+                    if point[axis] < edge {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                lo
+            })
+        })
+    }
     /// Vertex dimensions including the final east and south edges.
     pub fn dimensions(self) -> [usize; 2] {
         self.0.tiles.map(|n| usize::from(n) * self.cells() + 1)

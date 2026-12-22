@@ -82,7 +82,7 @@ pub fn run(doc: &TerrainDocument, step: &str, out: &Path, deps: &Path) -> Result
                 detail: d,
                 pools: Some(Arc::new(pools)),
             };
-            let mut build = TerrainBuild::from_parts(doc, data.detail.base(), &data, None)?;
+            let mut build = TerrainBuild::from_parts(doc, &data)?;
             build.attach(&deps.join("ground"))?;
             build.vegetation(&deps.join("plants"))?;
             sashiko_world_review_core::terrain_store::publish(&dest, &build, None)?;

@@ -61,6 +61,10 @@ pub struct RockPrototype {
 }
 
 impl RockPrototype {
+    /// Monotone object-space error bounds in units of the prototype.
+    pub fn valid_deviation([full, middle, far]: [f32; 3]) -> bool {
+        full == 0. && full <= middle && middle <= far && far <= 4.
+    }
     /// A caster is an alias of an existing mesh. Never submit both to one shadow pass.
     pub fn shadow(&self) -> &RockMesh {
         &self.lods[1]
@@ -69,11 +73,7 @@ impl RockPrototype {
         for m in self.lods.iter().chain([&self.collision, &self.indirect]) {
             m.validate()?;
         }
-        if self.error[0] != 0.
-            || !(self.error[0] <= self.error[1]
-                && self.error[1] <= self.error[2]
-                && self.error[2] <= 4.)
-        {
+        if !Self::valid_deviation(self.error) {
             return Err("invalid rock deviation");
         }
         Ok(())
@@ -233,10 +233,7 @@ impl RockField {
         let mut ids = std::collections::BTreeMap::new();
         for p in instances {
             let xz = [p.pose.center.x(), p.pose.center.z()];
-            let at = grid.lattice(xz);
-            let home = std::array::from_fn(|k| {
-                (at[k] as usize / grid.cells()).min(usize::from(grid.spec().tiles[k] - 1)) as u16
-            });
+            let home = grid.tile_at(xz).ok_or("rock outside the terrain")?;
             if (p.parent.is_none() && p.owner != home)
                 || p.parent
                     .is_some_and(|parent| ids.get(&parent) != Some(&p.owner))
@@ -247,7 +244,6 @@ impl RockField {
                 return Err("reserved or duplicate rock id");
             }
             if !p.pose.valid()
-                || !grid.contains(xz)
                 || p.prototype as usize >= prototypes
                 || grid.tile_index(p.owner).is_none()
                 || !(0. ..=1.).contains(&p.wetness)
