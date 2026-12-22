@@ -634,7 +634,12 @@ mod demo {
         }
         fn toggle_vsync(&mut self) -> Result<()> {
             if let Some(backend) = &mut self.backend {
-                backend.presenter.set_vsync(!self.options.vsync)?;
+                use sashiko_renderer_core::PresentMode;
+                backend.presenter.set_present_mode(if self.options.vsync {
+                    PresentMode::Immediate
+                } else {
+                    PresentMode::Fifo
+                })?;
             }
             self.options.vsync = !self.options.vsync;
             self.update_title();

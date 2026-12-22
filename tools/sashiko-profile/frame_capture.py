@@ -94,7 +94,7 @@ def recipe(path):
     # Only game-specific switches belong here. Keep collector controls, paths,
     # backend, sampling window and CPU policy bound to the recorded command.
     reserved = {"--", "--assets", "--user", "--frames", "--frame-thread", "--render-threads", "--cpu-times",
-                "--profile-warmup", "--vulkan", "--no-vsync", "--frame-profile", "--frame-intervals",
+                "--profile-warmup", "--vulkan", "--no-vsync", "--present-mode", "--max-fps", "--frame-profile", "--frame-intervals",
                 "--profile-stall-at", "--memory-start"}
     if any(arg.partition("=")[0] in reserved for arg in plan.get("args", [])):
         raise ValueError("The profile recipe may not override capture controls")
@@ -331,7 +331,9 @@ def launch(args):
         mode=args.mode,
         frames=args.frames,
         warmup=args.warmup,
-        vsync=not args.no_vsync,
+        vsync=args.present_mode != "immediate",
+        present_mode=args.present_mode,
+        max_fps=args.max_fps,
         cpu=args.cpu,
         **inputs,
         assets_path=str(assets),
@@ -370,8 +372,9 @@ def launch(args):
             command.append("--vulkan")
         if args.render_threads is not None:
             command += ["--render-threads", args.render_threads]
-        if args.no_vsync:
-            command.append("--no-vsync")
+        command += ["--present-mode", args.present_mode]
+        if args.max_fps is not None:
+            command += ["--max-fps", str(args.max_fps)]
         if args.mode != "baseline":
             command += ["--frame-profile", str(run / "frames.ndjson")]
         else:

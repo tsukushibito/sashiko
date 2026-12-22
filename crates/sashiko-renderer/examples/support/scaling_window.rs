@@ -103,7 +103,7 @@ impl Display {
             }
         };
         let config = PresentationConfig {
-            vsync: false,
+            present_mode: sashiko_renderer::core::PresentMode::Immediate,
             max_frames: 2,
             ..Default::default()
         };

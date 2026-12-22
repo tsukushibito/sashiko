@@ -148,7 +148,7 @@ impl VulkanRuntime {
             fail_after_swapchain_create: false,
         };
         // Reject an unsupported initial request even for a minimized Window.
-        inner.query_present_mode(presentation.vsync)?;
+        inner.query_present_mode(presentation.present_mode)?;
         inner.ensure_swapchain()?;
         Ok(Presenter { inner: Some(inner) })
     }

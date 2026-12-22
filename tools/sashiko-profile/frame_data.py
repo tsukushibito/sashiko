@@ -67,7 +67,7 @@ def annotate(row, clock):
         raise ValueError("Expected positive presentation interval")
     # Only disjoint top-level intervals count towards the accounted wall time.
     row["unclassified_ns"] = max(
-        0, wall - sum(spans.get(key, {}).get("ns", 0) for key in ("input", "update", "draw", "yield"))
+        0, wall - sum(spans.get(key, {}).get("ns", 0) for key in ("input", "update", "draw", "yield", "frame_pacing"))
     )
     for draw in row["submissions"]:
         graph = draw["gpu"]
@@ -77,7 +77,7 @@ def annotate(row, clock):
             gpu["alignment"] = alignment(clock, gpu, row["end"])
 
 
-def import_report(source, folder, label, api, warmup, vsync):
+def import_report(source, folder, label, api, warmup, vsync, present_mode=None, max_fps=None):
     """Index a FrameReport from any WindowGame without starting the application."""
     with source.open("rb") as stream:
         header = json.loads(stream.readline())
@@ -96,7 +96,9 @@ def import_report(source, folder, label, api, warmup, vsync):
             cpu="unknown",
             warmup=warmup,
             frames=count,
-            vsync=vsync,
+            vsync=vsync if present_mode is None else present_mode != "immediate",
+            present_mode=present_mode,
+            max_fps=max_fps,
             commit="external",
             dirty=False,
             source=str(source.resolve()),
@@ -294,6 +296,8 @@ def summary(folder, full=False):
     return {
         "run": str(folder),
         **{k: meta[k] for k in ("preset", "api", "cpu", "mode", "vsync", "warmup")},
+        "present_mode": meta.get("present_mode"),
+        "max_fps": meta.get("max_fps"),
         "frame_thread": meta.get("frame_thread"),
         "render_threads": meta.get("render_threads"),
         **data,
@@ -408,6 +412,8 @@ def compare(before, after):
             "frames",
             "warmup",
             "vsync",
+            "present_mode",
+            "max_fps",
             "cpu",
             "frame_thread",
             "render_threads",

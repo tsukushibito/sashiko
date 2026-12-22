@@ -56,4 +56,4 @@ pub mod d3d12;
 pub mod webgpu;
 
 #[cfg(feature = "presentation")]
-pub use presentation::{PresentOutcome, PresentationConfig};
+pub use presentation::{PresentMode, PresentOutcome, PresentationConfig};

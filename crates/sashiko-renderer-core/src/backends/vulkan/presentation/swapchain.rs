@@ -52,19 +52,18 @@ fn image_count(caps: &vk::SurfaceCapabilitiesKHR, requested: u32) -> u32 {
 
 fn choose_present_mode(
     supported: &[vk::PresentModeKHR],
-    vsync: bool,
+    requested: PresentMode,
 ) -> Result<vk::PresentModeKHR, RuntimeError> {
-    let mode = if vsync {
-        vk::PresentModeKHR::FIFO
-    } else {
-        vk::PresentModeKHR::IMMEDIATE
+    let mode = match requested {
+        PresentMode::Fifo => vk::PresentModeKHR::FIFO,
+        PresentMode::Immediate => vk::PresentModeKHR::IMMEDIATE,
+        PresentMode::Mailbox => vk::PresentModeKHR::MAILBOX,
     };
     if supported.contains(&mode) {
         Ok(mode)
     } else {
         Err(RuntimeError::unsupported(format!(
-            "Surface does not support requested VSync {} ({mode:?})",
-            if vsync { "on" } else { "off" }
+            "Surface does not support {requested:?} presentation"
         )))
     }
 }
@@ -72,7 +71,7 @@ fn choose_present_mode(
 pub(in crate::backends::vulkan) fn query_present_mode(
     owner: &MemoryOwner,
     surface: &WindowSurface,
-    vsync: bool,
+    requested: PresentMode,
 ) -> Result<vk::PresentModeKHR, RuntimeError> {
     // SAFETY: This live Surface and physical Device were selected together.
     let supported = unsafe {
@@ -82,7 +81,7 @@ pub(in crate::backends::vulkan) fn query_present_mode(
         )
     }
     .map_err(|r| native(owner, "vkGetPhysicalDeviceSurfacePresentModesKHR", r))?;
-    choose_present_mode(&supported, vsync)
+    choose_present_mode(&supported, requested)
 }
 pub(in crate::backends::vulkan) struct Swapchain {
     owner: Arc<MemoryOwner>,
@@ -234,7 +233,7 @@ impl SwapchainPlan {
         let format = choose_format(&formats)?;
         // Validate before retiring the old Swapchain. A mode change uses the
         // same bounded generation/lifetime path as a resize, without idle waits.
-        let present_mode = query_present_mode(owner, surface, config.vsync)?;
+        let present_mode = query_present_mode(owner, surface, config.present_mode)?;
         if !caps
             .supported_usage_flags
             .contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
@@ -357,28 +356,36 @@ mod tests {
     }
 
     #[test]
-    fn vsync_selects_only_the_requested_supported_mode() {
+    fn selects_only_the_requested_supported_mode() {
         let modes = [
             vk::PresentModeKHR::IMMEDIATE,
             vk::PresentModeKHR::FIFO,
             vk::PresentModeKHR::MAILBOX,
         ];
-        assert!(PresentationConfig::default().vsync);
         assert_eq!(
-            choose_present_mode(&modes, true).unwrap(),
+            PresentationConfig::default().present_mode,
+            PresentMode::Fifo
+        );
+        assert_eq!(
+            choose_present_mode(&modes, PresentMode::Fifo).unwrap(),
             vk::PresentModeKHR::FIFO
         );
         assert_eq!(
-            choose_present_mode(&modes, false).unwrap(),
+            choose_present_mode(&modes, PresentMode::Immediate).unwrap(),
             vk::PresentModeKHR::IMMEDIATE
         );
+        assert_eq!(
+            choose_present_mode(&modes, PresentMode::Mailbox).unwrap(),
+            vk::PresentModeKHR::MAILBOX
+        );
+        assert!(choose_present_mode(&modes[..2], PresentMode::Mailbox).is_err());
         let synchronized = [vk::PresentModeKHR::FIFO, vk::PresentModeKHR::MAILBOX];
         assert_eq!(
-            choose_present_mode(&synchronized, false)
+            choose_present_mode(&synchronized, PresentMode::Immediate)
                 .unwrap_err()
                 .kind(),
             crate::backends::vulkan::error::RuntimeErrorKind::Unsupported
         );
-        assert!(choose_present_mode(&[], true).is_err());
+        assert!(choose_present_mode(&[], PresentMode::Fifo).is_err());
     }
 }

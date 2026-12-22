@@ -162,7 +162,7 @@ pub fn profile(p: Option<&Project>, mut args: Vec<OsString>, json: bool) -> Resp
     {
         return usage("cargo sashiko --project DIR profile list
 cargo sashiko --project DIR profile doctor [NAME] [--assets DIR]
-cargo sashiko --project DIR profile run NAME --assets DIR --output NEW_DIR [--mode baseline|frame|tracy] [--api d3d12|vulkan] [--frames N] [--warmup N] [--repeat N] [--cpu POLICY] [--render-threads auto|N] [--no-vsync] [--memory] [--timeout SECONDS] [--exe FILE]
+cargo sashiko --project DIR profile run NAME --assets DIR --output NEW_DIR [--mode baseline|frame|tracy] [--api d3d12|vulkan] [--frames N] [--warmup N] [--repeat N] [--cpu POLICY] [--render-threads auto|N] [--present-mode fifo|immediate|mailbox | --no-vsync] [--max-fps N] [--memory] [--timeout SECONDS] [--exe FILE]
 Use --issue ID instead of --output for repository work. See profile list for project presets and offline commands.",json);
     }
     let mut cmd = script(root().join("tools/sashiko-profile/frames.py"));

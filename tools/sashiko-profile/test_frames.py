@@ -1,12 +1,15 @@
 """Offline regression coverage for the frame capture and query contract."""
 
+import io
 import json
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import frame_capture as capture
 import frame_data as data
+import frames
 
 
 def anchor(n, ticks=None):
@@ -68,6 +71,41 @@ class FrameTests(unittest.TestCase):
             "\n".join(map(json.dumps, [header, *rows])), encoding="utf8"
         )
         data.index(self.path, self.meta)
+
+    def test_run_validates_mode_and_rate_before_launch(self):
+        base = ["frames", "run", "--preset", "scene", "--exe", "test"]
+        with patch.object(capture, "launch", lambda a: (a.present_mode, a.max_fps)):
+            for args, expected in (
+                ([], ("fifo", None)),
+                (["--no-vsync"], ("immediate", None)),
+                (["--api", "vulkan", "--present-mode", "mailbox", "--max-fps", "75"], ("mailbox", 75)),
+            ):
+                with patch("sys.argv", base + args):
+                    self.assertEqual(frames.main(), expected)
+            for args in (["--max-fps", "0"], ["--max-fps", "65536"], ["--present-mode", "mailbox"],
+                         ["--no-vsync", "--present-mode", "fifo"]):
+                with patch("sys.argv", base + args), patch("sys.stderr", io.StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        frames.main()
+                    self.assertEqual(error.exception.code, 2)
+
+    def test_pacing_wait_is_accounted_once(self):
+        row = record(1)
+        row["spans"]["frame_pacing"] = dict(ns=12_000_000, start=100_000, end=12_100_000, calls=2)
+        data.annotate(row, clock(anchor(0), anchor(60_000_000)))
+        self.assertEqual(row["unclassified_ns"], 7_900_000)
+
+    def test_presentation_mode_and_rate_are_independent_comparison_conditions(self):
+        self.meta.update(present_mode="fifo")
+        self.write([record(i) for i in (1, 2, 3)])
+        after = self.path / "mailbox"
+        after.mkdir()
+        (after / "frames.ndjson").write_bytes((self.path / "frames.ndjson").read_bytes())
+        data.index(after, dict(self.meta, present_mode="mailbox", max_fps=75))
+        self.assertEqual(data.summary(after)["max_fps"], 75)
+        self.assertEqual(data.compare(self.path, after)["conditions_changed"], {
+            "present_mode": ["fifo", "mailbox"], "max_fps": [None, 75]
+        })
 
     def test_recipes_bind_additional_inputs_only_when_used(self):
         source = self.path.resolve()

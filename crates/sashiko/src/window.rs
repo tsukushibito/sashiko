@@ -2,6 +2,7 @@
 #[cfg(feature = "frame-profiling")]
 use sashiko_renderer::core::profiling::trace;
 use std::{
+    num::NonZeroU16,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -26,7 +27,9 @@ mod frame_thread;
 pub use controls::WindowInput;
 pub use frame_thread::{FrameThread, FrameThreadStatus, PerformanceCores};
 mod gamepad;
+mod pacing;
 pub use gamepad::poll_gamepad;
+use pacing::Pacer;
 
 pub trait WindowControls {
     /// Native text, IME and high-DPI tools can consume an event before it
@@ -49,6 +52,7 @@ pub trait WindowControls {
 
 pub struct WindowHost<A> {
     events: EventLoop<()>,
+    pacer: Option<Pacer>,
     state: State<A>,
 }
 
@@ -144,6 +148,7 @@ impl<A: WindowControls> WindowHost<A> {
         timeout: Duration,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut host = Self {
+            pacer: None,
             events: EventLoop::builder().with_any_thread(true).build()?,
             state: State {
                 title: title.to_owned(),
@@ -167,6 +172,27 @@ impl<A: WindowControls> WindowHost<A> {
             if host.state.window.is_some() {
                 return Ok(host);
             }
+        }
+    }
+
+    /// Limit new frame starts for run and pump_frame. None (default) is uncapped.
+    /// Presentation retries and raw event pumping are never rate-limited.
+    pub fn set_max_fps(&mut self, fps: Option<NonZeroU16>) {
+        self.pacer = fps.map(Pacer::new);
+    }
+
+    /// Start one frame of a custom loop. Dispatch events while waiting for
+    /// the next frame, returning early on close. Use pump for draw retries.
+    pub fn pump_frame(&mut self) {
+        self.pump(Duration::ZERO);
+        while !self.closed() && !self.state.controls.quit_requested() {
+            let Some(deadline) = self.pacer.as_mut().and_then(|p| p.defer(Instant::now())) else {
+                break;
+            };
+            self.events
+                .set_control_flow(ControlFlow::WaitUntil(deadline));
+            self.pump(deadline.saturating_duration_since(Instant::now()));
+            self.events.set_control_flow(ControlFlow::Poll);
         }
     }
 
@@ -226,6 +252,7 @@ impl<A: WindowControls> WindowHost<A> {
         let start = Instant::now();
         let mut play = PlayLoop {
             state: self.state,
+            pacer: self.pacer,
             game,
             limit,
             timeout,
@@ -234,6 +261,8 @@ impl<A: WindowControls> WindowHost<A> {
             pending: false,
             #[cfg(feature = "tracy")]
             frame_span: None,
+            #[cfg(feature = "frame-profiling")]
+            pacing_wait: None,
             previous_present: start,
             clock: start,
             error: None,
@@ -259,6 +288,7 @@ impl<A: WindowControls> WindowHost<A> {
 struct PlayLoop<'a, A, G: WindowGame<A>> {
     state: State<A>,
     game: &'a mut G,
+    pacer: Option<Pacer>,
     limit: Option<usize>,
     timeout: Duration,
     extent: [u32; 2],
@@ -266,6 +296,8 @@ struct PlayLoop<'a, A, G: WindowGame<A>> {
     pending: bool,
     #[cfg(feature = "tracy")]
     frame_span: Option<tracy_client::Span>,
+    #[cfg(feature = "frame-profiling")]
+    pacing_wait: Option<Instant>,
     previous_present: Instant,
     clock: Instant,
     error: Option<G::Error>,
@@ -311,6 +343,10 @@ fn sample_processor(key: &'static str) {
 impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
     fn step(&mut self, events: &ActiveEventLoop) -> Result<(), G::Error> {
         #[cfg(feature = "frame-profiling")]
+        if let Some(start) = self.pacing_wait.take() {
+            trace::interval("frame_pacing", start, Instant::now());
+        }
+        #[cfg(feature = "frame-profiling")]
         let input = trace::zone("input");
         self.state.controls.poll_devices();
         #[cfg(feature = "frame-profiling")]
@@ -322,12 +358,26 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
         if let Some(size) = self.state.resized.take() {
             if self.extent.contains(&0) {
                 self.clock = Instant::now();
+                if let Some(pacer) = &mut self.pacer {
+                    pacer.reset();
+                }
             }
             self.extent = size;
             self.game.resize(size, self.pending)?;
         }
         if self.extent.contains(&0) {
             events.set_control_flow(ControlFlow::wait_duration(Duration::from_millis(16)));
+            return Ok(());
+        }
+        if !self.pending
+            && let Some(pacer) = &mut self.pacer
+            && let Some(deadline) = pacer.defer(Instant::now())
+        {
+            #[cfg(feature = "frame-profiling")]
+            {
+                self.pacing_wait = Some(Instant::now());
+            }
+            events.set_control_flow(ControlFlow::WaitUntil(deadline));
             return Ok(());
         }
         events.set_control_flow(ControlFlow::Poll);
@@ -398,7 +448,7 @@ impl<A: WindowControls, G: WindowGame<A>> PlayLoop<'_, A, G> {
                 std::thread::yield_now();
             }
         }
-        if self.limit.is_some() && self.pending && self.previous_present.elapsed() > self.timeout {
+        if self.limit.is_some() && self.pending && self.clock.elapsed() > self.timeout {
             return Err(Box::<dyn std::error::Error>::from(format!(
                 "presentation timed out after {} frames",
                 self.presented

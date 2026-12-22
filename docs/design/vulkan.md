@@ -1295,17 +1295,18 @@ Swapchainの破棄には、その世代への全presentと通常GPU参照の終�
 acquire の timeout は 0 とする。
 容量不足、`NotReady`、ゼロextentの`Suspended`で通常frameに暗黙waitを加えない。
 実行枠はGraphと表示で共有するため、両submitの使用数を見た明示的なbackpressureが必要である。
-`PresentationConfig::vsync`は既定trueでFIFO、falseでIMMEDIATEを要求する。
+`PresentationConfig::present_mode` は `PresentMode::Fifo`（既定）、`Immediate`、`Mailbox` のいずれかを指定する。
+FIFO は順に表示を待ち、MAILBOX は次の表示を待つ一枚を新しい画像で置換する。
+フレームの開始頻度は[ホストの FPS 上限](game-engine.md#frame-pacing)で別に制御する。
 希望画像数は二API共通の2〜16とし、実Surfaceのmin／max制限へ合わせた実画像数を取得する。
 実Surfaceの対応モードを照会し、未対応は`Unsupported`として拒否する。
-MAILBOXも垂直同期を待つため、OFF要求のfallbackには使わない。
-これは最適化済みという判断ではなく、同期する／しないという利用者の選択を明示する契約である。
+別モードへの自動切替は行わない。
 IMMEDIATEではtearingが起こり得る。OS compositorやdriver設定による実際の表示挙動は別に確認する。
 [Presentモードの仕様](https://docs.vulkan.org/refpages/latest/refpages/source/VkPresentModeKHR.html)と
 [Swapchain作成の契約](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)に従う。
 
-`Presenter::set_vsync(bool)`は対応確認後に再作成を予約する。同値は再作成せず、
-未対応の要求では設定と現在のSwapchainを保持する。`vsync()`は要求設定を返し、close後はNoneとなる。
+`Presenter::set_present_mode(mode)`は対応確認後に再作成を予約する。同値は再作成せず、
+未対応の要求では設定と現在のSwapchainを保持する。`present_mode()`は要求設定を返し、close後はNoneとなる。
 `prepare`の成功した再作成で反映し、ゼロextent中は復帰まで保留する。
 旧世代の進行中presentは元のモードのまま完了させる。resizeと同じbounded retirementを使い、
 通常経路に全体idleを加えない。退役世代の容量不足時はpollして再試行する。

@@ -32,9 +32,9 @@ pub(super) struct Inner {
 impl Inner {
     pub(super) fn query_present_mode(
         &self,
-        vsync: bool,
+        mode: PresentMode,
     ) -> Result<vk::PresentModeKHR, RuntimeError> {
-        query_present_mode(&self.owner, &self.surface, vsync)
+        query_present_mode(&self.owner, &self.surface, mode)
     }
 
     pub(super) fn poll(&mut self, timeout: Duration) -> Result<usize, RuntimeError> {

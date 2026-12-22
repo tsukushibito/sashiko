@@ -23,7 +23,6 @@ def main():
     offline.add_argument("--label", default="WindowGame")
     offline.add_argument("--api", choices=("d3d12", "vulkan"), required=True)
     offline.add_argument("--warmup", type=int, default=0)
-    offline.add_argument("--vsync", action=argparse.BooleanOptionalAction)
     run = commands.add_parser("run", help="record a fixed-length tour in a new directory")
     for command in (doctor, run):
         command.add_argument("--assets", type=Path, default=os.getenv("SASHIKO_PROFILE_ASSETS"))
@@ -35,7 +34,14 @@ def main():
         "--cpu", choices=["system", "high-qos", "cpu-sets", "performance-cores"], default="system",
         help="game thread setting, or performance-cores for the process-wide affinity + HighQoS control",
     )
-    run.add_argument("--no-vsync", action="store_true")
+    for command in (run, offline):
+        modes = command.add_mutually_exclusive_group()
+        modes.add_argument("--present-mode", choices=("fifo", "immediate", "mailbox"))
+        if command is run:
+            modes.add_argument("--no-vsync", dest="present_mode", action="store_const", const="immediate")
+        else:
+            modes.add_argument("--vsync", action=argparse.BooleanOptionalAction)
+        command.add_argument("--max-fps", type=int)
     run.add_argument("--render-threads", help="scene preparation participants including the host (auto or N)")
     run.add_argument("--frames", type=int, default=960, help="total including warmup")
     run.add_argument("--warmup", type=int, default=120)
@@ -83,14 +89,20 @@ def main():
     a = parser.parse_args()
     if not 0 <= getattr(a, "around", 0) <= 100 or not 1 <= getattr(a, "top", 1) <= 100:
         parser.error("--around must be 0..100 and --top 1..100")
+    if a.action in ("index", "run"):
+        if a.max_fps is not None and not 1 <= a.max_fps <= 65535:
+            parser.error("--max-fps must be 1..65535")
+        if a.present_mode == "mailbox" and a.api != "vulkan":
+            parser.error("mailbox requires --api vulkan")
     match a.action:
         case "doctor":
             return capture.doctor(a.assets, a.recipe)
         case "setup":
             return capture.setup()
         case "index":
-            return data.import_report(a.file, a.output, a.label, a.api, a.warmup, a.vsync)
+            return data.import_report(a.file, a.output, a.label, a.api, a.warmup, a.vsync, a.present_mode, a.max_fps)
         case "run":
+            a.present_mode = a.present_mode or "fifo"
             return capture.launch(a)
         case "summary":
             return data.summary(a.run, a.full)

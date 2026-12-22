@@ -63,7 +63,10 @@ $run = $live.run
 & $profileGame compare $before $run
 ```
 
-- `profile run valley-tour` は通常の谷、`valley-visibility` は同じ経路の [Visibility Buffer](../design/materials.md#visibility-buffer)、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。VSync を切るときは両方に `--no-vsync` を指定する。
+- `profile run valley-tour` は通常の谷、`valley-visibility` は同じ経路の [Visibility Buffer](../design/materials.md#visibility-buffer)、`forest-flight` は広域森林の高速飛行。`--api` は `d3d12` または `vulkan`。既定は 1920×1080、等倍 TAA、VSync 有効、無音、1 枚につき 1 tick。新規のプレイヤー保存先を使う。
+- `--present-mode fifo|immediate|mailbox` で提示モードを指定する。既定は `fifo`。`--no-vsync` は `--present-mode immediate` の短縮指定で、両方は指定できない。`mailbox` は対応する Vulkan 環境だけで選べる。
+- `--max-fps N` で更新の開始頻度に上限を設ける。N は 1～65535 の整数で、計測時に省略すると上限なし。例えば `--api vulkan --present-mode immediate --max-fps 75`。再試行の間隔には影響しない。意図した待ちから次のイベント処理までを `frame_pacing` として集計する。待ちには早い起床までの複数の区間が含まれることがある。
+- `profile index` でもモードと上限を指定できる。`summary` と `compare` では `present_mode` と `max_fps` を確認する。同期の有無だけでは `fifo` と `mailbox` を識別できない。[ホストからの設定方法](../design/game-engine.md#frame-pacing)も参照。
 - Forward+ の[二段階 Hi-Z 判定](../design/rendergraph.md#two-pass-occlusion)だけを止めるには、通常の谷では `valley-no-occlusion`、森林では `forest-no-occlusion` を使う。比較結果ではプリセットと起動引数の差を確認する。深度プリパスはどちらでも有効。GPU 時間には `occlusion_*` と `scene_depth_recovered` の費用も含める。
 - `--cpu system`（既定）、`--cpu high-qos`、`--cpu cpu-sets` は[ゲームの主スレッド設定](../design/game-engine.md#frame-thread)。ゲームの `--tour --frame-thread 値` へ渡す。`--cpu performance-cores` はプロセス全体を高速コアに固定して HighQoS を指定する比較実験。ゲーム内の CPU Sets とは範囲が違う。
 - 谷の描画準備は `--render-threads auto` または主スレッドを含む正の整数で比較できる。`render_threads` に要求値と適用したチームの上限人数を保存し、指定時にゲームからの報告がなければ収録を失敗にする。自動設定では入力が 4,096 個未満のビューを主スレッドで判定する。`scene_objects` と `jobs.published_total` の増分で実行状況を確認できる。`render_preparation_ms` は warmup 後、同じフレームの `scene`、`graph_build`、`compile` がそろった分だけを合計してから集計する。主スレッドの合流待ちを含み、内部のジョブ時間は重ねて足さない。`cpu_time_ms_per_frame.process` はプロセス全体で消費した CPU 時間である。

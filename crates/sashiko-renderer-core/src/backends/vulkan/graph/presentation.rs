@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub use crate::backends::vulkan::presentation::{PresentOutcome, PresentationConfig};
+pub use crate::backends::vulkan::presentation::{PresentMode, PresentOutcome, PresentationConfig};
 mod state;
 use state::Inner;
 mod presenter;

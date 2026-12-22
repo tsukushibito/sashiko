@@ -213,7 +213,7 @@ impl Measurements {
                             "max_frames": presentation.max_frames,
                             "max_retired_swapchains": presentation.max_retired_swapchains,
                             "desired_images": presentation.desired_images,
-                            "vsync_normal": presentation.vsync,
+                            "vsync_normal": presentation.present_mode != crate::PresentMode::Immediate,
                         },
                         "graph_slots": graph_slots,
                         "mesh_graph_slots": 1,

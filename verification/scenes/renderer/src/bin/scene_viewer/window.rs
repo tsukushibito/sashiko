@@ -207,7 +207,7 @@ impl App {
             window.clone(),
         )?;
         if self.report.is_some() {
-            renderer.set_vsync(false)?;
+            renderer.set_present_mode(sashiko_renderer::core::PresentMode::Immediate)?;
             renderer.set_profiling(self.profile)?;
             if [size.width, size.height] != [1920, 1080] {
                 return Err("benchmark requires native 1920x1080".into());

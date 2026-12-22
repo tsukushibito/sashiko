@@ -64,6 +64,11 @@ pub(super) fn run(
         options,
         Some(editor.review.cook().clone()),
     )?;
+    options.profile.configure_window(&mut host, &mut renderer)?;
+    if check.is_none() && options.profile.max_fps.is_none() {
+        // Interactive input and rain advance in fixed 60 Hz steps.
+        host.set_max_fps(std::num::NonZeroU16::new(60));
+    }
     let restored = editor.resume(&mut stage);
     editor.report(restored, check.is_some())?;
     if options.night {
@@ -85,7 +90,7 @@ pub(super) fn run(
     while !editor.exit {
         let capture = scripted.as_ref().and_then(|w| w.begin_timing(frame + 1));
         let start = Instant::now();
-        host.pump(Duration::ZERO);
+        host.pump_frame();
         if capture.is_some() {
             sashiko_world_review_core::edit_timing::step("script");
         }
@@ -151,17 +156,8 @@ pub(super) fn run(
             break;
         }
         res?;
-        if let Some(test) = &scripted {
-            if test.finished(frame) {
-                break;
-            }
-        } else {
-            // Avoid advancing the fixed 60 Hz input and rain loop at the
-            // monitor refresh rate on a high-refresh presentation surface.
-            let delay = Duration::from_secs_f64(1. / 60.).saturating_sub(start.elapsed());
-            if !delay.is_zero() {
-                std::thread::sleep(delay);
-            }
+        if scripted.as_ref().is_some_and(|test| test.finished(frame)) {
+            break;
         }
     }
     if let Some(test) = scripted {

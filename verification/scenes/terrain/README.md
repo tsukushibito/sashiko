@@ -119,6 +119,11 @@ $report.edit_timings | Where-Object { $_.cycle -gt 0 } |
 
 `--shots` は表示色を sRGB の PNG として出力する。既定で代表フレームのみ、`--all-frames` で全枚。
 `audio.f32` は 48 kHz、左右交互、リトルエンディアン、60 Hz の 1 tick あたり 800 ステレオサンプル。
+`--present-mode fifo|immediate|mailbox` と `--max-fps N` は対話操作と `--frames` 計測で使える。
+提示モードの既定は `fifo`。`mailbox` は Vulkan の対応 Surface でだけ選べる。`--no-vsync` は `immediate` の短縮指定。
+対話操作は指定がなければ従来どおり上限 60 FPS で、入力と雨の固定ステップは 1 枚ごとに進む。
+計測時の既定は上限なし。[共通の計測設定](../../../docs/guides/profiling.md)を参照。
+
 `--camera 0`〜`5` は操作ガイドの `1`〜`6` に対応する。`6`〜`9` は轍、路肩、川岸、窪みの地表から 40 cm。
 `--scene terrain-rain-gi-fixed` は反射率を固定し、`--indirect` は DDGI 成分を分離する。
 `--no-ssr` で画面空間反射を外せる。収録は毎フレーム GPU の完了を待つので速度の計測には使わない。

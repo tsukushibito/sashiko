@@ -93,6 +93,31 @@ sashiko = { path = "../sashiko/crates/sashiko", default-features = false, featur
 | 独自機能の編集 | Unreal Engine のネイティブ機能と Blueprint の関係を参考に、ゲームの Rust 型も制作者が編集できる形に登録する。効果の寿命と取消は共通の機能にし、ダメージ・勝敗・報酬の定義はゲームが所有する。[Unreal の Gameplay Abilities](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-gameplay-abilities-in-unreal-engine) |
 | 更新順と再現性 | Bevy のシステム登録は Rust からの合成に適するが、相対順に意味がある処理は順序を指定する必要がある。入力を固定ステップで確定し、ゲームが結果を決めた後で表示や音に渡す。表示の再試行で同じ操作を二度適用しない。[Bevy の System ordering](https://docs.rs/bevy/latest/bevy/ecs/system/index.html#system-ordering) |
 
+<a id="frame-pacing"></a>
+
+## ゲームの FPS 上限と提示モード
+
+Windows の `WindowHost` は既定で更新頻度を制限しない。`run` を呼ぶ前に、例えば次のように設定できる。
+
+```rust,ignore
+use sashiko_renderer::core::PresentMode;
+
+host.set_max_fps(std::num::NonZeroU16::new(75));
+renderer.set_present_mode(PresentMode::Immediate)?;
+```
+
+`set_max_fps(None)` で解除する。起動時の表示方式は `WindowRendererConfig::presentation` の
+`present_mode` でも指定できる。既定は `Fifo`。`Immediate` ではティアリングが起こり得る。
+`Mailbox` は対応する Vulkan 環境で、次の表示を待つ画像を最新の一枚に更新する。
+[未対応時の扱いと設定変更](vulkan.md)は両バックエンドの提示契約に従う。
+
+FPS 上限は新しい更新の開始頻度にだけ適用する。最初の更新はすぐに始め、次回まで `WaitUntil` で
+ウィンドウイベントを処理する。早い起床では期限を保つ。待機からの起床遅れが半周期以内なら次の期限で吸収するため、
+個々の更新間隔には揺れがある。半周期を超えて起きた場合や更新・描画が期限を過ぎた場合は現在時刻を基準に戻す。
+最小化から復帰するときに期限を解除する。提示の再試行中は次の更新や FPS 待ちを挟まない。
+独自ループは新規フレームで `pump_frame()`、再試行では `pump(timeout)` を使える。
+OS の起床遅れや GPU の負荷で実測 FPS は上限を下回ることがある。提示成功の間隔や表示完了の時刻は保証しない。
+
 <a id="frame-thread"></a>
 
 ## Windows のゲームスレッド

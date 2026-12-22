@@ -774,12 +774,11 @@ pub fn run() -> Result<()> {
     {
         return Err("--frame-profile requires frame-profiling, --tour and --frames without isolated capture".into());
     }
-    if has("--no-vsync")
-        && !has("--review-timing")
-        && !has("--forest-tour")
-        && !(cfg!(feature = "capture") && has("--tour") && has("--frames"))
-    {
-        return Err("--no-vsync requires a fixed-length tour or review timing".into());
+    if has("--no-vsync") && has("--present-mode") {
+        return Err("choose --present-mode or --no-vsync".into());
+    }
+    if has("--review-timing") && (has("--present-mode") || has("--max-fps")) {
+        return Err("review timing uses its own pacing and --no-vsync".into());
     }
     if has("--review-timing")
         && (!has("--review-session") || has("--gpu-profile") || has("--gpu-passes"))
@@ -1018,6 +1017,24 @@ fn play(
     // Keep two Graph slots for streaming. Pace Vulkan FIFO at the presenter
     // so the next draw can be recorded while the previous present retires.
     let mut window_config = WindowRendererConfig::new(2usize.try_into()?);
+    if has("--present-mode") {
+        window_config.presentation.present_mode = arg("--present-mode")
+            .ok_or("missing --present-mode value")?
+            .to_string_lossy()
+            .parse()?;
+    } else if has("--no-vsync") {
+        window_config.presentation.present_mode = sashiko_renderer::core::PresentMode::Immediate;
+    }
+    let max_fps = if has("--max-fps") {
+        Some(
+            arg("--max-fps")
+                .ok_or("missing --max-fps value")?
+                .to_string_lossy()
+                .parse()?,
+        )
+    } else {
+        None
+    };
     #[cfg(feature = "capture")]
     if inspection || arg("--shot").is_some() {
         window_config.capture = Some(sashiko_renderer::CapturePlane::DisplayColor);
@@ -1071,7 +1088,7 @@ fn play(
     let retained = driver.as_mut().and_then(|d| d.host.take());
     #[cfg(not(feature = "visual-qa"))]
     let retained = None;
-    let host = match retained {
+    let mut host = match retained {
         Some(host) => host,
         None => WindowHost::open(
             "残響の谷    /    ECHOES OF THE VALLEY",
@@ -1080,6 +1097,7 @@ fn play(
             Duration::from_secs(20),
         )?,
     };
+    host.set_max_fps(max_fps);
     let native = host.window();
     let size: [u32; 2] = native.inner_size().into();
     use crate::streaming::Streams;
@@ -1347,10 +1365,6 @@ fn play(
             )
         }),
     };
-    #[cfg(feature = "capture")]
-    if (forest_tour || auto) && has("--no-vsync") {
-        session.renderer.set_vsync(false)?;
-    }
     if session.budget.is_some() {
         session.renderer.set_graph_profiling(true)?;
     }

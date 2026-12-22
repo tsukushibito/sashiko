@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     graph::ImportImage,
-    presentation::{PresentOutcome, PresentationConfig},
+    presentation::{PresentMode, PresentOutcome, PresentationConfig},
     profiling::{GpuTiming, PresentationMetrics},
 };
 
@@ -313,24 +313,32 @@ pub struct D3D12Presenter {
     inner: Option<Inner>,
 }
 
+fn check_present_mode(mode: PresentMode, tearing: bool) -> Result<(), Error> {
+    match mode {
+        PresentMode::Mailbox => Err(Error::unsupported(
+            "DXGI does not support Mailbox presentation",
+        )),
+        PresentMode::Immediate if !tearing => Err(Error::unsupported(
+            "DXGI Immediate requires tearing support",
+        )),
+        _ => Ok(()),
+    }
+}
+
 impl D3D12Presenter {
-    pub fn vsync(&self) -> Option<bool> {
+    pub fn present_mode(&self) -> Option<PresentMode> {
         self.inner
             .as_ref()
             .filter(|i| !i.closed)
-            .map(|i| i.config.vsync)
+            .map(|i| i.config.present_mode)
     }
-    /// Require the selected mode. Unsupported OFF requests preserve current state.
+    /// Require the selected mode. Unsupported requests preserve current state.
     /// Preparation applies the change after this presenter's work becomes idle.
-    pub fn set_vsync(&mut self, enabled: bool) -> Result<(), Error> {
+    pub fn set_present_mode(&mut self, mode: PresentMode) -> Result<(), Error> {
         let inner = self.active()?;
-        if !enabled && !inner.tearing {
-            return Err(Error::unsupported(
-                "DXGI VSync off requires tearing support",
-            ));
-        }
-        if inner.config.vsync != enabled {
-            inner.config.vsync = enabled;
+        check_present_mode(mode, inner.tearing)?;
+        if inner.config.present_mode != mode {
+            inner.config.present_mode = mode;
             inner.dirty = true;
         }
         Ok(())
@@ -502,11 +510,7 @@ impl D3D12Runtime {
         } else {
             false
         };
-        if !presentation.vsync && !tearing_supported {
-            return Err(Error::unsupported(
-                "DXGI VSync off requires tearing support",
-            ));
-        }
+        check_present_mode(presentation.present_mode, tearing_supported)?;
         let window = HostWindow::new(window).map_err(|e| Error::invalid(e.to_string()))?;
         let registry_owner = self
             .pool
@@ -697,14 +701,19 @@ impl D3D12Runtime {
         drop(registry);
         let present_started = inner.profiling.then(Instant::now);
         let flags = DXGI_PRESENT_DO_NOT_WAIT
-            | if inner.config.vsync {
+            | if inner.config.present_mode == PresentMode::Fifo {
                 0
             } else {
                 DXGI_PRESENT_ALLOW_TEARING
             };
         // SAFETY: Backbuffer is transitioned to PRESENT by the prior accepted
         // DIRECT submission. Flags match the windowed tearing creation contract.
-        let result = unsafe { chain.raw.Present(u32::from(inner.config.vsync), flags) };
+        let result = unsafe {
+            chain.raw.Present(
+                u32::from(inner.config.present_mode == PresentMode::Fifo),
+                flags,
+            )
+        };
         #[cfg(feature = "frame-profiling")]
         if let Some(start) = present_started {
             crate::profiling::trace::interval("present_api", start, Instant::now())

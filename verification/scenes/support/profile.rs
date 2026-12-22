@@ -9,7 +9,7 @@ use sashiko::{
     profiling::{FrameProfiler, cpu_times},
     window::{FrameThread, Presentation, WindowGame},
 };
-use sashiko_renderer::core::PresentOutcome;
+use sashiko_renderer::core::{PresentMode, PresentOutcome};
 use serde_json::json;
 use std::{
     fs::File,
@@ -22,8 +22,15 @@ use std::{
 pub(super) struct Options {
     #[arg(long)]
     pub(super) user: Option<PathBuf>,
-    #[arg(long)]
+    /// Request immediate presentation (may tear).
+    #[arg(long, conflicts_with = "present_mode")]
     no_vsync: bool,
+    /// Explicit surface policy (fifo, immediate or mailbox).
+    #[arg(long)]
+    present_mode: Option<PresentMode>,
+    /// Cap new update starts per second, independently of presentation.
+    #[arg(long)]
+    pub(super) max_fps: Option<std::num::NonZeroU16>,
     #[arg(long)]
     pub(super) frames: Option<usize>,
     #[arg(long, default_value_t = 0)]
@@ -43,6 +50,23 @@ pub(super) struct Options {
     vulkan_split_pass: Option<String>,
     #[arg(long)]
     frame_intervals: Option<PathBuf>,
+}
+
+impl Options {
+    pub(super) fn configure_window(
+        &self,
+        host: &mut WindowHost<Controls>,
+        renderer: &mut WindowRenderer,
+    ) -> Result<()> {
+        if let Some(mode) = self
+            .present_mode
+            .or(self.no_vsync.then_some(PresentMode::Immediate))
+        {
+            renderer.set_present_mode(mode)?;
+        }
+        host.set_max_fps(self.max_fps);
+        Ok(())
+    }
 }
 
 struct Run {
@@ -123,10 +147,8 @@ pub(super) fn run(
         return Err("expected a bounded measurement and a profile or interval output".into());
     }
     let cpu = args.cpu_times.as_ref().ok_or("expected --cpu-times")?;
-    let (host, mut renderer, stage) = open()?;
-    if args.no_vsync {
-        renderer.set_vsync(false)?;
-    }
+    let (mut host, mut renderer, stage) = open()?;
+    args.configure_window(&mut host, &mut renderer)?;
     let mut policy = FrameThread::default();
     let status = policy.set(serde_json::from_value(json!(&args.frame_thread))?)?;
     let profiler = args

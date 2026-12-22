@@ -314,7 +314,11 @@ fn d3d12_windowed_resize_cancel_pending_shutdown_and_frame_memory() {
                 .any(|slot| slot.pending)
         );
         presenter
-            .set_vsync(!sequence.is_multiple_of(2))
+            .set_present_mode(if sequence.is_multiple_of(2) {
+                PresentMode::Immediate
+            } else {
+                PresentMode::Fifo
+            })
             .expect("both real DXGI VSync modes are required");
         finish(
             &mut runtime,
@@ -344,7 +348,7 @@ fn d3d12_windowed_resize_cancel_pending_shutdown_and_frame_memory() {
     account.caller(|| window.set_minimized(false));
     let extent = *EXTENTS.last().unwrap();
     presenter.resize(extent.0, extent.1);
-    presenter.set_vsync(false).unwrap();
+    presenter.set_present_mode(PresentMode::Immediate).unwrap();
     while matches!(presenter.prepare().unwrap(), Some(PresentOutcome::NotReady)) {
         pump(&mut events, &mut host, &mut account);
     }
@@ -554,4 +558,16 @@ fn d3d12_windowed_resize_cancel_pending_shutdown_and_frame_memory() {
     println!(
         "D3D12 windowed acceptance strict={strict} extents={EXTENTS:?} normal_presents={normal_presents} diagnostics={report:?} profile={sample:?}"
     );
+}
+
+#[test]
+fn dxgi_only_allows_immediate_with_tearing_and_never_mailbox() {
+    for tearing in [false, true] {
+        assert!(check_present_mode(PresentMode::Fifo, tearing).is_ok());
+        assert_eq!(
+            check_present_mode(PresentMode::Immediate, tearing).is_ok(),
+            tearing
+        );
+        assert!(check_present_mode(PresentMode::Mailbox, tearing).is_err());
+    }
 }

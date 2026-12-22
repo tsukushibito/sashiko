@@ -50,21 +50,21 @@ impl Presenter {
         self.inner.as_mut()?.profiles.as_mut()?.take()
     }
 
-    /// Requested VSync setting, or None after close. A pending change takes
+    /// Requested presentation mode, or None after close. A pending change takes
     /// effect on the next successful Swapchain recreation; old presents retain
     /// their original mode until their own completion.
-    pub fn vsync(&self) -> Option<bool> {
+    pub fn present_mode(&self) -> Option<PresentMode> {
         self.inner
             .as_ref()
             .filter(|inner| !inner.closed)
-            .map(|inner| inner.config.vsync)
+            .map(|inner| inner.config.present_mode)
     }
 
-    /// Request FIFO (on) or IMMEDIATE (off). Checks Surface support before
-    /// changing the request; unsupported modes leave the existing state intact.
+    /// Check surface support before changing the request. Unsupported modes
+    /// leave the existing state intact.
     /// Call `prepare` before building the next output. Recreation may require
     /// polling bounded retired generations; this method never waits for idle.
-    pub fn set_vsync(&mut self, enabled: bool) -> Result<(), RuntimeError> {
+    pub fn set_present_mode(&mut self, mode: PresentMode) -> Result<(), RuntimeError> {
         let inner = self
             .inner
             .as_mut()
@@ -82,15 +82,15 @@ impl Presenter {
             .device
             .ensure_active()
             .map_err(RuntimeError::device_unavailable)?;
-        if inner.config.vsync != enabled {
-            inner.query_present_mode(enabled)?;
-            inner.config.vsync = enabled;
+        if inner.config.present_mode != mode {
+            inner.query_present_mode(mode)?;
+            inner.config.present_mode = mode;
             inner.dirty = true;
         }
         Ok(())
     }
 
-    /// Resolve a resize, VSync change or `RecreateRequired` outcome before
+    /// Resolve a resize, mode change or `RecreateRequired` outcome before
     /// building a new output Graph. `None` means the existing extent is ready;
     /// `Recreated` means the new extent is ready. Neither submits rendering.
     pub fn prepare(&mut self) -> Result<Option<PresentOutcome>, RuntimeError> {

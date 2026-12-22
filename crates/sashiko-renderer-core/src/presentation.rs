@@ -9,6 +9,31 @@ mod window;
 #[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
 pub(crate) use window::HostWindow;
 
+/// Display scheduling policy. Unsupported requests fail at configuration time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentMode {
+    /// Queue each image for a refresh interval.
+    #[default]
+    Fifo,
+    /// Allow the image to be shown without waiting for a refresh. May tear.
+    Immediate,
+    /// Keep only the latest pending image for the next refresh (Vulkan only).
+    Mailbox,
+}
+
+impl std::str::FromStr for PresentMode {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "fifo" => Ok(Self::Fifo),
+            "immediate" => Ok(Self::Immediate),
+            "mailbox" => Ok(Self::Mailbox),
+            _ => Err("expected fifo, immediate or mailbox"),
+        }
+    }
+}
+
 /// Explicit presentation capacity, independent of Graph execution capacity.
 #[derive(Clone, Copy, Debug)]
 pub struct PresentationConfig {
@@ -21,10 +46,8 @@ pub struct PresentationConfig {
     /// Desired image count, between 2 and 16. Surface limits can raise or cap the
     /// actual count; presentation slots and image indices remain independent.
     pub desired_images: u32,
-    /// Require synchronized presentation when true, unsynchronized presentation
-    /// when false. Unsupported requests fail without changing the active mode.
-    /// VSync off may tear; compositor/driver behavior is outside this request.
-    pub vsync: bool,
+    /// Desired presentation mode, independent of application frame pacing.
+    pub present_mode: PresentMode,
 }
 
 impl Default for PresentationConfig {
@@ -33,7 +56,7 @@ impl Default for PresentationConfig {
             max_frames: 2,
             max_retired_swapchains: 2,
             desired_images: 3,
-            vsync: true,
+            present_mode: PresentMode::Fifo,
         }
     }
 }
@@ -70,7 +93,23 @@ pub enum PresentOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::PresentationConfig;
+    use super::{PresentMode, PresentationConfig};
+
+    #[test]
+    fn present_modes_are_explicit() {
+        assert_eq!(
+            PresentationConfig::default().present_mode,
+            PresentMode::Fifo
+        );
+        for (name, expected) in [
+            ("fifo", PresentMode::Fifo),
+            ("immediate", PresentMode::Immediate),
+            ("mailbox", PresentMode::Mailbox),
+        ] {
+            assert_eq!(name.parse(), Ok(expected));
+        }
+        assert!("auto".parse::<PresentMode>().is_err());
+    }
 
     #[test]
     fn presentation_capacity_contract_is_backend_independent() {

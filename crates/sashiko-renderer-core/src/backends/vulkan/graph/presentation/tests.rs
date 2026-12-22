@@ -5,7 +5,7 @@ use super::super::{
     RuntimeErrorKind, SubmissionResult, VulkanRuntime,
 };
 use super::measurement::{Measurements, Observations, Phase};
-use super::{PresentOutcome, PresentationConfig, Presenter};
+use super::{PresentMode, PresentOutcome, PresentationConfig, Presenter};
 use crate::capacity::{CapacityRecovery, RuntimeCapacityKind};
 use crate::graph::{
     Attachment, BufferDesc, GraphCapacity, GraphPool, ImageDesc, ImportImage, LoadOp, PassHandle,
@@ -469,7 +469,7 @@ fn setup_source(
     source
 }
 
-fn set_vsync_pending(presenter: &mut Presenter, enabled: bool) {
+fn set_mode_pending(presenter: &mut Presenter, mode: PresentMode) {
     let inner = presenter.inner.as_ref().unwrap();
     assert!(
         !inner.pending.is_empty(),
@@ -477,9 +477,9 @@ fn set_vsync_pending(presenter: &mut Presenter, enabled: bool) {
     );
     let old = inner.current.as_ref().unwrap().handle;
     presenter
-        .set_vsync(enabled)
+        .set_present_mode(mode)
         .expect("FIFO and IMMEDIATE are required for VSync acceptance");
-    assert_eq!(presenter.vsync(), Some(enabled));
+    assert_eq!(presenter.present_mode(), Some(mode));
     assert_eq!(
         presenter
             .inner
@@ -642,8 +642,8 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
         let mesh = measurements.renderer(Phase::Setup, || mesh(&mut runtime, &mut mesh_graphs));
         let mut pixels = [0; PIXEL_CAPACITY];
         measurements.renderer(Phase::Setup, || {
-            assert_eq!(presenter.vsync(), Some(true));
-            presenter.set_vsync(true).unwrap();
+            assert_eq!(presenter.present_mode(), Some(PresentMode::Fifo));
+            presenter.set_present_mode(PresentMode::Fifo).unwrap();
             assert_eq!(
                 presenter.prepare().unwrap(),
                 None,
@@ -727,7 +727,7 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
             // Disabling while submitted work remains must retain its query
             // owners and emit all completed samples without another GPU wait.
             presenter.set_profiling(false).unwrap();
-            set_vsync_pending(&mut presenter, false);
+            set_mode_pending(&mut presenter, PresentMode::Immediate);
             check_recreation_failure_recovery(&mut presenter);
             finish_setup_source(&mut runtime, &mut presenter, first, &mut pixels);
             for _ in 0..IN_FLIGHT {
@@ -760,7 +760,7 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
             &mut observations,
         );
         measurements.renderer(Phase::Setup, || {
-            set_vsync_pending(&mut presenter, true);
+            set_mode_pending(&mut presenter, PresentMode::Fifo);
         });
         for extent in [(176, 120), (144, 104), (192, 128)] {
             measurements.caller(|| {
@@ -808,12 +808,12 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
                 runtime.present(&mut presenter, &third.image).unwrap(),
                 PresentOutcome::Suspended
             );
-            presenter.set_vsync(false).unwrap();
+            presenter.set_present_mode(PresentMode::Immediate).unwrap();
             assert_eq!(
                 presenter.prepare().unwrap(),
                 Some(PresentOutcome::Suspended)
             );
-            presenter.set_vsync(true).unwrap();
+            presenter.set_present_mode(PresentMode::Fifo).unwrap();
         });
         measurements.caller(|| window.set_minimized(false));
         configure(
@@ -960,7 +960,7 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
                 presenter.close(WAIT).unwrap(),
                 "pending presentation shutdown must complete"
             );
-            assert_eq!(presenter.vsync(), None);
+            assert_eq!(presenter.present_mode(), None);
             assert_eq!(
                 presenter.set_profiling(true).unwrap_err().kind(),
                 RuntimeErrorKind::InvalidInput
@@ -970,7 +970,10 @@ fn vulkan_presentation_graph_resize_cancel_and_pending_shutdown() {
                 "disabled submits produce no timing samples"
             );
             assert_eq!(
-                presenter.set_vsync(false).unwrap_err().kind(),
+                presenter
+                    .set_present_mode(PresentMode::Immediate)
+                    .unwrap_err()
+                    .kind(),
                 RuntimeErrorKind::InvalidInput
             );
             finish_setup_source(&mut runtime, &mut presenter, final_source, &mut pixels);

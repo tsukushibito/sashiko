@@ -70,11 +70,14 @@ class Sheet:
         self.draw.rectangle((0, 0, 1919, 11), fill=TEAL)
         preset = m.get("label", m["preset"])[:28]
         vsync = {True: "ON", False: "OFF", None: "?"}[m["vsync"]]
+        policy = (m.get("present_mode") or f"VSync {vsync}").upper()
+        if m.get("max_fps"):
+            policy += f' / {m["max_fps"]} FPS'
         self.text(68, 56, "SASHIKO    /    FRAME PROFILE", 20, TEAL, True)
         self.text(
             1852,
             56,
-            f'{preset}     {m["api"].upper()}     {m["mode"]}     {cpu_label(m)}     VSync {vsync}',
+            f'{preset}     {m["api"].upper()}     {m["mode"]}     {cpu_label(m)}     {policy}',
             21,
             MUTED,
             False,

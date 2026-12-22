@@ -4,7 +4,7 @@ use super::window_scene as scene;
 use sashiko_renderer_core::{
     capacity::{CapacityRecovery, RuntimeCapacityError, RuntimeCapacityKind},
     graph::{BufferDesc, ImageDesc},
-    presentation::PresentationConfig,
+    presentation::{PresentMode, PresentationConfig},
     program::ManagedRasterProgram,
     runtime::{
         ExecutionError, ResourceClass, Runtime, RuntimeConfig, RuntimeLimits, WindowPresenter,
@@ -101,7 +101,11 @@ pub fn open(
         max_frames: IN_FLIGHT,
         max_retired_swapchains: 4,
         desired_images: 3,
-        vsync,
+        present_mode: if vsync {
+            PresentMode::Fifo
+        } else {
+            PresentMode::Immediate
+        },
     };
     let (mut runtime, mut presenter) = Runtime::for_window(
         api.config()?,

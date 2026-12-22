@@ -7,7 +7,7 @@ use raw_window_handle::HasWindowHandle;
 #[cfg(feature = "frame-profiling")]
 use sashiko_renderer_core::profiling::trace;
 use sashiko_renderer_core::{
-    PresentOutcome, PresentationConfig, PresentationMetrics, SubmissionMetrics,
+    PresentMode, PresentOutcome, PresentationConfig, PresentationMetrics, SubmissionMetrics,
     graph::ImageDesc,
     runtime::{FrameId, Runtime, RuntimeConfig, WindowPresenter, WindowReadiness},
 };
@@ -725,10 +725,15 @@ impl WindowRenderer {
         self.presenter.take_profile()
     }
 
-    /// Apply the presenter's supported VSync mode at a change boundary.
-    pub fn set_vsync(&mut self, enabled: bool) -> PipelineResult<()> {
+    /// Requested mode, including a change pending preparation.
+    pub fn present_mode(&self) -> Option<PresentMode> {
+        self.presenter.present_mode()
+    }
+
+    /// Apply a supported presentation mode at a change boundary.
+    pub fn set_present_mode(&mut self, mode: PresentMode) -> PipelineResult<()> {
         self.ready_for_change()?;
-        self.presenter.set_vsync(enabled)?;
+        self.presenter.set_present_mode(mode)?;
         Ok(())
     }
 

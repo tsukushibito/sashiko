@@ -2,7 +2,7 @@ use raw_window_handle::HasWindowHandle;
 use std::{num::NonZeroUsize, time::Duration};
 
 use crate::graph::ImportImage;
-use crate::{PresentOutcome, PresentationConfig, PresentationMetrics};
+use crate::{PresentMode, PresentOutcome, PresentationConfig, PresentationMetrics};
 
 use super::{ExecutionError, Runtime, RuntimeConfig, RuntimeInner, RuntimeLimits, WorkingSet};
 mod frame;
@@ -21,7 +21,7 @@ pub enum WindowReadiness {
 }
 
 /// A Window's presentation state. The runtime and presenter share a Device and
-/// queue. The application owns its event loop and requests resize and VSync.
+/// queue. The application owns its event loop and requests resize and present mode changes.
 pub struct WindowPresenter {
     inner: WindowPresenterInner,
     pending_image: Option<super::ManagedImage>,
@@ -167,7 +167,7 @@ impl WindowPresenter {
         }
     }
 
-    /// Resolve a changed extent or VSync setting before building a new Graph.
+    /// Resolve a changed extent or presentation mode before building a new Graph.
     /// A successful ready response supplies the actual drawable extent.
     pub fn prepare(&mut self) -> Result<WindowReadiness, ExecutionError> {
         let (outcome, extent) = match &mut self.inner {
@@ -216,12 +216,22 @@ impl WindowPresenter {
         }
     }
 
-    pub fn set_vsync(&mut self, enabled: bool) -> Result<(), ExecutionError> {
+    /// Requested mode, including a change pending preparation.
+    pub fn present_mode(&self) -> Option<PresentMode> {
+        match &self.inner {
+            #[cfg(feature = "vulkan")]
+            WindowPresenterInner::Vulkan(presenter) => presenter.present_mode(),
+            #[cfg(feature = "d3d12")]
+            WindowPresenterInner::D3D12(presenter) => presenter.present_mode(),
+        }
+    }
+
+    pub fn set_present_mode(&mut self, mode: PresentMode) -> Result<(), ExecutionError> {
         match &mut self.inner {
             #[cfg(feature = "vulkan")]
-            WindowPresenterInner::Vulkan(presenter) => Ok(presenter.set_vsync(enabled)?),
+            WindowPresenterInner::Vulkan(presenter) => Ok(presenter.set_present_mode(mode)?),
             #[cfg(feature = "d3d12")]
-            WindowPresenterInner::D3D12(presenter) => Ok(presenter.set_vsync(enabled)?),
+            WindowPresenterInner::D3D12(presenter) => Ok(presenter.set_present_mode(mode)?),
         }
     }
 

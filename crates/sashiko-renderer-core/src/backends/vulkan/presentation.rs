@@ -30,7 +30,7 @@ pub(super) fn native(owner: &MemoryOwner, operation: &str, result: vk::Result) -
 pub(super) fn timeout_ns(timeout: Duration) -> u64 {
     timeout.as_nanos().min((u64::MAX - 1) as u128) as u64
 }
-pub use crate::presentation::{PresentOutcome, PresentationConfig};
+pub use crate::presentation::{PresentMode, PresentOutcome, PresentationConfig};
 pub(super) fn validate_config(config: PresentationConfig) -> Result<(), RuntimeError> {
     if !config.has_valid_capacities() {
         return Err(RuntimeError::invalid(

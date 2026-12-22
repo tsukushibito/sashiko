@@ -1025,10 +1025,10 @@ vendor依存の高速化や高度なパス統合は採用しておらず、性�
 各 Presenter を個別に poll する。共通 API の `prepare` は旧世代の退役待ちを `WindowReadiness::Pending` で返す。
 `ExecutionErrorKind::SurfaceLost` を受け取った場合は当該 Presenter を閉じ、新しいウィンドウを既存 Runtime に接続する。
 configは同時表示枠`max_frames`、退役世代上限`max_retired_swapchains`、
-2〜16の希望画像数`desired_images`とVSync要求を持つ。
+2〜16の希望画像数`desired_images`と`present_mode`を持つ。
 実Surfaceの制限に合わせた画像数と、Graph実行枠・表示slot・image indexは別概念である。
 
-両Presenterは`prepare`、`extent`、`resize`、`set_vsync`／`vsync`、`poll`、
+両Presenterは`prepare`、`extent`、`resize`、`set_present_mode`／`present_mode`、`poll`、
 `wait_idle(timeout)`、`close(timeout)`と明示的な旧世代回収を同じ意味で提供する。
 `prepare`で変更を進め、readyなextentと同寸法の完全なlinear RGBA8画像をGraphでexportして
 runtimeの`present`へ渡す。同queueへの別submitでsRGB出力へ変換し、Graph完了のCPU waitは挟まない。
@@ -1058,8 +1058,9 @@ recipe経由では `DisplaySdr::export_for_display` でGraphに画像を指定�
 | `RecreateRequired` | 変更が必要。prepareを進めるまで旧extentを新しい保証として使わない |
 | `Suspended` | 希望extentがゼロ。acquireせず、resizeによる復帰を待つ |
 
-VSync ON／OFFは同期する／しないという要求であり、未対応のモードへ黙ってfallbackしない。
-OFFはVulkanのIMMEDIATE、D3D12のtearing対応を要求する。OS compositorやdriverの実表示は別に扱う。
+`PresentMode::Fifo` が既定。`Immediate` は Vulkan の IMMEDIATE または DXGI の tearing 対応を必要とし、
+`Mailbox` は対応する Vulkan Surface 専用。未対応なら `Unsupported` を返し、現在の要求を保持する。
+[フレーム開始の上限](game-engine.md#frame-pacing)と OS compositor やドライバーによる実際の表示時刻は別に扱う。
 新しい提示に使える枠がすべて処理中のときは、時間計測の有無にかかわらず `NotReady` を返す。
 完了した計測結果の返却が必要な場合は、`CapacityExhausted` の `TimingSamples / ReleaseResults` で区別する。
 その他の容量不足も型付きで返し、呼び出し側は資源ごとの回復条件を確認する。
@@ -1075,7 +1076,7 @@ API固有の証明は[VulkanのWSI設計](vulkan.md#windows-presentation)と
 
 標準recipeと独自Graphを`windowed`の同じcamera・event loopへ接続する。
 通常frameは固定容量のGraph／native／結果slotを再利用する。
-resize／VSync変更／profiling有効化は明示変更境界であり、古いconsumerが残る間はpoll・再試行する。
+resize／提示モード変更／profiling有効化は明示変更境界であり、古いconsumerが残る間はpoll・再試行する。
 メモリ規約にはbuild／compileから表示、poll／退役、readback結果消費・全slot返却までを含める。
 Graph GPU区間と表示用GPU区間、CPU acquire／present費用を分け、display latencyへ読み替えない。
 操作・再実行は[開発手順](../development/gpu-tests.md#windows-presentation)を参照する。
