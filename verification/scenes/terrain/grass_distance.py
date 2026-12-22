@@ -55,9 +55,15 @@ def measure(frame, bounds, bare=None):
     if light.shape[0] > 4:
         result["vertical_contrast_4px"] = float(np.abs(light[4:] - light[:-4]).mean())
     if bare is not None:
-        delta = green_share(region) - green_share(bare[y:bottom, x:right])
+        soil = bare[y:bottom, x:right]
+        delta = green_share(region) - green_share(soil)
         # Includes projected ground cover as well as leaf geometry.
         result["greener_percent"] = float((delta > .035).mean() * 100)
+        # Autumn blades and silver heads need not be greener than soil.
+        # Use the same absolute gate as for specks. Shadows and changes
+        # to lighting also register, so this is not a geometry mask.
+        change = np.max(np.abs(region - soil), axis=2)
+        result["changed_rgb_percent"] = float((change >= 18).mean() * 100)
     return {key: round(value, 3) for key, value in result.items()}
 
 

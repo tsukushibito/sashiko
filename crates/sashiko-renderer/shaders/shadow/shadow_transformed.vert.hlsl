@@ -48,7 +48,7 @@ ShadowVertex main(
 #endif
 #if defined(RENDERER_CAMERA_DEPTH) && !defined(SASHIKO_VISIBILITY) && !defined(SASHIKO_NO_UV0) && !defined(SASHIKO_NO_PARITY)
     if(parameters.first_transform==0xffffffffu) {
-        BladeVertex v=blade_vertex(transform_address(0u,instance_id),position);
+        BladeVertex v=blade_vertex(transform_address(0u,instance_id),position,camera);
         ShadowVertex o=(ShadowVertex)0;
         o.clip_position=project_vertex(camera.view_projection,v.position);
         o.texcoord=v.uv;

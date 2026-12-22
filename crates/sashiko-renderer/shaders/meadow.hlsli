@@ -4,10 +4,24 @@
 #include "meadow_collar.hlsli"
 struct BladeVertex { float3 position; float3 normal; float4 tangent; float2 uv; uint mask; };
 float3 grass_unit(float3 v) { return v*rsqrt(max(dot(v,v),1.e-20)); }
+// Only fill a deficit across the projected blade. Keep the original
+// longitudinal curve, shading frame and taper. The perspective Jacobian
+// magnifies by at most focal * distance / depth^2, including at the edges.
+float3 leaf_span(float3 side, float3 dir, float width, float3 ray, float depth, uint focal) {
+    float3 across=grass_unit(cross(ray,dir));
+    float facing=dot(across,side);
+    float pixel=depth*depth*rsqrt(max(dot(ray,ray),1.e-12))/float(max(focal,1u));
+    float target=min(.60*width,.5*pixel);
+    float deficit=max(0.,target-abs(facing)*width);
+    // Fade through the edge-on singularity instead of flipping both
+    // edges and their texture coordinates in a single frame.
+    float signWeight=clamp(facing*16.,-1.,1.);
+    return width*side+across*(signWeight*deficit);
+}
 // Four independent blades share a cell-relative origin. Each has three
 // quadratic controls, its own material tile, width and transverse axis.
 // A zero width marks padding. All loads stay inside this 96-byte record.
-BladeVertex distant_leaf(uint address, float3 grid) {
+BladeVertex distant_leaf(uint address, float3 grid, CameraData camera) {
     uint slot=min(uint(-grid.z-1.),3u);
     uint4 header=transform_table.Load4(address);
     uint4 packed=transform_table.Load4(address+16u+slot*16u);
@@ -22,7 +36,8 @@ BladeVertex distant_leaf(uint address, float3 grid) {
     bool culm=packed.y==0x7bff7bffu;
     if(culm) q.xz=(p.xz+r.xz)*.5;
     uint tile=(tail>>23)&15u;
-    float width=float((tail>>16)&127u)*.002;
+    float code=float((tail>>16)&63u);
+    float width=.001*(code<=32. ? code : (code<=48. ? 2.*code-32. : 64.+(code-48.)*(190./15.)));
     float sn,cs;
     sincos(float(tail>>27)*0.19634954,sn,cs);
     float t=grid.y;
@@ -31,17 +46,25 @@ BladeVertex distant_leaf(uint address, float3 grid) {
     float3 side=cross(normal,dir);
     float3 center=lerp(lerp(p,q,t),lerp(q,r,t),t);
     float taper=culm ? 1.-.18*t : lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
+    center+=asfloat(header.xyz);
+    float3 span=side*(width*taper);
+    uint focal=((header.w>>9u)&15u)*256u;
+    if((tail&(1u<<22))!=0u && focal!=0u) {
+        float3 ray=center-camera.eye.xyz;
+        float depth=dot(ray,camera.camera_forward_blend.xyz);
+        span=leaf_span(side,dir,width*taper,ray,depth,focal);
+    }
     BladeVertex v;
-    v.position=asfloat(header.xyz)+center+side*((grid.x-.5)*width*taper);
+    v.position=center+span*(grid.x-.5);
     v.normal=normal;
     v.tangent=float4(side,-1.);
     v.uv=float2((float(tile)+.04+.92*grid.x)/16.,.002+.996*t);
-    v.mask=(header.w&511u)|(((header.w>>(tile>=8u ? 17u:9u))&255u)<<9)
-          |((header.w>>25u)<<17u);
+    uint wet=(header.w>>(tile>=8u ? 19u:13u))&63u;
+    v.mask=(header.w&511u)|(((wet<<2u)|(wet>>4u))<<9u)|((header.w>>25u)<<17u);
     return v;
 }
-BladeVertex blade_vertex(uint address,float3 grid) {
-    [branch] if(grid.z<0.) return distant_leaf(address,grid);
+BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
+    [branch] if(grid.z<0.) return distant_leaf(address,grid,camera);
     float4 p=asfloat(transform_table.Load4(address));
     float4 q=asfloat(transform_table.Load4(address+16));
     float4 r=asfloat(transform_table.Load4(address+32));

@@ -146,7 +146,7 @@ float2 rotate2(float2 p,float2 turn) { return float2(dot(p,turn),dot(p,float2(-t
 float3 place(float3 p,float2 shift,float2 turn,float3 origin,float scale,float h,float2 shear) {
     return origin+float3(rotate2((p.xz-shift)*scale,turn),p.y*h).xzy+float3(shear.x,0.,shear.y)*p.y;
 }
-static const uint boundary[11]={0,12,20,22,30,33,34,58,106,116,128};
+static const uint boundary[11]={0,12,20,22,30,33,34,58,90,104,128};
 #ifndef BUDGET
 #include "meadow_collar.hlsli"
 uint granted(uint bin,uint demandIndex,uint count,bool nearRoot,uint patches) {
@@ -212,12 +212,6 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
              uint cogon,uint turf,uint keptCogon,uint pairs,
              float3 foot,float2 shift,float2 rot,uint turn,bool mirror,
              float scale,float tall,float2 breeze,uint thread,uint stride) {
-    // If a crowded vista exhausts its pages, the stable prefix contains
-    // fewer blades than the cooked LOD. Compensate only for that loss.
-    // Keep the original size in isolated plots and bound distant width.
-    float retained=max(1.,float(groups*4u));
-    float pressure=max(1.,float(count)/retained);
-    float widthScale=scale*min(1.35,sqrt(pressure));
     // Start at a different seed rank in each metre. Adjacent copies of
     // an oversubscribed stand should not all keep the very same roots.
     uint2 cell=asuint(int2(floor(foot.xz)));
@@ -235,9 +229,11 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
     uint headStart=2u*(hash%max(1u,pairs));
     uint cogonStart=hash%max(1u,leaves);
     uint turfStart=hash%max(1u,turf);
-    uint wet=mask|(canopy_weight(foot)<<25u);
+    // 9 mask, 4 focal, two 6-bit wetness values, 6 canopy. Keep the
+    // entire canopy code in the float exponent so it cannot be all ones.
+    uint wet=mask|(uint(reuse.y)<<9u)|(canopy_weight(foot)<<25u);
     [unroll] for(uint s=0;s<2u;s++)
-        wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*255.))<<(9u+8u*s);
+        wet|=uint(round(saturate(asfloat(contacts[2u+kind*2u+s]))*63.))<<(13u+6u*s);
     [loop] for(uint group=thread;group<groups;group+=stride) {
         uint4 packed[4];
         uint4 tails=0u;
@@ -293,8 +289,14 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             // its tag without sacrificing blade precision or record space.
             uint middle=firstPoint.w==0. ? 0x7bff7bffu : pair16(q.xz);
             packed[k]=uint4(pair16(p.xz),middle,pair16(r.xz),pair16(float2(p.y,q.y)));
-            uint width=uint(clamp(round(strip.z*widthScale*500.),1.,127.));
-            tails[k]=f32tof16(r.y)|(width<<16)|(tile<<23)|(angle<<27);
+            // Spend a bit on organ identity: old leaves and panicles
+            // can use the same tile. Millimetre precision up to 32 mm,
+            // then 2 mm up to 64 mm and a coarse tail to the pack limit.
+            float mm=strip.z*scale*1000.;
+            float code=mm<=32. ? mm : (mm<=64. ? 16.+.5*mm : 48.+(mm-64.)*(15./190.));
+            uint width=uint(clamp(round(code),1.,63.));
+            uint leaf=uint(firstPoint.w==1.);
+            tails[k]=f32tof16(r.y)|(width<<16)|(leaf<<22)|(tile<<23)|(angle<<27);
         }
         Blade v;
         v.p=float4(foot,asfloat(wet));

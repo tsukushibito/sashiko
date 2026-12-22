@@ -236,11 +236,14 @@ fn distant(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usiz
     let width = match a.part {
         Part::Leaf => {
             let tall = a.tile >= 8;
-            let (fraction, multiplier) = match (tall, far) {
-                (true, false) => (0.57, 4.35),
-                (true, true) => (0.31, 7.55),
-                (false, false) => (0.235, 10.8),
-                (false, true) => (0.127, 18.5),
+            // Keep more of the L2 population. Width is independent of both
+            // the thinning threshold and the artist's density control.
+            let fraction = match (tall, far) {
+                (true, false) => 0.88,
+                (true, true) => 0.62,
+                // A short L2 leaf uses only one segment, L3 uses three.
+                (false, false) => 0.30,
+                (false, true) => 0.18,
             };
             if unit(a.plant, 79) >= 0.54
                 || unit(a.seed, 80) > if tall { 0.64 } else { 0.34 }
@@ -248,7 +251,7 @@ fn distant(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usiz
             {
                 return None;
             }
-            a.width * multiplier / density.sqrt()
+            a.width * if tall { 2.15 } else { 3.2 }
         }
         Part::Culm | Part::Silk => {
             if a.part == Part::Silk && !spine(a) {

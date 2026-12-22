@@ -126,7 +126,9 @@ impl History {
 
 // A distant record packs four independent axes into the same 96 bytes.
 const PACK: usize = 4;
-const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 106, 116, 128];
+// Preserve the close banks through L1. The remaining 70 pages hold
+// 32 K single L2 strips, 56 K L3 blades and 96 K L4 blades per stand.
+const END: [usize; 10] = [12, 20, 22, 30, 33, 34, 58, 90, 104, 128];
 const GRIDS: [(usize, usize); 10] = [
     (8, 2),
     (26, 2),
@@ -336,6 +338,14 @@ fn bind(binding: u32, buffer: BufferHandle, size: u64) -> Binding {
         },
     }
 }
+// The distant record has four bits for the pixel focal length. Round
+// upwards so the half-pixel allowance never grows with quantization.
+// An out-of-range telephoto view keeps the authored width.
+fn focal_bin(height: u32, tan_half_fov: f32) -> u32 {
+    let bin = (height as f32 / (512. * tan_half_fov)).ceil() as u32;
+    if bin <= 15 { bin } else { 0 }
+}
+
 impl Workspace {
     /// Longest authored strip in each bank and bin. When the editor
     /// shares all banks, their lengths must be identical. The last two
@@ -419,6 +429,7 @@ impl Workspace {
                 "invalid meadow interaction window",
             ));
         }
+        let focal = focal_bin(frame.scene_view().extent[1], view[2][3]);
         let (g, programs, history) = frame.meadow_resources()?;
         let contact = upload(g, contacts)?;
         let (
@@ -440,6 +451,7 @@ impl Workspace {
         let mut params = [[0.; 4]; 14];
         params[..13].copy_from_slice(&view);
         params[13][0] = f32::from(reuse);
+        params[13][1] = focal as f32;
         let view = upload(
             g,
             params
@@ -495,6 +507,23 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distant_focal_bound_tracks_the_viewport_independently_of_lod_clamps() {
+        for height in [360, 720, 1080, 1440, 2160, 4320] {
+            for half in [12f32, 28., 45.] {
+                let slope = half.to_radians().tan();
+                let focal = height as f32 / (2. * slope);
+                let code = focal_bin(height, slope);
+                if focal > 15. * 256. {
+                    assert_eq!(code, 0);
+                } else {
+                    let upper = code as f32 * 256.;
+                    assert!(upper >= focal && upper - focal < 256.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn lighting_requires_one_typed_leaf_fill_across_all_banks() {

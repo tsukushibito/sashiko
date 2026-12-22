@@ -347,6 +347,7 @@ fn distant_blades_reuse_seeded_curves_and_only_reduce_density() {
         let d = GrassDesign::preset(preset).unwrap();
         let sk = grow(&d).unwrap();
         let mut counts = [0; 3];
+        let mut triangles = [0; 3];
         for a in sk.axes.iter().filter(|a| a.part == Part::Leaf) {
             let mut retained = true;
             for l in 2..=4 {
@@ -357,8 +358,15 @@ fn distant_blades_reuse_seeded_curves_and_only_reduce_density() {
                     assert_eq!(a.root, b.root);
                     if l >= 3 {
                         assert_eq!(grid, (6 - l, 1));
+                        let (nearer, _) = lod::strip(&d, a, l - 1).unwrap();
+                        // Never get wider as an automatic stand recedes.
+                        assert!(b.width <= nearer.width.max(0.002));
+                        if l == 4 {
+                            assert_eq!(b.width, nearer.width);
+                        }
                     }
                     counts[l - 2] += 1;
+                    triangles[l - 2] += grid.0 * grid.1 * 2;
                 } else {
                     retained = false;
                 }
@@ -368,6 +376,44 @@ fn distant_blades_reuse_seeded_curves_and_only_reduce_density() {
             counts[0] > counts[1] && counts[1] > counts[2] && counts[2] > 0,
             "{preset}: {counts:?}"
         );
+        // In particular the short turf goes from a one-segment strip
+        // to a three-segment template. Fewer leaves alone is insufficient.
+        assert!(
+            triangles.windows(2).all(|pair| pair[0] > pair[1]),
+            "{preset}: {triangles:?}"
+        );
+        if d.stand.ratio == 1. {
+            assert!(counts[1] * 5 >= counts[0] * 4, "{preset}: {counts:?}");
+            assert!(counts[2] * 2 >= counts[0], "{preset}: {counts:?}");
+        }
+    }
+}
+
+#[test]
+fn distant_width_and_density_controls_are_independent() {
+    let mut design = GrassDesign::preset("susuki-autumn").unwrap();
+    let skeleton = grow(&design).unwrap();
+    for level in [3, 4] {
+        let selected = |d: &GrassDesign| {
+            skeleton
+                .axes
+                .iter()
+                .filter(|a| a.part == Part::Leaf)
+                .filter_map(|a| lod::strip(d, a, level).map(|(b, _)| (a.seed, b.width)))
+                .collect::<Vec<_>>()
+        };
+        let baseline = selected(&design);
+        design.lod[level].detail = Some(0.25);
+        let thin = selected(&design);
+        assert!(!thin.is_empty() && thin.len() < baseline.len());
+        assert!(thin.iter().all(|leaf| baseline.contains(leaf)));
+        design.lod[level].retention = Some(0.75);
+        let narrow = selected(&design);
+        assert_eq!(narrow.len(), thin.len());
+        for ((id, width), (same, reduced)) in thin.into_iter().zip(narrow) {
+            assert_eq!(id, same);
+            assert_eq!(reduced, width * 0.75);
+        }
     }
 }
 

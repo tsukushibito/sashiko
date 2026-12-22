@@ -17,7 +17,7 @@ struct Output {
 };
 
 Output main(BISTRO_LOCATION(0) float3 grid : TEXCOORD0, uint index : SV_InstanceID) {
-    BladeVertex v = blade_vertex(transform_address(0u, index), grid);
+    BladeVertex v = blade_vertex(transform_address(0u, index), grid, camera);
     Output o;
     o.position = v.position;
     o.normal = v.normal;

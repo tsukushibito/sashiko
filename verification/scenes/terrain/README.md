@@ -149,6 +149,15 @@ cargo sashiko --project $project run --assets $assets -- @opts --width 1280 --su
 撮影時は `--dry` を外して雨天、`--camera 5` で全景を確認できる。
 `--studio-check` の代わりに `--workspace` と新しい案件のパスを渡せば、対話的に切り替えられる。
 
+遠景は変更前後で群落をそれぞれ再クックし、同じ地形、視点、季節で撮影する。
+比較の基準は `--susuki $season` を `--without-grass` に替えて撮影する。
+全景では [grass_distance.py](grass_distance.py) に
+`valley <変更前の168.png> <変更後の168.png> --without-grass <草なしの168.png>` を渡す。
+林道では `valley` を `road` に替える。入力は 1920 × 1080 の原寸。
+`greener_percent` は草なしに比べて緑の比率が 0.035 より大きく増えた画素の割合、
+`changed_rgb_percent` は RGB のいずれかが 18 階調以上変わった画素の割合で、秋の穂や黄葉も拾える。
+どちらも地表の投影色や陰影を含む。[葉幅と本数の実測](../../../docs/verification/vegetation.md#blade-width)と併せて比較する。
+
 ## 草地 5 種の比較
 
 立体の草は通常表示を含めて生成しない。以下は木・置き石・その影や間接光も外した地上 40 cm からの同条件比較。

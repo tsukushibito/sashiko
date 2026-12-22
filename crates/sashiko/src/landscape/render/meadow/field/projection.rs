@@ -142,7 +142,13 @@ impl Footprint {
         // alone overrepresents bright heads and sunlit leaf tips.
         let depth = (self.height * vigour).clamp(0., 1.);
         let light = cover * (0.84 + 0.06 * vigour) / (1. + (0.66 + 1.75 * depth) * a);
-        [r * light, g * light, b * light, a * cover]
+        // A tall clump exposes its lower leaves between the thinned
+        // ribbons. Let the existing distance-filtered ground carry part
+        // of that layer. Scale premultiplied colour and opacity together.
+        // a + k*a*(1-a) stays in [0,1] and cannot close a painted gap.
+        let understorey = ((depth - 0.12) / 0.4).clamp(0., 1.) * cover;
+        let gain = 1. + understorey * (1. - a);
+        [r * light, g * light, b * light, a * cover].map(|v| v * gain)
     }
 }
 
@@ -192,7 +198,7 @@ mod tests {
             height: 150,
         };
         let green = footprint.sample(site, 0, 0, 0);
-        assert_eq!(green[3], 0.5);
+        assert!((green[3] - 0.675).abs() < 1e-5);
         assert_eq!(green[0], 0.);
         let mut tile = [[green; 6]; 6];
         tile[1][1] = [0.; 4];
@@ -203,6 +209,31 @@ mod tests {
         assert_eq!(inside[1], full[1]);
         assert_eq!(edge[1], full[1]);
         assert!(0 < edge[3] && edge[3] < full[3]);
+    }
+
+    #[test]
+    fn tall_cover_fills_only_existing_clumps_without_changing_their_hue() {
+        let mut source = vec![[80, 160, 40, 128]; FAR * FAR];
+        let site = Site {
+            kind: 0,
+            height: 150,
+            fill: 255,
+        };
+        let sample = |src: &[[u8; 4]], height, fill| {
+            Footprint::new(src, 1, height).sample(Site { fill, ..site }, 0, 0, 0)
+        };
+        let turf = sample(&source, 0.056, 255);
+        let tall = sample(&source, 0.9, 255);
+        let edge = sample(&source, 0.9, 128);
+        assert!((turf[3] - 128. / 255.).abs() < 1e-5);
+        assert!(tall[3] > turf[3] && tall[3] < 1.);
+        assert!(edge[3] > turf[3] * 0.5 && edge[3] < tall[3] * 0.51);
+        assert_eq!(tall[1], 4. * tall[0]);
+        assert_eq!(sample(&source, 0.9, 0), [0.; 4]);
+        source.fill([80, 160, 40, 0]);
+        assert_eq!(sample(&source, 0.9, 255), [0.; 4]);
+        source.fill([80, 160, 40, 255]);
+        assert_eq!(sample(&source, 0.9, 255)[3], 1.);
     }
 
     #[test]
@@ -233,11 +264,14 @@ mod tests {
             height: 150,
             fill: 150,
         };
-        for side in 1..=4 {
-            let fp = Footprint::new(&src, side, 0.4);
-            for i in 0..4 * side {
-                let p = fp.sample(site, i, 0, 3);
-                assert!((p[3] - 0.6 * 150. / 255.).abs() < 0.00001);
+        let cover = 150. / 255.;
+        for (height, gain) in [(0.1, 1.), (0.6, 1. + 0.4 * cover)] {
+            for side in 1..=4 {
+                let fp = Footprint::new(&src, side, height);
+                for i in 0..4 * side {
+                    let p = fp.sample(site, i, 0, 3);
+                    assert!((p[3] - 0.6 * cover * gain).abs() < 0.00001);
+                }
             }
         }
     }

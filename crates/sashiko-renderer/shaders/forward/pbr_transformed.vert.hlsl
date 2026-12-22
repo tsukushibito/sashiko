@@ -40,7 +40,7 @@ struct PbrVertex {
 PbrVertex main(MeshVertex vertex, uint instance_id : SV_InstanceID) {
 #if !defined(RENDERER_MODEL_LIGHTMAP) && !defined(SASHIKO_RECEIVER) && !defined(SASHIKO_NO_TANGENT) && !defined(SASHIKO_NO_UV0)
     if(parameters.first_transform==0xffffffffu) {
-        BladeVertex v=blade_vertex(transform_address(0u,instance_id),vertex.position);
+        BladeVertex v=blade_vertex(transform_address(0u,instance_id),vertex.position,camera);
         PbrVertex o=(PbrVertex)0;
         o.clip_position=project_vertex(camera.view_projection,v.position);
         o.world_position=v.position;
