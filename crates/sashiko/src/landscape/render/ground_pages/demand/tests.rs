@@ -18,7 +18,7 @@ fn requests(view: View, shape: [u32; 2]) -> io::Result<HashSet<PageKey>> {
     let layout = PageLayout::new(shape, 128, 4, 4)?;
     let expected = layout.at_uv(view.uv, 0).unwrap().xy;
     let mut pages = HashSet::new();
-    let focus = view.visit(layout, |key, votes| {
+    let focus = view.visit(layout, true, |key, votes| {
         assert!(votes > 0 && key != layout.root());
         let dims = layout.page_dimensions(key.mip).unwrap();
         for i in 0..2 {
@@ -37,12 +37,20 @@ fn requests(view: View, shape: [u32; 2]) -> io::Result<HashSet<PageKey>> {
 // bottom half of the image on a plane. No rendered pixel data is needed.
 #[test]
 fn motion_keeps_intermediate_pages_under_backpressure() -> io::Result<()> {
+    for streaming in [false, true] {
+        check_return_trip(streaming)?;
+    }
+    Ok(())
+}
+
+fn check_return_trip(streaming: bool) -> io::Result<()> {
     use super::super::{BATCH, SLOTS};
     use sashiko_asset::vt::PageTable;
     let layout = PageLayout::new([2048; 2], 128, 4, 4)?;
     let mut table = PageTable::new(layout, SLOTS as u16)?;
     let mut pending = Vec::new();
     let mut last = None;
+    let mut previous = None;
     let mut counts = [0u32; 17];
     for tick in 0..=240 {
         let f = 0.5 - 0.5 * (tick as f32 * std::f32::consts::TAU / 240.).cos();
@@ -53,11 +61,15 @@ fn motion_keeps_intermediate_pages_under_backpressure() -> io::Result<()> {
             pitch: -0.32 - 0.2 * f,
             ..sample()
         };
-        let predict = v.ahead(last);
-        last = Some(v);
+        let predict = if streaming {
+            v.tracking(last, previous)
+        } else {
+            v.ahead(last)
+        };
+        previous = last.replace(v);
         if tick % 2 == 0 {
             table.begin_requests();
-            predict.visit(layout, |k, w| table.request(k, w))?;
+            predict.visit(layout, streaming, |k, w| table.request(k, w))?;
             for t in pending.drain(..) {
                 assert!(table.completed(t));
             }
@@ -102,8 +114,15 @@ fn motion_keeps_intermediate_pages_under_backpressure() -> io::Result<()> {
         }
     }
     let total: u32 = counts.iter().sum();
-    assert!(total > 0 && counts[0] * 3 >= total * 2);
-    assert!(counts[2] * 100 < total);
+    assert!(total > 0);
+    if streaming {
+        // The velocity filter can defer fine mips. Most samples still
+        // resolve to the desired mip or its immediate parent.
+        assert!(counts[2] * 5 < total);
+    } else {
+        assert!(counts[0] * 3 >= total * 2);
+        assert!(counts[2] * 100 < total);
+    }
     Ok(())
 }
 
@@ -183,6 +202,91 @@ fn fast_tracking_requires_consistent_steps_and_restores_detail_at_rest() -> io::
     let stopped = now.tracking(Some(now), Some(last));
     assert_eq!(requests(stopped, shape)?, requests(now, shape)?);
     assert!(requests(stopped, shape)?.iter().any(|p| p.mip == 0));
+    Ok(())
+}
+
+#[test]
+fn walking_prefetch_keeps_the_visible_mip_but_skips_its_outer_halo() -> io::Result<()> {
+    // At the predicted centre the two page centres span 1.97 and
+    // 2.08 texels per pixel. The second resolves to a parent.
+    let now = sample();
+    let visible = PageKey::leaf([1024, 1030]);
+    let fringe = PageKey::leaf([1026, 1030]);
+    let full = requests(now, [2048; 2])?;
+    assert!(full.contains(&visible) && full.contains(&fringe));
+    let walking = View {
+        travel: HORIZON * 1.5 / 60.,
+        ..now
+    };
+    let pages = requests(walking, [2048; 2])?;
+    assert!(pages.contains(&visible) && !pages.contains(&fringe));
+    assert!(pages.contains(&fringe.parent().unwrap()));
+    Ok(())
+}
+
+#[test]
+fn speed_limit_and_consistency_use_ground_distance_in_every_direction() {
+    let now = sample();
+    for [x, z] in [[0.6, 0.], [0., -0.6], [0.36, 0.48]] {
+        let past = |n: f32| View {
+            uv: [0.5 - x * n / 256., 0.5 - z * n / 256.],
+            ..now
+        };
+        let last = past(1.);
+        // One step is ambiguous. A second matching step at 36 m/s
+        // should work even along an axis (formerly limited to 30 m/s).
+        assert!(now.tracking(Some(last), None) == now);
+        assert!(now.tracking(Some(last), Some(now)) == now);
+        let tracked = now.tracking(Some(last), Some(past(2.)));
+        assert!((tracked.travel - 3.).abs() < 0.001);
+        assert!(
+            tracked
+                .uv
+                .iter()
+                .zip(past(-5.).uv)
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        );
+    }
+    let half = View {
+        uv: [0.5, 0.5 - 0.5 / 256.],
+        ..now
+    };
+    assert_eq!(now.tracking(Some(half), None).travel, 2.5);
+}
+
+#[test]
+fn streamed_detail_tracks_the_lifetime_of_a_page_and_recovers_after_braking() -> io::Result<()> {
+    let shape = [2048; 2];
+    let now = sample();
+    let full = requests(now, shape)?;
+    for (speed, finest) in [(1.5, 0), (6., 2), (24., 4), (36., 4), (120., 5), (300., 6)] {
+        let step = speed / 60.;
+        let past = |n: f32| View {
+            uv: [0.5, 0.5 - step * n / 256.],
+            ..now
+        };
+        let moving = now.tracking(Some(past(1.)), Some(past(2.)));
+        let pages = requests(moving, shape)?;
+        assert_eq!(
+            pages.iter().map(|k| k.mip).min(),
+            Some(finest),
+            "{speed} m/s"
+        );
+        assert_eq!(
+            requests(now.tracking(Some(now), Some(past(1.))), shape)?,
+            full
+        );
+    }
+    // Fully resident source maps retain the original moving footprint.
+    let layout = PageLayout::new(shape, 128, 4, 4)?;
+    let vehicle = View { travel: 2., ..now };
+    let mut unstreamed = HashSet::new();
+    vehicle.visit(layout, false, |k, _| {
+        unstreamed.insert(k);
+        Ok(())
+    })?;
+    assert!(unstreamed.iter().any(|k| k.mip == 1));
+    assert!(requests(vehicle, shape)?.is_subset(&unstreamed));
     Ok(())
 }
 

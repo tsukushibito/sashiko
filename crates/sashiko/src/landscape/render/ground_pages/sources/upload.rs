@@ -60,9 +60,12 @@ impl Sources {
         }
         let [u, v] = view.uv.map(|a| a * l.n as f32 - 0.5);
         let distance = |[x, y]: Key| ((x as f32 - u).powi(2) + (y as f32 - v).powi(2)).to_bits();
+        // Prefer a missing dependency to speculative neighbours. Once
+        // stopped, spend bandwidth only on the current view and gutters.
+        let wanted = |key| window.contains(key) && (moving || self.missing.contains(key));
         let job = self.job.as_mut().unwrap();
         if job.len != 0 {
-            if window.contains(job.key) {
+            if wanted(job.key) {
                 if job.sent == 0 {
                     self.cursor = (0..SLOTS)
                         .map(|i| (self.cursor + i) % SLOTS)
@@ -77,8 +80,10 @@ impl Sources {
         }
         let next = window
             .keys()
-            .filter(|&key| !self.failed[l.index(key)] && !self.resident.contains(key))
-            .min_by_key(|&k| distance(k));
+            .filter(|&key| {
+                wanted(key) && !self.failed[l.index(key)] && !self.resident.contains(key)
+            })
+            .min_by_key(|&k| (!self.missing.contains(k), distance(k)));
         if let Some(key) = next {
             let mut job = self.job.take().unwrap();
             job.key = key;

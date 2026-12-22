@@ -7,7 +7,6 @@ use crate::landscape::render::FOCAL;
 // Copy and publication are separate updates two draws apart.
 // The next draw shares the published batch.
 const HORIZON: f32 = 5.;
-const FAST: f32 = 0.8; // metres per draw, above the normal prediction range
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct View {
@@ -40,23 +39,26 @@ impl View {
         }
     }
 
-    // A single large step could be a cut. Only track fast translations
-    // when consecutive frame displacements agree in direction and speed.
+    // A single long step may be a cut. Only extrapolate it after two
+    // displacements agree. Measure both limits in metres on the ground,
+    // independent of the direction of travel.
     pub fn tracking(self, old: Option<Self>, previous: Option<Self>) -> Self {
-        if let (Some(last), Some(prev)) = (old, previous) {
-            let delta = |a: Self, b: Self| {
-                let x = (a.uv[0] - b.uv[0]) * self.size[0];
-                let z = (a.uv[1] - b.uv[1]) * self.size[1];
-                [x, z]
-            };
-            let [x, z] = delta(self, last);
+        let Some(last) = old else { return self };
+        let delta = |a: Self, b: Self| {
+            let x = (a.uv[0] - b.uv[0]) * self.size[0];
+            let z = (a.uv[1] - b.uv[1]) * self.size[1];
+            [x, z]
+        };
+        let [x, z] = delta(self, last);
+        let speed = x.hypot(z);
+        if speed > 0.5 {
+            let Some(prev) = previous else { return self };
             let [a, b] = delta(last, prev);
-            let speed = x.hypot(z);
-            if (FAST..=10.).contains(&speed) && (x - a).hypot(z - b) <= 0.25 * speed {
-                return self.predict(last);
+            if speed > 10. || (x - a).hypot(z - b) > 0.25 * speed {
+                return self;
             }
         }
-        self.ahead(old)
+        self.predict(last)
     }
 
     /// Predict through the copy and publication steps. Do not extrapolate
@@ -88,9 +90,11 @@ impl View {
             ..self
         }
     }
+
     pub fn visit(
         self,
         layout: PageLayout,
+        streaming: bool,
         mut request: impl FnMut(PageKey, u32) -> io::Result<()>,
     ) -> io::Result<[u32; 2]> {
         let focus = layout
@@ -114,23 +118,34 @@ impl View {
         // and its parents. At rest, include the lower-priority halo too.
         const PRIORITY_RHO: f32 = 2.2;
         let moving = !self.hybrid && self.travel > 0.;
-        // At speed, defer pages crossed in less than the interval
-        // between batches. Never defer mip 6 (8 m at 960 texels/m) or
-        // coarser parents. The shader can still use resident fine pages.
-        let batch_travel = if self.travel >= FAST * HORIZON {
-            2. * self.travel / HORIZON
+        // Allow two update intervals for fine pages and one for
+        // intermediate coverage. Keep mip 6 (8 m at 960 texels/m)
+        // even at high speeds. Resident pages remain usable.
+        let step = self.travel / HORIZON;
+        let max_rho = if moving && streaming {
+            // The shader floors log2 of the projected texel footprint.
+            // Cover its full mip interval before dropping the outer halo.
+            2.
+        } else if moving {
+            PRIORITY_RHO
         } else {
-            0.
+            2.65
         };
-        let max_rho = if moving { PRIORITY_RHO } else { 2.65 };
         // The root is already pinned. Inspect at most a 31x31 window per
         // level, regardless of virtual dimensions or camera altitude.
         for mip in 0..layout.root().mip {
             let side = sx.max(sy);
             let altitude = self.height / side;
-            // Defer new leaves beyond 1.5 pages of predicted travel.
             let defer = moving
-                && ((mip == 0 && self.travel > 1.5 * side) || (mip < 6 && batch_travel > side));
+                && if streaming {
+                    match mip {
+                        0..=3 => side < 4. * step,
+                        4..=5 => side < 2. * step,
+                        _ => false,
+                    }
+                } else {
+                    mip == 0 && self.travel > 1.5 * side
+                };
             if !defer && altitude < 4. * focal_pixels / texels {
                 let [cx, cy] = focus.map(|i| (i >> mip) as i32);
                 let [mx, my] = layout.page_dimensions(mip).unwrap().map(|n| n as i32 - 1);

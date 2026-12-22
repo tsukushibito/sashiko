@@ -185,13 +185,15 @@ Windows で描画する場合は `terrain-rendering` と `d3d12` または `vulk
 `Some(960)` を指定します。さらに `ground_source_cache` に書き込み可能なディレクトリを指定すると、
 [重み・詳細と UV1 格子を 64 m 四方ずつ入れ替えます](../design/terrain.md#ground-streaming)。
 既定値の `None` は全域常駐です。配信を使えるのは立体草の群落を含まない正方形の固定地形で、
-`ground_hybrid` は無効にします。移動中は周囲 3×3 区画を優先し、高速移動では次の転送までに
-通過する細かいページの要求を抑えます。一時的に粗い親ページが見えることがあります。
-停止すると 4×4 区画の範囲と通常の詳細度に戻ります。
+`ground_hybrid` は無効にします。移動中は周囲 3×3 区画を先読みし、移動量に応じて
+短時間で通過する細かいページの生成を抑えます。一時的に粗い親ページが見えることがあります。
+停止すると通常の詳細度に戻り、周囲 4×4 区画のうち、その視点で必要な入力だけを追加で読みます。
+瞬間移動の後も、公開済みのページを使いながら配信を続けます。
 `TerrainRenderer::simulate` が視点に合わせて更新します。時刻を止めたままページの到着を待つ場合は
 `update_ground_pages` を呼びます。終了前に `drain_ground_pages` で最後の投入を回収します。
 `ground_page_stats()` の `inputs` から区画数や転送量、読み込み失敗数を確認できます。
-[負荷と使用量の比較](../verification/world.md#ground-inputs)も参照してください。
+[負荷と使用量の比較](../verification/world.md#ground-inputs)と
+[移動中の負荷と瞬間移動後の画質](../verification/world.md#ground-motion)も参照してください。
 
 [原本の scene](../../crates/sashiko-terrain/src/layout.rs) に開始点 start（XZ）、cameras（eye と target）、rocks（XZ、向き、寸法）、plants、probes（min、max、counts、updates）を設定します。
 向きはラジアンです。地形と水系は長方形にも対応し、描画用の詳細面は最大 160 万三角形です。

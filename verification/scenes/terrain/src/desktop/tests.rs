@@ -30,6 +30,47 @@ fn hybrid_needs_a_rate_and_settling_needs_a_route_capture() {
 }
 
 #[test]
+fn wide_routes_share_fixed_weather_with_shots_and_profiles() {
+    use super::WideRoute;
+
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(
+            ["terrain-lab", "--grass-route", "--wide-route"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    let sweep = parse(&["--frames", "241"]).unwrap();
+    assert_eq!(sweep.options.wide_route, Some(WideRoute::Sweep));
+    let drive = parse(&["drive", "--frames", "601", "--rain-mm-h", "24"]).unwrap();
+    assert_eq!(drive.options.wide_route, Some(WideRoute::Drive));
+    let jump = parse(&[
+        "jump",
+        "--shots",
+        "out",
+        "--settle-at",
+        "121",
+        "--rain-mm-h",
+        "24",
+    ])
+    .unwrap();
+    assert_eq!(jump.options.wide_route, Some(WideRoute::Jump));
+    assert!(parse(&["unknown"]).is_err());
+    assert!(
+        parse(&[
+            "walk",
+            "--frames",
+            "100",
+            "--rain-mm-h",
+            "24",
+            "--rain-hz",
+            "30"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn split_requires_a_vulkan_frame_profile() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(

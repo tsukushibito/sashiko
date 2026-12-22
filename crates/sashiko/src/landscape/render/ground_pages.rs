@@ -321,15 +321,40 @@ impl Pages {
             return Ok(false);
         }
         self.stream.begin_requests();
-        predicted.visit(self.layout, |page, weight| {
-            if let Some(inputs) = &mut self.inputs
-                && !inputs.ready(page)
-            {
-                inputs.stats.blocked_requests += 1;
+        if let Some(inputs) = &mut self.inputs {
+            inputs.begin_requests();
+        }
+        let mut blocked = 0;
+        // Sample each new prediction once, before any missing inputs filter
+        // it. A parent fallback is not a hit on the requested page.
+        #[cfg(feature = "frame-profiling")]
+        let mut sample = trace::FrameCounters::current().map(|row| (row, 0, 0));
+        predicted.visit(self.layout, self.inputs.is_some(), |page, weight| {
+            #[cfg(feature = "frame-profiling")]
+            if let Some((_, requests, hits)) = &mut sample {
+                *requests += 1;
+                if matches!(
+                    self.stream.table(self.id)?.status(page)?,
+                    sashiko_asset::vt::PageUse::Resident(_)
+                ) {
+                    *hits += 1;
+                }
+            }
+            if self.inputs.as_mut().is_some_and(|s| !s.request(page)) {
+                blocked += 1;
                 return Ok(());
             }
             self.stream.prefetch(self.id, page, weight)
         })?;
+        if let Some(inputs) = &mut self.inputs {
+            inputs.stats.blocked_requests += blocked;
+        }
+        #[cfg(feature = "frame-profiling")]
+        if let Some((row, requests, hits)) = sample {
+            row.count("ground_vt.requests", requests);
+            row.count("ground_vt.hits", hits);
+            row.count("ground_vt.blocked_requests", blocked);
+        }
         self.requested = Some(predicted);
         Ok(true)
     }
@@ -381,12 +406,13 @@ impl Pages {
             self.previous = self.view.replace(view);
             return Ok(());
         }
+        let moving = self.view.is_some_and(|last| last.uv != view.uv);
+        let moved = self.request(view)?;
         let pending = if let Some(inputs) = &mut self.inputs {
-            inputs.poll(view, self.view.is_some_and(|last| last.uv != view.uv))?
+            inputs.poll(view, moving)?
         } else {
             false
         };
-        let moved = self.request(view)?;
         if !moved && !self.stream.has_work() && !pending && self.patch.is_none() {
             return Ok(());
         }

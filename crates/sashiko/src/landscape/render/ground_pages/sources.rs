@@ -101,7 +101,7 @@ impl Layout {
     fn window(self, view: View, moving: bool) -> Window {
         // The camera's tile and all eight neighbours cover at least
         // 64 m in every direction (up to the terrain edge). Keep spare
-        // slots for the return trip. At rest fill the wider halo too.
+        // slots for the return trip. At rest allow a wider halo.
         let side = if moving { WINDOW - 1 } else { WINDOW };
         let origin = view.uv.map(|v| {
             let t = v * self.n as f32;
@@ -132,11 +132,10 @@ impl Window {
     }
 }
 
-// One bit per virtual tile. Mirror only accepted directory writes,
-// including the gap between invalidation and a split chart's last row.
-struct Resident([u64; DIRECTORY]);
+// One bit per virtual tile, including the largest supported world.
+struct TileSet([u64; DIRECTORY]);
 
-impl Resident {
+impl TileSet {
     fn contains(&self, [x, y]: Key) -> bool {
         self.0[y] & (1 << x) != 0
     }
@@ -193,11 +192,11 @@ pub struct GroundSourceStats {
     /// Successful publications after warmup.
     pub loaded: u64,
     pub evicted: u64,
-    /// Reads no longer in the camera window when ready to upload.
+    /// Reads whose tiles were no longer needed before publication.
     pub discarded: u64,
     /// Bytes submitted after warmup, including changes to the directory.
     pub transferred: u64,
-    /// Fine page requests skipped while waiting for one or more tiles.
+    /// Fine page requests skipped because at least one source tile was missing.
     pub blocked_requests: u64,
     /// Source submissions deferred due to queue capacity.
     pub deferred: u64,
@@ -209,7 +208,11 @@ pub(super) struct Sources {
     slots: [Option<Key>; SLOTS],
     cursor: usize,
     settled: Option<Window>,
-    resident: Resident,
+    // Mirror only accepted directory writes, including split charts.
+    resident: TileSet,
+    // Accumulate missing inputs across the complete prediction. Keep
+    // this set while the camera is still and the file worker catches up.
+    missing: TileSet,
     worker: Worker,
     job: Option<Tile>,
     reading: bool,
@@ -257,7 +260,7 @@ impl Sources {
         }
         let mut job = Tile::new(l);
         let mut slots = [None; SLOTS];
-        let mut resident = Resident([0; DIRECTORY]);
+        let mut resident = TileSet([0; DIRECTORY]);
         let window = l.window(view, false);
         for (slot, key) in window.keys().enumerate() {
             job.key = key;
@@ -300,6 +303,7 @@ impl Sources {
                 cursor: WINDOW * WINDOW,
                 settled: Some(window),
                 resident,
+                missing: TileSet([0; DIRECTORY]),
                 worker: Worker::start(archive)?,
                 job: Some(job),
                 reading: false,
@@ -312,9 +316,20 @@ impl Sources {
         ))
     }
 
+    pub fn begin_requests(&mut self) {
+        self.missing.0.fill(0);
+        // A turn in place can expose new inputs inside the same window.
+        // Moving windows are always prefetched in full.
+        if self.settled.is_some_and(|w| w.side == WINDOW) {
+            self.settled = None;
+        }
+    }
+
     // Below mip 9 all page edges align with or lie inside one tile. The
     // four-texel gutters can touch one neighbour on either axis.
-    pub fn ready(&self, key: PageKey) -> bool {
+    // Record all missing tiles, returning true only if the entire page
+    // can be generated from the currently published inputs.
+    pub fn request(&mut self, key: PageKey) -> bool {
         if key.mip >= MIP {
             return true;
         }
@@ -324,7 +339,15 @@ impl Sources {
             p.saturating_sub(1) / span..=((p + 1) / span).min(self.layout.n - 1)
         });
         let [xs, ys] = ranges;
-        ys.into_iter()
-            .all(|y| xs.clone().all(|x| self.resident.contains([x, y])))
+        let mut ready = true;
+        for y in ys {
+            for x in xs.clone() {
+                if !self.resident.contains([x, y]) {
+                    self.missing.insert([x, y]);
+                    ready = false;
+                }
+            }
+        }
+        ready
     }
 }

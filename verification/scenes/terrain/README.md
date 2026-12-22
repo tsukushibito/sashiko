@@ -476,6 +476,77 @@ $stress | ConvertTo-Json -Depth 99 -Compress | Set-Content -Encoding utf8NoBOM "
 `--grass-route` を使い、`--wide-route` を外す。
 [結果と制約](../../../docs/verification/world.md#ground-inputs)を参照。
 
+<a id="ground-motion"></a>
+
+### 速度と視点の変化に対する区画配信の負荷を調べる
+
+[広域地形](#wide-terrain)と同じ `$lab`、`$assets`、`wide` の出力を使う。
+`--grass-route --wide-route <経路>` は地表から 2 m、1 描画を 1/60 秒として視点を動かす。
+実機のフレームレートで移動量は変わらない。経路名を省略すると従来の `sweep` になる。
+
+| 経路 | 視点の動き |
+|---|---|
+| `walk`、`run`、`drive` | 1.5、6、24 m/s。中心から +X に 72 m の直線を −Z 方向に進み、301 枚目で Z 方向の中央を通過。601 枚目で引き返す |
+| `turn` | 6 m/s で走り、90 度の脇見と 180 度の反転。181 枚目で引き返し、361 枚目で急停止、482 枚目から再旋回 |
+| `jump` | 中心から X、Z 各方向に一辺の 3/8 離れた対角の 2 点を往復。121、361 枚目に飛び、描画履歴を切り替える。地表キャッシュは維持 |
+| `loop` | 半径が一辺の 3/8 の円を 36 m/s で周回し、視点を進行方向に向け続ける |
+
+`--rain-mm-h 24` で降水と雲量を一定にし、1 時間分の水を計算した状態で水系を固定する。
+風と雨粒は進む。以下は実機の排他枠内で車両を 1 走計測する例。Vulkan は `--vulkan` を加える。
+
+```powershell
+$motion = @('--assets',$assets,'--scene','terrain-rain-gi','--grass-route','--without-grass',
+    '--width','1920','--mute','--no-vsync','--frame-thread','high-qos','--ground-vt','960',
+    '--ground-source-cache',"$taskRun/cache",'--rain-mm-h','24')
+$path = @('--source',"$taskRun/wide/384.json",'--wide-route','drive')
+$out = "$taskRun/d3d12-384-drive-a"
+& $lab @motion @path --terrain-only --frames 600 --profile-warmup 60 --memory-start 60 `
+    --frame-profile "$out.json" --cpu-times "$out-cpu.json" *> "$out.log"
+if ($LASTEXITCODE) { throw $out }
+python -B verification/scenes/terrain/ground_pages.py "$out.json"
+```
+
+- 地形は直進と旋回で 384 m、周回と瞬間移動で 1,024 m 四方を使う。`$path`、`$out` を走行ごとに替える。
+  長時間は `loop` を 36,000 枚実行する。[実測](../../../docs/verification/world.md#ground-motion)と同様に
+  実行ログの初期値、最終値、常駐量、メモリ操作と、`--warmup 0` の全区間の合計を照合する。
+  格子間隔による違いを見るときは、384 m 四方で 9,600 枚、4,096 m 四方で 18,000 枚走らせる。
+  詳細計測を外した提示間隔は、同じ経路で `--frame-profile "$out.json"` を
+  `--frame-intervals "$out-intervals.json"` に替え、出力先を走行ごとに分けて測る。
+- 比較の基準は `dccfe9ea` にこの試験の `src/desktop.rs` と `src/desktop/route.rs` の経路変更を適用し、
+  `Pages::request` に予測ごとの要求・再利用・入力待ちの計数だけを加えたもの。
+  予測、区画の準備判定、転送順は当時の処理を使う。両版を同じ条件でビルドし、各 API・経路で
+  変更前、変更後、変更後、変更前の順に走り、先頭 60 枚を除いた同じ版の 2 走をまとめる。
+- 異なる制御は生成枚数も変わるので、`--against` を使わず方式ごとに集計する。
+  `hit_rate` は予測を更新したときの延べ要求のうち、その段が既に公開済みだった割合。
+  親による代用は含まない。`blocked_requests` は外周までの合成元が揃わなかった延べ要求数。
+- `jump` の初回は集計に `--warmup 120 --through 360`、戻りは `--warmup 360 --through 600`、
+  `turn` の停止から 120 枚は `--warmup 360 --through 480` を指定する。末尾も含む。
+  `events.published.last` から着地または停止したフレーム番号を引くと最後の公開指示までの描画数になる。
+- 開発検証は[配信版の検査](#ground-inputs)と同じビルドと予熱で、384 m の `turn` を 481 枚、
+  1,024 m の `jump` と 4,096 m の `loop` を各 241 枚、384 m の `loop` を 225 枚実行する。
+  別に分割転送用の谷と林道、`ravine.json` の近接往復を上記の検査と同じ設定で追加する。
+- 画像確認には `& $lab @motion @path --shots "$out-images" --settle-at 210` を使う。
+  `turn` は 361、`jump` は 121 で止める。以降は視点と天候を固定し、`hold-120.png` と比べる。
+  `--all-frames` を加えると途中の画像もすべて残る。撮影は毎回完了を待つため、通常描画の時間は
+  フレーム計測から求める。計時の `--terrain-only` は水面と配置物の描画を外し、撮影では残す。
+- 移動中は `--all-frames` で撮影し、同じ経路の 2 走を `$before`、`$after` に指定する。
+  `python -B verification/scenes/terrain/check_ground_pages.py $before $after --motion-through 210`
+  で 1 枚目から指定した番号まで 6 枚ごとに比較する。旋回は 361 を指定する。
+  `lowest_bottom_ratio` は画面下端 236 行の細部コントラストの後者 / 前者の最小値、
+  `lowest_bottom_frame` はその番号。前者の細部が 1.5 階調以下のときは比だけを省く。
+  `bottom_samples` は比を取れた枚数。0 枚なら最小値と番号は `null`。停止後の画像は含まない。
+- 画像の復帰は `--settle-at 121 --all-frames` の `jump` の 2 走を下記に渡して調べる。
+  各版で着地を 0、停止後の 119 枚目までを対象に、同じ版の `hold-120.png` と RGB の平均絶対差を取る。
+  `full` は全景、`near` は停止試験と同じ左下 960×432 画素。`stable_from` は以降ずっと
+  0.5 階調以内になる最初の描画で、参照画像より前に収まらなければ `null`。
+  `endpoint` は停止 120 枚後の 2 版間の比較。収束速度と最終画質を分けて確認する。
+
+```powershell
+python -B verification/scenes/terrain/check_ground_pages.py $before $after --recovery-at 121
+cargo sashiko qa diff "$before/hold-120.png" "$after/hold-120.png" "$taskRun/hold-diff" `
+    --channel-tolerance 2 --changed-fraction 0.01
+```
+
 <a id="ground-stripes"></a>
 
 #### 土と砂利の反復模様を撮る

@@ -9,7 +9,9 @@ AO_PASSES = ("post_horizon.comp", "post_occlude.comp")
 SSR_PASSES = ("post_zpair.comp", "post_zreduce.comp", "post_trace.comp", "post_reflect.comp")
 
 
-def samples(path, warmup):
+def samples(path, warmup, through=None):
+    if through is not None and through <= warmup:
+        raise ValueError("last frame must follow warmup")
     with path.open(encoding="utf-8") as stream:
         next(stream)  # Clock anchors.
         for index, line in enumerate(stream, 1):
@@ -25,6 +27,10 @@ def samples(path, warmup):
             opaque = sum(t["ns"] for label, t in draw["passes"] if label == "scene_opaque")
             counters = {k.removeprefix("ground_vt."): v for k, v in row["counters"].items()
                         if k.startswith("ground_vt.")}
+            requested = counters.get("requests", 0)
+            if not (0 <= counters.get("hits", 0) <= requested
+                    and 0 <= counters.get("blocked_requests", 0) <= requested):
+                raise ValueError(f"{path}: inconsistent VT demand at {index}")
             # A missing timestamp for a submitted batch cannot be counted as zero.
             submitted = counters.get("submissions", 0)
             if (not opaque or submitted != int("gpu_ns" in counters)
@@ -41,6 +47,10 @@ def samples(path, warmup):
             for stage, ns in draw["cpu_ns"].items():
                 times[f"draw_{stage}_cpu"] = ns
             yield times, counters, draw
+            if index == through:
+                return
+    if through is not None:
+        raise ValueError(f"{path}: missing requested end frame {through}")
 
 
 def pass_group(name):
@@ -76,13 +86,13 @@ def breakdown(times, draw):
     return groups, passes
 
 
-def compare(left, right, warmup, limit):
+def compare(left, right, warmup, limit, through=None):
     """Match work before filtering. A long interval removes both sides of a pair."""
     groups, passes = [], Counter()
     count = 0
     for a, b in zip(left, right, strict=True):
         start = count
-        for first, second in zip(samples(a, warmup), samples(b, warmup), strict=True):
+        for first, second in zip(samples(a, warmup, through), samples(b, warmup, through), strict=True):
             count += 1
             ta, ca, da = first
             tb, cb, db = second
@@ -116,12 +126,12 @@ def compare(left, right, warmup, limit):
                 pass_mean_delta_ms={k: ns / used / 1e6 for k, ns in passes.items()})
 
 
-def summarize(paths, warmup):
-    intervals, totals = {}, Counter()
+def summarize(paths, warmup, through=None):
+    intervals, totals, events = {}, Counter(), {}
     count = None
     for path in paths:
         n = 0
-        for times, counters, draw in samples(path, warmup):
+        for times, counters, draw in samples(path, warmup, through):
             # Sum repeated reductions before taking percentiles. A disabled
             # effect contributes zero to that frame, including in the total.
             _, passes = breakdown(times, draw)
@@ -131,6 +141,14 @@ def summarize(paths, warmup):
             times["ao_ssr"] = times["ao"] + times["ssr"]
             n += 1
             totals.update(counters)
+            # Report absolute issue frames. A pause in generation need
+            # not mean publication or a pending tile upload has finished.
+            for key in ("generated", "published", "source_bytes", "blocked_requests", "submissions"):
+                if counters.get(key, 0):
+                    frame = warmup + n
+                    event = events.setdefault(key, dict(first=frame, last=frame))
+                    event["first"] = min(event["first"], frame)
+                    event["last"] = max(event["last"], frame)
             for name, ns in times.items():
                 intervals.setdefault(name, []).append(ns / 1e6)
         if not n or count not in (None, n):
@@ -145,7 +163,9 @@ def summarize(paths, warmup):
         return dict(median=round(median(values), 7), p95=round(p95, 6), p99=round(p99, 6),
                     max=round(values[-1], 6), mean=round(mean(values), 7))
 
-    return dict(frames=count * len(paths), counters=dict(totals),
+    requests = totals["requests"]
+    return dict(frames=count * len(paths), counters=dict(totals), events=events,
+                hit_rate=totals["hits"] / requests if requests else None,
                 ms={key: report(values) for key, values in intervals.items()})
 
 
@@ -153,16 +173,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("captures", nargs="+", type=Path, help="same API, mode and camera route")
     parser.add_argument("--warmup", type=int, default=60, help="frames to discard per capture")
+    parser.add_argument("--through", type=int, help="last frame to include per capture (one-based)")
     parser.add_argument("--against", nargs="+", type=Path, help="compare paired captures, second minus first")
     parser.add_argument("--interval-under-ms", type=float, help="keep pairs with both presentation intervals below this limit")
     args = parser.parse_args()
     if args.warmup < 0:
         parser.error("warmup must be non-negative")
+    if args.through is not None and args.through <= args.warmup:
+        parser.error("--through must be greater than --warmup")
     limit = args.interval_under_ms
     if limit is not None and (not args.against or not 0 < limit < float("inf")):
         parser.error("--interval-under-ms requires --against and a positive finite limit")
     if args.against:
-        data = compare(args.captures, args.against, args.warmup, limit)
+        data = compare(args.captures, args.against, args.warmup, limit, args.through)
     else:
-        data = summarize(args.captures, args.warmup)
+        data = summarize(args.captures, args.warmup, args.through)
     print(json.dumps(data, indent=2))

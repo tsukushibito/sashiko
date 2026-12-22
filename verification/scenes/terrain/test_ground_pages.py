@@ -82,6 +82,43 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(timing["p99"], 11.006)
         self.assertEqual(timing["max"], 20.006)
 
+    def test_jump_window_counts_requests_and_delayed_publication_across_runs(self):
+        for path, delay, requests in [(self.a, 1, 3), (self.b, 2, 7)]:
+            rows = [frame(i) for i in range(1, 6)]
+            rows[1]["counters"].update({"ground_vt.requests": requests, "ground_vt.hits": 2,
+                                        "ground_vt.blocked_requests": 1, "ground_vt.generated": 4})
+            for i in [0, 1 + delay, 4]:
+                rows[i]["counters"]["ground_vt.published"] = 4
+            path.write_text("{}\n" + "".join(json.dumps(f) + "\n" for f in rows), encoding="utf-8")
+        data = summarize([self.a, self.b], 1, 4)
+        self.assertEqual(data["frames"], 6)
+        self.assertEqual(data["hit_rate"], .4)
+        self.assertEqual(data["counters"]["published"], 8)
+        self.assertEqual(data["events"]["published"], {"first": 3, "last": 4})
+        self.assertEqual(data["events"]["blocked_requests"]["last"], 2)
+        self.assertIsNone(summarize([self.a], 2, 3)["hit_rate"])
+        with self.assertRaisesRegex(ValueError, "end frame"):
+            summarize([self.a], 0, 6)
+        with self.assertRaisesRegex(ValueError, "follow warmup"):
+            summarize([self.a], 1, 1)
+
+    def test_bounded_pair_compares_only_the_selected_frames(self):
+        left = [frame(i) for i in range(1, 5)]
+        right = [frame(i, opaque=8) for i in range(1, 5)]
+        self.run_pair(left, right)
+        report = compare([self.a], [self.b], 1, None, 3)
+        self.assertEqual(report["pairs"], 2)
+        self.assertEqual(report["ms"]["combined_gpu"]["mean_delta"], .004)
+        with self.assertRaisesRegex(ValueError, "end frame"):
+            compare([self.a], [self.b], 1, None, 5)
+
+    def test_invalid_demand_does_not_count_as_hits(self):
+        for key in ("hits", "blocked_requests"):
+            row = frame(1)
+            row["counters"].update({"ground_vt.requests": 1, "ground_vt." + key: 2})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "inconsistent VT demand"):
+                self.run_pair([row], [row])
+
     def test_mismatched_work_is_rejected_even_on_slow_frames(self):
         for key in ("draws", "passes", "vt"):
             changed = frame(2, vfx=(2,), interval=12)

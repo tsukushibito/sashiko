@@ -37,6 +37,8 @@ mod capture;
 mod geometry_tests;
 #[path = "../../support/profile.rs"]
 mod profile;
+mod route;
+use route::WideRoute;
 #[path = "../../support/quality.rs"]
 mod support;
 #[cfg(test)]
@@ -121,9 +123,10 @@ pub(super) struct Options {
     /// Repeat a ground-relative pass from the meadow to the edge of the road.
     #[arg(long,conflicts_with_all=["camera","survey"])]
     grass_route: bool,
-    /// Extend the ground-relative camera route across 64 m tile boundaries.
-    #[arg(long, requires = "grass_route", conflicts_with = "grass_demo")]
-    wide_route: bool,
+    /// Extend the ground-relative route. With no name, repeat the diagonal sweep.
+    #[arg(long, value_enum, num_args=0..=1, default_missing_value="sweep",
+          requires = "grass_route", conflicts_with = "grass_demo", group = "weather_route")]
+    wide_route: Option<WideRoute>,
     /// End the route on this shot and render 120 more frames with frozen weather and camera.
     #[arg(long, requires_all = ["shots", "grass_route"], conflicts_with_all = ["grass_demo","still"], value_parser=clap::value_parser!(u32).range(1..))]
     settle_at: Option<u32>,
@@ -137,7 +140,7 @@ pub(super) struct Options {
     #[arg(long, value_parser=["meadow","green","dry","moss","litter","strip"],requires="bare_ground",conflicts_with_all=["studio_check","visual_qa"])]
     ground_style: Option<String>,
     /// Repeatable ground comparison with light-based exposure and a fixed camera path.
-    #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera")]
+    #[arg(long, value_enum, requires_all = ["shots", "bare_ground"], conflicts_with = "camera", group="weather_route")]
     survey: Option<camera::Survey>,
     /// Use the studio meter and record the completed EV instead of metering the light.
     #[arg(long, requires = "survey")]
@@ -148,13 +151,13 @@ pub(super) struct Options {
     /// Hold clear weather during a survey, including on a GI route.
     #[arg(long, requires = "shots")]
     dry: bool,
-    /// Hold a fixed rain intensity for ten seconds, with identical cloud cover.
-    #[arg(long, requires="survey", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
+    /// Hold rainfall and cloud cover constant for a survey or wide route.
+    #[arg(long, requires="weather_route", conflicts_with="dry",value_parser=clap::value_parser!(u8).range(0..=90))]
     rain_mm_h: Option<u8>,
     #[arg(long,requires="rain_mm_h",value_parser=clap::value_parser!(u8).range(0..=15))]
     wind_mps: Option<u8>,
     /// Presentation frequency for a fixed-rate survey. Rain ticks stay at 60 Hz.
-    #[arg(long,requires="rain_mm_h",value_parser=["30","60","120"])]
+    #[arg(long,requires_all=["rain_mm_h","survey"],value_parser=["30","60","120"])]
     rain_hz: Option<String>,
     /// Launch the interactive editor in heavy rain.
     #[arg(long,conflicts_with_all=["shots","visual_qa","frames","studio_check"])]
@@ -271,7 +274,7 @@ struct Stage {
     scene: Scene,
     choice: Option<usize>,
     grass_route: bool,
-    wide_route: bool,
+    wide_route: Option<WideRoute>,
     grass_demo: bool,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
@@ -493,7 +496,7 @@ fn capture_lens(
     survey: Option<camera::Survey>,
     choice: Option<usize>,
     grass_route: bool,
-    wide_route: bool,
+    wide_route: Option<WideRoute>,
     tick: u32,
     n: u32,
 ) -> Result<Option<Lens>> {
@@ -511,26 +514,29 @@ fn capture_lens(
         }
         return Ok(Some(lens));
     }
-    let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
-    let [x, z] = if wide_route {
+    let ([x, z], yaw, pitch, height) = if let Some(route) = wide_route {
         let [min, max] = ground.detail.base().grid().bounds();
-        let radius = ((max[0] - min[0]).min(max[1] - min[1]) * 0.375).min(224.);
-        let distance = radius * (2. * f - 1.);
-        [
-            (max[0] + min[0]) * 0.5 + distance,
-            (max[1] + min[1]) * 0.5 - distance,
-        ]
+        let size = (max[0] - min[0]).min(max[1] - min[1]);
+        let (offset, yaw, pitch) = route.pose(tick, size);
+        let xz = std::array::from_fn(|i| (min[i] + max[i]) * 0.5 + offset[i]);
+        (xz, yaw, pitch, 2.)
     } else {
-        [-9.5 + 5. * f, 3.5 - 6. * f]
+        let f = 0.5 - 0.5 * ((tick - 1) as f32 * std::f32::consts::TAU / 240.).cos();
+        (
+            [-9.5 + 5. * f, 3.5 - 6. * f],
+            0.27 - 0.6 * f,
+            -0.32 - 0.2 * f,
+            0.40 + 1.2 * f,
+        )
     };
     let h = ground
         .detail
         .height([x, z])
         .ok_or("meadow route outside terrain")?;
     Ok(Some(Lens {
-        eye: Vec3::new(x, h + if wide_route { 2. } else { 0.40 + 1.2 * f }, z),
-        yaw: 0.27 - 0.6 * f,
-        pitch: -0.32 - 0.2 * f,
+        eye: Vec3::new(x, h + height, z),
+        yaw,
+        pitch,
     }))
 }
 impl Stage {
@@ -549,9 +555,6 @@ impl Stage {
             self.feet = self.rt.ground.feet([-4.5, 0.])?;
             self.rt.weather.reset();
             self.rt.grass.motion.clear();
-            if let Some(p) = &mut self.rt.probes {
-                p.cut();
-            }
         }
         if self.scene == Scene::Erosion && (n == 32 || n == 1 && tick > 1) {
             let mut doc = self.base.document().clone();
@@ -612,12 +615,17 @@ impl Stage {
                 self.rt.lens = Lens::look([-9.3, y + 0.76, 3.12], [-9.3, y + 0.07, 2.55]);
             }
         }
-        if n == 1 {
+        // A jump invalidates temporal history without rewinding the weather
+        // or reloading the terrain cache. A continuous turn keeps history.
+        if n == 1 || self.wide_route.is_some_and(|route| route.cut(tick)) {
+            if let Some(p) = &mut self.rt.probes {
+                p.cut();
+            }
             renderer.cut_camera(self.rt.lens.view(self.rt.extent)?)?;
         }
         self.rt.snapshot = if self.steady {
-            // Start with an hour of accumulated water. A ten-second observation
-            // is shorter than one hydrology step. Wind and drops run in real time.
+            // Freeze hydrology after an hour of accumulated water. Keep
+            // wind and drops running, even on long camera routes.
             if n == 1 {
                 for _ in 0..120 {
                     let at = self.rt.weather.water.time()

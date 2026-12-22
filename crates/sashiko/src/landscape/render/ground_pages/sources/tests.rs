@@ -37,7 +37,7 @@ fn fixture() -> Result<(TerrainDetail, Baked)> {
 
 #[test]
 fn resident_tiles_include_directory_corners_and_exclude_partial_replacements() {
-    let mut resident = Resident([0; DIRECTORY]);
+    let mut resident = TileSet([0; DIRECTORY]);
     for k in [[63, 0], [0, 63], [63, 63]] {
         resident.insert(k);
     }
@@ -137,10 +137,15 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
         assert_eq!(&chart.data[at..at + row.len()], row);
     }
     let page = |i, mip| PageKey { xy: [i; 2], mip };
-    assert!(sources.ready(page(1025, 0)));
-    assert!(!sources.ready(page(1024, 0)));
-    assert!(sources.ready(page(0, 9)));
-    assert!(sources.ready(page(6, 8)));
+    assert!(sources.request(page(1025, 0)));
+    assert!(!sources.request(page(1024, 0)));
+    // Include all three missing neighbours of the resident corner.
+    for k in [[1, 1], [2, 1], [1, 2]] {
+        assert!(sources.missing.contains(k));
+    }
+    assert!(!sources.missing.contains([2, 2]));
+    assert!(sources.request(page(0, 9)));
+    assert!(sources.request(page(6, 8)));
     let mut far = view;
     far.uv = [1.; 2];
     assert!(!sources.poll(far, true)?);
@@ -156,7 +161,30 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
     assert_eq!(sources.stats.resident, 16);
     assert_eq!(sources.settled, Some(l.window(view, false)));
     sources.resident.remove(sources.slots[0].take().unwrap());
-    assert!(!sources.ready(page(6, 8)));
+    assert!(!sources.request(page(6, 8)));
+
+    // A stationary window need not be populated just to show the
+    // overview. A turn can reveal missing input without changing tiles.
+    sources.begin_requests();
+    assert!(sources.request(page(0, MIP)));
+    assert!(!sources.poll(far, false)?);
+    assert!(!sources.reading);
+    assert_eq!(sources.settled, Some(l.window(far, false)));
+
+    sources.begin_requests();
+    assert!(!sources.request(page(6 * 512 + 1, 0)));
+    let start = std::time::Instant::now();
+    while !sources.poll(far, false)? {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        std::thread::yield_now();
+    }
+    // [7,7] is closer to the eye, but is not a dependency.
+    assert_eq!(sources.job.as_ref().unwrap().key, [6, 6]);
+    sources.begin_requests();
+    assert!(!sources.poll(far, false)?);
+    assert!(!sources.reading);
+    assert_eq!(sources.stats.discarded, 2);
+    assert_eq!(sources.stats.resident, 16);
     drop(sources);
     let (_, fresh) = fixture()?;
     let file = fs::read_dir(&dir)?.next().unwrap()?.path();

@@ -2,6 +2,7 @@
 
 ## 確認済みの範囲と制限
 
+- **[地表 VT の移動負荷と瞬間移動](world.md#ground-motion)**　草なしの車両走行（24 m/s）で地表 VT の GPU 平均と転送量は約半分になり、GPU 合計の中央値は D3D12 で 0.122 ms、Vulkan で 0.110 ms 短縮しました。歩行と旋回ではほぼ同じです。1,024 m 四方で瞬間移動後の近景が落ち着くまで、両 API とも 48 → 44 描画でした。
 - **[草の群生と地表への移行](vegetation.md#meadow-transition)**　Terrain Lab の対岸で目立っていた升目が弱まり、短草部分の上下 4 画素の明暗差は夏秋とも約半分になりました。RTX 3060・1080p の雨天移動で平均 84.27〜92.31 fps。草の GPU 時間の p95 は 0.266〜0.429 ms 増え、3,840 区間中 17 区間で 16.67 ms を超えました。
 - **[土と砂利の反復模様を抑制](world.md#ground-stripes)**　Terrain Lab の 1,024 m 四方の同じ斜面で、80 cm 周期に対応する明暗の振幅が停止直前に約 97%、停止 120 枚後に約 96% 減りました。3 地形・2 API で GPU 合計の中央値の変化は −0.029〜+0.021 ms です。
 - **[全域 VT 960 の区画配信を軽量化](world.md#ground-inputs)**　50 cm 格子、384 m 四方の往復で、GPU 合計の中央値は旧配信版から D3D12 で 0.242 ms、Vulkan で 0.276 ms 短縮しました。移動中は細かいページの要求を抑え、転送量を約 69% 減らしました。[4,096 m 四方](world.md#wide-terrain)の実機確認は 8 m 格子です。起動時の全域展開とメッシュの制限は残ります。
@@ -54,7 +55,7 @@
 
 | 分野 | 主な比較・再現条件 |
 |---|---|
-| [広域描画とワールド編集](world.md) | 区画の先読み、地形の造成、提案の採否、通しプレイ、[残響の谷の DDGI と林床の受光・負荷](world.md#valley-ddgi)、[木陰の霧](world.md#valley-fog)、時間的 AA |
+| [広域描画とワールド編集](world.md) | [地表 VT の移動負荷と復帰](world.md#ground-motion)、区画の先読み、地形の造成、提案の採否、通しプレイ、[残響の谷の DDGI と林床の受光・負荷](world.md#valley-ddgi)、[木陰の霧](world.md#valley-fog)、時間的 AA |
 | [森林 LOD](forest.md) | 谷の樹木の連続性、2 km 四方の配信と実機負荷 |
 | [樹木・草花・森林](vegetation.md) | [草の風・接触・雨](vegetation.md#grass-interaction)、[ノシバとチガヤの接写・GPU 再構築・草原 LOD](vegetation.md#grass-gpu)、[立体草の配置・配布と GPU 負荷](world.md#terrain-meadow)、葉群カード、深度プリパス、VSM、体積霧、林床 |
 | [シーンの表示](scenes.md) | Bistro と Sponza の昼景、Namaqualand の歩行 |
