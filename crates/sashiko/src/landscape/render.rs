@@ -141,6 +141,7 @@ impl Default for TerrainSettings {
 }
 pub struct TerrainRenderer {
     pub grass: meadow::Grass,
+    pub rocks: geometry::Outcrops,
     pub models: Option<Models>,
     pub indices: [usize; geometry::OBJECTS + 1],
     terrain_draws: usize,
@@ -246,10 +247,12 @@ impl TerrainRenderer {
         } else {
             0
         };
+        let rock_slots = geometry::Outcrops::mesh_count(ground.rocks.as_deref());
+        let capacity = (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
-            meshes: (geometry::OBJECTS + 2 + grass_slots) * 2,
-            retired_mesh_versions: (geometry::OBJECTS + 2 + grass_slots) * 2,
+            meshes: capacity,
+            retired_mesh_versions: capacity,
         })?;
         let bounds = Bounds::new(
             [origin[0] - 1., -32., origin[1] - 1.],
@@ -294,6 +297,12 @@ impl TerrainRenderer {
         } else {
             None
         };
+        let rocks = geometry::Outcrops::load(
+            &mut meshes,
+            ground.rocks.as_deref(),
+            outcrop.unwrap_or(handles[geometry::ROCK]),
+            quality,
+        )?;
         let terrain_draws = geo
             .pages
             .iter()
@@ -411,7 +420,11 @@ impl TerrainRenderer {
             let groups = MeshletOptions {
                 // Cover is merged by material. Keep trees and rocks partitioned
                 // when the camera reveals a new set of shadow pages.
-                max_groups: if models.is_some() { 2048 } else { 1024 },
+                max_groups: if models.is_some() || rock_slots > 0 {
+                    2048
+                } else {
+                    1024
+                },
                 cull: true,
                 sort: false,
             };
@@ -445,6 +458,7 @@ impl TerrainRenderer {
                 read,
             )?)
             .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
+        rocks.register(&mut scene_assets, &meadow::Grass::default());
         if let Some(mesh) = water_mesh {
             scene_assets.preload_mesh(mesh);
         }
@@ -525,7 +539,7 @@ impl TerrainRenderer {
             &grass,
         )?;
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
-        grass.register(&mut ready);
+        rocks.register(&mut ready, &grass);
         if let Some(mesh) = water_mesh {
             ready.preload_mesh(mesh);
         }
@@ -537,6 +551,7 @@ impl TerrainRenderer {
         weather.uptake = uptake;
         let mut stage = Self {
             grass,
+            rocks,
             models,
             indices,
             terrain_draws,
@@ -579,7 +594,7 @@ impl TerrainRenderer {
     }
     pub fn trace(&mut self, renderer: &mut WindowRenderer, geo: geometry::Rays) -> Result<()> {
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
-        self.grass.register(&mut assets);
+        self.rocks.register(&mut assets, &self.grass);
         if let Some(mesh) = self.water_mesh {
             assets.preload_mesh(mesh);
         }
@@ -759,6 +774,7 @@ impl TerrainRenderer {
         } else {
             &self.objects[..]
         };
+        let objects = self.rocks.draw(self.lens, self.extent, objects);
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)
             .with_bounds(self.bounds);

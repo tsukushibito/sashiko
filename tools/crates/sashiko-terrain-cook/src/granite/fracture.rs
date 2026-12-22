@@ -53,6 +53,17 @@ impl Block {
         // on a fresh fracture even when the old exterior is deeply weathered.
         let cut = Vec3::new(rand(71) * 1.85 - 1., rand(72) * 1.55 - 0.45, 0.72).normalize_or_zero();
         faces.push((cut, if bedded { 0.39 } else { 0.33 } + 0.14 * rand(73)));
+        // A second joint intersects the upper weathered surface. Cut the
+        // crown to one side of the strike, preserving the full buttress below.
+        let skew = if rand(75) > 0.5 { 1. } else { -1. };
+        let crown = Vec3::new(
+            skew * (0.36 + rand(76) * 0.58),
+            0.54 + 0.42 * rand(77),
+            0.11 + 0.63 * rand(78),
+        )
+        .normalize_or_zero();
+        // Keep the split origins inside this additional half-space.
+        faces.push((crown, 0.344 + rand(79) * 0.116));
         for k in 0..9 + (rand(74) * 15.) as u64 {
             let r = |j| rand(90 + 4 * k + j) * 2. - 1.;
             let n = Vec3::new(r(0), r(1), r(2)).normalize_or_zero();
@@ -98,7 +109,7 @@ impl Block {
             scale = scale.max(projection) + a * a / (4. * k);
         };
         for &(n, h) in &self.faces {
-            clip(n, h, 0.022 + 0.30 * self.age.powi(2));
+            clip(n, h, 0.018 + 0.23 * self.age.powi(2));
         }
         if let Some((n, h)) = self.split {
             clip(n * (-side), -side * h, 0.015);
@@ -108,10 +119,18 @@ impl Block {
         let broad = noise(self.seed ^ 12, p * 2.8);
         let chip = noise(self.seed ^ 16, p * 10.);
         let grit = noise(self.seed ^ 21, p * 26.);
-        let mut damage = 0.032 - 0.048 * broad + 0.021 * chip + 0.008 * grit;
+        let mut damage = 0.039 - 0.073 * broad + 0.041 * chip + 0.016 * grit;
         if self.bedded {
-            damage *= 0.84;
+            damage *= 0.92;
         }
+        // A spall removes a shallow plate on one side of a joint. Vary its
+        // footprint with the parent face so the fracture never encircles it.
+        let (axis, level) = self.joints[1];
+        let plane = p.dot(axis) - level;
+        let patch = smooth(0.35 + 1.72 * noise(self.seed ^ 73, p * 3.2) + 0.25 * chip);
+        let lip = smooth((plane + 0.055 * broad + 0.016 * chip) / 0.038);
+        let depth = smooth(1. - plane.abs() / 0.34);
+        damage += patch * lip * depth * (0.157 - 0.052 * self.age);
         // A chipped furrow has an irregular depth and loses continuity along
         // the fault. The sub-centimetre continuation belongs to the material.
         for (k, &(n, h)) in self.joints.iter().enumerate() {
@@ -119,7 +138,7 @@ impl Block {
             let close = smooth(1. - path / (0.049 + 0.01 * self.age));
             if close > 0. {
                 let lost = smooth(0.58 + noise(self.seed ^ (180 + k as u64), p * 4.));
-                damage += close * lost * (0.067 - 0.028 * self.age);
+                damage += close * lost * (0.099 - 0.039 * self.age);
             }
         }
         if let Some((n, h)) = self.split {
@@ -131,7 +150,7 @@ impl Block {
             let joint = smooth(1. - gap / 0.075);
             damage = lerp(
                 damage,
-                opening * (0.008 + 0.30 * damage.max(0.) + 0.006 * self.age),
+                opening * (0.005 + 0.21 * damage.max(0.) + 0.004 * self.age),
                 joint,
             );
         }

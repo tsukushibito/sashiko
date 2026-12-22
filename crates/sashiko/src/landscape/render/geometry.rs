@@ -5,6 +5,8 @@ use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
+mod outcrops;
+pub use outcrops::{Outcrops, RockDraws};
 pub(super) mod mineral;
 pub use cover::{Cover, Models};
 
@@ -179,34 +181,6 @@ pub struct Page {
 }
 
 fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<MeshData> {
-    let mut normals = vec![[None, None, None]; field.library.prototypes.len()];
-    for rock in &field.instances {
-        let i = rock.prototype as usize;
-        let lod = match rock.kind {
-            crate::terrain::RockKind::Scree => 2,
-            crate::terrain::RockKind::Block if rock.parent.is_some() => 1,
-            crate::terrain::RockKind::Wall if rock.parent.is_some() => 1,
-            _ => 0,
-        };
-        let shell = &field.library.prototypes[i].lods[lod];
-        let n = normals[i][lod].get_or_insert_with(|| shell.normals());
-        let start = u32::try_from(buffer.vertices.len())?;
-        start
-            .checked_add(u32::try_from(shell.positions.len())?)
-            .ok_or("rock vertex budget")?;
-        for (&v, &normal) in shell.positions.iter().zip(n.iter()) {
-            let p = rock.pose.point(v);
-            let uv = if field.mineral_surface {
-                [rock.weathering, rock.wetness]
-            } else {
-                [p.x() / 3., -p.z() / 3.]
-            };
-            buffer.add(p, rock.pose.normal(normal), uv)?;
-        }
-        buffer
-            .indices
-            .extend(shell.triangles.iter().flatten().map(|&v| start + v));
-    }
     if !field.mineral_surface {
         return buffer.caster();
     }

@@ -355,7 +355,7 @@ impl Baked {
                         let [a, b, c, d] = stones;
                         let row = |x: u8, y: u8| f32::from(x) * (1. - u) + f32::from(y) * u;
                         let w = (row(a, b) * (1. - v) + row(c, d) * v) / 255.;
-                        (w + 3.1 * variation * w * (1. - w)).clamp(0., 1.)
+                        (w + 4.25 * variation * w * (1. - w)).clamp(0., 1.)
                     };
                     let margin = |u: f32, v: f32| {
                         let row = |j: usize| bank[j * w + i] * (1. - u) + bank[j * w + i + 1] * u;

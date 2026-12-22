@@ -28,10 +28,10 @@ impl Default for RockRule {
         Self {
             id: 1,
             spacing_m: 16,
-            cliff_density: 0.84,
-            rubble_density: 0.54,
+            cliff_density: 0.72,
+            rubble_density: 0.63,
             min_exposure: 0.36,
-            fragments: 5,
+            fragments: 8,
         }
     }
 }
@@ -108,7 +108,7 @@ impl Reach<'_> {
         let [dx, dz, _] = self.bed.gradient(ij);
         let downhill = (-dx).atan2(-dz);
         let merit = if foot {
-            if s.slope_rad > 0.69 {
+            if s.slope_rad > 0.57 {
                 return None;
             }
             // A foot fan can run onto alluvium. Find the uphill source or
@@ -186,7 +186,7 @@ impl Reach<'_> {
         let strike = -s.joint_azimuth_rad;
         let joint = strike + ((downhill - strike) / FRAC_PI_2).round() * FRAC_PI_2;
         let (kind, shape, scale, lift, yaw, tilt) = if foot {
-            let side = 0.84 + 1.83 * r(9).powi(2);
+            let side = 0.57 + 2.48 * r(9).powi(2);
             (
                 RockKind::Block,
                 [3, 6, 9, 11][(r(6) * 4.) as usize],
@@ -202,16 +202,16 @@ impl Reach<'_> {
         } else {
             let span = s.joint_spacing_m.clamp(1.35, 3.1);
             let width = span * (2.65 + 3.15 * r(13));
-            let height = span * (2.94 + 3.68 * r(14)) * (0.81 + 0.4 * s.exposure);
-            let depth = span * (1.51 + 1.43 * r(15));
+            let height = span * (2.45 + 3.81 * r(14)) * (0.81 + 0.4 * s.exposure);
+            let depth = span * (1.07 + 1.07 * r(15));
             let model = [0, 1, 4, 5, 8, 10, 2, 7][(r(6) * 8.) as usize];
             (
                 RockKind::Wall,
                 model,
                 [width, height, depth],
-                0.027 + 0.143 * r(16),
+                -0.14 + 0.17 * r(16),
                 joint * 0.63 + downhill * 0.37 + 0.24 * r(17) - 0.12,
-                0.28 * r(18) - 0.19,
+                0.29 * r(18) - (0.51 - 0.18 * s.slope_rad.sin()),
             )
         };
         let pose = RockPose {
@@ -268,22 +268,81 @@ impl Reach<'_> {
         Some(rock)
     }
 
+    /// Follow the fall line to its first gentle bench. The front of a wall
+    /// and its base may be several metres apart on the horizontal plane.
+    /// Stop the fan at a road, channel or protected site.
+    fn toe(&self, site: Candidate, root: RockPose) -> Option<[f32; 2]> {
+        let mut xz = site.xz;
+        let mut previous = self.bed.height(xz)?;
+        let mut direction = site.downhill.sin_cos();
+        let step = 0.78;
+        for i in 1..=24 {
+            xz[0] += step * direction.0;
+            xz[1] += step * direction.1;
+            let p = self.strata.nearest(xz)?;
+            let y = self.bed.height(xz)?;
+            if p.protection > 0.05 || p.road > 0.18 || p.bank > 0.48 || previous + 0.35 < y {
+                return None;
+            }
+            if step * i as f32 >= root.size.z() * 0.48 && p.slope_rad < 0.52 {
+                return Some([xz[0] - site.xz[0], xz[1] - site.xz[1]]);
+            }
+            previous = y;
+            let at = self.bed.grid().lattice(xz).map(|v| v.round() as usize);
+            let [dx, dz, _] = self.bed.gradient(at);
+            let m = dx.hypot(dz);
+            if m > 0.2 {
+                let x = direction.0 * 0.64 - 0.36 * dx / m;
+                let z = direction.1 * 0.64 - 0.36 * dz / m;
+                let l = x.hypot(z);
+                direction = (x / l, z / l);
+            }
+        }
+        None
+    }
+
     fn fragment(
         &self,
         key: u64,
         part: u8,
         root: RockInstance,
         site: Candidate,
+        toe: Option<[f32; 2]>,
     ) -> Option<RockInstance> {
         let id = feature(key, part);
         let r = |k: u64| unit(id ^ k);
         let slab = root.kind == RockKind::Wall;
         let p = root.pose;
         let (s, c) = p.yaw.sin_cos();
-        let (kind, model, dx, dz, size, lift, yaw, tilt) = if slab && part <= 2 {
+        let (kind, model, dx, dz, size, lift, yaw, tilt) = if slab && part == 2 {
+            // An outward broken plinth bridges the full vertical drop. Its
+            // top overlaps the parent instead of hanging off the cliff.
+            let (a, b) = site.downhill.sin_cos();
+            let run = p.size.z() * (0.28 + 0.19 * r(1));
+            let shift = p.size.x() * (r(2) - 0.5) * 0.34;
+            let dx = a * run + b * shift;
+            let dz = b * run - a * shift;
+            let low = self.bed.height([p.center.x() + dx, p.center.z() + dz])?;
+            let rise = (p.center.y() - low).max(0.);
+            let h = (rise * 1.24 + p.size.y() * 0.22).clamp(0.34 * p.size.y(), 1.3 * p.size.y());
+            (
+                RockKind::Wall,
+                [0, 3, 4, 7, 8, 9][(r(3) * 6.) as usize],
+                dx,
+                dz,
+                [
+                    p.size.x() * (0.74 + 0.38 * r(4)),
+                    h,
+                    p.size.z() * (0.91 + 0.48 * r(6)),
+                ],
+                0.10 + 0.13 * r(7),
+                p.yaw + 0.32 * r(8) - 0.16,
+                p.tilt - 0.06 + 0.18 * r(9),
+            )
+        } else if slab && part == 1 {
             // Slightly offset siblings keep the same fracture directions.
             // Their contact is set independently on the sloping rock bed.
-            let along = if part == 1 { 1. } else { -1. } * p.size.x() * (0.43 + 0.23 * r(1));
+            let along = if r(10) > 0.5 { 1. } else { -1. } * p.size.x() * (0.37 + 0.18 * r(1));
             let forward = p.size.z() * (0.07 + 0.38 * r(2));
             (
                 RockKind::Wall,
@@ -306,12 +365,14 @@ impl Reach<'_> {
                 r(1) * TAU
             };
             let distance = if slab {
-                (p.size.z() * 0.54 + 1.1) * (0.84 + 0.72 * r(2))
+                (0.4 + 0.19 * f32::from(part)) * (0.44 + 1.73 * r(2))
             } else {
                 p.size.x() * (0.55 + 1.13 * r(2))
             };
             let side = if slab && part == 3 {
-                1.16 + 2.1 * r(4)
+                1.16 + 1.82 * r(4)
+            } else if slab && part == 4 {
+                0.58 + 0.77 * r(4)
             } else if !slab && part == 1 {
                 0.53 + p.size.x() * 0.42 * r(4)
             } else {
@@ -323,11 +384,12 @@ impl Reach<'_> {
                 RockKind::Scree
             };
             let (a, b) = azimuth.sin_cos();
+            let [u, v] = if slab { toe? } else { [0., 0.] };
             (
                 kind,
-                (r(3) * 12.) as u16,
-                a * distance,
-                b * distance,
+                [3, 6, 7, 9, 11][(r(3) * 5.) as usize],
+                u + a * distance,
+                v + b * distance,
                 [
                     side,
                     side * (0.53 + 0.38 * r(5)),
@@ -340,6 +402,9 @@ impl Reach<'_> {
         };
         let xz = [p.center.x() + dx, p.center.z() + dz];
         let b = self.strata.nearest(xz)?;
+        if kind != RockKind::Wall && b.slope_rad > 0.72 {
+            return None;
+        }
         let y = self.bed.height(xz)?;
         let pose = RockPose {
             center: Vec3::new(xz[0], y + size[1] * lift, xz[1]),
@@ -392,9 +457,12 @@ pub(super) fn scatter(
                         .try_reserve(1 + usize::from(rule.fragments))
                         .map_err(|_| invalid("rock field capacity"))?;
                     instances.push(root);
+                    let toe = (!foot && rule.fragments >= 3)
+                        .then(|| reach.toe(site, root.pose))
+                        .flatten();
                     instances.extend(
                         (1..=rule.fragments)
-                            .filter_map(|part| reach.fragment(key, part, root, site)),
+                            .filter_map(|part| reach.fragment(key, part, root, site, toe)),
                     );
                 }
             }

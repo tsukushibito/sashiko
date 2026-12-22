@@ -73,14 +73,18 @@ pub(in crate::landscape::render) fn apron(map: &BedrockMap, contacts: &[u8]) -> 
             let s = site(i);
             let [x, z] = grid.world([i % w, i / w]);
             let lobe = (x * 0.72 + z * 0.49 + 1.7 * (z * 0.5 - x * 0.14).sin()).sin();
-            let run = 1.5
-                + 0.43 * lobe
-                + 1.2 * s.deposited_m.min(1.)
-                + 0.37 * s.wetness
-                + 0.32 * s.curvature.clamp(0., 1.);
+            let run = 0.99
+                + 0.44 * lobe
+                + 1.37 * s.deposited_m.min(1.)
+                + 0.29 * s.wetness
+                + 0.56 * s.curvature.clamp(0., 1.);
             let t = (1. - (f32::from(d) - 20.) * grid.spacing() / (run * 10.)).clamp(0., 1.);
             let guard = if reserved(s) {
-                (s.road.max(s.protection).max(s.bank) * 1.4).min(1.)
+                // Even a reserved vertex can belong to the mineral pass on
+                // one side of an edge. Preserve its chart on that first ring
+                // and give the road and bank their original colour beyond.
+                let fade = ((f32::from(d) - 14.) / 10.).clamp(0., 1.);
+                (s.road.max(s.protection).max(s.bank) * 1.4).min(1.) * fade
             } else {
                 0.
             };

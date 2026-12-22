@@ -420,12 +420,21 @@ impl Stage {
         };
         edit_timing::step("register_meshes");
         let mut water_mesh = None;
+        let mut next_rocks = None;
         let mut objects = self.rt.objects.clone();
         let mut probes = None;
         let mut groups = Vec::new();
         // Retain every old mesh handle and image until the complete new
         // set, including its indirect scene, has passed preparation.
         let prepare = (|| -> Result<()> {
+            if rocks_changed {
+                next_rocks = Some(geometry::Outcrops::load(
+                    &mut self.rt.meshes,
+                    ground.rocks.as_deref(),
+                    self.rt.outcrop.unwrap_or(self.rt.handles[geometry::ROCK]),
+                    false,
+                )?);
+            }
             water_mesh = if rebuild_water {
                 water_data
                     .map(|data| self.rt.meshes.create(data))
@@ -444,7 +453,10 @@ impl Stage {
             }
             surface.bind(&mut self.rt.materials, &self.rt.handles)?;
             let mut ready = SceneAssets::new(&mut self.rt.meshes, &mut self.rt.materials, &objects);
-            grass.register(&mut ready);
+            next_rocks
+                .as_ref()
+                .unwrap_or(&self.rt.rocks)
+                .register(&mut ready, grass);
             if let Some(mesh) = water_mesh {
                 ready.preload_mesh(mesh);
             }
@@ -486,6 +498,9 @@ impl Stage {
             if rebuild_water && let Some(mesh) = water_mesh {
                 self.rt.meshes.remove(mesh)?;
             }
+            if let Some(set) = next_rocks {
+                set.release(&mut self.rt.meshes)?;
+            }
             if let Some(g) = next_grass {
                 g.release(&mut self.rt.meshes, &mut self.rt.materials)?;
             }
@@ -494,7 +509,7 @@ impl Stage {
                 &mut self.rt.materials,
                 &self.rt.objects,
             );
-            self.rt.grass.register(&mut ready);
+            self.rt.rocks.register(&mut ready, &self.rt.grass);
             if let Some(mesh) = self.rt.water_mesh {
                 ready.preload_mesh(mesh);
             }
@@ -524,6 +539,9 @@ impl Stage {
                 .release(&mut self.rt.meshes, &mut self.rt.materials)?;
         }
         edit_timing::step("install");
+        if let Some(set) = next_rocks {
+            std::mem::replace(&mut self.rt.rocks, set).release(&mut self.rt.meshes)?;
+        }
         self.rt.water_mesh = water_mesh;
         self.rt.objects = objects;
         self.rt.probes = probes;

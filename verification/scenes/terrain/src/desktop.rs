@@ -364,7 +364,9 @@ fn open(
                 .ok_or("--rock-lod requires a rock library")?,
         );
         for p in &mut std::sync::Arc::make_mut(&mut field.library).prototypes {
-            p.lods.swap(0, usize::from(level));
+            let fixed = p.lods[usize::from(level)].clone();
+            p.lods.fill(fixed);
+            p.error = [0.; 3];
         }
     }
     let models = if options.bare_ground {
@@ -712,6 +714,9 @@ impl Stage {
     }
     fn finish(mut self, mut renderer: WindowRenderer) -> Result<()> {
         self.rt.drain_ground_pages(&mut renderer)?;
+        if self.rt.rocks.counts.instances > 0 {
+            println!("rock draws {:?}", self.rt.rocks.counts);
+        }
         if let Some(pages) = self.rt.ground_page_stats() {
             println!("ground VT final {pages:?}");
         }

@@ -1,4 +1,4 @@
-//! Extend an ordinary edited terrain source with one repeatable scattering rule.
+//! Extend an ordinary edited terrain source with repeatable scattering rules.
 //! The default pilot has a traversable shelf. Keep the contact and route probes
 //! used with the hand-set controls, including their camera sweeps.
 #[path = "common/contacts.rs"]
@@ -19,9 +19,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let mut doc: TerrainDocument =
         serde_json::from_reader(File::open(args.next().ok_or("expected a ravine source")?)?)?;
-    let rule: RockRule = match args.next() {
-        Some(path) => serde_json::from_reader(File::open(path)?)?,
-        None => RockRule::default(),
+    let rules = match args.next() {
+        Some(path) => vec![serde_json::from_reader(File::open(path)?)?],
+        // Cliff spacing follows the joints. Smaller debris collects much
+        // closer together along bank and toe, independently of wall spans.
+        None => vec![
+            RockRule {
+                rubble_density: 0.,
+                ..RockRule::default()
+            },
+            RockRule {
+                id: 2,
+                spacing_m: 9,
+                fragments: 6,
+                cliff_density: 0.,
+                rubble_density: 0.91,
+                ..RockRule::default()
+            },
+        ],
     };
     let recipe = doc
         .bedrock
@@ -29,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .rocks
         .get_or_insert_default();
     let pins = recipe.pins.len();
-    recipe.rules = vec![rule];
+    recipe.rules.clone_from(&rules);
     let cooked = TerrainCook::new(doc.clone())?;
     let field = cooked.rocks().ok_or("missing groups")?;
     let strata = cooked.bedrock().ok_or("missing geology")?;
@@ -86,7 +101,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "clusters":groups.values().filter(|&&n|n>1).count(),
         "walls":counts[0],"blocks":counts[1],"scree":counts[2],
         "across_seam":boundary,"ground_contacts":contact.iter().filter(|&&v|v>0).count(),
-        "max_cluster":groups.values().max(),"rule":rule
+        "max_cluster":groups.values().max(),"rules":rules
     });
     println!("{summary}");
     if field.instances.len() <= pins || boundary == 0 {

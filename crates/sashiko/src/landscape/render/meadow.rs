@@ -36,6 +36,7 @@ fn upload(
 pub(super) use field::{Field, PlacementUpdate};
 mod shadow;
 use shadow::LIMIT;
+pub(super) const MAX_CASTERS: usize = LIMIT;
 pub(super) const MESHES: usize = 3 * 16 * (4 + 1);
 
 #[derive(Clone, Copy)]
@@ -76,8 +77,11 @@ impl Grass {
     pub fn active(&self) -> bool {
         !self.stands.is_empty()
     }
-    pub fn register(&self, scene: &mut SceneAssets<'_>) {
+    pub(super) fn register(&self, scene: &mut SceneAssets<'_>, repeated: usize) {
         if self.stands.is_empty() {
+            if repeated > 0 {
+                scene.reserve_repeated_pbr_instances(repeated);
+            }
             return;
         }
         let mut registered = 0;
@@ -92,7 +96,7 @@ impl Grass {
         }
         // add_object already reserves one PBR draw, transform and caster
         // per template. Only the copies beyond those slots are additional.
-        scene.reserve_repeated_pbr_instances(LIMIT.saturating_sub(registered));
+        scene.reserve_repeated_pbr_instances(repeated + LIMIT.saturating_sub(registered));
     }
     pub fn release(self, m: &mut Meshes, a: &mut Materials) -> Result<()> {
         for h in self.meshes {
