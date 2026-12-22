@@ -1,6 +1,8 @@
 """Project boundaries, immutable image references and material selection."""
 
 from pathlib import Path
+from unittest.mock import patch
+import os
 import struct
 import sys
 import tempfile
@@ -10,6 +12,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "python"))
 import terrain_pack as pack
+import vegetation
 import catalog
 
 
@@ -51,6 +54,17 @@ class TerrainLibrary(unittest.TestCase):
         (self.src / "loam_nor_gl_2k.jpg").write_bytes(b"damaged")
         with self.assertRaisesRegex(ValueError, "ground original mismatch"):
             pack.mineral_images(self.src, self.src, origins, "soil", "loam", self.dst)
+
+    def test_plant_tools_follow_the_project_build_target(self):
+        root = self.src.resolve()
+        with patch.dict(os.environ):
+            os.environ.pop("CARGO_TARGET_DIR", None)
+            self.assertEqual(vegetation.release_dir(root), root / "target/release")
+            os.environ["CARGO_TARGET_DIR"] = "other"
+            self.assertEqual(vegetation.release_dir(root), root / "other/release")
+            isolated = self.dst.resolve()
+            os.environ["CARGO_TARGET_DIR"] = str(isolated)
+            self.assertEqual(vegetation.release_dir(root), isolated / "release")
 
     def test_import_clone_and_isolation(self):
         pack.import_material(self.src, self.dst, "loam")

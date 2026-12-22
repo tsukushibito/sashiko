@@ -17,6 +17,7 @@ pub(super) struct Workflow<'a> {
     root: &'a Path,
     plant_count: Option<usize>,
     meadow: bool,
+    alternate: Option<&'static str>,
     initial: Option<Digest>,
     edited: Option<Digest>,
     adopted: Option<Digest>,
@@ -49,6 +50,7 @@ impl<'a> Workflow<'a> {
             vary_brush,
             plant_count: None,
             meadow: false,
+            alternate: None,
             initial: None,
             edited: None,
             adopted: None,
@@ -115,6 +117,9 @@ impl<'a> Workflow<'a> {
                 self.initial = Some(e.review.data().base);
                 if s.rt.models.as_ref().is_some_and(|m| m.is_project()) {
                     self.meadow = s.rt.grass.active();
+                    if self.meadow {
+                        self.alternate = other_season(&s.rt.ground.scene);
+                    }
                     if s.rt.ground.scene.plants.iter().any(|p| p.trunk == 0.) {
                         self.plant_count = Some(s.rt.ground.scene.plants.len());
                     }
@@ -286,6 +291,15 @@ impl<'a> Workflow<'a> {
             202 if self.meadow => Some(Action::History(true)),
             203..=207 if self.meadow => Some(Action::History(false)),
             208 if self.meadow => Some(Action::Publish),
+            209..=212 if self.alternate.is_some() => {
+                let (key, ctrl) = match n {
+                    210 => (KeyCode::KeyZ, true),
+                    211 => (KeyCode::KeyY, true),
+                    _ => (KeyCode::KeyY, false),
+                };
+                i.events.push(Input::Key(key, ctrl));
+                None
+            }
             182 => {
                 let herb =
                     s.rt.ground
@@ -404,7 +418,7 @@ impl<'a> Workflow<'a> {
         if self.meadow
             && matches!(
                 n,
-                176 | 181 | 185 | 188 | 191 | 194 | 196 | 200 | 201 | 202 | 204 | 207 | 208
+                176 | 181 | 185 | 188 | 191 | 194 | 196 | 200 | 201 | 202 | 204 | 207..=212
             )
         {
             s.rt.maps.surface.verify_meadow(&s.rt.ground, &s.rt.grass)?;
@@ -472,6 +486,19 @@ impl<'a> Workflow<'a> {
             }
             170..=173 | 178 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] > 0.95,
             176 | 177 => s.cook.surface().query([-7., 0.]).unwrap().cover[3] < 0.05,
+            209..=212 if self.alternate.is_some() => {
+                let layout =
+                    s.rt.ground
+                        .scene
+                        .meadow
+                        .as_ref()
+                        .ok_or("lost grass stand")?;
+                let changed = n == 209 || n == 211;
+                (Some(layout.stands[0].as_str()) == self.alternate) == changed
+                    && (Some(base) != self.adopted) == changed
+                    && s.rt.grass.active()
+                    && s.cook.document() == e.review.cook().document()
+            }
             182..=208 if self.meadow => {
                 let v =
                     s.rt.ground
@@ -577,7 +604,7 @@ impl<'a> Workflow<'a> {
                 | 191
                 | 194
                 | 200
-                | 208
+                | 208..=212
         ))
         .then(|| self.root.join(format!("{n:03}.png")))
     }
@@ -585,7 +612,9 @@ impl<'a> Workflow<'a> {
         if let Some(count) = self.samples {
             return n == START - 1 + (count + 1) * CYCLE.len() as u32;
         }
-        n == if self.meadow {
+        n == if self.alternate.is_some() {
+            212
+        } else if self.meadow {
             208
         } else if self.plant_count.is_some() {
             197

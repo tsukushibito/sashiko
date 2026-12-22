@@ -33,6 +33,8 @@ pub struct Reference {
     pub skeleton: Arc<GrassSkeleton>,
     pub maps: Arc<Maps>,
 }
+type MaterialKey = (Option<(Season, f32)>, [[f32; 5]; 2]);
+
 #[derive(Default)]
 pub struct Cache {
     source: Option<Image>,
@@ -40,7 +42,7 @@ pub struct Cache {
     verge: Option<Arc<Levels>>,
     sites: Option<(GrassDesign, Vec<Site>)>,
     geo: Option<(GrassDesign, Arc<GrassSkeleton>, Arc<GrassReference>)>,
-    maps: Option<([[f32; 5]; 2], Arc<Maps>)>,
+    maps: Option<(MaterialKey, Arc<Maps>)>,
 }
 impl Cache {
     #[cfg(all(test, windows, feature = "desktop"))]
@@ -52,14 +54,18 @@ impl Cache {
             orm: img(),
         };
         Self {
+            source: Some(img()),
             maps: Some((Self::material_key(d), Arc::new(maps))),
             ..Default::default()
         }
     }
-    fn material_key(d: &GrassDesign) -> [[f32; 5]; 2] {
-        d.plants
-            .each_ref()
-            .map(|p| [p.pigment, p.veins, p.transmission, p.roughness, p.injury])
+    fn material_key(d: &GrassDesign) -> MaterialKey {
+        (
+            d.season().map(|season| (season, d.plants[1].silk)),
+            d.plants
+                .each_ref()
+                .map(|p| [p.pigment, p.veins, p.transmission, p.roughness, p.injury]),
+        )
     }
 
     fn geometry_key(d: &GrassDesign) -> GrassDesign {
@@ -91,11 +97,12 @@ impl Cache {
             .unwrap_or_default();
         let changed = self.geo.as_ref().is_none_or(|(old, ..)| old != &geometry);
         if changed {
-            if self
-                .sites
-                .as_ref()
-                .is_none_or(|(a, _)| a.stand != d.stand || a.seed != d.seed || a.plot != d.plot)
-            {
+            if self.sites.as_ref().is_none_or(|(a, _)| {
+                a.stand != d.stand
+                    || a.seed != d.seed
+                    || a.plot != d.plot
+                    || a.season().is_some() != d.season().is_some()
+            }) {
                 self.sites = Some((d.clone(), distribute(d)));
             }
             let skeleton = grow_sites(d, &self.sites.as_ref().unwrap().1, &cancel)?;

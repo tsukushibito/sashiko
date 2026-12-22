@@ -73,6 +73,7 @@ cargo sashiko --project $project run --assets $assets -- --scene terrain-rain-gi
 166〜181 枚目では苔の湿地を塗って保存・再読込し、自動配置へ戻して 2 回取り消し、元の版を確認する。
 `workflow.json` と代表画像を保存し、`--all-frames` を付けると全フレームを保存する。
 基本は 181 枚、プロジェクトの草本を含む場合は 197 枚、立体草のある草原では 208 枚まで操作する。
+ススキの主群落がある場合は 209〜212 枚目で季節変更、取り消し、やり直し、再度の季節変更を検査する。
 小物を外した検査では `--bare-ground` を加える。
 ブラシの位置は画面上の座標で決まる。編集後の原本を突き合わせるときは表示解像度も揃える。
 チャットへの送信、クリップボード、個人の制作データには触れない。
@@ -121,6 +122,32 @@ $report.edit_timings | Where-Object { $_.cycle -gt 0 } |
 `--camera 0`〜`5` は操作ガイドの `1`〜`6` に対応する。`6`〜`9` は轍、路肩、川岸、窪みの地表から 40 cm。
 `--scene terrain-rain-gi-fixed` は反射率を固定し、`--indirect` は DDGI 成分を分離する。
 `--no-ssr` で画面空間反射を外せる。収録は毎フレーム GPU の完了を待つので速度の計測には使わない。
+
+<a id="susuki"></a>
+
+## ススキの夏と秋
+
+[地形の作例](../../../docs/guides/terrain-runtime.md#ノシバとチガヤを配置する)で取り込んだ
+`$meadow/assets` と、Terrain Lab 専用にクックした `$assets` を使う。
+単株と群落の設計から両季節の草を生成しておき、切替時は地形の主群落だけを差し替える。
+`--susuki` は新規案件と撮影で初期状態を指定する。既存案件の編集には **Y** を使う。
+
+```powershell
+cargo build --locked --release -p sashiko-vegetation-studio
+$targetDir = $env:CARGO_TARGET_DIR ?? 'target'
+$env:SASHIKO_VEGETATION = (Resolve-Path "$targetDir/release/vegetation.exe").Path
+$env:SASHIKO_TERRAIN_MATERIALS = (Resolve-Path "$meadow/assets").Path
+$env:SASHIKO_TERRAIN_LIBRARY = (Resolve-Path tools/sashiko-asset-cook/python/terrain_library.py).Path
+python -B $env:SASHIKO_TERRAIN_LIBRARY $assets --plants turf cogon susuki-summer susuki-autumn
+$opts = @('--source',"$meadow/terrain.json",'--scene','terrain-rain-gi','--frame-thread','high-qos')
+foreach ($season in 'summer','autumn') {
+    cargo sashiko --project $project run --assets $assets -- @opts --susuki $season --width 1920 --dry --camera 0 --shots "$taskRun/$season"
+}
+cargo sashiko --project $project run --assets $assets -- @opts --width 1280 --susuki summer --studio-check "$taskRun/susuki-edit"
+```
+
+撮影時は `--dry` を外して雨天、`--camera 5` で全景を確認できる。
+`--studio-check` の代わりに `--workspace` と新しい案件のパスを渡せば、対話的に切り替えられる。
 
 ## 草地 5 種の比較
 

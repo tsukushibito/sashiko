@@ -51,7 +51,10 @@ def publish(project, args):
     subprocess.run(
         ['cargo', 'build', '--release', '--quiet', '--locked', *tools], cwd=pack.ROOT, check=True
     )
-    stage(pack.ROOT / 'target/release', graph, 'terrain-editor.exe')
+    import vegetation
+
+    release = vegetation.release_dir(pack.ROOT)
+    stage(release, graph, 'terrain-editor.exe')
     shutil.copyfile(Path(__file__).with_name('terrain_step.py'), graph / 'step.py')
     for name in ['terrain_pack.py', 'substrate.py', 'vegetation.py', 'terrain_material.py']:
         stage(Path(__file__).parent, graph, name)
@@ -84,8 +87,7 @@ def publish(project, args):
     view = catalog.project_view(materials, plant, library, ids, False)
     pack.replace(plant / 'library.json', view)
     if ids:
-        stage(pack.ROOT / 'target/release', plant, 'vegetation.exe')
-    import vegetation
+        stage(release, plant, 'vegetation.exe')
 
     vegetation.stage_stands(plant, work / 'stands.json', plant / 'vegetation.exe')
     # Stage only physical inputs for geometry. Image and response changes

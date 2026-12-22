@@ -19,6 +19,11 @@ pub(super) fn divisions(a: &Axis, stand: bool) -> (usize, usize) {
     let [x, y, z] = a.curve;
     let bend = 1. - (y - x).normalize_or_zero().dot((z - y).normalize_or_zero());
     match a.part {
+        // Silvergrass carries paired spikelets along the full bowed
+        // raceme. Individual short silk fibres need much less subdivision.
+        Part::Silk if a.tile == super::growth::susuki::RACEME_TILE => {
+            (if stand { 8 } else { 16 }, 1)
+        }
         Part::Silk => (if stand { 3 } else { 5 }, 1),
         Part::Stem if a.sheath() => (a.rings(), if stand { 6 } else { 24 }),
         Part::Stem | Part::Culm => (1, 3),

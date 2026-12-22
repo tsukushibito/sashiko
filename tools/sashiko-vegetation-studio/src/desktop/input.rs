@@ -57,7 +57,8 @@ impl WindowControls for Input {
                     self.movement[i] = event.state.is_pressed() && !self.ctrl;
                 }
                 if !event.state.is_pressed()
-                    || event.repeat && matches!(key, KeyG | KeyU | KeyV | KeyI | KeyP | Space)
+                    || event.repeat
+                        && matches!(key, KeyG | KeyU | KeyV | KeyI | KeyP | KeyY | Space)
                 {
                     return true;
                 }

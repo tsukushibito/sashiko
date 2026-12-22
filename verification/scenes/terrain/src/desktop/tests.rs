@@ -70,3 +70,32 @@ fn frame_profiles_use_the_requested_window_size_and_keep_their_1080p_default() {
     );
     assert!(extent(&["--width", "1000", "--frames", "301"]).is_err());
 }
+
+#[test]
+fn silvergrass_selects_the_primary_only_and_preserves_authored_placement() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+    };
+    assert!(parse(&["--susuki", "winter"]).is_err());
+    for flag in ["--bare-ground", "--without-grass", "--terrain-only"] {
+        assert!(parse(&["--susuki", "summer", flag]).is_err());
+    }
+    let mut doc = parse(&["--susuki", "summer"]).unwrap().options.document();
+    let meadow = doc.scene.meadow.as_mut().unwrap();
+    assert_eq!(meadow.stands, ["susuki-summer", "turf", "cogon"]);
+    assert_eq!(meadow.patch_size_m, Some(6.5));
+    meadow.patch_size_m = Some(15.);
+    meadow.seed = 73;
+    meadow.stands[2] = "plumes".into();
+    let mut options = parse(&["--susuki", "autumn"]).unwrap().options;
+    options.initial = Some(doc.clone());
+    doc.scene.meadow.as_mut().unwrap().stands[0] = "susuki-autumn".into();
+    assert_eq!(options.document(), doc);
+    let variants = super::studio::plant_ids(&doc.scene);
+    for id in ["susuki-summer", "susuki-autumn", "turf", "plumes"] {
+        assert!(variants.contains(id));
+    }
+    super::studio::set_stand(&mut doc.scene, 0, "mixed-grass".into());
+    assert_eq!(doc.scene.meadow.as_ref().unwrap().patch_size_m, None);
+    assert!(!super::studio::plant_ids(&doc.scene).contains("susuki-summer"));
+}

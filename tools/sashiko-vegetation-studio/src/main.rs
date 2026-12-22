@@ -27,7 +27,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("noshiba, chigaya, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -35,6 +35,8 @@ fn command() -> Command {
                     .long("seed")
                     .value_parser(value_parser!(u64)),
             )
+            .arg(Arg::new("season").long("season").value_parser(["summer", "autumn"])
+                .help("Switch silvergrass foliage and panicles without changing placement"))
             .arg(Arg::new("patch").long("patch").action(clap::ArgAction::SetTrue).help("Group multiple plants into a patch"))
             .arg(Arg::new("age").long("age").value_parser(value_parser!(u16)))
             .arg(
@@ -76,7 +78,7 @@ fn command() -> Command {
         common("edit", "Open the 3D vegetation editor").arg(output()),
     ));
     command
-        .about("Vegetation studio • noshiba, chigaya, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
+        .about("Vegetation studio • noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-clearing, sugi-margin, sugi-closed, sugi-dense")
         .arg_required_else_help(true)
         .arg(Arg::new("library").long("library").global(true).value_parser(value_parser!(PathBuf)).conflicts_with("materials").help("Project asset catalog. --preset selects a library ID"))
         .arg(

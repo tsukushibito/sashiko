@@ -261,6 +261,7 @@ impl Editor {
             KeyM if ctrl => Action::Layers,
             KeyZ if ctrl => Action::History(false),
             KeyY if ctrl => Action::History(true),
+            KeyY if other_season(&s.rt.ground.scene).is_some() => Action::SwitchSeason,
             Tab => Action::Hide,
             Space => Action::Pause,
             KeyN => Action::Step,
@@ -485,6 +486,7 @@ impl Editor {
             && matches!(
                 a,
                 History(_)
+                    | SwitchSeason
                     | Reset
                     | Step
                     | Add
@@ -502,6 +504,16 @@ impl Editor {
         }
         match a {
             Hide => self.hidden = !self.hidden,
+            SwitchSeason => {
+                let mut doc = self.review.cook().document().clone();
+                let next = other_season(&doc.scene).ok_or("主群落にススキを指定してください")?;
+                set_stand(&mut doc.scene, 0, next.into());
+                s.install_edit(renderer, self.review.prepare_replace(doc)?)?;
+                self.committed();
+                if let Some(next) = other_season(&s.rt.ground.scene) {
+                    self.message = season_hint(next);
+                }
+            }
             Mode(m) => {
                 if m.grounded() {
                     s.feet = s.rt.ground.feet([s.rt.lens.eye.x(), s.rt.lens.eye.z()])?;
@@ -642,16 +654,8 @@ impl Editor {
                     }
                     if record.kind == "grass-stand" {
                         let mut doc = self.review.cook().document().clone();
-                        let layout =
-                            doc.scene
-                                .meadow
-                                .get_or_insert_with(|| sashiko::terrain::Meadow {
-                                    stands: ["mixed-grass", "turf", "cogon"].map(str::to_owned),
-                                    seed: 42,
-                                    strokes: Vec::new(),
-                                });
-                        layout.stands[self.grass_slot] = key;
-                        for id in &layout.stands {
+                        set_stand(&mut doc.scene, self.grass_slot, key);
+                        for id in stand_ids(&doc.scene) {
                             if library.get(id)?.kind != "grass-stand" {
                                 return Err("草地の群落を選択してください".into());
                             }

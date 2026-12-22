@@ -255,7 +255,8 @@ impl<'a> Prototype<'a> {
                             && grid == (6 - level, 1)
                             && (0.002..=0.254).contains(&width)
                     } else if organ.sheath() {
-                        level == 0 && grid == (organ.rings(), 6)
+                        (level == 0 && grid == (organ.rings(), 6))
+                            || (matches!(level, 1 | 2) && organ.tile >= 8 && grid == (1, 2))
                     } else {
                         matches!(
                             (axes[axis].part, level, grid),
@@ -265,6 +266,9 @@ impl<'a> Prototype<'a> {
                                 | (Part::Silk, _, (1..=3, 1))
                                 | (Part::Culm | Part::Stem, 0, (1, 3))
                                 | (Part::Culm, 1 | 2, (1, 2))
+                        ) || matches!(
+                            (organ.part, organ.tile, level, grid),
+                            (Part::Silk, 14, 0, (4..=8, 1)) | (Part::Silk, 14, 1, (4..=5, 1))
                         )
                     };
                     if !ok {

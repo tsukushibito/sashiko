@@ -23,7 +23,7 @@ def executable(folder):
     return Path(
         os.getenv(
             'SASHIKO_VEGETATION',
-            local if local.is_file() else pack.ROOT / 'target/release/vegetation.exe',
+            local if local.is_file() else vegetation.release_dir(pack.ROOT) / 'vegetation.exe',
         )
     ).resolve()
 

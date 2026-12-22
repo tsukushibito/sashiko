@@ -91,7 +91,7 @@ impl Reference {
 
             let mut strips = vec![Vec::new(); width * width];
             for (i, axis) in skeleton.axes.iter().enumerate() {
-                if let Some((a, grid)) = lod::strip(axis, l, d.lod[l]) {
+                if let Some((a, grid)) = lod::strip(d, axis, l) {
                     strips[index([a.origin.x(), a.origin.z()])].push(lod::package::Strip {
                         axis: i as u32,
                         width: a.width,

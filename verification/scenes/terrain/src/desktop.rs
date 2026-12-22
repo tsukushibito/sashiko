@@ -114,6 +114,10 @@ pub(super) struct Options {
     /// Keep the same props and lighting but omit all grass stand levels.
     #[arg(long, conflicts_with = "bare_ground")]
     without_grass: bool,
+    /// Select the primary silvergrass stand for a new workspace or capture.
+    /// Stage both seasonal stands plus turf and cogon in assets/plants.
+    #[arg(long, value_parser = ["summer", "autumn"], conflicts_with_all = ["bare_ground", "without_grass", "terrain_only"])]
+    susuki: Option<String>,
     /// Repeat a ground-relative pass from the meadow to the edge of the road.
     #[arg(long,conflicts_with_all=["camera","survey"])]
     grass_route: bool,
@@ -675,6 +679,9 @@ impl Options {
     fn document(&self) -> sashiko_world_cook::terrain::TerrainDocument {
         use sashiko_world_cook::terrain::{BrushPath, TerrainEffect, TerrainStroke};
         let mut doc = self.initial.clone().unwrap_or_else(lab::ravine);
+        if let Some(season) = &self.susuki {
+            studio::set_stand(&mut doc.scene, 0, format!("susuki-{season}"));
+        }
         if let Some(choice) = self.ground_style.as_deref() {
             let index = ["meadow", "green", "dry", "moss", "litter"]
                 .iter()

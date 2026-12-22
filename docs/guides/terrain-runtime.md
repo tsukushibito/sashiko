@@ -24,7 +24,7 @@ WASD で移動、ドラッグまたは矢印で視線を変更します。R が�
 ## プロジェクトの素材
 
 標準パックが手元にある場合は `$packs` に親フォルダーを指定します。作り直す場合は Terrain Lab でクックした
-`$assets`、土と砂利の元画像がある `$scans`（それぞれの ao、disp、rough の 2k JPG）と[取得先一覧](../../verification/scenes/terrain/sources.json)から新しいフォルダーに出力します。
+`$assets`、土と砂利の元画像がある `$scans`（それぞれの diff、nor_gl、ao、disp、rough の 2k JPG）と[取得先一覧](../../verification/scenes/terrain/sources.json)から新しいフォルダーに出力します。
 
 ```powershell
 $materials = 'tools/sashiko-asset-cook/python/terrain_pack.py'
@@ -39,7 +39,7 @@ cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 - **Temperate Ground** の自然草地、緑の草原、乾燥草地、苔の湿地、林床を初期の 5 枠に入れます。
 - **Temperate Trees** はスギ、ケヤキ、アカマツと 4 種のスギ林の樹形、**Temperate Understory** は草、シダ、ササ、黄花、青花です。
   前者には樹形の設定、樹皮、葉の原画が、後者には草花を再生成する設定が入ります。
-- **Temperate Grass** にはノシバ・チガヤの単株、混生、ノシバ群落、チガヤ群落、白穂、踏み跡の 7 点があります。
+- **Temperate Grass** はノシバ・チガヤ・ススキの単株と 7 種類の群落の計 10 点です。
   立体草を使う場合は `temperate-grass` を含むパックを用意します。
 - `library.json` には素材の出典、条件、プレビュー、編集用 PNG と変換済み画像のハッシュがあります。
   各パックの `manifest.json` でファイルを照合できます。画像はプロジェクト内で内容ごとに共有します。
@@ -92,6 +92,12 @@ python examples/terrain-walk/grove.py $meadow --meadow
 cargo sashiko --project $p cook --output "$taskRun/meadow-build" -- --data $meadow
 cargo sashiko --project $p terrain edit --data $meadow
 ```
+
+ススキの作例では、上の `grove.py` コマンドの `--meadow` を `--susuki summer` または
+`--susuki autumn` に替えます。標準の夏と秋の群落を両方取り込んでください。
+`cargo sashiko --project $p vegetation edit susuki-summer --data $meadow` で群落を編集できます。
+地形の制作中は主群落に `susuki-summer` または `susuki-autumn` を設定し、**Y** で季節を切り替えます。
+地形に保存した季節が次のクックに反映されます。歩行ゲームは選んだ季節のデータだけを読みます。
 
 「植生」→「立体草」で混生、ノシバ、チガヤの枠を切り替えます。素材名を押すとライブラリを開けます。
 白穂を見るにはチガヤ枠に `plumes`、踏み跡を見るには混生枠に `trail` を適用します。

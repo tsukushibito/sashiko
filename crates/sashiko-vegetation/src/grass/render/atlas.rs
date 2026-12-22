@@ -156,6 +156,7 @@ impl Table {
         let base = self.0.len();
         let profile = p.profile;
         let side = profile.side;
+        let mut reach = self.0[0][3].max(1.65);
         self.0[4 * slot] = [side as f32, profile.flex, base as f32, 0.];
         self.0[4 * slot + 1].copy_from_slice(&profile.ends[..4]);
         self.0[4 * slot + 2].copy_from_slice(&profile.fade[..4]);
@@ -163,6 +164,15 @@ impl Table {
         self.0.resize(base + side * side * 26, [0.; 4]);
         let axes = self.0.len();
         for a in &p.axes {
+            // Compute once at upload. Wind and contact bend about the
+            // foot while preserving radial distance. Allow 0.71 m from
+            // the metre centre, off-centre tillers and the full Y scale.
+            let offset = (a.root - a.origin).length();
+            for point in a.curve {
+                let delta = point - a.root;
+                let extent = Vec3::new(delta.x(), delta.y() * 1.7, delta.z()).length();
+                reach = reach.max(0.71 + offset + extent + a.width);
+            }
             let kind = match a.part {
                 Part::Culm => 0.,
                 Part::Leaf => 1.,
@@ -183,6 +193,7 @@ impl Table {
                 ],
             ]);
         }
+        self.0[0][3] = reach;
         let mut cursor = base;
         for (l, cells) in p.lod.iter().enumerate() {
             let div = DIVISIONS[l];

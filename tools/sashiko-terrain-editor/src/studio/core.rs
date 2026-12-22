@@ -66,6 +66,7 @@ enum Action {
     Inspect,
     Library,
     Plants,
+    SwitchSeason,
     PlantTool(u8),
     PlantSetting(usize, i8),
     PlantAdjust(i8),
@@ -436,6 +437,51 @@ impl Editor {
     }
 }
 
+// Only the authoring tools know the IDs of the standard seasonal pair.
+// Runtime and cooked games just see their selected primary stand.
+const SUMMER: &str = "susuki-summer";
+const AUTUMN: &str = "susuki-autumn";
+
+fn other_season(scene: &sashiko::terrain::TerrainLayout) -> Option<&'static str> {
+    match scene.meadow.as_ref()?.stands[0].as_str() {
+        SUMMER => Some(AUTUMN),
+        AUTUMN => Some(SUMMER),
+        _ => None,
+    }
+}
+
+pub(super) fn set_stand(scene: &mut sashiko::terrain::TerrainLayout, slot: usize, key: String) {
+    let layout = scene.meadow.get_or_insert_with(|| sashiko::terrain::Meadow {
+        stands: ["mixed-grass", "turf", "cogon"].map(str::to_owned),
+        seed: 42,
+        patch_size_m: None,
+        strokes: Vec::new(),
+    });
+    if slot == 0 {
+        if matches!(key.as_str(), SUMMER | AUTUMN) {
+            layout.patch_size_m.get_or_insert(6.5);
+        } else if matches!(layout.stands[0].as_str(), SUMMER | AUTUMN) {
+            layout.patch_size_m = None;
+        }
+    }
+    layout.stands[slot] = key;
+}
+
+fn stand_ids(scene: &sashiko::terrain::TerrainLayout) -> impl Iterator<Item = &str> {
+    // Prepare both variants once. A season edit then replaces just
+    // the grass resources without recooking or reloading the trees.
+    scene.meadow.iter().flat_map(|m| m.stands.iter().map(String::as_str))
+        .chain(other_season(scene))
+}
+
+fn season_hint(next: &str) -> String {
+    if next == AUTUMN {
+        "夏のススキ　穂なし　　Y で秋に切替"
+    } else {
+        "秋のススキ　穂あり　　Y で夏に切替"
+    }.into()
+}
+
 pub(super) fn plant_ids(
     layout: &sashiko::terrain::TerrainLayout,
 ) -> std::collections::BTreeSet<&str> {
@@ -443,12 +489,7 @@ pub(super) fn plant_ids(
         .plants
         .iter()
         .map(|p| p.asset.as_str())
-        .chain(
-            layout
-                .meadow
-                .iter()
-                .flat_map(|m| m.stands.iter().map(String::as_str)),
-        )
+        .chain(stand_ids(layout))
         .collect()
 }
 pub(super) fn prepare_plants(

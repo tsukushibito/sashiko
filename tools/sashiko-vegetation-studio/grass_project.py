@@ -11,6 +11,9 @@ import catalog
 PRESETS = {
     'noshiba': 'Noshiba',
     'chigaya': 'Chigaya',
+    'susuki': 'Susuki',
+    'susuki-summer': 'Susuki-Summer',
+    'susuki-autumn': 'Susuki-Autumn',
     'mixed-grass': 'MixedGrass',
     'turf': 'Turf',
     'cogon': 'Cogon',
@@ -61,7 +64,7 @@ def write_launchers(root):
     for key, title, opts in [(key, title, '') for key, title in PRESETS.items()] + extra:
         if title in ('MixedGrass', 'Trail'):
             opts += ' --camera low --breeze'
-        if title == 'Plumes':
+        if title in ('Plumes', 'Susuki-Summer', 'Susuki-Autumn'):
             opts += ' --camera eye --breeze'
         (root / (title + '.cmd')).write_text(
             '@echo off\nsetlocal\npushd "%~dp0"\n'
@@ -82,6 +85,8 @@ def write_launchers(root):
         '項目別・段別に自動値に戻せます。Ctrl+Z/Y は取消・やり直し。調整内容は群落に保存します。\n\n'
         'Editor / Editor-Vulkan で混生の編集を開始します。MixedGrass は地上40cm、風ありです。\n'
         'Noshiba・Chigaya は単株、Turf・Cogon は1㎡の単一種、Trail は踏み跡、Plumes は白い穂です。\n'
+        'Susuki は単株、Susuki-Summer と Susuki-Autumn は同じ配置の夏と秋の群落です。\n'
+        'Y で夏の青葉と秋の穂を切り替えます。標準の夏秋ペアでは Ctrl+S が両季節に形と分布を保存します。\n'
         '左ドラッグで回転、右ドラッグで移動、ホイールで拡大、F で全景。環境で風・時刻・濡れを調整します。\n'
         'Ctrl+S で選択中の素材を保存します。Ctrl+O は再読込、Ctrl+E は glTF 出力です。\n'
         '単株の「群落」で作った群落は Custom へ保存します。既存の群落では「比較」で更新する種を選び、\n'

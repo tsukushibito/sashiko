@@ -46,3 +46,32 @@ fn detect_damage_and_stale_project_edits() {
     );
     fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn stale_sibling_aborts_the_whole_save_and_preserves_guards() -> io::Result<()> {
+    let path = std::env::temp_dir().join(format!("sashiko-pair-{}", std::process::id()));
+    fs::create_dir_all(&path)?;
+    let file = path.join("library.json");
+    fs::write(
+        &file,
+        json!({"version":2,"materials":{
+            "a":{"id":"a","kind":"grass-stand","version":1,"images":{},"design":{"size":1}},
+            "b":{"id":"b","kind":"grass-stand","version":1,"images":{},"design":{"size":1}}
+        }})
+        .to_string(),
+    )?;
+    let mut a = DesignEdit::open(&path, "a")?;
+    let mut b = DesignEdit::open(&path, "b")?;
+    DesignEdit::open(&path, "b")?.save(json!({"size":2}))?;
+    let before = fs::read(&file)?;
+    let save = |a: &mut DesignEdit, b: &mut DesignEdit| {
+        DesignEdit::save_batch([(a, json!({"size":3})), (b, json!({"size":4}))])
+    };
+    assert!(save(&mut a, &mut b).is_err());
+    assert_eq!(before, fs::read(&file)?);
+    assert_eq!((a.version(), b.version()), (1, 1));
+    b = DesignEdit::open(&path, "b")?;
+    save(&mut a, &mut b)?;
+    assert_eq!((a.version(), b.version()), (2, 3));
+    fs::remove_dir_all(path)
+}

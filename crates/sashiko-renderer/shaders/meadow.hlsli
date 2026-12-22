@@ -17,6 +17,10 @@ BladeVertex distant_leaf(uint address, float3 grid) {
     float3 p=float3(a.x,a.w,b.x);
     float3 q=float3(a.y,b.w,b.y);
     float3 r=float3(a.z,f16tof32(tail),b.z);
+    // meadow.comp encodes a straight supporting stem in place of q.xz.
+    // Keep its tip thick enough to meet the attached flower head.
+    bool culm=packed.y==0x7bff7bffu;
+    if(culm) q.xz=(p.xz+r.xz)*.5;
     uint tile=(tail>>23)&15u;
     float width=float((tail>>16)&127u)*.002;
     float sn,cs;
@@ -26,7 +30,7 @@ BladeVertex distant_leaf(uint address, float3 grid) {
     float3 normal=grass_unit(cross(dir,float3(cs,0.,sn)));
     float3 side=cross(normal,dir);
     float3 center=lerp(lerp(p,q,t),lerp(q,r,t),t);
-    float taper=lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
+    float taper=culm ? 1.-.18*t : lerp(.68,1.,saturate(t*2.))*(1.-.975*t*t);
     BladeVertex v;
     v.position=asfloat(header.xyz)+center+side*((grid.x-.5)*width*taper);
     v.normal=normal;

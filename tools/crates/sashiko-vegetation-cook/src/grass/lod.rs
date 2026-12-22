@@ -1,6 +1,10 @@
 //! Grass representations baked from one population. An override only affects
 //! its own representation. Selection settings are independent of mesh data.
-use super::{Axis, GrassDesign, GrassSkeleton, Part, Section, mesh};
+use super::{
+    Axis, GrassDesign, GrassSkeleton, Part, Section,
+    growth::susuki::{CENTRAL_WIDTH, RACEME_TILE},
+    mesh,
+};
 use crate::{Error, Mesh, Vec3, Vertex, geometry::tangent_frame, unit};
 pub use sashiko_vegetation::grass::{Level, Patch, package};
 use serde::{Deserialize, Serialize};
@@ -107,7 +111,7 @@ pub fn automatic(settings: &[Settings; 6]) -> bool {
 }
 
 pub(super) fn fine(a: &Axis, stand: bool, s: Settings) -> Option<(usize, usize)> {
-    if a.part == Part::Silk && !spine(a) && unit(a.seed, 93) >= Plumes.value(s, 0) {
+    if a.part == Part::Silk && a.width < 0.0029 && unit(a.seed, 93) >= Plumes.value(s, 0) {
         return None;
     }
     let (mut n, w) = mesh::divisions(a, stand);
@@ -117,22 +121,41 @@ pub(super) fn fine(a: &Axis, stand: bool, s: Settings) -> Option<(usize, usize)>
     Some((n, w))
 }
 fn spine(a: &Axis) -> bool {
-    a.part == Part::Silk && a.width >= 0.0029
+    a.part == Part::Silk
+        && a.width
+            >= if a.tile == RACEME_TILE {
+                CENTRAL_WIDTH
+            } else {
+                0.0029
+            }
 }
-fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
+fn reduced(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usize, usize))> {
     let mut b = *a;
     let keep = Retention.value(s, l);
     let plume = Plumes.value(s, l);
     let segments = Detail.value(s, l);
     let divisions = match a.part {
+        // The high nodes on a silvergrass tiller still need a supporting
+        // stalk after the detailed collar rings have been removed.
+        Part::Stem if susuki && a.tile >= 8 && (l == 1 || unit(a.plant, 79) < keep) => {
+            b.width *= if l == 1 { 1. } else { 1.5 };
+            (1, 2)
+        }
         Part::Stem => return None,
         Part::Culm | Part::Silk => {
             if unit(a.plant, 181) >= plume {
                 return None;
             }
             if a.part == Part::Culm {
-                b.width *= 1.35;
+                b.width *= if susuki && l == 2 { 2.25 } else { 1.35 };
                 (1, 2)
+            } else if susuki {
+                // Retain whole rays, never detached tufts of hair.
+                if a.tile != RACEME_TILE || (l == 2 && !spine(a) && unit(a.seed, 91) >= 0.30) {
+                    return None;
+                }
+                b.width *= if l == 1 { 1. } else { 1.65 };
+                (if l == 1 { 5 } else { 3 }, 1)
             } else if spine(a) {
                 b.width = if l == 1 { 0.0065 } else { 0.012 };
                 (2, 1)
@@ -157,12 +180,19 @@ fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
                 b.width *= ((if tall { 1.95 } else { 3.1 }) / keep.sqrt()).min(6.);
             }
             let n = match (l, tall) {
+                (1, true) if susuki => 8.,
+                (_, true) if susuki => 4.,
                 (1, true) => 6.,
                 (1, false) => 3.,
                 (_, true) => 3.,
                 _ => 1.,
             };
-            ((n * segments).round().max(1.) as usize, 1)
+            (
+                (n * segments)
+                    .round()
+                    .clamp(1., if l == 1 { 9. } else { 5. }) as usize,
+                1,
+            )
         }
     };
     Some((b, divisions))
@@ -171,7 +201,7 @@ fn reduced(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
 // Keep a nested, stable subset of the default LOD 2 population. Selecting
 // individual leaves by seed preserves the track and the original clumps.
 // A culm and its plume spine share a plant key. Omit individual silk fibres.
-fn distant(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
+fn distant(a: &Axis, l: usize, s: Settings, susuki: bool) -> Option<(Axis, (usize, usize))> {
     let mut b = *a;
     let density = Detail.value(s, l);
     let far = l == 4;
@@ -201,7 +231,14 @@ fn distant(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
                 return None;
             }
             if a.part == Part::Culm {
-                a.width * 2.
+                a.width
+                    * if susuki {
+                        if far { 5. } else { 3.25 }
+                    } else {
+                        2.
+                    }
+            } else if a.tile == RACEME_TILE {
+                if far { 0.038 } else { 0.029 }
             } else if far {
                 0.034
             } else {
@@ -215,11 +252,12 @@ fn distant(a: &Axis, l: usize, s: Settings) -> Option<(Axis, (usize, usize))> {
 }
 
 /// The exact subset and topology for both reference meshes and runtime skeletons.
-pub fn strip(a: &Axis, l: usize, settings: Settings) -> Option<(Axis, (usize, usize))> {
+pub fn strip(d: &GrassDesign, a: &Axis, l: usize) -> Option<(Axis, (usize, usize))> {
+    let settings = *d.lod.get(l)?;
     match l {
         0 => fine(a, true, settings).map(|v| (*a, v)),
-        1 | 2 => reduced(a, l, settings),
-        3 | 4 => distant(a, l, settings),
+        1 | 2 => reduced(a, l, settings, d.season().is_some()),
+        3 | 4 => distant(a, l, settings, d.season().is_some()),
         _ => None,
     }
 }
@@ -253,7 +291,6 @@ pub fn subdivide(
     } else {
         d.stand.side as usize * div
     };
-    let settings = d.lod[l];
     let mut parts: Vec<_> = (0..side * side).map(|_| Section::default()).collect();
     let cell = |x: f32| ((x * div as f32 + side as f32 * 0.5).floor() as usize).min(side - 1);
     let mut count = 0;
@@ -262,7 +299,7 @@ pub fn subdivide(
             return Err(Error::Cancelled);
         }
         let part = &mut parts[cell(a.origin.x()) + side * cell(a.origin.z())];
-        let Some((b, (n, w))) = strip(a, l, settings) else {
+        let Some((b, (n, w))) = strip(d, a, l) else {
             continue;
         };
         count += (n + 1) * (w + 1);

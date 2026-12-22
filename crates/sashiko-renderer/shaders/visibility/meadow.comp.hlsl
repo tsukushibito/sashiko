@@ -248,7 +248,8 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             }
             float4 strip=data(first+index);
             uint id=uint(strip.x);
-            float3 p=data(id).xyz;
+            float4 firstPoint=data(id);
+            float3 p=firstPoint.xyz;
             float3 q=data(id+1u).xyz;
             float3 r=data(id+2u).xyz;
             float3 root=data(id+4u).xyz;
@@ -274,7 +275,11 @@ void distant(uint kind,uint bin,uint first,uint count,uint groups,uint mask,
             p=bend_organ(place(p,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
             q=bend_organ(place(q,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
             r=bend_organ(place(r,shift,rot,origin,scale,tall,0.),pivot,slope,sag);
-            packed[k]=uint4(pair16(p.xz),pair16(q.xz),pair16(r.xz),pair16(float2(p.y,q.y)));
+            // A straight supporting culm needs no horizontal midpoint.
+            // Reserve two maximum finite halfs (impossible local XZ) as
+            // its tag without sacrificing blade precision or record space.
+            uint middle=firstPoint.w==0. ? 0x7bff7bffu : pair16(q.xz);
+            packed[k]=uint4(pair16(p.xz),middle,pair16(r.xz),pair16(float2(p.y,q.y)));
             uint width=uint(clamp(round(strip.z*widthScale*500.),1.,127.));
             tails[k]=f32tof16(r.y)|(width<<16)|(tile<<23)|(angle<<27);
         }
@@ -531,7 +536,11 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
         if(head.w<0.) continue;
         float3 delta=head.xyz-eye_focal.xyz;
         float z=dot(delta,front_time.xyz);
-        if(z< -1.65 || abs(dot(delta,right_width.xyz))>z*right_width.w+1.65 || abs(dot(delta,up_height.xyz))>z*up_height.w+1.65) continue;
+        // One metre can contain subcells from different stands. Cull
+        // against their shared envelope so a high panicle stays in view
+        // even when the base of its plant has left the screen.
+        float reach=data(0).w;
+        if(z< -reach || abs(dot(delta,right_width.xyz))>z*right_width.w+reach || abs(dot(delta,up_height.xyz))>z*up_height.w+reach) continue;
         float dist=length(delta);
         uint kind=min(uint(head.w)>>3,2u);
         bool focus=studio ? (controls.y==0. || all(floor(head.xz/max(1.,abs(controls.y)))==controls.zw)) : dist<2.;

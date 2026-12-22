@@ -1,13 +1,14 @@
 """Create the woodland or grassland example in an empty project folder."""
 
+import argparse
 import json
 from pathlib import Path
 import random
 import shutil
-import sys
 
 
-def prepare(out, meadow=False):
+def prepare(out, meadow=False, susuki=None):
+    meadow = meadow or susuki is not None
     source = Path(__file__).parent
     if any(
         (out / item).exists() for item in ['terrain.json', 'sashiko-assets.toml', '.sashiko/terrain']
@@ -31,7 +32,9 @@ def prepare(out, meadow=False):
         )
 
     if meadow:
-        for key in ['mixed-grass', 'turf', 'cogon']:
+        primary = f'susuki-{susuki}' if susuki else 'mixed-grass'
+        variants = ['susuki-summer', 'susuki-autumn'] if susuki else [primary]
+        for key in [*variants, 'turf', 'cogon']:
             if library.get(key, {}).get('kind') != 'grass-stand':
                 raise ValueError(f'Install temperate-grass to use {key}')
     else:
@@ -65,12 +68,20 @@ def prepare(out, meadow=False):
         # A standalone field also exercises the no-tree and no-rock import paths.
         doc['scene'].update(
             plants=[], rocks=[],
-            meadow=dict(stands=['mixed-grass', 'turf', 'cogon'], seed=42),
+            meadow=dict(stands=[primary, 'turf', 'cogon'], seed=42),
         )
+        if susuki:
+            doc['scene']['meadow']['patch_size_m'] = 6.5
     with (out / 'terrain.json').open('x', encoding='utf8') as file:
         json.dump(doc, file, ensure_ascii=False, indent=2)
     shutil.copyfile(source / 'sashiko-assets.toml', out / 'sashiko-assets.toml')
 
 
 if __name__ == '__main__':
-    prepare(Path(sys.argv[1]), '--meadow' in sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--meadow', action='store_true')
+    parser.add_argument('--susuki', choices=['summer', 'autumn'],
+                        help='Create a grassland with the seasonal silvergrass pair')
+    args = parser.parse_args()
+    prepare(args.out, args.meadow, args.susuki)

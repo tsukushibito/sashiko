@@ -46,6 +46,9 @@ pub(super) fn run(
         }
     }
     let mut editor = Editor::new(review, Light::for_scene(scene));
+    if let Some(next) = other_season(&editor.review.cook().document().scene) {
+        editor.message = season_hint(next);
+    }
     if options.ground_style.is_some() {
         editor.brush = Brush::Grass;
         editor.message =

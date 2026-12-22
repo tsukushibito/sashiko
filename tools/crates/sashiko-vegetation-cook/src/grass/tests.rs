@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn botanical_references_are_repeatable_and_well_formed() {
-    for (i, name) in PRESETS[..2].iter().enumerate() {
+    for (i, name) in [(0, "noshiba"), (1, "chigaya"), (1, "susuki")] {
         let mut d = GrassDesign::preset(name).unwrap();
         let first = grow(&d).unwrap();
         assert_eq!(first, grow(&d).unwrap());
@@ -47,7 +47,13 @@ fn botanical_references_are_repeatable_and_well_formed() {
 fn each_leaf_shares_its_sheath_anchor_and_bend_inputs() {
     // The GPU distinguishes ground runners by equal source heights. It
     // samples the wind and contact field independently for every axis.
-    for name in ["noshiba", "chigaya", "mixed-grass"] {
+    for name in [
+        "noshiba",
+        "chigaya",
+        "susuki",
+        "mixed-grass",
+        "susuki-autumn",
+    ] {
         let mut d = GrassDesign::preset(name).unwrap();
         d.stand.side = 1.;
         let g = grow(&d).unwrap();
@@ -92,7 +98,15 @@ fn blade_edges_match_the_bent_sheath_surface() {
     let mut blade = Mesh::default();
     let mut tube = Mesh::default();
     let mut count = 0;
-    for name in ["noshiba", "chigaya", "turf", "cogon", "mixed-grass"] {
+    for name in [
+        "noshiba",
+        "chigaya",
+        "turf",
+        "cogon",
+        "mixed-grass",
+        "susuki",
+        "susuki-autumn",
+    ] {
         let g = grow(&GrassDesign::preset(name).unwrap()).unwrap();
         // Cover standing, wind, wet, trampled and partially recovered poses.
         for (turn, push, sag) in [
@@ -286,7 +300,7 @@ fn atlas_samples_masks_and_can_remove_only_middle_plumes() {
     let plume_count = |l: usize| {
         sk.axes
             .iter()
-            .filter(|a| a.part == Part::Silk && lod::strip(a, l, d.lod[l]).is_some())
+            .filter(|a| a.part == Part::Silk && lod::strip(&d, a, l).is_some())
             .count()
     };
     assert_eq!(plume_count(3), 0);
@@ -298,14 +312,21 @@ fn atlas_samples_masks_and_can_remove_only_middle_plumes() {
 
 #[test]
 fn distant_blades_reuse_seeded_curves_and_only_reduce_density() {
-    for preset in ["turf", "cogon", "mixed-grass", "trail"] {
+    for preset in [
+        "turf",
+        "cogon",
+        "mixed-grass",
+        "trail",
+        "susuki-summer",
+        "susuki-autumn",
+    ] {
         let d = GrassDesign::preset(preset).unwrap();
         let sk = grow(&d).unwrap();
         let mut counts = [0; 3];
         for a in sk.axes.iter().filter(|a| a.part == Part::Leaf) {
             let mut retained = true;
             for l in 2..=4 {
-                if let Some((b, grid)) = lod::strip(a, l, d.lod[l]) {
+                if let Some((b, grid)) = lod::strip(&d, a, l) {
                     assert!(retained);
                     assert_eq!(a.curve, b.curve);
                     assert_eq!(a.tile, b.tile);
@@ -338,4 +359,92 @@ fn ground_keeps_a_pressed_path_open() {
     let path = atlas.maps[0][(SIDE * 3 / 4) * SIDE + SIDE * 3 / 4];
     assert_eq!(path[3], 255);
     assert!(path[0] > path[1]);
+}
+
+#[test]
+fn silvergrass_seasons_share_the_crown_and_retain_attached_panicles() {
+    let mut d = GrassDesign::preset("susuki-summer").unwrap();
+    let summer = grow(&d).unwrap();
+    let foliage = |a: &&Axis| matches!(a.part, Part::Leaf | Part::Stem);
+    assert!(summer.axes.iter().all(|a| foliage(&a)));
+    assert_eq!(summer.count[0], 0);
+    assert_eq!(
+        summer.axes.len(),
+        summer.count[1] * d.plants[1].nodes as usize * 12
+    );
+    d.set_season(Season::Autumn).unwrap();
+    assert_eq!(d, GrassDesign::preset("susuki-autumn").unwrap());
+    let autumn = grow(&d).unwrap();
+    assert_eq!(autumn.count, summer.count);
+    assert!(summer.axes.iter().eq(autumn.axes.iter().filter(foliage)));
+    for level in 0..5 {
+        let mut stalks = 0;
+        let mut rays = 0;
+        let mut tip = None;
+        for a in &autumn.axes {
+            if lod::strip(&d, a, level).is_none() {
+                continue;
+            }
+            if a.part == Part::Culm {
+                tip = Some((a.plant, a.root, a.curve[2]));
+                stalks += 1;
+            } else if a.part == Part::Silk && a.tile == growth::susuki::RACEME_TILE {
+                assert_eq!(Some((a.plant, a.root, a.curve[0])), tip);
+                rays += 1;
+            }
+        }
+        assert!(stalks > 0 && rays >= stalks);
+        if level < 2 {
+            assert!(rays >= 10 * stalks);
+        }
+    }
+    d.plants[1].bloom = 0.;
+    assert_eq!(grow(&d).unwrap(), summer);
+    d.plants[1].bloom = 1.;
+    d.set_season(Season::Summer).unwrap();
+    assert_eq!(grow(&d).unwrap(), summer);
+    let mut cogon = GrassDesign::preset("chigaya").unwrap();
+    assert!(cogon.set_season(Season::Summer).is_err());
+    cogon.plants[1].susuki = Some(Season::Summer);
+    assert!(cogon.validate().is_err());
+    d.plants[0].susuki = Some(Season::Summer);
+    assert!(d.validate().is_err());
+}
+
+#[test]
+fn silvergrass_leaf_ages_without_baking_the_hairs_into_the_green_blades() {
+    let mut d = GrassDesign::preset("susuki").unwrap();
+    let ink = |d: &GrassDesign, tile, u| leaf::texel(&d.plants[1], tile, u, 0.54, [120; 4])[0];
+    let green = ink(&d, 10, 0.7);
+    assert!(green[1] > green[0] && ink(&d, 10, 0.5)[0] > green[0]);
+    d.set_season(Season::Autumn).unwrap();
+    assert!(ink(&d, 10, 0.7)[0] > green[0]);
+    let tile = growth::susuki::RACEME_TILE as usize;
+    assert_eq!(ink(&d, tile, 0.5)[3], 255);
+    assert!(ink(&d, tile, 0.)[3] < 128);
+    for stand in [false, true] {
+        if stand {
+            d.plot = Plot::Stand;
+        }
+        let g = grow(&d).unwrap();
+        let mut branch = None;
+        for a in &g.axes {
+            if a.part != Part::Silk {
+                continue;
+            }
+            if a.tile as usize == tile {
+                branch = Some(a);
+                continue;
+            }
+            let ray = branch.unwrap();
+            let n = mesh::divisions(ray, stand).0;
+            assert_eq!(a.plant, ray.plant);
+            assert!((0..n).any(|i| {
+                let p = ray.point(i as f32 / n as f32);
+                let step = ray.point((i + 1) as f32 / n as f32) - p;
+                let t = (a.curve[0] - p).dot(step) / step.dot(step);
+                (a.curve[0] - p - step * t.clamp(0., 1.)).length() < 1e-6
+            }));
+        }
+    }
 }

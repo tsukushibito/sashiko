@@ -36,6 +36,14 @@ cargo sashiko --project $project run --assets $assets -- --workspace $case --fra
 同じ場所なら編集中の原本と提案を開きます。画面を使わずに動作を確認するには、素材の準備なしで
 `cargo run --release --locked -p terrain-lab -- --headless` を実行します。
 
+## ススキの夏と秋を比べる
+
+[夏秋の群落を用意](../../verification/scenes/terrain/README.md#susuki)し、`--susuki summer` または
+`--susuki autumn` を指定して新しい案件を開きます。既存の案件では保存済みの設定から再開します。
+**Y** または「植生」→「立体草」の季節ボタンで切り替えます。Ctrl+Z で取り消し、Ctrl+Y でやり直せます。
+ススキの株の位置は同じです。林道の縁や対岸に残るノシバとチガヤには季節の切り替えが及びません。
+背丈や出穂量は[植生スタジオ](../development/production-tools.md#grass-reference)で調整します。
+
 ## まず林道に小さな丘を作る
 
 1. `5` で林道を見下ろし、`B` で編集に入ります。左の「手作業」層で「盛り土」を選びます。

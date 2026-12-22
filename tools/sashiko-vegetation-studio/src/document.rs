@@ -62,6 +62,17 @@ impl Document {
         if let Some(&seed) = args.get_one::<u64>("seed") {
             doc.set_seed(seed);
         }
+        if let Some(value) = args.get_one::<String>("season") {
+            use sashiko_vegetation_cook::grass::Season;
+            let Self::Grass(design) = &mut doc else {
+                return Err("--season requires a susuki preset".into());
+            };
+            design.set_season(if value == "summer" {
+                Season::Summer
+            } else {
+                Season::Autumn
+            })?;
+        }
         match &mut doc {
             Self::Grass(_) => {
                 if args.get_flag("patch")

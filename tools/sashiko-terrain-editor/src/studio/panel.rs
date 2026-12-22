@@ -994,7 +994,7 @@ impl Panel {
         )?;
         if let Some(tool @ 5..) = e.planting {
             self.tag(36., 104., "立体草   /   地表と個別に指定")?;
-            let name = ["混生", "ノシバ", "チガヤ"][e.grass_slot];
+            let name = ["主群落", "ノシバ", "チガヤ"][e.grass_slot];
             self.group(
                 row(1.),
                 [
@@ -1066,6 +1066,14 @@ impl Panel {
                     "除外なし"
                 },
             )?;
+            if let Some(next) = other_season(&e.review.cook().document().scene) {
+                let label = if next == AUTUMN {
+                    "夏 → 秋のススキ　Y"
+                } else {
+                    "秋 → 夏のススキ　Y"
+                };
+                self.button(row(13.4), label, SwitchSeason, false)?;
+            }
             return self.button(row(15.5), "地形ブラシに戻る", Plants, false);
         }
         let p = &e.plant;

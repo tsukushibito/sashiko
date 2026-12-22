@@ -1,3 +1,4 @@
+pub(super) mod susuki;
 use super::{GrassDesign, Plant};
 use crate::{Error, Vec3, mix, unit};
 use sashiko_vegetation::grass::blade::Collar;
@@ -49,7 +50,9 @@ pub fn distribute(d: &GrassDesign) -> Vec<Site> {
     let a = &d.stand;
     let mut sites = Vec::new();
     // Jittered strata suppress coincident roots. Both species sample the same boundaries.
-    for (species, rate) in [360., 95.].into_iter().enumerate() {
+    // A silvergrass site is a whole tussock rather than an individual shoot.
+    let tall_rate = if d.season().is_some() { 7.5 } else { 95. };
+    for (species, rate) in [360., tall_rate].into_iter().enumerate() {
         let n = (a.side * (rate * a.density).sqrt()).round() as usize;
         for k in 0..n * n {
             let seed = mix(k as u64 ^ mix(d.seed) ^ ((species as u64) << 40));
@@ -105,9 +108,6 @@ pub fn grow_sites(
             return Err(Error::Cancelled);
         }
         let p = &d.plants[s.species];
-        if g.axes.len() + 256 > 175000 {
-            return Err(Error::Capacity("grass density"));
-        }
         g.count[s.species] += 1;
         let (x, z) = (cell(s.pos.x()), cell(s.pos.z()));
         let neighbours = counts[z][x]
@@ -117,7 +117,14 @@ pub fn grow_sites(
         } else {
             1.
         };
-        shoot(&mut g, s, p, ambient);
+        if let Some(season) = p.susuki {
+            susuki::crown(&mut g, s, p, season, ambient);
+        } else {
+            shoot(&mut g, s, p, ambient);
+        }
+        if g.axes.len() > 175000 {
+            return Err(Error::Capacity("grass density"));
+        }
     }
     if g.axes.is_empty() {
         return Err(Error::Invalid("empty stand"));

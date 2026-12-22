@@ -76,13 +76,13 @@ macro_rules! fields {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Field {
             $($id,)*
-            Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),Grass(sashiko_vegetation_cook::grass::Control,usize),GrassLod(sashiko_vegetation_cook::grass::lod::Knob,usize),
+            Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),Grass(sashiko_vegetation_cook::grass::Control,usize,bool),GrassLod(sashiko_vegetation_cook::grass::lod::Knob,usize),
         }
         impl Field {
             pub fn range(self) -> Range {
                 match self {
                     $( Self::$id => Range::new($label, limits::$limits, $precision), )*
-                    Self::GrassLod(f,i)=>{let(l,a,b,n)=f.range(i);Range::new(l,[a,b],n)},Self::Herb(f,k)=>herb_range(f,k),Self::Grass(f,i)=>{let(l,a,b,n)=f.range(i);Range::new(l,[a,b],n)},
+                    Self::GrassLod(f,i)=>{let(l,a,b,n)=f.range(i);Range::new(l,[a,b],n)},Self::Herb(f,k)=>herb_range(f,k),Self::Grass(f,i,susuki)=>{let(l,a,b,n)=f.range(i,susuki);Range::new(l,[a,b],n)},
                     Self::Azimuth => Range::new("太陽の方位角  °", [-180., 180.], 1),
                     Self::Elevation => Range::new("太陽の仰角  °", [0.1, 90.], 1),
                     Self::Extension(_) => Range::new("年伸長量  m", limits::EXTENSION_M, 2),
@@ -91,7 +91,7 @@ macro_rules! fields {
             }
             pub fn read(self, doc: &Document) -> f32 {
                 let d=match (self,doc){
-                    (Self::GrassLod(f,i),Document::Grass(d))=>return f.value(d.lod[i],i),(Self::Grass(f,i),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
+                    (Self::GrassLod(f,i),Document::Grass(d))=>return f.value(d.lod[i],i),(Self::Grass(f,i,_),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
                     (_,Document::Tree(t))=>t,
                     _=>return 0.,
                 };
@@ -112,7 +112,7 @@ macro_rules! fields {
                 }
                 let mismatch="選択した項目は別の植物用です";
                 let d=match (self,&mut *doc){
-                    (Self::GrassLod(f,i),Document::Grass(d))=>{*f.slot(&mut d.lod[i])=Some(v);return Ok(())},(Self::Grass(f,i),Document::Grass(d))=>{f.set(d,i,v);return Ok(())},(Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
+                    (Self::GrassLod(f,i),Document::Grass(d))=>{*f.slot(&mut d.lod[i])=Some(v);return Ok(())},(Self::Grass(f,i,_),Document::Grass(d))=>{f.set(d,i,v);return Ok(())},(Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
                     (_,Document::Tree(d))=>d,
                     _=>return Err(mismatch.into())
                 };

@@ -381,10 +381,9 @@ impl Editor {
                 }
                 self.studio.current()?;
                 if let Some(edit) = &mut self.project
-                    && matches!(self.studio.document(), Document::Grass(_))
+                    && let Document::Grass(grass) = self.studio.document()
                 {
-                    edit.save(serde_json::to_value(self.studio.document())?)?;
-                    self.status = "プロジェクトの草地を保存しました".into();
+                    self.status = self.meadow.save_grass(edit, grass)?.into();
                     return Ok(());
                 }
                 self.studio.save(&self.output)?;
@@ -546,6 +545,22 @@ impl Editor {
             }
             return Ok(());
         }
+        if !ctrl
+            && code == KeyY
+            && let Document::Grass(g) = self.studio.document()
+            && let Some(season) = g.season()
+        {
+            use sashiko_vegetation_cook::grass::Season;
+            let next = match season {
+                Season::Summer => Season::Autumn,
+                Season::Autumn => Season::Summer,
+            };
+            return self.activate(
+                Grass(super::meadow::Command::SetSeason(next)),
+                Rect::UNIT,
+                MouseButton::Left,
+            );
+        }
         if !ctrl && matches!(self.shown().as_ref(), Preview::Grass(g) if g.levels.is_some()) {
             use super::meadow::Command;
             let action = match code {
@@ -593,6 +608,74 @@ mod tests {
     use super::*;
     use crate::studio::tests::{fixture, settle};
     use std::fs;
+
+    #[test]
+    fn silvergrass_shortcut_rebuilds_material_and_gpu_stand_and_supports_undo() -> Result<()> {
+        use sashiko_vegetation_cook::grass::{GrassDesign, Season, lod::package::Prototype};
+        let mut d = GrassDesign::preset("susuki-summer").unwrap();
+        d.stand.side = 1.;
+        d.plants[1].bloom = 1.;
+        let mut e = Editor::new(
+            crate::studio::tests::grass_fixture(d.clone())?,
+            PathBuf::new(),
+        );
+        let original = e.shown().clone();
+        e.key(KeyCode::KeyY, false, "")?;
+        settle(&mut e.studio)?;
+        let (Preview::Grass(a), Preview::Grass(b)) = (original.as_ref(), e.shown().as_ref()) else {
+            unreachable!()
+        };
+        assert_eq!(b.design.season(), Some(Season::Autumn));
+        assert!(!Arc::ptr_eq(&a.maps, &b.maps));
+        assert!(b.mesh.height > a.mesh.height);
+        Prototype::read(&b.preview(b.levels.as_ref().unwrap(), false)?)?;
+        e.key(KeyCode::KeyZ, true, "")?;
+        settle(&mut e.studio)?;
+        assert_eq!(e.studio.document(), &Document::Grass(Box::new(d)));
+        Ok(())
+    }
+
+    #[test]
+    fn paired_stands_keep_their_seasons_without_overwriting_an_independent_edit() -> Result<()> {
+        use sashiko_asset_library::DesignEdit;
+        use sashiko_vegetation_cook::grass::{GrassDesign, Season};
+        let root = std::env::temp_dir().join(format!("paired-grass-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let mut summer = GrassDesign::preset("susuki-summer").unwrap();
+        summer.stand.side = 1.;
+        let mut autumn = summer.clone();
+        autumn.set_season(Season::Autumn)?;
+        let data = serde_json::json!({"version":2,"materials":{
+            "susuki-summer":{"version":1,"kind":"grass-stand","id":"susuki-summer","images":{},"design":summer},
+            "susuki-autumn":{"version":1,"kind":"grass-stand","id":"susuki-autumn","images":{},"design":autumn}
+        }});
+        fs::write(root.join("library.json"), serde_json::to_vec(&data)?)?;
+        let mut e = Editor::new(
+            crate::studio::tests::grass_fixture(summer.clone())?,
+            root.clone(),
+        );
+        let key = "susuki-summer";
+        let other = "susuki-autumn";
+        e.meadow.library = Some(root.clone());
+        e.meadow.key = Some(key.into());
+        let mut guard = DesignEdit::open(&root, key)?;
+        let read = |id| -> Result<GrassDesign> {
+            Ok(serde_json::from_value(DesignEdit::snapshot(&root, id)?.0)?)
+        };
+        autumn.seed += 1;
+        e.meadow.save_grass(&mut guard, &autumn)?;
+        summer.seed = autumn.seed;
+        assert_eq!(read(key)?, summer);
+        assert_eq!(read(other)?, autumn);
+        autumn.stand.density = 0.6;
+        DesignEdit::open(&root, other)?.save(serde_json::to_value(&autumn)?)?;
+        summer.seed += 1;
+        e.meadow.save_grass(&mut guard, &summer)?;
+        assert_eq!(read(key)?, summer);
+        assert_eq!(read(other)?, autumn);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn stand_keeps_its_snapshot_until_the_comparison_is_saved() -> Result<()> {

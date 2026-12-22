@@ -1,9 +1,10 @@
 //! Sixteen strips share blade-local u across the leaf and v from sheath to tip.
-use super::Plant;
+use super::{Plant, Season, growth::susuki::RACEME_TILE};
 pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4]; 3] {
     let slot = tile % 8;
     let dry = slot >= 5;
-    let silk = slot == 7;
+    let spikelets = tile == usize::from(RACEME_TILE) && p.susuki.is_some();
+    let silk = slot == 7 || spikelets;
     let x = (2. * u - 1.).clamp(-1., 1.);
     let [r, g, b, _] = source.map(f32::from);
     let stain = ((r - g + 12.) / 53.).clamp(0., 1.);
@@ -12,16 +13,30 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     let rib = (1. - x.abs() * 10.).max(0.) * p.veins * if tile >= 8 { 1. } else { 0.3 };
     let shade = (0.49 + 0.51 * (v * 1.85).min(1.))
         * (1. + 0.36 * fibre + stripe * 0.038 + x.abs().powi(12) * 0.07);
-    let green = if tile >= 8 {
+    let green = if p.susuki.is_some() {
+        [149., 116., 102., 95., 128., 148., 177., 231.]
+    } else if tile >= 8 {
         [125., 96., 72., 82., 119., 154., 182., 228.]
     } else {
         [134., 107., 86., 92., 130., 148., 181., 209.]
     };
     let raw = green[slot];
-    let tone = if dry {
+    let mut tone = if dry {
         [raw + 22., raw, raw * 0.66]
     } else {
         [raw * (0.72 + 0.12 * stain), raw, raw * 0.433 + 0.085 * b]
+    };
+    if p.susuki == Some(Season::Autumn) && !dry {
+        // The older leaves and their tips lose chlorophyll first.
+        let straw = [0.21, 0.38, 0.49, 0.56, 0.71][slot] + v * 0.18 + stain * 0.09;
+        for (value, gold) in tone.iter_mut().zip([189., 153., 76.]) {
+            *value += (gold - *value) * straw;
+        }
+    }
+    let midrib = if p.susuki.is_some() && !dry {
+        114.
+    } else {
+        51.
     };
     let wear =
         (v * 16. - 15.95 + p.injury * (slot as f32 + 0.4) * 0.87 + stain * 0.52).clamp(0., 1.);
@@ -37,9 +52,11 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
     for c in 0..3 {
         let living = [152., 150., 93.][c] * (1. - pigment) + tone[c] * pigment;
         let faded = living * (1. - wear) + [188., 151., 82.][c] * wear;
-        color[c] = ((faded * (1. - 0.25 * stain) + rib * 51.) * shade * p.pigment) as u8;
+        color[c] = ((faded * (1. - 0.25 * stain) + rib * midrib) * shade * p.pigment) as u8;
     }
-    if silk {
+    if spikelets {
+        color = raceme(x, v, fibre, p.silk);
+    } else if silk {
         let strands = ((x * 12. + v * 3.4 + fibre * 0.43).cos() + 1.) * 0.5;
         let cream = (192. + v * 52. + fibre * 16.) as u8;
         color = [
@@ -80,5 +97,30 @@ pub fn texel(p: &Plant, tile: usize, u: f32, v: f32, source: [u8; 4]) -> [[u8; 4
             (244. - stain * 57.) as u8,
             255,
         ],
+    ]
+}
+
+// Pairs of spikelets at roughly 5 mm intervals along a 25 cm branch.
+// The two sides have different stalk lengths. Open clusters of basal hairs
+// form the silver edge, while the narrow straw axis remains continuous.
+fn raceme(x: f32, v: f32, fibre: f32, silk: f32) -> [u8; 4] {
+    let radius = x.abs();
+    let side = if x < 0. { 0. } else { 0.46 };
+    let node = v * 49. + side - radius * 1.3 + 0.1 * fibre;
+    let grain = (1. - (node.fract().abs() - 0.5).abs() * 6.).max(0.) * (1. - radius * 1.5).max(0.);
+    let hairs = ((node * 19. + radius * 4. + fibre * 1.5).sin() * 0.5 + 0.5)
+        * (0.7 + 0.3 * (node * std::f32::consts::TAU).cos());
+    let start = (v * 12.).min(1.);
+    let fine =
+        (0.5 + hairs * 0.5 + fibre * 0.13) * (1. - radius * 0.73) * (0.31 + 1.02 * silk) * start;
+    let core = (1. - radius * 5.).max(0.);
+    let alpha = (2.4 * core).max(grain * 2.2 * start).max(fine);
+    let gold = (grain + core * 0.36 + (1. - start) * 0.42).min(1.);
+    let light = 207. + 24. * fibre + 19. * hairs;
+    [
+        (light - 39. * gold) as u8,
+        (light - 8. - 77. * gold) as u8,
+        (light - 21. - 115. * gold) as u8,
+        (alpha * 255.) as u8,
     ]
 }

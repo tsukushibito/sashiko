@@ -131,7 +131,7 @@ const GRIDS: [(usize, usize); 10] = [
     (8, 2),
     (26, 2),
     (1, 3),
-    (3, 1),
+    (8, 1), // Long, arching racemes share the silk draw bin.
     (5, 6),
     (11, 6),
     (9, 1),

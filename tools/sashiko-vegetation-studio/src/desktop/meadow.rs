@@ -1,6 +1,7 @@
 use super::editor::{Editor, Lighting, Mode};
 use crate::{Document, Result, studio::Preview};
-use sashiko_vegetation_cook::grass::{GrassDesign, PRESETS, Plot};
+use sashiko_asset_library::{DesignEdit, Library};
+use sashiko_vegetation_cook::grass::{GrassDesign, PRESETS, Plot, Season};
 use std::path::PathBuf;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
@@ -22,6 +23,7 @@ pub enum Command {
     Update(usize),
     Promote,
     Blossom,
+    SetSeason(Season),
     Climate(usize),
     Response(usize),
     Rain,
@@ -103,8 +105,55 @@ impl View {
         }
         v
     }
+    pub(super) fn save_grass(
+        &self,
+        edit: &mut DesignEdit,
+        g: &GrassDesign,
+    ) -> Result<&'static str> {
+        // Paired standard stands are two snapshots of one crown layout.
+        // Previewing autumn from summer must not make both IDs flower.
+        let (season, other, sibling) = match self.key.as_deref() {
+            Some("susuki-summer") => (Season::Summer, Season::Autumn, "susuki-autumn"),
+            Some("susuki-autumn") => (Season::Autumn, Season::Summer, "susuki-summer"),
+            _ => {
+                edit.save(serde_json::to_value(g)?)?;
+                return Ok("プロジェクトの草地を保存しました");
+            }
+        };
+        let root = self.library.as_ref().ok_or("missing grass library")?;
+        let lib = Library::open(root)?;
+        let mut own = g.clone();
+        own.set_season(season)?;
+        if let Some(peer) = lib.materials.get(sibling) {
+            let key = self.key.as_deref().ok_or("missing stand key")?;
+            let decode = |record: &sashiko_asset_library::Record| -> Result<GrassDesign> {
+                Ok(serde_json::from_value(
+                    record.design.clone().ok_or("missing grass design")?,
+                )?)
+            };
+            let mut previous = decode(lib.get(key)?)?;
+            previous.set_season(other)?;
+            // A separately authored season must never be overwritten.
+            if previous == decode(peer)? {
+                let mut guard = DesignEdit::from_library(&lib, sibling)?;
+                let mut alternate = g.clone();
+                alternate.set_season(other)?;
+                DesignEdit::save_batch([
+                    (edit, serde_json::to_value(&own)?),
+                    (&mut guard, serde_json::to_value(alternate)?),
+                ])?;
+                return Ok("夏と秋のススキ群落を保存しました");
+            }
+        }
+        edit.save(serde_json::to_value(own)?)?;
+        Ok(match season {
+            Season::Summer => "夏のススキ群落のみ保存しました",
+            Season::Autumn => "秋のススキ群落のみ保存しました",
+        })
+    }
+
     fn reset(&mut self, g: &GrassDesign) {
-        self.species = g.single().unwrap_or(0);
+        self.species = g.single().unwrap_or(usize::from(g.season().is_some()));
         self.soil = g.single().is_none();
         self.prairie = false;
         self.isolate = false;
@@ -245,6 +294,12 @@ impl Editor {
                             let dist = (a.width * 12. - p.dot(forward)).max(a.width * 6.);
                             (p.y() + 0.07 * dist, dist, p.y())
                         }
+                        1 if g.design.season().is_some() => {
+                            (0.4, g.design.stand.side * 0.5 + 0.83, 0.67)
+                        }
+                        2 if g.design.season().is_some() => {
+                            (1.6, g.design.stand.side * 0.5 + 1.92, 0.81)
+                        }
                         1 => (
                             0.4,
                             if g.design.single().is_some() {
@@ -266,7 +321,7 @@ impl Editor {
                 let mut g = GrassDesign::preset(PRESETS[n]).unwrap();
                 if let Some(root) = &self.meadow.library {
                     let key = PRESETS[n];
-                    let (doc, edit) = sashiko_asset_library::DesignEdit::snapshot(root, key)?;
+                    let (doc, edit) = DesignEdit::snapshot(root, key)?;
                     g = serde_json::from_value(doc)?;
                     g.validate()?;
                     self.meadow.key = Some(key.into());
@@ -293,7 +348,7 @@ impl Editor {
                     self.meadow.reset(&g);
                     if let Some(root) = &self.meadow.library {
                         let key = "custom-grass";
-                        self.project = Some(sashiko_asset_library::DesignEdit::open(root, key)?);
+                        self.project = Some(DesignEdit::open(root, key)?);
                         self.meadow.initial = Some(Plot::Stand);
                         self.meadow.key = Some(key.into());
                     }
@@ -302,6 +357,12 @@ impl Editor {
                         self.status = "保存先は custom-grass です".into();
                         self.studio.reset_history();
                     }
+                }
+            }
+            SetSeason(season) => {
+                if let Document::Grass(mut g) = self.studio.document().clone() {
+                    g.set_season(season)?;
+                    self.change(Document::Grass(g), false, false)?;
                 }
             }
             Blossom => {
@@ -316,7 +377,7 @@ impl Editor {
                 };
                 let id = &g.plants[i].id;
                 let (doc, revision) = if let Some(path) = &self.meadow.library {
-                    let lib = sashiko_asset_library::Library::open(path)?;
+                    let lib = Library::open(path)?;
                     let entry = lib.get(id)?;
                     (
                         serde_json::from_value(entry.design.clone().ok_or("missing grass")?)?,
@@ -341,11 +402,16 @@ impl Editor {
                 let Document::Grass(latest) = doc else {
                     return Err("単株を選択してください".into());
                 };
-                if latest.single() != Some(i) {
+                if latest.single() != Some(i)
+                    || latest.plants[i].susuki.is_some() != g.plants[i].susuki.is_some()
+                {
                     return Err("草種が一致しません".into());
                 }
                 latest.validate()?;
                 let mut plant = latest.plants[i].clone();
+                // The saved stand chooses its season independently from
+                // the reference plant being compared.
+                plant.susuki = g.plants[i].susuki;
                 plant.seed = latest.seed;
                 plant.revision = revision;
                 plant.id = id.to_owned();

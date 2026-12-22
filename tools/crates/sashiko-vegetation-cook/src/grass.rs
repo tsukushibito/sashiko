@@ -10,7 +10,7 @@ pub use sashiko_vegetation::grass::interaction::GrassResponse;
 use serde::{Deserialize, Serialize};
 
 pub const FIBRE: &str = "b231877c0e8c3eb6006102f3178cb506b84c5e8b8f002dc5ed66954c879431ca";
-pub const PRESETS: [&str; 7] = [
+pub const PRESETS: [&str; 10] = [
     "noshiba",
     "chigaya",
     "turf",
@@ -18,13 +18,26 @@ pub const PRESETS: [&str; 7] = [
     "mixed-grass",
     "trail",
     "plumes",
+    "susuki",
+    "susuki-summer",
+    "susuki-autumn",
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Plot {
     Noshiba,
     Chigaya,
+    Susuki,
     Stand,
+}
+
+/// Phenology of an existing silvergrass crown. Switching seasons must not
+/// reseed its placement, blades or the source design's flowering controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Season {
+    Summer,
+    Autumn,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +46,9 @@ pub struct Plant {
     pub id: String,
     pub revision: u64,
     pub seed: u64,
+    /// The taller channel can grow either cogon or a silvergrass crown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub susuki: Option<Season>,
     pub fibre: String,
     pub length: f32,
     pub width: f32,
@@ -97,11 +113,19 @@ impl GrassStandDesign {
 
 impl GrassDesign {
     pub fn preset(name: &str) -> Option<Self> {
-        let k = PRESETS.iter().position(|&n| n == name)?;
+        if !PRESETS.contains(&name) {
+            return None;
+        }
+        let season = match name {
+            "susuki" | "susuki-summer" => Some(Season::Summer),
+            "susuki-autumn" => Some(Season::Autumn),
+            _ => None,
+        };
         let plants = std::array::from_fn(|i| {
             let c = i == 1;
-            Plant {
+            let mut p = Plant {
                 id: PRESETS[i].into(),
+                susuki: None,
                 revision: 1,
                 seed: 42,
                 fibre: FIBRE.into(),
@@ -116,19 +140,41 @@ impl GrassDesign {
                 maturity: 0.83,
                 straw: 0.18,
                 injury: 0.24,
-                bloom: if c && k == 6 { 0.33 } else { 0. },
+                bloom: if c && name == "plumes" { 0.33 } else { 0. },
                 plume: 0.134,
                 silk: 0.8,
                 pigment: 1.,
                 veins: 0.62,
                 transmission: 0.61,
                 roughness: 0.57,
+            };
+            if c && season.is_some() {
+                p = Plant {
+                    id: "susuki".into(),
+                    susuki: season,
+                    length: 0.60,
+                    width: 0.015,
+                    arch: 0.72,
+                    twist: 0.54,
+                    fold: 0.44,
+                    nodes: 6.,
+                    internode: 0.048,
+                    stiffness: 0.46,
+                    maturity: 0.94,
+                    straw: 0.14,
+                    bloom: 0.64,
+                    plume: 0.25,
+                    veins: 0.87,
+                    ..p
+                };
             }
+            p
         });
         Some(Self {
-            plot: match k {
-                0 => Plot::Noshiba,
-                1 => Plot::Chigaya,
+            plot: match name {
+                "noshiba" => Plot::Noshiba,
+                "chigaya" => Plot::Chigaya,
+                "susuki" => Plot::Susuki,
                 _ => Plot::Stand,
             },
             seed: 42,
@@ -136,19 +182,22 @@ impl GrassDesign {
             lod: Default::default(),
             response: GrassResponse::presets(),
             stand: GrassStandDesign {
-                side: if k >= 4 { 4. } else { 1. },
+                side: match name {
+                    "mixed-grass" | "trail" | "plumes" | "susuki-summer" | "susuki-autumn" => 4.,
+                    _ => 1.,
+                },
                 density: 1.,
-                ratio: match k {
-                    2 => 0.,
-                    3 => 1.,
-                    6 => 0.78,
+                ratio: match name {
+                    "turf" => 0.,
+                    "cogon" | "susuki" | "susuki-summer" | "susuki-autumn" => 1.,
+                    "plumes" => 0.78,
                     _ => 0.39,
                 },
                 scale: 0.57,
                 edge: 0.34,
                 gaps: 0.08,
                 variation: 0.48,
-                track: if k == 5 { 0.64 } else { 0. },
+                track: if name == "trail" { 0.64 } else { 0. },
                 offset: 0.,
                 direction: 12.,
                 pressure: 0.84,
@@ -159,13 +208,34 @@ impl GrassDesign {
         match self.plot {
             Plot::Stand => None,
             Plot::Noshiba => Some(0),
-            Plot::Chigaya => Some(1),
+            Plot::Chigaya | Plot::Susuki => Some(1),
         }
     }
     pub fn name(&self) -> &'static str {
-        self.single().map_or("grass-stand", |i| PRESETS[i])
+        match self.plot {
+            Plot::Stand => "grass-stand",
+            Plot::Noshiba => "noshiba",
+            Plot::Chigaya => "chigaya",
+            Plot::Susuki => "susuki",
+        }
+    }
+    pub fn season(&self) -> Option<Season> {
+        self.plants[1].susuki
+    }
+    pub fn set_season(&mut self, season: Season) -> Result<(), Error> {
+        let current = self.plants[1]
+            .susuki
+            .as_mut()
+            .ok_or(Error::Invalid("expected silvergrass"))?;
+        *current = season;
+        Ok(())
     }
     pub fn validate(&self) -> Result<(), Error> {
+        if self.plants[0].susuki.is_some()
+            || (self.plot != Plot::Stand && (self.plot == Plot::Susuki) != self.season().is_some())
+        {
+            return Err(Error::Invalid("grass species"));
+        }
         if self.response.iter().any(|r| !r.valid()) {
             return Err(Error::Invalid("grass response"));
         }
@@ -184,7 +254,7 @@ impl GrassDesign {
                 return Err(Error::Invalid("grass source"));
             }
             for &f in Control::ALL {
-                let (_, lo, hi, n) = f.range(i);
+                let (_, lo, hi, n) = f.range(i, self.season().is_some());
                 let x = f.read(self, i);
                 if !(lo..=hi).contains(&x) || n == 0 && x.fract() != 0. {
                     return Err(Error::Invalid("grass parameter"));
@@ -202,7 +272,7 @@ macro_rules! controls {
  pub const ALL:&'static[Self]=&[$(Self::$key,)*$(Self::$sk,)*];
  pub fn read(self,d:&GrassDesign,i:usize)->f32{match self{$(Self::$key=>d.plants[i].$field,)*$(Self::$sk=>d.stand.$sf,)*}}
  pub fn set(self,d:&mut GrassDesign,i:usize,x:f32){match self{$(Self::$key=>d.plants[i].$field=x,)*$(Self::$sk=>d.stand.$sf=x,)*}}
- pub fn range(self,i:usize)->(&'static str,f32,f32,usize){match self{$(Self::$key=>($name,$lo[i],$hi[i],$n),)*$(Self::$sk=>($sn,$sl,$sh,$sp),)*}}
+ fn base_range(self,i:usize)->(&'static str,f32,f32,usize){match self{$(Self::$key=>($name,$lo[i],$hi[i],$n),)*$(Self::$sk=>($sn,$sl,$sh,$sp),)*}}
  }
  }
 }
@@ -237,6 +307,18 @@ controls! {
  Offset offset "中心からの位置  m" -2.,2.,2;
  Direction direction "方向  °" -90.,90.,1;
  Pressure pressure "踏圧" 0.,1.,2;
+}
+impl Control {
+    pub fn range(self, i: usize, susuki: bool) -> (&'static str, f32, f32, usize) {
+        match self {
+            Self::Ratio if susuki => ("ススキの割合", 0., 1., 2),
+            Self::Nodes if susuki && i == 1 => ("株あたりの茎数", 2., 10., 0),
+            Self::Length if susuki && i == 1 => ("葉長  m", 0.4, 1.10, 3),
+            Self::Width if susuki && i == 1 => ("葉幅  m", 0.006, 0.022, 4),
+            Self::Plume if susuki && i == 1 => ("穂の長さ  m", 0.15, 0.4, 3),
+            _ => self.base_range(i),
+        }
+    }
 }
 #[cfg(test)]
 mod tests;

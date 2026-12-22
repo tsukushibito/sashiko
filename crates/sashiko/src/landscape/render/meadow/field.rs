@@ -42,7 +42,23 @@ pub(super) fn rotate(x: usize, z: usize, n: usize, turn: usize) -> [usize; 2] {
         _ => [z, n - 1 - x],
     }
 }
-fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32) -> (usize, u8, f32) {
+// Keep clumps fixed to the world. Reusing the same scalar for every
+// sub-site in a metre avoids isolated tall shoots among the short grass.
+fn patch(p: [f32; 2], size: f32, seed: u32) -> f32 {
+    let sample = |frequency: f32, stream| {
+        let q = p.map(|v| v / size * frequency);
+        let [x, z] = q.map(|v| v.floor() as i32);
+        let [u, v] = q.map(|v| {
+            let t = v - v.floor();
+            t * t * (3. - 2. * t)
+        });
+        let value = |x, z| (random(x, z, seed ^ stream) >> 8) as f32 / 16777216.;
+        let row = |z| value(x, z) * (1. - u) + value(x.saturating_add(1), z) * u;
+        row(z) * (1. - v) + row(z.saturating_add(1)) * v
+    };
+    sample(1., 0x5151) * 0.72 + sample(2.7, 0xa343) * 0.28
+}
+fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32, patch: Option<f32>) -> (usize, u8, f32) {
     let [wild, green, dry, moss, woods] = h;
     let total = wild + green + dry + moss + woods;
     let natural = (wild + green * 1.25 + dry * 0.66 + moss * 0.24 + woods * 0.15) * 1.62;
@@ -57,6 +73,16 @@ fn habitat(h: [f32; 5], brush: GrassOverride, noise: u32) -> (usize, u8, f32) {
             2
         } else {
             1
+        }
+    } else if let Some(p) = patch {
+        let choice = (noise >> 16) as f32 / 65536.;
+        let shelter = (moss + woods + 0.4 * green) / total.max(0.001);
+        if p + 0.09 * (choice - 0.5) > 0.41 + 0.35 * shelter {
+            0
+        } else if choice * total < green * 0.84 + moss + woods + wild * 0.37 {
+            1
+        } else {
+            2
         }
     } else {
         let pick = (noise >> 16) as f32 / 65536. * total;
@@ -230,10 +256,11 @@ impl Field {
         let full = matches!(update, PlacementUpdate::Full)
             || self.origin != min
             || self.dim != dim
-            || self
-                .layout
-                .as_ref()
-                .is_none_or(|old| old.stands != spec.stands || old.seed != spec.seed);
+            || self.layout.as_ref().is_none_or(|old| {
+                old.stands != spec.stands
+                    || old.seed != spec.seed
+                    || old.patch_size_m != spec.patch_size_m
+            });
         self.dim = dim;
         self.origin = min;
         self.cells.resize(dim[0] * dim[1], Cell::default());
@@ -298,6 +325,7 @@ impl Field {
             let mut cell = Cell::default();
             if let Some(q) = ground.query(p).filter(|q| q.slope_rad < 1.05) {
                 let n = q.normal;
+                let cluster = spec.patch_size_m.map(|size| patch(p, size, spec.seed));
                 let sites = std::array::from_fn(|j| {
                     let px = x * 4 + j % 4;
                     let pz = z * 4 + j / 4;
@@ -321,7 +349,7 @@ impl Field {
                         (point[1] * 4.).floor() as i32,
                         spec.seed,
                     );
-                    let (kind, fill, height) = habitat(weights, spec.at(point), rand);
+                    let (kind, fill, height) = habitat(weights, spec.at(point), rand, cluster);
                     if fill == 0 || baked.cover[k + 1] > 210 || baked.cover[k] > 180 {
                         return Site::default();
                     }
@@ -435,6 +463,45 @@ mod tests {
         }
     }
     #[test]
+    fn clusters_retain_brush_precedence_and_world_coordinates() {
+        let wild = [1., 0., 0., 0., 0.];
+        let auto = GrassOverride::default();
+        let mut primary = 0;
+        for z in -32..32 {
+            for x in -32..32 {
+                let p = [x as f32 + 0.5, z as f32 + 0.5];
+                let w = patch(p, 6., 42);
+                assert!((0.0..=1.).contains(&w));
+                assert_eq!(w, patch(p, 6., 42));
+                if habitat(wild, auto, random(x, z, 42), Some(w)).0 == 0 {
+                    primary += 1;
+                }
+                for (ratio, expected) in [(0, 1), (100, 2)] {
+                    let brush = GrassOverride {
+                        cogon: Some(ratio),
+                        ..auto
+                    };
+                    assert_eq!(habitat(wild, brush, random(x, z, 42), Some(w)).0, expected);
+                }
+            }
+        }
+        assert!((512..3584).contains(&primary));
+        assert_eq!(habitat([0.; 5], auto, 0, Some(1.)).1, 0);
+        assert_eq!(
+            habitat(
+                wild,
+                GrassOverride {
+                    excluded: true,
+                    ..auto
+                },
+                0,
+                Some(1.)
+            )
+            .1,
+            0
+        );
+    }
+    #[test]
     fn channel_precedence() {
         let wild = [1., 0., 0., 0., 0.];
         let mut v = GrassOverride {
@@ -443,11 +510,11 @@ mod tests {
             excluded: false,
         };
         for i in 0..256 {
-            assert_eq!(habitat(wild, v, i).0, 1);
+            assert_eq!(habitat(wild, v, i, None).0, 1);
         }
         v.cogon = Some(100);
-        assert_eq!(habitat(wild, v, 0).0, 2);
+        assert_eq!(habitat(wild, v, 0, None).0, 2);
         v.excluded = true;
-        assert_eq!(habitat(wild, v, 0).1, 0);
+        assert_eq!(habitat(wild, v, 0, None).1, 0);
     }
 }

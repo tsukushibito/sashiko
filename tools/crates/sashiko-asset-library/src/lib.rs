@@ -110,41 +110,52 @@ impl DesignEdit {
         self.version
     }
     pub fn save(&mut self, design: serde_json::Value) -> io::Result<()> {
+        Self::save_batch([(self, design)])
+    }
+
+    /// Publish a set of related snapshots together. Validate every version
+    /// under one catalog lock before replacing the file or advancing any guard.
+    pub fn save_batch<const N: usize>(
+        updates: [(&mut Self, serde_json::Value); N],
+    ) -> io::Result<()> {
+        let root = &updates.first().ok_or_else(invalid)?.0.root;
+        if updates.iter().any(|(edit, _)| &edit.root != root) {
+            return Err(invalid());
+        }
         let lock = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.root.join(".library.lock"))?;
+            .open(root.join(".library.lock"))?;
         lock.lock()?;
-        let path = self.root.join("library.json");
+        let path = root.join("library.json");
         let mut document: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
-        let record = &mut document["materials"][&self.id];
-        if record["design"] != self.original || record["version"].as_u64() != Some(self.version) {
-            return Err(io::Error::other(
-                "design changed in another session, reload first",
-            ));
+        for (edit, design) in &updates {
+            let record = &mut document["materials"][&edit.id];
+            if record["design"] != edit.original || record["version"].as_u64() != Some(edit.version)
+            {
+                return Err(io::Error::other(
+                    "design changed in another session, reload first",
+                ));
+            }
+            if design["plot"] != edit.original["plot"]
+                || design["species"]["material"] != edit.original["species"]["material"]
+                || design["herb"] != edit.original["herb"]
+            {
+                return Err(io::Error::other(
+                    "duplicate the asset before changing species",
+                ));
+            }
+            record["design"] = design.clone();
+            record["version"] = edit.version.checked_add(1).ok_or_else(invalid)?.into();
         }
-        if design["plot"] != self.original["plot"]
-            || design["species"]["material"] != self.original["species"]["material"]
-            || design["herb"] != self.original["herb"]
-        {
-            return Err(io::Error::other(
-                "duplicate the asset before changing species",
-            ));
-        }
-        record["design"] = design.clone();
-        record["version"] = record["version"]
-            .as_u64()
-            .and_then(|n| n.checked_add(1))
-            .ok_or_else(invalid)?
-            .into();
-        let temp = self
-            .root
-            .join(format!(".library-{}.tmp", std::process::id()));
+        let temp = root.join(format!(".library-{}.tmp", std::process::id()));
         fs::write(&temp, serde_json::to_vec_pretty(&document)?)?;
         fs::rename(temp, path)?;
-        self.version += 1;
-        self.original = design;
+        for (edit, design) in updates {
+            edit.version += 1;
+            edit.original = design;
+        }
         Ok(())
     }
 }

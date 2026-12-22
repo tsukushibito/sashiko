@@ -6,9 +6,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Meadow {
-    /// Author's mixed plot, short turf and tall grass, in that order.
+    /// Primary stand, short turf and tall grass, in that order.
     pub stands: [String; 3],
     pub seed: u32,
+    /// Optional world-space spacing of primary stand patches. The other
+    /// two stands fill the gaps according to their usual habitat weights.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_size_m: Option<f32>,
     #[serde(default)]
     pub strokes: Vec<GrassStroke>,
 }
@@ -82,6 +86,9 @@ impl Meadow {
     }
     pub(crate) fn validate(&self, g: TerrainGrid) -> Result<(), &'static str> {
         if !self.stands.iter().all(|s| valid_asset_id(s))
+            || self
+                .patch_size_m
+                .is_some_and(|v| !(1.0..=512.).contains(&v))
             || self.strokes.len() > 4096
             || self.strokes.iter().any(|s| {
                 !(0.01..=512.).contains(&s.radius)
@@ -107,6 +114,7 @@ mod tests {
         let mut m = Meadow {
             stands: ["mixed-grass", "turf", "cogon"].map(str::to_owned),
             seed: 42,
+            patch_size_m: None,
             strokes: vec![],
         };
         let p = [0., 0.4];

@@ -17,8 +17,14 @@ TREES = ('sugi', 'keyaki', 'akamatsu', 'sugi-clearing', 'sugi-margin', 'sugi-clo
 HERBS = ('grass', 'fern', 'sasa', 'yellow-flower', 'blue-flower')
 
 
+def release_dir(root):
+    # Both pack creation and project cooking build the editor in root.
+    # A worktree may direct Cargo to an isolated target outside that root.
+    return root / os.environ.get('CARGO_TARGET_DIR', 'target') / 'release'
+
+
 def packs(root, folder):
-    exe = root / 'target/release/vegetation.exe'
+    exe = release_dir(root) / 'vegetation.exe'
     subprocess.run(
         ['cargo', 'build', '--locked', '--release', '-p', 'sashiko-vegetation-studio'],
         cwd=root,
@@ -61,13 +67,14 @@ def packs(root, folder):
 
 
 def grass_pack(root, dest):
-    exe = root / 'target/release/vegetation.exe'
+    exe = release_dir(root) / 'vegetation.exe'
     original = root / 'tools/sashiko-vegetation-studio/materials'
     gen = catalog.load(original / 'generation.json')
     images = {k: catalog.put(dest, original / name) for k, name in
               [('soil', 'soil.png'), ('soil-normal', 'soil_normal.png'),
                ('fibre', 'grass_fibre.png')]}
-    for key in ('noshiba', 'chigaya', 'mixed-grass', 'turf', 'cogon', 'plumes', 'trail'):
+    for key in ('noshiba', 'chigaya', 'mixed-grass', 'turf', 'cogon', 'plumes', 'trail',
+                'susuki', 'susuki-summer', 'susuki-autumn'):
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
             for action in ['design', 'compare']:
@@ -77,7 +84,7 @@ def grass_pack(root, dest):
                 im.resize((192, 96), Image.Resampling.LANCZOS).save(work / 'preview.png')
             design = catalog.load(work / 'design.json')
             if design['plot'] == 'stand':
-                # Keep close blades at 30 cm, reduce distant card and shadow traffic.
+                # Keep full blades at 30 cm and thin the distant strips and shadows.
                 design['lod'] = [dict(end=v) for v in [1., 3.2, 9.5, 25., 64.]] + [{}]
             catalog.insert(dest, dict(
                 id=key, kind='grass-stand' if design['plot'] == 'stand' else 'grass-reference',

@@ -3,7 +3,7 @@ use crate::desktop::{
     fields::Field,
     meadow::{CLIMATE, Command},
 };
-use sashiko_vegetation_cook::grass::{Control::*, GrassDesign};
+use sashiko_vegetation_cook::grass::{Control::*, GrassDesign, Plot, Season};
 impl Panel {
     pub(super) fn grass_tools(&mut self, e: &Editor) -> Result<()> {
         let x = self.size[0] - 415.;
@@ -99,32 +99,67 @@ impl Panel {
         use Command::*;
         let v = &e.meadow;
         let h = self.size[1];
-        self.label(rect(20., 68., 100., 30.), "草地", 17., GREEN, false)?;
+        let tall = if let Some(current) = g.season() {
+            for (i, (season, label)) in [(Season::Summer, "夏 葉"), (Season::Autumn, "秋 穂")]
+                .into_iter()
+                .enumerate()
+            {
+                self.button(
+                    rect(20. + i as f32 * 58., 69., 54., 29.),
+                    label,
+                    Action::Grass(SetSeason(season)),
+                    season == current,
+                )?;
+            }
+            self.label(rect(138., 69., 21., 29.), "Y", 14., MUTED, false)?;
+            "ススキ"
+        } else {
+            self.label(rect(20., 68., 100., 30.), "草地", 17., GREEN, false)?;
+            "チガヤ"
+        };
         self.button(
             rect(165., 69., 140., 29.),
             "樹木・草花",
             Action::Herb(sashiko_vegetation_cook::herb::HerbKind::Grass),
             false,
         )?;
-        for (i, name) in ["ノシバ", "チガヤ", "低草地", "群生", "混生", "路肩", "白穂"]
+        for (i, (name, plot, preset)) in [
+            ("ノシバ", Plot::Noshiba, 0),
+            ("チガヤ", Plot::Chigaya, 1),
+            ("ススキ", Plot::Susuki, 7),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.button(
+                rect(20. + i as f32 * 97., 106., 92., 30.),
+                name,
+                Action::Grass(Preset(preset)),
+                g.plot == plot,
+            )?;
+        }
+        for (i, name) in ["低草地", "群生", "混生", "路肩", "白穂"]
             .into_iter()
             .enumerate()
         {
-            let (x, y, w) = if i < 2 {
-                (20. + i as f32 * 145., 106., 141.)
-            } else {
-                (20. + (i - 2) as f32 * 58., 141., 54.)
-            };
             self.button(
-                rect(x, y, w, 30.),
+                rect(20. + i as f32 * 58., 141., 54., 30.),
                 name,
-                Action::Grass(Preset(i)),
-                g.single() == Some(i),
+                Action::Grass(Preset(i + 2)),
+                false,
             )?;
         }
-        self.label(rect(20., 177., 60., 28.), "シード", 14., MUTED, false)?;
-        self.number(e, rect(80., 177., 168., 28.), None)?;
-        self.button(rect(255., 177., 51., 28.), "+ 1", Action::Next, false)?;
+        for (i, label) in ["夏ススキ群落", "秋ススキ群落"].into_iter().enumerate() {
+            self.button(
+                rect(20. + i as f32 * 145., 176., 141., 30.),
+                label,
+                Action::Grass(Preset(8 + i)),
+                false,
+            )?;
+        }
+        self.label(rect(20., 212., 60., 28.), "シード", 14., MUTED, false)?;
+        self.number(e, rect(80., 212., 168., 28.), None)?;
+        self.button(rect(255., 212., 51., 28.), "+ 1", Action::Next, false)?;
         for (i, name) in [
             "形態", "生育", "材質", "群落", "環境", "比較", "LOD", "反応",
         ]
@@ -132,16 +167,16 @@ impl Panel {
         .enumerate()
         {
             self.button(
-                rect(20. + 36. * i as f32, 215., 34., 32.),
+                rect(20. + 36. * i as f32, 250., 34., 32.),
                 name,
                 Action::Grass(Tab(i)),
                 v.tab == i,
             )?;
         }
         let species = g.single().unwrap_or(v.species);
-        let mut top = 263.;
+        let mut top = 298.;
         if (v.tab < 3 || v.tab == 7) && g.single().is_none() {
-            for (i, name) in ["ノシバ", "チガヤ"].into_iter().enumerate() {
+            for (i, name) in ["ノシバ", tall].into_iter().enumerate() {
                 self.button(
                     rect(20. + i as f32 * 145., top, 141., 31.),
                     name,
@@ -222,11 +257,15 @@ impl Panel {
             return Ok(());
         }
         let fields: &[_] = match v.tab {
-            0 if species == 0 => &[
+            0 if species == 0 || g.season().is_some() => &[
                 Length, Width, Arch, Twist, Fold, Stiffness, Nodes, Internode,
             ],
             0 => &[Length, Width, Arch, Twist, Fold, Stiffness],
             1 if species == 0 => &[Maturity, Straw, Injury],
+            1 if g.season() == Some(Season::Summer) => &[Maturity, Straw, Injury],
+            1 if g.season() == Some(Season::Autumn) => {
+                &[Maturity, Straw, Injury, Bloom, Plume, Silk]
+            }
             1 => {
                 self.button(
                     rect(20., top, 286., 34.),
@@ -421,7 +460,7 @@ impl Panel {
                     )?;
                 }
                 if g.single().is_none() {
-                    for (i, name) in ["ノシバ", "チガヤ"].into_iter().enumerate() {
+                    for (i, name) in ["ノシバ", tall].into_iter().enumerate() {
                         let p = &g.plants[i];
                         self.button(
                             rect(20., top + 90. + 56. * i as f32, 285., 40.),
@@ -436,7 +475,11 @@ impl Panel {
         };
         let row = ((h - top - 12.) / fields.len() as f32).min(69.);
         for (i, &f) in fields.iter().enumerate() {
-            self.slider(e, Field::Grass(f, species), top + i as f32 * row)?;
+            self.slider(
+                e,
+                Field::Grass(f, species, g.season().is_some()),
+                top + i as f32 * row,
+            )?;
         }
         Ok(())
     }
