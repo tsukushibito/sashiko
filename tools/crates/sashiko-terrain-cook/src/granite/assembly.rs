@@ -8,6 +8,10 @@ use std::sync::Arc;
 #[serde(default, deny_unknown_fields)]
 pub struct RockRecipe {
     pub pins: Vec<RockPin>,
+    /// World-space rules are independent of the tile layout. Pins take
+    /// precedence over all procedural candidates, including pinned IDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<RockRule>,
     /// Keep the same silhouettes for the neutral material comparison.
     pub mineral_surface: bool,
 }
@@ -16,6 +20,7 @@ impl Default for RockRecipe {
     fn default() -> Self {
         Self {
             pins: vec![],
+            rules: vec![],
             mineral_surface: true,
         }
     }
@@ -32,6 +37,17 @@ pub struct RockPin {
 
 impl RockRecipe {
     pub(crate) fn validate(&self, grid: TerrainGrid) -> io::Result<()> {
+        let mut rules = std::collections::BTreeSet::new();
+        let mut candidates = 0_u64;
+        for rule in &self.rules {
+            if !rules.insert(rule.id) {
+                return Err(invalid("duplicate rock rule"));
+            }
+            candidates = candidates.saturating_add(rule.validate(grid)?);
+        }
+        if candidates > 1_048_576 {
+            return Err(invalid("rock candidates exceed cook window"));
+        }
         let mut ids = std::collections::BTreeSet::new();
         for pin in &self.pins {
             let c = pin.pose.center;
@@ -103,14 +119,26 @@ pub(crate) fn prepare(
         })
         .and_then(TerrainCook::rocks);
     let library = match cached {
-        Some(old)
-            if old.instances == instances && old.mineral_surface == recipe.mineral_surface =>
-        {
-            return Ok(Some(old.clone()));
-        }
         Some(old) => old.library.clone(),
         None => Arc::new(library(doc.recipe.seed, region.weathering)?),
     };
+    distribution::scatter(
+        cook.surface(),
+        strata,
+        doc.recipe.seed,
+        &library,
+        recipe,
+        &mut instances,
+    )?;
+    // Match published page order without ever separating a child from its
+    // owner. Within a page keep the author's order and then the rule order.
+    instances.sort_by_key(|p| [p.owner[1], p.owner[0]]);
+    if let Some(old) = cached
+        && old.instances == instances
+        && old.mineral_surface == recipe.mineral_surface
+    {
+        return Ok(Some(old.clone()));
+    }
     let field = RockField {
         library,
         instances,

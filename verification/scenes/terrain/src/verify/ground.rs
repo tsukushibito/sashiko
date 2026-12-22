@@ -58,6 +58,12 @@ fn shelf_keeps_the_lower_walk_and_stops_a_camera_from_either_side() -> Result<()
     let roof = ground.ray(below, Vec3::Y * 10.).unwrap();
     assert!(roof.y() > bed + 1.9 && roof.y() < top.y() - 1.);
     let upper = top + Vec3::Y * 1.5;
+    assert!(ground.sheltered(below));
+    assert!(!ground.sheltered(upper));
+    assert!(!ground.sheltered(below - Vec3::X * 10.));
+    let drop = ground.rock_hit(upper, below - upper).unwrap();
+    assert!((drop.point.y() + 0.02 - top.y()).abs() < 0.001 && drop.normal.y() > 0.);
+    assert!(ground.rock_hit(below, -Vec3::Y * 2.).is_none());
     let up = ground.camera_position(below, upper, 0.12);
     let down = ground.camera_position(upper, below, 0.12);
     assert!(up.y() < roof.y() - 0.10 && up.y() > below.y() + 0.25);
@@ -80,6 +86,12 @@ fn shelf_keeps_the_lower_walk_and_stops_a_camera_from_either_side() -> Result<()
     pin.pose = pose;
     let next = cooked.update(doc)?.cooked;
     let (cleared, delta) = crate::lab::rebuild(&ground, &next)?;
+    assert!(!cleared.sheltered(below));
+    assert_eq!(delta.rocks.collision.len(), 1);
+    assert_eq!(delta.rocks.placement.len(), 1);
+    assert!(cleared.habitat.contacts.is_empty());
+    let restored = crate::lab::prepare(&next)?;
+    assert_eq!(cleared.habitat.sites, restored.habitat.sites);
     assert!(delta.collision.is_empty());
     assert_eq!(cleared.physics.rock_parts().len(), 0);
     assert!((cleared.feet(xz)?.y() - bottom.y()).abs() < 0.001);

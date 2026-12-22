@@ -145,7 +145,7 @@ impl Stage {
             && cook.reuse_bed(cached)
         {
             let detail = cook.prepared()?.detail.clone();
-            let delta = detail.changes_from(&old.detail);
+            let delta = old.changes_to(&detail, cook.bedrock(), cook.rocks().map(AsRef::as_ref));
             let ground = lab::Ground {
                 bedrock: cook.bedrock().cloned(),
                 rocks: cook.rocks().cloned(),
@@ -224,6 +224,9 @@ impl Stage {
                 a == self.rt.ground.scene
             };
         let refresh = self.cook.document() == cook.document();
+        let rocks_changed = !changes.bedrock.is_empty()
+            || changes.rocks.surface
+            || !changes.rocks.shading.is_empty();
         let plants_changed = self.rt.models.as_ref().is_some_and(|m| m.is_project())
             && (refresh
                 || studio::plant_ids(&ground.scene) != studio::plant_ids(&self.rt.ground.scene));
@@ -231,6 +234,7 @@ impl Stage {
             changes.shading = ground.detail.base().grid().tiles().collect();
         }
         if !plants_changed
+            && !rocks_changed
             && !scene_changed
             && ground.habitat.palette == self.rt.ground.habitat.palette
             && changes.samples.is_empty()
@@ -250,6 +254,7 @@ impl Stage {
         }
         let prior = &self.rt.ground;
         if !plants_changed
+            && !rocks_changed
             && (!scene_changed || only_paint)
             && !base_changed
             && ground.detail.shares_geometry(&prior.detail)

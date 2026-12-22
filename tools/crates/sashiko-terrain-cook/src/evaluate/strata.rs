@@ -16,12 +16,18 @@ impl TerrainCook {
             }
             return Ok(());
         };
-        let mut recompute =
-            vec![
-                old.is_none()
-                    || previous.is_some_and(|p| p.document.bedrock != self.document.bedrock);
-                g.tile_count()
-            ];
+        // Placing or pinning an outcrop has no effect on the underlying
+        // geological map. Keep the neighbour halo for actual bed edits.
+        let same_sites = previous
+            .and_then(|p| p.document.bedrock.as_ref())
+            .is_some_and(|b| {
+                b.fallback == settings.fallback
+                    && b.exfoliation_m == settings.exfoliation_m
+                    && b.joint_azimuth_deg == settings.joint_azimuth_deg
+                    && b.joint_spacing_m == settings.joint_spacing_m
+                    && b.weathering == settings.weathering
+            });
+        let mut recompute = vec![old.is_none() || !same_sites; g.tile_count()];
         for (mark, changed) in recompute.iter_mut().zip(dirty) {
             *mark |= changed.is_some();
         }

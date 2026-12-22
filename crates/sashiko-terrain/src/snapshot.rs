@@ -311,6 +311,8 @@ pub struct TerrainChangeSet {
     pub drainage: Vec<TileId>,
     /// Geological or construction state, including changed protection masks.
     pub bedrock: Vec<TileId>,
+    /// Owners of changed rock groups, separate from the bed's triangle patches.
+    pub rocks: super::RockChanges,
 }
 
 impl TerrainChangeSet {

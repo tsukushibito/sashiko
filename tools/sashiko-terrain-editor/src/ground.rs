@@ -17,7 +17,7 @@ pub fn prepare(cook: &TerrainCook) -> Result<Ground> {
 }
 pub fn rebuild(old: &Ground, cook: &TerrainCook) -> Result<(Ground, TerrainChangeSet)> {
     let bed = cook.prepared()?;
-    let delta = bed.detail.changes_from(&old.detail);
+    let delta = old.changes_to(&bed.detail, cook.bedrock(), cook.rocks().map(AsRef::as_ref));
     Ok((
         Ground::build(
             bed.detail.clone(),

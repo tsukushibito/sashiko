@@ -186,7 +186,9 @@ impl Baked {
         })
     }
     fn prepare_apron(&mut self, ground: TerrainSurface<'_>) -> Vec<u8> {
-        let next = mineral::map(ground).map(mineral::apron).unwrap_or_default();
+        let next = mineral::map(ground)
+            .map(|m| mineral::apron(m, &ground.habitat.contacts))
+            .unwrap_or_default();
         std::mem::replace(&mut self.apron, next)
     }
     pub fn fill(
@@ -465,8 +467,11 @@ impl Baked {
                                 let lowland = value;
                                 let mineral = (wall * [1.9, 2.0, 2.3][k]).min(255.);
                                 let base = (1. - rock) * lowland + rock * mineral;
-                                // sRGB 224 decodes to .745, also used by the mineral base.
-                                self.color[index + k] = (base + (224. - base) * debris) as u8;
+                                // The contact ring is crushed granite. Its linear
+                                // tint times the gravel factor is shared with the
+                                // buried edge of the mineral material.
+                                let grit = [196., 218., 252.][k];
+                                self.color[index + k] = (base + (grit - base) * debris) as u8;
                             }
                             self.color[index + 3] = 255;
                             self.landscape(&site.palette, detail, 2 * i + x1, 2 * j + y1)?;

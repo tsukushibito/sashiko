@@ -30,7 +30,7 @@ const EXPOSED: f32 = 0.33;
 /// the same gravel on the first two rings (the incident triangle and the
 /// filter support of the chart). Further out, fade into the local biome.
 /// The two chamfer sweeps are linear in lattice area, even for a solid cliff.
-pub(in crate::landscape::render) fn apron(map: &BedrockMap) -> Vec<u8> {
+pub(in crate::landscape::render) fn apron(map: &BedrockMap, contacts: &[u8]) -> Vec<u8> {
     let grid = map.grid();
     let [w, h] = grid.dimensions();
     let site = |i: usize| map.nearest(grid.world([i % w, i / w])).unwrap();
@@ -38,6 +38,10 @@ pub(in crate::landscape::render) fn apron(map: &BedrockMap) -> Vec<u8> {
         .map(|i| {
             if grade(site(i)) > EXPOSED {
                 0_u16
+            } else if contacts.get(i) == Some(&255) {
+                // Also put coarse fragments at the foot of an isolated
+                // boulder. Unlike a material boundary, no full ring is needed.
+                18
             } else {
                 u16::MAX
             }
@@ -67,7 +71,14 @@ pub(in crate::landscape::render) fn apron(map: &BedrockMap) -> Vec<u8> {
         .enumerate()
         .map(|(i, d)| {
             let s = site(i);
-            let t = (1. - (f32::from(d) - 20.) * grid.spacing() / 21.).clamp(0., 1.);
+            let [x, z] = grid.world([i % w, i / w]);
+            let lobe = (x * 0.72 + z * 0.49 + 1.7 * (z * 0.5 - x * 0.14).sin()).sin();
+            let run = 1.5
+                + 0.43 * lobe
+                + 1.2 * s.deposited_m.min(1.)
+                + 0.37 * s.wetness
+                + 0.32 * s.curvature.clamp(0., 1.);
+            let t = (1. - (f32::from(d) - 20.) * grid.spacing() / (run * 10.)).clamp(0., 1.);
             let guard = if reserved(s) {
                 (s.road.max(s.protection).max(s.bank) * 1.4).min(1.)
             } else {
@@ -204,9 +215,14 @@ mod tests {
             })
             .collect();
         let strata = BedrockMap::from_tiles(grid, tiles)?;
-        let talus = apron(&strata);
+        let talus = apron(&strata, &[]);
         assert_eq!(&talus[2..6], &[255; 4]);
         assert!(talus[0] < talus[1] && talus[1] < talus[2]);
+        let mut contact = vec![0; grid.sample_count()];
+        contact[0] = 255;
+        let loose = apron(&strata, &contact);
+        assert_eq!(loose[0], 255);
+        assert!(loose[1] >= talus[1]);
         let ids = [[0, 0], [1, 0]];
         let (mut soil, _) = patch(&detail, &ids)?;
         let mut expected = positions(&soil);

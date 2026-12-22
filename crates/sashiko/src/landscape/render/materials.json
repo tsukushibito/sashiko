@@ -36,7 +36,7 @@
       "version": 1,
       "coverage": {"double_sided":true},
       "nodes": [
-        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.708,0.738,0.745]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"g","factor":{"fixed":1}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":1.03}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68}}},
+        {"op":"surface","material":{"base_color":{"texture":{"image":"gravel","uv":{"set":1}},"factor":{"fixed":[0.524411,0.694091,0.973445]}},"roughness":{"texture":{"image":"relief","uv":{"set":1}},"channel":"g","factor":{"fixed":1}},"metallic":{"fixed":0},"normal":{"texture":{"image":"gravel_n","uv":{"set":1}},"scale":{"fixed":1.03}},"ao":{"texture":{"image":"relief","uv":{"set":1}},"channel":"b","factor":{"fixed":1}},"ao_strength":{"fixed":0.68}}},
         {"op":"layer","base":0,"layer":{"kind":"mineral","color":"mineral","relief":"fracture","weather":"stain","period_m":2.56,"film":{"parameter":"film","scope":"instance","default":0}}}
       ],
       "output": 1

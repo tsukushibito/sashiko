@@ -25,6 +25,8 @@ pub struct TerrainPhysics {
     parts: Vec<PreparedStaticMesh>,
     field: Option<Arc<RockField>>,
     outcrops: Vec<collision::SolidPatch>,
+    rock_colliders: Vec<crate::physics::ColliderId>,
+    columns: collision::columns::Columns,
     highest_rock: f32,
     world: PhysicsWorld,
     walking: Option<PhysicsWorld>,
@@ -63,7 +65,10 @@ impl TerrainPhysics {
             parts.push(part);
         }
         let outcrops = collision::prepare(field.as_deref(), previous.map(|p| p.0))?;
-        Self::install_rocks(&outcrops, &mut world)?;
+        let mut rock_colliders = Vec::with_capacity(outcrops.len());
+        for p in &outcrops {
+            rock_colliders.push(p.install(&mut world)?);
+        }
         world.synchronize();
         // Picking and walking share both the detailed bed and the solid
         // outcrops. Only the walking and camera world adds tree trunks.
@@ -72,7 +77,9 @@ impl TerrainPhysics {
             for part in &parts {
                 part.install(&mut solid)?;
             }
-            Self::install_rocks(&outcrops, &mut solid)?;
+            for p in &outcrops {
+                p.install(&mut solid)?;
+            }
             let mut vertices = Vec::new();
             let mut triangles = Vec::new();
             for tree in scene.plants.iter().filter(|p| p.trunk > 0.) {
@@ -100,12 +107,14 @@ impl TerrainPhysics {
 
         Ok(Self {
             parts,
+            columns: collision::columns::Columns::build(grid, field.as_deref()),
             field,
             highest_rock: outcrops
                 .iter()
                 .map(|part| part.top)
                 .fold(f32::NEG_INFINITY, f32::max),
             outcrops,
+            rock_colliders,
             world,
             walking,
             motor,
@@ -183,6 +192,28 @@ impl TerrainRuntime {
             Some((&self.physics, delta)),
         )?))
     }
+    /// Compare with the installed revision, also when an undo bypasses
+    /// regeneration. Ownership is independent of the changed bed tiles.
+    pub fn changes_to(
+        &self,
+        detail: &TerrainDetail,
+        bedrock: Option<&BedrockMap>,
+        rocks: Option<&RockField>,
+    ) -> TerrainChangeSet {
+        let mut delta = detail.changes_from(&self.detail);
+        let grid = detail.base().grid();
+        if self.bedrock.is_some() || bedrock.is_some() {
+            for id in grid.tiles() {
+                let a = self.bedrock.as_ref().and_then(|m| m.tile(id));
+                let b = bedrock.and_then(|m| m.tile(id));
+                if !a.zip(b).is_some_and(|(a, b)| Arc::ptr_eq(a, b) || a == b) {
+                    delta.bedrock.push(id);
+                }
+            }
+        }
+        delta.rocks = crate::terrain::RockChanges::between(grid, self.rocks.as_deref(), rocks);
+        delta
+    }
     /// Recompute changed sites using the existing palette and the new runoff.
     pub fn edited_habitat(
         &self,
@@ -196,7 +227,9 @@ impl TerrainRuntime {
         {
             return Err("terrain edit changed habitat grid".into());
         }
-        Ok(Arc::new(Habitat::rebuild(self, detail, map, delta)))
+        let mut habitat = Arc::new(Habitat::rebuild(self, detail, map, delta));
+        Habitat::stamp(&mut habitat, self.rocks.as_deref(), detail, map);
+        Ok(habitat)
     }
     pub fn build(
         detail: TerrainDetail,
@@ -233,7 +266,7 @@ impl TerrainRuntime {
                 if delta.collision.is_empty()
                     && old.scene.plants == scene.plants
                     && match (&old.rocks, &rocks) {
-                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a.same_solids(b),
                         (None, None) => true,
                         _ => false,
                     } =>
@@ -247,7 +280,7 @@ impl TerrainRuntime {
                 previous.map(|(o, d)| (&*o.physics, d)),
             )?),
         };
-        let habitat = match previous {
+        let mut habitat = match previous {
             Some((old, d))
                 if old.habitat.palette == *palette
                     && d.samples.is_empty()
@@ -288,10 +321,17 @@ impl TerrainRuntime {
                 if old.habitat.palette == *palette
                     && old.pools.map().stride() == pools.map().stride() =>
             {
-                old.edited_habitat(&detail, pools.map(), delta)?
+                Arc::new(Habitat::rebuild(old, &detail, pools.map(), delta))
             }
             _ => Arc::new(Habitat::new(&detail, pools.map(), palette)),
         };
+        let unchanged = previous.is_some_and(|(old, _)| {
+            Arc::ptr_eq(&habitat, &old.habitat)
+                && matches!((&old.rocks,&rocks),(Some(a),Some(b)) if Arc::ptr_eq(a,b))
+        });
+        if !unchanged {
+            Habitat::stamp(&mut habitat, rocks.as_deref(), &detail, pools.map());
+        }
         Ok(Self {
             detail,
             bedrock,
@@ -410,8 +450,45 @@ pub struct Habitat {
     pub bank: Vec<f32>,
     pub sites: Vec<crate::terrain::GroundCover>,
     pub phase: Vec<f32>,
+    /// Near-bed shell coverage. Empty on terrain without solid rocks.
+    pub contacts: Arc<[u8]>,
 }
 impl Habitat {
+    fn stamp(
+        current: &mut Arc<Self>,
+        rocks: Option<&RockField>,
+        detail: &TerrainDetail,
+        map: &crate::terrain::HydrologyMap,
+    ) {
+        let surface = detail.base();
+        let field = rocks.filter(|f| {
+            f.instances
+                .iter()
+                .any(|p| p.kind != crate::terrain::RockKind::Scree)
+        });
+        if field.is_none() && current.contacts.is_empty() {
+            return;
+        }
+        let next = field.map(|f| f.contacts(surface)).unwrap_or_default();
+        let w = surface.grid().dimensions()[0];
+        let value = Arc::make_mut(current);
+        for (k, site) in value.sites.iter_mut().enumerate() {
+            if next.get(k) == Some(&255) {
+                *site = crate::terrain::GroundCover([0.; 5]);
+            } else if value.contacts.get(k) == Some(&255) {
+                // A removed solid uncovers the original authored cover. Use
+                // the current catchment, including edits beneath the rock.
+                *site = crate::terrain::GroundCover::at(
+                    surface,
+                    map,
+                    [k % w, k / w],
+                    value.bank[k],
+                    &value.palette,
+                );
+            }
+        }
+        value.contacts = next.into();
+    }
     // A raised ridge can redirect runoff well outside the edited tiles.
     // Compare the routed catchment and bank values for the whole grid, but
     // evaluate the material rules only where an input actually changed.
@@ -465,6 +542,7 @@ impl Habitat {
             bank,
             palette: previous.palette.clone(),
             phase: previous.phase.clone(),
+            contacts: previous.contacts.clone(),
         }
     }
 
@@ -495,6 +573,7 @@ impl Habitat {
             bank,
             sites,
             phase,
+            contacts: Arc::default(),
         }
     }
 }

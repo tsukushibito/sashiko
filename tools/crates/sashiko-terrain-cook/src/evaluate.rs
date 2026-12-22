@@ -188,6 +188,7 @@ impl TerrainCook {
             .changes_from(&old.prepared()?.detail);
         delta.drainage = changes.drainage;
         delta.bedrock = changes.bedrock;
+        delta.rocks = changes.rocks;
         Ok(delta)
     }
     pub fn document(&self) -> &TerrainDocument {
@@ -321,6 +322,11 @@ impl TerrainCook {
         };
         cooked.rebuild_strata(Some(self), &mut changes, &dirty)?;
         cooked.rocks = granite::prepare(&cooked, Some(self))?;
+        changes.rocks = sashiko_terrain::RockChanges::between(
+            g,
+            self.rocks.as_deref(),
+            cooked.rocks.as_deref(),
+        );
         Ok(TerrainUpdate {
             changes,
             recomputed: g

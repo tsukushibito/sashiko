@@ -67,11 +67,11 @@ MaterialClosure mineral_surface(MaterialClosure bed,MaterialFrame f,
     // Runoff follows gravity across chart boundaries. Sample a column at
     // the same horizontal coordinate on neighbouring blocks, with only a
     // small lateral drift as height changes. The broad mask breaks the flow.
-    float2 streak=float2(.008,-.009);
+    float2 streak=float2(.012,-.006);
     UvGradient column = {
-        world.xz*.253 + .071*p.xz + streak*world.y,
-        world_dx.xz*.253 + .071*dx.xz + streak*world_dx.y,
-        world_dy.xz*.253 + .071*dy.xz + streak*world_dy.y
+        world.xz*.107 + .083*p.xz + streak*world.y,
+        world_dx.xz*.107 + .083*dx.xz + streak*world_dx.y,
+        world_dy.xz*.107 + .083*dy.xz + streak*world_dy.y
     };
     float4 runoff=material_texel(weather,ws,wt,column);
     // Strong streaks are confined to patches of the cliff. A second
@@ -84,22 +84,27 @@ MaterialClosure mineral_surface(MaterialClosure bed,MaterialFrame f,
     };
     float4 crust=material_texel(weather,ws,wt,drift);
     float wall=1.-smoothstep(.42,.91,abs(f.n.y));
-    float tracks=smoothstep(.49,.98,runoff.g+.39*runoff.r+.18*(1.-cavity.x));
-    float wash=wall*saturate((.12+.37*age+.35*masks.g+.26*damp)*tracks*(.11+1.73*crust.g)+.15*runoff.r);
-    float wet=saturate(film*(.53+.64*masks.a+.36*(1.-cavity.x)+.32*wash)+.28*damp);
+    float tracks=smoothstep(.37,.87,runoff.g+.37*runoff.r+.14*(1.-cavity.x));
+    // Wide fans follow joints and split into narrow tracks at a lip.
+    // Unweathered patches under a recent flake shed water more readily.
+    float retained=saturate(.68*crust.g+.41*crust.r+.39*masks.g+.24*damp-.13*cavity.x);
+    float bleached=smoothstep(.39,.79,cavity.x+.15*bend.z-.38*retained);
+    float wash=wall*saturate((.56+.41*age)*tracks*(.09+1.13*retained)+.23*runoff.r*retained);
+    float wet=saturate(film*(.32+.66*masks.a+.47*retained+.27*wash-.16*bleached)+.28*damp);
     float ledge=saturate(f.n.y+.15);
-    float lichen=saturate(masks.b*(.44+age+.48*damp)*(.5+.5*ledge));
-    float sediment=saturate(ledge*age*masks.g);
-    float3 stone=albedo.rgb*lerp(1.16,.89,age)*(1.04+.073*bend.y-.055*bend.x-.31*crust.r+.19*crust.g);
-    stone=lerp(stone,float3(.19,.124,.070),masks.r*age*.46);
-    stone*=lerp(1.0.xxx,float3(.38,.395,.42),wash);
-    stone=lerp(stone,float3(.145,.117,.073),sediment*.58);
-    stone=lerp(stone,float3(.115,.142,.062),lichen*.81);
+    float colony=saturate(.68*masks.b+.37*crust.b+.22*runoff.b+.27*retained-.14*bleached);
+    float lichen=saturate(colony*(.31+age+1.03*damp)*(.32+.74*ledge+.53*wash));
+    float sediment=saturate(ledge*age*(.73*masks.g+.31*crust.g));
+    float3 stone=albedo.rgb*lerp(1.12,.84,age)*(.99+.05*bend.y-.04*bend.x-.36*crust.r+.14*crust.g+.28*bleached);
+    stone=lerp(stone,float3(.156,.100,.066),masks.r*age*.48);
+    stone*=lerp(1.0.xxx,float3(.22,.245,.289),wash);
+    stone=lerp(stone,float3(.117,.103,.082),sediment*.68);
+    stone=lerp(stone,lerp(float3(.115,.134,.068),float3(.036,.055,.023),saturate(retained+damp)),lichen);
     float cover=saturate(site.x-1.);
     float breakUp=.77*(masks.g-.3)+.42*(cavity.x-.48)+.48*(crust.g-.32);
     float coat=smoothstep(.05,.97,cover+breakUp*cover*(1.-cover)*3.5);
     rock.diffuse=stone*lerp(1.,.48,wet);
-    rock.rough=lerp(saturate(albedo.a+.12*lichen),.24,wet);
+    rock.rough=lerp(saturate(albedo.a+.12*lichen),.21+.25*lichen+.14*albedo.a-.067*wash,wet);
     rock.diffuse_rough=rock.rough;
     // At a buried rim the neighbouring terrain evaluates these same
     // samples with the same grain chart, including the gravel normal.

@@ -261,7 +261,11 @@ impl Storm {
                 s,
                 radiance,
                 |a, b, released| {
-                    let hit = ground.impact(a, b, levels);
+                    let floor = ground.impact(a, b, levels);
+                    let rock = ground
+                        .rock_hit(a, b - a)
+                        .filter(|h| floor.is_none_or(|p| h.point.y() > p.y()));
+                    let hit = rock.map(|h| h.point).or(floor);
                     if !released && canopy.active() && (b - eye).length() < 3. {
                         let pos = [b.x(), b.z()];
                         if let Some(leaf) = canopy.trace(pos, ground)
@@ -277,6 +281,17 @@ impl Storm {
                                 ..RainContact::at(point)
                             });
                         }
+                    }
+                    if let Some(h) = rock {
+                        return Some(RainContact {
+                            surface: RainSurface::Rock,
+                            normal: h.normal,
+                            film: self
+                                .water
+                                .wetness(Vec2::new(h.point.x(), h.point.z()))
+                                .map_or(0., |w| w.film),
+                            ..RainContact::at(h.point)
+                        });
                     }
                     let point = hit?;
                     let xz = [point.x(), point.z()];
@@ -345,6 +360,7 @@ impl Storm {
                     }
                 },
                 drip,
+                |p| !ground.sheltered(p),
             )?;
             if canopy.active() && self.grass_tick.is_multiple_of(7) && self.release.is_none() {
                 let n = self.grass_tick as f32;

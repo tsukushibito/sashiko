@@ -356,7 +356,14 @@ impl Rain {
         mut trace: impl FnMut(Vec3, Vec3) -> Option<RainContact>,
         on_impact: impl FnMut(RainImpact),
     ) -> PipelineResult<()> {
-        self.tick_canopy(weather, radiance, |a, b, _| trace(a, b), on_impact, None)
+        self.tick_canopy(
+            weather,
+            radiance,
+            |a, b, _| trace(a, b),
+            on_impact,
+            None,
+            |_| true,
+        )
     }
     pub fn tick_canopy(
         &mut self,
@@ -365,6 +372,7 @@ impl Rain {
         mut trace: impl FnMut(Vec3, Vec3, bool) -> Option<RainContact>,
         mut on_impact: impl FnMut(RainImpact),
         drip: Option<Vec3>,
+        mut open_sky: impl FnMut(Vec3) -> bool,
     ) -> PipelineResult<()> {
         self.layer.set_radiance_scale(radiance)?;
         self.layer.rain.clear();
@@ -457,7 +465,9 @@ impl Rain {
             let h = seed(i);
             let rate = s.weather.rain_mm_h;
             // Stratify the expected count to avoid noisy on/off changes.
-            if (i as f32 + random(h.wrapping_add(2))) / BIRTHS as f32 >= (rate / 90.).sqrt() {
+            if (i as f32 + random(h.wrapping_add(2))) / BIRTHS as f32 >= (rate / 90.).sqrt()
+                || !open_sky(position)
+            {
                 continue;
             }
             let u = random(h.wrapping_add(3));

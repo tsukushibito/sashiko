@@ -16,7 +16,8 @@ pub use meadow::{GrassOverride, GrassPaint, GrassStroke, Meadow};
 mod lod;
 mod rock;
 pub use rock::{
-    RockField, RockInstance, RockKind, RockLibrary, RockMaterial, RockMesh, RockPose, RockPrototype,
+    RockChanges, RockField, RockInstance, RockKind, RockLibrary, RockMaterial, RockMesh, RockPose,
+    RockPrototype,
 };
 mod snapshot;
 pub use detail::{

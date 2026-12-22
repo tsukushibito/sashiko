@@ -3,6 +3,7 @@ use super::TileId;
 use sashiko_math::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+mod contact;
 
 /// Normalized around the local origin. Shared topology includes all split faces.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -208,16 +209,46 @@ pub struct RockField {
 }
 
 impl RockField {
+    /// A site tint or a decorative fragment does not affect a body.
+    pub fn same_solids(&self, other: &Self) -> bool {
+        fn solids(f: &RockField) -> impl Iterator<Item = (TileId, u16, RockPose)> + '_ {
+            f.instances
+                .iter()
+                .filter(|p| p.kind != RockKind::Scree)
+                .map(|p| (p.owner, p.prototype, p.pose))
+        }
+        Arc::ptr_eq(&self.library, &other.library) && solids(self).eq(solids(other))
+    }
     /// Called at preparation or import. Parents precede their children so
     /// validating the hierarchy requires one pass and rules out all cycles.
     pub fn validate_placements(&self, grid: super::TerrainGrid) -> Result<(), &'static str> {
-        let mut ids = std::collections::BTreeSet::new();
-        for p in &self.instances {
-            if p.id == 0
-                || p.parent.is_some_and(|parent| !ids.contains(&parent))
-                || !ids.insert(p.id)
-                || !p.pose.valid()
-                || p.prototype as usize >= self.library.prototypes.len()
+        Self::validate_group(grid, self.library.prototypes.len(), &self.instances)
+    }
+    /// Check a standalone owner page without decoding the render library.
+    pub fn validate_group(
+        grid: super::TerrainGrid,
+        prototypes: usize,
+        instances: &[RockInstance],
+    ) -> Result<(), &'static str> {
+        let mut ids = std::collections::BTreeMap::new();
+        for p in instances {
+            let xz = [p.pose.center.x(), p.pose.center.z()];
+            let at = grid.lattice(xz);
+            let home = std::array::from_fn(|k| {
+                (at[k] as usize / grid.cells()).min(usize::from(grid.spec().tiles[k] - 1)) as u16
+            });
+            if (p.parent.is_none() && p.owner != home)
+                || p.parent
+                    .is_some_and(|parent| ids.get(&parent) != Some(&p.owner))
+            {
+                return Err("rock group has a missing parent or inconsistent owner");
+            }
+            if p.id == 0 || ids.insert(p.id, p.owner).is_some() {
+                return Err("reserved or duplicate rock id");
+            }
+            if !p.pose.valid()
+                || !grid.contains(xz)
+                || p.prototype as usize >= prototypes
                 || grid.tile_index(p.owner).is_none()
                 || !(0. ..=1.).contains(&p.wetness)
                 || !(0. ..=1.).contains(&p.weathering)
@@ -226,5 +257,82 @@ impl RockField {
             }
         }
         Ok(())
+    }
+}
+
+/// IDs refer to the owning tile of the group, even for a child across the seam.
+/// Geometry and material dirtiness are independent of height-field updates.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct RockChanges {
+    pub placement: Vec<TileId>,
+    pub shading: Vec<TileId>,
+    pub collision: Vec<TileId>,
+    /// Rebind shared material data even on an exposed bed without placements.
+    pub surface: bool,
+}
+
+impl RockChanges {
+    pub fn between(
+        grid: super::TerrainGrid,
+        old: Option<&RockField>,
+        new: Option<&RockField>,
+    ) -> Self {
+        if old.zip(new).is_some_and(|(a, b)| std::ptr::eq(a, b)) {
+            return Self::default();
+        }
+        let shared = old
+            .zip(new)
+            .is_some_and(|(a, b)| Arc::ptr_eq(&a.library, &b.library));
+        let surface = match (old, new) {
+            (None, None) => return Self::default(),
+            (Some(a), Some(b)) => !shared || a.mineral_surface != b.mineral_surface,
+            _ => true,
+        };
+        let mut changes = Self {
+            surface,
+            ..Self::default()
+        };
+        let mut actors = std::collections::BTreeMap::new();
+        for a in old.into_iter().flat_map(|f| &f.instances) {
+            actors.insert(a.id, a);
+        }
+        let mut dirty = vec![[false; 3]; grid.tile_count()];
+        let mut mark = |a: &RockInstance, moved: bool, shade: bool| {
+            if let Some(i) = grid.tile_index(a.owner) {
+                dirty[i][0] |= moved;
+                dirty[i][1] |= shade || moved;
+                dirty[i][2] |= moved && a.kind != RockKind::Scree;
+            }
+        };
+        for b in new.into_iter().flat_map(|f| &f.instances) {
+            if let Some(a) = actors.remove(&b.id) {
+                let moved = !shared
+                    || a.pose != b.pose
+                    || a.owner != b.owner
+                    || a.kind != b.kind
+                    || a.parent != b.parent
+                    || a.prototype != b.prototype;
+                let shade = surface || a.wetness != b.wetness || a.weathering != b.weathering;
+                mark(a, moved, shade);
+                mark(b, moved, shade);
+            } else {
+                mark(b, true, true);
+            }
+        }
+        for a in actors.values() {
+            mark(a, true, true);
+        }
+        for (id, [placement, shading, collision]) in grid.tiles().zip(dirty) {
+            if placement {
+                changes.placement.push(id);
+            }
+            if shading {
+                changes.shading.push(id);
+            }
+            if collision {
+                changes.collision.push(id);
+            }
+        }
+        changes
     }
 }

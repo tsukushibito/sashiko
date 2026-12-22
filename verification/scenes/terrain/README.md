@@ -106,6 +106,21 @@ float32 に変換する。標準偏差 1.4 と 9 ピクセルのガウス平滑�
 X 585〜825、Y 120〜387 から標準偏差 1.45 ピクセルの平滑化を引いた残差の標準偏差を使う。
 構図・光源・配置を維持して材質の変更前後を比べる指標で、実写真との一致度は示さない。
 
+### 渓谷全域の岩群
+
+同じ課題の作業フォルダーで地盤と固定岩を作り、地質に応じた群を加える。
+
+```powershell
+cargo run --release --locked -p terrain-lab --example cutting -- $taskRun
+cargo run --release --locked -p terrain-lab --example walls -- $taskRun "$taskRun/rocky.json"
+cargo run --release --locked -p terrain-lab --example groups -- $taskRun "$taskRun/walls.json"
+```
+
+最後のコマンドに任意の [配置規則](../../../docs/design/terrain.md#節理に沿う岩壁と転石)
+1 件の JSON ファイルを追加できる。比較する原本は固定岩だけの `walls.json` と
+群を加えた `groups.json`。後者の個別の支持点は `groups.csv`、親子と越境の集計は
+`distribution.json`、道路・河道と岩棚の上下の再検査は `contact.csv` に出す。
+
 ### 同じ構図で比べる
 
 調査画像の出力先を `$taskRun/版-視点-天候`（例 `before-east-wall-noon`）とし、

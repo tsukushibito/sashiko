@@ -179,11 +179,17 @@ pub struct Page {
 }
 
 fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<MeshData> {
-    let mut normals = vec![None; field.library.prototypes.len()];
+    let mut normals = vec![[None, None, None]; field.library.prototypes.len()];
     for rock in &field.instances {
         let i = rock.prototype as usize;
-        let shell = &field.library.prototypes[i].lods[0];
-        let n = normals[i].get_or_insert_with(|| shell.normals());
+        let lod = match rock.kind {
+            crate::terrain::RockKind::Scree => 2,
+            crate::terrain::RockKind::Block if rock.parent.is_some() => 1,
+            crate::terrain::RockKind::Wall if rock.parent.is_some() => 1,
+            _ => 0,
+        };
+        let shell = &field.library.prototypes[i].lods[lod];
+        let n = normals[i][lod].get_or_insert_with(|| shell.normals());
         let start = u32::try_from(buffer.vertices.len())?;
         start
             .checked_add(u32::try_from(shell.positions.len())?)
