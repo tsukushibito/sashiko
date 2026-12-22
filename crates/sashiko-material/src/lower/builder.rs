@@ -220,6 +220,10 @@ impl Builder {
     }
 
     fn ground_map(&mut self, image: &str) -> Result<usize> {
+        self.site_map(image, SampleKind::Linear)
+    }
+
+    fn site_map(&mut self, image: &str, kind: SampleKind) -> Result<usize> {
         if self.normal_uv.is_some_and(|set| set != 1) {
             return reject("ground cover needs UV1 tangents");
         }
@@ -231,7 +235,7 @@ impl Builder {
             mip: None,
             ..Default::default()
         };
-        self.map(&map, SampleKind::Linear)
+        self.map(&map, kind)
     }
 
     fn ground_sources(&mut self, color: &str, relief: &str) -> Result<[usize; 2]> {
@@ -261,12 +265,14 @@ impl Builder {
             Node::Layer { base, layer } => match layer {
                 Layer::GroundPages {
                     pages,
+                    compact_site,
                     near,
                     linear_bed_normals,
                     weights,
                     extra,
                     water,
                 } => Operation::GroundPages {
+                    compact_site: *compact_site,
                     base: index(*base),
                     pages: self.ground_map(pages)?,
                     linear_bed_normals: *linear_bed_normals,
@@ -275,7 +281,14 @@ impl Builder {
                         .map(|[c, r]| self.ground_sources(c, r))
                         .transpose()?,
                     weights: self.ground_map(weights)?,
-                    extra: self.ground_map(extra)?,
+                    extra: self.site_map(
+                        extra,
+                        if *compact_site {
+                            SampleKind::Srgb
+                        } else {
+                            SampleKind::Linear
+                        },
+                    )?,
                     water: self.ground_map(water)?,
                 },
                 Layer::GroundCover {

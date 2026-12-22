@@ -223,6 +223,41 @@ mod tests {
     }
 
     #[test]
+    fn compact_ground_reuses_bed_samples_without_binding_the_tile_pool() -> Result<()> {
+        let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?;
+        assert!(graphs["boulder"].compact_ground().is_none());
+        let graph = &graphs["ground"];
+        let t = graph.compact_ground().unwrap().compile()?;
+        assert_eq!(t.maps().len(), 9);
+        assert_eq!(t.normal_uv_set(), Some(1));
+        assert_eq!(t.coverage_key(), graph.compile()?.coverage_key());
+        assert!(t.maps().iter().all(|m| !matches!(
+            m.texture.image.as_str(),
+            "habitat" | "habitat_extra" | "habitat_extra_packed"
+        )));
+        let ir::Operation::GroundPages {
+            pages,
+            near: None,
+            linear_bed_normals: true,
+            compact_site: true,
+            weights,
+            extra,
+            water,
+            ..
+        } = *t.operations().last().unwrap()
+        else {
+            panic!("expected compact ground pages");
+        };
+        assert_eq!(
+            [pages, weights, extra, water].map(|i| t.maps()[i].texture.image.as_str()),
+            ["habitat_pages", "cover", "tint", "water"]
+        );
+        assert_eq!(t.maps()[weights].kind, ir::SampleKind::Linear);
+        assert_eq!(t.maps()[extra].kind, ir::SampleKind::Srgb);
+        Ok(())
+    }
+
+    #[test]
     fn hybrid_shares_site_grid_but_retains_the_source_atlases() -> Result<()> {
         let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?;
         let graph = &graphs["ground"];

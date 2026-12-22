@@ -36,6 +36,19 @@ fn fixture() -> Result<(TerrainDetail, Baked)> {
 }
 
 #[test]
+fn resident_tiles_include_directory_corners_and_exclude_partial_replacements() {
+    let mut resident = Resident([0; DIRECTORY]);
+    for k in [[63, 0], [0, 63], [63, 63]] {
+        resident.insert(k);
+    }
+    resident.remove([63, 63]);
+    assert!(!resident.contains([63, 63]));
+    assert!(resident.contains([63, 0]));
+    assert!(resident.contains([0, 63]));
+    assert!(!resident.contains([0, 0]));
+}
+
+#[test]
 fn large_chart_transfers_whole_rows_with_space_for_directory() {
     // At 0.5 m spacing, 2400 rows per slot still fit in the 128 MiB pool.
     let l = Layout {
@@ -88,6 +101,19 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
     let (mut sources, sites, chart) = Sources::prepare(&dir, &detail, &mut baked, view)?;
     let l = sources.layout;
     assert_eq!(l.n, 8);
+    for i in 0..=16 {
+        let mut v = view;
+        v.uv = [i as f32 / 16.; 2];
+        let center = (i / 2).min(7usize);
+        let moving = l.window(v, true);
+        let still = l.window(v, false);
+        assert_eq!(moving.keys().count(), 9);
+        assert_eq!(still.keys().count(), 16);
+        assert!(moving.keys().all(|k| still.contains(k)));
+        for n in center.saturating_sub(1)..=(center + 1).min(7) {
+            assert!(moving.contains([n, n]));
+        }
+    }
     assert_eq!(baked.habitat.len(), (256usize / 4).pow(2) * 4);
     assert_eq!(sources.slots[0], Some([2, 2]));
     assert_eq!(sources.stats.resident, 16);
@@ -117,19 +143,19 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
     assert!(sources.ready(page(6, 8)));
     let mut far = view;
     far.uv = [1.; 2];
-    assert!(!sources.poll(far)?);
+    assert!(!sources.poll(far, true)?);
     assert!(sources.reading);
     // Move back before consuming the response. It must not reserve a slot.
     let start = std::time::Instant::now();
     while sources.reading {
-        assert!(!sources.poll(view)?);
+        assert!(!sources.poll(view, false)?);
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         std::thread::yield_now();
     }
     assert_eq!(sources.stats.discarded, 1);
     assert_eq!(sources.stats.resident, 16);
-    assert_eq!(sources.settled, Some([2, 2]));
-    sources.slots[0] = None;
+    assert_eq!(sources.settled, Some(l.window(view, false)));
+    sources.resident.remove(sources.slots[0].take().unwrap());
     assert!(!sources.ready(page(6, 8)));
     drop(sources);
     let (_, fresh) = fixture()?;
@@ -149,7 +175,7 @@ fn tiled_sources_match_borders_and_chart_and_reject_corruption() -> Result<()> {
     let mut fresh = fresh;
     let (mut sources, _, _) = Sources::prepare(&dir, &detail, &mut fresh, view)?;
     let start = std::time::Instant::now();
-    while !sources.poll(far)? {
+    while !sources.poll(far, true)? {
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         std::thread::yield_now();
     }

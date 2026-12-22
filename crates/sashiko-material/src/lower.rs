@@ -116,6 +116,8 @@ pub struct Substrate {
 pub enum Operation {
     GroundPages {
         base: usize,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        compact_site: bool,
         pages: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         near: Option<[usize; 2]>,

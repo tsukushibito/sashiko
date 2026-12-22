@@ -4,6 +4,11 @@
 use super::{Lens, PageKey, PageLayout, TerrainDetail, io};
 use crate::landscape::render::FOCAL;
 
+// Copy and publication are separate updates two draws apart.
+// The next draw shares the published batch.
+const HORIZON: f32 = 5.;
+const FAST: f32 = 0.8; // metres per draw, above the normal prediction range
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct View {
     pub(super) uv: [f32; 2],
@@ -35,21 +40,44 @@ impl View {
         }
     }
 
+    // A single large step could be a cut. Only track fast translations
+    // when consecutive frame displacements agree in direction and speed.
+    pub fn tracking(self, old: Option<Self>, previous: Option<Self>) -> Self {
+        if let (Some(last), Some(prev)) = (old, previous) {
+            let delta = |a: Self, b: Self| {
+                let x = (a.uv[0] - b.uv[0]) * self.size[0];
+                let z = (a.uv[1] - b.uv[1]) * self.size[1];
+                [x, z]
+            };
+            let [x, z] = delta(self, last);
+            let [a, b] = delta(last, prev);
+            let speed = x.hypot(z);
+            if (FAST..=10.).contains(&speed) && (x - a).hypot(z - b) <= 0.25 * speed {
+                return self.predict(last);
+            }
+        }
+        self.ahead(old)
+    }
+
     /// Predict through the copy and publication steps. Do not extrapolate
     /// across a cut or a large rotation.
     pub fn ahead(self, old: Option<Self>) -> Self {
         let Some(old) = old else { return self };
         let delta = |k: usize| self.uv[k] - old.uv[k];
-        if (0..2).any(|k| (delta(k) * self.size[k]).abs() > 0.5)
-            || (self.yaw - old.yaw).abs() > 0.1
+        if (0..2).any(|k| (delta(k) * self.size[k]).abs() > 0.5) {
+            return self;
+        }
+        self.predict(old)
+    }
+
+    fn predict(self, old: Self) -> Self {
+        let delta = |k: usize| self.uv[k] - old.uv[k];
+        if (self.yaw - old.yaw).abs() > 0.1
             || (self.pitch - old.pitch).abs() > 0.1
             || (self.height - old.height).abs() > 0.25
         {
             return self;
         }
-        // Allow for copy and publication on separate updates, each
-        // two draws apart, and the second draw that shares a batch.
-        const HORIZON: f32 = 5.;
         let predicted = |a: f32, b: f32| a + HORIZON * (a - b);
         Self {
             uv: std::array::from_fn(|k| predicted(self.uv[k], old.uv[k])),
@@ -86,6 +114,14 @@ impl View {
         // and its parents. At rest, include the lower-priority halo too.
         const PRIORITY_RHO: f32 = 2.2;
         let moving = !self.hybrid && self.travel > 0.;
+        // At speed, defer pages crossed in less than the interval
+        // between batches. Never defer mip 6 (8 m at 960 texels/m) or
+        // coarser parents. The shader can still use resident fine pages.
+        let batch_travel = if self.travel >= FAST * HORIZON {
+            2. * self.travel / HORIZON
+        } else {
+            0.
+        };
         let max_rho = if moving { PRIORITY_RHO } else { 2.65 };
         // The root is already pinned. Inspect at most a 31x31 window per
         // level, regardless of virtual dimensions or camera altitude.
@@ -93,8 +129,8 @@ impl View {
             let side = sx.max(sy);
             let altitude = self.height / side;
             // Defer new leaves beyond 1.5 pages of predicted travel.
-            // Resident leaves remain readable. Never skip a parent level.
-            let defer = moving && mip == 0 && self.travel > 1.5 * side;
+            let defer = moving
+                && ((mip == 0 && self.travel > 1.5 * side) || (mip < 6 && batch_travel > side));
             if !defer && altitude < 4. * focal_pixels / texels {
                 let [cx, cy] = focus.map(|i| (i >> mip) as i32);
                 let [mx, my] = layout.page_dimensions(mip).unwrap().map(|n| n as i32 - 1);

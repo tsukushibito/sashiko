@@ -188,18 +188,26 @@ pub enum Layer {
         extra: String,
         water: String,
         /// Existing substrate map with the same extent as one weight plane.
-        /// Enables cooking a hybrid variant with packed site data.
+        /// Shared with the hybrid and compact variants.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hybrid_grid: Option<String>,
+        /// With hybrid_grid, enables compact sites. Grid R holds biased
+        /// bank wetness or a dry brightness correction. G holds total
+        /// ground coverage. Tint alpha holds the brightness base.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact_tint: Option<String>,
         /// Opt in to linear substrate normal blending for the fully paged variant.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         linear_bed_normals: bool,
     },
     /// Static cover resolved from a shared, four-plane linear RGBA8 atlas.
-    /// The site detail, meadow footprint and surface water remain live.
+    /// Surface water stays live. Compact sites omit the meadow footprint.
     GroundPages {
         pages: String,
-        /// Weight mask, or just the grid reference when `near` is set.
+        /// The substrate grid and tint replace the live site maps.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compact_site: bool,
+        /// Weight mask or substrate grid for hybrid and compact sites.
         weights: String,
         /// Color and relief inputs for direct shading. In this mode `extra`
         /// packs site detail, weights and optional meadow in adjacent planes.
@@ -272,19 +280,34 @@ impl From<Material> for MaterialGraph {
         }
     }
 }
+
+enum GroundVariant {
+    Paged,
+    Hybrid,
+    Compact,
+}
+
 impl MaterialGraph {
     /// Derive the streamed variant of a ground surface without duplicating
     /// the substrate graph. The atlas name uses the weights name with a `_pages` suffix.
     pub fn paged_ground(&self) -> Option<Self> {
-        self.streamed_ground(false)
+        self.streamed_ground(GroundVariant::Paged)
+    }
+
+    /// Use prepacked static coverage, brightness and bank wetness.
+    /// This variant has no live meadow or per-pixel source tile lookup.
+    pub fn compact_ground(&self) -> Option<Self> {
+        self.streamed_ground(GroundVariant::Compact)
     }
 
     /// Keep full-resolution material samples where a pixel covers very little ground.
     pub fn hybrid_ground(&self) -> Option<Self> {
-        self.streamed_ground(true)
+        self.streamed_ground(GroundVariant::Hybrid)
     }
 
-    fn streamed_ground(&self, hybrid: bool) -> Option<Self> {
+    fn streamed_ground(&self, variant: GroundVariant) -> Option<Self> {
+        let hybrid = matches!(variant, GroundVariant::Hybrid);
+        let compact_site = matches!(variant, GroundVariant::Compact);
         let Node::Layer {
             layer:
                 Layer::GroundCover {
@@ -294,6 +317,7 @@ impl MaterialGraph {
                     color,
                     relief,
                     hybrid_grid,
+                    compact_tint,
                     linear_bed_normals,
                 },
             ..
@@ -305,14 +329,17 @@ impl MaterialGraph {
         if let Node::Layer { layer, .. } = &mut result.nodes[self.output.0] {
             *layer = Layer::GroundPages {
                 pages: format!("{weights}_pages"),
-                weights: if hybrid {
+                compact_site,
+                weights: if hybrid || compact_site {
                     hybrid_grid.clone()?
                 } else {
                     weights.clone()
                 },
                 near: hybrid.then(|| [color.clone(), relief.clone()]),
                 linear_bed_normals: !hybrid && *linear_bed_normals,
-                extra: if hybrid {
+                extra: if compact_site {
+                    compact_tint.clone()?
+                } else if hybrid {
                     format!("{extra}_packed")
                 } else {
                     extra.clone()
@@ -409,7 +436,7 @@ impl MaterialGraph {
                 Node::Surface { material } => Some(material.diffuse_model),
                 Node::Layer { base, layer } => {
                     check(*base)?;
-                    let linear = matches!(
+                    let needs_paged_output = matches!(
                         layer,
                         Layer::GroundCover {
                             linear_bed_normals: true,
@@ -417,15 +444,18 @@ impl MaterialGraph {
                         } | Layer::GroundPages {
                             linear_bed_normals: true,
                             ..
+                        } | Layer::GroundPages {
+                            compact_site: true,
+                            ..
                         }
                     );
-                    if linear
+                    if needs_paged_output
                         && (self.output.0 != i
                             || substrate[base.0].is_none()
                             || matches!(layer, Layer::GroundPages { near: Some(_), .. }))
                     {
                         return reject(
-                            "linear bed normals require a fully paged output over surfaces and blends",
+                            "linear bed normals and compact sites require a fully paged output over surfaces and blends",
                         );
                     }
                     None

@@ -402,10 +402,15 @@ foreach ($api in 'd3d12','vulkan') {
 }
 ```
 
-固定版と配信版ではページ要求が変わるため個別に集計する。`ground VT final` の `inputs` が
+変更前の配信版を含める場合は `c59a97dc` の実行ファイルと同じ版でクックした資産を別に用意する。
+同じ地形、往復経路、解像度で API・地形ごとに「旧配信、固定、新配信」「新配信、固定、旧配信」の順で
+各 541 枚実行し、方式ごとに先頭 60 枚を除いた 2 走をまとめる。固定版と配信版や変更前後では
+ページ要求が変わるため個別に集計する。`ground VT final` の `inputs` が
 区画の統計。GPU の入力容量は `site_bytes` と `chart_bytes` の和で、固定版の画像 2 枚は
 セル総数 × 128 バイトを別に加える。`transferred` は初期転送後の全走行分、
 フレームログの `ground_vt.source_bytes` は各描画での入力転送分。
+各方式の `counters.generated` を `frames` で割ると描画当たりの生成枚数になる。
+転送量を比較するときは同じ期間の `transfer_bytes` と `source_bytes` を足す。
 `ground_vt.transfer_bytes` は合成したページと表の分で、`ground_vt.gpu_ns` は両種の投入を含む。
 
 開発検証は `native,development-validation` で再ビルドし、`--memory-start` を外す。
@@ -439,7 +444,10 @@ $stress | ConvertTo-Json -Depth 99 -Compress | Set-Content -Encoding utf8NoBOM "
 画像の比較は `$common` の `--terrain-only` 以降と計測用の引数を外し、同じ `$flags` で
 `--shots <新しい出力先>` を指定する。停止時はさらに `--settle-at 210` を加える。
 両方の `210.png` 同士、`hold-120.png` 同士を [qa diff](../../../docs/guides/visual-qa.md#単独の-png-を検査する)
-で比較する。[結果と制約](../../../docs/verification/world.md#ground-inputs)を参照。
+で比較する。旧配信と新配信の停止後は `--channel-tolerance 2 --changed-fraction 0.01` で、
+いずれかの色が 2 階調を超えて変化する画素の割合を確認した。谷は `ravine.json` と
+`--grass-route` を使い、`--wide-route` を外す。
+[結果と制約](../../../docs/verification/world.md#ground-inputs)を参照。
 
 <a id="ground-pages"></a>
 

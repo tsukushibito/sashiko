@@ -11,6 +11,8 @@ use sashiko_renderer::{
 };
 use std::{sync::Arc, time::Instant};
 
+mod compact;
+
 pub const ROCK_SIZE: usize = 1024;
 pub(super) const COVER_RATE: usize = 4;
 
@@ -1024,10 +1026,10 @@ impl Maps {
         let mut descs = vec![stars, drops, diffuse, reflection, lut];
         // Streamed masks have their own fixed pool. Do not also reserve the
         // full-world pair, or an edit replacement for an immutable terrain.
-        if paged
+        let compact = paged
             .as_ref()
-            .is_some_and(|(plan, _)| plan.streams_inputs())
-        {
+            .is_some_and(|(plan, _)| plan.streams_inputs());
+        if compact {
             descs.extend([
                 baked.tint(),
                 baked.mask(),
@@ -1096,6 +1098,9 @@ impl Maps {
             meadow::PlacementUpdate::Full,
         )?;
         field.upload(renderer, ground.surface(), &descs)?;
+        if compact {
+            baked.pack_static_site();
+        }
         let tiled = if let Some((plan, _)) = &mut paged {
             plan.prepare_inputs(&ground.detail, &mut baked)?
         } else {
@@ -1133,7 +1138,7 @@ impl Maps {
         ];
         if hybrid {
             soil.push(("habitat_extra_packed", fixed(&surface.images[3])?));
-        } else {
+        } else if !compact {
             soil.extend([
                 ("habitat", fixed(&surface.images[2])?),
                 ("habitat_extra", fixed(&surface.images[3])?),

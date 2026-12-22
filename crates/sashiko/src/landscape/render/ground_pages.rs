@@ -235,6 +235,7 @@ impl Plan {
             allow_patch: true,
             hybrid: self.hybrid,
             view: None,
+            previous: None,
             requested: None,
             cooldown: false,
             stats: Default::default(),
@@ -289,6 +290,7 @@ pub(super) struct Pages {
     allow_patch: bool,
     hybrid: bool,
     view: Option<View>,
+    previous: Option<View>,
     requested: Option<View>,
     cooldown: bool,
     stats: GroundPageStats,
@@ -309,8 +311,12 @@ impl Pages {
     }
 
     fn request(&mut self, view: View) -> Result<bool> {
-        let predicted = view.ahead(self.view);
-        self.view = Some(view);
+        let predicted = if self.inputs.is_some() {
+            view.tracking(self.view, self.previous)
+        } else {
+            view.ahead(self.view)
+        };
+        self.previous = self.view.replace(view);
         if self.requested == Some(predicted) {
             return Ok(false);
         }
@@ -365,26 +371,25 @@ impl Pages {
         lens: Lens,
         extent: [u32; 2],
         surface: &mut textures::SurfaceMaps,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         #[cfg(feature = "frame-profiling")]
         let _timer = trace::zone("ground_vt");
         let view = View::new(detail, lens, extent, self.hybrid);
         // Pace moving views at one batch per two draws. Retain the last
         // pose so lookahead is in frame units even when we skip a batch.
         if std::mem::take(&mut self.cooldown) && self.view != Some(view) {
-            self.view = Some(view);
-            return Ok(false);
+            self.previous = self.view.replace(view);
+            return Ok(());
         }
         let pending = if let Some(inputs) = &mut self.inputs {
-            inputs.poll(view)?
+            inputs.poll(view, self.view.is_some_and(|last| last.uv != view.uv))?
         } else {
             false
         };
         let moved = self.request(view)?;
         if !moved && !self.stream.has_work() && !pending && self.patch.is_none() {
-            return Ok(false);
+            return Ok(());
         }
-        let mut changed = false;
         let mut queue = renderer.transfer_queue()?;
         if self.collect(&mut queue, Duration::ZERO)? {
             #[cfg(feature = "frame-profiling")]
@@ -409,7 +414,6 @@ impl Pages {
                     sources.lattice = self.chart.snapshot().clone();
                     self.requested = None;
                     self.allow_patch = false;
-                    changed = true;
                 }
             } else {
                 self.stream.dispatch()?;
@@ -429,7 +433,7 @@ impl Pages {
                     "ground_vt.transfer_bytes",
                     after.transfer_bytes - before.transfer_bytes,
                 );
-                if changed {
+                if self.patch.is_some() {
                     row.count(
                         "ground_vt.source_bytes",
                         self.inputs.as_ref().unwrap().last_bytes,
@@ -441,7 +445,7 @@ impl Pages {
                 }
             }
         }
-        Ok(changed)
+        Ok(())
     }
 
     pub fn drain(&mut self, renderer: &mut WindowRenderer) -> Result<()> {

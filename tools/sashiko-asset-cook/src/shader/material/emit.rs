@@ -134,6 +134,20 @@ fn operations(
             ..
         })
     );
+    // Unpack before any substrate blend can consume the bank factor.
+    if let Some(Operation::GroundPages {
+        compact_site: true,
+        weights,
+        extra,
+        ..
+    }) = t.operations().last()
+    {
+        writeln!(
+            body,
+            "    GroundSite packed_site=ground_compact_site(texel{weights},texel{extra}.a);"
+        )
+        .unwrap();
+    }
     for (i, op) in t.operations().iter().enumerate() {
         writeln!(declarations, "static MaterialClosure c{i};").unwrap();
         let mut response = format!("material_response(c{i},v,l,h,vh)");
@@ -142,6 +156,7 @@ fn operations(
             Operation::Surface(m) => surface(t, m, i, linear),
             Operation::GroundPages {
                 base,
+                compact_site,
                 pages,
                 near,
                 linear_bed_normals: _,
@@ -154,13 +169,12 @@ fn operations(
                 if linear {
                     writeln!(body, "    c{base}.n=material_world(frame,c{base}.n);").unwrap();
                 }
-                let site = if near.is_some() {
-                    format!(
-                        "ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},true)"
-                    )
+                let site = if *compact_site {
+                    "packed_site".to_owned()
                 } else {
+                    let hybrid = near.is_some();
                     format!(
-                        "ground_page_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights})"
+                        "ground_site(uv0.uv,map{weights},map{extra},state{extra},texel{weights},{hybrid})"
                     )
                 };
                 let args = format!(
@@ -405,6 +419,7 @@ mod tests {
             weight: 0.6.into(),
         });
         let pages = |linear_bed_normals| Layer::GroundPages {
+            compact_site: false,
             pages: "pages".into(),
             weights: "weights".into(),
             extra: "extra".into(),
@@ -413,6 +428,14 @@ mod tests {
             linear_bed_normals,
         };
         let old = g.clone().layer(pages(false)).compile().unwrap();
+        let mut packed = pages(true);
+        let Layer::GroundPages { compact_site, .. } = &mut packed else {
+            unreachable!()
+        };
+        *compact_site = true;
+        let text = include(&g.clone().layer(packed).compile().unwrap(), false, None).unwrap();
+        assert!(text.contains("ground_compact_site(texel"));
+        assert!(!text.contains("ground_site(uv0"));
         let new = g.layer(pages(true)).compile().unwrap();
         assert_eq!(
             include(&old, true, None).unwrap(),

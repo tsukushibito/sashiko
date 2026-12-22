@@ -264,6 +264,8 @@ impl TerrainRenderer {
             let graph = if name == "ground" && ground_texels_per_metre.is_some() {
                 if ground_hybrid {
                     graph.hybrid_ground()
+                } else if ground_source_cache.is_some() {
+                    graph.compact_ground()
                 } else {
                     graph.paged_ground()
                 }
@@ -611,16 +613,14 @@ impl TerrainRenderer {
     }
     /// Continue page requests for a frozen view without advancing simulation time.
     pub fn update_ground_pages(&mut self, renderer: &mut WindowRenderer) -> Result<()> {
-        if let Some(pages) = &mut self.maps.pages
-            && pages.advance(
+        if let Some(pages) = &mut self.maps.pages {
+            pages.advance(
                 renderer,
                 &self.ground.detail,
                 self.lens,
                 self.extent,
                 &mut self.maps.surface,
-            )?
-        {
-            self.maps.surface.bind(&mut self.materials, &self.handles)?;
+            )?;
         }
         Ok(())
     }

@@ -73,34 +73,17 @@ float2 ground_shift(MaterialFrame f, float3 view, UvGradient chart, UvGradient s
                          dot(offset,float2(-chart.dx.y,chart.dx.x)))/determinant;
     return clamp((screen.x*site.dx+screen.y*site.dy)*resolution,-3.5,3.5);
 }
-GroundSite ground_page_site(float2 uv, Texture2D<float4> grid, Texture2D<float4> details,
-                            SamplerState ds, float4 mask) {
-    uint2 dims, ext;
-    grid.GetDimensions(dims.x,dims.y);
-    details.GetDimensions(ext.x,ext.y);
-    // See ground_page.comp.hlsl. One extra row distinguishes the streamed
-    // pair from ordinary four-texels-per-cell images and packed meadows.
-    if((dims.y&3u)==1u && dims.y>=65u && dims.x>=18u && all(dims==ext)) {
-        uint n=clamp(uint(round(grid.Load(int3(0,dims.y-1u,0)).x*255.)),1u,64u);
-        uint pitch=dims.x/6u;
-        float2 p=saturate(uv)*n;
-        uint2 key=min(uint2(p),n-1u);
-        uint2 entry=min(key+uint2(0,dims.y-65u),dims-1u);
-        uint slot=uint(round(grid.Load(int3(entry,0)).x*255.));
-        float side=max(1.,float(dims.y)-65.-4.*pitch);
-        float2 pixel=float2(0,4u*pitch)+clamp(uv*side,.5,side-.5);
-        if(slot>0u && slot<=24u) {
-            uint2 tile=uint2((slot-1u)%6u,(slot-1u)/6u);
-            pixel=tile*pitch+1u+(p-key)*(pitch-2u);
-        }
-        float2 translated=pixel/float2(dims);
-        GroundSite result;
-        result.meadow=0.;
-        result.mask=grid.SampleLevel(ds,translated,0);
-        result.detail=details.SampleLevel(ds,translated,0);
-        return result;
-    }
-    return ground_site(uv,grid,details,ds,mask,false);
+// Grid R uses 51 as zero. Values above it store bank wetness,
+// values below it correct the low-frequency brightness on dry ground.
+// Restore the substrate factor before the mineral blend reads it.
+GroundSite ground_compact_site(inout float4 grid, float brightness) {
+    float offset=grid.r-.2;
+    grid.r=max(offset,0.);
+    GroundSite site;
+    site.mask=float4(grid.g,0.,0.,0.);
+    site.detail=float4(0.,saturate(brightness+min(offset,0.)),0.,saturate(grid.r*1.25));
+    site.meadow=0.;
+    return site;
 }
 
 MaterialClosure ground_pages(MaterialClosure bed, MaterialFrame f, float3 view, UvGradient chart,

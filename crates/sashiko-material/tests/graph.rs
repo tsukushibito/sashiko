@@ -34,6 +34,7 @@ fn linear_bed_normals_only_affect_fully_paged_blends() -> Result<()> {
         extra: "extra".into(),
         water: "water".into(),
         hybrid_grid: Some("weights".into()),
+        compact_tint: Some("tint".into()),
         linear_bed_normals: enabled,
     };
     let base = MaterialGraph::from(Material::dielectric());
@@ -53,6 +54,18 @@ fn linear_bed_normals_only_affect_fully_paged_blends() -> Result<()> {
     assert_eq!(a.coverage_key(), b.coverage_key());
     assert_eq!(a.maps(), b.maps());
 
+    let compact = on.compact_ground().unwrap();
+    assert_eq!(MaterialGraph::from_json(&compact.to_json()?)?, compact);
+    let packed = compact.compile()?;
+    assert_ne!(packed.shader_key(), b.shader_key());
+    assert_eq!(packed.coverage_key(), b.coverage_key());
+    assert!(
+        packed
+            .maps()
+            .iter()
+            .any(|m| m.texture.image == "tint" && m.kind == SampleKind::Srgb)
+    );
+    assert!(packed.maps().iter().all(|m| m.texture.image != "extra"));
     let mut hybrid = on.hybrid_ground().unwrap();
     let Node::Layer {
         layer: Layer::GroundPages {
@@ -64,8 +77,25 @@ fn linear_bed_normals_only_affect_fully_paged_blends() -> Result<()> {
         unreachable!()
     };
     *linear_bed_normals = true;
+    let mut invalid = on.hybrid_ground().unwrap();
+    let Node::Layer {
+        layer: Layer::GroundPages { compact_site, .. },
+        ..
+    } = &mut invalid.nodes[invalid.output.0]
+    else {
+        unreachable!()
+    };
+    *compact_site = true;
+    assert!(invalid.compile().is_err());
     assert!(hybrid.compile().is_err());
     let coat = Layer::Coat(Coat::new());
+    assert!(
+        off.compact_ground()
+            .unwrap()
+            .layer(coat.clone())
+            .compile()
+            .is_err()
+    );
     assert!(
         on.paged_ground()
             .unwrap()

@@ -319,11 +319,15 @@ pub(super) fn prepare(
     for target in targets.into_iter().filter(|t| !t.materials.is_empty()) {
         let modules = super::plan(format, [&target.settings])?;
         for (name, graph) in target.materials {
-            // The two native VT variants share the direct graph's substrate and depth.
+            // The native VT variants share the direct graph's substrate and depth.
             let streamed = if format == ShaderFormat::Wgsl {
-                [None, None]
+                [None, None, None]
             } else {
-                [graph.paged_ground(), graph.hybrid_ground()]
+                [
+                    graph.paged_ground(),
+                    graph.hybrid_ground(),
+                    graph.compact_ground(),
+                ]
             };
             for graph in std::iter::once(graph).chain(streamed.into_iter().flatten()) {
                 let levels = graph

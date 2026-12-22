@@ -754,6 +754,7 @@ mod tests {
     fn ground_pages_require_typed_atlas() {
         let t = MaterialGraph::from(Material::dielectric())
             .layer(ir::Layer::GroundPages {
+                compact_site: false,
                 pages: "atlas".into(),
                 linear_bed_normals: false,
                 near: None,

@@ -161,6 +161,32 @@ fn fast_motion_defers_leaves_but_stopping_and_cuts_restore_full_demand() -> io::
 }
 
 #[test]
+fn fast_tracking_requires_consistent_steps_and_restores_detail_at_rest() -> io::Result<()> {
+    let now = sample();
+    let past = |metres| View {
+        uv: [now.uv[0] - metres / now.size[0], now.uv[1]],
+        ..now
+    };
+    let last = past(5.);
+    let tracked = now.tracking(Some(last), Some(past(10.)));
+    assert_eq!(tracked.uv, past(-25.).uv);
+    let shape = [2048; 2];
+    let pages = requests(tracked, shape)?;
+    assert!(pages.iter().all(|p| p.mip >= 6));
+    assert!(pages.iter().any(|p| p.mip == 6));
+    assert!(now.tracking(Some(last), None) == now);
+    assert!(now.tracking(Some(last), Some(now)) == now); // reversal
+    assert!(now.tracking(Some(last), Some(past(6.))) == now);
+    assert!(now.tracking(Some(past(12.)), Some(past(24.))) == now);
+    let cut = View { yaw: 0.5, ..now };
+    assert!(cut.tracking(Some(last), Some(past(10.))) == cut);
+    let stopped = now.tracking(Some(now), Some(last));
+    assert_eq!(requests(stopped, shape)?, requests(now, shape)?);
+    assert!(requests(stopped, shape)?.iter().any(|p| p.mip == 0));
+    Ok(())
+}
+
+#[test]
 fn cuts_do_not_extrapolate() {
     let v = sample();
     let mut next = v;

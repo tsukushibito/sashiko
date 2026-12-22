@@ -1,5 +1,5 @@
 use super::super::super::textures::SurfaceMaps;
-use super::{Key, Layout, Result, SLOTS, Sources, TRANSFER, View, inside, keys};
+use super::{Key, Layout, Result, SLOTS, Sources, TRANSFER, View};
 use sashiko_renderer::{
     core::{
         capacity::CapacityRecovery,
@@ -40,9 +40,9 @@ impl Layout {
 impl Sources {
     // No frame waits for a file read. A rejected or obsolete tile never
     // enters the directory. Leave failed keys on the overview until reopen.
-    pub fn poll(&mut self, view: View) -> Result<bool> {
+    pub fn poll(&mut self, view: View, moving: bool) -> Result<bool> {
         let l = self.layout;
-        let window = l.window(view);
+        let window = l.window(view, moving);
         if self.settled == Some(window) {
             return Ok(false);
         }
@@ -58,14 +58,16 @@ impl Sources {
             self.job = Some(job);
             self.reading = false;
         }
+        let [u, v] = view.uv.map(|a| a * l.n as f32 - 0.5);
+        let distance = |[x, y]: Key| ((x as f32 - u).powi(2) + (y as f32 - v).powi(2)).to_bits();
         let job = self.job.as_mut().unwrap();
         if job.len != 0 {
-            if inside(job.key, window) {
+            if window.contains(job.key) {
                 if job.sent == 0 {
                     self.cursor = (0..SLOTS)
                         .map(|i| (self.cursor + i) % SLOTS)
-                        .filter(|&i| self.slots[i].is_none_or(|key| !inside(key, window)))
-                        .min_by_key(|&i| self.slots[i].is_some())
+                        .filter(|&i| self.slots[i].is_none_or(|key| !window.contains(key)))
+                        .max_by_key(|&i| self.slots[i].map_or(u32::MAX, distance))
                         .expect("the target window is smaller than the pool");
                 }
                 return Ok(true);
@@ -73,10 +75,10 @@ impl Sources {
             self.stats.discarded += 1;
             job.len = 0;
         }
-        let [u, v] = view.uv.map(|a| a * l.n as f32 - 0.5);
-        let next = keys(window)
-            .filter(|&key| !self.failed[l.index(key)] && !self.slots.contains(&Some(key)))
-            .min_by_key(|&[x, y]| ((x as f32 - u).powi(2) + (y as f32 - v).powi(2)).to_bits());
+        let next = window
+            .keys()
+            .filter(|&key| !self.failed[l.index(key)] && !self.resident.contains(key))
+            .min_by_key(|&k| distance(k));
         if let Some(key) = next {
             let mut job = self.job.take().unwrap();
             job.key = key;
@@ -131,7 +133,7 @@ impl Sources {
         )?;
         total += count;
         // The directory and the final rows are committed by one ordered
-        // submission. Partial charts remain unreachable by both consumers.
+        // submission. Partial charts remain unreachable by the producer.
         let done = count == bytes.len();
         if first || done {
             let dest = graph.import_image("ground directory", mask.snapshot())?;
@@ -191,13 +193,15 @@ impl Sources {
         q.refresh(chart)?;
         self.last_bytes = total as u64;
         self.stats.transferred += self.last_bytes;
-        if self.slots[self.cursor].take().is_some() {
+        if let Some(old) = self.slots[self.cursor].take() {
+            self.resident.remove(old);
             self.stats.evicted += 1;
             self.stats.resident -= 1;
         }
         job.sent += count;
         if done {
             self.slots[self.cursor] = Some(job.key);
+            self.resident.insert(job.key);
             self.stats.loaded += 1;
             self.stats.resident += 1;
             job.len = 0;

@@ -98,21 +98,56 @@ impl Layout {
     fn dir(self, [x, y]: Key) -> Key {
         [x, self.size()[1] - 1 - DIRECTORY + y]
     }
-    fn window(self, view: View) -> Key {
-        view.uv.map(|v| {
-            ((v * self.n as f32).round() as usize)
-                .saturating_sub(WINDOW / 2)
-                .min(self.n - WINDOW)
-        })
+    fn window(self, view: View, moving: bool) -> Window {
+        // The camera's tile and all eight neighbours cover at least
+        // 64 m in every direction (up to the terrain edge). Keep spare
+        // slots for the return trip. At rest fill the wider halo too.
+        let side = if moving { WINDOW - 1 } else { WINDOW };
+        let origin = view.uv.map(|v| {
+            let t = v * self.n as f32;
+            let center = if moving { t.floor() } else { t.round() };
+            (center as usize)
+                .saturating_sub(side / 2)
+                .min(self.n - side)
+        });
+        Window { origin, side }
     }
 }
 
-fn keys([x, y]: Key) -> impl Iterator<Item = Key> {
-    (y..y + WINDOW).flat_map(move |j| (x..x + WINDOW).map(move |i| [i, j]))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    origin: Key,
+    side: usize,
 }
 
-fn inside([x, y]: Key, [a, b]: Key) -> bool {
-    (a..a + WINDOW).contains(&x) && (b..b + WINDOW).contains(&y)
+impl Window {
+    fn keys(self) -> impl Iterator<Item = Key> {
+        let [x, y] = self.origin;
+        (y..y + self.side).flat_map(move |j| (x..x + self.side).map(move |i| [i, j]))
+    }
+
+    fn contains(self, [x, y]: Key) -> bool {
+        let [a, b] = self.origin;
+        (a..a + self.side).contains(&x) && (b..b + self.side).contains(&y)
+    }
+}
+
+// One bit per virtual tile. Mirror only accepted directory writes,
+// including the gap between invalidation and a split chart's last row.
+struct Resident([u64; DIRECTORY]);
+
+impl Resident {
+    fn contains(&self, [x, y]: Key) -> bool {
+        self.0[y] & (1 << x) != 0
+    }
+
+    fn insert(&mut self, [x, y]: Key) {
+        self.0[y] |= 1 << x;
+    }
+
+    fn remove(&mut self, [x, y]: Key) {
+        self.0[y] &= !(1 << x);
+    }
 }
 
 fn blit(dst: &mut [u8], stride: usize, [x, y]: Key, bytes: usize, src: &[u8], pitch: usize) {
@@ -173,7 +208,8 @@ pub(super) struct Sources {
     layout: Layout,
     slots: [Option<Key>; SLOTS],
     cursor: usize,
-    settled: Option<Key>,
+    settled: Option<Window>,
+    resident: Resident,
     worker: Worker,
     job: Option<Tile>,
     reading: bool,
@@ -221,7 +257,9 @@ impl Sources {
         }
         let mut job = Tile::new(l);
         let mut slots = [None; SLOTS];
-        for (slot, key) in keys(l.window(view)).enumerate() {
+        let mut resident = Resident([0; DIRECTORY]);
+        let window = l.window(view, false);
+        for (slot, key) in window.keys().enumerate() {
             job.key = key;
             archive.read(&mut job)?;
             let [x, y] = l.coord(slot);
@@ -246,6 +284,7 @@ impl Sources {
             let [a, b] = l.dir(key);
             sites[0].data[4 * (a + b * w)] = (slot + 1) as u8;
             slots[slot] = Some(key);
+            resident.insert(key);
         }
         job.len = 0;
         let stats = GroundSourceStats {
@@ -259,7 +298,8 @@ impl Sources {
                 layout: l,
                 slots,
                 cursor: WINDOW * WINDOW,
-                settled: Some(l.window(view)),
+                settled: Some(window),
+                resident,
                 worker: Worker::start(archive)?,
                 job: Some(job),
                 reading: false,
@@ -285,6 +325,6 @@ impl Sources {
         });
         let [xs, ys] = ranges;
         ys.into_iter()
-            .all(|y| xs.clone().all(|x| self.slots.contains(&Some([x, y]))))
+            .all(|y| xs.clone().all(|x| self.resident.contains([x, y])))
     }
 }
