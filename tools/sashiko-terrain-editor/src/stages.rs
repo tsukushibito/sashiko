@@ -41,7 +41,7 @@ pub fn run(doc: &TerrainDocument, step: &str, out: &Path, deps: &Path) -> Result
         )?)
     };
     match step {
-        "base" => write(&doc.recipe.generate()?)?,
+        "base" => write(&doc.generate_base()?)?,
         "layers" => write(&doc.compose(&load("base")?)?)?,
         "channels" => {
             let (surface, drainage) = doc.channels(&load("layers")?)?;

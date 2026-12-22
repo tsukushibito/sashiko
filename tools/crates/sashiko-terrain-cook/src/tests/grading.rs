@@ -1,5 +1,25 @@
 use super::*;
 
+#[test]
+fn crest_meets_both_surfaces_smoothly_without_crossing_the_road() {
+    use crate::grading::earthwork;
+    for bank in [0., 0.001, 0.5, 1., 6., 40.] {
+        assert_eq!(earthwork(0., bank), 0.);
+        assert_eq!(earthwork(bank + 4., bank), 4.);
+        for i in 0..512 {
+            let depth = bank * i as f32 / 128.;
+            assert!((0. ..=depth).contains(&earthwork(depth, bank)));
+        }
+    }
+    // Intersect two opposed 1:1 slopes at a sub-cell position.
+    let height = |x: f32| 6. - x - earthwork(6. - x, 6. + x);
+    for i in -6..=6 {
+        let x = i as f32 * 0.25 + 0.08;
+        let bend = height(x + 0.5) + height(x - 0.5) - 2. * height(x);
+        assert!(bend.abs() < 0.34, "{x} {bend}");
+    }
+}
+
 fn road(y: f32, grading: RoadGrading) -> TerrainStroke {
     TerrainStroke {
         id: 12,
@@ -50,6 +70,10 @@ fn exfoliation_is_opt_in_repeatable_and_part_of_the_source_key() {
     );
     doc.bedrock.as_mut().unwrap().exfoliation_m = 0.72;
     let stepped = flat.update(doc.clone()).unwrap().cooked;
+    assert_eq!(
+        doc.generate_base().unwrap().tiles(),
+        stepped.source().tiles()
+    );
     assert_ne!(stepped.source().tiles(), flat.source().tiles());
     assert_eq!(
         stepped.surface().height([0., 0.]),

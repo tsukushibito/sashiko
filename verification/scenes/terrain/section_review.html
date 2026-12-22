@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang=ja><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>林道の断面 | Terrain Lab</title>
+<style>
+:root{font-family:system-ui,"Yu Gothic UI",sans-serif;color:#253434;background:#f4f5f1}
+body{margin:auto;padding:3.4vw;max-width:1240px}
+h1{font-size:clamp(22px,2.8vw,38px);margin:8px 0 12px;line-height:1.3}
+h2{font-size:clamp(17px,2.1vw,24px);margin:0}
+button,a{color:#155e5b;background:transparent;text-decoration:none;border:1px solid #aac4bd;padding:.5em 1em;border-radius:1.6em;font:inherit;font-weight:600;cursor:pointer}
+button[aria-pressed=true],button:hover,a:hover{color:#fff;background:#155e5b}
+header,nav,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+nav{justify-content:start;margin:24px 0}
+small{color:#366863;font-weight:600;letter-spacing:1px}
+figure{margin:20px 0 0;padding:16px 2vw 14px;border-radius:12px;border:1px solid #ccd5cb;background:#fff}
+svg{width:100%;display:block;cursor:crosshair;touch-action:pan-y;min-height:180px}
+input{margin:0 7%;width:90%;accent-color:#155e5b;cursor:ew-resize}
+p,footer{color:#526764;line-height:1.7}
+table{width:100%;font-size:clamp(11px,1.35vw,16px);border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:9px 4px;text-align:right;border-bottom:1px solid #dbdfd8}
+td:first-child,th:first-child{text-align:left}th{color:#546861;font-weight:500}
+@media(max-width:600px){body{font-size:13px}figure{padding:9px 8px}nav{margin:12px 0}td:last-child,th:last-child{display:none}}
+</style>
+<header><small>TERRAIN LAB　/　04　　SECTION</small><!--SURVEY--></header>
+<h1>林道と岩盤の断面を比べる</h1>
+<p>座標を固定し、詳細面の標高を 50 cm ごとに測りました。造成のみの線を基準に、岩の剥離が斜面の形をどう変えたかも確認できます。</p>
+<nav id=tabs></nav>
+<figure><header><h2 id=label></h2><span id=coord></span></header>
+<svg id=plot role=img aria-label="現在の地形と造成後の標高" viewBox="0 0 1000 384"></svg>
+<input type=range aria-label="断面の位置" id=loc min=0 value=0>
+<table><thead><tr><th>原本</th><th>標高 m</th><th>前点との差 m</th><th>勾配 °</th><th>最大段差 m</th><th>土層 m</th></tr></thead><tbody id=values></tbody></table>
+</figure>
+<footer><span>線に触れるかスライダーを動かして測点を選択</span><span>最大段差は選んだ断面の全域での絶対値</span></footer>
+<script>
+const data=/*DATA*/, $=s=>document.getElementById(s)
+const names={road:"林道を横断",end:"林道の終端",east:"右岸の岩棚",west:"左手前の斜面",ford:"浅瀬"}
+const lines=[["base","従来","#a95622","9,5"],["graded","造成","#5379aa","4,3"],["rocky","造成と剥離","#066653",""]]
+let key
+function display() {
+  const d=data[key], base=d.base, i=+$("loc").value, n=base.length-1
+  const h=Object.values(d).flat().map(v=>v.detail_m), min=Math.floor(Math.min(...h)), max=Math.ceil(Math.max(...h))+.1
+  const X=k=>70+k*900/n, Y=y=>338-(y-min)/(max-min)*300, axis=key==="end"?"z":"x"
+  $("coord").textContent="X "+base[i].x.toFixed(1)+" m　 Z "+base[i].z.toFixed(1)+" m"
+  let s='<g fill="#506461" font-size="19"><text x="10" y="23">標高 m</text>'
+  for(let j=0;j<6;j++){
+    const v=min+j*(max-min)/5, y=Y(v), k=Math.round(n*j/5)
+    s+='<path d="M70 '+y+'h900" stroke="#dee5df"/><text x="61" y="'+(y+7)+'" text-anchor="end">'+v.toFixed(1)+'</text>'
+    s+='<text x="'+X(k)+'" y="372" text-anchor="middle">'+base[k][axis]+'</text>'
+  }
+  s+='<text x="970" y="23" text-anchor="end">'+axis.toUpperCase()+' (m)</text></g><path d="M'+X(i)+' 27v311" stroke="#798782"/>'
+  let rows=""
+  for(const [id,title,c,pattern] of lines){
+    const r=d[id], p=r[i]
+    s+='<polyline fill="none" stroke="'+c+'" stroke-dasharray="'+pattern+'" stroke-linejoin="round" stroke-width="3.3" points="'+r.map((p,k)=>X(k)+","+Y(p.detail_m)).join(" ")+'"/><circle cx="'+X(i)+'" cy="'+Y(p.detail_m)+'" r="6" fill="'+c+'"/>'
+    const maxStep=Math.max(...r.map(p=>Math.abs(p.step_m)))
+    rows+='<tr><td style="font-weight:bold;color:'+c+'">● '+title+'</td>'+[p.detail_m,p.step_m,p.angle_deg,maxStep,p.soil_m].map((v,k)=>'<td>'+v.toFixed(k===2?1:3)+'</td>').join("")+'</tr>'
+  }
+  $("values").innerHTML=rows
+  $("plot").innerHTML=s
+}
+function show(id){
+  key=id
+  for(const b of $("tabs").children)b.setAttribute("aria-pressed",b.dataset.id===id)
+  const a=data[id].base, j=a.map(p=>Math.abs(p.step_m))
+  $("label").textContent=names[id]
+  $("loc").max=a.length-1
+  $("loc").value=j.indexOf(Math.max(...j))
+  display()
+}
+for(const id in names){
+  const b=document.createElement("button")
+  b.textContent=names[id]
+  b.dataset.id=id
+  b.onclick=()=>show(id)
+  $("tabs").append(b)
+}
+$("loc").oninput=display
+$("plot").onpointermove=$("plot").onpointerdown=e=>{
+ const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($("plot").getScreenCTM().inverse())
+ $("loc").value=Math.round((pt.x-70)*$("loc").max/900)
+ display()
+}
+show("road")
+</script></html>

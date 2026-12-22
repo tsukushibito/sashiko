@@ -35,6 +35,22 @@ fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+// Smooth positive part of the height excess. A sharp intersection of the
+// rising cut and falling hillside would alias into teeth on the sample grid.
+// Width stays below the bank, so level ground never inverts or moves.
+pub(crate) fn earthwork(depth: f32, bank: f32) -> f32 {
+    let excess = depth - bank;
+    // Scale the rounding on small embankments down quadratically.
+    // The derivative is continuous and width/bank stays below 0.29.
+    let square = bank * bank;
+    let width = 3.4 * (square / (square + 35.));
+    if excess.abs() >= width {
+        excess.max(0.)
+    } else {
+        (excess + width).powi(2) / (4. * width)
+    }
+}
+
 impl RoadGrading {
     pub(crate) fn valid(self) -> bool {
         (0.15..=3.).contains(&self.cut_tangent)
@@ -70,8 +86,7 @@ impl RoadGrading {
         let rough = if cut { 0.24 * hardness } else { 0.055 };
         let relief = geology::noise(0x51a6, point[0] * 0.35, point[1] * 0.35);
         let bank = (tangent * toe + rough * ease(run / 2.) * relief).max(0.);
-        let excess = (dy.abs() - bank).max(0.);
-        let change = limit * excess;
+        let change = limit * earthwork(dy.abs(), bank);
         if change == 0. && hit.weight == 0. {
             return bed;
         }

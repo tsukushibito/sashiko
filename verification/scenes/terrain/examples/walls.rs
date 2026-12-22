@@ -11,12 +11,12 @@ use sashiko_world_cook::terrain::{
 use std::{error::Error, fs::File, io::Write, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let out = PathBuf::from(
-        std::env::args_os()
-            .nth(1)
-            .ok_or("expected output directory")?,
-    );
-    let mut doc: TerrainDocument = serde_json::from_slice(include_bytes!("../ravine.json"))?;
+    let mut args = std::env::args_os().skip(1);
+    let out = PathBuf::from(args.next().ok_or("expected output directory [source]")?);
+    let mut doc: TerrainDocument = match args.next() {
+        Some(source) => serde_json::from_reader(File::open(source)?)?,
+        None => serde_json::from_slice(include_bytes!("../ravine.json"))?,
+    };
     doc.bedrock.get_or_insert_default().rocks = Some(RockRecipe::default());
     let cook = TerrainCook::new(doc.clone())?;
     let strata = cook.bedrock().ok_or("missing bedrock")?;

@@ -12,6 +12,17 @@ sys.path.insert(0, str(pack.ROOT / 'tools/sashiko-cli/python'))
 from desktop_package import shaders, shader_files
 
 
+def physical_base(doc):
+    base = dict(format=doc['format'], recipe=doc['recipe'], layers=[], rivers=None)
+    # Match BedrockSettings::relief_key. Pins and material weathering
+    # must not invalidate the base, routing and pool graph stages.
+    strata = doc.get('bedrock') or {}
+    if strata.get('exfoliation_m', 0):
+        fields = ('exfoliation_m', 'joint_azimuth_deg', 'joint_spacing_m')
+        base['bedrock'] = {k: strata[k] for k in fields if k in strata}
+    return base
+
+
 def publish(project, args):
     out = args.output.resolve() / 'game'
     # Use ordinary graph steps for the large independently reusable products.
@@ -94,7 +105,7 @@ def publish(project, args):
     # with the same slot IDs cannot invalidate the hydraulic calculation.
     import copy
 
-    base = dict(format=doc['format'], recipe=doc['recipe'], layers=[], rivers=None)
+    base = physical_base(doc)
     pack.replace(graph / 'base.json', base)
     layers = dict(base, layers=doc['layers'])
     if 'palette' in doc:

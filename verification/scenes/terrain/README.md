@@ -46,6 +46,13 @@ Vulkan では `--vulkan` を付けて出力名を変える。静止画と動画�
 法面が変化する渓谷で使う。`grading.json` と `relief.json` は元の地形からの差分で、
 面積は外周の格子点を半分、四隅を 1/4 として換算する。
 各原本で `sections` を実行し、`road` の横断と `end` の縦断を比べる。
+同じフォルダーに `base.csv`、`graded.csv`、`rocky.csv` として保存し、
+`python verification/scenes/terrain/section_review.py $folder` を実行すると
+5 断面の対応する点を選べる `sections.html` ができる。
+同じ 36 個の岩を置いた描画の確認は、各原本ごとに出力ディレクトリを作り、
+`cargo run --release --locked -p terrain-lab --example walls -- $dir $source` で
+地盤からの高さを保った `walls.json` を作る。比較ページを同じフォルダーに
+出力した後で断面図を作り直すと、両方のページから相互に移動できる。
 
 ### 地質図
 

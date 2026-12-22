@@ -83,6 +83,9 @@ def main():
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
     page = Path(__file__).with_suffix(".html").read_text(encoding="utf8")
+    if (args.output / "sections.html").is_file():
+        page = page.replace("<!--SECTIONS-->", '<a href="sections.html">地形の断面を見る ↗</a>')
+        page = page.replace("岩の形と質感を比べる", "林道と岩肌を比べる")
     if (args.output / "before-after.mp4").is_file():
         page = page.replace("<!--MOVIE-->", '<a href="before-after.mp4">左右比較の動画を開く ↗</a>')
     data = json.dumps(views, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")

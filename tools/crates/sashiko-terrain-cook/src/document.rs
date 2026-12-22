@@ -215,6 +215,17 @@ pub fn default_palette() -> sashiko_terrain::GroundPalette {
     .expect("valid built-in preset")
 }
 impl TerrainDocument {
+    /// Base stage of the project graph. This includes relief from the
+    /// document's joint field before erosion, without baking any placement.
+    pub fn generate_base(&self) -> io::Result<TerrainSnapshot> {
+        if let Some(settings) = &self.bedrock {
+            settings.validate()?;
+        }
+        self.recipe
+            .generate_tracked(self.bedrock.as_ref())
+            .map(|(bed, _, _)| bed)
+    }
+
     pub fn new(recipe: TerrainRecipe) -> Self {
         Self {
             bedrock: None,
