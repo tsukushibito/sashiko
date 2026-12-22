@@ -13,6 +13,8 @@ impl Stage {
                 let i = o.motion.expect("stable terrain slot").instance as usize;
                 let name = if i < geometry::TILES.len() {
                     format!("tile-{i:02}")
+                } else if i == geometry::OUTCROP {
+                    "bedrock".to_owned()
                 } else if i >= geometry::OBJECTS - 2 {
                     ["cedar-trunks", "cedar-crowns"][i + 2 - geometry::OBJECTS].to_string()
                 } else if i >= geometry::OBJECTS - 4 {
@@ -147,6 +149,8 @@ pub(super) fn shots(
                 "water_view":format!("{:?}",stage.rt.water_view),
                 "ground_style":options.ground_style, "camera":format!("{survey:?}"), "extent":extent, "scene":scene.name(),
                 "objects":parts.iter().map(|p| &p.object).collect::<Vec<_>>(),
+                "rock_lod":options.rock_lod,
+                "rock_instances":stage.rt.ground.rocks.as_ref().map_or(0, |r| r.instances.len()),
                 "prop_groups":stage.rt.gi_groups.len(), "warmup":48,
                 "auto_exposure":options.auto_exposure,
                 "compensation_ev":stage.rt.post.camera(stage.rt.lens.eye.to_array()).settings().compensation_ev,

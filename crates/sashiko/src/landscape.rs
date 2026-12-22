@@ -3,7 +3,7 @@ pub use crate::asset::terrain::TerrainAsset;
 use crate::{
     environment::water::{Pond, TerrainWater},
     math::Vec3,
-    terrain::{PoolNetwork, TerrainChangeSet, TerrainDetail, TerrainQuery},
+    terrain::{BedrockMap, PoolNetwork, RockField, TerrainChangeSet, TerrainDetail, TerrainQuery},
 };
 #[cfg(feature = "physics")]
 use crate::{
@@ -101,6 +101,8 @@ impl TerrainPhysics {
 /// channel is available before the standing water has finished routing.
 #[derive(Clone, Copy)]
 pub struct TerrainSurface<'a> {
+    pub bedrock: Option<&'a BedrockMap>,
+    pub rocks: Option<&'a RockField>,
     pub scene: &'a crate::terrain::TerrainLayout,
     pub detail: &'a TerrainDetail,
     pub habitat: &'a Habitat,
@@ -121,6 +123,8 @@ impl TerrainSurface<'_> {
 }
 
 pub struct TerrainRuntime {
+    pub bedrock: Option<BedrockMap>,
+    pub rocks: Option<Arc<RockField>>,
     pub scene: crate::terrain::TerrainLayout,
     pub detail: TerrainDetail,
     pub pools: Arc<PoolNetwork>,
@@ -135,6 +139,8 @@ impl TerrainRuntime {
             &asset.scene,
             &asset.palette,
             asset.pools.clone().ok_or("missing drainage")?,
+            None,
+            None,
             None,
         )
     }
@@ -181,8 +187,26 @@ impl TerrainRuntime {
         scene: &crate::terrain::TerrainLayout,
         palette: &crate::terrain::GroundPalette,
         pools: Arc<PoolNetwork>,
+        bedrock: Option<BedrockMap>,
+        rocks: Option<Arc<RockField>>,
         previous: Option<(&Self, &TerrainChangeSet)>,
     ) -> Result<Self> {
+        if bedrock
+            .as_ref()
+            .is_some_and(|m| m.grid() != detail.base().grid())
+        {
+            return Err("bedrock grid differs from terrain".into());
+        }
+        if let Some(field) = &rocks {
+            if !previous.is_some_and(|(old, _)| {
+                old.rocks
+                    .as_ref()
+                    .is_some_and(|r| Arc::ptr_eq(&field.library, &r.library))
+            }) {
+                field.library.validate()?;
+            }
+            field.validate_placements(detail.base().grid())?;
+        }
         if detail.base().grid() != pools.map().grid() {
             return Err("ground and water grids differ".into());
         }
@@ -247,6 +271,8 @@ impl TerrainRuntime {
         };
         Ok(Self {
             detail,
+            bedrock,
+            rocks,
             scene: scene.clone(),
             pools,
             habitat,
@@ -268,6 +294,8 @@ impl TerrainRuntime {
     }
     pub fn surface(&self) -> TerrainSurface<'_> {
         TerrainSurface {
+            bedrock: self.bedrock.as_ref(),
+            rocks: self.rocks.as_deref(),
             detail: &self.detail,
             scene: &self.scene,
             habitat: &self.habitat,

@@ -10,6 +10,8 @@ pub fn prepare(cook: &TerrainCook) -> Result<Ground> {
         &cook.document().scene,
         &cook.document().palette,
         bed.pools.clone().ok_or("missing drainage")?,
+        cook.bedrock().cloned(),
+        cook.rocks().cloned(),
         None,
     )
 }
@@ -22,6 +24,8 @@ pub fn rebuild(old: &Ground, cook: &TerrainCook) -> Result<(Ground, TerrainChang
             &cook.document().scene,
             &cook.document().palette,
             bed.pools.clone().ok_or("missing drainage")?,
+            cook.bedrock().cloned(),
+            cook.rocks().cloned(),
             Some((old, &delta)),
         )?,
         delta,

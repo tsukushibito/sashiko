@@ -46,6 +46,35 @@ Vulkan では `--vulkan` を付けて出力名を変える。静止画と動画�
 右の項目で岩盤露出、風化、運ばれた土砂、造成、集水、地質、保護範囲を切り替える。
 色の範囲を超えても選択した地点の値は読み取れる。長辺 768 区間を超える原本は間引き、外周も表示する。
 
+### 岩の試験場
+
+平らな地面に同寸法の列ごとに風化度の異なる花崗岩を並べる。出力する地形原本を
+通常の `--source` に渡す。任意の第 2 引数の CSV には 3 段階の三角形数、
+簡略化時の原型に対する最大変位、衝突と間接光の三角形数を記録する。
+
+```powershell
+cargo run --locked --release -p terrain-lab --example granite -- "$taskRun/specimens.json" "$taskRun/lod.csv"
+& $lab --scene terrain-rain-gi --assets $assets --source "$taskRun/specimens.json" --bare-ground --ground-vt 960 --ground-source-cache "$taskRun/cache" --mute --width 1920 --survey specimen --dry --sun-minute 720 --still --shots "$taskRun/specimen"
+```
+
+`--survey quarry` は原型 12 個の全体、`specimen` は節理と接地、`mineral` は近接した鉱物の粒と
+割れ目を写す。夕方は 1030 分、夜は 1320 分にする。雨天は `--dry` を `--rain-mm-h 24` に変える。
+出力先を分け、同じ設定で `--vulkan` も確認する。
+`--rock-lod 0`、`1`、`2` は表示用の形状を固定する。衝突面と間接光用の形状はそのままにする。
+
+### 同じ構図で比べる
+
+調査画像の出力先を `$taskRun/版-視点-天候`（例 `before-east-wall-noon`）とし、
+次のコマンドに出力先と版名を渡す。版のキーは半角小文字、数字、下線を使う。
+
+```powershell
+python verification/scenes/terrain/survey_review.py $taskRun "$taskRun/review" "before=変更前" "after=変更後"
+```
+
+各視点の最終フレームと撮影条件を照合し、PNG をそのまま複製する。出力先の `index.html` を開き、
+枠内をドラッグするか、左右の矢印キーで境目を動かす。下のリンクから各画像を原寸で確認できる。
+天候名は `noon`、`dusk`、`cloud`、`rain`、`night` を使う。動画用の `pass` は除く。
+
 ## 固定シナリオ
 
 | 経路 | 枚数 | 観察するもの |

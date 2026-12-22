@@ -142,7 +142,8 @@ impl Default for TerrainSettings {
 pub struct TerrainRenderer {
     pub grass: meadow::Grass,
     pub models: Option<Models>,
-    pub indices: [usize; geometry::OBJECTS],
+    pub indices: [usize; geometry::OBJECTS + 1],
+    terrain_draws: usize,
     pub cover: geometry::Cover,
     pub lens: Lens,
     pub extent: [u32; 2],
@@ -151,6 +152,7 @@ pub struct TerrainRenderer {
     pub meshes: Meshes,
     pub materials: Materials,
     pub handles: [MaterialHandle; 5],
+    pub outcrop: Option<MaterialHandle>,
     pub objects: Vec<RenderObject>,
     pub maps: Maps,
     pub stone_normals: textures::Texture,
@@ -246,8 +248,8 @@ impl TerrainRenderer {
         };
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
-            meshes: (geometry::OBJECTS + 1 + grass_slots) * 2,
-            retired_mesh_versions: (geometry::OBJECTS + 1 + grass_slots) * 2,
+            meshes: (geometry::OBJECTS + 2 + grass_slots) * 2,
+            retired_mesh_versions: (geometry::OBJECTS + 2 + grass_slots) * 2,
         })?;
         let bounds = Bounds::new(
             [origin[0] - 1., -32., origin[1] - 1.],
@@ -279,11 +281,37 @@ impl TerrainRenderer {
             handles.try_into().map_err(|_| "wrong material count")?;
         let mut objects = Vec::new();
         // Stable motion and QA IDs, even when prop pages are absent.
-        let mut indices = [usize::MAX; geometry::OBJECTS];
+        let mut indices = [usize::MAX; geometry::OBJECTS + 1];
+        let outcrop = if let Some(field) = ground
+            .rocks
+            .as_ref()
+            .filter(|r| r.mineral_surface && !r.instances.is_empty())
+        {
+            let graph = graphs.get("outcrop").ok_or("missing mineral material")?;
+            if !matches!(&graph.nodes[graph.output.0], ir::Node::Layer {
+                layer: ir::Layer::Mineral { period_m, .. }, ..
+            } if *period_m == field.library.material.period_m)
+            {
+                return Err("mineral atlas period differs from the reviewed projection".into());
+            }
+            Some(materials.reserve_pbr(graph.clone())?)
+        } else {
+            None
+        };
+        let terrain_draws = geo
+            .pages
+            .iter()
+            .take_while(|p| p.kind == geometry::SOIL || p.slot == geometry::OUTCROP)
+            .count();
         for p in geo.pages {
             indices[p.slot] = objects.len();
-            let mut object = RenderObject::new(meshes.create(p.mesh)?, handles[p.kind])
-                .with_motion(MotionId {
+            let material = if p.slot == geometry::OUTCROP {
+                outcrop.unwrap_or(handles[p.kind])
+            } else {
+                handles[p.kind]
+            };
+            let mut object =
+                RenderObject::new(meshes.create(p.mesh)?, material).with_motion(MotionId {
                     instance: p.slot as u64,
                     generation: 0,
                 });
@@ -496,7 +524,7 @@ impl TerrainRenderer {
             source,
             &ground,
             &mut materials,
-            &handles,
+            (&handles, outcrop),
             (interactive, moonlit, pages),
             &grass,
         )?;
@@ -515,6 +543,8 @@ impl TerrainRenderer {
             grass,
             models,
             indices,
+            terrain_draws,
+            outcrop,
             cover: geo.cover,
             lens,
             extent,
@@ -642,7 +672,7 @@ impl TerrainRenderer {
             &self.snapshot,
             &self.sky,
             (self.lens, moving),
-            (&mut self.materials, self.handles),
+            (&mut self.materials, self.handles, self.outcrop),
         )?;
         if self.models.as_ref().is_some_and(Models::is_project) {
             let pivots = self.cover.pivots();
@@ -713,7 +743,7 @@ impl TerrainRenderer {
         let [origin, end] = self.ground.detail.base().grid().bounds();
         let mut meadow = None;
         let objects = if self.terrain_only {
-            &self.objects[..geometry::TILES.len().min(self.objects.len())]
+            &self.objects[..self.terrain_draws]
         } else if self.grass.active() {
             #[cfg(all(
                 feature = "frame-profiling",

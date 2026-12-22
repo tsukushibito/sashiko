@@ -161,7 +161,11 @@ impl Storm {
         s: &Snapshot,
         sky: &SkyFrame,
         camera: (Lens, bool),
-        (materials, handles): (&mut Materials, [MaterialHandle; 5]),
+        (materials, handles, outcrop): (
+            &mut Materials,
+            [MaterialHandle; 5],
+            Option<MaterialHandle>,
+        ),
     ) -> Result<()> {
         let (lens, moving) = camera;
         let eye = lens.eye;
@@ -172,6 +176,9 @@ impl Storm {
         for (r, i) in self.receivers.iter_mut().zip([ROCK, SHRUB]) {
             r.advance(sampled, s.sun.direction.y(), elapsed);
             WetMaterial::set(materials, handles[i], r.wetness())?;
+        }
+        if let Some(handle) = outcrop {
+            WetMaterial::set(materials, handle, self.receivers[0].wetness())?;
         }
         #[cfg(feature = "frame-profiling")]
         let impacts = crate::profiling::zone("terrain_drops");

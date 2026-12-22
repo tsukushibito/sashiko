@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>花崗岩の比較 | Terrain Lab</title>
+<style>
+:root {color-scheme:dark; --gold:#edc785; --line:#3c4340}
+* {box-sizing:border-box}
+body {margin:auto;background:#141716;color:#eff2ed;font:15px/1.6 "Yu Gothic UI",sans-serif;padding:2vh 3vw;max-width:2160px}
+header,nav,footer {display:flex;flex-wrap:wrap;align-items:center;gap:.65em 1.2em}
+header {justify-content:space-between;margin-bottom:1.1em}
+h1 {font-size:1.4rem;font-weight:600;margin:0}
+small {font:600 .8rem system-ui;letter-spacing:.17em;color:var(--gold)}
+select,button {color:inherit;font:inherit;padding:.35em .6em;border:1px solid #555d5a;border-radius:5px;background:#212624;cursor:pointer}
+select {margin-left:.5em}
+button:hover,select:hover {border-color:var(--gold)}
+main {margin:1rem auto .7rem;position:relative;width:100%;max-width:min(100%,calc((100vh - 238px)*1.7778));min-width:min(100%,680px)}
+figure {position:relative;margin:0;overflow:hidden;aspect-ratio:16/9;--cut:50%;background:#212624}
+img {width:100%;height:100%;position:absolute;pointer-events:none}
+#before {clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#rule {position:absolute;left:var(--cut);top:0;bottom:0;border-left:2px solid #fffeee;box-shadow:0 0 3px #0009}
+#rule:after {content:'◀　▶';white-space:nowrap;background:#131816c9;color:white;border:1px solid #fff8;padding:.14em .48em;border-radius:20px;position:absolute;top:50%;transform:translate(-50%,-50%);font:16px/1.5 sans-serif}
+input {margin:0;cursor:ew-resize;position:absolute;width:100%;height:100%;opacity:0;touch-action:pan-y}
+figure:focus-within {outline:2px solid var(--gold)}
+a {color:var(--gold);text-decoration:none}
+a:hover {text-decoration:underline}
+footer {justify-content:space-between;color:#bdc5bf;font-size:.9rem}
+#meta {font-variant-numeric:tabular-nums;color:#b7c0ba}
+[hidden]{display:none!important}
+</style>
+<header><div><small>TERRAIN LAB　/　GRANITE</small><h1>岩の形と質感を比べる</h1></div><span id="meta"></span></header>
+<nav>
+<label>視点<select id="view"></select></label>
+<label>光と天候<select id="sky"></select></label>
+<label id="l">左<select id="left"></select></label>
+<label id="r">右<select id="right"></select></label>
+<button id="swap" type="button">左右を入れ替える</button>
+</nav>
+<main>
+<figure><img id="after" alt=""><img id="before" alt=""><span id="rule"></span>
+<input type="range" min="0" max="100" value="50" aria-label="画像の境界" id="cut"></figure>
+<footer><a id="a" target="_blank" rel="noopener"></a><span id="tip">境界をドラッグ　·　矢印キーで微調整</span><a id="b" target="_blank" rel="noopener"></a></footer>
+<details><summary>比較に使った実写を開く</summary>
+<p><a href="https://kiso-hinoki.jp/colibri-wp/tourist/nezamenotoko/" target="_blank" rel="noopener">上松町　寝覚の床 ↗</a>　つながった岩棚の上面、縦の割れ目と雨だれ、水際の色</p>
+<p><a href="https://www.city.kofu.lg.jp/k068/p003171.html" target="_blank" rel="noopener">甲府市　御岳昇仙峡 ↗</a>　岩壁と丸い転石の違い、岩と植生の境界</p>
+<p><a href="https://www.gsj.jp/Muse/hyohon/rock/r39049.html" target="_blank" rel="noopener">地質標本館　中粒黒雲母花崗岩 ↗</a>　4 cm の目盛りと鉱物の粒の集まり方</p>
+</details>
+</main>
+<script>
+'use strict';
+const rows=/*SHOTS*/;
+const id=x=>document.getElementById(x);
+const names={valley:'渓谷全景','east-wall':'右の岩壁','west-spur':'左手前の斜面','road-cut':'林道終点',
+    quarry:'原型 12 種',specimen:'節理と接地',mineral:'鉱物粒子',noon:'正午',dusk:'夕方',rain:'雨天',cloud:'曇天',night:'夜間'};
+const view=id('view'), sky=id('sky'), left=id('left'), right=id('right'), cut=id('cut');
+const row=()=>rows.find(x=>x.view===view.value && x.weather===sky.value);
+function options(s,values){
+    const saved=s.value;
+    s.replaceChildren(...values.map(x=>new Option(names[x]||x,x)));
+    if (values.includes(saved)) s.value=saved;
+}
+function draw(){
+    const x=row(), p=x.pose;
+    for (const [sel,pic,link] of [[left,'before','a'],[right,'after','b']]){
+        const img=x.images[sel.selectedIndex];
+        id(pic).src=img.src;
+        id(pic).alt=img.label;
+        id(link).href=img.src;
+        id(link).textContent=img.label+'　原寸 ↗';
+    }
+    id('meta').textContent=p.extent.join(' × ')+'　'+p.shadows+'　'+p.rain+' mm/h　EV '+p.ev.toFixed(2);
+}
+function setup(){
+    const images=row().images, solo=images.length===1;
+    for(const el of ['l','r','swap','before','rule','a','tip','cut'])id(el).hidden=solo;
+    const a=left.value, b=right.value, labels=images.map(x=>x.label);
+    options(left,labels);options(right,labels);
+    if (!labels.includes(a)||!labels.includes(b)||a===b) {
+        left.selectedIndex=0;
+        right.selectedIndex=images.length-1;
+    }
+    draw();
+}
+function choose(){
+    const moods=rows.filter(r=>r.view===view.value).map(r=>r.weather);
+    options(sky,moods.sort((a,b)=>Object.keys(names).indexOf(a)-Object.keys(names).indexOf(b)));
+    setup();
+}
+view.onchange=choose;sky.onchange=setup;left.onchange=right.onchange=draw;
+id('swap').onclick=()=>{[left.selectedIndex,right.selectedIndex]=[right.selectedIndex,left.selectedIndex];draw()};
+cut.oninput=()=>cut.parentNode.style.setProperty('--cut',cut.value+'%');
+options(view,[...new Set(rows.map(x=>x.view))].sort((a,b)=>Object.keys(names).indexOf(a)-Object.keys(names).indexOf(b)));
+choose();
+</script>
+</html>

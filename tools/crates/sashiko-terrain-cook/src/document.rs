@@ -228,6 +228,9 @@ impl TerrainDocument {
     pub(crate) fn check_layers(&self) -> io::Result<()> {
         if let Some(settings) = &self.bedrock {
             settings.validate()?;
+            if let Some(rocks) = &settings.rocks {
+                rocks.validate(self.recipe.grid)?;
+            }
         }
         self.scene.validate(self.recipe.grid).map_err(invalid)?;
         if self

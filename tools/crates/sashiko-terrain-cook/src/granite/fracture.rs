@@ -1,0 +1,256 @@
+use super::*;
+use std::collections::HashMap;
+
+struct Block {
+    seed: u64,
+    faces: Vec<(Vec3, f32)>,
+    split: Option<(Vec3, f32)>,
+    age: f32,
+    joints: [(Vec3, f32); 3],
+}
+
+fn noise(seed: u64, p: Vec3) -> f32 {
+    let [x, y, z] = p.to_array().map(|v| v.floor() as i32);
+    let [u, v, w] = p.to_array().map(|a| smooth(a - a.floor()));
+    let plane = |k| {
+        let row = |j| lerp(unit(cell(seed, x, j, k)), unit(cell(seed, x + 1, j, k)), u);
+        lerp(row(y), row(y + 1), v)
+    };
+    lerp(plane(z), plane(z + 1), w) * 2. - 1.
+}
+
+impl Block {
+    fn new(seed: u64, index: usize, age: f32) -> Self {
+        let seed = mix_id(seed ^ mix_id(index as u64 + 37));
+        let rand = |i| unit(seed ^ i);
+        let mut faces = Vec::new();
+        // Six opposing joint faces. Opposite planes have related dip but
+        // independent offsets. Secondary truncations break the box silhouette.
+        let dip = rand(6) * 0.78 - 0.39;
+        for (a, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
+            for side in [-1., 1.] {
+                let k = 32 + faces.len() as u64 * 4;
+                let mut n = axis * side;
+                n[(a + 1) % 3] = 0.58 * (rand(k) - 0.5);
+                n[(a + 2) % 3] = 0.48 * (rand(k + 1) - 0.5);
+                if a == 0 {
+                    n[1] += side * dip;
+                }
+                if a == 1 {
+                    n[0] -= side * dip;
+                }
+                faces.push((n.normalize_or_zero(), 0.40 + 0.14 * rand(k + 2)));
+            }
+        }
+        // A few large spalls create long exposed facets. Preserve sharp lips
+        // on a fresh fracture even when the old exterior is deeply weathered.
+        let cut = Vec3::new(rand(71) * 1.85 - 1., rand(72) * 1.55 - 0.45, 0.72).normalize_or_zero();
+        faces.push((cut, 0.33 + 0.14 * rand(73)));
+        for k in 0..9 + (rand(74) * 15.) as u64 {
+            let r = |j| rand(90 + 4 * k + j) * 2. - 1.;
+            let n = Vec3::new(r(0), r(1), r(2)).normalize_or_zero();
+            if n != Vec3::ZERO {
+                faces.push((n, 0.37 + 0.34 * rand(93 + 4 * k)));
+            }
+        }
+        let split = (!index.is_multiple_of(3)).then(|| {
+            let n = if index % 3 == 1 {
+                Vec3::new(1., dip + 0.09, 0.25 * rand(7) - 0.12)
+            } else {
+                Vec3::new(-dip, 1., 0.27 * rand(7) - 0.16)
+            };
+            (n.normalize_or_zero(), rand(8) * 0.22 - 0.11)
+        });
+        let joints = [
+            (Vec3::new(1., dip - 0.14, 0.21), rand(9) * 0.68 - 0.34),
+            (Vec3::new(-dip + 0.13, 1., -0.21), rand(10) * 0.6 - 0.3),
+            (Vec3::new(0.3, 0.6, 1.), rand(11) * 0.55 - 0.23),
+        ];
+        Self {
+            seed,
+            faces,
+            split,
+            age,
+            joints,
+        }
+    }
+
+    // Star-shaped fragments guarantee a closed sheet even on the fracture
+    // plane. The reciprocal of the support distance is a maximum of planes.
+    fn vertex(&self, d: Vec3, side: f32) -> Vec3 {
+        let origin = self
+            .split
+            .map_or(Vec3::ZERO, |(n, h)| n * (h * 0.5 + side * 0.24));
+        let mut scale: f32 = 0.;
+        let mut clip = |n: Vec3, h: f32, softness: f32| {
+            let projection = n.dot(d) / (h - n.dot(origin));
+            let k = softness * d.length();
+            let a = (k - (scale - projection).abs()).max(0.);
+            scale = scale.max(projection) + a * a / (4. * k);
+        };
+        for &(n, h) in &self.faces {
+            clip(n, h, 0.022 + 0.30 * self.age.powi(2));
+        }
+        if let Some((n, h)) = self.split {
+            clip(n * (-side), -side * h, 0.015);
+        }
+        let r = d / scale;
+        let p = origin + r;
+        let broad = noise(self.seed ^ 12, p * 2.8);
+        let chip = noise(self.seed ^ 16, p * 10.);
+        let grit = noise(self.seed ^ 21, p * 26.);
+        let mut damage = 0.032 - 0.048 * broad + 0.021 * chip + 0.008 * grit;
+        // A chipped furrow has an irregular depth and loses continuity along
+        // the fault. The sub-centimetre continuation belongs to the material.
+        for (k, &(n, h)) in self.joints.iter().enumerate() {
+            let path = (p.dot(n) - h + 0.019 * broad + 0.008 * chip).abs();
+            let close = smooth(1. - path / (0.049 + 0.01 * self.age));
+            if close > 0. {
+                let lost = smooth(0.58 + noise(self.seed ^ (180 + k as u64), p * 4.));
+                damage += close * lost * (0.067 - 0.028 * self.age);
+            }
+        }
+        if let Some((n, h)) = self.split {
+            // The fracture opens only near the rim. Both halves share a flat
+            // contact patch in the interior at every render and collision LOD.
+            let gap = (p.dot(n) - h).abs();
+            let reach = (p - n * p.dot(n)).length();
+            let opening = smooth((reach - 0.21) / 0.22);
+            let joint = smooth(1. - gap / 0.075);
+            damage = lerp(
+                damage,
+                opening * (0.015 + 0.48 * damage.max(0.) + 0.009 * self.age),
+                joint,
+            );
+        }
+        origin + r * (1. - damage.clamp(0., 0.22))
+    }
+
+    fn mesh(&self, n: i32) -> (RockMesh, Vec<Vec<u32>>) {
+        let mut mesh = RockMesh {
+            positions: vec![],
+            triangles: vec![],
+        };
+        let mut faces = vec![];
+        let row = (n + 1) as usize;
+        let sides: &[f32] = if self.split.is_some() {
+            &[-1., 1.]
+        } else {
+            &[0.]
+        };
+        for &side in sides {
+            let mut shared = HashMap::new();
+            for axis in 0..3 {
+                for sign in [-1, 1] {
+                    let mut face = Vec::with_capacity(row * row);
+                    for j in 0..=n {
+                        for i in 0..=n {
+                            let mut pt = [0; 3];
+                            pt[axis] = n * sign;
+                            pt[(axis + 1) % 3] = 2 * i - n;
+                            pt[(axis + 2) % 3] = 2 * j - n;
+                            let v = *shared.entry(pt).or_insert_with(|| {
+                                let q = Vec3::from(pt.map(|a| a as f32)) / n as f32;
+                                let id = mesh.positions.len() as u32;
+                                mesh.positions.push(self.vertex(q, side));
+                                id
+                            });
+                            face.push(v);
+                            if i > 0 && j > 0 {
+                                let k = face.len() - 1;
+                                let (a, b, c) = (face[k - row - 1], face[k - row], face[k - 1]);
+                                let tris = if sign > 0 {
+                                    [[a, b, v], [a, v, c]]
+                                } else {
+                                    [[a, v, b], [a, c, v]]
+                                };
+                                mesh.triangles.extend(tris);
+                            }
+                        }
+                    }
+                    faces.push(face);
+                }
+            }
+        }
+        (mesh, faces)
+    }
+}
+
+type Surface = (RockMesh, Vec<Vec<u32>>);
+
+// Both sides have the same diagonal and a power-of-two subdivision ratio.
+// Compare the corresponding triangle, including silhouette and cleft vertices.
+fn deviation(fine: &Surface, low: &Surface, n: usize, m: usize) -> f32 {
+    let mut max: f32 = 0.;
+    for (a, b) in fine.1.iter().zip(&low.1) {
+        for (k, &vertex) in a.iter().enumerate() {
+            let u = (k % (n + 1)) * m;
+            let v = (k / (n + 1)) * m;
+            let i = (u / n).min(m - 1);
+            let j = (v / n).min(m - 1);
+            let [x, y] = [u - i * n, v - j * n].map(|w| w as f32 / n as f32);
+            let at =
+                |dx: usize, dy: usize| low.0.positions[b[(j + dy) * (m + 1) + i + dx] as usize];
+            let point = at(0, 0) * (1. - x.max(y))
+                + at(1, 1) * x.min(y)
+                + at(1, 0) * (x - y).max(0.)
+                + at(0, 1) * (y - x).max(0.);
+            max = max.max(point.distance_squared(fine.0.positions[vertex as usize]));
+        }
+    }
+    max.sqrt()
+}
+
+pub fn prototype(seed: u64, index: usize, weathering: f32) -> io::Result<RockPrototype> {
+    if index >= PROTOTYPES || !(0. ..=1.).contains(&weathering) {
+        return Err(invalid("invalid rock prototype settings"));
+    }
+    let block = Block::new(seed, index, weathering);
+    let fine = block.mesh(24);
+    let medium = block.mesh(12);
+    let low = block.mesh(6);
+    let e = deviation(&fine, &medium, 24, 12);
+    let error = [0., e, e.max(deviation(&fine, &low, 24, 6))];
+    let prototype = RockPrototype {
+        error,
+        lods: [fine.0, medium.0, low.0],
+        collision: block.mesh(8).0,
+        indirect: block.mesh(4).0,
+    };
+    prototype.validate().map_err(invalid)?;
+    Ok(prototype)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joints_are_supported_inside_and_open_at_the_rim() {
+        for seed in [0, 42, 426781, u64::MAX] {
+            for i in 0..PROTOTYPES {
+                let block = Block::new(seed, i, (i % 4) as f32 / 3.);
+                let Some((normal, h)) = block.split else {
+                    continue;
+                };
+                for n in [4, 6, 8, 12, 24] {
+                    let (mesh, _) = block.mesh(n);
+                    for (half, sign) in mesh
+                        .positions
+                        .chunks_exact(mesh.positions.len() / 2)
+                        .zip([-1., 1.])
+                    {
+                        let distance = |p: &Vec3| (normal.dot(*p) - h) * sign;
+                        assert!(half.iter().all(|p| distance(p) >= -1e-6));
+                        let contact = half.iter().filter(|p| distance(p).abs() < 1e-6).count();
+                        assert!(contact >= 3, "{seed} {i} {n} {sign} {contact}");
+                        assert!(
+                            half.iter()
+                                .any(|p| distance(p) > 0.002 && distance(p) < 0.12)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

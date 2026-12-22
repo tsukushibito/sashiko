@@ -1,0 +1,230 @@
+//! Prepared metre-scale rock assets. No generator, texture loader or renderer state.
+use super::TileId;
+use sashiko_math::Vec3;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Normalized around the local origin. Shared topology includes all split faces.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RockMesh {
+    pub positions: Vec<Vec3>,
+    pub triangles: Vec<[u32; 3]>,
+}
+
+impl RockMesh {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.positions.len() > 65_536
+            || self.triangles.len() > 131_072
+            || self.triangles.is_empty()
+            || !self.positions.iter().all(|p| p.dot(*p) < 4.)
+        {
+            return Err("invalid rock mesh bounds");
+        }
+        for face in &self.triangles {
+            if face.iter().any(|&i| i as usize >= self.positions.len()) {
+                return Err("invalid rock vertex index");
+            }
+            let [a, b, c] = face.map(|i| self.positions[i as usize]);
+            let n = (b - a).cross(c - a);
+            if n.dot(n) < 1e-20 {
+                return Err("degenerate rock triangle");
+            }
+        }
+        Ok(())
+    }
+    /// One smoothing group per closed fragment. The two sides of a joint
+    /// never share vertices, even when their fracture lips almost touch.
+    pub fn normals(&self) -> Vec<Vec3> {
+        let mut normals = vec![Vec3::ZERO; self.positions.len()];
+        for face in &self.triangles {
+            let [a, b, c] = face.map(|i| self.positions[i as usize]);
+            let v = (b - a).cross(c - a).normalize_or_zero();
+            for &i in face {
+                normals[i as usize] += v;
+            }
+        }
+        normals.iter_mut().for_each(|n| *n = n.normalize_or_zero());
+        normals
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RockPrototype {
+    pub lods: [RockMesh; 3],
+    /// Maximum deviation at the finest vertices, in fractions of unit size.
+    pub error: [f32; 3],
+    pub collision: RockMesh,
+    pub indirect: RockMesh,
+}
+
+impl RockPrototype {
+    /// A caster is an alias of an existing mesh. Never submit both to one shadow pass.
+    pub fn shadow(&self) -> &RockMesh {
+        &self.lods[1]
+    }
+    pub fn validate(&self) -> Result<(), &'static str> {
+        for m in self.lods.iter().chain([&self.collision, &self.indirect]) {
+            m.validate()?;
+        }
+        if self.error[0] != 0.
+            || !(self.error[0] <= self.error[1]
+                && self.error[1] <= self.error[2]
+                && self.error[2] <= 4.)
+        {
+            return Err("invalid rock deviation");
+        }
+        Ok(())
+    }
+}
+
+/// RGBA8 pyramids, tightly packed from the base to 1 × 1.
+/// Color is sRGB, all other lanes are linear.
+/// The height field and its derivatives share a single physical period.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RockMaterial {
+    pub edge: u32,
+    pub period_m: f32,
+    /// Reflectance RGB, perceptual roughness.
+    pub color: Vec<u8>,
+    /// Tangent normal XY, height, ambient visibility.
+    pub relief: Vec<u8>,
+    /// Oxidation, sediment, lichen and water retention.
+    pub weather: Vec<u8>,
+}
+
+impl RockMaterial {
+    pub fn levels(&self) -> u32 {
+        self.edge.checked_ilog2().map_or(0, |n| n + 1)
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self.edge.is_power_of_two()
+            || !(64..=4096).contains(&self.edge)
+            || !(0.05..=128.).contains(&self.period_m)
+            || [&self.color, &self.relief, &self.weather]
+                .iter()
+                .any(|v| v.len() != 4 * ((self.edge as usize).pow(2) * 4 - 1) / 3)
+        {
+            return Err("invalid mineral atlas");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RockLibrary {
+    pub prototypes: Vec<RockPrototype>,
+    pub material: Arc<RockMaterial>,
+}
+
+impl RockLibrary {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.prototypes.is_empty() || self.prototypes.len() > 256 {
+            return Err("invalid rock prototype count");
+        }
+        self.material.validate()?;
+        self.prototypes.iter().try_for_each(RockPrototype::validate)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RockKind {
+    Wall,
+    Block,
+    Scree,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RockPose {
+    pub center: Vec3,
+    /// Full dimensions in metres along local X, Y and Z.
+    pub size: Vec3,
+    /// Right-handed radians about Y after the local tilt about X.
+    pub yaw: f32,
+    #[serde(default)]
+    pub tilt: f32,
+}
+
+impl RockPose {
+    pub fn valid(&self) -> bool {
+        self.center
+            .to_array()
+            .iter()
+            .all(|x| x.abs() <= 10_000_000.)
+            && self
+                .size
+                .to_array()
+                .iter()
+                .all(|v| (0.02..=128.).contains(v))
+            && self.yaw.is_finite()
+            && self.tilt.is_finite()
+    }
+    pub fn rotate(&self, p: Vec3) -> Vec3 {
+        let (s, c) = self.tilt.sin_cos();
+        let (r, q) = self.yaw.sin_cos();
+        let z = p.y() * s + p.z() * c;
+        Vec3::new(p.x() * q + z * r, p.y() * c - p.z() * s, z * q - p.x() * r)
+    }
+    pub fn point(&self, p: Vec3) -> Vec3 {
+        self.center
+            + self.rotate(Vec3::new(
+                p.x() * self.size.x(),
+                p.y() * self.size.y(),
+                p.z() * self.size.z(),
+            ))
+    }
+    pub fn normal(&self, n: Vec3) -> Vec3 {
+        self.rotate(Vec3::new(
+            n.x() / self.size.x(),
+            n.y() / self.size.y(),
+            n.z() / self.size.z(),
+        ))
+        .normalize_or_zero()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RockInstance {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub owner: TileId,
+    pub prototype: u16,
+    pub kind: RockKind,
+    pub pose: RockPose,
+    pub weathering: f32,
+    pub wetness: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct RockField {
+    pub library: Arc<RockLibrary>,
+    pub instances: Vec<RockInstance>,
+    pub mineral_surface: bool,
+}
+
+impl RockField {
+    /// Called at preparation or import. Parents precede their children so
+    /// validating the hierarchy requires one pass and rules out all cycles.
+    pub fn validate_placements(&self, grid: super::TerrainGrid) -> Result<(), &'static str> {
+        let mut ids = std::collections::BTreeSet::new();
+        for p in &self.instances {
+            if p.id == 0
+                || p.parent.is_some_and(|parent| !ids.contains(&parent))
+                || !ids.insert(p.id)
+                || !p.pose.valid()
+                || p.prototype as usize >= self.library.prototypes.len()
+                || grid.tile_index(p.owner).is_none()
+                || !(0. ..=1.).contains(&p.wetness)
+                || !(0. ..=1.).contains(&p.weathering)
+            {
+                return Err("invalid rock placement");
+            }
+        }
+        Ok(())
+    }
+}

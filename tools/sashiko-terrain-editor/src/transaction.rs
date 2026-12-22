@@ -51,6 +51,8 @@ fn stage_bed(
         edit_timing::step("habitat");
         let habitat = old.edited_habitat(detail, drainage, &changes)?;
         let view = TerrainSurface {
+            bedrock: old.bedrock.as_ref(),
+            rocks: old.rocks.as_deref(),
             scene: &old.scene,
             detail,
             habitat: &habitat,
@@ -145,6 +147,8 @@ impl Stage {
             let detail = cook.prepared()?.detail.clone();
             let delta = detail.changes_from(&old.detail);
             let ground = lab::Ground {
+                bedrock: cook.bedrock().cloned(),
+                rocks: cook.rocks().cloned(),
                 detail,
                 scene: doc.scene.clone(),
                 pools: prior.pools.clone(),
@@ -156,6 +160,8 @@ impl Stage {
         // Only overlap independent work on the same scene and material set.
         // Other changes use the complete asset transaction below.
         if doc.scene == old.scene
+            && doc.bedrock.is_none()
+            && old.bedrock.is_none()
             && doc.palette == old.habitat.palette
             && doc.substrate == self.cook.document().substrate
             && doc != self.cook.document()
@@ -178,6 +184,8 @@ impl Stage {
                 } = result?;
                 let bed = cook.prepared()?;
                 let ground = lab::Ground {
+                    bedrock: cook.bedrock().cloned(),
+                    rocks: cook.rocks().cloned(),
                     detail: bed.detail.clone(),
                     scene: doc.scene.clone(),
                     pools: bed.pools.clone().ok_or("missing drainage")?,

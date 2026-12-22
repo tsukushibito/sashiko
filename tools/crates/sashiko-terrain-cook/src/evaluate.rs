@@ -27,6 +27,7 @@ pub struct TerrainCook {
     source: TerrainSnapshot,
     history: bedrock::History,
     bedrock: Option<sashiko_terrain::BedrockMap>,
+    rocks: Option<Arc<sashiko_terrain::RockField>>,
     report: ErosionReport,
     layers: TerrainSnapshot,
     drainage: Option<Arc<HydrologyMap>>,
@@ -53,12 +54,14 @@ impl TerrainCook {
             source,
             history,
             bedrock: None,
+            rocks: None,
             report,
             layers,
             drainage,
             surface,
         };
         cook.rebuild_strata(None, &mut TerrainChangeSet::default(), &[])?;
+        cook.rocks = granite::prepare(&cook, None)?;
         Ok(cook)
     }
     /// Share the exact preflight result between the editor, CLI and publisher.
@@ -202,6 +205,9 @@ impl TerrainCook {
     pub fn bedrock(&self) -> Option<&sashiko_terrain::BedrockMap> {
         self.bedrock.as_ref()
     }
+    pub fn rocks(&self) -> Option<&Arc<sashiko_terrain::RockField>> {
+        self.rocks.as_ref()
+    }
     pub fn hydrology(&self) -> Option<&Arc<HydrologyMap>> {
         self.drainage.as_ref()
     }
@@ -298,12 +304,14 @@ impl TerrainCook {
             source,
             history,
             bedrock: None,
+            rocks: None,
             report,
             layers,
             drainage,
             surface,
         };
         cooked.rebuild_strata(Some(self), &mut changes, &dirty)?;
+        cooked.rocks = granite::prepare(&cooked, Some(self))?;
         Ok(TerrainUpdate {
             changes,
             recomputed: g

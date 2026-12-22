@@ -153,6 +153,25 @@ fn operations(
         let mut response = format!("material_response(c{i},v,l,h,vh)");
         let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
+            Operation::Mineral {
+                base,
+                color,
+                relief,
+                weather,
+                inverse_period,
+                film,
+            } => {
+                declarations.push_str(include_str!("mineral.hlsli"));
+                let tag = |i: usize| format!("(arguments.tags[{}] >> {}u)", i / 6, i % 6 * 5);
+                format!(
+                    "mineral_surface(c{base},frame,world,world_dx,world_dy,uv0.uv,{},{},map{color},state{color},{},map{relief},state{relief},{},map{weather},state{weather},{})",
+                    literal(*inverse_period),
+                    scalar(*film),
+                    tag(*color),
+                    tag(*relief),
+                    tag(*weather)
+                )
+            }
             Operation::Surface(m) => surface(t, m, i, linear),
             Operation::GroundPages {
                 base,
@@ -370,13 +389,22 @@ void graph_mask(float2 a, float2 b, bool front) {{
         } else {
             "1."
         };
+        let position = if t
+            .operations()
+            .iter()
+            .any(|op| matches!(op, Operation::Mineral { .. }))
+        {
+            ", float3 world, float3 world_dx, float3 world_dy"
+        } else {
+            ""
+        };
         writeln!(
             output,
             r#"
 #define SASHIKO_GRAPH_LIGHTING
 MaterialClosure material_projection() {{ return c{root}; }}
 MaterialSample graph_sample(float3 world_normal, float4 world_tangent, UvGradient uv0,
-    UvGradient uv1, bool front, float3 view) {{
+    UvGradient uv1, bool front, float3 view{position}) {{
 {body}
     MaterialSample result;
     result.output_alpha = {opacity};
@@ -404,6 +432,30 @@ float3 graph_rect(RectGeometry rect, float3 v) {{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn world_coordinates_are_requested_only_for_mineral_shading() {
+        let g = MaterialGraph::from(Material::dielectric());
+        let old = include(&g.compile().unwrap(), false, None).unwrap();
+        let mineral = g
+            .layer(Layer::Mineral {
+                color: "stone".into(),
+                relief: "relief".into(),
+                weather: "dust".into(),
+                period_m: 2.56,
+                film: Scalar::parameter("film", Scope::Instance, 0.),
+            })
+            .compile()
+            .unwrap();
+        let text = include(&mineral, false, None).unwrap();
+        let depth = include(&mineral, true, None).unwrap();
+        assert!(text.contains("#define SASHIKO_TRIPLANAR"));
+        assert!(text.contains("mineral_surface(c0,frame,world,world_dx,world_dy,uv0.uv,"));
+        assert!(text.contains("float3 view, float3 world, float3 world_dx, float3 world_dy"));
+        for other in [old, depth] {
+            assert!(!other.contains("SASHIKO_TRIPLANAR"));
+            assert!(!other.contains("world_dx"));
+        }
+    }
     #[test]
     fn linear_bed_projects_only_the_final_blend() {
         let grain = |name: &str| {

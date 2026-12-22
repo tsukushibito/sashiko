@@ -958,7 +958,7 @@ impl Maps {
         source: MaterialSource<'_>,
         ground: &Ground,
         materials: &mut Materials,
-        handles: &[MaterialHandle; 5],
+        (handles, outcrop): (&[MaterialHandle; 5], Option<MaterialHandle>),
         (interactive, moonlit, plan): (bool, bool, Option<super::ground_pages::Plan>),
         grass: &meadow::Grass,
     ) -> Result<Self> {
@@ -1072,6 +1072,22 @@ impl Maps {
             descs.extend([ImageDesc::rgba8(1024, 1024); 2]);
         }
         descs.extend(sources.iter().map(|s| s.desc));
+        let mineral = if let Some(handle) = outcrop {
+            let maps = &ground
+                .rocks
+                .as_ref()
+                .ok_or("missing rock library")?
+                .library
+                .material;
+            maps.validate()?;
+            let (n, levels) = (maps.edge, maps.levels());
+            let linear = ImageDesc::rgba8(n, n).with_mip_levels(levels);
+            let albedo = ImageDesc::rgba8_srgb(n, n).with_mip_levels(levels);
+            descs.extend([albedo, linear, linear]);
+            Some((handle, maps, albedo, linear))
+        } else {
+            None
+        };
         if interactive {
             descs.extend(sources.iter().map(|s| s.desc));
             for (name, side) in [
@@ -1176,6 +1192,20 @@ impl Maps {
             &[("rock", tex("bark")?), ("rock_n", tex("wood_n")?)],
         )?;
         materials.bind_pbr(handles[TWIGS], &[("leaves", tex("twigs")?)])?;
+        if let Some((handle, maps, albedo, linear)) = mineral {
+            let color = upload(renderer, albedo, &maps.color)?;
+            let relief = upload(renderer, linear, &maps.relief)?;
+            let weather = upload(renderer, linear, &maps.weather)?;
+            materials.bind_pbr(
+                handle,
+                &[
+                    ("mineral", fixed(&color)?),
+                    ("fracture", fixed(&relief)?),
+                    ("stain", fixed(&weather)?),
+                ],
+            )?;
+            images.extend([color, relief, weather]);
+        }
         let mut hdr = |name, desc| -> Result<_> {
             let tex = upload(renderer, desc, &source.read(&format!("{name}.hdr16"))?)?;
             let image = tex.snapshot().clone();

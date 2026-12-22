@@ -76,6 +76,9 @@ pub(super) enum Survey {
     WestSpur,
     RoadCut,
     RavinePass,
+    Quarry,
+    Specimen,
+    Mineral,
 }
 impl Survey {
     /// Horizontal motor input, independent of the lens. The rain sequence
@@ -96,6 +99,9 @@ impl Survey {
     pub fn lens(self, n: u32) -> Lens {
         match self {
             Self::Valley => Lens::preset(5),
+            Self::Quarry => Lens::look([1.4, 6.8, 13.5], [0., 1., -3.]),
+            Self::Specimen => Lens::look([-1.25, 1.37, 4.45], [-1.8, 1.3, 0.]),
+            Self::Mineral => Lens::look([-1.56, 1.29, 1.77], [-1.67, 1.18, 0.64]),
             Self::EastWall => Lens::look([9., 6., -25.], [24.5, 11., -40.]),
             Self::WestSpur => Lens::look([-13., 6.7, -14.], [-19., 8.2, -19.]),
             Self::RoadCut => Lens::look([-11.8, 5.1, -83.], [-14., 5.5, -95.]),

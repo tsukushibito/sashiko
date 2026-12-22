@@ -291,6 +291,25 @@ impl Builder {
                     )?,
                     water: self.ground_map(water)?,
                 },
+                Layer::Mineral {
+                    color,
+                    relief,
+                    weather,
+                    period_m,
+                    film,
+                } => {
+                    if !(0.05..=128.).contains(period_m) {
+                        return reject("invalid mineral texture period");
+                    }
+                    Operation::Mineral {
+                        base: index(*base),
+                        color: self.map(&texture(color), SampleKind::Srgb)?,
+                        relief: self.map(&texture(relief), SampleKind::Linear)?,
+                        weather: self.map(&texture(weather), SampleKind::Linear)?,
+                        inverse_period: period_m.recip(),
+                        film: self.unit(film)?,
+                    }
+                }
                 Layer::GroundCover {
                     color,
                     relief,

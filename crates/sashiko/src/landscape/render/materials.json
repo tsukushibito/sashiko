@@ -32,6 +32,15 @@
       ],
       "output": 16
     },
+    "outcrop": {
+      "version": 1,
+      "coverage": {"double_sided":true},
+      "nodes": [
+        {"op":"surface","material":{"base_color":{"fixed":[1,1,1]},"metallic":{"fixed":0},"ior":{"fixed":1.52}}},
+        {"op":"layer","base":0,"layer":{"kind":"mineral","color":"mineral","relief":"fracture","weather":"stain","period_m":2.56,"film":{"parameter":"film","scope":"instance","default":0}}}
+      ],
+      "output": 1
+    },
     "boulder": {
       "version": 1,
       "coverage": {"double_sided":true},
