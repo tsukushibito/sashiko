@@ -22,6 +22,58 @@ fn example() -> RockPin {
 }
 
 #[test]
+fn supports_reject_floating_buried_and_straddling_a_small_reservation() {
+    use crate::{TerrainEffect, granite::RockSupport};
+    use sashiko_terrain::RockMesh;
+    let mut doc = document();
+    doc.bedrock = Some(Default::default());
+    let original = TerrainCook::new(doc).unwrap();
+    let mut pose = example().pose;
+    let hull = RockMesh {
+        positions: (0..8)
+            .map(|i| {
+                let sign = |bit| if i & bit == 0 { -0.5 } else { 0.5 };
+                Vec3::new(sign(1), sign(2), sign(4))
+            })
+            .collect(),
+        triangles: vec![],
+    };
+    let check = |cook: &TerrainCook, pose| {
+        RockSupport::inspect(cook.surface(), cook.bedrock().unwrap(), &hull, pose)
+    };
+    assert!(check(&original, pose).grounded());
+    let protected = original
+        .apply(&[super::draw(
+            1,
+            3,
+            [0., 0.],
+            0.5,
+            TerrainEffect::Protect { value: 1. },
+        )])
+        .unwrap()
+        .cooked;
+    assert!(hull.positions.iter().all(|&v| {
+        let p = pose.point(v);
+        protected
+            .bedrock()
+            .unwrap()
+            .nearest([p.x(), p.z()])
+            .unwrap()
+            .protection
+            == 0.
+    }));
+    let blocked = check(&protected, pose);
+    assert!(blocked.blocked && !blocked.grounded());
+    for y in [-2., 6.] {
+        pose.center = Vec3::new(0., y, 0.);
+        let report = check(&original, pose);
+        assert!(!report.blocked && !report.grounded());
+    }
+    pose.center = Vec3::new(8., 2., 0.);
+    assert!(check(&original, pose).blocked);
+}
+
+#[test]
 fn reject_dangling_anchors_before_generating_textures() {
     let mut doc = document();
     let pin = example();

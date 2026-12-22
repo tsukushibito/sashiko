@@ -75,6 +75,8 @@ pub(super) enum Survey {
     EastWall,
     WestSpur,
     RoadCut,
+    UnderShelf,
+    OnShelf,
     RavinePass,
     Quarry,
     Specimen,
@@ -105,6 +107,8 @@ impl Survey {
             Self::EastWall => Lens::look([9., 6., -25.], [24.5, 11., -40.]),
             Self::WestSpur => Lens::look([-13., 6.7, -14.], [-19., 8.2, -19.]),
             Self::RoadCut => Lens::look([-11.8, 5.1, -83.], [-14., 5.5, -95.]),
+            Self::UnderShelf => Lens::look([16.5, 3.91, -40.], [12., 4.93, -43.]),
+            Self::OnShelf => Lens::look([16.5, 12.2, -40.], [14.8, 9.9, -41.]),
             Self::RavinePass => {
                 // Fixed world-space dolly. Repeat with a hold for longer measurements.
                 let t = (n.saturating_sub(1).min(240) as f32) / 240.;

@@ -4,7 +4,7 @@ import struct
 from tempfile import TemporaryDirectory
 import unittest
 
-from survey_review import FRAME, PARAMS, collect
+from survey_review import FRAME, PARAMS, collect, require_ravine
 
 
 class Review(unittest.TestCase):
@@ -29,6 +29,19 @@ class Review(unittest.TestCase):
         self.assertEqual(len(copies), 2)
         self.assertEqual(rows[0]["view"], "east-wall")
         self.assertEqual(rows[0]["images"][1]["label"], "New")
+
+    def test_all_conditions_need_each_group_once(self):
+        with self.assertRaises(ValueError):
+            collect(self.root, self.keys * 2)
+        rows = [dict(view=v, weather=w, images=[1, 2])
+                for v in ("valley", "east-wall", "west-spur", "road-cut")
+                for w in ("noon", "dusk", "cloud", "rain")]
+        require_ravine(rows, 2)
+        with self.assertRaises(ValueError):
+            require_ravine(rows[:-1], 2)
+        rows[0]["images"].pop()
+        with self.assertRaises(ValueError):
+            require_ravine(rows, 2)
 
     def test_mismatched_view_or_exposure_is_not_a_comparison(self):
         for test in [{"extent": (30, 18)}, {"n": 2}, {"ev": 3}, {"eye": [2, 1, 4]}, {"sun": 0}, {"rain": 24}]:

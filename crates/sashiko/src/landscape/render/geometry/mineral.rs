@@ -1,0 +1,223 @@
+//! Split the authored detail triangles once, at preparation. Shared edge
+//! positions stay bit-identical across the two materials and the shadow pass.
+use super::*;
+use crate::terrain::{BedrockMap, BedrockSample, Geology, TerrainDetail};
+
+pub(in crate::landscape::render) fn map(ground: TerrainSurface<'_>) -> Option<&BedrockMap> {
+    ground
+        .rocks
+        .filter(|r| r.mineral_surface)
+        .and(ground.bedrock)
+}
+
+fn reserved(s: BedrockSample) -> bool {
+    s.bank > 0.3 || s.protection > 0.1 || (s.road > 0.2 && s.slope_rad < 0.65)
+}
+
+fn grade(s: BedrockSample) -> f32 {
+    if s.geology == Geology::Sandstone || reserved(s) {
+        return 0.;
+    }
+    // A thin deposit over the toe can still expose the underlying bed on
+    // a steep cut. Use a broad continuous transition through this band.
+    let slope = ((s.slope_rad - 0.28) * 1.48).clamp(0., 1.);
+    slope + (1. - slope) * s.exposure * (0.22 + 0.42 * slope)
+}
+
+const EXPOSED: f32 = 0.33;
+
+/// One uninterrupted apron across all tiles. Both material passes evaluate
+/// the same gravel on the first two rings (the incident triangle and the
+/// filter support of the chart). Further out, fade into the local biome.
+/// The two chamfer sweeps are linear in lattice area, even for a solid cliff.
+pub(in crate::landscape::render) fn apron(map: &BedrockMap) -> Vec<u8> {
+    let grid = map.grid();
+    let [w, h] = grid.dimensions();
+    let site = |i: usize| map.nearest(grid.world([i % w, i / w])).unwrap();
+    let mut distance = (0..w * h)
+        .map(|i| {
+            if grade(site(i)) > EXPOSED {
+                0_u16
+            } else {
+                u16::MAX
+            }
+        })
+        .collect::<Vec<_>>();
+    for reverse in [false, true] {
+        let at = |i| if reverse { w * h - 1 - i } else { i };
+        for i in 0..w * h {
+            let mut d = distance[at(i)];
+            if !i.is_multiple_of(w) {
+                d = d.min(distance[at(i - 1)].saturating_add(10));
+            }
+            if i >= w {
+                d = d.min(distance[at(i - w)].saturating_add(10));
+                if !i.is_multiple_of(w) {
+                    d = d.min(distance[at(i - w - 1)].saturating_add(14));
+                }
+                if i % w + 1 < w {
+                    d = d.min(distance[at(i - w + 1)].saturating_add(14));
+                }
+            }
+            distance[at(i)] = d;
+        }
+    }
+    distance
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let s = site(i);
+            let t = (1. - (f32::from(d) - 20.) * grid.spacing() / 21.).clamp(0., 1.);
+            let guard = if reserved(s) {
+                (s.road.max(s.protection).max(s.bank) * 1.4).min(1.)
+            } else {
+                0.
+            };
+            (255. * t * t * (3. - 2. * t) * (1. - guard) + 0.5) as u8
+        })
+        .collect()
+}
+
+pub(super) fn indirect(ground: TerrainSurface<'_>, xz: [f32; 2], rgb: [f32; 3]) -> [f32; 3] {
+    let Some(site) = map(ground).and_then(|m| m.nearest(xz)) else {
+        return rgb;
+    };
+    let w = ((grade(site) - 0.26) * 2.65).clamp(0., 1.);
+    std::array::from_fn(|k| rgb[k] + w * ([0.257, 0.25, 0.235][k] - rgb[k]))
+}
+
+pub(super) fn partition(
+    detail: &TerrainDetail,
+    ids: &[TileId],
+    map: &BedrockMap,
+    patch: &mut Buffer,
+    stone: &mut Buffer,
+) -> Result<()> {
+    let mut offset = 0;
+    let mut kept = 0;
+    for &id in ids {
+        let mesh = detail.tile(id).ok_or("missing rock face")?;
+        let sites = mesh
+            .vertices()
+            .iter()
+            .map(|p| map.nearest([p.x(), p.z()]).ok_or("missing rock sample"))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut remap = vec![u32::MAX; sites.len()];
+        for &face in mesh.triangles() {
+            // Include all triangles incident to an exposed vertex. The
+            // outside edge is then made entirely of buried vertices.
+            let exposed = face.iter().any(|&i| grade(sites[i as usize]) > EXPOSED);
+            if !exposed || face.iter().all(|&i| reserved(sites[i as usize])) {
+                patch.indices[kept..kept + 3].copy_from_slice(&face.map(|i| i + offset));
+                kept += 3;
+                continue;
+            }
+            for i in face.map(|i| i as usize) {
+                if remap[i] == u32::MAX {
+                    let sample = sites[i];
+                    // The first lane over 1 means that the weathered outer
+                    // layer carries a progressively thicker sediment mantle.
+                    let coat = ((0.83 - grade(sample)) / (0.83 - EXPOSED)).clamp(0., 1.);
+                    let age = sample.weathering + coat * (2. - sample.weathering);
+                    remap[i] = u32::try_from(stone.vertices.len())?;
+                    stone.add(mesh.vertices()[i], mesh.normals()[i], [age, sample.wetness])?;
+                }
+                stone.indices.push(remap[i]);
+            }
+        }
+        offset += u32::try_from(sites.len())?;
+    }
+    patch.indices.truncate(kept);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::{
+        DetailLevel, GridSpec, GroundRelief, TerrainGrid, TerrainSample, TerrainSnapshot,
+    };
+
+    fn positions(buffer: &Buffer) -> Vec<[[u8; 12]; 3]> {
+        buffer
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                t.map(|i| {
+                    buffer.vertices[i as usize].encode()[..12]
+                        .try_into()
+                        .unwrap()
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn displacement_and_winding_survive_material_and_detail_seams() -> Result<()> {
+        let grid = TerrainGrid::try_from(GridSpec {
+            origin: [-4, -4],
+            spacing_mm: 500,
+            tile_cells: 4,
+            tiles: [2, 1],
+        })?;
+        let surface = TerrainSnapshot::from_fn(grid, 1, |[x, _]| TerrainSample::soil(x as f32))?;
+        let detail = TerrainDetail::sample(
+            &surface,
+            5000,
+            |[x, z]| {
+                if x == 3 && z == 2 {
+                    DetailLevel::Quarter
+                } else {
+                    DetailLevel::Base
+                }
+            },
+            |p| GroundRelief {
+                elevation: p.world[0] * 2. + 4.,
+                compaction: 0.,
+            },
+        )?;
+        let tiles = grid
+            .tiles()
+            .map(|id| {
+                let [x, _] = grid.tile_origin(id);
+                (0..25)
+                    .map(|i| BedrockSample {
+                        geology: Geology::Granite,
+                        exposure: if x + i % 5 >= 4 { 1. } else { 0. },
+                        joint_azimuth_rad: 0.,
+                        joint_spacing_m: 1.,
+                        weathering: 0.4,
+                        eroded_m: 0.,
+                        deposited_m: 0.,
+                        slope_rad: if x + i % 5 >= 4 { 0.9 } else { 0. },
+                        curvature: 0.,
+                        catchment_m2: 0.,
+                        wetness: 0.,
+                        earthwork_m: 0.,
+                        road: 0.,
+                        bank: 0.,
+                        protection: 0.,
+                    })
+                    .collect()
+            })
+            .collect();
+        let strata = BedrockMap::from_tiles(grid, tiles)?;
+        let talus = apron(&strata);
+        assert_eq!(&talus[2..6], &[255; 4]);
+        assert!(talus[0] < talus[1] && talus[1] < talus[2]);
+        let ids = [[0, 0], [1, 0]];
+        let (mut soil, _) = patch(&detail, &ids)?;
+        let mut expected = positions(&soil);
+        let mut rocks = Buffer::default();
+        partition(&detail, &ids, &strata, &mut soil, &mut rocks)?;
+        assert!(!rocks.indices.is_empty() && !soil.indices.is_empty());
+        let mut actual = positions(&soil);
+        actual.extend(positions(&rocks));
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(expected, actual);
+        Ok(())
+    }
+}

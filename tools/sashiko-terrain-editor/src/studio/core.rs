@@ -38,15 +38,9 @@ impl Mode {
     }
     fn follow(self, s: &mut Stage) {
         let p = s.feet;
-        if self == Self::Close {
-            s.rt.lens.eye = Vec3::new(
-                p.x(),
-                s.rt.ground.detail.height([p.x(), p.z()]).unwrap() + 0.4,
-                p.z(),
-            );
-        } else {
-            s.rt.lens.eye = p + Vec3::Y * 1.55;
-        }
+        let h = if self == Self::Close { 0.4 } else { 1.55 };
+        s.rt.lens.eye = s.rt.ground.camera_position(
+            p + Vec3::Y * 0.3, p + Vec3::Y * h, 0.09);
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -358,7 +352,12 @@ impl Editor {
                 s.rt.weather.soil = soil;
             }
             if self.mode.grounded() {
-                s.feet = s.rt.ground.feet([s.feet.x(), s.feet.z()])?;
+                // Keep the floor below an overhang when an unrelated brush
+                // changes the bed. A raised floor can engulf the old origin.
+                s.feet = match s.rt.ground.feet_below(s.feet + Vec3::Y * 1.5, 512.) {
+                    Some(p) => p,
+                    None => s.rt.ground.feet([s.feet.x(), s.feet.z()])?,
+                };
                 self.mode.follow(s);
             }
             self.refresh = true;

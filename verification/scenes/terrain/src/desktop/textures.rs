@@ -298,6 +298,26 @@ mod tests {
     }
 
     #[test]
+    fn buried_rock_reuses_the_existing_gravel_chart() -> Result<()> {
+        let graphs = ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json"))?;
+        let soil = graphs["ground"].compile()?;
+        let stone = graphs["outcrop"].compile()?;
+        assert_eq!(stone.maps().len(), 6);
+        assert_eq!(stone.normal_uv_set(), Some(1));
+        for key in ["gravel", "gravel_n", "relief"] {
+            let expected = soil.maps().iter().find(|m| m.texture.image == key).unwrap();
+            let actual = stone
+                .maps()
+                .iter()
+                .find(|m| m.texture.image == key)
+                .unwrap();
+            assert_eq!(expected.texture, actual.texture);
+            assert_eq!(actual.texture.uv.set, 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn wet_and_dry_ground_share_the_same_five_grain_samples() {
         let graphs =
             ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();

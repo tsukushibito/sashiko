@@ -9,8 +9,10 @@ pub(crate) use assembly::prepare;
 pub use assembly::{RockPin, RockRecipe};
 mod fracture;
 mod mineral;
+mod support;
 pub use fracture::prototype;
 pub use mineral::material;
+pub use support::RockSupport;
 #[cfg(test)]
 mod tests;
 

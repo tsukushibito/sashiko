@@ -180,8 +180,9 @@ impl Default for Sheen {
 pub enum Layer {
     Coat(Coat),
     Sheen(Sheen),
-    /// Metre-scale triplanar projection. UV0 holds local weathering and
-    /// static moisture. Runtime rain controls the independent film input.
+    /// Metre-scale dielectric triplanar projection over a sediment surface.
+    /// UV0.x is weathering in 0..=1 and burial in 1..=2 (2 restores the
+    /// entire base closure). UV0.y is local moisture, independent of rain.
     Mineral {
         color: String,
         relief: String,

@@ -6,6 +6,7 @@ struct Block {
     faces: Vec<(Vec3, f32)>,
     split: Option<(Vec3, f32)>,
     age: f32,
+    bedded: bool,
     joints: [(Vec3, f32); 3],
 }
 
@@ -26,13 +27,19 @@ impl Block {
         let mut faces = Vec::new();
         // Six opposing joint faces. Opposite planes have related dip but
         // independent offsets. Secondary truncations break the box silhouette.
-        let dip = rand(6) * 0.78 - 0.39;
+        // Low-weathering cliff sections retain bedding and a common system
+        // of orthogonal joints. Detached blocks weather on every side.
+        let bedded = index % 4 < 2;
+        let dip = (rand(6) - 0.5) * if bedded { 0.19 } else { 0.78 };
         for (a, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
             for side in [-1., 1.] {
                 let k = 32 + faces.len() as u64 * 4;
                 let mut n = axis * side;
                 n[(a + 1) % 3] = 0.58 * (rand(k) - 0.5);
                 n[(a + 2) % 3] = 0.48 * (rand(k + 1) - 0.5);
+                if bedded {
+                    n = axis * side + (n - axis * side) * 0.59;
+                }
                 if a == 0 {
                     n[1] += side * dip;
                 }
@@ -45,12 +52,13 @@ impl Block {
         // A few large spalls create long exposed facets. Preserve sharp lips
         // on a fresh fracture even when the old exterior is deeply weathered.
         let cut = Vec3::new(rand(71) * 1.85 - 1., rand(72) * 1.55 - 0.45, 0.72).normalize_or_zero();
-        faces.push((cut, 0.33 + 0.14 * rand(73)));
+        faces.push((cut, if bedded { 0.39 } else { 0.33 } + 0.14 * rand(73)));
         for k in 0..9 + (rand(74) * 15.) as u64 {
             let r = |j| rand(90 + 4 * k + j) * 2. - 1.;
             let n = Vec3::new(r(0), r(1), r(2)).normalize_or_zero();
             if n != Vec3::ZERO {
-                faces.push((n, 0.37 + 0.34 * rand(93 + 4 * k)));
+                let bevel = if bedded { 0.43 } else { 0.37 };
+                faces.push((n, bevel + 0.30 * rand(93 + 4 * k)));
             }
         }
         let split = (!index.is_multiple_of(3)).then(|| {
@@ -71,6 +79,7 @@ impl Block {
             faces,
             split,
             age,
+            bedded,
             joints,
         }
     }
@@ -100,6 +109,9 @@ impl Block {
         let chip = noise(self.seed ^ 16, p * 10.);
         let grit = noise(self.seed ^ 21, p * 26.);
         let mut damage = 0.032 - 0.048 * broad + 0.021 * chip + 0.008 * grit;
+        if self.bedded {
+            damage *= 0.84;
+        }
         // A chipped furrow has an irregular depth and loses continuity along
         // the fault. The sub-centimetre continuation belongs to the material.
         for (k, &(n, h)) in self.joints.iter().enumerate() {
@@ -119,7 +131,7 @@ impl Block {
             let joint = smooth(1. - gap / 0.075);
             damage = lerp(
                 damage,
-                opening * (0.015 + 0.48 * damage.max(0.) + 0.009 * self.age),
+                opening * (0.008 + 0.30 * damage.max(0.) + 0.006 * self.age),
                 joint,
             );
         }
