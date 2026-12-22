@@ -8,6 +8,7 @@ pub(super) enum GrassRoute {
     Diagonal,
     Verge,
     Retreat,
+    Rise,
     Inside,
     Outside,
 }
@@ -28,6 +29,12 @@ impl GrassRoute {
         let (z, y, yaw, pitch) = match self {
             Self::Verge => (7.2 - 6.4 * t, 1.37, -0.22, -0.34),
             Self::Retreat => (0.45 + 14. * t, 0.64 + 1.12 * t, -0.09, -0.36 + 0.25 * t),
+            Self::Rise => {
+                // Stay above the valley walls. The centre travels through
+                // the overhead L2 extension, both distant cuts and the ground.
+                let d = 14. + 94. * t * t;
+                return Lens::look([-5.5, floor + 0.8 * d, 4.5 + 0.6 * d], [-5.5, floor, 4.5]);
+            }
             Self::Inside | Self::Outside => {
                 let dz = (4.5_f32.powi(2) - 1.25_f32.powi(2) - 1.37_f32.powi(2)).sqrt();
                 let offset = if self == Self::Inside { -0.001 } else { 0.001 };
@@ -52,6 +59,8 @@ mod tests {
         let distance = |r: GrassRoute, n| (r.at(0.41, n).eye - Vec3::new(-5.5, 0.41, 4.5)).length();
         let near = distance(GrassRoute::Inside, 1);
         let far = distance(GrassRoute::Outside, 1);
+        assert!((distance(GrassRoute::Rise, 1) - 14.).abs() < 1.e - 4);
+        assert!((distance(GrassRoute::Rise, 241) - 108.).abs() < 1.e - 4);
         assert!(near < 4.5 && far > 4.5 && far - near <= 0.002);
         assert!(distance(GrassRoute::Verge, 1) > far && distance(GrassRoute::Verge, 241) < near);
         assert!(

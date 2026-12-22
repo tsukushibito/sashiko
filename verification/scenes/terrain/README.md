@@ -242,6 +242,34 @@ python -B verification/scenes/terrain/grass_distance.py backlight "$before/back/
 `changed_rgb_percent` は RGB のいずれかが 18 階調以上変わった画素の割合で、秋の穂や黄葉も拾える。
 どちらも地表の投影色や陰影を含む。[葉幅と本数の実測](../../../docs/verification/vegetation.md#blade-width)と併せて比較する。
 
+### 草の LOD と道に落ちる影を調べる
+
+`--grass-route` 単独または `diagonal` は従来の斜め移動を使う。
+次の経路は小さな渓谷の林道専用で、`--wide-route`、対話編集、`--grass-demo` と併用しない。
+最初の 48 枚は同じ視点で影、TAA、間接光を準備する。移動は 241 枚目で止まる。
+
+| 経路 | 確認する場所 |
+|---|---|
+| `verge` | 林道を 6.4 m 前進する。草の影と日なたの土を同時に見る |
+| `retreat` | 同じ群落から 14 m 後退し、カメラを 1.12 m 上げる。近景の株から中景までの移行を見る |
+| `rise` | 同じ区画を見下ろしながら 14〜108 m まで遠ざかり、LOD 3、4、地表への移行を見る |
+| `inside`、`outside` | 西側の区画中心からの距離が 4.5 m をまたぐよう、Z 方向に 2 mm だけ離した静止視点 |
+
+同じ地形、夏のススキ、晴れ、15:10、1920 × 1080 で各版の `$shots` を分けて実行する。
+移動中の全フレームを保存するには `--all-frames` を加える。
+
+```powershell
+foreach ($route in 'inside','outside','verge','retreat','rise') {
+    cargo sashiko --project $project run --assets $assets -- @opts --susuki summer --width 1920 --mute --dry --sky-exposure --sun-minute 910 --grass-route $route --shots "$shots/$route"
+}
+python -B verification/scenes/terrain/grass_boundary.py "$before/inside/168.png" "$before/outside/168.png" "$after/inside/168.png" "$after/outside/168.png"
+```
+
+[境界の検査](grass_boundary.py)は同じ番号までの視点、太陽方向、雲量、露出と移動の履歴を照合する。
+旧版で影が途切れる路面と、その隣の日なたを別々に集計する。表示階調の差には 2 mm の視差も含む。
+投影用の形状を変える場合、通常の静止画の比較にも `--check-lighting` の代わりに
+`--changed-casters` を使える。両方で投影数と三角形数が正であることを確かめ、これらの値の差だけを許す。
+
 ## 草地 5 種の比較
 
 立体の草は通常表示を含めて生成しない。以下は木・置き石・その影や間接光も外した地上 40 cm からの同条件比較。

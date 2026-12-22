@@ -7,9 +7,40 @@ from pathlib import Path
 import numpy as np
 
 from grass_distance import check_lighting, measure
+from grass_boundary import difference
 
 
 class GrassDistance(unittest.TestCase):
+    def test_registered_caster_change_keeps_lighting_and_translation_strict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a, b = [Path(temp) / name / "001.png" for name in ("inside", "outside")]
+            first = dict(frame=1, eye=[-4.25, 1.67, 8.599073], yaw=-.22, pitch=-.34,
+                         sun=[0, 1, 0], cloud_cover=.3, sky_ev=-12., faults=0,
+                         shadow_instances=151, shadow_triangles=71984)
+
+            def write(path, **values):
+                path.parent.mkdir(exist_ok=True)
+                (path.parent / "grass.ndjson").write_text(json.dumps(dict(first, **values)))
+
+            write(a)
+            write(b, shadow_instances=147)
+            with self.assertRaisesRegex(ValueError, "shadow_instances"):
+                check_lighting(a, b)
+            check_lighting(a, b, changed_casters=True)
+            outside = [-4.25, 1.67, 8.601073]
+            write(b, eye=outside, shadow_instances=147)
+            check_lighting(a, b, boundary=True)
+            with self.assertRaisesRegex(ValueError, "eye"):
+                check_lighting(a, b, changed_casters=True)
+            for wrong in (dict(shadow_instances=0), dict(pitch=-.4), dict(sky_ev=-11.),
+                          dict(eye=[-4.25, 1.67, 8.61])):
+                write(b, **dict({"eye": outside}, **wrong))
+                with self.assertRaises(ValueError):
+                    check_lighting(a, b, boundary=True)
+        result = difference(np.array([0., 80.]), np.array([20., 50.]))
+        self.assertEqual(result["mean_abs_delta"], 25.)
+        self.assertEqual(result["changed_over_20_percent"], 50.)
+
     def test_display_extremes_require_all_channels_and_stay_inside_the_crop(self):
         pixels = np.full((16, 16, 3), 80., dtype=np.float32)
         pixels[2:4, 3:13] = 5.

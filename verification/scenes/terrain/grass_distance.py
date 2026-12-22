@@ -90,7 +90,7 @@ def measure(frame, bounds, bare=None):
     return {key: round(value, 3) for key, value in result.items()}
 
 
-def check_lighting(before, after):
+def check_lighting(before, after, *, changed_casters=False, boundary=False):
     """Require matching frame histories, including the light-based meter."""
     if before.name != after.name or not before.stem.isdecimal():
         raise ValueError("expected the same numbered frame from both captures")
@@ -109,6 +109,21 @@ def check_lighting(before, after):
                 raise ValueError(f"frame {frame} needs a capture with --sky-exposure")
             if a.get("faults") != 0 or b.get("faults") != 0:
                 raise ValueError(f"capture faults at frame {frame}")
+            if changed_casters or boundary:
+                for row in (a, b):
+                    for key in ("shadow_instances", "shadow_triangles"):
+                        if row.pop(key, 0) <= 0:
+                            raise ValueError(f"no grass casters at frame {frame}")
+            if boundary:
+                # Only the registered 2 mm camera translation is allowed.
+                x, y, z = a["eye"]
+                other = b.get("eye", [])
+                if (len(other) != 3 or [x, y] != other[:2] or x != -4.25
+                        or abs(z - 8.599073) > .00001 or abs(other[2] - z - .002) > .00001
+                        or abs(a.get("yaw", 0) + .22) > .00001
+                        or abs(a.get("pitch", 0) + .34) > .00001):
+                    raise ValueError(f"expected inside/outside at frame {frame}")
+                del a["eye"], b["eye"]
             if a != b:
                 keys = sorted(k for k in a.keys() | b.keys() if k not in a or k not in b or a[k] != b[k])
                 raise ValueError(f"frame {frame} differs in {', '.join(keys)}")
@@ -120,11 +135,14 @@ def main():
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--without-grass", type=Path, help="same weather, viewpoint and frame")
-    parser.add_argument("--check-lighting", action="store_true",
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-lighting", action="store_true",
                         help="check grass.ndjson through both numbered frames, including sky EV")
+    checks.add_argument("--changed-casters", action="store_true",
+                        help="check lighting and pose, allowing different positive caster counts")
     args = parser.parse_args()
-    if args.check_lighting:
-        check_lighting(args.before, args.after)
+    if args.check_lighting or args.changed_casters:
+        check_lighting(args.before, args.after, changed_casters=args.changed_casters)
     frames = {"before": load(args.before), "after": load(args.after)}
     bare = load(args.without_grass) if args.without_grass else None
     print(json.dumps({
