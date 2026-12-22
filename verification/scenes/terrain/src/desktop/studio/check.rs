@@ -476,7 +476,7 @@ impl<'a> Workflow<'a> {
             141 => s.cook.document().layers[3].locked,
             143 => !s.cook.document().layers[3].enabled,
             149 | 161 | 163 => Some(base) == self.adopted,
-            152 => s.rt.snapshot.time.solar == HOURS[2] * 60 * SECOND,
+            152 => s.rt.snapshot.time.solar == HOURS[2].0 * 60 * SECOND,
             154 => !e.path.is_empty() && Some(base) == self.adopted,
             158 => {
                 let area = &s.cook.document().layers[2].strokes.last().unwrap().area;

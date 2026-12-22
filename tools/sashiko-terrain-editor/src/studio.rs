@@ -34,7 +34,7 @@ pub(super) fn run(
     let restored = editor.resume(&mut stage);
     editor.report(restored, false)?;
     if options.night {
-        editor.hour = HOURS.len() - 1;
+        editor.hour = NIGHT_HOUR;
         editor.rain = 0;
         editor.refresh = true;
     }

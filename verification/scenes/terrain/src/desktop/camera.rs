@@ -1,6 +1,8 @@
 use super::*;
 
 pub use sashiko::landscape::render::{FOCAL, Lens};
+pub(super) const PLUMES: usize = 18;
+
 /// Absolute coordinates keep before/after captures registered when new ruts
 /// change the surface. The editor's close view instead follows the ground.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -94,7 +96,7 @@ pub(super) trait Presets {
         match choice {
             Some(10 | 12..=16) => self.close_to(ground, 0.4),
             Some(17) => self.close_to(ground, 0.3),
-            Some(18) => self.close_to(ground, 1.35),
+            Some(PLUMES) => self.close_to(ground, 1.35),
             Some(19) => self.close_to(ground, 0.6),
             _ => {}
         }
@@ -124,7 +126,7 @@ impl Presets for Lens {
         match index {
             // The same western verge, first at the roots and then against the afternoon sun.
             17 => Self::look([-5.6, 0.3, 4.1], [-6.2, 0.13, 4.4]),
-            18 => Self::look([-5.6, 1.35, 4.1], [-6.6, 1.52, 4.6]),
+            PLUMES => Self::look([-5.6, 1.35, 4.1], [-6.6, 1.52, 4.6]),
             19 => Self::look([-4.15, 0.6, 3.95], [-5.55, 0.08, 4.18]),
             10 => Survey::Meadow.lens(1),
             11 => Survey::Strip.lens(1),

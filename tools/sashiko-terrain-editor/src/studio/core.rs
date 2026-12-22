@@ -8,7 +8,18 @@ use sashiko_world_review_core::terrain::{Candidate, PreparedEdit, Regeneration, 
 use std::time::Instant;
 
 const SIZE: [f32; 2] = [1440., 810.];
-const HOURS: [u64; 4] = [6 * 60 + 30, 9 * 60 + 45, 16 * 60 + 30, 22 * 60];
+// The water checkpoint stores these indices. Keep their display order separate.
+const HOURS: [(u64, &str); 5] = [
+    (6 * 60 + 30, "6:30"),
+    (9 * 60 + 45, "9:45"),
+    (16 * 60 + 30, "16:30"),
+    (22 * 60, "22:00"),
+    (15 * 60 + 10, "15:10"),
+];
+const NIGHT_HOUR: usize = 3;
+const BACKLIGHT_HOUR: usize = 4;
+const HOUR_ORDER: [usize; HOURS.len()] = [0, 1, BACKLIGHT_HOUR, 2, NIGHT_HOUR];
+
 // Stored checkpoint indices 0..3 include accelerated drying.
 const RAIN: [f32; 7] = [0., 8., 90., 0., 2., 24., 50.];
 const RAIN_ORDER: [usize; 7] = [0, 4, 1, 5, 6, 2, 3];
@@ -387,7 +398,7 @@ impl Editor {
             let dt = u64::from(advance);
             let water = &mut s.rt.weather.water;
             s.rt.snapshot = s.env.snapshot(Time {
-                solar: HOURS[self.hour] * 60 * SECOND,
+                solar: HOURS[self.hour].0 * 60 * SECOND,
                 weather: water.time() + dt * u64::from(lab::STEP) * SECOND,
                 wind: s.rt.snapshot.time.wind + dt * SECOND / 60,
             });

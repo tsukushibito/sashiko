@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
+fn next_preset(order: &[usize], current: usize) -> usize {
+    let i = order.iter().position(|&value| value == current).unwrap();
+    order[(i + 1) % order.len()]
+}
+
 fn cycle(i: usize, offset: i32, count: usize) -> usize {
     (i as i32 + offset).rem_euclid(count as i32) as usize
 }
@@ -269,11 +274,8 @@ impl Editor {
             KeyG => Action::Mode(Mode::Walk),
             KeyH => Action::Mode(Mode::Close),
             KeyB => Action::Mode(Mode::Edit),
-            KeyR => {
-                let i = RAIN_ORDER.iter().position(|&r| r == self.rain).unwrap();
-                Action::Rain(RAIN_ORDER[(i + 1) % RAIN_ORDER.len()])
-            }
-            KeyT => Action::Sun((self.hour + 1) % 4),
+            KeyR => Action::Rain(next_preset(&RAIN_ORDER, self.rain)),
+            KeyT => Action::Sun(next_preset(&HOUR_ORDER, self.hour)),
             KeyV => Action::Wind((self.wind + 1) % 3),
             KeyL => Action::Light(match self.light {
                 Light::Ibl => Light::Dynamic,
@@ -1180,5 +1182,23 @@ impl Editor {
         }
         self.committed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_cycle_in_time_order_and_keep_saved_indices() {
+        let mut hour = 0;
+        for minute in [390, 585, 910, 990, 1320] {
+            assert_eq!(HOURS[hour].0, minute);
+            hour = next_preset(&HOUR_ORDER, hour);
+        }
+        assert_eq!(hour, 0);
+        assert_eq!(HOURS[2], (990, "16:30"));
+        assert_eq!(HOURS[NIGHT_HOUR], (1320, "22:00"));
+        assert_eq!(HOURS[BACKLIGHT_HOUR], (910, "15:10"));
     }
 }

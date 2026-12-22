@@ -94,6 +94,7 @@ pub(super) struct Options {
     /// Window width (16:9). Defaults to 1920 for frame profiling and 1280 for editing and shots.
     #[arg(long)]
     width: Option<u32>,
+    /// Preset 18 opens a new interactive case at 15:10 to backlight the plumes.
     #[arg(long)]
     camera: Option<usize>,
     #[arg(long)]

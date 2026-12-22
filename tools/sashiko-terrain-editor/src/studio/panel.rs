@@ -528,13 +528,7 @@ impl Panel {
         self.tag(1120., 168., "時刻    T")?;
         self.group(
             row(198.),
-            std::array::from_fn::<_, 4, _>(|i| {
-                (
-                    ["6:30", "9:45", "16:30", "22:00"][i],
-                    Action::Sun(i),
-                    e.hour == i,
-                )
-            }),
+            HOUR_ORDER.map(|i| (HOURS[i].1, Action::Sun(i), e.hour == i)),
         )?;
         self.tag(1120., 249., "雨量 mm/h    R")?;
         self.group(
