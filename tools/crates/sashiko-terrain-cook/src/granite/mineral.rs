@@ -282,7 +282,7 @@ mod tests {
         let at = |x: usize| i16::from(data[4 * x]);
         assert!((at(32) - at(96)).abs() < 9);
         assert!((at(33) - at(32)).abs() > 19);
-        assert!(data.chunks_exact(4).all(|v| v[3] == 173));
+        assert!(data.as_chunks::<4>().0.iter().all(|v| v[3] == 173));
         assert_eq!(at(0), at(128 * 127));
     }
     #[test]
