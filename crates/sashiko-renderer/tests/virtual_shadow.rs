@@ -4,7 +4,7 @@ use sashiko_renderer::{
     passes::virtual_shadow::{
         self, LEVELS, PAGES_PER_AXIS, PHYSICAL_PAGES, REQUEST_BYTES, TABLE_BYTES,
     },
-    pbr::{Bounds, Projection, ShadowSettings, Sun, ViewInput},
+    pbr::{Bounds, Defaults, Projection, ShadowSettings, Sun, ViewInput},
 };
 use sashiko_renderer_core::{
     capacity::Preparation,
@@ -90,9 +90,12 @@ fn check_requests(mut config: RuntimeConfig) {
     programs.reserve_visibility(&mut prep, [1, 1]).unwrap();
     prep.reserve_transient_image("coverage", ImageDesc::rgba8(2, 1))
         .unwrap();
+    Defaults::Materials.prepare(&mut prep).unwrap();
+    prep.reserve_image(ImageDesc::rgba8(1, 1), 1).unwrap();
     let sizes: std::collections::BTreeSet<_> = templates()
         .map(|a| a.desc().size)
         .chain([surface(AlphaMode::Blend, true, 0.5).desc().size])
+        .chain([sashiko_renderer::material::SPECIAL_ARGUMENT_BYTES as u64])
         .collect();
     for size in sizes {
         prep.reserve_buffer(sashiko_renderer_core::graph::BufferDesc { size }, 2)
@@ -593,6 +596,36 @@ fn check_casters(
 ) {
     use sashiko_renderer::pbr::{AtlasTile, Transform};
     use sashiko_renderer_core::graph::BufferDesc;
+    // Grass uses the typed leaf shader. A graph with matching alpha
+    // settings uses different programs and must ignore the new controls.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Probe {
+        Ordinary,
+        Graph,
+        Fine,
+        Broad,
+        Both,
+    }
+    let texel = {
+        let mut graph = pool.begin().unwrap();
+        let texel = graph.image("leaf", ImageDesc::rgba8(1, 1)).unwrap();
+        graph.upload_image("white", texel, &[255; 4]).unwrap();
+        graph.export_image(texel).unwrap();
+        let pending = runtime.submit(&graph.compile().unwrap()).unwrap();
+        let texture = pending.export_image(texel).unwrap();
+        runtime
+            .wait_for_frame(pending.id(), Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        texture
+    };
+    let leaf = sashiko_renderer::material::LeafCluster::new(
+        texel.clone().into(),
+        texel.clone().into(),
+        0.5,
+    )
+    .blade(texel.clone().into(), 0., 0)
+    .unwrap();
     // An opaque square or an alpha-tested leaf covers the receiver. Reversing
     // its winding tests single-sided, double-sided, and mirrored placements.
     let materials = [
@@ -651,8 +684,17 @@ fn check_casters(
                 ),
                 gap - 1.,
             )
-        }));
-    for (((mode, alpha, back, double_sided, mirror, expected), side, tile), dz) in cases {
+        }))
+        .map(|case| (case, Probe::Ordinary))
+        .chain(
+            [Probe::Graph, Probe::Fine, Probe::Broad, Probe::Both].map(|probe| {
+                let opaque = (AlphaMode::Mask, [255; 2], false, true, false, 0);
+                (((opaque, [0, 0], None), 0.), probe)
+            }),
+        );
+    let mut split = [0.; 2];
+    for (((params, side, tile), dz), probe) in cases {
+        let (mode, alpha, back, double_sided, mirror, expected) = params;
         let camera = if side == [0, 0] {
             camera
         } else {
@@ -719,7 +761,12 @@ fn check_casters(
             let views = &[texture][..arguments.template().maps().len()];
             arguments.resolve(graph, name, views).unwrap()
         };
-        let material = bind(&mut graph, "factors", surface(mode, double_sided, 0.5));
+        let material = if matches!(probe, Probe::Fine | Probe::Broad | Probe::Both) {
+            let defaults = Defaults::Materials.upload(&mut graph).unwrap();
+            leaf.resolve(&mut graph, "blade", Some(&defaults)).unwrap()
+        } else {
+            bind(&mut graph, "factors", surface(mode, double_sided, 0.5))
+        };
         let mesh = sashiko_renderer::mesh::Mesh {
             bounds: Bounds::new([-0.02, -0.02, 1.5], [0.02, 0.02, 1.5]).unwrap(),
             vertex_stride: 48,
@@ -797,14 +844,17 @@ fn check_casters(
             ..mesh
         };
         casters.add(&requests, triangle, remote, material).unwrap();
-        casters
-            .add(
-                &requests,
-                mesh,
-                transform.with_atlas_tile(tile.unwrap_or_default()),
-                material,
-            )
-            .unwrap();
+        let pose = match probe {
+            Probe::Ordinary => transform.with_atlas_tile(tile.unwrap_or_default()),
+            Probe::Graph => transform.with_virtual_shadow_coverage(0, false),
+            Probe::Fine | Probe::Both => transform.with_virtual_shadow_coverage(128, false),
+            Probe::Broad => transform.with_virtual_shadow_coverage(128, true),
+        };
+        casters.add(&requests, mesh, pose, material).unwrap();
+        if probe == Probe::Both {
+            let other = transform.with_virtual_shadow_coverage(128, true);
+            casters.add(&requests, mesh, other, material).unwrap();
+        }
         casters
             .draw(programs, &mut graph, &requests, &pages, atlas, false)
             .unwrap();
@@ -821,12 +871,28 @@ fn check_casters(
             .unwrap()
             .readback_into(capture, &mut pixel)
             .unwrap();
-        assert_eq!(
-            u16::from_le_bytes([pixel[0], pixel[1]]),
-            expected,
-            "{mode:?} alpha {alpha:?} back {back} double {double_sided} mirror {mirror} gutter {side:?} tile {tile:?}"
-        );
+        let visibility = u16::from_le_bytes([pixel[0], pixel[1]]);
+        if matches!(probe, Probe::Fine | Probe::Broad) {
+            // Each alone must cover part of the same PCF footprint.
+            // Only positive, normal binary16 values below 1 are valid.
+            assert!(
+                (0x400..0x3c00).contains(&visibility),
+                "{probe:?} {visibility:x}"
+            );
+            let mantissa = 1. + f32::from(visibility & 1023) / 1024.;
+            split[usize::from(probe == Probe::Broad)] =
+                mantissa * 2f32.powi(i32::from(visibility >> 10) - 15);
+        } else {
+            assert_eq!(
+                visibility, expected,
+                "{probe:?} {mode:?} alpha {alpha:?} back {back} double {double_sided} mirror {mirror} gutter {side:?} tile {tile:?}"
+            );
+        }
     }
+    // Both together leave no gaps. Their separate visibilities must
+    // add to one (within half precision), ruling out double ownership.
+    assert!((split[0] + split[1] - 1.).abs() < 0.001, "{split:?}");
+    runtime.delete(texel.key()).unwrap();
 }
 
 #[cfg(feature = "vulkan")]

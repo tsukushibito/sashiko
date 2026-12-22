@@ -180,7 +180,8 @@ impl Transform {
 
     /// Standard transformed PBR camera pass. Supply the same
     /// threshold to the fine and coarse objects and omit zero-coverage objects.
-    /// Choose one shadow caster separately. Skip zero coverage on the CPU when possible.
+    /// Select shadow casters separately. A pair of shadow-only proxies may
+    /// use [Self::with_virtual_shadow_coverage] for an independent VSM fade.
     #[must_use]
     pub fn with_lod_coverage(mut self, fine: u8, coarse: bool) -> Self {
         self.normal[1][3] = if (!coarse && fine == 255) || (coarse && fine == 0) {
@@ -235,8 +236,10 @@ impl Transform {
     }
 
     /// Complementary light-space coverage for two shadow-only standard PBR
-    /// casters. Omit a caster with zero coverage. The camera, CSM, and graph
-    /// materials do not apply this mask. Replaces terrain morph or atlas tile.
+    /// casters. Pass the same `fine` to both. The fine proxy covers `fine / 255`
+    /// of the light texels and the coarse proxy covers the rest. Omit a caster
+    /// with zero coverage. The camera, CSM, and graph materials do not apply
+    /// this mask. Replaces terrain morph or atlas tile.
     #[must_use]
     pub fn with_virtual_shadow_coverage(mut self, fine: u8, coarse: bool) -> Self {
         // (0,1) is unused between negative atlas tiles and terrain morph.
