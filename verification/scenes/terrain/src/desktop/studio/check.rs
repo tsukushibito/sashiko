@@ -1,6 +1,7 @@
 //! Drives the same pointer paths as a user, on a fresh, disposable case.
 //! No clipboard access and no message is sent to a service.
 use super::*;
+mod outcrops;
 use sashiko_world_review_core::{Digest, edit_timing::Capture, terrain::TerrainProposal};
 
 #[derive(serde::Serialize)]
@@ -14,6 +15,7 @@ struct EditSample {
 }
 
 pub(super) struct Workflow<'a> {
+    rock: Option<outcrops::Trial>,
     root: &'a Path,
     plant_count: Option<usize>,
     meadow: bool,
@@ -43,8 +45,14 @@ fn event(n: u32) -> u32 {
 }
 
 impl<'a> Workflow<'a> {
-    pub(super) fn new(root: &'a Path, samples: Option<u32>, vary_brush: bool) -> Self {
+    pub(super) fn new(
+        root: &'a Path,
+        samples: Option<u32>,
+        vary_brush: bool,
+        rock_edits: bool,
+    ) -> Self {
         Self {
+            rock: rock_edits.then(outcrops::Trial::default),
             root,
             samples,
             vary_brush,
@@ -93,6 +101,9 @@ impl<'a> Workflow<'a> {
         i.moves.fill(false);
         i.look = [0.; 2];
         i.scroll = 0.;
+        if let Some(trial) = &mut self.rock {
+            return trial.before(n, i, e, s);
+        }
         let panel = s.panel.as_ref().ok_or("no panel")?;
         let scale = s.rt.extent[0] as f32 / SIZE[0];
         let pointer = |i: &mut Controls, pos: [f32; 2], down: Option<bool>| {
@@ -341,7 +352,8 @@ impl<'a> Workflow<'a> {
         s: &mut Stage,
         renderer: &mut WindowRenderer,
     ) -> Result<()> {
-        if self.samples.is_some() || !matches!(n, 116 | 165) {
+        let first_rock = self.rock.is_some() && n == 4;
+        if self.samples.is_some() || !(first_rock || matches!(n, 116 | 165)) {
             return Ok(());
         }
         let base = e.review.data().base;
@@ -355,7 +367,23 @@ impl<'a> Workflow<'a> {
             }
             Ok(())
         };
-        if n == 116 {
+        if first_rock {
+            // Fail after registering the new mineral images, LOD meshes and
+            // probe scene. The next click must work on the original bed.
+            use sashiko_world_cook::terrain::granite::RockEdit;
+            let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
+            let op = TerrainOperation::Rocks {
+                edit: RockEdit::Rule {
+                    rule: Default::default(),
+                },
+            };
+            let edit = e.review.prepare_edit(&[op])?;
+            other.request("conflict", [0.; 2], 1., s.rt.lens.eye.to_array())?;
+            rejected(s.install_edit(renderer, edit), "terrain case changed")?;
+            if s.rt.ground.rocks.is_some() {
+                return Err("rejected edit installed a rock library".into());
+            }
+        } else if n == 116 {
             let mut other = TerrainReview::open(e.review.folder(), lab::ravine)?;
             let edit = e.review.prepare_history(true)?;
             other.request("conflict", [0.; 2], 1., s.rt.lens.eye.to_array())?;
@@ -386,6 +414,9 @@ impl<'a> Workflow<'a> {
         Ok(())
     }
     pub(super) fn after(&mut self, n: u32, e: &Editor, s: &Stage, elapsed: Duration) -> Result<()> {
+        if let Some(trial) = &mut self.rock {
+            return trial.after(n, e, s, elapsed);
+        }
         let base = e.review.data().base;
         if self.samples.is_some() {
             let action = event(n);
@@ -582,6 +613,10 @@ impl<'a> Workflow<'a> {
         Ok(())
     }
     pub(super) fn capture(&self, n: u32, all: bool) -> Option<PathBuf> {
+        if self.rock.is_some() {
+            return (all || outcrops::PHOTOS.contains(&n))
+                .then(|| self.root.join(format!("{n:03}.png")));
+        }
         if self.samples.is_some() {
             return None;
         }
@@ -614,6 +649,9 @@ impl<'a> Workflow<'a> {
         .then(|| self.root.join(format!("{n:03}.png")))
     }
     pub(super) fn finished(&self, n: u32) -> bool {
+        if self.rock.is_some() {
+            return n == outcrops::LAST;
+        }
         if let Some(count) = self.samples {
             return n == START - 1 + (count + 1) * CYCLE.len() as u32;
         }
@@ -629,6 +667,47 @@ impl<'a> Workflow<'a> {
     }
     pub(super) fn finish(self, n: u32, e: &Editor, maps: &Path, vulkan: bool) -> Result<()> {
         let mut reopened = TerrainReview::open(e.review.folder(), lab::ravine)?;
+        if let Some(trial) = self.rock {
+            let digest = e.review.data().base;
+            let assets = reopened.publish_with(Some(maps))?;
+            let live = sashiko::landscape::TerrainAsset::open(
+                &reopened.folder().join("world"),
+                1_600_000,
+            )?;
+            let field = reopened
+                .cook()
+                .rocks()
+                .ok_or("missing published outcrops")?;
+            if n != outcrops::LAST
+                || reopened.data().base != digest
+                || assets.written != 0
+                || live.revision != assets.revision
+                || live.document != digest
+                || !live
+                    .rocks
+                    .as_ref()
+                    .is_some_and(|f| f.instances == field.instances)
+                || !e
+                    .review
+                    .cook()
+                    .rocks()
+                    .is_some_and(|f| f.instances == field.instances)
+            {
+                return Err("reopened rock placements or publication changed".into());
+            }
+            let summary = serde_json::json!({
+                "backend": if vulkan { "vulkan" } else { "d3d12" },
+                "frames":n, "source":digest, "published":assets.revision,
+                "edits":trial.edits, "instances":field.instances.len(),
+                "republished_bytes":assets.bytes
+            });
+            std::fs::write(
+                self.root.join("workflow.json"),
+                serde_json::to_vec_pretty(&summary)?,
+            )?;
+            println!("{}", summary);
+            return Ok(());
+        }
         if let Some(count) = self.samples {
             if !self.finished(n) || Some(reopened.data().base) != self.initial {
                 return Err("incomplete brush benchmark".into());

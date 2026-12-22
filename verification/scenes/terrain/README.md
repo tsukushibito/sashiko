@@ -156,6 +156,43 @@ foreach ($api in 'd3d12','vulkan') {
 }
 ```
 
+<a id="rock-authoring"></a>
+
+### 岩棚の誘導と編集の検査
+
+上記の `cutting`、`walls`、`groups` から作った同じ作業フォルダーを使う。
+`ledges` は [共通の岩編集](../../../docs/design/terrain.md#岩壁の制作と再生成)を使い、決めた位置に
+線を引く。元の地盤と水系、固定岩を維持し、再生成結果の全件、接地、上下の歩行を調べる。
+集計は `art.json`、個々の岩は `ledges.csv`、上下の通過は `ledge-contact.csv`。
+
+```powershell
+cargo run --release --locked -p terrain-lab --example ledges -- $taskRun "$taskRun/groups.json"
+$flags = @('--scene','terrain-rain-gi','--assets',$assets,'--mute','--bare-ground')
+foreach ($api in 'd3d12','vulkan') {
+    $backend = @()
+    if ($api -eq 'vulkan') { $backend = @('--vulkan') }
+    & $lab @flags @backend --width 1440 --source "$taskRun/rocky.json" --studio-check "$taskRun/edit-$api" --rock-edits
+    if ($LASTEXITCODE) { throw "studio $api" }
+}
+foreach ($v in 'groups','ledges') {
+    & $lab @flags --width 1920 --source "$taskRun/$v.json" --ground-vt 960 --ground-source-cache "$taskRun/cache" --survey ravine-pass --dry --sun-minute 855 --all-frames --shots "$taskRun/moving-$v"
+    if ($LASTEXITCODE) { throw "pass $v" }
+}
+python -B verification/scenes/terrain/ravine_video.py "$taskRun/group-ledges.mp4" "$taskRun/moving-groups" "$taskRun/moving-ledges"
+```
+
+`--rock-edits` は Terrain Lab の `--studio-check` 専用。未編集の `rocky.json` を与える。
+64 フレームの履歴で、最初の岩の公開拒否、手置き、取り消し、やり直し、3D 選択、
+移動・回転・拡縮、誘導、固定、除外、地質、全域生成、再読込を調べる。
+`workflow.json` に操作したフレーム、岩の数、操作時間（ms）、原本と公開物のダイジェスト、
+再公開の書込量を記録する。製品と `development-validation` で出力先を分ける。
+単体の `terrain-editor` は `--assets $assets --source "$taskRun/ledges.json" --workspace <新規案件> --mute --bare-ground --ddgi --width 1440 --frames 24` で開く。
+
+定点は `valley`、`grazing`、`east-wall`、`bank`、`west-spur`、`road-cut` で
+`--dry --sun-minute 720 --still` を使い、停止後の `rock draws` を記録する。
+周回は上記の雨天の手順で `ledges.json`、`ravine-loop` を選び、D3D12 のみ
+`--max-fps 60 --present-offset-us 8000` を加える。静止と移動で同じ画質設定を使う。
+
 <a id="sector-atlas"></a>
 
 ### 64 m 区画の配信

@@ -243,7 +243,7 @@ impl TerrainRenderer {
         };
         let stone_normals = source.stone_normals()?;
         let uptake = source.uptake()?;
-        let geo = Geometry::build(
+        let mut geo = Geometry::build(
             &ground,
             models.as_ref(),
             None,
@@ -255,7 +255,12 @@ impl TerrainRenderer {
         } else {
             0
         };
-        let rock_slots = geometry::Outcrops::mesh_count(ground.rocks.as_deref());
+        let rock_slots = if interactive {
+            geo.ensure_edit_slot()?;
+            geometry::Outcrops::EDIT_SLOTS
+        } else {
+            geometry::Outcrops::mesh_count(ground.rocks.as_deref())
+        };
         let sectors = ground
             .atlas
             .as_ref()
@@ -297,11 +302,12 @@ impl TerrainRenderer {
         let mut objects = Vec::new();
         // Stable motion and QA IDs, even when prop pages are absent.
         let mut indices = [usize::MAX; geometry::OBJECTS + 1];
-        let outcrop = if let Some(field) = ground.rocks.as_ref().filter(|r| r.mineral_surface) {
+        let mineral = ground.rocks.as_ref().filter(|r| r.mineral_surface);
+        let outcrop = if interactive || mineral.is_some() {
             let graph = graphs.get("outcrop").ok_or("missing mineral material")?;
             if !matches!(&graph.nodes[graph.output.0], ir::Node::Layer {
                 layer: ir::Layer::Mineral { period_m, .. }, ..
-            } if *period_m == field.library.material.period_m)
+            } if mineral.is_none_or(|field| *period_m == field.library.material.period_m))
             {
                 return Err("mineral atlas period differs from the reviewed projection".into());
             }
@@ -309,10 +315,11 @@ impl TerrainRenderer {
         } else {
             None
         };
+        let active_outcrop = outcrop.filter(|_| mineral.is_some());
         let rocks = geometry::Outcrops::registered(
             &mut meshes,
             ground.rocks.as_deref(),
-            outcrop.unwrap_or(handles[geometry::ROCK]),
+            active_outcrop.unwrap_or(handles[geometry::ROCK]),
             quality,
             ground.atlas.is_some(),
         )?;
@@ -356,7 +363,7 @@ impl TerrainRenderer {
         for p in geo.pages {
             indices[p.slot] = objects.len();
             let material = if p.slot == geometry::OUTCROP {
-                outcrop.unwrap_or(handles[p.kind])
+                active_outcrop.unwrap_or(handles[p.kind])
             } else {
                 handles[p.kind]
             };

@@ -125,7 +125,7 @@ pub(crate) fn check_pins(
         .filter(|p| ids.contains(&p.id))
     {
         let shell = &field.library.prototypes[pin.prototype as usize].collision;
-        let support = super::RockSupport::inspect(cook.surface(), bed, shell, pin.pose);
+        let support = super::RockSupport::for_kind(cook.surface(), bed, shell, pin.pose, pin.kind);
         if support.blocked {
             return Err(invalid(
                 "岩が道路、河岸、保護範囲または地形の外側にかかります",

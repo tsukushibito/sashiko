@@ -38,13 +38,21 @@ impl Mode {
     }
     fn follow(self, s: &mut Stage) {
         let p = s.feet;
-        let h = if self == Self::Close { 0.4 } else { 1.55 };
+        // The motor keeps a skin above its support. Inspection height is
+        // measured from the actual floor, including an elevated slab.
+        let eye = if self == Self::Close {
+            s.rt.ground.ray(p + Vec3::Y * 0.12, -Vec3::Y * 0.37).unwrap_or(p) + Vec3::Y * 0.4
+        } else {
+            p + Vec3::Y * 1.55
+        };
         s.rt.lens.eye = s.rt.ground.camera_position(
-            p + Vec3::Y * 0.3, p + Vec3::Y * h, 0.09);
+            p + Vec3::Y * 0.3, eye, 0.09);
     }
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
+    Outcrops,
+    Stone(rocks::Command),
     Mode(Mode),
     Tool(Brush),
     Style(usize),
@@ -112,6 +120,7 @@ struct Comparison {
     soil: Vec<[u8; 4]>,
 }
 struct Editor {
+    rocks: rocks::Palette,
     planting: Option<u8>,
     grass_density: u8,
     grass_cogon: u8,
@@ -238,6 +247,7 @@ impl Editor {
         ];
         Self {
             review,
+            rocks: rocks::Palette::default(),
             layer,
             candidate: None,
             planting: None,

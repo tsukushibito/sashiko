@@ -1,6 +1,8 @@
 //! Stable hit rectangles share the same logical coordinates as painting.
 //! Camera motion only updates the terrain outline, not the text layouts.
 use super::*;
+#[path = "panel/outcrops.rs"]
+mod outcrops;
 use sashiko_renderer::core::runtime::ManagedImage;
 use sashiko_ui::{
     DisplayList, Draw, ImageId, Paint, Rect,
@@ -285,7 +287,9 @@ impl Panel {
             self.button(rect(1338., 16., 84., 38.), "隠す  Tab", Action::Hide, false)?;
             self.fill(LEFT, PANEL, 12.);
             self.fill(RIGHT, PANEL, 12.);
-            if e.planting.is_some() {
+            if e.rocks.active {
+                self.stone_tools(e)?;
+            } else if e.planting.is_some() {
                 self.plant_tools(e)?;
             } else if e.layers {
                 self.layer_list(e)?;
@@ -305,8 +309,9 @@ impl Panel {
                     (
                         "環境",
                         Action::Review(false),
-                        !e.review_tab && !e.layers && e.planting.is_none(),
+                        !e.review_tab && !e.layers && e.planting.is_none() && !e.rocks.active,
                     ),
+                    ("岩", Action::Outcrops, e.rocks.active),
                     ("植生", Action::Plants, e.planting.is_some()),
                     ("管理", Action::Layers, e.layers),
                     ("Codex", Action::Review(true), e.review_tab),
@@ -319,6 +324,7 @@ impl Panel {
             }
             self.fill(rect(0., 750., 1440., 60.), DARK, 0.);
             let hint = match e.mode {
+                Mode::Edit if e.rocks.active => e.rocks.hint(),
                 Mode::Edit if e.layers => "調査で地点を選択    保護・土壌で描く",
                 Mode::Edit if e.review_tab => "左クリック  範囲指定    C  環境に戻る",
                 Mode::Edit => "左ドラッグ  描く    ホイール  半径    C  Codex",
@@ -769,7 +775,17 @@ impl Panel {
         }
         self.draws.truncate(self.base);
         if self.visible && e.mode == Mode::Edit {
-            self.outline(e, lens, g);
+            if !e.rocks.active
+                || !matches!(
+                    e.rocks.tool,
+                    rocks::Tool::Select | rocks::Tool::Move | rocks::Tool::Stamp
+                )
+            {
+                self.outline(e, lens, g);
+            }
+            if e.rocks.active {
+                self.stone_outline(e, lens, g);
+            }
             if e.layers && e.survey > 0 {
                 self.overview(e, water, ground);
             }

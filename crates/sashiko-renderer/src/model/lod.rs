@@ -52,6 +52,57 @@ pub struct LodSelection {
     blend: LodBlend,
 }
 
+/// Per-view transition for static meshes with visibly different surface normals.
+/// The projected-error hysteresis chooses a target. Move between adjacent
+/// levels in five draws, so a stationary camera never holds a dither pattern.
+/// Use one state per placement and reset it on a cut or loss of visibility.
+#[derive(Clone, Copy, Debug)]
+pub struct LodFade<const N: usize> {
+    history: [ScreenLod; N],
+    position: u16,
+}
+
+impl<const N: usize> Default for LodFade<N> {
+    fn default() -> Self {
+        const { assert!(N <= u8::MAX as usize) };
+        Self {
+            history: [ScreenLod::default(); N],
+            // Even 255 transitions (255 * 255) leave this value unused.
+            position: u16::MAX,
+        }
+    }
+}
+
+impl<const N: usize> LodFade<N> {
+    /// Call once per displayed view. The initial draw starts at full coverage.
+    /// The two sides of a reversal reuse the same screen-door ranks.
+    pub fn select(
+        &mut self,
+        errors: [f32; N],
+        focal_pixels: f32,
+        depth: f32,
+        tolerance: f32,
+    ) -> LodSelection {
+        let choice =
+            LodSelection::select(&mut self.history, errors, focal_pixels, depth, tolerance);
+        let target = (choice.level as u16 + u16::from(!choice.blend.fine_shadow)) * 255;
+        let step = 51;
+        self.position = if self.position == u16::MAX || depth <= 0. {
+            target
+        } else {
+            target.clamp(self.position.saturating_sub(step), self.position + step)
+        };
+        let fine = 255 - (self.position % 255) as u8;
+        LodSelection {
+            level: usize::from(self.position / 255),
+            blend: LodBlend {
+                fine,
+                fine_shadow: fine >= 128,
+            },
+        }
+    }
+}
+
 /// One nonempty level in a distance-faded transition.
 #[derive(Clone, Copy, Debug)]
 pub struct LodLayer {
@@ -133,6 +184,43 @@ impl LodSelection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_fade_settles_reverses_and_keeps_one_shadow() {
+        let mut state = LodFade::default();
+        let mut sample = |depth: f32| {
+            let s = state.select([1., 4.], 100., depth, 1.);
+            for c in [0, 1, 17, 112, 255] {
+                let layers = s.layers(c);
+                let mut coverage = 0_u16;
+                let mut shadows = 0;
+                for l in layers {
+                    assert!(l.level <= 2);
+                    coverage += u16::from(l.coverage);
+                    shadows += usize::from(l.casts_shadow);
+                }
+                assert_eq!(coverage, u16::from(c));
+                assert_eq!(shadows, usize::from(c != 0));
+            }
+            (s.level, s.blend.fine)
+        };
+        // A first encounter at the crossover and nearby noise do not dither.
+        for d in [100., 105., 96., 109.] {
+            assert_eq!(sample(d), (0, 255));
+        }
+        assert_eq!(sample(130.), (0, 204));
+        assert_eq!(sample(104.), (0, 153));
+        assert_eq!(sample(85.), (0, 204));
+        assert_eq!(sample(99.), (0, 255));
+        // Traverse both thresholds. Each frame advances one fifth of one level.
+        for n in 1..=10 {
+            assert_eq!(sample(500.), (n / 5, 255 - ((n % 5) * 51) as u8));
+        }
+        assert_eq!(sample(400.), (2, 255));
+        assert_eq!(sample(400.), (2, 255));
+        assert_eq!(sample(300.), (1, 51));
+        assert_eq!(sample(-0.1), (0, 255));
+    }
 
     #[test]
     fn lod_holds_shadow_owner_across_noise_and_converges_on_a_cut() {

@@ -2,6 +2,8 @@
 mod edit;
 #[path = "studio/panel.rs"]
 mod panel;
+#[path = "studio/rocks.rs"]
+mod rocks;
 #[path = "studio/water.rs"]
 mod water;
 const CAMERA_NAMES: [&str; 6] = ["視点1", "視点2", "視点3", "視点4", "視点5", "視点6"];

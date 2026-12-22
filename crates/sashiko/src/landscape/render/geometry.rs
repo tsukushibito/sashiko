@@ -210,6 +210,22 @@ pub struct Geometry {
 }
 
 impl Geometry {
+    /// Keep the object and its motion ID stable through the first and last
+    /// mineral edit. The placeholder is outside the playable bed.
+    pub fn ensure_edit_slot(&mut self) -> Result<()> {
+        if !self.pages.iter().any(|p| p.slot == OUTCROP) {
+            let i = self.pages.partition_point(|p| p.kind == SOIL);
+            self.pages.insert(
+                i,
+                Page {
+                    slot: OUTCROP,
+                    kind: ROCK,
+                    mesh: Buffer::default().caster()?,
+                },
+            );
+        }
+        Ok(())
+    }
     pub fn build(
         ground: &Ground,
         models: Option<&Models>,
@@ -246,12 +262,22 @@ impl Geometry {
         let mut pages = Vec::with_capacity(OBJECTS + 1);
         let mut stone = Buffer::default();
         let strata = mineral::map(ground);
+        // The exposed bed is one continuous mesh across all terrain patches.
+        // Contact paint from a placement changes the apron, never its triangles.
+        let retain_bed = previous.is_some_and(|(c, _)| {
+            !c.rocks.surface
+                && c.bedrock.is_empty()
+                && c.collision.is_empty()
+                && c.shading.is_empty()
+        });
         for (slot, ids) in layout.iter().enumerate() {
-            if strata.is_none()
-                && previous.is_some_and(|(c, _)| {
-                    !ids.iter()
-                        .any(|id| c.collision.contains(id) || c.shading.contains(id))
-                })
+            if retain_bed
+                || (strata.is_none()
+                    && previous.is_none_or(|(c, _)| !c.rocks.surface)
+                    && previous.is_some_and(|(c, _)| {
+                        !ids.iter()
+                            .any(|id| c.collision.contains(id) || c.shading.contains(id))
+                    }))
             {
                 continue;
             }
@@ -276,9 +302,10 @@ impl Geometry {
                 mesh,
             });
         }
-        if let Some(field) = ground
-            .rocks
-            .filter(|r| r.mineral_surface || !r.instances.is_empty())
+        if !retain_bed
+            && let Some(field) = ground
+                .rocks
+                .filter(|r| r.mineral_surface || !r.instances.is_empty())
         {
             pages.push(Page {
                 slot: OUTCROP,

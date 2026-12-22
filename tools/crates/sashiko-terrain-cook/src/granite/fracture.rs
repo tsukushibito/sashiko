@@ -95,6 +95,43 @@ impl Block {
         }
     }
 
+    // Give each side of the split a whole chart. Its outer ring follows
+    // the intersection of the fracture plane with the intact half-spaces.
+    // A generic radial cube would cut a staircase through this rim. Both
+    // halves (and all resolutions) now sample the same tangential stations.
+    fn direction(&self, d: Vec3, side: f32) -> Vec3 {
+        let Some((n, h)) = self.split else { return d };
+        let reference = if n.x().abs() > 0.6 { Vec3::Y } else { Vec3::Z };
+        let u = (reference - n * n.dot(reference)).normalize_or_zero();
+        let tangent = u * d.y() + n.cross(u) * d.z();
+        let ring = d.y().abs().max(d.z().abs());
+        let in_plane = if ring > 0. {
+            let inverse_span = self
+                .faces
+                .iter()
+                .map(|&(normal, offset)| normal.dot(tangent) / (offset - h * normal.dot(n)))
+                .fold(0_f32, f32::max);
+            let radius = if side * d.x() < -0.999 {
+                // Include the contact patch even on the 4×4 indirect
+                // shell. Compress just the interior of this chart. The
+                // common rim and every neighbouring face stay in place.
+                let inner = (0.19 * inverse_span / tangent.length()).min(0.5);
+                ring - (1. - 2. * inner) * ring.min(1. - ring)
+            } else {
+                ring
+            };
+            tangent * (radius / inverse_span)
+        } else {
+            Vec3::ZERO
+        };
+        let depth = if side * d.x() < 0. {
+            0.24 - 0.5 * h * side
+        } else {
+            0.26
+        };
+        in_plane + n * (d.x() * depth)
+    }
+
     // Star-shaped fragments guarantee a closed sheet even on the fracture
     // plane. The reciprocal of the support distance is a maximum of planes.
     fn vertex(&self, d: Vec3, side: f32) -> Vec3 {
@@ -183,18 +220,27 @@ impl Block {
                             let v = *shared.entry(pt).or_insert_with(|| {
                                 let q = Vec3::from(pt.map(|a| a as f32)) / n as f32;
                                 let id = mesh.positions.len() as u32;
-                                mesh.positions.push(self.vertex(q, side));
+                                mesh.positions
+                                    .push(self.vertex(self.direction(q, side), side));
                                 id
                             });
                             face.push(v);
                             if i > 0 && j > 0 {
                                 let k = face.len() - 1;
                                 let (a, b, c) = (face[k - row - 1], face[k - row], face[k - 1]);
-                                let tris = if sign > 0 {
+                                // Keep each cap triangle within one radial
+                                // sector. Cutting across a corner would put
+                                // all three points on one straight rim.
+                                let mut tris = if (i <= n / 2) == (j <= n / 2) {
                                     [[a, b, v], [a, v, c]]
                                 } else {
-                                    [[a, v, b], [a, c, v]]
+                                    [[a, b, c], [b, v, c]]
                                 };
+                                if sign < 0 {
+                                    for face in &mut tris {
+                                        face.swap(1, 2);
+                                    }
+                                }
                                 mesh.triangles.extend(tris);
                             }
                         }
@@ -209,7 +255,7 @@ impl Block {
 
 type Surface = (RockMesh, Vec<Vec<u32>>);
 
-// Both sides have the same diagonal and a power-of-two subdivision ratio.
+// Each quadrant uses the same diagonal at every resolution.
 // Compare the corresponding triangle, including silhouette and cleft vertices.
 fn deviation(fine: &Surface, low: &Surface, n: usize, m: usize) -> f32 {
     let mut max: f32 = 0.;
@@ -222,10 +268,17 @@ fn deviation(fine: &Surface, low: &Surface, n: usize, m: usize) -> f32 {
             let [x, y] = [u - i * n, v - j * n].map(|w| w as f32 / n as f32);
             let at =
                 |dx: usize, dy: usize| low.0.positions[b[(j + dy) * (m + 1) + i + dx] as usize];
-            let point = at(0, 0) * (1. - x.max(y))
-                + at(1, 1) * x.min(y)
-                + at(1, 0) * (x - y).max(0.)
-                + at(0, 1) * (y - x).max(0.);
+            let point = if (i < m / 2) == (j < m / 2) {
+                at(0, 0) * (1. - x.max(y))
+                    + at(1, 1) * x.min(y)
+                    + at(1, 0) * (x - y).max(0.)
+                    + at(0, 1) * (y - x).max(0.)
+            } else {
+                at(0, 0) * (1. - x - y).max(0.)
+                    + at(1, 1) * (x + y - 1.).max(0.)
+                    + at(1, 0) * x.min(1. - y)
+                    + at(0, 1) * y.min(1. - x)
+            };
             max = max.max(point.distance_squared(fine.0.positions[vertex as usize]));
         }
     }
@@ -266,6 +319,15 @@ mod tests {
                 };
                 for n in [4, 6, 8, 12, 24] {
                     let (mesh, _) = block.mesh(n);
+                    // Every surface stays star-shaped. The cap must neither
+                    // fold back at a shoulder nor wind inside out.
+                    let size = mesh.positions.len() / 2;
+                    for face in &mesh.triangles {
+                        let side = if (face[0] as usize) < size { -1. } else { 1. };
+                        let origin = normal * (0.5 * h + 0.24 * side);
+                        let [a, b, c] = face.map(|k| mesh.positions[k as usize] - origin);
+                        assert!(a.dot(b.cross(c)) > 0., "{seed} {i} {n} {face:?}");
+                    }
                     for (half, sign) in mesh
                         .positions
                         .chunks_exact(mesh.positions.len() / 2)

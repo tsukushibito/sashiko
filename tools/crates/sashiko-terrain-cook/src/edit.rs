@@ -63,6 +63,35 @@ pub struct BrushPath {
 }
 
 impl BrushPath {
+    fn steps(&self) -> usize {
+        if self.spline && self.points.len() > 2 {
+            8
+        } else {
+            1
+        }
+    }
+
+    /// The centre line used by the cooker. Borrow the knots for interactive
+    /// overlays without allocating or drifting from the actual support tests.
+    pub fn polyline(&self) -> impl ExactSizeIterator<Item = [f32; 2]> + '_ {
+        let raw = &self.points;
+        let steps = self.steps();
+        let count = raw.len().saturating_sub(1) * steps + usize::from(!raw.is_empty());
+        (0..count).map(move |k| {
+            let (i, j) = (k / steps, k % steps);
+            if j == 0 {
+                return raw[i];
+            }
+            let t = j as f32 / steps as f32;
+            std::array::from_fn(|k| {
+                let [a, b, c, d] =
+                    [i.saturating_sub(1), i, i + 1, (i + 2).min(raw.len() - 1)].map(|l| raw[l][k]);
+                b + 0.5
+                    * t
+                    * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
+            })
+        })
+    }
     pub fn circle(center: [f32; 2], radius: f32) -> Self {
         Self {
             points: vec![center],
@@ -221,23 +250,8 @@ impl Path {
         (hit.distance - self.radius).max(0.)
     }
     pub fn new(p: &BrushPath) -> Self {
-        let raw = &p.points;
-        let steps = if p.spline && raw.len() > 2 { 8 } else { 1 };
-        let mut points = Vec::with_capacity((raw.len() - 1) * steps + 1);
-        for i in 0..raw.len() - 1 {
-            points.push(raw[i]);
-            for j in 1..steps {
-                let t = j as f32 / steps as f32;
-                points.push(std::array::from_fn(|k| {
-                    let [a, b, c, d] = [i.saturating_sub(1), i, i + 1, (i + 2).min(raw.len() - 1)]
-                        .map(|l| raw[l][k]);
-                    b + 0.5
-                        * t
-                        * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
-                }));
-            }
-        }
-        points.push(*raw.last().unwrap());
+        let points: Vec<_> = p.polyline().collect();
+        let steps = p.steps();
         let mut lo = [f32::INFINITY; 2];
         let mut hi = [f32::NEG_INFINITY; 2];
         for v in &points {

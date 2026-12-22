@@ -11,7 +11,7 @@ use std::{collections::HashMap, sync::Arc};
 
 mod lod;
 mod material_lod;
-pub use lod::{LodLayer, LodSelection, ScreenLod};
+pub use lod::{LodFade, LodLayer, LodSelection, ScreenLod};
 pub use material_lod::{MaterialLod, MaterialLodMode};
 
 #[derive(Clone, Copy)]

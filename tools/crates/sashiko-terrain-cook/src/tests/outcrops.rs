@@ -353,6 +353,75 @@ fn full_detail_picker_can_select_non_solid_scree_but_not_through_the_ground() {
 }
 
 #[test]
+fn a_small_guided_pebble_can_enter_shallow_wash_but_not_the_channel_or_reservations() {
+    use crate::granite::{RockSupport, prototype};
+    let mut doc = document();
+    doc.bedrock = Some(Default::default());
+    let TerrainSource::Uniform { sample } = &mut doc.recipe.source else {
+        unreachable!()
+    };
+    sample.river_depth = 0.027;
+    doc.layers[0].strokes.push(TerrainStroke {
+        id: 1,
+        area: BrushPath::circle([3., 0.], 1.),
+        effect: TerrainEffect::Protect { value: 1. },
+    });
+    let bed = TerrainCook::new(doc).unwrap();
+    let map = bed.bedrock().unwrap();
+    assert!(map.nearest([0.; 2]).unwrap().bank > 0.48);
+    let shell = prototype(42, 7, 0.5).unwrap().collision;
+    let pose = RockPose {
+        center: Vec3::new(0., 2., 0.),
+        size: Vec3::new(0.18, 0.12, 0.14),
+        yaw: 0.,
+        tilt: 0.,
+    };
+    let test = |p, k| RockSupport::for_kind(bed.surface(), map, &shell, p, k);
+    assert!(test(pose, RockKind::Scree).grounded());
+    assert!(test(pose, RockKind::Block).blocked);
+    assert!(
+        test(
+            RockPose {
+                size: Vec3::new(0.6, 0.2, 0.2),
+                ..pose
+            },
+            RockKind::Scree
+        )
+        .blocked
+    );
+    assert!(
+        test(
+            RockPose {
+                center: Vec3::new(3., 2., 0.),
+                ..pose
+            },
+            RockKind::Scree
+        )
+        .blocked
+    );
+    // The mask is unchanged. Water deeper than 35 mm between two grid
+    // vertices must win, even beside the mask's shallow sample.
+    let grid = bed.surface().grid();
+    let tiles = grid
+        .tiles()
+        .map(|id| {
+            Arc::new(
+                TerrainTile::sample(grid, id, |p| {
+                    let mut pixel = bed.surface().vertex(p);
+                    if grid.world(p)[0] > 0. {
+                        pixel.river_depth = 0.27;
+                    }
+                    pixel
+                })
+                .unwrap(),
+            )
+        })
+        .collect();
+    let deeper = TerrainSnapshot::from_tiles(grid, 1, tiles).unwrap();
+    assert!(RockSupport::for_kind(&deeper, map, &shell, pose, RockKind::Scree).blocked);
+}
+
+#[test]
 fn reject_ambiguous_ids_invalid_spans_and_unbounded_paths_before_geometry() {
     let mut doc = source();
     let r = doc.bedrock.as_mut().unwrap().rocks.as_mut().unwrap();

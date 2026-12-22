@@ -149,7 +149,7 @@ impl Reach<'_> {
             weathering: s.weathering,
             wetness: s.wetness,
         };
-        Some((self.place(instance)?, site))
+        Some((self.supported(instance, true)?, site))
     }
 
     fn pebble(&self, key: u64, part: u8, root: RockInstance) -> Option<RockInstance> {
@@ -169,14 +169,17 @@ impl Reach<'_> {
             yaw: r(6) * TAU,
             tilt: r(7) * 0.62 - 0.31,
         };
-        self.place(RockInstance {
-            id,
-            parent: Some(root.id),
-            pose,
-            prototype: [3, 6, 7, 9, 11][(5. * r(8)) as usize],
-            weathering: site.weathering,
-            wetness: site.wetness,
-            ..root
-        })
+        self.supported(
+            RockInstance {
+                id,
+                parent: Some(root.id),
+                pose,
+                prototype: [3, 6, 7, 9, 11][(5. * r(8)) as usize],
+                weathering: site.weathering,
+                wetness: site.wetness,
+                ..root
+            },
+            true,
+        )
     }
 }

@@ -145,6 +145,8 @@ cargo sashiko --project $p package --assets "$taskRun/meadow-build/game" --outpu
 `cargo sashiko --project $p terrain edit -- --studio-check "$taskRun/studio" --width 1920 --mute`
 を実行します。出力先に新しい検査用の案件を作るため、既存の `--workspace` との併用はできません。
 
+`I` で[岩壁の編集](terrain-lab.md#岩壁を誘導して仕上げる)を開きます。誘導線、手置き、固定・除外、地質の設定も同じ履歴と公開先を使います。
+
 [直接編集と提案の比較](terrain-lab.md)に加えて「管理」で次の操作ができます。
 
 1. 層を選択し、前後に移動、複製、削除、濃度変更。名前はコピーして「名前を貼付」で変更します。

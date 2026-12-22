@@ -3,6 +3,8 @@ mod check;
 mod edit;
 #[path = "../../../../../tools/sashiko-terrain-editor/src/studio/panel.rs"]
 mod panel;
+#[path = "../../../../../tools/sashiko-terrain-editor/src/studio/rocks.rs"]
+mod rocks;
 #[path = "../../../../../tools/sashiko-terrain-editor/src/studio/water.rs"]
 mod water;
 const CAMERA_NAMES: [&str; 6] = ["渓流", "上空", "水辺", "浅瀬", "林道", "全景"];
@@ -90,8 +92,14 @@ pub(super) fn run(
     stage.env = editor.climate()?;
     let incoming = editor.inbox();
     editor.report(incoming, check.is_some())?;
-    let mut scripted =
-        check.map(|root| check::Workflow::new(root, options.edit_samples, options.vary_brush));
+    let mut scripted = check.map(|root| {
+        check::Workflow::new(
+            root,
+            options.edit_samples,
+            options.vary_brush,
+            options.rock_edits,
+        )
+    });
     let mut frame = 0;
     while !editor.exit {
         let capture = scripted.as_ref().and_then(|w| w.begin_timing(frame + 1));

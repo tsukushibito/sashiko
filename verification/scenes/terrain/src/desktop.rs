@@ -85,6 +85,9 @@ pub(super) struct Options {
     /// Run the native editing workflow in a new, isolated workspace.
     #[arg(long, group = "capture_output", conflicts_with_all = ["visual_qa", "frames", "workspace"])]
     studio_check: Option<PathBuf>,
+    /// Test editing and republishing outcrops in an isolated valley case.
+    #[arg(long, requires = "studio_check", conflicts_with = "edit_samples")]
+    rock_edits: bool,
     /// Repeat a raise, grass paint and their undos instead of the full studio workflow.
     #[arg(long, requires = "studio_check", conflicts_with = "all_frames", value_parser = clap::value_parser!(u32).range(1..=200))]
     edit_samples: Option<u32>,

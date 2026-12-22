@@ -31,7 +31,7 @@ pub fn library(seed: u64, weathering: f32) -> io::Result<RockLibrary> {
             prototype(seed, i, age)
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let material = material(seed, 2048)?;
+    let material = material(seed, RockMaterial::GRANITE_EDGE)?;
     Ok(RockLibrary {
         prototypes,
         material: std::sync::Arc::new(material),

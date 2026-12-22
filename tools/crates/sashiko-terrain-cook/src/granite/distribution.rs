@@ -278,7 +278,12 @@ impl Reach<'_> {
         self.place(instance)
     }
 
-    fn place(&self, mut rock: RockInstance) -> Option<RockInstance> {
+    fn place(&self, rock: RockInstance) -> Option<RockInstance> {
+        // Unguided rules and their children keep the full channel clear.
+        self.supported(rock, false)
+    }
+
+    fn supported(&self, mut rock: RockInstance, guided: bool) -> Option<RockInstance> {
         let mut pose = rock.pose;
         let p = pose.center;
         if self.excluded.contains(&rock.id) {
@@ -307,7 +312,14 @@ impl Reach<'_> {
             return None;
         }
         let shell = &self.library.prototypes[rock.prototype as usize].collision;
-        let s = RockSupport::inspect(self.bed, self.strata, shell, pose);
+        let inspect = |pose| {
+            if guided {
+                RockSupport::for_kind(self.bed, self.strata, shell, pose, rock.kind)
+            } else {
+                RockSupport::inspect(self.bed, self.strata, shell, pose)
+            }
+        };
+        let s = inspect(pose);
         if s.blocked {
             return None;
         }
@@ -318,7 +330,7 @@ impl Reach<'_> {
                 return None;
             }
             pose.center += Vec3::Y * dy;
-            if !RockSupport::inspect(self.bed, self.strata, shell, pose).grounded() {
+            if !inspect(pose).grounded() {
                 return None;
             }
             rock.pose = pose;

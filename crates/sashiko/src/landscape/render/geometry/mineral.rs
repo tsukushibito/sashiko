@@ -67,8 +67,13 @@ pub(in crate::landscape::render) fn apron_region(
     let site = |i: usize| samples(coords(i));
     let mut distance = (0..w * h)
         .map(|i| {
-            if grade(site(i)) > EXPOSED {
+            let s = site(i);
+            if grade(s) > EXPOSED {
                 0_u16
+            } else if s.bank > 0.27 && s.protection <= 0.05 && s.road <= 0.18 {
+                // Deposited granite continues above the current waterline.
+                // Fade from the shoulder of the channel, including dry bends.
+                16
             } else if contact(coords(i)) {
                 // Also put coarse fragments at the foot of an isolated
                 // boulder. Unlike a material boundary, no full ring is needed.
@@ -104,8 +109,8 @@ pub(in crate::landscape::render) fn apron_region(
             let s = site(i);
             let [x, z] = grid.world(coords(i));
             let lobe = (x * 0.72 + z * 0.49 + 1.7 * (z * 0.5 - x * 0.14).sin()).sin();
-            let run = 0.52
-                + 0.28 * lobe
+            let run = 0.88
+                + 0.48 * lobe
                 + 1.37 * s.deposited_m.min(1.)
                 + 0.29 * s.wetness
                 + 0.56 * s.curvature.clamp(0., 1.);
@@ -113,9 +118,9 @@ pub(in crate::landscape::render) fn apron_region(
             let guard = if reserved(s) {
                 // Even a reserved vertex can belong to the mineral pass on
                 // one side of an edge. Preserve its chart on that first ring
-                // and give the road and bank their original colour beyond.
+                // and give roads and protected sites their original colour beyond.
                 let fade = ((f32::from(d) - 14.) / 10.).clamp(0., 1.);
-                (s.road.max(s.protection).max(s.bank) * 1.4).min(1.) * fade
+                (s.road.max(s.protection) * 1.4).min(1.) * fade
             } else {
                 0.
             };
@@ -253,6 +258,30 @@ mod tests {
         let loose = apron(&strata, &contact);
         assert_eq!(loose[0], 255);
         assert!(loose[1] >= talus[1]);
+        // Isolate a river over a gentle bed. Deposits reach both banks,
+        // respect a crossing and use the same mask in a regional cook.
+        let wash = |p: [usize; 2]| {
+            let mut s = strata.nearest(grid.world(p)).unwrap();
+            s.exposure = 0.;
+            s.slope_rad = 0.;
+            s.bank = f32::from(p[0] == 4);
+            s.road = f32::from(p[1] == 2);
+            s.protection = f32::from(p[1] == 3);
+            s
+        };
+        let bank = apron_region(grid, [0; 2], grid.dimensions(), wash, |_| false);
+        assert_eq!(bank[4], 255);
+        assert!(bank[3] > 0 && bank[5] > 0);
+        let w = grid.dimensions()[0];
+        assert_eq!(bank[w * 2 + 4], 0);
+        assert_eq!(bank[w * 3 + 4], 0);
+        let local = apron_region(grid, [2, 0], [5, 5], wash, |_| false);
+        for row in 0..5 {
+            assert_eq!(
+                &local[5 * row..5 * row + 5],
+                &bank[w * row + 2..w * row + 7]
+            );
+        }
         let ids = [[0, 0], [1, 0]];
         let (mut soil, _) = patch(&detail, &ids)?;
         let mut expected = positions(&soil);

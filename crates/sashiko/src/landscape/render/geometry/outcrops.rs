@@ -4,10 +4,11 @@
 use super::*;
 use crate::terrain::{RockField, RockInstance, RockKind, RockPose, RockPrototype};
 use sashiko_renderer::{
-    model::{LodSelection, ScreenLod},
+    model::{LodFade, LodSelection},
     pbr::AtlasTile,
     scene::IndirectShadowSource,
 };
+use std::sync::{Arc, Weak};
 
 const LEVELS: usize = 3;
 #[cfg(test)]
@@ -18,7 +19,7 @@ struct Site {
     radius: f32,
     errors: [f32; 2],
     transform: Transform,
-    history: [ScreenLod; 2],
+    history: LodFade<2>,
     kind: RockKind,
 }
 
@@ -167,8 +168,9 @@ pub struct RockDraws {
 
 #[derive(Default)]
 struct Family {
+    prototype: usize,
     sites: Vec<Site>,
-    levels: Vec<Level>,
+    levels: Arc<Vec<Level>>,
 }
 struct Level {
     template: RenderObject,
@@ -308,6 +310,9 @@ impl Selection<'_> {
         let center = s.center + Vec3::Y * lift;
         counts.instances += 1;
         let screen = camera.depth(center, s.radius);
+        if screen.is_none() || camera.fixed.is_some() {
+            s.history = LodFade::default();
+        }
         let casts = fade >= 128
             && (s.kind != RockKind::Scree || (center - camera.eye).length() - s.radius < 32.)
             && camera.casts(center, s.radius);
@@ -340,7 +345,7 @@ impl Selection<'_> {
         let selection = if camera.fixed.is_some() {
             LodSelection::FINEST
         } else {
-            LodSelection::select(&mut s.history, s.errors, camera.focal, depth, 4.)
+            s.history.select(s.errors, camera.focal, depth, 4.)
         };
         for (k, layer) in selection.layers(coverage).enumerate() {
             // During the short aggregate handoff the complementary
@@ -372,6 +377,7 @@ impl Selection<'_> {
 
 #[derive(Default)]
 pub struct Outcrops {
+    library: Weak<crate::terrain::RockLibrary>,
     families: Vec<Family>,
     output: Draws,
     visible: Vec<RenderObject>,
@@ -381,18 +387,34 @@ pub struct Outcrops {
 }
 
 impl Outcrops {
+    // The asset format permits up to 256 prototypes. Reserve only handles,
+    // not GPU buffers, until an editable document actually has placements.
+    pub(in crate::landscape::render) const EDIT_SLOTS: usize = 256 * LEVELS;
     pub fn mesh_count(field: Option<&RockField>) -> usize {
         field.map_or(0, |f| f.library.prototypes.len() * LEVELS)
     }
-    pub fn load(
+    /// Stage a new placement set while the installed set is still drawable.
+    /// Both sets use the same mesh registry. Release either on abort or commit.
+    pub fn edited(
+        &self,
         meshes: &mut Meshes,
         field: Option<&RockField>,
         material: MaterialHandle,
         quality: bool,
     ) -> Result<Self> {
-        Self::registered(meshes, field, material, quality, false)
+        self.prepare(meshes, field, material, quality, false)
     }
     pub(in crate::landscape::render) fn registered(
+        meshes: &mut Meshes,
+        field: Option<&RockField>,
+        material: MaterialHandle,
+        quality: bool,
+        stream: bool,
+    ) -> Result<Self> {
+        Self::default().prepare(meshes, field, material, quality, stream)
+    }
+    fn prepare(
+        &self,
         meshes: &mut Meshes,
         field: Option<&RockField>,
         material: MaterialHandle,
@@ -414,6 +436,7 @@ impl Outcrops {
         let n = if stream { 4096 } else { field.instances.len() };
         let limit = n.checked_mul(2).ok_or("rock instance capacity")?;
         let mut set = Self {
+            library: Arc::downgrade(&field.library),
             output: Draws {
                 counts: vec![0; field.library.prototypes.len() * LEVELS * 2],
                 draws: Vec::with_capacity(limit),
@@ -424,7 +447,12 @@ impl Outcrops {
             limit,
             ..Default::default()
         };
-        if let Err(e) = set.populate(meshes, field, material, quality, stream) {
+        let shared = if set.library.ptr_eq(&self.library) {
+            &self.families[..]
+        } else {
+            &[]
+        };
+        if let Err(e) = set.populate(meshes, field, material, quality, stream, shared) {
             set.release(meshes)?;
             return Err(e);
         }
@@ -437,6 +465,7 @@ impl Outcrops {
         material: MaterialHandle,
         quality: bool,
         stream: bool,
+        shared: &[Family],
     ) -> Result<()> {
         for (id, prototype) in field.library.prototypes.iter().enumerate() {
             let mut rocks = field
@@ -451,11 +480,23 @@ impl Outcrops {
             let sites = rocks
                 .map(|r| Site::new(r, prototype, dims, field.mineral_surface, quality))
                 .collect::<Result<Vec<_>>>()?;
+            if let Some(old) = shared
+                .iter()
+                .find(|g| g.prototype == id && g.levels[0].template.material == material)
+            {
+                self.families.push(Family {
+                    prototype: id,
+                    sites,
+                    levels: Arc::clone(&old.levels),
+                });
+                continue;
+            }
             self.families.push(Family {
+                prototype: id,
                 sites,
-                levels: Vec::with_capacity(LEVELS),
+                levels: Arc::new(Vec::with_capacity(LEVELS)),
             });
-            let family = self.families.last_mut().unwrap();
+            let levels = Arc::get_mut(&mut self.families.last_mut().unwrap().levels).unwrap();
             for (i, shell) in prototype.lods.iter().enumerate() {
                 let mut b = Buffer::default();
                 for (&p, n) in shell.positions.iter().zip(shell.normals()) {
@@ -486,7 +527,7 @@ impl Outcrops {
                 };
                 let mut template = RenderObject::new(meshes.create(mesh)?, material);
                 template.indirect_shadow_source = IndirectShadowSource::Disabled;
-                family.levels.push(Level {
+                levels.push(Level {
                     template,
                     triangles: shell.triangles.len(),
                 });
@@ -495,14 +536,19 @@ impl Outcrops {
         Ok(())
     }
     pub fn release(self, meshes: &mut Meshes) -> Result<()> {
-        for level in self.families.into_iter().flat_map(|g| g.levels) {
+        for level in self
+            .families
+            .into_iter()
+            .filter_map(|g| Arc::into_inner(g.levels))
+            .flatten()
+        {
             meshes.remove(level.template.mesh)?;
         }
         Ok(())
     }
     /// The grass caster copies and all rock instances share one reservation.
     pub fn register(&self, scene: &mut SceneAssets<'_>, grass: &meadow::Grass) {
-        for level in self.families.iter().flat_map(|group| &group.levels) {
+        for level in self.families.iter().flat_map(|group| group.levels.iter()) {
             scene.preload_pair(level.template.mesh, level.template.material);
         }
         grass.register(scene, self.limit);

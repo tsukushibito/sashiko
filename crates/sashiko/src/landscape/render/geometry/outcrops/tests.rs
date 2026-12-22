@@ -44,7 +44,7 @@ fn field() -> RockField {
     RockField {
         library: Arc::new(library),
         mineral_surface: true,
-        instances: vec![rock(1, -5.), rock(2, -11.35), rock(3, -63.), rock(4, 5.)],
+        instances: vec![rock(1, -5.), rock(2, -12.4), rock(3, -63.), rock(4, 5.)],
     }
 }
 
@@ -105,8 +105,12 @@ fn three_meshes_cover_four_placements_and_one_shadow_per_transition() -> Result<
     })?;
     let mut materials = Materials::default();
     let material = materials.create_pbr(ir::Material::dielectric(), &[])?;
-    let mut set = Outcrops::load(&mut meshes, Some(&f), material, false)?;
+    let mut set = Outcrops::default().edited(&mut meshes, Some(&f), material, false)?;
     let lens = Lens::look([0.; 3], [0., 0., -1.]);
+    let first = set.draw(lens, [1920, 1080], Some(Vec3::Z), &[]);
+    assert_eq!(first.iter().filter(|p| p.camera_visible).count(), 3);
+    assert_eq!(set.counts.transitions, 0);
+    let lens = Lens::look([0., 0., -2.5], [0., 0., -4.]);
     let draws = set.draw(lens, [1920, 1080], Some(Vec3::Z), &[]);
     assert_eq!(draws.iter().filter(|p| p.camera_visible).count(), 4);
     assert_eq!(draws.iter().filter(|p| p.casts_shadow).count(), 4);
@@ -114,6 +118,12 @@ fn three_meshes_cover_four_placements_and_one_shadow_per_transition() -> Result<
     assert_eq!(set.counts.transitions, 1);
     assert_eq!(set.counts.camera, [2, 1, 1]);
     let capacity = set.visible.capacity();
+    for _ in 0..4 {
+        let draws = set.draw(lens, [1920, 1080], Some(Vec3::Z), &[]);
+        assert_eq!(draws.iter().filter(|p| p.casts_shadow).count(), 4);
+    }
+    assert_eq!(set.counts.transitions, 0);
+    assert_eq!(set.counts.camera, [2, 0, 1]);
     assert!(set.force_lod(Some(3)).is_err());
     for i in 0..3 {
         set.force_lod(Some(i))?;
@@ -124,4 +134,30 @@ fn three_meshes_cover_four_placements_and_one_shadow_per_transition() -> Result<
     }
     set.release(&mut meshes)?;
     Ok(())
+}
+
+#[test]
+fn edit_reuses_live_meshes_across_rollback_and_acceptance() -> Result<()> {
+    let mut f = field();
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 3,
+        // Two distinct libraries retire without a GPU collection between.
+        retired_mesh_versions: 6,
+    })?;
+    let material = Materials::default().create_pbr(ir::Material::dielectric(), &[])?;
+    let old = Outcrops::default().edited(&mut meshes, Some(&f), material, false)?;
+    f.instances.pop();
+    let rejected = old.edited(&mut meshes, Some(&f), material, false)?;
+    rejected.release(&mut meshes)?;
+    let edited = old.edited(&mut meshes, Some(&f), material, false)?;
+    assert!(Arc::ptr_eq(
+        &edited.families[0].levels,
+        &old.families[0].levels
+    ));
+    assert_eq!(edited.families[0].sites.len(), 3);
+    assert_eq!(old.families[0].sites.len(), 4);
+    old.release(&mut meshes)?;
+    edited.release(&mut meshes)?;
+    let fresh = Outcrops::default().edited(&mut meshes, Some(&f), material, false)?;
+    fresh.release(&mut meshes)
 }

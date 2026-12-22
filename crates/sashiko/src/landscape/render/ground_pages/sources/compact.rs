@@ -31,7 +31,7 @@ fn layout(n: usize) -> Layout {
 }
 
 fn revision(ground: &TerrainRuntime, atlas: &TerrainAtlas) -> Result<Digest> {
-    let mut key = b"sashiko/terrain/atlas-ground/4".to_vec();
+    let mut key = b"sashiko/terrain/atlas-ground/5".to_vec();
     key.extend(atlas.index().revision().to_bytes());
     key.extend(serde_json::to_vec(&ground.habitat.palette)?);
     Ok(Digest::of(&key))

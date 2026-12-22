@@ -40,10 +40,15 @@ impl RockMesh {
     pub fn normals(&self) -> Vec<Vec3> {
         let mut normals = vec![Vec3::ZERO; self.positions.len()];
         for face in &self.triangles {
-            let [a, b, c] = face.map(|i| self.positions[i as usize]);
+            // Weight by the incident angle. Six thin triangles from one
+            // cubemap chart must not overwhelm two wider ones at its rim.
+            let points = face.map(|i| self.positions[i as usize]);
+            let [a, b, c] = points;
             let v = (b - a).cross(c - a).normalize_or_zero();
-            for &i in face {
-                normals[i as usize] += v;
+            for (k, &i) in face.iter().enumerate() {
+                let left = points[(k + 1) % 3] - points[k];
+                let right = points[(k + 2) % 3] - points[k];
+                normals[i as usize] += v * left.cross(right).length().atan2(left.dot(right));
             }
         }
         normals.iter_mut().for_each(|n| *n = n.normalize_or_zero());
@@ -97,6 +102,9 @@ pub struct RockMaterial {
 }
 
 impl RockMaterial {
+    /// Shared by the granite cooker and the editor's two live image sets.
+    pub const GRANITE_EDGE: u32 = 2048;
+
     pub fn levels(&self) -> u32 {
         self.edge.checked_ilog2().map_or(0, |n| n + 1)
     }

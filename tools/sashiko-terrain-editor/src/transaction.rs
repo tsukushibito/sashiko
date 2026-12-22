@@ -342,6 +342,16 @@ impl Stage {
             }
         }
         edit_timing::step("prepare_assets");
+        let rock_material = self
+            .rt
+            .outcrop
+            .filter(|_| ground.rocks.as_ref().is_some_and(|r| r.mineral_surface))
+            .unwrap_or(self.rt.handles[geometry::ROCK]);
+        let minerals = changes
+            .rocks
+            .surface
+            .then(|| textures::Minerals::prepare(renderer, &ground))
+            .transpose()?;
         let atlas = (palette_changed || base_changed || plants_changed)
             .then(|| {
                 textures::Maps::prepare_atlas(
@@ -374,7 +384,7 @@ impl Stage {
         // remain on the owning thread. Even on failure join both jobs before
         // discarding the unpublished textures or releasing any plant handles.
         let geometry = || {
-            Geometry::build(
+            let mut pages = Geometry::build(
                 &ground,
                 new_models.as_ref().or(self.rt.models.as_ref()),
                 (!plants_changed).then_some((&changes, &self.rt.cover)),
@@ -383,7 +393,11 @@ impl Stage {
                     .as_ref()
                     .map(|v| &v.0)
                     .unwrap_or(&self.rt.stone_normals),
-            )
+            )?;
+            if changes.rocks.surface {
+                pages.ensure_edit_slot()?;
+            }
+            Result::Ok(pages)
         };
         let maps = || {
             self.rt.maps.prepare(
@@ -439,10 +453,10 @@ impl Stage {
         // set, including its indirect scene, has passed preparation.
         let prepare = (|| -> Result<()> {
             if rocks_changed {
-                next_rocks = Some(geometry::Outcrops::load(
+                next_rocks = Some(self.rt.rocks.edited(
                     &mut self.rt.meshes,
                     ground.rocks.as_deref(),
-                    self.rt.outcrop.unwrap_or(self.rt.handles[geometry::ROCK]),
+                    rock_material,
                     false,
                 )?);
             }
@@ -458,6 +472,16 @@ impl Stage {
                     .get_mut(self.rt.indices[page.slot])
                     .ok_or("missing terrain mesh slot")?;
                 object.mesh = self.rt.meshes.create(page.mesh)?;
+                if page.slot == geometry::OUTCROP {
+                    object.material = rock_material;
+                }
+            }
+            if let Some(next) = &minerals {
+                self.rt.maps.bind_minerals(
+                    &mut self.rt.materials,
+                    self.rt.outcrop.ok_or("missing editor mineral template")?,
+                    next,
+                )?;
             }
             if let Some(p) = &atlas {
                 p.bind(&mut self.rt.materials, self.rt.handles, self.rt.outcrop)?;
@@ -490,6 +514,15 @@ impl Stage {
         })();
         if let Err(error) = prepare {
             renderer.retire_probes(&mut probes)?;
+            if minerals.is_some()
+                && let Some(handle) = self.rt.outcrop
+            {
+                self.rt.maps.bind_minerals(
+                    &mut self.rt.materials,
+                    handle,
+                    &self.rt.maps.minerals,
+                )?;
+            }
             if atlas.is_some() {
                 self.rt.maps.restore_atlas(
                     &mut self.rt.materials,
@@ -559,6 +592,9 @@ impl Stage {
         self.rt.gi_groups = groups;
         if let Some(p) = atlas {
             self.rt.maps.commit_atlas(p);
+        }
+        if let Some(next) = minerals {
+            self.rt.maps.minerals = next;
         }
         self.rt.maps.surface = surface;
         if new_models.is_some() {

@@ -21,13 +21,19 @@ fn stamp_text(target: &mut String, value: &str) {
         }
     }
 }
-fn point(s: &Stage, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+fn sight(s: &Stage, [x, y]: [f32; 2]) -> Vec3 {
     let [right, up, forward] = s.rt.lens.axes();
     let [w, h] = SIZE;
     let v = forward * camera::FOCAL + right * ((2. * x - w) / h) + up * (1. - 2. * y / h);
-    let p =
-        s.rt.ground
-            .ray(s.rt.lens.eye, v.normalize_or_zero() * 480.)?;
+    v.normalize_or_zero() * 480.
+}
+fn point(s: &Stage, pos: [f32; 2], bed: bool) -> Option<[f32; 2]> {
+    let ray = sight(s, pos);
+    let p = if bed {
+        s.rt.ground.detail.bed_ray(s.rt.lens.eye, ray)?
+    } else {
+        s.rt.ground.ray(s.rt.lens.eye, ray)?
+    };
     Some([p.x(), p.z()])
 }
 
@@ -68,11 +74,15 @@ impl Editor {
             if !panel.canvas(pos) || self.mode != Mode::Edit {
                 return Ok(());
             }
-            let Some(p) = point(s, pos) else {
+            if self.rocks.active && self.rocks.tool == rocks::Tool::Select {
+                self.pick_rock(s, sight(s, pos));
+                return Ok(());
+            }
+            let Some(p) = point(s, pos, self.rocks.active) else {
                 return Ok(());
             };
             self.focus = p;
-            if self.planting.is_some() {
+            if self.planting.is_some() || self.rocks.active {
                 self.tool_point(p);
             } else if self.layers && !self.protect && !self.geology {
                 let water = &s.rt.weather.water;
@@ -106,9 +116,13 @@ impl Editor {
             }
         } else if !self.path.is_empty() {
             if panel.canvas(pos)
-                && let Some(p) = point(s, pos)
+                && let Some(p) = point(s, pos, self.rocks.active)
             {
                 self.tool_point(p);
+            }
+            if self.rocks.active {
+                let points = std::mem::take(&mut self.path);
+                return self.rock_path(s, renderer, points);
             }
             if let Some(tool) = self.planting {
                 let path = std::mem::take(&mut self.path);
@@ -268,6 +282,7 @@ impl Editor {
             }
             Enter if ctrl && !self.draft.is_empty() => return self.draw_draft(s, renderer),
             KeyS if ctrl => Action::Publish,
+            KeyI => Action::Outcrops,
             KeyM if ctrl => Action::Layers,
             KeyZ if ctrl => Action::History(false),
             KeyY if ctrl => Action::History(true),
@@ -395,7 +410,7 @@ impl Editor {
             self.dirty = true;
         }
         self.aim = if self.mode == Mode::Edit && canvas && !self.hidden && !self.typing {
-            point(s, pos)
+            point(s, pos, self.rocks.active)
         } else {
             None
         };
@@ -428,7 +443,7 @@ impl Editor {
         self.committed();
         Ok(())
     }
-    fn committed(&mut self) {
+    pub(super) fn committed(&mut self) {
         self.sync = true;
         self.candidate = None;
         self.after = false;
@@ -441,6 +456,7 @@ impl Editor {
         let key = self.review.pending().next().map(str::to_owned);
         if let Some(key) = key {
             self.review_tab = true;
+            self.rocks.active = false;
             self.hidden = false;
             self.focus = self.review.data().requests[&key].at;
             self.message = format!(
@@ -511,6 +527,26 @@ impl Editor {
         }
         match a {
             Hide => self.hidden = !self.hidden,
+            Outcrops => {
+                if self.comparison.is_some() {
+                    return Err("比較を終了してください".into());
+                }
+                self.rocks.active = !self.rocks.active;
+                self.layers = false;
+                self.review_tab = false;
+                self.planting = None;
+                self.geology = false;
+                self.protect = false;
+                self.survey = 0;
+                self.mode = super::Mode::Edit;
+                self.message = if self.rocks.active {
+                    self.rocks.hint()
+                } else {
+                    "地形ブラシ"
+                }
+                .into();
+            }
+            Stone(command) => self.rock_command(s, renderer, command)?,
             SwitchSeason => {
                 let mut doc = self.review.cook().document().clone();
                 let next = other_season(&doc.scene).ok_or("主群落にススキを指定してください")?;
@@ -550,6 +586,7 @@ impl Editor {
                 {
                     return Err("通常の地形エディタで植生を編集してください".into());
                 }
+                self.rocks.active = false;
                 self.planting = if self.planting.is_some() {
                     None
                 } else {
@@ -590,6 +627,7 @@ impl Editor {
                 self.survey = (self.survey + 1) % 6;
             }
             Layers => {
+                self.rocks.active = false;
                 self.planting = None;
                 self.survey = 0;
                 self.layers = !self.layers;
@@ -714,6 +752,7 @@ impl Editor {
                 self.manage(s, renderer, a)?;
             }
             Tool(b) => {
+                self.rocks.active = false;
                 self.planting = None;
                 self.survey = 0;
                 self.protect = false;
@@ -796,6 +835,7 @@ impl Editor {
                 );
             }
             Review(on) => {
+                self.rocks.active = false;
                 self.planting = None;
                 self.survey = 0;
                 self.protect = false;
