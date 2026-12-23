@@ -76,22 +76,96 @@ fn stem_tilt(path: &[Ring]) -> f32 {
     tilt
 }
 
+// Only side roots and branchlets start on the distal part of a wood chart.
+pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: usize, id: u64) {
+    let points = sweep(model, surface, path, sides, id);
+    if matches!(surface, Surface::Root | Surface::Limb) {
+        map_grain(surface, points, sides + 1, path, None);
+    }
+}
+
+// Measure on the actual fluted rings, after rounding the junction.
+// Store the running integral in the first V of each row while mapping,
+// and return the integral number of wraps round the shaft.
+pub(super) fn map_grain(
+    kind: Surface,
+    points: &mut [Vertex],
+    stride: usize,
+    path: &[Ring],
+    collar: Option<usize>,
+) -> f32 {
+    let (tip, points) = points.split_last_mut().unwrap();
+    let (exit, start) = match collar {
+        Some(i) => (i, bark::COLLAR_END),
+        None => (0, bark::DISTAL_START),
+    };
+    let mut girth = 0.;
+    let mut last = 0.;
+    let mut distance = 0.;
+    for (i, ring) in points.chunks_exact_mut(stride).enumerate() {
+        let span: f32 = ring
+            .windows(2)
+            .map(|p| (p[1].position - p[0].position).length())
+            .sum();
+        if i == exit {
+            girth = span;
+        }
+        if i > 0 {
+            distance += 2. * (path[i].p - path[i - 1].p).length() / (span + last).max(1e-6);
+        }
+        ring[0].uv[1] = distance;
+        last = span;
+    }
+    let base = points[exit * stride].uv[1];
+    for (i, ring) in points.chunks_exact_mut(stride).enumerate() {
+        let d = ring[0].uv[1];
+        let v = if i < exit {
+            bark::SHAFT_MARGIN + (start - bark::SHAFT_MARGIN) * d / base
+        } else if i == exit {
+            start
+        } else {
+            bark::shaft_v(kind, start, (d - base) / (distance - base))
+        };
+        for p in ring {
+            p.uv[1] = v;
+        }
+    }
+    let last = &points[points.len() - stride..];
+    let wraps = if collar.is_some() {
+        // The lower stem has roughly half a metre of bark per repeat.
+        (girth / 0.55).round().clamp(1., 5.)
+    } else {
+        last[stride - 1].uv[0] - last[0].uv[0]
+    };
+    // Continue a short way into the gutter. Pulling V back to zero at
+    // the tip would squeeze the entire chart into a few millimetres.
+    tip.uv = [
+        last[0].uv[0] + 0.5 * wraps,
+        last[0].uv[1] + bark::SHAFT_MARGIN / 8.,
+    ];
+    wraps
+}
+
 /// Rotation-minimising sweep. Every longitudinal seam duplicates position
 /// and normal exactly. The bole retains its own substrate up to the tip.
-pub(super) fn tube(
-    model: &mut Model,
+/// Return the last chunk, including the tip for the shaft chart.
+/// Roots and limbs fit in one chunk, including the duplicate seam.
+pub(super) fn sweep<'a>(
+    model: &'a mut Model,
     surface: Surface,
     path: &[Ring],
     sides: usize,
     id: u64,
-) -> periderm::Bed {
+) -> &'a mut [Vertex] {
     let phase = TAU * unit(id, 3);
     let start = (path[1].p - path[0].p).normalize_or_zero();
     let mut u = radial(start, phase);
     let mut tip_dir = start;
     let mut arc = 0.;
+    let mut extra_v = 0.;
     let stride = (sides + 1) as u32;
-    let mut mesh = model.mesh(surface);
+    let mut part = model.mesh_index(surface);
+    let mut mesh = &mut model.parts[part].mesh;
     let mut first = mesh.vertices.len() as u32;
     let repeats = if surface == Surface::Bole {
         (path[0].r * TAU / 0.72).round().clamp(2., 8.)
@@ -107,7 +181,6 @@ pub(super) fn tube(
     };
     let offset = unit(id, 7);
     let tilt = (surface == Surface::Bole).then(|| stem_tilt(path));
-    let mut bed = periderm::Bed::default();
     for (k, ring) in path.iter().enumerate() {
         let p0 = path[k.saturating_sub(1)];
         let p1 = path[(k + 1).min(path.len() - 1)];
@@ -120,12 +193,20 @@ pub(super) fn tube(
         };
         tip_dir = dir;
         let slope = (p0.r - p1.r) / axis.length().max(1e-5);
-        arc += (ring.p - p0.p).length();
+        let step = (ring.p - p0.p).length();
+        arc += step;
+        if surface == Surface::Bole {
+            // Only the upper, narrow part needs a shorter axial pitch.
+            // The underlying relief and scars retain their old coordinates.
+            let width = 0.5 * (ring.r + p0.r) * TAU / repeats;
+            extra_v += step * (1. / (1.4 * width) - 1. / size).max(0.);
+        }
         let v = dir.cross(u).normalize_or_zero();
         u = v.cross(dir);
         if surface == Surface::Bole && mesh.vertices.len() >= PART_LIMIT {
             let shared = mesh.vertices[mesh.vertices.len() - stride as usize..].to_vec();
-            mesh = model.mesh(surface);
+            part = model.mesh_index(surface);
+            mesh = &mut model.parts[part].mesh;
             first = mesh.vertices.len() as u32;
             mesh.vertices.extend(shared);
         }
@@ -150,6 +231,7 @@ pub(super) fn tube(
                 (r, outward + dir * slope)
             };
             let p = ring.p + outward * r;
+            let uv = [uv[0], uv[1] + extra_v];
             mesh.vertices
                 .push(vertex(p, n.normalize_or_zero(), du, uv, 1.));
             if row != first && i < sides {
@@ -160,11 +242,9 @@ pub(super) fn tube(
         let mut last = mesh.vertices[row as usize];
         last.uv[0] += repeats;
         mesh.vertices[end] = last;
-        if surface == Surface::Bole {
-            bed.add(arc, *ring, &mesh.vertices[row as usize..end]);
-        }
     }
-    let mut last = mesh.vertices.len() as u32 - stride;
+    let end = mesh.vertices.len();
+    let mut last = end as u32 - stride;
     let tip = path.last().unwrap().p;
     if surface == Surface::Bole {
         // End the stem on its final ring plane. The cap needs a separate
@@ -184,7 +264,7 @@ pub(super) fn tube(
     for i in last..last + sides as u32 {
         mesh.indices.extend([center, i, i + 1]);
     }
-    bed
+    &mut model.parts[part].mesh.vertices[first as usize..]
 }
 
 pub(super) fn stem(d: &Design, t: f32) -> Ring {
@@ -218,18 +298,15 @@ pub(super) fn stem(d: &Design, t: f32) -> Ring {
     Ring::new(p, r)
 }
 
-pub(super) fn bole(
-    model: &mut Model,
-    d: &Design,
-    check: &impl Fn() -> Result<(), Error>,
-) -> Result<(), Error> {
+pub(super) fn bole(model: &mut Model, d: &Design) -> junction::Collars {
     let steps = (d.height_m / 0.009).ceil() as usize;
     let path: Vec<_> = (0..=steps)
         .filter_map(|i| {
             let ring = stem(d, (i as f32 / steps as f32) * 1.026 - 0.026);
             // Preserve every ring at the root flare and healed collars.
-            // Above them the smoother wood needs fewer longitudinal rows.
-            let stride = if ring.p.y() < 3.8 {
+            // Coarsen smooth wood only while the thin upper branches
+            // still have enough rows for a complete collar.
+            let stride = if ring.p.y() < 3.8 || ring.r < 0.055 {
                 1
             } else if ring.p.y() < 6. {
                 2
@@ -246,7 +323,6 @@ pub(super) fn bole(
     let outward = (toward_sun - axis * axis.dot(toward_sun)).normalize_or_zero();
     model.bark_patch = section.p + outward * section.r;
     model.bark_axis = axis;
-    let bed = tube(model, Surface::Bole, &path, 192, d.seed);
-    check()?;
-    bed.grow(model, d.seed, check)
+    sweep(model, Surface::Bole, &path, 192, d.seed);
+    junction::Collars::new(model, &path, 192)
 }

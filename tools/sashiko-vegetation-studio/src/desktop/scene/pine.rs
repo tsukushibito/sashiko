@@ -15,19 +15,21 @@ use sashiko_renderer::{
 use sashiko_vegetation_cook::{Vec3, tree::pine::Surface};
 use std::sync::Arc;
 
-fn desc(side: u32, channel: usize) -> ImageDesc {
+fn desc(map: &crate::texture::pine::Maps, channel: usize) -> ImageDesc {
+    let width = map.color.side as u32;
+    let height = map.color.height() as u32;
     let mut d = if channel == 0 {
-        ImageDesc::rgba8_srgb(side, side)
+        ImageDesc::rgba8_srgb(width, height)
     } else {
-        ImageDesc::rgba8(side, side)
+        ImageDesc::rgba8(width, height)
     };
-    d.mip_levels = side.ilog2() + 1;
+    d.mip_levels = width.max(height).ilog2() + 1;
     d
 }
 pub(super) fn descriptions(bank: &Bank) -> Vec<ImageDesc> {
     bank.0
         .iter()
-        .flat_map(|m| (0..3).map(|c| desc(m.color.side as u32, c)))
+        .flat_map(|m| (0..3).map(|c| desc(m, c)))
         .collect()
 }
 
@@ -157,7 +159,7 @@ impl Specimen {
             let mut images = Vec::new();
             for c in 0..3 {
                 let pixels = map.levels(kind, c);
-                images.push(upload(r, desc(map.color.side as u32, c), &pixels)?);
+                images.push(upload(r, desc(map, c), &pixels)?);
             }
             let m = materials.insert_pbr(climate.material(&images, kind)?);
             surfaces.push((m, images));

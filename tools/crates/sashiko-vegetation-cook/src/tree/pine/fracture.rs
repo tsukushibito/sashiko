@@ -70,6 +70,31 @@ struct Sheet {
 // stretch this space along the grain and wrap it around the stem.
 const DIR: [[f32; 2]; 3] = [[0.8660254, 0.5], [0., 1.], [-0.8660254, 0.5]];
 
+// A broad flake has stronger fibres inside it and weak interfaces
+// between neighbouring bundles. Vary the *breaking load*, leaving the
+// growth solver to decide which bonds open and which edges stay attached.
+fn bundle(grid: Grid, key: u64, i: usize) -> u64 {
+    let [x, y] = grid.site(i);
+    let count = (grid.columns as f32 / 5.).round().max(1.) as i32;
+    let u = x * count as f32 / grid.columns as f32;
+    let v = y / 8.;
+    let mut distance = f32::INFINITY;
+    let mut best = 0;
+    for row in v.round() as i32 - 1..=v.round() as i32 + 1 {
+        for col in u.round() as i32 - 1..=u.round() as i32 + 1 {
+            let id =
+                super::mix(key ^ ((col.rem_euclid(count) as u64 + 1) << 32) ^ row as u32 as u64);
+            let dx = col as f32 - u + super::signed(id, 1) * 0.44;
+            let dy = row as f32 - v + super::signed(id, 2) * 0.44;
+            let d = dx * dx + dy * dy;
+            if d < distance {
+                (best, distance) = (id, d);
+            }
+        }
+    }
+    best
+}
+
 impl Sheet {
     fn grow<E>(
         grid: Grid,
@@ -101,6 +126,18 @@ impl Sheet {
                 }
             })
             .collect();
+        if !grid.tile {
+            let grain: Vec<_> = (0..grid.len()).map(|i| bundle(grid, key, i)).collect();
+            for (i, strength) in strengths.iter_mut().enumerate() {
+                for (dir, limit) in strength.tension.iter_mut().enumerate() {
+                    *limit *= if grain[i] == grain[links[i][dir]] {
+                        1.18
+                    } else {
+                        0.676
+                    };
+                }
+            }
+        }
         let mut force = vec![[0.; 2]; grid.len()];
         let mut cuts = Vec::new();
         let mut sheet = Self { points, links };

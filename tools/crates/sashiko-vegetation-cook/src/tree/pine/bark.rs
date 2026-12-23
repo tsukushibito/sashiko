@@ -1,5 +1,50 @@
 //! Grain and the smaller generations of peeling cork shared by the
 //! authoring surfaces and the exported pine materials.
+
+/// V runs along a primary root or branch. The shared bark covers the
+/// insertion, with a transition to weathered root or younger branch wood
+/// before the chart used by secondary organs. Keep a margin for mipmaps.
+pub const COLLAR_END: f32 = 0.26;
+pub const DISTAL_START: f32 = 0.62;
+pub const SHAFT_MARGIN: f32 = 0.02;
+
+// One integral wrap stays continuous at the seam. To show fewer
+// fissures on thinner rings we shrink the source footprint in the bake.
+// The taper here is a proxy for each organ's typical narrowing, not
+// a replacement for its measured circumference.
+const END: f32 = 1. - SHAFT_MARGIN;
+const LIMB_TIP: f32 = 0.135;
+const ROOT_TIP_SQRT: f32 = 0.20;
+
+/// Source tile widths within one wrap of a baked cylindrical chart.
+/// Roots narrow earlier than branches. The quadratic profile leaves
+/// particularly little width for the finest part of a root.
+pub fn shaft_width(kind: super::Surface, v: f32) -> f32 {
+    let t = ((v - COLLAR_END) / (END - COLLAR_END)).clamp(0., 1.);
+    if kind == super::Surface::Root {
+        (1. - (1. - ROOT_TIP_SQRT) * t).powi(2)
+    } else {
+        1. - (1. - LIMB_TIP) * t
+    }
+}
+
+/// Invert the integral of 1/width along the chart. Matching that
+/// integral to arc length measured in local circumferences preserves
+/// the aspect of the grain even on an irregular taper.
+pub(super) fn shaft_v(kind: super::Surface, start: f32, fraction: f32) -> f32 {
+    let w = shaft_width(kind, start);
+    let t = if kind == super::Surface::Root {
+        // The integral of a reciprocal square is a reciprocal.
+        let ratio = ROOT_TIP_SQRT / w.sqrt();
+        fraction / (ratio + fraction * (1. - ratio))
+    } else {
+        // The integral of a reciprocal linear width is logarithmic.
+        let ratio = LIMB_TIP / w;
+        (1. - ratio.powf(fraction)) / (1. - ratio)
+    };
+    start + (END - start) * t
+}
+
 fn hash(x: i32, y: i32, nx: i32, ny: i32) -> u64 {
     super::mix((x.rem_euclid(nx) as u64 + 1) << 32 | (y.rem_euclid(ny) as u64 + 1))
 }

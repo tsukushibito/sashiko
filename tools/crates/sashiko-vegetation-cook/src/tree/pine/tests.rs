@@ -77,7 +77,9 @@ fn bark_frames_face_out_on_thin_folds_and_tight_bends() {
         },
     ] {
         let mut model = Model::default();
-        wood::bole(&mut model, &d, &|| Ok(())).unwrap();
+        wood::bole(&mut model, &d)
+            .finish(&mut model, d.seed, &|| Ok(()))
+            .unwrap();
         assert!(model.counts.bark_plates > 0);
         for part in &model.parts {
             check_bark_frames(&part.mesh);

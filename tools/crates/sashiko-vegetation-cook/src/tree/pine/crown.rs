@@ -61,9 +61,13 @@ impl Limb {
     }
 }
 
-fn dead(model: &mut Model, a: Limb) {
+fn dead(model: &mut Model, a: Limb, collars: Option<&mut junction::Collars>) {
     let path = a.path(2, 1.27);
-    tube(model, Surface::Limb, &path, 9, a.id);
+    if let Some(collars) = collars {
+        collars.attach(model, Surface::Limb, &path, 18, a.id);
+    } else {
+        tube(model, Surface::Limb, &path, 9, a.id);
+    }
     model.counts.dead_limbs += 1;
     for i in 0..2 {
         let s = seed(a.id, i);
@@ -80,9 +84,13 @@ fn dead(model: &mut Model, a: Limb) {
     }
 }
 
-fn fan(model: &mut Model, d: &Design, a: Limb, order: usize) {
+fn fan(model: &mut Model, d: &Design, a: Limb, order: usize, collars: &mut junction::Collars) {
     let path = a.path(order, d.bend);
-    tube(model, Surface::Limb, &path, [32, 14, 8, 5][order], a.id);
+    if order == 0 {
+        collars.attach(model, Surface::Limb, &path, 40, a.id);
+    } else {
+        tube(model, Surface::Limb, &path, [14, 8][order - 1], a.id);
+    }
     if order < 2 && unit(a.id, 142) < 0.76 {
         let mut base = sample(&path, 0.19 + unit(a.id, 143) * 0.2);
         base.r *= 0.23;
@@ -95,6 +103,7 @@ fn fan(model: &mut Model, d: &Design, a: Limb, order: usize) {
                 rise: -a.reach * 0.12,
                 id: seed(a.id, 777),
             },
+            None,
         );
     }
     // Mature, light-seeking boughs carry more independent terminal fans
@@ -139,7 +148,7 @@ fn fan(model: &mut Model, d: &Design, a: Limb, order: usize) {
             id,
         };
         if order < 2 {
-            fan(model, d, child, order + 1);
+            fan(model, d, child, order + 1, collars);
         } else {
             let support = child.path(3, d.bend);
             tube(model, Surface::Limb, &support, 5, id);
@@ -151,9 +160,9 @@ fn fan(model: &mut Model, d: &Design, a: Limb, order: usize) {
 pub(super) fn build(
     model: &mut Model,
     d: &Design,
-    check: impl Fn() -> Result<(), Error>,
+    collars: &mut junction::Collars,
+    check: &impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    wood::bole(model, d, &check)?;
     let start = TAU * unit(d.seed, 160);
     for k in 0..6 {
         let s = seed(d.seed, 210 + k);
@@ -170,6 +179,7 @@ pub(super) fn build(
                 rise: reach * signed(s, 1) * 0.65,
                 id: s,
             },
+            Some(collars),
         );
     }
     for k in 0..17 {
@@ -199,6 +209,7 @@ pub(super) fn build(
                 id,
             },
             0,
+            collars,
         );
     }
     let top = stem(d, 1.);
@@ -215,6 +226,7 @@ pub(super) fn build(
                 id,
             },
             1,
+            collars,
         );
     }
     Ok(())

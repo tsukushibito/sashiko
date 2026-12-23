@@ -30,6 +30,7 @@ pub struct Maps {
 }
 
 pub struct Image {
+    /// Row width in pixels. Source tiles are square, baked wood can be taller.
     pub side: usize,
     pub pixels: Vec<[u8; 4]>,
 }
@@ -71,9 +72,21 @@ impl Image {
     }
 
     pub fn build(side: usize, f: impl FnMut(usize, usize) -> [u8; 4]) -> Self {
-        let mut f = f;
-        let pixels = (0..side * side).map(|i| f(i % side, i / side)).collect();
-        Self { side, pixels }
+        Self::build_rect(side, side, f)
+    }
+
+    fn build_rect(width: usize, height: usize, mut f: impl FnMut(usize, usize) -> [u8; 4]) -> Self {
+        let pixels = (0..width * height)
+            .map(|i| f(i % width, i / width))
+            .collect();
+        Self {
+            side: width,
+            pixels,
+        }
+    }
+
+    pub fn height(&self) -> usize {
+        self.pixels.len() / self.side
     }
 
     pub fn at(&self, x: usize, y: usize) -> [u8; 4] {
@@ -122,8 +135,8 @@ impl Image {
 
     fn half(&self, filter: Filter) -> Self {
         Self {
-            side: self.side / 2,
-            pixels: mip::downsample(&self.pixels, self.side, self.side, filter),
+            side: (self.side / 2).max(1),
+            pixels: mip::downsample(&self.pixels, self.side, self.height(), filter),
         }
     }
 
@@ -136,11 +149,11 @@ impl Image {
     }
 
     fn mips(&self, filter: Filter) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(6 * self.side * self.side);
+        let mut bytes = Vec::with_capacity(6 * self.pixels.len());
         bytes.extend_from_slice(self.pixels.as_flattened());
         let mut prev = self;
         let mut mip;
-        while prev.side > 1 {
+        while prev.pixels.len() > 1 {
             mip = prev.downsample(filter);
             bytes.extend_from_slice(mip.pixels.as_flattened());
             prev = &mip;
@@ -149,7 +162,7 @@ impl Image {
     }
 
     pub fn save_png(&self, path: &Path) -> Result<()> {
-        save_png(path, self.side, self.side, self.pixels.as_flattened())
+        save_png(path, self.side, self.height(), self.pixels.as_flattened())
     }
 }
 

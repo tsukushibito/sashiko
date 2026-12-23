@@ -79,7 +79,15 @@ fn bed(model: &mut Model, surface: Surface) {
 
 /// Smooth only the support that a woody root can bridge, preserving the
 /// smaller cracks in the underlying specimen rock.
-fn root(model: &mut Model, from: Ring, angle: f32, length: f32, id: u64, order: usize) {
+fn root(
+    model: &mut Model,
+    from: Ring,
+    angle: f32,
+    length: f32,
+    id: u64,
+    order: usize,
+    collars: &mut junction::Collars,
+) {
     let dir = flat(angle);
     let side = Vec3::Y.cross(dir);
     let steps = [140, 52, 24][order];
@@ -126,7 +134,11 @@ fn root(model: &mut Model, from: Ring, angle: f32, length: f32, id: u64, order: 
             * (from.p.y() - support).max(0.);
         r.p[1] = r.p.y().min(support + 0.48 * r.r + allowance);
     }
-    wood::tube(model, Surface::Root, &path, [56, 18, 8][order], id);
+    if order == 0 {
+        collars.attach(model, Surface::Root, &path, 56, id);
+    } else {
+        wood::tube(model, Surface::Root, &path, [18, 8][order - 1], id);
+    }
     if order < 2 {
         for j in 0..3 {
             let s = seed(id, j + 10);
@@ -140,12 +152,13 @@ fn root(model: &mut Model, from: Ring, angle: f32, length: f32, id: u64, order: 
                 length * (0.32 + 0.26 * unit(s, 3)),
                 s,
                 order + 1,
+                collars,
             );
         }
     }
 }
 
-pub(super) fn build(model: &mut Model, d: &Design) {
+pub(super) fn build(model: &mut Model, d: &Design, collars: &mut junction::Collars) {
     bed(model, Surface::Soil);
     bed(model, Surface::Granite);
     model.roots = Vec3::new(0.27, 0.43, 0.37);
@@ -164,6 +177,7 @@ pub(super) fn build(model: &mut Model, d: &Design) {
             (1.55 + 1.12 * unit(id, 4)) * d.root_spread,
             id,
             0,
+            collars,
         );
     }
 }

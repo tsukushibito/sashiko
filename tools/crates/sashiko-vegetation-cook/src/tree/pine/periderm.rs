@@ -13,12 +13,14 @@ pub(super) struct Bed {
     rows: Vec<(f32, Ring)>,
     points: Vec<Vec3>,
     sides: usize,
+    root_exit: Option<f32>,
 }
 
 struct Sample {
     p: Vec3,
     n: Vec3,
     du: Vec3,
+    plane: Vec3,
 }
 
 /// Old, overgrown branch bases on the lower stem. A shallow pit is
@@ -55,6 +57,13 @@ pub(super) fn scar(id: u64, u: f32, arc: f32) -> Scar {
 }
 
 impl Bed {
+    pub(super) fn root(exit: f32) -> Self {
+        Self {
+            root_exit: Some(exit),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn add(&mut self, arc: f32, ring: Ring, row: &[Vertex]) {
         self.sides = row.len();
         self.rows.push((arc, ring));
@@ -81,16 +90,24 @@ impl Bed {
             point(row + 1, i),
             point(row + 1, j),
         );
-        let p = if f + t <= 1. {
-            p + (q - p) * f + (r - p) * t
+        let (p, plane) = if f + t <= 1. {
+            (p + (q - p) * f + (r - p) * t, (q - p).cross(r - p))
         } else {
-            s + (q - s) * (1. - t) + (r - s) * (1. - f)
+            (
+                s + (q - s) * (1. - t) + (r - s) * (1. - f),
+                (r - s).cross(q - s),
+            )
         };
         let axis = (hi.p - lo.p) / (b - a);
         let outward = (p - blend(lo.p, hi.p, t)).normalize_or_zero();
         let du = axis.cross(outward).normalize_or_zero();
         let n = (outward + axis * ((lo.r - hi.r) / (b - a))).normalize_or_zero();
-        Sample { p, n, du }
+        Sample {
+            p,
+            n,
+            du,
+            plane: plane.normalize_or_zero(),
+        }
     }
 
     pub(super) fn grow(
@@ -99,15 +116,27 @@ impl Bed {
         id: u64,
         check: &impl Fn() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let radius = self.rows.iter().find(|r| r.1.p.y() >= 1.3).unwrap().1.r;
-        let last = self
-            .rows
-            .iter()
-            .find(|(_, r)| r.p.y() > 6.85 || r.r < 0.05)
-            .unwrap_or_else(|| self.rows.last().unwrap())
-            .0;
+        let (radius, last) = if let Some(exit) = self.root_exit {
+            let r = self.rows.iter().map(|(_, r)| r.r).fold(0., f32::max);
+            if r < 0.056 {
+                return Ok(());
+            }
+            (
+                r,
+                (exit + (r * 5.).clamp(0.45, 1.02)).min(self.rows.last().unwrap().0),
+            )
+        } else {
+            let radius = self.rows.iter().find(|r| r.1.p.y() >= 1.3).unwrap().1.r;
+            let last = self
+                .rows
+                .iter()
+                .find(|(_, r)| r.p.y() > 6.85 || r.r < 0.05)
+                .unwrap_or_else(|| self.rows.last().unwrap())
+                .0;
+            (radius, last)
+        };
         let grid = Grid {
-            columns: 2 * (radius * TAU / 0.0151).round().clamp(40., 155.) as usize,
+            columns: 2 * (radius * TAU / 0.0146).round().clamp(24., 155.) as usize,
             rows: (last / STEP).floor() as usize,
             tile: false,
         };
@@ -132,7 +161,7 @@ impl Bed {
                 let u = (i % grid.columns) as f32 / grid.columns as f32;
                 let h = heights[i / grid.columns];
                 let uv = [u, h * 0.1];
-                (1.082 - 0.152 * h
+                1.53 * (1.04 - 0.129 * h
                     + 0.274 * bark::noise(uv, 9, 14)
                     + 0.084 * bark::noise(uv, 21, 29))
                 .max(0.068)
@@ -140,6 +169,24 @@ impl Bed {
             check,
         )?;
         check()?;
+        if let Some(exit) = self.root_exit {
+            // Exposed buttresses retain the lower stem's scales. Break up
+            // their ends along the grain and leave buried rootlets bare.
+            for (i, c) in cells.iter_mut().enumerate() {
+                if c.island == 0 {
+                    continue;
+                }
+                let arc = i.div_euclid(grid.columns) as f32 * STEP;
+                let u = (i % grid.columns) as f32 / grid.columns as f32;
+                let loss = (arc - exit) / (last - exit);
+                let site = self.sample(u, arc);
+                let tip =
+                    0.82 + 0.46 * bark::noise([u, arc], 9, 2) + 0.1 * bark::noise([u, arc], 29, 6);
+                if arc < 0.55 * exit || loss > tip || site.p.y() < -0.04 || site.n.y() < -0.37 {
+                    c.island = 0;
+                }
+            }
+        }
         // Reserve an empty ring at each end for the closing contours.
         for i in 0..grid.columns {
             cells[i].island = 0;
@@ -149,7 +196,7 @@ impl Bed {
     }
 }
 
-const STEP: f32 = 0.0191;
+const STEP: f32 = 0.0180;
 
 struct Cylinder {
     grid: Grid,
@@ -245,6 +292,8 @@ struct Corner {
 struct Plate {
     depth: f32,
     curvature: f32,
+    lip: f32,
+    wear: f32,
     anchors: Vec<[f32; 2]>,
     center: [f32; 2],
     shift: [f32; 2],
@@ -267,20 +316,32 @@ impl Plate {
             age += cells[i].weathering();
         }
         let center = center.map(|v| v / group.len() as f32);
+        // Prefer the released side of an asymmetric attachment. Leave
+        // direction to local grain only when the support is centred.
+        let support = anchors.iter().map(|p| p[0]).sum::<f32>() / anchors.len() as f32;
+        let lip = (center[0] - support + 0.72 * signed(id, 18)).signum();
         let arc = center[1] * STEP;
         let ring = bed.rows[bed.rows.partition_point(|r| r.0 < arc)].1;
         let exposure = age / group.len() as f32;
         let site = [center[0] / cylinder.grid.columns as f32, arc * 0.1];
         let shelter = 0.238 * bark::noise(site, 8, 12) + 0.145 * signed(id, 11);
         let weather = (exposure * (1.065 - ring.p.y() * 0.139 + shelter)).clamp(0., 1.);
-        let depth = (0.00106 + 0.00226 * weather) * (0.65 + 0.69 * unit(id, 7));
+        let loss = (1.42 * bark::noise(site, 8, 27) + 0.27 * signed(id, 14)).clamp(0., 1.);
+        let depth = (0.00082 + 0.00178 * weather) * (0.65 + 0.69 * unit(id, 7));
         Self {
             depth,
-            curvature: (2.6 + 25. * unit(id, 8).powi(3)) * (0.6 + 0.4 * exposure),
+            curvature: (7.4 + 30. * unit(id, 8).powi(2)) * (0.6 + 0.4 * exposure),
+            lip,
+            wear: 0.165 + 0.082 * (1. - weather) + 0.21 * loss,
             anchors,
             center,
             shift: [
-                0.188 + 0.54 * (1. - weather) + 0.12 * signed(id, 9),
+                (0.20
+                    + (arc * 0.096).min(0.17)
+                    + 0.28 * (1. - weather)
+                    + 0.107 * signed(id, 9)
+                    + 0.28 * loss)
+                    .min(0.815),
                 unit(id, 6),
             ],
             pitch: ring.r * TAU / cylinder.grid.columns as f32,
@@ -296,7 +357,7 @@ impl Plate {
             .map(|&[a, b]| ((x - a) * self.pitch).powi(2) + ((y - b) * STEP).powi(2))
             .fold(f32::INFINITY, f32::min);
         let angle = (d2.sqrt() * self.curvature).min(1.);
-        ((1. - angle.cos()) / self.curvature).min(0.0040)
+        ((1. - angle.cos()) / self.curvature).min(0.0065)
     }
 
     fn build(
@@ -317,16 +378,25 @@ impl Plate {
             let c = cells[i];
             let p = cylinder.site(i, group[0]);
             let mut pair = |site: [f32; 2], edge: bool| {
-                let [u, arc] = cylinder.warp(site);
+                let dx = site[0] - self.center[0];
+                let [u, arc] = cylinder.warp([
+                    site[0] - dx * self.wear,
+                    site[1] - 0.038 * (site[1] - self.center[1]),
+                ]);
                 let hit = bed.sample(u, arc);
-                let lift = if c.loose { self.lift(site) } else { 0. };
+                let lift = if c.loose {
+                    let lip = (0.45 + 0.42 * self.lip * dx).clamp(0., 1.);
+                    self.lift(site) * (0.044 + 0.956 * lip * lip)
+                } else {
+                    0.
+                };
                 // Both surfaces meet at a paper-thin rim. Free lips
                 // rise together. The back of the bonded core stays buried.
                 let height = if edge {
                     let sink = if c.loose {
                         0.11
                     } else {
-                        0.12 + 0.45 * unit(cylinder.id, i as u64)
+                        0.15 + 0.50 * unit(cylinder.id, i as u64)
                     };
                     [lift - self.depth * sink; 2]
                 } else {
@@ -372,7 +442,7 @@ impl Plate {
                 ][d];
                 let slip = x * c.slip[0] + y * c.slip[1];
                 let f =
-                    (0.421 + 0.82 * slip + 0.088 * signed(i as u64, d as u64)).clamp(0.153, 0.48);
+                    (0.275 + 0.58 * slip + 0.126 * signed(i as u64, d as u64)).clamp(0.130, 0.448);
                 let q = [p[0] + f * x, p[1] + f * y];
                 rim[d] = pair(q, true);
             }
@@ -443,7 +513,8 @@ fn contour(i: usize, grid: Grid, corners: &[Option<Corner>], mesh: &mut Mesh) {
 }
 
 // Fit the interior to the triangles the viewer sees under the sheets,
-// including the flare and healed collars. Never move the shared rim.
+// including the flare and healed collars. Use the local triangle's plane:
+// radial estimates miss steep buttresses. Never move the shared rim.
 fn fit_face(bed: &Bed, vertices: &mut [Vertex], indices: &[u32], first: u32, sites: &[[f32; 2]]) {
     for tri in indices.as_chunks::<6>().0 {
         let [i, j, k] = [tri[0], tri[1], tri[2]].map(|i| (i - first) as usize);
@@ -456,10 +527,10 @@ fn fit_face(bed: &Bed, vertices: &mut [Vertex], indices: &[u32], first: u32, sit
         let [a, b, c] = [i, j, k].map(|n| sites[n / 2]);
         let hit = bed.sample((a[0] + b[0] + c[0]) / 3., (a[1] + b[1] + c[1]) / 3.);
         let center = (vertices[i].position + vertices[j].position + vertices[k].position) / 3.;
-        let delta = (hit.p - center).dot(hit.n) + 0.00086;
+        let delta = (hit.p - center).dot(hit.plane) + 0.00086;
         if delta > 0. {
             for n in [i, j, k] {
-                vertices[n].position += hit.n * delta;
+                vertices[n].position += hit.plane * delta;
             }
         }
     }

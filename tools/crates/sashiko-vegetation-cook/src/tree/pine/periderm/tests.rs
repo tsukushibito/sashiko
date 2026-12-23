@@ -162,3 +162,34 @@ fn an_isolated_fragment_without_support_is_shed() {
     assert!(model.parts.is_empty());
     assert_eq!(model.counts.bark_plates, 0);
 }
+
+#[test]
+fn a_plate_follows_the_actual_plane_of_a_swollen_collar() {
+    let mut bed = cylinder();
+    // Push a single corner out as a buttress would. The nominal radius
+    // and axis stay unchanged, so their normal misses this steep plane.
+    let i = bed.sides * 2;
+    bed.points[i][0] += 0.024;
+    let u = 0.20 / bed.sides as f32;
+    let arc = 1.13;
+    let hit = bed.sample(u, arc);
+    assert!(hit.plane.dot(hit.n) < 0.7);
+    let mut vertices = Vec::new();
+    let sites = [
+        [u - 0.0004, arc - 0.002],
+        [u + 0.0004, arc - 0.002],
+        [u, arc + 0.004],
+    ];
+    for [s, t] in sites {
+        let p = bed.sample(s, t).p - hit.plane * 0.0003;
+        for pos in [p, p - hit.plane * 0.001] {
+            vertices.push(vertex(pos, hit.n, hit.du, [0.; 2], 1.));
+        }
+    }
+    let front = |v: &[Vertex]| (v[0].position + v[2].position + v[4].position) / 3.;
+    let back = vertices[1].position;
+    assert!((front(&vertices) - hit.p).dot(hit.plane) < 0.);
+    fit_face(&bed, &mut vertices, &[0, 2, 4, 1, 5, 3], 0, &sites);
+    assert!((front(&vertices) - hit.p).dot(hit.plane) > 0.0008);
+    assert_eq!(vertices[1].position, back);
+}

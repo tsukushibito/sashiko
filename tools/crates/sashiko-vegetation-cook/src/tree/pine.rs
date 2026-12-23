@@ -5,6 +5,7 @@ pub mod bark;
 mod crown;
 mod fracture;
 mod ground;
+mod junction;
 mod periderm;
 mod scales;
 mod shoot;
@@ -208,11 +209,10 @@ impl Model {
     pub fn height(&self) -> f32 {
         self.max.y()
     }
-    fn mesh(&mut self, surface: Surface) -> &mut Mesh {
+    fn mesh_index(&mut self, surface: Surface) -> usize {
         // Start a new primitive *between* organs. This bounds upload sizes
         // and skin dispatches without dropping a single branch or needle.
-        let i = self
-            .parts
+        self.parts
             .iter()
             .rposition(|p| p.surface == surface && p.mesh.vertices.len() < PART_LIMIT)
             .unwrap_or_else(|| {
@@ -221,7 +221,11 @@ impl Model {
                     mesh: Mesh::default(),
                 });
                 self.parts.len() - 1
-            });
+            })
+    }
+
+    fn mesh(&mut self, surface: Surface) -> &mut Mesh {
+        let i = self.mesh_index(surface);
         &mut self.parts[i].mesh
     }
 }
@@ -243,9 +247,13 @@ pub fn generate(d: &Design, cancelled: impl Fn() -> bool) -> Result<Model, Error
             .collect(),
         ..Model::default()
     };
-    ground::build(&mut model, d);
+    let mut collars = wood::bole(&mut model, d);
     check()?;
-    crown::build(&mut model, d, check)?;
+    ground::build(&mut model, d, &mut collars);
+    check()?;
+    crown::build(&mut model, d, &mut collars, &check)?;
+    check()?;
+    collars.finish(&mut model, d.seed, &check)?;
     model.shoots.retain(|s| !s.placements.is_empty());
     for part in model.parts.iter().filter(|p| !p.surface.is_site()) {
         check()?;
