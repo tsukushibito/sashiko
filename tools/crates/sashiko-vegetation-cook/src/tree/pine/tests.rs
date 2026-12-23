@@ -48,6 +48,7 @@ fn master_grows_paired_needles_on_real_shoots() {
         model.cone
     );
     assert!(model.counts.shoots > 1000 && model.counts.pairs > model.counts.shoots * 20);
+    assert!(model.counts.bark_plates > 0);
     assert!(model.cone.is_some() && model.bud.z() > 1.);
     assert!(model.min.y() < 0. && model.height() > d.height_m);
     let mut needles = 0;
@@ -67,6 +68,16 @@ fn master_grows_paired_needles_on_real_shoots() {
             assert!(v.position.length().is_finite());
             assert!((v.normal.dot(v.normal) - 1.).abs() < 1e-4);
             assert!((t.dot(t) - 1.).abs() < 1e-4 && v.normal.dot(t).abs() < 1e-3);
+        }
+        if part.surface == Surface::OuterBark {
+            assert_eq!(copies, 1);
+            for tri in m.indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| &m.vertices[i as usize]);
+                let face = (b.position - a.position).cross(c.position - a.position);
+                assert!(face.dot(a.normal + b.normal + c.normal) > 0.);
+                let [u, v] = [b, c].map(|p| [p.uv[0] - a.uv[0], p.uv[1] - a.uv[1]]);
+                assert!(u[0] * v[1] > u[1] * v[0]);
+            }
         }
         if part.surface == Surface::Needle {
             assert_eq!(m.vertices.len() % 26, 0);

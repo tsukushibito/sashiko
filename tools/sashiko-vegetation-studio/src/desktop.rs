@@ -285,6 +285,7 @@ impl Session {
                 8..=14 => Action::Frame(pine::Framing::ALL[self.frames as usize - 8]),
                 15 => Action::Reset,
                 16 => Action::Next,
+                22..=24 => Action::Frame(pine::Framing::PATCH[self.frames as usize - 22]),
                 55 | 65 => Action::Compare,
                 76 => Action::Undo,
                 _ => return Ok(()),
@@ -595,8 +596,8 @@ fn capture(
 
 fn frame_plant(e: &mut Editor, frame: &str) {
     let p = e.shown().clone();
-    if matches!(p.as_ref(), crate::studio::Preview::Pine(_)) {
-        e.orbit.frame(pine::Framing::parse(frame));
+    if let crate::studio::Preview::Pine(tree) = p.as_ref() {
+        e.orbit.frame(pine::Framing::parse(frame), &tree.model);
         return;
     }
     e.orbit.fit(&p);
@@ -802,7 +803,7 @@ fn open(
         _ => Lighting::Day,
     };
     let frame = args.get_one::<String>("framing").unwrap();
-    if matches!(frame.as_str(), "bark" | "roots" | "cone")
+    if (pine::Framing::parse(frame).is_bark() || matches!(frame.as_str(), "roots" | "cone"))
         && !matches!(editor.shown().as_ref(), crate::studio::Preview::Pine(_))
     {
         return Err("this framing requires an akamatsu-master".into());

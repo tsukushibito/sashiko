@@ -380,7 +380,7 @@ impl Panel {
             if e.entry.is_some() {
                 "Enter  確定       Esc  キャンセル"
             } else if matches!(d, Document::Pine(_)) {
-                "数字キー 1 ～ 7 で観察位置を切替"
+                "1 ～ 7  観察位置      8・9・0  樹皮の角度"
             } else {
                 "数値をクリックして直接入力"
             },

@@ -30,21 +30,25 @@ fn encode(v: Vec3) -> [u8; 4] {
 
 pub(super) fn bake(bark: &Image) -> (Image, Image) {
     let n = bark.side;
-    let grid = Grid::Tile(n);
     let fine = bark.pixels.iter().copied().map(light).collect::<Vec<_>>();
-    let medium = grid.smooth(&fine, 1);
-    let broad = grid.smooth(&medium, 2);
-    let normal = Image::build(n, |x, y| {
-        let [fx, fy] = grid.slope(&fine, x, y, 1);
-        let [mx, my] = grid.slope(&medium, x, y, 2);
-        let [bx, by] = grid.slope(&broad, x, y, 4);
-        let gradient = |f: f32, m: f32, b: f32| 1.8 * f + 1.25 * m + 0.8 * b;
-        encode(Vec3::new(gradient(fx, mx, bx), gradient(fy, my, by), 1.))
-    });
+    let normal = relief(n, &fine);
     let orm = Image::build(n, |x, y| {
         [255, (232. - fine[y * n + x] * 44.) as u8, 0, 255]
     });
     (normal, orm)
+}
+
+pub(super) fn relief(n: usize, fine: &[f32]) -> Image {
+    let grid = Grid::Tile(n);
+    let medium = grid.smooth(fine, 1);
+    let broad = grid.smooth(&medium, 2);
+    Image::build(n, |x, y| {
+        let [fx, fy] = grid.slope(fine, x, y, 1);
+        let [mx, my] = grid.slope(&medium, x, y, 2);
+        let [bx, by] = grid.slope(&broad, x, y, 4);
+        let gradient = |f: f32, m: f32, b: f32| 1.8 * f + 1.25 * m + 0.8 * b;
+        encode(Vec3::new(gradient(fx, mx, bx), gradient(fy, my, by), 1.))
+    })
 }
 
 /// Accumulate the original unit vectors. Normalize only on output so that

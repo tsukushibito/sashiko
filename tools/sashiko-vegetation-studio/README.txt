@@ -25,13 +25,17 @@ JSON のドロップでも開けます。Ctrl+E で exports/gltf にモデルを
 「樹木」→「アカマツ」→「高精細な原木を作る」でシードを引き継ぎ、個別の針葉を持つ木を作ります。
 1～7 が全景・根元・樹皮・樹冠・枝先・針葉・松かさの各視点になります。B で岩と土、
 W で風、C で曇り、R で濡れを切り替えます。「枝幹」で枝のつながりを確認できます。
+3 で樹皮を選ぶと、同じ箇所を正面（8）、48 度（9）、72 度（0）から確認できます。
+標準照明で風を止めて比べると、灰褐色の外皮が赤褐色の下地を隠す様子が分かります。
 保存は小さな設計 JSON だけです。書き出しでは枝先と松かさを共有する静止モデル 1 点を作ります。
+glTF を別の場所に移すときは、同じフォルダーの .bin と材質画像 18 枚も一緒に移します。
 全景もすべての葉を描画するため、操作時のフレームレートが下がる場合があります。
 「従来のアカマツ」でゲーム用プリセットを開きます。編集中の原木は先に保存してください。
 
 PowerShell からの実行例
 
 .\vegetation.exe edit --preset akamatsu-master --out .\master
+.\vegetation.exe edit --preset akamatsu-master --out .\master --framing bark-oblique
 .\vegetation.exe edit --preset akamatsu-master --out .\photos --clean --study --photo-samples 8
 
 .\vegetation.exe edit --preset keyaki --vulkan --out .\keyaki

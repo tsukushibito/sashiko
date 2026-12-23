@@ -1,5 +1,5 @@
-//! Continuous periodic bark field shared by bole displacement and map baking.
-//! All coordinates are in bark tiles. On the bole a tile spans four courses.
+//! Periodic relief for wood and the root and limb maps. The bole uses
+//! shallow relief under the separate scales built in `periderm`.
 #[derive(Debug, Clone, Copy)]
 pub struct Plate {
     pub height_m: f32,

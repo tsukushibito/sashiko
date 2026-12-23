@@ -4,6 +4,7 @@
 pub mod bark;
 mod crown;
 mod ground;
+mod periderm;
 mod scales;
 mod shoot;
 mod wood;
@@ -98,17 +99,19 @@ pub enum Surface {
     Limb,
     Scale,
     Needle,
+    OuterBark,
     Soil,
     Granite,
 }
 
 impl Surface {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Root,
         Self::Bole,
         Self::Limb,
         Self::Scale,
         Self::Needle,
+        Self::OuterBark,
         Self::Soil,
         Self::Granite,
     ];
@@ -161,6 +164,7 @@ pub struct Counts {
     pub pairs: usize,
     pub cones: usize,
     pub dead_limbs: usize,
+    pub bark_plates: usize,
 }
 
 #[derive(Default)]
@@ -173,6 +177,10 @@ pub struct Model {
     pub bud: Vec3,
     pub cone: Option<Vec3>,
     pub bark: Vec3,
+    /// Fixed patch on the nominal bole, before relief or peeling. Changing
+    /// the skin must not change the cameras used for comparisons.
+    pub bark_patch: Vec3,
+    pub bark_axis: Vec3,
     pub roots: Vec3,
     pub min: Vec3,
     pub max: Vec3,

@@ -120,6 +120,7 @@ pub enum Drag {
 #[derive(Default)]
 pub struct Orbit {
     pub framing: Framing,
+    pub fixed_patch: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
@@ -128,10 +129,12 @@ pub struct Orbit {
 }
 impl Orbit {
     pub fn fit(&mut self, preview: &Preview) {
-        if let Preview::Pine(_) = preview {
-            self.frame(Framing::Whole);
+        if let Preview::Pine(p) = preview {
+            self.frame(Framing::Whole, &p.model);
             return;
         }
+        self.framing = Framing::Whole;
+        self.fixed_patch = false;
         self.meters = match preview {
             Preview::Pine(_) => unreachable!(),
             Preview::Grass(g) => g.mesh.height.max(g.mesh.span) * 1.16,
@@ -252,6 +255,15 @@ impl Editor {
         }
     }
 
+    fn follow_patch(&mut self) {
+        if self.orbit.fixed_patch {
+            let shown = self.shown().clone();
+            if let Preview::Pine(p) = shown.as_ref() {
+                self.orbit.orient(&p.model);
+            }
+        }
+    }
+
     pub fn poll(&mut self) -> Result<()> {
         if self.studio.poll()? {
             if let Preview::Grass(g) = self.studio.preview.as_ref()
@@ -263,6 +275,8 @@ impl Editor {
                 self.mode = Mode::Tree;
                 self.orbit.fit(&self.studio.preview);
                 self.fit_next = false;
+            } else if !self.comparing {
+                self.follow_patch();
             }
             self.dirty = true;
         }
@@ -327,7 +341,12 @@ impl Editor {
                 self.tab = self::Tab::Form;
                 self.change(Document::Pine(preset), false, true)?;
             }
-            Frame(frame) => self.orbit.frame(frame),
+            Frame(frame) => {
+                let shown = self.shown().clone();
+                if let Preview::Pine(p) = shown.as_ref() {
+                    self.orbit.frame(frame, &p.model);
+                }
+            }
             Wet => self.meadow.values[0] = 1. - self.meadow.values[0],
             Cloud => self.meadow.cloud = !self.meadow.cloud,
             SiteVisible => self.site_visible = !self.site_visible,
@@ -407,6 +426,8 @@ impl Editor {
                     let p = self.shown().clone();
                     self.orbit.fit(&p);
                     self.mode = Default::default();
+                } else {
+                    self.follow_patch();
                 }
             }
             Save => {
@@ -537,8 +558,10 @@ impl Editor {
                     o.pan[0] -= dx * scale;
                     o.pan[1] += dy * scale;
                 } else {
+                    o.fixed_patch = false;
                     o.yaw -= dx * 0.008;
-                    o.pitch = (o.pitch + dy * 0.007).clamp(-0.32, 1.46);
+                    let min_pitch = if o.framing.is_bark() { -1.46 } else { -0.32 };
+                    o.pitch = (o.pitch + dy * 0.007).clamp(min_pitch, 1.46);
                 }
             }
             Some(Drag::Adjust(f, r, vertical, merge)) => {
@@ -626,6 +649,9 @@ impl Editor {
                 KeyR => Some(Wet),
                 KeyC => Some(Cloud),
                 KeyB => Some(SiteVisible),
+                Digit8 => Some(Frame(Framing::BarkFace)),
+                Digit9 => Some(Frame(Framing::BarkOblique)),
+                Digit0 => Some(Frame(Framing::BarkEdge)),
                 _ => [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
                     .iter()
                     .position(|&key| key == code)
@@ -663,6 +689,20 @@ mod tests {
     use super::*;
     use crate::studio::tests::{fixture, settle};
     use std::fs;
+
+    #[test]
+    fn fitting_another_plant_leaves_the_bark_controls_behind() -> Result<()> {
+        let studio = fixture()?;
+        let mut orbit = Orbit {
+            framing: Framing::BarkEdge,
+            fixed_patch: true,
+            ..Default::default()
+        };
+        orbit.fit(&studio.preview);
+        assert_eq!(orbit.framing, Framing::Whole);
+        assert!(!orbit.fixed_patch);
+        Ok(())
+    }
 
     #[test]
     fn silvergrass_shortcut_rebuilds_material_and_gpu_stand_and_supports_undo() -> Result<()> {

@@ -22,7 +22,8 @@ impl Bank {
         // the document. Preserve the order of the material slots.
         let bake = |kind| -> Result<Maps> {
             Ok(match kind {
-                Surface::Bole | Surface::Root | Surface::Limb => wood(&source, kind),
+                Surface::Bole | Surface::OuterBark => trunk(&source, kind),
+                Surface::Root | Surface::Limb => wood(&source, kind),
                 Surface::Needle | Surface::Scale => organ(kind),
                 Surface::Granite => granite(),
                 Surface::Soil => soil(root)?,
@@ -49,30 +50,21 @@ fn pixel(rgb: [f32; 3]) -> [u8; 4] {
 }
 
 fn wood(source: &Image, kind: Surface) -> Maps {
-    let bole = kind == Surface::Bole;
-    let n = if bole { 2048 } else { 1024 };
-    let courses = if bole { 4 } else { 1 };
+    let n = source.side;
     let mut occlusion = Vec::with_capacity(n * n);
     let color = Image::build(n, |x, y| {
         let t = y as f32 / n as f32;
-        let uv = [x as f32 / n as f32, t * courses as f32];
+        let uv = [x as f32 / n as f32, t];
         let p = plate(uv);
         let grain = noise(uv, 143, 83);
         let patina = noise([uv[0], t], 10, 11) + 0.45 * noise(uv, 37, 22);
-        let [r, g, b, _] = source.at(
-            x * source.side / n,
-            (y * courses * source.side / n) % source.side,
-        );
+        let [r, g, b, _] = source.at(x, y);
         let [r, g, b] = [r, g, b].map(f32::from);
         let luma = (r + 2. * g + b) * 0.25;
         let grey = (luma - 113.) * 0.95 + 84. + 12. * patina;
         let old = [grey * 1.09, grey * 0.996, grey * 0.90];
         let fresh = [0.92 * r + 3., 1.01 * g, 1.08 * b];
-        let age = match kind {
-            Surface::Root => 0.89,
-            Surface::Bole => 1.13 - 1.14 * t,
-            _ => 0.115,
-        };
+        let age = if kind == Surface::Root { 0.89 } else { 0.115 };
         let age = (age + 0.36 * p.variation + 0.23 * patina - 0.065 * grain).clamp(0., 1.);
         let depth = p.fissure * (0.28 + age * 0.39);
         let shadow = (1. - depth) * (0.976 + 0.087 * p.variation + grain * 0.044);
@@ -81,19 +73,77 @@ fn wood(source: &Image, kind: Surface) -> Maps {
             (fresh[k] + (old[k] - fresh[k]) * age) * shadow
         }))
     });
-    let (mut normal, mut orm) = bark::bake(&color);
-    for ((v, n), ao) in orm.pixels.iter_mut().zip(&mut normal.pixels).zip(occlusion) {
+    let (normal, mut orm) = bark::bake(&color);
+    for (v, ao) in orm.pixels.iter_mut().zip(occlusion) {
         v[0] = ao;
-        if bole {
-            // Different physical lengths per texel along and across the trunk.
-            let x = (f32::from(n[0]) - 127.5) * 1.36;
-            let y = (f32::from(n[1]) - 127.5) * 0.59;
-            let z = f32::from(n[2]) - 127.5;
-            let scale = 127.5 / (x * x + y * y + z * z).sqrt();
-            *n = pixel([127.5 + x * scale, 127.5 + y * scale, 127.5 + z * scale]);
-        }
     }
     Maps { color, normal, orm }
+}
+
+/// The two surfaces are opaque throughout. Exposure of the red bed comes
+/// from the broken outline of each plate, not a view-dependent tint.
+fn trunk(source: &Image, kind: Surface) -> Maps {
+    let n = source.side;
+    let outer = kind == Surface::OuterBark;
+    let mut relief = Vec::with_capacity(n * n);
+    let mut orm = Vec::with_capacity(n * n);
+    let color = Image::build(n, |x, y| {
+        let uv = [x as f32 / n as f32, y as f32 / n as f32];
+        let src = source.at(x, y);
+        let fibre = noise(uv, 231, 67);
+        let grain = noise(uv, 417, 312);
+        let patina = noise(uv, 11, 8) + 0.48 * noise(uv, 43, 17);
+        let luma = light(src);
+        let split = (1.0 - luma * 3.5).clamp(0., 1.);
+        let grain_color = (f32::from(src[0]) - f32::from(src[1]) - 64.) / 128.;
+        // The source supplies short grooves and fibres at sub-plate scale.
+        // Keep the broad pigmentation changes out of the normal map.
+        let (tone, rust, rough, depth) = if outer {
+            let fleck = noise(uv, 71, 49);
+            // The narrow horizontal sample for each flake moves from
+            // soiled bark through silvery fibres to younger cinnamon scales.
+            let age = uv[0].min((1. - uv[0]) * 8.);
+            let warm = ((age - 0.425) * 3.6).clamp(0., 1.);
+            let soil = ((0.395 - age) * 4.).clamp(0., 1.);
+            let rust = (0.108 + 0.58 * warm + 0.25 * patina + 0.20 * fleck + 0.29 * grain_color)
+                .clamp(0., 1.);
+            (
+                118. + 3. * warm + patina * 13. + fleck * 11. - soil * 32.,
+                rust,
+                212.,
+                0.89,
+            )
+        } else {
+            (
+                108. + patina * 11.,
+                (0.73 + patina * 0.22 + grain_color * 0.35).clamp(0.21, 1.),
+                172.,
+                0.76,
+            )
+        };
+        let value = tone + (luma - 0.45) * 198. + fibre * 6. + grain * 10.;
+        let ao = 248. - 91. * split;
+        orm.push([
+            ao as u8,
+            (rough + grain * 9. + 17. * split + patina * 8.) as u8,
+            0,
+            255,
+        ]);
+        relief.push(depth * (luma - 0.086 * split + 0.038 * fibre + 0.027 * grain));
+        pixel([
+            value * (1.044 + 0.408 * rust),
+            value * (1.0 - 0.082 * rust),
+            value * (0.971 - 0.325 * rust),
+        ])
+    });
+    Maps {
+        color,
+        normal: bark::relief(n, &relief),
+        orm: Image {
+            side: n,
+            pixels: orm,
+        },
+    }
 }
 
 fn organ(kind: Surface) -> Maps {
@@ -192,9 +242,43 @@ impl Maps {
             .mips(Filter::Linear),
             _ => Image::build(self.color.side, |x, y| {
                 let [ao, rough, _, _] = self.orm.at(x, y);
-                [ao, rough, if needle { 235 } else { 182 }, 255]
+                let wet = match surface {
+                    Surface::Needle => 235,
+                    Surface::Bole => 210,
+                    Surface::OuterBark => 146,
+                    _ => 182,
+                };
+                [ao, rough, wet, 255]
             })
             .mips(Filter::Linear),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plates_are_opaque_rougher_and_greyer_than_the_exposed_bed() {
+        let source = Image::build(64, |_, _| [156, 93, 62, 255]);
+        let outer = trunk(&source, Surface::OuterBark);
+        let bed = trunk(&source, Surface::Bole);
+        let redness = |m: &Maps| {
+            m.color
+                .pixels
+                .iter()
+                .map(|&[r, _, b, a]| {
+                    assert_eq!(a, 255);
+                    i32::from(r) - i32::from(b)
+                })
+                .sum::<i32>()
+        };
+        assert!(redness(&outer) < redness(&bed));
+        for (&a, &b) in outer.orm.pixels.iter().zip(&bed.orm.pixels) {
+            assert_eq!((a[2], b[2]), (0, 0));
+            assert!(a[1] > b[1]);
+        }
+        assert_ne!(outer.normal.pixels, bed.normal.pixels);
     }
 }

@@ -14,7 +14,7 @@ use std::{fs, path::Path};
 
 const WIND_FORMAT: &str = "float32x2-le, primitive order";
 
-/// Export only the botanical specimen. Split primitives share the five PBR
+/// Export only the botanical specimen. Split primitives share the PBR
 /// materials and texture sets. There is no game LOD or collision derivative.
 pub fn pine(
     out: &Path,
@@ -71,7 +71,8 @@ pub fn pine(
             "scene_bytes":fs::metadata(out.join("akamatsu.gltf"))?.len(),
             "cone_variants":model.shoots.iter().filter(|s|s.pairs==0).count(),
             "shoot_variants":model.shoots.iter().filter(|s|s.pairs>0).count(), "bud_m": model.bud, "cone_m": model.cone,
-            "bark_m": model.bark, "roots_m": model.roots
+            "bark_m": model.bark, "bark_patch_m": model.bark_patch,
+            "bark_axis": model.bark_axis, "roots_m": model.roots
         }),
     )
 }

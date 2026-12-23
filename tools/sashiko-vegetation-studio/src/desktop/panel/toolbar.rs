@@ -139,6 +139,22 @@ impl Panel {
                 e.meadow.values[0] > 0.,
             )?;
             let step = ((w - WIDTH - 426.) / 7.).min(66.);
+            if e.orbit.framing.is_bark() {
+                let x = WIDTH + 220.;
+                self.fill(rect(x, 129., 255., 40.), DARK, 9.);
+                for (i, (f, label)) in Framing::PATCH
+                    .into_iter()
+                    .zip(["正面  8", "48°  9", "72°  0"])
+                    .enumerate()
+                {
+                    self.button(
+                        rect(x + 5. + 83. * i as f32, 133., 79., 32.),
+                        label,
+                        Action::Frame(f),
+                        e.orbit.fixed_patch && e.orbit.framing == f,
+                    )?;
+                }
+            }
             let left = w - 25. - step * 7.;
             self.fill(rect(left, 79., step * 7. + 7., 42.), DARK, 9.);
             for (i, (f, label)) in Framing::ALL.into_iter().zip(Framing::LABELS).enumerate() {
