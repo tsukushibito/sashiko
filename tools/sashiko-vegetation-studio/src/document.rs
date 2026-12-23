@@ -20,6 +20,9 @@ fn read_design(preset: &str) -> Result<Document> {
     if preset == pine::PRESET {
         return Ok(Document::Pine(pine::Design::default()));
     }
+    if preset == pine::MEADOW {
+        return Ok(Document::Pine(pine::Design::meadow()));
+    }
     if let Some(d) = GrassDesign::preset(preset) {
         return Ok(Document::Grass(Box::new(d)));
     }

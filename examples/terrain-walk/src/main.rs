@@ -37,6 +37,17 @@ fn main() -> Result<()> {
         }
         for (name, entry) in &asset.vegetation {
             let data = store.load(entry)?;
+            if let Some(id) = name.strip_suffix(".bark") {
+                let tree = asset
+                    .vegetation
+                    .get(&format!("{id}.tree"))
+                    .ok_or("missing trunk for bark data")?;
+                let detail = sashiko::vegetation::model::relief::TreeDetail::decode(
+                    &data,
+                    tree.hash.to_bytes(),
+                )?;
+                println!("{id} • {} bark clusters", detail.bark.meshlet_count());
+            }
             if let Some(id) = name.strip_suffix(".grass") {
                 let stand = sashiko::vegetation::grass::package::Prototype::read(&data)?;
                 for (i, hash) in stand.images.iter().enumerate() {

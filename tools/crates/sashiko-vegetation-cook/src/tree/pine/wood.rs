@@ -167,6 +167,7 @@ pub(super) fn sweep<'a>(
     let mut part = model.mesh_index(surface);
     let mut mesh = &mut model.parts[part].mesh;
     let mut first = mesh.vertices.len() as u32;
+    let mut first_row = 0;
     let repeats = if surface == Surface::Bole {
         (path[0].r * TAU / 0.72).round().clamp(2., 8.)
     } else {
@@ -204,6 +205,10 @@ pub(super) fn sweep<'a>(
         let v = dir.cross(u).normalize_or_zero();
         u = v.cross(dir);
         if surface == Surface::Bole && mesh.vertices.len() >= PART_LIMIT {
+            model
+                .topology
+                .shaft(part, first, sides, k - first_row, false);
+            first_row = k - 1;
             let shared = mesh.vertices[mesh.vertices.len() - stride as usize..].to_vec();
             part = model.mesh_index(surface);
             mesh = &mut model.parts[part].mesh;
@@ -263,6 +268,11 @@ pub(super) fn sweep<'a>(
         .push(vertex(tip, tip_dir, u, [offset, 0.], 1.));
     for i in last..last + sides as u32 {
         mesh.indices.extend([center, i, i + 1]);
+    }
+    if matches!(surface, Surface::Root | Surface::Bole | Surface::Limb) {
+        model
+            .topology
+            .shaft(part, first, sides, path.len() - first_row, true);
     }
     &mut model.parts[part].mesh.vertices[first as usize..]
 }

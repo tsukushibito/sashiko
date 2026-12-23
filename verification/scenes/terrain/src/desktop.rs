@@ -35,6 +35,7 @@ mod capture;
 #[cfg(test)]
 #[path = "desktop/geometry.rs"]
 mod geometry_tests;
+mod pine;
 #[path = "../../support/profile.rs"]
 mod profile;
 mod route;
@@ -67,6 +68,15 @@ pub(super) struct Options {
     vulkan: bool,
     #[arg(skip)]
     initial: Option<sashiko_world_cook::terrain::TerrainDocument>,
+    /// Inspect the fixed, open-grown red pine plot. Omit shots and frames for free flight.
+    #[arg(long, value_enum, group="weather_route", conflicts_with_all=["grass_route","grass_demo","camera","bare_ground","visual_qa","studio_check","workspace","atlas","source","night","downpour","terrain_only"])]
+    pine: Option<pine::View>,
+    /// Compare identical grass and lighting without trees, with normal levels, or with close bark.
+    #[arg(long, value_enum, requires = "pine")]
+    pine_mode: Option<pine::Mode>,
+    /// Exercise the seven free-flight views, bark comparison and movement, then exit.
+    #[arg(long, requires="pine",conflicts_with_all=["pine_mode","shots","frames"])]
+    pine_check: bool,
     #[arg(long)]
     no_ssr: bool,
     /// Omit the full moon from both lighting and sky. Same exposure limit.
@@ -228,8 +238,19 @@ pub(super) fn run(
 ) -> Result<()> {
     args.options.initial = source;
     let assets = args.assets.as_deref().ok_or("required --assets DIR")?;
+    if args.options.pine.is_some()
+        && !args.options.dry
+        && *args.options.rain_mm_h.get_or_insert(0) == 0
+    {
+        // Match the meadow reference capture in the interactive viewer.
+        args.options.sun_minute.get_or_insert(926);
+        args.options.cloud_cover.get_or_insert(40);
+    }
     let options = &args.options;
     let scene = Scene::parse(args.scene.as_deref().unwrap_or("terrain-rain"))?;
+    if options.pine.is_some() && !scene.storm() {
+        return Err("--pine needs a water or rain scene".into());
+    }
     if options.atlas.is_some()
         && (options.shots.is_none() && options.profile.frames.is_none()
             || matches!(scene, Scene::Edit | Scene::Erosion)
@@ -273,6 +294,9 @@ pub(super) fn run(
             || open(assets, backend, scene, extent, false, options, None),
         );
     }
+    if options.pine.is_some() {
+        return pine::run(assets, backend, scene, options);
+    }
     studio::run(assets, backend, scene, options, args.workspace.as_deref())
 }
 
@@ -312,6 +336,8 @@ struct Stage {
     grass_route: Option<GrassRoute>,
     wide_route: Option<WideRoute>,
     grass_demo: bool,
+    pine: Option<pine::View>,
+    free: Option<Lens>,
     survey: Option<camera::Survey>,
     sun_minute: Option<u16>,
     steady: bool,
@@ -422,7 +448,9 @@ fn open(
             Lens::scripted(scene, 1, feet)
         }
     };
-    let lens = if interactive {
+    let lens = if let Some(view) = options.pine {
+        view.lens(&ground, 1)?
+    } else if interactive {
         let mut lens = options.camera.map(Lens::preset).unwrap_or_else(initial);
         if !matches!(scene, Scene::Walk) {
             lens.place_on(&ground);
@@ -443,7 +471,10 @@ fn open(
         .unwrap_or_else(initial)
     };
     let controls = Controls {
-        interactive,
+        interactive: interactive
+            || options.pine.is_some()
+                && options.shots.is_none()
+                && options.profile.frames.is_none(),
         ..Controls::default()
     };
     let host = WindowHost::open("Sashiko  •  Terrain Lab", extent, controls, WAIT)?;
@@ -486,7 +517,12 @@ fn open(
                 options.wind_mps.unwrap_or(3).into()
             },
         );
-        weather.cloud_cover = options.cloud_cover.map_or(0.89, |c| f32::from(c) / 100.);
+        let clouds = if options.pine.is_some() {
+            weather.cloud_cover
+        } else {
+            0.89
+        };
+        weather.cloud_cover = options.cloud_cover.map_or(clouds, |c| f32::from(c) / 100.);
         Environment::new(
             Default::default(),
             [sashiko::environment::Keyframe { at: 0, weather }],
@@ -543,6 +579,7 @@ fn open(
         );
     }
     rt.grass.close_level = options.grass_level;
+    rt.grove.hide_relief = options.pine_mode == Some(pine::Mode::Normal);
     rt.rocks.force_lod(options.rock_lod)?;
     if let Some(pages) = rt.ground_page_stats() {
         println!("ground VT loaded {pages:?}");
@@ -557,6 +594,8 @@ fn open(
         grass_route: options.grass_route,
         wide_route: options.wide_route,
         grass_demo: options.grass_demo,
+        pine: options.pine,
+        free: None,
         survey: options.survey,
         sun_minute: options.sun_minute,
         steady: options.rain_mm_h.is_some(),
@@ -690,16 +729,22 @@ impl Stage {
             }
             self.rt.weather.walk(from, self.feet);
         }
-        self.rt.lens = capture_lens(
-            &self.rt.ground,
-            self.survey,
-            self.choice,
-            self.grass_route,
-            self.wide_route,
-            tick,
-            n,
-        )?
-        .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet));
+        self.rt.lens = if let Some(lens) = self.free {
+            lens
+        } else if let Some(view) = self.pine {
+            view.lens(&self.rt.ground, tick)?
+        } else {
+            capture_lens(
+                &self.rt.ground,
+                self.survey,
+                self.choice,
+                self.grass_route,
+                self.wide_route,
+                tick,
+                n,
+            )?
+            .unwrap_or_else(|| Lens::scripted(self.scene, n, self.feet))
+        };
         if self.grass_demo {
             // A real, grounded actor, independent of the observing lens.
             // Two crossings at walk and run speeds, then ten seconds of recovery.
@@ -763,6 +808,12 @@ impl Stage {
     }
     fn finish(mut self, mut renderer: WindowRenderer) -> Result<()> {
         self.rt.drain_ground_pages(&mut renderer)?;
+        if let Some(view) = self.pine {
+            println!(
+                "pine {view:?} {:?} eye {:?}",
+                self.rt.grove.counts, self.rt.lens.eye
+            );
+        }
         if let Some(stats) = self.rt.collision_stats() {
             println!("terrain collision final {stats:?}");
         }
@@ -798,6 +849,9 @@ impl Options {
     fn document(&self) -> sashiko_world_cook::terrain::TerrainDocument {
         use sashiko_world_cook::terrain::{BrushPath, TerrainEffect, TerrainStroke};
         let mut doc = self.initial.clone().unwrap_or_else(lab::ravine);
+        if self.pine.is_some() {
+            lab::pine::plant(&mut doc, self.pine_mode != Some(pine::Mode::Off));
+        }
         if let Some(season) = &self.susuki {
             studio::set_stand(&mut doc.scene, 0, format!("susuki-{season}"));
         }

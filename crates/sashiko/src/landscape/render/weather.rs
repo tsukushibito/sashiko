@@ -59,6 +59,9 @@ fn display(level: u8, gloss: u8, uptake: [f32; 2]) -> [u8; 4] {
 }
 
 impl Storm {
+    pub(super) fn foliage_wetness(&self) -> f32 {
+        self.receivers[1].wetness().film
+    }
     pub fn new(water: TerrainWater, audio: bool) -> Result<Self> {
         let patch = Patch {
             center: Vec2::ZERO,
@@ -451,7 +454,9 @@ impl Storm {
         Ok(())
     }
     pub fn reflectance(&self, p: &mut WindowProbes, types: &[usize], enabled: bool) -> Result<()> {
-        let mut factors = [1.; 2];
+        // WetLayout admits up to 64 disjoint ranges. A receiver can recur
+        // in separate terrain and grove blocks.
+        let mut factors = [1.; 64];
         for (f, &i) in factors.iter_mut().zip(types) {
             *f = 1. - self.receivers[i - ROCK].wetness().film * if i == ROCK { 0.48 } else { 0.42 };
         }

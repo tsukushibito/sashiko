@@ -151,6 +151,7 @@ fn place(model: &mut Model, a: Vec3, dir: Vec3, id: u64, leader: bool) {
         axes: [x * scale, y * scale, dir * (scale + signed(id, 5) * 0.12)],
     };
     shoot.placements.push(placement);
+    model.topology.tip(i, placement);
     model.counts.pairs += shoot.pairs;
     model.counts.shoots += 1;
     let tip = placement.point(shoot.bud);
@@ -162,6 +163,7 @@ fn place(model: &mut Model, a: Vec3, dir: Vec3, id: u64, leader: bool) {
 }
 
 pub(super) fn spray(model: &mut Model, d: &Design, path: &[Ring], bearing: f32, id: u64) {
+    model.topology.spray(path[0].p);
     let n = 3 + (unit(id, 17) * 2.45) as usize;
     if unit(id, 1) < 0.041 * d.cones {
         let p = sample(path, 0.44).p;

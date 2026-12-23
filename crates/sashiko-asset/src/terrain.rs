@@ -364,10 +364,14 @@ pub fn plant_files(layout: &sashiko_terrain::TerrainLayout) -> std::collections:
     }
     for p in &layout.plants {
         if p.trunk > 0. {
+            files.insert(format!("{}.tree", p.asset));
+            if layout.grove.as_ref().is_some_and(|g| g.asset == p.asset) {
+                files.insert(format!("{}.bark", p.asset));
+                continue;
+            }
             for name in ["bark.rgba", "wood_n.rgba", "twigs.rgba"] {
                 files.insert(name.to_owned());
             }
-            files.insert(format!("{}.tree", p.asset));
         } else {
             files.insert("leaves.rgba".to_owned());
             files.insert(format!("{}.herb", p.asset));

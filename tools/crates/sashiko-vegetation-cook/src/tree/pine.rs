@@ -4,6 +4,7 @@
 pub mod bark;
 mod crown;
 mod fracture;
+pub mod game;
 mod ground;
 mod junction;
 mod periderm;
@@ -20,16 +21,17 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 pub const PRESET: &str = "akamatsu-master";
+pub const MEADOW: &str = "akamatsu-meadow";
 
 /// One source of truth for design validation, the inspector and CLI presets.
 macro_rules! parameters {
-    ($($id:ident $field:ident $value:literal [$min:expr, $max:expr]),+ $(,)?) => {
+    ($($(#[$attr:meta])* $id:ident $field:ident $value:literal [$min:expr, $max:expr]),+ $(,)?) => {
         #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
         #[serde(deny_unknown_fields)]
         pub struct Design {
             pub akamatsu_version: u32,
             pub seed: u64,
-            $(pub $field: f32,)+
+            $($(#[$attr])* pub $field: f32,)+
         }
         impl Default for Design {
             fn default() -> Self {
@@ -62,6 +64,9 @@ macro_rules! parameters {
     };
 }
 
+fn vertical(value: &f32) -> bool {
+    *value == 0.
+}
 parameters! {
     Height height_m 10.4 [6., 17.],
     Diameter diameter_cm 58. [26., 95.],
@@ -75,9 +80,29 @@ parameters! {
     Old old_fraction 0.055 [0., 0.36],
     Cones cones 1. [0., 2.],
     Flare root_spread 1. [0.55, 1.5],
+    #[serde(default,skip_serializing_if="vertical")]
+    Layering layering 0. [0.,1.],
 }
 
 impl Design {
+    /// A shorter, broad open crown and a leaning bole for the sunlit
+    /// meadow. The original studio master keeps its own proportions.
+    pub fn meadow() -> Self {
+        Self {
+            height_m: 9.1,
+            diameter_cm: 67.,
+            lean_m: 2.44,
+            bend: 0.42,
+            spread_m: 13.55,
+            crown_base: 0.384,
+            ramification: 0.97,
+            density: 1.13,
+            needle_cm: 9.3,
+            layering: 1.,
+            ..Self::default()
+        }
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
         if self.akamatsu_version != 1 {
             return Err(Error::Invalid("akamatsu_version"));
@@ -173,6 +198,9 @@ pub struct Counts {
 pub struct Model {
     pub parts: Vec<Part>,
     pub shoots: Vec<Shoot>,
+    /// Authoring topology only. The game cooker samples the final, fitted
+    /// surfaces through these spans without inferring branches from triangles.
+    pub topology: game::Topology,
     pub counts: Counts,
     /// Branch, bud and cone inspection points selected on actual geometry.
     pub branch: Vec3,
@@ -231,6 +259,14 @@ impl Model {
 }
 
 pub fn generate(d: &Design, cancelled: impl Fn() -> bool) -> Result<Model, Error> {
+    grow(d, cancelled, ground::build)
+}
+
+fn grow(
+    d: &Design,
+    cancelled: impl Fn() -> bool,
+    roots: fn(&mut Model, &Design, &mut junction::Collars),
+) -> Result<Model, Error> {
     d.validate()?;
     let check = || {
         if cancelled() {
@@ -249,12 +285,12 @@ pub fn generate(d: &Design, cancelled: impl Fn() -> bool) -> Result<Model, Error
     };
     let mut collars = wood::bole(&mut model, d);
     check()?;
-    ground::build(&mut model, d, &mut collars);
+    roots(&mut model, d, &mut collars);
     check()?;
     crown::build(&mut model, d, &mut collars, &check)?;
     check()?;
     collars.finish(&mut model, d.seed, &check)?;
-    model.shoots.retain(|s| !s.placements.is_empty());
+    model.topology.compact(&mut model.shoots);
     for part in model.parts.iter().filter(|p| !p.surface.is_site()) {
         check()?;
         for v in &part.mesh.vertices {

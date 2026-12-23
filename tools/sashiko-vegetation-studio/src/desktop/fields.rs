@@ -150,6 +150,7 @@ fn pine_range(p: pine::Parameter) -> Range {
         Base => ("生枝の開始高比", 3),
         Flare => ("根の広がり", 2),
         Ramification => ("枝分かれ", 2),
+        Layering => ("枝の張り出しと垂れ", 2),
         Density => ("針葉密度", 2),
         Length => ("針葉長  cm", 1),
         Old => ("古葉の褐変", 3),

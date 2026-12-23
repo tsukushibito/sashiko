@@ -199,10 +199,11 @@ impl Panel {
         match d {
             Document::Pine(_) => {
                 use sashiko_vegetation_cook::tree::pine::Parameter::*;
-                self.button(rect(20., 106., 145., 34.), "アカマツ原木", Reset, true)?;
+                self.button(rect(20., 106., 90., 34.), "標準原木", Master, false)?;
+                self.button(rect(116., 106., 94., 34.), "草原の松", MeadowPine, false)?;
                 self.button(
-                    rect(170., 106., 136., 34.),
-                    "従来のアカマツ",
+                    rect(216., 106., 90., 34.),
+                    "従来版",
                     Species(Preset::Akamatsu),
                     false,
                 )?;
@@ -221,7 +222,7 @@ impl Panel {
                     leaves,
                 )?;
                 let params: &[_] = if leaves {
-                    &[Ramification, Density, Length, Old, Cones]
+                    &[Ramification, Layering, Density, Length, Old, Cones]
                 } else {
                     &[Height, Diameter, Lean, Bend, Spread, Base, Flare]
                 };

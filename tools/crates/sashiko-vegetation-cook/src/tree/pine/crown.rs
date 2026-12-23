@@ -69,6 +69,7 @@ fn dead(model: &mut Model, a: Limb, collars: Option<&mut junction::Collars>) {
         tube(model, Surface::Limb, &path, 9, a.id);
     }
     model.counts.dead_limbs += 1;
+    let parent = model.topology.descend();
     for i in 0..2 {
         let s = seed(a.id, i);
         let mut from = sample(&path, 0.45 + i as f32 * 0.24);
@@ -82,15 +83,18 @@ fn dead(model: &mut Model, a: Limb, collars: Option<&mut junction::Collars>) {
         };
         tube(model, Surface::Limb, &stub.path(3, 1.), 5, s);
     }
+    model.topology.parent = parent;
 }
 
 fn fan(model: &mut Model, d: &Design, a: Limb, order: usize, collars: &mut junction::Collars) {
     let path = a.path(order, d.bend);
+    model.topology.branch(path[0].p, order);
     if order == 0 {
         collars.attach(model, Surface::Limb, &path, 40, a.id);
     } else {
         tube(model, Surface::Limb, &path, [14, 8][order - 1], a.id);
     }
+    let parent = model.topology.descend();
     if order < 2 && unit(a.id, 142) < 0.76 {
         let mut base = sample(&path, 0.19 + unit(a.id, 143) * 0.2);
         base.r *= 0.23;
@@ -139,7 +143,10 @@ fn fan(model: &mut Model, d: &Design, a: Limb, order: usize, collars: &mut junct
                 0.52 + signed(id, 8) * 0.12
             })
         .max([0.016, 0.007, 0.003][order] * (1.1 - t * 0.26));
-        let rise = reach * (0.22 + signed(id, 11) * 0.43) + (order as f32 * 0.039);
+        let mut rise = reach * (0.22 + signed(id, 11) * 0.43) + (order as f32 * 0.039);
+        // Heavy lateral extensions form shelves. Keep the short terminal
+        // growth above the branch so the tips can turn back towards light.
+        rise -= d.layering * reach * [0.30, 0.19, 0.18][order];
         let child = Limb {
             base,
             bearing,
@@ -155,6 +162,7 @@ fn fan(model: &mut Model, d: &Design, a: Limb, order: usize, collars: &mut junct
             shoot::spray(model, d, &support, bearing, id);
         }
     }
+    model.topology.parent = parent;
 }
 
 pub(super) fn build(
@@ -188,7 +196,10 @@ pub(super) fn build(
         let f = ((k as f32 + signed(id, 200) * 0.35) / 17.).max(0.);
         let t = d.crown_base + (1. - d.crown_base) * (1. - (1. - f).powf(1.24));
         let mut base = stem(d, t);
-        let bearing = start + k as f32 * 2.39996 + signed(id, 49) * 0.41;
+        let mut bearing = start + k as f32 * 2.39996 + signed(id, 49) * 0.41;
+        // Radial growth is strongest at the exposed edges of each shelf.
+        // Leave a little extra space between successive whorls.
+        bearing -= d.layering * 0.22 * (2. * bearing).sin();
         let spread = d.spread_m
             * 0.5
             * (1. - f.powf(7.1) * 0.78)
@@ -196,7 +207,8 @@ pub(super) fn build(
         let reach = spread * (0.56 + 0.08 * signed(id, 17));
         // The heavy lower branches bend below their crotches, with the
         // new growth turning up towards the sky. The crown spreads above.
-        let rise = (0.047 + signed(id, 85) * 0.115) * (1. - f) * d.height_m - reach * 0.18;
+        let rise = (0.047 + signed(id, 85) * 0.115) * (1. - f) * d.height_m - reach * 0.18
+            + d.layering * (0.29 * (f * TAU * 3.).sin() - (0.04 + 0.15 * f) * reach);
         base.r *= (0.55 + unit(id, 4) * 0.14) * (1. - 0.18 * f);
         fan(
             model,

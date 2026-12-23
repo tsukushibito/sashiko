@@ -4,6 +4,120 @@
 [格子単位の積分](#froxel-integration-dispatch)には変更前後の起動数と画素の照合結果がある。
 木の遠景と旧表示限界の比較は [森林 LOD](forest.md)、移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。以下の過去の測定にある木の距離フェードと表示範囲は当時の設定。
 
+<a id="akamatsu-meadow"></a>
+
+## 草原のアカマツ
+
+[目標画像](../design/satoyama/Satoyama-02-Meadow.png)の左の一本を基準にした。実装前の基点は `9147b23b`。
+[植生スタジオ](../development/production-tools.md#akamatsu-meadow)の `akamatsu-meadow`、シード 42。
+主木は樹高 9.72 m、胸高直径 67 cm。台座を除いた原木を地表に合わせた根で展開すると 48,848,027 三角形になる。
+[ゲーム用の生成](../design/forest.md#akamatsu-meadow)では枝先ごとの針葉を投影し、樹皮の薄片を別に保持した。
+
+| 形状 | 根 | 幹 | 枝 | 葉群 | 合計 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 近景 | 30,888 | 45,216 | 83,536 | 86,384 | 246,024 |
+| 中景 | 3,024 | 4,192 | 18,263 | 11,480 | 36,959 |
+| 遠景 | 440 | 612 | 974 | 548 | 2,574 |
+
+- 配布する `model.tree` は 25,325,172 B、`model.bark` は 40,993,158 B、計 63.25 MiB。
+  29 本が一組を共有する。glTF、通常材質の PNG、風の重み、設計と統計の JSON は配布容量に含めていない。
+- 薄片は全体で 705,046 三角形を 11,155 メッシュレット、342 区画に分けた。常駐量と一度に描く量は異なる。
+  30 cm の `bark` では 2,163 メッシュレットを 11 回にまとめた。薄片は 137,536 三角形（19.5%）。
+  主木の近景と遠景 24 本、薄片を合わせた木の描画全体は 445,336 三角形。
+  草原の `meadow` では中景一本と遠景 26 本、計 103,883 三角形で、薄片の描画はゼロ。いずれも影用の形状は別に数えた。
+- 親枝を間引くと子枝の付け根が浮いたため、各段で親の中心線に合わせ直した。
+  各断面の中心で接続を検査し、幹の先端に直接つながる枝も含め全景を目視した。
+  中景の表示距離を縮めた案は主木の枝ぶりが崩れたため採用しなかった。
+- VSM と DDGI は一本当たり 2,003 三角形を共有し、VSM では葉群の切り抜きも使う。
+  遠景モデルの大きな葉群を影に使った試作から小枝に合わせた形状に替えると、
+  林内往復の GPU p95 は D3D12 で 14.26 → 13.83 ms、Vulkan で 14.49 → 13.63 ms になった。
+
+### 実機での確認方法
+
+[Terrain Lab の固定試験区](../../verification/scenes/terrain/README.md#akamatsu-meadow)で生成した同じ起伏と夏草を使った。
+RTX 3060、1920 × 1080、前面、60 Hz FIFO、`high-qos`、DDGI、VSM、雨量 24 mm/h、風速 5 m/s。
+`--pine` を草原の定点、幹までの接近と後退、林内 25 m 往復に切り替えた。
+`--pine-mode off` は木なし、`normal` は通常三段、`detail` は接写に薄片も描く。後二者は同じデータを読み込む。
+
+```powershell
+cargo build --release --locked -p terrain-lab --features native,memory-profiling
+$targetDir = $env:CARGO_TARGET_DIR ?? 'target'
+$lab = "$targetDir/release/terrain-lab.exe"
+$opts = @('--scene','terrain-rain-gi','--width','1920','--ground-vt','960','--frame-thread','high-qos')
+foreach ($api in 'd3d12','vulkan') {
+    $backend = @()
+    if ($api -eq 'vulkan') { $backend += '--vulkan' }
+    foreach ($path in 'meadow','approach','walk') {
+        foreach ($mode in 'off','normal','detail') {
+            $o = "$taskRun/$api-$path-$mode"
+            & $lab --assets $assets @opts @backend --mute --pine $path --pine-mode $mode `
+                --present-mode fifo --max-fps 60 --frames 660 --profile-warmup 60 --memory-start 60 `
+                --rain-mm-h 24 --wind-mps 5 --cpu-times "$o-cpu.json" --frame-profile "$o.json"
+        }
+    }
+}
+```
+
+予熱 60 フレームを除いた各 600 区間について [地形と同じ集計](../../verification/scenes/terrain/ground_pages.py)で
+VT 更新を含む GPU 合計を求めた。単位は ms。提示間隔はアプリ側で測った。
+
+| API・経路 | 木なし GPU p95 | 通常 GPU p95 | 詳細 GPU p95 | 詳細 GPU p99 | 詳細の提示間隔 p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| D3D12 草原 | 11.59 | 12.13 | 12.12 | 12.14 | 18.07 |
+| D3D12 接近 | 12.07 | 12.85 | 13.26 | 14.16 | 18.16 |
+| D3D12 林内 | 11.54 | 13.92 | 13.91 | 14.03 | 18.71 |
+| Vulkan 草原 | 11.21 | 11.77 | 12.28 | 12.30 | 18.48 |
+| Vulkan 接近 | 11.74 | 12.66 | 12.92 | 13.69 | 18.47 |
+| Vulkan 林内 | 11.26 | 13.52 | 14.08 | 14.27 | 17.80 |
+
+立体の樹皮ありでは平均 59.998〜60.000 fps。全 18 走の 10,800 区間で GPU 合計は最大 14.80 ms、
+16.67 ms 超はゼロだった。余裕を見た GPU p95 の目安 14 ms に対して Vulkan の林内は 0.08 ms 超えた。
+草原の通常・詳細でも Vulkan の p95 に約 0.51 ms の差があり、一走の差を薄片だけの負荷とはみなせない。
+Vulkan で林内 → 草原、詳細 → 通常の順に再計測すると、林内は 14.10 / 13.77 ms、草原は 11.85 / 12.32 ms だった。
+通常と詳細で地表 VT のカウンターと描画パスの並びは両 API とも全フレーム一致した。
+描画回数に差が出たのは接近経路の 166 フレームだけだった。草原と林内は順番を入れ替えても 600 フレームすべてで回数が一致した。
+
+レンダラーの登録量は木なし 906.09 MiB、通常と詳細 991.81 MiB（+85.72 MiB）。
+定常時と回収時の計測域で Rust ヒープ操作、VMA ホスト操作、ネイティブ資源の作成と破棄はゼロだった。
+
+詳細の提示間隔 p99 が目安の 18 ms を超えた経路は 6 本中 5 本。25 ms 超は D3D12 の接近で 1 回（25.11 ms）、
+林内で 1 回（26.63 ms）だった。この 2 区間に対応する GPU 合計は 12.78 ms と 12.66 ms。
+計測設定は `sashiko profile` の `index` と `compare` が使う処理で確認した。
+観測したスレッド設定と実行引数を合わせた同一 API、同一経路の 12 組で、
+`conditions_changed` の違いは `--pine-mode` の指定だけだった。
+
+提示間隔の追試では別の出力先を使って `--frame-profile` を `--frame-intervals` に替え、
+Vulkan → D3D12、林内 → 接近 → 草原、詳細 → 木なしの順で 12 走を記録した。
+先頭 60 区間を除く各 600 区間を集計した。詳細は平均 59.98〜60.00 fps。
+この追試でも 25 ms 超が両条件で発生した。原因は切り分けられていない。
+
+| 条件 | 区間数 | 提示間隔 p99 の範囲 (ms) | 最大 (ms) | 25 ms 超 |
+| --- | ---: | ---: | ---: | ---: |
+| 立体の樹皮あり | 3,600 | 17.48〜18.13 | 29.85 | 2 |
+| 木なし | 3,600 | 17.82〜19.03 | 41.62 | 4 |
+
+開発検証を有効にした起動は時間の集計から外した。
+両 API で `--pine meadow --pine-check` の 180 フレームと雨天の `--pine approach --frames 361` が完走した。
+植生スタジオでは `edit --preset akamatsu-meadow` の `--shot` と `--exercise`（93 フレーム）を別々に確認した。
+
+### 配布と見た目の検査
+
+- [配布手順](../../verification/scenes/terrain/README.md#akamatsu-meadow)で用意した `terrain-walk` は、地形の原本や制作環境を使わずに起動した。
+  配布目録の 778 ファイルのダイジェスト、`--check`、D3D12 と Vulkan の `--ddgi --rain --mute --frames 330` を確認した。
+  直立した円柱では前進時に視点が傾いた幹に入った。高さ方向に 30 断面を持つ形状に替え、
+  両 API で開始位置 (−1.85, 12.4) から同じ (−0.563, −0.803) に到達した。座標は XZ、単位は m。
+  主木の断面は `tree.json` と地形の `scene.grove.stem` が単精度で一致した。
+- 植生スタジオの配布版で `preset.json` から再生成すると、全 25 ファイルが元の出力と一致した。
+  Blender 4.2 で glTF を一段ずつ開き、各 12 画像と上表の面数を確認した。
+  外部バッファのインデックス、退化面、法線と接線の長さ・直交性、風の重みの件数も照合した。
+- `meadow` と `woods` は晴れの `--dry --sun-minute 926 --cloud-cover 40 --still`、
+  一本の全景と接写は `--dry --sun-minute 845 --cloud-cover 38 --still`。
+  `bark` と `rake` で通常と詳細を同じ向きから比較し、外皮の縁、下地、斜めから見た段差を確認した。
+  雨天は `--rain-mm-h 24 --wind-mps 5` の 120 フレーム目を使った。
+  動画は `--shots` と `--all-frames` で `approach`（雨量 0、風速 3 m/s）と `walk`（雨量 24 mm/h、風速 5 m/s）を各 1〜600 フレーム、60 fps で収録した。
+- 草原は同一の原型を回転・拡縮した固定配置で、樹冠の接写では針葉束の面が横から細く見える。
+  遠くの山林、異なる原型の混植、広域配信、原木の針葉一本ずつの再現は対象外。
+
 <a id="akamatsu-master"></a>
 
 ## アカマツ原木の樹皮と接写

@@ -6,6 +6,40 @@ use std::collections::BTreeMap;
 pub(super) mod columns;
 pub(super) mod stream;
 
+/// Sweep the authored horizontal sections in the same frame as the
+/// render instance. Sink the first row to avoid a gap on a slope.
+pub(super) fn stem(
+    tree: &crate::terrain::Plant,
+    ground: f32,
+    rings: &[[f32; 4]],
+    vertices: &mut Vec<Vec3>,
+    triangles: &mut Vec<[u32; 3]>,
+) {
+    const SIDES: u32 = 12;
+    let [x, z] = tree.xz;
+    let (s, c) = tree.yaw.sin_cos();
+    let k = tree.scale;
+    let start = vertices.len() as u32;
+    for &[u, h, v, r] in rings {
+        let y = if h == 0. {
+            ground - 0.32
+        } else {
+            ground + (h - crate::terrain::TreeGrove::INSET) * k
+        };
+        let center = Vec3::new(x + k * (c * u - s * v), y, z + k * (s * u + c * v));
+        let base = vertices.len() as u32;
+        for i in 0..SIDES {
+            let (dz, dx) = (i as f32 * std::f32::consts::TAU / SIDES as f32).sin_cos();
+            vertices.push(center + Vec3::new(dx, 0., dz) * (r * k));
+            if base != start {
+                let a = base + i;
+                let b = base + (i + 1) % SIDES;
+                triangles.extend([[a - SIDES, a, b - SIDES], [b - SIDES, a, b]]);
+            }
+        }
+    }
+}
+
 pub(super) struct SolidPatch {
     tile: TileId,
     mesh: PreparedStaticMesh,

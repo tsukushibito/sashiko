@@ -3208,6 +3208,7 @@ dependencies = [
  "sashiko-renderer",
  "sashiko-ui",
  "sashiko-ui-renderer",
+ "sashiko-vegetation-cook",
  "sashiko-world-cook",
  "sashiko-world-review-core",
  "serde",

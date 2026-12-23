@@ -86,7 +86,12 @@ pub(super) struct Camera {
     fixed: Option<usize>,
 }
 impl Camera {
-    fn new(lens: Lens, [width, height]: [u32; 2], sun: Option<Vec3>, fixed: Option<usize>) -> Self {
+    pub(super) fn new(
+        lens: Lens,
+        [width, height]: [u32; 2],
+        sun: Option<Vec3>,
+        fixed: Option<usize>,
+    ) -> Self {
         let focal = 0.5 * FOCAL * height as f32;
         // Include temporal jitter and raster sample positions at the edge.
         let slopes = [width, height].map(|n| (0.5 * n as f32 + 2.) / focal);
@@ -271,38 +276,10 @@ impl Library {
     }
 }
 
-#[derive(Default)]
-struct Draws {
-    counts: Vec<usize>,
-    draws: Vec<(usize, RenderObject)>,
-}
-
 impl Draws {
-    fn clear(&mut self) {
-        self.counts.fill(0);
-        self.draws.clear();
-    }
     fn emit(&mut self, family: usize, level: usize, draw: RenderObject) {
         let key = 2 * (family * LEVELS + level) + usize::from(!draw.camera_visible);
-        self.counts[key] += 1;
-        self.draws.push((key, draw));
-    }
-    // Stable bucket order lets camera and shadow draws share one
-    // transform page per run, even across several dozen sectors.
-    fn append(&mut self, visible: &mut Vec<RenderObject>) {
-        if let Some(&(_, draw)) = self.draws.first() {
-            let mut offset = visible.len();
-            for n in &mut self.counts {
-                let count = *n;
-                *n = offset;
-                offset += count;
-            }
-            visible.resize(offset, draw);
-            for &(key, draw) in &self.draws {
-                visible[self.counts[key]] = draw;
-                self.counts[key] += 1;
-            }
-        }
+        self.push(key, draw);
     }
 }
 
@@ -576,10 +553,23 @@ impl Outcrops {
     }
     /// The grass caster copies and all rock instances share one reservation.
     pub fn register(&self, scene: &mut SceneAssets<'_>, grass: &meadow::Grass) {
+        self.register_with(scene, grass, 0);
+    }
+    pub(in crate::landscape::render) fn register_with(
+        &self,
+        scene: &mut SceneAssets<'_>,
+        grass: &meadow::Grass,
+        trees: usize,
+    ) {
         for level in self.families.iter().flat_map(|group| group.levels.iter()) {
             scene.preload_pair(level.template.mesh, level.template.material);
         }
-        grass.register(scene, self.limit);
+        grass.register(scene, self.limit + trees);
+    }
+    pub(super) fn draw_capacity(&self) -> usize {
+        self.visible
+            .capacity()
+            .max(super::super::meadow::MAX_CASTERS + OBJECTS + 1)
     }
 
     /// Survey override for the camera. Collision and GI stay unchanged.

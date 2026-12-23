@@ -31,7 +31,7 @@ fn profile(x: f32, z: f32) -> (f32, f32) {
     }
     (soil, stone)
 }
-fn height(x: f32, z: f32) -> f32 {
+pub(super) fn height(x: f32, z: f32) -> f32 {
     let (soil, stone) = profile(x, z);
     soil.max(stone)
 }
@@ -77,6 +77,11 @@ fn bed(model: &mut Model, surface: Surface) {
     }
 }
 
+struct Support<'a> {
+    collars: &'a mut junction::Collars,
+    height: fn(f32, f32) -> f32,
+}
+
 /// Smooth only the support that a woody root can bridge, preserving the
 /// smaller cracks in the underlying specimen rock.
 fn root(
@@ -86,7 +91,7 @@ fn root(
     length: f32,
     id: u64,
     order: usize,
-    collars: &mut junction::Collars,
+    bed: &mut Support<'_>,
 ) {
     let dir = flat(angle);
     let side = Vec3::Y.cross(dir);
@@ -103,7 +108,7 @@ fn root(
             1.
         };
         let radius = from.r * (1. - t * 0.96).powf(1.26) * (1. + 0.09 * (t * 17.).cos()) * buttress;
-        let ground = height(p.x(), p.z());
+        let ground = (bed.height)(p.x(), p.z());
         let y = ground + radius * (0.16 + 0.30 * (t * 13.).sin())
             - 0.18 * ((t - 0.74).max(0.) / 0.26).powi(2);
         let join = 1.
@@ -127,7 +132,7 @@ fn root(
     // bridging to a fraction of the local thickness and bury the tips.
     for (i, r) in path.iter_mut().enumerate().skip(1) {
         let f = i as f32 / steps as f32;
-        let support = height(r.p.x(), r.p.z());
+        let support = (bed.height)(r.p.x(), r.p.z());
         let allowance = (1. - f * if order == 0 { 2.62 } else { 4.5 })
             .max(0.)
             .powi(2)
@@ -135,7 +140,7 @@ fn root(
         r.p[1] = r.p.y().min(support + 0.48 * r.r + allowance);
     }
     if order == 0 {
-        collars.attach(model, Surface::Root, &path, 56, id);
+        bed.collars.attach(model, Surface::Root, &path, 56, id);
     } else {
         wood::tube(model, Surface::Root, &path, [18, 8][order - 1], id);
     }
@@ -152,7 +157,7 @@ fn root(
                 length * (0.32 + 0.26 * unit(s, 3)),
                 s,
                 order + 1,
-                collars,
+                bed,
             );
         }
     }
@@ -161,6 +166,24 @@ fn root(
 pub(super) fn build(model: &mut Model, d: &Design, collars: &mut junction::Collars) {
     bed(model, Surface::Soil);
     bed(model, Surface::Granite);
+    grow(model, d, &mut Support { collars, height });
+}
+
+/// Grow roots against a tangent plane before section frames, collars,
+/// texture coordinates and lifted bark are computed. The display rocks
+/// belong to the studio pedestal and have no equivalent in a meadow.
+pub(super) fn field(model: &mut Model, d: &Design, collars: &mut junction::Collars) {
+    grow(
+        model,
+        d,
+        &mut Support {
+            collars,
+            height: |_, _| 0.,
+        },
+    );
+}
+
+fn grow(model: &mut Model, d: &Design, support: &mut Support<'_>) {
     model.roots = Vec3::new(0.27, 0.43, 0.37);
     for i in 0..8 {
         let id = seed(d.seed, 1000 + i);
@@ -177,7 +200,7 @@ pub(super) fn build(model: &mut Model, d: &Design, collars: &mut junction::Colla
             (1.55 + 1.12 * unit(id, 4)) * d.root_spread,
             id,
             0,
-            collars,
+            support,
         );
     }
 }

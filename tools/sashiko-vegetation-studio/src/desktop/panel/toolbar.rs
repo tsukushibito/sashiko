@@ -55,16 +55,43 @@ impl Panel {
                 a == Action::Compare && e.comparing,
             )?;
         }
-        self.button(rect(w - 349., 13., 92., 34.), "読込", Action::Load, false)?;
-        self.button(rect(w - 250., 13., 92., 34.), "保存", Action::Save, false)?;
-        self.button(
-            rect(w - 151., 13., 134., 34.),
-            "glTF 書き出し",
-            Action::Export,
-            true,
-        )?;
-        self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
         let shown = e.shown().as_ref();
+        if matches!(shown, Preview::Pine(_)) {
+            let compact = w < WIDTH + 893.;
+            let width = if compact { 61. } else { 92. };
+            let save = w - if compact { 297. } else { 391. };
+            self.button(
+                rect(save - width - 7., 13., width, 34.),
+                "読込",
+                Action::Load,
+                false,
+            )?;
+            self.button(rect(save, 13., width, 34.), "保存", Action::Save, false)?;
+            let export = save + width + 7.;
+            let game = w - if compact { 136. } else { 151. };
+            self.button(
+                rect(export, 13., game - export - 7., 34.),
+                if compact { "glTF" } else { "glTF 書き出し" },
+                Action::Export,
+                false,
+            )?;
+            self.button(
+                rect(game, 13., w - game - 17., 34.),
+                "ゲーム用出力",
+                Action::CookPine,
+                true,
+            )?;
+        } else {
+            self.button(rect(w - 349., 13., 92., 34.), "読込", Action::Load, false)?;
+            self.button(rect(w - 250., 13., 92., 34.), "保存", Action::Save, false)?;
+            self.button(
+                rect(w - 151., 13., 134., 34.),
+                "glTF 書き出し",
+                Action::Export,
+                true,
+            )?;
+        }
+        self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
         let views: &[(Mode, &str)] = match shown {
             Preview::Pine(_) => &[(Mode::Tree, "全体"), (Mode::Bare, "枝幹")],
             Preview::Grass(_) => &[

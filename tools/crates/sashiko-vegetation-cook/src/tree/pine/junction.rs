@@ -350,6 +350,15 @@ impl Collars {
         relax(&mut self.patches[..flare * self.stride], self.stride);
         round(&mut self.points, &self.patches, self.stride);
         let mut bed = periderm::Bed::default();
+        if let Some(chart) = &mut model.topology.chart {
+            chart.begin(
+                &self.points[..self.stride],
+                self.rows
+                    .iter()
+                    .zip(self.points.chunks_exact(self.stride))
+                    .map(|(row, ring)| [row.arc, ring[0].uv[1]]),
+            );
+        }
         for (row, points) in self.rows.iter().zip(self.points.chunks_exact(self.stride)) {
             bed.add(row.arc, row.ring, &points[..self.stride - 1]);
         }

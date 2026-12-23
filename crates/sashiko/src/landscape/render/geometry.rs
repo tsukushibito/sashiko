@@ -5,6 +5,8 @@ use crate::terrain::{TerrainChangeSet, TileId};
 use sashiko_renderer::pbr::PbrVertex;
 use std::{f32::consts::TAU, ops::Range};
 mod cover;
+mod grove;
+pub use grove::{Grove, GroveCounts};
 mod outcrops;
 mod region;
 pub use outcrops::{Outcrops, RockDraws};
@@ -12,6 +14,42 @@ pub use region::AtlasStats;
 pub(super) use region::Region;
 pub(super) mod mineral;
 pub use cover::{Cover, Models};
+
+/// Group compatible instances without allocating or disturbing the
+/// depth order inside one mesh and material.
+#[derive(Default)]
+struct Draws {
+    counts: Vec<usize>,
+    draws: Vec<(usize, RenderObject)>,
+}
+
+impl Draws {
+    fn clear(&mut self) {
+        self.counts.fill(0);
+        self.draws.clear();
+    }
+    fn push(&mut self, key: usize, draw: RenderObject) {
+        self.counts[key] += 1;
+        self.draws.push((key, draw));
+    }
+    // Stable bucket order lets camera and shadow draws share one
+    // transform page per run, even across several dozen sectors.
+    fn append(&mut self, visible: &mut Vec<RenderObject>) {
+        if let Some(&(_, draw)) = self.draws.first() {
+            let mut offset = visible.len();
+            for n in &mut self.counts {
+                let count = *n;
+                *n = offset;
+                offset += count;
+            }
+            visible.resize(offset, draw);
+            for &(key, draw) in &self.draws {
+                visible[self.counts[key]] = draw;
+                self.counts[key] += 1;
+            }
+        }
+    }
+}
 
 pub const SOIL: usize = 0;
 pub const ROCK: usize = 1;
@@ -119,6 +157,13 @@ impl Rays {
     }
     fn group(&mut self, kind: usize, first: u32) {
         if first < self.len() {
+            if self.types.last() == Some(&kind)
+                && let Some(last) = self.groups.last_mut()
+                && last.end == first
+            {
+                last.end = self.triangles.len() as u32;
+                return;
+            }
             self.groups.push(first..self.len());
             self.types.push(kind);
         }

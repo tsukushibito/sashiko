@@ -27,7 +27,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, akamatsu-master, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, akamatsu-master, akamatsu-meadow, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -90,6 +90,7 @@ fn command() -> Command {
         )
         .subcommand(common("stand-profile", "Write only the runtime selection settings").arg(output()))
         .subcommand(common("stand", "Cook a runtime grass stand").arg(output()))
+        .subcommand(common("game", "Cook red pine LODs, bark meshlets and glTF from akamatsu-meadow, akamatsu-master or a pine JSON recipe").arg(output()))
         .subcommand(common("design", "Save an editable preset without generating a mesh").arg(output()))
         .subcommand(common(
             "validate",
@@ -232,6 +233,12 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let out = args.get_one::<PathBuf>("out").unwrap();
+    if name == "game" {
+        let Document::Pine(design) = &d else {
+            return Err("game requires an akamatsu-meadow or akamatsu-master design".into());
+        };
+        return export::game::pine(out, design, &materials);
+    }
     if matches!(name, "stand" | "stand-profile") {
         let Document::Grass(g) = &d else {
             return Err("expected a grass stand".into());

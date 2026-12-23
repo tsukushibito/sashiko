@@ -1,4 +1,5 @@
 //! Shared terrain, walking, fixed weather and editing fixtures. No window state.
+pub mod pine;
 use crate::Result;
 use sashiko::{
     asset::Digest,

@@ -89,8 +89,14 @@ impl TerrainPhysics {
             let mut triangles = Vec::new();
             for tree in scene.plants.iter().filter(|p| p.trunk > 0.) {
                 let [x, z] = tree.xz;
-                let base = vertices.len() as u32;
                 let y = detail.height(tree.xz).ok_or("missing tree support")?;
+                if let Some(grove) = &scene.grove
+                    && grove.asset == tree.asset
+                {
+                    collision::stem(tree, y, &grove.stem, &mut vertices, &mut triangles);
+                    continue;
+                }
+                let base = vertices.len() as u32;
                 let radius = (tree.trunk * tree.scale).max(0.025);
                 for i in 0..12 {
                     let (s, c) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();

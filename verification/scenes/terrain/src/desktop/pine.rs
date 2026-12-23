@@ -1,0 +1,197 @@
+//! The same plot and camera script drive captures, timing and free flight.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
+pub(super) enum Mode {
+    Off,
+    Normal,
+    Detail,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub(super) enum View {
+    Meadow,
+    Whole,
+    Bark,
+    Rake,
+    Roots,
+    Crown,
+    Woods,
+    Approach,
+    Walk,
+}
+
+impl View {
+    pub(super) fn lens(self, ground: &Ground, tick: u32) -> Result<Lens> {
+        let floor = |x, z| {
+            ground
+                .detail
+                .height([x, z])
+                .ok_or("camera outside pine plot")
+        };
+        let base = Vec3::new(0., floor(0., 0.)? - sashiko::terrain::TreeGrove::INSET, 0.);
+        // Same surface sample and radial normal as the master at 1.55 m.
+        let patch = base + Vec3::new(0.6524364, 1.6078069, 0.25136337);
+        let axis = Vec3::new(0.45871294, 0.8885845, 0.00020391);
+        let light = Vec3::new(-0.45, 0., 1.);
+        let normal = (light - axis * axis.dot(light)).normalize_or_zero();
+        let tangent = axis.cross(normal);
+        let phase = (tick - 1) as f32 * std::f32::consts::TAU / 600.;
+        let u = 0.5 - 0.5 * phase.cos();
+        let (eye, at) = match self {
+            Self::Meadow => (
+                Vec3::new(3., floor(3., 22.)? + 1.74, 22.),
+                base + Vec3::new(11.8, 2.48, 0.),
+            ),
+            Self::Whole => (
+                base + Vec3::new(0., 2.12, 14.8),
+                base + Vec3::new(1.8, 5.15, 0.),
+            ),
+            Self::Bark => (patch + normal * 0.30, patch),
+            Self::Rake => (patch + normal * 0.19 + tangent * 0.36, patch),
+            Self::Roots => (
+                base + Vec3::new(-1.25, 0.95, 1.56),
+                base + Vec3::new(0.12, 0.51, 0.),
+            ),
+            Self::Crown => (
+                base + Vec3::new(1.4, 5.5, 6.5),
+                base + Vec3::new(2.3, 7.6, 0.),
+            ),
+            Self::Woods => (
+                Vec3::new(9., floor(9., -7.)? + 1.55, -7.),
+                base + Vec3::new(12., 4., -28.),
+            ),
+            Self::Approach => {
+                let start = base + Vec3::new(-3., 2., 17.);
+                (
+                    start + (patch + normal * 0.30 - start) * u,
+                    patch + Vec3::new(1.55, 3.1, 0.) * (1. - u),
+                )
+            }
+            Self::Walk => {
+                let z = 8. - 25. * u;
+                let x = 2.7 + 5. * u;
+                (
+                    Vec3::new(x, floor(x, z)? + 1.6, z),
+                    base + Vec3::new(-2. + 18. * u, 4.4, z - 10.),
+                )
+            }
+        };
+        Ok(Lens::look(eye.to_array(), at.to_array()))
+    }
+}
+
+/// Replay the same key actions as the viewer. Hold each position long
+/// enough to finish both five-frame fades before sampling draw counts.
+fn exercise(input: &mut Controls, frame: u32) -> bool {
+    use KeyCode::*;
+    let keys = [
+        Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit7,
+    ];
+    let step = (frame - 1) / 18;
+    if let Some(&k) = keys.get(step as usize) {
+        if (frame - 1).is_multiple_of(18) {
+            input.key(k, true);
+            input.key(k, false);
+        }
+    } else if step == keys.len() as u32 {
+        input.key(KeyW, true);
+        input.look = [2., 1.];
+    } else {
+        return true;
+    }
+    false
+}
+
+pub(super) fn run(
+    assets: &Path,
+    backend: RuntimeConfig,
+    scene: Scene,
+    options: &Options,
+) -> Result<()> {
+    let (mut host, mut renderer, mut stage) = open(
+        assets,
+        backend,
+        scene,
+        options.extent()?,
+        false,
+        options,
+        None,
+    )?;
+    options.profile.configure_window(&mut host, &mut renderer)?;
+    if options.profile.max_fps.is_none() {
+        host.set_max_fps(std::num::NonZeroU16::new(60));
+    }
+    for frame in 1.. {
+        host.pump_frame();
+        if host.closed() {
+            if options.pine_check {
+                return Err("pine check was interrupted".into());
+            }
+            break;
+        }
+        let input = host.input();
+        if options.pine_check && exercise(input, frame) {
+            if (stage.rt.lens.eye - View::Woods.lens(&stage.rt.ground, 1)?.eye).length() < 0.5 {
+                return Err("pine free flight did not move".into());
+            }
+            println!("pine check: seven views, relief on/off/on and movement passed");
+            break;
+        }
+        let mut lens = stage.rt.lens;
+        let mut cut = false;
+        for e in input.events.drain(..) {
+            if let controls::Input::Key(k, false) = e {
+                use KeyCode::*;
+                let view = match k {
+                    Digit1 => View::Meadow,
+                    Digit2 => View::Whole,
+                    Digit3 => View::Bark,
+                    Digit4 => View::Rake,
+                    Digit5 => View::Roots,
+                    Digit6 => View::Crown,
+                    Digit7 => View::Woods,
+                    KeyB => {
+                        stage.rt.grove.hide_relief = !stage.rt.grove.hide_relief;
+                        cut = true;
+                        continue;
+                    }
+                    Escape => return stage.finish(renderer),
+                    _ => continue,
+                };
+                lens = view.lens(&stage.rt.ground, 1)?;
+                cut = true;
+            }
+        }
+        let [dx, dy] = std::mem::take(&mut input.look);
+        lens.yaw += dx * 0.003;
+        lens.pitch = (lens.pitch - dy * 0.003).clamp(-1.53, 1.53);
+        let [left, right, forward, back, down, up, fast] = input.moves;
+        let [r, _, f] = lens.axes();
+        let step = |a: bool, b: bool| (a as i32 - b as i32) as f32;
+        let speed = if fast { 0.18 } else { 0.037 };
+        let eye = lens.eye
+            + (r * step(right, left) + Vec3::Y * step(up, down) + f * step(forward, back)) * speed;
+        if let Some(y) = stage.rt.ground.detail.height([eye.x(), eye.z()]) {
+            lens.eye = Vec3::new(eye.x(), eye.y().max(y + 0.14), eye.z());
+        }
+        stage.free = Some(lens);
+        if cut {
+            if let Some(p) = &mut stage.rt.probes {
+                p.cut();
+            }
+            renderer.cut_camera(lens.view(stage.rt.extent)?)?;
+        }
+        stage.update(&mut renderer, frame, false)?;
+        support::present(&mut host, &mut renderer, &mut stage, frame, None, |_, _| {
+            Ok(())
+        })?;
+        if options.pine_check && frame.is_multiple_of(18) {
+            let c = stage.rt.grove.counts;
+            if c.triangles == 0 || (c.bark_meshlets > 0) != matches!(frame / 18, 3 | 5 | 6 | 7) {
+                return Err(format!("unexpected tree draws at frame {frame}: {c:?}").into());
+            }
+        }
+    }
+    stage.finish(renderer)
+}

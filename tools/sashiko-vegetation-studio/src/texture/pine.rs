@@ -135,16 +135,153 @@ fn granite() -> Maps {
     Maps { color, normal, orm }
 }
 
-#[cfg(all(windows, feature = "desktop"))]
 impl Maps {
+    /// Preserve the orange substrate between real islands of grey cork.
+    /// Sample the fitted stem, then include the lips in the tangent map.
+    pub fn stem(
+        chart: &sashiko_vegetation_cook::tree::pine::game::Chart,
+        wood: &Self,
+        cork: &Self,
+    ) -> Self {
+        use sashiko_vegetation_cook::tree::pine::game::Chart;
+        let w = Chart::WIDTH;
+        let h = Chart::HEIGHT;
+        let index = |x, y| y * w + x;
+        let height =
+            |x: usize, y: usize| chart.plates[index(x, y)].map_or(0., |p| p[2].min(0.0045));
+        let at = |img: &Image, [u, v]: [f32; 2]| {
+            let wrap = |f: f32, n| ((f * n as f32).floor() as i32).rem_euclid(n as i32) as usize;
+            img.at(wrap(u, img.side), wrap(v, img.height()))
+        };
+        let mut normal = Vec::with_capacity(w * h);
+        let mut orm = Vec::with_capacity(w * h);
+        let color = Image::build_rect(w, h, |x, y| {
+            let (map, uv) = match chart.plates[index(x, y)] {
+                Some([u, v, _]) => (cork, [u, v]),
+                None => (wood, chart.base(x, y)),
+            };
+            let [r, g, b, a] = at(&map.color, uv);
+            let left = height((x + w - 1) % w, y);
+            let right = height((x + 1) % w, y);
+            let down = height(x, (y + 1).min(h - 1));
+            let up = height(x, y.saturating_sub(1));
+            let [nx, ny, _, _] = at(&map.normal, uv);
+            let dx = (nx as f32 - 127.5) / 127. + (left - right) * 172.;
+            let dy = (ny as f32 - 127.5) / 127. + (up - down) * 135.;
+            let f = 127.5 / (1. + dx * dx + dy * dy).sqrt();
+            normal.push(pixel([127.5 + f * dx, 127.5 + f * dy, 127.5 + f]));
+            let broad = height((x + w - 4) % w, y)
+                + height((x + 4) % w, y)
+                + height(x, y.saturating_sub(5))
+                + height(x, (y + 5).min(h - 1));
+            let depression = (0.125 * (left + right + up + down + broad) - height(x, y)).max(0.);
+            let mut packed = at(&map.orm, uv);
+            packed[0] = (packed[0] as f32 * (1. - 162. * depression)) as u8;
+            orm.push(packed);
+            // Ground pigment and shaded clefts occupy less than one
+            // sample at range. Preintegrate their contrast on the chart.
+            let lip = (height(x, y) - broad * 0.25).max(0.);
+            let tone = 1. + lip * 46. - depression * 91.;
+            let [r, g, b] = [r, g, b].map(|c| ((c as f32 - 98.) * 1.19 + 98.) * tone);
+            [r as u8, g as u8, b as u8, a]
+        });
+        Self {
+            color,
+            normal: Image {
+                side: w,
+                pixels: normal,
+            },
+            orm: Image {
+                side: w,
+                pixels: orm,
+            },
+        }
+    }
+
+    pub fn sprays(atlas: sashiko_vegetation_cook::tree::pine::game::Atlas) -> Self {
+        let color = Image {
+            side: atlas.side,
+            pixels: atlas.pixels,
+        };
+        let (normal, mut orm) = bark::bake(&color);
+        for (o, c) in orm.pixels.iter_mut().zip(&color.pixels) {
+            *o = [179 + c[1] / 4, 158, 0, 255];
+        }
+        Self { color, normal, orm }
+    }
+
+    pub fn spray_mips(&self) -> Vec<u8> {
+        use super::Filter;
+        let mut bytes = self.color.pixels.as_flattened().to_vec();
+        let mut src = &self.color;
+        let mut mip;
+        while src.side > 4 {
+            let mut next = src.half(Filter::Cutout);
+            if next.side >= 16 {
+                let n = next.side / 8;
+                // Preserve the openings between pairs of needles when a mip
+                // covers an entire tuft. Texture-local detail follows the wind.
+                if (8..=64).contains(&n) {
+                    for (i, p) in next.pixels.iter_mut().enumerate() {
+                        let v = (i / next.side % n) as f32 / n as f32;
+                        if v > 0.67 || p[3] == 0 {
+                            continue;
+                        }
+                        let h = (i as u32).wrapping_mul(0x85ebca6b);
+                        let u = ((h ^ (h >> 13)).wrapping_mul(0xc2b2ae35) >> 24) as f32 / 255.;
+                        p[3] = (p[3] as f32 * (0.25 + u * 1.47)) as u8;
+                        for c in &mut p[..3] {
+                            *c = (*c as f32 * (0.67 + u * 0.59)) as u8;
+                        }
+                    }
+                }
+                next.preserve_coverage::<64>(src, 8);
+                // A filtered twig must still join the parent branch.
+                // Preserve the existing brown stem in the lower rows.
+                if (4..=32).contains(&n) {
+                    for y in next.side / 2..next.side {
+                        if y % n < n * 11 / 20 {
+                            continue;
+                        }
+                        for cell in 0..8 {
+                            let centre = y * next.side + cell * n + n / 2;
+                            for texel in &mut next.pixels[centre - 1..=centre] {
+                                if texel[3] > 9 && texel[0] > texel[1] {
+                                    texel[3] = texel[3].max(138);
+                                }
+                            }
+                        }
+                    }
+                }
+                // The last two rows hold whole branch fans. At great
+                // distance the alpha peak of each tuft can disappear.
+                if n <= 16 {
+                    for p in &mut next.pixels[next.side * next.side * 3 / 4..] {
+                        p[3] = (p[3] as f32 * 1.10) as u8;
+                    }
+                }
+            }
+            bytes.extend_from_slice(next.pixels.as_flattened());
+            mip = next;
+            src = &mip;
+        }
+        bytes
+    }
+
     pub fn levels(&self, surface: Surface, channel: usize) -> Vec<u8> {
+        self.packed(surface, channel, false)
+    }
+
+    pub fn packed(&self, surface: Surface, channel: usize, sprays: bool) -> Vec<u8> {
         use super::Filter;
         let needle = surface == Surface::Needle;
         match channel {
             0 => self.color.mips(Filter::Color),
             1 => Image::build_rect(self.color.side, self.color.height(), |x, y| {
                 let [r, g, _, _] = self.normal.at(x, y);
-                let transmission = if needle {
+                let transmission = if sprays {
+                    105
+                } else if needle {
                     if y * 100 < self.color.height() * 81 {
                         108
                     } else {

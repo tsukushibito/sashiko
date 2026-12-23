@@ -403,6 +403,61 @@ $report.edit_timings | Where-Object { $_.cycle -gt 0 } |
 
 <a id="susuki"></a>
 
+<a id="akamatsu-meadow"></a>
+
+## 草原のアカマツ
+
+[アカマツのゲーム用モデル](../../../docs/development/production-tools.md#akamatsu-meadow)を生成し、
+[夏と秋の草](#ススキの夏と秋)の手順で `$assets` に草のデータを入れます。
+草原の地形と配置は [固定の試験区](src/lab/pine.rs)から起動時に作ります。編集案件や谷の地形は使いません。
+
+```powershell
+foreach ($ext in 'tree','bark') {
+    Copy-Item -LiteralPath "$pine/model.$ext" -Destination "$assets/plants/akamatsu-field.$ext"
+}
+$opts = @('--scene','terrain-rain-gi','--width','1920','--ground-vt','960','--frame-thread','high-qos')
+cargo sashiko --project $project run --assets $assets -- @opts --pine meadow --max-fps 60
+foreach ($mode in 'normal','detail') {
+    cargo sashiko --project $project run --assets $assets -- @opts --pine bark --pine-mode $mode --dry --sun-minute 845 --cloud-cover 38 --shots "$taskRun/pine-$mode" --still
+}
+```
+
+自由移動では右ドラッグで視線、WASD で移動、Q/E で上下、Shift で加速、Esc で終了します。
+1〜7 で `meadow`（草原）、`whole`（一本の全体）、`bark`（幹の基準点から 30 cm）、`rake`（斜め）、`roots`（根元）、`crown`（樹冠）、`woods`（林内）に移動します。
+B で焼き込みの幹と立体の樹皮を比較できます。遠くはどちらも焼き込みです。
+`--pine meadow --pine-check` はこの順に視点移動、接写の切替、前進を検査し、描画結果を確認して終了します。
+
+`--pine-mode off` で木なし、`normal` で通常の三段、既定の `detail` で接写の薄片も描きます。
+`--shots` または `--frames` での `--pine approach` は幹に近づいて戻る経路、`--pine walk` は林内の往復です。
+カメラは 60 Hz で一周 600 刻みです。定常の雨と風は `--rain-mm-h 24 --wind-mps 5` で指定します。
+[同じ経路の計測条件と結果](../../../docs/verification/vegetation.md#akamatsu-meadow)も参照してください。
+
+### アカマツの試験区をゲームへ配布する
+
+前の手順で用意した `$assets` と新しい出力先を使います。コマンドはリポジトリのルートで実行します。
+`pine-source` は 29 本の配置を含む地形原本を書き出します。既存のファイルは上書きしません。
+地形原本の `scene.grove.asset` と各配置の `asset` は同じ原型を指します。
+`scene.grove.stem` は初期設計から生成した幹の断面列です。樹形を変更した場合は同じ原型の `tree.json` の `stem` で更新します。
+公開データから到達できるオブジェクトと承認済みシェーダーだけを[既存の配布手順](../../../tools/sashiko-asset-cook/python/terrain_project.py)で取り出します。
+
+```powershell
+cargo build --release --locked -p terrain-lab --features native
+$targetDir = $env:CARGO_TARGET_DIR ?? 'target'
+$lab = "$targetDir/release/terrain-lab.exe"
+$doc = "$taskRun/pine.json"
+$caseDir = "$taskRun/pine-case"
+$data = "$taskRun/pine-player"
+& $lab pine-source $doc
+& $lab --source $doc --workspace $caseDir review publish --maps $assets
+python -B -c "import sys; from pathlib import Path; sys.path.insert(0,'tools/sashiko-asset-cook/python'); import terrain_project; terrain_project.emit(*map(Path,sys.argv[1:]))" "$caseDir/world" $assets $data
+cargo sashiko --project examples/terrain-walk package --assets $data --output "$taskRun/pine-game"
+& "$taskRun/pine-game/terrain-walk.exe" --check
+& "$taskRun/pine-game/terrain-walk.exe" --ddgi --rain
+```
+
+開始時の向きのまま W で前進すると、主木の当たり判定を確認できます。
+ゲームの移動と天候の操作は [Terrain Walk](../../../docs/guides/terrain-runtime.md) を参照してください。
+
 ## ススキの夏と秋
 
 [地形の作例](../../../docs/guides/terrain-runtime.md#ノシバとチガヤを配置する)で取り込んだ

@@ -5,6 +5,7 @@ use crate::vegetation::model::CookedTree;
 use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) struct Catalog {
+    separate: Option<String>,
     tree_ids: Vec<String>,
     herb_ids: Vec<String>,
     trees: Vec<CookedTree>,
@@ -19,6 +20,9 @@ impl Models {
         root: &Path,
         package: Option<(&crate::asset::ObjectStore, &crate::landscape::TerrainAsset)>,
     ) -> Result<Self> {
+        // A self-contained tree is independent of the static prop atlas.
+        // Use the same declaration for raw inputs and published objects.
+        let separate = ground.scene.grove.as_ref().map(|g| g.asset.as_str());
         let load = |key: &str| -> Result<Arc<[u8]>> {
             if let Some((store, a)) = package {
                 Ok(store
@@ -35,6 +39,7 @@ impl Models {
                 .plants
                 .iter()
                 .filter(|p| (p.trunk > 0.) == tree)
+                .filter(|p| Some(p.asset.as_str()) != separate)
                 .map(|p| p.asset.clone())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
@@ -71,7 +76,18 @@ impl Models {
         }
         Ok(Self {
             sample: None,
+            grove: separate
+                .map(|id| {
+                    grove::Source::new(
+                        ground,
+                        id,
+                        &load(&format!("{id}.tree"))?,
+                        &load(&format!("{id}.bark"))?,
+                    )
+                })
+                .transpose()?,
             catalog: Some(Catalog {
+                separate: separate.map(str::to_owned),
                 tree_ids,
                 herb_ids,
                 trees,
@@ -115,6 +131,9 @@ impl Catalog {
         }
         let mut triangles = 0;
         for plant in &surface.scene.plants {
+            if self.separate.as_deref() == Some(plant.asset.as_str()) {
+                continue;
+            }
             let [x, z] = plant.xz;
             let y = surface
                 .detail

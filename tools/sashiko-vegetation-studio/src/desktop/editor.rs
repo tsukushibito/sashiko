@@ -79,6 +79,8 @@ impl Lighting {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Master,
+    MeadowPine,
+    CookPine,
     Frame(Framing),
     SiteVisible,
     Cloud,
@@ -329,14 +331,19 @@ impl Editor {
         self.drag = None;
         self.status.clear();
         let mut d = self.studio.document().clone();
-        if self.comparing && matches!(action, Save | Export) {
+        if self.comparing && matches!(action, Save | Export | CookPine) {
             return Err("編集側 B に戻してください".into());
         }
         match action {
-            Master => {
-                let preset = sashiko_vegetation_cook::tree::pine::Design {
-                    seed: d.seed(),
-                    ..Default::default()
+            Master | MeadowPine => {
+                use sashiko_vegetation_cook::tree::pine::Design;
+                let preset = if action == MeadowPine {
+                    Design::meadow()
+                } else {
+                    Design {
+                        seed: d.seed(),
+                        ..Default::default()
+                    }
                 };
                 self.tab = self::Tab::Form;
                 self.change(Document::Pine(preset), false, true)?;
@@ -466,9 +473,19 @@ impl Editor {
                     self.open(self.output.join("design.json"))?;
                 }
             }
+            CookPine => {
+                let Preview::Pine(p) = self.studio.current()?.as_ref() else {
+                    return Err("アカマツ原木を開いてください".into());
+                };
+                crate::export::game::write(&self.output.join("game"), &p.design, &p.maps)?;
+                self.status = "game に通常 3 段と接写用の樹皮を出力しました".into();
+            }
             Export => {
                 self.studio.export(&self.output)?;
-                self.status = if matches!(self.studio.preview.as_ref(), Preview::Grass(_)) {
+                self.status = if matches!(
+                    self.studio.preview.as_ref(),
+                    Preview::Grass(_) | Preview::Pine(_)
+                ) {
                     "高精細 glTF を出力しました"
                 } else if self.studio.preview.canopy().is_some() {
                     "glTF 3 段階と model.tree を出力しました"
@@ -667,6 +684,7 @@ impl Editor {
             (true, KeyS) => Save,
             (true, KeyO) => Load,
             (true, KeyE) => Export,
+            (true, KeyG) if matches!(self.studio.document(), Document::Pine(_)) => CookPine,
             (false, KeyF) => Reset,
             (false, KeyA) => Pin,
             (false, Space) => Compare,
@@ -1011,6 +1029,7 @@ mod tests {
         e.key(KeyCode::Enter, false, "")?;
         assert!(press(&mut e, Action::Save).is_err());
         assert!(press(&mut e, Action::Export).is_err());
+        assert!(press(&mut e, Action::CookPine).is_err());
         settle(&mut e.studio)?;
         e.key(KeyCode::KeyS, true, "")?;
         let saved = out.join("design.json");

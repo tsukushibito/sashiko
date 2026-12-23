@@ -1,0 +1,357 @@
+//! Project real terminal geometry into a library of small branch sprays.
+//! A tip, its parent fork and the whole third-order fan have different
+//! footprints. All are rooted on the surviving shaft and rotate with it.
+use super::*;
+
+const CELL: usize = 128;
+const SS: usize = 4;
+const N: usize = CELL * SS;
+const COLUMNS: usize = 8;
+const SIDE: usize = CELL * COLUMNS;
+const SPRAYS: usize = 32;
+const SPRAY_COUNT: usize = 16;
+
+/// The proxy covers the outer needles of one fan. Sample its dense
+/// centre and ragged leading edge, without duplicating the woody stem.
+pub(super) fn shadow_uv(i: usize) -> [[f32; 2]; 3] {
+    let tile = SPRAYS + i * 7 % SPRAY_COUNT;
+    [[0.17, 0.17], [0.83, 0.17], [0.5, 0.69]].map(|[u, v]| {
+        [
+            ((tile % COLUMNS) as f32 + u) / COLUMNS as f32,
+            ((tile / COLUMNS) as f32 + v) / COLUMNS as f32,
+        ]
+    })
+}
+
+pub struct Atlas {
+    pub side: usize,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+struct Frame {
+    origin: Vec3,
+    axis: Vec3,
+    right: Vec3,
+    front: Vec3,
+    radius: f32,
+    length: f32,
+}
+
+type Tips<'a> = &'a [(usize, Placement)];
+
+impl Frame {
+    fn fit(model: &Model, origin: Vec3, tips: Tips<'_>, roll: f32) -> Self {
+        let ends = || {
+            tips.iter()
+                .map(|&(id, p)| p.point(model.shoots[id].bud) - origin)
+        };
+        let mean = ends().fold(Vec3::ZERO, |sum, v| sum + v);
+        let axis = if mean.dot(mean) > 1e-6 {
+            mean.normalize_or_zero()
+        } else {
+            tips[0].1.axes[2].normalize_or_zero()
+        };
+        let u = radial(axis, roll);
+        let front = u.cross(axis);
+        let mut length = 0.01_f32;
+        let mut radius = 0.01_f32;
+        for delta in ends() {
+            length = length.max(delta.dot(axis));
+            radius = radius.max(delta.dot(u).abs());
+        }
+        // Project the crown radius of a single terminal too. The last
+        // pairs extend beyond the bud and the lowest ones reach sideways.
+        let terminal = tips[0].1.axes[0].length() * model.shoots[tips[0].0].bud.length();
+        let needle = (terminal * 0.66).clamp(0.078, 0.124);
+        Self {
+            origin,
+            axis,
+            right: u,
+            front,
+            radius: radius + needle,
+            length: length + needle * 0.84,
+        }
+    }
+    fn project(&self, p: Vec3) -> Vec3 {
+        let q = p - self.origin;
+        let s = N as f32;
+        Vec3::new(
+            (0.5 + 0.44 * q.dot(self.right) / self.radius) * s,
+            (0.90 - 0.84 * q.dot(self.axis) / self.length) * s,
+            q.dot(self.front),
+        )
+    }
+    fn card(&self, mesh: &mut Mesh, tile: usize, outline: &[[f32; 2]], fold: bool) {
+        let offset = mesh.vertices.len() as u32;
+        let base = [(tile % COLUMNS) as f32, (tile / COLUMNS) as f32];
+        // Light the spray volume with an outward normal. The leaf shader
+        // keeps that normal on back-facing triangles as well.
+        let axis = (self.axis * 0.52 + Vec3::Y * 0.80).normalize_or_zero();
+        let mut emit = |u: f32, v: f32| {
+            let f = (u - 0.5) / 0.44;
+            let q = (0.90 - v) / 0.84;
+            let bend = if fold { 0.39 * f.abs() } else { 0. };
+            let width = if tile >= 48 {
+                0.86
+            } else if fold {
+                1.
+            } else {
+                0.95
+            };
+            let length = if tile >= 48 { 0.91 } else { 1. };
+            let p = self.origin
+                + self.axis * (self.length * q * length)
+                + (self.right * (f * width) + self.front * bend) * self.radius;
+            let n = (axis + self.right * (0.46 * f) + self.front * 0.17).normalize_or_zero();
+            let uv = [
+                (base[0] + u) / COLUMNS as f32,
+                (base[1] + v) / COLUMNS as f32,
+            ];
+            mesh.vertices.push(vertex(p, n, self.right, uv, -1.));
+        };
+        if fold {
+            // Anchor the centre crease along the actual twig, including
+            // the foot. A single convex fan could lift the entire texture.
+            for u in [0.01, 0.5, 0.99] {
+                emit(u, 0.98);
+                emit(u, 0.01);
+            }
+            for i in [offset, offset + 2] {
+                mesh.indices.extend([i, i + 1, i + 2, i + 2, i + 1, i + 3]);
+            }
+            return;
+        }
+        for &[u, v] in outline {
+            emit(u, v);
+        }
+        for i in 2..outline.len() as u32 {
+            mesh.indices.extend([offset, offset + i - 1, offset + i]);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Pixel {
+    depth: f32,
+    rgb: [f32; 3],
+}
+
+fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], rgb: [f32; 3]) {
+    let e = b - a;
+    let f = c - a;
+    let det = e.x() * f.y() - e.y() * f.x();
+    if det.abs() < 1e-8 {
+        return;
+    }
+    let range = |x: f32, y: f32, z: f32| {
+        x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(N - 1)
+    };
+    for y in range(a.y(), b.y(), c.y()) {
+        for x in range(a.x(), b.x(), c.x()) {
+            let dx = x as f32 - a.x();
+            let dy = y as f32 - a.y();
+            let j = (dx * f.y() - dy * f.x()) / det;
+            let k = (dy * e.x() - dx * e.y()) / det;
+            let depth = a.z() + j * e.z() + k * f.z();
+            let dst = &mut pixels[y * N + x];
+            if j >= 0. && k >= 0. && j + k <= 1. && depth > dst.depth {
+                *dst = Pixel { depth, rgb };
+            }
+        }
+    }
+}
+
+fn colour(kind: Surface, [u, v]: [f32; 2]) -> [f32; 3] {
+    if kind != Surface::Needle {
+        return [109., 72., 41.];
+    }
+    let c = if v > 0.81 {
+        [152., 107., 54.]
+    } else {
+        [33. + 82. * v, 64. + 89. * v, 37. + 39. * v]
+    };
+    c.map(|x| x * (0.74 + 0.61 * u))
+}
+
+impl Atlas {
+    /// A six-plane conservative hull around the covered texels removes
+    /// the transparent corners before the shadow receiver and colour passes.
+    /// Leave a filtering gutter at the mask edge and include the stem base.
+    fn outline(&self, tile: usize) -> Vec<[f32; 2]> {
+        const DIRS: [[f32; 2]; 6] = [
+            [1., 0.],
+            [-1., 0.],
+            [0., 1.],
+            [0., -1.],
+            [1., 0.84],
+            [-1., 0.84],
+        ];
+        let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+        let mut support = DIRS.map(|d| dot(d, [0.5, 0.90]));
+        let offset = (tile / COLUMNS * SIDE + tile % COLUMNS) * CELL;
+        for y in 0..CELL {
+            for x in 0..CELL {
+                if self.pixels[offset + y * SIDE + x][3] < 95 {
+                    continue;
+                }
+                let uv = [x, y].map(|n| (n as f32 + 0.5) / CELL as f32);
+                for (k, d) in DIRS.into_iter().enumerate() {
+                    support[k] = support[k].max(dot(d, uv));
+                }
+            }
+        }
+        let mut polygon = vec![[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
+        for (d, s) in DIRS.into_iter().zip(support) {
+            let limit = s + 0.009 * (d[0].abs() + d[1].abs());
+            let mut prev = *polygon.last().unwrap();
+            let mut clipped = Vec::new();
+            for p in polygon {
+                let a = dot(prev, d) - limit;
+                let b = dot(p, d) - limit;
+                if (a > 0.) != (b > 0.) {
+                    clipped.push(std::array::from_fn(|i| {
+                        prev[i] + (p[i] - prev[i]) * a / (a - b)
+                    }));
+                }
+                if b <= 0. {
+                    clipped.push(p);
+                }
+                prev = p;
+            }
+            polygon = clipped;
+        }
+        polygon
+    }
+
+    fn bake(&mut self, model: &Model, tile: usize, frame: &Frame, tips: Tips<'_>, first: usize) {
+        let mut pixels = vec![
+            Pixel {
+                depth: f32::NEG_INFINITY,
+                rgb: [0.; 3]
+            };
+            N * N
+        ];
+        let mut stem = |start: Vec3, end: Vec3, stem: f32| {
+            let a = frame.project(start);
+            let b = frame.project(end);
+            let side = Vec3::new(b.y() - a.y(), a.x() - b.x(), 0.).normalize_or_zero() * stem;
+            let tip = side * 0.54;
+            raster(&mut pixels, [a - side, a + side, b - tip], [104., 78., 56.]);
+            raster(&mut pixels, [b - tip, a + side, b + tip], [104., 78., 56.]);
+        };
+        // Recreate the fork hierarchy. Connecting every terminal to the
+        // base would fabricate an opaque, brown sail between the needles.
+        let mut parent = frame.origin;
+        let mut twig = frame.origin;
+        for (i, &(_, p)) in tips.iter().enumerate() {
+            let t = &model.topology;
+            if tips.len() > 5
+                && let Ok(j) = t.fans.binary_search_by_key(&(first + i), |g| g.start)
+            {
+                parent = t.fans[j].origin;
+                stem(frame.origin, parent, 3.25);
+            }
+            if tips.len() > 5
+                && let Ok(j) = t.sprays.binary_search_by_key(&(first + i), |g| g.start)
+            {
+                twig = t.sprays[j].origin;
+                stem(parent, twig, 1.95);
+            }
+            if tips.len() > 1 {
+                stem(twig, p.base, if tips.len() > 5 { 0.74 } else { 5.65 });
+            }
+        }
+        for &(id, p) in tips {
+            for part in &model.shoots[id].parts {
+                let m = &part.mesh;
+                let points: Vec<_> = m
+                    .vertices
+                    .iter()
+                    .map(|v| frame.project(p.point(v.position)))
+                    .collect();
+                for &face in m.indices.as_chunks::<3>().0 {
+                    let indices = face.map(|i| i as usize);
+                    raster(
+                        &mut pixels,
+                        indices.map(|i| points[i]),
+                        colour(part.surface, m.vertices[indices[0]].uv),
+                    );
+                }
+            }
+        }
+        for y in 2..CELL - 2 {
+            for x in 2..CELL - 2 {
+                let mut rgb = [0.; 3];
+                let mut hits = 0;
+                for t in 0..SS {
+                    let row = (y * SS + t) * N + x * SS;
+                    for p in &pixels[row..row + SS] {
+                        if p.depth.is_finite() {
+                            hits += 1;
+                            for (out, c) in rgb.iter_mut().zip(p.rgb) {
+                                *out += c * c;
+                            }
+                        }
+                    }
+                }
+                if hits != 0 {
+                    let pixel = (y + tile / COLUMNS * CELL) * SIDE + x + tile % COLUMNS * CELL;
+                    let [r, g, b] = rgb.map(|v| (v / hits as f32).sqrt().round() as u8);
+                    let energy = if tips.len() == 1 { 255 } else { 282 };
+                    self.pixels[pixel] = [r, g, b, (hits * energy / (SS * SS)).min(255) as u8];
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn build(model: &Model, axes: &[shafts::Axes; 3]) -> ([Mesh; 3], Atlas) {
+    let mut atlas = Atlas {
+        side: SIDE,
+        pixels: vec![[59, 85, 46, 0]; SIDE * SIDE],
+    };
+    let mut meshes = <[Mesh; 3]>::default();
+    let t = &model.topology;
+    for (level, (start, count, groups)) in [
+        (0, SPRAYS, None),
+        (SPRAYS, SPRAY_COUNT, Some(&t.sprays)),
+        (SPRAYS + SPRAY_COUNT, 16, Some(&t.boughs)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let size = groups.map_or(t.tips.len(), Vec::len);
+        let group = |i: usize| match groups {
+            Some(g) => (
+                g[i].origin,
+                &t.tips[g[i].start..g.get(i + 1).map_or(t.tips.len(), |next| next.start)],
+                g[i].start,
+            ),
+            None => (t.tips[i].1.base, &t.tips[i..=i], i),
+        };
+        for k in 0..count {
+            let (base, tips, first) = group((2 * k + 1) * size / (2 * count));
+            let frame = Frame::fit(model, base, tips, k as f32 * 2.4);
+            atlas.bake(model, start + k, &frame, tips, first);
+        }
+        let borders: Vec<_> = (start..start + count).map(|k| atlas.outline(k)).collect();
+        for i in 0..size {
+            let (base, tips, _) = group(i);
+            let parent = match groups {
+                Some(g) => g[i].parent,
+                None => Some(t.tip_stems[i]),
+            };
+            let base = axes[level].attach(parent, base);
+            let roll = unit(i as u64, 132) * TAU;
+            // The axial leader and side shoots overlap. Give them different
+            // rolls and reduce whole forks together at the next mesh level.
+            let count_planes = if level == 0 { 2 } else { 1 };
+            for j in 0..count_planes {
+                let frame = Frame::fit(model, base, tips, roll + 1.43 * j as f32);
+                let tile = start + mix((i * 2 + j) as u64) as usize % count;
+                frame.card(&mut meshes[level], tile, &borders[tile - start], level == 0);
+            }
+        }
+    }
+    (meshes, atlas)
+}

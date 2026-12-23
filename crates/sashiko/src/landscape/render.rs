@@ -145,6 +145,7 @@ pub struct TerrainRenderer {
     region: Option<geometry::Region>,
     collision: Option<super::CollisionStream>,
     pub grass: meadow::Grass,
+    pub grove: geometry::Grove,
     pub rocks: geometry::Outcrops,
     rock_shadows: bool,
     pub models: Option<Models>,
@@ -200,7 +201,7 @@ impl TerrainRenderer {
             water,
             lens,
             snapshot,
-            models,
+            mut models,
         } = scene;
         let TerrainSettings {
             ground_texels_per_metre,
@@ -250,6 +251,14 @@ impl TerrainRenderer {
             light != Light::Ibl,
             &stone_normals,
         )?;
+        let grove_source = models.as_mut().and_then(|m| m.grove.take());
+        if grove_source.is_some() && (interactive || ground.atlas.is_some()) {
+            return Err("an instanced grove requires a fixed terrain window".into());
+        }
+        if let (Some(src), Some(rays)) = (&grove_source, &mut geo.rays) {
+            src.rays(rays);
+        }
+        let tree_slots = usize::from(grove_source.is_some()) * geometry::Grove::MESHES;
         let grass_slots = if interactive || ground.scene.meadow.is_some() {
             meadow::MESHES
         } else {
@@ -265,7 +274,8 @@ impl TerrainRenderer {
             .atlas
             .as_ref()
             .map_or(0, |a| geometry::Region::capacity(a.source()));
-        let capacity = (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2 + sectors;
+        let capacity =
+            (geometry::OBJECTS + 2 + grass_slots + rock_slots) * 2 + sectors + tree_slots;
         let mut meshes = Meshes::new(MeshCapacity {
             // One live generation and one incoming change at an idle boundary.
             meshes: capacity,
@@ -422,7 +432,7 @@ impl TerrainRenderer {
                 fmt,
                 &read("object_motion.vert")?,
                 &read("object_motion.frag")?,
-                objects.len().max(1),
+                objects.len().max(1) + grove_source.as_ref().map_or(0, |s| s.motion_slots()),
                 &[],
             )?
         };
@@ -591,8 +601,21 @@ impl TerrainRenderer {
             (interactive, moonlit, pages),
             &grass,
         )?;
+        let grove = if let Some(source) = grove_source {
+            geometry::Grove::prepare(
+                &mut renderer,
+                source,
+                &mut meshes,
+                &mut materials,
+                &rocks,
+                handles[geometry::BARK],
+            )?
+        } else {
+            geometry::Grove::default()
+        };
         let mut ready = SceneAssets::new(&mut meshes, &mut materials, &objects);
-        rocks.register(&mut ready, &grass);
+        let trees = grove.register(&mut ready);
+        rocks.register_with(&mut ready, &grass, trees);
         if let Some(r) = &region {
             r.register(&mut ready);
         }
@@ -609,6 +632,7 @@ impl TerrainRenderer {
             region,
             collision,
             grass,
+            grove,
             rocks,
             rock_shadows: virtual_shadows,
             models,
@@ -656,7 +680,8 @@ impl TerrainRenderer {
             r.build_scene(renderer, &self.meshes, self.lens.eye)?;
         }
         let mut assets = SceneAssets::new(&mut self.meshes, &mut self.materials, &self.objects);
-        self.rocks.register(&mut assets, &self.grass);
+        let trees = self.grove.register(&mut assets);
+        self.rocks.register_with(&mut assets, &self.grass, trees);
         if let Some(r) = &self.region {
             r.register(&mut assets);
         }
@@ -894,6 +919,18 @@ impl TerrainRenderer {
                 .draw_region(self.lens, self.extent, sun, objects, region)?
         } else {
             self.rocks.draw(self.lens, self.extent, sun, objects)
+        };
+        let objects = if self.terrain_only {
+            objects
+        } else {
+            self.grove.draw(
+                self.lens,
+                self.extent,
+                sun,
+                &self.snapshot,
+                self.weather.foliage_wetness(),
+                objects,
+            )?
         };
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)

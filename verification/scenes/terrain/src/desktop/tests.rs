@@ -2,6 +2,30 @@ use super::Args;
 use clap::Parser;
 
 #[test]
+fn pine_options_keep_the_comparison_on_one_plot() {
+    let parse = |args: &[&str]| {
+        Args::try_parse_from(["terrain-lab"].into_iter().chain(args.iter().copied()))
+    };
+    assert!(parse(&["--pine-mode", "normal"]).is_err());
+    assert!(parse(&["--pine-check"]).is_err());
+    assert!(parse(&["--pine", "whole", "--pine-check"]).is_ok());
+    assert!(parse(&["--pine", "whole", "--pine-check", "--shots", "shots"]).is_err());
+    assert!(parse(&["--pine", "roots", "--camera", "1"]).is_err());
+    let doc = |mode: &str| {
+        parse(&["--pine", "approach", "--pine-mode", mode])
+            .unwrap()
+            .options
+            .document()
+    };
+    let mut stand = doc("detail");
+    assert_eq!(stand.scene.plants.len(), 29);
+    assert_eq!(stand, doc("normal"));
+    stand.scene.plants.clear();
+    stand.scene.grove = None;
+    assert_eq!(stand, doc("off"));
+}
+
+#[test]
 fn scheduled_presentation_needs_a_capped_foreground_run() {
     let parse = |args: &[&str]| {
         Args::try_parse_from(

@@ -12,12 +12,35 @@
 直接起動するときは `vegetation.exe --library <案件>/assets edit --preset <素材ID> --out <出力先>` を使います。
 ライブラリを指定すると原画と設計をそこから読み、保存時に同じ ID の設計を更新します。ほかの画面で設計が更新された場合は開き直してください。
 
+<a id="akamatsu-meadow"></a>
+
+### 草原のアカマツをゲーム用に書き出す
+
+リポジトリのルートで、植生スタジオの素材画像が Git LFS から取得済みの状態で実行します。
+[草原向けの設計](../design/forest.md#akamatsu-meadow)を編集する場合は、保存した設計 JSON を `--preset` に渡します。
+原木の編集画面では「草原の松」でシード 42 の初期設定を呼び出せます。「ゲーム用出力」または Ctrl+G で現在の設計を出力先の `game` にクックします。
+比較中は B に戻し、再生成が終わってから実行してください。「glTF 書き出し」は原木のまま書き出します。
+
+```powershell
+cargo build --locked --release -p sashiko-vegetation-studio
+$targetDir = $env:CARGO_TARGET_DIR ?? 'target'
+$veg = "$targetDir/release/vegetation.exe"
+$pine = "$taskRun/akamatsu-meadow"
+& $veg game --preset akamatsu-meadow --out $pine
+```
+
+- `model.tree` と `model.bark` が共通描画用の一組です。同じ実行で生成された二つを一緒に配布します。
+- `akamatsu-0.gltf`、`akamatsu-1.gltf`、`akamatsu-2.gltf` は近い順です。対応する `.bin` と同じ場所の PNG を使います。
+  glTF では三段とも樹皮を焼き込んだ幹を確認できます。局所的な薄片の立体描画は [Terrain Lab](../../verification/scenes/terrain/README.md#akamatsu-meadow) で確認します。
+- `tree.json` にメートル単位の樹高、胸高半径、幹の衝突用断面 `stem`、接写の基準点、各部位の三角形数、配布ファイルのサイズを記録します。
+  `preset.json` は再生成用の設計です。`--preset akamatsu-master` からも同じ形式でクックできます。
+
 <a id="akamatsu-master"></a>
 
 ### アカマツの原木を編集する
 
 単独起動した植生スタジオの「樹木」で「アカマツ」→「高精細な原木を作る」を選びます。
-シードを引き継いで[原木の初期設定](../design/forest.md#akamatsu-master)を開きます。「従来のアカマツ」はゲーム用のプリセットを開きます。
+シードを引き継いで[原木の初期設定](../design/forest.md#akamatsu-master)を開きます。「従来版」は従来のゲーム用プリセットを開きます。
 どちらも別の設計です。保存先は案件ライブラリから独立したフォルダーを指定します。
 
 ```powershell

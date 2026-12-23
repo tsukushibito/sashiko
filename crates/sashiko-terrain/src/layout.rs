@@ -11,9 +11,28 @@ pub struct TerrainLayout {
     pub probes: Option<ProbeSite>,
     pub rocks: Vec<Boulder>,
     pub plants: Vec<Plant>,
+    /// A tree instanced with its own materials and local bark.
+    /// Other plants share the static terrain atlas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grove: Option<TreeGrove>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meadow: Option<crate::Meadow>,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeGrove {
+    pub asset: String,
+    /// Horizontal collision rings in tree-local metres: x, y, z, radius.
+    /// Shared by all instances, including in a renderer-free simulation.
+    pub stem: Vec<[f32; 4]>,
+}
+
+impl TreeGrove {
+    /// Embed the root flare in the terrain, in unscaled metres.
+    pub const INSET: f32 = 0.02;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraSite {
@@ -47,6 +66,8 @@ pub struct Plant {
     pub trunk: f32,
 }
 impl TerrainLayout {
+    pub const GROVE_CAPACITY: usize = 128;
+
     pub fn empty(&self) -> bool {
         self == &Self::default()
     }
@@ -103,6 +124,31 @@ impl TerrainLayout {
             })
         {
             return Err("invalid vegetation placement or capacity");
+        }
+        if let Some(grove) = &self.grove {
+            let rings = &grove.stem;
+            if !(2..=64).contains(&rings.len())
+                || rings[0][1] != 0.
+                || rings.windows(2).any(|p| p[1][1] - p[0][1] < 0.01)
+                || rings.iter().any(|&[x, y, z, r]| {
+                    !(-128.0..128.).contains(&x)
+                        || !(-128.0..128.).contains(&z)
+                        || !(0.0..128.).contains(&y)
+                        || !(0.001..=8.).contains(&r)
+                })
+            {
+                return Err("invalid grove stem profile");
+            }
+            let mut count = 0;
+            for p in self.plants.iter().filter(|p| p.asset == grove.asset) {
+                if p.trunk == 0. {
+                    return Err("grove instances require a trunk");
+                }
+                count += 1;
+            }
+            if !(1..=Self::GROVE_CAPACITY).contains(&count) {
+                return Err("missing grove instances or too many trees");
+            }
         }
         Ok(())
     }

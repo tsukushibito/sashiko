@@ -57,6 +57,10 @@ cargo sashiko --project $p terrain edit -- --frame-thread high-qos
 [作例のレシピ](../../examples/terrain-walk/grove.py)は木 28 本、草花 858 株、岩 2 個と視点、歩行開始点、DDGI 範囲を設定します。
 既存の原本や案件がある場所には生成できません。
 
+[草原のアカマツの配布例](../../verification/scenes/terrain/README.md#アカマツの試験区をゲームへ配布する)では、同じゲームで立体の樹皮を持つ木を歩いて確認できます。
+固定地形の `scene.grove.asset` に指定した樹木は、専用の `.tree` と `.bark` を一組で読みます。
+歩行に使う幹の断面列 `scene.grove.stem` には、同じ出力の `tree.json` の `stem` を設定します。
+
 ```powershell
 $grove = [IO.Path]::GetFullPath("$taskRun/grove")
 python $materials install $packs "$grove/assets"

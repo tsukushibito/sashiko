@@ -182,10 +182,15 @@ pub(super) fn shots(
                 }
             }
         }
-        if (log.is_some() || options.grass_route.is_some() || options.grass_demo) && n == 1 {
+        if (log.is_some()
+            || options.grass_route.is_some()
+            || options.grass_demo
+            || options.pine.is_some())
+            && n == 1
+        {
             // Prime shadows, TAA and probes without consuming weather ticks.
             for _ in 0..48 {
-                if options.survey.is_some() {
+                if options.survey.is_some() || options.pine.is_some() {
                     stage.rt.update_ground_pages(&mut renderer)?;
                 }
                 present(&mut host, &mut renderer, &mut stage, 0, None, |_, _| Ok(()))?;

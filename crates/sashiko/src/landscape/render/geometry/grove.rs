@@ -1,0 +1,586 @@
+//! A small stand of instanced, authored trees. The ray model, camera LODs,
+//! bark clusters and shadow proxies have independent visibility contracts.
+use super::*;
+use crate::vegetation::model::{
+    CookedTree,
+    relief::{Page as FlakePage, Skin, TreeDetail},
+};
+use sashiko_renderer::{
+    core::{ImageFormat, graph::ImageDesc, runtime::ManagedImage},
+    material::LeafCluster,
+    model::LodFade,
+    pipeline::AssetPreparation,
+    scene::IndirectShadowSource,
+};
+
+const PARTS: usize = 4;
+const LEVELS: usize = 3;
+const WET: usize = 3;
+const PATCH_LIMIT: usize = TREE_LIMIT;
+const TREE_LIMIT: usize = crate::terrain::TerrainLayout::GROVE_CAPACITY;
+const PART_DRAWS: usize = PARTS * 2 + 2;
+const MOTION_BASE: u64 = 1 << 44;
+
+pub(in crate::landscape::render) struct Source {
+    tree: CookedTree,
+    detail: TreeDetail,
+    sites: Vec<Site>,
+}
+
+struct Site {
+    root: Vec3,
+    tip: Vec3,
+    center: Vec3,
+    radius: f32,
+    pose: Transform,
+    scale: f32,
+    phase: f32,
+    history: LodFade<2>,
+}
+
+fn point(pose: Transform, p: Vec3) -> Vec3 {
+    pose.transform_point(p.to_array()).into()
+}
+
+/// A viewer beside the upper bole can be many metres from the root.
+/// Use the same sloping reference line at every mesh level.
+fn stem_range(root: Vec3, tip: Vec3, eye: Vec3) -> f32 {
+    let axis = tip - root;
+    let offset = eye - root;
+    let t = (offset.dot(axis) / axis.dot(axis).max(1e-6)).clamp(0., 1.);
+    (offset - axis * t).length()
+}
+
+impl Source {
+    pub(in crate::landscape::render) fn motion_slots(&self) -> usize {
+        self.sites.len() * PARTS * 2 + PATCH_LIMIT
+    }
+    pub(super) fn new(ground: &Ground, id: &str, bytes: &[u8], extra: &[u8]) -> Result<Self> {
+        let tree = CookedTree::decode(bytes)?;
+        if tree.parts.len() != PARTS
+            || tree
+                .parts
+                .iter()
+                .enumerate()
+                .any(|(i, p)| p.surface.cutoff.is_some() != (i == 3))
+        {
+            return Err("expected roots, trunk, branches and masked shoots".into());
+        }
+        let detail = TreeDetail::decode(extra, crate::asset::Digest::of(bytes).to_bytes())?;
+        let tip = tree.parts[1].levels[0]
+            .vertices
+            .iter()
+            .map(|v| v.position)
+            .max_by(|a, b| a.y().total_cmp(&b.y()))
+            .ok_or("empty pine stem")?;
+        let mut sites = Vec::new();
+        for p in ground.scene.plants.iter().filter(|p| p.asset == id) {
+            if p.trunk <= 0. || sites.len() >= TREE_LIMIT {
+                return Err("invalid tree stand or too many instances".into());
+            }
+            let [x, z] = p.xz;
+            let y = ground
+                .detail
+                .height(p.xz)
+                .ok_or("tree outside the terrain")?;
+            let k = p.scale;
+            let root = Vec3::new(x, y - crate::terrain::TreeGrove::INSET * k, z);
+            let (s, c) = p.yaw.sin_cos();
+            let pose = Transform::new([
+                [k * c, 0., -k * s, x],
+                [0., k, 0., root.y()],
+                [k * s, 0., k * c, z],
+            ])?;
+            let center = point(pose, tree.canopy.center);
+            let [w, h] = tree.canopy.size;
+            sites.push(Site {
+                root,
+                tip: point(pose, tip),
+                center,
+                radius: (0.5 * w.hypot(h) + 0.4) * k,
+                pose,
+                scale: k,
+                phase: x * 0.46 + z * 0.71,
+                history: Default::default(),
+            });
+        }
+        Ok(Self {
+            tree,
+            detail,
+            sites,
+        })
+    }
+
+    /// Keep probe light stable when the camera moves from a clearing
+    /// into the canopy. Only the sunlight proxy follows the wind.
+    pub(in crate::landscape::render) fn rays(&self, rays: &mut Rays) {
+        let shadow = &self.detail.shadow;
+        let (wood, crown) = shadow.faces.split_at(shadow.wood);
+        let dims = rays.bounds;
+        let center = rays
+            .probes
+            .map(|p| [(p.min[0] + p.max[0]) * 0.5, (p.min[2] + p.max[2]) * 0.5])
+            .unwrap_or_else(|| std::array::from_fn(|i| 0.5 * (dims[0][i] + dims[1][i])));
+        for (faces, kind, rgb) in [
+            (wood, ROCK, [0.10, 0.055, 0.033]),
+            (crown, SHRUB, [0.038, 0.079, 0.019]),
+        ] {
+            let first = rays.len();
+            for site in &self.sites {
+                let [x, z] = [site.root.x(), site.root.z()];
+                if (x - center[0]).hypot(z - center[1]) > 56. + site.radius {
+                    continue;
+                }
+                for &face in faces {
+                    rays.push(face.map(|p| point(site.pose, p)), rgb);
+                }
+            }
+            rays.group(kind, first);
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct GroveCounts {
+    pub levels: [usize; LEVELS],
+    pub triangles: usize,
+    pub shadow_triangles: usize,
+    pub bark_meshlets: usize,
+    pub bark_draws: usize,
+}
+
+struct Piece {
+    mesh: MeshHandle,
+    triangles: usize,
+    surfaces: [MaterialHandle; WET],
+}
+impl Piece {
+    fn object(&self, wet: usize, pose: Transform) -> RenderObject {
+        let mut d = RenderObject::new(self.mesh, self.surfaces[wet]).with_transform(pose);
+        d.indirect_shadow_source = IndirectShadowSource::Disabled;
+        d.casts_shadow = false;
+        d
+    }
+    fn preload(&self, scene: &mut SceneAssets<'_>) {
+        for &material in &self.surfaces {
+            scene.preload_pair(self.mesh, material);
+        }
+    }
+}
+
+struct Prepared {
+    _textures: Vec<ManagedImage>,
+    sites: Vec<Site>,
+    levels: Vec<Vec<Piece>>,
+    wood: Piece,
+    shadow: Piece,
+    mask: Piece,
+    bark: Option<Piece>,
+    pages: Vec<FlakePage>,
+    batches: Draws,
+    visible: Vec<RenderObject>,
+}
+
+#[derive(Default)]
+pub struct Grove {
+    prepared: Option<Prepared>,
+    pub counts: GroveCounts,
+    /// A/B inspection switch. Does not invalidate or replace GPU assets.
+    pub hide_relief: bool,
+}
+
+/// Bound the shadow meshlets spatially so that a page on the trunk
+/// does not rasterize a whole tree. Wood and sprays have separate buffers.
+fn shadow_groups(mesh: &Buffer) -> Vec<u32> {
+    let mut groups = std::collections::BTreeMap::new();
+    let mut next = 0_u32;
+    let mut labels = Vec::new();
+    for triangle in mesh.indices.as_chunks::<3>().0 {
+        let p = triangle
+            .iter()
+            .map(|&v| Vec3::from(mesh.vertices[v as usize].position()))
+            .fold(Vec3::ZERO, |a, v| a + v)
+            / 3.;
+        let cell = (p / 0.5).to_array().map(|x| x.floor() as i32);
+        let (label, vertices, count) = groups.entry(cell).or_insert((0, Vec::new(), 0));
+        let missing = triangle.iter().filter(|v| !vertices.contains(*v)).count();
+        if *count == 0 || vertices.len() + missing > 64 || *count == 124 {
+            *label = next;
+            next += 1;
+            vertices.clear();
+            *count = 0;
+        }
+        for &v in triangle {
+            if !vertices.contains(&v) {
+                vertices.push(v);
+            }
+        }
+        *count += 1;
+        labels.push(*label);
+    }
+    labels
+}
+
+fn caster_mesh(buf: &Buffer) -> Result<MeshData> {
+    let groups = shadow_groups(buf);
+    Ok(MeshData::pbr_with_shadow_meshlets(
+        &buf.vertices,
+        &buf.indices,
+        sashiko_renderer::mesh::ShadowPartition::Labels(&groups),
+    )?)
+}
+
+fn descriptions(skin: &Skin) -> Result<[ImageDesc; 3]> {
+    let [w, h] = skin.extent;
+    let mips = Skin::mips(skin.extent)?;
+    let color = ImageDesc::texture_2d(w, h, ImageFormat::Bc3RgbaSrgb);
+    let linear = ImageDesc::texture_2d(w, h, ImageFormat::Bc3RgbaUnorm);
+    Ok([color, linear, linear].map(|d| d.with_mip_levels(mips)))
+}
+
+impl Grove {
+    pub(in crate::landscape::render) const MESHES: usize = PARTS * LEVELS + 4;
+    pub(in crate::landscape::render) fn prepare(
+        r: &mut WindowRenderer,
+        source: Source,
+        meshes: &mut Meshes,
+        materials: &mut Materials,
+        rocks: &Outcrops,
+        opaque: MaterialHandle,
+    ) -> Result<Self> {
+        let Source {
+            mut tree,
+            detail,
+            sites,
+        } = source;
+        let mut proxy = Buffer::default();
+        let mut indices = std::collections::BTreeMap::new();
+        for &v in detail.shadow.faces[..detail.shadow.wood].iter().flatten() {
+            let index = match indices.entry(v.to_array().map(f32::to_bits)) {
+                std::collections::btree_map::Entry::Occupied(i) => *i.get(),
+                std::collections::btree_map::Entry::Vacant(i) => {
+                    let index = proxy.vertices.len() as u32;
+                    proxy.add(v, Vec3::Y, [0.; 2])?;
+                    i.insert(index);
+                    index
+                }
+            };
+            proxy.indices.push(index);
+        }
+        let shadow = Piece {
+            mesh: meshes.create(caster_mesh(&proxy)?)?,
+            triangles: detail.shadow.wood,
+            surfaces: [opaque; WET],
+        };
+        let mut images = Vec::new();
+        for skin in &detail.skins {
+            images.extend(descriptions(skin)?);
+        }
+        if r.replace_asset_reservations("grove", &[], &images, &[Default::default()])?
+            .is_pending()
+        {
+            return Err("tree upload requires an idle renderer".into());
+        }
+        let mut owners = Vec::new();
+        let mut levels: Vec<Vec<Piece>> = Vec::new();
+        let mut bark = None;
+        let mut wood = None;
+        for (i, skin) in detail.skins.iter().enumerate() {
+            let first = owners.len();
+            for (descriptor, bytes) in descriptions(skin)?.into_iter().zip(&skin.channels) {
+                owners.push(textures::upload_group(r, descriptor, bytes, "grove")?);
+            }
+            let make = |wet: usize| -> Result<MaterialHandle> {
+                let [a, b, c] = [&owners[first], &owners[first + 1], &owners[first + 2]];
+                let mut layer = LeafCluster::new(
+                    textures::fixed(a)?,
+                    textures::fixed(b)?,
+                    if i == 3 {
+                        crate::vegetation::cooked::ALPHA_CUTOFF as f32
+                    } else {
+                        0.5
+                    },
+                );
+                layer.fill_nits = [0.04, 0.05, 0.06];
+                if i == 3 {
+                    let darken = 1. - 0.13 * wet as f32;
+                    layer.tint = [darken, darken, darken, 1.];
+                    return Ok(materials.insert_pbr(layer.material()?));
+                }
+                Ok(materials.insert_pbr(layer.blade(
+                    textures::fixed(c)?,
+                    wet as f32 / (WET - 1) as f32,
+                    0,
+                )?))
+            };
+            let mut make = make;
+            let surfaces = [make(0)?, make(1)?, make(2)?];
+            let mut piece = |m: &crate::vegetation::Mesh| -> Result<Piece> {
+                Ok(Piece {
+                    mesh: meshes.create(m.render_mesh()?)?,
+                    triangles: m.indices.len() / 3,
+                    surfaces,
+                })
+            };
+            if let Some(part) = tree.parts.get(i) {
+                let mut group = Vec::new();
+                for m in &part.levels {
+                    group.push(piece(m)?);
+                }
+                levels.push(group);
+            } else if i == 5 {
+                let fine = std::sync::Arc::make_mut(&mut tree.parts[1].levels[0]);
+                detail.expose_wood(fine)?;
+                wood = Some(piece(fine)?);
+            } else if !detail.bark.pages.is_empty() {
+                bark = Some(piece(&detail.bark.mesh)?);
+            }
+        }
+        let mut cover = Buffer::default();
+        let shadow_faces = &detail.shadow.faces[detail.shadow.wood..];
+        for (face, uvs) in shadow_faces.iter().zip(&detail.shadow.crown_uv) {
+            for (&p, &uv) in face.iter().zip(uvs) {
+                cover.indices.push(cover.vertices.len() as u32);
+                cover.add(p, Vec3::Y, uv)?;
+            }
+        }
+        let mask = Piece {
+            mesh: meshes.create(caster_mesh(&cover)?)?,
+            triangles: shadow_faces.len(),
+            surfaces: levels[3][2].surfaces,
+        };
+        let limit = rocks.draw_capacity() + sites.len() * PART_DRAWS + PATCH_LIMIT;
+        Ok(Self {
+            prepared: Some(Prepared {
+                batches: Draws {
+                    counts: vec![0; 2 + PARTS * LEVELS],
+                    draws: Vec::with_capacity(sites.len() * PART_DRAWS),
+                },
+                _textures: owners,
+                levels,
+                bark,
+                shadow,
+                mask,
+                wood: wood.ok_or("missing exposed stem")?,
+                pages: detail.bark.pages,
+                sites,
+                visible: Vec::with_capacity(limit),
+            }),
+            ..Default::default()
+        })
+    }
+
+    pub(in crate::landscape::render) fn register(&self, scene: &mut SceneAssets<'_>) -> usize {
+        let Some(g) = &self.prepared else { return 0 };
+        for part in g.levels.iter().flatten() {
+            part.preload(scene);
+        }
+        g.wood.preload(scene);
+        scene.preload_pair(g.shadow.mesh, g.shadow.surfaces[0]);
+        scene.preload_pair(g.mask.mesh, g.mask.surfaces[0]);
+        if let Some(p) = &g.bark {
+            p.preload(scene);
+            // Independent ranges are direct draws, not repeated whole meshes.
+            for _ in 0..PATCH_LIMIT {
+                scene.add_object(p.object(0, Transform::IDENTITY));
+            }
+        }
+        g.sites.len() * PART_DRAWS
+    }
+}
+
+struct View {
+    camera: outcrops::Camera,
+    focal: f32,
+    wet: usize,
+    seconds: f32,
+    wind: Vec2,
+}
+
+impl View {
+    fn pose(&self, site: &Site, distance: f32) -> Result<Transform> {
+        let t = self.seconds * 1.47 + site.phase;
+        let wave =
+            0.50 + 0.30 * t.sin() + 0.14 * (t * 1.83 + site.phase).cos() + 0.06 * (t * 3.8).sin();
+        let active = ((24. - distance) / 12.).clamp(0., 1.);
+        if active == 0. {
+            return Ok(site.pose);
+        }
+        let slope = self.wind * (wave * active * 0.0115 / self.wind.dot(self.wind).max(36.).sqrt());
+        Ok(site.pose.shear_xz(site.root.y(), slope.to_array())?)
+    }
+}
+
+impl Grove {
+    pub(in crate::landscape::render) fn draw<'a>(
+        &'a mut self,
+        lens: Lens,
+        extent: [u32; 2],
+        sun: Option<Vec3>,
+        environment: &Snapshot,
+        wet: f32,
+        base: &'a [RenderObject],
+    ) -> Result<&'a [RenderObject]> {
+        let Some(g) = &mut self.prepared else {
+            return Ok(base);
+        };
+        let view = View {
+            camera: outcrops::Camera::new(lens, extent, sun, None),
+            focal: 0.5 * FOCAL * extent[1] as f32,
+            wet: (wet.clamp(0., 1.) * (WET - 1) as f32).round() as usize,
+            wind: environment.background.wind,
+            seconds: (environment.time.wind as f64 / crate::environment::SECOND as f64) as f32,
+        };
+        let counts = &mut self.counts;
+        *counts = Default::default();
+        let out = &mut g.visible;
+        out.clear();
+        out.extend_from_slice(base);
+        g.batches.clear();
+        let range = |site: &Site| stem_range(site.root, site.tip, view.camera.eye) / site.scale;
+        let close = |site: &Site| range(site) < 0.0045 * view.focal;
+        let near = g.sites.iter().filter(|p| close(p)).count();
+        let budget = PATCH_LIMIT / near.max(1);
+        // Preserve stable motion IDs even when the nearest crown changes.
+        // Reuse the opaque depth from the foreground before drawing more sprays.
+        let mut order = [(0., 0); TREE_LIMIT];
+        let order = &mut order[..g.sites.len()];
+        for (i, (entry, site)) in order.iter_mut().zip(&g.sites).enumerate() {
+            let v = site.center - view.camera.eye;
+            *entry = (v.dot(v), i);
+        }
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, i) in order.iter() {
+            let site = &mut g.sites[i];
+            let visible = view.camera.depth(site.center, site.radius).is_some();
+            let casts = view.camera.casts(site.center, site.radius);
+            if !visible {
+                site.history = Default::default();
+            }
+            if !visible && !casts {
+                continue;
+            }
+            let distance = range(site);
+            let pose = view.pose(site, distance)?;
+            if casts {
+                let mut draw = g.shadow.object(0, pose);
+                draw.casts_shadow = true;
+                draw.camera_visible = false;
+                g.batches.push(0, draw);
+                counts.shadow_triangles += g.shadow.triangles;
+                let spray = &g.mask;
+                let mut mask = spray.object(0, pose);
+                mask.casts_shadow = true;
+                mask.camera_visible = false;
+                g.batches.push(1, mask);
+                counts.shadow_triangles += spray.triangles;
+            }
+            if !visible {
+                continue;
+            }
+            let selection = site
+                .history
+                .select([0.0037, 0.0235], view.focal, distance, 1.);
+            let key = MOTION_BASE + i as u64 * 0x10000;
+            for layer in selection.layers(255) {
+                counts.levels[layer.level] += 1;
+                let transform = layer.transform(pose);
+                for (j, part) in g.levels.iter().enumerate() {
+                    let piece = if j == 1 && layer.level == 0 && !self.hide_relief {
+                        &g.wood
+                    } else {
+                        &part[layer.level]
+                    };
+                    let mut object = piece.object(view.wet, transform);
+                    if distance < 24. {
+                        object = object.with_motion(MotionId {
+                            instance: key + (layer.level * PARTS + j) as u64,
+                            generation: 0,
+                        });
+                    }
+                    g.batches.push(2 + j * LEVELS + layer.level, object);
+                    counts.triangles += piece.triangles;
+                }
+            }
+            if !self.hide_relief
+                && let Some(bark) = &g.bark
+                && close(site)
+                && selection.layers(255).any(|l| l.level == 0)
+            {
+                let coverage = |i| view.coverage(site, pose, &g.pages[i]);
+                for (run, alpha) in ranges(g.pages.len(), budget, coverage) {
+                    let first = &g.pages[run.start];
+                    let last = &g.pages[run.end - 1];
+                    let indices = first.indices.start..last.indices.end;
+                    // Match the exposed stem's screen-door ranks. The
+                    // coarser levels already carry a baked bark surface.
+                    let Some(fine) = selection.layers(alpha).find(|l| l.level == 0) else {
+                        continue;
+                    };
+                    let t = fine.transform(pose);
+                    let d = bark
+                        .object(view.wet, t)
+                        .with_index_range(indices.clone())?
+                        .with_motion(MotionId {
+                            instance: key + 32 + run.start as u64,
+                            generation: 0,
+                        });
+                    out.push(d);
+                    counts.bark_draws += 1;
+                    counts.bark_meshlets += last.meshlets.end - first.meshlets.start;
+                    counts.triangles += indices.len() / 3;
+                }
+            }
+        }
+        g.batches.append(out);
+        Ok(out)
+    }
+}
+
+impl View {
+    fn coverage(&self, site: &Site, pose: Transform, page: &FlakePage) -> u8 {
+        let p = point(pose, page.center);
+        let r = page.radius * site.scale * 1.02;
+        if self.camera.depth(p, r).is_none() {
+            return 0;
+        }
+        let range = (p - self.camera.eye).length() - r;
+        // 2.4 mm is the approximate thickness of a typical plate. Keep
+        // it fully opaque near the lens and fade it below one pixel.
+        let pixels = 0.0024 * site.scale * self.focal / range.max(0.075);
+        ((pixels - 0.78) * 15. / 0.52).clamp(0., 15.).round() as u8 * 17
+    }
+}
+
+/// Coalesce adjacent ranges before submission. If several trees overlap
+/// the eye, coarsen the culling granularity rather than cutting off a stem.
+fn ranges(
+    n: usize,
+    budget: usize,
+    coverage: impl Fn(usize) -> u8,
+) -> impl Iterator<Item = (Range<usize>, u8)> {
+    let stride =
+        if n > budget && (0..n).filter(|&i| coverage(i) > 0).take(budget + 1).count() > budget {
+            n.div_ceil(budget)
+        } else {
+            1
+        };
+    let mut groups = (0..n)
+        .step_by(stride)
+        .map(move |i| {
+            let run = i..(i + stride).min(n);
+            let alpha = run.clone().map(&coverage).max().unwrap_or(0);
+            (run, alpha)
+        })
+        .peekable();
+    std::iter::from_fn(move || {
+        let (mut run, alpha) = groups.find(|(_, a)| *a != 0)?;
+        while let Some((next, _)) = groups.next_if(|(_, a)| *a == alpha) {
+            run.end = next.end;
+        }
+        Some((run, alpha))
+    })
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
+    let design = Design::meadow();
+    let tree = game::build(&design).unwrap();
+    let triangles: [usize; 3] = std::array::from_fn(|i| {
+        tree.levels
+            .iter()
+            .map(|part| part[i].indices.len() / 3)
+            .sum()
+    });
+    assert!(triangles[0] * 50 < tree.original_triangles);
+    assert!(triangles[1] * 3 < triangles[0] && triangles[2] * 3 < triangles[1]);
+    assert!(tree.shadow.wood > 0 && tree.shadow.wood < tree.shadow.faces.len());
+    assert!(tree.shadow.faces.len() < triangles[2]);
+    assert!(tree.bark.pages.len() > 8);
+    let end = tree.bark.pages.last().unwrap();
+    assert_eq!(end.meshlets.end, tree.bark.meshlet_count());
+    assert_eq!(end.indices.end as usize, tree.bark.mesh.indices.len());
+    for levels in &tree.levels {
+        for m in levels {
+            assert!(!m.vertices.is_empty() && !m.indices.is_empty());
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        }
+    }
+    let trunk = &tree.trunk;
+    let count = trunk.plates.iter().flatten().count();
+    assert!(count > trunk.plates.len() / 10 && count < trunk.plates.len() * 3 / 4);
+    for x in [0, 120, 510] {
+        for y in [40, 300, 700, 1900] {
+            let [u, v] = trunk.uv(trunk.base(x, y));
+            assert!((u * game::Chart::WIDTH as f32 - x as f32 - 0.5).abs() < 0.01);
+            assert!((v * game::Chart::HEIGHT as f32 - y as f32 - 0.5).abs() < 0.01);
+        }
+    }
+    // A fixed QA close-up is tied to this exact shoulder of the trunk.
+    assert!((tree.patch - Vec3::new(0.6524364, 1.6078069, 0.25136337)).length() < 0.0001);
+    assert!((tree.axis - Vec3::new(0.45871294, 0.8885845, 0.00020391)).length() < 0.0001);
+}
+
+#[test]
 fn authoring_ranges_and_stale_requests_are_checked_before_growth() {
     let mut d = Design::default();
     assert_eq!(

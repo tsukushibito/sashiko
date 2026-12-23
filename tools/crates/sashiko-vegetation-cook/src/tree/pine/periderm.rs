@@ -272,8 +272,17 @@ impl Cylinder {
             }
             check()?;
             let plate = Plate::new(self, bed, &group, cells);
-            let mesh = model.mesh(Surface::OuterBark);
-            plate.build(self, bed, cells, &group, &mut corners, mesh);
+            let part = model.mesh_index(Surface::OuterBark);
+            let mesh = &mut model.parts[part].mesh;
+            let start = mesh.indices.len();
+            let first = mesh.vertices.len();
+            let sites = plate.build(self, bed, cells, &group, &mut corners, mesh);
+            if bed.root_exit.is_none()
+                && let Some(chart) = &mut model.topology.chart
+            {
+                chart.sheet(mesh, first, start, &sites);
+            }
+            model.topology.plate(part, start..mesh.indices.len());
             for &j in &group {
                 corners[j] = None;
             }
@@ -368,7 +377,7 @@ impl Plate {
         group: &[usize],
         corners: &mut [Option<Corner>],
         mesh: &mut Mesh,
-    ) {
+    ) -> Vec<[f32; 2]> {
         let first = mesh.vertices.len() as u32;
         let start = mesh.indices.len();
         // There is one material sample per front/back pair. Extra vertices
@@ -455,6 +464,7 @@ impl Plate {
         let indices = &mesh.indices[start..];
         fit_face(bed, vertices, indices, first, &sites);
         shade(vertices, indices, first);
+        sites
     }
 }
 

@@ -65,6 +65,32 @@ fn temporary_dir() -> std::path::PathBuf {
 }
 
 #[test]
+fn game_recipe_reopens_as_a_meadow_pine_and_requires_a_pine() {
+    let out = temporary_dir();
+    let design = veg()
+        .args(["design", "--preset", tree::pine::MEADOW, "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(design.status.success(), "{:?}", design.stderr);
+    let bytes = fs::read(out.join("design.json")).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<tree::pine::Design>(&bytes).unwrap(),
+        tree::pine::Design::meadow()
+    );
+    let other = veg()
+        .args(["game", "--preset", "keyaki", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        !other.status.success() && String::from_utf8_lossy(&other.stderr).contains("game requires")
+    );
+    assert!(!out.join("model.tree").exists() && !out.join("model.bark").exists());
+    fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
 fn pine_recipe_needs_no_images_and_preserves_exact_seed() {
     let out = temporary_dir();
     let master = tree::pine::PRESET;

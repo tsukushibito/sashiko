@@ -72,6 +72,7 @@ impl Model {
 pub struct Models {
     sample: Option<Sample>,
     catalog: Option<Catalog>,
+    pub(in crate::landscape::render) grove: Option<grove::Source>,
 }
 struct Sample {
     rocks: [Model; 3],
@@ -114,6 +115,7 @@ impl Models {
         }
         Ok(Self {
             catalog: None,
+            grove: None,
             sample: Some(Sample {
                 rocks: [load("rock-0")?, load("rock-1")?, load("rock-2")?],
                 plants: [load("shrub-0")?, load("shrub-1")?],

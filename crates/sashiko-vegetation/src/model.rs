@@ -1,5 +1,6 @@
 //! Immutable tree model and its wire format.
 mod canopy;
+pub mod relief;
 mod storage;
 use crate::{Error, Mesh};
 pub use canopy::{Canopy, GUTTER, Tile, VIEW_COUNT, ViewLayout, axes, grid};

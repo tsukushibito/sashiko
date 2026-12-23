@@ -29,16 +29,26 @@ W で風、C で曇り、R で濡れを切り替えます。「枝幹」で枝�
 風を止めて正面から見ると、灰褐色の薄片の下に、薄く残った皮や橙褐色の剥がれ跡が見えます。
 幹の太さやシードを変えると、亀裂や薄片の残り方も変化します。
 斜めからは薄片の反りと影を、L キーで光を変えると細かな段差の陰影を確認できます。
-保存は小さな設計 JSON だけです。書き出しでは枝先と松かさを共有する静止モデル 1 点を作ります。
+保存は小さな設計 JSON だけです。「glTF 書き出し」では枝先と松かさを共有する静止モデル 1 点を作ります。
 glTF を別の場所に移すときは、同じフォルダーの .bin と材質画像 18 枚も一緒に移します。
 全景もすべての葉を描画するため、操作時のフレームレートが下がる場合があります。
 幹・根・枝の細かな明暗、法線、粗さには Pine Bark （Dimitrios Savva / Poly Haven、CC0）を使用。
 https://polyhaven.com/a/pine_bark
 樹皮の形と色、針葉、芽、松かさはプログラムで生成します。
-「従来のアカマツ」でゲーム用プリセットを開きます。編集中の原木は先に保存してください。
+「従来版」で従来のゲーム用プリセットを開きます。編集中の原木は先に保存してください。
+
+草原のアカマツとゲーム用出力
+
+原木の画面で「草原の松」を選ぶと、傾いた幹と横に張り出す枝を持つシード 42 の原木に切り替わります。
+樹形を調整して再生成が終わったら「ゲーム用出力」または Ctrl+G を押します。A を表示中は B に戻してください。
+出力先の game にある model.tree と model.bark が一組です。木の周りの岩と土は含みません。
+akamatsu-0.gltf、akamatsu-1.gltf、akamatsu-2.gltf は近い順の確認用です。対応する .bin と PNG を一緒に置いてください。
+通常の三段には幹の凹凸を焼き込みます。接写で浮き上がる樹皮片は model.bark に分けてあります。
 
 PowerShell からの実行例
 
+.\vegetation.exe edit --preset akamatsu-meadow --out .\meadow
+.\vegetation.exe game --preset akamatsu-meadow --out .\meadow\game
 .\vegetation.exe edit --preset akamatsu-master --out .\master
 .\vegetation.exe edit --preset akamatsu-master --out .\master --framing bark-oblique
 .\vegetation.exe edit --preset akamatsu-master --out .\photos --clean --study --photo-samples 8

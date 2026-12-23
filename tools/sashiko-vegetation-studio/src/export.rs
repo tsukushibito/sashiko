@@ -1,3 +1,4 @@
+pub mod game;
 mod scan;
 #[cfg(test)]
 mod tests;

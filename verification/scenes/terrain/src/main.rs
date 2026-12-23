@@ -30,6 +30,8 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Save the fixed red pine meadow as a new terrain document for publication.
+    PineSource { output: PathBuf },
     /// Cook the immutable VT source file for an atlas without opening a graphics device.
     #[cfg(all(windows, feature = "native"))]
     BakeGround { atlas: PathBuf, output: PathBuf },
@@ -40,6 +42,12 @@ enum Command {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(Command::PineSource { output }) = &args.command {
+        let mut doc = lab::ravine();
+        lab::pine::plant(&mut doc, true);
+        serde_json::to_writer_pretty(std::fs::File::create_new(output)?, &doc)?;
+        return Ok(());
+    }
     let source = args
         .source
         .as_ref()

@@ -38,6 +38,7 @@ development-validation = ["sashiko/development-validation"]
 sashiko-asset-library = { version="0.1.0",path="../../../tools/crates/sashiko-asset-library" }
 sashiko = { path = "../../../crates/sashiko", version = "0.1.0", default-features = false, features = ["terrain","asset","physics"] }
 sashiko-world-cook = { path = "../../../tools/crates/sashiko-world-cook", version = "0.1.0" }
+sashiko-vegetation-cook = { path = "../../../tools/crates/sashiko-vegetation-cook", version = "0.1.0" }
 sashiko-world-review-core = { path = "../../../tools/crates/sashiko-world-review-core", version = "0.1.0", features = ["terrain-cli"] }
 clap = {version="4",default-features=false,features=["std","derive","help","usage","error-context"]}
 serde = { version = "1", features = ["derive"], optional = true }
