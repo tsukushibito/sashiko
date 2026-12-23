@@ -31,6 +31,34 @@ fn bark_field_wraps_both_axes() {
     }
 }
 
+fn check_bark_frames(m: &Mesh) {
+    for tri in m.indices.as_chunks::<3>().0 {
+        let [a, b, c] = tri.map(|i| &m.vertices[i as usize]);
+        let face = (b.position - a.position).cross(c.position - a.position);
+        assert!(face.dot(a.normal + b.normal + c.normal) > 0.);
+        let [u, v] = [b, c].map(|p| [p.uv[0] - a.uv[0], p.uv[1] - a.uv[1]]);
+        assert!(u[0] * v[1] > u[1] * v[0]);
+    }
+}
+
+#[test]
+fn thick_bent_stem_keeps_the_inside_of_the_bend_and_cap_facing_out() {
+    let d = Design {
+        seed: 1,
+        height_m: 6.,
+        diameter_cm: 95.,
+        lean_m: -3.,
+        bend: 1.5,
+        ..Design::default()
+    };
+    let mut model = Model::default();
+    wood::bole(&mut model, &d);
+    assert!(model.counts.bark_plates > 0);
+    for part in &model.parts {
+        check_bark_frames(&part.mesh);
+    }
+}
+
 #[test]
 fn master_grows_paired_needles_on_real_shoots() {
     let start = std::time::Instant::now();
@@ -69,15 +97,9 @@ fn master_grows_paired_needles_on_real_shoots() {
             assert!((v.normal.dot(v.normal) - 1.).abs() < 1e-4);
             assert!((t.dot(t) - 1.).abs() < 1e-4 && v.normal.dot(t).abs() < 1e-3);
         }
-        if part.surface == Surface::OuterBark {
+        if matches!(part.surface, Surface::Bole | Surface::OuterBark) {
             assert_eq!(copies, 1);
-            for tri in m.indices.as_chunks::<3>().0 {
-                let [a, b, c] = tri.map(|i| &m.vertices[i as usize]);
-                let face = (b.position - a.position).cross(c.position - a.position);
-                assert!(face.dot(a.normal + b.normal + c.normal) > 0.);
-                let [u, v] = [b, c].map(|p| [p.uv[0] - a.uv[0], p.uv[1] - a.uv[1]]);
-                assert!(u[0] * v[1] > u[1] * v[0]);
-            }
+            check_bark_frames(m);
         }
         if part.surface == Surface::Needle {
             assert_eq!(m.vertices.len() % 26, 0);

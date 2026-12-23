@@ -147,7 +147,7 @@ impl Plate {
                 + 0.107 * signed(id, 20),
             unit(id, 21),
         ];
-        let depth = (0.0013 + 0.0036 * self.age) * (0.72 + 0.6 * unit(id, 7));
+        let depth = (0.0011 + 0.0031 * self.age) * (0.61 + 0.78 * unit(id, 7));
         let lift = (0.0015 + 0.009 * unit(id, 8).powi(2)) * (self.radius / 0.17).min(1.);
         let flap = unit(id, 17) * 0.92 + 0.04;
         let lip = if unit(id, 9) > 0.5 { 1. } else { -1. };
@@ -157,18 +157,18 @@ impl Plate {
             .map(|p| p.y())
             .fold(0.0_f32, f32::min)
             .max(0.12 - self.center.y());
-        let spacing = 0.010 + 0.006 * ((self.center.y() * PITCH - 4.) * 0.5).clamp(0., 1.);
+        let spacing = 0.0079 + 0.013 * ((self.center.y() * PITCH - 2.15) / 1.9).clamp(0., 1.);
         let steps = ((length - base) * PITCH / spacing).round().clamp(5., 24.) as u32;
         let width = (self.radius * TAU / lattice.columns as f32).min(0.066);
-        let wear = 0.011 + 0.135 * (1. - self.age) + 0.32 * unit(id, 11).powi(5);
+        let wear = 0.008 + 0.116 * (1. - self.age) + 0.36 * unit(id, 11).powi(4);
         let tip = mesh.vertices.len() as u32;
         let start = mesh.indices.len();
         let uv = |x: f32, y: f32| [shift[0] + x / 0.31, shift[1] + y * PITCH / 0.47];
         // Vary how the two ends sink into the bed across the plate.
         let join = |t: f32, s: f32| {
             let end = if t < 0. { 24 } else { 26 };
-            let bond = (0.28 + unit(id, end) + 0.46 * s * signed(id, end + 1)).max(0.);
-            depth * bond * ((t.abs() - 0.43) / 0.57).max(0.).powi(2)
+            let bond = (0.25 + unit(id, end) + 0.77 * s * signed(id, end + 1)).max(0.);
+            depth * bond * ((t.abs() - 0.35) / 0.65).max(0.).powi(2)
         };
         // Taper both ends to individual splinters. The tips are outside
         // the last row in UV space as well as in the surface coordinates.
@@ -191,8 +191,13 @@ impl Plate {
             let y = base + (length - base) * (0.054 + 0.892 * f);
             let [a, b] = interval(cell, y);
             let sid = seed(id, k as usize);
-            let notch =
-                |n| (wear + 0.066 * unit(sid, n) + 0.30 * unit(sid, n + 2).powi(7)) * (b - a) * 0.5;
+            // One edge of a splinter may be lost before the other. Preserve
+            // the shared crack but break up broad transverse cuts at the ends.
+            let notch = |n| {
+                let fray = (f * 2. - 1.).powi(4) * unit(id, n + if f < 0.5 { 4 } else { 6 });
+                let chip = 0.095 * unit(sid, n) + 0.37 * unit(sid, n + 2).powi(7);
+                (wear + chip + fray * 0.66).min(0.88) * (b - a) * 0.5
+            };
             let left = a + notch(30);
             let right = b - notch(31);
             let curl = lift * (1. - (f - flap).abs() * 1.7).max(0.).powi(2);
@@ -278,7 +283,9 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
     }
     // Limit the smoothing across acute folds. Project the three normals
     // toward their common face if their interpolant would point inside.
-    for _ in 0..6 {
+    // A sharp tip may put two neighbouring faces almost back to back.
+    // Reduce the correction there to avoid overshooting on alternate passes.
+    for pass in 0..24 {
         let mut adjusted = false;
         for tri in triangles() {
             let [a, b, c] = tri.map(|i| vertices[i].position);
@@ -286,7 +293,8 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
             let [u, v, w] = tri.map(|i| vertices[i].normal);
             let alignment = (u + v + w).dot(n) / 3.;
             if alignment < 0.04 {
-                let shift = 0.18 - alignment;
+                let target = if pass < 6 { 0.18 } else { 0.05 };
+                let shift = target - alignment;
                 for i in tri {
                     vertices[i].normal = (vertices[i].normal + n * shift).normalize_or_zero();
                 }
@@ -349,7 +357,17 @@ impl Lattice {
     }
 
     fn warp(&self, p: Vec3) -> [f32; 2] {
-        let uv = [p.x() / self.columns as f32, p.y() * PITCH];
+        let arc = p.y() * PITCH;
+        let coarse = [p.x() / self.columns as f32, arc * 0.1];
+        // Different runs of bark stretch along and around the trunk.
+        // Apply the same continuous warp to both sides of every boundary.
+        // Fade the vertical displacement at the first ring. Sampling below
+        // it would clamp several rows of a scale to the same cross section.
+        let stretch = 0.052 * (arc / 0.35).min(1.);
+        let uv = [
+            coarse[0] + 0.55 * bark::noise(coarse, self.columns / 3, 17) / self.columns as f32,
+            arc + stretch * bark::noise(coarse, self.columns / 2, 24),
+        ];
         // Share wandering, splintered edges between neighbouring strips.
         let drift = 0.30 * bark::noise(uv, self.columns / 2, 5)
             + 0.092 * bark::noise(uv, self.columns, 22)

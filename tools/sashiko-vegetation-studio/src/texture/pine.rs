@@ -80,8 +80,8 @@ fn wood(source: &Image, kind: Surface) -> Maps {
     Maps { color, normal, orm }
 }
 
-/// The two surfaces are opaque throughout. Exposure of the red bed comes
-/// from the broken outline of each plate, not a view-dependent tint.
+/// Both surfaces represent outer bark. Where a scale has come away the
+/// newly exposed layer is orange-brown. Weathering dulls the older faces.
 fn trunk(source: &Image, kind: Surface) -> Maps {
     let n = source.side;
     let outer = kind == Surface::OuterBark;
@@ -96,32 +96,48 @@ fn trunk(source: &Image, kind: Surface) -> Maps {
         let luma = light(src);
         let split = (1.0 - luma * 3.5).clamp(0., 1.);
         let grain_color = (f32::from(src[0]) - f32::from(src[1]) - 64.) / 128.;
+        // Smaller islands of old bark persist even inside the wider gaps.
+        // Break their edge along the fibres of the source material.
+        let fleck = noise(uv, 71, 49);
+        let worn = (patina * 0.36
+            + noise(uv, 47, 14)
+            + 0.38 * fleck
+            + 0.19 * fibre
+            + 0.84 * grain_color
+            + 0.13 * grain)
+            .clamp(-1., 1.);
         // The source supplies short grooves and fibres at sub-plate scale.
         // Keep the broad pigmentation changes out of the normal map.
-        let (tone, rust, rough, depth) = if outer {
-            let fleck = noise(uv, 71, 49);
-            // The narrow horizontal sample for each flake moves from
-            // soiled bark through silvery fibres to younger cinnamon scales.
+        let (tone, rust, contrast, rough, depth) = if outer {
+            // The plate's U offset selects its age. Preserve a little ochre
+            // in younger flakes without painting the bright red gaps over
+            // the broad, dull grey faces. Most of the hue is in the bed.
             let age = uv[0].min((1. - uv[0]) * 8.);
             let warm = ((age - 0.425) * 3.6).clamp(0., 1.);
             let soil = ((0.395 - age) * 4.).clamp(0., 1.);
-            let rust = (0.108 + 0.58 * warm + 0.25 * patina + 0.20 * fleck + 0.29 * grain_color)
-                .clamp(0., 1.);
+            let rust =
+                (0.09 + 0.31 * warm + 0.12 * patina + 0.19 * worn + 0.065 * fleck).clamp(0., 0.48);
             (
-                118. + 3. * warm + patina * 13. + fleck * 11. - soil * 32.,
+                115. + 3. * warm + patina * 14. + fleck * 10. - soil * 32. - 12. * worn,
                 rust,
+                159.,
                 212.,
-                0.89,
+                0.68,
             )
         } else {
+            // A recently exposed surface is smoother than the flaking
+            // scales above it. Keep veins and fine grain in the openings.
+            let remnant = ((-worn - 0.26) * 2.55).clamp(0., 1.);
+            let fresh = (0.82 + patina * 0.16 + fleck * 0.08 + grain_color * 0.27).clamp(0.48, 1.);
             (
-                108. + patina * 11.,
-                (0.73 + patina * 0.22 + grain_color * 0.35).clamp(0.21, 1.),
-                172.,
-                0.76,
+                113. + patina * 12. + fleck * 6. + remnant * 2.,
+                fresh * (1. - 0.68 * remnant),
+                152.,
+                172. + 17. * remnant,
+                0.49 + 0.16 * remnant,
             )
         };
-        let value = tone + (luma - 0.45) * 198. + fibre * 6. + grain * 10.;
+        let value = tone + (luma - 0.45) * contrast + fibre * 6. + grain * 10.;
         let ao = 248. - 91. * split;
         orm.push([
             ao as u8,
@@ -264,17 +280,34 @@ mod tests {
         let source = Image::build(64, |_, _| [156, 93, 62, 255]);
         let outer = trunk(&source, Surface::OuterBark);
         let bed = trunk(&source, Surface::Bole);
-        let redness = |m: &Maps| {
-            m.color
+        // Check the distributions on a uniform source. Comparing averages
+        // alone let entire scales blend in with the newly exposed patches.
+        let share = |m: &Maps, band: fn(f32) -> bool| {
+            let n = m
+                .color
                 .pixels
                 .iter()
-                .map(|&[r, _, b, a]| {
+                .filter(|&&[r, g, b, a]| {
                     assert_eq!(a, 255);
-                    i32::from(r) - i32::from(b)
+                    assert!(r > 0 && r >= g && g >= b);
+                    band(f32::from(r - b) / f32::from(r))
                 })
-                .sum::<i32>()
+                .count();
+            n as f32 / m.color.pixels.len() as f32
         };
-        assert!(redness(&outer) < redness(&bed));
+        assert!(share(&outer, |s| s < 0.30) > 0.75);
+        assert!(share(&bed, |s| s > 0.40) > 0.50);
+        assert!(share(&bed, |s| s < 0.30) > 0.05);
+        // Higher U on the same material is used for younger flakes.
+        let redness = |x| {
+            (0..source.side)
+                .map(|y| {
+                    let [r, _, b, _] = outer.color.at(x, y);
+                    f32::from(r - b) / f32::from(r)
+                })
+                .sum::<f32>()
+        };
+        assert!(redness(source.side / 4) < redness(source.side * 3 / 4));
         for (&a, &b) in outer.orm.pixels.iter().zip(&bed.orm.pixels) {
             assert_eq!((a[2], b[2]), (0, 0));
             assert!(a[1] > b[1]);

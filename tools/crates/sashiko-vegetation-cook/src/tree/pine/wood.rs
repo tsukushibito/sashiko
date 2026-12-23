@@ -43,12 +43,44 @@ fn relief(surface: Surface, uv: [f32; 2], theta: f32, arc: f32, r: f32, phase: f
     offset
 }
 
+// Ease the buried, vertical flare into the local direction of the stem.
+fn stem_plane(axis: Vec3, height: f32) -> Vec3 {
+    let f = (height / 1.35).clamp(0., 1.);
+    blend(Vec3::Y, axis.normalize_or_zero(), f * f * (3. - 2. * f))
+}
+
+// In a short, thick stem a sharply turning pair of rings can cross on
+// the inside of a bend. Write the plane normals as Y + tilt * slope.
+// At radius r, the change in slope costs at most r * |delta slope| of
+// vertical clearance. Reserve part of every rise for the bark relief.
+fn stem_tilt(path: &[Ring]) -> f32 {
+    let slope = |i: usize| {
+        let axis = path[(i + 1).min(path.len() - 1)].p - path[i.saturating_sub(1)].p;
+        let n = stem_plane(axis, path[i].p.y());
+        n / n.y() - Vec3::Y
+    };
+    let mut tilt = 1.0_f32;
+    let mut a = slope(0);
+    for i in 1..path.len() {
+        let b = slope(i);
+        let step = path[i].p - path[i - 1].p;
+        let r = 1.31 * path[i - 1].r.max(path[i].r) + 0.03;
+        let loss = r * (b - a).length() - step.dot(a).min(step.dot(b));
+        if loss > 0. {
+            tilt = tilt.min(0.85 * step.y() / loss);
+        }
+        a = b;
+    }
+    tilt
+}
+
 /// Rotation-minimising sweep. Every longitudinal seam duplicates position
 /// and normal exactly. The bole retains its own substrate up to the tip.
 pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: usize, id: u64) {
     let phase = TAU * unit(id, 3);
     let start = (path[1].p - path[0].p).normalize_or_zero();
     let mut u = radial(start, phase);
+    let mut tip_dir = start;
     let mut arc = 0.;
     let stride = (sides + 1) as u32;
     let mut mesh = model.mesh(surface);
@@ -66,18 +98,19 @@ pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: us
         (path[0].r * TAU).clamp(0.045, 1.)
     };
     let offset = unit(id, 7);
+    let tilt = (surface == Surface::Bole).then(|| stem_tilt(path));
     let mut bed = periderm::Bed::default();
     for (k, ring) in path.iter().enumerate() {
         let p0 = path[k.saturating_sub(1)];
         let p1 = path[(k + 1).min(path.len() - 1)];
         let axis = p1.p - p0.p;
-        let mut dir = axis.normalize_or_zero();
-        if surface == Surface::Bole {
-            // The buried centreline is vertical. Rotating the entire root
-            // flare into the lean in one row would fold the inside of the bend.
-            let f = (ring.p.y() / 1.35).clamp(0., 1.);
-            dir = blend(Vec3::Y, dir, f * f * (3. - 2. * f)).normalize_or_zero();
-        }
+        let dir = if let Some(t) = tilt {
+            let n = stem_plane(axis, ring.p.y());
+            Vec3::new(n.x() * t, n.y(), n.z() * t).normalize_or_zero()
+        } else {
+            axis.normalize_or_zero()
+        };
+        tip_dir = dir;
         let slope = (p0.r - p1.r) / axis.length().max(1e-5);
         arc += (ring.p - p0.p).length();
         let v = dir.cross(u).normalize_or_zero();
@@ -123,11 +156,23 @@ pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: us
             bed.add(arc, *ring, &mesh.vertices[row as usize..end]);
         }
     }
-    let last = mesh.vertices.len() as u32 - stride;
+    let mut last = mesh.vertices.len() as u32 - stride;
     let tip = path.last().unwrap().p;
-    let dir = (tip - path[path.len() - 2].p).normalize_or_zero();
+    if surface == Surface::Bole {
+        // End the stem on its final ring plane. The cap needs a separate
+        // normal and planar UVs, particularly on a leaning tip.
+        let v = tip_dir.cross(u);
+        for i in last..last + stride {
+            let p = mesh.vertices[i as usize].position;
+            let d = (p - tip) / size;
+            let uv = [offset + d.dot(u), d.dot(v)];
+            mesh.vertices.push(vertex(p, tip_dir, u, uv, 1.));
+        }
+        last += stride;
+    }
     let center = mesh.vertices.len() as u32;
-    mesh.vertices.push(vertex(tip, dir, u, [offset, 0.], 1.));
+    mesh.vertices
+        .push(vertex(tip, tip_dir, u, [offset, 0.], 1.));
     for i in last..last + sides as u32 {
         mesh.indices.extend([center, i, i + 1]);
     }

@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 
 fn cylinder() -> Bed {
     let mut bed = Bed::default();
-    for y in [0., 0.5] {
+    for row in 0..=12 {
+        let y = row as f32 * 0.5;
         let centre = Vec3::Y * y;
         let row: Vec<_> = (0..128)
             .map(|i| {
@@ -14,6 +15,38 @@ fn cylinder() -> Bed {
         bed.add(y, Ring::new(centre, 0.26), &row);
     }
     bed
+}
+
+#[test]
+fn fewer_weathered_faces_remain_high_on_a_stem_of_constant_radius() {
+    let mut model = Model::default();
+    cylinder().grow(&mut model, 42);
+    // Integrate outward area so taper and the coarser tessellation at
+    // height cannot stand in for a change in the amount of old bark.
+    let band = |height: f32| {
+        let mut area = 0.;
+        let mut pigment = 0.;
+        for part in &model.parts {
+            let m = &part.mesh;
+            for tri in m.indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| &m.vertices[i as usize]);
+                let p = (a.position + b.position + c.position) / 3.;
+                if (p.y() - height).abs() < 0.5 {
+                    let face = (b.position - a.position).cross(c.position - a.position);
+                    let radial = Vec3::new(p.x(), 0., p.z()).normalize_or_zero();
+                    let weight = face.dot(radial).max(0.);
+                    area += weight;
+                    pigment += weight * (a.uv[0] + b.uv[0] + c.uv[0]) / 3.;
+                }
+            }
+        }
+        assert!(area > 0.);
+        (area, pigment / area)
+    };
+    let (lower_area, lower_u) = band(1.);
+    let (upper_area, upper_u) = band(5.);
+    assert!(lower_area > upper_area * 1.5);
+    assert!(lower_u < upper_u);
 }
 
 #[test]
@@ -36,6 +69,17 @@ fn neighbouring_strips_share_the_cut_across_the_trunk_seam() {
             let (x, y) = (sample(a), sample(b));
             assert!(x.p.distance_squared(y.p) < 1e-10);
             assert!(x.n.dot(y.n) > 0.9999);
+        }
+    }
+}
+
+#[test]
+fn lowest_scale_cannot_sample_below_the_first_ring() {
+    for columns in [16, 37, 55, 74] {
+        let lattice = Lattice { columns, id: 42 };
+        for i in 0..columns * 8 {
+            let [_, arc] = lattice.warp(Vec3::new(i as f32 / 8., 0.12, 0.));
+            assert!(arc > 0.);
         }
     }
 }
