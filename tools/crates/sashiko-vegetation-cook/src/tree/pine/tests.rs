@@ -42,20 +42,29 @@ fn check_bark_frames(m: &Mesh) {
 }
 
 #[test]
-fn thick_bent_stem_keeps_the_inside_of_the_bend_and_cap_facing_out() {
-    let d = Design {
-        seed: 1,
-        height_m: 6.,
-        diameter_cm: 95.,
-        lean_m: -3.,
-        bend: 1.5,
-        ..Design::default()
-    };
-    let mut model = Model::default();
-    wood::bole(&mut model, &d);
-    assert!(model.counts.bark_plates > 0);
-    for part in &model.parts {
-        check_bark_frames(&part.mesh);
+fn bark_frames_face_out_on_thin_folds_and_tight_bends() {
+    // The folded returns near the root and the inside of a short,
+    // leaning trunk each stress a different part of the normal fit.
+    for d in [
+        Design {
+            seed: 5,
+            ..Design::default()
+        },
+        Design {
+            seed: 1,
+            height_m: 6.,
+            diameter_cm: 95.,
+            lean_m: -3.,
+            bend: 1.5,
+            ..Design::default()
+        },
+    ] {
+        let mut model = Model::default();
+        wood::bole(&mut model, &d);
+        assert!(model.counts.bark_plates > 0);
+        for part in &model.parts {
+            check_bark_frames(&part.mesh);
+        }
     }
 }
 

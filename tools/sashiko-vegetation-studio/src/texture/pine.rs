@@ -7,6 +7,8 @@ use sashiko_vegetation_cook::tree::pine::{
 };
 use std::path::Path;
 
+mod layers;
+
 pub struct Maps {
     pub color: Image,
     pub normal: Image,
@@ -96,56 +98,58 @@ fn trunk(source: &Image, kind: Surface) -> Maps {
         let luma = light(src);
         let split = (1.0 - luma * 3.5).clamp(0., 1.);
         let grain_color = (f32::from(src[0]) - f32::from(src[1]) - 64.) / 128.;
-        // Smaller islands of old bark persist even inside the wider gaps.
-        // Break their edge along the fibres of the source material.
         let fleck = noise(uv, 71, 49);
-        let worn = (patina * 0.36
-            + noise(uv, 47, 14)
-            + 0.38 * fleck
-            + 0.19 * fibre
-            + 0.84 * grain_color
-            + 0.13 * grain)
-            .clamp(-1., 1.);
-        // The source supplies short grooves and fibres at sub-plate scale.
-        // Keep the broad pigmentation changes out of the normal map.
+        let skin = layers::sample(uv, fibre, grain_color);
         let (tone, rust, contrast, rough, depth) = if outer {
-            // The plate's U offset selects its age. Preserve a little ochre
-            // in younger flakes without painting the bright red gaps over
-            // the broad, dull grey faces. Most of the hue is in the bed.
+            // The plate's U offset selects its age. Fine peeling on the
+            // weathered faces exposes some of the warmer layer below.
             let age = uv[0].min((1. - uv[0]) * 8.);
             let warm = ((age - 0.425) * 3.6).clamp(0., 1.);
             let soil = ((0.395 - age) * 4.).clamp(0., 1.);
-            let rust =
-                (0.09 + 0.31 * warm + 0.12 * patina + 0.19 * worn + 0.065 * fleck).clamp(0., 0.48);
+            let peeled =
+                (1. - 3.5 * skin.age).max(0.) * (0.68 + 0.76 * patina + 0.43 * fleck).clamp(0., 1.);
+            let rust = 0.16
+                + 0.224 * warm
+                + 0.088 * patina
+                + 0.055 * fleck
+                + 0.166 * grain_color
+                + 0.32 * peeled
+                - 0.17 * skin.age;
             (
-                115. + 3. * warm + patina * 14. + fleck * 10. - soil * 32. - 12. * worn,
-                rust,
-                159.,
-                212.,
-                0.68,
+                117. + 3. * warm + patina * 13. + fleck * 9. - soil * 27. - 7. * skin.age,
+                rust.clamp(0., 0.61),
+                121.,
+                207. + 9. * skin.age,
+                0.39,
             )
         } else {
-            // A recently exposed surface is smoother than the flaking
-            // scales above it. Keep veins and fine grain in the openings.
-            let remnant = ((-worn - 0.26) * 2.55).clamp(0., 1.);
-            let fresh = (0.82 + patina * 0.16 + fleck * 0.08 + grain_color * 0.27).clamp(0.48, 1.);
+            // Fresh orange-brown in the gaps grades into ochre and dull
+            // grey on surviving patches of the older sheets.
+            let fresh = 0.967 + 0.12 * patina + 0.09 * fleck + 0.19 * grain_color;
             (
-                113. + patina * 12. + fleck * 6. + remnant * 2.,
-                fresh * (1. - 0.68 * remnant),
-                152.,
-                172. + 17. * remnant,
-                0.49 + 0.16 * remnant,
+                111. + patina * 9. + fleck * 6. - skin.age * 4.,
+                (fresh - 0.826 * skin.age).clamp(0.05, 1.),
+                92.,
+                168. + 30. * skin.age,
+                0.31 + 0.11 * skin.age,
             )
         };
-        let value = tone + (luma - 0.45) * contrast + fibre * 6. + grain * 10.;
-        let ao = 248. - 91. * split;
+        let strength = if outer { 0.93 } else { 1.22 };
+        let value = tone
+            + (luma - 0.45) * contrast
+            + fibre * 5.
+            + grain * 9.
+            + strength * (17. * skin.edge - 19. * skin.recess);
+        let ao = 248. - 91. * split - strength * 57. * skin.recess;
         orm.push([
             ao as u8,
             (rough + grain * 9. + 17. * split + patina * 8.) as u8,
             0,
             255,
         ]);
-        relief.push(depth * (luma - 0.086 * split + 0.038 * fibre + 0.027 * grain));
+        relief.push(
+            depth * (luma - 0.086 * split + 0.038 * fibre + 0.027 * grain) + strength * skin.height,
+        );
         pixel([
             value * (1.044 + 0.408 * rust),
             value * (1.0 - 0.082 * rust),
@@ -274,6 +278,48 @@ impl Maps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_sheets_are_duller_and_rougher_with_occlusion_under_the_rims() {
+        // Keep the input uniform so all four tones and the occluded
+        // margins have to come from peeling, not the source photograph.
+        let n = 128;
+        let source = Image::build(n, |_, _| [156, 92, 62, 255]);
+        let bed = trunk(&source, Surface::Bole);
+        let mut count = [0; 4];
+        let mut saturation = [0.; 4];
+        let mut roughness = [0.; 4];
+        let mut contacts = 0;
+        for y in 0..n {
+            for x in 0..n {
+                let uv = [x as f32 / n as f32, y as f32 / n as f32];
+                let skin = layers::sample(uv, noise(uv, 231, 67), 0.);
+                let [ao, rough, _, _] = bed.orm.at(x, y);
+                if skin.recess > 0.5 {
+                    assert!(ao < 230);
+                    contacts += 1;
+                }
+                // Only compare the flat interior of each step.
+                if skin.edge + skin.recess < 0.1 {
+                    let i = (skin.height / 0.18).round() as usize;
+                    let [r, _, b, _] = bed.color.at(x, y);
+                    count[i] += 1;
+                    saturation[i] += f32::from(r - b) / f32::from(r);
+                    roughness[i] += f32::from(rough);
+                }
+            }
+        }
+        assert!(contacts > 500);
+        for i in 0..4 {
+            assert!(count[i] > 250);
+            saturation[i] /= count[i] as f32;
+            roughness[i] /= count[i] as f32;
+            if i > 0 {
+                assert!(saturation[i] + 0.05 < saturation[i - 1]);
+                assert!(roughness[i] > roughness[i - 1]);
+            }
+        }
+    }
 
     #[test]
     fn plates_are_opaque_rougher_and_greyer_than_the_exposed_bed() {

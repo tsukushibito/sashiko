@@ -92,6 +92,27 @@ impl Bed {
         Sample { p, n, du }
     }
 
+    // A broad triangle can cut across a healed branch collar even if
+    // all its vertices are clear. Check the two middle strips on the
+    // actual bed. Neither the lips nor their buried backs move here.
+    fn fit_face(&self, rows: &mut [Vertex], lo: [[f32; 2]; 3], hi: [[f32; 2]; 3]) {
+        let site = [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]];
+        let vertex = |i: usize| 3 + i % 3 + (i / 3) * SECTION as usize;
+        for tri in [[0, 1, 3], [3, 1, 4], [1, 2, 4], [4, 2, 5]] {
+            let [a, b, c] = tri.map(|i| site[i]);
+            let bed = self.sample((a[0] + b[0] + c[0]) / 3., (a[1] + b[1] + c[1]) / 3.);
+            let [p, q, r] = tri.map(|i| rows[vertex(i)].position);
+            // Leave a fraction of a millimetre for the difference between
+            // the radial direction and the slope at the root flare.
+            let correction = (bed.p - (p + q + r) / 3.).dot(bed.n) + 0.00045;
+            if correction > 0. {
+                for i in tri {
+                    rows[vertex(i)].position += bed.n * correction;
+                }
+            }
+        }
+    }
+
     pub(super) fn grow(&self, model: &mut Model, id: u64) {
         let radius = self.rows.iter().find(|r| r.1.p.y() >= 1.3).unwrap().1.r;
         let columns = (radius * TAU / 0.034).round().clamp(16., 74.) as i32;
@@ -141,15 +162,32 @@ struct Plate {
 impl Plate {
     fn grow(&self, bed: &Bed, lattice: &Lattice, cell: &[Vec3], mesh: &mut Mesh) {
         let id = self.tag;
+        // Neighbouring scales often break away together. Narrow remnants
+        // leave wider patches of the finer sheets visible between them.
+        let plot = [
+            self.center.x() / lattice.columns as f32,
+            self.center.y() * PITCH * 0.1,
+        ];
+        let loss = (1.42 * bark::noise(plot, 8, 27) + 0.27 * signed(id, 14)).clamp(0., 1.);
         let shift = [
-            0.20 + (self.center.y() * PITCH * 0.096).min(0.17)
+            (0.20
+                + (self.center.y() * PITCH * 0.096).min(0.17)
                 + 0.28 * (1. - self.age)
-                + 0.107 * signed(id, 20),
+                + 0.107 * signed(id, 20)
+                + 0.28 * loss)
+                .min(0.815),
             unit(id, 21),
         ];
-        let depth = (0.0011 + 0.0031 * self.age) * (0.61 + 0.78 * unit(id, 7));
-        let lift = (0.0015 + 0.009 * unit(id, 8).powi(2)) * (self.radius / 0.17).min(1.);
-        let flap = unit(id, 17) * 0.92 + 0.04;
+        // Most of a scale is still bonded to the stem. Only a short
+        // section of one edge separates, leaving the other edge seated.
+        let depth =
+            (0.00072 + 0.00183 * self.age) * (0.61 + 0.78 * unit(id, 7)) * (1. - 0.26 * loss);
+        let lift = (0.00024 + 0.0042 * unit(id, 8).powi(2))
+            * (self.radius / 0.17).min(1.)
+            * (1. - 0.35 * loss);
+        let flap = 0.13 + 0.74 * unit(id, 17);
+        let span = 0.17 + 0.26 * unit(id, 18);
+        let rim = 0.08 + 0.24 * unit(id, 19);
         let lip = if unit(id, 9) > 0.5 { 1. } else { -1. };
         let length = cell.iter().map(|p| p.y()).fold(0.0_f32, f32::max);
         let base = cell
@@ -160,14 +198,18 @@ impl Plate {
         let spacing = 0.0079 + 0.013 * ((self.center.y() * PITCH - 2.15) / 1.9).clamp(0., 1.);
         let steps = ((length - base) * PITCH / spacing).round().clamp(5., 24.) as u32;
         let width = (self.radius * TAU / lattice.columns as f32).min(0.066);
-        let wear = 0.008 + 0.116 * (1. - self.age) + 0.36 * unit(id, 11).powi(4);
+        let wear = 0.008 + 0.103 * (1. - self.age) + 0.31 * unit(id, 11).powi(4) + 0.38 * loss;
+        // The bonded shoulder thins into the underlying layers. Let its
+        // intersection with the bed trace a broken edge.
+        let bite = 0.09 + 0.8 * unit(id, 12);
+        let erosion = 0.12 + 0.36 * unit(id, 13);
         let tip = mesh.vertices.len() as u32;
         let start = mesh.indices.len();
         let uv = |x: f32, y: f32| [shift[0] + x / 0.31, shift[1] + y * PITCH / 0.47];
         // Vary how the two ends sink into the bed across the plate.
         let join = |t: f32, s: f32| {
             let end = if t < 0. { 24 } else { 26 };
-            let bond = (0.25 + unit(id, end) + 0.77 * s * signed(id, end + 1)).max(0.);
+            let bond = (0.49 + unit(id, end) + 0.61 * s * signed(id, end + 1)).max(0.);
             depth * bond * ((t.abs() - 0.35) / 0.65).max(0.).powi(2)
         };
         // Taper both ends to individual splinters. The tips are outside
@@ -186,6 +228,7 @@ impl Plate {
                 1.,
             ));
         }
+        let mut previous = [[0.; 2]; 3];
         for k in 0..=steps {
             let f = k as f32 / steps as f32;
             let y = base + (length - base) * (0.054 + 0.892 * f);
@@ -195,29 +238,35 @@ impl Plate {
             // the shared crack but break up broad transverse cuts at the ends.
             let notch = |n| {
                 let fray = (f * 2. - 1.).powi(4) * unit(id, n + if f < 0.5 { 4 } else { 6 });
-                let chip = 0.095 * unit(sid, n) + 0.37 * unit(sid, n + 2).powi(7);
-                (wear + chip + fray * 0.66).min(0.88) * (b - a) * 0.5
+                let chip = 0.10 * unit(sid, n) + 0.19 * unit(sid, n + 2).powi(7);
+                (wear + chip + fray * 0.55).min(0.88) * (b - a) * 0.5
             };
             let left = a + notch(30);
             let right = b - notch(31);
-            let curl = lift * (1. - (f - flap).abs() * 1.7).max(0.).powi(2);
+            let curl = lift * (1. - ((f - flap) / span).powi(2)).max(0.).powi(2);
             let ridge = 0.96 + 0.07 * signed(sid, 10);
+            let pocket = (1. - ((f - bite) * 3.1).powi(2)).max(0.);
+            let sink = depth * (0.075 + erosion * pocket + 0.14 * unit(sid, 12));
             let row = mesh.vertices.len() as u32;
-            for (j, s) in [0_f32, -1., -1., -0.73, 0., 0.73, 1., 1., 0.]
-                .into_iter()
-                .enumerate()
-            {
+            // A lip and its return share the same point on the stem.
+            let section = [-1., -0.73, 0., 0.73, 1.].map(|s| {
                 let x = left + (right - left) * (0.5 + s * 0.5);
-                let [u, arc] = lattice.warp(self.center + Vec3::new(x, y, 0.));
-                let p = bed.sample(u, arc);
+                let uv = lattice.warp(self.center + Vec3::new(x, y, 0.));
+                (s, x, uv, bed.sample(uv[0], uv[1]))
+            });
+            for (j, i) in [2, 0, 0, 1, 2, 3, 4, 4, 2].into_iter().enumerate() {
+                let (s, x, _, ref p) = section[i];
                 let flare = (s * lip).max(0.).powi(3) * curl;
+                // Fade the attached shoulder into the wood. Both sides
+                // of the free lip follow the curl, with a thin cross section.
                 let h = if (2..=6).contains(&j) {
-                    let taper = (1. - 0.31 * s.powi(4)) * (1. - 0.38 * (f * 2. - 1.).powi(8));
-                    depth * taper * ridge + flare
+                    let edge = if s * lip > 0. { rim } else { -0.06 };
+                    let taper = 1. - (1. - edge) * s.powi(4);
+                    depth * taper * ridge * (1. - 0.38 * (f * 2. - 1.).powi(8))
                 } else {
-                    -depth * (0.46 - 0.33 * s * s) + flare
+                    -depth * (0.46 - 0.18 * s * s)
                 };
-                let h = h - join(2. * f - 1., s);
+                let h = h + flare - join(2. * f - 1., s) - sink * (s * lip).min(0.).powi(2);
                 let texel = match j {
                     0 | 1 => (2. * left - x) * width - depth,
                     7 | 8 => (2. * right - x) * width + depth,
@@ -226,6 +275,14 @@ impl Plate {
                 mesh.vertices
                     .push(vertex(p.p + p.n * h, p.n, p.du, uv(texel, y), 1.));
             }
+            let face = [section[1].2, section[2].2, section[3].2];
+            // The two tapered ends intentionally merge into the bed.
+            let middle = (k as f32 - 0.5) / steps as f32;
+            if (0.19..=0.81).contains(&middle) {
+                let start = (row - SECTION) as usize;
+                bed.fit_face(&mut mesh.vertices[start..], previous, face);
+            }
+            previous = face;
             if k == 0 || k == steps {
                 for i in 0..SECTION - 1 {
                     let (a, b) = (row + i, row + i + 1);
@@ -287,13 +344,17 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
     // Reduce the correction there to avoid overshooting on alternate passes.
     for pass in 0..24 {
         let mut adjusted = false;
+        let (limit, target) = match pass {
+            0..6 => (0.04, 0.18),
+            6..18 => (0.04, 0.05),
+            _ => (0.006, 0.009),
+        };
         for tri in triangles() {
             let [a, b, c] = tri.map(|i| vertices[i].position);
             let n = (b - a).cross(c - a).normalize_or_zero();
             let [u, v, w] = tri.map(|i| vertices[i].normal);
             let alignment = (u + v + w).dot(n) / 3.;
-            if alignment < 0.04 {
-                let target = if pass < 6 { 0.18 } else { 0.05 };
+            if alignment < limit {
                 let shift = target - alignment;
                 for i in tri {
                     vertices[i].normal = (vertices[i].normal + n * shift).normalize_or_zero();

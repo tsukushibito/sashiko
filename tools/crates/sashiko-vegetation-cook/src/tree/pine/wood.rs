@@ -32,13 +32,15 @@ fn relief(surface: Surface, uv: [f32; 2], theta: f32, arc: f32, r: f32, phase: f
             let toe = (1. - arc / 1.5).max(0.).powi(2);
             offset += toe * r * (0.06 + 0.15 * (angle * 8.).cos());
         }
-        let amplitude = match surface {
-            // The edges and relief of the old plates are separate shells.
-            Surface::Bole => 0.22,
-            Surface::Root => 1.,
-            _ => 0.48,
+        let height = match surface {
+            // Keep just the broad undulations under the scales. Sampling
+            // deep narrow grooves on this coarser grid cuts holes through
+            // a thin scale when the two triangulations cross.
+            Surface::Bole => 0.0018 * bark::noise(uv, 7, 3) + 0.00054 * bark::noise(uv, 24, 13),
+            Surface::Root => bark::plate(uv).height_m,
+            _ => 0.48 * bark::plate(uv).height_m,
         };
-        offset += bark::plate(uv).height_m * amplitude * (r / 0.08).min(1.);
+        offset += height * (r / 0.08).min(1.);
     }
     offset
 }
