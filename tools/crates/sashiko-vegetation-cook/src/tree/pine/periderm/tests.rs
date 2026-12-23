@@ -18,6 +18,68 @@ fn cylinder() -> Bed {
 }
 
 #[test]
+fn clefts_narrow_and_deepen_toward_the_foot() {
+    use game::Chart;
+    let bed = cylinder();
+    let mut chart = Chart::default();
+    let ring = [Vec3::X, Vec3::Z].map(|n| vertex(n, n, Vec3::Y, [n.z(), 0.], 1.));
+    chart.begin(&ring, [[0., 0.], [6., 6.]].into_iter());
+    let mut model = Model::default();
+    model.topology.chart = Some(chart);
+    bed.grow(&mut model, 42, &|| Ok(())).unwrap();
+    let chart = model.topology.chart.as_ref().unwrap();
+    let band = |height: f32| {
+        // Mean horizontal width of an exposed run in the baked chart.
+        // Follow each row around the seam and count each gap exactly once.
+        let mut gaps = 0;
+        let mut bare = 0;
+        let (rows, tail) = chart.plates.as_chunks::<{ Chart::WIDTH }>();
+        assert!(tail.is_empty());
+        for (y, row) in rows.iter().enumerate() {
+            if (chart.base(0, y)[1] - height).abs() > 0.32 {
+                continue;
+            }
+            for (x, v) in row.iter().enumerate() {
+                if v.is_none() {
+                    bare += 1;
+                    gaps += usize::from(row[(x + 1) % row.len()].is_some());
+                }
+            }
+        }
+        // Measure the actual relief above the polygonal bed, excluding
+        // folded rims. This is independent of the baked shading.
+        let mut depth = Vec::new();
+        for part in &model.parts {
+            for [a, b] in part.mesh.vertices.as_chunks::<2>().0 {
+                let p = a.position;
+                if p != b.position && (p.y() - height).abs() < 0.32 {
+                    let u = -p.z().atan2(p.x()) / TAU;
+                    let surface = bed.sample(u, p.y());
+                    depth.push((p - surface.p).dot(surface.n));
+                }
+            }
+        }
+        depth.sort_unstable_by(f32::total_cmp);
+        let width = bare as f32 / gaps as f32 * (0.26 * TAU / Chart::WIDTH as f32);
+        let relief = depth[depth.len() / 2];
+        println!("{height:.2} m: exposed {width:.6} m, relief {relief:.6} m");
+        (width, relief)
+    };
+    let [foot, eye, high] = [0.45, 1.55, 3.65].map(band);
+    // Millimetre ranges also guard against closing the grooves or
+    // applying the basal treatment to the upper crown.
+    for ((width, depth), span, relief) in [
+        (foot, 4.0..10.0, 4.5..6.5),
+        (eye, 12.0..17.0, 2.8..4.0),
+        (high, 90.0..130.0, 1.0..2.2),
+    ] {
+        let (width, depth) = (width * 1000., depth * 1000.);
+        assert!(span.contains(&width), "exposed width {width} mm");
+        assert!(relief.contains(&depth), "face relief {depth} mm");
+    }
+}
+
+#[test]
 fn fewer_weathered_faces_remain_high_on_a_stem_of_constant_radius() {
     let mut model = Model::default();
     cylinder().grow(&mut model, 42, &|| Ok(())).unwrap();

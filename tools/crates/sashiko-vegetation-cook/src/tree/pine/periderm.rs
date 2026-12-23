@@ -300,6 +300,7 @@ struct Corner {
 
 struct Plate {
     depth: f32,
+    basal: f32,
     curvature: f32,
     lip: f32,
     wear: f32,
@@ -337,11 +338,17 @@ impl Plate {
         let weather = (exposure * (1.065 - ring.p.y() * 0.139 + shelter)).clamp(0., 1.);
         let loss = (1.42 * bark::noise(site, 8, 27) + 0.27 * signed(id, 14)).clamp(0., 1.);
         let depth = (0.00082 + 0.00178 * weather) * (0.65 + 0.69 * unit(id, 7));
+        // Older cork near the foot stays wider and builds up in thickness.
+        // Use the actual elevation, including for roots running sideways.
+        // One value per sheet keeps its outline coherent through the bend.
+        let t = (1. - ring.p.y() / 3.2).clamp(0., 1.);
+        let basal = t * t * (3. - 2. * t);
         Self {
             depth,
+            basal,
             curvature: (7.4 + 30. * unit(id, 8).powi(2)) * (0.6 + 0.4 * exposure),
             lip,
-            wear: 0.165 + 0.082 * (1. - weather) + 0.21 * loss,
+            wear: (0.165 + 0.082 * (1. - weather) + 0.21 * loss) * (1. - 0.72 * basal),
             anchors,
             center,
             shift: [
@@ -390,7 +397,7 @@ impl Plate {
                 let dx = site[0] - self.center[0];
                 let [u, arc] = cylinder.warp([
                     site[0] - dx * self.wear,
-                    site[1] - 0.038 * (site[1] - self.center[1]),
+                    site[1] - (0.038 - 0.023 * self.basal) * (site[1] - self.center[1]),
                 ]);
                 let hit = bed.sample(u, arc);
                 let lift = if c.loose {
@@ -407,7 +414,9 @@ impl Plate {
                     } else {
                         0.15 + 0.50 * unit(cylinder.id, i as u64)
                     };
-                    [lift - self.depth * sink; 2]
+                    // Keep the bevel visible down to the floor of the cleft
+                    // even on the thickest sheets. Still bury bonded tips.
+                    [lift - self.depth * sink * (1. - 0.70 * self.basal); 2]
                 } else {
                     let margin = cylinder
                         .grid
@@ -416,7 +425,9 @@ impl Plate {
                         .filter(|&&j| cells[j].island != c.island)
                         .count();
                     let taper = if c.loose { 0.032 } else { 0.067 };
-                    let face = self.depth
+                    // Thicken the outside only. Moving the back or increasing
+                    // curl here would detach the plate from its supporting bed.
+                    let face = (self.depth + 0.0033 * self.basal)
                         * (1. - taper * margin as f32 + 0.11 * signed(cylinder.id, i as u64));
                     [lift + face, lift - 0.00079]
                 };
@@ -452,6 +463,8 @@ impl Plate {
                 let slip = x * c.slip[0] + y * c.slip[1];
                 let f =
                     (0.275 + 0.58 * slip + 0.126 * signed(i as u64, d as u64)).clamp(0.130, 0.448);
+                // Retain a slit between the two edges of each fracture.
+                let f = f + (0.47 - f) * (0.76 * self.basal);
                 let q = [p[0] + f * x, p[1] + f * y];
                 rim[d] = pair(q, true);
             }
@@ -463,7 +476,7 @@ impl Plate {
         let vertices = &mut mesh.vertices[first as usize..];
         let indices = &mesh.indices[start..];
         fit_face(bed, vertices, indices, first, &sites);
-        shade(vertices, indices, first);
+        shade(vertices, indices, first, self.basal);
         sites
     }
 }
@@ -546,7 +559,7 @@ fn fit_face(bed: &Bed, vertices: &mut [Vertex], indices: &[u32], first: u32, sit
     }
 }
 
-fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
+fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32, basal: f32) {
     let triangles = || {
         indices
             .as_chunks::<3>()
@@ -584,7 +597,7 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
             let inwards = vertices[tri[(d + 2) % 3]].position - vertices[a].position;
             let cut = along.cross(along.cross(inwards)).normalize_or_zero();
             for k in [a, b, a + 1, b + 1] {
-                vertices[k].normal += cut * 0.20;
+                vertices[k].normal += cut * (0.20 + 0.35 * basal);
             }
         }
     }

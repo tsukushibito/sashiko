@@ -147,8 +147,10 @@ impl Maps {
         let w = Chart::WIDTH;
         let h = Chart::HEIGHT;
         let index = |x, y| y * w + x;
+        // Preserve the relief of the thicker basal cork in the baked stem.
+        // Cap the response of isolated curled edges, including their AO.
         let height =
-            |x: usize, y: usize| chart.plates[index(x, y)].map_or(0., |p| p[2].min(0.0045));
+            |x: usize, y: usize| chart.plates[index(x, y)].map_or(0., |p| p[2].min(0.0065));
         let at = |img: &Image, [u, v]: [f32; 2]| {
             let wrap = |f: f32, n| ((f * n as f32).floor() as i32).rem_euclid(n as i32) as usize;
             img.at(wrap(u, img.side), wrap(v, img.height()))
@@ -176,7 +178,7 @@ impl Maps {
                 + height(x, (y + 5).min(h - 1));
             let depression = (0.125 * (left + right + up + down + broad) - height(x, y)).max(0.);
             let mut packed = at(&map.orm, uv);
-            packed[0] = (packed[0] as f32 * (1. - 162. * depression)) as u8;
+            packed[0] = (packed[0] as f32 * (1. - 162. * depression).max(0.20)) as u8;
             orm.push(packed);
             // Ground pigment and shaded clefts occupy less than one
             // sample at range. Preintegrate their contrast on the chart.
