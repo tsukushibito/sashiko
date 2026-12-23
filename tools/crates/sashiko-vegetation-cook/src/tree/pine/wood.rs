@@ -37,8 +37,8 @@ fn relief(surface: Surface, uv: [f32; 2], theta: f32, arc: f32, r: f32, phase: f
             // deep narrow grooves on this coarser grid cuts holes through
             // a thin scale when the two triangulations cross.
             Surface::Bole => 0.0018 * bark::noise(uv, 7, 3) + 0.00054 * bark::noise(uv, 24, 13),
-            Surface::Root => bark::plate(uv).height_m,
-            _ => 0.48 * bark::plate(uv).height_m,
+            Surface::Root => bark::relief(uv),
+            _ => 0.48 * bark::relief(uv),
         };
         offset += height * (r / 0.08).min(1.);
     }
@@ -78,7 +78,13 @@ fn stem_tilt(path: &[Ring]) -> f32 {
 
 /// Rotation-minimising sweep. Every longitudinal seam duplicates position
 /// and normal exactly. The bole retains its own substrate up to the tip.
-pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: usize, id: u64) {
+pub(super) fn tube(
+    model: &mut Model,
+    surface: Surface,
+    path: &[Ring],
+    sides: usize,
+    id: u64,
+) -> periderm::Bed {
     let phase = TAU * unit(id, 3);
     let start = (path[1].p - path[0].p).normalize_or_zero();
     let mut u = radial(start, phase);
@@ -178,17 +184,23 @@ pub(super) fn tube(model: &mut Model, surface: Surface, path: &[Ring], sides: us
     for i in last..last + sides as u32 {
         mesh.indices.extend([center, i, i + 1]);
     }
-    if surface == Surface::Bole {
-        bed.grow(model, id);
-    }
+    bed
 }
 
 pub(super) fn stem(d: &Design, t: f32) -> Ring {
     // Successive elbows leave a recurring change of direction above each
     // year's leading branch. Keep the lower sweep independent of crown size.
     let s = d.seed;
-    let f = t.max(0.);
     let y = t * d.height_m;
+    // Blend the straight buried base into the first curve over 12 cm.
+    // A hard stop in the flare or lean produces a ridge through the
+    // sheets straddling ground level.
+    let above = if y < 0.06 {
+        (y + 0.06).max(0.).powi(2) / 0.24
+    } else {
+        y
+    };
+    let f = if y < 0.06 { above / d.height_m } else { t };
     let sway = |n, w: f32| {
         let phase = signed(s, n) * 1.2;
         (f * w + phase).sin() - phase.sin()
@@ -199,14 +211,18 @@ pub(super) fn stem(d: &Design, t: f32) -> Ring {
         y,
         d.bend * (0.32 * sway(21, 7.5) + 0.105 * sway(22, 22.6) + 0.028 * sway(23, 46.)),
     );
-    let toe = 0.68 * (-y.max(0.) * 3.4).exp();
+    let toe = 0.68 * (-above * 3.4).exp();
     let taper = (1. - f).max(0.).powf(0.77) / (1. - 1.3 / d.height_m).powf(0.77);
     let knot = 0.025 * (y * 5. + 0.8).sin() + 0.018 * (y * 9.3).sin();
     let r = d.diameter_cm * 0.005 * (taper * (1. + knot + toe)).max(0.014);
     Ring::new(p, r)
 }
 
-pub(super) fn bole(model: &mut Model, d: &Design) {
+pub(super) fn bole(
+    model: &mut Model,
+    d: &Design,
+    check: &impl Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
     let steps = (d.height_m / 0.009).ceil() as usize;
     let path: Vec<_> = (0..=steps)
         .filter_map(|i| {
@@ -230,5 +246,7 @@ pub(super) fn bole(model: &mut Model, d: &Design) {
     let outward = (toward_sun - axis * axis.dot(toward_sun)).normalize_or_zero();
     model.bark_patch = section.p + outward * section.r;
     model.bark_axis = axis;
-    tube(model, Surface::Bole, &path, 192, d.seed);
+    let bed = tube(model, Surface::Bole, &path, 192, d.seed);
+    check()?;
+    bed.grow(model, d.seed, check)
 }

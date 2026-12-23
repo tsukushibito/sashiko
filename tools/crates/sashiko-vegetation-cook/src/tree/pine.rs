@@ -3,6 +3,7 @@
 //! participates in the construction of the master.
 pub mod bark;
 mod crown;
+mod fracture;
 mod ground;
 mod periderm;
 mod scales;

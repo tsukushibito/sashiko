@@ -2,6 +2,7 @@
 //! metres. Sample the actual triangulation, including taper and the swell at
 //! the roots, so the underside can anchor in the same bed seen in the gaps.
 use super::*;
+use fracture::{Cell, Grid};
 use wood::Ring;
 
 #[cfg(test)]
@@ -92,236 +93,385 @@ impl Bed {
         Sample { p, n, du }
     }
 
-    // A broad triangle can cut across a healed branch collar even if
-    // all its vertices are clear. Check the two middle strips on the
-    // actual bed. Neither the lips nor their buried backs move here.
-    fn fit_face(&self, rows: &mut [Vertex], lo: [[f32; 2]; 3], hi: [[f32; 2]; 3]) {
-        let site = [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]];
-        let vertex = |i: usize| 3 + i % 3 + (i / 3) * SECTION as usize;
-        for tri in [[0, 1, 3], [3, 1, 4], [1, 2, 4], [4, 2, 5]] {
-            let [a, b, c] = tri.map(|i| site[i]);
-            let bed = self.sample((a[0] + b[0] + c[0]) / 3., (a[1] + b[1] + c[1]) / 3.);
-            let [p, q, r] = tri.map(|i| rows[vertex(i)].position);
-            // Leave a fraction of a millimetre for the difference between
-            // the radial direction and the slope at the root flare.
-            let correction = (bed.p - (p + q + r) / 3.).dot(bed.n) + 0.00045;
-            if correction > 0. {
-                for i in tri {
-                    rows[vertex(i)].position += bed.n * correction;
-                }
-            }
-        }
-    }
-
-    pub(super) fn grow(&self, model: &mut Model, id: u64) {
+    pub(super) fn grow(
+        &self,
+        model: &mut Model,
+        id: u64,
+        check: &impl Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let radius = self.rows.iter().find(|r| r.1.p.y() >= 1.3).unwrap().1.r;
-        let columns = (radius * TAU / 0.034).round().clamp(16., 74.) as i32;
-        let last = self.rows.last().unwrap().0;
-        let lattice = Lattice { columns, id };
-        for j in 1..(last / PITCH) as i32 - 1 {
-            let (_, ring) = self.rows[self.rows.partition_point(|r| r.0 < j as f32 * PITCH)];
-            if ring.r < 0.05 {
-                break;
-            }
-            for i in 0..columns {
-                let (center, tag) = lattice.site(i, j);
-                let uv = [center.x() / columns as f32, center.y() * PITCH * 0.42];
-                let age = (1.22 - ring.p.y() * 0.245
-                    + 0.46 * bark::noise(uv, 5, 3)
-                    + 0.135 * signed(tag, 5))
-                .clamp(0., 1.);
-                if unit(tag, 6) > 0.04 + age * 1.29 {
-                    continue;
-                }
-                let cell = lattice.cell(center, i, j);
-                let sheet = Plate {
-                    tag,
-                    age,
-                    radius: ring.r,
-                    center,
-                };
-                sheet.grow(self, &lattice, &cell, model.mesh(Surface::OuterBark));
-                model.counts.bark_plates += 1;
-            }
+        let last = self
+            .rows
+            .iter()
+            .find(|(_, r)| r.p.y() > 6.85 || r.r < 0.05)
+            .unwrap_or_else(|| self.rows.last().unwrap())
+            .0;
+        let grid = Grid {
+            columns: 2 * (radius * TAU / 0.0151).round().clamp(40., 155.) as usize,
+            rows: (last / STEP).floor() as usize,
+            tile: false,
+        };
+        let cylinder = Cylinder { grid, id };
+        let heights: Vec<_> = (0..grid.rows)
+            .map(|j| {
+                self.rows[self.rows.partition_point(|r| r.0 < j as f32 * STEP)]
+                    .1
+                    .p
+                    .y()
+            })
+            .collect();
+        // Prescribe a smaller relative increment on wider trunks. Local
+        // adhesion varies along the grain and weakens on the upper stem.
+        let radial_growth = (0.026 / radius).clamp(0.086, 0.093);
+        let mut cells = fracture::grow(
+            grid,
+            id,
+            radial_growth,
+            2,
+            |i| {
+                let u = (i % grid.columns) as f32 / grid.columns as f32;
+                let h = heights[i / grid.columns];
+                let uv = [u, h * 0.1];
+                (1.082 - 0.152 * h
+                    + 0.274 * bark::noise(uv, 9, 14)
+                    + 0.084 * bark::noise(uv, 21, 29))
+                .max(0.068)
+            },
+            check,
+        )?;
+        check()?;
+        // Reserve an empty ring at each end for the closing contours.
+        for i in 0..grid.columns {
+            cells[i].island = 0;
+            cells[grid.len() - 1 - i].island = 0;
         }
+        cylinder.emit(self, &cells, model, check)
     }
 }
 
-// Unwrap from the buried centre of the back around the lip and across
-// five samples on the face. Duplicate only the hidden UV seam. The chart
-// retains its handedness even where a corner curls away from the bed.
-const SECTION: u32 = 9;
-const PITCH: f32 = 0.131;
+const STEP: f32 = 0.0191;
+
+struct Cylinder {
+    grid: Grid,
+    id: u64,
+}
+
+impl Cylinder {
+    // Place both sides of each fracture in one distorted material chart.
+    // Keep unwrapped x while building a scale straddling the seam.
+    fn site(&self, i: usize, origin: usize) -> [f32; 2] {
+        let w = self.grid.columns;
+        let delta = (i % w + w + w / 2 - origin % w) % w;
+        [
+            (origin % w + delta) as f32 - (w / 2) as f32,
+            self.grid.site(i)[1],
+        ]
+    }
+
+    fn warp(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let arc = y * STEP;
+        let w = self.grid.columns as f32;
+        let uv = [x / w, arc * 0.1];
+        let n = (self.grid.columns / 10) as i32;
+        // The grain wanders longitudinally. Adjacent fibres do not all
+        // contract by the same amount across a transverse crack.
+        let slip = 0.029 * bark::noise(uv, n, 21)
+            + 0.0092 * bark::noise(uv, n * 2, 12)
+            + 0.0033 * bark::noise(uv, n * 6, 26);
+        let t = arc + (arc / 0.19).min(1.) * slip;
+        let fine = [uv[0], t * 0.1];
+        let u = uv[0]
+            + (3.1 * bark::noise(fine, n, 25)
+                + 0.80 * bark::noise(fine, 2 * n, 98)
+                + 0.29 * bark::noise(fine, 4 * n, 326))
+                / w;
+        let v = t + 0.0023 * bark::noise([u, t], 8 * n, 16);
+        let drift = scar(self.id, u, v).drift;
+        [u + drift[0], v + drift[1]]
+    }
+
+    // The older layer can hide part of a younger island. Mesh each
+    // *connected visible* remnant separately and leave small chips to the
+    // normal map. There must be a real attached core under every free lip.
+    fn emit(
+        &self,
+        bed: &Bed,
+        cells: &[Cell],
+        model: &mut Model,
+        check: &impl Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut seen = vec![false; cells.len()];
+        let mut group = Vec::new();
+        let mut corners = vec![None; cells.len()];
+        for i in 0..cells.len() {
+            if seen[i] || cells[i].island == 0 {
+                continue;
+            }
+            seen[i] = true;
+            group.clear();
+            group.push(i);
+            let mut k = 0;
+            while k < group.len() {
+                for j in self.grid.neighbours(group[k]) {
+                    if !seen[j] && cells[j].island == cells[i].island {
+                        seen[j] = true;
+                        group.push(j);
+                    }
+                }
+                k += 1;
+            }
+            if group.len() < 7 || group.iter().filter(|&&p| !cells[p].loose).count() < 3 {
+                continue;
+            }
+            check()?;
+            let plate = Plate::new(self, bed, &group, cells);
+            let mesh = model.mesh(Surface::OuterBark);
+            plate.build(self, bed, cells, &group, &mut corners, mesh);
+            for &j in &group {
+                corners[j] = None;
+            }
+            model.counts.bark_plates += 1;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Corner {
+    face: u32,
+    rim: [u32; 6],
+}
 
 struct Plate {
-    tag: u64,
-    age: f32,
-    radius: f32,
-    center: Vec3,
+    depth: f32,
+    curvature: f32,
+    anchors: Vec<[f32; 2]>,
+    center: [f32; 2],
+    shift: [f32; 2],
+    pitch: f32,
 }
+
 impl Plate {
-    fn grow(&self, bed: &Bed, lattice: &Lattice, cell: &[Vec3], mesh: &mut Mesh) {
-        let id = self.tag;
-        // Neighbouring scales often break away together. Narrow remnants
-        // leave wider patches of the finer sheets visible between them.
-        let plot = [
-            self.center.x() / lattice.columns as f32,
-            self.center.y() * PITCH * 0.1,
-        ];
-        let loss = (1.42 * bark::noise(plot, 8, 27) + 0.27 * signed(id, 14)).clamp(0., 1.);
-        let shift = [
-            (0.20
-                + (self.center.y() * PITCH * 0.096).min(0.17)
-                + 0.28 * (1. - self.age)
-                + 0.107 * signed(id, 20)
-                + 0.28 * loss)
-                .min(0.815),
-            unit(id, 21),
-        ];
-        // Most of a scale is still bonded to the stem. Only a short
-        // section of one edge separates, leaving the other edge seated.
-        let depth =
-            (0.00072 + 0.00183 * self.age) * (0.61 + 0.78 * unit(id, 7)) * (1. - 0.26 * loss);
-        let lift = (0.00024 + 0.0042 * unit(id, 8).powi(2))
-            * (self.radius / 0.17).min(1.)
-            * (1. - 0.35 * loss);
-        let flap = 0.13 + 0.74 * unit(id, 17);
-        let span = 0.17 + 0.26 * unit(id, 18);
-        let rim = 0.08 + 0.24 * unit(id, 19);
-        let lip = if unit(id, 9) > 0.5 { 1. } else { -1. };
-        let length = cell.iter().map(|p| p.y()).fold(0.0_f32, f32::max);
-        let base = cell
+    fn new(cylinder: &Cylinder, bed: &Bed, group: &[usize], cells: &[Cell]) -> Self {
+        let id = seed(cylinder.id, group[0]);
+        let mut center = [0., 0.];
+        let mut anchors = Vec::new();
+        let mut age = 0.;
+        for &i in group {
+            let p = cylinder.site(i, group[0]);
+            center[0] += p[0];
+            center[1] += p[1];
+            if !cells[i].loose {
+                anchors.push(p);
+            }
+            age += cells[i].weathering();
+        }
+        let center = center.map(|v| v / group.len() as f32);
+        let arc = center[1] * STEP;
+        let ring = bed.rows[bed.rows.partition_point(|r| r.0 < arc)].1;
+        let exposure = age / group.len() as f32;
+        let site = [center[0] / cylinder.grid.columns as f32, arc * 0.1];
+        let shelter = 0.238 * bark::noise(site, 8, 12) + 0.145 * signed(id, 11);
+        let weather = (exposure * (1.065 - ring.p.y() * 0.139 + shelter)).clamp(0., 1.);
+        let depth = (0.00106 + 0.00226 * weather) * (0.65 + 0.69 * unit(id, 7));
+        Self {
+            depth,
+            curvature: (2.6 + 25. * unit(id, 8).powi(3)) * (0.6 + 0.4 * exposure),
+            anchors,
+            center,
+            shift: [
+                0.188 + 0.54 * (1. - weather) + 0.12 * signed(id, 9),
+                unit(id, 6),
+            ],
+            pitch: ring.r * TAU / cylinder.grid.columns as f32,
+        }
+    }
+
+    // A strip released over length d follows an arc of spontaneous
+    // curvature k. Limit long unsupported tips to a shallow bend.
+    fn lift(&self, [x, y]: [f32; 2]) -> f32 {
+        let d2 = self
+            .anchors
             .iter()
-            .map(|p| p.y())
-            .fold(0.0_f32, f32::min)
-            .max(0.12 - self.center.y());
-        let spacing = 0.0079 + 0.013 * ((self.center.y() * PITCH - 2.15) / 1.9).clamp(0., 1.);
-        let steps = ((length - base) * PITCH / spacing).round().clamp(5., 24.) as u32;
-        let width = (self.radius * TAU / lattice.columns as f32).min(0.066);
-        let wear = 0.008 + 0.103 * (1. - self.age) + 0.31 * unit(id, 11).powi(4) + 0.38 * loss;
-        // The bonded shoulder thins into the underlying layers. Let its
-        // intersection with the bed trace a broken edge.
-        let bite = 0.09 + 0.8 * unit(id, 12);
-        let erosion = 0.12 + 0.36 * unit(id, 13);
-        let tip = mesh.vertices.len() as u32;
+            .map(|&[a, b]| ((x - a) * self.pitch).powi(2) + ((y - b) * STEP).powi(2))
+            .fold(f32::INFINITY, f32::min);
+        let angle = (d2.sqrt() * self.curvature).min(1.);
+        ((1. - angle.cos()) / self.curvature).min(0.0040)
+    }
+
+    fn build(
+        &self,
+        cylinder: &Cylinder,
+        bed: &Bed,
+        cells: &[Cell],
+        group: &[usize],
+        corners: &mut [Option<Corner>],
+        mesh: &mut Mesh,
+    ) {
+        let first = mesh.vertices.len() as u32;
         let start = mesh.indices.len();
-        let uv = |x: f32, y: f32| [shift[0] + x / 0.31, shift[1] + y * PITCH / 0.47];
-        // Vary how the two ends sink into the bed across the plate.
-        let join = |t: f32, s: f32| {
-            let end = if t < 0. { 24 } else { 26 };
-            let bond = (0.49 + unit(id, end) + 0.61 * s * signed(id, end + 1)).max(0.);
-            depth * bond * ((t.abs() - 0.35) / 0.65).max(0.).powi(2)
-        };
-        // Taper both ends to individual splinters. The tips are outside
-        // the last row in UV space as well as in the surface coordinates.
-        for sign in [-1_f32, 1.] {
-            let y = base + (length - base) * (0.5 + sign * 0.498);
-            let [a, b] = interval(cell, y);
-            let x = (a + b) * 0.5;
-            let [u, arc] = lattice.warp(self.center + Vec3::new(x, y, 0.));
-            let p = bed.sample(u, arc);
-            mesh.vertices.push(vertex(
-                p.p + p.n * (0.17 * depth - join(sign, 0.)),
-                p.n.cross(p.du) * sign,
-                p.du,
-                uv(x * width, y),
-                1.,
-            ));
-        }
-        let mut previous = [[0.; 2]; 3];
-        for k in 0..=steps {
-            let f = k as f32 / steps as f32;
-            let y = base + (length - base) * (0.054 + 0.892 * f);
-            let [a, b] = interval(cell, y);
-            let sid = seed(id, k as usize);
-            // One edge of a splinter may be lost before the other. Preserve
-            // the shared crack but break up broad transverse cuts at the ends.
-            let notch = |n| {
-                let fray = (f * 2. - 1.).powi(4) * unit(id, n + if f < 0.5 { 4 } else { 6 });
-                let chip = 0.10 * unit(sid, n) + 0.19 * unit(sid, n + 2).powi(7);
-                (wear + chip + fray * 0.55).min(0.88) * (b - a) * 0.5
-            };
-            let left = a + notch(30);
-            let right = b - notch(31);
-            let curl = lift * (1. - ((f - flap) / span).powi(2)).max(0.).powi(2);
-            let ridge = 0.96 + 0.07 * signed(sid, 10);
-            let pocket = (1. - ((f - bite) * 3.1).powi(2)).max(0.);
-            let sink = depth * (0.075 + erosion * pocket + 0.14 * unit(sid, 12));
-            let row = mesh.vertices.len() as u32;
-            // A lip and its return share the same point on the stem.
-            let section = [-1., -0.73, 0., 0.73, 1.].map(|s| {
-                let x = left + (right - left) * (0.5 + s * 0.5);
-                let uv = lattice.warp(self.center + Vec3::new(x, y, 0.));
-                (s, x, uv, bed.sample(uv[0], uv[1]))
-            });
-            for (j, i) in [2, 0, 0, 1, 2, 3, 4, 4, 2].into_iter().enumerate() {
-                let (s, x, _, ref p) = section[i];
-                let flare = (s * lip).max(0.).powi(3) * curl;
-                // Fade the attached shoulder into the wood. Both sides
-                // of the free lip follow the curl, with a thin cross section.
-                let h = if (2..=6).contains(&j) {
-                    let edge = if s * lip > 0. { rim } else { -0.06 };
-                    let taper = 1. - (1. - edge) * s.powi(4);
-                    depth * taper * ridge * (1. - 0.38 * (f * 2. - 1.).powi(8))
+        // There is one material sample per front/back pair. Extra vertices
+        // along chipped rims are never fitted as interior faces.
+        let mut sites = Vec::with_capacity(group.len() * 2);
+        for &i in group {
+            let c = cells[i];
+            let p = cylinder.site(i, group[0]);
+            let mut pair = |site: [f32; 2], edge: bool| {
+                let [u, arc] = cylinder.warp(site);
+                let hit = bed.sample(u, arc);
+                let lift = if c.loose { self.lift(site) } else { 0. };
+                // Both surfaces meet at a paper-thin rim. Free lips
+                // rise together. The back of the bonded core stays buried.
+                let height = if edge {
+                    let sink = if c.loose {
+                        0.11
+                    } else {
+                        0.12 + 0.45 * unit(cylinder.id, i as u64)
+                    };
+                    [lift - self.depth * sink; 2]
                 } else {
-                    -depth * (0.46 - 0.18 * s * s)
+                    let margin = cylinder
+                        .grid
+                        .neighbours(i)
+                        .iter()
+                        .filter(|&&j| cells[j].island != c.island)
+                        .count();
+                    let taper = if c.loose { 0.032 } else { 0.067 };
+                    let face = self.depth
+                        * (1. - taper * margin as f32 + 0.11 * signed(cylinder.id, i as u64));
+                    [lift + face, lift - 0.00079]
                 };
-                let h = h + flare - join(2. * f - 1., s) - sink * (s * lip).min(0.).powi(2);
-                let texel = match j {
-                    0 | 1 => (2. * left - x) * width - depth,
-                    7 | 8 => (2. * right - x) * width + depth,
-                    _ => x * width,
-                };
-                mesh.vertices
-                    .push(vertex(p.p + p.n * h, p.n, p.du, uv(texel, y), 1.));
-            }
-            let face = [section[1].2, section[2].2, section[3].2];
-            // The two tapered ends intentionally merge into the bed.
-            let middle = (k as f32 - 0.5) / steps as f32;
-            if (0.19..=0.81).contains(&middle) {
-                let start = (row - SECTION) as usize;
-                bed.fit_face(&mut mesh.vertices[start..], previous, face);
-            }
-            previous = face;
-            if k == 0 || k == steps {
-                for i in 0..SECTION - 1 {
-                    let (a, b) = (row + i, row + i + 1);
-                    mesh.indices
-                        .extend(if k == 0 { [tip, b, a] } else { [tip + 1, a, b] });
+                let s = self.shift[0] + (site[0] - self.center[0]) * self.pitch / 0.307;
+                let t = (site[1] - self.center[1]) * STEP / 0.527;
+                let index = mesh.vertices.len() as u32;
+                for (h, side) in height.into_iter().zip([1., -1.]) {
+                    mesh.vertices.push(vertex(
+                        hit.p + hit.n * h,
+                        hit.n * side,
+                        hit.du,
+                        [s, self.shift[1] + side * t],
+                        1.,
+                    ));
                 }
-            }
-            if k > 0 {
-                for i in 0..SECTION - 1 {
-                    let (a, b) = (row + i, row + i + 1);
-                    mesh.indices
-                        .extend([a - SECTION, b - SECTION, a, a, b - SECTION, b]);
+                sites.push([u, arc]);
+                index
+            };
+            let face = pair(p, false);
+            let mut rim = [0; 6];
+            for (d, j) in cylinder.grid.neighbours(i).into_iter().enumerate() {
+                if cells[j].island == c.island {
+                    continue;
                 }
+                let [x, y] = [
+                    [1., 0.5],
+                    [0., 1.],
+                    [-1., 0.5],
+                    [-1., -0.5],
+                    [0., -1.],
+                    [1., -0.5],
+                ][d];
+                let slip = x * c.slip[0] + y * c.slip[1];
+                let f =
+                    (0.421 + 0.82 * slip + 0.088 * signed(i as u64, d as u64)).clamp(0.153, 0.48);
+                let q = [p[0] + f * x, p[1] + f * y];
+                rim[d] = pair(q, true);
             }
+            corners[i] = Some(Corner { face, rim });
         }
-        shade(
-            &mut mesh.vertices[tip as usize..],
-            &mesh.indices[start..],
-            tip,
-        );
+        for &i in group {
+            contour(i, cylinder.grid, corners, mesh);
+        }
+        let vertices = &mut mesh.vertices[first as usize..];
+        let indices = &mesh.indices[start..];
+        fit_face(bed, vertices, indices, first, &sites);
+        shade(vertices, indices, first);
     }
 }
 
-// A broad face and a paper-thin wall meet at each lip. Weight the normals
-// by the corner angle so the wall is not lost to the much larger face.
+fn triangle(mesh: &mut Mesh, p: u32, q: u32, r: u32) {
+    mesh.indices.extend([p, q, r, p + 1, r + 1, q + 1]);
+}
+
+// Long, exposed cuts fray partway back along a fibre. Interpolate both
+// sides of the same notch inside the triangle so even an acute, curling
+// edge cannot flip its UVs or open a gap between the front and back.
+fn fray(mesh: &mut Mesh, core: u32, a: u32, b: u32, id: u64) {
+    let [p, q, r] = [core, a, b].map(|k| mesh.vertices[k as usize].position);
+    if q.distance_squared(r) < (0.008 + 0.0044 * unit(id, 1)).powi(2) {
+        triangle(mesh, core, a, b);
+        return;
+    }
+    let t = 0.23 + 0.54 * unit(id, 2);
+    let bite = 0.087 + 0.31 * unit(id, 3).powi(2);
+    let mid = blend(q, r, t);
+    let point = blend(
+        mid,
+        blend(p, mesh.vertices[core as usize + 1].position, 0.63),
+        bite,
+    );
+    let i = mesh.vertices.len() as u32;
+    for side in 0..2 {
+        let [u, v, w] = [core, a, b].map(|j| mesh.vertices[j as usize + side].uv);
+        let mut tip = mesh.vertices[a as usize + side];
+        tip.position = point;
+        tip.uv = std::array::from_fn(|k| u[k] * bite + (v[k] * (1. - t) + w[k] * t) * (1. - bite));
+        mesh.vertices.push(tip);
+    }
+    triangle(mesh, core, a, i);
+    triangle(mesh, core, i, b);
+}
+
+// Clip each triangle against the connected sheet. A lone surviving
+// site gives a triangle, two give a quadrilateral. The back ends at
+// the same edge with mirror reversed UVs and separate shading.
+fn contour(i: usize, grid: Grid, corners: &[Option<Corner>], mesh: &mut Mesh) {
+    let c = corners[i].unwrap();
+    let adjacent = grid.neighbours(i);
+    for d in 0..6 {
+        let e = (d + 1) % 6;
+        let key = seed(i as u64, d);
+        match (corners[adjacent[d]], corners[adjacent[e]]) {
+            (None, None) => fray(mesh, c.face, c.rim[d], c.rim[e], key),
+            (Some(a), None) => {
+                triangle(mesh, c.face, a.face, c.rim[e]);
+                fray(mesh, a.face, a.rim[(d + 2) % 6], c.rim[e], key);
+            }
+            (Some(a), Some(b)) if d < 2 => triangle(mesh, c.face, a.face, b.face),
+            _ => {} // Emitted at another corner.
+        }
+    }
+}
+
+// Fit the interior to the triangles the viewer sees under the sheets,
+// including the flare and healed collars. Never move the shared rim.
+fn fit_face(bed: &Bed, vertices: &mut [Vertex], indices: &[u32], first: u32, sites: &[[f32; 2]]) {
+    for tri in indices.as_chunks::<6>().0 {
+        let [i, j, k] = [tri[0], tri[1], tri[2]].map(|i| (i - first) as usize);
+        if [i, j, k]
+            .iter()
+            .any(|&n| vertices[n].position == vertices[n + 1].position)
+        {
+            continue;
+        }
+        let [a, b, c] = [i, j, k].map(|n| sites[n / 2]);
+        let hit = bed.sample((a[0] + b[0] + c[0]) / 3., (a[1] + b[1] + c[1]) / 3.);
+        let center = (vertices[i].position + vertices[j].position + vertices[k].position) / 3.;
+        let delta = (hit.p - center).dot(hit.n) + 0.00086;
+        if delta > 0. {
+            for n in [i, j, k] {
+                vertices[n].position += hit.n * delta;
+            }
+        }
+    }
+}
+
 fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
     let triangles = || {
-        indices.as_chunks::<3>().0.iter().map(|tri| {
-            tri.map(|i| {
-                let j = i - first;
-                // Two tips precede the rows. Accumulate the last vertex
-                // of each row at the first so the UV seam shades smoothly.
-                if j > 2 && (j - 1).is_multiple_of(SECTION) {
-                    (j + 1 - SECTION) as usize
-                } else {
-                    j as usize
-                }
-            })
-        })
+        indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| tri.map(|i| (i - first) as usize))
     };
     for v in &mut *vertices {
         v.normal = Vec3::ZERO;
@@ -333,6 +483,28 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
         for k in 0..3 {
             let angle = (-sides[k].dot(sides[(k + 2) % 3])).clamp(-1., 1.).acos();
             vertices[tri[k]].normal += n * angle;
+        }
+    }
+    for v in &mut *vertices {
+        v.normal = v.normal.normalize_or_zero();
+    }
+    // Each rim closes to zero thickness. Shade the rolled cut as a
+    // narrow bevel, using the outward normal of the free edge.
+    for pair in indices.as_chunks::<6>().0 {
+        let tri = [pair[0], pair[1], pair[2]].map(|x| (x - first) as usize);
+        for d in 0..3 {
+            let (a, b) = (tri[d], tri[(d + 1) % 3]);
+            if vertices[a].position != vertices[a + 1].position
+                || vertices[b].position != vertices[b + 1].position
+            {
+                continue;
+            }
+            let along = vertices[b].position - vertices[a].position;
+            let inwards = vertices[tri[(d + 2) % 3]].position - vertices[a].position;
+            let cut = along.cross(along.cross(inwards)).normalize_or_zero();
+            for k in [a, b, a + 1, b + 1] {
+                vertices[k].normal += cut * 0.20;
+            }
         }
     }
     for v in &mut *vertices {
@@ -366,113 +538,8 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32) {
             break;
         }
     }
-    for v in &mut vertices[..2] {
+    for v in vertices {
         let [x, y, z, _] = v.tangent;
         v.tangent = tangent_frame(v.normal, Vec3::new(x, y, z), 1.);
-    }
-    for row in vertices[2..].as_chunks_mut::<{ SECTION as usize }>().0 {
-        let last = row.len() - 1;
-        row[last].normal = row[0].normal;
-        for j in 0..last {
-            let a = row[(j + last - 1) % last].position;
-            let b = row[j].position;
-            let c = row[j + 1].position;
-            let du = (b - a).normalize_or_zero() + (c - b).normalize_or_zero();
-            row[j].tangent = tangent_frame(row[j].normal, du, 1.);
-        }
-        row[last].tangent = row[0].tangent;
-    }
-}
-
-fn interval(cell: &[Vec3], y: f32) -> [f32; 2] {
-    let mut left = f32::INFINITY;
-    let mut right = f32::NEG_INFINITY;
-    let mut p = *cell.last().unwrap();
-    for &q in cell {
-        if (p.y() > y) != (q.y() > y) {
-            let x = p.x() + (q.x() - p.x()) * ((y - p.y()) / (q.y() - p.y()));
-            left = left.min(x);
-            right = right.max(x);
-        }
-        p = q;
-    }
-    [left, right]
-}
-
-struct Lattice {
-    columns: i32,
-    id: u64,
-}
-impl Lattice {
-    fn site(&self, i: i32, j: i32) -> (Vec3, u64) {
-        let tag =
-            mix(self.id ^ ((i.rem_euclid(self.columns) as u64 + 1) << 32) ^ (j as u32 as u64));
-        (
-            Vec3::new(
-                i as f32 + signed(tag, 1) * 0.44,
-                j as f32 + signed(tag, 2) * 0.44,
-                0.,
-            ),
-            tag,
-        )
-    }
-
-    fn warp(&self, p: Vec3) -> [f32; 2] {
-        let arc = p.y() * PITCH;
-        let coarse = [p.x() / self.columns as f32, arc * 0.1];
-        // Different runs of bark stretch along and around the trunk.
-        // Apply the same continuous warp to both sides of every boundary.
-        // Fade the vertical displacement at the first ring. Sampling below
-        // it would clamp several rows of a scale to the same cross section.
-        let stretch = 0.052 * (arc / 0.35).min(1.);
-        let uv = [
-            coarse[0] + 0.55 * bark::noise(coarse, self.columns / 3, 17) / self.columns as f32,
-            arc + stretch * bark::noise(coarse, self.columns / 2, 24),
-        ];
-        // Share wandering, splintered edges between neighbouring strips.
-        let drift = 0.30 * bark::noise(uv, self.columns / 2, 5)
-            + 0.092 * bark::noise(uv, self.columns, 22)
-            + 0.044 * bark::noise(uv, self.columns, 61);
-        let u = uv[0] + drift / self.columns as f32;
-        let v = uv[1] + 0.009 * bark::noise(uv, self.columns, 6);
-        let bend = scar(self.id, u, v).drift;
-        [u + bend[0], v + bend[1]]
-    }
-
-    // Clip to the perpendicular bisectors of nearby radial cracks. Keep
-    // coordinates local to the site to preserve sub-millimetre gaps.
-    fn cell(&self, center: Vec3, x: i32, y: i32) -> Vec<Vec3> {
-        let mut cell = vec![
-            Vec3::new(-1.5, -1.5, 0.),
-            Vec3::new(1.5, -1.5, 0.),
-            Vec3::new(1.5, 1.5, 0.),
-            Vec3::new(-1.5, 1.5, 0.),
-        ];
-        let mut next = Vec::with_capacity(12);
-        for j in y - 2..=y + 2 {
-            for i in x - 2..=x + 2 {
-                if i == x && j == y {
-                    continue;
-                }
-                let d = self.site(i, j).0 - center;
-                let h = 0.5 * d.dot(d);
-                let mut p = *cell.last().unwrap();
-                let mut prev = d.dot(p) - h;
-                next.clear();
-                for &q in &cell {
-                    let dist = d.dot(q) - h;
-                    if (prev > 0.) != (dist > 0.) {
-                        next.push(blend(p, q, prev / (prev - dist)));
-                    }
-                    if dist <= 0. {
-                        next.push(q)
-                    }
-                    p = q;
-                    prev = dist;
-                }
-                std::mem::swap(&mut cell, &mut next);
-            }
-        }
-        cell
     }
 }

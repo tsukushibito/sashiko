@@ -1,6 +1,18 @@
 {
   "source": "OpenAI ImageGen",
-  "usage": "Offline texture inputs for the vegetation studio. The twig atlas contains two branch sprays, a small shoot and a dead twig (row major). SHA256SUMS records the selected PNG files.",
+  "pine_detail": {
+    "source": "Pine Bark by Dimitrios Savva, Poly Haven",
+    "asset": "https://polyhaven.com/a/pine_bark",
+    "license": "CC0-1.0",
+    "usage": "Fine structure only, for the high-resolution pine. No species identification assumed. The colour, shedding history and crack geometry are generated separately.",
+    "packing": "1024 square RGBA8. Decode the three registered 2K JPEGs to 8-bit RGB (Windows GDI+). For each 2x2 block sum R+2G+B of diffuse, normal R, normal G, roughness B respectively. Divide by 16,4,4,4 with integer nearest rounding (ties up). No alpha premultiplication. Take the periodic high-pass residual per channel when baking the master.",
+    "originals": {
+      "pine_bark_diff_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/pine_bark/pine_bark_diff_2k.jpg", "741f333ab9f8a0996d8a53905b5ac792fab77d7ccb8cac5fbaed8c99b9f6abd5"],
+      "pine_bark_nor_gl_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/pine_bark/pine_bark_nor_gl_2k.jpg", "e91d024441a698523472ef2001be2eade2f73005d798466c7acd3ec5d585667f"],
+      "pine_bark_rough_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/pine_bark/pine_bark_rough_2k.jpg", "a86618f6358a97410b15d226d0b3d52bb203aed8d9a29cfa355769b95df94d03"]
+    }
+  },
+  "usage": "Offline texture inputs for the vegetation studio. The top-level source applies to the images section. Pine detail and soil have separate sources and licences. The twig atlas contains two branch sprays, a small shoot and a dead twig (row major). SHA256SUMS records the selected PNG files.",
   "soil": {"source": "Sashiko Terrain Essentials, rocky_trail_02 by Poly Haven", "license": "CC0-1.0", "originals": {"rocky_trail_02_diff_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_diff_2k.jpg", "d755ac6c70729afce6bb78b9a265d16bdf599ece64f4f079d681433e77bb24a9"], "rocky_trail_02_nor_gl_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_nor_gl_2k.jpg", "d85fc706716b921e1511b5dc0730ed820c904fe68603605a161095501622c0dd"], "rocky_trail_02_rough_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_rough_2k.jpg", "0aa89f1c148dead8b98b0d63b30aabfa12f6ae49fcf4ece6aa11818dec95ae22"], "rocky_trail_02_ao_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_ao_2k.jpg", "55375998b189710b1f980fcbd85fee623350a362136b5b5060ce9acc7eac8570"], "rocky_trail_02_disp_2k.jpg": ["https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rocky_trail_02/rocky_trail_02_disp_2k.jpg", "9c97808021d2a764c417d4a08f1bd2e8599dd4b560df9e1217eacca5148ccd7a"]}},
   "images": {
     "grass_fibre.png": {"transparent_background":false,"prompt":"Square seamless photorealistic botanical texture. Ultra macro flatbed scanned diffuse albedo entirely filled edge to edge by the INTERIOR surface of one single living wild Japanese grass leaf, vertical fine parallel fibrous longitudinal veins, olive green lime variation, very fine organic random scattered subtle reddish brown tiny scars and yellow speckle weathering. Restrained natural diffuse colors, orthographic full bleed, even flat shadowless cross polarized scan. No boundary or tips, no background, no central rib, no lighting gradients or highlights, no objects, text, borders or grid. This is the micro pigmentation of the leaf itself, not a picture of grass."},

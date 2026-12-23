@@ -1,12 +1,5 @@
-//! Periodic relief for wood and the root and limb maps. The bole uses
-//! shallow relief under the separate scales built in `periderm`.
-#[derive(Debug, Clone, Copy)]
-pub struct Plate {
-    pub height_m: f32,
-    pub fissure: f32,
-    pub variation: f32,
-}
-
+//! Grain and the smaller generations of peeling cork shared by the
+//! authoring surfaces and the exported pine materials.
 fn hash(x: i32, y: i32, nx: i32, ny: i32) -> u64 {
     super::mix((x.rem_euclid(nx) as u64 + 1) << 32 | (y.rem_euclid(ny) as u64 + 1))
 }
@@ -21,38 +14,116 @@ pub fn noise([u, v]: [f32; 2], nx: i32, ny: i32) -> f32 {
     line(j) * (1. - ty) + line(j + 1) * ty
 }
 
-/// Elongated, warped cellular plates. The discontinuity in the colour of
-/// adjacent flakes is hidden at the bottom of the continuous furrow.
-pub fn plate(uv: [f32; 2]) -> Plate {
-    let drift = noise(uv, 7, 3);
-    let curl = noise(uv, 24, 13);
-    let edge = noise(uv, 94, 58);
-    let x = uv[0] * 16. + drift * 0.66 + curl * 0.21 + edge * 0.063;
-    let y = uv[1] * 6. + noise(uv, 11, 8) * 0.4 + edge * 0.054;
-    let mut first = 10.;
-    let mut second = 10.;
-    let mut variation = 0.;
-    for j in y.floor() as i32 - 1..=y.floor() as i32 + 1 {
-        for i in x.floor() as i32 - 1..=x.floor() as i32 + 1 {
-            let h = hash(i, j, 16, 6);
-            let dx = i as f32 + 0.12 + 0.76 * (h as u16) as f32 / 65535. - x;
-            let dy = j as f32 + 0.12 + 0.76 * (h >> 16) as u16 as f32 / 65535. - y;
-            let d = dx * dx + dy * dy;
-            if d < first {
-                second = first;
-                first = d;
-                variation = (h >> 40) as f32 / 8_388_608. - 1.;
-            } else if d < second {
-                second = d;
+/// Root and limb sweeps are coarser than the bole. Keep broad ridges
+/// in the mesh and leave the fine cracking to the cork bake.
+pub(super) fn relief(uv: [f32; 2]) -> f32 {
+    0.008 * noise(uv, 7, 3) + 0.003 * noise(uv, 24, 13) + 0.001 * noise(uv, 94, 58)
+}
+
+/// Small peeling scales in the common studio and glTF material. The
+/// tile is made of the same breakable sheets as the large relief, with
+/// a continuous new layer under three drying generations.
+pub struct CorkTile {
+    grid: super::fracture::Grid,
+    cells: Vec<super::fracture::Cell>,
+}
+
+pub struct Cork {
+    pub age: f32,
+    pub height: f32,
+    pub recess: f32,
+    pub edge: f32,
+}
+
+impl CorkTile {
+    pub fn grow(seed: u64) -> Self {
+        let grid = super::fracture::Grid {
+            columns: 160,
+            rows: 73,
+            tile: true,
+        };
+        let Ok(cells) = super::fracture::grow(
+            grid,
+            seed,
+            0.089,
+            3,
+            |i| {
+                let u = (i % grid.columns) as f32 / grid.columns as f32;
+                let v = (i / grid.columns) as f32 / grid.rows as f32;
+                0.642 + 0.194 * noise([u, v], 8, 5) + 0.086 * noise([u, v], 32, 20)
+            },
+            &|| Ok::<_, std::convert::Infallible>(()),
+        );
+        Self { grid, cells }
+    }
+
+    pub fn sample(&self, uv: [f32; 2]) -> Cork {
+        // Wander along the grain, then blend coverage for each island.
+        // Only the interface between *different* islands can open a seam.
+        // Small runs in the fibres deflect adjacent crack fronts together.
+        let chip = noise(uv, 224, 139);
+        let fine = noise(uv, 94, 54) + 0.37 * chip;
+        let x = (uv[0] + 0.013 * noise(uv, 11, 4) + 0.0051 * noise(uv, 32, 15) + 0.00236 * fine)
+            .rem_euclid(1.)
+            * self.grid.columns as f32;
+        let y = (uv[1] + 0.018 * noise(uv, 12, 7) + 0.0068 * noise(uv, 65, 44) + 0.003 * fine)
+            .rem_euclid(1.)
+            * self.grid.rows as f32;
+        let col = x as usize % self.grid.columns;
+        let shifted = y + self.grid.rows as f32 - 0.5 * (col % 2) as f32;
+        let i = col + ((shifted as usize) % self.grid.rows) * self.grid.columns;
+        let [r, t, _, _, _, b] = self.grid.neighbours(i);
+        let (u, v) = (x.fract(), shifted.fract());
+        let (points, weights) = if v < 0.5 * u {
+            ([i, b, r], [1. - u, 0.5 * u - v, 0.5 * u + v])
+        } else if v > 1. - 0.5 * u {
+            (
+                [t, r, self.grid.neighbours(t)[0]],
+                [1. - u, 0.5 * u + 1. - v, 0.5 * u + v - 1.],
+            )
+        } else {
+            ([i, r, t], [1. - v - 0.5 * u, u, v - 0.5 * u])
+        };
+        let span = points.map(|k| self.cells[k]);
+        let mut chosen = span[0];
+        let mut coverage = 0.;
+        for cell in span {
+            let mut area = 0.;
+            for j in 0..3 {
+                if span[j].island == cell.island {
+                    area += weights[j];
+                }
+            }
+            if area > coverage {
+                chosen = cell;
+                coverage = area;
             }
         }
-    }
-    let t = ((second.sqrt() - first.sqrt()) * 4.7).min(1.);
-    let fissure = (1. - t) * (1. - t);
-    Plate {
-        height_m: 0.008 * drift + 0.0026 * curl + 0.001 * edge + 0.004 * variation * (1. - fissure)
-            - 0.013 * fissure,
-        variation,
-        fissure,
+        // Adjacent points on one remnant can have different exposure
+        // dates and attachment states. Interpolate inside that remnant
+        // only, otherwise the triangles show through the wood grain.
+        let mut exposed = 0.;
+        let mut loose = 0.;
+        for (cell, w) in span.into_iter().zip(weights) {
+            if cell.island == chosen.island {
+                exposed += w * cell.weathering();
+                if cell.loose {
+                    loose += w;
+                }
+            }
+        }
+        let lip = loose / coverage;
+        let survival = f32::from(chosen.layer) / 3.;
+        let age = 0.79 * exposed / coverage + 0.21 * survival;
+        let rim = (3.79 * (0.72 + 0.056 * chip + 0.032 * fine - coverage)).clamp(0., 1.);
+        let wear = (0.65 + 0.22 * lip + 0.31 * fine + 0.16 * chip).clamp(0.16, 1.);
+        let recess = rim * rim * wear;
+        let edge = 4. * rim * (1. - rim) * wear;
+        Cork {
+            age,
+            height: 0.169 * survival + 0.073 * edge * (0.58 + lip) - 0.093 * recess,
+            recess,
+            edge,
+        }
     }
 }

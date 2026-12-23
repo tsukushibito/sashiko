@@ -153,7 +153,7 @@ pub(super) fn build(
     d: &Design,
     check: impl Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
-    wood::bole(model, d);
+    wood::bole(model, d, &check)?;
     let start = TAU * unit(d.seed, 160);
     for k in 0..6 {
         let s = seed(d.seed, 210 + k);

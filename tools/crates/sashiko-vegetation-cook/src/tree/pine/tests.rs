@@ -21,12 +21,16 @@ fn authoring_ranges_and_stale_requests_are_checked_before_growth() {
 
 #[test]
 fn bark_field_wraps_both_axes() {
-    for uv in [[0., 0.], [0.25, 0.5], [0.8125, 0.125]] {
-        let f = bark::plate(uv);
+    let tile = bark::CorkTile::grow(61);
+    for uv in [[0., 0.], [0.25, 0.5], [0.8125, 0.125], [0.375, 0.625]] {
+        let f = tile.sample(uv);
         for offset in [[1., 0.], [0., 1.]] {
-            let other = bark::plate([uv[0] + offset[0], uv[1] + offset[1]]);
-            assert!((f.height_m - other.height_m).abs() < 1e-5);
-            assert!((f.fissure - other.fissure).abs() < 1e-4);
+            let other = [uv[0] + offset[0], uv[1] + offset[1]];
+            let g = tile.sample(other);
+            assert!((bark::relief(uv) - bark::relief(other)).abs() < 1e-5);
+            assert!((f.height - g.height).abs() < 0.001);
+            assert!((f.age - g.age).abs() < 0.001);
+            assert!((f.recess - g.recess).abs() < 0.001);
         }
     }
 }
@@ -38,6 +42,19 @@ fn check_bark_frames(m: &Mesh) {
         assert!(face.dot(a.normal + b.normal + c.normal) > 0.);
         let [u, v] = [b, c].map(|p| [p.uv[0] - a.uv[0], p.uv[1] - a.uv[1]]);
         assert!(u[0] * v[1] > u[1] * v[0]);
+    }
+}
+
+#[test]
+fn slope_and_taper_change_smoothly_at_the_root_flare() {
+    let d = Design::default();
+    let stem = |y| wood::stem(&d, y / d.height_m);
+    for h in [-0.06, 0., 0.06] {
+        let [a, b, c] = [h - 0.001, h, h + 0.001].map(stem);
+        // Compare the one-sided slopes across the joins, where an
+        // abrupt bend used to break through the attached face.
+        assert!(((c.p - b.p) - (b.p - a.p)).length() < 0.000025);
+        assert!(((c.r - b.r) - (b.r - a.r)).abs() < 0.000025);
     }
 }
 
@@ -60,7 +77,7 @@ fn bark_frames_face_out_on_thin_folds_and_tight_bends() {
         },
     ] {
         let mut model = Model::default();
-        wood::bole(&mut model, &d);
+        wood::bole(&mut model, &d, &|| Ok(())).unwrap();
         assert!(model.counts.bark_plates > 0);
         for part in &model.parts {
             check_bark_frames(&part.mesh);
