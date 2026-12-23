@@ -146,7 +146,8 @@ impl Block {
             scale = scale.max(projection) + a * a / (4. * k);
         };
         for &(n, h) in &self.faces {
-            clip(n, h, 0.018 + 0.23 * self.age.powi(2));
+            let radius = if self.bedded { 0.11 } else { 0.20 };
+            clip(n, h, 0.012 + radius * self.age.powi(2));
         }
         if let Some((n, h)) = self.split {
             clip(n * (-side), -side * h, 0.015);
@@ -154,9 +155,9 @@ impl Block {
         let r = d / scale;
         let p = origin + r;
         let broad = noise(self.seed ^ 12, p * 2.8);
-        let chip = noise(self.seed ^ 16, p * 10.);
-        let grit = noise(self.seed ^ 21, p * 26.);
-        let mut damage = 0.039 - 0.073 * broad + 0.041 * chip + 0.016 * grit;
+        let chip = noise(self.seed ^ 16, p * 8.8);
+        let grit = noise(self.seed ^ 21, p * 19.);
+        let mut damage = 0.028 - 0.052 * broad + 0.029 * chip + 0.014 * grit;
         if self.bedded {
             damage *= 0.92;
         }
@@ -164,32 +165,37 @@ impl Block {
         // footprint with the parent face so the fracture never encircles it.
         let (axis, level) = self.joints[1];
         let plane = p.dot(axis) - level;
-        let patch = smooth(0.35 + 1.72 * noise(self.seed ^ 73, p * 3.2) + 0.25 * chip);
+        let patch = smooth(0.31 + 1.2 * noise(self.seed ^ 73, p * 2.8) + 0.24 * chip);
         let lip = smooth((plane + 0.055 * broad + 0.016 * chip) / 0.038);
         let depth = smooth(1. - plane.abs() / 0.34);
-        damage += patch * lip * depth * (0.157 - 0.052 * self.age);
+        damage += patch * lip * depth * (0.188 - 0.062 * self.age);
         // A chipped furrow has an irregular depth and loses continuity along
         // the fault. The sub-centimetre continuation belongs to the material.
         for (k, &(n, h)) in self.joints.iter().enumerate() {
             let path = (p.dot(n) - h + 0.019 * broad + 0.008 * chip).abs();
-            let close = smooth(1. - path / (0.049 + 0.01 * self.age));
+            let close = smooth(1. - path / (0.069 + 0.016 * self.age));
             if close > 0. {
                 let lost = smooth(0.58 + noise(self.seed ^ (180 + k as u64), p * 4.));
-                damage += close * lost * (0.099 - 0.039 * self.age);
+                damage += close * lost * (0.091 - 0.027 * self.age);
             }
         }
         if let Some((n, h)) = self.split {
             // The fracture opens only near the rim. Both halves share a flat
             // contact patch in the interior at every render and collision LOD.
             let gap = (p.dot(n) - h).abs();
-            let reach = (p - n * p.dot(n)).length();
+            let along = p - n * p.dot(n);
+            let reach = along.length();
             let opening = smooth((reach - 0.21) / 0.22);
             let joint = smooth(1. - gap / 0.075);
-            damage = lerp(
-                damage,
-                opening * (0.005 + 0.21 * damage.max(0.) + 0.004 * self.age),
-                joint,
-            );
+            // Spalling follows the exposed joint, but does not remove
+            // matching material on both lips. Sample on the fracture
+            // plane so the patches stay aligned at each mesh resolution.
+            let wear = noise(self.seed ^ 141, along * 5.8);
+            let edge = noise(self.seed ^ 147, along * 12. + n * side);
+            let peel = smooth(0.27 + 1.24 * side * wear + 0.52 * edge);
+            let width = 0.003 + 0.006 * self.age + 0.011 * edge.abs();
+            let loss = width + 0.31 * damage.max(0.) + peel * (0.088 + 0.028 * broad);
+            damage = lerp(damage, opening * loss, joint);
         }
         origin + r * (1. - damage.clamp(0., 0.22))
     }

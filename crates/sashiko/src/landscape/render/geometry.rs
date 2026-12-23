@@ -40,14 +40,17 @@ pub struct Buffer {
     pub indices: Vec<u32>,
 }
 impl Buffer {
-    fn add(&mut self, p: Vec3, n: Vec3, uv: [f32; 2]) -> Result<()> {
+    fn tangent(n: Vec3) -> Vec3 {
         // Tangent +X, bitangent -Z on the horizontal plane.
         let axis = if n.x().abs() > 0.999 {
             Vec3::Z
         } else {
             Vec3::X
         };
-        let t = (axis - n * n.dot(axis)).normalize_or_zero();
+        (axis - n * n.dot(axis)).normalize_or_zero()
+    }
+    fn add(&mut self, p: Vec3, n: Vec3, uv: [f32; 2]) -> Result<()> {
+        let t = Self::tangent(n);
         self.vertices.push(PbrVertex::new(
             p.to_array(),
             n.to_array(),

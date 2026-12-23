@@ -9,17 +9,21 @@ use sashiko_renderer::{
     scene::IndirectShadowSource,
 };
 use std::sync::{Arc, Weak};
+mod crease;
+mod shadow;
 
-const LEVELS: usize = 3;
+const LEVELS: usize = 4;
+const PIXEL_ERROR: f32 = 4.;
+const HULL_DIAMETER: f32 = 16.;
 #[cfg(test)]
 mod tests;
 
 struct Site {
     center: Vec3,
     radius: f32,
-    errors: [f32; 2],
+    errors: [f32; LEVELS - 1],
     transform: Transform,
-    history: LodFade<2>,
+    history: LodFade<{ LEVELS - 1 }>,
     kind: RockKind,
 }
 
@@ -30,15 +34,8 @@ fn site_transform(rock: &RockInstance, mineral: bool, quality: bool) -> Result<T
     let c = rock.pose.rotate(Vec3::Z * size.z());
     let mut t = Transform::new(std::array::from_fn(|i| [a[i], b[i], c[i], center[i]]))?;
     if mineral {
-        // The mineral layer reads two unit-range site controls from UV0.
-        // Starting at the centre of the chart, the standard atlas transform
-        // selects their 16x16 bin. World-space grain gradients are unchanged.
-        let cell = |x: f32| (x * 16.).min(15.) as u8;
-        t = t.with_atlas_tile(AtlasTile::new(
-            16,
-            cell(rock.weathering),
-            cell(rock.wetness),
-        )?);
+        let [age, damp] = mineral::site(rock);
+        t = t.with_atlas_tile(AtlasTile::new(mineral::BINS, age, damp)?);
     }
     if quality {
         t = t.with_capture_token(OUTCROP as u32 + 1)?;
@@ -61,10 +58,16 @@ impl Site {
             extent.y() * size.y(),
             extent.z() * size.z(),
         );
+        let radius = half.length() + 0.002;
+        let far = prototype.error[2] * scale;
+        // The last step is a size threshold on the entire placement.
+        // Express it in the same units as the two measured errors so it
+        // shares their hysteresis and complementary coverage on reversal.
+        let hull = (2. * radius * PIXEL_ERROR / HULL_DIAMETER).max(far);
         Ok(Self {
             center: rock.pose.center,
-            radius: half.length() + 0.002,
-            errors: [prototype.error[1] * scale, prototype.error[2] * scale],
+            radius,
+            errors: [prototype.error[1] * scale, far, hull],
             transform: site_transform(rock, mineral, quality)?,
             history: Default::default(),
             kind: rock.kind,
@@ -189,7 +192,12 @@ struct Placement {
 
 fn extent(prototype: &RockPrototype) -> Vec3 {
     let mut dims = [0_f32; 3];
-    for point in prototype.lods.iter().flat_map(|m| &m.positions) {
+    for point in prototype
+        .lods
+        .iter()
+        .chain([&prototype.indirect])
+        .flat_map(|m| &m.positions)
+    {
         for i in 0..3 {
             dims[i] = dims[i].max(point[i].abs());
         }
@@ -345,7 +353,7 @@ impl Selection<'_> {
         let selection = if camera.fixed.is_some() {
             LodSelection::FINEST
         } else {
-            s.history.select(s.errors, camera.focal, depth, 4.)
+            s.history.select(s.errors, camera.focal, depth, PIXEL_ERROR)
         };
         for (k, layer) in selection.layers(coverage).enumerate() {
             // During the short aggregate handoff the complementary
@@ -497,27 +505,47 @@ impl Outcrops {
                 levels: Arc::new(Vec::with_capacity(LEVELS)),
             });
             let levels = Arc::get_mut(&mut self.families.last_mut().unwrap().levels).unwrap();
-            for (i, shell) in prototype.lods.iter().enumerate() {
+            for i in 0..LEVELS {
                 let mut b = Buffer::default();
-                for (&p, n) in shell.positions.iter().zip(shell.normals()) {
+                let mut vertex = |p: Vec3, n| {
                     let uv = if field.mineral_surface {
-                        [0.5; 2]
+                        mineral::chart(p)
                     } else {
                         [p.x(), -p.z()]
                     };
-                    b.add(p, n, uv)?;
+                    b.add(p, n, uv)
+                };
+                if let Some(shell) = prototype.lods.get(i) {
+                    let normals = if i < 2 && field.mineral_surface {
+                        crease::normals(shell)
+                    } else {
+                        shell.normals()
+                    };
+                    for (&p, n) in shell.positions.iter().zip(normals) {
+                        vertex(p, n)?;
+                    }
+                    b.indices.extend(shell.triangles.iter().flatten().copied());
+                } else {
+                    let shell = region::Shell::new(&prototype.indirect);
+                    for (p, n) in shell.vertices {
+                        vertex(p, n)?;
+                    }
+                    b.indices.extend(shell.indices);
                 }
-                b.indices.extend(shell.triangles.iter().flatten().copied());
                 let mesh = if field.mineral_surface {
-                    // All instanced vertices have a site below one. The
+                    // All instanced vertices have an age below one. The
                     // sediment transition and its UV1 chart only cover bed.
                     let chart = vec![[0.; 2]; b.vertices.len()];
                     if i < 2 {
+                        use sashiko_renderer::mesh::ShadowPartition;
+                        let labels = shadow::tiles(&prototype.lods[i]);
                         MeshData::pbr_uv1_with_shadow_meshlets(
                             &b.vertices,
                             &chart,
                             &b.indices,
-                            sashiko_renderer::mesh::ShadowPartition::Spatial,
+                            labels
+                                .as_deref()
+                                .map_or(ShadowPartition::Spatial, ShadowPartition::Labels),
                         )?
                     } else {
                         MeshData::pbr_uv1(&b.vertices, &chart, &b.indices)?
@@ -529,7 +557,7 @@ impl Outcrops {
                 template.indirect_shadow_source = IndirectShadowSource::Disabled;
                 levels.push(Level {
                     template,
-                    triangles: shell.triangles.len(),
+                    triangles: b.indices.len() / 3,
                 });
             }
         }

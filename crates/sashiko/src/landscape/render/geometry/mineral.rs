@@ -1,7 +1,31 @@
 //! Split the authored detail triangles once, at preparation. Shared edge
 //! positions stay bit-identical across the two materials and the shadow pass.
 use super::*;
-use crate::terrain::{BedrockMap, BedrockSample, Geology, TerrainDetail};
+use crate::terrain::{BedrockMap, BedrockSample, Geology, RockInstance, RockKind, TerrainDetail};
+
+// The prototype carries relative height in its local chart. The atlas adds
+// a constant per-placement bias without a second set of instance data.
+pub(super) const BINS: u8 = 16;
+pub(super) fn chart(p: Vec3) -> [f32; 2] {
+    [0.5, 0.5 - p.y() * (0.45 * BINS as f32)]
+}
+
+pub(super) fn site(rock: &RockInstance) -> [u8; 2] {
+    // A gravel fan can contain dozens of clasts in one geology sample.
+    // Exposed flakes and darker worn chips travel together. Preserve the
+    // catchment's moisture bias even when the gravel is moved or decimated.
+    let mut age = rock.weathering;
+    if rock.kind == RockKind::Scree {
+        let chips = rock.id.wrapping_mul(0x9e3779b97f4a7c15);
+        age += (chips >> 56) as f32 * (0.51 / 255.) - 0.17;
+    }
+    [age, rock.wetness].map(|v| (v * BINS as f32).min((BINS - 1) as f32) as u8)
+}
+
+pub(super) fn shell_controls(cell: [u8; 2], p: Vec3) -> [f32; 2] {
+    let uv = chart(p);
+    std::array::from_fn(|i| (cell[i] as f32 + uv[i]) / BINS as f32)
+}
 
 pub(in crate::landscape::render) fn map(ground: TerrainSurface<'_>) -> Option<&BedrockMap> {
     ground
@@ -21,7 +45,16 @@ fn grade(s: BedrockSample) -> f32 {
     // Small bumps in the soil must not seed a full metre of crushed
     // stone. Reserve the apron for a real cut or exposed steep slope.
     let slope = ((s.slope_rad - 0.60) * 2.37).clamp(0., 1.);
-    slope + (1. - slope) * s.exposure * (0.22 + 0.42 * slope)
+    let natural = slope + (1. - slope) * s.exposure * (0.22 + 0.42 * slope);
+    if s.geology != Geology::Granite {
+        return natural;
+    }
+    // A graded face can be shallower than the undisturbed hillside.
+    // Let deep excavations expose the host rock, but keep their floor,
+    // protected areas and compacted carriageway covered.
+    let cut = ((-s.earthwork_m - 0.35) * 0.5).clamp(0., 1.);
+    let flank = ((s.slope_rad - 0.29) * 2.3).clamp(0., 1.);
+    natural.max(s.exposure * cut * flank * (1. - s.road))
 }
 
 const EXPOSED: f32 = 0.33;
@@ -250,6 +283,30 @@ mod tests {
             })
             .collect();
         let strata = BedrockMap::from_tiles(grid, tiles)?;
+        let mut flank = strata.nearest(grid.world([4, 1])).unwrap();
+        flank.slope_rad = 0.57;
+        assert!(grade(flank) < EXPOSED);
+        flank.earthwork_m = -5.;
+        assert!(grade(flank) > EXPOSED);
+        assert!(controls(flank)[0] < 1.);
+        for covered in [
+            BedrockSample { road: 1., ..flank },
+            BedrockSample { bank: 0.7, ..flank },
+            BedrockSample {
+                protection: 1.,
+                ..flank
+            },
+            BedrockSample {
+                slope_rad: 0.13,
+                ..flank
+            },
+            BedrockSample {
+                geology: Geology::Alluvium,
+                ..flank
+            },
+        ] {
+            assert!(grade(covered) < EXPOSED);
+        }
         let talus = apron(&strata, &[]);
         assert_eq!(&talus[2..6], &[255; 4]);
         assert!(talus[0] < talus[1] && talus[1] < talus[2]);

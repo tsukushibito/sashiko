@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn scaled_sector_preserves_the_world_frame_before_interpolation() {
+    for n in [
+        Vec3::Y,
+        Vec3::X,
+        Vec3::new(0.35, 0.4, -0.21),
+        Vec3::new(0.001, 1., -0.02),
+    ] {
+        let n = n.normalize_or_zero();
+        let (normal, t) = mesh::local_frame(n);
+        let world = Vec3::new(normal.x() / METRES, normal.y(), normal.z() / METRES);
+        let tangent = Vec3::new(t.x() * METRES, t.y(), t.z() * METRES);
+        assert_eq!(world, n);
+        assert_eq!(tangent, Buffer::tangent(n));
+        assert!(tangent.dot(world).abs() < 1e-5);
+    }
+}
+
+#[test]
 fn one_uphill_corner_is_not_a_footprint() {
     let mut contacts = [None; 14];
     contacts[..6].copy_from_slice(&[

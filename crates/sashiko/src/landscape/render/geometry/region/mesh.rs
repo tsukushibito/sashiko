@@ -10,6 +10,16 @@ const N: usize = DETAIL_CELLS as usize;
 const C: usize = OVERVIEW_CELLS as usize;
 pub(super) const INDICES: u32 = (6 * N * N) as u32;
 
+// Invert the sector transform on the world frame. Local normalization
+// would bias the interpolation between steep rock and flat sediment.
+pub(super) fn local_frame(n: Vec3) -> (Vec3, Vec3) {
+    let t = Buffer::tangent(n);
+    (
+        Vec3::new(n.x() * METRES, n.y(), n.z() * METRES),
+        Vec3::new(t.x() / METRES, t.y(), t.z() / METRES),
+    )
+}
+
 pub(super) fn patch(
     atlas: &TerrainAtlas,
     id: TileId,
@@ -54,14 +64,15 @@ pub(super) fn patch(
                 bed.normal([i, j])
             };
             let local = Vec3::new(i as f32 / N as f32, y, j as f32 / N as f32);
-            let normal = Vec3::new(n.x() * METRES, n.y(), n.z() * METRES).normalize_or_zero();
+            let (normal, t) = local_frame(n);
             let a = b.vertices.len() as u32;
             let controls = sites.map_or([0.; 2], |s| mineral::controls(s[a as usize]));
-            b.add(
-                local,
-                normal,
+            b.vertices.push(PbrVertex::new(
+                local.to_array(),
+                normal.to_array(),
+                [t.x(), t.y(), t.z(), 1.],
                 PbrVertex::patch_uv(parent, id, layout.side(), controls)?,
-            )?;
+            )?);
             chart.push(grain_chart([x, z]));
             if i < N && j < N {
                 let c = a + N as u32 + 1;
@@ -157,12 +168,12 @@ impl Bed<'_> {
 
 // Project the corners and face centres of a cube to support points of the
 // actual indirect hull. 14 shared vertices and 24 triangles per distant mass.
-pub(super) struct Shell {
-    pub(super) vertices: [(Vec3, Vec3); 14],
-    pub(super) indices: [u32; 72],
+pub(in crate::landscape::render::geometry) struct Shell {
+    pub(in crate::landscape::render::geometry) vertices: [(Vec3, Vec3); 14],
+    pub(in crate::landscape::render::geometry) indices: [u32; 72],
 }
 impl Shell {
-    pub(super) fn new(m: &crate::terrain::RockMesh) -> Self {
+    pub(in crate::landscape::render::geometry) fn new(m: &crate::terrain::RockMesh) -> Self {
         let normals = m.normals();
         let vertices = std::array::from_fn(|i| {
             let v = if i < 8 {
@@ -208,9 +219,10 @@ impl Shell {
         let offset = b.vertices.len() as u32;
         let world = self.vertices.map(|(p, _)| r.pose.point(p));
         let shift = Vec3::Y * seat(world, base, r.pose.size.y()).min(0.);
+        let cell = mineral::site(r);
         for (&(p, n), v) in self.vertices.iter().zip(world) {
             let uv = if mineral {
-                [r.weathering, r.wetness]
+                mineral::shell_controls(cell, p)
             } else {
                 [p.x(), -p.z()]
             };

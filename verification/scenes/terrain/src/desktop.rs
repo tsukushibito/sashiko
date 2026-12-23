@@ -156,7 +156,7 @@ pub(super) struct Options {
     )]
     survey: Option<camera::Survey>,
     /// Force one prepared silhouette in a survey without changing the physics or probe proxies.
-    #[arg(long, requires = "survey", value_parser = clap::value_parser!(u8).range(0..=2))]
+    #[arg(long, requires = "survey", value_parser = clap::value_parser!(u8).range(0..=3))]
     rock_lod: Option<u8>,
     /// Use the studio meter and record the completed EV instead of metering the light.
     #[arg(long, requires = "survey")]

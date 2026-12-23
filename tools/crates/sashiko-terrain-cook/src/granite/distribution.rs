@@ -342,6 +342,7 @@ impl Reach<'_> {
             // remain attached to a new root at a different location.
             return None;
         }
+        rock.wetness = super::shore::moisture(self.bed, rock.pose.center, rock.wetness);
         Some(rock)
     }
 

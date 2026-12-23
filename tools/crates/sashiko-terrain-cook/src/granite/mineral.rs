@@ -36,6 +36,54 @@ fn grains(key: u64, u: f32, v: f32, n: i32) -> (f32, f32) {
     (color, next.sqrt() - first.sqrt())
 }
 
+// Retain a relief scale between individual crystals and the mesh cuts.
+// The outer rind comes off in centimetre-thick flakes along a subset of
+// joints. Only those lips cast a local cavity. Adjacent intact grains do
+// not trace a network of equally deep lines.
+const RELIEF_M: f32 = 0.068;
+
+struct Flakes {
+    height_m: f32,
+    chip: f32,
+    crack: f32,
+}
+
+fn flakes(seed: u64, u: f32, v: f32, warp: f32, lip: f32, thin: f32) -> Flakes {
+    let w = u + 0.44 * warp + 0.0034 * lip + 0.0024 * thin;
+    let h = v - 0.71 * warp - 0.0044 * lip + 0.0020 * thin;
+    let (plate, rim) = grains(seed ^ 811, w, h, 8);
+    let (scale, edge) = grains(seed ^ 823, h, w, 19);
+    let face = noise(seed ^ 815, w, h, 7);
+    let inner = noise(seed ^ 833, h, w, 33);
+    let weather = smooth(0.19 + 1.05 * face - 0.36 * lip + 0.16 * thin);
+    let bank = smooth(1. - rim * 5.5);
+    let chip = smooth(1. - edge * 4.) * smooth(0.48 + 0.6 * inner - 0.47 * lip + 0.3 * bank);
+    // A joint opens along part of a weathered plate. Carry the fracture
+    // across the lip, but taper it out before it outlines the whole cell.
+    // Use a different scale from the edge so nearby lines end independently.
+    let stress = noise(seed ^ 899, w + 0.13 * warp, h + 0.006 * thin, 11);
+    let split = smooth(0.32 + 0.91 * stress + 0.43 * inner - 0.21 * thin);
+    let crack = smooth(1. - rim * 18.)
+        * smooth(0.78 * weather + 0.47 * lip - 0.24 * thin + 0.24 * bank)
+        * split;
+    let bench = ((plate - 0.5) * (1. - bank) - 0.26 * bank) * (0.44 + 0.56 * split);
+    let curl = (scale - 0.5) * smooth(edge * 6.) - 0.24 * chip;
+    let flake = smooth(0.25 + 0.84 * lip + 0.64 * face - 0.21 * thin);
+    let edge = noise(seed ^ 862, u + warp, v - 0.3 * warp, 13);
+    let ledge = smooth((edge + 0.28 * face + 0.12 * inner + 0.07 * thin) / 0.28) - 0.5;
+    let height_m = 0.018 * bench * weather
+        + 0.007 * curl * (0.14 + 0.86 * flake)
+        + 0.0037 * inner
+        + 0.006 * ledge * (1. - weather)
+        + 0.0041 * lip
+        - 0.004 * crack;
+    Flakes {
+        height_m,
+        chip: chip * weather,
+        crack,
+    }
+}
+
 struct Grain {
     color: [f32; 3],
     roughness: f32,
@@ -58,7 +106,7 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
         v + 0.003 * fleck - 0.004 * grain_flow,
         887,
     );
-    let (inclusion, rim) = grains(seed ^ 13, u + 0.002 * fleck, v - 0.013 * warp, 239);
+    let (inclusion, rim) = grains(seed ^ 13, u + 0.002 * fleck, v - 0.013 * warp, 379);
     // Coarse feldspar twins and clusters of small dark flakes. Keep the
     // association at millimetre scale, independent of the broad colour bands.
     let cluster = smooth((0.36 + 0.22 * fleck - inclusion) * 4.);
@@ -74,20 +122,22 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
     // conspicuous closed rings when neighbouring walls use the same chart.
     let seam = noise(seed ^ 14, u + 0.4 * warp, v - 0.7 * warp, 4);
     let trace = |s: f32| (s - s.round()).abs();
-    let fault = trace(u + 2. * v + 0.064 * seam + 0.32 * warp + 0.011 * fleck);
-    let fork = trace(2. * u - v + 0.048 * seam - 0.28 * warp + 0.009 * grain_flow);
+    // A fracture dies in a fresh patch. Avoid a pair of orthogonal
+    // sawtooths that cross at the same point on every repeat of a wall.
+    let fault = (0.21 * seam + 0.06 * drift + 0.55 * warp + 0.014 * fleck).abs();
     // Joint banks at decimetre scale. Local offsets and interrupted
     // oxidised edges keep the metre and grain spectra continuous.
     let lip = noise(seed ^ 43, u - warp * 0.4, v + warp, 19);
     let plane = u + 0.041 * seam + 0.34 * warp + 0.005 * lip;
-    let sheet = trace(3. * plane + 0.011 * grain_flow + 0.12 * band);
-    let bench = trace(v + 0.048 * drift + 0.008 * lip + 0.002 * fleck);
+    let sheet = trace(3. * plane + 0.017 * grain_flow + 0.17 * band);
+    let bench = trace(v + 0.136 * drift + 0.014 * lip + 0.006 * fleck);
     let open = smooth(0.38 + 0.88 * drift - 0.49 * band + 0.36 * lip);
     let wash = smooth(1. - 6. * sheet) * open * smooth(0.79 + 0.72 * lip);
-    let fracture = (smooth(1. - 98. * fault) * smooth(0.53 + band - 0.32 * fleck))
-        .max(smooth(1. - 131. * fork) * smooth(0.38 + drift + 0.5 * band))
-        .max(smooth(1. - 62. * sheet) * open)
-        .max(smooth(1. - 154. * bench) * smooth(0.49 + 1.1 * drift - 0.31 * lip));
+    let scales = flakes(seed, u, v, warp, lip, fleck);
+    let fracture = (smooth(1. - 115. * fault) * smooth(0.25 + band - 0.32 * fleck))
+        .max(smooth(1. - 74. * sheet) * open)
+        .max(scales.crack * 0.88)
+        .max(smooth(1. - 193. * bench) * smooth(0.31 + 1.1 * drift - 0.31 * lip));
     let stain = smooth(0.06 + drift + 0.32 * fleck + 0.39 * smooth(1. - 5. * fault) + 0.56 * wash);
     let lichen = smooth(3.8 * (f(15, 8) + 0.62 * fleck + 0.28 * sand - 0.51));
     let loose = smooth(0.25 + 0.62 * f(16, 17) + 0.42 * fleck + fracture * 0.66 + 0.47 * wash);
@@ -99,11 +149,13 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
     ];
     // Reflectance is independent of the surface orientation, sun and relief.
     let light =
-        0.536 + 0.081 * drift + 0.082 * band + 0.095 * fleck + 0.077 * sand + 0.134 * quartz
-            - 0.335 * mica
-            + 0.161 * feldspar
+        0.504 + 0.081 * drift + 0.082 * band + 0.093 * fleck + 0.068 * sand + 0.104 * quartz
+            - 0.256 * mica
+            + 0.134 * feldspar
             + 0.161 * vein
-            - 0.207 * fracture
+            - 0.182 * fracture
+            - 0.117 * scales.chip
+            + 0.046 * grain_flow
             - 0.085 * wash
             + 0.032 * lip;
     let color = [
@@ -118,15 +170,15 @@ fn sample(seed: u64, u: f32, v: f32, texel: i32) -> Grain {
     let height = 0.5 + 0.17 * band + 0.14 * drift + 0.137 * fleck + 0.012 * sand + 0.013 * quartz
         - 0.014 * mica
         + 0.044 * vein
-        - 0.33 * fracture
+        - 0.185 * fracture
         - 0.09 * wash
         + 0.051 * lip
         - 0.018 * edge;
     Grain {
         color,
         roughness,
-        height: height.clamp(0., 1.),
-        fracture,
+        height: (0.5 + (0.021 * (height - 0.5) + scales.height_m) / RELIEF_M).clamp(0., 1.),
+        fracture: fracture * 0.7,
         weather,
     }
 }
@@ -202,7 +254,7 @@ pub fn material(seed: u64, edge: u32) -> io::Result<RockMaterial> {
         Ok(())
     })?;
     let mut relief = Vec::with_capacity(4 * n * n);
-    let strength = 0.021 * edge as f32 / (2. * PERIOD_M);
+    let strength = RELIEF_M * edge as f32 / (2. * PERIOD_M);
     for (k, &[height, fracture]) in field.iter().enumerate() {
         let (x, y) = (k % n, k / n);
         let at = |a: usize, b: usize| field[(b % n) * n + (a % n)][0];
@@ -214,7 +266,7 @@ pub fn material(seed: u64, edge: u32) -> io::Result<RockMaterial> {
         ];
         let normal = Vec3::new((l - r) * strength, (d - u) * strength, 1.).normalize_or_zero();
         let valley = (0.25 * (l + r + d + u) - height).max(0.);
-        let visibility = 1. - (valley * 1.85 + 0.44 * fracture).min(0.72);
+        let visibility = 1. - (valley * (1.85 * RELIEF_M / 0.021) + 0.44 * fracture).min(0.72);
         relief.extend(
             [
                 normal.x() * 0.5 + 0.5,

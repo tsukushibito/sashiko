@@ -83,9 +83,15 @@ impl<'a> Prior<'a> {
             .map(|p| p.dot(*p))
             .fold(0_f32, f32::max)
             .sqrt();
-        let margin = (28. + 4. * radius).max(15. + 32. * radius) + 2. * grid.spacing();
+        let margin = (28. + 4. * radius).max(15. + 32. * radius)
+            + (2. * grid.spacing()).max(super::super::shore::REACH);
         let mut dirty = Vec::new();
-        for &id in changes.bedrock.iter().chain(&changes.collision) {
+        for &id in changes
+            .bedrock
+            .iter()
+            .chain(&changes.collision)
+            .chain(&changes.drainage)
+        {
             let lo = grid.tile_origin(id);
             dirty.push(
                 Bounds {

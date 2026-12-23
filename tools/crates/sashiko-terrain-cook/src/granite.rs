@@ -14,6 +14,7 @@ pub use author::{RockEdit, RockGuide, RockReserve};
 pub use distribution::{PlacementWork, RockRule};
 mod fracture;
 mod mineral;
+mod shore;
 mod support;
 pub use fracture::prototype;
 pub use mineral::material;

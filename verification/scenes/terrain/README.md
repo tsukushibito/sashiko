@@ -76,7 +76,8 @@ cargo run --locked --release -p terrain-lab --example granite -- "$taskRun/speci
 `--survey quarry` は原型 12 個の全体、`specimen` は節理と接地、`mineral` は近接した鉱物の粒と
 割れ目を写す。夕方は 1030 分、夜は 1320 分にする。雨天は `--dry` を `--rain-mm-h 24` に変える。
 出力先を分け、同じ設定で `--vulkan` も確認する。
-`--rock-lod 0`、`1`、`2` は表示用の形状を固定する。衝突面と間接光用の形状はそのままにする。
+`--rock-lod 0`〜`3` は表示用の形状を固定する。3 は通常、投影直径が約 16 px 以下で使う
+遠景用の 24 三角形。接写での品質は 0 と自動選択で確認する。衝突面と間接光用の形状は変えない。
 
 ### 岩壁の試作
 
@@ -133,7 +134,7 @@ python -B verification/scenes/terrain/survey_review.py $taskRun "$taskRun/review
 標準は岩壁が規則 1（16 m、確率 0.72、子 8 個まで）、転石が規則 2
 （9 m、確率 0.91、子 6 個まで）。任意の規則を渡したときはその 1 件だけを使う。
 `--survey ravine-pass` は 241 フレーム目で停止し、`--survey ravine-loop` は
-同じ経路を 480 フレームごとに往復する。`--rock-lod 0` から `2` はカメラの
+同じ経路を 480 フレームごとに往復する。`--rock-lod 0` から `3` はカメラの
 形状を固定する比較用で、衝突や DDGI の形状を変更しない。
 `rock draws` は最終視点の CPU 選別後の件数。カメラの合計には遷移中の両方が含まれる。
 GPU 側の追加の選別と実際の処理時間はフレーム記録で調べる。

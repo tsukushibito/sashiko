@@ -152,7 +152,7 @@ pub(crate) fn prepare(
             kind,
             pose,
             weathering: s.weathering,
-            wetness: s.wetness,
+            wetness: shore::moisture(cook.surface(), pose.center, s.wetness),
         })
     };
     let mut instances = recipe

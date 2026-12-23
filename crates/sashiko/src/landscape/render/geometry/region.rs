@@ -14,6 +14,7 @@ use sashiko_renderer::{
 use std::io;
 mod light;
 mod mesh;
+pub(super) use mesh::Shell;
 #[cfg(test)]
 mod tests;
 
