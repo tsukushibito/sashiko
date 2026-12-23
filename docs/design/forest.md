@@ -2,6 +2,8 @@
 
 樹木の表示範囲は地形や衝突の配信区画から独立している。遠景にある木にも少なくとも一つの表現を割り当てる。ゲームは木の種類や山ごとの切替距離を用意しない。[原型の準備](../development/production-tools.md#vegetation)・[残響の谷での使い方](../../examples/echoes-of-the-valley/docs/rendering.md#world-drawing)・[実機検証](../verification/forest.md)
 
+単木の枝ぶり、林内の木漏れ日、尾根から見た樹冠のまとまりは[初夏の里山の景観目標](satoyama.md)を参照。
+
 ## 原型のクック
 
 [`sashiko_vegetation_cook::cook`](../../tools/crates/sashiko-vegetation-cook/src/cook.rs) の `cook_tree` は CPU だけで実行できる。単位はメートル、上は +Y、原点は根元とする。`Surface` は非乗算アルファの sRGB 画像、線形の色係数と任意のアルファ閾値を持つ。各部品は独立した UV と材質を保つ。

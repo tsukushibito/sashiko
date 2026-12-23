@@ -36,6 +36,7 @@
 - [ライブインスペクタの設計](design/live-inspector.md)
 - [キャラクターアニメーションの設計方針](design/animation.md)
 - [オープンワールド3Dアクションの開発計画](design/open-world-action.md)
+- [初夏の里山の景観目標](design/satoyama.md) — 林道、草原、渓流から尾根と谷全体までの参考画 6 枚
 - [地形の生成・編集と水系](design/terrain.md)、[地表被覆の GPU 合成と仮想テクスチャ](design/terrain.md#ground-pages)、[最近景の比較](verification/world.md#ground-hybrid)、[全域 VT 960 の区画配信と転送量](verification/world.md#ground-inputs)、[土と砂利の反復模様](verification/world.md#ground-stripes)、[移動中の負荷と瞬間移動後の復帰](verification/world.md#ground-motion)
 - [川、水たまり、水際](design/water.md)
 - [時刻・天候・風・雨と夜空](design/environment.md)
