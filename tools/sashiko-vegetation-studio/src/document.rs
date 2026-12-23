@@ -4,18 +4,22 @@ use sashiko_vegetation_cook::grass::GrassDesign;
 use sashiko_vegetation_cook::{
     Error,
     herb::{HerbDesign, Parameter},
-    tree::{Design, Habitat, LeafNormals},
+    tree::{Design, Habitat, LeafNormals, pine},
 };
 use std::{fs, io::Read, path::Path};
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Document {
+    Pine(pine::Design),
     Herb(HerbDesign),
     Grass(Box<GrassDesign>),
     Tree(Box<Design>),
 }
 fn read_design(preset: &str) -> Result<Document> {
+    if preset == pine::PRESET {
+        return Ok(Document::Pine(pine::Design::default()));
+    }
     if let Some(d) = GrassDesign::preset(preset) {
         return Ok(Document::Grass(Box::new(d)));
     }
@@ -44,6 +48,7 @@ pub fn read_file(path: &Path) -> Result<Document> {
 impl Document {
     pub fn name(&self) -> &str {
         match self {
+            Self::Pine(_) => "アカマツ原木",
             Self::Tree(t) => &t.species.name,
             Self::Herb(h) => h.herb.name(),
             Self::Grass(g) => g.name(),
@@ -74,14 +79,14 @@ impl Document {
             })?;
         }
         match &mut doc {
-            Self::Grass(_) => {
+            Self::Grass(_) | Self::Pine(_) => {
                 if args.get_flag("patch")
                     || Parameter::ALL.iter().any(|p| args.contains_id(p.name()))
                     || ["age", "leaf-normals", "habitat"]
                         .iter()
                         .any(|p| args.contains_id(p))
                 {
-                    return Err("edit grass parameters in design JSON".into());
+                    return Err("edit the parameters of this preset in design JSON".into());
                 }
             }
             Self::Herb(d) => {
@@ -125,6 +130,7 @@ impl Document {
 
     pub fn seed(&self) -> u64 {
         match self {
+            Self::Pine(d) => d.seed,
             Self::Tree(t) => t.growth.seed,
             Self::Grass(d) => d.seed,
             Self::Herb(d) => d.seed,
@@ -132,6 +138,7 @@ impl Document {
     }
     pub fn set_seed(&mut self, seed: u64) {
         match self {
+            Self::Pine(d) => d.seed = seed,
             Self::Tree(t) => t.growth.seed = seed,
             Self::Grass(d) => d.seed = seed,
             Self::Herb(d) => d.seed = seed,
@@ -139,6 +146,7 @@ impl Document {
     }
     pub fn validate(&self) -> Result<()> {
         match self {
+            Self::Pine(d) => d.validate()?,
             Self::Tree(t) => t.validate()?,
             Self::Grass(d) => d.validate()?,
             Self::Herb(d) => d.validate()?,

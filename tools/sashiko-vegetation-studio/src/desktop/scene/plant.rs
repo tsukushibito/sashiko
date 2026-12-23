@@ -113,7 +113,7 @@ impl Plant {
             use cooked::TreeMap;
             let mut images = Vec::new();
             let params = match preview.as_ref() {
-                Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
+                Preview::Pine(_) | Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
                 Preview::Tree(t) => {
                     for (map, layer) in TreeMap::ALL.into_iter().zip(t.maps.layers()) {
                         images.push(upload(renderer, map.description(), &layer.mips())?);
@@ -149,7 +149,7 @@ impl Plant {
         }
         for (i, slots) in self.levels.iter_mut().enumerate() {
             let parts = match preview.as_ref() {
-                Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
+                Preview::Pine(_) | Preview::Grass(_) | Preview::Imported(_) => unreachable!(),
                 Preview::Tree(t) => {
                     let l = &t.asset.lods[i];
                     [Some(&l.wood), Some(&l.foliage)]

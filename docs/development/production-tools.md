@@ -12,6 +12,41 @@
 直接起動するときは `vegetation.exe --library <案件>/assets edit --preset <素材ID> --out <出力先>` を使います。
 ライブラリを指定すると原画と設計をそこから読み、保存時に同じ ID の設計を更新します。ほかの画面で設計が更新された場合は開き直してください。
 
+<a id="akamatsu-master"></a>
+
+### アカマツの原木を編集する
+
+単独起動した植生スタジオの「樹木」で「アカマツ」→「高精細な原木を作る」を選びます。
+シードを引き継いで[原木の初期設定](../design/forest.md#akamatsu-master)を開きます。「従来のアカマツ」はゲーム用のプリセットを開きます。
+どちらも別の設計です。保存先は案件ライブラリから独立したフォルダーを指定します。
+
+```powershell
+cargo build --locked --release -p sashiko-vegetation-studio --features capture
+$veg = "target/release/vegetation.exe"
+$out = "$taskRun/akamatsu"
+& $veg edit --preset akamatsu-master --out $out
+```
+
+- 「樹形と根」で主幹の高さ、胸高直径、傾き、曲がり、枝張り、生枝の開始高比、根の広がりを変えます。主幹の上に新梢が伸びるため、画面下の樹高には主幹より高い値が出ることがあります。
+- 「枝先と針葉」で枝分かれ、針葉密度、長さ、古葉の褐変、松かさの量を変えます。数値欄をクリックすると直接入力できます。`N` で次のシード、`A` で現在の木を記録、スペースで編集結果と比較します。
+- `1`〜`7` で全景、根元、樹皮、樹冠、枝先、針葉、松かさに移動します。松かさがない場合は針葉が中心になります。左ドラッグで回転、右ドラッグで移動、ホイールで拡大、`F` で全景に戻ります。
+- 「枝幹」で枝先のまとまりを外し、枝の接続を調べます。`B` で岩と土、`W` で風、`C` で曇り、`R` で濡れ、`L` で照明方向を切り替えます。
+- `Ctrl+S` で `design.json` を保存し、`Ctrl+O` で開き直します。`Ctrl+E` で `gltf/` に静止モデル、材質画像、再生成用の `preset.json`、集計の `master.json` を書き出します。
+
+保存後は次のように同じ木を再生成できます。glTF を移すときは `.bin` と 15 枚の PNG も一緒に移してください。
+生成器と固定素材がある環境では JSON だけで形を再現できます。風、濡れ、観察用の岩と土は書き出しに含まれません。
+
+```powershell
+& $veg generate --preset "$out/design.json" --out "$out/export"
+& $veg edit --preset "$out/design.json" --out "$out/views" --clean --study --photo-samples 8
+& $veg edit --preset "$out/design.json" --out $out --clean --framing tip --shot "$out/tip.png" --photo-samples 32
+```
+
+`--study` は 7 視点 × 3 照明と枝幹の全景を出力します。単独の視点は
+`--framing whole|roots|bark|crown|detail|tip|cone` で選べます。
+`--photo-samples` は時刻を固定し、画素内の位置と絞り内の視点をずらして 2〜256 回描画します。
+細い針葉のちらつきや被写界深度を含む[静止画の確認](../verification/vegetation.md#akamatsu-master)用です。通常の操作と計測は 1 回描画です。
+
 <a id="grass-reference"></a>
 
 ### ノシバ・チガヤ・ススキの単株と群落を編集する

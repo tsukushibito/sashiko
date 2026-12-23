@@ -7,6 +7,7 @@ use super::{
 mod field;
 mod gpu;
 mod grass;
+mod pine;
 mod plant;
 use grass::Meadow;
 use plant::Plant;
@@ -49,6 +50,9 @@ const PAGE: u32 = 1024;
 
 pub fn camera(e: &Editor, extent: [u32; 2], size: [f32; 2]) -> Result<CameraView> {
     let o = &e.orbit;
+    if let crate::studio::Preview::Pine(p) = e.shown().as_ref() {
+        return super::pine::camera(e, &p.model, extent, size);
+    }
     if e.in_field()
         && let crate::studio::Preview::Grass(g) = e.shown().as_ref()
     {
@@ -101,6 +105,7 @@ pub struct Scene {
     objects: Vec<RenderObject>,
     floor: RenderObject,
     plant: Plant,
+    pine: Option<pine::Specimen>,
     meadow: Option<Meadow>,
     reconstruction: sashiko_renderer::meadow::Programs,
     gpu: Option<gpu::Preview>,
@@ -238,6 +243,7 @@ impl Scene {
                 objects: Vec::with_capacity(field::CAPACITY + 512),
                 floor: ground,
                 plant: Plant::default(),
+                pine: None,
                 meadow: None,
                 reconstruction,
                 gpu: None,
@@ -271,6 +277,9 @@ impl Scene {
             for &o in &grass.parts {
                 assets.add_object(o);
             }
+        }
+        if let Some(pine) = &self.pine {
+            pine.register(&mut assets);
         }
         for object in self.plant.parts().chain(self.lines.iter().copied()) {
             assets.add_object(object);
@@ -337,7 +346,11 @@ impl Scene {
             _ => true,
         };
         let changed = replace
-            || if let crate::studio::Preview::Grass(g) = p.as_ref() {
+            || if matches!(p.as_ref(), crate::studio::Preview::Pine(_)) {
+                self.pine.as_ref().is_none_or(|m| !m.matches(e))
+            } else if self.pine.is_some() {
+                true
+            } else if let crate::studio::Preview::Grass(g) = p.as_ref() {
                 self.meadow
                     .as_ref()
                     .is_none_or(|m| !m.matches(g, &e.meadow))
@@ -354,6 +367,11 @@ impl Scene {
             return Err("asset change timed out".into());
         }
         if changed {
+            if !matches!(p.as_ref(), crate::studio::Preview::Pine(_))
+                && let Some(old) = self.pine.take()
+            {
+                old.release(&mut self.meshes, &mut self.materials)?;
+            }
             if replace && let Some(g) = active {
                 let next = gpu::prepare(g, e.in_field())?;
                 self.reserve(r, e, &next.tables.each_ref().map(gpu::desc))?;
@@ -362,8 +380,12 @@ impl Scene {
                 if replace {
                     self.gpu = None;
                 }
-                let tables = self.gpu.as_ref().map(|a| a.descriptions);
-                self.reserve(r, e, tables.as_ref().map_or(&[], |t| t.as_slice()))?;
+                if let crate::studio::Preview::Pine(p) = p.as_ref() {
+                    self.reserve(r, e, &pine::descriptions(&p.maps))?;
+                } else {
+                    let tables = self.gpu.as_ref().map(|a| a.descriptions);
+                    self.reserve(r, e, tables.as_ref().map_or(&[], |t| t.as_slice()))?;
+                }
             }
         }
         if glyphs {
@@ -373,7 +395,22 @@ impl Scene {
             self.page = Some((atlas, image));
         }
         if geometry {
-            if let crate::studio::Preview::Grass(g) = p.as_ref() {
+            if matches!(p.as_ref(), crate::studio::Preview::Pine(_)) {
+                if let Some(pine) = &mut self.pine {
+                    pine.refresh(e, &mut self.meshes, &mut self.materials, &self.program)?;
+                } else {
+                    self.pine = Some(pine::Specimen::new(
+                        e,
+                        r,
+                        &mut self.meshes,
+                        &mut self.materials,
+                        &self.program,
+                    )?);
+                }
+                self.objects.clear();
+                self.objects
+                    .reserve(self.pine.as_ref().unwrap().additional() + 512);
+            } else if let crate::studio::Preview::Grass(g) = p.as_ref() {
                 if let Some(m) = &mut self.meadow {
                     m.refresh(g, &e.meadow, r, &mut self.meshes, &mut self.materials)?;
                 } else {
@@ -411,6 +448,16 @@ impl Scene {
 
     pub fn pose(&mut self, e: &Editor, camera: CameraView, seconds: f32) -> Result<()> {
         self.objects.clear();
+        if let Some(pine) = &self.pine {
+            self.bounds = Bounds::new([-17., -1., -17.], [17., 12., 17.])?;
+            if e.site_visible {
+                let mut floor = self.floor;
+                floor.transform =
+                    Transform::new([[3.5, 0., 0., 0.], [0., 1., 0., -0.148], [0., 0., 3.5, 0.]])?;
+                self.objects.push(floor);
+            }
+            return pine.pose(e, seconds, &mut self.meshes, &mut self.objects);
+        }
         if matches!(e.shown().as_ref(), crate::studio::Preview::Grass(_)) {
             self.bounds = if e.in_field() {
                 Bounds::new([-132., -10., -132.], [132., 12., 132.])?
@@ -483,7 +530,9 @@ impl Scene {
         self.sun = Sun::from_lux(
             dir,
             [1., 0.96, 0.9],
-            if !grass {
+            if matches!(e.shown().as_ref(), crate::studio::Preview::Pine(_)) {
+                if e.meadow.cloud { 1.1 } else { 5.35 }
+            } else if !grass {
                 4.4
             } else if e.meadow.cloud {
                 1.15

@@ -1,4 +1,5 @@
 use super::fields::{Field, Tab};
+use super::pine::Framing;
 use crate::{
     Document, Result, read_file,
     studio::{Preview, Studio},
@@ -27,6 +28,9 @@ pub enum Mode {
 
 impl Mode {
     pub fn available(self, preview: &Preview) -> bool {
+        if matches!(preview, Preview::Pine(_)) {
+            return matches!(self, Self::Tree | Self::Bare);
+        }
         match self {
             Self::Skeleton => !matches!(preview, Preview::Imported(_)),
             Self::Bare | Self::Exposure => matches!(preview, Preview::Tree(_)),
@@ -74,6 +78,11 @@ impl Lighting {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Master,
+    Frame(Framing),
+    SiteVisible,
+    Cloud,
+    Wet,
     Grass(super::meadow::Command),
     Species(Preset),
     Herb(HerbKind),
@@ -110,6 +119,7 @@ pub enum Drag {
 }
 #[derive(Default)]
 pub struct Orbit {
+    pub framing: Framing,
     pub yaw: f32,
     pub pitch: f32,
     pub zoom: f32,
@@ -118,7 +128,12 @@ pub struct Orbit {
 }
 impl Orbit {
     pub fn fit(&mut self, preview: &Preview) {
+        if let Preview::Pine(_) = preview {
+            self.frame(Framing::Whole);
+            return;
+        }
         self.meters = match preview {
+            Preview::Pine(_) => unreachable!(),
             Preview::Grass(g) => g.mesh.height.max(g.mesh.span) * 1.16,
             Preview::Tree(t) => {
                 let size = t.tree.segments().iter().fold(t.asset.height, |a, s| {
@@ -137,7 +152,7 @@ impl Orbit {
         .max(0.1);
         self.zoom = 1.;
         self.pitch = match preview {
-            Preview::Tree(_) | Preview::Imported(_) => 0.10,
+            Preview::Pine(_) | Preview::Tree(_) | Preview::Imported(_) => 0.10,
             Preview::Herb(h) if h.asset.kind().is_flower() => 0.65,
             Preview::Herb(h) if h.asset.kind() == HerbKind::Fern => 0.54,
             Preview::Grass(g) if g.design.single().is_none() => 0.68,
@@ -164,6 +179,7 @@ impl Orbit {
 }
 
 pub struct Editor {
+    pub site_visible: bool,
     pub meadow: super::meadow::View,
     pub studio: Studio,
     pub mode: Mode,
@@ -190,6 +206,7 @@ impl Editor {
         orbit.fit(&studio.preview);
         Self {
             meadow: super::meadow::View::new(&studio.preview),
+            site_visible: true,
             studio,
             orbit,
             output,
@@ -225,6 +242,9 @@ impl Editor {
     }
 
     pub fn display_lod(&self) -> usize {
+        if matches!(self.shown().as_ref(), Preview::Pine(_)) {
+            return 0;
+        }
         if self.mode == Mode::Tree && self.shown().canopy().is_some() {
             self.lod
         } else {
@@ -299,6 +319,18 @@ impl Editor {
             return Err("編集側 B に戻してください".into());
         }
         match action {
+            Master => {
+                let preset = sashiko_vegetation_cook::tree::pine::Design {
+                    seed: d.seed(),
+                    ..Default::default()
+                };
+                self.tab = self::Tab::Form;
+                self.change(Document::Pine(preset), false, true)?;
+            }
+            Frame(frame) => self.orbit.frame(frame),
+            Wet => self.meadow.values[0] = 1. - self.meadow.values[0],
+            Cloud => self.meadow.cloud = !self.meadow.cloud,
+            SiteVisible => self.site_visible = !self.site_visible,
             Grass(super::meadow::Command::Response(i)) => {
                 self.drag = Some(Drag::Response(i, area, false));
                 self.motion(self.cursor, 1.)?;
@@ -326,9 +358,9 @@ impl Editor {
             Edit(field) => self.entry = Some((field, String::new())),
             Undo | Redo => {
                 self.comparing = false;
-                let was_tree = matches!(d, Document::Tree(_));
+                let previous = std::mem::discriminant(&d);
                 self.studio.step(action == Redo)?;
-                self.fit_next = was_tree != matches!(self.studio.document(), Document::Tree(_))
+                self.fit_next = previous != std::mem::discriminant(self.studio.document())
                     || matches!(d, Document::Herb(_));
             }
             Tab(t) => self.tab = t,
@@ -356,13 +388,18 @@ impl Editor {
             }
             Compare => {
                 let framing = |p: &Preview| match p {
-                    Preview::Grass(_) | Preview::Tree(_) | Preview::Imported(_) => None,
+                    Preview::Grass(_)
+                    | Preview::Tree(_)
+                    | Preview::Pine(_)
+                    | Preview::Imported(_) => None,
                     Preview::Herb(h) => Some((h.asset.kind(), h.asset.is_patch())),
                 };
                 let imported = matches!(self.studio.reference.as_ref(), Preview::Imported(_));
                 let before = framing(self.shown());
                 self.comparing = !self.comparing;
                 if imported
+                    || matches!(self.studio.reference.as_ref(), Preview::Pine(_))
+                        != matches!(self.studio.preview.as_ref(), Preview::Pine(_))
                     || before != framing(self.shown())
                     || matches!(self.studio.reference.as_ref(), Preview::Grass(_))
                         != matches!(self.studio.preview.as_ref(), Preview::Grass(_))
@@ -373,6 +410,9 @@ impl Editor {
                 }
             }
             Save => {
+                if self.project.is_some() && matches!(d, Document::Pine(_)) {
+                    return Err("原木は独立した設計として保存してください".into());
+                }
                 if self.project.is_some()
                     && let Document::Grass(g) = self.studio.document()
                     && self.meadow.initial.is_some_and(|plot| plot != g.plot)
@@ -578,6 +618,21 @@ impl Editor {
             };
             if let Some(a) = action {
                 return self.activate(a, Rect::UNIT, MouseButton::Left);
+            }
+        }
+        if !ctrl && matches!(self.shown().as_ref(), Preview::Pine(_)) {
+            let action = match code {
+                KeyW => Some(Wind),
+                KeyR => Some(Wet),
+                KeyC => Some(Cloud),
+                KeyB => Some(SiteVisible),
+                _ => [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
+                    .iter()
+                    .position(|&key| key == code)
+                    .map(|i| Frame(Framing::ALL[i])),
+            };
+            if let Some(action) = action {
+                return self.activate(action, Rect::UNIT, MouseButton::Left);
             }
         }
         let action = match (ctrl, code) {

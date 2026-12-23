@@ -130,6 +130,7 @@ impl Inspection {
                 Ok(())
             };
             match p {
+                Preview::Pine(_) => unreachable!(),
                 Preview::Grass(g) => {
                     for section in g.mesh.sections.iter().take(1) {
                         inspect(&section.mesh)?;

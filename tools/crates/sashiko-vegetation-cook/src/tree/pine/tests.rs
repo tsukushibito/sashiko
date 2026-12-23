@@ -1,0 +1,166 @@
+use super::*;
+
+#[test]
+fn authoring_ranges_and_stale_requests_are_checked_before_growth() {
+    let mut d = Design::default();
+    assert_eq!(
+        d,
+        serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap()
+    );
+    for &p in Parameter::ALL {
+        assert!(p.set(&mut d, f32::NAN).is_err());
+        assert!(p.set(&mut d, p.range()[1] + 1.).is_err());
+    }
+    assert!(matches!(generate(&d, || true), Err(Error::Cancelled)));
+    d.density = f32::INFINITY;
+    assert!(matches!(
+        generate(&d, || false),
+        Err(Error::Invalid("density"))
+    ));
+}
+
+#[test]
+fn bark_field_wraps_both_axes() {
+    for uv in [[0., 0.], [0.25, 0.5], [0.8125, 0.125]] {
+        let f = bark::plate(uv);
+        for offset in [[1., 0.], [0., 1.]] {
+            let other = bark::plate([uv[0] + offset[0], uv[1] + offset[1]]);
+            assert!((f.height_m - other.height_m).abs() < 1e-5);
+            assert!((f.fissure - other.fissure).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
+fn master_grows_paired_needles_on_real_shoots() {
+    let start = std::time::Instant::now();
+    let d = Design::default();
+    let model = generate(&d, || false).unwrap();
+    eprintln!(
+        "growth {:?} {:?} tris {}, parts {} bounds {:?}..{:?}; bud {:?}, cone {:?}",
+        start.elapsed(),
+        model.counts,
+        model.triangles(),
+        model.parts.len(),
+        model.min,
+        model.max,
+        model.bud,
+        model.cone
+    );
+    assert!(model.counts.shoots > 1000 && model.counts.pairs > model.counts.shoots * 20);
+    assert!(model.cone.is_some() && model.bud.z() > 1.);
+    assert!(model.min.y() < 0. && model.height() > d.height_m);
+    let mut needles = 0;
+    let mut storage = 0;
+    let mut expanded = 0;
+    for (part, copies) in model.surfaces() {
+        let m = &part.mesh;
+        assert!(m.vertices.len() <= u16::MAX as usize);
+        let bytes = m.vertices.len() * 48 + m.indices.len() * 4;
+        storage += bytes;
+        expanded += bytes * copies;
+        assert!(!m.indices.is_empty());
+        assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+        assert_eq!(m.indices.len() % 3, 0);
+        for v in &m.vertices {
+            let t = Vec3::new(v.tangent[0], v.tangent[1], v.tangent[2]);
+            assert!(v.position.length().is_finite());
+            assert!((v.normal.dot(v.normal) - 1.).abs() < 1e-4);
+            assert!((t.dot(t) - 1.).abs() < 1e-4 && v.normal.dot(t).abs() < 1e-3);
+        }
+        if part.surface == Surface::Needle {
+            assert_eq!(m.vertices.len() % 26, 0);
+            for pair in m.vertices.as_chunks::<26>().0 {
+                assert!(pair[0].position.distance_squared(pair[13].position) < 0.002_f32.powi(2));
+                assert!(pair[0].position.distance_squared(pair[12].position) > 0.03_f32.powi(2));
+            }
+            needles += copies * m.vertices.len() / 13;
+        }
+    }
+    assert_eq!(needles, model.counts.pairs * 2);
+    assert!(storage * 20 < expanded);
+    assert_eq!(model.shoots.len(), VARIANTS + CONE_VARIANTS);
+    assert_eq!(
+        model.counts.shoots,
+        model
+            .shoots
+            .iter()
+            .filter(|s| s.pairs > 0)
+            .map(|s| s.placements.len())
+            .sum::<usize>()
+    );
+    assert!(model.shoots.iter().all(|s| s.placements.len() > 1));
+    eprintln!("shared geometry {storage} bytes");
+    for shot in &model.shoots {
+        for p in &shot.placements {
+            let [x, y, z] = p.axes;
+            assert!(x.cross(y).dot(z) > 0.);
+            assert!(p.base.distance_squared(p.point(Vec3::ZERO)) == 0.);
+        }
+    }
+}
+
+#[test]
+fn a_reopened_design_recreates_every_vertex_index_and_transform() {
+    // Force the below-zero jitter at the bottom of the crown and exercise
+    // the no-cone case. No stale prototype may survive in the export.
+    let seed = (0..100).find(|&s| signed(seed(s, 31), 200) < 0.).unwrap();
+    let d = Design {
+        seed,
+        ramification: 0.5,
+        density: 0.4,
+        cones: 0.,
+        ..Design::default()
+    };
+    let first = generate(&d, || false).unwrap();
+    let json = serde_json::to_vec(&d).unwrap();
+    let loaded = generate(&serde_json::from_slice(&json).unwrap(), || false).unwrap();
+    assert_eq!(first.counts, loaded.counts);
+    assert_eq!(first.counts.cones, 0);
+    assert!(first.cone.is_none() && first.bud.z() > 0.);
+    assert!(
+        first
+            .shoots
+            .iter()
+            .all(|s| s.pairs > 0 && !s.placements.is_empty())
+    );
+    assert_eq!(first.shoots.len(), loaded.shoots.len());
+    for (a, b) in first.shoots.iter().zip(&loaded.shoots) {
+        assert_eq!(a.placements, b.placements);
+    }
+    assert_eq!(first.surfaces().count(), loaded.surfaces().count());
+    for ((a, n), (b, m)) in first.surfaces().zip(loaded.surfaces()) {
+        assert_eq!((a.surface, n), (b.surface, m));
+        assert!(a.mesh == b.mesh);
+    }
+}
+
+#[test]
+fn maximum_ramification_retains_valid_positions_and_short_indices() {
+    let d = Design {
+        height_m: 17.,
+        diameter_cm: 95.,
+        bend: 1.5,
+        lean_m: -3.,
+        spread_m: 16.,
+        density: 1.6,
+        ramification: 1.35,
+        cones: 2.,
+        ..Design::default()
+    };
+    let model = generate(&d, || false).unwrap();
+    for (part, _) in model.surfaces() {
+        let mesh = &part.mesh;
+        assert!(mesh.vertices.len() <= u16::MAX as usize);
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.position.length().is_finite() && v.normal.length() > 0.99)
+        );
+        assert!(
+            mesh.indices
+                .iter()
+                .all(|&i| (i as usize) < mesh.vertices.len())
+        );
+    }
+}

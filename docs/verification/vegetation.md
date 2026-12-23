@@ -4,6 +4,77 @@
 [格子単位の積分](#froxel-integration-dispatch)には変更前後の起動数と画素の照合結果がある。
 木の遠景と旧表示限界の比較は [森林 LOD](forest.md)、移動中の区画の入れ替えは [区画配信とメモリ](world.md#stream-memory)を参照。以下の過去の測定にある木の距離フェードと表示範囲は当時の設定。
 
+<a id="akamatsu-master"></a>
+
+## アカマツ原木の形状共有と接写
+
+`sashiko-0cf5`。[設計](../design/forest.md#akamatsu-master)と[操作・撮影手順](../development/production-tools.md#akamatsu-master)。
+初夏の草原に立つ木を想定し、単独起動の植生スタジオで確認した。
+既定設定は `akamatsu-master`、形式 1、シード 42、主幹 10.4 m、針葉長の基準 9.6 cm。
+地表から最上端まで 11.46 m。枝先 10,795 個、針葉 566,798 対、松かさ 115 個、枯れ枝 130 本。
+
+### 保存量と再現性
+
+| 対象 | 共有する原型の合計 | 配置後の合計 |
+| --- | ---: | ---: |
+| メッシュと参照ノード | 70 | 10,911 |
+| 針葉 | 6,904 本 | 1,133,596 本 |
+| 針葉の三角形 | 144,984 | 23,805,516 |
+| 木全体の三角形 | 1,528,116 | 44,504,127 |
+
+木部 1、枝先 64、松かさ 5 メッシュ。枝先には葉鞘、芽、細枝も含む。全景と接写で同じメッシュを使う。
+
+| ファイル | 実測バイト数 |
+| --- | ---: |
+| 編集用の設計だけを保存した `design.json` | 286 |
+| glTF の頂点と索引 `akamatsu.bin` | 50,784,024 |
+| 配置と材質定義を含む `akamatsu.gltf` | 3,137,274 |
+| 材質 5 種の PNG 計 15 枚 | 34,126,818 |
+| 書き出し全 19 ファイルの合計。設計の写しと集計を含む | 88,051,124 |
+
+初稿は針葉 326,168 本、形状 429,629,208 B。最終版で形状は 88.2% 減った。途中で枝の広がり、葉数、鱗片も変えている。
+条件をそろえるため最終版の各メッシュに対し、頂点数 × 48 B と索引数 × 4 B の和に配置数を掛けて合計すると 1,913,878,644 B になる。
+これは共有を外し 32 ビット索引に戻した場合の**計算値**。実際のバッファは同じ浮動小数の頂点属性、16 ビット索引、整列用の余白で構成する。
+設計の保存量には生成器と共通素材を含めない。
+
+Windows x64 で `python -B tools/sashiko-vegetation-studio/package.py "$taskRun/dist" --offline` を実行し、
+配布版で次を比較した。2 回の出力は 19 ファイルすべて SHA-256 が一致した。
+
+```powershell
+$veg = "$taskRun/dist/windows/vegetation.exe"
+& $veg design --preset akamatsu-master --out "$taskRun/design"
+& $veg generate --preset akamatsu-master --out "$taskRun/master"
+& $veg generate --preset "$taskRun/design/design.json" --out "$taskRun/rebuilt"
+& $veg edit --preset akamatsu-master --out "$taskRun/views" --clean --study --photo-samples 12
+```
+
+原木のテストで JSON からの再生成後の全頂点、索引、各配置を照合した。負の揺らぎが最下枝に出るシード、松かさなし、分枝・密度の最大値も検査した。
+実ファイルでは全プリミティブの範囲、法線と接線、索引、行列の向き、参照先画像を確認した。
+Blender 4.2 の glTF 読み込みでも、共有メッシュ数と配置後の三角形数を照合した。
+植生スタジオでは 7 視点 × 3 照明と枝幹の 22 枚を撮影した。静止画の 12 回積算は計測には使っていない。
+
+### 実機
+
+Windows、RTX 3060、1920 × 1080、配布版の `edit --preset akamatsu-master --benchmark`。
+Vulkan は `--vulkan` を追加する。風あり、60 フレームの準備後に 241 区間を計測した。
+
+| API | 平均 fps | 提示間隔 p50 / p95 (ms) | 描画グラフ GPU p50 / p95 (ms) | 登録量 (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| D3D12 | 12.02 | 92.40 / 100.76 | 55.956 / 56.253 | 364.7 |
+| Vulkan | 13.96 | 57.46 / 99.14 | 56.660 / 56.720 | 364.7 |
+
+登録量は試験台、描画用の画像なども含むレンダラー全体の論理量。ファイルの容量や VRAM の実占有量とは異なる。
+両 API のラスタライズ描画回数の中央値は 1,220。共有後も各配置で頂点を処理する。原木のままでは 60 fps に届かず、
+森林用の LOD 化、多数配置やゲーム負荷の検証は行っていない。
+
+開発検証を有効にした `--exercise` で D3D12 と Vulkan 各 93 フレームを確認した。風、枝幹表示、曇り、濡れ、岩と土、
+7 視点、シード変更、比較、取り消しを含む。メモリ検査は `SASHIKO_VEGETATION_PRESET=akamatsu-master` と
+`SASHIKO_VEGETATION_API=d3d12` または `vulkan` を設定し、
+`cargo test --locked --release -p sashiko-vegetation-studio --features capture,memory-profiling --bin vegetation steady_preview -- --ignored --test-threads=1`。
+静止、旋回、枝幹と地面の表示切替で各 8 フレーム準備後の 64 フレームを測定した。
+両 API とも Rust と VMA ホストのヒープ操作、ネイティブ資源の作成・破棄は 0。既存プールのリセットは許容している。
+形の再生成、画像の初回準備、設定変更のための資源交換はこの定常計測の対象外。
+
 <a id="grass-transitions"></a>
 
 ## 草の葉と影を距離に応じて引き継ぐ

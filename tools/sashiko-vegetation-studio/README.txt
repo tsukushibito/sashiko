@@ -16,11 +16,23 @@ A で比較元を記録し、Space でカメラを保ったまま A と編集側
 L で標準・順光・側光・逆光を切り替えます。生育環境の日照は変わりません。
 
 B の生成が終わったら Ctrl+S で exports/design.json に保存し、Ctrl+O で開きます。
-JSON のドロップでも開けます。Ctrl+E で exports/gltf に 3 段階のモデルを書き出します。
+JSON のドロップでも開けます。Ctrl+E で exports/gltf にモデルを書き出します。
 同名の出力は上書きします。別の個体を残すときはファイルを別の場所へコピーするか、
 コマンドで出力先を指定してください。終了時の自動保存はありません。
 
+アカマツの高精細な原木
+
+「樹木」→「アカマツ」→「高精細な原木を作る」でシードを引き継ぎ、個別の針葉を持つ木を作ります。
+1～7 が全景・根元・樹皮・樹冠・枝先・針葉・松かさの各視点になります。B で岩と土、
+W で風、C で曇り、R で濡れを切り替えます。「枝幹」で枝のつながりを確認できます。
+保存は小さな設計 JSON だけです。書き出しでは枝先と松かさを共有する静止モデル 1 点を作ります。
+全景もすべての葉を描画するため、操作時のフレームレートが下がる場合があります。
+「従来のアカマツ」でゲーム用プリセットを開きます。編集中の原木は先に保存してください。
+
 PowerShell からの実行例
+
+.\vegetation.exe edit --preset akamatsu-master --out .\master
+.\vegetation.exe edit --preset akamatsu-master --out .\photos --clean --study --photo-samples 8
 
 .\vegetation.exe edit --preset keyaki --vulkan --out .\keyaki
 .\vegetation.exe edit --preset keyaki --leaf-normals hybrid --study --out .\photos

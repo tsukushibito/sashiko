@@ -1,4 +1,6 @@
 mod scan;
+#[cfg(test)]
+mod tests;
 use crate::{Result, texture::Maps};
 use sashiko_vegetation_cook::Recipe;
 use sashiko_vegetation_cook::cook::{TreeSource, cook_tree};
@@ -11,6 +13,68 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 const WIND_FORMAT: &str = "float32x2-le, primitive order";
+
+/// Export only the botanical specimen. Split primitives share the five PBR
+/// materials and texture sets. There is no game LOD or collision derivative.
+pub fn pine(
+    out: &Path,
+    design: &sashiko_vegetation_cook::tree::pine::Design,
+    model: &sashiko_vegetation_cook::tree::pine::Model,
+    bank: &crate::texture::pine::Bank,
+) -> Result<()> {
+    use sashiko_vegetation_cook::tree::pine::Surface;
+    fs::create_dir_all(out)?;
+    let mut names = Vec::new();
+    let mut materials = Vec::new();
+    for kind in Surface::ALL.into_iter().filter(|s| !s.is_site()) {
+        let m = &bank.0[kind as usize];
+        let name = format!("{kind:?}").to_ascii_lowercase();
+        let first = names.len();
+        for (suffix, image) in [("color", &m.color), ("normal", &m.normal), ("orm", &m.orm)] {
+            let file = format!("{name}-{suffix}.png");
+            image.save_png(&out.join(&file))?;
+            names.push(file);
+        }
+        materials.push(json!({
+            "name": name, "doubleSided": true,
+            "normalTexture": {"index": first+1},
+            "occlusionTexture": {"index": first+2},
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": first}, "metallicFactor": 0.0,
+                "metallicRoughnessTexture": {"index": first+2}
+            }
+        }));
+    }
+    let parts = model.surfaces().map(|(p, _)| (p.surface as usize, &p.mesh));
+    let textures: Vec<_> = names.iter().map(String::as_str).collect();
+    let asset = write_primitives(
+        out,
+        "akamatsu",
+        parts,
+        &textures,
+        &json!(materials),
+        &model.shoots,
+    )?;
+    let expanded_bytes = model
+        .surfaces()
+        .map(|(p, n)| (p.mesh.vertices.len() * 48 + p.mesh.indices.len() * 4) * n)
+        .sum::<usize>();
+    json_file(&out.join("preset.json"), design)?;
+    json_file(
+        &out.join("master.json"),
+        &json!({
+            "model": asset, "height_m": model.height(), "bounds_m": [model.min,model.max],
+            "counts": model.counts, "triangles": model.triangles(),
+            "unique_triangles":model.surfaces().map(|(p,_)|p.mesh.indices.len()/3).sum::<usize>(),
+            "expanded_f32_u32_bytes": expanded_bytes,
+            "geometry_bytes":fs::metadata(out.join("akamatsu.bin"))?.len(),
+            "scene_bytes":fs::metadata(out.join("akamatsu.gltf"))?.len(),
+            "cone_variants":model.shoots.iter().filter(|s|s.pairs==0).count(),
+            "shoot_variants":model.shoots.iter().filter(|s|s.pairs>0).count(), "bud_m": model.bud, "cone_m": model.cone,
+            "bark_m": model.bark, "roots_m": model.roots
+        }),
+    )
+}
 
 pub(crate) fn foliage(name: &str, first: usize) -> serde_json::Value {
     json!({
@@ -103,13 +167,31 @@ pub(crate) fn write_level(
     textures: &[&str],
     materials: &serde_json::Value,
 ) -> Result<serde_json::Value> {
+    write_primitives(
+        out,
+        basename,
+        level.iter().copied().enumerate(),
+        textures,
+        materials,
+        &[],
+    )
+}
+
+fn write_primitives<'a>(
+    out: &Path,
+    basename: &str,
+    parts: impl Iterator<Item = (usize, &'a Mesh)>,
+    textures: &[&str],
+    materials: &serde_json::Value,
+    shoots: &[sashiko_vegetation_cook::tree::pine::Shoot],
+) -> Result<serde_json::Value> {
     let mut buffer = Vec::new();
     let mut wind = Vec::new();
     let mut primitives = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
     let mut counts = Vec::new();
-    for (material, m) in level.iter().copied().enumerate() {
+    for (material, m) in parts {
         if m.indices.is_empty() {
             continue;
         }
@@ -121,7 +203,9 @@ pub(crate) fn write_level(
                 lo[i] = lo[i].min(vertex.position[i]);
                 hi[i] = hi[i].max(vertex.position[i]);
             }
-            floats(&mut wind, vertex.wind);
+            if shoots.is_empty() {
+                floats(&mut wind, vertex.wind);
+            }
         }
         let vertex_start = buffer.len();
         for vertex in &m.vertices {
@@ -133,10 +217,17 @@ pub(crate) fn write_level(
         let view = views.len();
         views.push(json!({"buffer":0,"byteOffset":vertex_start,"byteLength":buffer.len()-vertex_start,"byteStride":48,"target":34962}));
         let index_start = buffer.len();
-        for index in &m.indices {
-            buffer.extend(index.to_le_bytes());
-        }
+        // The all-ones index is reserved by glTF. Keep existing game
+        // exports in their native u32 format and retain f32 attributes.
+        let component = if !shoots.is_empty() && m.vertices.len() <= u16::MAX as usize {
+            buffer.extend(m.indices.iter().flat_map(|&i| (i as u16).to_le_bytes()));
+            5123
+        } else {
+            buffer.extend(m.indices.iter().flat_map(|i| i.to_le_bytes()));
+            5125
+        };
         views.push(json!({"buffer":0,"byteOffset":index_start,"byteLength":buffer.len()-index_start,"target":34963}));
+        buffer.resize(buffer.len().next_multiple_of(4), 0);
         let attr = accessors.len();
         for (offset, format) in [(0, "VEC3"), (12, "VEC3"), (24, "VEC2"), (32, "VEC4")] {
             let mut a = json!({"bufferView":view,"byteOffset":offset,"componentType":5126,"count":m.vertices.len(),"type":format});
@@ -146,16 +237,30 @@ pub(crate) fn write_level(
             }
             accessors.push(a);
         }
-        accessors.push(json!({"bufferView":view+1,"componentType":5125,"count":m.indices.len(),"type":"SCALAR"}));
+        accessors.push(json!({"bufferView":view+1,"componentType":component,"count":m.indices.len(),"type":"SCALAR"}));
         primitives.push(json!({"attributes":{"POSITION":attr,"NORMAL":attr+1,"TEXCOORD_0":attr+2,"TANGENT":attr+3},"indices":attr+4,"material":material,"mode":4}));
     }
     let file = format!("{basename}.gltf");
     let data = format!("{basename}.bin");
     let weights = format!("{basename}.wind");
+    // Repeated glTF nodes reference one mesh each. Plain glTF 2.0 readers
+    // can load every needle without needing a vendor instancing extension.
+    let main = primitives.len() - shoots.iter().map(|s| s.parts.len()).sum::<usize>();
+    let mut parts = primitives.into_iter();
+    let mut nodes = vec![json!({"mesh":0})];
+    let mut meshes = vec![json!({"primitives":parts.by_ref().take(main).collect::<Vec<_>>()})];
+    for shoot in shoots {
+        let mesh = meshes.len();
+        meshes
+            .push(json!({"primitives":parts.by_ref().take(shoot.parts.len()).collect::<Vec<_>>()}));
+        for p in &shoot.placements {
+            nodes.push(json!({"mesh":mesh,"matrix":p.columns().as_flattened()}));
+        }
+    }
     let mut doc = json!({
         "asset":{"version":"2.0","generator":"Sashiko Vegetation"},
-        "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
-        "meshes":[{"primitives":primitives}],
+        "scene":0,"scenes":[{"nodes":(0..nodes.len()).collect::<Vec<_>>()}],"nodes":nodes,
+        "meshes":meshes,
         "buffers":[{"uri":data,"byteLength":buffer.len()}],
         "bufferViews":views,"accessors":accessors,
         "materials":materials,
@@ -174,9 +279,17 @@ pub(crate) fn write_level(
         );
     }
     fs::write(out.join(&data), buffer)?;
-    fs::write(out.join(&weights), wind)?;
-    json_file(&out.join(&file), &doc)?;
-    Ok(json!({"file":file,"weights":weights,"vertices":counts}))
+    if shoots.is_empty() {
+        fs::write(out.join(&weights), wind)?;
+        json_file(&out.join(&file), &doc)?;
+    } else {
+        fs::write(out.join(&file), serde_json::to_vec(&doc)?)?;
+    }
+    let mut result = json!({"file":file,"vertices":counts});
+    if shoots.is_empty() {
+        result["weights"] = json!(weights);
+    }
+    Ok(result)
 }
 
 pub fn herb_gltf(

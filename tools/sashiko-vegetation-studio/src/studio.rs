@@ -8,7 +8,7 @@ use sashiko_authoring::EditHistory;
 use sashiko_vegetation_cook::{
     cook::{Canopy, CookedTree, TreeSource, cook_tree},
     herb::{self, HerbAsset, HerbSkeleton},
-    tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton},
+    tree::{Design, TreeAsset, TreeBuilder, TreeSkeleton, pine},
 };
 use std::{
     fs,
@@ -22,12 +22,18 @@ use std::{
 };
 
 pub enum Preview {
+    Pine(Box<PinePreview>),
     Grass(Box<crate::grass::Reference>),
     Tree(Box<TreePreview>),
     Herb(Box<HerbPreview>),
     Imported(Box<CookedTree>),
 }
 
+pub struct PinePreview {
+    pub design: pine::Design,
+    pub model: pine::Model,
+    pub maps: Arc<crate::texture::pine::Bank>,
+}
 pub struct TreePreview {
     pub design: Design,
     pub tree: TreeSkeleton,
@@ -43,6 +49,7 @@ pub struct HerbPreview {
 impl Preview {
     pub fn matches(&self, doc: &Document) -> bool {
         match (self, doc) {
+            (Self::Pine(p), Document::Pine(d)) => &p.design == d,
             (Self::Grass(g), Document::Grass(d)) => &g.design == d.as_ref(),
             (Self::Tree(t), Document::Tree(d)) => &t.design == d.as_ref(),
             (Self::Herb(h), Document::Herb(d)) => h.plant.design() == d,
@@ -51,6 +58,7 @@ impl Preview {
     }
     pub fn height(&self) -> f32 {
         match self {
+            Self::Pine(p) => p.model.height(),
             Self::Grass(g) => g.mesh.height,
             Self::Tree(t) => t.asset.height,
             Self::Herb(h) => h.asset.height,
@@ -61,7 +69,7 @@ impl Preview {
         match self {
             Self::Tree(p) => Some(&p.canopy),
             Self::Imported(p) => Some(&p.canopy),
-            Self::Herb(_) | Self::Grass(_) => None,
+            Self::Herb(_) | Self::Grass(_) | Self::Pine(_) => None,
         }
     }
 
@@ -76,6 +84,7 @@ impl Preview {
 
 #[derive(Default)]
 struct PreviewCache {
+    pine: Option<Arc<crate::texture::pine::Bank>>,
     grass: crate::grass::Cache,
     builder: TreeBuilder,
     maps: Option<(String, Arc<Maps>)>,
@@ -89,6 +98,18 @@ impl PreviewCache {
         cancelled: impl Fn() -> bool,
     ) -> Result<Preview> {
         let design = match design {
+            Document::Pine(design) => {
+                let model = pine::generate(&design, cancelled)?;
+                if self.pine.is_none() {
+                    self.pine = Some(Arc::new(crate::texture::pine::Bank::load(materials, true)?));
+                }
+                let maps = self.pine.as_ref().unwrap().clone();
+                return Ok(Preview::Pine(Box::new(PinePreview {
+                    design,
+                    model,
+                    maps,
+                })));
+            }
             Document::Grass(g) => {
                 return Ok(Preview::Grass(Box::new(
                     self.grass.build(&g, materials, cancelled)?,
@@ -309,6 +330,7 @@ impl Studio {
         let p = self.current()?;
         let out = folder.join("gltf");
         match p.as_ref() {
+            Preview::Pine(p) => crate::export::pine(&out, &p.design, &p.model, &p.maps),
             Preview::Grass(g) => g.export(&out),
             Preview::Imported(_) => Err("imported reference is read only".into()),
             Preview::Tree(t) => crate::export::gltf(&out, &t.design, &t.asset, &t.maps),

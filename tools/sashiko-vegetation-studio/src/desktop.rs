@@ -6,6 +6,7 @@ mod geometry;
 mod input;
 mod meadow;
 mod panel;
+mod pine;
 mod prairie;
 mod scene;
 
@@ -131,7 +132,7 @@ pub fn command(base: Command) -> Command {
         .arg(
             Arg::new("framing")
                 .long("framing")
-                .value_parser(["whole", "crown", "detail", "tip"])
+                .value_parser(pine::Framing::NAMES)
                 .default_value("whole"),
         )
         .arg(
@@ -148,6 +149,16 @@ pub fn command(base: Command) -> Command {
         );
     #[cfg(feature = "capture")]
     let cmd = cmd
+        .arg(
+            Arg::new("photo-samples")
+                .long("photo-samples")
+                .value_parser(clap::value_parser!(u64).range(2..=256))
+                .requires("clean")
+                .conflicts_with_all(["exercise", "benchmark", "sequence"])
+                .help(
+                    "Frozen camera and aperture samples per --shot or --study for akamatsu-master",
+                ),
+        )
         .arg(
             Arg::new("sequence")
                 .long("sequence")
@@ -245,6 +256,8 @@ struct Session {
     shot: Option<(PathBuf, u64)>,
     #[cfg(feature = "capture")]
     study: Vec<Shot>,
+    #[cfg(feature = "capture")]
+    photo: pine::photo::Exposure,
 }
 
 impl Session {
@@ -260,7 +273,23 @@ impl Session {
     }
 
     fn exercise(&mut self) -> Result<()> {
-        let action = if matches!(self.editor.studio.document(), Document::Grass(_)) {
+        let action = if matches!(self.editor.studio.document(), Document::Pine(_)) {
+            match self.frames {
+                0 => Action::Pin,
+                1 => Action::Wind,
+                2 => Action::Mode(Mode::Bare),
+                3 => Action::Mode(Mode::Tree),
+                4 => Action::Cloud,
+                5 => Action::Wet,
+                6 | 7 => Action::SiteVisible,
+                8..=14 => Action::Frame(pine::Framing::ALL[self.frames as usize - 8]),
+                15 => Action::Reset,
+                16 => Action::Next,
+                55 | 65 => Action::Compare,
+                76 => Action::Undo,
+                _ => return Ok(()),
+            }
+        } else if matches!(self.editor.studio.document(), Document::Grass(_)) {
             use meadow::Command::*;
             match self.frames {
                 0 => Action::Pin,
@@ -410,8 +439,10 @@ impl WindowGame<Input> for Session {
     }
     fn update(&mut self, input: &mut Input, dt: Duration) -> Result<()> {
         #[cfg(feature = "capture")]
-        if let Some(shot) = self.study.get(self.frames as usize) {
-            shot.apply(&mut self.editor);
+        if let Some(shot) = self.study.get((self.frames / self.photo.samples) as usize) {
+            if self.frames.is_multiple_of(self.photo.samples) {
+                shot.apply(&mut self.editor);
+            }
             self.shot = Some((shot.path.clone(), self.frames));
         }
         #[cfg(feature = "capture")]
@@ -442,6 +473,7 @@ impl WindowGame<Input> for Session {
             }
         }
         let start = Instant::now();
+        let recording = self.recording();
         let e = &mut self.editor;
         if let Err(err) = e.poll() {
             e.report(err);
@@ -449,17 +481,26 @@ impl WindowGame<Input> for Session {
         self.scene.set_lighting(e)?;
         let logical = input::logical(&self.window);
         let camera = scene::camera(e, self.size, logical)?;
+        #[cfg(feature = "capture")]
+        let camera = self.photo.camera(camera, e, self.frames)?;
         self.renderer.set_camera(camera.camera);
         if e.dirty {
             self.panel.prepare(e, logical)?;
             self.scene.prepare(&mut self.renderer, &self.panel, e)?;
             e.dirty = false;
         }
-        if e.wind {
+        let sequence_time =
+            recording && matches!(e.shown().as_ref(), crate::studio::Preview::Pine(_));
+        if e.wind && !sequence_time {
             self.elapsed += dt;
             e.meadow.elapsed += dt.as_secs_f32();
         }
-        self.scene.pose(e, camera, self.elapsed.as_secs_f32())?;
+        let seconds = if sequence_time {
+            e.meadow.values[5]
+        } else {
+            self.elapsed.as_secs_f32()
+        };
+        self.scene.pose(e, camera, seconds)?;
         if self.benchmark && self.frames >= 60 {
             self.perf.update = start.elapsed();
             self.perf.triangles = self.scene.draw_counts();
@@ -469,7 +510,11 @@ impl WindowGame<Input> for Session {
     fn draw(&mut self) -> Result<Presentation> {
         let draw = |frame: &mut sashiko_renderer::Frame<'_>| self.scene.draw(frame, &self.panel);
         #[cfg(feature = "capture")]
-        let result = if self.shot.as_ref().is_some_and(|(_, n)| *n == self.frames) {
+        let result = if self
+            .shot
+            .as_ref()
+            .is_some_and(|(_, n)| *n == self.frames || self.photo.samples > 1)
+        {
             if !self.renderer.capture_available() {
                 return Err("display capture unavailable".into());
             }
@@ -487,9 +532,9 @@ impl WindowGame<Input> for Session {
             PresentOutcome::Presented { .. } => {
                 #[cfg(feature = "capture")]
                 if let Some((path, n)) = &self.shot
-                    && *n == self.frames
+                    && (*n == self.frames || self.photo.samples > 1)
                 {
-                    capture(&mut self.renderer, path, *n)?;
+                    capture(&mut self.renderer, path, self.frames, &mut self.photo)?;
                 }
                 Presentation::Presented(Instant::now())
             }
@@ -507,13 +552,21 @@ impl WindowGame<Input> for Session {
 }
 
 #[cfg(feature = "capture")]
-fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
+fn capture(
+    renderer: &mut WindowRenderer,
+    path: &Path,
+    tag: u64,
+    photo: &mut pine::photo::Exposure,
+) -> Result<()> {
     if !renderer.wait_idle(Duration::from_secs(15))? {
         return Err("capture timeout".into());
     }
     let c = renderer.take_capture()?.ok_or("missing capture")?;
     if c.tag != tag {
         return Err("stale capture".into());
+    }
+    if photo.samples > 1 {
+        return photo.record(path, c.extent, c.bytes, tag);
     }
     let srgb: [u8; 256] = std::array::from_fn(|i| {
         let x = i as f32 / 255.;
@@ -542,10 +595,15 @@ fn capture(renderer: &mut WindowRenderer, path: &Path, tag: u64) -> Result<()> {
 
 fn frame_plant(e: &mut Editor, frame: &str) {
     let p = e.shown().clone();
+    if matches!(p.as_ref(), crate::studio::Preview::Pine(_)) {
+        e.orbit.frame(pine::Framing::parse(frame));
+        return;
+    }
     e.orbit.fit(&p);
     if frame == "tip" {
         let (_, right, up) = e.orbit.axes();
         let (tip, span) = match p.as_ref() {
+            crate::studio::Preview::Pine(_) => unreachable!(),
             crate::studio::Preview::Grass(g) => {
                 (g.skeleton.axes[1].point(0.65), g.mesh.height * 0.18)
             }
@@ -601,6 +659,33 @@ struct Shot {
 
 #[cfg(feature = "capture")]
 impl Shot {
+    fn pine(out: &Path) -> Vec<Self> {
+        let mut shots = Vec::new();
+        for (light, name) in [
+            (Lighting::Day, "day"),
+            (Lighting::Side, "side"),
+            (Lighting::Back, "back"),
+        ] {
+            for frame in pine::Framing::NAMES {
+                shots.push(Self {
+                    path: out.join(format!("{name}-{frame}.png")),
+                    light,
+                    frame,
+                    mode: Mode::Tree,
+                    lod: 0,
+                });
+            }
+        }
+        shots.push(Self {
+            path: out.join("day-bare.png"),
+            light: Lighting::Day,
+            frame: "whole",
+            mode: Mode::Bare,
+            lod: 0,
+        });
+        shots
+    }
+
     fn series(out: &Path, tree: bool) -> Vec<Self> {
         let mut shots = Vec::new();
         for (light, name) in Lighting::ALL
@@ -716,7 +801,13 @@ fn open(
         "back" => Lighting::Back,
         _ => Lighting::Day,
     };
-    frame_plant(&mut editor, args.get_one::<String>("framing").unwrap());
+    let frame = args.get_one::<String>("framing").unwrap();
+    if matches!(frame.as_str(), "bark" | "roots" | "cone")
+        && !matches!(editor.shown().as_ref(), crate::studio::Preview::Pine(_))
+    {
+        return Err("this framing requires an akamatsu-master".into());
+    }
+    frame_plant(&mut editor, frame);
     let exercise = args.get_flag("exercise");
     let benchmark = args.get_flag("benchmark");
     editor.wind = args.get_flag("breeze") || benchmark;
@@ -772,7 +863,11 @@ fn open(
     #[cfg(feature = "capture")]
     let study = if args.get_flag("study") {
         std::fs::create_dir_all(out)?;
-        Shot::series(out, editor.shown().canopy().is_some())
+        if matches!(editor.shown().as_ref(), crate::studio::Preview::Pine(_)) {
+            Shot::pine(out)
+        } else {
+            Shot::series(out, editor.shown().canopy().is_some())
+        }
     } else {
         Vec::new()
     };
@@ -783,13 +878,24 @@ fn open(
     #[cfg(feature = "capture")]
     if sequence.is_some() {
         std::fs::create_dir_all(out)?;
-        editor.wind = false;
+        if !matches!(editor.shown().as_ref(), crate::studio::Preview::Pine(_)) {
+            editor.wind = false;
+        }
+    }
+    #[cfg(feature = "capture")]
+    let samples = args.get_one::<u64>("photo-samples").copied().unwrap_or(1);
+    #[cfg(feature = "capture")]
+    if samples > 1
+        && ((shot.is_none() && study.is_empty())
+            || !matches!(editor.shown().as_ref(), crate::studio::Preview::Pine(_)))
+    {
+        return Err("--photo-samples requires an akamatsu-master still or study".into());
     }
     #[cfg(feature = "capture")]
     let limit = limit
         .or_else(|| sequence.as_ref().map(|s| s.1 as usize))
-        .or_else(|| shot.is_some().then_some(1))
-        .or_else(|| (!study.is_empty()).then_some(study.len()));
+        .or_else(|| shot.is_some().then_some(samples as usize))
+        .or_else(|| (!study.is_empty()).then_some(study.len() * samples as usize));
     let host = WindowHost::open(
         "Sashiko   /   植生スタジオ",
         if benchmark || editor.meadow.clean {
@@ -826,6 +932,17 @@ fn open(
         renderer.prepare_capture(scene.assets(), false)?;
     }
     if benchmark {
+        if let crate::studio::Preview::Pine(p) = editor.shown().as_ref() {
+            let unique = p
+                .model
+                .surfaces()
+                .map(|(part, _)| part.mesh.indices.len() / 3)
+                .sum::<usize>();
+            println!(
+                "pine master: {unique} unique triangles, {} placed (study ground excluded)",
+                p.model.triangles()
+            );
+        }
         renderer.set_graph_profiling(true)?;
     }
     let session = Session {
@@ -850,6 +967,8 @@ fn open(
         shot: shot.map(|p| (p, limit.unwrap() as u64 - 1)),
         #[cfg(feature = "capture")]
         study,
+        #[cfg(feature = "capture")]
+        photo: pine::photo::Exposure::new(samples),
     };
     Ok((host, session, limit))
 }
@@ -984,7 +1103,12 @@ mod tests {
             session.editor.shown().as_ref(),
             crate::studio::Preview::Grass(_)
         );
-        let modes = if field {
+        let modes = if matches!(
+            session.editor.shown().as_ref(),
+            crate::studio::Preview::Pine(_)
+        ) {
+            ["idle", "orbit", "branches"]
+        } else if field {
             ["idle", "cross", "fixed"]
         } else {
             ["idle", "orbit", if grass { "soil" } else { "lod" }]
@@ -1017,6 +1141,14 @@ mod tests {
                 }
                 if mode == "soil" {
                     session.editor.meadow.soil = frame % 2 == 0;
+                }
+                if mode == "branches" {
+                    session.editor.mode = if frame % 2 == 0 {
+                        Mode::Tree
+                    } else {
+                        Mode::Bare
+                    };
+                    session.editor.site_visible = frame % 3 != 0;
                 }
                 session.update(&mut input, dt)?;
                 if mode == "lod" {

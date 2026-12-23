@@ -3,7 +3,7 @@ use crate::Document;
 use sashiko_vegetation_cook::{
     Vec3,
     herb::{HerbDesign, HerbKind, Parameter},
-    tree::limits,
+    tree::{limits, pine},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,12 +75,14 @@ macro_rules! fields {
     ($( $id:ident, $parent:ident.$key:ident, $label:literal, $limits:ident, $precision:literal; )*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Field {
+            Pine(pine::Parameter),
             $($id,)*
             Azimuth, Elevation, Extension(usize), Control(usize), Herb(Parameter,HerbKind),Grass(sashiko_vegetation_cook::grass::Control,usize,bool),GrassLod(sashiko_vegetation_cook::grass::lod::Knob,usize),
         }
         impl Field {
             pub fn range(self) -> Range {
                 match self {
+                    Self::Pine(p) => pine_range(p),
                     $( Self::$id => Range::new($label, limits::$limits, $precision), )*
                     Self::GrassLod(f,i)=>{let(l,a,b,n)=f.range(i);Range::new(l,[a,b],n)},Self::Herb(f,k)=>herb_range(f,k),Self::Grass(f,i,susuki)=>{let(l,a,b,n)=f.range(i,susuki);Range::new(l,[a,b],n)},
                     Self::Azimuth => Range::new("太陽の方位角  °", [-180., 180.], 1),
@@ -91,6 +93,7 @@ macro_rules! fields {
             }
             pub fn read(self, doc: &Document) -> f32 {
                 let d=match (self,doc){
+                    (Self::Pine(p),Document::Pine(d)) => return p.value(d),
                     (Self::GrassLod(f,i),Document::Grass(d))=>return f.for_design(d,i),(Self::Grass(f,i,_),Document::Grass(d))=>return f.read(d,i),(Self::Herb(f,_),Document::Herb(d))=>return f.read(d),
                     (_,Document::Tree(t))=>t,
                     _=>return 0.,
@@ -98,7 +101,7 @@ macro_rules! fields {
                 let sun = d.environment.sun;
                 match self {
                     $( Self::$id => d.$parent.$key as f32, )*
-                    Self::GrassLod(..)|Self::Grass(..)|Self::Herb(..)=>0.,
+                    Self::Pine(..)|Self::GrassLod(..)|Self::Grass(..)|Self::Herb(..)=>0.,
                     Self::Extension(i) => d.species.extension_m.0[i],
                     Self::Control(i) => d.species.apical_control.0[i],
                     Self::Elevation => sun.y().atan2(sun.x().hypot(sun.z())).to_degrees(),
@@ -112,12 +115,13 @@ macro_rules! fields {
                 }
                 let mismatch="選択した項目は別の植物用です";
                 let d=match (self,&mut *doc){
+                    (Self::Pine(p),Document::Pine(d)) => return Ok(p.set(d,v)?),
                     (Self::GrassLod(f,i),Document::Grass(d))=>{*f.slot(&mut d.lod[i])=Some(v);return Ok(())},(Self::Grass(f,i,_),Document::Grass(d))=>{f.set(d,i,v);return Ok(())},(Self::Herb(f,_),Document::Herb(d))=>{ f.set(d,v)?;return Ok(()) },
                     (_,Document::Tree(d))=>d,
                     _=>return Err(mismatch.into())
                 };
                 match self {
-                    Self::GrassLod(..)|Self::Grass(..)|Self::Herb(..)=>return Err(mismatch.into()),
+                    Self::Pine(..)|Self::GrassLod(..)|Self::Grass(..)|Self::Herb(..)=>return Err(mismatch.into()),
                     $( Self::$id => d.$parent.$key = v as _, )*
                     Self::Extension(i) => d.species.extension_m.0[i] = v,
                     Self::Control(i) => d.species.apical_control.0[i] = v,
@@ -133,6 +137,25 @@ macro_rules! fields {
             }
         }
     }
+}
+
+fn pine_range(p: pine::Parameter) -> Range {
+    use pine::Parameter::*;
+    let (name, n) = match p {
+        Height => ("主幹の高さ  m", 2),
+        Diameter => ("胸高直径  cm", 1),
+        Lean => ("幹の傾き  m", 2),
+        Bend => ("幹と枝の曲がり", 2),
+        Spread => ("枝張りの目安  m", 1),
+        Base => ("生枝の開始高比", 3),
+        Flare => ("根の広がり", 2),
+        Ramification => ("枝分かれ", 2),
+        Density => ("針葉密度", 2),
+        Length => ("針葉長  cm", 1),
+        Old => ("古葉の褐変", 3),
+        Cones => ("松かさの量", 2),
+    };
+    Range::new(name, p.range(), n)
 }
 
 fields! {

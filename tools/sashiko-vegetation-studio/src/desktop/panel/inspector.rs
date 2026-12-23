@@ -185,7 +185,7 @@ impl Panel {
             rect(158., 70., 72., 29.),
             "樹木",
             Species(Preset::Sugi),
-            matches!(d, Document::Tree(_)),
+            matches!(d, Document::Tree(_) | Document::Pine(_)),
         )?;
         self.button(
             rect(234., 70., 72., 29.),
@@ -197,6 +197,39 @@ impl Panel {
         self.number(e, rect(80., 152., 168., 30.), None)?;
         self.button(rect(255., 152., 51., 30.), "+ 1", Next, false)?;
         match d {
+            Document::Pine(_) => {
+                use sashiko_vegetation_cook::tree::pine::Parameter::*;
+                self.button(rect(20., 106., 145., 34.), "アカマツ原木", Reset, true)?;
+                self.button(
+                    rect(170., 106., 136., 34.),
+                    "従来のアカマツ",
+                    Species(Preset::Akamatsu),
+                    false,
+                )?;
+                let leaves = e.tab == fields::Tab::Foliage;
+                self.fill(rect(0., 196., WIDTH, 44.), DARK, 0.);
+                self.button(
+                    rect(20., 202., 140., 32.),
+                    "樹形と根",
+                    Tab(fields::Tab::Form),
+                    !leaves,
+                )?;
+                self.button(
+                    rect(166., 202., 140., 32.),
+                    "枝先と針葉",
+                    Tab(fields::Tab::Foliage),
+                    leaves,
+                )?;
+                let params: &[_] = if leaves {
+                    &[Ramification, Density, Length, Old, Cones]
+                } else {
+                    &[Height, Diameter, Lean, Bend, Spread, Base, Flare]
+                };
+                let row = ((h - 304.) / 7.).min(66.);
+                for (i, &field) in params.iter().enumerate() {
+                    self.slider(e, Field::Pine(field), 254. + row * i as f32)?;
+                }
+            }
             Document::Grass(_) => unreachable!(),
             Document::Herb(d) => {
                 for (i, (kind, name)) in HerbKind::ALL
@@ -237,7 +270,15 @@ impl Panel {
                         d.species.material == preset.name(),
                     )?;
                 }
-                self.label(rect(20., 196., 200., 24.), "生育環境", 14., MUTED, false)?;
+                if d.species.material == "akamatsu" && e.project.is_none() {
+                    self.button(
+                        rect(135., 190., 171., 31.),
+                        "高精細な原木を作る",
+                        Master,
+                        false,
+                    )?;
+                }
+                self.label(rect(20., 196., 110., 24.), "生育環境", 14., MUTED, false)?;
                 for (i, (key, name)) in Habitat::ALL
                     .into_iter()
                     .zip(["開放地", "林縁", "林内"])
@@ -338,6 +379,8 @@ impl Panel {
             rect(20., h - 34., 296., 22.),
             if e.entry.is_some() {
                 "Enter  確定       Esc  キャンセル"
+            } else if matches!(d, Document::Pine(_)) {
+                "数字キー 1 ～ 7 で観察位置を切替"
             } else {
                 "数値をクリックして直接入力"
             },

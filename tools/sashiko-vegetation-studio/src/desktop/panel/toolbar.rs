@@ -66,6 +66,7 @@ impl Panel {
         self.fill(rect(WIDTH + 18., 79., 372., 42.), DARK, 9.);
         let shown = e.shown().as_ref();
         let views: &[(Mode, &str)] = match shown {
+            Preview::Pine(_) => &[(Mode::Tree, "全体"), (Mode::Bare, "枝幹")],
             Preview::Grass(_) => &[
                 (Mode::Tree, "全体"),
                 (Mode::Wire, "ワイヤ"),
@@ -110,7 +111,48 @@ impl Panel {
             )?;
         }
         let tree = shown.canopy().is_some();
-        if matches!(shown, Preview::Grass(_)) {
+        if let Preview::Pine(p) = shown {
+            use crate::desktop::pine::Framing;
+            self.button(
+                rect(WIDTH + 170., 84., 88., 32.),
+                "岩と土",
+                Action::SiteVisible,
+                e.site_visible,
+            )?;
+            self.button(
+                rect(WIDTH + 263., 84., 121., 32.),
+                "風揺れ  W",
+                Action::Wind,
+                e.wind,
+            )?;
+            self.fill(rect(WIDTH + 18., 129., 194., 40.), DARK, 9.);
+            self.button(
+                rect(WIDTH + 23., 133., 89., 32.),
+                "曇り  C",
+                Action::Cloud,
+                e.meadow.cloud,
+            )?;
+            self.button(
+                rect(WIDTH + 117., 133., 89., 32.),
+                "濡れ  R",
+                Action::Wet,
+                e.meadow.values[0] > 0.,
+            )?;
+            let step = ((w - WIDTH - 426.) / 7.).min(66.);
+            let left = w - 25. - step * 7.;
+            self.fill(rect(left, 79., step * 7. + 7., 42.), DARK, 9.);
+            for (i, (f, label)) in Framing::ALL.into_iter().zip(Framing::LABELS).enumerate() {
+                if f == Framing::Cone && p.model.cone.is_none() {
+                    continue;
+                }
+                self.button(
+                    rect(left + 5. + step * i as f32, 84., step - 3., 32.),
+                    label,
+                    Action::Frame(f),
+                    e.orbit.framing == f,
+                )?;
+            }
+        } else if matches!(shown, Preview::Grass(_)) {
             self.grass_tools(e)?;
         } else {
             let (left, width, labels): (_, _, &[&str]) = if tree {
@@ -213,6 +255,14 @@ impl Panel {
         }
         let lod = e.display_lod();
         let (title, stats) = match shown {
+            Preview::Pine(p) => (
+                format!("アカマツ原木   {:.2} m", p.model.height()),
+                format!(
+                    "針葉 {} 本   /   {} 三角形",
+                    p.model.counts.pairs * 2,
+                    p.model.triangles()
+                ),
+            ),
             Preview::Grass(g) => (
                 format!(
                     "{}   {:.3} m",

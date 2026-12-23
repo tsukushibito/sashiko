@@ -65,6 +65,64 @@ fn temporary_dir() -> std::path::PathBuf {
 }
 
 #[test]
+fn pine_recipe_needs_no_images_and_preserves_exact_seed() {
+    let out = temporary_dir();
+    let master = tree::pine::PRESET;
+    let written = veg()
+        .args([
+            "design",
+            "--preset",
+            master,
+            "--seed",
+            &u64::MAX.to_string(),
+            "--out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(written.status.success(), "{:?}", written.stderr);
+    let file = out.join("design.json");
+    let bytes = fs::read(&file).unwrap();
+    let design: tree::pine::Design = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        design,
+        tree::pine::Design {
+            seed: u64::MAX,
+            ..Default::default()
+        }
+    );
+    assert!(bytes.len() < 512);
+    let check = || {
+        veg()
+            .args(["validate", "--preset"])
+            .arg(&file)
+            .output()
+            .unwrap()
+            .status
+    };
+    assert!(check().success());
+    fs::write(
+        &file,
+        serde_json::to_vec(&tree::pine::Design {
+            akamatsu_version: 0,
+            ..design
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(!check().success());
+    assert!(
+        !veg()
+            .args(["validate", "--preset", master, "--age", "4"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::remove_dir_all(out).unwrap();
+}
+
+#[test]
 fn generated_gltf_and_wind_streams_agree_with_the_document() {
     let out = temporary_dir();
     for name in ["sugi_bark.png", "sugi_twigs.png"] {

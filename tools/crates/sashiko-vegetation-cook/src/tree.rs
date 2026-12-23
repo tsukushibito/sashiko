@@ -2,6 +2,7 @@
 mod growth;
 mod light;
 mod mesh;
+pub mod pine;
 mod preset;
 mod stand;
 

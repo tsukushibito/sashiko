@@ -5,6 +5,7 @@ mod bark;
 pub mod grass;
 pub mod herb;
 mod leaf;
+pub mod pine;
 mod relief;
 use crate::Result;
 use sashiko_material_cook::mip::{self, Filter};

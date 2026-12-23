@@ -27,7 +27,7 @@ fn command() -> Command {
                 Arg::new("preset")
                     .long("preset")
                     .value_name("NAME_OR_JSON")
-                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, sugi-{clearing,margin,closed,dense}, or design.json")
+                .help("noshiba, chigaya, susuki, susuki-summer, susuki-autumn, turf, cogon, mixed-grass, trail, plumes, grass, fern, sasa, yellow-flower, blue-flower, sugi, keyaki, akamatsu, akamatsu-master, sugi-{clearing,margin,closed,dense}, or design.json")
                     .default_value("sugi"),
             )
             .arg(
@@ -98,7 +98,7 @@ fn command() -> Command {
         .subcommand(
             common(
                 "generate",
-                "Export a cooked tree with distant views, three glTF levels, textures, wind weights and recipe",
+                "Export a plant with textures and recipe. akamatsu-master writes a single full-resolution glTF",
             )
             .arg(output()),
         )
@@ -272,6 +272,28 @@ fn run() -> Result<()> {
         }
     };
     match d {
+        Document::Pine(mut p) => {
+            use sashiko_vegetation_cook::tree::pine;
+            if name == "compare" {
+                return Err(
+                    "compare authoring masters with edit --study or the A/B controls".into(),
+                );
+            }
+            let bank = texture::pine::Bank::load(&materials, false)?;
+            for seed in first..=last {
+                p.seed = seed;
+                let now = std::time::Instant::now();
+                let model = pine::generate(&p, || false)?;
+                println!(
+                    "{} {seed}: {:?}, {} triangles, generated in {:?}",
+                    pine::PRESET,
+                    model.counts,
+                    model.triangles(),
+                    now.elapsed()
+                );
+                export::pine(&destination(pine::PRESET, seed), &p, &model, &bank)?;
+            }
+        }
         Document::Grass(mut g) => {
             let mut cache = grass::Cache::default();
             for seed in first..=last {
