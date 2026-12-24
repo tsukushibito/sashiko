@@ -69,8 +69,8 @@ fn clefts_narrow_and_deepen_toward_the_foot() {
     // Millimetre ranges also guard against closing the grooves or
     // applying the basal treatment to the upper crown.
     for ((width, depth), span, relief) in [
-        (foot, 4.0..10.0, 4.5..6.5),
-        (eye, 12.0..17.0, 2.8..4.0),
+        (foot, 4.0..7.0, 4.5..6.5),
+        (eye, 12.0..14.0, 2.8..4.0),
         (high, 90.0..130.0, 1.0..2.2),
     ] {
         let (width, depth) = (width * 1000., depth * 1000.);
@@ -184,6 +184,14 @@ fn a_cracked_sheet_across_the_seam_is_closed_and_curls_from_its_last_bond() {
         }
     }
     assert!(lifted > 0 && seated > 0);
+    // Some tips must turn out beyond the face, not just form a bevel.
+    assert!(
+        mesh.vertices
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|[a, b]| { a.position == b.position && height(a) > 0.008 })
+    );
     // Weld by position only. A closed, consistently wound surface uses
     // each directed edge once and has exactly one reverse edge.
     let key = |i: u32| {

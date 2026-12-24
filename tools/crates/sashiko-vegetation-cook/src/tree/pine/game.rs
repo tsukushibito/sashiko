@@ -3,6 +3,7 @@
 use super::*;
 use std::ops::Range;
 mod chart;
+pub mod contact;
 mod crown;
 pub use chart::Chart;
 mod relief;

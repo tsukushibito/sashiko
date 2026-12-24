@@ -20,6 +20,8 @@ fn model() -> TreeDetail {
     let face = [Vec3::ZERO, Vec3::Y, Vec3::X];
     TreeDetail {
         bark,
+        plate_visibility: (0..9).map(|i| 255 - i).collect(),
+        stem_visibility: vec![127; 512 + 128 + 32],
         wood_uv: vec![[0.1, 0.4]; 3],
         shadow: Shadow {
             faces: vec![face, face],
@@ -38,6 +40,8 @@ fn packed_edges_meet_across_pages_and_indices_are_local() {
     let m = model();
     let bytes = m.encode([3; 32]).unwrap();
     let d = TreeDetail::decode(&bytes, [3; 32]).unwrap();
+    assert_eq!(d.stem_visibility, m.stem_visibility);
+    assert_eq!(d.plate_visibility, m.plate_visibility);
     let mut stem = triangle();
     d.expose_wood(&mut stem).unwrap();
     assert_eq!(stem.vertices[0].uv, [0.1, 0.4]);
@@ -62,6 +66,12 @@ fn packed_edges_meet_across_pages_and_indices_are_local() {
 #[test]
 fn reject_unpaired_truncated_or_malformed_detail() {
     let key = [4; 32];
+    let mut mismatch = model();
+    mismatch.stem_visibility.pop();
+    assert!(mismatch.encode(key).is_err());
+    let mut mismatch = model();
+    mismatch.plate_visibility.pop();
+    assert!(mismatch.encode(key).is_err());
     let mut bad = model();
     bad.shadow.crown_uv[0][1][0] = f32::NAN;
     assert!(bad.encode(key).is_err());
@@ -105,6 +115,7 @@ fn rejected_meshlets_cannot_corrupt_the_next_range() {
     assert!(m.bark.push_page(&[bad]).is_err());
     assert_eq!(m.bark.meshlet_count(), 3);
     m.bark.push_page(&[triangle()]).unwrap();
+    m.plate_visibility.extend([255; 3]);
     assert_eq!(m.bark.pages[2].indices, 9..12);
     assert!(m.encode([0; 32]).is_ok());
     m.bark.pages[0].indices.end = 3;

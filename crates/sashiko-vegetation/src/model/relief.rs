@@ -5,8 +5,8 @@ use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame};
 use std::ops::Range;
 
 const INVALID: Error = Error::Invalid("tree detail (re-cook the source)");
-const MAGIC: &[u8; 4] = b"SBD1";
-const VERTEX_BYTES: usize = 19;
+const MAGIC: &[u8; 4] = b"SBD2";
+const VERTEX_BYTES: usize = 20;
 const MAX_CORNERS: usize = 4_000_000;
 
 pub struct Skin {
@@ -52,6 +52,11 @@ pub struct Bark {
 
 pub struct TreeDetail {
     pub bark: Bark,
+    /// One ambient visibility byte per vertex, including separate undersides.
+    pub plate_visibility: Vec<u8>,
+    /// BC3 alpha stores ambient visibility on the baked trunk chart.
+    /// Shares the extent and mip layout of skins[1].
+    pub stem_visibility: Vec<u8>,
     /// The sun and probe rays share the woody axes and shoot clusters.
     /// Sunlight also resolves the cutouts in each cluster.
     pub shadow: Shadow,
@@ -267,6 +272,12 @@ impl TreeDetail {
                 out.extend(map);
             }
         }
+        if self.stem_visibility.len() != Skin::size(self.skins[1].extent)?
+            || self.plate_visibility.len() != self.bark.mesh.vertices.len()
+        {
+            return Err(INVALID);
+        }
+        out.extend_from_slice(&self.stem_visibility);
         if !(3..=MAX_CORNERS).contains(&self.wood_uv.len()) {
             return Err(INVALID);
         }
@@ -302,8 +313,16 @@ impl TreeDetail {
             for &[nv, nt] in groups {
                 out.extend([nv, nt]);
                 let end = vi + nv as usize;
-                for v in bark.mesh.vertices.get(vi..end).ok_or(INVALID)? {
+                for (v, light) in bark
+                    .mesh
+                    .vertices
+                    .get(vi..end)
+                    .ok_or(INVALID)?
+                    .iter()
+                    .zip(&self.plate_visibility[vi..end])
+                {
                     pack_vertex(v, &mut out)?;
+                    out.push(*light);
                 }
                 let next = ii + 3 * nt as usize;
                 for &index in bark.mesh.indices.get(ii..next).ok_or(INVALID)? {
@@ -375,6 +394,7 @@ impl TreeDetail {
             read_skin()?,
             read_skin()?,
         ];
+        let stem_visibility = take(&mut bytes, Skin::size(skins[1].extent)?)?.to_vec();
         let n = word(&mut bytes)? as usize;
         if !(3..=MAX_CORNERS).contains(&n) {
             return Err(INVALID);
@@ -392,6 +412,7 @@ impl TreeDetail {
             wood_uv.push(uv);
         }
         let mut bark = Bark::default();
+        let mut plate_visibility = Vec::new();
         let pages = word(&mut bytes)?;
         for _ in 0..pages {
             let start = bark.begin_page();
@@ -412,6 +433,7 @@ impl TreeDetail {
                 let raw = take(&mut bytes, n * VERTEX_BYTES)?;
                 for v in raw.as_chunks::<VERTEX_BYTES>().0 {
                     bark.mesh.vertices.push(vertex(v)?);
+                    plate_visibility.push(v[19]);
                 }
                 for &index in take(&mut bytes, 3 * t)? {
                     if index >= *nv {
@@ -429,6 +451,8 @@ impl TreeDetail {
         Ok(Self {
             skins,
             bark,
+            plate_visibility,
+            stem_visibility,
             shadow,
             wood_uv,
         })

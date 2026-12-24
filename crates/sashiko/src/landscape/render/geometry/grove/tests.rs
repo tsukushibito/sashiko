@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn close_bark_uses_the_second_chart_for_ambient_occlusion_only() {
+    let graphs =
+        ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();
+    let graph = &graphs["bark_contact"];
+    let ir::Node::Blend { a, b, weight } = &graph.nodes[graph.output.0] else {
+        panic!("expected an AO blend")
+    };
+    let ir::Scalar::Map {
+        texture, channel, ..
+    } = weight
+    else {
+        panic!("missing ambient visibility map")
+    };
+    assert_eq!(texture.image, "contact");
+    assert_eq!(texture.uv.set, 1);
+    assert_eq!(*channel, ir::Channel::A);
+    let surface = |id: ir::SurfaceId| {
+        let ir::Node::Surface { material } = &graph.nodes[id.0] else {
+            panic!("expected a bark surface")
+        };
+        material.clone()
+    };
+    let (mut dark, lit) = (surface(*a), surface(*b));
+    assert_ne!(dark.ao, lit.ao);
+    dark.ao = lit.ao.clone();
+    assert_eq!(dark, lit);
+    assert_eq!(graph.compile().unwrap().maps().len(), 4);
+}
+
+#[test]
 fn upper_plates_use_the_distance_to_the_stem_instead_of_the_roots() {
     let root = Vec3::ZERO;
     let tip = Vec3::new(2., 9., 0.);

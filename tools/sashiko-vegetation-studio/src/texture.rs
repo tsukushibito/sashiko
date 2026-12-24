@@ -148,7 +148,7 @@ impl Image {
         mip
     }
 
-    fn mips(&self, filter: Filter) -> Vec<u8> {
+    pub(crate) fn mips(&self, filter: Filter) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(6 * self.pixels.len());
         bytes.extend_from_slice(self.pixels.as_flattened());
         let mut prev = self;

@@ -503,6 +503,17 @@ impl TerrainRenderer {
         if matches!(backend, RuntimeConfig::Vulkan(_)) {
             wc.presentation.max_frames = 1;
         }
+        let grove_source = if let Some(source) = grove_source {
+            let contact = geometry::Grove::reserve_contact(
+                &mut materials,
+                graphs
+                    .get("bark_contact")
+                    .ok_or("missing bark contact material")?,
+            )?;
+            Some((source, contact))
+        } else {
+            None
+        };
         let mut scene_assets = SceneAssets::new(&mut meshes, &mut materials, &objects)
             .with_pbr_shaders(pbr)
             .with_output_programs(programs)
@@ -521,6 +532,11 @@ impl TerrainRenderer {
             )?)
             .with_post_programs(PostProcessPrograms::import(&effects, fmt, read)?);
         rocks.register(&mut scene_assets, &meadow::Grass::default());
+        if let Some((_, contact)) = &grove_source {
+            for &h in contact.iter().flatten() {
+                scene_assets.preload_material(h);
+            }
+        }
         if let Some(r) = &region {
             r.register(&mut scene_assets);
         }
@@ -601,7 +617,7 @@ impl TerrainRenderer {
             (interactive, moonlit, pages),
             &grass,
         )?;
-        let grove = if let Some(source) = grove_source {
+        let grove = if let Some((source, contact)) = grove_source {
             geometry::Grove::prepare(
                 &mut renderer,
                 source,
@@ -609,6 +625,7 @@ impl TerrainRenderer {
                 &mut materials,
                 &rocks,
                 handles[geometry::BARK],
+                contact,
             )?
         } else {
             geometry::Grove::default()

@@ -83,6 +83,17 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         }
     }
     let sprays = PineMaps::sprays(atlas);
+    let (pixels, plate_visibility) = game::contact::bake(&levels[1][0], &bark);
+    let exposure = crate::texture::Image {
+        side: game::Chart::WIDTH,
+        // BC3 stores alpha independently of the low-precision colour block.
+        pixels: pixels.into_iter().map(|v| [0, 0, 0, v]).collect(),
+    };
+    let stem_visibility = bc3(
+        [game::Chart::WIDTH as u32, game::Chart::HEIGHT as u32],
+        &exposure.mips(sashiko_material_cook::mip::Filter::Linear),
+        false,
+    )?;
     let trunk = PineMaps::stem(
         &trunk,
         &bank.0[Organ::Bole as usize],
@@ -125,6 +136,8 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         bark,
         shadow,
         wood_uv,
+        stem_visibility,
+        plate_visibility,
     };
     let bytes = detail.encode(Sha256::digest(&model).into())?;
     fs::create_dir_all(out)?;

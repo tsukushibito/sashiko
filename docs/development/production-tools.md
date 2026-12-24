@@ -30,6 +30,7 @@ $pine = "$taskRun/akamatsu-meadow"
 ```
 
 - `model.tree` と `model.bark` が共通描画用の一組です。同じ実行で生成された二つを一緒に配布します。
+  接写時の幹と外皮の AO を含む `model.bark` は SBD2 形式です。旧版の組は原本のプリセットから再出力し、材質シェーダーとともに更新します。
 - `akamatsu-0.gltf`、`akamatsu-1.gltf`、`akamatsu-2.gltf` は近い順です。対応する `.bin` と同じ場所の PNG を使います。
   glTF では三段とも樹皮を焼き込んだ幹を確認できます。局所的な薄片の立体描画は [Terrain Lab](../../verification/scenes/terrain/README.md#akamatsu-meadow) で確認します。
 - `tree.json` にメートル単位の樹高、胸高半径、幹の衝突用断面 `stem`、接写の基準点、各部位の三角形数、配布ファイルのサイズを記録します。

@@ -238,7 +238,35 @@ fn descriptions(skin: &Skin) -> Result<[ImageDesc; 3]> {
     Ok([color, linear, linear].map(|d| d.with_mip_levels(mips)))
 }
 
+// Reuse the stem AO material for plates. Linear sampling between the two
+// texel centres decodes their interpolated vertex visibility in alpha.
+const PLATE_RAMP: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 255];
+
+fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<MeshData> {
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(MeshData::pbr_uv1(&vertices, chart, &mesh.indices)?)
+}
+
 impl Grove {
+    // Include the one additional UV1 template in the initial pipeline
+    // budget, before the renderer exists and images can be uploaded.
+    pub(in crate::landscape::render) fn reserve_contact(
+        materials: &mut Materials,
+        graph: &ir::MaterialGraph,
+    ) -> Result<[[MaterialHandle; WET]; 2]> {
+        let mut row = || -> Result<_> {
+            Ok([
+                materials.reserve_pbr(graph.clone())?,
+                materials.reserve_pbr(graph.clone())?,
+                materials.reserve_pbr(graph.clone())?,
+            ])
+        };
+        Ok([row()?, row()?])
+    }
     pub(in crate::landscape::render) const MESHES: usize = PARTS * LEVELS + 4;
     pub(in crate::landscape::render) fn prepare(
         r: &mut WindowRenderer,
@@ -247,6 +275,7 @@ impl Grove {
         materials: &mut Materials,
         rocks: &Outcrops,
         opaque: MaterialHandle,
+        contact: [[MaterialHandle; WET]; 2],
     ) -> Result<Self> {
         let Source {
             mut tree,
@@ -276,12 +305,18 @@ impl Grove {
         for skin in &detail.skins {
             images.extend(descriptions(skin)?);
         }
+        let ramp = ImageDesc::rgba8(2, 1);
+        let bed = descriptions(&detail.skins[1])?[1];
+        images.extend([ramp, bed]);
         if r.replace_asset_reservations("grove", &[], &images, &[Default::default()])?
             .is_pending()
         {
             return Err("tree upload requires an idle renderer".into());
         }
-        let mut owners = Vec::new();
+        let mut owners = vec![
+            textures::upload_group(r, ramp, &PLATE_RAMP, "grove")?,
+            textures::upload_group(r, bed, &detail.stem_visibility, "grove")?,
+        ];
         let mut levels: Vec<Vec<Piece>> = Vec::new();
         let mut bark = None;
         let mut wood = None;
@@ -292,6 +327,40 @@ impl Grove {
             }
             let make = |wet: usize| -> Result<MaterialHandle> {
                 let [a, b, c] = [&owners[first], &owners[first + 1], &owners[first + 2]];
+                if i >= PARTS {
+                    let h = contact[i - PARTS][wet];
+                    materials.bind_pbr(
+                        h,
+                        &[
+                            ("grain", textures::fixed(a)?),
+                            ("normal", textures::fixed(b)?),
+                            ("orm", textures::fixed(c)?),
+                            ("contact", textures::fixed(&owners[i - PARTS])?),
+                        ],
+                    )?;
+                    // Match the wetting response of the other wood layers.
+                    let uptake = if i == PARTS { 146. } else { 210. };
+                    let film = wet as f32 / (WET - 1) as f32 * uptake / 255.;
+                    materials.set_parameter(
+                        h,
+                        ir::Scope::Instance,
+                        "tint",
+                        &[1. - 0.27 * film; 3],
+                    )?;
+                    materials.set_parameter(
+                        h,
+                        ir::Scope::Instance,
+                        "rough",
+                        &[1. - 0.66 * film],
+                    )?;
+                    materials.set_parameter(
+                        h,
+                        ir::Scope::Instance,
+                        "relief",
+                        &[1. - 0.3 * film],
+                    )?;
+                    return Ok(h);
+                }
                 let mut layer = LeafCluster::new(
                     textures::fixed(a)?,
                     textures::fixed(b)?,
@@ -315,25 +384,35 @@ impl Grove {
             };
             let mut make = make;
             let surfaces = [make(0)?, make(1)?, make(2)?];
-            let mut piece = |m: &crate::vegetation::Mesh| -> Result<Piece> {
-                Ok(Piece {
-                    mesh: meshes.create(m.render_mesh()?)?,
-                    triangles: m.indices.len() / 3,
-                    surfaces,
-                })
-            };
+            let mut piece =
+                |m: &crate::vegetation::Mesh, uv1: Option<&[[f32; 2]]>| -> Result<Piece> {
+                    Ok(Piece {
+                        mesh: meshes.create(match uv1 {
+                            None => m.render_mesh()?,
+                            Some(chart) => contact_mesh(m, chart)?,
+                        })?,
+                        triangles: m.indices.len() / 3,
+                        surfaces,
+                    })
+                };
             if let Some(part) = tree.parts.get(i) {
                 let mut group = Vec::new();
                 for m in &part.levels {
-                    group.push(piece(m)?);
+                    group.push(piece(m, None)?);
                 }
                 levels.push(group);
             } else if i == 5 {
                 let fine = std::sync::Arc::make_mut(&mut tree.parts[1].levels[0]);
+                let chart: Vec<_> = fine.vertices.iter().map(|v| v.uv).collect();
                 detail.expose_wood(fine)?;
-                wood = Some(piece(fine)?);
+                wood = Some(piece(fine, Some(&chart))?);
             } else if !detail.bark.pages.is_empty() {
-                bark = Some(piece(&detail.bark.mesh)?);
+                let chart: Vec<_> = detail
+                    .plate_visibility
+                    .iter()
+                    .map(|&v| [0.25 + v as f32 / 510., 0.5])
+                    .collect();
+                bark = Some(piece(&detail.bark.mesh, Some(&chart))?);
             }
         }
         let mut cover = Buffer::default();

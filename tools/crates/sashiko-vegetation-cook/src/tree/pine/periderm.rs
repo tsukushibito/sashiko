@@ -346,9 +346,10 @@ impl Plate {
         Self {
             depth,
             basal,
-            curvature: (7.4 + 30. * unit(id, 8).powi(2)) * (0.6 + 0.4 * exposure),
+            curvature: (13. + 46. * unit(id, 8).powi(2)) * (0.6 + 0.4 * exposure),
             lip,
-            wear: (0.165 + 0.082 * (1. - weather) + 0.21 * loss) * (1. - 0.72 * basal),
+            wear: (0.165 + 0.082 * (1. - weather) + 0.21 * loss)
+                * (1. - basal * (1.25 - 0.41 * basal)),
             anchors,
             center,
             shift: [
@@ -365,15 +366,15 @@ impl Plate {
     }
 
     // A strip released over length d follows an arc of spontaneous
-    // curvature k. Limit long unsupported tips to a shallow bend.
+    // curvature k. Limit long unsupported tips before they fold over.
     fn lift(&self, [x, y]: [f32; 2]) -> f32 {
         let d2 = self
             .anchors
             .iter()
             .map(|&[a, b]| ((x - a) * self.pitch).powi(2) + ((y - b) * STEP).powi(2))
             .fold(f32::INFINITY, f32::min);
-        let angle = (d2.sqrt() * self.curvature).min(1.);
-        ((1. - angle.cos()) / self.curvature).min(0.0065)
+        let angle = (d2.sqrt() * self.curvature).min(1.26);
+        ((1. - angle.cos()) / self.curvature).min(0.011)
     }
 
     fn build(
@@ -400,9 +401,13 @@ impl Plate {
                     site[1] - (0.038 - 0.023 * self.basal) * (site[1] - self.center[1]),
                 ]);
                 let hit = bed.sample(u, arc);
+                let release = if c.loose {
+                    (0.55 + 0.42 * self.lip * dx).clamp(0., 1.)
+                } else {
+                    0.
+                };
                 let lift = if c.loose {
-                    let lip = (0.45 + 0.42 * self.lip * dx).clamp(0., 1.);
-                    self.lift(site) * (0.044 + 0.956 * lip * lip)
+                    self.lift(site) * (0.12 + 0.88 * release * release)
                 } else {
                     0.
                 };
@@ -416,7 +421,11 @@ impl Plate {
                     };
                     // Keep the bevel visible down to the floor of the cleft
                     // even on the thickest sheets. Still bury bonded tips.
-                    [lift - self.depth * sink * (1. - 0.70 * self.basal); 2]
+                    // The detached lip thins from below and turns up past
+                    // the outer face. Do not raise the whole perimeter.
+                    let thickness = self.depth + 0.0033 * self.basal;
+                    let roll = release * release * (thickness + 0.0035) * (lift / 0.002).min(1.);
+                    [lift + roll - self.depth * sink * (1. - 0.70 * self.basal); 2]
                 } else {
                     let margin = cylinder
                         .grid
@@ -464,21 +473,83 @@ impl Plate {
                 let f =
                     (0.275 + 0.58 * slip + 0.126 * signed(i as u64, d as u64)).clamp(0.130, 0.448);
                 // Retain a slit between the two edges of each fracture.
-                let f = f + (0.47 - f) * (0.76 * self.basal);
+                let f = f + (0.47 - f) * self.basal * (1.22 - 0.35 * self.basal);
                 let q = [p[0] + f * x, p[1] + f * y];
                 rim[d] = pair(q, true);
             }
             corners[i] = Some(Corner { face, rim });
         }
+        // Insert the bend before the chipped vertices, while the UV chart
+        // still has one site per vertex pair.
+        let mut bends = std::collections::BTreeMap::new();
+        for &i in group {
+            let Corner { face, rim } = corners[i].unwrap();
+            if cells[i].loose {
+                for end in rim.into_iter().filter(|&end| end != 0) {
+                    if let Some(k) = bend(mesh, face, end) {
+                        let site = |i| sites[((i - first) / 2) as usize];
+                        let [a, b] = [face, end].map(site);
+                        sites.push([(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]);
+                        bends.insert((face, end), k);
+                    }
+                }
+            }
+        }
         for &i in group {
             contour(i, cylinder.grid, corners, mesh);
         }
-        let vertices = &mut mesh.vertices[first as usize..];
-        let indices = &mesh.indices[start..];
-        fit_face(bed, vertices, indices, first, &sites);
-        shade(vertices, indices, first, self.basal);
+        fit_face(
+            bed,
+            &mut mesh.vertices[first as usize..],
+            &mesh.indices[start..],
+            first,
+            &sites,
+        );
+        if !bends.is_empty() {
+            // A clipped triangle starts at the core and has up to two
+            // outgoing spokes. Both neighbours share each new bend.
+            for k in (start..mesh.indices.len()).step_by(6) {
+                let [p, mut q, mut r] = [mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]];
+                if let Some(&mid) = bends.get(&(p, q)) {
+                    triangle(mesh, mid, q, r);
+                    q = mid;
+                }
+                if let Some(&mid) = bends.get(&(p, r)) {
+                    triangle(mesh, mid, q, r);
+                    r = mid;
+                }
+                mesh.indices[k..k + 6].copy_from_slice(&[p, q, r, p + 1, r + 1, q + 1]);
+            }
+        }
+        shade(
+            &mut mesh.vertices[first as usize..],
+            &mesh.indices[start..],
+            first,
+            self.basal,
+        );
         sites
     }
+}
+
+// Add a curved profile only where a tip rises visibly above its face.
+// Bend both sides by the same amount to preserve the taper to zero.
+fn bend(mesh: &mut Mesh, face: u32, end: u32) -> Option<u32> {
+    let a = mesh.vertices[face as usize];
+    let b = mesh.vertices[end as usize];
+    let n = (a.normal + b.normal).normalize_or_zero();
+    let rise = (b.position - a.position).dot(n);
+    if rise < 0.002 {
+        return None;
+    }
+    let mid = mesh.vertices.len() as u32;
+    for side in 0..2 {
+        let mut v = mesh.vertices[face as usize + side];
+        let tip = mesh.vertices[end as usize + side];
+        v.position = blend(v.position, tip.position, 0.5) - n * (0.22 * rise);
+        v.uv = std::array::from_fn(|j| (v.uv[j] + tip.uv[j]) * 0.5);
+        mesh.vertices.push(v);
+    }
+    Some(mid)
 }
 
 fn triangle(mesh: &mut Mesh, p: u32, q: u32, r: u32) {
