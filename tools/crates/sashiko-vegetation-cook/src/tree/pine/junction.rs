@@ -45,6 +45,8 @@ struct Contact {
     distance: f32,
     normal: Vec3,
     radius: f32,
+    site: [f32; 2],
+    tangent: Vec3,
 }
 
 impl Skin<'_> {
@@ -68,15 +70,21 @@ impl Skin<'_> {
             (
                 blend(u.position, v.position, x.fract()),
                 blend(u.normal, v.normal, x.fract()),
+                theta / TAU,
             )
         };
-        let (p0, n0) = sample(a, i - 1);
-        let (p1, n1) = sample(b, i);
+        let (p0, n0, u0) = sample(a, i - 1);
+        let (p1, n1, u1) = sample(b, i);
         let normal = blend(n0, n1, t).normalize_or_zero();
         Some(Contact {
+            tangent: blend(a.axis, b.axis, t).cross(normal).normalize_or_zero(),
             distance: (p - blend(p0, p1, t)).dot(normal),
             normal,
             radius: a.ring.r + (b.ring.r - a.ring.r) * t,
+            site: [
+                u0 + t * ((u1 - u0 + 0.5).rem_euclid(1.) - 0.5),
+                a.arc + t * (b.arc - a.arc),
+            ],
         })
     }
 }
@@ -319,6 +327,7 @@ impl Collars {
             path
         };
         let stride = sides + 1;
+        let slot = model.topology.chart.as_ref().map(|c| c.roots.len());
         let points = wood::sweep(model, kind, path, sides, id);
         let rows = sections(path, points, stride);
         let stem = Skin {
@@ -328,12 +337,36 @@ impl Collars {
         };
         fillet(&stem, &mut self.patches, &rows, points, stride);
         let exit = map_shaft(&stem, kind, path, &rows, points, stride);
-        if kind == Surface::Root && exit < rows.last().unwrap().arc {
-            let mut bed = periderm::Bed::root(exit);
+        if kind != Surface::Root {
+            return;
+        }
+        if exit < rows.last().unwrap().arc {
+            let mut bed = periderm::Bed::root(exit, slot);
             for (row, ring) in rows.iter().zip(points.chunks_exact(stride)) {
                 bed.add(row.arc, row.ring, &ring[..sides]);
             }
             self.roots.push((bed, id));
+        }
+        if let Some(slot) = slot {
+            let chart = game::RootChart::fit(
+                slot,
+                rows.iter().map(|r| r.arc).collect(),
+                stride,
+                points,
+                |p| {
+                    let Some(hit) = stem.at(p.position) else {
+                        return ([0., 0., 1.], [1., 0.]);
+                    };
+                    let [x, y, z, _] = p.tangent;
+                    let tangent = Vec3::new(x, y, z);
+                    let turn = [
+                        tangent.dot(hit.tangent),
+                        tangent.dot(hit.normal.cross(hit.tangent)),
+                    ];
+                    ([hit.site[0], hit.site[1], hit.distance], turn)
+                },
+            );
+            model.topology.chart.as_mut().unwrap().roots.push(chart);
         }
     }
 

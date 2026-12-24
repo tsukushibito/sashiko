@@ -5,7 +5,7 @@ use std::ops::Range;
 mod chart;
 pub mod contact;
 mod crown;
-pub use chart::Chart;
+pub use chart::{Chart, RootChart, RootSample};
 mod relief;
 mod shadow;
 mod shafts;

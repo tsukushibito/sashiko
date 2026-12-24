@@ -293,6 +293,14 @@ pub(super) fn weather_color(rgb: &mut [u8; 4], orm: &mut [u8; 4], patch: Weather
     orm[1] = (f32::from(orm[1]) + 24. * old).round() as u8;
 }
 
+pub(super) fn root_normal(root: [u8; 4], stem: [u8; 4], [c, s]: [f32; 2], weight: f32) -> [u8; 4] {
+    let [x, y, z, _] = stem.map(|n| n as f32 - 127.5);
+    let projected = [c * x + s * y, c * y - s * x, z];
+    encode(std::array::from_fn(|i| {
+        (1. - weight) * (root[i] as f32 - 127.5) + weight * projected[i]
+    }))
+}
+
 fn encode(values: [f32; 3]) -> [u8; 4] {
     let scale = 127.5 / values.iter().map(|x| x * x).sum::<f32>().sqrt();
     let [x, y, z] = values.map(|v| (127.5 + scale * v).round() as u8);
@@ -302,6 +310,17 @@ fn encode(values: [f32; 3]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collar_normals_follow_the_turn_and_release_the_root() {
+        let flat = [128, 128, 255, 255];
+        let slope = encode([0.6, 0., 0.8]);
+        let [x, y, z, a] = root_normal(flat, slope, [0., 1.], 1.);
+        assert!(x.abs_diff(128) <= 1 && y.abs_diff(51) <= 1 && z.abs_diff(230) <= 1);
+        assert_eq!(a, 255);
+        assert_eq!(root_normal(flat, slope, [0., 1.], 0.), flat);
+        assert_eq!(root_normal(flat, slope, [1., 0.], 1.), slope);
+    }
 
     #[test]
     fn old_cork_keeps_warm_neutrals_and_wraps_at_twig_scars() {

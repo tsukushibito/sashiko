@@ -94,6 +94,38 @@ pub struct Weather {
 }
 
 impl Weather {
+    // An integer number of patches closes around every ring. Crossfade two
+    // periodic fields instead of rounding the pitch at a diameter threshold.
+    // Keep the established nine patches over the broad basal flare.
+    pub(super) fn stem(uv: [f32; 2], girth: f32, age: f32) -> Self {
+        let (lo, hi, t) = Self::bands(girth);
+        let a = Self::sample(uv, [lo, 16], age);
+        if t == 0. {
+            return a;
+        }
+        let b = Self::sample(uv, [hi, 16], age);
+        Self {
+            grey: a.grey + t * (b.grey - a.grey),
+            // Preserve contrast when mixing two independent patterns.
+            stain: ((a.stain + t * (b.stain - a.stain)) / (t * t + (1. - t) * (1. - t)).sqrt())
+                .clamp(-1., 1.),
+            rise: a.rise + t * (b.rise - a.rise),
+        }
+    }
+
+    pub(super) fn bands(girth: f32) -> (i32, i32, f32) {
+        let patches = (girth / 0.26).clamp(1., 9.);
+        let (lo, hi) = match patches {
+            x if x >= 9. => return (9, 9, 0.),
+            x if x >= 6. => (6, 9),
+            x if x >= 4. => (4, 6),
+            x if x >= 2. => (2, 4),
+            _ => (1, 2),
+        };
+        let t = (patches - lo as f32) / (hi - lo) as f32;
+        (lo, hi, t * t * (3. - 2. * t))
+    }
+
     pub fn bed(uv: [f32; 2]) -> Self {
         Self::sample(uv, [5, 2], 0.39)
     }

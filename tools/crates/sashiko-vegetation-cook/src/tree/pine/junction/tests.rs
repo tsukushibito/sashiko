@@ -14,6 +14,8 @@ fn both_skins_meet_at_the_same_crest_and_retain_their_own_uvs() {
                 distance,
                 normal: b,
                 radius: 0.12,
+                site: [0.; 2],
+                tangent: Vec3::X,
             },
             0.12,
         );

@@ -25,6 +25,7 @@ fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
         }
     }
     let trunk = &tree.trunk;
+    check_root_charts(trunk, &tree.levels[0]);
     let count = trunk.plates.iter().flatten().count();
     assert!(count > trunk.plates.len() / 10 && count < trunk.plates.len() * 3 / 4);
     for x in [0, 120, 510] {
@@ -39,6 +40,73 @@ fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
     let section = wood::stem(&design, 1.55 / design.height_m);
     assert!((anchor - section.p - normal * section.r).length() < 1e-5);
     assert!(normal.z() > 0.8 && normal.dot(axis).abs() < 1e-5);
+}
+
+fn check_root_charts(chart: &game::Chart, levels: &[Mesh; 3]) {
+    use game::{Chart, RootChart};
+    assert_eq!(chart.roots.len(), 8);
+    let border = RootChart::BORDER;
+    let mut seen = [false; 8];
+    for root in &chart.roots {
+        assert!(root.plates.iter().flatten().count() > 1000);
+        let [x, y] = root.origin();
+        let slot = y / (RootChart::HEIGHT + 2 * border) * 2 + x / (RootChart::WIDTH + 2 * border);
+        assert!(!seen[slot]);
+        seen[slot] = true;
+        // Both the projection into the stem and independent outer root
+        // must be present. No half-turn interpolations over the U seam.
+        let mut weights = [0; 3];
+        for j in 0..RootChart::HEIGHT {
+            let p = root.sample(0, j, chart);
+            let f = p.weight;
+            assert!(
+                p.wood
+                    .iter()
+                    .chain(&p.stem)
+                    .chain(&p.turn)
+                    .all(|x| x.is_finite())
+            );
+            weights[if f == 1. {
+                0
+            } else if f == 0. {
+                2
+            } else {
+                1
+            }] += 1;
+        }
+        assert!(weights.iter().all(|&n| n > 0), "{weights:?}");
+        for mesh in levels {
+            let in_slot = |v: &Vertex| {
+                let u = v.uv[0] * Chart::WIDTH as f32;
+                let v = v.uv[1] * Chart::HEIGHT as f32;
+                ((x + border) as f32..=(x + border + RootChart::WIDTH) as f32).contains(&u)
+                    && ((y + border) as f32..=(y + border + RootChart::HEIGHT) as f32).contains(&v)
+            };
+            assert!(mesh.vertices.iter().any(in_slot));
+            for t in mesh.indices.as_chunks::<3>().0 {
+                let corners = t.map(|k| in_slot(&mesh.vertices[k as usize]));
+                assert!(corners == [true; 3] || corners == [false; 3]);
+            }
+        }
+    }
+}
+
+#[test]
+fn weather_tracks_girth_without_a_ring_or_an_angular_seam() {
+    for mm in 260..=2340 {
+        let girth = mm as f32 / 1000.;
+        let (a, b, t) = bark::Weather::bands(girth);
+        let width = girth / (a as f32 + (b - a) as f32 * t);
+        assert!((0.238..0.284).contains(&width), "{girth} {width}");
+    }
+    for n in [1_f32, 2., 4., 6., 9.] {
+        let f = |u, delta: f32| bark::Weather::stem([u, 0.51], n * 0.26 + delta, 0.68);
+        let a = f(0., -0.0001);
+        let b = f(1., 0.0001);
+        assert!(
+            (a.grey - b.grey).abs() + (a.stain - b.stain).abs() + (a.rise - b.rise).abs() < 0.001
+        );
+    }
 }
 
 #[test]

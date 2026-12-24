@@ -2,6 +2,10 @@
 //! for glTF. The studio packs AO, transmission and wet response on upload.
 use super::{Image, Result, bark, relief::light};
 use sashiko_vegetation_cook::tree::pine::{Surface, bark::noise};
+use sashiko_vegetation_cook::tree::pine::{
+    bark::Weather,
+    game::{Chart, RootChart},
+};
 use std::path::Path;
 
 mod cork;
@@ -138,22 +142,90 @@ fn granite() -> Maps {
 impl Maps {
     /// Preserve the orange substrate between real islands of grey cork.
     /// Sample the fitted stem, then include the lips in the tangent map.
-    pub fn stem(
-        chart: &sashiko_vegetation_cook::tree::pine::game::Chart,
+    pub fn stem(chart: &Chart, wood: &Self, cork: &Self) -> Self {
+        Self::shell(
+            [Chart::WIDTH, Chart::HEIGHT],
+            &chart.plates,
+            &chart.weather,
+            wood,
+            cork,
+            |x, y| chart.base(x, y),
+        )
+    }
+
+    /// Bake the actual root flakes into the existing map. Fine roots keep
+    /// their grain chart below the eight islands. Reproject the stem at
+    /// the collar and rotate its normal map into each root's tangent frame.
+    pub fn roots(chart: &Chart, wood: &Self, cork: &Self, stem: &Self) -> Self {
+        let copy = |m: &Image| Image {
+            side: m.side,
+            pixels: m.pixels.clone(),
+        };
+        let mut maps = Self {
+            color: copy(&wood.color),
+            normal: copy(&wood.normal),
+            orm: copy(&wood.orm),
+        };
+        let (w, h, b) = (RootChart::WIDTH, RootChart::HEIGHT, RootChart::BORDER);
+        for root in &chart.roots {
+            let samples: Vec<_> = (0..w * h)
+                .map(|i| root.sample(i % w, i / w, chart))
+                .collect();
+            let weather: Vec<_> = samples.iter().map(|p| Weather::bed(p.wood)).collect();
+            let island = Self::shell([w, h], &root.plates, &weather, wood, cork, |x, y| {
+                samples[y * w + x].wood
+            });
+            let [x0, y0] = root.origin();
+            for y in 0..h + 2 * b {
+                for x in 0..w + 2 * b {
+                    let src = y.saturating_sub(b).min(h - 1) * w + (x + w - b) % w;
+                    let dst = (y0 + y) * maps.color.side + x0 + x;
+                    let p = &samples[src];
+                    let [u, v] = p.stem;
+                    let weight = p.weight;
+                    let at = |bole: &Image| {
+                        bole.at(
+                            (u * bole.side as f32) as usize % bole.side,
+                            ((v * bole.height() as f32) as usize).min(bole.height() - 1),
+                        )
+                    };
+                    let blend = |root: &Image, bole: &Image| {
+                        let a = root.pixels[src];
+                        let b = at(bole);
+                        std::array::from_fn(|i| {
+                            (a[i] as f32 + weight * (b[i] as f32 - a[i] as f32)).round() as u8
+                        })
+                    };
+                    maps.color.pixels[dst] = blend(&island.color, &stem.color);
+                    maps.orm.pixels[dst] = blend(&island.orm, &stem.orm);
+                    maps.normal.pixels[dst] = cork::root_normal(
+                        island.normal.pixels[src],
+                        at(&stem.normal),
+                        p.turn,
+                        weight,
+                    );
+                }
+            }
+        }
+        maps
+    }
+
+    fn shell(
+        [w, h]: [usize; 2],
+        plates: &[Option<[f32; 3]>],
+        weather: &[Weather],
         wood: &Self,
         cork: &Self,
+        base: impl Fn(usize, usize) -> [f32; 2],
     ) -> Self {
-        use sashiko_vegetation_cook::tree::pine::game::Chart;
-        let w = Chart::WIDTH;
-        let h = Chart::HEIGHT;
         let index = |x, y| y * w + x;
         // Preserve the relief of the thicker basal cork in the baked stem.
         // Cap the response of isolated curled edges, including their AO.
         let height = |x: usize, y: usize| {
             let i = index(x, y);
-            chart.plates[i].map_or(0., |p| p[2].min(0.0065))
+            plates[i].map_or(0., |p| p[2].min(0.0065))
         };
-        let relief = |x, y| height(x, y) + 0.001 * chart.weather[index(x, y)].rise;
+        let relief = |x, y| height(x, y) + 0.001 * weather[index(x, y)].rise;
         let at = |img: &Image, [u, v]: [f32; 2]| {
             let wrap = |f: f32, n| ((f * n as f32).floor() as i32).rem_euclid(n as i32) as usize;
             img.at(wrap(u, img.side), wrap(v, img.height()))
@@ -161,9 +233,9 @@ impl Maps {
         let mut normal = Vec::with_capacity(w * h);
         let mut orm = Vec::with_capacity(w * h);
         let color = Image::build_rect(w, h, |x, y| {
-            let (map, uv) = match chart.plates[index(x, y)] {
+            let (map, uv) = match plates[index(x, y)] {
                 Some([u, v, _]) => (cork, [u, v]),
-                None => (wood, chart.base(x, y)),
+                None => (wood, base(x, y)),
             };
             let [r, g, b, a] = at(&map.color, uv);
             let left = (x + w - 1) % w;
@@ -189,12 +261,12 @@ impl Maps {
             let tone = 1. + lip * 46. - depression * 91.;
             let [r, g, b] = [r, g, b].map(|c| ((c as f32 - 98.) * 1.19 + 98.) * tone);
             let mut rgb = [r as u8, g as u8, b as u8, a];
-            let weight = if chart.plates[index(x, y)].is_some() {
+            let weight = if plates[index(x, y)].is_some() {
                 0.53
             } else {
                 1.
             };
-            cork::weather_color(&mut rgb, &mut packed, chart.weather[index(x, y)], weight);
+            cork::weather_color(&mut rgb, &mut packed, weather[index(x, y)], weight);
             orm.push(packed);
             rgb
         });

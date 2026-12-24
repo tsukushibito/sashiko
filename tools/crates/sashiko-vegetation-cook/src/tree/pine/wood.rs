@@ -200,7 +200,7 @@ pub(super) fn sweep<'a>(
             // Only the upper, narrow part needs a shorter axial pitch.
             // The underlying relief and scars retain their old coordinates.
             let width = 0.5 * (ring.r + p0.r) * TAU / repeats;
-            extra_v += step * (1. / (1.4 * width) - 1. / size).max(0.);
+            extra_v += step * (1. / (1.08 * width) - 1. / size).max(0.);
         }
         let v = dir.cross(u).normalize_or_zero();
         u = v.cross(dir);

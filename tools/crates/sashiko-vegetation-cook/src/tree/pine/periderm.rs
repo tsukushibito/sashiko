@@ -11,9 +11,11 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Bed {
     rows: Vec<(f32, Ring)>,
+    girths: Vec<f32>,
     points: Vec<Vec3>,
     sides: usize,
     root_exit: Option<f32>,
+    root_slot: Option<usize>,
     collars: Vec<f32>,
 }
 
@@ -88,12 +90,18 @@ impl Bed {
         };
         let knot = scar(id, u, arc);
         let maturity = (r / 0.22).min(1.);
-        let age = (0.91 - 0.092 * h + 0.24 * collar).clamp(0.10, 0.9) * maturity;
+        let age = (0.91 - 0.092 * h + 0.24 * collar + 0.065 * ((h - 3.) / 3.).clamp(0., 1.))
+            .clamp(0.10, 0.9)
+            * maturity;
+        let girth = self.girths[i - 1] + (self.girths[i] - self.girths[i - 1]) * t;
         let uv = [
             u + unit(id, 73) - knot.drift[0],
-            (arc - knot.drift[1] - 0.093 * collar) * 0.1 + unit(id, 74),
+            // Shorter remnants on the leader. Integrate the pitch along the
+            // axis so a swelling never makes the grain run backwards.
+            (arc + 0.42 * (arc - 3.8).max(0.) - knot.drift[1] - 0.093 * collar) * 0.1
+                + unit(id, 74),
         ];
-        let mut w = bark::Weather::sample(uv, [9, 16], age);
+        let mut w = bark::Weather::stem(uv, girth, age);
         let scar = (knot.rise * 46.).clamp(-0.45, 0.95);
         w.stain = (w.stain - 0.36 * collar + 0.55 * scar).clamp(-1., 1.);
         w.grey *= maturity;
@@ -101,9 +109,10 @@ impl Bed {
         w
     }
 
-    pub(super) fn root(exit: f32) -> Self {
+    pub(super) fn root(exit: f32, slot: Option<usize>) -> Self {
         Self {
             root_exit: Some(exit),
+            root_slot: slot,
             ..Self::default()
         }
     }
@@ -111,6 +120,12 @@ impl Bed {
     pub(super) fn add(&mut self, arc: f32, ring: Ring, row: &[Vertex]) {
         self.sides = row.len();
         self.rows.push((arc, ring));
+        self.girths.push(
+            row.iter()
+                .zip(row.iter().cycle().skip(1))
+                .map(|(a, b)| (a.position - b.position).length())
+                .sum(),
+        );
         self.points.extend(row.iter().map(|v| v.position));
     }
 
@@ -337,10 +352,8 @@ impl Cylinder {
             let start = mesh.indices.len();
             let first = mesh.vertices.len();
             let sites = plate.build(self, bed, cells, &group, &mut corners, mesh);
-            if bed.root_exit.is_none()
-                && let Some(chart) = &mut model.topology.chart
-            {
-                chart.sheet(mesh, first, start, &sites);
+            if let Some(chart) = &mut model.topology.chart {
+                chart.sheet(bed.root_slot, mesh, first, start, &sites);
             }
             model.topology.plate(part, start..mesh.indices.len());
             for &j in &group {

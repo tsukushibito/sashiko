@@ -94,7 +94,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         &exposure.mips(sashiko_material_cook::mip::Filter::Linear),
         false,
     )?;
-    let trunk = PineMaps::stem(
+    let stem = PineMaps::stem(
         &trunk,
         &bank.0[Organ::Bole as usize],
         &bank.0[Organ::OuterBark as usize],
@@ -108,7 +108,9 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         Organ::Bole,
     ];
     let mut maps = organs.map(|kind| &bank.0[kind as usize]);
-    maps[1] = &trunk;
+    let roots = PineMaps::roots(&trunk, maps[0], maps[4], &stem);
+    maps[0] = &roots;
+    maps[1] = &stem;
     maps[3] = &sprays;
     let textures = std::thread::scope(|scope| {
         let jobs = maps

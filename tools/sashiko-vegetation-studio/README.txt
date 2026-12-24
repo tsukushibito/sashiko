@@ -46,7 +46,8 @@ https://polyhaven.com/a/pine_bark
 樹形を調整して再生成が終わったら「ゲーム用出力」または Ctrl+G を押します。A を表示中は B に戻してください。
 出力先の game にある model.tree と model.bark が一組です。木の周りの岩と土は含みません。
 akamatsu-0.gltf、akamatsu-1.gltf、akamatsu-2.gltf は近い順の確認用です。対応する .bin と PNG を一緒に置いてください。
-通常の三段には幹の凹凸を焼き込みます。接写で浮き上がる樹皮片は model.bark に分けてあります。
+通常の三段には幹と太い根の凹凸を焼き込みます。接写で浮き上がる樹皮片は model.bark に分けてあります。
+幹の上部では幹回りに応じて風化模様の数を減らします。幹と太い根の付け根では色、粗さ、陰影をそろえます。
 
 PowerShell からの実行例
 

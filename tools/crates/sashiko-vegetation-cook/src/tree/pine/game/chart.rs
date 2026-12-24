@@ -1,6 +1,8 @@
 //! Unwrap the actual fitted sheets once around the bole. The base wood
 //! keeps its original pitch, including the extra repeats near the apex.
 use super::*;
+mod root;
+pub use root::{RootChart, RootSample};
 
 #[derive(Default)]
 pub struct Chart {
@@ -10,6 +12,7 @@ pub struct Chart {
     pub plates: Vec<Option<[f32; 3]>>,
     // Authoring only. Shares the stem's arc-length parameterization.
     pub weather: Vec<bark::Weather>,
+    pub roots: Vec<RootChart>,
 }
 
 impl Chart {
@@ -59,12 +62,25 @@ impl Chart {
 
     pub(in super::super) fn sheet(
         &mut self,
+        slot: Option<usize>,
         mesh: &Mesh,
         first: usize,
         start: usize,
         sites: &[[f32; 2]],
     ) {
-        let span = (Self::HEIGHT - 4) as f32 / self.length();
+        let (w, h, length, plates) = match slot {
+            Some(n) => {
+                let root = &mut self.roots[n];
+                (
+                    RootChart::WIDTH,
+                    RootChart::HEIGHT,
+                    root.length(),
+                    &mut root.plates,
+                )
+            }
+            None => (Self::WIDTH, Self::HEIGHT, self.length(), &mut self.plates),
+        };
+        let span = (h - 4) as f32 / length;
         for face in mesh.indices[start..].as_chunks::<6>().0 {
             let corners = [face[0], face[1], face[2]].map(|k| k as usize);
             // Extra notch vertices at the chipped rim are finer than one
@@ -75,7 +91,7 @@ impl Chart {
             }
             let [a, b, c] = ids.map(|i| {
                 let [u, arc] = sites[i];
-                Vec3::new(u * Self::WIDTH as f32, arc * span + 2., 0.)
+                Vec3::new(u * w as f32, arc * span + 2., 0.)
             });
             let tex = corners.map(|k| {
                 let v = &mesh.vertices[k];
@@ -90,7 +106,7 @@ impl Chart {
                 x.min(y).min(z).floor() as i32..x.max(y).max(z).ceil() as i32
             };
             for y in range(a.y(), b.y(), c.y()) {
-                if !(0..Self::HEIGHT as i32).contains(&y) {
+                if !(0..h as i32).contains(&y) {
                     continue;
                 }
                 for x in range(a.x(), b.x(), c.x()) {
@@ -98,9 +114,8 @@ impl Chart {
                     let s = p.cross(c - a).z() / det;
                     let t = (b - a).cross(p).z() / det;
                     if s >= 0. && t >= 0. && s + t <= 1. {
-                        let i =
-                            y as usize * Self::WIDTH + x.rem_euclid(Self::WIDTH as i32) as usize;
-                        self.plates[i] =
+                        let i = y as usize * w + x.rem_euclid(w as i32) as usize;
+                        plates[i] =
                             Some((tex[0] * (1. - s - t) + tex[1] * s + tex[2] * t).to_array());
                     }
                 }

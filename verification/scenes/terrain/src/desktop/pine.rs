@@ -16,6 +16,7 @@ pub(super) enum View {
     Bark,
     Rake,
     Roots,
+    Collar,
     Crown,
     Woods,
     Approach,
@@ -31,6 +32,7 @@ impl View {
                 .ok_or("camera outside pine plot")
         };
         let base = Vec3::new(0., floor(0., 0.)? - sashiko::terrain::TreeGrove::INSET, 0.);
+        let whole = base + Vec3::new(0., 2.12, 14.8);
         let (patch, axis, normal) = bark_view(&Design::meadow());
         let patch = base + patch;
         let tangent = axis.cross(normal);
@@ -41,16 +43,18 @@ impl View {
                 Vec3::new(3., floor(3., 22.)? + 1.74, 22.),
                 base + Vec3::new(11.8, 2.48, 0.),
             ),
-            Self::Whole => (
-                base + Vec3::new(0., 2.12, 14.8),
-                base + Vec3::new(1.8, 5.15, 0.),
-            ),
+            Self::Whole => (whole, base + Vec3::new(1.8, 5.15, 0.)),
             Self::Bark => (patch + normal * 0.30, patch),
             Self::Rake => (patch + normal * 0.19 + tangent * 0.36, patch),
             Self::Roots => (
                 base + Vec3::new(-1.25, 0.95, 1.56),
                 base + Vec3::new(0.12, 0.51, 0.),
             ),
+            // Look along the ray from Whole to the front root junction.
+            Self::Collar => {
+                let at = base + Vec3::new(0., 0.26, 0.);
+                (at + (whole - at) * 0.14, at)
+            }
             Self::Crown => (
                 base + Vec3::new(1.4, 5.5, 6.5),
                 base + Vec3::new(2.3, 7.6, 0.),
@@ -84,7 +88,7 @@ impl View {
 fn exercise(input: &mut Controls, frame: u32) -> bool {
     use KeyCode::*;
     let keys = [
-        Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit7,
+        Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit8, KeyB, KeyB, Digit7,
     ];
     let step = (frame - 1) / 18;
     if let Some(&k) = keys.get(step as usize) {
@@ -133,7 +137,9 @@ pub(super) fn run(
             if (stage.rt.lens.eye - View::Woods.lens(&stage.rt.ground, 1)?.eye).length() < 0.5 {
                 return Err("pine free flight did not move".into());
             }
-            println!("pine check: seven views, relief on/off/on and movement passed");
+            println!(
+                "pine check: eight views, trunk and root relief on/off/on and movement passed"
+            );
             break;
         }
         let mut lens = stage.rt.lens;
@@ -149,6 +155,7 @@ pub(super) fn run(
                     Digit5 => View::Roots,
                     Digit6 => View::Crown,
                     Digit7 => View::Woods,
+                    Digit8 => View::Collar,
                     KeyB => {
                         stage.rt.grove.hide_relief = !stage.rt.grove.hide_relief;
                         cut = true;
@@ -186,7 +193,9 @@ pub(super) fn run(
         })?;
         if options.pine_check && frame.is_multiple_of(18) {
             let c = stage.rt.grove.counts;
-            if c.triangles == 0 || (c.bark_meshlets > 0) != matches!(frame / 18, 3 | 5 | 6 | 7) {
+            if c.triangles == 0
+                || (c.bark_meshlets > 0) != matches!(frame / 18, 3 | 5 | 6 | 7 | 9 | 11)
+            {
                 return Err(format!("unexpected tree draws at frame {frame}: {c:?}").into());
             }
         }
