@@ -114,6 +114,10 @@ pub struct Substrate {
 }
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Operation {
+    MicroVisibility {
+        base: usize,
+        map: usize,
+    },
     Mineral {
         base: usize,
         color: usize,

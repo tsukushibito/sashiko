@@ -16,17 +16,11 @@
           "base_color":{"texture":{"image":"grain"},"factor":{"parameter":"tint","scope":"instance","default":[1,1,1]}},
           "normal":{"texture":{"image":"normal"},"encoding":"xy","scale":{"parameter":"relief","scope":"instance","default":1}},
           "roughness":{"texture":{"image":"orm"},"channel":"g","factor":{"parameter":"rough","scope":"instance","default":1}},
-          "ao":{"texture":{"image":"orm"},"channel":"r","factor":{"fixed":0.25}}
-        }},
-        {"op":"surface","material":{
-          "base_color":{"texture":{"image":"grain"},"factor":{"parameter":"tint","scope":"instance","default":[1,1,1]}},
-          "normal":{"texture":{"image":"normal"},"encoding":"xy","scale":{"parameter":"relief","scope":"instance","default":1}},
-          "roughness":{"texture":{"image":"orm"},"channel":"g","factor":{"parameter":"rough","scope":"instance","default":1}},
           "ao":{"texture":{"image":"orm"},"channel":"r","factor":{"fixed":1}}
         }},
-        {"op":"blend","a":0,"b":1,"weight":{"texture":{"image":"contact","uv":{"set":1}},"channel":"a","factor":{"fixed":1}}}
+        {"op":"layer","base":0,"layer":{"kind":"micro_visibility","texture":{"image":"contact","uv":{"set":1}}}}
       ],
-      "output": 2
+      "output": 1
     },
     "ground": {
       "version": 1,

@@ -15,7 +15,8 @@ impl Plan {
                     if match layer {
                         Layer::Coat(c) => c.weight.is_fixed_zero(),
                         Layer::Sheen(s) => s.color.is_fixed_zero(),
-                        Layer::GroundCover { .. }
+                        Layer::MicroVisibility { .. }
+                        | Layer::GroundCover { .. }
                         | Layer::GroundPages { .. }
                         | Layer::Mineral { .. } => false,
                     } =>

@@ -32,6 +32,9 @@ fn registers(ops: &[Operation]) -> Result<Vec<usize>> {
             }
             Operation::Coat { base, .. } | Operation::Sheen { base, .. } => last[base] = i,
             Operation::Surface(_) => (),
+            Operation::MicroVisibility { .. } => {
+                return Err("the bake interpreter has no local visibility cone".into());
+            }
             Operation::GroundCover { .. }
             | Operation::GroundPages { .. }
             | Operation::Mineral { .. } => {
@@ -112,6 +115,9 @@ pub(super) fn encode(
             let out = regs[i] as f32;
             let r = |j: usize| regs[j] as f32;
             match op {
+                Operation::MicroVisibility { .. } => {
+                    return Err("the bake interpreter has no local visibility cone".into());
+                }
                 Operation::GroundCover { .. }
                 | Operation::GroundPages { .. }
                 | Operation::Mineral { .. } => {

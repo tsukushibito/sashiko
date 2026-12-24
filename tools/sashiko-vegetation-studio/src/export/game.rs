@@ -33,7 +33,7 @@ fn bc3(extent: [u32; 2], mut pixels: &[u8], srgb: bool) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn skin(m: &PineMaps, organ: Organ) -> Result<(Surface, Skin)> {
+fn skin(m: &PineMaps, organ: Organ, shell: bool) -> Result<(Surface, Skin)> {
     let extent = [m.color.side as u32, m.color.height() as u32];
     let leaf = organ == Organ::Needle;
     let rgba = if leaf {
@@ -51,9 +51,14 @@ fn skin(m: &PineMaps, organ: Organ) -> Result<(Surface, Skin)> {
         factor: [1.; 4],
         cutoff: leaf.then_some(cooked::ALPHA_CUTOFF as f32),
     };
+    let normal = if shell {
+        m.shell_mips()
+    } else {
+        m.packed(organ, 1, leaf)
+    };
     let channels = [
         bc3(extent, &rgba, true)?,
-        bc3(extent, &m.packed(organ, 1, leaf), false)?,
+        bc3(extent, &normal, false)?,
         bc3(extent, &m.levels(organ, 2), false)?,
     ];
     Ok((surface, Skin { extent, channels }))
@@ -83,19 +88,20 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         }
     }
     let sprays = PineMaps::sprays(atlas);
-    let (pixels, plate_visibility) = game::contact::bake(&levels[1][0], &bark);
+    let contact = game::contact::bake(&levels[1][0], &levels[0][0], &bark);
     let exposure = crate::texture::Image {
         side: game::Chart::WIDTH,
         // BC3 stores alpha independently of the low-precision colour block.
-        pixels: pixels.into_iter().map(|v| [0, 0, 0, v]).collect(),
+        pixels: contact.stem,
     };
     let stem_visibility = bc3(
         [game::Chart::WIDTH as u32, game::Chart::HEIGHT as u32],
         &exposure.mips(sashiko_material_cook::mip::Filter::Linear),
         false,
     )?;
-    let stem = PineMaps::stem(
+    let mut stem = PineMaps::stem(
         &trunk,
+        &exposure.pixels,
         &bank.0[Organ::Bole as usize],
         &bank.0[Organ::OuterBark as usize],
     );
@@ -108,7 +114,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         Organ::Bole,
     ];
     let mut maps = organs.map(|kind| &bank.0[kind as usize]);
-    let roots = PineMaps::roots(&trunk, maps[0], maps[4], &stem);
+    let mut roots = PineMaps::roots(&trunk, &contact.roots, maps[0], maps[4], &stem);
     maps[0] = &roots;
     maps[1] = &stem;
     maps[3] = &sprays;
@@ -116,7 +122,8 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         let jobs = maps
             .into_iter()
             .zip(organs)
-            .map(|(m, kind)| scope.spawn(move || skin(m, kind)))
+            .enumerate()
+            .map(|(i, (m, kind))| scope.spawn(move || skin(m, kind, i < 2)))
             .collect::<Vec<_>>();
         jobs.into_iter()
             .map(|j| j.join().map_err(|_| "pine skin worker panicked")?)
@@ -139,7 +146,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
         shadow,
         wood_uv,
         stem_visibility,
-        plate_visibility,
+        plate_visibility: contact.plates,
     };
     let bytes = detail.encode(Sha256::digest(&model).into())?;
     fs::create_dir_all(out)?;
@@ -149,7 +156,12 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
     // the raised bark separately, so it never enters the normal LOD export.
     let mut names = Vec::new();
     let mut bindings = Vec::new();
-    for (m, kind) in maps.into_iter().zip(organs).take(4) {
+    roots.flatten_opening();
+    stem.flatten_opening();
+    for (m, kind) in [&roots, &stem, &bank.0[Organ::Limb as usize], &sprays]
+        .into_iter()
+        .zip(organs)
+    {
         let name = format!("{kind:?}").to_ascii_lowercase();
         let first = names.len();
         for (suffix, image) in [("color", &m.color), ("normal", &m.normal), ("orm", &m.orm)] {

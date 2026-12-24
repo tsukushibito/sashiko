@@ -9,6 +9,8 @@ use sashiko_vegetation_cook::tree::pine::{
 use std::path::Path;
 
 mod cork;
+#[cfg(test)]
+mod tests;
 
 pub struct Maps {
     pub color: Image,
@@ -17,6 +19,24 @@ pub struct Maps {
 }
 
 pub struct Bank(pub Vec<Maps>);
+
+// Preserve some subpixel contrast only while the major cracks remain
+// resolvable. Uniform fields are invariant; the distant tail is a mean.
+fn filtered_opening(sums: [f32; 2], step: usize) -> u8 {
+    let [mean, second] = sums.map(|s| s / (step * step) as f32);
+    let gain = match step {
+        2 | 4 => 0.69,
+        8 => 0.50,
+        16 => 0.32,
+        _ => 0.12,
+    };
+    let spread = (second - mean * mean).max(0.).sqrt();
+    (255. - mean - gain * spread.min(mean * 1.6)).round() as u8
+}
+
+fn aperture_ao(open: u8) -> f32 {
+    0.25 + 0.75 * f32::from(open) / 255.
+}
 
 impl Bank {
     pub fn load(root: &Path, include_site: bool) -> Result<Self> {
@@ -142,21 +162,21 @@ fn granite() -> Maps {
 impl Maps {
     /// Preserve the orange substrate between real islands of grey cork.
     /// Sample the fitted stem, then include the lips in the tangent map.
-    pub fn stem(chart: &Chart, wood: &Self, cork: &Self) -> Self {
+    pub fn stem(chart: &Chart, openings: &[[u8; 4]], wood: &Self, cork: &Self) -> Self {
         Self::shell(
             [Chart::WIDTH, Chart::HEIGHT],
             &chart.plates,
             &chart.weather,
             wood,
             cork,
-            |x, y| chart.base(x, y),
+            |x, y| (chart.base(x, y), openings[y * Chart::WIDTH + x][3]),
         )
     }
 
     /// Bake the actual root flakes into the existing map. Fine roots keep
     /// their grain chart below the eight islands. Reproject the stem at
     /// the collar and rotate its normal map into each root's tangent frame.
-    pub fn roots(chart: &Chart, wood: &Self, cork: &Self, stem: &Self) -> Self {
+    pub fn roots(chart: &Chart, openings: &[u8], wood: &Self, cork: &Self, stem: &Self) -> Self {
         let copy = |m: &Image| Image {
             side: m.side,
             pixels: m.pixels.clone(),
@@ -172,10 +192,13 @@ impl Maps {
                 .map(|i| root.sample(i % w, i / w, chart))
                 .collect();
             let weather: Vec<_> = samples.iter().map(|p| Weather::bed(p.wood)).collect();
-            let island = Self::shell([w, h], &root.plates, &weather, wood, cork, |x, y| {
-                samples[y * w + x].wood
-            });
             let [x0, y0] = root.origin();
+            let island = Self::shell([w, h], &root.plates, &weather, wood, cork, |x, y| {
+                (
+                    samples[y * w + x].wood,
+                    openings[(y0 + y + b) * Chart::WIDTH + x0 + x + b],
+                )
+            });
             for y in 0..h + 2 * b {
                 for x in 0..w + 2 * b {
                     let src = y.saturating_sub(b).min(h - 1) * w + (x + w - b) % w;
@@ -198,12 +221,14 @@ impl Maps {
                     };
                     maps.color.pixels[dst] = blend(&island.color, &stem.color);
                     maps.orm.pixels[dst] = blend(&island.orm, &stem.orm);
+                    let aperture = blend(&island.normal, &stem.normal)[3];
                     maps.normal.pixels[dst] = cork::root_normal(
                         island.normal.pixels[src],
                         at(&stem.normal),
                         p.turn,
                         weight,
                     );
+                    maps.normal.pixels[dst][3] = aperture;
                 }
             }
         }
@@ -216,7 +241,7 @@ impl Maps {
         weather: &[Weather],
         wood: &Self,
         cork: &Self,
-        base: impl Fn(usize, usize) -> [f32; 2],
+        base: impl Fn(usize, usize) -> ([f32; 2], u8),
     ) -> Self {
         let index = |x, y| y * w + x;
         // Preserve the relief of the thicker basal cork in the baked stem.
@@ -233,9 +258,10 @@ impl Maps {
         let mut normal = Vec::with_capacity(w * h);
         let mut orm = Vec::with_capacity(w * h);
         let color = Image::build_rect(w, h, |x, y| {
+            let (bed, open) = base(x, y);
             let (map, uv) = match plates[index(x, y)] {
                 Some([u, v, _]) => (cork, [u, v]),
-                None => (wood, base(x, y)),
+                None => (wood, bed),
             };
             let [r, g, b, a] = at(&map.color, uv);
             let left = (x + w - 1) % w;
@@ -254,12 +280,29 @@ impl Maps {
             let near = height(left, y) + height(right, y) + height(x, up) + height(x, down);
             let depression = (0.125 * (near + broad) - height(x, y)).max(0.);
             let mut packed = at(&map.orm, uv);
-            packed[0] = (packed[0] as f32 * (1. - 162. * depression).max(0.20)) as u8;
-            // Ground pigment and shaded clefts occupy less than one
-            // sample at range. Preintegrate their contrast on the chart.
-            let lip = (height(x, y) - broad * 0.25).max(0.);
-            let tone = 1. + lip * 46. - depression * 91.;
-            let [r, g, b] = [r, g, b].map(|c| ((c as f32 - 98.) * 1.19 + 98.) * tone);
+            // The bed behind a plate is dark even on a fully lit plate.
+            // Only use the traced bed where that bed is actually visible.
+            let exposed = plates[index(x, y)].is_none();
+            let aperture = if exposed {
+                // A single uncovered sample next to a chipped edge can be
+                // under a raised lip. Give long fissures more weight than
+                // pinholes when projecting onto a flat surface.
+                let support = [(left, y), (right, y), (x, up), (x, down)]
+                    .into_iter()
+                    .filter(|&(i, j)| plates[index(i, j)].is_none())
+                    .count();
+                let strength = [0.17, 0.46, 0.78, 0.9, 1.][support];
+                (255. - strength * (255. - f32::from(open))).round() as u8
+            } else {
+                (255. * (1. - 120. * depression).max(0.50)) as u8
+            };
+            // The long recessed runs are wider than an individual plate.
+            // Preserve open shoulders and let the light move over them.
+            let hollow = (-weather[index(x, y)].rise * 0.053).clamp(0., 0.55);
+            let aperture = (f32::from(aperture) * (1. - hollow)).round() as u8;
+            normal[index(x, y)][3] = aperture;
+            // Pigment variation is independent of the aperture and sun.
+            let [r, g, b] = [r, g, b].map(|c| (c as f32 - 98.) * 1.19 + 98.);
             let mut rgb = [r as u8, g as u8, b as u8, a];
             let weight = if plates[index(x, y)].is_some() {
                 0.53
@@ -280,6 +323,47 @@ impl Maps {
                 side: w,
                 pixels: orm,
             },
+        }
+    }
+
+    /// Keep ordinary RGB normals in portable exports. The game uses XY
+    /// with a linear visibility aperture in the otherwise unused alpha.
+    pub fn shell_mips(&self) -> Vec<u8> {
+        use super::Filter;
+        let mut bytes = self.normal.mips(Filter::Linear);
+        // Use the original footprint at every level. Repeatedly taking
+        // minima would expand a single deep pit into a black rim.
+        let mut offset = self.normal.pixels.len() * 4;
+        for step in [2, 4, 8, 16, 32] {
+            let w = self.normal.side / step;
+            let h = self.normal.height() / step;
+            if w == 0 || h == 0 {
+                break;
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sums = [0f32; 2];
+                    for j in y * step..(y + 1) * step {
+                        for i in x * step..(x + 1) * step {
+                            let blocked = 255. - f32::from(self.normal.at(i, j)[3]);
+                            sums[0] += blocked;
+                            sums[1] += blocked * blocked;
+                        }
+                    }
+                    bytes[offset + 3] = filtered_opening(sums, step);
+                    offset += 4;
+                }
+            }
+        }
+        bytes
+    }
+
+    // glTF has no visibility cone. Move its ambient term into the
+    // conventional occlusion map only after packing the game textures.
+    pub fn flatten_opening(&mut self) {
+        for (normal, orm) in self.normal.pixels.iter_mut().zip(&mut self.orm.pixels) {
+            orm[0] = (f32::from(orm[0]) * aperture_ao(normal[3])).round() as u8;
+            normal[3] = 255;
         }
     }
 

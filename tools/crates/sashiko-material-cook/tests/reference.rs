@@ -2,6 +2,42 @@ use sashiko_material::*;
 use sashiko_material_cook::*;
 
 #[test]
+fn visibility_tracks_the_open_side_while_ambient_stays_fixed() -> Result<()> {
+    let surface = MaterialGraph::from(Material::dielectric());
+    let base = surface.compile()?;
+    let t = surface
+        .layer(Layer::MicroVisibility {
+            texture: texture("opening"),
+        })
+        .compile()?;
+    assert_eq!(base.coverage_key(), t.coverage_key());
+    let sample = |direction, aperture| {
+        t.reference()
+            .evaluate(
+                &t.instantiate(),
+                [[0.; 2]; 2],
+                Directions {
+                    light: [direction, 0., 0.6],
+                    ..Default::default()
+                },
+                |_, _| [0.8, 0.5, 0., aperture],
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let sunny = sample(0.8, 0.45);
+    let shaded = sample(-0.8, 0.45);
+    assert!(sunny.direct[0] > 0. && shaded.direct[0] < sunny.direct[0] * 0.01);
+    assert_eq!(sunny.ao, shaded.ao);
+    assert_eq!(sunny.diffuse, shaded.diffuse);
+    assert_eq!(sample(0.8, 0.).direct, [0.; 3]);
+    let clear = sample(-0.8, 1.);
+    assert_eq!(clear.ao, 1.);
+    assert_eq!(clear.direct, sample(0.8, 1.).direct);
+    Ok(())
+}
+
+#[test]
 fn material_key_follows_ports_and_coverage_has_its_own_key() -> Result<()> {
     let a = Material::dielectric().base_color(texture("stone"));
     let b = Material::metal().roughness(0.4);

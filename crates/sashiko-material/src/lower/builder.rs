@@ -263,6 +263,10 @@ impl Builder {
                 weight: self.unit(weight)?,
             },
             Node::Layer { base, layer } => match layer {
+                Layer::MicroVisibility { texture } => Operation::MicroVisibility {
+                    base: index(*base),
+                    map: self.map(texture, SampleKind::Linear)?,
+                },
                 Layer::GroundPages {
                     pages,
                     compact_site,

@@ -180,6 +180,11 @@ impl Default for Sheen {
 pub enum Layer {
     Coat(Coat),
     Sheen(Sheen),
+    /// Local visibility cone. RG is the tangent-space opening axis (XY),
+    /// A is the cosine-weighted fraction of the open hemisphere.
+    MicroVisibility {
+        texture: crate::Texture,
+    },
     /// Metre-scale dielectric triplanar projection over a sediment surface.
     /// UV0.x is weathering in 0..=1 and burial in 1..=2 (2 restores the
     /// entire base closure). UV0.y is local moisture, independent of rain.

@@ -232,22 +232,54 @@ fn parallel<T: Default + Clone + Send>(n: usize, op: impl Fn(usize) -> T + Sync)
     data
 }
 
-/// Cosine-weighted accessibility only. No dependence on the sun direction.
-/// The stem must already carry its continuous unwrap. Plate undersides have
-/// their own vertices and are traced with their own outward normals.
-pub fn bake(stem: &Mesh, bark: &Bark) -> (Vec<u8>, Vec<u8>) {
-    let tree = Occluders::new(&[stem, &bark.mesh]);
+/// Opening direction and accessibility in the tangent frame. The four
+/// sectors are +T, -T, +B and -B. Keep the direction neutral in closed
+/// cracks and on unoccluded wood. Stem tangents use positive handedness.
+fn opening(sectors: [u8; 4]) -> [u8; 4] {
+    let [r, l, u, d] = sectors.map(f32::from);
+    let tilt = |delta: f32| (127.5 + delta * 0.32).round() as u8;
+    [
+        tilt(r - l),
+        tilt(u - d),
+        0,
+        ((r + l + u + d) * 0.25).round() as u8,
+    ]
+}
+
+pub struct Contact {
+    pub stem: Vec<[u8; 4]>,
+    pub plates: Vec<u8>,
+    pub roots: Vec<u8>,
+}
+
+/// Use the same bed on both sides of a detail transition. Root islands
+/// occupy the top of their own atlas. Ignore overlapping distal charts.
+pub fn bake(stem: &Mesh, roots: &Mesh, bark: &Bark) -> Contact {
+    let tree = Occluders::new(&[stem, roots, &bark.mesh]);
     let rays = rays();
+    let trace = |s| opening(integrate(s, &tree, &rays));
     let samples = unwrap(stem);
-    let ao = |s| {
-        let total: u16 = integrate(s, &tree, &rays).into_iter().map(u16::from).sum();
-        ((total + 2) / 4) as u8
-    };
-    let bed = parallel(samples.len(), |i| ao(samples[i]));
-    let plates = parallel(bark.mesh.vertices.len(), |i| {
-        ao(Sample::from(&bark.mesh.vertices[i]))
+    let stem = parallel(samples.len(), |i| trace(samples[i]));
+    drop(samples);
+    let samples = unwrap(roots);
+    let roots = parallel(samples.len(), |i| {
+        if i / Chart::WIDTH < 4 * (RootChart::HEIGHT + 2 * RootChart::BORDER) {
+            trace(samples[i])[3]
+        } else {
+            255
+        }
     });
-    (bed, plates)
+    let plates = parallel(bark.mesh.vertices.len(), |i| {
+        let open = trace(Sample::from(&bark.mesh.vertices[i]))[3];
+        // A vertex at a torn rim sees the underside. Limit the extent
+        // of its influence on the entire face after interpolation.
+        (255. * (f32::from(open) / 255.).sqrt()).round() as u8
+    });
+    Contact {
+        stem,
+        roots,
+        plates,
+    }
 }
 
 #[cfg(test)]

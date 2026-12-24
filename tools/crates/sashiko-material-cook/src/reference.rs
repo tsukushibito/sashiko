@@ -252,6 +252,9 @@ impl ProjectionScratch {
         let light = optics::Light::new(directions)?;
         for (i, op) in template.operations().iter().enumerate() {
             self.samples[i] = match op {
+                Operation::MicroVisibility { base, map } => {
+                    self.samples[*base].micro_visibility(p.texels[*map], &light)
+                }
                 Operation::GroundCover { .. }
                 | Operation::GroundPages { .. }
                 | Operation::Mineral { .. } => {

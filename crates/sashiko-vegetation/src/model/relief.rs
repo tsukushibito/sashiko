@@ -5,13 +5,14 @@ use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame};
 use std::ops::Range;
 
 const INVALID: Error = Error::Invalid("tree detail (re-cook the source)");
-const MAGIC: &[u8; 4] = b"SBD2";
+const MAGIC: &[u8; 4] = b"SBD3";
 const VERTEX_BYTES: usize = 20;
 const MAX_CORNERS: usize = 4_000_000;
 
 pub struct Skin {
     pub extent: [u32; 2],
-    /// BC3 mip chains, sRGB base + alpha, tangent XY + AO + transmission,
+    /// BC3 mip chains, sRGB base + alpha, tangent XY + AO + transmission
+    /// (local opening on baked roots and trunk),
     /// and occlusion + roughness + rain response.
     pub channels: [Vec<u8>; 3],
 }
@@ -54,7 +55,7 @@ pub struct TreeDetail {
     pub bark: Bark,
     /// One ambient visibility byte per vertex, including separate undersides.
     pub plate_visibility: Vec<u8>,
-    /// BC3 alpha stores ambient visibility on the baked trunk chart.
+    /// BC3 RG stores the opening axis and A stores accessibility on the stem chart.
     /// Shares the extent and mip layout of skins[1].
     pub stem_visibility: Vec<u8>,
     /// The sun and probe rays share the woody axes and shoot clusters.

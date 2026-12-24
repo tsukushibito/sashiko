@@ -80,6 +80,9 @@ fn reject_unpaired_truncated_or_malformed_detail() {
     let mut bytes = model().encode(key).unwrap();
     assert!(TreeDetail::decode(&bytes, [3; 32]).is_err());
     let mut corrupt = bytes.clone();
+    corrupt[..4].copy_from_slice(b"SBD2");
+    assert!(TreeDetail::decode(&corrupt, key).is_err());
+    corrupt.copy_from_slice(&bytes);
     let uv = 44 + 2 * 36;
     corrupt[uv..uv + 4].copy_from_slice(&1.1f32.to_le_bytes());
     assert!(TreeDetail::decode(&corrupt, key).is_err());

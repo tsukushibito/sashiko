@@ -240,7 +240,7 @@ fn descriptions(skin: &Skin) -> Result<[ImageDesc; 3]> {
 
 // Reuse the stem AO material for plates. Linear sampling between the two
 // texel centres decodes their interpolated vertex visibility in alpha.
-const PLATE_RAMP: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 255];
+const PLATE_RAMP: [u8; 8] = [128, 128, 0, 0, 128, 128, 0, 255];
 
 fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<MeshData> {
     let vertices = mesh
@@ -257,7 +257,7 @@ impl Grove {
     pub(in crate::landscape::render) fn reserve_contact(
         materials: &mut Materials,
         graph: &ir::MaterialGraph,
-    ) -> Result<[[MaterialHandle; WET]; 2]> {
+    ) -> Result<[[MaterialHandle; WET]; 4]> {
         let mut row = || -> Result<_> {
             Ok([
                 materials.reserve_pbr(graph.clone())?,
@@ -265,7 +265,7 @@ impl Grove {
                 materials.reserve_pbr(graph.clone())?,
             ])
         };
-        Ok([row()?, row()?])
+        Ok([row()?, row()?, row()?, row()?])
     }
     pub(in crate::landscape::render) const MESHES: usize = PARTS * LEVELS + 4;
     pub(in crate::landscape::render) fn prepare(
@@ -275,7 +275,7 @@ impl Grove {
         materials: &mut Materials,
         rocks: &Outcrops,
         opaque: MaterialHandle,
-        contact: [[MaterialHandle; WET]; 2],
+        contact: [[MaterialHandle; WET]; 4],
     ) -> Result<Self> {
         let Source {
             mut tree,
@@ -327,15 +327,22 @@ impl Grove {
             }
             let make = |wet: usize| -> Result<MaterialHandle> {
                 let [a, b, c] = [&owners[first], &owners[first + 1], &owners[first + 2]];
-                if i >= PARTS {
-                    let h = contact[i - PARTS][wet];
+                // Baked root and stem reuse the normal map as their cone:
+                // tangent XY and the opening fraction in BC3 alpha.
+                if !(2..PARTS).contains(&i) {
+                    let (row, opening) = if i < 2 {
+                        (i, b)
+                    } else {
+                        (2 + i - PARTS, &owners[i - PARTS])
+                    };
+                    let h = contact[row][wet];
                     materials.bind_pbr(
                         h,
                         &[
                             ("grain", textures::fixed(a)?),
                             ("normal", textures::fixed(b)?),
                             ("orm", textures::fixed(c)?),
-                            ("contact", textures::fixed(&owners[i - PARTS])?),
+                            ("contact", textures::fixed(opening)?),
                         ],
                     )?;
                     // Match the wetting response of the other wood layers.
@@ -398,7 +405,12 @@ impl Grove {
             if let Some(part) = tree.parts.get(i) {
                 let mut group = Vec::new();
                 for m in &part.levels {
-                    group.push(piece(m, None)?);
+                    if i < 2 {
+                        let chart: Vec<_> = m.vertices.iter().map(|v| v.uv).collect();
+                        group.push(piece(m, Some(&chart))?);
+                    } else {
+                        group.push(piece(m, None)?);
+                    }
                 }
                 levels.push(group);
             } else if i == 5 {

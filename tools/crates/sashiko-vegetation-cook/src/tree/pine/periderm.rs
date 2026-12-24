@@ -8,6 +8,26 @@ use wood::Ring;
 #[cfg(test)]
 mod tests;
 
+/// Broad longitudinal furrows in old bark, in metres. Bend the channels
+/// along the grain and let individual runs heal. Periodic coordinates
+/// keep both copies of the unwrap seam coincident.
+pub(super) fn furrow(id: u64, u: f32, arc: f32) -> f32 {
+    let age = ((3.6 - arc) / 2.).clamp(0., 1.);
+    if age == 0. {
+        return 0.;
+    }
+    let uv = [u + unit(id, 69), arc * 0.1 + unit(id, 70)];
+    let drift = 0.31 * bark::noise(uv, 8, 8)
+        + 0.122 * bark::noise(uv, 17, 26)
+        + 0.047 * bark::noise(uv, 29, 51);
+    let phase = uv[0] * 15. + drift;
+    let d = phase - phase.round();
+    let bond = bark::noise(uv, 18, 14);
+    let wear = (0.81 + 0.43 * bond + 0.23 * bark::noise(uv, 33, 34)).clamp(0., 1.);
+    let width = 0.153 + 0.041 * bark::noise(uv, 12, 12);
+    -0.015 * age * age * (3. - 2. * age) * wear * (-((d / width).powi(2))).exp()
+}
+
 #[derive(Default)]
 pub(super) struct Bed {
     rows: Vec<(f32, Ring)>,
@@ -106,6 +126,9 @@ impl Bed {
         w.stain = (w.stain - 0.36 * collar + 0.55 * scar).clamp(-1., 1.);
         w.grey *= maturity;
         w.rise *= maturity;
+        // Retain the cross-section between the sparse sides of the
+        // reduced bole. The height chart is expressed in millimetres.
+        w.rise += 1000. * furrow(id, u, arc) * maturity;
         w
     }
 

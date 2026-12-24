@@ -1,6 +1,20 @@
 use super::*;
 use std::collections::BTreeSet;
 
+#[test]
+fn basal_furrows_follow_the_seam_and_fade_before_the_crown() {
+    let mut deepest = 0f32;
+    for i in 0..512 {
+        let u = i as f32 / 512.;
+        let depth = -furrow(42, u, 0.7);
+        assert!((depth + furrow(42, u + 1., 0.7)).abs() < 0.00001);
+        assert!((0.0..=0.015).contains(&depth));
+        deepest = deepest.max(depth);
+        assert_eq!(furrow(42, u, 3.6), 0.);
+    }
+    assert!(deepest > 0.009);
+}
+
 fn cylinder() -> Bed {
     let mut bed = Bed::default();
     for row in 0..=12 {

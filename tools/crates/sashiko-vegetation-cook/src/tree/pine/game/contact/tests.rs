@@ -22,6 +22,11 @@ fn the_same_lip_shades_only_the_facing_sector_and_nearby_receivers() {
     let [right, left, _, _] = at(0.002);
     assert!(right < 100 && left == 255);
     assert_eq!(at(-0.002)[1], right);
+    let a = opening(at(0.002));
+    let b = opening(at(-0.002));
+    assert!(a[0] < 110 && b[0] > 145);
+    assert_eq!(a[3], b[3]);
+    assert_eq!(opening([255; 4]), [128, 128, 0, 255]);
     assert_eq!(at(REACH + 0.001), [255; 4]);
 }
 

@@ -153,6 +153,18 @@ fn operations(
         let mut response = format!("material_response(c{i},v,l,h,vh)");
         let mut area = format!("rect_response(rect,v,c{i})");
         let expr = match op {
+            Operation::MicroVisibility { base, map } => {
+                // Store the cone in world space, so a transformed instance
+                // follows the sun without a new bake. Keep VSM independent.
+                writeln!(declarations, "static float4 cone{i};").unwrap();
+                writeln!(body, "    float2 tilt{i}=texel{map}.rg*2.-1.;
+    cone{i}=float4(material_world(frame,float3(tilt{i},sqrt(saturate(1.-dot(tilt{i},tilt{i}))))),saturate(texel{map}.a));").unwrap();
+                writeln!(direct, "    float horizon{i}=sqrt(1.-cone{i}.w);
+    float lit{i}=smoothstep(horizon{i}-.16,horizon{i}+.16,dot(cone{i}.xyz,l))*saturate(4.*cone{i}.w);").unwrap();
+                response = format!("r{base}*lerp(1.,lit{i},saturate(2.*(1.-cone{i}.w)))");
+                area = format!("r{base}");
+                format!("c{base}; c{i}.ao*=.25+.75*cone{i}.w")
+            }
             Operation::Mineral {
                 base,
                 color,

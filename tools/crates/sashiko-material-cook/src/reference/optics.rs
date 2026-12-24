@@ -61,6 +61,21 @@ fn lerp(a: f32, b: f32, w: f32) -> f32 {
 }
 
 impl Sample {
+    /// A circular opening with half-angle theta passes sin²(theta) of
+    /// cosine-weighted light. Soften the horizon for filtered apertures.
+    pub fn micro_visibility(mut self, [r, g, _, a]: [f32; 4], light: &Light) -> Self {
+        let x = r * 2. - 1.;
+        let y = g * 2. - 1.;
+        let axis = Vec3::new(x, y, (1. - x * x - y * y).max(0.).sqrt()).normalize();
+        let open = a.clamp(0., 1.);
+        let horizon = (1. - open).sqrt();
+        let t = ((axis.dot(light.l) - horizon + 0.16) / 0.32).clamp(0., 1.);
+        let lit = t * t * (3. - 2. * t) * (open * 4.).min(1.);
+        self.direct *= 1. - (1. - lit) * (2. * (1. - open)).min(1.);
+        self.ao *= 0.25 + 0.75 * open;
+        self
+    }
+
     pub fn base<const DIRECT: bool>(p: &Reader<'_>, b: &Substrate, l: &Light) -> Self {
         let mut albedo = p.color(b.base_color);
         let mut normal = if DIRECT { p.normal(b.normal) } else { Vec3::Z };
