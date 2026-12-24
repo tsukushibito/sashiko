@@ -4,7 +4,7 @@
 use super::super::relief::Grid;
 use super::{Image, Maps, Surface, bark, noise, pixel};
 use sashiko_vegetation_cook::tree::pine::bark::{
-    COLLAR_END, Cork, CorkTile, DISTAL_START, SHAFT_MARGIN, shaft_width,
+    COLLAR_END, Cork, CorkTile, DISTAL_START, SHAFT_MARGIN, Weather, shaft_width,
 };
 mod lamina;
 
@@ -53,6 +53,9 @@ pub(super) fn bake(grain: &Grain, original: &Image, kind: Surface) -> Maps {
         let patina = noise(uv, 11, 8) + 0.48 * noise(uv, 43, 17);
         let fleck = noise(uv, 71, 49);
         let [light, _, _, rough] = grain.detail[y * n + x];
+        // Fragments between the broad bark islands and the fine laminae.
+        // Shaft charts inherit this same bed, including the collar.
+        let patch = Weather::bed(uv);
         let (tone, rust, contrast, roughness, depth) = if kind == Surface::OuterBark {
             let age = uv[0].min((1. - uv[0]) * 8.);
             let warm = ((age - 0.425) * 3.6).clamp(0., 1.);
@@ -74,14 +77,14 @@ pub(super) fn bake(grain: &Grain, original: &Image, kind: Surface) -> Maps {
                 0.39,
             )
         } else {
-            let fresh = 0.99 + 0.12 * patina + 0.09 * fleck + 0.19 * pigment;
+            let fresh = 0.99 + 0.12 * patina + 0.09 * fleck + 0.19 * pigment - 0.35 * patch.grey;
             let age = skin.age;
             let warmth = fresh - 0.685 * age;
             (
-                111. + patina * 9. + fleck * 6. - age * 4.,
+                111. + patina * 9. + fleck * 6. - age * 4. + 28. * patch.stain,
                 warmth.clamp(0.05, 1.),
                 98.,
-                168. + 25. * age,
+                168. + 25. * age + 18. * patch.grey,
                 0.31 + 0.11 * age,
             )
         };
@@ -102,7 +105,16 @@ pub(super) fn bake(grain: &Grain, original: &Image, kind: Surface) -> Maps {
             0,
             255,
         ]);
-        relief.push(depth * (luma - 0.086 * split + 0.038 * fibre) + strength * skin.height);
+        let lift = if kind == Surface::OuterBark {
+            0.016
+        } else {
+            0.064
+        };
+        relief.push(
+            depth * (luma - 0.086 * split + 0.038 * fibre)
+                + strength * skin.height
+                + lift * patch.rise,
+        );
         pixel([
             value * (1.044 + 0.408 * rust),
             value * (1.0 - 0.082 * rust),
@@ -208,7 +220,7 @@ pub(super) fn shaft(bole: &Maps, kind: Surface) -> Maps {
             b * (1. + 0.092 * wear),
         ])
     });
-    Maps {
+    let mut maps = Maps {
         color,
         normal: Image {
             side: w,
@@ -218,7 +230,67 @@ pub(super) fn shaft(bole: &Maps, kind: Surface) -> Maps {
             side: w,
             pixels: orm,
         },
+    };
+    if kind == Surface::Limb {
+        limb_weather(&mut maps);
     }
+    maps
+}
+
+// Let the long strips pass over several repeats of the fine grain. Keep
+// the exact wood match across the insertion and fade out before twigs.
+fn limb_weather(maps: &mut Maps) {
+    let w = maps.color.side;
+    let h = maps.color.height();
+    let mut lift = vec![0.; w * h];
+    for y in 0..h {
+        let v = (y as f32 + 0.5) / h as f32;
+        let take = ((v - COLLAR_END) / 0.055).clamp(0., 1.);
+        let age = ((DISTAL_START - v) / (DISTAL_START - COLLAR_END)).clamp(0., 1.);
+        let weight = take * take * (3. - 2. * take) * (age * 2.5).min(1.);
+        if weight == 0. {
+            continue;
+        }
+        for x in 0..w {
+            let i = y * w + x;
+            let u = (x as f32 + 0.5) / w as f32;
+            let patch = Weather::limb([u, v], age);
+            lift[i] = weight * patch.rise;
+            weather_color(
+                &mut maps.color.pixels[i],
+                &mut maps.orm.pixels[i],
+                patch,
+                weight,
+            );
+        }
+    }
+    for y in 1..h - 1 {
+        let v = (y as f32 + 0.5) / h as f32;
+        if !(COLLAR_END..DISTAL_START).contains(&v) {
+            continue;
+        }
+        for x in 0..w {
+            let i = y * w + x;
+            let dx = lift[y * w + (x + w - 1) % w] - lift[y * w + (x + 1) % w];
+            let dy = lift[i - w] - lift[i + w];
+            let [a, b, c, _] = maps.normal.pixels[i].map(|v| f32::from(v) - 127.5);
+            maps.normal.pixels[i] = encode([a + dx * 28., b + dy * 39., c]);
+        }
+    }
+}
+
+pub(super) fn weather_color(rgb: &mut [u8; 4], orm: &mut [u8; 4], patch: Weather, weight: f32) {
+    let [r, g, b, _] = rgb.map(f32::from);
+    let old = weight * patch.grey;
+    let tint = weight * (68. * patch.stain - 3. * patch.grey);
+    // Reduce chroma towards warm grey even on the least saturated
+    // patches. A constant RGB offset can turn these blue in the shade.
+    *rgb = pixel([
+        r + tint - old * (r - g) * 0.72,
+        g + tint,
+        b + tint + old * (g - b) * 0.64,
+    ]);
+    orm[1] = (f32::from(orm[1]) + 24. * old).round() as u8;
 }
 
 fn encode(values: [f32; 3]) -> [u8; 4] {
@@ -230,6 +302,69 @@ fn encode(values: [f32; 3]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_cork_keeps_warm_neutrals_and_wraps_at_twig_scars() {
+        for base in [[108, 104, 101, 255], [176, 110, 75, 255], [46, 46, 46, 255]] {
+            let mut color = base;
+            let mut orm = [235, 180, 0, 255];
+            weather_color(
+                &mut color,
+                &mut orm,
+                Weather {
+                    grey: 1.,
+                    stain: 0.,
+                    rise: 1.,
+                },
+                1.,
+            );
+            assert!(color[0] >= color[1] && color[1] >= color[2]);
+            assert!(color[0] - color[2] <= base[0] - base[2]);
+            assert!(orm[1] > 180);
+        }
+        for y in 0..256 {
+            let v = COLLAR_END + (DISTAL_START - COLLAR_END) * y as f32 / 256.;
+            let a = Weather::limb([0., v], 0.5);
+            let b = Weather::limb([1., v], 0.5);
+            assert!((a.rise - b.rise).abs() < 0.001);
+            assert!((a.stain - b.stain).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn primary_limb_has_large_remnants_without_bleeding_into_twigs() {
+        let w = 64;
+        let h = w * 16;
+        let flat = |pixel| Image::build_rect(w, h, |_, _| pixel);
+        let mut maps = Maps {
+            color: flat([158, 99, 75, 255]),
+            orm: flat([210, 175, 0, 255]),
+            normal: flat([128, 128, 255, 255]),
+        };
+        limb_weather(&mut maps);
+        let mut coarse = Vec::new();
+        for y in (0..h).step_by(16) {
+            let v = y as f32 / h as f32;
+            let band = &maps.color.pixels[y * w..(y + 16) * w];
+            if v >= DISTAL_START || v + 16. / h as f32 <= COLLAR_END {
+                assert!(band.iter().all(|&p| p == [158, 99, 75, 255]));
+            }
+            if (0.33..0.50).contains(&v) {
+                for x in (0..w).step_by(8) {
+                    let avg = band
+                        .chunks_exact(w)
+                        .flat_map(|row| &row[x..x + 8])
+                        .map(|p| usize::from(p[0]))
+                        .sum::<usize>()
+                        / 128;
+                    coarse.push(avg);
+                }
+            }
+        }
+        assert!(coarse.iter().max().unwrap() - coarse.iter().min().unwrap() > 25);
+        assert!(maps.normal.pixels.iter().any(|p| p[0].abs_diff(128) > 12));
+        assert!(maps.orm.pixels.iter().all(|p| p[0] == 210 && p[2] == 0));
+    }
 
     #[test]
     fn the_collar_starts_on_the_bole_and_weathers_towards_the_tip() {

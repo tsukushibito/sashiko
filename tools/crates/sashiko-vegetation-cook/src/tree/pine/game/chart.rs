@@ -8,6 +8,8 @@ pub struct Chart {
     rows: Vec<[f32; 2]>,
     /// Outer cork UV and estimated thickness at the centre of a texel.
     pub plates: Vec<Option<[f32; 3]>>,
+    // Authoring only. Shares the stem's arc-length parameterization.
+    pub weather: Vec<bark::Weather>,
 }
 
 impl Chart {
@@ -48,8 +50,11 @@ impl Chart {
     }
     pub fn base(&self, x: usize, y: usize) -> [f32; 2] {
         let u = (x as f32 + 0.5) / Self::WIDTH as f32;
-        let arc = (y as f32 - 1.5) * self.length() / (Self::HEIGHT - 4) as f32;
+        let arc = self.arc(y);
         [self.span[0] + self.span[1] * u, self.sample(arc, 0)]
+    }
+    pub(in super::super) fn arc(&self, y: usize) -> f32 {
+        (y as f32 - 1.5) * self.length() / (Self::HEIGHT - 4) as f32
     }
 
     pub(in super::super) fn sheet(

@@ -14,6 +14,7 @@ pub(super) struct Bed {
     points: Vec<Vec3>,
     sides: usize,
     root_exit: Option<f32>,
+    collars: Vec<f32>,
 }
 
 struct Sample {
@@ -29,7 +30,7 @@ struct Sample {
 #[derive(Default)]
 pub(super) struct Scar {
     pub rise: f32,
-    drift: [f32; 2],
+    pub drift: [f32; 2],
 }
 
 pub(super) fn scar(id: u64, u: f32, arc: f32) -> Scar {
@@ -57,6 +58,49 @@ pub(super) fn scar(id: u64, u: f32, arc: f32) -> Scar {
 }
 
 impl Bed {
+    pub(super) fn collar(&mut self, weights: impl Iterator<Item = f32>) {
+        self.collars.extend(weights);
+        debug_assert_eq!(self.collars.len(), self.points.len());
+    }
+
+    // Unwrap by distance along the bent stem. The same mantle determines
+    // which scales stay grey and what is visible in the gaps between them.
+    fn weather(&self, id: u64, u: f32, arc: f32) -> bark::Weather {
+        let i = self
+            .rows
+            .partition_point(|r| r.0 < arc)
+            .clamp(1, self.rows.len() - 1);
+        let (a, lo) = self.rows[i - 1];
+        let (b, hi) = self.rows[i];
+        let t = ((arc - a) / (b - a)).clamp(0., 1.);
+        let h = lo.p.y() + (hi.p.y() - lo.p.y()) * t;
+        let r = lo.r + (hi.r - lo.r) * t;
+        let collar = if self.collars.is_empty() {
+            0.
+        } else {
+            let x = u.rem_euclid(1.) * self.sides as f32;
+            let at = |row: usize, col: usize| self.collars[row * self.sides + col % self.sides];
+            let line = |row| {
+                let j = x as usize;
+                at(row, j) * (1. - x.fract()) + at(row, j + 1) * x.fract()
+            };
+            line(i - 1) * (1. - t) + line(i) * t
+        };
+        let knot = scar(id, u, arc);
+        let maturity = (r / 0.22).min(1.);
+        let age = (0.91 - 0.092 * h + 0.24 * collar).clamp(0.10, 0.9) * maturity;
+        let uv = [
+            u + unit(id, 73) - knot.drift[0],
+            (arc - knot.drift[1] - 0.093 * collar) * 0.1 + unit(id, 74),
+        ];
+        let mut w = bark::Weather::sample(uv, [9, 16], age);
+        let scar = (knot.rise * 46.).clamp(-0.45, 0.95);
+        w.stain = (w.stain - 0.36 * collar + 0.55 * scar).clamp(-1., 1.);
+        w.grey *= maturity;
+        w.rise *= maturity;
+        w
+    }
+
     pub(super) fn root(exit: f32) -> Self {
         Self {
             root_exit: Some(exit),
@@ -140,6 +184,22 @@ impl Bed {
             rows: (last / STEP).floor() as usize,
             tile: false,
         };
+        if self.root_exit.is_none()
+            && let Some(chart) = &mut model.topology.chart
+        {
+            use game::Chart;
+            chart.weather.reserve(Chart::WIDTH * Chart::HEIGHT);
+            for y in 0..Chart::HEIGHT {
+                if y.is_multiple_of(64) {
+                    check()?;
+                }
+                let arc = chart.arc(y);
+                for x in 0..Chart::WIDTH {
+                    let u = (x as f32 + 0.5) / Chart::WIDTH as f32;
+                    chart.weather.push(self.weather(id, u, arc));
+                }
+            }
+        }
         let cylinder = Cylinder { grid, id };
         let heights: Vec<_> = (0..grid.rows)
             .map(|j| {
@@ -336,6 +396,12 @@ impl Plate {
         let site = [center[0] / cylinder.grid.columns as f32, arc * 0.1];
         let shelter = 0.238 * bark::noise(site, 8, 12) + 0.145 * signed(id, 11);
         let weather = (exposure * (1.065 - ring.p.y() * 0.139 + shelter)).clamp(0., 1.);
+        let remnant = if bed.root_exit.is_some() {
+            0.
+        } else {
+            let upper = ((ring.p.y() - 1.7) / 1.7).clamp(0., 1.);
+            upper * bed.weather(cylinder.id, site[0], arc).grey
+        };
         let loss = (1.42 * bark::noise(site, 8, 27) + 0.27 * signed(id, 14)).clamp(0., 1.);
         let depth = (0.00082 + 0.00178 * weather) * (0.65 + 0.69 * unit(id, 7));
         // Older cork near the foot stays wider and builds up in thickness.
@@ -357,8 +423,9 @@ impl Plate {
                     + (arc * 0.096).min(0.17)
                     + 0.28 * (1. - weather)
                     + 0.107 * signed(id, 9)
-                    + 0.28 * loss)
-                    .min(0.815),
+                    + 0.28 * loss
+                    - 0.44 * remnant)
+                    .clamp(0.09, 0.815),
                 unit(id, 6),
             ],
             pitch: ring.r * TAU / cylinder.grid.columns as f32,

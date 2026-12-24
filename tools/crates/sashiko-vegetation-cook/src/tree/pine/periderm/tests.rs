@@ -18,6 +18,37 @@ fn cylinder() -> Bed {
 }
 
 #[test]
+fn older_mantles_wrap_the_fork_and_leave_the_leader_exposed() {
+    let mut bed = cylinder();
+    let n = bed.sides;
+    let sample = |bed: &Bed, u| bed.weather(42, u, 4.);
+    let untouched = sample(&bed, 0.5);
+    let centre = sample(&bed, 0.);
+    bed.collars.resize(bed.points.len(), 0.);
+    bed.collars[8 * n] = 1.;
+    assert_eq!(sample(&bed, 0.5).stain, untouched.stain);
+    assert!((sample(&bed, 0.).stain - centre.stain).abs() > 0.01);
+    for u in [0., 0.25 / n as f32, -0.75 / n as f32] {
+        let a = sample(&bed, u);
+        let b = sample(&bed, u + 1.);
+        assert!((a.grey - b.grey).abs() < 0.001);
+        assert!((a.stain - b.stain).abs() < 0.001);
+        assert!((a.rise - b.rise).abs() < 0.001);
+    }
+    let coverage = |h| {
+        (0..1024)
+            .map(|i| {
+                let u = (i % 128) as f32 / 128.;
+                bed.weather(42, u, h + (i / 128) as f32 * 0.10).grey
+            })
+            .sum::<f32>()
+            / 1024.
+    };
+    let upper = coverage(4.9);
+    assert!(upper > 0.02 && upper < coverage(0.4));
+}
+
+#[test]
 fn clefts_narrow_and_deepen_toward_the_foot() {
     use game::Chart;
     let bed = cylinder();

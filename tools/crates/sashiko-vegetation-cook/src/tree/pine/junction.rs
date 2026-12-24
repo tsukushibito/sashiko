@@ -359,8 +359,16 @@ impl Collars {
                     .map(|(row, ring)| [row.arc, ring[0].uv[1]]),
             );
         }
-        for (row, points) in self.rows.iter().zip(self.points.chunks_exact(self.stride)) {
+        for ((row, points), patches) in self
+            .rows
+            .iter()
+            .zip(self.points.chunks_exact(self.stride))
+            .zip(self.patches.chunks_exact(self.stride))
+        {
             bed.add(row.arc, row.ring, &points[..self.stride - 1]);
+            // The fillet knows the actual outline of each insertion,
+            // including oblique forks. Carry it into the bark coordinates.
+            bed.collar(patches[..self.stride - 1].iter().map(|p| p.weight));
         }
         let mut start = 0;
         for part in model

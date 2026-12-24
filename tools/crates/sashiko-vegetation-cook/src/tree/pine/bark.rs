@@ -80,6 +80,74 @@ pub struct Cork {
     pub edge: f32,
 }
 
+/// Larger remnants on the orange bed, shared by stem and branch charts.
+/// The periods count *patches*, not texture repeats. Both axes wrap.
+/// Keep the slow changes in pigment separate from the local occlusion.
+#[derive(Clone, Copy, Default)]
+pub struct Weather {
+    /// Remaining coverage of the oldest grey layer.
+    pub grey: f32,
+    /// Colour variation of the exposed intermediate layer.
+    pub stain: f32,
+    /// Relief relative to fresh bark, in millimetres.
+    pub rise: f32,
+}
+
+impl Weather {
+    pub fn bed(uv: [f32; 2]) -> Self {
+        Self::sample(uv, [5, 2], 0.39)
+    }
+
+    /// Healed twig sockets on the primary shaft. Use the bole's roll and
+    /// hollow profile at a smaller scale. The charts use the branch's own
+    /// angular offset and a longer axis than the common wood tile.
+    pub fn limb([u, v]: [f32; 2], age: f32) -> Self {
+        let arc = (v - COLLAR_END) * 10.;
+        let knot = super::periderm::scar(617, u, arc);
+        let uv = [u - knot.drift[0], v - knot.drift[1] * 0.1];
+        let mut w = Self::sample(uv, [4, 17], 0.59 * age);
+        w.rise += 145. * knot.rise;
+        w.stain = (w.stain + 35. * knot.rise).clamp(-1., 1.);
+        w
+    }
+
+    pub(super) fn sample(uv: [f32; 2], [nx, ny]: [i32; 2], age: f32) -> Self {
+        let band = |d: f32| {
+            let t = (0.5 + d * 5.).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let drift = noise(uv, nx, ny);
+        let cut = noise(uv, 4 * nx, 3 * ny);
+        let fray = noise(uv, 13 * nx, 12 * ny);
+        let q = [
+            uv[0] + (0.17 * drift + 0.043 * cut + 0.013 * fray) / nx as f32,
+            uv[1] + (0.20 * cut + 0.045 * fray) / ny as f32,
+        ];
+        let shelter = noise(q, nx + 1, ny + 1);
+        let fibre = noise(q, nx * 4, ny * 2);
+        let split = noise(q, nx * 8, ny * 3);
+        // Long strips tear through a larger weathered patch. Only the
+        // portion with an intact intermediate layer can carry old bark.
+        let bond = 0.35 * shelter + 0.55 * fibre + 0.26 * split + 0.085 * fray + 0.59 * (age - 0.5);
+        let middle = band(bond + 0.12);
+        let grey = middle * band(bond - 0.17 + 0.16 * cut);
+        // Bleached fibres run down a retained strip. Adjacent strips
+        // can differ in value without outlining the edge of every flake.
+        let bleach = band(fibre + 0.36 * split - 0.40);
+        let strip = band(shelter - 0.25 + 0.38 * fibre + 0.12 * fray);
+        let stain = (0.21 * drift + 0.35 * split + 0.52 * bleach - 0.54 * middle
+            + 0.68 * strip * grey
+            + 0.06)
+            .clamp(-1., 1.);
+        Self {
+            grey,
+            stain,
+            rise: (1.42 * middle + 1.66 * grey + 0.41 * shelter + 0.64 * split)
+                * (0.65 + 0.72 * age),
+        }
+    }
+}
+
 impl CorkTile {
     pub fn grow(seed: u64) -> Self {
         let grid = super::fracture::Grid {

@@ -149,8 +149,11 @@ impl Maps {
         let index = |x, y| y * w + x;
         // Preserve the relief of the thicker basal cork in the baked stem.
         // Cap the response of isolated curled edges, including their AO.
-        let height =
-            |x: usize, y: usize| chart.plates[index(x, y)].map_or(0., |p| p[2].min(0.0065));
+        let height = |x: usize, y: usize| {
+            let i = index(x, y);
+            chart.plates[i].map_or(0., |p| p[2].min(0.0065))
+        };
+        let relief = |x, y| height(x, y) + 0.001 * chart.weather[index(x, y)].rise;
         let at = |img: &Image, [u, v]: [f32; 2]| {
             let wrap = |f: f32, n| ((f * n as f32).floor() as i32).rem_euclid(n as i32) as usize;
             img.at(wrap(u, img.side), wrap(v, img.height()))
@@ -163,29 +166,37 @@ impl Maps {
                 None => (wood, chart.base(x, y)),
             };
             let [r, g, b, a] = at(&map.color, uv);
-            let left = height((x + w - 1) % w, y);
-            let right = height((x + 1) % w, y);
-            let down = height(x, (y + 1).min(h - 1));
-            let up = height(x, y.saturating_sub(1));
+            let left = (x + w - 1) % w;
+            let right = (x + 1) % w;
+            let down = (y + 1).min(h - 1);
+            let up = y.saturating_sub(1);
             let [nx, ny, _, _] = at(&map.normal, uv);
-            let dx = (nx as f32 - 127.5) / 127. + (left - right) * 172.;
-            let dy = (ny as f32 - 127.5) / 127. + (up - down) * 135.;
+            let dx = (nx as f32 - 127.5) / 127. + (relief(left, y) - relief(right, y)) * 172.;
+            let dy = (ny as f32 - 127.5) / 127. + (relief(x, up) - relief(x, down)) * 135.;
             let f = 127.5 / (1. + dx * dx + dy * dy).sqrt();
             normal.push(pixel([127.5 + f * dx, 127.5 + f * dy, 127.5 + f]));
             let broad = height((x + w - 4) % w, y)
                 + height((x + 4) % w, y)
                 + height(x, y.saturating_sub(5))
                 + height(x, (y + 5).min(h - 1));
-            let depression = (0.125 * (left + right + up + down + broad) - height(x, y)).max(0.);
+            let near = height(left, y) + height(right, y) + height(x, up) + height(x, down);
+            let depression = (0.125 * (near + broad) - height(x, y)).max(0.);
             let mut packed = at(&map.orm, uv);
             packed[0] = (packed[0] as f32 * (1. - 162. * depression).max(0.20)) as u8;
-            orm.push(packed);
             // Ground pigment and shaded clefts occupy less than one
             // sample at range. Preintegrate their contrast on the chart.
             let lip = (height(x, y) - broad * 0.25).max(0.);
             let tone = 1. + lip * 46. - depression * 91.;
             let [r, g, b] = [r, g, b].map(|c| ((c as f32 - 98.) * 1.19 + 98.) * tone);
-            [r as u8, g as u8, b as u8, a]
+            let mut rgb = [r as u8, g as u8, b as u8, a];
+            let weight = if chart.plates[index(x, y)].is_some() {
+                0.53
+            } else {
+                1.
+            };
+            cork::weather_color(&mut rgb, &mut packed, chart.weather[index(x, y)], weight);
+            orm.push(packed);
+            rgb
         });
         Self {
             color,
