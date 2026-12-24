@@ -300,6 +300,24 @@ impl Collars {
                 &vertices[..vertices.len().min(path.len() * stride - points.len())],
             );
         }
+        // The derivative of a narrow split can point through a sampled
+        // triangle on the inside of a sharp bend. Fit the undisplaced
+        // normals before the collar solve uses them as its fallback.
+        let end = points.len() - stride;
+        if periderm::limit_folds(&mut points, || {
+            (0..end).step_by(stride).flat_map(|row| {
+                (0..sides).flat_map(move |i| {
+                    let a = row + i;
+                    let b = row + (i + 1) % sides;
+                    [[a, b, a + stride], [a + stride, b, b + stride]]
+                })
+            })
+        }) {
+            for ring in points.chunks_exact_mut(stride) {
+                ring[sides].normal = ring[0].normal;
+            }
+            periderm::refit_tangents(&mut points);
+        }
         let rows = sections(path, &points, stride);
         let patches = vec![Fillet::default(); points.len()];
         Self {

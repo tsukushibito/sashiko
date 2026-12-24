@@ -226,7 +226,7 @@ pub(super) fn sweep<'a>(
             let r = ring.r + relief(surface, uv, theta, arc, ring.r, phase);
             let (r, n) = if surface == Surface::Bole {
                 let bump = |u, s| {
-                    (periderm::scar(id, u, s).rise + periderm::furrow(id, u, s))
+                    (periderm::scar(id, u, s).rise + periderm::mantle(id, u, s).rise)
                         * (ring.r / 0.25).min(1.)
                 };
                 let step = 1. / sides as f32;

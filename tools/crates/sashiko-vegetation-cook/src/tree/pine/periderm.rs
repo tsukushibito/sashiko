@@ -8,24 +8,72 @@ use wood::Ring;
 #[cfg(test)]
 mod tests;
 
-/// Broad longitudinal furrows in old bark, in metres. Bend the channels
-/// along the grain and let individual runs heal. Periodic coordinates
-/// keep both copies of the unwrap seam coincident.
-pub(super) fn furrow(id: u64, u: f32, arc: f32) -> f32 {
+/// The older mantle fractures into groups of smaller flakes. Work on the
+/// unwrapped stem so the fitted sheets and their reduced surface agree.
+/// The two nearest growth centres exchange places at a split. A third
+/// centre ends the run or turns it into a fork.
+#[derive(Default)]
+pub(super) struct Mantle {
+    pub rise: f32,
+    stain: f32,
+}
+
+pub(super) fn mantle(id: u64, u: f32, arc: f32) -> Mantle {
     let age = ((3.6 - arc) / 2.).clamp(0., 1.);
     if age == 0. {
-        return 0.;
+        return Mantle::default();
     }
-    let uv = [u + unit(id, 69), arc * 0.1 + unit(id, 70)];
-    let drift = 0.31 * bark::noise(uv, 8, 8)
-        + 0.122 * bark::noise(uv, 17, 26)
-        + 0.047 * bark::noise(uv, 29, 51);
-    let phase = uv[0] * 15. + drift;
-    let d = phase - phase.round();
-    let bond = bark::noise(uv, 18, 14);
-    let wear = (0.81 + 0.43 * bond + 0.23 * bark::noise(uv, 33, 34)).clamp(0., 1.);
-    let width = 0.153 + 0.041 * bark::noise(uv, 12, 12);
-    -0.015 * age * age * (3. - 2. * age) * wear * (-((d / width).powi(2))).exp()
+    let age = age * age * (3. - 2. * age);
+    let uv = [u.rem_euclid(1.) + unit(id, 69), arc * 0.1 + unit(id, 70)];
+    let grain = 0.32 * bark::noise(uv, 8, 12)
+        + 0.13 * bark::noise(uv, 21, 35)
+        + 0.050 * bark::noise(uv, 62, 117);
+    let slip = 0.20 * bark::noise(uv, 12, 18)
+        + 0.075 * bark::noise(uv, 39, 53)
+        + 0.026 * bark::noise(uv, 94, 131);
+    // The 75 cm reference bole has about 11 cm between centres
+    // around the stem and 24 cm along it. Use an integral ring count
+    // so faces grow with the basal flare without opening a seam.
+    const AROUND: i32 = 22;
+    let x = uv[0] * AROUND as f32 + grain;
+    let y = arc / 0.243 + slip;
+    let mut first = f32::INFINITY;
+    let mut center = [0.; 2];
+    // Include an extra site beyond each corner of the containing cell.
+    let mut sites = [[0.; 3]; 16];
+    let mut n = 0;
+    let mut patch = 0;
+    for row in y.floor() as i32 - 1..=y.floor() as i32 + 2 {
+        for col in x.floor() as i32 - 1..=x.floor() as i32 + 2 {
+            let key = mix(id ^ ((col.rem_euclid(AROUND) as u64 + 1) << 32) ^ row as u32 as u64);
+            let dx = col as f32 - x + signed(key, 1) * 0.38;
+            let dy = row as f32 - y + signed(key, 2) * 0.38;
+            let d = dx * dx + dy * dy;
+            sites[n] = [dx, dy, d];
+            n += 1;
+            if d < first {
+                center = [dx, dy];
+                first = d;
+                patch = key;
+            }
+        }
+    }
+    // Distance to the closest bisector. Account for the longer pitch
+    // along the grain so cross cuts stay as fine as lengthwise ones.
+    let mut gap2 = f32::INFINITY;
+    for [x, y, d] in sites {
+        let span = (center[0] - x).powi(2) + (0.42 * (center[1] - y)).powi(2);
+        if span > 0. {
+            gap2 = gap2.min((d - first).powi(2) / span);
+        }
+    }
+    let wear =
+        (0.84 + 0.32 * bark::noise(uv, 18, 22) + 0.19 * bark::noise(uv, 31, 49)).clamp(0., 1.);
+    let width = 0.205 + 0.050 * bark::noise(uv, 22, 26);
+    Mantle {
+        rise: -0.015 * age * wear * (-gap2 / (width * width)).exp(),
+        stain: age * signed(patch, 3) * (gap2.sqrt() * 5.).min(1.),
+    }
 }
 
 #[derive(Default)]
@@ -128,7 +176,9 @@ impl Bed {
         w.rise *= maturity;
         // Retain the cross-section between the sparse sides of the
         // reduced bole. The height chart is expressed in millimetres.
-        w.rise += 1000. * furrow(id, u, arc) * maturity;
+        let plate = mantle(id, u, arc);
+        w.rise += 1000. * plate.rise * maturity;
+        w.stain = (w.stain + 0.48 * plate.stain * maturity).clamp(-1., 1.);
         w
     }
 
@@ -778,6 +828,23 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32, basal: f32) {
     for v in &mut *vertices {
         v.normal = v.normal.normalize_or_zero();
     }
+    limit_folds(vertices, triangles);
+    refit_tangents(vertices);
+}
+
+pub(super) fn refit_tangents(vertices: &mut [Vertex]) {
+    for v in vertices {
+        let [x, y, z, sign] = v.tangent;
+        v.tangent = tangent_frame(v.normal, Vec3::new(x, y, z), sign);
+    }
+}
+
+/// Keep normals on the visible side of narrow cuts, both on the
+/// underlying sweep and on curled flakes. Only modify affected frames.
+pub(super) fn limit_folds<I: Iterator<Item = [usize; 3]>>(
+    vertices: &mut [Vertex],
+    triangles: impl Fn() -> I,
+) -> bool {
     // Limit the smoothing across acute folds. Project the three normals
     // toward their common face if their interpolant would point inside.
     // A sharp tip may put two neighbouring faces almost back to back.
@@ -803,11 +870,8 @@ fn shade(vertices: &mut [Vertex], indices: &[u32], first: u32, basal: f32) {
             }
         }
         if !adjusted {
-            break;
+            return pass > 0;
         }
     }
-    for v in vertices {
-        let [x, y, z, _] = v.tangent;
-        v.tangent = tangent_frame(v.normal, Vec3::new(x, y, z), 1.);
-    }
+    true
 }

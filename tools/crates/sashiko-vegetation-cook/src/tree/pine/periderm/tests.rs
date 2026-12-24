@@ -6,13 +6,43 @@ fn basal_furrows_follow_the_seam_and_fade_before_the_crown() {
     let mut deepest = 0f32;
     for i in 0..512 {
         let u = i as f32 / 512.;
-        let depth = -furrow(42, u, 0.7);
-        assert!((depth + furrow(42, u + 1., 0.7)).abs() < 0.00001);
+        let a = mantle(42, u, 0.7);
+        let b = mantle(42, u + 1., 0.7);
+        let depth = -a.rise;
+        assert!((a.rise - b.rise).abs() < 0.00001);
+        assert!((a.stain - b.stain).abs() < 0.00001);
         assert!((0.0..=0.015).contains(&depth));
         deepest = deepest.max(depth);
-        assert_eq!(furrow(42, u, 3.6), 0.);
+        let high = mantle(42, u, 3.6);
+        assert_eq!(high.rise, 0.);
+        assert_eq!(high.stain, 0.);
     }
     assert!(deepest > 0.009);
+}
+
+#[test]
+fn old_bark_splits_across_the_grain_while_keeping_the_longer_axis() {
+    // Sample at equal distances on a ~75 cm diameter lower bole.
+    // Long parallel flutes change almost exclusively around the hoop.
+    for id in [42, 85, 132] {
+        let mut across = 0.;
+        let mut along = 0.;
+        for y in 0..60 {
+            for x in 0..120 {
+                let u = x as f32 / 120.;
+                let arc = 0.3 + y as f32 * 0.02;
+                let face = mantle(id, u, arc);
+                let right = mantle(id, u + 1. / 120., arc);
+                let up = mantle(id, u, arc + 0.02);
+                across += (right.rise - face.rise).abs();
+                along += (up.rise - face.rise).abs();
+                assert!((-0.015..=0.).contains(&face.rise));
+                assert!(face.stain.abs() <= 1.);
+            }
+        }
+        let ratio = along / across;
+        assert!((0.32..0.92).contains(&ratio), "id={id} ratio={ratio}");
+    }
 }
 
 fn cylinder() -> Bed {
