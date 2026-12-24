@@ -277,6 +277,27 @@ pub(super) fn sweep<'a>(
     &mut model.parts[part].mesh.vertices[first as usize..]
 }
 
+// Deflections from the lean line, in metres, at successive heights from
+// the first live fork to the leader. A cubic join keeps the ring normals
+// continuous. A zero tangent at the fork continues the clear lower bole.
+fn leader_offset(f: f32) -> f32 {
+    let offsets = [0., -0.27, 0.23, 0.11, 0.75, 0.19, 0.57, 0.];
+    let last = offsets.len() - 1;
+    let u = f.clamp(0., 1.) * last as f32;
+    let i = (u as usize).min(last - 1);
+    let t = u - i as f32;
+    let slope = |j: usize| {
+        if j == 0 || j == last {
+            0.
+        } else {
+            (offsets[j + 1] - offsets[j - 1]) * 0.5
+        }
+    };
+    offsets[i]
+        + (offsets[i + 1] - offsets[i]) * t * t * (3. - 2. * t)
+        + (slope(i) * (1. - t) - slope(i + 1) * t) * t * (1. - t)
+}
+
 pub(super) fn stem(d: &Design, t: f32) -> Ring {
     // Successive elbows leave a recurring change of direction above each
     // year's leading branch. Keep the lower sweep independent of crown size.
@@ -295,14 +316,28 @@ pub(super) fn stem(d: &Design, t: f32) -> Ring {
         let phase = signed(s, n) * 1.2;
         (f * w + phase).sin() - phase.sin()
     };
-    let p = Vec3::new(
+    let mut p = Vec3::new(
         d.lean_m * (f * 1.54 - 0.54 * f * f)
             + d.bend * (0.31 * sway(13, 10.6) - 0.16 * sway(14, 18.5) + 0.048 * sway(15, 34.)),
         y,
         d.bend * (0.32 * sway(21, 7.5) + 0.105 * sway(22, 22.6) + 0.028 * sway(23, 46.)),
     );
     let toe = 0.68 * (-above * 3.4).exp();
-    let taper = (1. - f).max(0.).powf(0.77) / (1. - 1.3 / d.height_m).powf(0.77);
+    let mut taper = (1. - f).max(0.).powf(0.77) / (1. - 1.3 / d.height_m).powf(0.77);
+    if d.scaffold > 0. {
+        let crown = (f - d.crown_base) / (1. - d.crown_base);
+        let scale = (d.height_m * (1. - d.crown_base) / 6.).min(1.);
+        let x = d.lean_m * f
+            + d.bend
+                * (scale * leader_offset(crown) + 0.067 * sway(13, 16.4) - 0.024 * sway(14, 28.));
+        p[0] += (x - p.x()) * d.scaffold;
+        // Keep load-bearing wood through the first forks, with a finer
+        // leader in the last third of the crown.
+        let tip = ((1. - crown) * 3.).clamp(0., 1.);
+        let mature =
+            ((1. - f).max(0.) / (1. - 1.3 / d.height_m)).powf(0.52) * tip * tip * (3. - 2. * tip);
+        taper += (mature - taper) * d.scaffold;
+    }
     let knot = 0.025 * (y * 5. + 0.8).sin() + 0.018 * (y * 9.3).sin();
     let r = d.diameter_cm * 0.005 * (taper * (1. + knot + toe)).max(0.014);
     Ring::new(p, r)
@@ -326,13 +361,8 @@ pub(super) fn bole(model: &mut Model, d: &Design) -> junction::Collars {
             (i == steps || i.is_multiple_of(stride)).then_some(ring)
         })
         .collect();
-    let section = stem(d, 1.55 / d.height_m);
-    model.bark = section.p;
-    let axis = (stem(d, 1.57 / d.height_m).p - stem(d, 1.53 / d.height_m).p).normalize_or_zero();
-    let toward_sun = Vec3::new(-0.45, 0., 1.);
-    let outward = (toward_sun - axis * axis.dot(toward_sun)).normalize_or_zero();
-    model.bark_patch = section.p + outward * section.r;
-    model.bark_axis = axis;
+    model.bark = stem(d, 1.55 / d.height_m).p;
+    (model.bark_patch, model.bark_axis, _) = super::bark_view(d);
     sweep(model, Surface::Bole, &path, 192, d.seed);
     junction::Collars::new(model, &path, 192)
 }

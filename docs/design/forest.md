@@ -110,9 +110,13 @@
 ## 草原のアカマツをゲームに配置する
 
 [`akamatsu-meadow`](../../tools/crates/sashiko-vegetation-cook/src/tree/pine.rs) は
-[草原の目標画像](satoyama/Satoyama-02-Meadow.png)の左の一本を基準に、傾いた主幹、水平に伸びる下枝、空が抜ける樹冠を作ります。
-主幹 9.1 m、胸高直径 67 cm、枝張りの設計値 13.55 m、針葉の基準長 9.3 cm です。
-`layering` は日当たりのよい外側へ枝を伸ばす強さです。0 で原木の枝ぶりに戻ります。
+[草原の目標画像](satoyama/Satoyama-02-Meadow.png)の左の一本を基準に、傾いた主幹から右上に太い一枝が伸び、先端に向かって下がる姿を作ります。
+主幹 9.1 m、胸高直径 83 cm、生枝の開始高比 0.31、枝張り 13.55 m、針葉長 9.3 cm は制作上の設計値です。
+
+`scaffold` は大枝を支える主幹の太さの残し方、分岐より上の曲がり、主枝の向きと太さの差をまとめて調整します。
+幹の中心線は生枝の開始高から梢までの相対位置で曲げます。最初の大枝は付け根からしばらく空けてから小枝を出し、枝の間から空が見えるようにします。
+`layering` は枝の張り出しと垂れを調整します。草原の松は両方が 1、`akamatsu-master` は両方が 0 です。
+ゲームの幹の当たり判定と地上 1.55 m の接写基準点にも、原木と同じ中心線と半径を使います。
 [制作手順](../development/production-tools.md#akamatsu-meadow)と[検証結果](../verification/vegetation.md#akamatsu-meadow)を参照してください。
 
 [ゲーム用の生成器](../../tools/crates/sashiko-vegetation-cook/src/tree/pine/game.rs)は原木と同じ接合を解いてから、根、幹、枝を断面単位で間引きます。

@@ -34,18 +34,39 @@ fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
             assert!((v * game::Chart::HEIGHT as f32 - y as f32 - 0.5).abs() < 0.01);
         }
     }
-    // A fixed QA close-up is tied to this exact shoulder of the trunk.
-    assert!((tree.patch - Vec3::new(0.6524364, 1.6078069, 0.25136337)).length() < 0.0001);
-    assert!((tree.axis - Vec3::new(0.45871294, 0.8885845, 0.00020391)).length() < 0.0001);
+    let (anchor, axis, normal) = bark_view(&design);
+    assert_eq!((tree.patch, tree.axis), (anchor, axis));
+    let section = wood::stem(&design, 1.55 / design.height_m);
+    assert!((anchor - section.p - normal * section.r).length() < 1e-5);
+    assert!(normal.z() > 0.8 && normal.dot(axis).abs() < 1e-5);
+}
+
+#[test]
+fn meadow_carries_weight_through_the_forks_and_tapers_at_the_leader() {
+    let d = Design::meadow();
+    let stem = |y| wood::stem(&d, y / d.height_m);
+    let chest = stem(1.3);
+    assert!((0.39..0.44).contains(&chest.r));
+    assert!(stem(5.6).r > 0.58 * chest.r);
+    assert!(stem(8.5).r < 0.15 * chest.r);
+    let dx = |y| stem(y + 0.8).p.x() - stem(y).p.x();
+    assert!(dx(3.8) > 0.45 && dx(4.7) < 0.2 && dx(5.5) > 0.4);
+    for [x, y, z, r] in game::stem_profile(&d).unwrap() {
+        let section = stem(y);
+        assert!((section.p - Vec3::new(x, y, z)).length() < 1e-5);
+        assert!(r >= section.r - 1e-5);
+    }
 }
 
 #[test]
 fn authoring_ranges_and_stale_requests_are_checked_before_growth() {
     let mut d = Design::default();
-    assert_eq!(
-        d,
-        serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap()
-    );
+    let mut adjusted = Design::meadow();
+    Parameter::Scaffold.set(&mut adjusted, 0.45).unwrap();
+    for design in [&d, &Design::meadow(), &adjusted] {
+        let bytes = serde_json::to_vec(design).unwrap();
+        assert_eq!(design, &serde_json::from_slice::<Design>(&bytes).unwrap());
+    }
     for &p in Parameter::ALL {
         assert!(p.set(&mut d, f32::NAN).is_err());
         assert!(p.set(&mut d, p.range()[1] + 1.).is_err());
@@ -102,6 +123,7 @@ fn bark_frames_face_out_on_thin_folds_and_tight_bends() {
     // The folded returns near the root and the inside of a short,
     // leaning trunk each stress a different part of the normal fit.
     for d in [
+        Design::meadow(),
         Design {
             seed: 5,
             ..Design::default()

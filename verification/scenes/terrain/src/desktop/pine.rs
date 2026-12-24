@@ -1,5 +1,6 @@
 //! The same plot and camera script drive captures, timing and free flight.
 use super::*;
+use sashiko_vegetation_cook::tree::pine::{Design, bark_view};
 
 #[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
 pub(super) enum Mode {
@@ -30,11 +31,8 @@ impl View {
                 .ok_or("camera outside pine plot")
         };
         let base = Vec3::new(0., floor(0., 0.)? - sashiko::terrain::TreeGrove::INSET, 0.);
-        // Same surface sample and radial normal as the master at 1.55 m.
-        let patch = base + Vec3::new(0.6524364, 1.6078069, 0.25136337);
-        let axis = Vec3::new(0.45871294, 0.8885845, 0.00020391);
-        let light = Vec3::new(-0.45, 0., 1.);
-        let normal = (light - axis * axis.dot(light)).normalize_or_zero();
+        let (patch, axis, normal) = bark_view(&Design::meadow());
+        let patch = base + patch;
         let tangent = axis.cross(normal);
         let phase = (tick - 1) as f32 * std::f32::consts::TAU / 600.;
         let u = 0.5 - 0.5 * phase.cos();

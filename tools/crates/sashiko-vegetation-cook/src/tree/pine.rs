@@ -82,6 +82,8 @@ parameters! {
     Flare root_spread 1. [0.55, 1.5],
     #[serde(default,skip_serializing_if="vertical")]
     Layering layering 0. [0.,1.],
+    #[serde(default,skip_serializing_if="vertical")]
+    Scaffold scaffold 0. [0.,1.],
 }
 
 impl Design {
@@ -90,15 +92,16 @@ impl Design {
     pub fn meadow() -> Self {
         Self {
             height_m: 9.1,
-            diameter_cm: 67.,
+            diameter_cm: 83.,
             lean_m: 2.44,
-            bend: 0.42,
+            bend: 0.76,
             spread_m: 13.55,
-            crown_base: 0.384,
-            ramification: 0.97,
+            crown_base: 0.31,
+            ramification: 1.08,
             density: 1.13,
             needle_cm: 9.3,
             layering: 1.,
+            scaffold: 1.,
             ..Self::default()
         }
     }
@@ -256,6 +259,17 @@ impl Model {
         let i = self.mesh_index(surface);
         &mut self.parts[i].mesh
     }
+}
+
+/// Close-up anchor, stem axis and outward normal on the nominal bole.
+/// Reproduce the authoring view without building the tree or sampling relief.
+pub fn bark_view(d: &Design) -> (Vec3, Vec3, Vec3) {
+    let section = wood::stem(d, 1.55 / d.height_m);
+    let axis = (wood::stem(d, 1.57 / d.height_m).p - wood::stem(d, 1.53 / d.height_m).p)
+        .normalize_or_zero();
+    let toward_sun = Vec3::new(-0.45, 0., 1.);
+    let outward = (toward_sun - axis * axis.dot(toward_sun)).normalize_or_zero();
+    (section.p + outward * section.r, axis, outward)
 }
 
 pub fn generate(d: &Design, cancelled: impl Fn() -> bool) -> Result<Model, Error> {

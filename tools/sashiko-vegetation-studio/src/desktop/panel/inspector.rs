@@ -217,12 +217,20 @@ impl Panel {
                 )?;
                 self.button(
                     rect(166., 202., 140., 32.),
-                    "枝先と針葉",
+                    "枝と針葉",
                     Tab(fields::Tab::Foliage),
                     leaves,
                 )?;
                 let params: &[_] = if leaves {
-                    &[Ramification, Layering, Density, Length, Old, Cones]
+                    &[
+                        Scaffold,
+                        Ramification,
+                        Layering,
+                        Density,
+                        Length,
+                        Old,
+                        Cones,
+                    ]
                 } else {
                     &[Height, Diameter, Lean, Bend, Spread, Base, Flare]
                 };
