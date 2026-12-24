@@ -92,7 +92,7 @@ impl Design {
     pub fn meadow() -> Self {
         Self {
             height_m: 9.1,
-            diameter_cm: 83.,
+            diameter_cm: 75.,
             lean_m: 2.44,
             bend: 0.76,
             spread_m: 13.55,

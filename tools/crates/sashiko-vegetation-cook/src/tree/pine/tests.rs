@@ -46,7 +46,9 @@ fn meadow_carries_weight_through_the_forks_and_tapers_at_the_leader() {
     let d = Design::meadow();
     let stem = |y| wood::stem(&d, y / d.height_m);
     let chest = stem(1.3);
-    assert!((0.39..0.44).contains(&chest.r));
+    assert_eq!(d.diameter_cm, 75.);
+    // The nominal radius excludes the small knot and root flare at 1.3 m.
+    assert!((chest.r - 0.375).abs() < 0.015);
     assert!(stem(5.6).r > 0.58 * chest.r);
     assert!(stem(8.5).r < 0.15 * chest.r);
     let dx = |y| stem(y + 0.8).p.x() - stem(y).p.x();
