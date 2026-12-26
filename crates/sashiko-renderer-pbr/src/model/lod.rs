@@ -113,6 +113,11 @@ pub struct LodLayer {
 }
 
 impl LodLayer {
+    /// Fraction on this side of the common screen door (255 is opaque).
+    pub fn coverage(self) -> u8 {
+        self.coverage
+    }
+
     /// Adjacent levels occupy opposite ends of the same dither distribution.
     /// The side stays fixed when a level moves between two transition bands.
     #[must_use]

@@ -79,7 +79,97 @@ BladeVertex distant_leaf(uint address, float3 grid, CameraData camera) {
           |(low<<23u)|(high<<26u)|(1u<<29u)|(uint(plume)<<30u);
     return v;
 }
+// A shoot instance spans paired, tapered ribbons and one supporting
+// axis. Only the width vector faces the eye. Growth, bend, age and the
+// diffuse normal are fixed in the tree's frame, including in backlight.
+BladeVertex pine_vertex(uint address,float3 grid,CameraData camera) {
+    float4 p=asfloat(transform_table.Load4(address));
+    float4 q=asfloat(transform_table.Load4(address+16u));
+    float4 right=asfloat(transform_table.Load4(address+32u));
+    float4 axis=asfloat(transform_table.Load4(address+48u));
+    float4 up=asfloat(transform_table.Load4(address+64u));
+    float4 state=asfloat(transform_table.Load4(address+80u));
+    float k=grid.z-16., pair=floor(k*.5), t=grid.y;
+    float side=frac(k*.5)*4.-1.;
+    uint bits=uint(up.w);
+    float capacity=float(bits&255u);
+    bool twig=pair>=capacity;
+    bool bud=twig && side>0.;
+    BladeVertex v=(BladeVertex)0;
+    v.mask=(1u<<30u)|((bits>>8u)&255u)|((bits>>16u)<<9u);
+    v.position=p.xyz;
+    if(pair>=q.w && !twig) return v;
+
+    // Mirror the master's basal old needles, shared sheath, phyllotaxis
+    // and paired divergence. Keep the first pairs dispersed along the stem.
+    float3 h=frac((pair+1.)*float3(.754878,.56984,.438579)+axis.w*float3(31.,43.,71.));
+    float3 rnd=frac(h.yzx*float3(43.51,35.31,23.77)+h.zxy*17.33);
+    float z=.08+.89*pow(max(.0001,h.x),.75);
+    bool old=z<.34 && rnd.z<saturate(state.x/.195);
+    float sn,cs;
+    sincos(pair*2.39996+axis.w*6.283185+h.y*.21,sn,cs);
+    // The master turns up at 51% of the stem. Follow the same polyline
+    // for both the attachment and its support. The one-span grids keep
+    // a straight support, so a reduced twig cannot leave needles floating.
+    float rise=capacity>32. ? .205*length(q.xyz) : 0.;
+    float3 origin=p.xyz+q.xyz*z-up.xyz*(rise*min(z,1.-z));
+    float3 growth=grass_unit(q.xyz+up.xyz*(rise*(2.*z-1.)));
+    float3 radial=cs*right.xyz+sn*cross(growth,right.xyz);
+    float3 tangent=grass_unit(cross(growth,radial));
+    float angle=1.26-.60*z+.39*(h.z*2.-1.)+(old?.37:0.);
+    sincos(angle,sn,cs);
+    float3 forward=growth*cs+radial*sn;
+    float3 dir=grass_unit(forward+tangent*(side*(.015+.124*rnd.x*rnd.x)));
+    float3 bend=-up.xyz*(.08+.23*rnd.y)+tangent*(.18*(rnd.z*2.-1.));
+    float len=p.w*clamp((.90+.28*frac(h.y*17.+side*.11))*(1.-.35*pow(z,9.)),state.z,state.w);
+    float taper=1.-.92*t*t*t;
+    if(capacity>56.) {
+        // Use the four nonuniform rings and pointed tip of shoot::needle.
+        // The integral of their linearly interpolated radii is .8264.
+        taper=t==0. ? .78:t==.25 ? 1.:t==.5 ? .91:t==.75 ? .58:0.;
+        t=t==0. ? 0.:t==.25 ? .32:t==.5 ? .66:t==.75 ? .92:1.;
+    }
+    float3 pos=origin+radial*(.0014*(p.w/.096))+len*t*(dir+bend*t);
+    float3 along=grass_unit(dir+bend*(2.*t));
+    // Trapezoidal integrals of the taper sampled at 4/2/1 segments.
+    float width=right.w*taper/(capacity>56. ? .8264 : capacity>32. ? .7125 : .54);
+    if(twig) {
+        if(capacity>56.) t=grid.y;
+        pos=p.xyz+q.xyz*t-up.xyz*(rise*min(t,1.-t));
+        along=axis.xyz;
+        width=(.0068-.0022*t)*(p.w/.096);
+        if(bud) {
+            // The terminal scale closes the cut stem. Its length follows
+            // the shoot, independent of the authored needle length.
+            along=grass_unit(axis.xyz+.21*up.xyz);
+            pos=p.xyz+q.xyz+along*(t*.105*length(q.xyz));
+            width=(.0053-.0051*t*t)*(p.w/.096);
+        }
+    }
+    float3 normal=grass_unit(axis.xyz*.28+radial*.64+float3(0,.87,0));
+    if(capacity>56.) {
+        // Match the master's triangular section (perimeter 4.864 radii).
+        // The first and last lanes coincide, closing the seam.
+        float turn=side*(rnd.x-.5)*3.06*t;
+        float3 a=grass_unit(cross(along,twig?right.xyz:tangent));
+        float3 b=cross(a,along);
+        sincos(turn,sn,cs);
+        float2 xy=grid.x==1.?float2(0,.87):float2(grid.x==2.?-.92:.92,-.33);
+        float3 shell=(a*cs+b*sn)*xy.x+(b*cs-a*sn)*xy.y;
+        v.position=pos+shell*(width*.646);
+        normal=grass_unit(normal*.65+shell);
+    } else {
+        float3 edge=grass_unit(cross(camera.eye.xyz-pos,along));
+        v.position=pos+(grid.x-.5)*width*edge;
+    }
+    v.normal=normal;
+    v.tangent=float4(grass_unit(cross(normal,along)),-1.);
+    float age=old?.86+.11*rnd.x:clamp(state.y+.32*(rnd.x-.5)+.37*(z-.59),.1,.76);
+    v.uv=float2(t,bud?-2.:twig?-1.:age);
+    return v;
+}
 BladeVertex blade_vertex(uint address,float3 grid,CameraData camera) {
+    [branch] if(grid.z>=16.) return pine_vertex(address,grid,camera);
     [branch] if(grid.z<0.) return distant_leaf(address,grid,camera);
     float4 p=asfloat(transform_table.Load4(address));
     float4 q=asfloat(transform_table.Load4(address+16));

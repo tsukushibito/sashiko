@@ -7,6 +7,7 @@ pub(super) enum Mode {
     Off,
     Normal,
     Detail,
+    Cards,
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -18,11 +19,19 @@ pub(super) enum View {
     Roots,
     Collar,
     Crown,
+    Needles,
+    Canopy,
+    Sprig,
+    CrownFlight,
     Woods,
     Approach,
     Walk,
 }
 
+const CANOPY: [[f32; 3]; 2] = [[1.65, 7.15, 4.42], [2., 7.88, 1.4]];
+
+#[cfg(test)]
+mod tests;
 impl View {
     pub(super) fn lens(self, ground: &Ground, tick: u32) -> Result<Lens> {
         let floor = |x, z| {
@@ -54,6 +63,23 @@ impl View {
             Self::Collar => {
                 let at = base + Vec3::new(0., 0.26, 0.);
                 (at + (whole - at) * 0.14, at)
+            }
+            Self::Needles => (
+                base + Vec3::new(2.60, 9.46, 0.69),
+                base + Vec3::new(2.62, 9.46, 0.42),
+            ),
+            Self::Sprig => (
+                base + Vec3::new(2.58, 9.47, 0.99),
+                base + Vec3::new(2.62, 9.46, 0.42),
+            ),
+            Self::Canopy => (base + Vec3::from(CANOPY[0]), base + Vec3::from(CANOPY[1])),
+            Self::CrownFlight => {
+                let near = Vec3::new(2.60, 9.46, 0.69);
+                let far = Vec3::new(1.4, 5.5, 13.);
+                (
+                    base + near + (far - near) * u,
+                    base + Vec3::new(2.62, 9.46, 0.42) + Vec3::new(-0.32, -1.86, -0.42) * u,
+                )
             }
             Self::Crown => (
                 base + Vec3::new(1.4, 5.5, 6.5),
@@ -88,7 +114,8 @@ impl View {
 fn exercise(input: &mut Controls, frame: u32) -> bool {
     use KeyCode::*;
     let keys = [
-        Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit8, KeyB, KeyB, Digit7,
+        Digit1, Digit2, Digit3, KeyB, KeyB, Digit4, Digit5, Digit6, Digit8, KeyB, KeyB, Digit9,
+        KeyN, KeyN, Digit0, Digit7,
     ];
     let step = (frame - 1) / 18;
     if let Some(&k) = keys.get(step as usize) {
@@ -137,9 +164,7 @@ pub(super) fn run(
             if (stage.rt.lens.eye - View::Woods.lens(&stage.rt.ground, 1)?.eye).length() < 0.5 {
                 return Err("pine free flight did not move".into());
             }
-            println!(
-                "pine check: eight views, trunk and root relief on/off/on and movement passed"
-            );
+            println!("pine check: ten views, bark and GPU needles on/off/on and movement passed");
             break;
         }
         let mut lens = stage.rt.lens;
@@ -156,6 +181,12 @@ pub(super) fn run(
                     Digit6 => View::Crown,
                     Digit7 => View::Woods,
                     Digit8 => View::Collar,
+                    Digit9 => View::Needles,
+                    Digit0 => View::Canopy,
+                    KeyN => {
+                        stage.rt.grove.cards_only = !stage.rt.grove.cards_only;
+                        continue;
+                    }
                     KeyB => {
                         stage.rt.grove.hide_relief = !stage.rt.grove.hide_relief;
                         cut = true;
@@ -193,6 +224,10 @@ pub(super) fn run(
         })?;
         if options.pine_check && frame.is_multiple_of(18) {
             let c = stage.rt.grove.counts;
+            let step = frame / 18;
+            if matches!(step, 12..=15) && (c.needle_shoots > 0) != (step != 13) {
+                return Err(format!("pine needle path missing at frame {frame}: {c:?}").into());
+            }
             if c.triangles == 0
                 || (c.bark_meshlets > 0) != matches!(frame / 18, 3 | 5 | 6 | 7 | 9 | 11)
             {

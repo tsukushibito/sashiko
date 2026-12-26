@@ -68,6 +68,7 @@ impl Preview {
             field.view,
             field.motion.bytes(),
             field.materials(),
+            Default::default(),
         )?)
     }
 }

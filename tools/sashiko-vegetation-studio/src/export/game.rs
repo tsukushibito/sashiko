@@ -71,6 +71,7 @@ pub(crate) fn pine(out: &Path, design: &PineDesign, materials: &Path) -> Result<
 
 pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> {
     let game::Game {
+        shoots,
         mut levels,
         trunk,
         atlas,
@@ -141,6 +142,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
     let tree = cook_tree(TreeSource::Levels(parts))?;
     let model = tree.encode();
     let detail = TreeDetail {
+        shoots,
         skins: skins.try_into().map_err(|_| "missing pine material")?,
         bark,
         shadow,
@@ -198,6 +200,8 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
     let summary = json!({"schema":1,"height_m":height,"trunk_radius_m":design.diameter_cm*0.005,
         "stem":game::stem_profile(design)?,
         "patch":patch.to_array(),"axis":axis.to_array(),"master_triangles":original_triangles,
+        "shoots":detail.shoots.len(),
+        "needle_pairs":detail.shoots.iter().map(|s| s.bud[3] as usize).sum::<usize>(),
         "triangles":counts,"parts":["root","bole","limb","needle"],"bark_triangles":detail.bark.mesh.indices.len()/3,
         "meshlets":detail.bark.meshlet_count(),"pages":detail.bark.pages.len(),"shadow_triangles":detail.shadow.faces.len(),
         "tree_bytes":model.len(),"bark_bytes":bytes.len(),"levels":views,"wind_format":WIND_FORMAT});

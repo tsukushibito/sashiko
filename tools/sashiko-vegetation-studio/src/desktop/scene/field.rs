@@ -79,7 +79,7 @@ impl Field {
             counts: [0; 6],
         })
     }
-    pub fn materials(&self) -> [sashiko_renderer_pbr::material::MaterialHandle; 15] {
+    pub fn materials(&self) -> [sashiko_renderer_pbr::material::MaterialHandle; 16] {
         std::array::from_fn(|i| {
             let group = if i / 5 == 1 {
                 self.verge.as_ref().unwrap_or(&self.plot)

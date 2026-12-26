@@ -305,7 +305,81 @@ impl Atlas {
     }
 }
 
-pub(super) fn build(model: &Model, axes: &[shafts::Axes; 3]) -> ([Mesh; 3], Atlas) {
+use sashiko_vegetation::model::relief::Shoot as CrownShoot;
+
+// For a convex cross section the mean width over azimuth is perimeter / pi.
+// Integrate the actual bent, tapered, instanced triangles. Do not infer
+// thickness from the density of a folded card or its alpha cutoff.
+fn measure(shoot: &Shoot, placement: Placement, base: Vec3) -> CrownShoot {
+    let mut arc = 0.;
+    let mut old = 0;
+    let mut live = 0.;
+    let mut lo = f32::INFINITY;
+    let mut hi = 0_f32;
+    let mut area = 0.;
+    for part in &shoot.parts {
+        if part.surface != Surface::Needle {
+            continue;
+        }
+        for vertices in part.mesh.vertices.as_chunks::<13>().0 {
+            let p: [Vec3; 13] =
+                std::array::from_fn(|i| placement.point(vertices[i].position) - placement.base);
+            let shade = vertices[0].uv[1];
+            if shade > 0.81 {
+                old += 1;
+            } else {
+                live += shade;
+            }
+            let mut length = 0.;
+            let mut last = Vec3::ZERO;
+            for ring in 0..=4 {
+                let j = ring * 3;
+                let center = if ring == 4 {
+                    p[12]
+                } else {
+                    (p[j] + p[j + 1] + p[j + 2]) / 3.
+                };
+                if ring != 0 {
+                    length += (center - last).length();
+                    for edge in 0..3 {
+                        let next = (edge + 1) % 3;
+                        let a = p[j - 3 + edge];
+                        let b = p[j - 3 + next];
+                        let c = p[(j + edge).min(12)];
+                        let d = p[(j + next).min(12)];
+                        area +=
+                            0.5 * ((b - a).cross(c - a).length() + (d - c).cross(b - c).length());
+                    }
+                }
+                last = center;
+            }
+            arc += length;
+            lo = lo.min(length);
+            hi = hi.max(length);
+        }
+    }
+    let count = 2 * shoot.pairs;
+    let mean = arc / count as f32;
+    let dir = placement.point(shoot.bud) - placement.base;
+    let up = placement.axes[1].normalize_or_zero();
+    CrownShoot {
+        base: [base.x(), base.y(), base.z(), mean],
+        bud: [dir.x(), dir.y(), dir.z(), shoot.pairs as f32],
+        variation: [
+            old as f32 / count as f32,
+            live / (count - old).max(1) as f32,
+            lo / mean,
+            hi / mean,
+        ],
+        up: [up.x(), up.y(), up.z(), area / std::f32::consts::PI],
+    }
+}
+
+pub(super) fn build(
+    model: &Model,
+    axes: &[shafts::Axes; 3],
+) -> ([Mesh; 3], Atlas, Vec<CrownShoot>) {
+    let mut shoots = Vec::with_capacity(model.topology.tips.len());
     let mut atlas = Atlas {
         side: SIDE,
         pixels: vec![[59, 85, 46, 0]; SIDE * SIDE],
@@ -342,6 +416,10 @@ pub(super) fn build(model: &Model, axes: &[shafts::Axes; 3]) -> ([Mesh; 3], Atla
                 None => Some(t.tip_stems[i]),
             };
             let base = axes[level].attach(parent, base);
+            if level == 0 {
+                let (id, p) = tips[0];
+                shoots.push(measure(&model.shoots[id], p, base));
+            }
             let roll = unit(i as u64, 132) * TAU;
             // The axial leader and side shoots overlap. Give them different
             // rolls and reduce whole forks together at the next mesh level.
@@ -353,5 +431,5 @@ pub(super) fn build(model: &Model, axes: &[shafts::Axes; 3]) -> ([Mesh; 3], Atla
             }
         }
     }
-    (meshes, atlas)
+    (meshes, atlas, shoots)
 }

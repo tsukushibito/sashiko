@@ -1,6 +1,23 @@
 // Both the split meadow pass and its forward fallback use this response.
 // Preserve the original material channels in the editor's inspection modes.
 void meadow_surface(inout Surface s, uint flags, float2 uv) {
+    // 10 in the upper pair is reserved for conifer shoots. Grass
+    // always sets bit 30, ordinary instances set neither bit.
+    if ((flags & 0xc0000000u)==0x80000000u) {
+        bool twig=uv.y<0.;
+        float wet=float((flags>>10u)&255u)/255.;
+        float3 pigment=uv.y>.81 ? float3(152,107,54)
+                         : float3(33,64,37)+float3(82,89,39)*uv.y;
+        float3 rgb=twig?(uv.y< -1.5?float3(161,102,56):float3(109,72,41)):pigment*(.74+.61*uv.x);
+        s.base_color=pow(saturate(rgb/255.),2.2)*(1.-.26*wet);
+        s.normal=s.geometric_normal;
+        s.grass_kind=GRASS_LEAF;
+        s.roughness=lerp(.58,.31,wet);
+        s.occlusion=lerp(.78,1.,uv.x);
+        s.transmission=twig?0.:.34;
+        s.overhead=.1*(1.-uv.x);
+        return;
+    }
     if (material.flags.w != 1u || (flags & (1u<<30u)) == 0u) return;
     bool plume = (flags & (1u<<31u)) != 0u;
     s.grass_kind = plume ? GRASS_PLUME : GRASS_LEAF;

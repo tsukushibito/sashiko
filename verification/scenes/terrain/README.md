@@ -426,6 +426,9 @@ foreach ($mode in 'normal','detail') {
 1〜8 で `meadow`（草原）、`whole`（一本の全体）、`bark`（幹の基準点から 30 cm）、`rake`（斜め）、`roots`（根元）、`crown`（樹冠）、`woods`（林内）、`collar`（根元正面）に移動します。
 根元を調べるときは 2 で全景を見て、8 で同じ方向から付け根に寄ります。8 のまま B で薄片を消すと、焼き込んだ樹皮を近くで確認できます。
 樹形の比較にはカメラを固定した `whole` と `meadow` を使います。接写と接近経路の終点は草原の松の設計から地上 1.55 m の幹の位置と向きを求めるため、幹の傾きや太さに追従します。
+9 で梢の接写（`--pine needles`）、0 で樹冠正面（`--pine canopy`）、N で GPU 針葉とカードを切り替えます。
+`--pine sprig` は同じ梢の少し離れた視点、`--pine crown-flight` は接写から樹冠の外へ退き、元へ戻る収録・計測用の経路です。
+`--pine-mode cards` を指定すると立体樹皮を保ったままカードだけに固定して撮影できます。
 B で焼き込みの幹と立体の樹皮を比較できます。遠くはどちらも焼き込みです。
 `--pine meadow --pine-check` はこの順に視点移動、接写の切替、前進を検査し、描画結果を確認して終了します。
 
@@ -433,6 +436,17 @@ B で焼き込みの幹と立体の樹皮を比較できます。遠くはどち
 `--shots` または `--frames` での `--pine approach` は幹に近づいて戻る経路、`--pine walk` は林内の往復です。
 カメラは 60 Hz で一周 600 刻みです。定常の雨と風は `--rain-mm-h 24 --wind-mps 5` で指定します。
 [同じ経路の計測条件と結果](../../../docs/verification/vegetation.md#akamatsu-meadow)も参照してください。
+
+#### 針葉の投影面積を照合する
+
+`--pine canopy --pine-mode detail --width 1920 --rain-mm-h 0 --wind-mps 0 --sun-minute 845 --cloud-cover 38 --sky-exposure --shots <dir> --still`
+で撮った `120.png` のパスを `SASHIKO_PINE_CANOPY` に渡します。
+`cargo test --release -p terrain-lab --features native master_canopy_coverage -- --ignored --nocapture` で
+原木を同じ視点で各画素 2×2 点に投影し、上端から 432 行の左右各 768 列の被覆率を照合します。
+この時刻と露出では B が 75 を超え、R と G の両方を 10 より大きく上回る画素を空と判定します。
+許容差は各領域 4 パーセントポイントです。カードは比較用で、目標値には使いません。
+画像を指定しなければ原木の測定のみを実行します。任意の `SASHIKO_PINE_MASK` に未使用のファイル名を渡すと
+原木の上部 432 行を白地に黒のシルエットとして保存します。
 
 ### アカマツの試験区をゲームへ配布する
 

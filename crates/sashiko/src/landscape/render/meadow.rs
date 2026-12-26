@@ -58,6 +58,7 @@ pub struct Grass {
     owners: Vec<ManagedImage>,
     atlas: Option<ManagedImage>,
     work: Option<gpu::Workspace>,
+    pub(super) has_shoots: bool,
     keys: Vec<(ImageDesc, [u8; 32])>,
     materials: Vec<MaterialHandle>,
     meshes: Vec<MeshHandle>,
@@ -111,6 +112,7 @@ impl Grass {
         r: &mut WindowRenderer,
         root: &Path,
         ground: &Ground,
+        shoots: &[crate::vegetation::model::relief::Shoot],
         package: Option<(&crate::asset::ObjectStore, &super::super::TerrainAsset)>,
         m: &mut Meshes,
         a: &mut Materials,
@@ -179,12 +181,31 @@ impl Grass {
                 segments[slot] = atlas.add(slot, &proto)?;
                 set.add(proto, slots, m, a)?;
             }
-            set.atlas = Some(upload(
-                r,
-                atlas.finish()?,
-                "meadow profiles",
-                &images().repeat(6),
-            )?);
+            // Keep the same blade pipeline and fill without depending on a
+            // particular grass texel being opaque in the needle prepass.
+            if !shoots.is_empty() && shoots.len() <= gpu::MAX_SHOOTS {
+                set.has_shoots = true;
+                let tex = |i: usize| textures::fixed(&set.owners[i]);
+                let mut leaf = LeafCluster::new(tex(0)?, tex(1)?, 0.);
+                leaf.fill_nits = [0.045, 0.055, 0.066];
+                set.materials
+                    .push(a.insert_pbr(leaf.blade(tex(2)?, 0., 0)?));
+            }
+            // Append an aligned, immutable block. Counts come from the same
+            // paired tree detail. Oversized models stay on the masked path.
+            let mut image = atlas.finish()?;
+            if set.has_shoots {
+                image.height += (shoots.len() * 4).div_ceil(PITCH) as u32;
+                for shoot in shoots {
+                    for row in [shoot.base, shoot.bud, shoot.up, shoot.variation] {
+                        image
+                            .bytes
+                            .extend_from_slice(row.map(f32::to_le_bytes).as_flattened());
+                    }
+                }
+                image.bytes.resize(image.height as usize * PITCH * 16, 0);
+            }
+            set.atlas = Some(upload(r, image, "meadow profiles", &images().repeat(6))?);
             set.work = Some(gpu::Workspace::new(segments)?);
             Ok(())
         })();
@@ -222,11 +243,11 @@ impl Grass {
     }
     pub(super) fn draw<'a>(
         &'a mut self,
-        field: &Field,
-        ground: &Ground,
+        (field, ground): (&Field, &Ground),
         lens: Lens,
         env: &Snapshot,
         base: &[RenderObject],
+        crowns: gpu::Crowns,
         frame: &mut Frame<'_>,
     ) -> Result<(&'a [RenderObject], gpu::Draw<'a>)> {
         self.visible.clear();
@@ -286,7 +307,13 @@ impl Grass {
                 ],
                 view,
                 self.motion.bytes(),
-                std::array::from_fn(|i| self.materials[i / 5]),
+                std::array::from_fn(|i| {
+                    self.materials
+                        .get(i / 5)
+                        .copied()
+                        .unwrap_or(self.materials[0])
+                }),
+                crowns,
             )?;
         Ok((&self.visible, draw))
     }

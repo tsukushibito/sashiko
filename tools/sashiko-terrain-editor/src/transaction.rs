@@ -372,6 +372,7 @@ impl Stage {
                 renderer,
                 &self.map_root,
                 &ground,
+                &[], // Editable plots have no fixed grove.
                 None,
                 &mut self.rt.meshes,
                 &mut self.rt.materials,

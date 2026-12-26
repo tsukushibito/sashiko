@@ -13,8 +13,8 @@ RWStructuredBuffer<float4> zero_rows : register(u3);
 RWStructuredBuffer<uint> counts : register(u4);
 [numthreads(64,1,1)]
 void main(uint i:SV_DispatchThreadID) {
-    [unroll] for(uint lane=0;lane<6;lane++) zero_rows[i+lane*393216u]=0.;
-    if(i<512u) counts[i]=0u;
+    [unroll] for(uint lane=0;lane<6;lane++) zero_rows[i+lane*491520u]=0.;
+    if(i<580u) counts[i]=0u;
 }
 #else
 cbuffer Meadow : register(b0) {
@@ -26,6 +26,8 @@ cbuffer Meadow : register(b0) {
     float4 controls;
     WindField wind;
     float4 reuse;
+    float4 crownInfo;
+    float4 treeRows[16];
 };
 Texture2D<float4> field : register(t1);
 Texture2D<float4> atlas : register(t2);
@@ -177,6 +179,68 @@ float4 clip_margin(float3 pt) {
     float2 projected=float2(dot(d,right_width.xyz),dot(d,up_height.xyz));
     return float4(halfSize+projected,halfSize-projected);
 }
+// The atlas ends with four float4 rows per shoot. Each active tree
+// receives the identical wind-sheared transform and LOD rank as its wood.
+// Page 384..479: four banks of 24. Counters 480..575 are not page counts.
+void emit_shoot(uint job) {
+    uint n=uint(crownInfo.x);
+    if(job>=n*uint(crownInfo.y)) return;
+    uint tree=job/n;
+    uint id=job-tree*n;
+    uint aw,ah;
+    atlas.GetDimensions(aw,ah);
+    uint rows=(4u*n+2047u)/2048u;
+    if(aw!=2048u || ah<rows) return;
+    uint first=(ah-rows)*2048u+id*4u;
+    float4 base=data(first), bud=data(first+1u), up=data(first+2u);
+    float4 x=treeRows[tree*4u],y=treeRows[tree*4u+1u],z=treeRows[tree*4u+2u];
+    float4 info=treeRows[tree*4u+3u];
+    float3x3 basis=float3x3(x.xyz,y.xyz,z.xyz);
+    float3 p=mul(basis,base.xyz)+float3(x.w,y.w,z.w);
+    float3 stem=mul(basis,bud.xyz);
+    float3 mid=p+.5*stem;
+    float arc=base.w*info.x;
+    float slack=(.6*length(stem)+1.8*arc+.025)*(1.+max(right_width.w,up_height.w));
+    if(any(clip_margin(mid)<-slack)) return;
+
+    // A stable per-bud offset breaks up LOD rings. Both grids evaluate
+    // the same prefix of pairs. Thin continuously BEFORE dropping a grid.
+    float seed=frac(float(id)*.61803399);
+    float d=length(mid-eye_focal.xyz)/max(.001,info.x)*lerp(.91,1.09,seed);
+    uint tier=d<.5?0u:d<1.5?1u:d<3.?2u:3u;
+    float cap=80.-24.*smoothstep(.25,.5,d)-24.*smoothstep(.65,1.5,d)-20.*smoothstep(1.65,3.,d);
+    float pairs=min(bud.w,80.);
+    float kept=max(1.,floor(pairs*cap/80.+seed));
+    float capacity=tier==0u?80.:tier==1u?56.:tier==2u?32.:12.;
+    kept=min(kept,capacity);
+    // Total projected side area before self-overlap is conserved even
+    // when a ribbon represents several needles. No card alpha enters here.
+    float meanWidth=up.w*info.x*info.x/(2.*kept*arc);
+    // Bundling merges neighbouring silhouettes. Compensate only the
+    // reduced grids, based on projected master triangles (not card alpha).
+    meanWidth*=1.+.15*smoothstep(.45,3.,d);
+    float3 axis=normalize(stem);
+    float3 across=cross(mul(basis,up.xyz),axis);
+    float3 right=across*rsqrt(max(1.e-20,dot(across,across)));
+    Blade shot=(Blade)0;
+    shot.p=float4(p,arc);
+    shot.q=float4(stem,kept);
+    shot.r=float4(right,meanWidth);
+    shot.axis=float4(axis,seed);
+    shot.meta=float4(cross(axis,right),capacity);
+    // Keep the descriptor in the last row: fraction of old needles,
+    // mean green pigment and relative length limits. Pack the view
+    // state as small integers, all exactly representable in binary32.
+    shot.state=data(first+3u);
+    shot.meta.w+=256.*(info.y+256.*round(info.z*255.));
+    uint ticket;
+    InterlockedAdd(counts[576u+tier],1u,ticket);
+    if(ticket<24576u) {
+        uint slot=(384u+24u*tier)*1024u+ticket;
+        blades[slot]=shot;
+        InterlockedAdd(counts[slot>>10],1u);
+    }
+}
 bool outside_view(Blade v) {
     // A quadratic blade is in its control hull. The radial offset is
     // bounded by half its width plus fold and ridge.
@@ -190,7 +254,7 @@ void append_blade(uint stand,uint bin,Blade v) {
     // One species in the editor may use all three banks. The material
     // array repeats the same material in that case.
     uint ticket;
-    InterlockedAdd(counts[384u+stand*10u+bin],1u,ticket);
+    InterlockedAdd(counts[480u+stand*10u+bin],1u,ticket);
     uint start=boundary[bin],end=boundary[bin+1];
     uint capacity=(end-start)*1024u;
     if(field_rect.z<0.) {
@@ -448,8 +512,8 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
             // the immediate metre first so distant leaves never erase a
             // filament in a 30 cm close-up. Thin both rings proportionally.
             bool nearRoot=lod==0u && length(foot.xz-eye_focal.xz)<1.;
-            uint demandIndex=414u+kind*10u+bin;
-            uint patchIndex=474u+kind*2u+(lod==4u ? 1u:0u);
+            uint demandIndex=510u+kind*10u+bin;
+            uint patchIndex=570u+kind*2u+(lod==4u ? 1u:0u);
 #ifdef BUDGET
             InterlockedAdd(counts[demandIndex+(nearRoot ? 0u:30u)],count);
             if(lod>=3u && count>0u) InterlockedAdd(counts[patchIndex],1u);
@@ -508,7 +572,7 @@ void layer(uint2 xz,uint base,float3 center,uint header,uint lod,uint coverage,u
                     float4 parent=data(uint(strip.w));
                     link=data(uint(strip.w)+1u);
                     uint family=4u+uint(v.axis.w>=8.);
-                    if(uint(link.z)>=granted(family,414u+kind*10u+family,uint(link.w),nearRoot,0u)) continue;
+                    if(uint(link.z)>=granted(family,510u+kind*10u+family,uint(link.w),nearRoot,0u)) continue;
                     // Carry the parent tip through the very same placement and
                     // node deformation as the tube. Keep the blade controls.
                     v.p.xyz=parent.xyz;
@@ -649,6 +713,7 @@ void main(uint group:SV_GroupID,uint threadId:SV_GroupIndex) {
     // 4096 groups stripe the outer window. The next 13*13*32
     // groups cover a disjoint square around the camera. One dense
     // near cell can contain thousands of blades and dominate a wave.
+    emit_shoot(group*64u+threadId);
     bool inner=group>=4096u;
     uint job=group-4096u;
     uint lane=threadId+(inner ? 64u*(job%32u):0u);

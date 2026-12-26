@@ -272,8 +272,8 @@ impl StandardPipeline {
             }
         }
         let meadow = if let Some(draw) = scene.and_then(|s| s.meadow) {
-            let mut ids = [0; 15];
-            let mut fills = [None; 15];
+            let mut ids = [0; 16];
+            let mut fills = [None; 16];
             for ((slot, fill), handle) in ids.iter_mut().zip(&mut fills).zip(draw.materials) {
                 let instance = materials.get(handle)?;
                 *fill = instance.leaf_fill();

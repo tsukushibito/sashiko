@@ -71,10 +71,10 @@ pub(super) struct Options {
     /// Inspect the fixed, open-grown red pine plot. Omit shots and frames for free flight.
     #[arg(long, value_enum, group="weather_route", conflicts_with_all=["grass_route","grass_demo","camera","bare_ground","visual_qa","studio_check","workspace","atlas","source","night","downpour","terrain_only"])]
     pine: Option<pine::View>,
-    /// Compare identical grass and lighting without trees, with normal levels, or with close bark.
+    /// Compare identical grass and lighting without trees, with cards, or with GPU foliage and optional close bark.
     #[arg(long, value_enum, requires = "pine")]
     pine_mode: Option<pine::Mode>,
-    /// Exercise the seven free-flight views, bark comparison and movement, then exit.
+    /// Exercise free flight, bark and needle comparisons, then exit.
     #[arg(long, requires="pine",conflicts_with_all=["pine_mode","shots","frames"])]
     pine_check: bool,
     #[arg(long)]
@@ -579,6 +579,7 @@ fn open(
         );
     }
     rt.grass.close_level = options.grass_level;
+    rt.grove.cards_only = options.pine_mode == Some(pine::Mode::Cards);
     rt.grove.hide_relief = options.pine_mode == Some(pine::Mode::Normal);
     rt.rocks.force_lod(options.rock_lod)?;
     if let Some(pages) = rt.ground_page_stats() {

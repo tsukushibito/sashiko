@@ -4,6 +4,21 @@ use super::*;
 fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
     let design = Design::meadow();
     let tree = game::build(&design).unwrap();
+    assert_eq!(tree.shoots.len() * 12, tree.levels[3][0].vertices.len());
+    let mut min_width = f32::INFINITY;
+    let mut max_width = 0_f32;
+    for shoot in &tree.shoots {
+        let mean_width = shoot.up[3] / (2. * shoot.bud[3] * shoot.base[3]);
+        assert!((0.0003..0.0016).contains(&mean_width));
+        assert!((0.04..0.16).contains(&shoot.base[3]));
+        min_width = min_width.min(mean_width);
+        max_width = max_width.max(mean_width);
+    }
+    assert!(max_width > min_width * 1.1);
+    eprintln!(
+        "{} shoots, mean width range {min_width}..{max_width} m",
+        tree.shoots.len()
+    );
     let triangles: [usize; 3] = std::array::from_fn(|i| {
         tree.levels
             .iter()

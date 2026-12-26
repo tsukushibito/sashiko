@@ -12,11 +12,52 @@ use crate::{
 };
 
 const PASS: &str = "meadow";
-pub(crate) const PAGES: usize = 384;
+const GRASS: usize = 384;
+const BANK: usize = 24;
+const TIERS: usize = 4;
+const TREES: usize = 4;
+pub(crate) const PAGES: usize = GRASS + TIERS * BANK;
+/// Each tier can accept every candidate, even on a camera cut. Excess
+/// trees stay intact in the ordinary masked pass instead of losing tips.
+pub const MAX_SHOOTS: usize = BANK * 1024;
+
+#[derive(Default)]
+pub struct Crowns {
+    trees: [[[f32; 4]; 4]; TREES],
+    count: usize,
+    shoots: usize,
+}
+impl Crowns {
+    /// All trees in one pass share the same immutable four-texel shoot table.
+    pub fn push(
+        &mut self,
+        shoots: usize,
+        pose: crate::pbr::Transform,
+        coverage: u8,
+        wet: f32,
+    ) -> bool {
+        if shoots == 0
+            || self.count == TREES
+            || shoots > MAX_SHOOTS / (self.count + 1)
+            || (self.count != 0 && shoots != self.shoots)
+        {
+            return false;
+        }
+        self.shoots = shoots;
+        let model = pose.columns();
+        let mask = if coverage == 255 { 0 } else { coverage };
+        let scale = model[0][0].hypot(model[0][2]);
+        let [x, y, z] = [0, 1, 2].map(|i| model.map(|col| col[i]));
+        self.trees[self.count] = [x, y, z, [scale, f32::from(mask), wet.clamp(0., 1.), 0.]];
+        self.count += 1;
+        true
+    }
+}
+
 const PAGE: u64 = 1024 * 96;
-const COUNTS: u64 = 512 * 4;
+const COUNTS: u64 = 580 * 4;
 const CONTACTS: u64 = 80 + 8 * (128 * 128 + 64 * 64);
-const VIEW: u64 = 14 * 16;
+const VIEW: u64 = (15 + 4 * TREES as u64) * 16;
 const HISTORY: u64 = 512 * 512 * 4;
 static EMPTY_HISTORY: [u8; HISTORY as usize] = [0; HISTORY as usize];
 
@@ -141,6 +182,9 @@ const GRIDS: [(usize, usize); 10] = [
     (3, 1),
     (2, 1),
 ];
+// Needle pairs and stem share an indexed grid (strips, triangular at contact). The last strip
+// carries the bud axis. Inactive pairs collapse in the vertex stage.
+const SPRIG: [(usize, usize, usize); TIERS] = [(162, 4, 3), (114, 2, 1), (66, 1, 1), (26, 1, 1)];
 const fn grid_bytes() -> (u64, u64) {
     let mut i = 0;
     let mut result = (0, 0);
@@ -149,6 +193,13 @@ const fn grid_bytes() -> (u64, u64) {
         let copies = if i >= 8 { PACK } else { 1 };
         result.0 += (copies * (n + 1) * (w + 1) * 48) as u64;
         result.1 += (copies * n * w * 6 * 4) as u64;
+        i += 1;
+    }
+    i = 0;
+    while i < TIERS {
+        let (copies, n, w) = SPRIG[i];
+        result.0 += (copies * (n + 1) * (w + 1) * 48) as u64;
+        result.1 += (copies * n * w * 24) as u64;
         i += 1;
     }
     result
@@ -183,10 +234,10 @@ impl Programs {
                 })
                 .collect();
             let sizes: Vec<_> = bindings.iter().map(|b| b.min_size).collect();
-            // SAFETY: digest-pinned native shaders. Reset covers exactly 384*1024
-            // six-row records and all 512 counters. Cull reads the two texture
+            // SAFETY: digest-pinned native shaders. Reset covers exactly 480*1024
+            // six-row records and all 580 counters. Cull reads the two texture
             // views with Load and only writes bounded, independently ticketed
-            // records. Budget and cull restrict counter addresses to 0..480.
+            // records. Budget and cull restrict counter addresses to 0..580.
             // The extra cull groups split 13x13 cells among 32 groups
             // each. Tickets still check both the bank and the bin limit.
             // The budget kernel owns one cell per lane in a window no
@@ -208,7 +259,7 @@ impl Programs {
         Ok(Self {
             reset: load(
                 "meadow_reset.comp",
-                6144,
+                (PAGES * 16) as u32,
                 &[(3, StorageWrite, size), (4, StorageWrite, COUNTS)],
             )?,
             budget: load(
@@ -274,6 +325,7 @@ impl Programs {
 pub struct Workspace {
     vertices: Vec<u8>,
     indices: Vec<u8>,
+    sprig: [IndexedIndirectTemplate; TIERS],
     ranges: [[IndexedIndirectTemplate; 10]; 3],
     batch: IndexedInstanceBatch,
     args: Vec<IndexedIndirectArgs>,
@@ -282,18 +334,18 @@ pub struct Workspace {
 pub struct Draw<'a> {
     pub(crate) table: BufferHandle,
     pub(crate) args: &'a [IndexedIndirectArgs],
-    pub(crate) materials: [MaterialHandle; 15],
+    pub(crate) materials: [MaterialHandle; 16],
 }
 /// The fullscreen pass reads fill from the first material. Keep the
 /// forward pass for diagnostics, graphs, and stands with different fills.
-pub(crate) fn shared_fill(fills: &[Option<[f32; 3]>; 15]) -> bool {
+pub(crate) fn shared_fill(fills: &[Option<[f32; 3]>; 16]) -> bool {
     fills[0].is_some() && fills.iter().all(|f| *f == fills[0])
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Resolved<'a> {
     pub(crate) draw: Draw<'a>,
-    pub(crate) materials: [usize; 15],
+    pub(crate) materials: [usize; 16],
     pub(crate) shared_fill: bool,
 }
 impl Resolved<'_> {
@@ -313,7 +365,11 @@ impl Resolved<'_> {
             .map(move |(page, args)| {
                 let slot = page / 128 * 5
                     + [END[5], END[6], END[7], END[8]].partition_point(|end| *end <= page % 128);
-                (page as u32, self.materials[slot], args)
+                (
+                    page as u32,
+                    self.materials[if page >= GRASS { 15 } else { slot }],
+                    args,
+                )
             })
     }
 }
@@ -391,6 +447,27 @@ impl Workspace {
                 index_count: (copies * 6 * n * w) as u32,
             }
         });
+        let sprig = std::array::from_fn(|bin| {
+            let first_index = (indices.len() / 4) as u32;
+            let (copies, n, w) = SPRIG[bin];
+            for k in 0..copies {
+                for i in 0..=n {
+                    for j in 0..=w {
+                        let id = vertex([j as f32, i as f32 / n as f32, 16. + k as f32]);
+                        if i > 0 && j > 0 {
+                            let b = id - 1 - w as u32;
+                            for x in [b - 1, id - 1, b, b, id - 1, id] {
+                                indices.extend_from_slice(&x.to_le_bytes());
+                            }
+                        }
+                    }
+                }
+            }
+            IndexedIndirectTemplate {
+                first_index,
+                index_count: (copies * n * w * 6) as u32,
+            }
+        });
         // The indices are generated root to tip. Every shorter template
         // uses a prefix of the same verified range in the immutable grid.
         let mut ranges = [full; 3];
@@ -412,6 +489,7 @@ impl Workspace {
             vertices,
             indices,
             ranges,
+            sprig,
             batch: IndexedInstanceBatch::new(PAGES)?,
             args: Vec::with_capacity(PAGES),
         })
@@ -422,7 +500,8 @@ impl Workspace {
         images: [&ImportImage; 2],
         view: [[f32; 4]; 13],
         contacts: &[u8],
-        materials: [MaterialHandle; 15],
+        materials: [MaterialHandle; 16],
+        crowns: Crowns,
     ) -> Result<Draw<'a>, GraphError> {
         if contacts.len() != CONTACTS as usize {
             return Err(GraphError::invalid_input(
@@ -448,7 +527,9 @@ impl Workspace {
                 mode: view[5],
             },
         )?;
-        let mut params = [[0.; 4]; 14];
+        let mut params = [[0.; 4]; 15 + TREES * 4];
+        params[14] = [crowns.shoots as f32, crowns.count as f32, 0., 0.];
+        params[15..].copy_from_slice(crowns.trees.as_flattened());
         params[..13].copy_from_slice(&view);
         params[13][0] = f32::from(reuse);
         params[13][1] = focal as f32;
@@ -488,10 +569,18 @@ impl Workspace {
         let vb = upload(g, &self.vertices)?;
         let ib = upload(g, &self.indices)?;
         self.batch.clear();
-        for page in 0..PAGES {
+        for page in 0..if crowns.count > 0 { PAGES } else { GRASS } {
             let bin = END.partition_point(|end| *end <= page % 128);
-            self.batch
-                .push(vb, ib, self.ranges[page / 128][bin], 1024)?;
+            self.batch.push(
+                vb,
+                ib,
+                if page >= GRASS {
+                    self.sprig[(page - GRASS) / BANK]
+                } else {
+                    self.ranges[page / 128][bin]
+                },
+                1024,
+            )?;
         }
         self.args.clear();
         self.args
@@ -527,13 +616,13 @@ mod tests {
 
     #[test]
     fn lighting_requires_one_typed_leaf_fill_across_all_banks() {
-        let mut fills = [Some([0.03, 0.05, 0.06]); 15];
+        let mut fills = [Some([0.03, 0.05, 0.06]); 16];
         assert!(shared_fill(&fills));
         fills[14] = Some([0.03, 0.05, 0.07]);
         assert!(!shared_fill(&fills));
         fills[14] = None;
         assert!(!shared_fill(&fills));
-        assert!(!shared_fill(&[None; 15]));
+        assert!(!shared_fill(&[None; 16]));
     }
 
     #[test]
@@ -554,6 +643,22 @@ mod tests {
     }
 
     #[test]
+    fn crown_banks_admit_whole_trees_only() {
+        let mut batch = Crowns::default();
+        let pose = crate::pbr::Transform::IDENTITY;
+        assert!(!batch.push(0, pose, 255, 0.));
+        assert!(!batch.push(MAX_SHOOTS + 1, pose, 255, 0.));
+        assert!(batch.push(MAX_SHOOTS / 2, pose, 255, 0.));
+        assert!(!batch.push(12, pose, 255, 0.));
+        assert!(batch.push(MAX_SHOOTS / 2, pose, 87, 1.));
+        assert!(!batch.push(MAX_SHOOTS / 2, pose, 255, 0.));
+        assert_eq!(batch.trees[0][3], [1., 0., 0., 0.]);
+        assert_eq!(batch.trees[1][3], [1., 87., 1., 0.]);
+        assert_eq!(PAGES, 480);
+        assert_eq!(COUNTS / 4, PAGES as u64 + 96 + TIERS as u64);
+    }
+
+    #[test]
     fn every_draw_fits_one_authored_grid_and_one_transform_page() {
         let limits = std::array::from_fn(|i| GRIDS.get(i).map_or(1, |g| g.0));
         let work = Workspace::new([limits; 3]).unwrap();
@@ -561,7 +666,7 @@ mod tests {
             PAGE as usize,
             crate::pbr::instances::InstanceTier::Full.bytes()
         );
-        assert_eq!(END[9] * 3, PAGES);
+        assert_eq!(END[9] * 3, GRASS);
         assert!(END.windows(2).all(|w| w[0] < w[1]));
         let mut base = 0;
         for (bin, ((n, w), range)) in GRIDS.into_iter().zip(work.ranges[0]).enumerate() {
@@ -585,6 +690,18 @@ mod tests {
                 }
                 base = end;
             }
+        }
+        for ((copies, n, w), range) in SPRIG.into_iter().zip(work.sprig) {
+            assert_eq!(range.index_count as usize, copies * n * w * 6);
+            let end = base + copies * (n + 1) * (w + 1);
+            let start = range.first_index as usize * 4;
+            for &word in work.indices[start..start + range.index_count as usize * 4]
+                .as_chunks::<4>()
+                .0
+            {
+                assert!((base..end).contains(&(u32::from_le_bytes(word) as usize)));
+            }
+            base = end;
         }
         assert_eq!(base * 48, work.vertices.len());
         assert_eq!(

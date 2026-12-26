@@ -19,6 +19,12 @@ fn model() -> TreeDetail {
     bark.push_page(&[triangle()]).unwrap();
     let face = [Vec3::ZERO, Vec3::Y, Vec3::X];
     TreeDetail {
+        shoots: vec![Shoot {
+            base: [0., 0., 0., 0.096],
+            bud: [0., 0., 0.1, 48.],
+            up: [0., 1., 0., 0.009],
+            variation: [0.03, 0.35, 0.65, 1.1],
+        }],
         bark,
         plate_visibility: (0..9).map(|i| 255 - i).collect(),
         stem_visibility: vec![127; 512 + 128 + 32],
@@ -40,6 +46,7 @@ fn packed_edges_meet_across_pages_and_indices_are_local() {
     let m = model();
     let bytes = m.encode([3; 32]).unwrap();
     let d = TreeDetail::decode(&bytes, [3; 32]).unwrap();
+    assert_eq!(d.shoots, m.shoots);
     assert_eq!(d.stem_visibility, m.stem_visibility);
     assert_eq!(d.plate_visibility, m.plate_visibility);
     let mut stem = triangle();
@@ -67,6 +74,9 @@ fn packed_edges_meet_across_pages_and_indices_are_local() {
 fn reject_unpaired_truncated_or_malformed_detail() {
     let key = [4; 32];
     let mut mismatch = model();
+    mismatch.shoots[0].variation[0] = f32::NAN;
+    assert!(mismatch.encode(key).is_err());
+    let mut mismatch = model();
     mismatch.stem_visibility.pop();
     assert!(mismatch.encode(key).is_err());
     let mut mismatch = model();
@@ -84,6 +94,13 @@ fn reject_unpaired_truncated_or_malformed_detail() {
     assert!(TreeDetail::decode(&corrupt, key).is_err());
     corrupt.copy_from_slice(&bytes);
     let uv = 44 + 2 * 36;
+    let count = uv + 24;
+    corrupt[count..count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(TreeDetail::decode(&corrupt, key).is_err());
+    corrupt.copy_from_slice(&bytes);
+    corrupt[count + 4..count + 8].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(TreeDetail::decode(&corrupt, key).is_err());
+    corrupt.copy_from_slice(&bytes);
     corrupt[uv..uv + 4].copy_from_slice(&1.1f32.to_le_bytes());
     assert!(TreeDetail::decode(&corrupt, key).is_err());
     corrupt.copy_from_slice(&bytes);

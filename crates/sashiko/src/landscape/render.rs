@@ -601,6 +601,9 @@ impl TerrainRenderer {
                 &mut renderer,
                 assets,
                 &ground,
+                grove_source
+                    .as_ref()
+                    .map_or(&[], |(src, _)| src.detail.shoots.as_slice()),
                 package,
                 &mut meshes,
                 &mut materials,
@@ -906,6 +909,20 @@ impl TerrainRenderer {
             self.snapshot.cloud_offset_m.to_array(),
         )?;
         let [origin, end] = self.ground.detail.base().grid().bounds();
+        let sun = self
+            .rock_shadows
+            .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
+        let mut crowns = Default::default();
+        if !self.terrain_only {
+            self.grove.plan(
+                self.lens,
+                self.extent,
+                sun,
+                &self.snapshot,
+                self.weather.foliage_wetness(),
+                self.grass.has_shoots.then_some(&mut crowns),
+            )?;
+        }
         let mut meadow = None;
         let objects = if self.terrain_only {
             &self.objects[..self.terrain_draws]
@@ -916,11 +933,11 @@ impl TerrainRenderer {
             ))]
             let _zone = crate::profiling::zone("terrain_grass");
             let (objects, draw) = self.grass.draw(
-                &self.maps.surface.field,
-                &self.ground,
+                (&self.maps.surface.field, &self.ground),
                 self.lens,
                 &self.snapshot,
                 &self.objects,
+                crowns,
                 frame,
             )?;
             meadow = Some(draw);
@@ -928,9 +945,7 @@ impl TerrainRenderer {
         } else {
             &self.objects[..]
         };
-        let sun = self
-            .rock_shadows
-            .then(|| Vec3::from(self.sun.direction()).normalize_or_zero());
+
         let objects = if let Some(region) = &mut self.region {
             self.rocks
                 .draw_region(self.lens, self.extent, sun, objects, region)?
@@ -940,14 +955,7 @@ impl TerrainRenderer {
         let objects = if self.terrain_only {
             objects
         } else {
-            self.grove.draw(
-                self.lens,
-                self.extent,
-                sun,
-                &self.snapshot,
-                self.weather.foliage_wetness(),
-                objects,
-            )?
+            self.grove.draw(objects)
         };
         let mut scene = SceneInput::new(&self.meshes, &self.materials, objects)
             .with_sun(self.sun)

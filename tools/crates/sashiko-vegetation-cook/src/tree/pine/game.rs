@@ -99,6 +99,7 @@ impl Topology {
 /// Each level is in the same root-relative coordinates as the glTF master.
 /// The four primitives are roots, bole, branches and masked foliage.
 pub struct Game {
+    pub shoots: Vec<sashiko_vegetation::model::relief::Shoot>,
     pub trunk: Chart,
     pub levels: [[Mesh; 3]; 4],
     pub atlas: Atlas,
@@ -139,10 +140,11 @@ pub fn build(design: &Design) -> Result<Game, Error> {
         },
     )?;
     let ([roots, bole, limbs], axes) = shafts::build(&model);
-    let (leaves, atlas) = crown::build(&model, &axes);
+    let (leaves, atlas, shoots) = crown::build(&model, &axes);
     let bark = relief::build(&model)?;
     let shadow = shadow::build(&model);
     Ok(Game {
+        shoots,
         height: model.height(),
         original_triangles: model.triangles(),
         trunk: model.topology.chart.unwrap(),

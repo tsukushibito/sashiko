@@ -5,7 +5,7 @@ use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame};
 use std::ops::Range;
 
 const INVALID: Error = Error::Invalid("tree detail (re-cook the source)");
-const MAGIC: &[u8; 4] = b"SBD3";
+const MAGIC: &[u8; 4] = b"SBD4";
 const VERTEX_BYTES: usize = 20;
 const MAX_CORNERS: usize = 4_000_000;
 
@@ -51,7 +51,47 @@ pub struct Bark {
     sizes: Vec<[u8; 2]>,
 }
 
+/// Root-relative growth axis and measurements of the original triangular needles.
+/// The four rows are uploaded unchanged to the vegetation atlas.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shoot {
+    /// xyz origin, mean needle arc length in metres
+    pub base: [f32; 4],
+    /// xyz displacement from base to bud, number of pairs
+    pub bud: [f32; 4],
+    /// xyz local up, total width × arc length before overlap (m²)
+    pub up: [f32; 4],
+    /// Old fraction, live pigment and relative minimum/maximum length.
+    pub variation: [f32; 4],
+}
+impl Shoot {
+    fn validate(self) -> Result<(), Error> {
+        let axis = |p: [f32; 4]| Vec3::new(p[0], p[1], p[2]);
+        if self
+            .base
+            .into_iter()
+            .chain(self.bud)
+            .chain(self.up)
+            .chain(self.variation)
+            .any(|x| !x.is_finite() || x.abs() > 4096.)
+            || !(0.001..=1.).contains(&self.base[3])
+            || !(0.001..=1.).contains(&axis(self.bud).length())
+            || !(1.0..=512.).contains(&self.bud[3])
+            || self.bud[3].fract() != 0.
+            || !(0.99..=1.01).contains(&axis(self.up).length())
+            || !(0.000001..=1.).contains(&self.up[3])
+            || !self.variation[..2].iter().all(|v| (0.0..=1.).contains(v))
+            || !(0.05..=1.01).contains(&self.variation[2])
+            || !(0.99..=4.).contains(&self.variation[3])
+            || axis(self.up).cross(axis(self.bud)).length() < 0.0001
+        {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+}
 pub struct TreeDetail {
+    pub shoots: Vec<Shoot>,
     pub bark: Bark,
     /// One ambient visibility byte per vertex, including separate undersides.
     pub plate_visibility: Vec<u8>,
@@ -261,6 +301,22 @@ impl TreeDetail {
         for uv in self.shadow.crown_uv.iter().flatten().flatten() {
             out.extend(uv.to_le_bytes());
         }
+        if !(1..=MAX_CORNERS / 12).contains(&self.shoots.len()) {
+            return Err(INVALID);
+        }
+        out.extend((self.shoots.len() as u32).to_le_bytes());
+        for &shoot in &self.shoots {
+            shoot.validate()?;
+            for x in shoot
+                .base
+                .into_iter()
+                .chain(shoot.bud)
+                .chain(shoot.up)
+                .chain(shoot.variation)
+            {
+                out.extend(x.to_le_bytes());
+            }
+        }
         for skin in &self.skins {
             let n = Skin::size(skin.extent)?;
             for side in skin.extent {
@@ -378,6 +434,29 @@ impl TreeDetail {
             crown_uv,
         };
         shadow.validate()?;
+        let n = word(&mut bytes)? as usize;
+        if !(1..=MAX_CORNERS / 12).contains(&n) {
+            return Err(INVALID);
+        }
+        let mut data = take(&mut bytes, 64 * n)?;
+        let mut shoots = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut row = || -> Result<[f32; 4], Error> {
+                let mut v = [0.; 4];
+                for f in &mut v {
+                    *f = f32::from_bits(word(&mut data)?);
+                }
+                Ok(v)
+            };
+            let shoot = Shoot {
+                base: row()?,
+                bud: row()?,
+                up: row()?,
+                variation: row()?,
+            };
+            shoot.validate()?;
+            shoots.push(shoot);
+        }
         let mut read_skin = || -> Result<Skin, Error> {
             let extent = [word(&mut bytes)?, word(&mut bytes)?];
             let size = Skin::size(extent)?;
@@ -450,6 +529,7 @@ impl TreeDetail {
             return Err(INVALID);
         }
         Ok(Self {
+            shoots,
             skins,
             bark,
             plate_visibility,

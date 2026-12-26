@@ -23,7 +23,7 @@ const MOTION_BASE: u64 = 1 << 44;
 
 pub(in crate::landscape::render) struct Source {
     tree: CookedTree,
-    detail: TreeDetail,
+    pub(in crate::landscape::render) detail: TreeDetail,
     sites: Vec<Site>,
 }
 
@@ -35,6 +35,7 @@ struct Site {
     pose: Transform,
     scale: f32,
     phase: f32,
+    crown_bounds: [Vec3; 2],
     history: LodFade<2>,
 }
 
@@ -67,6 +68,9 @@ impl Source {
             return Err("expected roots, trunk, branches and masked shoots".into());
         }
         let detail = TreeDetail::decode(extra, crate::asset::Digest::of(bytes).to_bytes())?;
+        if detail.shoots.len() * 12 != tree.parts[3].levels[0].vertices.len() {
+            return Err("invalid tree shoot count".into());
+        }
         let tip = tree.parts[1].levels[0]
             .vertices
             .iter()
@@ -93,7 +97,21 @@ impl Source {
             ])?;
             let center = point(pose, tree.canopy.center);
             let [w, h] = tree.canopy.size;
+            // A camera can touch the tips several metres from the stem.
+            // Compute bounds at load, never walk all tips in a frame.
+            let mut low = [f32::INFINITY; 3];
+            let mut high = [f32::NEG_INFINITY; 3];
+            for tip in &detail.shoots {
+                let [x, y, z, _] = tip.base;
+                let [a, b, c, _] = tip.bud;
+                let mid = point(pose, Vec3::new(x + a * 0.5, y + b * 0.5, z + c * 0.5)).to_array();
+                for j in 0..3 {
+                    low[j] = low[j].min(mid[j]);
+                    high[j] = high[j].max(mid[j]);
+                }
+            }
             sites.push(Site {
+                crown_bounds: [low.into(), high.into()],
                 root,
                 tip: point(pose, tip),
                 center,
@@ -143,6 +161,8 @@ impl Source {
 #[derive(Default, Debug, Clone, Copy)]
 pub struct GroveCounts {
     pub levels: [usize; LEVELS],
+    /// Submitted before GPU frustum culling. Raster triangles below exclude these.
+    pub needle_shoots: usize,
     pub triangles: usize,
     pub shadow_triangles: usize,
     pub bark_meshlets: usize,
@@ -169,6 +189,7 @@ impl Piece {
 }
 
 struct Prepared {
+    shoots: usize,
     _textures: Vec<ManagedImage>,
     sites: Vec<Site>,
     levels: Vec<Vec<Piece>>,
@@ -187,6 +208,8 @@ pub struct Grove {
     pub counts: GroveCounts,
     /// A/B inspection switch. Does not invalidate or replace GPU assets.
     pub hide_relief: bool,
+    /// Keep the masked crown for matched measurements.
+    pub cards_only: bool,
 }
 
 /// Bound the shadow meshlets spatially so that a page on the trunk
@@ -447,6 +470,7 @@ impl Grove {
                     counts: vec![0; 2 + PARTS * LEVELS],
                     draws: Vec::with_capacity(sites.len() * PART_DRAWS),
                 },
+                shoots: detail.shoots.len(),
                 _textures: owners,
                 levels,
                 bark,
@@ -503,17 +527,17 @@ impl View {
 }
 
 impl Grove {
-    pub(in crate::landscape::render) fn draw<'a>(
-        &'a mut self,
+    pub(in crate::landscape::render) fn plan(
+        &mut self,
         lens: Lens,
         extent: [u32; 2],
         sun: Option<Vec3>,
         environment: &Snapshot,
         wet: f32,
-        base: &'a [RenderObject],
-    ) -> Result<&'a [RenderObject]> {
+        mut crowns: Option<&mut sashiko_renderer_pbr::meadow::Crowns>,
+    ) -> Result<()> {
         let Some(g) = &mut self.prepared else {
-            return Ok(base);
+            return Ok(());
         };
         let view = View {
             camera: outcrops::Camera::new(lens, extent, sun, None),
@@ -526,7 +550,7 @@ impl Grove {
         *counts = Default::default();
         let out = &mut g.visible;
         out.clear();
-        out.extend_from_slice(base);
+
         g.batches.clear();
         let range = |site: &Site| stem_range(site.root, site.tip, view.camera.eye) / site.scale;
         let close = |site: &Site| range(site) < 0.0045 * view.focal;
@@ -569,14 +593,33 @@ impl Grove {
             if !visible {
                 continue;
             }
-            let selection = site
-                .history
-                .select([0.0037, 0.0235], view.focal, distance, 1.);
+            let [lo, hi] = site.crown_bounds.map(Vec3::to_array);
+            let eye = view.camera.eye.to_array();
+            let delta = Vec3::from(std::array::from_fn(|j| eye[j] - eye[j].clamp(lo[j], hi[j])));
+            // Match the finest wood to the new twigs. Keep the coarse
+            // boundary governed by the stem, even in asymmetric crowns.
+            let depth = distance.min((delta.length() / site.scale).max(0.1));
+            let selection = site.history.select(
+                [0.0037, 0.0235 * depth / distance.max(0.001)],
+                view.focal,
+                depth,
+                1.,
+            );
             let key = MOTION_BASE + i as u64 * 0x10000;
             for layer in selection.layers(255) {
                 counts.levels[layer.level] += 1;
                 let transform = layer.transform(pose);
                 for (j, part) in g.levels.iter().enumerate() {
+                    if !self.cards_only
+                        && j == 3
+                        && layer.level == 0
+                        && crowns
+                            .as_deref_mut()
+                            .is_some_and(|batch| batch.push(g.shoots, pose, layer.coverage(), wet))
+                    {
+                        counts.needle_shoots += g.shoots;
+                        continue;
+                    }
                     let piece = if j == 1 && layer.level == 0 && !self.hide_relief {
                         &g.wood
                     } else {
@@ -623,8 +666,21 @@ impl Grove {
                 }
             }
         }
+        Ok(())
+    }
+
+    pub(in crate::landscape::render) fn draw<'a>(
+        &'a mut self,
+        base: &'a [RenderObject],
+    ) -> &'a [RenderObject] {
+        let Some(g) = &mut self.prepared else {
+            return base;
+        };
+        let out = &mut g.visible;
+        out.extend_from_slice(base);
+        out.rotate_right(base.len());
         g.batches.append(out);
-        Ok(out)
+        out
     }
 }
 
