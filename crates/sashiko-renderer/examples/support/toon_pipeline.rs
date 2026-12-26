@@ -42,6 +42,7 @@ pub fn prepare(
 }
 
 impl ViewPipeline for ToonPipeline {
+    type Scene = sashiko_renderer::pipeline::PbrScene;
     type State = ();
     type Update = ();
 

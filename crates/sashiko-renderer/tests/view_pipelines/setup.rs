@@ -41,6 +41,9 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     let material = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let unrelated = materials.duplicate(material)?;
     let original = materials.snapshot(material)?;
+    // Graph instances have independent CPU parameters even before GPU setup.
+    let untouched = materials.snapshot(unrelated)?;
+    assert!(!Arc::ptr_eq(&original, &untouched));
     let objects = [RenderObject::new(mesh, material)];
     let shaders = super::views::output_assets::pbr(backend)?;
     let setup = || {
@@ -115,6 +118,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     }
     drop(build);
     assert!(Arc::ptr_eq(&original, &materials.snapshot(material)?));
+    assert!(Arc::ptr_eq(&untouched, &materials.snapshot(unrelated)?));
     assert!(meshes.import(&mut pool.begin()?, mesh).is_err());
     let mut renderer = setup()
         .prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?
@@ -156,7 +160,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     );
     drop((result, ticket));
     drop(renderer);
-    assert!(Arc::ptr_eq(&original, &materials.snapshot(unrelated)?));
+    assert!(Arc::ptr_eq(&untouched, &materials.snapshot(unrelated)?));
     assert!(!Arc::ptr_eq(&original, &materials.snapshot(material)?));
     let old_count = meshes.import(&mut pool.begin()?, mesh)?.index_count;
     meshes.update(mesh, MeshData::surface(&vertices, &[0, 1, 2, 2, 1, 0])?)?;

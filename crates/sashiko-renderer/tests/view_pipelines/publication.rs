@@ -22,6 +22,7 @@ struct HistoryProbe {
     fail_release: Rc<Cell<bool>>,
 }
 impl ViewPipeline for HistoryProbe {
+    type Scene = sashiko_renderer::pipeline::PbrScene;
     type State = usize;
     type Update = u64;
     fn reserve(

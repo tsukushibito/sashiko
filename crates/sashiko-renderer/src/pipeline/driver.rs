@@ -2,10 +2,14 @@
 mod group;
 use self::group::{Group, PreparedGroup};
 use super::{
-    CameraView, FrameScene, PipelineId, PipelineResult, PreparedScene, SceneInput,
-    StandardJobPolicy, StandardPipeline, StandardViewOutput, ViewId, ViewImages, ViewPipeline,
+    contract::*,
+    scene_pairs::{FrameScene, PipelineId},
 };
 use crate::passes::output::{OutputPrograms, PreparedOutput, SdrImage};
+use crate::{
+    PipelineResult,
+    view::{ViewId, ViewImages},
+};
 use sashiko_renderer_core::{
     capacity::Preparation,
     graph::{CompiledGraph, Graph, GraphError, GraphPool, ImageDesc, ImageHandle},
@@ -49,18 +53,17 @@ impl Error for ViewSubmitError {
     }
 }
 
-struct Pipeline {
-    group: Box<dyn Group>,
+struct Pipeline<S: ViewScene> {
+    group: Box<dyn Group<S>>,
     requirements: Preparation,
     output: Option<PreparedOutput>,
 }
 
 /// Registered cameras share one frame Graph, GPU submission and history transaction.
 /// Each prepared pipeline supplies its own extent, rendering technique and output.
-#[derive(Default)]
-pub struct ViewRenderer {
+pub struct ViewRenderer<S: ViewScene> {
     poses: std::cell::RefCell<crate::mesh::FramePoses>,
-    pipelines: HashMap<PipelineId, Pipeline>,
+    pipelines: HashMap<PipelineId, Pipeline<S>>,
     views: HashMap<ViewId, PipelineId>,
     pending: Vec<ViewId>,
     accepted: Option<FrameSubmission>,
@@ -68,19 +71,27 @@ pub struct ViewRenderer {
     moving: Option<(ViewId, PipelineId)>,
 }
 
-impl ViewRenderer {
-    pub(super) fn set_standard_scene_jobs(
-        &mut self,
-        jobs: &sashiko_renderer_core::jobs::SharedJobs,
-        min_objects: NonZeroUsize,
-        policy: Option<StandardJobPolicy>,
-    ) {
-        for pipeline in self.pipelines.values_mut() {
-            let group = pipeline.group.as_mut() as &mut dyn Any;
-            if let Some(standard) = group.downcast_mut::<PreparedGroup<StandardPipeline>>() {
-                standard.set_scene_jobs(jobs.clone(), min_objects, policy);
-            }
+impl<S: ViewScene> Default for ViewRenderer<S> {
+    fn default() -> Self {
+        Self {
+            poses: Default::default(),
+            pipelines: HashMap::new(),
+            views: HashMap::new(),
+            pending: Vec::new(),
+            accepted: None,
+            host_publication: None,
+            moving: None,
         }
+    }
+}
+impl<S: ViewScene> ViewRenderer<S> {
+    /// Change execution policy only at a frame boundary.
+    pub fn configure(&mut self, settings: &S::Settings) -> PipelineResult<()> {
+        self.check_idle()?;
+        for pipeline in self.pipelines.values_mut() {
+            pipeline.group.configure(settings);
+        }
+        Ok(())
     }
     pub fn new() -> Self {
         Self::default()
@@ -88,7 +99,7 @@ impl ViewRenderer {
 
     /// Reserve a group of cameras with the same technique and dimensions.
     /// Include all simultaneously recorded groups in the same preparation.
-    pub fn prepare_pipeline<P: ViewPipeline + 'static>(
+    pub fn prepare_pipeline<P: ViewPipeline<Scene = S> + 'static>(
         &mut self,
         pipeline: P,
         extent: [u32; 2],
@@ -135,12 +146,12 @@ impl ViewRenderer {
     ) -> Result<(), GraphError> {
         preparation.add_alternatives(&[&self.pipeline(id)?.requirements])
     }
-    fn pipeline(&self, id: PipelineId) -> Result<&Pipeline, GraphError> {
+    fn pipeline(&self, id: PipelineId) -> Result<&Pipeline<S>, GraphError> {
         self.pipelines
             .get(&id)
             .ok_or_else(|| GraphError::invalid_input("unknown view pipeline"))
     }
-    fn pipeline_mut(&mut self, id: PipelineId) -> Result<&mut Pipeline, GraphError> {
+    fn pipeline_mut(&mut self, id: PipelineId) -> Result<&mut Pipeline<S>, GraphError> {
         self.pipelines
             .get_mut(&id)
             .ok_or_else(|| GraphError::invalid_input("unknown view pipeline"))
@@ -151,7 +162,7 @@ impl ViewRenderer {
             .copied()
             .ok_or_else(|| GraphError::invalid_input("unregistered camera"))
     }
-    pub(super) fn check_idle(&self) -> PipelineResult<()> {
+    pub fn check_idle(&self) -> PipelineResult<()> {
         if self.accepted.is_some() || self.host_publication.is_some() {
             Err("finish publishing accepted views first".into())
         } else if self.moving.is_some() {
@@ -174,13 +185,15 @@ impl ViewRenderer {
     pub fn prepare_scene(
         &mut self,
         id: PipelineId,
-        changed: SceneInput<'_>,
+        changed: Input<'_, S>,
     ) -> Result<(), GraphError> {
         self.pipeline_mut(id)?.group.prepare_scene(changed)?;
-        self.poses.get_mut().reserve(changed.meshes.pose_count());
+        self.poses
+            .get_mut()
+            .reserve(S::geometry(changed).streams.meshes().pose_count());
         Ok(())
     }
-    pub(super) fn prepare_all(&mut self, changed: SceneInput<'_>) -> PipelineResult<()> {
+    pub fn prepare_all(&mut self, changed: Input<'_, S>) -> PipelineResult<()> {
         self.check_idle()?;
         for pipeline in self.pipelines.values_mut() {
             pipeline.group.stage_scene(changed)?;
@@ -188,12 +201,14 @@ impl ViewRenderer {
         for pipeline in self.pipelines.values_mut() {
             pipeline.group.publish_scene();
         }
-        self.poses.get_mut().reserve(changed.meshes.pose_count());
+        self.poses
+            .get_mut()
+            .reserve(S::geometry(changed).streams.meshes().pose_count());
         Ok(())
     }
-    pub(super) fn remove_pairs(
+    pub fn remove_pairs(
         &mut self,
-        pairs: &[(crate::mesh::MeshHandle, crate::material::MaterialHandle)],
+        pairs: &[(crate::mesh::MeshHandle, crate::instance::MaterialSlot)],
     ) {
         for pipeline in self.pipelines.values_mut() {
             for &(mesh, material) in pairs {
@@ -205,14 +220,14 @@ impl ViewRenderer {
         &mut self,
         id: PipelineId,
         mesh: crate::mesh::MeshHandle,
-        material: crate::material::MaterialHandle,
+        material: crate::instance::MaterialSlot,
     ) -> Result<bool, GraphError> {
         Ok(self.pipeline_mut(id)?.group.remove_pair(mesh, material))
     }
     pub fn register_view(
         &mut self,
         pipeline: PipelineId,
-        camera: &CameraView,
+        camera: &CameraFor<S>,
     ) -> PipelineResult<()> {
         self.check_idle()?;
         if self.views.contains_key(&camera.id) {
@@ -230,20 +245,18 @@ impl ViewRenderer {
         self.views.remove(&id);
         Ok(())
     }
-    // Only used for the single standard camera owned by Frame. Its
-    // output stage follows the display size independently of this group.
-    pub(crate) fn select_frame_extent(
-        &mut self,
-        id: ViewId,
-        extent: [u32; 2],
-    ) -> PipelineResult<()> {
+    /// Select a prepared extent for a single camera with no fixed output stage.
+    pub fn select_frame_extent(&mut self, id: ViewId, extent: [u32; 2]) -> PipelineResult<()> {
         self.check_idle()?;
         let pipeline = self.pipeline_for_view(id)?;
-        let group = self.pipeline_mut(pipeline)?.group.as_mut() as &mut dyn Any;
-        group
-            .downcast_mut::<PreparedGroup<StandardPipeline>>()
-            .ok_or("expected standard camera")?
-            .select_extent(extent)?;
+        let slot = self.pipeline(pipeline)?;
+        if extent.contains(&0)
+            || slot.output.is_some()
+            || self.views.values().filter(|&&p| p == pipeline).count() != 1
+        {
+            return Err("extent selection requires one camera with independent output".into());
+        }
+        self.pipeline_mut(pipeline)?.group.select_extent(extent)?;
         Ok(())
     }
 
@@ -260,7 +273,7 @@ impl ViewRenderer {
     pub fn reconfigure_view(
         &mut self,
         id: PipelineId,
-        camera: &CameraView,
+        camera: &CameraFor<S>,
         runtime: &mut Runtime,
     ) -> PipelineResult<()> {
         match self.moving {
@@ -301,19 +314,19 @@ impl ViewRenderer {
         self.pipelines.remove(&id);
         Ok(())
     }
-    pub fn begin_frame<'a>(&'a mut self, pool: &mut GraphPool) -> PipelineResult<ViewFrame<'a>> {
+    pub fn begin_frame<'a>(&'a mut self, pool: &mut GraphPool) -> PipelineResult<ViewFrame<'a, S>> {
         self.check_idle()?;
         let graph = pool.begin()?;
         Ok(self.start_recording(graph))
     }
 
     /// Continue recording in the host's Graph, including passes already declared there.
-    pub fn begin_host_frame(&mut self, graph: Graph) -> PipelineResult<ViewFrame<'_>> {
+    pub fn begin_host_frame(&mut self, graph: Graph) -> PipelineResult<ViewFrame<'_, S>> {
         self.check_idle()?;
         Ok(self.start_recording(graph))
     }
 
-    fn start_recording(&mut self, graph: Graph) -> ViewFrame<'_> {
+    fn start_recording(&mut self, graph: Graph) -> ViewFrame<'_, S> {
         let id = graph.graph_id();
         self.poses.get_mut().begin(id);
         ViewFrame {
@@ -343,7 +356,7 @@ impl ViewRenderer {
     fn publish_pending(
         pending: &mut Vec<ViewId>,
         views: &HashMap<ViewId, PipelineId>,
-        pipelines: &mut HashMap<PipelineId, Pipeline>,
+        pipelines: &mut HashMap<PipelineId, Pipeline<S>>,
         receipt: &FrameSubmission,
     ) -> PipelineResult<()> {
         while let Some(&view) = pending.last() {
@@ -380,17 +393,17 @@ impl ViewRenderer {
 }
 
 /// A single Graph recording cameras from any registered pipeline.
-pub struct ViewFrame<'a> {
-    renderer: &'a mut ViewRenderer,
+pub struct ViewFrame<'a, S: ViewScene> {
+    renderer: &'a mut ViewRenderer<S>,
     graph: Option<Graph>,
     id: u64,
     failed: bool,
 }
-impl<'a> ViewFrame<'a> {
+impl<'a, S: ViewScene> ViewFrame<'a, S> {
     pub fn draw_scene(
         &mut self,
-        camera: &CameraView,
-        input: SceneInput<'_>,
+        camera: &CameraFor<S>,
+        input: Input<'_, S>,
     ) -> Result<ViewImages, GraphError> {
         let bound = self.bind_for_view(camera.id, input)?;
         self.draw_view(bound, camera)
@@ -399,8 +412,8 @@ impl<'a> ViewFrame<'a> {
     pub fn bind_for_view<'s>(
         &self,
         view: ViewId,
-        scene: SceneInput<'s>,
-    ) -> Result<FrameScene<'s>, GraphError> {
+        scene: Input<'s, S>,
+    ) -> Result<FrameScene<'s, S>, GraphError> {
         self.bind_scene(self.renderer.pipeline_for_view(view)?, scene)
     }
     pub fn graph(&mut self) -> &mut Graph {
@@ -409,23 +422,36 @@ impl<'a> ViewFrame<'a> {
     /// Record an auxiliary geometry pass using the same posed streams as camera draws.
     pub fn with_geometry<T>(
         &mut self,
-        scene: SceneInput<'_>,
-        record: impl FnOnce(&mut Graph, crate::scene::SceneGeometry<'_>) -> Result<T, GraphError>,
+        scene: Input<'_, S>,
+        record: impl FnOnce(&mut Graph, SceneGeometry<'_, S>) -> Result<T, GraphError>,
     ) -> Result<T, GraphError> {
-        self.with_view_geometry(None, scene, |g, s, _| record(g, s))
+        self.record_geometry(scene, |graph, input, _| record(graph, input))
     }
 
-    // Motion follows its camera draw immediately, so the pipeline's graph-local
-    // material cache still refers to this view and these posed streams.
-    pub(crate) fn with_view_geometry<T>(
+    /// Access a recorded pipeline's immutable data for auxiliary passes, e.g. motion.
+    pub fn with_view_geometry<P: ViewPipeline<Scene = S> + 'static, T>(
         &mut self,
-        view: Option<ViewId>,
-        scene: SceneInput<'_>,
-        record: impl FnOnce(
-            &mut Graph,
-            crate::scene::SceneGeometry<'_>,
-            Option<&StandardPipeline>,
-        ) -> Result<T, GraphError>,
+        view: ViewId,
+        scene: Input<'_, S>,
+        record: impl FnOnce(&mut Graph, SceneGeometry<'_, S>, Option<&P>) -> Result<T, GraphError>,
+    ) -> Result<T, GraphError> {
+        self.record_geometry(scene, |graph, input, renderer| {
+            let id = renderer.pipeline_for_view(view)?;
+            let group = renderer.pipeline(id)?.group.as_ref() as &dyn Any;
+            record(
+                graph,
+                input,
+                group
+                    .downcast_ref::<PreparedGroup<P>>()
+                    .map(|g| &g.pipeline),
+            )
+        })
+    }
+
+    fn record_geometry<T>(
+        &mut self,
+        scene: Input<'_, S>,
+        record: impl FnOnce(&mut Graph, SceneGeometry<'_, S>, &ViewRenderer<S>) -> Result<T, GraphError>,
     ) -> Result<T, GraphError> {
         let graph = self.graph.as_mut().expect("building frame");
         if self.failed || graph.graph_id() != self.id {
@@ -434,19 +460,8 @@ impl<'a> ViewFrame<'a> {
             ));
         }
         self.failed = true;
-        let pipeline = if let Some(view) = view {
-            let id = self.renderer.pipeline_for_view(view)?;
-            let group = self.renderer.pipeline(id)?.group.as_ref() as &dyn Any;
-            group
-                .downcast_ref::<PreparedGroup<StandardPipeline>>()
-                .map(|g| &g.pipeline)
-        } else {
-            None
-        };
-        // Reborrow the caller's scene for this recording's shorter lifetime.
-        let mut input = scene.geometry();
-        input.streams.poses = Some(&self.renderer.poses);
-        let output = record(graph, input, pipeline)?;
+        let input = S::geometry(S::with_poses(scene, &self.renderer.poses));
+        let output = record(graph, input, self.renderer)?;
         self.failed = false;
         Ok(output)
     }
@@ -454,25 +469,21 @@ impl<'a> ViewFrame<'a> {
     pub fn bind_scene<'s>(
         &self,
         id: PipelineId,
-        scene: SceneInput<'s>,
-    ) -> Result<FrameScene<'s>, GraphError> {
+        scene: Input<'s, S>,
+    ) -> Result<FrameScene<'s, S>, GraphError> {
         let group = self.renderer.pipeline(id)?.group.as_ref();
-        if let Some(standard) =
-            (group as &dyn Any).downcast_ref::<PreparedGroup<StandardPipeline>>()
-        {
-            standard.check_lights(scene.lights)?;
-        }
-        group.pairs().bind(scene, self.id, id)
+        group.check_scene(scene)?;
+        group.pairs().bind::<S>(scene, self.id, id)
     }
     fn record_with(
         &mut self,
-        scene: FrameScene<'_>,
-        camera: &CameraView,
+        scene: FrameScene<'_, S>,
+        camera: &CameraFor<S>,
         record: impl FnOnce(
-            &mut dyn Group,
+            &mut dyn Group<S>,
             &mut Graph,
-            &CameraView,
-            SceneInput<'_>,
+            &CameraFor<S>,
+            Input<'_, S>,
         ) -> Result<ViewImages, GraphError>,
     ) -> Result<ViewImages, GraphError> {
         if self.failed {
@@ -484,8 +495,7 @@ impl<'a> ViewFrame<'a> {
             return Err(GraphError::invalid_input("abandon replaced view graph"));
         }
         let id = self.renderer.pipeline_for_view(camera.id)?;
-        let mut input = scene.resolve(self.id, id)?;
-        input.poses = Some(&self.renderer.poses);
+        let input = S::with_poses(scene.resolve(self.id, id)?, &self.renderer.poses);
         let images = record(
             self.renderer
                 .pipelines
@@ -503,19 +513,17 @@ impl<'a> ViewFrame<'a> {
     }
     pub fn draw_view(
         &mut self,
-        scene: FrameScene<'_>,
-        camera: &CameraView,
+        scene: FrameScene<'_, S>,
+        camera: &CameraFor<S>,
     ) -> Result<ViewImages, GraphError> {
         self.record_with(scene, camera, |group, graph, camera, input| {
             group.record(graph, camera, input)
         })
     }
-    pub fn standard_output(&self, view: ViewId) -> Option<&StandardViewOutput> {
+    pub fn update<P: ViewPipeline<Scene = S> + 'static>(&self, view: ViewId) -> Option<&P::Update> {
         let id = self.renderer.pipeline_for_view(view).ok()?;
         let group = self.renderer.pipeline(id).ok()?.group.as_ref() as &dyn Any;
-        group
-            .downcast_ref::<PreparedGroup<StandardPipeline>>()?
-            .output(view)
+        group.downcast_ref::<PreparedGroup<P>>()?.output(view)
     }
     pub fn write_output(
         &mut self,
@@ -537,17 +545,19 @@ impl<'a> ViewFrame<'a> {
         self.failed = true;
         let graph = self.graph.as_mut().expect("building frame");
         let source = graph.image_view(color, 0, 0)?;
-        let result = output.append_to(
-            graph,
-            source,
-            PreparedOutput::validate_exposure(exposure)?,
-            target,
-        )?;
+        let result = output
+            .append_to(
+                graph,
+                source,
+                PreparedOutput::validate_exposure(exposure)?,
+                target,
+            )?
+            .sdr;
         self.failed = false;
-        Ok(result.sdr)
+        Ok(result)
     }
     /// Compile for inspection or submission. The plan retains its provisional histories.
-    pub fn compile(mut self) -> Result<CompiledViewFrame<'a>, GraphError> {
+    pub fn compile(mut self) -> Result<CompiledViewFrame<'a, S>, GraphError> {
         #[cfg(feature = "frame-profiling")]
         let _zone = sashiko_renderer_core::profiling::trace::zone("compile");
         let graph = self.graph.take().expect("building frame");
@@ -564,7 +574,7 @@ impl<'a> ViewFrame<'a> {
     /// Return the host's mutable Graph and a token for its provisional view histories.
     /// Append host UI, compile and submit as usual, then publish with that receipt.
     /// Dropping the token before submission abandons the provisional changes.
-    pub fn finish_recording(mut self) -> PipelineResult<(Graph, RecordedViews<'a>)> {
+    pub fn finish_recording(mut self) -> PipelineResult<(Graph, RecordedViews<'a, S>)> {
         let graph = self.graph.take().expect("building frame");
         if self.failed || self.id != graph.graph_id() {
             return Err(GraphError::invalid_input("abandon failed or replaced view graph").into());
@@ -587,7 +597,7 @@ impl<'a> ViewFrame<'a> {
         compiled.submit(runtime)
     }
 }
-impl Drop for ViewFrame<'_> {
+impl<S: ViewScene> Drop for ViewFrame<'_, S> {
     fn drop(&mut self) {
         if self.renderer.accepted.is_none() && self.renderer.host_publication.is_none() {
             for view in self.renderer.pending.drain(..) {
@@ -606,12 +616,12 @@ impl Drop for ViewFrame<'_> {
 /// Associates view-history updates with a specific Graph. The host retains its
 /// submission receipt, exported images and readbacks.
 #[must_use]
-pub struct RecordedViews<'a> {
-    frame: ViewFrame<'a>,
+pub struct RecordedViews<'a, S: ViewScene> {
+    frame: ViewFrame<'a, S>,
     published: Option<FrameId>,
 }
 
-impl RecordedViews<'_> {
+impl<S: ViewScene> RecordedViews<'_, S> {
     pub fn publish(&mut self, receipt: &FrameSubmission) -> PipelineResult<()> {
         if receipt.graph_id() != self.frame.id
             || self.published.is_some_and(|id| id != receipt.id())
@@ -632,11 +642,11 @@ impl RecordedViews<'_> {
 
 /// CPU-inspectable plan, with one transaction for all recorded view histories.
 /// Dropping the plan without submission discards the provisional updates.
-pub struct CompiledViewFrame<'a> {
+pub struct CompiledViewFrame<'a, S: ViewScene> {
     plan: CompiledGraph,
-    frame: ViewFrame<'a>,
+    frame: ViewFrame<'a, S>,
 }
-impl CompiledViewFrame<'_> {
+impl<S: ViewScene> CompiledViewFrame<'_, S> {
     pub fn pass_count(&self) -> usize {
         self.plan.pass_count()
     }

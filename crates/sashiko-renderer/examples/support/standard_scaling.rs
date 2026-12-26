@@ -408,7 +408,7 @@ fn draw(
     let view = frame.draw_view(input, &camera)?;
     sample.view = view_start.elapsed();
     let standard = frame
-        .standard_output(camera.id)
+        .update::<sashiko_renderer::pipeline::StandardPipeline>(camera.id)
         .ok_or("missing standard output")?;
     sample.shadow_reused = standard.reused_shadows();
     sample.scene = standard.timings();

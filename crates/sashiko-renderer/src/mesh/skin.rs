@@ -442,12 +442,12 @@ impl PoseSnapshot {
 }
 
 #[derive(Default)]
-pub(crate) struct FramePoses {
+pub struct FramePoses {
     streams: HashMap<SkinPoseId, PosedStream>,
     graph: u64,
 }
 #[derive(Clone, Copy)]
-pub(crate) struct PosedStream {
+pub struct PosedStream {
     mesh: MeshHandle,
     pub(crate) revision: u64,
     pub(crate) vertices: BufferHandle,

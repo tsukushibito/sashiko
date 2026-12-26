@@ -371,7 +371,7 @@ impl CameraGroup {
 
     /// Factory receives the dimensions, scene limits, custom definitions
     /// and unique PBR templates, including preloaded material LODs.
-    pub fn custom<P: ViewPipeline + 'static>(
+    pub fn custom<P: ViewPipeline<Scene = crate::pipeline::PbrScene> + 'static>(
         camera: CameraView,
         make: impl FnOnce(
             [u32; 2],

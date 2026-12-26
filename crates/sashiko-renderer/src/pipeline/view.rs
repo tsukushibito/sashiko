@@ -604,6 +604,20 @@ impl StandardPipeline {
 }
 
 impl ViewPipeline for StandardPipeline {
+    type Scene = PbrScene;
+    fn configure(&mut self, settings: &SceneJobs) {
+        self.set_scene_jobs(settings.jobs.clone(), settings.min_objects);
+        if let Some(policy) = settings.policy {
+            self.auto_jobs = Some(policy);
+            self.explicit_scene_jobs = false;
+        }
+    }
+    fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
+        StandardPipeline::select_extent(self, extent)
+    }
+    fn check_scene(&self, scene: SceneInput<'_>) -> Result<(), GraphError> {
+        self.limits.check_lights(scene.lights)
+    }
     type State = StandardViewState;
     type Update = StandardViewOutput;
 

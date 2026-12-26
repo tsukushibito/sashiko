@@ -89,7 +89,7 @@ fn read_planes(
     renderer.prepare_assets(scene.assets())?;
     let mut frame = renderer.begin_frame()?;
     frame.draw_scene(&camera, scene.input())?;
-    let images = frame.standard_output(camera.id).unwrap().scene;
+    let images = frame.update::<sashiko_renderer::pipeline::StandardPipeline>(camera.id).unwrap().scene;
     let ids = frame
         .with_geometry(scene.input(), |graph, geometry| {
             pick.record(graph, &camera, geometry, ids)

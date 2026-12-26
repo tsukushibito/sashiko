@@ -162,13 +162,15 @@ fn check(mut config: RuntimeConfig) -> Result<()> {
         let mut recording = views.begin_frame(&mut pool)?;
         let input = recording.bind_scene(group, SceneInput::new(&meshes, &materials, draws))?;
         recording.draw_view(input, &view)?;
-        let output = recording.standard_output(view.id).unwrap();
+        let output = recording
+            .update::<crate::pipeline::StandardPipeline>(view.id)
+            .unwrap();
         let images = output.scene;
         let decisions = output.occlusion_capture;
         assert_eq!(decisions.is_some(), (2..=4).contains(&step), "step {step}");
         recording.draw_view(input, &other)?;
         let opposite = recording
-            .standard_output(other.id)
+            .update::<crate::pipeline::StandardPipeline>(other.id)
             .unwrap()
             .occlusion_capture;
         assert_eq!(opposite.is_some(), (2..=5).contains(&step), "step {step}");

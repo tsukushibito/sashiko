@@ -16,6 +16,7 @@ use std::num::NonZeroUsize;
 
 struct ClearView;
 impl ViewPipeline for ClearView {
+    type Scene = sashiko_renderer::pipeline::PbrScene;
     type State = ();
     type Update = ();
     fn reserve(

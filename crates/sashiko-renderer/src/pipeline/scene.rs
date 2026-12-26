@@ -316,3 +316,40 @@ impl<'a> SceneInput<'a> {
         self
     }
 }
+
+/// Borrowed standard camera inputs, including the optional lighting and environment data.
+pub struct PbrScene;
+
+pub struct SceneJobs {
+    pub(super) jobs: sashiko_renderer_core::jobs::SharedJobs,
+    pub(super) min_objects: std::num::NonZeroUsize,
+    pub(super) policy: Option<super::StandardJobPolicy>,
+}
+
+impl super::MaterialBindings for Materials {
+    fn revision(&self, slot: crate::instance::MaterialSlot) -> Result<u64, GraphError> {
+        Materials::revision(self, slot)
+    }
+}
+
+impl super::ViewScene for PbrScene {
+    type Camera = crate::pbr::ViewInput;
+    type Surface = crate::scene::SurfaceInstance;
+    type Materials = Materials;
+    type Input<'a> = SceneInput<'a>;
+    type Settings = SceneJobs;
+
+    fn geometry(input: Self::Input<'_>) -> SceneGeometry<'_> {
+        input.geometry()
+    }
+
+    fn with_poses<'a, 's: 'a>(
+        input: Self::Input<'s>,
+        poses: &'a std::cell::RefCell<crate::mesh::FramePoses>,
+    ) -> Self::Input<'a> {
+        SceneInput {
+            poses: Some(poses),
+            ..input
+        }
+    }
+}

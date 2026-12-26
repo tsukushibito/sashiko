@@ -41,14 +41,19 @@ mod view;
 mod virtual_history;
 
 pub(crate) use classification::material_casts_shadow;
-pub use contract::*;
-pub use driver::*;
+pub use contract::{GeometryScene, MaterialBindings, PreparedScene, ViewPipeline, ViewScene};
+pub use driver::ViewSubmitError;
+pub type ViewRenderer = driver::ViewRenderer<PbrScene>;
+pub type ViewFrame<'a> = driver::ViewFrame<'a, PbrScene>;
+pub type RecordedViews<'a> = driver::RecordedViews<'a, PbrScene>;
+pub type CompiledViewFrame<'a> = driver::CompiledViewFrame<'a, PbrScene>;
+pub type FrameScene<'a> = scene_pairs::FrameScene<'a, PbrScene>;
 pub use input::{Draw, GeometryDrawInput};
 pub use scene::{
-    BakedLightingInput, EnvironmentMaps, ProbeLighting, ReflectionProbeInput,
-    ResidentBakedLighting, SceneInput,
+    BakedLightingInput, EnvironmentMaps, PbrScene, ProbeLighting, ReflectionProbeInput,
+    ResidentBakedLighting, SceneInput, SceneJobs,
 };
-pub use scene_pairs::{FrameScene, PipelineId};
+pub use scene_pairs::PipelineId;
 pub use scene_renderer::{CompiledSceneFrame, RetiredViewError, SceneFrame, SceneRenderer};
 pub use setup::*;
 pub use surface_upload::SurfaceUpload;

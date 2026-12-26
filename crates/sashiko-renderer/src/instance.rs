@@ -24,6 +24,55 @@ impl MaterialSlot {
     }
 }
 
+/// Typed material bindings for renderers without a custom asset registry.
+/// Two tables may bind the same slot, but never share a binding revision.
+pub struct MaterialTable<T> {
+    entries: HashMap<MaterialSlot, (u64, T)>,
+}
+
+impl<T> Default for MaterialTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+}
+
+impl<T> MaterialTable<T> {
+    pub fn insert(&mut self, value: T) -> MaterialSlot {
+        let slot = MaterialSlot::fresh();
+        self.entries.insert(slot, (slot.0.get(), value));
+        slot
+    }
+
+    /// Bind an existing slot or replace its value at a change boundary.
+    pub fn bind(&mut self, slot: MaterialSlot, value: T) -> Option<T> {
+        self.entries
+            .insert(slot, (MaterialSlot::fresh().0.get(), value))
+            .map(|(_, value)| value)
+    }
+
+    pub fn remove(&mut self, slot: MaterialSlot) -> Option<T> {
+        self.entries.remove(&slot).map(|(_, value)| value)
+    }
+
+    pub fn get(&self, slot: MaterialSlot) -> Result<&T, GraphError> {
+        self.entries
+            .get(&slot)
+            .map(|(_, value)| value)
+            .ok_or_else(|| GraphError::invalid_input("unbound material slot"))
+    }
+}
+
+impl<T> crate::pipeline::MaterialBindings for MaterialTable<T> {
+    fn revision(&self, slot: MaterialSlot) -> Result<u64, GraphError> {
+        self.entries
+            .get(&slot)
+            .map(|(revision, _)| *revision)
+            .ok_or_else(|| GraphError::invalid_input("unbound material slot"))
+    }
+}
+
 /// Unique for each drawn object. Bump generation on respawn or teleport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MotionId {
@@ -124,6 +173,19 @@ pub struct Geometry<'a, E, M> {
     pub objects: &'a [Instance<E>],
 }
 
+impl<'a, E, M> Geometry<'a, E, M> {
+    pub fn new(
+        meshes: &'a crate::mesh::Meshes,
+        materials: &'a M,
+        objects: &'a [Instance<E>],
+    ) -> Self {
+        Self {
+            streams: meshes.streams(),
+            materials,
+            objects,
+        }
+    }
+}
 impl<E, M> Copy for Geometry<'_, E, M> {}
 impl<E, M> Clone for Geometry<'_, E, M> {
     fn clone(&self) -> Self {

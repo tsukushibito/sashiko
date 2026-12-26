@@ -378,7 +378,9 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         let mut recording = scene.begin_frame(&mut pool)?;
         let input = recording.bind_scene(group, input)?;
         recording.draw_view(input, &view)?;
-        let output = recording.standard_output(view.id).unwrap();
+        let output = recording
+            .update::<sashiko_renderer::pipeline::StandardPipeline>(view.id)
+            .unwrap();
         assert_eq!(output.reused_rectangle_shadows(), Some(index >= 2));
         if technique == Technique::ForwardPlus && index >= 2 {
             assert_eq!(output.reused_shadows(), Some([true; 4]));
@@ -497,7 +499,7 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
         };
         frame.draw_scene(&view, input)?;
         let faces = frame
-            .standard_output(view.id)
+            .update::<sashiko_renderer::pipeline::StandardPipeline>(view.id)
             .unwrap()
             .rendered_rectangle_faces();
         match step {
@@ -547,7 +549,11 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
             scene.prepare_scene(group, input)?;
             let mut frame = scene.begin_frame(&mut pool)?;
             frame.draw_scene(&view, input)?;
-            let hdr = frame.standard_output(view.id).unwrap().scene.hdr;
+            let hdr = frame
+                .update::<sashiko_renderer::pipeline::StandardPipeline>(view.id)
+                .unwrap()
+                .scene
+                .hdr;
             let read = frame
                 .graph()
                 .readback_image("two-sided leaf response", hdr)?;
@@ -624,7 +630,10 @@ fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {
                 scene.prepare_scene(group, input)?;
                 let mut frame = scene.begin_frame(&mut pool)?;
                 frame.draw_scene(&view, input)?;
-                let scene = frame.standard_output(view.id).unwrap().scene;
+                let scene = frame
+                    .update::<sashiko_renderer::pipeline::StandardPipeline>(view.id)
+                    .unwrap()
+                    .scene;
                 let color = frame.graph().readback_image("covered color", scene.hdr)?;
                 let depth = frame
                     .graph()

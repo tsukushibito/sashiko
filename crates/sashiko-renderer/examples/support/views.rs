@@ -50,7 +50,7 @@ pub fn standard(
     )?)
 }
 #[allow(dead_code)]
-pub fn run<P: ViewPipeline + 'static>(
+pub fn run<P: ViewPipeline<Scene = sashiko_renderer::pipeline::PbrScene> + 'static>(
     example: Example,
     make: impl Fn(
         RuntimeConfig,
@@ -71,7 +71,7 @@ pub fn run<P: ViewPipeline + 'static>(
     };
     run_on(api, example, make)
 }
-pub fn run_on<P: ViewPipeline + 'static>(
+pub fn run_on<P: ViewPipeline<Scene = sashiko_renderer::pipeline::PbrScene> + 'static>(
     api: RuntimeConfig,
     example: Example,
     make: impl Fn(

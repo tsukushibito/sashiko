@@ -18,7 +18,7 @@ pub use meshlets::ShadowPartition;
 pub(crate) use skin::PoseSnapshot;
 mod upload;
 pub use skin::{ComputeSkinProgram, JointWeights, PreparedComputeSkin, SkinPoseId};
-pub(crate) use skin::{FramePoses, PosedStream};
+pub use skin::{FramePoses, PosedStream};
 pub(crate) use upload::MeshCheckpoint;
 pub use upload::MeshUploadProgress;
 
@@ -34,6 +34,13 @@ pub struct MeshStreams<'a> {
 }
 
 impl<'a> MeshStreams<'a> {
+    pub fn with_poses(self, poses: &'a std::cell::RefCell<FramePoses>) -> Self {
+        Self {
+            poses: Some(poses),
+            ..self
+        }
+    }
+
     pub fn meshes(self) -> &'a Meshes {
         self.meshes
     }

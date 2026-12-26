@@ -1,30 +1,33 @@
 //! A prepared technique owns its state, scene contracts and reusable update slots.
+use super::super::scene_pairs::ScenePairs;
 use super::*;
-use crate::pipeline::scene_pairs::ScenePairs;
 use sashiko_renderer_core::runtime::{FrameId, FrameSubmission, Runtime};
 use std::any::Any;
 
-pub(super) trait Group: Any {
+pub(super) trait Group<S: ViewScene>: Any {
+    fn configure(&mut self, settings: &S::Settings);
+    fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError>;
+    fn check_scene(&self, scene: Input<'_, S>) -> Result<(), GraphError>;
     fn initialize(&mut self, runtime: &mut Runtime) -> PipelineResult<Option<FrameId>>;
     fn release(&mut self, runtime: &mut Runtime) -> PipelineResult<()>;
-    fn prepare_scene(&mut self, scene: SceneInput<'_>) -> Result<(), GraphError>;
-    fn stage_scene(&mut self, scene: SceneInput<'_>) -> Result<(), GraphError>;
+    fn prepare_scene(&mut self, scene: Input<'_, S>) -> Result<(), GraphError>;
+    fn stage_scene(&mut self, scene: Input<'_, S>) -> Result<(), GraphError>;
     fn publish_scene(&mut self);
     fn remove_pair(
         &mut self,
         mesh: crate::mesh::MeshHandle,
-        material: crate::material::MaterialHandle,
+        material: crate::instance::MaterialSlot,
     ) -> bool;
     fn pairs(&self) -> &ScenePairs;
-    fn register(&mut self, camera: &CameraView) -> PipelineResult<()>;
+    fn register(&mut self, camera: &CameraFor<S>) -> PipelineResult<()>;
     fn camera_cut(&mut self, id: ViewId) -> PipelineResult<()>;
-    fn check_room(&self, camera: &CameraView) -> PipelineResult<()>;
+    fn check_room(&self, camera: &CameraFor<S>) -> PipelineResult<()>;
     fn remove_view(&mut self, id: ViewId, runtime: &mut Runtime) -> PipelineResult<()>;
     fn record(
         &mut self,
         graph: &mut Graph,
-        camera: &CameraView,
-        scene: SceneInput<'_>,
+        camera: &CameraFor<S>,
+        scene: Input<'_, S>,
     ) -> Result<ViewImages, GraphError>;
     fn check_submission(&self, id: ViewId, graph: u64) -> PipelineResult<()>;
     fn accept(&mut self, id: ViewId, receipt: &FrameSubmission) -> PipelineResult<()>;
@@ -45,34 +48,6 @@ struct ViewSlot<P: ViewPipeline> {
     update: Option<P::Update>,
 }
 
-impl PreparedGroup<StandardPipeline> {
-    pub(super) fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
-        self.pipeline.select_extent(extent)?;
-        self.extent = extent;
-        Ok(())
-    }
-
-    pub(super) fn set_scene_jobs(
-        &mut self,
-        jobs: sashiko_renderer_core::jobs::SharedJobs,
-        min_objects: NonZeroUsize,
-        policy: Option<StandardJobPolicy>,
-    ) {
-        self.pipeline.set_scene_jobs(jobs, min_objects);
-        // A scene-only override must not change the per-camera raster policy.
-        if let Some(policy) = policy {
-            self.pipeline.auto_jobs = Some(policy);
-            self.pipeline.explicit_scene_jobs = false;
-        }
-    }
-    pub(super) fn check_lights(
-        &self,
-        lights: crate::pbr::LocalLights<'_>,
-    ) -> Result<(), GraphError> {
-        self.pipeline.limits.check_lights(lights)
-    }
-}
-
 impl<P: ViewPipeline> PreparedGroup<P> {
     pub(super) fn new(pipeline: P, extent: [u32; 2], limit: usize) -> Self {
         Self {
@@ -88,13 +63,13 @@ impl<P: ViewPipeline> PreparedGroup<P> {
     fn record_with(
         &mut self,
         graph: &mut Graph,
-        camera: &CameraView,
-        input: SceneInput<'_>,
+        camera: &CameraFor<P::Scene>,
+        input: Input<'_, P::Scene>,
         record: impl FnOnce(
             &mut P,
             &mut Graph,
             &mut P::State,
-            &CameraView,
+            &CameraFor<P::Scene>,
             PreparedScene<'_, P>,
         ) -> Result<(ViewImages, P::Update), GraphError>,
     ) -> Result<ViewImages, GraphError> {
@@ -134,13 +109,24 @@ impl<P: ViewPipeline> PreparedGroup<P> {
     }
 }
 
-impl PreparedGroup<StandardPipeline> {
-    pub(super) fn output(&self, id: ViewId) -> Option<&StandardViewOutput> {
+impl<P: ViewPipeline> PreparedGroup<P> {
+    pub(super) fn output(&self, id: ViewId) -> Option<&P::Update> {
         self.views.get(&id)?.update.as_ref()
     }
 }
 
-impl<P: ViewPipeline + 'static> Group for PreparedGroup<P> {
+impl<P: ViewPipeline + 'static> Group<P::Scene> for PreparedGroup<P> {
+    fn configure(&mut self, settings: &<P::Scene as ViewScene>::Settings) {
+        self.pipeline.configure(settings);
+    }
+    fn select_extent(&mut self, extent: [u32; 2]) -> Result<(), GraphError> {
+        self.pipeline.select_extent(extent)?;
+        self.extent = extent;
+        Ok(())
+    }
+    fn check_scene(&self, scene: Input<'_, P::Scene>) -> Result<(), GraphError> {
+        self.pipeline.check_scene(scene)
+    }
     fn initialize(&mut self, runtime: &mut Runtime) -> PipelineResult<Option<FrameId>> {
         if self.initialized {
             return Err("view pipeline already initialized".into());
@@ -154,10 +140,10 @@ impl<P: ViewPipeline + 'static> Group for PreparedGroup<P> {
         self.initialized = false;
         Ok(())
     }
-    fn prepare_scene(&mut self, scene: SceneInput<'_>) -> Result<(), GraphError> {
+    fn prepare_scene(&mut self, scene: Input<'_, P::Scene>) -> Result<(), GraphError> {
         self.pairs.register(&self.pipeline, scene)
     }
-    fn stage_scene(&mut self, scene: SceneInput<'_>) -> Result<(), GraphError> {
+    fn stage_scene(&mut self, scene: Input<'_, P::Scene>) -> Result<(), GraphError> {
         self.pairs.stage(&self.pipeline, scene)
     }
     fn publish_scene(&mut self) {
@@ -166,14 +152,14 @@ impl<P: ViewPipeline + 'static> Group for PreparedGroup<P> {
     fn remove_pair(
         &mut self,
         mesh: crate::mesh::MeshHandle,
-        material: crate::material::MaterialHandle,
+        material: crate::instance::MaterialSlot,
     ) -> bool {
         self.pairs.remove(mesh, material)
     }
     fn pairs(&self) -> &ScenePairs {
         &self.pairs
     }
-    fn check_room(&self, camera: &CameraView) -> PipelineResult<()> {
+    fn check_room(&self, camera: &CameraFor<P::Scene>) -> PipelineResult<()> {
         if camera.extent != self.extent {
             return Err("camera extent differs from prepared pipeline".into());
         }
@@ -182,7 +168,7 @@ impl<P: ViewPipeline + 'static> Group for PreparedGroup<P> {
         }
         Ok(())
     }
-    fn register(&mut self, camera: &CameraView) -> PipelineResult<()> {
+    fn register(&mut self, camera: &CameraFor<P::Scene>) -> PipelineResult<()> {
         self.check_room(camera)?;
         self.views.insert(
             camera.id,
@@ -206,8 +192,8 @@ impl<P: ViewPipeline + 'static> Group for PreparedGroup<P> {
     fn record(
         &mut self,
         graph: &mut Graph,
-        camera: &CameraView,
-        scene: SceneInput<'_>,
+        camera: &CameraFor<P::Scene>,
+        scene: Input<'_, P::Scene>,
     ) -> Result<ViewImages, GraphError> {
         self.record_with(graph, camera, scene, P::record)
     }

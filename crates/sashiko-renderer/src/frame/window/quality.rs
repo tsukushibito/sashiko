@@ -114,7 +114,7 @@ impl Pending {
             .ok_or("QA needs a reconstructed frame")?;
         let output = frame
             .recording
-            .standard_output(frame.camera.id)
+            .update::<crate::pipeline::StandardPipeline>(frame.camera.id)
             .ok_or("QA needs a standard scene")?;
         let [identity, sun] = output.scene.quality.ok_or("missing QA color attachments")?;
         let virtual_sun = output.virtual_capture;

@@ -97,7 +97,7 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         let jobs = jobs.into();
         self.runtime()
             .prepare_automatic_raster_recording(jobs.clone())?;
-        self.configure_cpu_jobs(&jobs);
+        self.configure_cpu_jobs(&jobs)?;
         self.scene_jobs = None;
         self.jobs = Some(jobs);
         Ok(())
@@ -113,28 +113,35 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
     ) -> PipelineResult<()> {
         self.driver.check_idle()?;
         let jobs = jobs.into();
-        self.driver
-            .set_standard_scene_jobs(&jobs, min_objects, None);
+        self.driver.configure(&SceneJobs {
+            jobs: jobs.clone(),
+            min_objects,
+            policy: None,
+        })?;
         self.scene_jobs = Some((jobs, min_objects));
         Ok(())
     }
 
-    fn configure_cpu_jobs(&mut self, jobs: &sashiko_renderer_core::jobs::SharedJobs) {
+    fn configure_cpu_jobs(
+        &mut self,
+        jobs: &sashiko_renderer_core::jobs::SharedJobs,
+    ) -> PipelineResult<()> {
         // Candidate classification and generated visible draws have different costs.
         // Thresholds are in objects per view and draws per contiguous program run.
         #[cfg(feature = "vulkan")]
         let updating_shadows = self.runtime().as_vulkan().is_some();
         #[cfg(not(feature = "vulkan"))]
         let updating_shadows = false;
-        self.driver.set_standard_scene_jobs(
-            jobs,
-            NonZeroUsize::new(StandardJobPolicy::MIN_OBJECTS).unwrap(),
-            Some(StandardJobPolicy { updating_shadows }),
-        );
+        self.driver.configure(&SceneJobs {
+            jobs: jobs.clone(),
+            min_objects: NonZeroUsize::new(StandardJobPolicy::MIN_OBJECTS).unwrap(),
+            policy: Some(StandardJobPolicy { updating_shadows }),
+        })?;
         self.pool
             .set_raster_jobs(jobs.clone(), NonZeroUsize::new(6_144).unwrap());
         self.pool
             .set_generated_batch_size(NonZeroUsize::new(3_125).unwrap());
+        Ok(())
     }
 
     pub(crate) fn mesh_upload_budget(&self) -> u64 {
@@ -186,10 +193,14 @@ impl<R: BorrowMut<Runtime>> SceneRenderer<R> {
         prepare(&plan, runtime, &overlap, streaming_transfer)?;
         let mut next = plan.begin_with_runtime(runtime)?.wait()?;
         if let Some(jobs) = &self.jobs {
-            next.configure_cpu_jobs(jobs);
+            next.configure_cpu_jobs(jobs)?;
         }
         if let Some((jobs, min)) = &self.scene_jobs {
-            next.driver.set_standard_scene_jobs(jobs, *min, None);
+            next.driver.configure(&SceneJobs {
+                jobs: jobs.clone(),
+                min_objects: *min,
+                policy: None,
+            })?;
         }
         self.retired = Some(std::mem::replace(
             &mut self.driver,
