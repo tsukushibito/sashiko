@@ -218,7 +218,9 @@ impl LeafCluster {
     /// Cutout carrying a signed mean needle direction (RGB) and the
     /// projected needle fraction (A). Detail packs cross-section XY,
     /// ambient visibility and transmission. Both textures are linear.
-    /// The base alpha uses the material cutoff for every card and mip.
+    /// The lower half of the pine atlas (v >= 0.5) uses base alpha as
+    /// the probability of passing a UV-anchored test. Near cards in the
+    /// upper half keep the material cutoff.
     pub fn needles(self, axes: MaterialTexture) -> Result<PbrMaterial, GraphError> {
         if !axes.is_leaf_detail() {
             return Err(GraphError::invalid_input(
