@@ -327,8 +327,8 @@ impl Grove {
             }
             let make = |wet: usize| -> Result<MaterialHandle> {
                 let [a, b, c] = [&owners[first], &owners[first + 1], &owners[first + 2]];
-                // Baked root and stem reuse the normal map as their cone:
-                // tangent XY and the opening fraction in BC3 alpha.
+                // Baked root and stem store the opening fraction for AO
+                // in the alpha channel of the normal map.
                 if !(2..PARTS).contains(&i) {
                     let (row, opening) = if i < 2 {
                         (i, b)

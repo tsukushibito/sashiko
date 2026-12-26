@@ -1,19 +1,44 @@
 use super::*;
 
 #[test]
-fn bark_uses_the_second_chart_for_local_visibility() {
+fn bark_opening_only_modulates_ambient_occlusion() {
     let graphs =
         ir::MaterialGraph::named_from_json(include_bytes!("../../materials.json")).unwrap();
     let graph = &graphs["bark_contact"];
-    let ir::Node::Layer {
-        layer: ir::Layer::MicroVisibility { texture },
-        ..
-    } = &graph.nodes[graph.output.0]
+    let ir::Node::Blend { a, b, weight } = &graph.nodes[graph.output.0] else {
+        panic!("expected bark AO blend")
+    };
+    let ir::Scalar::Map {
+        texture,
+        channel: ir::Channel::A,
+        factor,
+    } = weight
     else {
-        panic!("missing visibility cone")
+        panic!("expected opening fraction in alpha")
     };
     assert_eq!(texture.image, "contact");
     assert_eq!(texture.uv.set, 1);
+    assert_eq!(factor.value(), 1.);
+    let surface = |id: ir::SurfaceId, expected: f32| {
+        let ir::Node::Surface { material } = &graph.nodes[id.0] else {
+            panic!("expected a bark surface")
+        };
+        let ir::Scalar::Map {
+            texture,
+            channel: ir::Channel::R,
+            factor,
+        } = &material.ao
+        else {
+            panic!("expected AO in ORM red")
+        };
+        assert_eq!(texture.image, "orm");
+        assert_eq!(factor.value(), expected);
+        material.clone()
+    };
+    let mut closed = surface(*a, 0.25);
+    let open = surface(*b, 1.);
+    closed.ao = open.ao.clone();
+    assert_eq!(closed, open);
     assert_eq!(graph.compile().unwrap().maps().len(), 4);
 }
 
