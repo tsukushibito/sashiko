@@ -1,10 +1,10 @@
 //! The application owns the reviewed bytecode and its ABI.
-use sashiko_renderer_core::program::ShaderFormat;
-use sashiko_renderer_core::program::{
+use sashiko_renderer::core::program::{
     BlendState, CompareOp, DepthState, ManagedRasterProgram, RasterShaderStages, ShaderBinaries,
+    ShaderFormat,
 };
 #[cfg(all(windows, feature = "d3d12"))]
-use sashiko_renderer_core::program::{D3D12InlineConstantBinding, D3D12RasterShaders};
+use sashiko_renderer::core::program::{D3D12InlineConstantBinding, D3D12RasterShaders};
 use sha2::{Digest, Sha256};
 
 pub fn import(

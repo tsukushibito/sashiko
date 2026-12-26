@@ -1,18 +1,18 @@
 //! Application implementation using the public asset and Graph APIs.
 use sashiko_renderer::{
     PipelineResult,
+    core::{
+        capacity::Preparation,
+        graph::{
+            Attachment, Graph, GraphError, ImageDesc, LoadOp, RasterAttachments, RasterDraw,
+            RasterParameters, SampleCount, StoreOp,
+        },
+        program::ManagedRasterProgram,
+    },
     instance::{Instance, MaterialSlot, MaterialTable},
     mesh::Meshes,
     pipeline::{CameraFor, GeometryScene, Input, PreparedScene, ViewPipeline, ViewScene},
     view::{Matrix4, ViewImages, multiply},
-};
-use sashiko_renderer_core::{
-    capacity::Preparation,
-    graph::{
-        Attachment, Graph, GraphError, ImageDesc, LoadOp, RasterAttachments, RasterDraw,
-        RasterParameters, SampleCount, StoreOp,
-    },
-    program::ManagedRasterProgram,
 };
 use std::{marker::PhantomData, num::NonZeroUsize};
 
