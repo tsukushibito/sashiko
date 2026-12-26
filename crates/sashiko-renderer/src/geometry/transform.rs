@@ -73,7 +73,7 @@ impl Transform {
         normal[0][3] = determinant.signum() as f32;
         if !normal.iter().flatten().all(|value| value.is_finite()) {
             return Err(GraphError::invalid_input(
-                "PBR inverse-transpose coefficients must fit f32",
+                "inverse-transpose coefficients must fit f32",
             ));
         }
         Ok(Self {
@@ -86,7 +86,7 @@ impl Transform {
     /// per-instance controls are independent of the translation.
     pub fn with_translation(mut self, position: [f32; 3]) -> Result<Self, GraphError> {
         if !position.into_iter().all(f32::is_finite) {
-            return Err(GraphError::invalid_input("nonfinite PBR translation"));
+            return Err(GraphError::invalid_input("nonfinite translation"));
         }
         for (row, value) in self.model.iter_mut().zip(position) {
             row[3] = value;
@@ -153,7 +153,7 @@ impl Transform {
         self.normal[0][3] < 0.
     }
 
-    /// Standard transformed PBR camera pass. Supply the same
+    /// Set coverage for a camera LOD transition. Supply the same
     /// threshold to the fine and coarse objects and omit zero-coverage objects.
     /// Select shadow casters separately. A pair of shadow-only proxies may
     /// use [Self::with_virtual_shadow_coverage] for an independent VSM fade.
@@ -172,7 +172,7 @@ impl Transform {
         self
     }
 
-    /// Apply a per-instance UV tile to the standard PBR material, camera
+    /// Apply a per-instance UV tile to the surface, camera
     /// depth and shadow passes. Replaces terrain morph or virtual shadow fade.
     /// Uses the existing fourth component, preserving the 96-byte stride.
     #[must_use]
@@ -216,7 +216,7 @@ impl Transform {
         (tile << 1) | u32::from(self.mirrored())
     }
 
-    /// Complementary light-space coverage for two shadow-only standard PBR
+    /// Complementary light-space coverage for two shadow-only
     /// casters. Pass the same `fine` to both. The fine proxy covers `fine / 255`
     /// of the light texels and the coarse proxy covers the rest. Omit a caster
     /// with zero coverage. The camera, CSM, and graph materials do not apply
@@ -244,7 +244,7 @@ impl Transform {
         }
     }
 
-    /// Standard PBR and CSM terrain layout. Vertices carry [parent height,
+    /// Terrain and cascaded shadow layout. Vertices carry [parent height,
     /// planar UV scale] in UV0. The local bounds must contain both surfaces.
     /// Replaces any atlas tile or virtual shadow fade.
     #[must_use]
@@ -253,7 +253,7 @@ impl Transform {
         self
     }
 
-    /// Rigid terrain patch with XZ in [0,1] and UV0 from
+    /// Rigid terrain patch with XZ in `[0,1]` and UV0 from
     /// [super::SurfaceVertex::patch_uv]. Order the fine weights as (0,0),
     /// (1,0), (0,1), (1,1). Neighbours must share both edge weights.
     /// Replaces an atlas tile, global morph or virtual-shadow transition.

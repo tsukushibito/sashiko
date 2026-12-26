@@ -30,14 +30,11 @@
 //!
 //! # Choosing a PBR recipe
 //!
-//! Select the standard technique through [`techniques::GeometryPipeline::new`] and reuse
-//! the same frame API. Indexed draws are supported by each recipe. The table
-//! shows the additional draw forms, MSAA and Program options.
-//!
-//! | Recipe | Samples | Opaque and masked | Shadow casters | Transparent | Programs |
-//! | --- | --- | --- | --- | --- | --- |
-//! | [`techniques::forward_plus::prepare_with_programs`] | 1× | Indexed | Indexed | Indexed | Custom Forward ABI |
-//! | [`techniques::forward_plus::prepare`] | 1×, 4× | Indexed, indirect, instanced | Indexed, instanced | Indexed, instanced | Built in |
+//! Select [`techniques::Technique::ForwardPlus`] or [`techniques::Technique::VisibilityBuffer`]
+//! through [`techniques::GeometryPipeline::new`] and reuse the same frame API.
+//! Visibility Buffer uses one sample per pixel. [`techniques::forward_plus::prepare`]
+//! supports 1× and 4× sampling, indexed and instanced draws, and indirect
+//! opaque or masked draws.
 //!
 //! Set [`pbr::SceneLimits::max_transforms`] to the required transform capacity.
 //! Instanced draws may span multiple transform pages, and an opaque indirect group

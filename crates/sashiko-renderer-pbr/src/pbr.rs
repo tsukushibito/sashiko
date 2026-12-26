@@ -33,7 +33,7 @@ mod unshadowed;
 mod view;
 
 pub use crate::geometry::{
-    AtlasTile, Bounds, CascadeClip, Frustum, SurfaceVertex as PbrVertex, Transform, ViewCulling,
+    AtlasTile, Bounds, CascadeClip, Frustum, SurfaceVertex as PbrVertex, Transform,
 };
 pub use defaults::{DefaultResources, DefaultViews, Defaults, PreparedDefaults};
 pub use draw::{Draw, DrawLightmap, IndexedDraw};
@@ -51,6 +51,8 @@ use std::num::NonZeroUsize;
 use crate::core::graph::{GraphError, ImageHandle, ImageView};
 
 pub const CASCADE_COUNT: usize = 4;
+/// The standard shadow layout uses four cascades.
+pub type ViewCulling = crate::geometry::ViewCulling<CASCADE_COUNT>;
 pub(crate) const SHADOW_IMAGES: [&str; CASCADE_COUNT] =
     ["cascade_0", "cascade_1", "cascade_2", "cascade_3"];
 

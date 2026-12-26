@@ -1,18 +1,18 @@
 use super::Bounds;
 
-/// Conservative world-space AABB tests for a PBR camera and its four cascades.
+/// Conservative world-space AABB tests for a camera and an optional set of shadow cascades.
 #[derive(Clone, Copy, Debug)]
-pub struct ViewCulling {
+pub struct ViewCulling<const N: usize> {
     frustum: Frustum,
-    cascades: Option<[CascadeClip; 4]>,
+    cascades: Option<[CascadeClip; N]>,
 }
 
-impl ViewCulling {
+impl<const N: usize> ViewCulling<N> {
     /// Prepare the tests from the column-major matrices consumed by the
     /// shaders and the world bounds used to establish the error margins.
     pub fn new(
         matrix: [[f32; 4]; 4],
-        cascade_matrices: Option<&[[[f32; 4]; 4]; 4]>,
+        cascade_matrices: Option<&[[[f32; 4]; 4]; N]>,
         scene: Bounds,
     ) -> Self {
         Self {
@@ -37,7 +37,7 @@ impl ViewCulling {
     }
 }
 
-/// Clip planes using the exact FP32 view-projection matrix consumed by PBR.
+/// Clip planes using the exact FP32 view-projection matrix consumed by the vertex stage.
 #[derive(Clone, Copy, Debug)]
 pub struct Frustum {
     scene: Bounds,
@@ -78,6 +78,8 @@ impl Frustum {
 
     /// Retain a candidate if it touches a clip plane, exceeds the prepared
     /// scene bounds or the matrix's error bound could not be established.
+    // Keep the plane tests and containment check visible to callers in other crates.
+    #[inline]
     pub fn overlaps(&self, bounds: Bounds) -> bool {
         !contains(self.scene, bounds)
             || self
@@ -101,6 +103,7 @@ impl ClipPlane {
         }
     }
 
+    #[inline]
     fn overlaps(&self, bounds: Bounds) -> bool {
         let min = bounds.min();
         let max = bounds.max();
@@ -189,6 +192,7 @@ fn position_limits(bounds: Bounds) -> [f64; 3] {
     std::array::from_fn(|axis| f64::from(min[axis].abs().max(max[axis].abs())))
 }
 
+#[inline]
 fn contains(scene: Bounds, bounds: Bounds) -> bool {
     let scene_min = scene.min();
     let scene_max = scene.max();

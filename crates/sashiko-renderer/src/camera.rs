@@ -337,7 +337,7 @@ pub fn add_scaled(point: [f64; 3], direction: [f64; 3], scale: f64) -> [f64; 3] 
 }
 
 fn invalid_view() -> GraphError {
-    GraphError::invalid_input("invalid PBR view matrix, projection kind, or camera geometry")
+    GraphError::invalid_input("invalid view matrix, projection kind, or camera geometry")
 }
 
 #[cfg(test)]

@@ -79,7 +79,7 @@ impl SurfaceVertex {
             Ok(vertex)
         } else {
             Err(GraphError::invalid_input(
-                "PBR vertex attributes must be finite",
+                "surface vertex attributes must be finite",
             ))
         }
     }
@@ -92,7 +92,7 @@ impl SurfaceVertex {
     /// UV0. Each field uses six bits. Shift the payload into the range of
     /// positive normal floats, with no infinities, NaNs or denormals. The
     /// vertex shader decodes before interpolation. Controls range over
-    /// [0,2] for weathering/sediment and [0,1] for persistent wetness.
+    /// `[0,2]` for weathering/sediment and `[0,1]` for persistent wetness.
     pub fn patch_uv(
         parent: f32,
         [x, z]: [u16; 2],

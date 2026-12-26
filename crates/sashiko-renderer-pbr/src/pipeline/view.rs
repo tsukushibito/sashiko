@@ -447,11 +447,12 @@ impl StandardPipeline {
                         character: obj.surface.character,
                         lightmap,
                         transform: (obj.transform != Transform::IDENTITY).then_some(obj.transform),
-                        sort_center: obj.sort_center.unwrap_or_else(|| mesh.bounds.center()),
+                        sort_center: obj.sort_center,
                         camera_visible: obj.camera_visible,
                         casts_shadow: obj.casts_shadow,
                         tint: obj.tint,
-                        ..Draw::new(mesh, obj.material)
+                        mesh,
+                        material: obj.material,
                     });
                 }
             }

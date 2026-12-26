@@ -299,7 +299,7 @@ impl Default for WaterLevels {
 }
 impl WaterLevels {
     /// Each row contains free surface and high water mark in metres,
-    /// then residual saturation and suspended sediment concentration in [0,1].
+    /// then residual saturation and suspended sediment concentration in `[0,1]`.
     /// Use -1 for sediment when the depression is completely empty.
     pub fn update(
         &mut self,

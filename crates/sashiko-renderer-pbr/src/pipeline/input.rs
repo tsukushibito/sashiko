@@ -10,8 +10,9 @@ pub struct Draw {
     pub material: MaterialHandle,
     /// None selects world-space vertex records.
     pub transform: Option<Transform>,
-    /// Local-space point used for transparent sorting. Defaults to the center of the indexed range.
-    pub sort_center: [f32; 3],
+    /// Local-space point for transparent sorting. None uses the current mesh bounds,
+    /// including any pose, only when a visible transparent draw needs a depth.
+    pub sort_center: Option<[f32; 3]>,
     /// Multiplier for the built-in vertex-color material.
     pub tint: [f32; 4],
     pub camera_visible: bool,
@@ -20,7 +21,9 @@ pub struct Draw {
 impl Draw {
     pub(super) fn view_depth(&self, view: &PreparedView) -> Result<f64, GraphError> {
         let m = self.transform.unwrap_or(Transform::IDENTITY).columns();
-        let [x, y, z] = self.sort_center;
+        let [x, y, z] = self
+            .sort_center
+            .unwrap_or_else(|| self.mesh.bounds.center());
         let point = [x, y, z, 1.];
         let depth = (0..3)
             .map(|r| {
@@ -59,7 +62,7 @@ impl Draw {
             lightmap: None,
             material,
             transform: None,
-            sort_center: mesh.bounds.center(),
+            sort_center: None,
             tint: [1.; 4],
             camera_visible: true,
             casts_shadow: true,

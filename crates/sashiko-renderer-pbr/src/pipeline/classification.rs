@@ -234,6 +234,9 @@ mod tests {
         let mut draws = [base; 64];
         draws[0].material = glass;
         draws[2].material = glass;
+        draws[2].sort_center = Some([0., 0., 0.75]);
+        // Only visible transparent objects read their optional sort center.
+        draws[1].sort_center = Some([f32::NAN; 3]);
         draws[3].camera_visible = false;
         draws[5].camera_visible = false;
         draws[5].casts_shadow = false;
@@ -256,12 +259,14 @@ mod tests {
             LocalLights::default(),
             true,
         )?;
-        assert!(reference.results[0].sort_depth.is_some());
+        assert_eq!(reference.results[0].sort_depth, Some(0.5));
+        assert_eq!(reference.results[2].sort_depth, Some(0.75));
+        assert_eq!(reference.results[1].sort_depth, None);
         assert!(!reference.results[0].caster);
         assert!(!reference.results[3].camera);
         assert!(reference.results[3].cascades.contains(&true));
         assert!(!reference.results[9].camera);
-        draws[0].sort_center[0] = f32::NAN;
+        draws[0].sort_center = Some([f32::NAN, 0., 0.]);
         draws[63].material = materials.create_pbr(graph::Material::dielectric(), &[])?;
         materials.remove(draws[63].material)?;
         assert_eq!(
