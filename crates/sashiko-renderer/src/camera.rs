@@ -2,6 +2,31 @@
 
 use sashiko_renderer_core::graph::GraphError;
 
+/// Keep reconstruction paired with the exact raster matrix. Normalization
+/// and subpixel offsets create a fresh matrix, without a stale inverse.
+#[derive(Clone, Copy, Debug)]
+pub struct ClipMatrix {
+    columns: [[f32; 4]; 4],
+    inverse: Option<crate::inverse::Inverse>,
+}
+
+impl ClipMatrix {
+    pub fn columns(&self) -> &[[f32; 4]; 4] {
+        &self.columns
+    }
+    fn new(columns: [[f32; 4]; 4]) -> Self {
+        Self {
+            columns,
+            inverse: None,
+        }
+    }
+
+    pub fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
+        self.inverse
+            .map_or_else(|| crate::inverse::Inverse::new(self.columns), Ok)
+    }
+}
+
 /// How view rays behave in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Projection {
@@ -25,42 +50,45 @@ pub enum Projection {
 /// planes are perpendicular to this direction and lie at the given positive
 /// world-space distances from the eye.
 ///
-/// Either camera handedness is accepted. Standard PBR treats counterclockwise
-/// triangles in the raster target as front-facing. An application that changes
-/// coordinate conventions must supply winding and tangent handedness that
-/// match its geometry. Each shadow cascade determines facing in its own
-/// projection.
+/// Either camera handedness is accepted.
 #[derive(Clone, Copy, Debug)]
-pub struct ViewInput {
-    pub(crate) pre_exposure: f32,
-    pub indirect_shadows: crate::pbr::IndirectShadowMode,
-    pub(super) matrix: super::ClipMatrix,
-    pub(super) eye: [f32; 3],
-    pub(super) forward: [f64; 3],
-    pub(super) near_far: [f32; 2],
-    pub(super) shape: Shape,
+pub struct Camera {
+    matrix: ClipMatrix,
+    eye: [f32; 3],
+    forward: [f64; 3],
+    near_far: [f32; 2],
+    shape: Shape,
     projection: Projection,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Shape {
+pub enum Shape {
     Symmetric(f64),
     Perspective([[f64; 3]; 4]),
     Orthographic([[f64; 3]; 4]),
 }
 
-impl ViewInput {
+impl Camera {
+    pub fn clip_matrix(self) -> ClipMatrix {
+        self.matrix
+    }
+
+    /// Original frustum geometry, unaffected by subpixel jitter.
+    pub fn shape(self) -> Shape {
+        self.shape
+    }
+
     /// Column-major clip-from-world transform supplied by the application.
     pub fn clip_from_world(&self) -> [[f32; 4]; 4] {
         self.matrix.columns
     }
 
-    pub(crate) fn with_inverse(mut self) -> Result<Self, GraphError> {
+    pub fn with_inverse(mut self) -> Result<Self, GraphError> {
         self.matrix.inverse = Some(self.matrix.inverse()?);
         Ok(self)
     }
 
-    pub(crate) fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
+    pub fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
         self.matrix.inverse()
     }
 
@@ -79,7 +107,7 @@ impl ViewInput {
     /// Motion and post effects store linear eye depth as clip W. A
     /// perspective matrix may legally have any positive homogeneous
     /// scale. Remove it once for this view, preserving its frustum.
-    pub(crate) fn unit_clip_depth(mut self) -> Result<Self, GraphError> {
+    pub fn unit_clip_depth(mut self) -> Result<Self, GraphError> {
         if self.projection == Projection::Orthographic {
             return Err(GraphError::invalid_input(
                 "temporal reconstruction requires perspective",
@@ -95,7 +123,7 @@ impl ViewInput {
                     return Err(invalid_view());
                 }
             }
-            self.matrix = super::ClipMatrix::new(matrix);
+            self.matrix = ClipMatrix::new(matrix);
         }
         Ok(self)
     }
@@ -103,11 +131,7 @@ impl ViewInput {
     /// Offset only the raster transform. All subpixel sample centres lie
     /// inside the original frustum, so keep its shape for shadow fitting.
     /// Perspective W, depth and the camera axes are unchanged.
-    pub(crate) fn jittered(
-        mut self,
-        offset: [f32; 2],
-        extent: [u32; 2],
-    ) -> Result<Self, GraphError> {
+    pub fn jittered(mut self, offset: [f32; 2], extent: [u32; 2]) -> Result<Self, GraphError> {
         let mut matrix = self.clip_from_world();
         for column in &mut matrix {
             for i in 0..2 {
@@ -117,7 +141,7 @@ impl ViewInput {
                 }
             }
         }
-        self.matrix = super::ClipMatrix::new(matrix);
+        self.matrix = ClipMatrix::new(matrix);
         if let Projection::SymmetricPerspective { .. } = self.projection {
             self.projection = Projection::Perspective;
         }
@@ -239,9 +263,7 @@ impl ViewInput {
             }
         };
         Ok(Self {
-            pre_exposure: 1.0,
-            indirect_shadows: Default::default(),
-            matrix: super::ClipMatrix::new(clip_from_world),
+            matrix: ClipMatrix::new(clip_from_world),
             eye,
             forward,
             near_far: [near, far],
@@ -298,11 +320,11 @@ fn perpendicular(first: [f64; 3], second: [f64; 3]) -> bool {
         <= PROJECTION_ROUNDING * (dot(first, first) * dot(second, second)).sqrt()
 }
 
-pub(super) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-pub(super) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -310,7 +332,7 @@ pub(super) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-pub(super) fn add_scaled(point: [f64; 3], direction: [f64; 3], scale: f64) -> [f64; 3] {
+pub fn add_scaled(point: [f64; 3], direction: [f64; 3], scale: f64) -> [f64; 3] {
     std::array::from_fn(|axis| point[axis] + direction[axis] * scale)
 }
 
@@ -333,7 +355,7 @@ mod tests {
         for z_axis in [1.0, -1.0] {
             let mut matrix = matrix;
             matrix[2] = matrix[2].map(|word| word * z_axis);
-            let input = ViewInput::new(
+            let input = Camera::new(
                 matrix,
                 [0.0; 3],
                 [0.0, 0.0, -f64::from(z_axis)],
@@ -373,7 +395,7 @@ mod tests {
                 [1.0, 9.0],
             ),
         ] {
-            assert!(ViewInput::new(matrix, [0.0; 3], [0.0, 0.0, -1.0], planes, kind).is_err());
+            assert!(Camera::new(matrix, [0.0; 3], [0.0, 0.0, -1.0], planes, kind).is_err());
         }
     }
 
@@ -386,7 +408,7 @@ mod tests {
             [0., 0., -1.125, 0.],
         ];
         for factor in [0.25, 8.] {
-            let input = ViewInput::new(
+            let input = Camera::new(
                 matrix.map(|column| column.map(|v| v * factor)),
                 [0.; 3],
                 [0., 0., -1.],
@@ -418,7 +440,7 @@ mod tests {
     fn symmetric_perspective_accepts_either_forward_axis() {
         for forward_z in [-1.0, 1.0] {
             assert!(
-                ViewInput::new(
+                Camera::new(
                     [
                         [1.0, 0.0, 0.0, 0.0],
                         [0.0, -1.0, 0.0, 0.0],
@@ -448,7 +470,7 @@ mod tests {
                 [0.25, -0.5, -0.125, 1.0],
             ];
             let prepare = |matrix| {
-                ViewInput::new(
+                Camera::new(
                     matrix,
                     [0.0; 3],
                     [0.0, 0.0, f64::from(forward_z)],

@@ -24,10 +24,10 @@ pub(crate) fn multiply(a: Matrix4, b: Matrix4) -> Matrix4 {
 pub struct ViewId(pub u64);
 
 #[derive(Clone, Copy)]
-pub struct CameraView {
+pub struct CameraView<C = ViewInput> {
     pub id: ViewId,
     pub extent: [u32; 2],
-    pub camera: ViewInput,
+    pub camera: C,
 }
 
 /// Graph-local scene-linear Rec.709, single-sample RGBA16F and optional D32.

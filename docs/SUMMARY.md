@@ -55,6 +55,7 @@
 - [RenderGraph の詳細な契約](design/rendergraph.md)
 - [Vulkan の実行基盤](design/vulkan.md)
 - [Renderer の実装方針と受入条件](design/implementation-policy.md)
+- [描画パイプラインと共通基盤](design/renderer-pipelines.md)
 - [ゲームエンジン向けアセットパイプラインの到達設計](design/asset-pipeline.md)
 - [合成材質・材質 LOD とシェーダー](design/materials.md)
 - [静的サーフェスライトマップベイカーの目標設計](design/lightmap-baker.md)

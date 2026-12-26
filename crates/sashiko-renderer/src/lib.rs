@@ -58,6 +58,7 @@ pub use sashiko_renderer_core as core;
 
 #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
 pub mod acceleration;
+pub mod camera;
 pub mod canvas;
 mod color;
 #[cfg(any(
@@ -68,7 +69,8 @@ mod color;
 pub mod ddgi;
 pub mod ddgi_sdf;
 mod frame;
-mod inverse;
+pub mod geometry;
+pub mod inverse;
 pub use frame::*;
 pub mod material;
 pub mod mesh;

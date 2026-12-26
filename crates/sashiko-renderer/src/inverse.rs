@@ -2,10 +2,10 @@
 use sashiko_renderer_core::graph::GraphError;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Inverse([[f32; 4]; 4]);
+pub struct Inverse([[f32; 4]; 4]);
 
 impl Inverse {
-    pub(crate) fn new(matrix: [[f32; 4]; 4]) -> Result<Self, GraphError> {
+    pub fn new(matrix: [[f32; 4]; 4]) -> Result<Self, GraphError> {
         // Use f64 and partial pivoting until rounding the final shader inputs.
         let mut rows = std::array::from_fn::<_, 4, _>(|row| {
             let mut values = [0.0; 8];
@@ -47,11 +47,11 @@ impl Inverse {
         Ok(Self(columns))
     }
 
-    pub(crate) fn columns(self) -> [[f32; 4]; 4] {
+    pub fn columns(self) -> [[f32; 4]; 4] {
         self.0
     }
 
-    pub(crate) fn to_le_bytes(self) -> [u8; 64] {
+    pub fn to_le_bytes(self) -> [u8; 64] {
         let mut bytes = [0; 64];
         for (out, value) in bytes
             .as_chunks_mut::<4>()

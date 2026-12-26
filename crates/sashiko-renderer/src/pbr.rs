@@ -1,7 +1,7 @@
 //! Geometry, lighting and view data shared by PBR passes and techniques.
 
 mod bc6h;
-mod culling;
+
 pub(crate) mod indirect_shadow;
 #[cfg(feature = "memory-profiling")]
 pub use indirect_shadow::ShadowTileStats;
@@ -28,20 +28,22 @@ pub use reflections::{
 pub(crate) mod instances;
 pub(crate) mod rect_shadows;
 mod unshadowed;
-mod vertex;
+
 mod view;
 
-pub use culling::{CascadeClip, Frustum, ViewCulling};
+pub use crate::geometry::{
+    AtlasTile, Bounds, CascadeClip, Frustum, SurfaceVertex as PbrVertex, Transform, ViewCulling,
+};
 pub use defaults::{DefaultResources, DefaultViews, Defaults, PreparedDefaults};
 pub use draw::{Draw, DrawLightmap, IndexedDraw};
 pub use history::ShadowHistoryError;
 pub(crate) use history::{MapFrame, MapHistory, MapUpdates};
 pub use history::{ShadowFrame, ShadowHistory, ShadowKey, ShadowUpdates};
-pub use instances::{AtlasTile, Transform};
+
 pub use rect_shadows::{RectShadowFace, RectShadowFrame, RectShadowHistory, RectShadowUpdates};
 pub use unshadowed::UnshadowedView;
-pub use vertex::PbrVertex;
-pub use view::{Bounds, Projection, ShadowSettings, Sun, ViewInput};
+
+pub use view::{Projection, ShadowSettings, Sun, ViewInput};
 
 use std::num::NonZeroUsize;
 

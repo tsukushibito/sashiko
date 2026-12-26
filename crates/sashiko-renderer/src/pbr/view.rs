@@ -1,13 +1,72 @@
 //! Typed inputs and host packing for the reviewed Forward shader ABI.
 
-mod input;
+use crate::camera::{self as input, Camera, ClipMatrix};
 mod shadow;
 
 use super::VIEW_BYTES;
 use sashiko_renderer_core::graph::GraphError;
 
-pub use input::{Projection, ViewInput};
-pub use shadow::{Bounds, ShadowSettings};
+pub use input::Projection;
+
+/// Geometric camera plus the standard lighting controls for one exposure.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewInput {
+    pub camera: Camera,
+    pub(crate) pre_exposure: f32,
+    pub indirect_shadows: super::IndirectShadowMode,
+}
+
+impl From<Camera> for ViewInput {
+    fn from(camera: Camera) -> Self {
+        Self {
+            camera,
+            pre_exposure: 1.0,
+            indirect_shadows: Default::default(),
+        }
+    }
+}
+
+impl std::ops::Deref for ViewInput {
+    type Target = Camera;
+    fn deref(&self) -> &Camera {
+        &self.camera
+    }
+}
+
+impl ViewInput {
+    pub fn new(
+        clip_from_world: [[f32; 4]; 4],
+        eye: [f32; 3],
+        forward: [f64; 3],
+        near_far: [f32; 2],
+        projection: Projection,
+    ) -> Result<Self, GraphError> {
+        Camera::new(clip_from_world, eye, forward, near_far, projection).map(Self::from)
+    }
+
+    pub(crate) fn with_inverse(self) -> Result<Self, GraphError> {
+        Ok(Self {
+            camera: self.camera.with_inverse()?,
+            ..self
+        })
+    }
+
+    pub(crate) fn unit_clip_depth(self) -> Result<Self, GraphError> {
+        Ok(Self {
+            camera: self.camera.unit_clip_depth()?,
+            ..self
+        })
+    }
+
+    pub(crate) fn jittered(self, offset: [f32; 2], extent: [u32; 2]) -> Result<Self, GraphError> {
+        Ok(Self {
+            camera: self.camera.jittered(offset, extent)?,
+            ..self
+        })
+    }
+}
+use crate::geometry::Bounds;
+pub use shadow::ShadowSettings;
 
 impl ViewInput {
     /// The same conservative frustum and cascade clips used during drawing.
@@ -21,7 +80,7 @@ impl ViewInput {
             .map(|s| shadow::calculate(self, sun.direction, bounds, s))
             .transpose()?;
         Ok(super::ViewCulling::new(
-            self.matrix.columns,
+            self.clip_from_world(),
             cascades.as_ref().map(|s| &s.matrices),
             bounds,
         ))
@@ -96,28 +155,6 @@ pub(super) fn normalize(vector: [f32; 3], message: &'static str) -> Result<[f32;
     Ok(vector.map(|value| value / length))
 }
 
-/// Keep reconstruction paired with the exact raster matrix. Normalization
-/// and subpixel offsets create a fresh matrix, without a stale inverse.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct ClipMatrix {
-    columns: [[f32; 4]; 4],
-    inverse: Option<crate::inverse::Inverse>,
-}
-
-impl ClipMatrix {
-    fn new(columns: [[f32; 4]; 4]) -> Self {
-        Self {
-            columns,
-            inverse: None,
-        }
-    }
-
-    pub(super) fn inverse(&self) -> Result<crate::inverse::Inverse, GraphError> {
-        self.inverse
-            .map_or_else(|| crate::inverse::Inverse::new(self.columns), Ok)
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ViewData {
     pub(super) matrix: ClipMatrix,
@@ -128,7 +165,7 @@ pub(super) struct ViewData {
 
 impl ViewData {
     pub(super) fn matrix(&self) -> &[[f32; 4]; 4] {
-        &self.matrix.columns
+        self.matrix.columns()
     }
 
     pub(super) fn shadow_matrices(&self) -> Option<&[[[f32; 4]; 4]; 4]> {
@@ -187,12 +224,12 @@ pub(super) fn prepare(
     // The eye and light occupy three vec4s, with near/far in their w words.
     // The fourth vec4 carries IBL sampling parameters and a shadow flag.
     let mut camera_words = [0.0; 16];
-    camera_words[..3].copy_from_slice(&view.eye);
-    camera_words[3] = view.near_far[0];
+    camera_words[..3].copy_from_slice(&view.eye());
+    camera_words[3] = view.near_far()[0];
     camera_words[4..7].copy_from_slice(&sun.direction);
-    camera_words[7] = view.near_far[1];
+    camera_words[7] = view.near_far()[1];
     camera_words[8..11].copy_from_slice(&sun.rgb_lux);
-    let orthographic = matches!(view.shape, input::Shape::Orthographic(_));
+    let orthographic = matches!(view.shape(), input::Shape::Orthographic(_));
     camera_words[11] = if orthographic {
         view.pre_exposure
     } else if view.pre_exposure == 1.0 {
@@ -203,11 +240,11 @@ pub(super) fn prepare(
     camera_words[12..15].copy_from_slice(&environment);
     camera_words[15] = if shadow.is_some() { 1.0 } else { 0.0 };
     Ok(ViewData {
-        matrix: view.matrix,
+        matrix: view.clip_matrix(),
         camera_words,
         shadow,
         unshadowed_forward: if orthographic {
-            view.forward.map(|coordinate| coordinate as f32)
+            view.forward().map(|coordinate| coordinate as f32)
         } else {
             [0.0; 3]
         },

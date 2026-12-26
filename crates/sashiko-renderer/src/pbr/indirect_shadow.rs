@@ -54,7 +54,7 @@ impl ShadowCapsule {
     pub(crate) fn transformed(self, transform: super::Transform) -> Result<Self, GraphError> {
         // sqrt(||A^T A||_infinity) bounds the largest singular value even for shear,
         // and preserves the radius under rotations and uniform scales.
-        let rows = transform.model;
+        let rows = transform.model_rows();
         let mut norm = 0.0f64;
         for i in 0..3 {
             let sum = (0..3)

@@ -10,51 +10,7 @@ use super::{
 const CASCADE_COUNT: usize = 4;
 const PCF_MARGIN_TEXELS: f64 = 2.0;
 
-/// Finite world-space bounds enclosing the shadow casters. Flat and point-sized
-/// bounds are permitted.
-#[derive(Clone, Copy, Debug)]
-pub struct Bounds {
-    min: [f32; 3],
-    max: [f32; 3],
-}
-
-impl Bounds {
-    pub fn new(min: [f32; 3], max: [f32; 3]) -> Result<Self, GraphError> {
-        if min
-            .into_iter()
-            .zip(max)
-            .any(|(a, b)| !a.is_finite() || !b.is_finite() || a > b)
-        {
-            return Err(GraphError::invalid_input("invalid PBR shadow bounds"));
-        }
-        Ok(Self { min, max })
-    }
-
-    pub fn min(self) -> [f32; 3] {
-        self.min
-    }
-
-    pub fn max(self) -> [f32; 3] {
-        self.max
-    }
-
-    /// Midpoint of the finite AABB, including bounds near the limits of f32.
-    pub fn center(self) -> [f32; 3] {
-        std::array::from_fn(|i| self.min[i].midpoint(self.max[i]))
-    }
-
-    fn corners(self) -> [[f64; 3]; 8] {
-        std::array::from_fn(|index| {
-            std::array::from_fn(|axis| {
-                f64::from(if index & (1 << axis) == 0 {
-                    self.min[axis]
-                } else {
-                    self.max[axis]
-                })
-            })
-        })
-    }
-}
+use crate::geometry::Bounds;
 
 /// Directional shadow settings. Depth bias and receiver normal offset are
 /// measured in world-space texels at the selected cascade or virtual level.
@@ -165,20 +121,23 @@ fn split_near(splits: [f32; CASCADE_COUNT], near: f64, blend: f64, index: usize)
 }
 
 fn slice_sphere(view: ViewInput, start: f64, end: f64) -> ([f64; 3], f64) {
-    let position = view.eye.map(f64::from);
-    let (corners, perspective) = match view.shape {
+    let position = view.eye().map(f64::from);
+    let (corners, perspective) = match view.shape() {
         Shape::Symmetric(corner_slope_squared) => {
             // Retain the stable analytic sphere for symmetric perspectives.
             let center_distance = ((start + end) * (1.0 + corner_slope_squared) * 0.5).min(end);
             let radius =
                 ((end - center_distance).powi(2) + corner_slope_squared * end * end).sqrt();
-            return (add_scaled(position, view.forward, center_distance), radius);
+            return (
+                add_scaled(position, view.forward(), center_distance),
+                radius,
+            );
         }
         Shape::Perspective(corners) => (corners, true),
         Shape::Orthographic(corners) => (corners, false),
     };
     let points = [start, end].map(|distance| {
-        let center = view.forward.map(|component| component * distance);
+        let center = view.forward().map(|component| component * distance);
         let scale = if perspective { distance } else { 1.0 };
         corners.map(|corner| add_scaled(center, corner, scale))
     });
@@ -216,7 +175,7 @@ pub(super) fn calculate(
     bounds: Bounds,
     settings: ShadowSettings,
 ) -> Result<ShadowData, GraphError> {
-    let [near, far] = view.near_far;
+    let [near, far] = view.near_far();
     if settings.distance <= near {
         return Err(GraphError::invalid_input(
             "shadow distance must exceed the camera near plane",
@@ -263,9 +222,9 @@ pub(super) fn calculate(
         texel_world: [0.0; CASCADE_COUNT],
         depth_scale: [inverse_depth as f32; CASCADE_COUNT],
         camera_forward_blend: [
-            view.forward[0] as f32,
-            view.forward[1] as f32,
-            view.forward[2] as f32,
+            view.forward()[0] as f32,
+            view.forward()[1] as f32,
+            view.forward()[2] as f32,
             settings.blend_fraction,
         ],
         bias: [

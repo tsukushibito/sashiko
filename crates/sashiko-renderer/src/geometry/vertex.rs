@@ -3,18 +3,18 @@ use sashiko_renderer_core::{
     program::{VertexAttribute, VertexFormat},
 };
 
-/// A finite vertex in the PBR shader's 48-byte position, normal, tangent and UV
+/// A finite vertex in the shared 48-byte position, normal, tangent and UV
 /// layout. Supply world-space attributes for ordinary draws, or model-space
 /// attributes for draws with a model transform.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PbrVertex {
+pub struct SurfaceVertex {
     position: [f32; 3],
     normal: [f32; 3],
     tangent: [f32; 4],
     texcoord: [f32; 2],
 }
 
-impl PbrVertex {
+impl SurfaceVertex {
     /// Byte stride of one encoded position, normal, tangent and UV record.
     pub const STRIDE: u32 = 48;
     /// A second independent material UV pair follows the primary coordinates.
@@ -201,14 +201,14 @@ impl PbrVertex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::Transform;
 
     #[test]
     fn reflected_joint_preserves_the_tangent_basis_and_texture_coordinates() {
         let vertex =
-            PbrVertex::new([2., 3., 4.], [1., 0., 0.], [0., 1., 0., 1.], [0.3, 0.7]).unwrap();
+            SurfaceVertex::new([2., 3., 4.], [1., 0., 0.], [0., 1., 0., 1.], [0.3, 0.7]).unwrap();
         let joint =
-            crate::pbr::Transform::new([[-2., 0., 0., 1.], [0., 4., 0., 0.], [0., 0., 1., 0.]])
-                .unwrap();
+            Transform::new([[-2., 0., 0., 1.], [0., 4., 0., 0.], [0., 0., 1., 0.]]).unwrap();
         let posed = vertex.skinned(std::iter::once((joint, 1.))).unwrap();
         assert_eq!(posed.position, [-3., 12., 4.]);
         assert_eq!(posed.normal, [-0.5, 0., 0.]);
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn encodes_the_vertex_abi_for_indexed_geometry() {
-        let vertex = PbrVertex::new(
+        let vertex = SurfaceVertex::new(
             [1.0, 2.0, 3.0],
             [4.0, 5.0, 6.0],
             [7.0, 8.0, 9.0, -1.0],
@@ -230,12 +230,12 @@ mod tests {
             .map(|offset| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()));
         assert_eq!([position, normal, tangent, texcoord], [1.0, 4.0, 7.0, 0.25]);
         let mesh = sashiko_renderer_core::geometry::GeometryData::new(
-            PbrVertex::STRIDE,
+            SurfaceVertex::STRIDE,
             &bytes,
             &[0, 0, 0],
         )
         .unwrap();
         assert_eq!(mesh.vertex_count(), 1);
-        assert!(PbrVertex::new([0.0; 3], [0.0; 3], [0.0; 4], [f32::NAN, 0.0]).is_err());
+        assert!(SurfaceVertex::new([0.0; 3], [0.0; 3], [0.0; 4], [f32::NAN, 0.0]).is_err());
     }
 }

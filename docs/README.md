@@ -22,6 +22,7 @@
 - [変更に応じた検証](development/testing.md)、[実機試験](development/gpu-tests.md)、[性能とメモリ](development/performance.md)、[CI](development/ci.md)
 - [制作ツール](development/production-tools.md)、[素材パイプライン](development/asset-tools.md)、[インスペクタ](development/inspector.md)、[CPU・GPU 診断](development/diagnostics.md)
 - [描画の組み込み](development/rendering.md)、[サンプルと専用ビルド](development/renderer-examples.md)、[シェーダー](development/shaders.md)
+- [描画パイプラインと共通基盤](design/renderer-pipelines.md)
 - [RenderGraph](development/rendergraph-best-practices.md)、[Vulkan](development/vulkan-best-practices.md)、[検証方針](development/validation-policy.md)、[HTML 生成](development/html-docs.md)
 
 ## 設計と技術契約

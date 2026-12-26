@@ -359,7 +359,7 @@ impl StandardPipeline {
         // The camera token distinguishes coincident draws. Never include it
         // in a persistent motion key or in shadow invalidation.
         #[cfg(feature = "quality-capture")]
-        if transform.tagged() {
+        if transform.has_capture_token() {
             let index = self.transforms.len();
             if index >= self.limits.max_transforms {
                 return Err(GraphError::capacity_error(
@@ -453,7 +453,13 @@ impl StandardPipeline {
             let transform = draw
                 .transform
                 .or_else(|| character.then_some(Transform::IDENTITY))
-                .map(|t| self.transform_index(if character { t.for_character() } else { t }))
+                .map(|t| {
+                    self.transform_index(if character {
+                        t.without_terrain_morph()
+                    } else {
+                        t
+                    })
+                })
                 .transpose()?;
             // Skin and eyes retain the ordinary model command for shadow maps.
             // Only the camera-facing command needs per-instance optical inputs.
