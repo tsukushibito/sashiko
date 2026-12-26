@@ -19,6 +19,9 @@
 `pipeline::ViewRenderer` が `ViewRenderer<PbrScene>` を、
 `view::CameraView` が照明・露出を含む `CameraView<ViewInput>` を指す。
 標準の記録結果は `frame.update::<StandardPipeline>(view_id)` で取得する。
+低水準の `pipeline::Draw` で半透明の並べ替え位置を指定する場合は、`RenderObject` と同様に
+`sort_center = Some([x, y, z])` を使う。既定の `None` では、画面に映る半透明の個体を
+並べ替えるときだけ現在のメッシュ境界の中心を求める。
 画風ごとの処理を core や共通側の機能フラグに追加する必要はない。
 
 ## 独自の描画方式を追加する
@@ -26,6 +29,8 @@
 1. `sashiko-renderer` に依存し、`instance::MaterialTable<T>` に専用の材質を登録する。
    `MaterialSlot` が個体と材質の対応を表す。たとえば既存の `MaterialHandle` と同じ
    スロットに `bind` すれば、同じメッシュと材質番号を別の方式から使える。
+   アプリが先に `MaterialSlot::fresh()` で番号を用意する場合は、標準側でも
+   `Materials::insert_pbr_at` または `create_unlit_at` でその番号に登録する。
    パラメーターや GPU 上のレイアウトは各方式が決める。
 2. `GeometryScene<MaterialTable<T>>` を `ViewPipeline::Scene` に指定する。
    追加の個体入力には `Instance<E>` を使う。カメラやシーン入力自体を拡張する場合は
@@ -33,14 +38,38 @@
 3. `reserve` で同時ビュー数分の資源を確保し、`check_object` でメッシュと材質の組を調べる。
    `record` で方式固有のパスを組み、`ViewImages` に単一サンプルの線形 RGBA16F と
    任意の D32 を返す。追加の画像や仮の履歴は方式固有の `Update` に持たせる。
-4. `ViewRenderer` に方式、カメラ、シーンを登録する。材質の差し替え後は変更した組を
-   `prepare_scene` に渡す。登録済みの別ビューへ切り替えるだけなら再登録は不要。
+4. `ViewRenderer` で `prepare_pipeline` と `register_view` を呼び、GPU 資源を準備する。
+   各方式に `initialize_pipeline` を呼び出し、アップロードがあれば完了を待ってから
+   `prepare_all` でシーンを登録する。材質を差し替えたときは影響する各方式に
+   `prepare_scene` で変更した組を渡す。登録済みの別ビューへ切り替えるだけなら再登録は不要。
+   [独立した Toon の例](../development/renderer-examples.md#independent-toon)が一連の処理を示す。
 
 同じ `ViewScene` の方式は一つの `ViewRenderer` に登録し、カメラごとに選ぶ。
 異なる入力型を使う場合はそれぞれのドライバーで `begin_host_frame` と
 `finish_recording` を呼び、同じ Graph を次のドライバーへ渡す。
 ホストは一度だけ提出し、それぞれの `RecordedViews::publish` に同じ受理票を渡す。
 同じスロットでも方式ごとの材質登録は独立しており、自動変換は行わない。
+[混在の実機試験](../../crates/sashiko-renderer-pbr/tests/view_pipelines/shared.rs)では
+同じ個体配列に標準と Toon の別々の材質表を適用し、同じ Graph に記録する。
+
+スキニング済みの頂点を異なるドライバーでも共有する場合、ホストは
+`RefCell<FramePoses>` を一つ用意し、準備時に `reserve(meshes.pose_count())`、
+Graph ごとに一度だけ `begin(graph.graph_id())` を呼ぶ。`Geometry::with_poses` と
+`SceneInput::with_poses` に同じキャッシュを渡す。
+[姿勢の変更と Graph の切り替え](../../crates/sashiko-renderer-pbr/tests/shared_geometry.rs)
+で以前の頂点は再利用しない。
+
+## 水彩描画を追加する場合
+
+[Montesdeoca らの水彩表現](https://doi.org/10.1016/j.cag.2017.03.002)では、
+モデルに描き込んだ制御値を形状に反映し、ラスタライズして画面上のにじみや縁の濃さにも使う。
+
+Sashiko での実装案では、`sashiko-renderer-pbr` と同じ層に
+`sashiko-renderer-watercolor` を置く。共有するのはメッシュ、姿勢、材質スロットまでとし、
+顔料や紙に関する設定は `MaterialTable<WatercolorMaterial>` やビューごとの設定に持たせる。
+`record` で水彩用の色と制御値を描き、にじみや縁の処理を経て `ViewImages` を返す。
+これなら水彩だけのビューに PBR のライティングやトーンマッピングを用意する必要はない。
+この方式は今後の候補であり、現時点の独立描画の実装例は Toon。
 
 ## 分離の手順と確認項目
 
@@ -53,6 +82,8 @@
 | 4 | ビューの記録・提出・解放と、各手法のパス構成を分ける | カット、取消、受理後の再試行、異なるカメラの同時描画が機能する |
 | 5 | 標準描画を `sashiko-renderer-pbr` に移し、利用側を更新する | シェーダーの承認、構成ごとのビルド、実機検証を維持する |
 | 6 | 独自の Toon 描画で共通 API を検証する | PBR なしでビルド・描画でき、標準描画も基準を満たす |
+
+両 API の描画結果と所要時間は[分離前後の比較](../verification/renderer.md#renderer-separation)を参照。
 
 ## 安全性と容量
 

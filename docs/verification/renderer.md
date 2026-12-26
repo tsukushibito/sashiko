@@ -3,6 +3,128 @@
 標準描画の拡張では [材質テンプレート](#material-shader-verification)、[実行時のシェーダー読込](#runtime-shader-verification)、[肌と眼球](#character-rendering-lab)を検証した。
 表示結果は [ポスト処理](#camera-post)、[VFX](#game-vfx)、[自動露出と AgX](#camera-display)を参照。
 
+<a id="renderer-separation"></a>
+
+## 共通レンダラーと PBR の分離
+
+`sashiko-9o8a`。Windows、GeForce RTX 3060 で [分離手順](../design/renderer-pipelines.md)
+の前後を比較した。基準は `487ea086`。旧版の `sashiko-renderer` の標準描画を、
+新版では `sashiko-renderer-pbr` から呼び出す。
+
+- `pbr_forward` は Vulkan と D3D12 の Forward+ と Visibility Buffer の計 4 通りで
+  分離前後の PPM が全バイト一致した。SHA-256 は
+  `f80131b88776e2db249e2138e8e8090f12caa5a4ffc3234193d5a8ee4ecb7ece`、
+  中央の SDR は `[199, 21, 2, 255]`、深度は `0.976431`。
+- `toon_views` の被覆画素数は 2 カメラで 722 / 200 から 98 / 32 に変わり、
+  `mixed_post` は 934 のまま。中央の RGBA も各フレームで旧版と一致した。
+- [独立した Toon](../development/renderer-examples.md#independent-toon) は
+  標準材質と PBR のクレートを含めずにビルドした。別のワークスペースでも
+  `sashiko-renderer` だけを直接の依存先にし、[Toon のパス](../../crates/sashiko-renderer/examples/support/toon_pipeline.rs)
+  を組み込んで `cargo check` と `cargo tree` で確認した。各 API のフラグメント 1 ファイルだけを
+  配置し、12 フレームを描画。64² と 32² の被覆画素数は 722 と 200 のまま、
+  材質更新で全被覆画素が赤から緑になった。準備後 8 フレームは回収までヒープ操作と
+  ネイティブ資源の作成・破棄がゼロ。改変したシェーダーは両 API で読み込み時に拒否した。
+- 既存の移動遮蔽試験に必要な片面カットアウトと局所光の組を検証用プロファイルに追加した。
+  各 API で従来の 309 段は同じハッシュ。追加の Forward+ 2 段と Visibility Buffer 1 段を
+  照合し、`cargo xtask shaders materials --project renderer` で各 312 段を検証した。
+
+[専用の合成材質](../development/shaders.md#sample-cook)は承認時の `173248b4` のシェーダーで
+3 形式の旧リストを再現した。`487ea086` と移動直後の `059710d7` の HLSL ツリーは同一。
+地形の変形に対応した入力では Vulkan と D3D12 は各 50 段中 18 段、WebGPU は
+22 段中 6 段が変わる。固定版のコンパイラーで再生成し、Vulkan のリフレクション、
+DXIL のシグネチャと資源、WGSL のバインドを比較。ネイティブの仮想影用頂点シェーダー
+各 6 段が親地形の高さを読む UV0（位置 3）を追加で使い、描画側の属性と一致する。
+試験用の承認リストだけを更新し、配布先での照合手順は維持した。
+
+### 複数の方式と資源の寿命
+
+[実機を専有](../development/testing.md#shared-gpu)して、次のコマンドを実行した。
+`$features` は `vulkan,d3d12,memory-profiling` と、これに
+`development-validation,graph-diagnostics` を加えた 2 通り。
+
+```powershell
+cargo xtask test --release -p sashiko-renderer -p sashiko-renderer-pbr --no-default-features --features $features `
+  --test canvas --test camera_exposure --test host_output --test mesh_streaming --test pbr_gpu `
+  --test pbr_material --test renderer_setup --test shadow_history --test standard_motion `
+  --test view_pipelines --test world_scene -- --ignored --test-threads=1 --nocapture
+```
+
+いずれも 75 件合格。`view_pipelines` では一つの Graph に標準と Toon のビューを記録し、
+1 回の提出で両方の更新を確定した。各方式に独立した材質表を渡したときと、
+共通の標準シーンを使ったときの 2 枚の出力画像はそれぞれ全画素一致した。
+`mesh_streaming` では転送途中の公開を拒否し、破棄後も旧版が有効なことを確認した。
+
+`SASHIKO_MATERIAL_FIXTURE` に[専用の材質出力](../development/shaders.md#sample-cook)を設定し、
+上の 2 構成で `material_graph` の 6 件と `sashiko-ui-renderer` の `targets` の 4 件も合格した。
+合成材質の静止画・動きと、描画先やフォントの再配置を確認し、各構成で `view_pipelines` の
+8 件をもう一度実行した。
+
+### WebGPU の生成物とブラウザーでの確認
+
+`cargo xtask shaders cook --backend webgpu` で標準 149 本を準備し、
+`cargo xtask shaders webgpu` で Core を含む 159 本を再生成した。標準の各モジュールの
+承認値は分離前と同じだった。入力 322 個と出力 159 個を旧パスで集計すると従来の
+値と一致し、移動後のパスで集計した 2 項目だけを更新した。
+`cargo xtask shaders webgpu --validate-packaged` でも全 159 本が合格した。
+
+Chrome 159.0.8154.108 で NVIDIA Ampere の実機アダプターを使い、通常と
+`--development-validation` 付きの両構成で以下を実行した。各構成でランタイム 4 件、
+Forward+ の合成材質 1 件が合格した。`$out` は[合成材質の出力先](../development/shaders.md#sample-cook)。
+
+```powershell
+cargo xtask verify webgpu --channel chrome
+cargo xtask verify webgpu --channel chrome --material-fixture $out
+```
+
+### 同じシーンでの時間と定常メモリ
+
+両版とも各版の検証済みシェーダーで `standard_scene_scaling` を使った。
+新しい版の実行例を示す。D3D12 は `--api d3d12` に替える。
+
+```powershell
+cargo build --locked --release -p sashiko-renderer-pbr --no-default-features --features vulkan,d3d12 --example standard_scene_scaling
+target/release/examples/standard_scene_scaling.exe --api vulkan --objects 10000 --visible 50 --warmup 120 --frames 600 --report "$out/vulkan.json"
+```
+
+`$out` は[タスクの出力先](../development/workflow.md#task-outputs)とする。
+512²、物体 1 万個、可視率 50%、同時進行 2 枚、画面提示なし。
+120 枚の予熱後に 600 枚を測った。各 API で旧→新、新→旧の順を交互に 12 組実行し、後半の 6 組では API の順序も反転した。
+表は 600 枚の経過時間と、フレーム開始間隔 599 個から毎回求めた p95 と p99 の中央値。
+最大値は全 12 回で最も長い間隔を示す。単位はすべて ms。画面の提示間隔や GPU 実行時間とは異なる。
+
+| API | 版 | 600 枚 | p95 | p99 | 最大 | 8.33 ms 超過 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 分離前 | 1247.58 | 2.313 | 3.072 | 9.09 | 2 |
+| Vulkan | 分離後 | 1254.32 | 2.315 | 2.953 | 10.98 | 1 |
+| D3D12 | 分離前 | 1242.92 | 2.318 | 3.161 | 9.24 | 3 |
+| D3D12 | 分離後 | 1264.59 | 2.375 | 3.206 | 12.62 | 3 |
+
+当初の分離直後には経過時間が 7.64% / 9.12% 増加した。`--profile` を加えた別の計測で、
+Vulkan のメッシュ接続は 174～191 µs から 315～319 µs、可視性分類は 446～449 µs から
+487～489 µs に増えていた。半透明の並べ替え位置を必要なときだけ求め、視錐台の内外判定を
+呼び出し側のクレートでも最適化できるようにすると、それぞれ 160～165 µs、444～451 µs になった。
+
+修正後の 600 枚の経過時間は Vulkan で +0.54%、D3D12 で +1.74%。
+この場面で比較前に定めた調査の目安（経過時間 +5%、p95 +10%、p99 +15%）には達しなかった。
+各版・API の 7,188 区間のうち 120 Hz 相当の 8.33 ms を超えた回数は増えなかったが、
+両 API で最長間隔が伸びた。
+
+さらに `--frames 3000` で新旧の順番を入れ替えながら 4 組を測った。表の集計方法は同じで、
+超過回数の母数は各行 11,996 区間。経過時間の差は Vulkan +0.27%、D3D12 −0.18%。
+この長さでは両 API で 8.33 ms 超過が 2 件ずつ増え、最長間隔の増加は Vulkan のみに現れた。
+平均的な変化が小さくても長いフレームが減ったとは判断できない。
+
+| API | 版 | 3,000 枚 | p95 | p99 | 最大 | 8.33 ms 超過 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Vulkan | 分離前 | 6250.72 | 2.322 | 3.301 | 9.44 | 2 |
+| Vulkan | 分離後 | 6267.36 | 2.350 | 3.367 | 10.92 | 4 |
+| D3D12 | 分離前 | 6163.62 | 2.289 | 2.809 | 9.93 | 1 |
+| D3D12 | 分離後 | 6152.43 | 2.266 | 2.757 | 9.25 | 3 |
+
+別ビルドで `memory-profiling` を追加し、同条件で 600 枚を回収まで計測した。
+新旧とも両 API で Rust と VMA ホストのヒープ操作、ネイティブ資源の作成・破棄はゼロ、
+既存領域のリセットは 1,200 回だった。
+
 <a id="material-uv-gradients"></a>
 
 ## 材質の UV 勾配

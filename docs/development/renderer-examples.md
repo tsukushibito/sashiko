@@ -49,6 +49,28 @@ cargo run --locked --release -p sashiko-renderer-pbr --features vulkan --example
 ヘッドレスの各例は描画結果を読み戻して確認する。エンジン側のイベントループへ組み込む際の起動・更新・解放は[ビューとアセットの手順](rendering.md#scene-materials)、
 実際のフレーム処理は[共通のサンプルコード](../../crates/sashiko-renderer-pbr/examples/support/views.rs)を参照。
 
+<a id="independent-toon"></a>
+
+## PBR を使わず Toon で描く
+
+[`independent_toon`](../../crates/sashiko-renderer/examples/independent_toon.rs) は
+`sashiko-renderer` だけで [独自の方式](../design/renderer-pipelines.md) を組み立てる例。
+カメラを 2 台登録し、メッシュと個体を保持したまま `MaterialTable<ToonMaterial>` の色を変更する。
+12 フレームの色と被覆画素数を照合する。`memory-profiling` を有効にすると最後の
+8 フレームで記録から回収までのヒープ操作とネイティブ資源の作成・破棄も検査する。
+
+```powershell
+cargo xtask shaders cook --backend vulkan
+cargo run --locked --release -p sashiko-renderer --no-default-features --features vulkan,memory-profiling --example independent_toon -- vulkan crates/sashiko-renderer-pbr/tests/fixtures/shaders
+```
+
+クックだけは標準のシェーダーと共通の手順を使う。実行時に読むファイルは指定したルートの
+`vulkan/toon.frag.spv` だけで、独立したディレクトリにこのファイルだけを配置してもよい。
+Windows で `vulkan` を `d3d12` に替えた場合は `d3d12/toon.frag.dxil` を使う。
+ルート引数を省く場合は `SASHIKO_EXAMPLE_SHADER_ROOT` を指定する。
+`cargo tree --locked -p sashiko-renderer --no-default-features --features vulkan,memory-profiling`
+で、サンプルのビルドにも `sashiko-renderer-pbr` と `sashiko-material` が入らないことを確認できる。
+
 ## 最初に動かす
 
 **Graphの合成をCPUだけで確認する**
