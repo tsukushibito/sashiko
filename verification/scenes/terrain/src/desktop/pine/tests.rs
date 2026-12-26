@@ -33,8 +33,25 @@ fn triangle(mask: &mut [bool], [a, b, c]: [Vec3; 3]) {
 #[test]
 #[ignore = "rasterize the entire authoring master for the native crown comparison"]
 fn master_canopy_coverage() {
+    compare(
+        Lens::look(CANOPY[0], CANOPY[1]),
+        "SASHIKO_PINE_CANOPY",
+        &[0, W - 768 * 2],
+    );
+}
+
+#[test]
+#[ignore = "compare the middle LOD with the master, above the other trees"]
+fn master_whole_coverage() {
+    compare(
+        Lens::look(WHOLE[0], WHOLE[1]),
+        "SASHIKO_PINE_WHOLE",
+        &[576 * 2],
+    );
+}
+
+fn compare(lens: Lens, capture_var: &str, starts: &[usize]) {
     let model = pine::generate(&Design::meadow(), || false).unwrap();
-    let lens = Lens::look(CANOPY[0], CANOPY[1]);
     let [right, up, front] = lens.axes();
     let mut mask = vec![false; W * H];
     let mut points = Vec::new();
@@ -84,7 +101,7 @@ fn master_canopy_coverage() {
         writer.write_image_data(&pixels).unwrap();
         writer.finish().unwrap();
     }
-    let capture = std::env::var_os("SASHIKO_PINE_CANOPY").map(|path| {
+    let capture = std::env::var_os(capture_var).map(|path| {
         let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
         let mut reader = png::Decoder::new(file).read_info().unwrap();
         assert_eq!(reader.info().size(), (1920, 1080));
@@ -98,7 +115,7 @@ fn master_canopy_coverage() {
         (bytes, frame.color_type.samples())
     });
     let width = 768 * 2;
-    for start in [0, W - width] {
+    for &start in starts {
         let hits = mask
             .as_chunks::<W>()
             .0

@@ -5,7 +5,7 @@ use crate::{Error, Mesh, Vec3, Vertex, grass::blade::tangent_frame};
 use std::ops::Range;
 
 const INVALID: Error = Error::Invalid("tree detail (re-cook the source)");
-const MAGIC: &[u8; 4] = b"SBD4";
+const MAGIC: &[u8; 4] = b"SBD5";
 const VERTEX_BYTES: usize = 20;
 const MAX_CORNERS: usize = 4_000_000;
 
@@ -13,7 +13,8 @@ pub struct Skin {
     pub extent: [u32; 2],
     /// BC3 mip chains, sRGB base + alpha, tangent XY + AO + transmission
     /// (local opening on baked roots and trunk),
-    /// and occlusion + roughness + rain response.
+    /// and occlusion + roughness + rain response. On needle cards
+    /// the third map stores direction RGB and needle fraction A.
     pub channels: [Vec<u8>; 3],
 }
 

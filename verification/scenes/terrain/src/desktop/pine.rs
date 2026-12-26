@@ -28,6 +28,7 @@ pub(super) enum View {
     Walk,
 }
 
+const WHOLE: [[f32; 3]; 2] = [[0., 2.12, 14.8], [1.8, 5.15, 0.]];
 const CANOPY: [[f32; 3]; 2] = [[1.65, 7.15, 4.42], [2., 7.88, 1.4]];
 
 #[cfg(test)]
@@ -41,7 +42,7 @@ impl View {
                 .ok_or("camera outside pine plot")
         };
         let base = Vec3::new(0., floor(0., 0.)? - sashiko::terrain::TreeGrove::INSET, 0.);
-        let whole = base + Vec3::new(0., 2.12, 14.8);
+        let whole = base + Vec3::from(WHOLE[0]);
         let (patch, axis, normal) = bark_view(&Design::meadow());
         let patch = base + patch;
         let tangent = axis.cross(normal);
@@ -52,7 +53,7 @@ impl View {
                 Vec3::new(3., floor(3., 22.)? + 1.74, 22.),
                 base + Vec3::new(11.8, 2.48, 0.),
             ),
-            Self::Whole => (whole, base + Vec3::new(1.8, 5.15, 0.)),
+            Self::Whole => (whole, base + Vec3::from(WHOLE[1])),
             Self::Bark => (patch + normal * 0.30, patch),
             Self::Rake => (patch + normal * 0.19 + tangent * 0.36, patch),
             Self::Roots => (

@@ -9,6 +9,8 @@ use sashiko_vegetation_cook::tree::pine::{
 use std::path::Path;
 
 mod cork;
+mod sprays;
+pub use sprays::Sprays;
 #[cfg(test)]
 mod tests;
 
@@ -367,90 +369,14 @@ impl Maps {
         }
     }
 
-    pub fn sprays(atlas: sashiko_vegetation_cook::tree::pine::game::Atlas) -> Self {
-        let color = Image {
-            side: atlas.side,
-            pixels: atlas.pixels,
-        };
-        let (normal, mut orm) = bark::bake(&color);
-        for (o, c) in orm.pixels.iter_mut().zip(&color.pixels) {
-            *o = [179 + c[1] / 4, 158, 0, 255];
-        }
-        Self { color, normal, orm }
-    }
-
-    pub fn spray_mips(&self) -> Vec<u8> {
-        use super::Filter;
-        let mut bytes = self.color.pixels.as_flattened().to_vec();
-        let mut src = &self.color;
-        let mut mip;
-        while src.side > 4 {
-            let mut next = src.half(Filter::Cutout);
-            if next.side >= 16 {
-                let n = next.side / 8;
-                // Preserve the openings between pairs of needles when a mip
-                // covers an entire tuft. Texture-local detail follows the wind.
-                if (8..=64).contains(&n) {
-                    for (i, p) in next.pixels.iter_mut().enumerate() {
-                        let v = (i / next.side % n) as f32 / n as f32;
-                        if v > 0.67 || p[3] == 0 {
-                            continue;
-                        }
-                        let h = (i as u32).wrapping_mul(0x85ebca6b);
-                        let u = ((h ^ (h >> 13)).wrapping_mul(0xc2b2ae35) >> 24) as f32 / 255.;
-                        p[3] = (p[3] as f32 * (0.25 + u * 1.47)) as u8;
-                        for c in &mut p[..3] {
-                            *c = (*c as f32 * (0.67 + u * 0.59)) as u8;
-                        }
-                    }
-                }
-                next.preserve_coverage::<64>(src, 8);
-                // A filtered twig must still join the parent branch.
-                // Preserve the existing brown stem in the lower rows.
-                if (4..=32).contains(&n) {
-                    for y in next.side / 2..next.side {
-                        if y % n < n * 11 / 20 {
-                            continue;
-                        }
-                        for cell in 0..8 {
-                            let centre = y * next.side + cell * n + n / 2;
-                            for texel in &mut next.pixels[centre - 1..=centre] {
-                                if texel[3] > 9 && texel[0] > texel[1] {
-                                    texel[3] = texel[3].max(138);
-                                }
-                            }
-                        }
-                    }
-                }
-                // The last two rows hold whole branch fans. At great
-                // distance the alpha peak of each tuft can disappear.
-                if n <= 16 {
-                    for p in &mut next.pixels[next.side * next.side * 3 / 4..] {
-                        p[3] = (p[3] as f32 * 1.10) as u8;
-                    }
-                }
-            }
-            bytes.extend_from_slice(next.pixels.as_flattened());
-            mip = next;
-            src = &mip;
-        }
-        bytes
-    }
-
     pub fn levels(&self, surface: Surface, channel: usize) -> Vec<u8> {
-        self.packed(surface, channel, false)
-    }
-
-    pub fn packed(&self, surface: Surface, channel: usize, sprays: bool) -> Vec<u8> {
         use super::Filter;
         let needle = surface == Surface::Needle;
         match channel {
             0 => self.color.mips(Filter::Color),
             1 => Image::build_rect(self.color.side, self.color.height(), |x, y| {
                 let [r, g, _, _] = self.normal.at(x, y);
-                let transmission = if sprays {
-                    105
-                } else if needle {
+                let transmission = if needle {
                     if y * 100 < self.color.height() * 81 {
                         108
                     } else {

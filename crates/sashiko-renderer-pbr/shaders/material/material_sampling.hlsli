@@ -22,6 +22,7 @@ void sample_shadow_material(float2 texcoord, bool front_facing) {
 
 #else
 
+static const uint NEEDLE_CARD = 7u;
 ConstantBuffer<MaterialData> material : register(b1, space0);
 Texture2D<float4> base_image : register(t0, space1);
 Texture2D<float4> normal_image : register(t1, space1);
@@ -141,7 +142,11 @@ MaterialSample sample_material(
         // The editor also uses these bindings for opaque trial soil.
         // Generated blades carry an explicit organ tag in meadow_surface.
         if (material.flags.w == 1u && detail.w > 0.) result.surface.grass_kind = GRASS_LEAF;
-        if (material.flags.w != 0u) {
+        if (material.flags.w == NEEDLE_CARD) {
+            float4 axes = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad);
+            result.surface.needle = float4(axes.xyz*2.-1.,axes.w);
+            result.surface.roughness = .68;
+        } else if (material.flags.w != 0u) {
             float3 orm = material_texel(orm_image, orm_sampler, material.flags.z >> 18u, grad).rgb;
             float wet = saturate(material.metallic_roughness_occlusion_cutoff.x * orm.b);
             result.surface.roughness = lerp(orm.g, max(0.14, orm.g * 0.34), wet);
@@ -162,7 +167,15 @@ MaterialSample sample_material(
     float3 n = material_world(frame, mapped);
     // An outward-facing canopy has the same lighting on both sides.
     result.surface.normal = (front_facing || (result.surface.leaf_cluster && material.flags.w == 0u)) ? n : -n;
-    if (leaf && material.flags.w >= 2u) {
+    if (leaf && material.flags.w == NEEDLE_CARD) {
+        // The card TBN is the bake frame, independent of its crease.
+        // Use the branch envelope for low frequencies, never specularly
+        // light the whole sheet. The actual plane still biases shadows.
+        float3 d = result.surface.needle.xyz;
+        result.surface.needle.xyz = frame.t*d.x + frame.b*d.y + frame.n*d.z;
+        float3 envelope = float3(0.,.80,0.) - frame.b*.52 + frame.n*.17;
+        result.surface.normal = unit_or(envelope + frame.t*mapped.x + frame.b*mapped.y, n);
+    } else if (leaf && material.flags.w >= 2u) {
         float3 debug_color = result.surface.base_color;
         if (material.flags.w == 3u) debug_color = result.surface.normal * 0.5 + 0.5;
         if (material.flags.w == 4u) debug_color = result.surface.roughness.xxx;

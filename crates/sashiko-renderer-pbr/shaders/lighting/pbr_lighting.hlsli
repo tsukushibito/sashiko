@@ -200,6 +200,26 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
     float3 diffuse_color = brdf_inputs.diffuse_color;
     float roughness = surface.roughness;
 #ifdef SASHIKO_LEAF_CARDS
+    float needle_through = 0.;
+    if (surface.needle.w > 0.) {
+        // Integrate Lambertian reflection over a visible round section.
+        // The projected beam vanishes along the needle and peaks across it.
+        // Approximate (sin(a)+(PI-a)*cos(a))/4 by a quadratic in cos(a).
+        float3 axis = surface.needle.xyz;
+        float coherence = saturate(dot(axis,axis));
+        axis *= rsqrt(max(1.e-6,coherence));
+        float axial = dot(axis,l);
+        float radial = sqrt(saturate(1.-axial*axial));
+        float3 eye = v-axis*dot(axis,v);
+        float cosine = clamp(dot(eye,l)*rsqrt(max(1.e-5,dot(eye,eye)*radial*radial)),-1.,1.);
+        float projected = radial*(.25+cosine*(.393+.143*cosine));
+        // Several unrelated needles in a distant pixel have no preferred
+        // axis. Retain a broad phase response as their directions cancel.
+        float phase = lerp(.30+.20*dot(v,l),projected,coherence);
+        float back = lerp(saturate(-dot(v,l)),radial*saturate(-cosine),coherence);
+        nl = lerp(nl,phase*(1.-.30*surface.transmission),surface.needle.w);
+        needle_through = surface.transmission*back*(.38+.42*back);
+    }
     bool blade = surface.grass_kind != 0u;
     bool plume = surface.grass_kind == GRASS_PLUME;
     if (blade) {
@@ -321,7 +341,10 @@ float3 evaluate_lighting(float3 position, Surface surface, BrdfInputs brdf_input
         float back = saturate(-dot(v, l));
         float wrap = saturate(-dot(n, l));
 #ifdef SASHIKO_LEAF_CARDS
-        if (blade) {
+        if (surface.needle.w > 0.) {
+            through = needle_through;
+            direct += diffuse_color * camera.light_color.rgb * (through / PI);
+        } else if (blade) {
             float aligned = back * back;
             // A broad transmitted lobe follows the back face. A smaller
             // forward lobe follows the sun, including on an edge-on ribbon.

@@ -22,6 +22,9 @@ struct Surface {
     // Local only. A zero kind preserves the outward-facing tree canopy.
     uint grass_kind;
     float overhead;
+    // Visible mean fibre vector (length = coherence), needle coverage
+    // within the cutout. Zero for non-conifer materials.
+    float4 needle;
 #endif
     // Local shading state. Keep incident light separate from material emission.
     float3 baked_incident;

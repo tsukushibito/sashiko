@@ -2,6 +2,8 @@
 //! A tip, its parent fork and the whole third-order fan have different
 //! footprints. All are rooted on the surviving shaft and rotate with it.
 use super::*;
+mod section;
+use section::{Facet, Pixel};
 
 const CELL: usize = 128;
 const SS: usize = 4;
@@ -26,6 +28,10 @@ pub(super) fn shadow_uv(i: usize) -> [[f32; 2]; 3] {
 pub struct Atlas {
     pub side: usize,
     pub pixels: Vec<[u8; 4]>,
+    /// Cross-section XY, sky visibility, transmission.
+    pub detail: Vec<[u8; 4]>,
+    /// Mean growth direction in projection coordinates, and needle fraction.
+    pub axes: Vec<[u8; 4]>,
 }
 
 struct Frame {
@@ -84,9 +90,8 @@ impl Frame {
     fn card(&self, mesh: &mut Mesh, tile: usize, outline: &[[f32; 2]], fold: bool) {
         let offset = mesh.vertices.len() as u32;
         let base = [(tile % COLUMNS) as f32, (tile / COLUMNS) as f32];
-        // Light the spray volume with an outward normal. The leaf shader
-        // keeps that normal on back-facing triangles as well.
-        let axis = (self.axis * 0.52 + Vec3::Y * 0.80).normalize_or_zero();
+        // Encode the projection basis even on a folded sheet. V runs
+        // toward the stem base. The shader constructs the envelope separately.
         let mut emit = |u: f32, v: f32| {
             let f = (u - 0.5) / 0.44;
             let q = (0.90 - v) / 0.84;
@@ -102,7 +107,7 @@ impl Frame {
             let p = self.origin
                 + self.axis * (self.length * q * length)
                 + (self.right * (f * width) + self.front * bend) * self.radius;
-            let n = (axis + self.right * (0.46 * f) + self.front * 0.17).normalize_or_zero();
+            let n = self.front;
             let uv = [
                 (base[0] + u) / COLUMNS as f32,
                 (base[1] + v) / COLUMNS as f32,
@@ -130,13 +135,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Pixel {
-    depth: f32,
-    rgb: [f32; 3],
-}
-
-fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], rgb: [f32; 3]) {
+fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], face: Facet) {
     let e = b - a;
     let f = c - a;
     let det = e.x() * f.y() - e.y() * f.x();
@@ -154,8 +153,8 @@ fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], rgb: [f32; 3]) {
             let k = (dy * e.x() - dx * e.y()) / det;
             let depth = a.z() + j * e.z() + k * f.z();
             let dst = &mut pixels[y * N + x];
-            if j >= 0. && k >= 0. && j + k <= 1. && depth > dst.depth {
-                *dst = Pixel { depth, rgb };
+            if j >= 0. && k >= 0. && j + k <= 1. {
+                dst.add(depth, face);
             }
         }
     }
@@ -224,20 +223,14 @@ impl Atlas {
     }
 
     fn bake(&mut self, model: &Model, tile: usize, frame: &Frame, tips: Tips<'_>, first: usize) {
-        let mut pixels = vec![
-            Pixel {
-                depth: f32::NEG_INFINITY,
-                rgb: [0.; 3]
-            };
-            N * N
-        ];
+        let mut pixels = vec![Pixel::EMPTY; N * N];
         let mut stem = |start: Vec3, end: Vec3, stem: f32| {
             let a = frame.project(start);
             let b = frame.project(end);
             let side = Vec3::new(b.y() - a.y(), a.x() - b.x(), 0.).normalize_or_zero() * stem;
             let tip = side * 0.54;
-            raster(&mut pixels, [a - side, a + side, b - tip], [104., 78., 56.]);
-            raster(&mut pixels, [b - tip, a + side, b + tip], [104., 78., 56.]);
+            raster(&mut pixels, [a - side, a + side, b - tip], Facet::WOOD);
+            raster(&mut pixels, [b - tip, a + side, b + tip], Facet::WOOD);
         };
         // Recreate the fork hierarchy. Connecting every terminal to the
         // base would fabricate an opaque, brown sail between the needles.
@@ -261,6 +254,7 @@ impl Atlas {
                 stem(twig, p.base, if tips.len() > 5 { 0.74 } else { 5.65 });
             }
         }
+        let mut first_needle = 1;
         for &(id, p) in tips {
             for part in &model.shoots[id].parts {
                 let m = &part.mesh;
@@ -271,34 +265,31 @@ impl Atlas {
                     .collect();
                 for &face in m.indices.as_chunks::<3>().0 {
                     let indices = face.map(|i| i as usize);
-                    raster(
-                        &mut pixels,
-                        indices.map(|i| points[i]),
-                        colour(part.surface, m.vertices[indices[0]].uv),
-                    );
+                    let rgb = colour(part.surface, m.vertices[indices[0]].uv);
+                    let facet = if part.surface == Surface::Needle {
+                        // shoot::needle emits contiguous 13-vertex sections.
+                        let id = first_needle + indices[0] / 13;
+                        let [a, b, c] = indices.map(|i| p.point(m.vertices[i].position));
+                        let [x, y, z, _] = m.vertices[indices[0]].tangent;
+                        let dir = p.axes[0] * x + p.axes[1] * y + p.axes[2] * z;
+                        Facet::needle(frame, id, rgb, dir, (b - a).cross(c - a))
+                    } else {
+                        Facet::wood(rgb)
+                    };
+                    raster(&mut pixels, indices.map(|i| points[i]), facet);
+                }
+                if part.surface == Surface::Needle {
+                    first_needle += m.vertices.len() / 13;
                 }
             }
         }
         for y in 2..CELL - 2 {
             for x in 2..CELL - 2 {
-                let mut rgb = [0.; 3];
-                let mut hits = 0;
-                for t in 0..SS {
-                    let row = (y * SS + t) * N + x * SS;
-                    for p in &pixels[row..row + SS] {
-                        if p.depth.is_finite() {
-                            hits += 1;
-                            for (out, c) in rgb.iter_mut().zip(p.rgb) {
-                                *out += c * c;
-                            }
-                        }
-                    }
-                }
-                if hits != 0 {
-                    let pixel = (y + tile / COLUMNS * CELL) * SIDE + x + tile % COLUMNS * CELL;
-                    let [r, g, b] = rgb.map(|v| (v / hits as f32).sqrt().round() as u8);
-                    let energy = if tips.len() == 1 { 255 } else { 282 };
-                    self.pixels[pixel] = [r, g, b, (hits * energy / (SS * SS)).min(255) as u8];
+                let pixel = (y + tile / COLUMNS * CELL) * SIDE + x + tile % COLUMNS * CELL;
+                if let Some([rgba, detail, axes]) = section::resolve(&pixels, frame, x, y) {
+                    self.pixels[pixel] = rgba;
+                    self.detail[pixel] = detail;
+                    self.axes[pixel] = axes;
                 }
             }
         }
@@ -383,6 +374,8 @@ pub(super) fn build(
     let mut atlas = Atlas {
         side: SIDE,
         pixels: vec![[59, 85, 46, 0]; SIDE * SIDE],
+        detail: vec![[128, 128, 255, 0]; SIDE * SIDE],
+        axes: vec![[128, 128, 128, 0]; SIDE * SIDE],
     };
     let mut meshes = <[Mesh; 3]>::default();
     let t = &model.topology;

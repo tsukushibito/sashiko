@@ -1,7 +1,7 @@
 //! Playable tree, independent of the inspection pedestal and the full
 //! authoring export. Both files are required for enhanced terrain playback.
 use super::*;
-use crate::texture::pine::{Bank, Maps as PineMaps};
+use crate::texture::pine::{Bank, Maps as PineMaps, Sprays};
 use sashiko_vegetation_cook::{
     cook::{Part, Surface},
     tree::pine::{
@@ -33,13 +33,23 @@ fn bc3(extent: [u32; 2], mut pixels: &[u8], srgb: bool) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn skin(m: &PineMaps, organ: Organ, shell: bool) -> Result<(Surface, Skin)> {
+fn skin(
+    m: &PineMaps,
+    organ: Organ,
+    shell: bool,
+    sprays: Option<&Sprays>,
+) -> Result<(Surface, Skin)> {
     let extent = [m.color.side as u32, m.color.height() as u32];
     let leaf = organ == Organ::Needle;
-    let rgba = if leaf {
-        m.spray_mips()
+    let [rgba, normal, response] = if let Some(sprays) = sprays {
+        sprays.levels()
     } else {
-        m.levels(organ, 0)
+        let normal = if shell {
+            m.shell_mips()
+        } else {
+            m.levels(organ, 1)
+        };
+        [m.levels(organ, 0), normal, m.levels(organ, 2)]
     };
     // A compact plain base level is sufficient for legacy forest consumers
     // and the directional canopy. Keep the fine mask for the needle sheets.
@@ -51,15 +61,10 @@ fn skin(m: &PineMaps, organ: Organ, shell: bool) -> Result<(Surface, Skin)> {
         factor: [1.; 4],
         cutoff: leaf.then_some(cooked::ALPHA_CUTOFF as f32),
     };
-    let normal = if shell {
-        m.shell_mips()
-    } else {
-        m.packed(organ, 1, leaf)
-    };
     let channels = [
         bc3(extent, &rgba, true)?,
         bc3(extent, &normal, false)?,
-        bc3(extent, &m.levels(organ, 2), false)?,
+        bc3(extent, &response, false)?,
     ];
     Ok((surface, Skin { extent, channels }))
 }
@@ -88,7 +93,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
             v.uv = trunk.uv(v.uv);
         }
     }
-    let sprays = PineMaps::sprays(atlas);
+    let sprays = Sprays::new(atlas);
     let contact = game::contact::bake(&levels[1][0], &levels[0][0], &bark);
     let exposure = crate::texture::Image {
         side: game::Chart::WIDTH,
@@ -118,13 +123,16 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
     let mut roots = PineMaps::roots(&trunk, &contact.roots, maps[0], maps[4], &stem);
     maps[0] = &roots;
     maps[1] = &stem;
-    maps[3] = &sprays;
+    maps[3] = &sprays.maps;
+    let sprays = &sprays;
     let textures = std::thread::scope(|scope| {
         let jobs = maps
             .into_iter()
             .zip(organs)
             .enumerate()
-            .map(|(i, (m, kind))| scope.spawn(move || skin(m, kind, i < 2)))
+            .map(|(i, (m, kind))| {
+                scope.spawn(move || skin(m, kind, i < 2, (kind == Organ::Needle).then_some(sprays)))
+            })
             .collect::<Vec<_>>();
         jobs.into_iter()
             .map(|j| j.join().map_err(|_| "pine skin worker panicked")?)
@@ -160,7 +168,7 @@ pub(crate) fn write(out: &Path, design: &PineDesign, bank: &Bank) -> Result<()> 
     let mut bindings = Vec::new();
     roots.flatten_opening();
     stem.flatten_opening();
-    for (m, kind) in [&roots, &stem, &bank.0[Organ::Limb as usize], &sprays]
+    for (m, kind) in [&roots, &stem, &bank.0[Organ::Limb as usize], &sprays.maps]
         .into_iter()
         .zip(organs)
     {

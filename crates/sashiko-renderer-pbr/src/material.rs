@@ -215,6 +215,17 @@ impl LeafCluster {
     pub fn material(self) -> Result<PbrMaterial, GraphError> {
         self.bind_leaf(None, 0., 0)
     }
+    /// Cutout carrying a signed mean needle direction (RGB) and the
+    /// projected needle fraction (A). Detail packs cross-section XY,
+    /// ambient visibility and transmission. Both textures are linear.
+    pub fn needles(self, axes: MaterialTexture) -> Result<PbrMaterial, GraphError> {
+        if !axes.is_leaf_detail() {
+            return Err(GraphError::invalid_input(
+                "expected linear RGBA needle axes",
+            ));
+        }
+        self.bind_leaf(Some(axes), 0., 7)
+    }
     /// A real, thin blade. The two faces follow the geometric orientation.
     /// ORM contains occlusion, roughness and a wetting mask in blue.
     pub fn blade(
@@ -264,8 +275,8 @@ impl LeafCluster {
                 orm,
                 ..Default::default()
             },
-            // Diagnostics replace emission with the selected material channel.
-            (mode <= 1).then_some(self.fill_nits),
+            // Modes 2 through 6 replace emission with a diagnostic channel.
+            (!(2..=6).contains(&mode)).then_some(self.fill_nits),
         )
     }
 }

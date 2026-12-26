@@ -404,7 +404,7 @@ impl Grove {
                 if i == 3 {
                     let darken = 1. - 0.13 * wet as f32;
                     layer.tint = [darken, darken, darken, 1.];
-                    return Ok(materials.insert_pbr(layer.material()?));
+                    return Ok(materials.insert_pbr(layer.needles(textures::fixed(c)?)?));
                 }
                 Ok(materials.insert_pbr(layer.blade(
                     textures::fixed(c)?,
