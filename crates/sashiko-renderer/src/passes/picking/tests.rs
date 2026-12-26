@@ -32,7 +32,7 @@ fn compute_skin_views(api: RuntimeConfig) -> Result<(), Box<dyn Error>> {
         joints: [0, 1, u16::MAX, 0],
         weights: [1., 3., 0., 0.],
     };
-    let mesh = MeshData::skinned_pbr(&vertices, &[0, 64, 2], 2, &[weights; 65])?;
+    let mesh = MeshData::skinned_surface(&vertices, &[0, 64, 2], 2, &[weights; 65])?;
     let format = api.shader_format();
     let shader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../crates/sashiko-renderer/standard-shaders")

@@ -1,4 +1,5 @@
 //! Standard scene and Canvas composition into a single output.
+use crate::scene::ObjectLighting;
 use crate::{
     PipelineResult,
     canvas::{self, Layer},

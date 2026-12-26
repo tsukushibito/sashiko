@@ -1,3 +1,4 @@
+use sashiko_renderer::scene::ObjectLighting;
 use sashiko_renderer::{
     PipelineResult,
     material::{Materials, graph},
@@ -32,7 +33,7 @@ fn repeated_mesh_groups_scale_with_pairs_and_pages() -> PipelineResult<()> {
     })?;
     let mut materials = Materials::default();
     let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
-    let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+    let mesh = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
     let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let objects = [RenderObject::new(mesh, mat); 2];
     let mut assets = SceneAssets::new(&mut meshes, &mut materials, &objects);
@@ -61,7 +62,7 @@ fn plan_counts_shared_assets_and_per_view_work_separately() -> PipelineResult<()
     let mut materials = Materials::default();
     let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
     let mesh = meshes.create(
-        MeshData::pbr(&[vertex; 3], &[0, 1, 2])?.with_lightmap_uvs(&[
+        MeshData::surface(&[vertex; 3], &[0, 1, 2])?.with_lightmap_uvs(&[
             [0., 0.],
             [1., 0.],
             [0., 1.],
@@ -222,7 +223,7 @@ mod candidate_gpu {
         })?;
         let mut materials = Materials::default();
         let v = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
-        let mesh = || MeshData::pbr(&[v; 3], &[0, 1, 2]);
+        let mesh = || MeshData::surface(&[v; 3], &[0, 1, 2]);
         let old = RenderObject::new(
             meshes.create(mesh()?)?,
             materials.create_pbr(graph::Material::dielectric(), &[])?,
@@ -365,7 +366,7 @@ mod candidate_gpu {
         })?;
         let mut materials = Materials::default();
         let v = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2])?;
-        let triangle = || MeshData::pbr(&[v; 3], &[0, 1, 2]);
+        let triangle = || MeshData::surface(&[v; 3], &[0, 1, 2]);
         let old = RenderObject::new(
             meshes.create(triangle()?)?,
             materials.create_pbr(graph::Material::dielectric(), &[])?,

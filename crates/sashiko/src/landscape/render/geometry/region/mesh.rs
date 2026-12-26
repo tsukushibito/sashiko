@@ -292,16 +292,16 @@ pub(super) fn horizon(
             let b = Vec3::from(max);
             bounds.push(((a + b) * 0.5, (b - a).length() * 0.5 + 1.));
         }
-        let terrain = MeshData::pbr_uv1(&bed.geometry.vertices, &bed.chart, &bed.geometry.indices)?;
+        let terrain = MeshData::surface_uv1(&bed.geometry.vertices, &bed.chart, &bed.geometry.indices)?;
         let bed = RenderObject::new(meshes.create(terrain)?, material[0]);
         let rocks = if masses.indices.is_empty() {
             None
         } else {
             let b = &masses;
             let mesh = if mineral {
-                MeshData::pbr_uv1(&b.vertices, &vec![[0.; 2]; b.vertices.len()], &b.indices)?
+                MeshData::surface_uv1(&b.vertices, &vec![[0.; 2]; b.vertices.len()], &b.indices)?
             } else {
-                MeshData::pbr(&b.vertices, &b.indices)?
+                MeshData::surface(&b.vertices, &b.indices)?
             };
             Some(RenderObject::new(meshes.create(mesh)?, material[1]))
         };

@@ -188,7 +188,7 @@ impl Casters {
                         v.uv,
                     )?);
                 }
-                let h = meshes.create(MeshData::pbr_with_shadow_meshlets(
+                let h = meshes.create(MeshData::surface_with_shadow_meshlets(
                     &vertices,
                     &mesh.indices,
                     sashiko_renderer::mesh::ShadowPartition::Ground,

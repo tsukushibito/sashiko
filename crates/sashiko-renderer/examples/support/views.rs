@@ -112,7 +112,7 @@ pub fn run_on<P: ViewPipeline + 'static>(
                 &[0, 2, 1],
             )
         } else {
-            MeshData::pbr(&vertices(scale), &[0, 2, 1])
+            MeshData::surface(&vertices(scale), &[0, 2, 1])
         }
     };
     let model = meshes.create(geometry(1.)?)?;

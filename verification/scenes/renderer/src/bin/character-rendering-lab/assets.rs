@@ -111,7 +111,7 @@ impl Geometry {
             .iter()
             .map(|&x| u32::from_le_bytes(x))
             .collect::<Vec<_>>();
-        Ok(MeshData::pbr(&vertices, &indices)?)
+        Ok(MeshData::surface(&vertices, &indices)?)
     }
 }
 
@@ -336,14 +336,14 @@ impl Studio {
                 let mut part = pair[usize::from(special)];
                 let mut transform =
                     LocalTransform::new(translation, Rotation3::IDENTITY, Vec3::ONE);
-                part.character = shot.controls(kind);
+                part.surface.character = shot.controls(kind);
                 if let Surface::Eye(_) = kind {
                     let pivot = Vec3::from(self.manifest.meshes[name].pivot);
                     let rotation = eye_rotation(pivot + translation, shot.fixation, shot.gaze)?;
                     // Translate back from the rotated pivot to keep the socket fixed.
                     transform.translation += pivot - rotation.rotate_vector(pivot);
                     transform.rotation = rotation;
-                    part.character = part.character.with_eye(shot.pupil, rotation.into())?;
+                    part.surface.character = part.surface.character.with_eye(shot.pupil, rotation.into())?;
                 }
                 part.transform = render_transform(transform)?;
                 out[count] = part;

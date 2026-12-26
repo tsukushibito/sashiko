@@ -54,7 +54,7 @@ fn check_camera(
     let positions = [[-1., -1., 0.5], [-1., 3., 0.5], [3., -1., 0.5]];
     let vertices =
         positions.map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2])?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2])?)?;
     let mut mats = Materials::default();
     let mut reference = Renderer::headless(
         backend,
@@ -82,7 +82,7 @@ fn check_camera(
     // A bright triangle covers roughly two percent of the image at the edge.
     let edge_vertices = [[0.55, 0.55, 0.1], [0.55, 1., 0.1], [1., 0.55, 0.1]]
         .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-    let edge = meshes.create(MeshData::pbr(&edge_vertices, &[0, 1, 2])?)?;
+    let edge = meshes.create(MeshData::surface(&edge_vertices, &[0, 1, 2])?)?;
     objects.push(objects[0]);
     objects.push(RenderObject::new(edge, objects[4].material));
     for y in [262144.0, 0.25] {
@@ -284,7 +284,7 @@ fn check_motion(backend: RuntimeConfig, upscale: bool) -> PipelineResult<()> {
             let positions = [[lo, -2., 1.5], [lo, 2., 1.5], [hi, -2., 1.5], [hi, 2., 1.5]];
             let vertices = positions
                 .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-            let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
+            let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
             objects.push(
                 RenderObject::new(mesh, mats.create_pbr(params, &[])?).with_motion(
                     sashiko_renderer::scene::MotionId {

@@ -239,7 +239,7 @@ mod tests {
         .unwrap();
         let v = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2]).unwrap();
         let mesh = meshes
-            .create(MeshData::pbr(&[v; 3], &[0, 1, 2]).unwrap())
+            .create(MeshData::surface(&[v; 3], &[0, 1, 2]).unwrap())
             .unwrap();
         let geo = Geometry {
             mesh,

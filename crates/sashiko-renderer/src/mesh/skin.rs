@@ -2,7 +2,7 @@
 use super::*;
 mod bounds;
 mod compute;
-use crate::pbr::Transform;
+use crate::geometry::Transform;
 use bounds::JointBounds;
 pub use compute::{ComputeSkinProgram, PreparedComputeSkin};
 use sashiko_renderer_core::graph::{BufferHandle, GraphCapacityKind};
@@ -23,7 +23,7 @@ pub struct JointWeights {
 pub(super) struct Skin {
     compute: Option<(PreparedComputeSkin, JointBounds)>,
     joints: usize,
-    vertices: Vec<(PbrVertex, JointWeights)>,
+    vertices: Vec<(SurfaceVertex, JointWeights)>,
 }
 
 impl MeshData {
@@ -31,7 +31,7 @@ impl MeshData {
     /// final skinning palette. A rigid proxy follows only the instance transform.
     pub fn with_shadow_proxies(
         mut self,
-        proxies: Vec<crate::pbr::ShadowProxy>,
+        proxies: Vec<crate::geometry::ShadowProxy>,
     ) -> Result<Self, GraphError> {
         let joints = self.skin.as_ref().map_or(0, |skin| skin.joints);
         if proxies
@@ -47,8 +47,8 @@ impl MeshData {
 
     /// Bind positions and weights share vertex order. The host supplies its
     /// final joint matrices (including inverse bind transforms) at pose update.
-    pub fn skinned_pbr(
-        vertices: &[PbrVertex],
+    pub fn skinned_surface(
+        vertices: &[SurfaceVertex],
         indices: &[u32],
         joint_count: usize,
         influences: &[JointWeights],
@@ -58,7 +58,7 @@ impl MeshData {
                 "incompatible skin joint or vertex count",
             ));
         }
-        let mut data = Self::pbr(vertices, indices)?;
+        let mut data = Self::surface(vertices, indices)?;
         let mut weighted = Vec::with_capacity(vertices.len());
         for (&vertex, &influence) in vertices.iter().zip(influences) {
             let total = influence.weights.into_iter().map(f64::from).sum::<f64>();
@@ -100,10 +100,10 @@ pub(super) struct Pose {
     skin: Arc<Skin>,
     revision: u64,
     bounds: Bounds,
-    shadow_proxies: Arc<[crate::pbr::ShadowProxy]>,
-    shadow_envelope: Option<crate::pbr::ShadowCapsule>,
-    posed_capsules: Vec<crate::pbr::ShadowCapsule>,
-    shadow_scratch: Vec<crate::pbr::ShadowCapsule>,
+    shadow_proxies: Arc<[crate::geometry::ShadowProxy]>,
+    shadow_envelope: Option<crate::geometry::ShadowCapsule>,
+    posed_capsules: Vec<crate::geometry::ShadowCapsule>,
+    shadow_scratch: Vec<crate::geometry::ShadowCapsule>,
     data: PoseData,
 }
 
@@ -210,12 +210,11 @@ impl Meshes {
             PoseData::Cpu { bytes, scratch } => {
                 let mut low = [f32::INFINITY; 3];
                 let mut high = [f32::NEG_INFINITY; 3];
-                for ((vertex, influence), dst) in pose
-                    .skin
-                    .vertices
-                    .iter()
-                    .zip(scratch.as_chunks_mut::<{ PbrVertex::STRIDE as usize }>().0)
-                {
+                for ((vertex, influence), dst) in pose.skin.vertices.iter().zip(
+                    scratch
+                        .as_chunks_mut::<{ SurfaceVertex::STRIDE as usize }>()
+                        .0,
+                ) {
                     let joints = influence
                         .joints
                         .into_iter()
@@ -236,7 +235,7 @@ impl Meshes {
         if !pose.shadow_scratch.is_empty() {
             std::mem::swap(&mut pose.shadow_scratch, &mut pose.posed_capsules);
             pose.shadow_envelope =
-                crate::pbr::ShadowCapsule::envelope(pose.posed_capsules.iter().copied());
+                crate::geometry::ShadowCapsule::envelope(pose.posed_capsules.iter().copied());
         }
         pose.revision = pose
             .revision
@@ -287,8 +286,8 @@ impl Meshes {
         &self,
         source: (MeshHandle, Option<SkinPoseId>),
         transform: Transform,
-        view: &crate::pbr::PreparedView,
-        out: &mut Vec<crate::pbr::ShadowCapsule>,
+        visible: impl FnOnce(crate::geometry::ShadowCapsule) -> bool,
+        out: &mut Vec<crate::geometry::ShadowCapsule>,
     ) -> Result<(), GraphError> {
         let (mesh, id) = source;
         let layout = self
@@ -308,7 +307,10 @@ impl Meshes {
             ));
         }
         let envelope = pose.map_or(layout.shadow_envelope, |pose| pose.shadow_envelope);
-        if envelope.is_some_and(|bounds| !bounds.may_affect(view, transform)) {
+        if envelope
+            .and_then(|bounds| bounds.transformed(transform).ok())
+            .is_some_and(|bounds| !visible(bounds))
+        {
             return Ok(());
         }
         if layout.shadow_proxies.len() > out.capacity() - out.len() {
@@ -556,7 +558,7 @@ mod tests {
     #[test]
     fn compute_bounds_cover_blended_positions_and_failed_update_keeps_palette() {
         let vertices = [[-2., 1., 0.], [5., -3., 0.], [1., 2., 0.]]
-            .map(|p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+            .map(|p| SurfaceVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
         let weights = [0., 0.25, 1.].map(|w| JointWeights {
             joints: [0, 1, u16::MAX, 2],
             weights: [w, 1. - w, 0., 0.],
@@ -566,7 +568,7 @@ mod tests {
             retired_mesh_versions: 1,
         })
         .unwrap();
-        let data = MeshData::skinned_pbr(&vertices, &[0, 1, 2], 3, &weights)
+        let data = MeshData::skinned_surface(&vertices, &[0, 1, 2], 3, &weights)
             .unwrap()
             .with_compute_skin(&ComputeSkinProgram::metadata())
             .unwrap();
@@ -607,7 +609,7 @@ mod tests {
     #[test]
     fn held_cpu_pose_keeps_its_stream_when_the_live_pose_moves() {
         let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
-            .map(|p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+            .map(|p| SurfaceVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
         let weight = JointWeights {
             joints: [0; 4],
             weights: [1., 0., 0., 0.],
@@ -618,7 +620,7 @@ mod tests {
         })
         .unwrap();
         let mesh = meshes
-            .create(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &[weight; 3]).unwrap())
+            .create(MeshData::skinned_surface(&vertices, &[0, 1, 2], 1, &[weight; 3]).unwrap())
             .unwrap();
         let id = meshes.create_pose(mesh).unwrap();
         let mut held = PoseSnapshot::prepare(&meshes, id, mesh).unwrap();
@@ -641,13 +643,17 @@ mod tests {
         let PoseData::Cpu { bytes, .. } = &held.data else {
             unreachable!()
         };
-        assert_eq!(&bytes[..PbrVertex::STRIDE as usize], &vertices[0].encode());
+        assert_eq!(
+            &bytes[..SurfaceVertex::STRIDE as usize],
+            &vertices[0].encode()
+        );
     }
 
     #[test]
     fn rejects_invalid_weights_and_preserves_committed_pose_on_update_failure() {
-        let vertices = [0., 1., 2.]
-            .map(|x| PbrVertex::new([x, 0., 0.], [0., 0., 1.], [0., 1., 0., 1.], [0.; 2]).unwrap());
+        let vertices = [0., 1., 2.].map(|x| {
+            SurfaceVertex::new([x, 0., 0.], [0., 0., 1.], [0., 1., 0., 1.], [0.; 2]).unwrap()
+        });
         let weight = JointWeights {
             joints: [0; 4],
             weights: [1., 0., 0., 0.],
@@ -666,13 +672,13 @@ mod tests {
                 ..weight
             },
         ] {
-            assert!(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &[invalid; 3]).is_err());
+            assert!(MeshData::skinned_surface(&vertices, &[0, 1, 2], 1, &[invalid; 3]).is_err());
         }
-        let proxy = crate::pbr::ShadowProxy {
-            capsule: crate::pbr::ShadowCapsule::new([0.; 3], [0., 1., 0.], 0.1).unwrap(),
+        let proxy = crate::geometry::ShadowProxy {
+            capsule: crate::geometry::ShadowCapsule::new([0.; 3], [0., 1., 0.], 0.1).unwrap(),
             joint: Some(0),
         };
-        let data = MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &[weight; 3])
+        let data = MeshData::skinned_surface(&vertices, &[0, 1, 2], 1, &[weight; 3])
             .unwrap()
             .with_shadow_proxies(vec![proxy])
             .unwrap();

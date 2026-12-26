@@ -61,7 +61,7 @@ fn check(mut config: RuntimeConfig) -> Result<()> {
     let corners = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]].map(|[x, y]| {
         pbr::PbrVertex::new([x, y, 0.], [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap()
     });
-    let mesh = meshes.create(MeshData::pbr(&corners, &[0, 1, 2, 2, 3, 0])?)?;
+    let mesh = meshes.create(MeshData::surface(&corners, &[0, 1, 2, 2, 3, 0])?)?;
     let quad = |material, size, x, y, z| -> Result<_> {
         Ok(RenderObject {
             transform: pbr::Transform::new([

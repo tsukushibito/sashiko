@@ -316,7 +316,7 @@ mod tests {
             retired_mesh_versions: 1,
         })?;
         let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
-        let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+        let mesh = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
         let simple = Material::dielectric().roughness(0.6);
         let graph = simple
             .clone()
@@ -366,7 +366,7 @@ mod tests {
             retired_mesh_versions: 1,
         })?;
         let vertex = PbrVertex::new([0.; 3], [0., 1., 0.], [1., 0., 0., 1.], [0.; 2])?;
-        let mesh = meshes.create(MeshData::pbr(&[vertex; 3], &[0, 1, 2])?)?;
+        let mesh = meshes.create(MeshData::surface(&[vertex; 3], &[0, 1, 2])?)?;
         let mut materials = Materials::default();
         let mat = materials.create_pbr(graph::Material::dielectric(), &[])?;
         let mut pool = GraphPool::new(Default::default(), 1)?;

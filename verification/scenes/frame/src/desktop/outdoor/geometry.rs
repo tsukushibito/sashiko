@@ -194,7 +194,7 @@ pub(crate) fn create(
             geometry.receivers = geometry.triangles.len()
         }
         let indices: Vec<u32> = (0..vertices.len() as u32).collect();
-        let mesh = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
+        let mesh = meshes.create(MeshData::surface(&vertices, &indices)?)?;
         let mat = ir::Material::dielectric()
             .base_color(colors[i])
             .roughness(if i == 8 { 0.15 } else { 0.72 })

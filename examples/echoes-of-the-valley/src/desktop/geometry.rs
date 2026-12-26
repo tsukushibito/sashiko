@@ -73,7 +73,7 @@ pub fn water(routes: &sashiko::asset::world::route::Routes) -> Result<Option<Mes
     if indices.is_empty() {
         return Ok(None);
     }
-    Ok(Some(MeshData::pbr(&vertices, &indices)?))
+    Ok(Some(MeshData::surface(&vertices, &indices)?))
 }
 
 #[cfg(feature = "capture")]
@@ -85,7 +85,7 @@ pub fn trial_floor() -> Result<MeshData> {
         .iter()
         .map(|&p| terrain_vertex(p, height))
         .collect();
-    Ok(MeshData::pbr(&vertices, grid.triangles().as_flattened())?)
+    Ok(MeshData::surface(&vertices, grid.triangles().as_flattened())?)
 }
 
 /// Coarse all-weather fallback. A recessed border hides LOD gaps while
@@ -110,7 +110,7 @@ pub fn proxy(i: usize, layout: &Layout) -> Result<MeshData> {
         ground,
     )?;
     let (v, indices) = grid.skirted_mesh(16., |p| terrain_vertex(p, ground))?;
-    Ok(MeshData::pbr(&v, &indices)?)
+    Ok(MeshData::surface(&v, &indices)?)
 }
 
 // Fixed-size region upload classes. Partition the 50 x 50 cells into
@@ -138,13 +138,13 @@ pub fn plane(surface: &Surface, terrain_meshlets: bool) -> Result<(MeshData, Opt
         let indices = triangles.as_flattened();
         let land = if terrain_meshlets {
             let labels: Vec<_> = triangles.iter().map(grid_label).collect();
-            MeshData::pbr_with_shadow_meshlets(
+            MeshData::surface_with_shadow_meshlets(
                 &vertices,
                 indices,
                 ShadowPartition::Labels(&labels),
             )?
         } else {
-            MeshData::pbr(&vertices, indices)?
+            MeshData::surface(&vertices, indices)?
         };
         return Ok((land, None));
     }
@@ -165,8 +165,8 @@ pub fn plane(surface: &Surface, terrain_meshlets: bool) -> Result<(MeshData, Opt
     soil.resize(15000, 0);
     cliff.resize(15000, 0);
     Ok((
-        MeshData::pbr(&vertices, &soil)?,
-        Some(MeshData::pbr(&vertices, &cliff)?),
+        MeshData::surface(&vertices, &soil)?,
+        Some(MeshData::surface(&vertices, &cliff)?),
     ))
 }
 pub fn cube() -> Result<MeshData> {
@@ -182,7 +182,7 @@ pub fn cube() -> Result<MeshData> {
             idx.extend([a, a + 1, a + 2, a, a + 2, a + 3]);
         }
     }
-    Ok(MeshData::pbr(&v, &idx)?)
+    Ok(MeshData::surface(&v, &idx)?)
 }
 const SPHERE_STEPS: u32 = 10;
 fn sphere(v: &mut Vec<PbrVertex>, idx: &mut Vec<u32>, irregular: bool) {
@@ -213,7 +213,7 @@ pub fn globe(rough: bool) -> Result<MeshData> {
     let mut v = vec![];
     let mut i = vec![];
     sphere(&mut v, &mut i, rough);
-    Ok(MeshData::pbr(&v, &i)?)
+    Ok(MeshData::surface(&v, &i)?)
 }
 pub fn ring() -> Result<MeshData> {
     let mut v = vec![];
@@ -228,7 +228,7 @@ pub fn ring() -> Result<MeshData> {
             idx.extend([i, i + 1, i + 2, i + 1, i + 3, i + 2]);
         }
     }
-    Ok(MeshData::pbr(&v, &idx)?)
+    Ok(MeshData::surface(&v, &idx)?)
 }
 pub fn model(folder: &Path, name: &str) -> Result<MeshData> {
     let raw = std::fs::read(folder.join(format!("{name}.mesh")))?;
@@ -353,9 +353,9 @@ fn decode_mesh<const STRIDE: usize>(
         .map(u32::from_le_bytes)
         .collect::<Vec<_>>();
     Ok(if meshlets {
-        MeshData::pbr_with_shadow_meshlets(&v, &idx, ShadowPartition::Spatial)?
+        MeshData::surface_with_shadow_meshlets(&v, &idx, ShadowPartition::Spatial)?
     } else {
-        MeshData::pbr(&v, &idx)?
+        MeshData::surface(&v, &idx)?
     })
 }
 

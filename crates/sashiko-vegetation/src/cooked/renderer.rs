@@ -107,6 +107,6 @@ impl crate::Mesh {
             .iter()
             .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(MeshData::pbr(&vertices, &self.indices)?)
+        Ok(MeshData::surface(&vertices, &self.indices)?)
     }
 }

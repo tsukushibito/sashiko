@@ -68,7 +68,7 @@ fn exercise(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> 
     let mut glass = |z| -> PipelineResult<_> {
         let vertices = [[-1., -1., z], [1., -1., z], [1., 1., z], [-1., 1., z]]
             .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 3, 0])?)?;
+        let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 2, 3, 0])?)?;
         Ok(RenderObject::new(mesh, red))
     };
     let glass = [glass(0.15)?, glass(0.95)?];

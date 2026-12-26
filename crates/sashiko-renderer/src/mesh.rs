@@ -1,5 +1,5 @@
 //! Registered, indexed mesh primitives for the view pipeline.
-use crate::pbr::{Bounds, PbrVertex};
+use crate::geometry::{Bounds, SurfaceVertex};
 pub use sashiko_renderer_core::geometry::{MeshCapacity, MeshHandle};
 use sashiko_renderer_core::{
     capacity::{GraphRequirements, Preparation, ResourceClass, WorkingSet},
@@ -95,25 +95,25 @@ pub struct MeshData {
     geometry: GeometryData,
     bounds: Bounds,
     shadow_meshlets: Option<Arc<[ShadowMeshlet]>>,
-    shadow_proxies: Box<[crate::pbr::ShadowProxy]>,
+    shadow_proxies: Box<[crate::geometry::ShadowProxy]>,
     attributes: Vec<VertexAttribute>,
     skin: Option<Arc<skin::Skin>>,
 }
 impl MeshData {
-    pub fn pbr(vertices: &[PbrVertex], indices: &[u32]) -> Result<Self, GraphError> {
+    pub fn surface(vertices: &[SurfaceVertex], indices: &[u32]) -> Result<Self, GraphError> {
         // Encode whole records so the iterator has an exact size even on
         // large editable meshes. Keep the byte layout and endianness explicit.
         let records: Vec<_> = vertices.iter().map(|v| v.encode()).collect();
-        let geometry = GeometryData::new(PbrVertex::STRIDE, records.as_flattened(), indices)?;
+        let geometry = GeometryData::new(SurfaceVertex::STRIDE, records.as_flattened(), indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position())?,
-            PbrVertex::ATTRIBUTES,
+            SurfaceVertex::ATTRIBUTES,
         ))
     }
     /// Interleave the additional TEXCOORD_1 only on meshes whose material reads it.
-    pub fn pbr_uv1(
-        vertices: &[PbrVertex],
+    pub fn surface_uv1(
+        vertices: &[SurfaceVertex],
         uv1: &[[f32; 2]],
         indices: &[u32],
     ) -> Result<Self, GraphError> {
@@ -122,25 +122,25 @@ impl MeshData {
                 "material UV1 must provide a finite pair per vertex",
             ));
         }
-        Self::encode_pbr_uv1(vertices, uv1, indices)
+        Self::encode_surface_uv1(vertices, uv1, indices)
     }
     // Both callers validate the entire input chart before packing.
-    fn encode_pbr_uv1(
-        vertices: &[PbrVertex],
+    fn encode_surface_uv1(
+        vertices: &[SurfaceVertex],
         uv1: &[[f32; 2]],
         indices: &[u32],
     ) -> Result<Self, GraphError> {
-        let mut bytes = Vec::with_capacity(vertices.len() * PbrVertex::UV1_STRIDE as usize);
+        let mut bytes = Vec::with_capacity(vertices.len() * SurfaceVertex::UV1_STRIDE as usize);
         for (v, [u, w]) in vertices.iter().zip(uv1) {
             bytes.extend_from_slice(&v.encode());
             bytes.extend_from_slice(&u.to_le_bytes());
             bytes.extend_from_slice(&w.to_le_bytes());
         }
-        let geometry = GeometryData::new(PbrVertex::UV1_STRIDE, &bytes, indices)?;
+        let geometry = GeometryData::new(SurfaceVertex::UV1_STRIDE, &bytes, indices)?;
         Ok(Self::custom(
             geometry,
             indexed_bounds(indices, |i| vertices[i].position())?,
-            PbrVertex::UV1_ATTRIBUTES,
+            SurfaceVertex::UV1_ATTRIBUTES,
         ))
     }
     pub fn with_lightmap_uvs(mut self, uvs: &[[f32; 2]]) -> Result<Self, GraphError> {
@@ -197,11 +197,11 @@ fn indexed_bounds(
 struct Layout {
     #[cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
     ray_vertices: Option<u32>,
-    shadow_envelope: Option<crate::pbr::ShadowCapsule>,
+    shadow_envelope: Option<crate::geometry::ShadowCapsule>,
     position_at_start: bool,
     skin: Option<Arc<skin::Skin>>,
     bounds: Bounds,
-    shadow_proxies: Arc<[crate::pbr::ShadowProxy]>,
+    shadow_proxies: Arc<[crate::geometry::ShadowProxy]>,
     shadow_meshlets: Option<Arc<[ShadowMeshlet]>>,
     attributes: Vec<VertexAttribute>,
     vertex_stride: u32,
@@ -232,7 +232,7 @@ impl MeshData {
             }),
             skin: self.skin,
             bounds: self.bounds,
-            shadow_envelope: crate::pbr::ShadowCapsule::envelope(
+            shadow_envelope: crate::geometry::ShadowCapsule::envelope(
                 self.shadow_proxies.iter().map(|p| p.capsule),
             ),
             shadow_proxies: self.shadow_proxies.into(),

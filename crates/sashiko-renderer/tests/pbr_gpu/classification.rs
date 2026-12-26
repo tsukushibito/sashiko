@@ -34,7 +34,7 @@ fn exercise(backend: RuntimeConfig) -> PipelineResult<()> {
     let vertices = [[-1., -1.], [-1., 1.], [1., 1.], [1., -1.]].map(|[x, y]| {
         PbrVertex::new([x, y, 0.], [0., 0., -1.], [1., 0., 0., -1.], [0.; 2]).unwrap()
     });
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
     let mut materials = Materials::default();
     let mut objects = Vec::new();
     for i in 0..=64 {

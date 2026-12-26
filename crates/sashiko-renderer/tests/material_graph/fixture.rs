@@ -127,7 +127,7 @@ pub(super) fn scene_geometry() -> PipelineResult<(CameraView, Meshes, MeshHandle
         .unwrap()
     });
     let uv1 = xy.map(|[x, y]| [(1. - x) * 0.5, (1. + y) * 0.5]);
-    let mesh = meshes.create(MeshData::pbr_uv1(&vertices, &uv1, &[0, 1, 2, 0, 2, 3])?)?;
-    let background = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
+    let mesh = meshes.create(MeshData::surface_uv1(&vertices, &uv1, &[0, 1, 2, 0, 2, 3])?)?;
+    let background = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
     Ok((view, meshes, mesh, background))
 }

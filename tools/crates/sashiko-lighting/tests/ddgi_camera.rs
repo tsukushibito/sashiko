@@ -78,7 +78,7 @@ fn compare(technique: Technique, tracked: bool, surface: Surface) -> PipelineRes
             )
         })
         .collect::<Result<_, _>>()?;
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?)?;
     let mut materials = Materials::default();
     let white = if glossy {
         graph::Material::metal().roughness(if directional { 0.45 } else { 0.8 })

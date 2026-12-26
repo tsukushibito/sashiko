@@ -157,7 +157,7 @@ struct Piece {
 impl Piece {
     fn object(&self, wet: usize, pose: Transform) -> RenderObject {
         let mut d = RenderObject::new(self.mesh, self.surfaces[wet]).with_transform(pose);
-        d.indirect_shadow_source = IndirectShadowSource::Disabled;
+        d.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
         d.casts_shadow = false;
         d
     }
@@ -223,7 +223,7 @@ fn shadow_groups(mesh: &Buffer) -> Vec<u32> {
 
 fn caster_mesh(buf: &Buffer) -> Result<MeshData> {
     let groups = shadow_groups(buf);
-    Ok(MeshData::pbr_with_shadow_meshlets(
+    Ok(MeshData::surface_with_shadow_meshlets(
         &buf.vertices,
         &buf.indices,
         sashiko_renderer::mesh::ShadowPartition::Labels(&groups),
@@ -248,7 +248,7 @@ fn contact_mesh(mesh: &crate::vegetation::Mesh, chart: &[[f32; 2]]) -> Result<Me
         .iter()
         .map(|v| PbrVertex::new(v.position.into(), v.normal.into(), v.tangent, v.uv))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(MeshData::pbr_uv1(&vertices, chart, &mesh.indices)?)
+    Ok(MeshData::surface_uv1(&vertices, chart, &mesh.indices)?)
 }
 
 impl Grove {

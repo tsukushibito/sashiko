@@ -266,7 +266,7 @@ impl Workload {
                 ..Default::default()
             };
             for object in &scene.placements {
-                let Some(key) = object.lightmap else { continue };
+                let Some(key) = object.surface.lightmap else { continue };
                 if !selection.placements().contains_key(&key) {
                     continue;
                 }

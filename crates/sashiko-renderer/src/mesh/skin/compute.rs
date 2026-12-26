@@ -9,7 +9,7 @@ use sashiko_renderer_core::program::{
 const THREADS: usize = 64;
 const MAX_GROUPS: u32 = 65_535;
 const MAX_JOINTS: usize = 128;
-const VERTEX_BYTES: usize = PbrVertex::STRIDE as usize;
+const VERTEX_BYTES: usize = SurfaceVertex::STRIDE as usize;
 const WEIGHTS_OFFSET: usize = VERTEX_BYTES + 8;
 const INPUT_BYTES: usize = WEIGHTS_OFFSET + 16;
 pub(super) const PALETTE_BYTES: usize = MAX_JOINTS * 96;
@@ -125,7 +125,7 @@ impl PreparedComputeSkin {
         })
     }
 
-    /// Write a model-space PBR vertex stream. Reuse the returned handle for
+    /// Write a model-space surface vertex stream. Reuse the returned handle for
     /// every view and pass that uses this mesh and palette in the same graph.
     /// Supply a bind buffer initialized from this skin's `bind_bytes()`.
     /// Discard the partially built graph if a declaration fails.
@@ -242,13 +242,13 @@ mod tests {
 
     #[test]
     fn shader_limits_apply_only_to_compute_skins() {
-        let vertex = PbrVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap();
+        let vertex = SurfaceVertex::new([0.; 3], [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap();
         let mesh = |joint_count| {
             let weights = JointWeights {
                 joints: [joint_count as u16 - 1; 4],
                 weights: [1.; 4],
             };
-            MeshData::skinned_pbr(&[vertex; 3], &[0, 1, 2], joint_count, &[weights; 3]).unwrap()
+            MeshData::skinned_surface(&[vertex; 3], &[0, 1, 2], joint_count, &[weights; 3]).unwrap()
         };
         let program = ComputeSkinProgram::metadata();
         assert!(mesh(MAX_JOINTS + 1).prepare_compute_skin(&program).is_err());

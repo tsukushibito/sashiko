@@ -73,8 +73,8 @@ fn animate(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     let uv1 = xy.map(|[x, y]| [(1. - x) * 0.5, (1. + y) * 0.5]);
     // This projection inverts Y relative to the orthographic fixture.
     let indices = [0, 2, 1, 0, 3, 2];
-    let mesh = meshes.create(MeshData::pbr_uv1(&vertices, &uv1, &indices)?)?;
-    let rear = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
+    let mesh = meshes.create(MeshData::surface_uv1(&vertices, &uv1, &indices)?)?;
+    let rear = meshes.create(MeshData::surface(&vertices, &indices)?)?;
     let t = graph().compile()?;
     let mut materials = Materials::default();
     let mask = materials.insert_pbr(PbrMaterial::pending(&t)?);

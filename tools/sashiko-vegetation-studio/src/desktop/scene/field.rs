@@ -233,7 +233,7 @@ impl Group {
                         }
                     }
                     let handle =
-                        m.create(sashiko_renderer::mesh::MeshData::pbr(&vertices, &indices)?)?;
+                        m.create(sashiko_renderer::mesh::MeshData::surface(&vertices, &indices)?)?;
                     batch.combined = Some(Clump {
                         center: [0.; 2],
                         object: RenderObject::new(handle, batch.material),
@@ -249,7 +249,7 @@ impl Group {
                         p.uv,
                     )?);
                 }
-                let handle = m.create(sashiko_renderer::mesh::MeshData::pbr(
+                let handle = m.create(sashiko_renderer::mesh::MeshData::surface(
                     &vertices,
                     &mesh.indices,
                 )?)?;

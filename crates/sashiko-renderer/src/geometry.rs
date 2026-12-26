@@ -1,9 +1,11 @@
 //! Geometry shared by independently prepared camera pipelines.
 use sashiko_renderer_core::graph::GraphError;
 mod culling;
+mod proxy;
 mod transform;
 mod vertex;
 pub use culling::{CascadeClip, Frustum, ViewCulling};
+pub use proxy::{ShadowCapsule, ShadowProxy};
 pub use transform::{AtlasTile, TRANSFORM_BYTES, Transform};
 pub use vertex::SurfaceVertex;
 

@@ -21,13 +21,7 @@ pub(crate) use residency::{MaterialCheckpoint, MaterialReservations};
 pub use sashiko_material as graph;
 use sashiko_renderer_core::graph::{Graph, GraphError, ImageDesc, ImageView, ImportImage};
 use sashiko_renderer_core::program::SamplerDescriptor;
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::{collections::HashMap, sync::Arc};
 pub use streaming::StreamingImage;
 pub use terrain::TerrainParams;
 pub use uniform::{MaterialUniform, ResidentMaterialUniform, SPECIAL_ARGUMENT_BYTES};
@@ -286,19 +280,7 @@ impl Default for UnlitParams {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct MaterialHandle(std::num::NonZeroU64);
-
-impl MaterialHandle {
-    // Registry entries and shared coverage identities must never collide.
-    fn fresh() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("material handle space exhausted");
-        Self(std::num::NonZeroU64::new(id).expect("nonzero material identity"))
-    }
-}
+pub use crate::instance::MaterialSlot as MaterialHandle;
 
 #[derive(Clone, Debug)]
 pub struct PbrMaterial {

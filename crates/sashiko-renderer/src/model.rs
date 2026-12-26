@@ -1,4 +1,6 @@
 //! Shared model geometry, material slots, and per-view level of detail.
+#[cfg(test)]
+use crate::scene::ObjectLighting;
 use crate::{
     material::MaterialHandle,
     mesh::{MeshHandle, MeshIndexRange, SkinPoseId},
@@ -144,7 +146,7 @@ impl ModelInstance {
         let material = self.overrides[slot].unwrap_or(self.model.materials[slot]);
         let mut object = RenderObject::new(part.mesh, material).with_transform(self.transform);
         let source = self.model.lods[0].parts[0].mesh;
-        object.indirect_shadow_source = if owns_shadow {
+        object.surface.indirect_shadow_source = if owns_shadow {
             crate::scene::IndirectShadowSource::Model {
                 mesh: source,
                 pose: self.poses.get(&source).copied(),
@@ -261,7 +263,7 @@ mod tests {
         .unwrap();
         let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
             .map(|p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let geometry = || MeshData::pbr(&vertices, &[0, 1, 2]).unwrap();
+        let geometry = || MeshData::surface(&vertices, &[0, 1, 2]).unwrap();
         let proxy = ShadowProxy {
             capsule: ShadowCapsule::new([0.; 3], [0.; 3], 0.2).unwrap(),
             joint: None,

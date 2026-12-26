@@ -1,5 +1,6 @@
 //! Scene-derived preparation at an explicit engine startup or change boundary.
 use super::*;
+use crate::scene::ObjectLighting;
 use crate::{
     RenderScale,
     material::{
@@ -179,7 +180,7 @@ impl<'a> SceneAssets<'a> {
     pub fn preload_pair(&mut self, mesh: MeshHandle, material: MaterialHandle) {
         let mut pair = RenderObject::new(mesh, material);
         pair.casts_shadow = false;
-        pair.indirect_shadow_source = IndirectShadowSource::Disabled;
+        pair.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
         self.objects.to_mut().push(pair);
         self.preloaded_pairs += 1;
     }

@@ -331,7 +331,7 @@ impl MeshBinding {
     #[cfg(feature = "rendering")]
     pub fn mesh_data(&self) -> super::PipelineResult<super::MeshData> {
         let (vertices, weights) = super::render_vertices(&self.mesh.vertices)?;
-        Ok(super::MeshData::skinned_pbr(
+        Ok(super::MeshData::skinned_surface(
             &vertices,
             &self.mesh.indices,
             self.palette_len(),

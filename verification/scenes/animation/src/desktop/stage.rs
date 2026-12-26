@@ -88,7 +88,7 @@ fn cube() -> Result<MeshData> {
             indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }
     }
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(MeshData::surface(&vertices, &indices)?)
 }
 
 fn ring(inner: f32) -> Result<MeshData> {
@@ -109,7 +109,7 @@ fn ring(inner: f32) -> Result<MeshData> {
             indices.extend([j, j + 1, j + 2, j + 1, j + 3, j + 2]);
         }
     }
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(MeshData::surface(&vertices, &indices)?)
 }
 
 pub(super) struct Stage {

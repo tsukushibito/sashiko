@@ -1,3 +1,4 @@
+use sashiko_renderer::scene::ObjectLighting;
 #[path = "../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use super::*;
@@ -121,7 +122,7 @@ fn quad() -> PipelineResult<(Meshes, sashiko_renderer::mesh::MeshHandle, CameraV
         })
         .collect::<Result<_, _>>()?;
     let mesh =
-        meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
+        meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
     let camera = CameraView {
         id: ViewId(0),
         extent: VIEW,

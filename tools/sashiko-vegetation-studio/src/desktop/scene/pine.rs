@@ -197,7 +197,7 @@ impl Specimen {
                     )?);
                     skin.push(weights(v.position));
                 }
-                MeshData::skinned_pbr(&bind, &source.indices, JOINTS, &skin)?
+                MeshData::skinned_surface(&bind, &source.indices, JOINTS, &skin)?
                     .with_compute_skin(program)?
             };
             let mesh = meshes.create(data)?;

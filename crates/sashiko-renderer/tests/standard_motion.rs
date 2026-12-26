@@ -111,7 +111,7 @@ fn exercise(backend: RuntimeConfig, load_after_start: bool) -> PipelineResult<()
         retired_mesh_versions: 2,
     })?;
     let positions = [[-0.9, -0.6, 0.5], [-0.5, 0.6, 0.5], [-0.1, -0.6, 0.5]];
-    let pbr = meshes.create(MeshData::pbr(
+    let pbr = meshes.create(MeshData::surface(
         &positions.map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap()),
         &[0, 1, 2],
     )?)?;

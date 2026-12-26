@@ -192,7 +192,7 @@ fn open(
     } else {
         let vertices = [[-1., -1., 0.], [-1., 1., 0.], [1., -1., 0.], [1., 1., 0.]]
             .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 2, 3, 1])?)?;
+        let mesh = meshes.create(MeshData::surface(&vertices, &[0, 2, 1, 2, 3, 1])?)?;
 
         let colors = [
             [0.24, 0.37, 0.56, 1.],

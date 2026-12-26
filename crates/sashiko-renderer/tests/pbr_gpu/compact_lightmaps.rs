@@ -1,3 +1,4 @@
+use sashiko_renderer::scene::ObjectLighting;
 use sashiko_renderer::{
     PipelineResult,
     material::{Materials, graph},
@@ -101,8 +102,8 @@ fn compare(config: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             )
         })
         .collect::<Result<_, _>>()?;
-    let mesh =
-        meshes.create(MeshData::pbr(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
+    let mesh = meshes
+        .create(MeshData::surface(&vertices, &[0, 2, 1, 0, 3, 2])?.with_lightmap_uvs(&uv)?)?;
     let mut materials = Materials::default();
     let white = graph::Material::dielectric()
         .base_color([1.; 3])

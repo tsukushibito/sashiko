@@ -151,7 +151,7 @@ impl Model {
         if let Some((caster, _)) = shadow {
             let mut object = caster.with_transform(draw.base);
             object.camera_visible = false;
-            object.indirect_shadow_source = IndirectShadowSource::Disabled;
+            object.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
             out.push(object);
         }
     }

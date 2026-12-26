@@ -97,7 +97,7 @@ fn cube(inset: f32) -> Result<MeshData> {
             }
         }
     }
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(MeshData::surface(&vertices, &indices)?)
 }
 
 pub(super) struct Stage {

@@ -441,7 +441,7 @@ impl SkinnedModel {
     }
 
     pub fn mesh_data(&self) -> PipelineResult<MeshData> {
-        Ok(MeshData::skinned_pbr(
+        Ok(MeshData::skinned_surface(
             &self.vertices,
             &self.indices,
             self.joints,

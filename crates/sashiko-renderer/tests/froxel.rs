@@ -72,7 +72,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
             });
         let vertices = [[-z, -z, z], [-z, z, z], [z, z, z], [z, -z, z]]
             .map(|pos| PbrVertex::new(pos, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 3, 0])?)?;
+        let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 2, 3, 0])?)?;
         Ok(RenderObject::new(mesh, materials.create_pbr(p, &[])?))
     };
     let near = quad(2., AlphaMode::Blend, 0.5, [0.6, 0., 0.])?.with_transform(Transform::IDENTITY);

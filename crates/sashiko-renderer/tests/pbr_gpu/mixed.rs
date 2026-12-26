@@ -44,7 +44,7 @@ fn quad(pbr: bool, baked: Option<f32>) -> Result<MeshData> {
     if pbr {
         let vertices = points
             .map(|p| pbr::PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        Ok(MeshData::pbr(&vertices, &indices)?)
+        Ok(MeshData::surface(&vertices, &indices)?)
     } else {
         Ok(MeshData::unlit(
             &points.map(|position| Vertex {
@@ -65,7 +65,7 @@ fn leaf_card() -> Result<MeshData> {
         [-1., 1., 0.5],
     ]
     .map(|p| pbr::PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., -1.], [0.5; 2]).unwrap());
-    Ok(MeshData::pbr(&vertices, &[0, 1, 2, 2, 0, 3])?)
+    Ok(MeshData::surface(&vertices, &[0, 1, 2, 2, 0, 3])?)
 }
 
 fn check(mut config: RuntimeConfig, technique: Technique) -> Result<()> {

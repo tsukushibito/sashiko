@@ -70,6 +70,7 @@ pub mod ddgi;
 pub mod ddgi_sdf;
 mod frame;
 pub mod geometry;
+pub mod instance;
 pub mod inverse;
 pub use frame::*;
 pub mod material;

@@ -310,7 +310,7 @@ impl DisplayScene {
         for lod in &self.surfaces {
             let mut extra = self.objects[lod.object];
             extra.material = lod.distant;
-            extra.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
+            extra.surface.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
             assets.add_object(extra);
         }
         for &(mesh, material) in &self.lod_pairs {

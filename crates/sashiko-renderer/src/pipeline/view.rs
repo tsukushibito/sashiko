@@ -1,6 +1,7 @@
 //! Built-in mixed-material implementation of the view contract.
 use super::{history::History, *};
 use crate::pbr::ShadowUpdates;
+use crate::scene::ObjectLighting;
 use sashiko_renderer_core::graph::GraphCapacityKind;
 use sashiko_renderer_core::runtime::{FrameId, FrameSubmission, Runtime};
 use std::{
@@ -371,7 +372,7 @@ impl StandardPipeline {
                     input.meshes.collect_shadows(
                         source,
                         object.transform,
-                        &prepared,
+                        |bounds| pbr::indirect_shadow::may_affect(bounds, &prepared),
                         &mut self.shadow_capsules,
                     )?;
                 }
@@ -443,7 +444,7 @@ impl StandardPipeline {
                         _ => None,
                     };
                     self.connected.push(Draw {
-                        character: obj.character,
+                        character: obj.surface.character,
                         lightmap,
                         transform: (obj.transform != Transform::IDENTITY).then_some(obj.transform),
                         sort_center: obj.sort_center.unwrap_or_else(|| mesh.bounds.center()),

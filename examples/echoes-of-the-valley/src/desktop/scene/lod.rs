@@ -284,7 +284,7 @@ pub(super) fn moving(part: Piece, transform: Transform, pos: Vec3) -> RenderObje
 pub(super) fn caster(piece: Piece, transform: Transform) -> RenderObject {
     let mut object = piece.object(transform);
     object.camera_visible = false;
-    object.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
+    object.surface.indirect_shadow_source = sashiko_renderer::scene::IndirectShadowSource::Disabled;
     object
 }
 

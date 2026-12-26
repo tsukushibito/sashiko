@@ -67,7 +67,7 @@ fn shadow_groups_split_dense_cells_and_separate_distant_shoots() {
     assert_ne!(labels[0], labels[21]);
     assert_eq!(labels[21], labels[40]);
     assert_ne!(labels[40], labels[41]);
-    MeshData::pbr_with_shadow_meshlets(
+    MeshData::surface_with_shadow_meshlets(
         &mesh.vertices,
         &mesh.indices,
         sashiko_renderer::mesh::ShadowPartition::Labels(&labels),

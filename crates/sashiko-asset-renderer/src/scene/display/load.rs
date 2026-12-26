@@ -1,4 +1,5 @@
 //! Read a cooked scene once, then transfer its data to the application's device.
+use sashiko_renderer::scene::ObjectLighting;
 use super::{DisplayScene, PlacementLod, SurfaceLod, reflections, streaming};
 use crate::{
     BlobRef, MeshBlob, ObjectStore,
@@ -338,7 +339,7 @@ impl SceneLoad {
             for &piece in shadows {
                 let mut caster = RenderObject::new(piece, material).with_transform(t);
                 caster.camera_visible = false;
-                caster.indirect_shadow_source =
+                caster.surface.indirect_shadow_source =
                     sashiko_renderer::scene::IndirectShadowSource::Disabled;
                 objects.push(caster);
             }

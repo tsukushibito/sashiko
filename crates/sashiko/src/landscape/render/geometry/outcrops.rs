@@ -516,7 +516,7 @@ impl Outcrops {
                     if i < 2 {
                         use sashiko_renderer::mesh::ShadowPartition;
                         let labels = shadow::tiles(&prototype.lods[i]);
-                        MeshData::pbr_uv1_with_shadow_meshlets(
+                        MeshData::surface_uv1_with_shadow_meshlets(
                             &b.vertices,
                             &chart,
                             &b.indices,
@@ -525,13 +525,13 @@ impl Outcrops {
                                 .map_or(ShadowPartition::Spatial, ShadowPartition::Labels),
                         )?
                     } else {
-                        MeshData::pbr_uv1(&b.vertices, &chart, &b.indices)?
+                        MeshData::surface_uv1(&b.vertices, &chart, &b.indices)?
                     }
                 } else {
-                    MeshData::pbr(&b.vertices, &b.indices)?
+                    MeshData::surface(&b.vertices, &b.indices)?
                 };
                 let mut template = RenderObject::new(meshes.create(mesh)?, material);
-                template.indirect_shadow_source = IndirectShadowSource::Disabled;
+                template.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
                 levels.push(Level {
                     template,
                     triangles: b.indices.len() / 3,

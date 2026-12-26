@@ -110,7 +110,7 @@ impl Buffer {
     }
     fn caster(mut self) -> Result<MeshData> {
         self.ensure_triangle()?;
-        Ok(MeshData::pbr_with_shadow_meshlets(
+        Ok(MeshData::surface_with_shadow_meshlets(
             &self.vertices,
             &self.indices,
             sashiko_renderer::mesh::ShadowPartition::Spatial,
@@ -244,7 +244,7 @@ fn outcrop(field: &crate::terrain::RockField, mut buffer: Buffer) -> Result<Mesh
             grain_chart([x, z])
         })
         .collect::<Vec<_>>();
-    Ok(MeshData::pbr_uv1_with_shadow_meshlets(
+    Ok(MeshData::surface_uv1_with_shadow_meshlets(
         &buffer.vertices,
         &gravel,
         &buffer.indices,
@@ -338,7 +338,7 @@ impl Geometry {
                     detail_uv.resize(patch.vertices.len(), [0.; 2]);
                 }
             }
-            let mesh = MeshData::pbr_uv1_with_shadow_meshlets(
+            let mesh = MeshData::surface_uv1_with_shadow_meshlets(
                 &patch.vertices,
                 &detail_uv,
                 &patch.indices,

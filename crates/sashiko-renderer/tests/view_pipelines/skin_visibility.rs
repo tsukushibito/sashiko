@@ -49,8 +49,10 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
             joints: [0; 4],
             weights: [1., 0., 0., 0.],
         }; 3];
-        Ok(MeshData::skinned_pbr(&vertices, &[0, 1, 2], 1, &weights)?
-            .with_compute_skin(&program)?)
+        Ok(
+            MeshData::skinned_surface(&vertices, &[0, 1, 2], 1, &weights)?
+                .with_compute_skin(&program)?,
+        )
     };
     let detailed = meshes.create(make_lod(0.5)?)?;
     let coarse = meshes.create(make_lod(0.3)?)?;

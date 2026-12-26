@@ -1,6 +1,6 @@
 //! Optional rigid shadow ranges. Only the registration boundary repacks
 //! vertices. Visible indices preserve the original triangle and corner order.
-use super::{Bounds, GraphError, MeshData, MeshHandle, Meshes, PbrVertex, indexed_bounds};
+use super::{Bounds, GraphError, MeshData, MeshHandle, Meshes, SurfaceVertex, indexed_bounds};
 use std::sync::Arc;
 
 // The virtual caster shader uses VertexID / 64 to identify the meshlet
@@ -80,8 +80,8 @@ impl MeshData {
     /// Create static PBR geometry with additional spatially coherent VSM
     /// ranges. This trades an index copy and some vertex duplication for
     /// tighter page culling. Use only on complete, rigid meshes.
-    pub fn pbr_with_shadow_meshlets(
-        vertices: &[PbrVertex],
+    pub fn surface_with_shadow_meshlets(
+        vertices: &[SurfaceVertex],
         indices: &[u32],
         partition: ShadowPartition<'_>,
     ) -> Result<Self, GraphError> {
@@ -90,8 +90,8 @@ impl MeshData {
 
     /// Spatially partition a rigid caster with a second material chart.
     /// Keep both UV sets attached to their source corner across duplication.
-    pub fn pbr_uv1_with_shadow_meshlets(
-        vertices: &[PbrVertex],
+    pub fn surface_uv1_with_shadow_meshlets(
+        vertices: &[SurfaceVertex],
         uv1: &[[f32; 2]],
         indices: &[u32],
         partition: ShadowPartition<'_>,
@@ -107,7 +107,7 @@ impl MeshData {
     /// Normalised unit square with the parent surface in UV0. Keep the
     /// extrema of both surfaces in every independently culled VSM group.
     pub fn terrain_patch(
-        vertices: &[PbrVertex],
+        vertices: &[SurfaceVertex],
         uv1: &[[f32; 2]],
         indices: &[u32],
     ) -> Result<Self, GraphError> {
@@ -124,7 +124,7 @@ impl MeshData {
     }
 
     fn pack_shadow_meshlets(
-        vertices: &[PbrVertex],
+        vertices: &[SurfaceVertex],
         uv1: Option<&[[f32; 2]]>,
         indices: &[u32],
         partition: ShadowPartition<'_>,
@@ -243,9 +243,9 @@ impl MeshData {
             }
         }
         let mut data = if uv1.is_some() {
-            Self::encode_pbr_uv1(&packed, &chart, &stream)?
+            Self::encode_surface_uv1(&packed, &chart, &stream)?
         } else {
-            Self::pbr(&packed, &stream)?
+            Self::surface(&packed, &stream)?
         };
         if patch {
             for group in &meshlets {
@@ -286,11 +286,11 @@ mod tests {
         let mut vertices = Vec::new();
         for (p, coarse) in [([0., 0., 0.], -7.), ([0., 1., 1.], 9.), ([1., -1., 0.], 2.)] {
             vertices.push(
-                PbrVertex::new(
+                SurfaceVertex::new(
                     p,
                     [0., 1., 0.],
                     [1., 0., 0., 1.],
-                    PbrVertex::patch_uv(coarse, [63; 2], 64, [0.; 2]).unwrap(),
+                    SurfaceVertex::patch_uv(coarse, [63; 2], 64, [0.; 2]).unwrap(),
                 )
                 .unwrap(),
             );
@@ -302,13 +302,13 @@ mod tests {
         assert_eq!(g.min(), mesh.bounds.min());
         assert_eq!(g.max(), mesh.bounds.max());
         assert_eq!(
-            PbrVertex::patch_uv(4., [63; 2], 64, [2., 1.]).unwrap(),
+            SurfaceVertex::patch_uv(4., [63; 2], 64, [2., 1.]).unwrap(),
             [4., f32::from_bits(0x407f_ffff)]
         );
-        assert!(PbrVertex::patch_uv(0., [0, 4], 4, [0.; 2]).is_err());
-        assert!(PbrVertex::patch_uv(0., [0, 0], 4, [0., f32::NAN]).is_err());
+        assert!(SurfaceVertex::patch_uv(0., [0, 4], 4, [0.; 2]).is_err());
+        assert!(SurfaceVertex::patch_uv(0., [0, 0], 4, [0., f32::NAN]).is_err());
         for i in 0..64 {
-            let packed = PbrVertex::patch_uv(
+            let packed = SurfaceVertex::patch_uv(
                 -1.,
                 [i, 63 - i],
                 64,
@@ -328,14 +328,14 @@ mod tests {
     fn shadow_meshlets_keep_secondary_uvs_at_shared_vertices() {
         let vertices: Vec<_> = (0..68)
             .map(|i| {
-                PbrVertex::new([i as f32, 0., 1.], [0., 1., 0.], [1., 0., 0., 1.], [0., 0.])
+                SurfaceVertex::new([i as f32, 0., 1.], [0., 1., 0.], [1., 0., 0., 1.], [0., 0.])
                     .unwrap()
             })
             .collect();
         let mut uv: Vec<_> = (0..68).map(|i| [i as f32 * 1.25, -(i as f32)]).collect();
         let indices: Vec<_> = (1..66u32).flat_map(|i| [0, i, i + 1]).collect();
         let make = |chart: &[[f32; 2]]| {
-            MeshData::pbr_uv1_with_shadow_meshlets(
+            MeshData::surface_uv1_with_shadow_meshlets(
                 &vertices,
                 chart,
                 &indices,
@@ -344,7 +344,7 @@ mod tests {
         };
         let data = make(&uv).unwrap();
         let packed = data.geometry.vertex_bytes();
-        let stride = PbrVertex::UV1_STRIDE as usize;
+        let stride = SurfaceVertex::UV1_STRIDE as usize;
         let stream = data.geometry.index_bytes().as_chunks::<4>().0;
         assert!(data.shadow_meshlets.as_ref().unwrap().len() > 1);
         for (i, &word) in stream.iter().enumerate() {
@@ -390,7 +390,7 @@ mod tests {
     fn check_partition(partition: ShadowPartition<'_>) {
         let vertices: Vec<_> = (0..300)
             .map(|i| {
-                PbrVertex::new(
+                SurfaceVertex::new(
                     [(i * 89 % 301) as f32, (i % 7) as f32, 2.],
                     [0., 1., 0.],
                     [1., 0., 0., 1.],
@@ -400,7 +400,7 @@ mod tests {
             })
             .collect();
         let indices: Vec<_> = (0..300).collect();
-        let mesh = MeshData::pbr_with_shadow_meshlets(&vertices, &indices, partition).unwrap();
+        let mesh = MeshData::surface_with_shadow_meshlets(&vertices, &indices, partition).unwrap();
         let ranges = mesh.shadow_meshlets.as_ref().unwrap();
         let packed = mesh.geometry.vertex_bytes();
         let stride = mesh.geometry.vertex_stride() as usize;
@@ -436,7 +436,9 @@ mod tests {
                 }
             }
         }
-        assert!(MeshData::pbr_with_shadow_meshlets(&vertices, &[0, 1, 300], partition).is_err());
+        assert!(
+            MeshData::surface_with_shadow_meshlets(&vertices, &[0, 1, 300], partition).is_err()
+        );
         let mut meshes = Meshes::new(super::super::MeshCapacity {
             meshes: 1,
             retired_mesh_versions: 1,
@@ -452,7 +454,7 @@ mod tests {
             2 * indices.len() as u32
         );
         meshes
-            .update(handle, MeshData::pbr(&vertices, &indices[..6]).unwrap())
+            .update(handle, MeshData::surface(&vertices, &indices[..6]).unwrap())
             .unwrap();
         assert_eq!(meshes.source_index_count(handle).unwrap(), 6);
     }
@@ -461,7 +463,7 @@ mod tests {
     fn supplied_labels_preserve_fixed_vertex_slots_or_fail_at_import() {
         let vertices: Vec<_> = (0..66)
             .map(|i| {
-                PbrVertex::new(
+                SurfaceVertex::new(
                     [i as f32, (i % 2) as f32, 0.],
                     [0., 0., 1.],
                     [1., 0., 0., 1.],
@@ -472,7 +474,11 @@ mod tests {
             .collect();
         let indices = (0..66).collect::<Vec<_>>();
         let pack = |labels: &[u32]| {
-            MeshData::pbr_with_shadow_meshlets(&vertices, &indices, ShadowPartition::Labels(labels))
+            MeshData::surface_with_shadow_meshlets(
+                &vertices,
+                &indices,
+                ShadowPartition::Labels(labels),
+            )
         };
         assert!(pack(&[0; 21]).is_err());
         assert!(pack(&[0; 22]).is_err());

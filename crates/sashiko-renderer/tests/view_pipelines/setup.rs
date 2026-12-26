@@ -36,7 +36,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     let vertices = [[-1., -1., 0.5], [0., 1., 0.5], [1., -1., 0.5]].map(|position| {
         PbrVertex::new(position, [0., 0., -1.], [1., 0., 0., 1.], [0., 0.]).unwrap()
     });
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2])?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2])?)?;
     let mut materials = Materials::default();
     let material = materials.create_pbr(graph::Material::dielectric(), &[])?;
     let unrelated = materials.duplicate(material)?;
@@ -159,7 +159,7 @@ pub fn check(mut backend: RuntimeConfig) -> PipelineResult<()> {
     assert!(Arc::ptr_eq(&original, &materials.snapshot(unrelated)?));
     assert!(!Arc::ptr_eq(&original, &materials.snapshot(material)?));
     let old_count = meshes.import(&mut pool.begin()?, mesh)?.index_count;
-    meshes.update(mesh, MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 0])?)?;
+    meshes.update(mesh, MeshData::surface(&vertices, &[0, 1, 2, 2, 1, 0])?)?;
     let plan = setup().prepare(SceneAssets::new(&mut meshes, &mut materials, &objects))?;
     runtime.prepare_working_set(plan.preparation().working_set())?;
     let mut build = plan.begin_with_runtime(&mut runtime)?;

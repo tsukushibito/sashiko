@@ -144,9 +144,6 @@ impl Transform {
     }
 
     /// The validated model rows uniquely determine the derived normal matrix.
-    pub fn model_rows(self) -> [[f32; 4]; 3] {
-        self.model
-    }
 
     pub fn model_key(self) -> [[u32; 4]; 3] {
         self.model.map(|row| row.map(f32::to_bits))

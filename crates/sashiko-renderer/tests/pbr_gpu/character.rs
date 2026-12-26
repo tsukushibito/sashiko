@@ -43,7 +43,7 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
         )
         .unwrap()
     });
-    let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 0, 2, 3])?)?;
     let mut materials = Materials::default();
     let skin = materials.create_skin(SkinParams {
         tint: [1., 0.05, 0.05],
@@ -135,7 +135,8 @@ fn check(backend: RuntimeConfig, technique: Technique) -> PipelineResult<()> {
     )?;
     let mut previous = None;
     for (pupil, illuminated) in [(0.1, false), (0.8, false), (0.8, true)] {
-        objects[1].character = CharacterControls::default().with_eye(pupil, [0., 0., 0., 1.])?;
+        objects[1].surface.character =
+            CharacterControls::default().with_eye(pupil, [0., 0., 0., 1.])?;
         let input = SceneInput::new(&meshes, &materials, &objects)
             .with_bounds(pbr::Bounds::new([-1., -1., 0.], [1., 1., 1.])?)
             .with_lights(if illuminated { &lights } else { &[] })

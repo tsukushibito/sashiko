@@ -57,7 +57,7 @@ impl Surface {
         for &v in &self.vertices {
             data.add(v, Vec3::Y, [0.; 2])?;
         }
-        Ok(MeshData::pbr(&data.vertices, &self.indices)?)
+        Ok(MeshData::surface(&data.vertices, &self.indices)?)
     }
 }
 

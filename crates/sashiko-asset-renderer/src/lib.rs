@@ -41,9 +41,9 @@ impl RenderMesh for MeshBlob {
                 .map(|v| v.uv1)
                 .collect::<Option<Vec<_>>>()
                 .ok_or("incomplete UV1")?;
-            Ok(MeshData::pbr_uv1(&vertices, &uv1, &self.indices)?)
+            Ok(MeshData::surface_uv1(&vertices, &uv1, &self.indices)?)
         } else {
-            Ok(MeshData::pbr(&vertices, &self.indices)?)
+            Ok(MeshData::surface(&vertices, &self.indices)?)
         }
     }
 }

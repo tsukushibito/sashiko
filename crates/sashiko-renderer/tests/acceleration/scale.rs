@@ -9,7 +9,7 @@ fn measure(format: ShaderFormat) -> Result<()> {
     })?;
     let vertex = |p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap();
     let tri = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
-    let mesh = meshes.create(MeshData::pbr(&tri.map(vertex), &[0, 1, 2])?)?;
+    let mesh = meshes.create(MeshData::surface(&tri.map(vertex), &[0, 1, 2])?)?;
     let mut prep = Preparation::new(NonZeroUsize::MIN);
     meshes.reserve(&mut prep)?;
     prep.reserve_buffer(

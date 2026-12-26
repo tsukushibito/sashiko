@@ -242,7 +242,7 @@ impl Scene {
                 )
                 .unwrap()
             });
-            meshes.create(MeshData::pbr(&vertices, &INDICES)?)?
+            meshes.create(MeshData::surface(&vertices, &INDICES)?)?
         };
         let mut objects = Vec::with_capacity(options.objects);
         for i in 0..options.objects {

@@ -35,7 +35,7 @@ pub(super) fn model(m: &Mesh) -> Result<MeshData> {
             )?)
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(MeshData::pbr(&v, &m.indices)?)
+    Ok(MeshData::surface(&v, &m.indices)?)
 }
 
 pub fn floor() -> Result<MeshData> {
@@ -47,7 +47,7 @@ pub fn floor() -> Result<MeshData> {
         vertices.push(vertex(p, Vec3::Y, [0.; 2])?);
         indices.extend([0, i + 1, 1 + (i + 1) % 96]);
     }
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(MeshData::surface(&vertices, &indices)?)
 }
 #[derive(Default)]
 struct Lines {
@@ -157,7 +157,7 @@ impl Inspection {
                     [0.05, 1.4, 2.]
                 };
                 let ink = overlay([0.03, 0.8, 0.98], fill);
-                out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
+                out.push((MeshData::surface(&lines.vertices, &lines.indices)?, ink));
             }
         } else if let Preview::Grass(g) = p {
             let mut lines = Lines::default();
@@ -171,7 +171,7 @@ impl Inspection {
                 }
             }
             out.push((
-                MeshData::pbr(&lines.vertices, &lines.indices)?,
+                MeshData::surface(&lines.vertices, &lines.indices)?,
                 overlay([0.12, 0.29, 0.09], [0.05, 0.13, 0.06]),
             ));
         } else if let Preview::Herb(h) = p {
@@ -193,7 +193,7 @@ impl Inspection {
                         start = end;
                     }
                 }
-                out.push((MeshData::pbr(&lines.vertices, &lines.indices)?, ink));
+                out.push((MeshData::surface(&lines.vertices, &lines.indices)?, ink));
             }
         } else if let Preview::Tree(p) = p {
             let mut groups: [Lines; 4] = std::array::from_fn(|_| Lines::default());
@@ -217,7 +217,7 @@ impl Inspection {
                 };
                 let [r, g, b, _] = super::panel::rgba(rgb);
                 let material = overlay([r, g, b], [r, g, b]);
-                out.push((MeshData::pbr(&group.vertices, &group.indices)?, material));
+                out.push((MeshData::surface(&group.vertices, &group.indices)?, material));
             }
         }
         Ok(out)

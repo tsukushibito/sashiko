@@ -1,5 +1,6 @@
 //! Single-view, headless wall time. Never wait for an individual page upload.
 //! A completed view supplies the demand set for the *next* frame.
+use sashiko_renderer::scene::ObjectLighting;
 #[path = "../../../../../../crates/sashiko-renderer/examples/support/procedural.rs"]
 mod procedural;
 use super::{
@@ -71,7 +72,7 @@ pub fn run(
     })?;
     let mut objects = Vec::new();
     for piece in &scene.pieces {
-        let mut mesh = MeshData::pbr(&piece.vertices, &piece.indices)?;
+        let mut mesh = MeshData::surface(&piece.vertices, &piece.indices)?;
         let lightmap = !piece.uv2.is_empty();
         if lightmap {
             mesh = mesh.with_lightmap_uvs(&piece.uv2)?;
@@ -207,7 +208,7 @@ pub fn run(
                         object.transform,
                         maps.targets[piece.asset],
                     );
-                    if object.lightmap.is_some() {
+                    if object.surface.lightmap.is_some() {
                         draw.uv = Some(meshes.import_lightmap_uvs(frame.graph(), object.mesh)?);
                     }
                     draws.push(draw);

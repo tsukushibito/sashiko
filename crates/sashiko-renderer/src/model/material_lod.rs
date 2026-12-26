@@ -1,5 +1,6 @@
 use super::{LodSelection, MaterialHandle, RenderObject, ScreenLod};
 use crate::scene::IndirectShadowSource;
+use crate::scene::ObjectLighting;
 use sashiko_material::MATERIAL_LOD_PIXELS;
 
 /// View override. Authored automatic/manual choices share the same transition.
@@ -95,7 +96,7 @@ impl MaterialLod {
         if !first.casts_shadow {
             std::mem::swap(&mut primary, &mut other);
         }
-        other.indirect_shadow_source = IndirectShadowSource::Disabled;
+        other.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
         (primary, Some(other))
     }
 }
@@ -120,7 +121,7 @@ mod tests {
         let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
             .map(|p| PbrVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
         let mesh = meshes
-            .create(MeshData::pbr(&vertices, &[0, 1, 2]).unwrap())
+            .create(MeshData::surface(&vertices, &[0, 1, 2]).unwrap())
             .unwrap();
         let mut materials = Materials::default();
         let mut material = || {

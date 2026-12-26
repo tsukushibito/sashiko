@@ -3,9 +3,10 @@
 mod bc6h;
 
 pub(crate) mod indirect_shadow;
+pub use crate::geometry::{ShadowCapsule, ShadowProxy};
+pub use indirect_shadow::IndirectShadowMode;
 #[cfg(feature = "memory-profiling")]
 pub use indirect_shadow::ShadowTileStats;
-pub use indirect_shadow::{IndirectShadowMode, ShadowCapsule, ShadowProxy};
 mod lights;
 pub use crate::color::photometric_rgb;
 pub use lights::{LocalLight, LocalLights, PointLight, RectLight, SpotLight};

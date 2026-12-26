@@ -200,7 +200,7 @@ fn registered_models_keep_one_shadow_and_unique_motion_for_both_lod_layers()
         assert!(objects.iter().filter(|o| o.casts_shadow).all(|o| {
             o.mesh == mesh
                 && matches!(
-                    o.indirect_shadow_source,
+                    o.surface.indirect_shadow_source,
                     sashiko_renderer::scene::IndirectShadowSource::Disabled
                 )
         }));

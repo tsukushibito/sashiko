@@ -34,7 +34,7 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         retired_mesh_versions: 0,
     })?;
     let face = [0, 1, 2, 0, 2, 3];
-    let receiver = meshes.create(MeshData::pbr(&quad(-1., 1., -1., 1., 0.8), &face)?)?;
+    let receiver = meshes.create(MeshData::surface(&quad(-1., 1., -1., 1., 0.8), &face)?)?;
     // 32 thin strips in reverse depth order and a separate last group
     // covering the opposite half. Different page sets catch a mismatch
     // between draw order, instance counts and SV_VertexID.
@@ -51,8 +51,8 @@ fn check(api: RuntimeConfig) -> PipelineResult<()> {
         indices.extend(face.map(|index| index + 4 * i));
         labels.extend([i, i]);
     }
-    let whole = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
-    let grouped = meshes.create(MeshData::pbr_with_shadow_meshlets(
+    let whole = meshes.create(MeshData::surface(&vertices, &indices)?)?;
+    let grouped = meshes.create(MeshData::surface_with_shadow_meshlets(
         &vertices,
         &indices,
         ShadowPartition::Labels(&labels),

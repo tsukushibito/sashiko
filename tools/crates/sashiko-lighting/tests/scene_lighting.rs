@@ -1,4 +1,5 @@
 #![cfg(any(feature = "vulkan", all(windows, feature = "d3d12")))]
+use sashiko_renderer::scene::ObjectLighting;
 use sashiko_lighting::{BakeBackend, BakeScene, Lighting, ProbeSettings, ReflectionProbeDesc};
 #[path = "../../../../crates/sashiko-renderer/examples/support/output_assets.rs"]
 mod output_assets;
@@ -109,7 +110,7 @@ fn draw(backend: RuntimeConfig) -> PipelineResult<()> {
         })
         .collect();
     let mesh = meshes.create(
-        MeshData::pbr(&vertices, &[0, 2, 1])?
+        MeshData::surface(&vertices, &[0, 2, 1])?
             .with_lightmap_uvs(&[[0., 0.], [1., 0.], [0., 1.]])?
             .with_shadow_proxies(proxies)?,
     )?;

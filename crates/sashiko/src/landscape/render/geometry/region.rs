@@ -223,7 +223,7 @@ impl Region {
                 )
             };
             let mut template = RenderObject::new(meshes.create(data)?, material[0]);
-            template.indirect_shadow_source = IndirectShadowSource::Disabled;
+            template.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
 
             slots[address(id, width)] = Some(Slot {
                 template,
@@ -648,7 +648,7 @@ impl Region {
                             && row.bounds[from[i]..x]
                                 .iter()
                                 .any(|&(p, r)| camera.casts(p, r));
-                        draw.indirect_shadow_source = IndirectShadowSource::Disabled;
+                        draw.surface.indirect_shadow_source = IndirectShadowSource::Disabled;
                         draws.push(draw.with_index_range(a..b)?);
                     }
                     previous[i] = current[i];

@@ -98,7 +98,7 @@ $cook = "target/release/sashiko-asset-cook.exe"
 
 ```rust
 // メッシュのロード時。uvs は頂点と同じ順序の正規化 UV。
-let mesh = meshes.create(MeshData::pbr(&vertices, &indices)?.with_lightmap_uvs(&uvs)?)?;
+let mesh = meshes.create(MeshData::surface(&vertices, &indices)?.with_lightmap_uvs(&uvs)?)?;
 let index = SurfaceLightmapIndex::from_bytes(&level_index_bytes)?;
 let baked = index.load(visible_pages, Some(&probe_bytes), read_blob)?;
 let lighting = renderer.load_surface_lighting(&baked, Some(&reflections))?;

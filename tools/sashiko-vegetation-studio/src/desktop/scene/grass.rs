@@ -146,7 +146,7 @@ fn bed() -> Result<MeshData> {
             indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
         }
     }
-    Ok(MeshData::pbr(&vertices, &indices)?)
+    Ok(MeshData::surface(&vertices, &indices)?)
 }
 impl Meadow {
     pub fn matches(&self, g: &Reference, v: &View) -> bool {
@@ -237,7 +237,7 @@ impl Meadow {
                     weights: [1. - v.wind[0], v.wind[0], 0., 0.],
                 });
             }
-            let data = MeshData::skinned_pbr(
+            let data = MeshData::skinned_surface(
                 &vertices,
                 &section.mesh.indices,
                 section.joints.len() + 1,

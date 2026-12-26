@@ -62,7 +62,7 @@ pub(super) fn exercise(events: &mut EventLoop<()>, backend: RuntimeConfig) -> Pi
         let mut materials = Materials::default();
         let vertices = [[-1., -1., 0.], [-1., 1., 0.], [1., -1., 0.], [1., 1., 0.]]
             .map(|p| PbrVertex::new(p, [0., 0., -1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let mesh = meshes.create(MeshData::pbr(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
+        let mesh = meshes.create(MeshData::surface(&vertices, &[0, 1, 2, 2, 1, 3])?)?;
         let mut objects = vec![];
         for id in 0..3 {
             let mut emission = [0.; 3];

@@ -80,7 +80,7 @@ pub(super) fn measure(
         }
     }
     let indices = (0..u32::try_from(vertices.len())?).collect::<Vec<_>>();
-    let mesh = meshes.create(MeshData::pbr(&vertices, &indices)?)?;
+    let mesh = meshes.create(MeshData::surface(&vertices, &indices)?)?;
     let mut materials = Materials::default();
     // Override only the visible receiver. Keep probe hits identical for A/B runs.
     let params = if metal {
