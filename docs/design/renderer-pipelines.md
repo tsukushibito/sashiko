@@ -11,6 +11,7 @@
 | `sashiko-renderer-core` | Graph、Program、リソースの寿命、容量、GPU への提出と完了 |
 | `sashiko-renderer` | カメラと座標、メッシュと姿勢、個体、材質スロット、ビューの記録と確定、Unlit、Canvas、SDR 出力 |
 | `sashiko-renderer-pbr` | 標準の Renderer と Frame、材質評価、ライティング、影、Forward+ と Visibility Buffer、物理露出と履歴 |
+| [`sashiko-renderer-watercolor`](../guides/watercolor.md) | 水彩専用の材質と光、制御マップ、にじみと縁の濃淡、紙の合成 |
 
 既存アプリで標準描画を続ける場合は Cargo の依存名・パス・機能指定を
 `sashiko-renderer-pbr`、Rust の参照を `sashiko_renderer_pbr` に変更する。
@@ -59,17 +60,35 @@ Graph ごとに一度だけ `begin(graph.graph_id())` を呼ぶ。`Geometry::wit
 [姿勢の変更と Graph の切り替え](../../crates/sashiko-renderer-pbr/tests/shared_geometry.rs)
 で以前の頂点は再利用しない。
 
-## 水彩描画を追加する場合
+<a id="watercolor"></a>
 
-[Montesdeoca らの水彩表現](https://doi.org/10.1016/j.cag.2017.03.002)では、
-モデルに描き込んだ制御値を形状に反映し、ラスタライズして画面上のにじみや縁の濃さにも使う。
+## 水彩描画の構成
 
-Sashiko での実装案では、`sashiko-renderer-pbr` と同じ層に
-`sashiko-renderer-watercolor` を置く。共有するのはメッシュ、姿勢、材質スロットまでとし、
-顔料や紙に関する設定は `MaterialTable<WatercolorMaterial>` やビューごとの設定に持たせる。
-`record` で水彩用の色と制御値を描き、にじみや縁の処理を経て `ViewImages` を返す。
-これなら水彩だけのビューに PBR のライティングやトーンマッピングを用意する必要はない。
-この方式は今後の候補であり、現時点の独立描画の実装例は Toon。
+[Montesdeoca らの 2017 年の研究](https://doi.org/10.1016/j.cag.2017.03.002)を参考に、
+モデルに描いた制御値を形状と画面上の効果の両方に使う。
+[水彩レンダラー](../../crates/sashiko-renderer-watercolor/src/renderer.rs)は PBR と同じ層にあり、
+`ViewRenderer<WatercolorScene<E>>` が個体の `MaterialSlot` と水彩材質の対応を準備する。
+影と下塗りには同じ変形済みの頂点を渡す。カメラ固有の設定は `WatercolorCamera` に持ち、
+フレームごとに更新できる。過去のフレームや時刻ごとの乱数には依存しない。
+
+| 順序 | 処理と出力 |
+| --- | --- |
+| 1 | 平行光 1 灯の正射影から、影を落とす個体だけを D32 に描く。中心と半径はワールド座標で指定する。 |
+| 2 | 頂点で輪郭を揺らし、面の向きと影から色相変化と希釈を計算する。下塗りを RGBA16F、制御値を RGBA8、深度を D32 に同時出力する。 |
+| 3、4 | 半解像度で横、縦の順に 5 点のガウスぼかしと 21 点のにじみを計算する。奇数寸法では各辺を切り上げる。各方向の出力は 2 枚の RGBA16F。 |
+| 5 | 元の解像度で紙の歪み、にじみ、縁の濃淡、谷にたまる顔料と紙の凹凸を合成する。表示用の線形 RGB と不透明のアルファを RGBA16F で返す。 |
+
+にじみでは線形化した奥行きを比べる。参照点が許容差より手前なら参照点の湿り気を、
+それ以外なら中心の湿り気を使う。乾いた側からの混入を防ぐため、不採用の標本には
+中心色を戻す。湿った顔料の一番手前の深度と、広がった湿り気を中間画像のアルファに保持する。
+最後に元の深度でもう一度 4 近傍を判定し、拡大時にも乾いた前景を守る。
+縁は小さなぼかしと下塗りの輝度差から暗い側だけを濃くし、湿った側では弱める。
+
+この実装では UV0 の線形 RGBA 制御マップで歪み、粒状感、湿り気、濃度を調整し、
+画面座標から紙の傾きと高さを手続き的に生成する。顔料の物理的な移流や乾燥の時間発展は扱わない。
+対応するのは Vulkan と D3D12 の不透明な面。半透明の重なり、局所光、WebGPU は対象外。
+[Watercolor Lab](../guides/watercolor.md) では同じ個体に水彩と PBR の材質を別々に登録し、
+カメラと時刻を保ったまま表示を切り替える。
 
 ## 分離の手順と確認項目
 

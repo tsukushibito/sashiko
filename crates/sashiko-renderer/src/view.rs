@@ -30,7 +30,9 @@ pub struct CameraView<C = Camera> {
     pub camera: C,
 }
 
-/// Graph-local scene-linear Rec.709, single-sample RGBA16F and optional D32.
+/// Graph-local linear Rec.709, single-sample RGBA16F and optional D32.
+/// The pipeline specifies whether color is scene-referred (apply a tone
+/// curve) or already display-referred (only the output encoding remains).
 #[derive(Clone, Copy)]
 pub struct ViewImages {
     pub color: ImageHandle,

@@ -1,0 +1,146 @@
+# 水彩レンダラーと Watercolor Lab
+
+[sashiko-renderer-watercolor](../../crates/sashiko-renderer-watercolor/src/lib.rs) は、
+不透明な 3D メッシュを紙と顔料の色で描く。Vulkan と Windows の D3D12 に対応する。
+[Watercolor Lab](../../verification/scenes/watercolor/src/lib.rs) は花をスキニングで揺らし、
+花瓶、果物、布と一緒に描く。メッシュと動きはすべて実行時に生成する。
+
+<a id="watercolor-cook"></a>
+
+## 最初の一枚
+
+Windows x64 の Vulkan SDK 1.4.341.1 と Python 3.11 で次を実行する。
+[課題別の出力先](../development/workflow.md#task-outputs)を `$taskRun` に設定しておく。
+[GPU の共有時](../development/testing.md#shared-gpu)は描画コマンドを同じ排他区間で実行する。
+
+```powershell
+cargo xtask shaders watercolor --with-output
+cargo run --locked --release -p watercolor-lab --no-default-features --features vulkan -- vulkan --capture "$taskRun/flowers.png"
+```
+
+水彩の 6 段と共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+`--backend vulkan` または `--backend d3d12` で片方だけを生成できる。
+別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
+水彩クレートだけを使って表示を自前で行う場合は `--with-output` を省ける。
+`cargo xtask shaders watercolor --with-output --verify` はクック済みの内容を SDK なしで照合する。
+
+## 視点と時刻をそろえて比べる
+
+比較用の `pbr-compare` 機能は Lab の既定機能に含まれる。
+[標準シェーダー](../development/shaders.md#sample-cook)と手続き材質を追加で準備する。
+次の撮影では `vase.png` と `vase-pbr.png` に同じ時刻、カメラ、光の方向を使う。
+光の応答と画材はそれぞれの描画方式で選ぶ。
+
+```powershell
+cargo xtask shaders cook
+cargo xtask shaders materials --project renderer
+cargo build --locked --release -p watercolor-lab --features d3d12,presentation
+$lab = "target/release/watercolor-lab.exe"
+& $lab vulkan --capture "$taskRun/vase.png" --compare --time 0.75 --size 1920x1080
+& $lab d3d12 --window --size 1280x720 --snapshots "$taskRun/shots"
+```
+
+水彩専用のウィンドウは `--no-default-features --features vulkan,presentation` でビルドする。
+PBR のみを撮影する場合は `--compare` を外して `--pbr` を付ける。
+`--orbit 0.04,0.215,7.88` は初期の方位角、仰角、距離で、角度の単位はラジアン。
+`--time` は秒。花は 4 秒周期で動く。
+
+| 操作 | 動作 |
+| --- | --- |
+| 左ドラッグ、ホイール | 注視点の周りを回る、距離を変える |
+| Space、Tab | 動きを止める・再開する、PBR と水彩を切り替える |
+| ← →、↑ ↓、Enter | タイトルに表示する効果を選び、強さを調整し、オン・オフする |
+| D、R | 中間結果を順に表示する、起動時の設定に戻す |
+| S、Esc | `--snapshots` の保存先に現在の表示内容を撮影する、終了する |
+
+`--set bleeding=0 --set edge=1.4` のように複数指定できる。各値は 0〜2 で、既定値は 1。
+`shadows`、`dilution`、`cangiante`、`turbulence`、`tremor`、`bleeding`、`edge`、
+`distortion`、`granulation`、`roughness` の順に影、希釈、光による色相変化、
+顔料のむら、輪郭の揺らぎ、にじみ、縁の濃淡、歪み、粒状感、紙の凹凸を変える。
+`--view` には `painting`、`wash`、`controls`、`depth`、`bleed`、`edges`、`paper`、`shadows` を指定する。
+表示は線形 SDR、PNG は sRGB。中間結果も同じ出力変換を通す。
+画素の値を直接調べるには `--no-fxaa` で輪郭のアンチエイリアスを切る。
+
+## 花びらの制御マップを描き替える
+
+```powershell
+& $lab --write-control "$taskRun/petals.png"
+& $lab vulkan --control "$taskRun/petals.png" --capture "$taskRun/control.png" --view controls
+& $lab vulkan --neutral --capture "$taskRun/plain.png"
+```
+
+`--write-control` は花びらの既定マップを書き出す。UV0 の横方向が花びらの幅、縦方向が根元から先端。
+`--control` は花びらに使うマップを置き換え、`--neutral` は壁と卓上も含めて制御マップを外し、材質の値をそのまま使う。
+Lab は 1 枚の RGBA8 PNG を各辺 4096 画素まで読み込む。色変換やアルファの乗算を行わず、
+各バイトを独立した値として使う。透明画素の RGB を保持するエディターで編集する。
+
+| チャンネル | 0 | 128 | 255 |
+| --- | --- | --- | --- |
+| R | 紙による歪みと輪郭の揺らぎを抑える | 基準 | 約 2 倍 |
+| G | 粒状感を抑える | 基準 | 約 2 倍 |
+| B | 乾燥 | 材質の湿り気 | 最大の湿り気 |
+| A | 紙を残す | 材質の顔料濃度 | 約 2 倍 |
+
+`controls` には材質を反映した歪み、粒状感、湿り気を RGB で表示する。
+不透明な面の A を 0 にするとその面で紙の色が見える。背面の物体は引き続き深度で隠れる。
+
+## 自分のシーンに水彩を組み込む
+
+[Lab の実装](../../verification/scenes/watercolor/src/artist.rs)と
+[共通のビュー契約](../design/renderer-pipelines.md)に沿って、起動・変更とフレーム処理を分ける。
+
+1. `WatercolorPrograms::load(config.shader_format(), root)` でレビュー済みのバイナリを読む。
+   独自のアセットストアなら `WatercolorPrograms::import` に同じ名前のファイルを供給する。
+   `WatercolorPipeline::<E>::new(programs, max_objects, shadow_side)` に影だけの個体も含めて容量を渡す。
+2. `ViewRenderer<WatercolorScene<E>>` の `prepare_pipeline` にパイプライン、寸法、同時ビュー数、
+   `None`、`Preparation` を渡す。メッシュ、ポーズ、出力先は別に予約する。
+   各マップも `ControlMap::reserve_upload` で登録し、ステージングに行ピッチを含む転送容量を確保する。
+3. `initialize_pipeline` と `ControlMap::upload` が返す提出の完了を回収する。
+   `WatercolorMaterials` を作り、各 `Instance<E>` のスロットに
+   `WatercolorMaterial::new([r,g,b])` を `bind` する。RGB は線形 Rec.709。
+   `control` には `Option<ControlMap>` を渡す。複製して複数の材質で登録の所有権を共有できる。
+4. `WatercolorCamera::new(camera)` に光、影の中心と半径、効果の設定を与え、
+   `register_view` と `prepare_all` を呼ぶ。`E` はアプリ側で使う拡張データ。
+   `MaterialSlot` が共通なら、同じ個体に水彩と PBR の別々の材質表を適用できる。
+   材質を差し替えるときはテーブルを再束縛し、再び組み合わせを準備する。
+5. 各フレームで `begin_host_frame`、`draw_scene` を呼ぶ。得られた
+   `ViewImages.color` は表示用の線形 RGBA16F なので、`SdrProgram::write` で一度だけ符号化する。
+   `finish_recording` の後に Graph を提出し、受理票で `publish` する。
+   `ViewImages.depth` は紙で歪ませる前の深度。画面上の輪郭とは数画素ずれる場合がある。
+6. 終了時には未完了の提出を回収し、ドライバーを `clear` してマップの所有権を返し、
+   メッシュの `release_gpu` とランタイムの `collect_released_images` を呼ぶ。
+
+制御マップの各フレームでの再アップロードは不要。静的メッシュとスキニングは
+`SurfaceVertex` の 48 バイト形式、UV0、1 サンプル、両面不透明の三角形に対応する。
+独自の描画方式は [水彩のパス構成と制限](../design/renderer-pipelines.md#watercolor)を参照。
+
+<a id="watercolor-measure"></a>
+
+## 動きと負荷を再現する
+
+```powershell
+& $lab vulkan --sequence "$taskRun/frames" --tour
+& $lab vulkan --measure 3000 --warmup 120 --samples "$taskRun/vulkan.csv"
+cargo xtask test --release -p watercolor-lab --no-default-features --features vulkan,d3d12,development-validation,graph-diagnostics --lib -- --ignored --test-threads=1 --nocapture
+```
+
+`--sequence` は 60 Hz で 4 秒間、`frame-000.png` から `frame-239.png` までの 240 枚を保存する。
+`--tour` を外すと視点が固定される。`--measure` は画面への表示と PNG 保存を省き、
+毎フレーム、アニメーションの更新から GPU 完了と資源の回収までを測る。`--samples` は計測後に
+ナノ秒単位で出力する。CPU の実行時間はグラフ構築とランタイムの処理時間の和。
+`wait_call_ns` は完了処理と重複するため、その和には加えない。
+実機試験では偶数・奇数寸法での前景の保護、RGBA 各成分の独立性、紙の固定、同じ姿勢の再現を確認する。
+比較用のシェーダーも準備した場合は、上の試験から `--no-default-features` を外すと
+水彩と PBR を交互に切り替える。ウィンドウ検査には `--window --smoke --snapshots DIR` を使う。
+`memory-profiling` 機能を付けたビルドはウォームアップ後の各フレームでヒープ操作と GPU 資源の作り直しも検査する。
+[実機の結果と測定範囲](../verification/renderer.md#watercolor-lab)も参照。
+
+## シェーダーの変更と照合
+
+`cargo xtask shaders watercolor --sources-only` は HLSL、インクルード、クック処理とツールチェーンのピンを調べる。
+変更時は `cargo xtask shaders watercolor --candidate "$taskRun/review"` で両形式とリフレクションを課題用領域に生成する。
+`spirv-val` と両形式の入力・出力、定数、リソースの照合を通した後、
+[各シェーダー](../../crates/sashiko-renderer-watercolor/shaders/)と
+[プログラムの契約](../../crates/sashiko-renderer-watercolor/src/programs.rs)を見比べる。
+読み取り範囲、全サンプラーの組み合わせ、定数の静的参照、出力と副作用を確認してから
+`shaders.sha256` を更新して再クック・再ビルドする。通常のクックは承認内容を変更しない。

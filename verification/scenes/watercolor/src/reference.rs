@@ -92,8 +92,13 @@ fn setup(
     }
     let mut config = StandardConfig::new(size).with_shader_assets(assets);
     config.shadows = Some(ShadowSettings {
-        resolution: 1024,
+        // Favor the middle of the composition, where the cloth and the vase
+        // are close to grazing angles for the light.
+        resolution: 2048,
         distance: 15.,
+        split_lambda: 0.24,
+        depth_bias_texels: 1.3,
+        slope_bias_texels: 2.8,
         ..Default::default()
     });
     config.clear_color = [0.8, 0.81, 0.78, 1.];
@@ -111,8 +116,8 @@ fn setup(
         &read(OutputFragment::ToneNeutral)?,
         &read(OutputFragment::Sdr(output))?,
     )?;
-    let snapshot = if output == SdrOutput::display(false) {
-        let capture = SdrOutput::capture(false);
+    let snapshot = if output == SdrOutput::display(output.fxaa) {
+        let capture = SdrOutput::capture(output.fxaa);
         let pair = OutputPrograms::import(
             fmt,
             capture,

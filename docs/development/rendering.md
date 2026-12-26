@@ -1,7 +1,8 @@
 # 描画パイプラインと材質の組み込み
 
 カメラやメッシュだけを共有する独自描画には `sashiko-renderer` を使う。標準描画は `sashiko-renderer-pbr` を使う。
-[クレートの選択と移行手順](../design/renderer-pipelines.md)に、両者を一つの Graph に記録する方法を示す。
+[水彩](../guides/watercolor.md)は `sashiko-renderer-watercolor` を使い、個体の `MaterialSlot` ごとに水彩材質を登録する。
+[クレートの選択と移行手順](../design/renderer-pipelines.md)に、異なる方式を一つの Graph に記録する方法を示す。
 
 <a id="shader-profiles"></a>
 

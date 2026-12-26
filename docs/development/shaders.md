@@ -7,6 +7,9 @@
 材質や受光の GPU 負荷を比較するときは、[材質診断の手順](../guides/profiling.md#material-diagnostics)で
 通常版と別の出力先に `shader material --diagnostic` の比較版を生成します。
 
+[水彩のクック](../guides/watercolor.md#watercolor-cook)には `cargo xtask shaders watercolor` を使います。
+`--with-output` を付けると Lab が使う共通の SDR 出力も入ります。
+
 ソースから標準描画サンプルを起動するときは、初回とシェーダー更新後に対象のチェックアウトでクックします。
 Windows x64 の Vulkan SDK 1.4.341.1 と Python 3.11 を用意します。SDK の場所は `VULKAN_SDK` または `--sdk` で指定できます。
 

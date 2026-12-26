@@ -10,6 +10,7 @@
 - [地形をゲームに組み込む](guides/terrain-runtime.md)
 - [サンプルゲームと機能別の検証](guides/examples.md)
 - [ゲームの素材を準備する](guides/assets.md)
+- [水彩レンダラーと Watercolor Lab](guides/watercolor.md)
 - [画素から描画品質を調べる](guides/visual-qa.md)
 - [ゲームの性能を調べる](guides/profiling.md)
 - [ゲームを配布する](guides/packaging.md)

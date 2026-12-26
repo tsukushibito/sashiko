@@ -51,6 +51,11 @@ cargo run --locked --release -p sashiko-renderer-pbr --features vulkan --example
 
 <a id="independent-toon"></a>
 
+## 水彩で静物を描く
+
+[Watercolor Lab](../guides/watercolor.md) ではスキニングした花を撮影し、同じ姿勢と視点から PBR と比較できる。
+`watercolor-lab` の `pbr-compare` を外すと水彩だけで動作する。
+
 ## PBR を使わず Toon で描く
 
 [`independent_toon`](../../crates/sashiko-renderer/examples/independent_toon.rs) は

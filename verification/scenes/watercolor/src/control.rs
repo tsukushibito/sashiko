@@ -6,6 +6,8 @@ use std::{
     path::Path,
 };
 
+pub mod wash;
+
 pub struct Map {
     pub size: [u32; 2],
     pub bytes: Vec<u8>,

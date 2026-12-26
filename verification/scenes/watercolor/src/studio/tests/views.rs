@@ -1,0 +1,139 @@
+//! Exercise the public pipeline directly, without the Lab's SDR encoder.
+use super::*;
+use sashiko_renderer::{
+    instance::Geometry,
+    pipeline::ViewRenderer,
+    view::{CameraView, ViewId},
+};
+use sashiko_renderer_watercolor::{
+    WatercolorCamera, WatercolorMaterial, WatercolorMaterials, WatercolorPipeline,
+    WatercolorPrograms,
+};
+
+fn two_views(backend: &str) -> PipelineResult<()> {
+    let mut api = Options::parse(
+        backend,
+        ["--window", "--neutral"].map(str::to_owned).into_iter(),
+    )?
+    .api;
+    let mut scene = layers()?;
+    let mut paints = WatercolorMaterials::default();
+    for paint in &scene.paints {
+        paints.bind(paint.slot, WatercolorMaterial::new(paint.color));
+    }
+    let size = [64, 64];
+    let base = still::camera(size, [0., 0., 8.])?;
+    let views = [0u64, 1].map(|n| {
+        let mut camera = WatercolorCamera::new(base);
+        camera.settings.view = WatercolorView::Wash;
+        camera.settings.paper = if n == 0 { [1., 0., 0.] } else { [0., 0., 1.] };
+        CameraView {
+            id: ViewId(n + 1),
+            extent: size,
+            camera,
+        }
+    });
+    let programs = WatercolorPrograms::load(api.shader_format(), &crate::artist::shader_root())?;
+    let pipeline = WatercolorPipeline::<Extras>::new(programs, scene.objects.len(), 128)?;
+    let mut renderer = ViewRenderer::new();
+    let mut prep = Preparation::new(NonZeroUsize::MIN);
+    scene.meshes.reserve(&mut prep)?;
+    let group = renderer.prepare_pipeline(
+        pipeline,
+        size,
+        NonZeroUsize::new(2).unwrap(),
+        None,
+        &mut prep,
+    )?;
+    for camera in &views {
+        renderer.register_view(group, camera)?;
+        prep.reserve_readback(CAPTURE)?;
+    }
+    api.fit_preparation(&prep, 1 << 20, 1 << 20)?;
+    let limits = prep.runtime_limits(Default::default())?;
+    let mut pool = GraphPool::new(limits.graph, 1)?;
+    let mut runtime = Runtime::new(api, limits, prep.working_set())?;
+    if let Some(id) = scene.meshes.prepare_gpu(&mut runtime, &mut pool)? {
+        wait(&mut runtime, id)?;
+    }
+    if let Some(id) = renderer.initialize_pipeline(group, &mut runtime)? {
+        wait(&mut runtime, id)?;
+    }
+    renderer.prepare_all(Geometry::new(&scene.meshes, &paints, &scene.objects))?;
+
+    let slot = scene.paints[1].slot;
+    paints.bind(slot, WatercolorMaterial::new([f32::NAN; 3]));
+    assert!(
+        renderer
+            .prepare_all(Geometry::new(&scene.meshes, &paints, &scene.objects))
+            .is_err()
+    );
+    paints.bind(slot, WatercolorMaterial::new([0.8; 3]));
+    let changed = Geometry::new(&scene.meshes, &paints, &scene.objects);
+    assert!(
+        renderer
+            .begin_frame(&mut pool)?
+            .bind_scene(group, changed)
+            .is_err()
+    );
+    renderer.prepare_all(changed)?;
+
+    for i in 0..10 {
+        // Also draw the empty wash, then a hidden shadow caster and a visible surface.
+        scene.objects[0].camera_visible = i % 2 == 0;
+        scene.objects[1].camera_visible = i % 3 != 0;
+        #[cfg(feature = "memory-profiling")]
+        let before = sashiko_renderer::core::measurement::Snapshot::now();
+        let mut frame = renderer.begin_frame(&mut pool)?;
+        let bound =
+            frame.bind_scene(group, Geometry::new(&scene.meshes, &paints, &scene.objects))?;
+        let mut record = |view| -> PipelineResult<_> {
+            let images = frame.draw_view(bound, view)?;
+            assert!(images.depth.is_some());
+            Ok(frame.graph().readback_image(CAPTURE, images.color)?)
+        };
+        let reads = [record(&views[0])?, record(&views[1])?];
+        let sent = frame.submit(&mut runtime)?;
+        let mut result = runtime
+            .wait_for_frame(sent.id(), TIMEOUT)?
+            .ok_or("two views timed out")?;
+        for (view, read) in reads.into_iter().enumerate() {
+            let mut data = [0u8; 64 * 64 * 8];
+            result.readback_into(read, &mut data)?;
+            let mut painted = false;
+            for p in data.as_chunks::<8>().0 {
+                let [r, g, b, a]: [u16; 4] =
+                    std::array::from_fn(|k| u16::from_le_bytes([p[2 * k], p[2 * k + 1]]));
+                assert_eq!(g, 0);
+                assert_eq!(a, 0x3c00); // 1.0 in binary16
+                let (ink, other) = if view == 0 { (r, b) } else { (b, r) };
+                assert_eq!(other, 0);
+                assert!((1..=0x3c00).contains(&ink));
+                painted |= ink < 0x3c00;
+            }
+            assert_eq!(painted, scene.objects.iter().any(|o| o.camera_visible));
+        }
+        drop((result, sent));
+        scene.meshes.collect_gpu(&mut runtime)?;
+        runtime.collect_released_images()?;
+        #[cfg(feature = "memory-profiling")]
+        if i >= 4 {
+            let delta = sashiko_renderer::core::measurement::Snapshot::now().since(before);
+            assert!(delta.is_allocation_free(), "{backend} frame {i}: {delta:?}");
+        }
+    }
+    renderer.clear(&mut runtime)?;
+    scene.meshes.release_gpu(&mut runtime)?;
+    runtime.collect_released_images()?;
+    validation(runtime)
+}
+
+#[test]
+#[ignore = "requires a native adapter and reviewed watercolor stages"]
+fn simultaneous_cameras_keep_their_own_paper_after_rebinding() -> PipelineResult<()> {
+    #[cfg(feature = "vulkan")]
+    two_views("vulkan")?;
+    #[cfg(all(windows, feature = "d3d12"))]
+    two_views("d3d12")?;
+    Ok(())
+}

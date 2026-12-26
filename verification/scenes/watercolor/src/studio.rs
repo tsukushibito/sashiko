@@ -37,6 +37,7 @@ pub struct Studio {
 
 pub struct Sample {
     pub build: Duration,
+    pub wait: Duration,
     pub metrics: Option<SubmissionMetrics>,
 }
 
@@ -68,9 +69,9 @@ impl Setup {
     ) -> PipelineResult<Self> {
         let mut api = opts.api;
         let output = if display {
-            SdrOutput::display(false)
+            SdrOutput::display(opts.fxaa)
         } else {
-            SdrOutput::capture(false)
+            SdrOutput::capture(opts.fxaa)
         };
         let mut prep = Preparation::new(NonZeroUsize::MIN);
         let artist = if !opts.state.pbr || display {
@@ -197,17 +198,26 @@ impl Studio {
             update.publish(&sent)?;
             (sent, read, build)
         };
+        let before_wait = Instant::now();
         let mut result = self
             .runtime
             .wait_for_frame(sent.id(), TIMEOUT)?
             .ok_or("frame timed out")?;
+        let wait = before_wait.elapsed();
         if let (Some(read), Some(buffer)) = (read, pixels) {
             result.readback_into(read, buffer)?;
         }
         let metrics = result.metrics().copied();
         drop(result);
         self.scene.meshes.collect_gpu(&mut self.runtime)?;
-        Ok((sent, Sample { build, metrics }))
+        Ok((
+            sent,
+            Sample {
+                build,
+                wait,
+                metrics,
+            },
+        ))
     }
 
     pub fn finish(mut self) -> PipelineResult<()> {

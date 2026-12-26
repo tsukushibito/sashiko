@@ -14,6 +14,7 @@
 | 昼夜、天候、風、露出、月と星、間接光 | [frame の屋外シーン](../docs/guides/examples.md#env-scene)。手動切替と 65 枚の固定シナリオを共用 |
 | 雨粒、飛沫、濡れ、反射と波紋、雨音と風音 | [frame の env-rain](../docs/guides/examples.md#rain-scene)。手動切替と 241 枚の降雨・乾燥、通常描画での反射比較。[DDGI の濡れ連動と固定版](../docs/guides/examples.md#rain-gi)で反射光も比較 |
 | 物体の移動、カメラカット、LOD、影 | [frame](scenes/frame/sashiko.toml) の `motion`、`cut`、`lod`、`shadow`。QA と計測で同じ経路を選べる。[準備と実行](../docs/guides/examples.md#frame-scene) |
+| 水彩、材質別の湿り気、紙目、PBR 比較 | [Watercolor Lab](../docs/guides/watercolor.md)。`watercolor-lab` は静物を手続き的に生成する |
 | ポスト処理、エフェクト | [post](scenes/effects/src/bin/post.rs) と [vfx](scenes/effects/src/bin/vfx.rs) は共通シェーダーだけで動く。[Cargo で個別に起動](../docs/development/renderer-examples.md#effects-scenes) |
 | 骨格と動作、物理 | [Animation Lab](scenes/animation/README.md) と [Physics Lab](scenes/physics/README.md) は画面なしでも実行できる。[動作の固定入力](fixtures/characters/) |
 | 音源、ブラウザーでの並列処理 | [音声](../docs/guides/assets.md#audio-demo)、[Web のジョブ](../docs/development/testing.md#cpu-jobs) |

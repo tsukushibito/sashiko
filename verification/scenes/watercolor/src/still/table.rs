@@ -127,15 +127,47 @@ fn fruit(m: &mut Model) {
     }
 }
 
+fn fallen_petals(m: &mut Model) {
+    // Two curls on the napkin and one fallen flower on the table.
+    for (s, t, angle, r) in [(0.38, 0.43, 1.05_f32, 0.30), (0.60, 0.29, -0.44, 0.19)] {
+        let p = m.paint("fallen", 0xe74643);
+        p.patch(12, 12, |u, v| {
+            let side = 2. * u - 1.;
+            let dx = (v - 0.5) * r;
+            let dy = r * side * 0.50 * (0.18 + 0.82 * (PI * v * 0.90).sin());
+            let height = 0.006
+                + 0.052 * side * side * v
+                + 0.024 * (PI * v).sin()
+                + 0.035 * (v * 8. + side).sin().abs() * v;
+            linen(
+                s + (dx * angle.cos() - dy * angle.sin()) / 1.52,
+                t + (dx * angle.sin() + dy * angle.cos()) / 4.1,
+                height,
+            )
+        });
+    }
+    m.paint("peach", 0xf78475).patch(12, 12, |u, v| {
+        let side = u * 2. - 1.;
+        vec3(
+            -0.51 + v * 0.34 + side * 0.065,
+            0.006 + 0.043 * side * side + 0.025 * (v * 7. + side).sin().abs(),
+            0.70 + v * 0.14 + side * 0.12 * (PI * v * 0.91).sin(),
+        )
+    });
+}
+
 pub(super) fn make(m: &mut Model) {
     m.paint("backdrop", 0xe8e0c8)
         .patch(16, 12, |u, v| vec3(22. * u - 11., 12. * v - 2., -2.48));
     m.paint("walnut", 0xc18c60)
         .patch(26, 20, |u, v| vec3(14. * u - 7., -0.006, 5. - 7.55 * v));
     for j in -5..5 {
-        m.paint("join", 0x885b43).patch(8, 1, |u, v| {
-            vec3(13. * u - 6.5, -0.003, j as f32 * 0.67 + 0.168 - 0.017 * v)
-        });
+        m.paint("join", 0x885b43).mapped(
+            8,
+            1,
+            |u, v| vec3(13. * u - 6.5, -0.003, j as f32 * 0.67 + 0.168 - 0.017 * v),
+            |_, _, p| [(p.x + 7.) / 14., (5. - p.z) / 7.55],
+        );
     }
     m.paint("linen", 0x9bbdc8)
         .patch(64, 54, |u, v| linen(u, v, 0.));
@@ -145,4 +177,5 @@ pub(super) fn make(m: &mut Model) {
     }
     vase(m);
     fruit(m);
+    fallen_petals(m);
 }

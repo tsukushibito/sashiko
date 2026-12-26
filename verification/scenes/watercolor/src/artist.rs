@@ -1,6 +1,6 @@
 //! Prepare the watercolor view independently of the optional comparison renderer.
 use crate::{
-    control::Map,
+    control::{Map, wash},
     still::{Extras, Paint, SUN, Still, TARGET},
     wait,
 };
@@ -35,7 +35,22 @@ pub struct Artist {
     materials: WatercolorMaterials,
 }
 
-fn palette(paint: &Paint, map: Option<&ControlMap>) -> WatercolorMaterial {
+struct Controls {
+    petals: ControlMap,
+    wall: ControlMap,
+    wood: ControlMap,
+}
+
+pub(crate) fn shader_root() -> std::path::PathBuf {
+    std::env::var_os("SASHIKO_WATERCOLOR_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../crates/sashiko-renderer-watercolor/cooked")
+        })
+}
+
+fn palette(paint: &Paint, maps: Option<&Controls>) -> WatercolorMaterial {
     let mut m = WatercolorMaterial::new(paint.color);
     match paint.name {
         "porcelain" => {
@@ -57,12 +72,13 @@ fn palette(paint: &Paint, map: Option<&ControlMap>) -> WatercolorMaterial {
             m.distortion = 0.48;
         }
         "backdrop" => {
-            m.pigment = [0.62, 0.74, 0.75];
+            m.pigment = [0.27, 0.54, 0.58];
+            m.control = maps.map(|a| a.wall.clone());
             m.wetness = 0.62;
             m.granulation = 0.83;
-            m.turbulence = 1.9;
+            m.turbulence = 1.24;
             m.dilution = 0.06;
-            m.density = 0.5;
+            m.density = 0.60;
         }
         "linen" => {
             m.turbulence = 1.5;
@@ -70,10 +86,11 @@ fn palette(paint: &Paint, map: Option<&ControlMap>) -> WatercolorMaterial {
             m.wetness = 0.32;
         }
         "walnut" | "join" => {
-            m.turbulence = 1.42;
-            m.dilution = 0.44;
-            m.wetness = 0.36;
-            m.density = 0.9;
+            m.control = maps.map(|a| a.wood.clone());
+            m.turbulence = 1.16;
+            m.dilution = 0.39;
+            m.wetness = 0.34;
+            m.density = 0.93;
         }
         "olive" | "sage" | "juniper" | "citrus-leaf" | "buds" => {
             m.dilution = 0.22;
@@ -92,6 +109,11 @@ fn palette(paint: &Paint, map: Option<&ControlMap>) -> WatercolorMaterial {
             m.wetness = 0.39;
             m.granulation = 0.67;
         }
+        "fallen" | "peach" => {
+            m.wetness = 0.34;
+            m.dilution = 0.23;
+            m.density = 1.2;
+        }
         _ => {
             m.density = 1.22;
             m.dilution = 0.27;
@@ -99,7 +121,7 @@ fn palette(paint: &Paint, map: Option<&ControlMap>) -> WatercolorMaterial {
             m.cangiante = 0.08;
             m.turbulence = 1.28;
             m.wetness = 0.37;
-            m.control = map.cloned();
+            m.control = maps.map(|a| a.petals.clone());
         }
     }
     m
@@ -136,18 +158,15 @@ impl Artist {
         map: Option<&Map>,
     ) -> PipelineResult<Self> {
         let fmt = api.shader_format();
-        let root = std::env::var_os("SASHIKO_WATERCOLOR_ROOT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../crates/sashiko-renderer-watercolor/cooked")
-            });
+        let root = shader_root();
         let programs = WatercolorPrograms::load(fmt, &root)?;
         let pipeline = WatercolorPipeline::<Extras>::new(programs, still.objects.len(), 1024)?;
         let mut driver = ViewRenderer::new();
         let group = driver.prepare_pipeline(pipeline, size, NonZeroUsize::MIN, None, prep)?;
         if let Some(ctrl) = map {
             ControlMap::reserve_upload(prep, ctrl.size)?;
+            ControlMap::reserve_upload(prep, wash::EXTENT)?;
+            ControlMap::reserve_upload(prep, wash::EXTENT)?;
         }
         let mut setup = |encoding: SdrOutput| -> PipelineResult<SdrProgram> {
             let stage = OutputFragment::Sdr(encoding).module();
@@ -163,8 +182,8 @@ impl Artist {
             })?;
             Ok(program)
         };
-        let snapshot = if output == SdrOutput::display(false) {
-            Some(setup(SdrOutput::capture(false))?)
+        let snapshot = if output == SdrOutput::display(output.fxaa) {
+            Some(setup(SdrOutput::capture(output.fxaa))?)
         } else {
             None
         };
@@ -189,15 +208,22 @@ impl Artist {
         if let Some(id) = self.driver.initialize_pipeline(self.group, rt)? {
             wait(rt, id)?;
         }
-        let control = if let Some(ctrl) = map {
-            let (id, img) = ControlMap::upload(rt, pool, ctrl.size, &ctrl.bytes)?;
+        let mut upload = |ctrl: &Map| -> PipelineResult<ControlMap> {
+            let (id, image) = ControlMap::upload(rt, pool, ctrl.size, &ctrl.bytes)?;
             wait(rt, id)?;
-            Some(img)
+            Ok(image)
+        };
+        let maps = if let Some(ctrl) = map {
+            Some(Controls {
+                petals: upload(ctrl)?,
+                wall: upload(&wash::backdrop())?,
+                wood: upload(&wash::tabletop())?,
+            })
         } else {
             None
         };
         for p in &still.paints {
-            self.materials.bind(p.slot, palette(p, control.as_ref()));
+            self.materials.bind(p.slot, palette(p, maps.as_ref()));
         }
         self.driver.register_view(
             self.group,

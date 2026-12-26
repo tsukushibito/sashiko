@@ -14,7 +14,7 @@ CRATE = ROOT / "crates/sashiko-renderer-watercolor"
 REVIEW = CRATE / "shaders.sha256"
 EXT = {"vulkan": "spv", "d3d12": "dxil"}
 SPIRV = ["-spirv", "-fspv-target-env=vulkan1.1", "-fvk-stage-io-order=decl"]
-OUTPUT = ("output/sdr.frag", "output/sdr_linear.frag")
+OUTPUT = ("output/sdr.frag", "output/sdr_linear.frag", "output/sdr_fxaa.frag", "output/sdr_fxaa_linear.frag")
 # Native registers match set zero. Inline data uses b7 in DXIL and
 # PushConstant in SPIR-V. See also programs.rs.
 ABI = {
@@ -144,7 +144,7 @@ def main():
     parser.add_argument("--backend", choices=(*EXT, "native"), default="native")
     parser.add_argument("--output", type=Path, default=CRATE / "cooked")
     parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
-    parser.add_argument("--with-output", action="store_true", help="include the two shared SDR encoders")
+    parser.add_argument("--with-output", action="store_true", help="include the shared SDR encoders with and without FXAA")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--candidate", type=Path, help="build both formats and reflection in a scratch directory")
     mode.add_argument("--verify", action="store_true", help="check reviewed files without the SDK")

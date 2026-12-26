@@ -6,17 +6,20 @@ use std::path::PathBuf;
 pub const USAGE: &str = r#"Watercolor Lab
   watercolor-lab <vulkan|d3d12> --capture FILE.png [--compare] [options]
   watercolor-lab <vulkan|d3d12> --window [--snapshots DIR] [options]
-  watercolor-lab <vulkan|d3d12> --measure FRAMES [--warmup FRAMES] [options]
+  watercolor-lab <vulkan|d3d12> --sequence DIR [--tour] [options]
+  watercolor-lab <vulkan|d3d12> --measure FRAMES [--warmup FRAMES] [--samples FILE.csv] [options]
   watercolor-lab --write-control FILE.png
   --size WIDTHxHEIGHT    Render extent or initial window size (1920x1080)
   --time SECONDS         Pose time, initially zero
   --orbit YAW,TILT,R     Initial camera in radians and world units
   --control FILE.png     Linear RGBA8 petal map (default is the built-in study)
   --neutral              Use only material controls
+  --no-fxaa              Disable output antialiasing for pixel probes
   --view NAME            painting, wash, controls, depth, bleed, edges, paper, shadows
   --set NAME=GAIN        Repeatable 0..2 effect gain
                          shadows, dilution, cangiante, turbulence, tremor,
                          bleeding, edge, distortion, granulation, roughness
+  --sequence DIR         Save a four-second loop as 240 PNGs. --tour moves the camera
   --pbr                  Start in PBR (requires pbr-compare)
   --compare              Also save FILE-pbr.png with the same pose and camera
   --window               Drag to orbit, wheel to zoom, Space pauses, Tab switches,
@@ -90,13 +93,17 @@ pub struct Options {
     pub compare: bool,
     pub mode: Mode,
     pub warmup: usize,
+    pub samples: Option<PathBuf>,
     pub snapshots: Option<PathBuf>,
     pub smoke: bool,
+    pub tour: bool,
+    pub fxaa: bool,
 }
 
 pub enum Mode {
     Capture(PathBuf),
     Measure(usize),
+    Sequence(PathBuf),
     Window,
 }
 
@@ -124,8 +131,11 @@ impl Options {
         let mut neutral = false;
         let mut compare = false;
         let mut warmup = 120;
+        let mut samples = None;
         let mut snapshots = None;
         let mut smoke = false;
+        let mut tour = false;
+        let mut fxaa = true;
         while let Some(flag) = args.next() {
             let mut value = || {
                 args.next()
@@ -166,8 +176,11 @@ impl Options {
                 "--compare" => compare = true,
                 "--pbr" => state.pbr = true,
                 "--warmup" => warmup = frames(&value()?)?,
+                "--samples" => samples = Some(PathBuf::from(value()?)),
                 "--snapshots" => snapshots = Some(PathBuf::from(value()?)),
                 "--smoke" => smoke = true,
+                "--tour" => tour = true,
+                "--no-fxaa" => fxaa = false,
                 "--view" => {
                     let v = value()?;
                     state.settings.view = VIEWS
@@ -189,12 +202,13 @@ impl Options {
                     }
                     *gain(&mut state.settings, index) = amount;
                 }
-                "--capture" | "--measure" | "--window" => {
+                "--capture" | "--measure" | "--window" | "--sequence" => {
                     if mode.is_some() {
                         return Err("select only one output mode".into());
                     }
                     mode = Some(match flag.as_str() {
                         "--capture" => Mode::Capture(PathBuf::from(value()?)),
+                        "--sequence" => Mode::Sequence(PathBuf::from(value()?)),
                         "--measure" => Mode::Measure(frames(&value()?)?),
                         _ => Mode::Window,
                     });
@@ -202,7 +216,7 @@ impl Options {
                 _ => return Err(format!("unknown option: {flag}").into()),
             }
         }
-        let mode = mode.ok_or("choose --capture, --window or --measure")?;
+        let mode = mode.ok_or("choose --capture, --window, --sequence or --measure")?;
         if (state.pbr || compare) && !cfg!(feature = "pbr-compare") {
             return Err("build with pbr-compare to select PBR".into());
         }
@@ -211,6 +225,12 @@ impl Options {
         }
         if (snapshots.is_some() || smoke) && !matches!(mode, Mode::Window) {
             return Err("--snapshots and --smoke require --window".into());
+        }
+        if tour && !matches!(mode, Mode::Sequence(_)) {
+            return Err("--tour requires --sequence".into());
+        }
+        if samples.is_some() && !matches!(mode, Mode::Measure(_)) {
+            return Err("--samples requires --measure".into());
         }
         let map = match (neutral, map) {
             (true, Some(_)) => return Err("choose --neutral or --control".into()),
@@ -226,8 +246,11 @@ impl Options {
             compare,
             mode,
             warmup,
+            samples,
             snapshots,
             smoke,
+            tour,
+            fxaa,
         })
     }
 }

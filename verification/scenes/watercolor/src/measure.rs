@@ -2,7 +2,7 @@
 //! No readback, PNG work, swapchain or display synchronization in the sample.
 use crate::{config::Options, studio::Studio};
 use sashiko_renderer::{PipelineResult, core::profiling::GpuTiming};
-use std::time::Instant;
+use std::{io::Write, time::Instant};
 
 pub fn run(opts: &Options, count: usize) -> PipelineResult<()> {
     let mut studio = Studio::new(opts)?;
@@ -18,12 +18,13 @@ fn sample(opts: &Options, studio: &mut Studio, count: usize) -> PipelineResult<(
     let mut wall = Vec::with_capacity(count);
     let mut build = Vec::with_capacity(count);
     let mut draws = 0;
+    let mut raw = Vec::with_capacity(count);
     for n in 0..opts.warmup + count {
         #[cfg(feature = "memory-profiling")]
         let before = sashiko_renderer::core::measurement::Snapshot::now();
         let start = Instant::now();
         let mut state = opts.state;
-        state.time += ((n % 240) as f32) / 60.;
+        state.time = (state.time + ((n % 240) as f32) / 60.) % 4.;
         let (sent, s) = studio.draw(state, None)?;
         drop(sent);
         studio.runtime.collect_released_images()?;
@@ -50,6 +51,33 @@ fn sample(opts: &Options, studio: &mut Studio, count: usize) -> PipelineResult<(
         build.push(s.build);
         host.push(s.build + m.cpu_prepare + m.cpu_record + m.cpu_submit + m.cpu_retire);
         wall.push(elapsed);
+        raw.push((s.wait, m));
+    }
+    // Write only after reclamation, so I/O never falls inside a sample.
+    if let Some(path) = &opts.samples {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+        writeln!(
+            file,
+            "frame,draws,build_ns,prepare_ns,record_ns,submit_ns,retire_ns,wait_call_ns,active_ns,gpu_ns,wall_ns"
+        )?;
+        for (index, (wait, m)) in raw.iter().enumerate() {
+            writeln!(
+                file,
+                "{},{},{},{},{},{},{},{},{},{},{}",
+                opts.warmup + index,
+                m.raster_draws,
+                build[index].as_nanos(),
+                m.cpu_prepare.as_nanos(),
+                m.cpu_record.as_nanos(),
+                m.cpu_submit.as_nanos(),
+                m.cpu_retire.as_nanos(),
+                wait.as_nanos(),
+                host[index].as_nanos(),
+                gpu[index].as_nanos(),
+                wall[index].as_nanos()
+            )?;
+        }
+        file.flush()?;
     }
     println!(
         "{}x{} warmup={} frames={count} draws={draws} memory_checks={}",

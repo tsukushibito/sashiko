@@ -71,9 +71,13 @@ float4 main(float4 position : SV_Position) : SV_Target0 {
 
     float concentration = 1.0 + edge * view.effects.y * 0.77;
     concentration -= paper.z * view.effects.w * local.g * 0.73;
-    float3 substrate = view.paper.rgb;
-    float3 transmission = saturate(color / max(substrate, 1e-5));
-    float3 pigment = pow(transmission, max(0.12, concentration));
+    // Preserve the original wash exactly when there is no concentration
+    // change. A round trip through log2/exp2 can move a half-float by one ULP.
+    if (concentration != 1.0) {
+        float3 substrate = view.paper.rgb;
+        float3 transmission = saturate(color / max(substrate, 1e-5));
+        color = substrate * pow(transmission, max(0.12, concentration));
+    }
     float relief = 1 + (0.036 * paper.z + 0.014 * paper.x) * view.textureInfo.x;
-    return float4(saturate(pigment * substrate * relief), 1);
+    return float4(saturate(color * relief), 1);
 }

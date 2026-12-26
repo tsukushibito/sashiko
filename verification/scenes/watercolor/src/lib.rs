@@ -37,6 +37,7 @@ fn save(path: &Path, [w, h]: [u32; 2], pixels: &[u8]) -> PipelineResult<()> {
         png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     let mut writer = encoder.write_header()?;
     writer.write_image_data(pixels)?;
@@ -69,6 +70,34 @@ fn capture(opts: &Options, path: &Path, mut state: State) -> PipelineResult<()> 
     result
 }
 
+fn sequence(opts: &Options, dir: &Path) -> PipelineResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = |i: usize| dir.join(format!("frame-{i:03}.png"));
+    if (0..240).any(|i| path(i).exists()) {
+        return Err("choose a directory without existing sequence frames".into());
+    }
+    let mut studio = Studio::new(opts)?;
+    let mut pixels = vec![0; opts.size[0] as usize * opts.size[1] as usize * 4];
+    let result = (|| -> PipelineResult<()> {
+        for i in 0..240 {
+            let mut state = opts.state;
+            state.time = (state.time + i as f32 / 60.) % 4.;
+            if opts.tour {
+                let phase = std::f32::consts::TAU * i as f32 / 240.;
+                state.orbit[0] += 0.128 * phase.sin();
+                state.orbit[1] += 0.035 * (1. - phase.cos());
+                state.orbit[2] *= 1. - 0.017 * (1. - phase.cos());
+            }
+            drop(studio.draw(state, Some(&mut pixels))?);
+            save(&path(i), opts.size, &pixels)?;
+        }
+        println!("240 frames at 60 Hz saved in {}", dir.display());
+        Ok(())
+    })();
+    studio.finish()?;
+    result
+}
+
 pub fn run() -> PipelineResult<()> {
     let mut args = std::env::args().skip(1);
     let Some(backend) = args.next() else {
@@ -92,6 +121,7 @@ pub fn run() -> PipelineResult<()> {
     let opts = Options::parse(&backend, args)?;
     match &opts.mode {
         Mode::Capture(path) => capture(&opts, path, opts.state),
+        Mode::Sequence(dir) => sequence(&opts, dir),
         Mode::Measure(count) => measure::run(&opts, *count),
         #[cfg(all(windows, feature = "presentation"))]
         Mode::Window => window::run(opts),

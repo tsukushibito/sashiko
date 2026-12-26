@@ -160,6 +160,16 @@ impl Model {
 impl Part {
     /// A parametric patch. Normals use centered differences, one-sided at borders.
     fn patch(&mut self, nu: u32, nv: u32, f: impl Fn(f32, f32) -> Vec3) {
+        self.mapped(nu, nv, f, |u, v, _| [u, v]);
+    }
+
+    fn mapped(
+        &mut self,
+        nu: u32,
+        nv: u32,
+        f: impl Fn(f32, f32) -> Vec3,
+        uv: impl Fn(f32, f32, Vec3) -> [f32; 2],
+    ) {
         let base = self.points.len() as u32;
         for j in 0..=nv {
             for i in 0..=nu {
@@ -175,7 +185,7 @@ impl Part {
                         pos.to_array(),
                         n.to_array(),
                         tangent.extend(1.).to_array(),
-                        [u, v],
+                        uv(u, v, pos),
                     )
                     .expect("finite procedural patch"),
                 );

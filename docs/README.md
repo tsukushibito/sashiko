@@ -12,6 +12,7 @@
 | 渓谷を生成して歩く、マウスで編集する、Codex の提案や雨天の照明を比べる | [Terrain Lab](guides/terrain-lab.md) |
 | 地表素材を選び、編集した地形を配布する | [岩壁の誘導と固定](guides/terrain-lab.md#岩壁を誘導して仕上げる)、[地形をゲームに組み込む](guides/terrain-runtime.md)、[地形と岩の区画配信](design/terrain.md#terrain-atlas) |
 | 素材を取得・変換し、ゲームに渡す | [素材の準備](guides/assets.md) |
+| 水彩で花を描き、PBR と見比べる | [Watercolor Lab](guides/watercolor.md) |
 | 同じ操作を再生し、描画の差を調べる | [画質検査](guides/visual-qa.md) |
 | 遅いフレームを特定し、条件を揃えて比べる | [性能計測](guides/profiling.md) |
 | 検査済みの配布物を作る | [ゲームの配布](guides/packaging.md) |
