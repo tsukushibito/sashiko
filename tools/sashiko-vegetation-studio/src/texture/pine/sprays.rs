@@ -56,7 +56,19 @@ impl Sprays {
             // Adjust only the exported mask. Reusing corrected alpha in
             // the next reduction compounds the bias at each smaller mip.
             for (i, &pixel) in maps[0].pixels.iter().enumerate() {
-                result[0].extend_from_slice(&cutout(pixel, i, maps[0].side));
+                // The last two of eight atlas rows belong only to the far LOD.
+                let mask = if i >= maps[0].pixels.len() * 3 / 4 {
+                    fan_cutout(
+                        &self.maps.color,
+                        maps[0].side,
+                        i,
+                        pixel,
+                        maps[2].pixels[i][3],
+                    )
+                } else {
+                    cutout(pixel, i, maps[0].side)
+                };
+                result[0].extend_from_slice(&mask);
             }
             result[1].extend_from_slice(maps[1].pixels.as_flattened());
             result[2].extend_from_slice(maps[2].pixels.as_flattened());
@@ -93,6 +105,45 @@ fn cutout(mut pixel: [u8; 4], i: usize, side: usize) -> [u8; 4] {
     let gain = if i < side * side / 2 { -0.19 } else { 0.52 };
     let a = f32::from(pixel[3]);
     pixel[3] = (a + gain * a.min(255. - a)).round() as u8;
+    pixel
+}
+
+// For a distant fan the box average can seal all the sky between
+// shoots. Retain a stratified sample from the actual high resolution
+// silhouette. Its position is fixed in the atlas, independent of wind,
+// camera and draw order. Fade back to area coverage for tiny fans.
+fn fan_cutout(source: &Image, side: usize, i: usize, mut pixel: [u8; 4], needle: u8) -> [u8; 4] {
+    let stride = source.side / side;
+    if stride == 1 {
+        return pixel;
+    }
+    // Keep twig links continuous. The third map holds the fraction of
+    // foliage among opaque samples, excluding the empty background.
+    let area = pixel[3] as f32;
+    let area = area + 0.18 * area.min(255. - area);
+    if side < 64 {
+        pixel[3] = area.round() as u8;
+        return pixel;
+    }
+    if needle < 96 && pixel[3] >= 18 {
+        pixel[3] = pixel[3].max(118);
+        return pixel;
+    }
+    let x = i % side;
+    let y = i / side;
+    // Odd determinant makes this a permutation for power-of-two strides:
+    // visit every subpixel phase once in each stride-by-stride block.
+    let a = (x * 13 + y * 7) % stride;
+    let b = (x * 5 + y * 8) % stride;
+    let sample = source.at(x * stride + a, y * stride + b);
+    let w = if side == 64 { 0.4 } else { 0.85 } * (needle as f32 / 255.);
+    // Carry some of the same visible needle's pigment to keep small
+    // clusters distinct. Empty source samples contribute no tint.
+    let tint = w * 0.65 * (sample[3] as f32 / 255.);
+    for (c, src) in pixel[..3].iter_mut().zip(sample) {
+        *c = (*c as f32 * (1. - tint) + src as f32 * tint).round() as u8;
+    }
+    pixel[3] = (area * (1. - w) + sample[3] as f32 * w).round() as u8;
     pixel
 }
 

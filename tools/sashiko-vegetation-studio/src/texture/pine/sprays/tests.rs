@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn far_mips_keep_gaps_in_a_dense_fan_but_not_in_its_support() {
+    // Each 2x2 footprint contains one needle and three openings.
+    // The same area-only alpha would pass or fail every pixel together.
+    let src = Image::build(256, |x, y| {
+        if (x | y) & 1 == 0 {
+            [65, 127, 52, 255]
+        } else {
+            [0; 4]
+        }
+    });
+    let base = [55, 102, 45, 88];
+    let mut kept = 0;
+    for i in 128 * 96..128 * 128 {
+        let pixel = fan_cutout(&src, 128, i, base, 255);
+        kept += usize::from(pixel[3] >= crate::texture::TWIG_ALPHA);
+        if pixel[3] < crate::texture::TWIG_ALPHA {
+            assert_eq!(pixel[..3], base[..3]);
+        }
+        let stem = fan_cutout(&src, 128, i, [105, 75, 52, 42], 0);
+        assert!(stem[3] >= crate::texture::TWIG_ALPHA);
+    }
+    assert_eq!(kept, 128 * 32 / 4);
+    assert_eq!(fan_cutout(&src, 256, 0, base, 255), base);
+    assert_eq!(fan_cutout(&src, 32, 0, [0; 4], 0), [0; 4]);
+}
+
+#[test]
 fn correction_changes_only_partial_coverage_in_the_expected_direction() {
     for a in [0, 255] {
         for i in [0, 128] {

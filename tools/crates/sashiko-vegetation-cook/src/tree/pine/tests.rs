@@ -5,6 +5,26 @@ fn meadow_tree_preserves_the_stem_and_loses_detail_by_organ() {
     let design = Design::meadow();
     let tree = game::build(&design).unwrap();
     assert_eq!(tree.shoots.len() * 12, tree.levels[3][0].vertices.len());
+    // The meadow preset uses one six-sided cutout per terminal fan.
+    // Grouping by the parent bough again would give only 140 large cards.
+    let far = &tree.levels[3][2];
+    let fans = tree.shadow.faces.len() - tree.shadow.wood;
+    assert!((500..=800).contains(&fans));
+    assert_eq!(far.vertices.len(), 6 * fans);
+    assert_eq!(far.indices.len(), 12 * fans);
+    let mut spans: Vec<_> = far
+        .vertices
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|card| {
+            card.iter()
+                .flat_map(|a| card.iter().map(move |b| (a.position - b.position).length()))
+                .fold(0.0, f32::max)
+        })
+        .collect();
+    spans.sort_unstable_by(f32::total_cmp);
+    assert!(spans[fans / 2] < 1.1 && spans[fans - 1] < 2.3);
     let mut min_width = f32::INFINITY;
     let mut max_width = 0_f32;
     for shoot in &tree.shoots {

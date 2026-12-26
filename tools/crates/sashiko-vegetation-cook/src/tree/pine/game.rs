@@ -33,7 +33,6 @@ pub struct Topology {
     pub(super) parent: Option<usize>,
     shafts: Vec<Shaft>,
     plates: Vec<(usize, Range<usize>)>,
-    boughs: Vec<Group>,
     fans: Vec<Group>,
     sprays: Vec<Group>,
     tips: Vec<(usize, Placement)>,
@@ -59,17 +58,12 @@ impl Topology {
     pub(super) fn plate(&mut self, part: usize, indices: Range<usize>) {
         self.plates.push((part, indices));
     }
-    pub(super) fn branch(&mut self, origin: Vec3, order: usize) {
-        let g = Group {
+    pub(super) fn fan(&mut self, origin: Vec3) {
+        self.fans.push(Group {
             parent: self.parent,
             origin,
             start: self.tips.len(),
-        };
-        match order {
-            1 => self.boughs.push(g),
-            2 => self.fans.push(g),
-            _ => (),
-        }
+        });
     }
     pub(super) fn spray(&mut self, origin: Vec3) {
         self.sprays.push(Group {

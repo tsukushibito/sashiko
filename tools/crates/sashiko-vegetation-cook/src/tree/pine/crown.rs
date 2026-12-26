@@ -105,7 +105,9 @@ fn fan(
     collars: &mut junction::Collars,
 ) {
     let path = a.swept_path(order, d.bend, fork);
-    model.topology.branch(path[0].p, order);
+    if order == 2 {
+        model.topology.fan(path[0].p);
+    }
     if order == 0 {
         collars.attach(model, Surface::Limb, &path, 40, a.id);
     } else {

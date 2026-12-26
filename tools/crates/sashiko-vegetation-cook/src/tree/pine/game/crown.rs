@@ -96,16 +96,9 @@ impl Frame {
             let f = (u - 0.5) / 0.44;
             let q = (0.90 - v) / 0.84;
             let bend = if fold { 0.39 * f.abs() } else { 0. };
-            let width = if tile >= 48 {
-                0.86
-            } else if fold {
-                1.
-            } else {
-                0.95
-            };
-            let length = if tile >= 48 { 0.91 } else { 1. };
+            let width = if fold { 1. } else { 0.95 };
             let p = self.origin
-                + self.axis * (self.length * q * length)
+                + self.axis * (self.length * q)
                 + (self.right * (f * width) + self.front * bend) * self.radius;
             let n = self.front;
             let uv = [
@@ -234,24 +227,20 @@ impl Atlas {
         };
         // Recreate the fork hierarchy. Connecting every terminal to the
         // base would fabricate an opaque, brown sail between the needles.
-        let mut parent = frame.origin;
+        let fan = tile >= SPRAYS + SPRAY_COUNT;
         let mut twig = frame.origin;
         for (i, &(_, p)) in tips.iter().enumerate() {
-            let t = &model.topology;
-            if tips.len() > 5
-                && let Ok(j) = t.fans.binary_search_by_key(&(first + i), |g| g.start)
+            if fan
+                && let Ok(j) = model
+                    .topology
+                    .sprays
+                    .binary_search_by_key(&(first + i), |g| g.start)
             {
-                parent = t.fans[j].origin;
-                stem(frame.origin, parent, 3.25);
-            }
-            if tips.len() > 5
-                && let Ok(j) = t.sprays.binary_search_by_key(&(first + i), |g| g.start)
-            {
-                twig = t.sprays[j].origin;
-                stem(parent, twig, 1.95);
+                twig = model.topology.sprays[j].origin;
+                stem(frame.origin, twig, 2.8);
             }
             if tips.len() > 1 {
-                stem(twig, p.base, if tips.len() > 5 { 0.74 } else { 5.65 });
+                stem(twig, p.base, if fan { 1.25 } else { 5.65 });
             }
         }
         let mut first_needle = 1;
@@ -382,7 +371,7 @@ pub(super) fn build(
     for (level, (start, count, groups)) in [
         (0, SPRAYS, None),
         (SPRAYS, SPRAY_COUNT, Some(&t.sprays)),
-        (SPRAYS + SPRAY_COUNT, 16, Some(&t.boughs)),
+        (SPRAYS + SPRAY_COUNT, 16, Some(&t.fans)),
     ]
     .into_iter()
     .enumerate()

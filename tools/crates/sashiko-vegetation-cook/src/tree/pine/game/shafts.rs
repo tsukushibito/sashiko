@@ -47,7 +47,9 @@ fn sampling(kind: Surface, shaft: &Shaft, level: usize) -> Option<(usize, usize)
         Surface::Limb => match shaft.sides {
             40 => [(14, 24), (7, 12), (4, 6)][level],
             18 => [(9, 7), (4, 3), (3, 2)][level],
-            14 if level < 2 => [(6, 7), (4, 4)][level],
+            // Far fans now sit on individual second-order forks. Keep
+            // the supporting bough and its bend at every level.
+            14 => [(6, 7), (4, 4), (3, 2)][level],
             9 | 8 if level < 2 => [(4, 4), (3, 2)][level],
             5 if level == 0 => (3, 1),
             _ => return None,
@@ -152,6 +154,10 @@ mod tests {
     fn forks_stay_attached_after_resampling_their_parent() {
         let model = generate(&Design::meadow(), || false).unwrap();
         let (wood, axes) = build(&model);
+        for fan in &model.topology.fans {
+            let parent = fan.parent.expect("fan grows on a supporting bough");
+            assert!(axes[2].shafts[parent].len() >= 2);
+        }
         for (level, links) in axes.iter().enumerate() {
             let mut offset = 0;
             let mut forks = 0;
