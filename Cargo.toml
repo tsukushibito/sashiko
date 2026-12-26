@@ -17,6 +17,7 @@ members = [
     "crates/sashiko-physics",
     "crates/sashiko-renderer",
     "crates/sashiko-renderer-pbr",
+    "crates/sashiko-renderer-watercolor",
     "crates/sashiko-renderer-core",
     "crates/sashiko-streaming",
     "crates/sashiko-terrain",
@@ -61,6 +62,7 @@ members = [
     "verification/scenes/physics",
     "verification/scenes/renderer",
     "verification/scenes/terrain",
+    "verification/scenes/watercolor",
     "xtask",
 ]
 resolver = "3"

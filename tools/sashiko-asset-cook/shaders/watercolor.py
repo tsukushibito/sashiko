@@ -1,0 +1,204 @@
+"""Compile the native watercolor stages. Never approve new binaries during cook."""
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import tempfile
+
+from cook import LOCK, ROOT, STAGES, checked_tool, cook, digest, reviewed_programs
+
+CRATE = ROOT / "crates/sashiko-renderer-watercolor"
+REVIEW = CRATE / "shaders.sha256"
+EXT = {"vulkan": "spv", "d3d12": "dxil"}
+SPIRV = ["-spirv", "-fspv-target-env=vulkan1.1", "-fvk-stage-io-order=decl"]
+OUTPUT = ("output/sdr.frag", "output/sdr_linear.frag")
+# Native registers match set zero. Inline data uses b7 in DXIL and
+# PushConstant in SPIR-V. See also programs.rs.
+ABI = {
+    "shadow.vert": ("cb7",),
+    "wash.vert": ("cb0", "cb7", "t1", "s2"),
+    "wash.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
+    "horizontal.frag": ("cb0", "t1", "t2", "t3", "s4"),
+    "vertical.frag": ("cb0", "t1", "t2", "t3", "s4"),
+    "paper.frag": ("cb0", "t1", "t2", "t3", "t4", "t5", "s6", "s7"),
+}
+
+
+def sources():
+    files = sorted((CRATE / "shaders").glob("*.hlsl*"))
+    inputs = {p.name: p.read_text(encoding="utf-8").encode() for p in files}
+    if {n.removesuffix(".hlsl") for n in inputs if n.endswith(".hlsl")} != ABI.keys():
+        raise ValueError("watercolor shader inventory mismatch")
+    return inputs
+
+
+def manifest(inputs):
+    review = {name: digest(data) for name, data in inputs.items()}
+    for path in [LOCK, Path(__file__)]:
+        review[path.name] = digest(path.read_text(encoding="utf-8").encode())
+    return review
+
+
+def pinned():
+    records = {}
+    for line in REVIEW.read_text(encoding="utf-8").splitlines():
+        sha, name = line.split()
+        if name in records:
+            raise ValueError(f"duplicate entry: {name}")
+        records[name] = sha
+    return records
+
+
+def validate_sources(inputs):
+    records = pinned()
+    expected = manifest(inputs)
+    for name, sha in expected.items():
+        if records.get(name) != sha:
+            raise ValueError(f"watercolor source differs from review: {name}")
+    artifacts = {f"{n}.{e}" for n in ABI for e in EXT.values()}
+    if records.keys() != artifacts | expected.keys():
+        raise ValueError("incomplete or unexpected watercolor review inventory")
+    return records
+
+
+def compile_stage(sdk, name, backend, work, report):
+    lock = json.loads(LOCK.read_bytes())
+
+    def tool(exe):
+        return checked_tool(sdk / "Bin" / exe, lock["files"][exe])
+
+    compiler = tool("dxc.exe")
+    tool("dxcompiler.dll")
+    profile = STAGES[name.split(".")[-1]]
+    args = [compiler, *lock["dxc_arguments"], "-T", profile, f"{name}.hlsl"]
+    if backend == "vulkan":
+        args.extend(SPIRV)
+    subprocess.run([*args, "-Fo", "module"], cwd=work, check=True)
+    binary = work / "module"
+    if backend == "vulkan":
+        subprocess.run([tool("spirv-val.exe"), "--target-env", "vulkan1.3", binary], check=True)
+        reflection = subprocess.check_output([tool("spirv-cross.exe"), binary, "--reflect"])
+    else:
+        reflection = subprocess.check_output([compiler, "-dumpbin", binary])
+    if report:
+        (report / f"{name}.{EXT[backend]}.txt").write_bytes(reflection)
+    check_layout(name, backend, reflection.decode().replace("\r\n", "\n"))
+    return binary
+
+
+def check_layout(name, backend, text):
+    expected = sorted(ABI[name])
+    push = 64 if name == "shadow.vert" else 128
+    sizes = {"cb0": 256, "cb7": push}
+    mesh = ("vec3", "vec3", "vec4", "vec2")
+    brush = ("vec3", "vec3", "vec2")
+    inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush}.get(name, ())
+    if name.endswith(".vert"):
+        outputs = () if name == "shadow.vert" else brush
+    else:
+        outputs = ("vec4",) * (1 if name == "paper.frag" else 2)
+    if backend == "vulkan":
+        report = json.loads(text)
+        registers = []
+        for key, prefix in [("ubos", "cb"), ("separate_images", "t"), ("separate_samplers", "s")]:
+            for slot in report.get(key, []):
+                if slot["set"] or "array" in slot:
+                    raise ValueError(f"unexpected set or descriptor array in {name}")
+                registers.append(prefix + str(slot["binding"]))
+        for pc in report.get("push_constants", []):
+            registers.append("cb7")
+        for key, length in [("ubos", 256), ("push_constants", push)]:
+            for block in report.get(key, []):
+                members = report["types"][block["type"]]["members"]
+                fields = [(e["type"], e["offset"]) for e in members]
+                if fields != [("vec4", i) for i in range(0, length, 16)]:
+                    raise ValueError(f"{name}: unexpected {key} layout")
+        for key, interface in [("inputs", inputs), ("outputs", outputs)]:
+            actual = sorted((e["location"], e["type"]) for e in report.get(key, []))
+            if actual != list(enumerate(interface)):
+                raise ValueError(f"{name}: unexpected {key}")
+        if report.keys() - {"entryPoints", "types", "inputs", "outputs", "separate_images",
+                            "separate_samplers", "ubos", "push_constants"}:
+            raise ValueError(f"{name}: unexpected resource")
+    else:
+        rows = re.findall(r"^; \S+\s+(?:cbuffer|texture|sampler)\s+.*?\s+(\S+)\s+(\d+) *$", text, re.M)
+        registers = [reg for reg, count in rows if count == "1"]
+        if sorted(map(int, re.findall(r"Size:\s+(\d+)", text))) != sorted(
+            sizes[r] for r in expected if r in sizes
+        ):
+            raise ValueError(f"{name}: unexpected constant sizes")
+        head = text.split("; shader hash:", 1)[0]
+        for section, interface in zip(head.split("; Output signature:"), (inputs, outputs), strict=True):
+            slots = re.findall(r"^; (?:TEXCOORD|SV_Target)\s+(\d+)\s+([xyzw]+)\s+", section, re.M)
+            if [(int(i), f"vec{len(mask)}") for i, mask in slots] != list(enumerate(interface)):
+                raise ValueError(f"{name}: unexpected DXIL interface")
+    if sorted(registers) != expected:
+        raise ValueError(f"{name}: unexpected {backend} bindings: {registers}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=(*EXT, "native"), default="native")
+    parser.add_argument("--output", type=Path, default=CRATE / "cooked")
+    parser.add_argument("--sdk", type=Path, default=os.environ.get("VULKAN_SDK"))
+    parser.add_argument("--with-output", action="store_true", help="include the two shared SDR encoders")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--candidate", type=Path, help="build both formats and reflection in a scratch directory")
+    mode.add_argument("--verify", action="store_true", help="check reviewed files without the SDK")
+    mode.add_argument("--sources-only", action="store_true", help="check source hashes without local assets")
+    args = parser.parse_args()
+    inputs = sources()
+    if args.candidate:
+        if args.backend != "native" or not args.candidate.resolve().is_relative_to(ROOT / "task-runs"):
+            parser.error("use --candidate task-runs/<issue>/... with both backends")
+        review = manifest(inputs)
+    else:
+        review = validate_sources(inputs)
+    if args.sources_only:
+        print("watercolor shader sources verified")
+        return
+    if not args.sdk and not args.verify:
+        parser.error("set VULKAN_SDK or pass --sdk")
+    output = args.candidate or args.output
+    for backend in (EXT if args.backend == "native" else [args.backend]):
+        for name in ABI:
+            artifact = f"{name}.{EXT[backend]}"
+            dst = output / backend / artifact
+            if not args.candidate and dst.is_file() and digest(dst.read_bytes()) == review[artifact]:
+                continue
+            if args.verify:
+                raise ValueError(f"missing or unreviewed watercolor file: {dst}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=dst.parent) as temp:
+                work = Path(temp)
+                for path, data in inputs.items():
+                    (work / path).write_bytes(data)
+                binary = compile_stage(args.sdk.resolve(), name, backend, work, args.candidate)
+                sha = digest(binary.read_bytes())
+                if args.candidate:
+                    review[artifact] = sha
+                elif sha != review[artifact]:
+                    raise ValueError(f"unreviewed compiler output: {artifact}")
+                binary.replace(dst)
+        if args.with_output:
+            for module in OUTPUT:
+                if args.verify:
+                    ext = EXT[backend]
+                    expected = reviewed_programs()[1]["modules"][module][ext]
+                    if digest((output / backend / f"{module}.{ext}").read_bytes()) != expected:
+                        raise ValueError(f"unreviewed output file: {module}")
+                else:
+                    cook(module, backend, output, args.sdk)
+        print(f"{backend}: {len(ABI)} watercolor stages checked")
+    if args.candidate:
+        (output / REVIEW.name).write_text(
+            "".join(f"{sha}  {name}\n" for name, sha in sorted(review.items())),
+            encoding="utf-8", newline="\n",
+        )
+
+
+if __name__ == "__main__":
+    main()

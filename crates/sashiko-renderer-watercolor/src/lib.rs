@@ -1,0 +1,24 @@
+//! Art-directed opaque watercolor. All colors, including paper, are linear Rec.709.
+//!
+//! Use [WatercolorPipeline] with the shared `ViewRenderer<WatercolorScene<E>>`.
+//! The host supplies surface meshes, optional poses, a [WatercolorMaterials] table
+//! and the reviewed shader directory. The returned image is display-linear. Encode
+//! it once with `SdrProgram` for display or capture, without another tone curve.
+#![deny(unsafe_code)]
+
+mod frame;
+mod paint;
+mod passes;
+#[allow(unsafe_code)]
+mod programs;
+mod renderer;
+
+pub use paint::{
+    ControlMap, WatercolorCamera, WatercolorLight, WatercolorMaterial, WatercolorMaterials,
+    WatercolorSettings, WatercolorView,
+};
+pub use programs::WatercolorPrograms;
+pub use renderer::{WatercolorPipeline, WatercolorScene};
+
+#[cfg(test)]
+mod tests;

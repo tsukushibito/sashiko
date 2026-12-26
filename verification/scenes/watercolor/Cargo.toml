@@ -1,0 +1,31 @@
+[package]
+name = "watercolor-lab"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Native, procedural still life for comparing camera pipelines"
+
+[features]
+default = ["vulkan", "pbr-compare"]
+vulkan = ["sashiko-renderer/vulkan", "sashiko-renderer-watercolor/vulkan", "sashiko-renderer-pbr?/vulkan"]
+d3d12 = ["sashiko-renderer/d3d12", "sashiko-renderer-watercolor/d3d12", "sashiko-renderer-pbr?/d3d12"]
+presentation = ["sashiko-renderer/presentation", "dep:winit"]
+pbr-compare = ["dep:sashiko-renderer-pbr", "dep:sashiko-material"]
+development-validation = ["sashiko-renderer/development-validation", "sashiko-renderer-watercolor/development-validation", "sashiko-renderer-pbr?/development-validation"]
+graph-diagnostics = ["sashiko-renderer/graph-diagnostics", "sashiko-renderer-watercolor/graph-diagnostics", "sashiko-renderer-pbr?/graph-diagnostics"]
+memory-profiling = ["sashiko-renderer/memory-profiling", "sashiko-renderer-watercolor/memory-profiling", "sashiko-renderer-pbr?/memory-profiling"]
+
+[dependencies]
+sashiko-renderer-watercolor = { path = "../../../crates/sashiko-renderer-watercolor", version = "0.1.0", default-features = false }
+sashiko-renderer = { path = "../../../crates/sashiko-renderer", version = "0.1.0", default-features = false }
+sashiko-renderer-pbr = { path = "../../../crates/sashiko-renderer-pbr", version = "0.1.0", default-features = false, optional = true }
+sashiko-material = { workspace = true, optional = true }
+glam = "0.30.10"
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", optional = true, default-features = false, features = ["rwh_06"] }
+
+[lints]
+workspace = true

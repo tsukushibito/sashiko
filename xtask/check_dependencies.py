@@ -94,7 +94,10 @@ def rendering_dependencies(root, packages):
     core = crates / "sashiko-renderer-core"
     shared = crates / "sashiko-renderer"
     pbr = crates / "sashiko-renderer-pbr"
-    renderers = {core, shared, pbr}
+    watercolor = crates / "sashiko-renderer-watercolor"
+    renderers = {core, shared, pbr, watercolor}
+    if core in edges.get(watercolor, ()):
+        yield "Watercolor must use the shared renderer's core API"
     if core in edges.get(pbr, ()):
         yield "Standard renderer must use the shared renderer's core API"
     rules = [
@@ -102,20 +105,24 @@ def rendering_dependencies(root, packages):
         for name in ("asset", "material", "terrain", "streaming", "environment", "ui")
     ]
     rules.extend([
-        (core, {shared, pbr}, "Renderer core depends on a higher layer"),
-        (shared, {pbr, crates / "sashiko-material"}, "Shared renderer depends on a material model"),
-        (crates / "sashiko-ui-renderer", {pbr}, "UI depends on standard scene rendering"),
+        (core, {shared, pbr, watercolor}, "Renderer core depends on a higher layer"),
+        (shared, {pbr, watercolor, crates / "sashiko-material"}, "Shared renderer depends on a material model"),
+        (watercolor, {pbr, crates / "sashiko-material"}, "Watercolor depends on standard materials"),
+        (pbr, {watercolor}, "Standard renderer depends on watercolor"),
+        (crates / "sashiko-ui-renderer", {pbr, watercolor}, "UI depends on standard scene rendering"),
     ])
     # Cargo builds the root's dev-dependencies when running independent_toon,
     # but not those of transitive dependencies (core has shared test fixtures).
-    example_helpers = [
-        Path(dep["path"]) for pkg in packages if Path(pkg["manifest_path"]).parent == shared
-        for dep in pkg["dependencies"] if dep["kind"] == "dev" and dep.get("path")
-    ]
+    example_helpers = {
+        Path(pkg["manifest_path"]).parent: [
+            Path(dep["path"]) for dep in pkg["dependencies"]
+            if dep.get("kind") == "dev" and dep.get("path")
+        ] for pkg in packages if Path(pkg["manifest_path"]).parent in {shared, watercolor}
+    }
     for start, forbidden, reason in rules:
         pending = [(start,)]
-        if start == shared:
-            pending.extend((shared, helper) for helper in example_helpers)
+        if start in {shared, watercolor}:
+            pending.extend((start, helper) for helper in example_helpers.get(start, ()))
         seen = set()
         while pending:
             route = pending.pop()

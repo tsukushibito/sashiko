@@ -2738,6 +2738,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sashiko-renderer-watercolor"
+version = "0.1.0"
+dependencies = [
+ "sashiko-renderer",
+ "sha2",
+]
+
+[[package]]
 name = "sashiko-streaming"
 version = "0.1.0"
 dependencies = [
@@ -3606,6 +3614,19 @@ name = "wasm-bindgen-test-shared"
 version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ab365ce29ba0232367502b2894556ae77a9c214d33dbf453fdba7f586905918"
+
+[[package]]
+name = "watercolor-lab"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "png",
+ "sashiko-material",
+ "sashiko-renderer",
+ "sashiko-renderer-pbr",
+ "sashiko-renderer-watercolor",
+ "winit",
+]
 
 [[package]]
 name = "wayland-sys"

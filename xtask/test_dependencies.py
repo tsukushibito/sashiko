@@ -91,6 +91,25 @@ class Boundaries(unittest.TestCase):
         self.assertIn("sashiko-renderer-core -> helper -> sashiko-renderer",
                       next(violations(self.metadata)))
 
+    def test_watercolor_is_independent_even_with_example_helpers(self):
+        crates = self.root / "crates"
+        wc = crates / "sashiko-renderer-watercolor"
+        self.package["manifest_path"] = str(wc / "Cargo.toml")
+        edge = {"name": "helper", "kind": "dev", "path": str(crates / "helper")}
+        self.package["dependencies"].append(edge)
+        inner = {"kind": None, "name": "palette", "path": str(crates / "sashiko-material")}
+        self.metadata["packages"].append({
+            "manifest_path": str(crates / "helper/Cargo.toml"),
+            "dependencies": [inner],
+        })
+        self.assertIn("watercolor -> helper -> sashiko-material", next(violations(self.metadata)))
+        inner["path"] = str(crates / "sashiko-renderer-pbr")
+        self.assertIn("helper -> sashiko-renderer-pbr", next(violations(self.metadata)))
+        inner["path"] = str(crates / "sashiko-renderer")
+        self.assertFalse(list(violations(self.metadata)))
+        edge.update(kind=None, path=str(crates / "sashiko-renderer-core"))
+        self.assertIn("shared renderer", next(violations(self.metadata)))
+
     def test_standard_renderer_uses_the_shared_core_api(self):
         crates = self.root / "crates"
         self.package["manifest_path"] = str(crates / "sashiko-renderer-pbr/Cargo.toml")
