@@ -893,6 +893,7 @@
         ]
       },
       "materials": [
+        "cutout_one_side",
         "diffuse_burley2012",
         "diffuse_chan2018",
         "diffuse_eon",
