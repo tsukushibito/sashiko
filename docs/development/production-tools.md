@@ -33,6 +33,7 @@ $pine = "$taskRun/akamatsu-meadow"
 ```
 
 - `model.tree` と `model.bark` は同時に書き出した一組で配布します。`model.bark` は新梢の計測値、樹皮の開口情報と[針葉カードの断面・葉軸](../design/forest.md#アカマツの針葉)を含む `SBD5` 形式です。旧版の組は設計 JSON から再出力して材質シェーダーとともに更新します。
+  遠景に確率判定を使っていた版も同じ形式名です。中景と遠景の固定閾値 0.33 に合わせて縮小段を作り直すため、以前の `SBD5` も再出力してください。
   glTF には通常の法線と ORM を書き出します。葉軸を使った太陽光の反射と透過はゲーム用の材質で確認します。
 - `akamatsu-0.gltf`、`akamatsu-1.gltf`、`akamatsu-2.gltf` は近い順です。対応する `.bin` と同じ場所の PNG を使います。
   glTF では三段とも樹皮を焼き込んだ幹を確認できます。溝の遮蔽は glTF では ORM の AO にまとめ、ゲームでは開口率を使って AO を調整します。両方とも割れ目の遮蔽は間接光だけに適用します。局所的な薄片の立体描画は [Terrain Lab](../../verification/scenes/terrain/README.md#akamatsu-meadow) で確認します。

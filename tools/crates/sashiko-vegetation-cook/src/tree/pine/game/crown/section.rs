@@ -1,6 +1,6 @@
 //! The first visible triangle supplies colour and cross-section orientation.
 //! Count complete needles along the ray, rather than entry and exit faces.
-use super::{Frame, N, SS, Vec3};
+use super::{Atlas, CELL, Frame, Vec3};
 
 #[derive(Clone, Copy)]
 pub(super) struct Facet {
@@ -77,8 +77,8 @@ impl Pixel {
 // Sample the elevation of neighbours over eight azimuths. This is ambient
 // visibility within the projected spray, independent of the sun. Ignore the
 // same needle, and attenuate close projected crossings far apart in depth.
-fn visibility(pixels: &[Pixel], i: usize, step: [f32; 2]) -> f32 {
-    const { assert!(2 * SS >= 8) };
+fn visibility<const SS: usize>(pixels: &[Pixel], i: usize, step: [f32; 2]) -> f32 {
+    const { assert!(SS >= 2) };
     let p = pixels[i];
     let mut loss = 0.;
     for (x, y) in [
@@ -93,8 +93,8 @@ fn visibility(pixels: &[Pixel], i: usize, step: [f32; 2]) -> f32 {
     ] {
         let mut horizon = 0_f32;
         let step2 = (step[0] * x as f32).powi(2) + (step[1] * y as f32).powi(2);
-        for radius in [2, 4, 8] {
-            let q = pixels[i.wrapping_add_signed((x + y * N as isize) * radius)];
+        for radius in [SS / 2, SS, 2 * SS] {
+            let q = pixels[i.wrapping_add_signed((x + y * (SS * CELL) as isize) * radius as isize)];
             if q.depth <= p.depth || (q.top.id == p.top.id && p.top.id != 0) {
                 continue;
             }
@@ -108,21 +108,27 @@ fn visibility(pixels: &[Pixel], i: usize, step: [f32; 2]) -> f32 {
     1. - 0.72 * loss / 8.
 }
 
-pub(super) fn resolve(pixels: &[Pixel], frame: &Frame, x: usize, y: usize) -> Option<[[u8; 4]; 3]> {
+pub(super) fn resolve<const SS: usize>(
+    pixels: &[Pixel],
+    frame: &Frame,
+    x: usize,
+    y: usize,
+) -> Option<([[u8; 4]; 3], u8)> {
     let mut hits = 0;
     let mut needles = 0;
+    let mut strands = 0;
     let mut rgb = [0.; 3];
     let mut radial = Vec3::ZERO;
     let mut axis = Vec3::ZERO;
     let mut sky = 0.;
     let mut trans = 0.;
     let step = [
-        frame.radius / (0.44 * N as f32),
-        frame.length / (0.84 * N as f32),
+        frame.radius / (0.44 * (SS * CELL) as f32),
+        frame.length / (0.84 * (SS * CELL) as f32),
     ];
-    // Two output texels of gutter on every edge cover the eight-sample radius.
+    // Two output texels of gutter on every edge cover the two-texel radius.
     for t in 0..SS {
-        let row = (y * SS + t) * N + x * SS;
+        let row = (y * SS + t) * (SS * CELL) + x * SS;
         for i in row..row + SS {
             let p = pixels[i];
             if !p.depth.is_finite() {
@@ -133,9 +139,16 @@ pub(super) fn resolve(pixels: &[Pixel], frame: &Frame, x: usize, y: usize) -> Op
                 *out += c * c;
             }
             needles += usize::from(p.top.id != 0);
+            // All visible fragments of the same needle share a decision.
+            // No per-texel noise or time-varying threshold reaches the GPU.
+            if p.top.id != 0
+                && super::mix(p.top.id as u64).is_multiple_of(Atlas::STRAND_STEP as u64)
+            {
+                strands += 1;
+            }
             radial += p.top.radial;
             axis += p.top.axis;
-            sky += visibility(pixels, i, step);
+            sky += visibility::<SS>(pixels, i, step);
             trans += p.transmission();
         }
     }
@@ -146,21 +159,24 @@ pub(super) fn resolve(pixels: &[Pixel], frame: &Frame, x: usize, y: usize) -> Op
     let [r, g, b] = rgb.map(|v| (v * inv).sqrt().round() as u8);
     let byte = |v: f32| (255. * v.clamp(0., 1.)).round() as u8;
     let signed = |v: f32| byte(0.5 + 0.5 * v * inv);
-    Some([
-        [r, g, b, byte(hits as f32 / (SS * SS) as f32)],
+    Some((
         [
-            signed(radial.x()),
-            signed(radial.y()),
-            byte(sky * inv),
-            byte(trans * inv),
+            [r, g, b, byte(hits as f32 / (SS * SS) as f32)],
+            [
+                signed(radial.x()),
+                signed(radial.y()),
+                byte(sky * inv),
+                byte(trans * inv),
+            ],
+            [
+                signed(axis.x()),
+                signed(axis.y()),
+                signed(axis.z()),
+                byte(needles as f32 * inv),
+            ],
         ],
-        [
-            signed(axis.x()),
-            signed(axis.y()),
-            signed(axis.z()),
-            byte(needles as f32 * inv),
-        ],
-    ])
+        byte(strands as f32 / (SS * SS) as f32),
+    ))
 }
 #[cfg(test)]
 mod tests;

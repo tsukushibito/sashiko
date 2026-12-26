@@ -55,19 +55,12 @@ fn skin(
     // and the directional canopy. Keep the fine mask for the needle sheets.
     let offset = if leaf { 0 } else { m.color.pixels.len() * 5 };
     let base = if leaf { extent } else { extent.map(|v| v / 4) };
-    let mut surface = Surface {
+    let surface = Surface {
         extent: base,
         rgba: rgba[offset..offset + (base[0] * base[1] * 4) as usize].into(),
         factor: [1.; 4],
         cutoff: leaf.then_some(cooked::ALPHA_CUTOFF as f32),
     };
-    // The plain tree still uses a hard cutout. Only the enhanced BC3
-    // companion samples the calibrated probabilities of the far tiles.
-    if let Some(sprays) = sprays {
-        let far = sprays.maps.color.pixels.len() * 3 / 4;
-        Arc::make_mut(&mut surface.rgba)[far * 4..]
-            .copy_from_slice(sprays.maps.color.pixels[far..].as_flattened());
-    }
     let channels = [
         bc3(extent, &rgba, true)?,
         bc3(extent, &normal, false)?,

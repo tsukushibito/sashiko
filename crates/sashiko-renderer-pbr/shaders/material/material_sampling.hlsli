@@ -5,43 +5,6 @@
 #endif
 #include "sampling.hlsli"
 
-static const uint NEEDLE_CARD = 7u;
-
-// Anchor the sample to the fan, including under wind and camera motion.
-// Jittered projections resample the pattern without a per-frame noise seed.
-float needle_rank(float2 uv, float scale) {
-    uint2 cell = uint2(floor(uv * scale));
-    uint h = (cell.x * 0x9e3779b9u) ^ (cell.y * 0x85ebca6bu) ^ (uint(scale) * 0xc2b2ae35u);
-    h ^= h >> 16u;
-    h *= 0x7feb352du;
-    h ^= h >> 15u;
-    h *= 0x846ca68bu;
-    h ^= h >> 16u;
-    return (float(h >> 16u) + 0.5) / 65536.0;
-}
-
-bool material_covered(float alpha, float cutoff, uint kind, UvGradient g) {
-    // Sprays::levels stores area coverage in rows 6 and 7 of the 8x8
-    // pine atlas. Twig and spray tiles still use the authored cutoff.
-    if (kind != NEEDLE_CARD || g.uv.y < 0.75) return saturate(alpha) >= cutoff;
-    if (alpha <= 0.0 || alpha >= 1.0) return alpha >= 1.0;
-
-    // Blend adjacent texel grids continuously as the footprint changes.
-    float footprint2 = max(dot(g.dx, g.dx), dot(g.dy, g.dy));
-    float level = clamp(1.0 - 0.5 * log2(max(footprint2, 1e-10)), 4.0, 11.0);
-    float scale = exp2(floor(level));
-    float t = frac(level);
-    float v = lerp(needle_rank(g.uv, scale), needle_rank(g.uv, 2.0 * scale), t);
-
-    // CDF of the weighted sum of two uniform ranks. A plain lerp would
-    // bias the test towards 0.5 (losing thin tips between mip levels).
-    float a = min(t, 1.0 - t);
-    float x = min(v, 1.0 - v);
-    float p = x < a ? x * x / max(2.0 * a * (1.0 - a), 1e-10)
-                    : (x - 0.5 * a) / (1.0 - a);
-    return alpha >= (v < 0.5 ? p : 1.0 - p);
-}
-
 #ifdef BISTRO_MATERIAL_SHADOW
 
 ConstantBuffer<MaterialData> material : register(b1, space0);
@@ -53,12 +16,13 @@ void sample_shadow_material(float2 texcoord, bool front_facing) {
     if (!front_facing && material.flags.y == 0u) discard;
     if (material.flags.x == 1u) {
         float alpha = material.base_factor.a * material_texel(base_image, material_sampler, material.flags.z >> 8u, grad).a;
-        if (!material_covered(alpha, material.metallic_roughness_occlusion_cutoff.w, material.flags.w, grad)) discard;
+        if (saturate(alpha) < material.metallic_roughness_occlusion_cutoff.w) discard;
     }
 }
 
 #else
 
+static const uint NEEDLE_CARD = 7u;
 ConstantBuffer<MaterialData> material : register(b1, space0);
 Texture2D<float4> base_image : register(t0, space1);
 Texture2D<float4> normal_image : register(t1, space1);
@@ -150,7 +114,7 @@ MaterialSample sample_material(
     [branch] if (leaf) {
         base = material.base_factor * material_texel(base_image, material_sampler, material.flags.z >> 8u, grad);
 #ifndef SASHIKO_COMPUTE_MATERIAL
-        if (!material_covered(base.a, material.metallic_roughness_occlusion_cutoff.w, material.flags.w, grad)) discard;
+        if (saturate(base.a) < material.metallic_roughness_occlusion_cutoff.w) discard;
 #endif
     }
 #ifdef SHADOW_RECEIVER

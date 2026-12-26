@@ -110,6 +110,10 @@ fn reduce(model: &Model, shaft: &Shaft, mesh: &mut Mesh, level: usize, axes: &mu
             axes.points.push(center + correction);
         }
     }
+    if level == 1 && part.surface == Surface::Limb && matches!(shaft.sides, 8 | 9) {
+        let axis = &axes.points[axes.points.len() - steps - 1..];
+        support_spray(&mut mesh.vertices[start as usize..], axis, sides);
+    }
     // At range, the spray covers the subpixel end cap on each twig.
     if shaft.cap && (level == 0 || shaft.sides >= 14) {
         let tip = source[shaft.rings * stride
@@ -122,6 +126,38 @@ fn reduce(model: &Model, shaft: &Shaft, mesh: &mut Mesh, level: usize, axes: &mu
         mesh.vertices.push(tip);
         for i in center - out..center - 1 {
             mesh.indices.extend([center, i, i + 1]);
+        }
+    }
+}
+
+// A long diagonal can fall entirely between pixel centres after its
+// terminal rings have been reduced to triangles. Bound the slenderness
+// of just the shafts supporting middle cards, preserving every pivot.
+fn support_spray(vertices: &mut [Vertex], axis: &[Vec3], sides: usize) {
+    let length = axis.windows(2).map(|p| (p[1] - p[0]).length()).sum::<f32>();
+    let radius = |ring: &[Vertex], center: Vec3| {
+        ring[..sides]
+            .iter()
+            .map(|v| (v.position - center).length())
+            .sum::<f32>()
+            / sides as f32
+    };
+    let base = radius(vertices, axis[0]);
+    // Leave short forks under half a metre alone and limit the tip
+    // radius on metre-long stems to 9 mm. Never widen past the base.
+    let tip = ((length - 0.5) * 0.018).clamp(0., 0.009).min(0.90 * base);
+    for (i, (ring, &center)) in vertices
+        .chunks_exact_mut(sides + 1)
+        .zip(axis)
+        .enumerate()
+        .skip(1)
+    {
+        let current = radius(ring, center);
+        let target = tip * (1.1 - 0.1 * i as f32 / (axis.len() - 1) as f32);
+        if current > 0. && current < target {
+            for v in ring {
+                v.position = center + (v.position - center) * (target / current);
+            }
         }
     }
 }
@@ -147,50 +183,4 @@ pub(super) fn build(model: &Model) -> ([[Mesh; 3]; 3], [Axes; 3]) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn forks_stay_attached_after_resampling_their_parent() {
-        let model = generate(&Design::meadow(), || false).unwrap();
-        let (wood, axes) = build(&model);
-        for fan in &model.topology.fans {
-            let parent = fan.parent.expect("fan grows on a supporting bough");
-            assert!(axes[2].shafts[parent].len() >= 2);
-        }
-        for (level, links) in axes.iter().enumerate() {
-            let mut offset = 0;
-            let mut forks = 0;
-            for shaft in &model.topology.shafts {
-                if model.parts[shaft.part].surface != Surface::Limb {
-                    continue;
-                }
-                let Some((sides, steps)) = sampling(Surface::Limb, shaft, level) else {
-                    continue;
-                };
-                if let Some(parent) = shaft.parent {
-                    let first = &wood[2][level].vertices[offset..offset + sides];
-                    let center =
-                        first.iter().fold(Vec3::ZERO, |p, v| p + v.position) / sides as f32;
-                    let axis = &links.points[links.shafts[parent].clone()];
-                    // A point on a segment splits it into two lengths that
-                    // add up to the original length, including at a fork tip.
-                    assert!(
-                        axis.windows(2).any(|p| {
-                            (p[0] - center).length() + (p[1] - center).length()
-                                < (p[0] - p[1]).length() + 1e-5
-                        }),
-                        "floating branch at level {level}"
-                    );
-                    forks += 1;
-                }
-                offset += (sides + 1) * (steps + 1)
-                    + usize::from(shaft.cap && (level == 0 || shaft.sides >= 14));
-            }
-            assert_eq!(offset, wood[2][level].vertices.len());
-            if level < 2 {
-                assert!(forks > 900);
-            }
-        }
-    }
-}
+mod tests;

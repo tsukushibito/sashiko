@@ -1,12 +1,15 @@
 //! Independent filters for the cutout and the material seen through it.
 use super::{Image, Maps};
-use crate::texture::{Filter, TWIG_ALPHA};
+use crate::texture::Filter;
 use sashiko_vegetation_cook::tree::pine::game::Atlas;
+
+mod masks;
 
 pub struct Sprays {
     pub maps: Maps,
     detail: Image,
     axes: Image,
+    strands: Vec<u8>,
 }
 
 impl Sprays {
@@ -37,6 +40,7 @@ impl Sprays {
             maps: Maps { color, normal, orm },
             detail,
             axes,
+            strands: atlas.strands,
         }
     }
 
@@ -52,21 +56,15 @@ impl Sprays {
             .iter()
             .map(|p| u32::from(p[3]))
             .collect::<Vec<_>>();
-        let far = weights.len() * 3 / 4;
-        calibrate_fans(&mut weights[far..]);
+        let masks = masks::Masks::new(maps[0], &self.strands);
         loop {
-            // The shader samples rows 6..8 as probabilities.
-            let far = maps[0].pixels.len() * 3 / 4;
-            for (i, &pixel) in maps[0].pixels[..far].iter().enumerate() {
-                result[0].extend_from_slice(&cutout(pixel, i, maps[0].side));
+            let start = result[0].len();
+            let first = maps[0].pixels.len() / 2;
+            for &pixel in &maps[0].pixels[..first] {
+                result[0].extend_from_slice(&folded(pixel));
             }
-            if maps[0].side == self.maps.color.side {
-                for (&[r, g, b, _], &alpha) in maps[0].pixels[far..].iter().zip(&weights[far..]) {
-                    result[0].extend_from_slice(&[r, g, b, alpha as u8]);
-                }
-            } else {
-                result[0].extend_from_slice(maps[0].pixels[far..].as_flattened());
-            }
+            result[0].extend_from_slice(maps[0].pixels[first..].as_flattened());
+            masks.fit(maps[0], maps[2], &mut result[0][start..]);
             result[1].extend_from_slice(maps[1].pixels.as_flattened());
             result[2].extend_from_slice(maps[2].pixels.as_flattened());
             if maps[0].side == 4 {
@@ -90,7 +88,7 @@ impl Sprays {
             }
             // Filter RGB at the next level with the same area weights.
             let area = (self.maps.color.side / next.side).pow(2) as u32;
-            let far = next.pixels.len() * 3 / 4;
+            let far = next.pixels.len() / 2;
             for (pixel, &sum) in next.pixels[far..].iter_mut().zip(&weights[far..]) {
                 pixel[3] = ((sum + area / 2) / area) as u8;
             }
@@ -101,32 +99,10 @@ impl Sprays {
     }
 }
 
-// Match the projected area of the finest authored cutout once, before
-// filtering. A gain in [0, 1] keeps p + gain*p*(1-p) monotonic, preserves
-// both endpoints, and never thins an already sparse fan.
-fn calibrate_fans(weights: &mut [u32]) {
-    let mut deficit = 0_i64;
-    let mut edges = 0_u64;
-    for &a in weights.iter() {
-        deficit += 255 * i64::from(a >= u32::from(TWIG_ALPHA)) - i64::from(a);
-        edges += u64::from(a * (255 - a));
-    }
-    if deficit <= 0 || edges == 0 {
-        return;
-    }
-    let gain = (deficit as f64 / edges as f64).min(1. / 255.);
-    for a in weights {
-        *a += (gain * f64::from(*a * (255 - *a))).round() as u32;
-    }
-}
-
-// A twig uses overlapping cards, while a whole spray loses thin tips
-// to bilinear filtering before the alpha test. Fit the transition band
-// against the master projections. Keep solid stems and empty sky exact.
-fn cutout(mut pixel: [u8; 4], i: usize, side: usize) -> [u8; 4] {
-    let gain = if i < side * side / 2 { -0.19 } else { 0.52 };
+// The close-up fallback overlaps two folded cards.
+fn folded(mut pixel: [u8; 4]) -> [u8; 4] {
     let a = f32::from(pixel[3]);
-    pixel[3] = (a + gain * a.min(255. - a)).round() as u8;
+    pixel[3] = (a - 0.19 * a.min(255. - a)).round() as u8;
     pixel
 }
 

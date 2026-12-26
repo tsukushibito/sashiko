@@ -2,12 +2,15 @@
 //! A tip, its parent fork and the whole third-order fan have different
 //! footprints. All are rooted on the surviving shaft and rotate with it.
 use super::*;
+mod library;
 mod section;
 use section::{Facet, Pixel};
 
 const CELL: usize = 128;
-const SS: usize = 4;
-const N: usize = CELL * SS;
+// Use 1024-square projections for the flat cards. Keep the folded
+// fallback at its existing sampling pattern.
+const FLAT: usize = 8;
+const FOLDED: usize = 4;
 const COLUMNS: usize = 8;
 const SIDE: usize = CELL * COLUMNS;
 const SPRAYS: usize = 32;
@@ -32,6 +35,8 @@ pub struct Atlas {
     pub detail: Vec<[u8; 4]>,
     /// Mean growth direction in projection coordinates, and needle fraction.
     pub axes: Vec<[u8; 4]>,
+    /// Visible coverage of one in STRAND_STEP whole needles. Cook-time only.
+    pub strands: Vec<u8>,
 }
 
 struct Frame {
@@ -78,16 +83,18 @@ impl Frame {
             length: length + needle * 0.84,
         }
     }
-    fn project(&self, p: Vec3) -> Vec3 {
+    fn project<const SS: usize>(&self, p: Vec3) -> Vec3 {
         let q = p - self.origin;
-        let s = N as f32;
+        let s = (CELL * SS) as f32;
+        let offset = if SS == FOLDED { 0. } else { 0.5 };
         Vec3::new(
-            (0.5 + 0.44 * q.dot(self.right) / self.radius) * s,
-            (0.90 - 0.84 * q.dot(self.axis) / self.length) * s,
+            (0.5 + 0.44 * q.dot(self.right) / self.radius) * s - offset,
+            (0.90 - 0.84 * q.dot(self.axis) / self.length) * s - offset,
             q.dot(self.front),
         )
     }
-    fn card(&self, mesh: &mut Mesh, tile: usize, outline: &[[f32; 2]], fold: bool) {
+    fn card(&self, mesh: &mut Mesh, tile: usize, outline: Option<&[[f32; 2]]>) {
+        let fold = outline.is_none();
         let offset = mesh.vertices.len() as u32;
         let base = [(tile % COLUMNS) as f32, (tile / COLUMNS) as f32];
         // Encode the projection basis even on a folded sheet. V runs
@@ -107,7 +114,7 @@ impl Frame {
             ];
             mesh.vertices.push(vertex(p, n, self.right, uv, -1.));
         };
-        if fold {
+        let Some(outline) = outline else {
             // Anchor the centre crease along the actual twig, including
             // the foot. A single convex fan could lift the entire texture.
             for u in [0.01, 0.5, 0.99] {
@@ -118,7 +125,7 @@ impl Frame {
                 mesh.indices.extend([i, i + 1, i + 2, i + 2, i + 1, i + 3]);
             }
             return;
-        }
+        };
         for &[u, v] in outline {
             emit(u, v);
         }
@@ -128,7 +135,7 @@ impl Frame {
     }
 }
 
-fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], face: Facet) {
+fn raster<const SS: usize>(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], face: Facet) {
     let e = b - a;
     let f = c - a;
     let det = e.x() * f.y() - e.y() * f.x();
@@ -136,7 +143,7 @@ fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], face: Facet) {
         return;
     }
     let range = |x: f32, y: f32, z: f32| {
-        x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(N - 1)
+        x.min(y).min(z).ceil() as usize..=(x.max(y).max(z) as usize).min(CELL * SS - 1)
     };
     for y in range(a.y(), b.y(), c.y()) {
         for x in range(a.x(), b.x(), c.x()) {
@@ -145,7 +152,7 @@ fn raster(pixels: &mut [Pixel], [a, b, c]: [Vec3; 3], face: Facet) {
             let j = (dx * f.y() - dy * f.x()) / det;
             let k = (dy * e.x() - dx * e.y()) / det;
             let depth = a.z() + j * e.z() + k * f.z();
-            let dst = &mut pixels[y * N + x];
+            let dst = &mut pixels[y * CELL * SS + x];
             if j >= 0. && k >= 0. && j + k <= 1. {
                 dst.add(depth, face);
             }
@@ -166,6 +173,12 @@ fn colour(kind: Surface, [u, v]: [f32; 2]) -> [f32; 3] {
 }
 
 impl Atlas {
+    /// Atlas layout and sample rate shared with the offline cutout filter.
+    pub const COLUMNS: usize = COLUMNS;
+    pub const FOLDED_TILES: usize = SPRAYS;
+    pub const FLAT_TILES: usize = SPRAY_COUNT * 2;
+    pub const STRAND_STEP: usize = 16;
+
     /// A six-plane conservative hull around the covered texels removes
     /// the transparent corners before the shadow receiver and colour passes.
     /// Leave a filtering gutter at the mask edge and include the stem base.
@@ -215,15 +228,23 @@ impl Atlas {
         polygon
     }
 
-    fn bake(&mut self, model: &Model, tile: usize, frame: &Frame, tips: Tips<'_>, first: usize) {
-        let mut pixels = vec![Pixel::EMPTY; N * N];
+    fn bake<const SS: usize>(
+        &mut self,
+        model: &Model,
+        tile: usize,
+        frame: &Frame,
+        tips: Tips<'_>,
+        first: usize,
+    ) {
+        let mut pixels = vec![Pixel::EMPTY; (CELL * SS).pow(2)];
         let mut stem = |start: Vec3, end: Vec3, stem: f32| {
-            let a = frame.project(start);
-            let b = frame.project(end);
-            let side = Vec3::new(b.y() - a.y(), a.x() - b.x(), 0.).normalize_or_zero() * stem;
+            let a = frame.project::<SS>(start);
+            let b = frame.project::<SS>(end);
+            let side = Vec3::new(b.y() - a.y(), a.x() - b.x(), 0.).normalize_or_zero()
+                * (stem * SS as f32 / FOLDED as f32);
             let tip = side * 0.54;
-            raster(&mut pixels, [a - side, a + side, b - tip], Facet::WOOD);
-            raster(&mut pixels, [b - tip, a + side, b + tip], Facet::WOOD);
+            raster::<SS>(&mut pixels, [a - side, a + side, b - tip], Facet::WOOD);
+            raster::<SS>(&mut pixels, [b - tip, a + side, b + tip], Facet::WOOD);
         };
         // Recreate the fork hierarchy. Connecting every terminal to the
         // base would fabricate an opaque, brown sail between the needles.
@@ -250,7 +271,7 @@ impl Atlas {
                 let points: Vec<_> = m
                     .vertices
                     .iter()
-                    .map(|v| frame.project(p.point(v.position)))
+                    .map(|v| frame.project::<SS>(p.point(v.position)))
                     .collect();
                 for &face in m.indices.as_chunks::<3>().0 {
                     let indices = face.map(|i| i as usize);
@@ -265,7 +286,7 @@ impl Atlas {
                     } else {
                         Facet::wood(rgb)
                     };
-                    raster(&mut pixels, indices.map(|i| points[i]), facet);
+                    raster::<SS>(&mut pixels, indices.map(|i| points[i]), facet);
                 }
                 if part.surface == Surface::Needle {
                     first_needle += m.vertices.len() / 13;
@@ -275,10 +296,13 @@ impl Atlas {
         for y in 2..CELL - 2 {
             for x in 2..CELL - 2 {
                 let pixel = (y + tile / COLUMNS * CELL) * SIDE + x + tile % COLUMNS * CELL;
-                if let Some([rgba, detail, axes]) = section::resolve(&pixels, frame, x, y) {
+                if let Some(([rgba, detail, axes], strand)) =
+                    section::resolve::<SS>(&pixels, frame, x, y)
+                {
                     self.pixels[pixel] = rgba;
                     self.detail[pixel] = detail;
                     self.axes[pixel] = axes;
+                    self.strands[pixel] = strand;
                 }
             }
         }
@@ -365,52 +389,47 @@ pub(super) fn build(
         pixels: vec![[59, 85, 46, 0]; SIDE * SIDE],
         detail: vec![[128, 128, 255, 0]; SIDE * SIDE],
         axes: vec![[128, 128, 128, 0]; SIDE * SIDE],
+        strands: vec![0; SIDE * SIDE],
     };
     let mut meshes = <[Mesh; 3]>::default();
     let t = &model.topology;
-    for (level, (start, count, groups)) in [
-        (0, SPRAYS, None),
-        (SPRAYS, SPRAY_COUNT, Some(&t.sprays)),
-        (SPRAYS + SPRAY_COUNT, 16, Some(&t.fans)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let size = groups.map_or(t.tips.len(), Vec::len);
-        let group = |i: usize| match groups {
-            Some(g) => (
-                g[i].origin,
-                &t.tips[g[i].start..g.get(i + 1).map_or(t.tips.len(), |next| next.start)],
-                g[i].start,
-            ),
-            None => (t.tips[i].1.base, &t.tips[i..=i], i),
-        };
-        for k in 0..count {
-            let (base, tips, first) = group((2 * k + 1) * size / (2 * count));
-            let frame = Frame::fit(model, base, tips, k as f32 * 2.4);
-            atlas.bake(model, start + k, &frame, tips, first);
+    // The close-up fallback still uses two folded sheets per shoot.
+    for k in 0..SPRAYS {
+        let i = (2 * k + 1) * t.tips.len() / (2 * SPRAYS);
+        let tips = &t.tips[i..=i];
+        let frame = Frame::fit(model, tips[0].1.base, tips, k as f32 * 2.4);
+        atlas.bake::<FOLDED>(model, k, &frame, tips, i);
+    }
+    for (i, &(id, pose)) in t.tips.iter().enumerate() {
+        let base = axes[0].attach(Some(t.tip_stems[i]), pose.base);
+        shoots.push(measure(&model.shoots[id], pose, base));
+        let roll = unit(i as u64, 132) * TAU;
+        for j in 0..2 {
+            let frame = Frame::fit(model, base, &t.tips[i..=i], roll + 1.43 * j as f32);
+            let tile = mix((i * 2 + j) as u64) as usize % SPRAYS;
+            frame.card(&mut meshes[0], tile, None);
         }
-        let borders: Vec<_> = (start..start + count).map(|k| atlas.outline(k)).collect();
-        for i in 0..size {
-            let (base, tips, _) = group(i);
-            let parent = match groups {
-                Some(g) => g[i].parent,
-                None => Some(t.tip_stems[i]),
-            };
-            let base = axes[level].attach(parent, base);
-            if level == 0 {
-                let (id, p) = tips[0];
-                shoots.push(measure(&model.shoots[id], p, base));
-            }
-            let roll = unit(i as u64, 132) * TAU;
-            // The axial leader and side shoots overlap. Give them different
-            // rolls and reduce whole forks together at the next mesh level.
-            let count_planes = if level == 0 { 2 } else { 1 };
-            for j in 0..count_planes {
-                let frame = Frame::fit(model, base, tips, roll + 1.43 * j as f32);
-                let tile = start + mix((i * 2 + j) as u64) as usize % count;
-                frame.card(&mut meshes[level], tile, &borders[tile - start], level == 0);
-            }
+    }
+    for (level, groups) in [(1, &t.sprays), (2, &t.fans)] {
+        let start = SPRAYS + (level - 1) * SPRAY_COUNT;
+        let branch = |i: usize| {
+            let group = &groups[i];
+            let end = groups.get(i + 1).map_or(t.tips.len(), |next| next.start);
+            let tips = &t.tips[group.start..end];
+            let base = axes[level].attach(group.parent, group.origin);
+            let frame = Frame::fit(model, base, tips, unit(i as u64, 132) * TAU);
+            (frame, tips, group.start)
+        };
+        let (sources, slots) =
+            library::assign::<SPRAY_COUNT>(model, &shoots, (0..groups.len()).map(branch));
+        let borders: [_; SPRAY_COUNT] = std::array::from_fn(|k| {
+            let (frame, tips, first) = branch(sources[k]);
+            atlas.bake::<FLAT>(model, start + k, &frame, tips, first);
+            atlas.outline(start + k)
+        });
+        for (i, k) in slots.into_iter().enumerate() {
+            let (frame, _, _) = branch(i);
+            frame.card(&mut meshes[level], start + k, Some(&borders[k]));
         }
     }
     (meshes, atlas, shoots)

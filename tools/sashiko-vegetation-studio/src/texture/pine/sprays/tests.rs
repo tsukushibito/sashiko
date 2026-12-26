@@ -1,15 +1,30 @@
 use super::*;
 
 #[test]
-fn far_mips_retain_area_instead_of_selecting_one_needle_or_scaling_for_cutoff() {
-    // A 2x2 cell with one opaque needle, one partial tip and two gaps.
-    // Constant patches at the sides exercise both endpoints.
-    let side = 128;
+fn compression_uses_the_same_alpha_codes_in_bc3_and_the_fitting_pass() {
+    let block = std::array::from_fn(|i| [36, 44, 40, (i * 17) as u8]);
+    let mut bc3 = [0; 16];
+    let mut bc4 = [0; 8];
+    texpresso::Format::Bc3.compress_block_masked(block, 0xffff, Default::default(), &mut bc3);
+    texpresso::Format::Bc4.compress_block_masked(
+        block.map(|p| [p[3], 0, 0, 0]),
+        0xffff,
+        Default::default(),
+        &mut bc4,
+    );
+    assert_eq!(&bc3[..8], &bc4);
+}
+
+#[test]
+fn flat_tiles_retain_separate_twigs_and_never_borrow_coverage() {
+    let side = 256;
     let pixels = Image::build(side, |x, y| {
         let alpha = match x / 32 {
             0 => 0,
-            3 => 255,
-            _ => [255, 63, 0, 0][(x % 2) + 2 * (y % 2)],
+            1 => 255,
+            // Two translucent columns of needles with a clear gap.
+            2 if matches!(x % 32, 4..=11 | 20..=27) && (4..28).contains(&(y % 32)) => 70,
+            _ => 0,
         };
         [65, 127, 52, alpha]
     })
@@ -17,51 +32,119 @@ fn far_mips_retain_area_instead_of_selecting_one_needle_or_scaling_for_cutoff() 
     let sprays = Sprays::new(Atlas {
         side,
         pixels,
+        strands: vec![0; side * side],
         detail: vec![[128; 4]; side * side],
-        axes: vec![[0; 4]; side * side],
+        axes: vec![[128, 128, 128, 0]; side * side],
     });
     let [color, _, _] = sprays.levels();
     let (pixels, remainder) = color.as_chunks::<4>();
     assert!(remainder.is_empty());
-    let start = side * side * 3 / 4;
-    assert_eq!(
-        &pixels[start..side * side],
-        &sprays.maps.color.pixels[start..]
-    );
-    for (i, &pixel) in pixels[..start].iter().enumerate() {
-        assert_eq!(pixel, cutout(sprays.maps.color.pixels[i], i, side));
+    for (i, &pixel) in pixels[..side * side / 2].iter().enumerate() {
+        assert_eq!(pixel, folded(sprays.maps.color.pixels[i]));
     }
-    let mut offset = side * side;
-    for n in [64, 32, 16, 8, 4] {
-        for i in n * n * 3 / 4..n * n {
-            let expected = [0, 80, 80, 255][4 * (i % n) / n];
-            assert_eq!(pixels[offset + i][3], expected, "side={n} pixel={i}");
+    let mut offset = 0;
+    let mut n = side;
+    while n >= 4 {
+        let cell = n / 8;
+        if cell >= 4 {
+            for row in 4..8 {
+                let at = |tile: usize, x: usize, y: usize| {
+                    pixels[offset + (row * cell + y) * n + tile * cell + x][3]
+                };
+                for y in 0..cell {
+                    for x in 0..cell {
+                        assert_eq!(at(0, x, y), 0);
+                        assert_eq!(at(1, x, y), 255);
+                        assert_eq!(at(3, x, y), 0);
+                    }
+                }
+                if cell >= 8 {
+                    let mut hits = 0;
+                    for y in 0..cell {
+                        assert_eq!(at(2, cell / 2, y), 0);
+                        for x in 0..cell {
+                            hits += usize::from(at(2, x, y) >= crate::texture::TWIG_ALPHA);
+                        }
+                    }
+                    // The original 70/255 is below cutoff. Both bands
+                    // should now be visible, covering 2 × 8 × 24 of 32².
+                    assert_eq!(hits, cell * cell * 3 / 8);
+                }
+            }
         }
         offset += n * n;
+        n /= 2;
     }
     assert_eq!(pixels.len(), offset);
 }
 
 #[test]
-fn fan_density_matches_the_reference_without_hardening_soft_edges() {
-    let mut samples = [0, 64, 128, 255];
-    calibrate_fans(&mut samples);
-    assert_eq!([samples[0], samples[3]], [0, 255]);
-    assert!(64 < samples[1] && samples[1] < samples[2] && samples[2] < 255);
-    assert!(samples.iter().sum::<u32>().abs_diff(510) <= 1);
+fn small_mips_keep_some_fans_after_bc3_even_when_each_individual_mean_fails() {
+    let side = 128;
+    let pixels = Image::build(side, |x, y| {
+        let width = 1 + x / 16;
+        let inside = x % 16 < width && y % 16 < 8;
+        [56, 80, 34, if inside { 255 } else { 0 }]
+    })
+    .pixels;
+    // At most 8 × 8 of 16 × 16 pixels are covered on any tile.
+    let [color, _, _] = Sprays::new(Atlas {
+        side,
+        pixels,
+        strands: vec![0; side * side],
+        detail: vec![[128; 4]; side * side],
+        axes: vec![[128, 128, 128, 0]; side * side],
+    })
+    .levels();
+    for (n, offset) in [(8, color.len() - 4 * (64 + 16)), (4, color.len() - 4 * 16)] {
+        let mut bc3 = vec![0; n * n];
+        let mut rgba = vec![0; 4 * n * n];
+        let fmt = texpresso::Format::Bc3;
+        fmt.compress(
+            &color[offset..offset + 4 * n * n],
+            n,
+            n,
+            Default::default(),
+            &mut bc3,
+        );
+        fmt.decompress(&bc3, n, n, &mut rgba);
+        for band in rgba[2 * n * n..].chunks_exact(n * n) {
+            let hits = band
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] >= crate::texture::TWIG_ALPHA)
+                .count();
+            assert!(hits > 0 && hits < n * n / 4, "side {n}: {hits} texels");
+        }
+    }
 }
 
 #[test]
-fn correction_changes_only_partial_coverage_in_the_expected_direction() {
-    for a in [0, 255] {
-        for i in [0, 128] {
-            let p = [9, 80, 30, a];
-            assert_eq!(cutout(p, i, 16), p);
-        }
+fn stand_in_needles_change_only_opacity_not_shading_or_the_folded_fallback() {
+    let side = 64;
+    let make = |selected: bool| {
+        Sprays::new(Atlas {
+            side,
+            pixels: vec![[55, 85, 40, 45]; side * side],
+            strands: (0..side * side)
+                .map(|i| if selected && i % 4 == 0 { 12 } else { 0 })
+                .collect(),
+            detail: vec![[81, 110, 173, 85]; side * side],
+            axes: vec![[128, 0, 128, 255]; side * side],
+        })
+        .levels()
+    };
+    let [a, detail, axes] = make(false);
+    let [b, guide_detail, guide_axes] = make(true);
+    assert_eq!(detail, guide_detail);
+    assert_eq!(axes, guide_axes);
+    let half = side * side * 2;
+    assert_eq!(a[..half], b[..half]);
+    assert_ne!(a[half..2 * half], b[half..2 * half]);
+    for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+        assert_eq!(p[..3], q[..3]);
     }
-    let p = [9, 80, 30, 84];
-    assert!(cutout(p, 0, 16)[3] < p[3]);
-    assert!(cutout(p, 128, 16)[3] > p[3]);
 }
 
 #[test]
@@ -87,6 +170,7 @@ fn gltf_uses_standard_channels_and_runtime_retains_the_fibre_vector() {
     let atlas = Atlas {
         side: 16,
         pixels: vec![[51, 97, 45, 255]; 256],
+        strands: vec![0; 256],
         detail: vec![[128, 128, 158, 89]; 256],
         axes: vec![[0, 128, 128, 255]; 256],
     };
