@@ -3620,6 +3620,7 @@ name = "watercolor-lab"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "half",
  "png",
  "sashiko-material",
  "sashiko-renderer",

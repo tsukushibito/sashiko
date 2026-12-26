@@ -63,18 +63,7 @@ pub(super) struct ScenePairs {
 }
 
 impl ScenePairs {
-    /// Apply only the supplied additions/updates. A failed batch preserves all
-    /// prior registrations, including the old revisions of modified pairs.
-    pub(super) fn register<P: ViewPipeline + ?Sized>(
-        &mut self,
-        pipeline: &P,
-        changed: Input<'_, P::Scene>,
-    ) -> Result<(), GraphError> {
-        self.stage(pipeline, changed)?;
-        self.publish();
-        Ok(())
-    }
-
+    /// Preserve prior registrations until all checks and pose reservations succeed.
     pub(super) fn stage<P: ViewPipeline + ?Sized>(
         &mut self,
         pipeline: &P,
@@ -206,6 +195,61 @@ mod tests {
     }
 
     #[test]
+    fn one_graph_can_pose_two_independently_prepared_registries() -> PipelineResult<()> {
+        use crate::{mesh::skinned_triangle, pipeline::ViewRenderer};
+        use sashiko_renderer_core::graph::{GraphCapacityKind, GraphPool};
+        let skin = || -> PipelineResult<_> {
+            let (mut meshes, mesh, _) = skinned_triangle()?;
+            let poses = [
+                meshes.create_pose(mesh)?,
+                meshes.create_pose(mesh)?,
+                meshes.create_pose(mesh)?,
+            ];
+            Ok((meshes, mesh, poses))
+        };
+        let sources = [skin()?, skin()?];
+        let mut driver = ViewRenderer::<TestScene>::new();
+        let mut prep = Preparation::new(NonZeroUsize::MIN);
+        let pipeline =
+            driver.prepare_pipeline(TestPipeline, [16, 16], NonZeroUsize::MIN, None, &mut prep)?;
+        let mut materials = Materials::default();
+        let slot = materials.insert([1.; 4]);
+        for (i, (meshes, mesh, poses)) in sources.iter().enumerate() {
+            meshes.reserve_poses(&mut prep, poses.iter().map(|&id| (*mesh, id)))?;
+            let objects = [RenderObject::new(*mesh, slot)];
+            let scene = SceneInput::new(meshes, &materials, &objects);
+            if i == 0 {
+                driver.prepare_scene(pipeline, scene)?;
+            } else {
+                driver.prepare_all(scene)?;
+            }
+        }
+        // A host recording auxiliary geometry without preparing any views
+        // can also give the driver an explicit graph-wide limit.
+        let mut auxiliary = ViewRenderer::<TestScene>::new();
+        let error = auxiliary.reserve_frame_poses(usize::MAX).unwrap_err();
+        assert_eq!(error.capacity().unwrap().kind, GraphCapacityKind::Resources);
+        auxiliary.reserve_frame_poses(6)?;
+        let mut pool = GraphPool::new(Default::default(), 1)?;
+        for renderer in [&mut driver, &mut auxiliary] {
+            let mut frame = renderer.begin_frame(&mut pool)?;
+            for (meshes, mesh, poses) in &sources {
+                frame.with_geometry(SceneInput::new(meshes, &materials, &[]), |g, scene| {
+                    for &pose in poses {
+                        let vertices = scene.streams.pose_stream(g, pose, *mesh)?.vertices();
+                        assert_eq!(
+                            vertices,
+                            scene.streams.pose_stream(g, pose, *mesh)?.vertices()
+                        );
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn incremental_registration_and_frame_scene_lifetime() -> Result<(), Box<dyn Error>> {
         let pipeline = TestPipeline;
         let mut meshes = Meshes::new(MeshCapacity {
@@ -225,11 +269,12 @@ mod tests {
                 .bind::<TestScene>(SceneInput::new(meshes, materials, &[object]), frame, group)
                 .is_ok()
         };
-        pairs.register(&pipeline, SceneInput::new(&meshes, &materials, &[a]))?;
+        pairs.stage(&pipeline, SceneInput::new(&meshes, &materials, &[a]))?;
+        pairs.publish();
         let invalid = RenderObject::new(b.mesh, missing);
         assert!(
             pairs
-                .register(
+                .stage(
                     &pipeline,
                     SceneInput::new(&meshes, &materials, &[b, invalid])
                 )
@@ -238,7 +283,8 @@ mod tests {
         assert!(usable(&pairs, &meshes, &materials, a));
         assert!(!usable(&pairs, &meshes, &materials, b));
 
-        pairs.register(&pipeline, SceneInput::new(&meshes, &materials, &[b]))?;
+        pairs.stage(&pipeline, SceneInput::new(&meshes, &materials, &[b]))?;
+        pairs.publish();
         let selected = [
             b,
             a,
@@ -262,7 +308,8 @@ mod tests {
         assert!(!usable(&pairs, &meshes, &alternate, a));
         materials.bind(a.material, [0.5; 4]);
         assert!(!usable(&pairs, &meshes, &materials, a));
-        pairs.register(&pipeline, SceneInput::new(&meshes, &materials, &[a]))?;
+        pairs.stage(&pipeline, SceneInput::new(&meshes, &materials, &[a]))?;
+        pairs.publish();
         meshes.update(b.mesh, triangle()?)?;
         assert!(!usable(&pairs, &meshes, &materials, b));
         assert!(usable(&pairs, &meshes, &materials, a));

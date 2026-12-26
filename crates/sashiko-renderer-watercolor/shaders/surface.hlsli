@@ -20,6 +20,7 @@ struct Brush {
     float3 position : TEXCOORD0;
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    float2 tremor : TEXCOORD3;
 };
 
 float3 unitVector(float3 v) {

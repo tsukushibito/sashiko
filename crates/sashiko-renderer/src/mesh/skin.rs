@@ -156,6 +156,7 @@ impl Meshes {
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .expect("skin pose IDs exhausted"),
         );
+        self.pose_key.get_or_insert_with(|| Arc::new(()));
         self.poses.insert(
             id,
             Pose {
@@ -459,6 +460,7 @@ impl PoseSnapshot {
 /// once per Graph before sharing this cache across independently typed scenes.
 pub struct FramePoses {
     streams: HashMap<SkinPoseId, PosedStream>,
+    sources: Vec<(std::sync::Weak<()>, usize)>,
     graph: u64,
 }
 #[derive(Clone, Copy)]
@@ -497,6 +499,57 @@ impl FramePoses {
     pub fn reserve(&mut self, poses: usize) {
         self.streams.clear();
         self.streams.reserve(poses);
+    }
+
+    pub(crate) fn try_reserve(&mut self, poses: usize) -> Result<(), GraphError> {
+        self.streams.clear();
+        self.streams.try_reserve(poses).map_err(|_| {
+            GraphError::capacity_error(
+                GraphCapacityKind::Resources,
+                self.streams.capacity(),
+                Some(poses),
+            )
+        })
+    }
+
+    // Multiple views can use the same registry or disjoint registries in a
+    // single Graph. Refresh a registry's count only at preparation boundaries.
+    pub(crate) fn prepare_source(&mut self, meshes: &Meshes) -> Result<(), GraphError> {
+        self.sources.retain(|(key, _)| key.strong_count() != 0);
+        let Some(key) = &meshes.pose_key else {
+            return Ok(());
+        };
+        let count = meshes.pose_count();
+        let mut total = count;
+        let mut current = None;
+        for (i, (other, n)) in self.sources.iter().enumerate() {
+            if other.as_ptr() == Arc::as_ptr(key) {
+                current = Some(i);
+            } else {
+                total = total.checked_add(*n).ok_or_else(|| {
+                    GraphError::capacity_error(
+                        GraphCapacityKind::Resources,
+                        self.streams.capacity(),
+                        None,
+                    )
+                })?;
+            }
+        }
+        // Publish the new count only after both reservations have succeeded.
+        self.try_reserve(total)?;
+        if let Some(i) = current {
+            self.sources[i].1 = count;
+        } else if count != 0 {
+            self.sources.try_reserve(1).map_err(|_| {
+                GraphError::capacity_error(
+                    GraphCapacityKind::Resources,
+                    self.sources.capacity(),
+                    Some(self.sources.len() + 1),
+                )
+            })?;
+            self.sources.push((Arc::downgrade(key), count));
+        }
+        Ok(())
     }
 
     pub fn begin(&mut self, graph: u64) {
@@ -601,6 +654,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repeated_preparation_and_registry_replacement_reuse_the_pose_budget() {
+        let mut cache = FramePoses::default();
+        let mut capacity = None;
+        for _ in 0..10 {
+            let (mut meshes, mesh, _) = skinned_triangle().unwrap();
+            for _ in 0..3 {
+                meshes.create_pose(mesh).unwrap();
+            }
+            for _ in 0..3 {
+                cache.prepare_source(&meshes).unwrap();
+                let current = (cache.streams.capacity(), cache.sources.capacity());
+                assert_eq!(current, *capacity.get_or_insert(current));
+            }
+        }
+    }
+
+    #[test]
     fn compute_bounds_cover_blended_positions_and_failed_update_keeps_palette() {
         let vertices = [[-2., 1., 0.], [5., -3., 0.], [1., 2., 0.]]
             .map(|p| SurfaceVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
@@ -653,20 +723,7 @@ mod tests {
     #[cfg(any(feature = "vulkan", all(feature = "d3d12", windows)))]
     #[test]
     fn held_cpu_pose_keeps_its_stream_when_the_live_pose_moves() {
-        let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
-            .map(|p| SurfaceVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
-        let weight = JointWeights {
-            joints: [0; 4],
-            weights: [1., 0., 0., 0.],
-        };
-        let mut meshes = Meshes::new(MeshCapacity {
-            meshes: 1,
-            retired_mesh_versions: 1,
-        })
-        .unwrap();
-        let mesh = meshes
-            .create(MeshData::skinned_surface(&vertices, &[0, 1, 2], 1, &[weight; 3]).unwrap())
-            .unwrap();
+        let (mut meshes, mesh, vertices) = skinned_triangle().unwrap();
         let id = meshes.create_pose(mesh).unwrap();
         let mut held = PoseSnapshot::prepare(&meshes, id, mesh).unwrap();
         let mut rejected_pool = crate::core::graph::GraphPool::new(Default::default(), 1).unwrap();

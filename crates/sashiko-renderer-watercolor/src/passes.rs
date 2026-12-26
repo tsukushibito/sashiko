@@ -1,4 +1,4 @@
-//! One shadow pass, one MRT wash, two half-size filters and the paper composite.
+//! Shadow, MRT wash, depth-aware reduction, separable filters and paper.
 use crate::{
     WatercolorMaterials, WatercolorPipeline, WatercolorScene,
     frame::{self, VIEW_BYTES, ViewData},
@@ -8,9 +8,9 @@ use sashiko_renderer::{
     core::{
         capacity::{GraphRequirements, Preparation},
         graph::{
-            Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph, GraphError,
-            ImageDesc, ImageView, LoadOp, RasterAttachments, RasterConstants, RasterDraw,
-            SampleCount, StoreOp,
+            Attachment, Binding, BindingResource, BufferDesc, BufferHandle, Graph,
+            GraphCapacityKind, GraphError, ImageDesc, ImageView, LoadOp, RasterAttachments,
+            RasterConstants, RasterDraw, SampleCount, StoreOp,
         },
         program::{ManagedRasterProgram, SamplerDescriptor},
     },
@@ -36,6 +36,10 @@ struct Filter {
     gaussian: &'static str,
     bleed: &'static str,
 }
+const REDUCE: Filter = Filter {
+    gaussian: "watercolor edge source",
+    bleed: "watercolor reduce",
+};
 const X: Filter = Filter {
     gaussian: "watercolor blur x",
     bleed: "watercolor bleed x",
@@ -86,7 +90,11 @@ pub fn reserve<E>(
         pass.transient_attachment(DEPTH, ImageDesc::depth32(w, h))?;
         pass.draws(&programs.wash, limit)
     })?;
-    for (filter, program) in [(X, &programs.horizontal), (Y, &programs.vertical)] {
+    for (filter, program) in [
+        (REDUCE, &programs.reduce),
+        (X, &programs.horizontal),
+        (Y, &programs.vertical),
+    ] {
         p.reserve_raster_pass(filter.bleed, SampleCount::X1, |pass| {
             pass.transient_attachment(filter.gaussian, half(size))?;
             pass.transient_attachment(filter.bleed, half(size))?;
@@ -178,8 +186,10 @@ pub fn record<E: 'static>(
         ..
     } = renderer;
     if scene.objects.len() > *limit {
-        return Err(GraphError::invalid_input(
-            "watercolor object capacity exceeded",
+        return Err(GraphError::capacity_error(
+            GraphCapacityKind::Draws,
+            *limit,
+            Some(scene.objects.len()),
         ));
     }
     let neutral = neutral
@@ -256,7 +266,7 @@ pub fn record<E: 'static>(
         RasterAttachments {
             colors: &[
                 attach(wash.first, [r, green, b, 0.]),
-                attach(wash.second, [0.5, 0.5, 0., 0.]),
+                attach(wash.second, [0.5, 0.5, 0., 128. / 255.]),
             ],
             color_resolves: &[],
             depth: Some(attach(depth, 1.)),
@@ -264,7 +274,8 @@ pub fn record<E: 'static>(
         |pass| pass.draw(&programs.wash, washes.iter()),
     )?;
 
-    let h_pass = X.record(g, &programs.horizontal, size, view, &wash, depth)?;
+    let reduced = REDUCE.record(g, &programs.reduce, size, view, &wash, depth)?;
+    let h_pass = X.record(g, &programs.horizontal, size, view, &reduced, depth)?;
     let filtered = Y.record(g, &programs.vertical, size, view, &h_pass, depth)?;
     let inputs = bindings([
         uniform(view),
@@ -275,6 +286,7 @@ pub fn record<E: 'static>(
         Texture(filtered.second),
         Sampler(SamplerDescriptor::LinearClamp),
         Sampler(SamplerDescriptor::NearestClamp),
+        Texture(reduced.second),
     ]);
     let color = target(g, PAPER, ImageDesc::rgba16_float(w, h))?;
     g.raster(

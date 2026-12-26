@@ -85,8 +85,9 @@ const COMPOSITE: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
         slot(5, SampledImage, PS),
         slot(6, Sampler, PS),
         slot(7, Sampler, PS),
+        slot(8, SampledImage, PS),
     ],
-    binding_bytes: &[UNIFORM, 0, 0, 0, 0, 0, 0, 0],
+    binding_bytes: &[UNIFORM, 0, 0, 0, 0, 0, 0, 0, 0],
     sampling_pairs: &[
         pair(1, 6),
         pair(2, 7),
@@ -94,6 +95,7 @@ const COMPOSITE: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
         pair(4, 6),
         pair(4, 7),
         pair(5, 7),
+        pair(8, 7),
     ],
     ..POST
 };
@@ -137,6 +139,7 @@ const WASH: RasterProgramDescriptor<'static> = RasterProgramDescriptor {
 pub struct WatercolorPrograms {
     pub(crate) shadow: ManagedRasterProgram,
     pub(crate) wash: ManagedRasterProgram,
+    pub(crate) reduce: ManagedRasterProgram,
     pub(crate) horizontal: ManagedRasterProgram,
     pub(crate) vertical: ManagedRasterProgram,
     pub(crate) paper: ManagedRasterProgram,
@@ -203,7 +206,7 @@ impl WatercolorPrograms {
                 };
                 fullscreen_triangle_shaders(fragments, None)
             };
-            // SAFETY: Only the five fixed pairings below can reach here. Both
+            // SAFETY: Only the six fixed pairings below can reach here. Both
             // formats are pinned by stage, reviewed against these layouts and
             // the core fullscreen or SurfaceVertex inputs. Fixed float4 fields
             // only (no dynamic CB indexing), no storage or side effects. All
@@ -219,6 +222,7 @@ impl WatercolorPrograms {
         Ok(Self {
             shadow: build(SHADOW, Some("shadow.vert"), None)?,
             wash: build(WASH, Some("wash.vert"), Some("wash.frag"))?,
+            reduce: build(POST, None, Some("reduce.frag"))?,
             horizontal: build(POST, None, Some("horizontal.frag"))?,
             vertical: build(POST, None, Some("vertical.frag"))?,
             paper: build(COMPOSITE, None, Some("paper.frag"))?,

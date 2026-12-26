@@ -181,16 +181,24 @@ impl<S: ViewScene> ViewRenderer<S> {
         self.check_idle()?;
         self.pipeline_mut(id)?.group.initialize(runtime)
     }
+    /// Reserve a floor for the driver's CPU pose cache across the entire Graph,
+    /// including auxiliary geometry. GPU work is budgeted by `Meshes::reserve_poses`.
+    /// Scene preparation already counts each distinct mesh registry once.
+    pub fn reserve_frame_poses(&mut self, poses: usize) -> Result<(), GraphError> {
+        self.poses.get_mut().try_reserve(poses)
+    }
+
     /// Register new or changed mesh/material pairs without invalidating other pairs.
     pub fn prepare_scene(
         &mut self,
         id: PipelineId,
         changed: Input<'_, S>,
     ) -> Result<(), GraphError> {
-        self.pipeline_mut(id)?.group.prepare_scene(changed)?;
+        self.pipeline_mut(id)?.group.stage_scene(changed)?;
         self.poses
             .get_mut()
-            .reserve(S::geometry(changed).streams.meshes().pose_count());
+            .prepare_source(S::geometry(changed).streams.meshes())?;
+        self.pipeline_mut(id)?.group.publish_scene();
         Ok(())
     }
     pub fn prepare_all(&mut self, changed: Input<'_, S>) -> PipelineResult<()> {
@@ -198,12 +206,12 @@ impl<S: ViewScene> ViewRenderer<S> {
         for pipeline in self.pipelines.values_mut() {
             pipeline.group.stage_scene(changed)?;
         }
+        self.poses
+            .get_mut()
+            .prepare_source(S::geometry(changed).streams.meshes())?;
         for pipeline in self.pipelines.values_mut() {
             pipeline.group.publish_scene();
         }
-        self.poses
-            .get_mut()
-            .reserve(S::geometry(changed).streams.meshes().pose_count());
         Ok(())
     }
     pub fn remove_pairs(

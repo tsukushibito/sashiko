@@ -21,9 +21,10 @@ ABI = {
     "shadow.vert": ("cb7",),
     "wash.vert": ("cb0", "cb7", "t1", "s2"),
     "wash.frag": ("cb0", "cb7", "t1", "s2", "t3", "s4"),
+    "reduce.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "horizontal.frag": ("cb0", "t1", "t2", "t3", "s4"),
     "vertical.frag": ("cb0", "t1", "t2", "t3", "s4"),
-    "paper.frag": ("cb0", "t1", "t2", "t3", "t4", "t5", "s6", "s7"),
+    "paper.frag": ("cb0", "t1", "t2", "t3", "t4", "t5", "s6", "s7", "t8"),
 }
 
 
@@ -94,7 +95,7 @@ def check_layout(name, backend, text):
     push = 64 if name == "shadow.vert" else 128
     sizes = {"cb0": 256, "cb7": push}
     mesh = ("vec3", "vec3", "vec4", "vec2")
-    brush = ("vec3", "vec3", "vec2")
+    brush = ("vec3", "vec3", "vec2", "vec2")
     inputs = {"shadow.vert": mesh[:1], "wash.vert": mesh, "wash.frag": brush}.get(name, ())
     if name.endswith(".vert"):
         outputs = () if name == "shadow.vert" else brush
@@ -152,7 +153,15 @@ def main():
     args = parser.parse_args()
     inputs = sources()
     if args.candidate:
-        if args.backend != "native" or not args.candidate.resolve().is_relative_to(ROOT / "task-runs"):
+        # Linked worktrees share the main checkout's issue directory.
+        checkout = ROOT
+        if (ROOT / ".git").is_file():
+            common = subprocess.check_output(
+                ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                cwd=ROOT, text=True,
+            )
+            checkout = Path(common.strip()).parent
+        if args.backend != "native" or not args.candidate.resolve().is_relative_to(checkout / "task-runs"):
             parser.error("use --candidate task-runs/<issue>/... with both backends")
         review = manifest(inputs)
     else:

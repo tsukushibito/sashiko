@@ -18,7 +18,8 @@ cargo xtask shaders watercolor --with-output
 cargo run --locked --release -p watercolor-lab --no-default-features --features vulkan -- vulkan --capture "$taskRun/flowers.png"
 ```
 
-水彩の 6 段と共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+水彩の 7 シェーダーと共通の FXAA の有無を含む SDR 出力 4 種を API ごとに `crates/sashiko-renderer-watercolor/cooked/` へ書く。
+縮小用の `reduce.frag` と合成時の入力が加わったため、旧版の出力がある場合も再クックする。
 `--backend vulkan` または `--backend d3d12` で片方だけを生成できる。
 別のディレクトリにクックするときは `--output` を指定し、実行時に `SASHIKO_WATERCOLOR_ROOT` を同じ場所に設定する。
 水彩クレートだけを使って表示を自前で行う場合は `--with-output` を省ける。
@@ -92,6 +93,7 @@ Lab は 1 枚の RGBA8 PNG を各辺 4096 画素まで読み込む。色変換�
 1. `WatercolorPrograms::load(config.shader_format(), root)` でレビュー済みのバイナリを読む。
    独自のアセットストアなら `WatercolorPrograms::import` に同じ名前のファイルを供給する。
    `WatercolorPipeline::<E>::new(programs, max_objects, shadow_side)` に影だけの個体も含めて容量を渡す。
+   入力数が上限を超えたら `GraphError::capacity()` の `Draws` から上限と必要数を取得できる。
 2. `ViewRenderer<WatercolorScene<E>>` の `prepare_pipeline` にパイプライン、寸法、同時ビュー数、
    `None`、`Preparation` を渡す。メッシュ、ポーズ、出力先は別に予約する。
    各マップも `ControlMap::reserve_upload` で登録し、ステージングに行ピッチを含む転送容量を確保する。
@@ -106,7 +108,9 @@ Lab は 1 枚の RGBA8 PNG を各辺 4096 画素まで読み込む。色変換�
 5. 各フレームで `begin_host_frame`、`draw_scene` を呼ぶ。得られた
    `ViewImages.color` は表示用の線形 RGBA16F なので、`SdrProgram::write` で一度だけ符号化する。
    `finish_recording` の後に Graph を提出し、受理票で `publish` する。
-   `ViewImages.depth` は紙で歪ませる前の深度。画面上の輪郭とは数画素ずれる場合がある。
+   `ViewImages.depth` と `--view depth` は輪郭の揺らぎと紙の歪みを適用する前の深度。
+   仕上がりの輪郭とは数画素ずれる場合がある。下塗りと仕上がりを比べるときは
+   `--set tremor=0` で揺らぎも切る。
 6. 終了時には未完了の提出を回収し、ドライバーを `clear` してマップの所有権を返し、
    メッシュの `release_gpu` とランタイムの `collect_released_images` を呼ぶ。
 
@@ -129,7 +133,8 @@ cargo xtask test --release -p watercolor-lab --no-default-features --features vu
 毎フレーム、アニメーションの更新から GPU 完了と資源の回収までを測る。`--samples` は計測後に
 ナノ秒単位で出力する。CPU の実行時間はグラフ構築とランタイムの処理時間の和。
 `wait_call_ns` は完了処理と重複するため、その和には加えない。
-実機試験では偶数・奇数寸法での前景の保護、RGBA 各成分の独立性、紙の固定、同じ姿勢の再現を確認する。
+実機試験では偶数・奇数寸法での前景の保護、細線の移動、乾湿の境界、折り目、
+平行投影の横移動、RGBA 各成分の独立性、紙の固定、同じ姿勢の再現を確認する。
 比較用のシェーダーも準備した場合は、上の試験から `--no-default-features` を外すと
 水彩と PBR を交互に切り替える。ウィンドウ検査には `--window --smoke --snapshots DIR` を使う。
 `memory-profiling` 機能を付けたビルドはウォームアップ後の各フレームでヒープ操作と GPU 資源の作り直しも検査する。

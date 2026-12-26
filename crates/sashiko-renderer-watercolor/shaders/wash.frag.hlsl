@@ -32,7 +32,7 @@ Wash main(Brush input) {
     float4 mask = controls.SampleLevel(repeatUV, input.uv, 0);
     float wet = wetness(mask.b);
     float3 n = unitVector(input.normal);
-    if (dot(n, view.eye.xyz - input.position) < 0) n = -n;
+    if (dot(n, toEye(input.position)) < 0) n = -n;
     float cosine = dot(view.sun.xyz, n);
     float shade = castShadow(input.position, cosine);
     float diffuse = smoothstep(-0.45, 0.93, cosine) * (1 - 0.84 * shade);
@@ -62,6 +62,12 @@ Wash main(Brush input) {
     float3 reflection = view.paper.rgb * pow(max(0.0001, color), strength);
     float distortion = paint.n1.w * mask.r;
     float granulation = paint.n2.w * mask.g;
-    Wash result = {float4(reflection, shade), float4(distortion, granulation, wet, saturate(strength * 0.5))};
+    // Store the two components in spare alpha channels. The y displacement
+    // is bounded by 1.95 px before applying the local and camera gains.
+    // Shadow inspection consumes no displacement and reuses the x channel.
+    float2 tremor = input.tremor * (mask.r * (255.0 / 128.0));
+    float x = view.pixel.z == 7 ? shade : tremor.x;
+    float y = (128.0 + 32.0 * tremor.y) / 255.0;
+    Wash result = {float4(reflection, x), float4(distortion, granulation, wet, y)};
     return result;
 }

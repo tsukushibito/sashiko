@@ -1,21 +1,70 @@
 //! Exercise the public pipeline directly, without the Lab's SDR encoder.
+mod strokes;
+
 use super::*;
 use sashiko_renderer::{
     instance::Geometry,
-    pipeline::ViewRenderer,
+    pipeline::{PipelineId, ViewRenderer},
     view::{CameraView, ViewId},
 };
 use sashiko_renderer_watercolor::{
     WatercolorCamera, WatercolorMaterial, WatercolorMaterials, WatercolorPipeline,
-    WatercolorPrograms,
+    WatercolorPrograms, WatercolorScene,
 };
 
-fn two_views(backend: &str) -> PipelineResult<()> {
+struct NativeViews {
+    renderer: ViewRenderer<WatercolorScene<Extras>>,
+    group: PipelineId,
+    pool: GraphPool,
+    runtime: Runtime,
+}
+
+fn prepare(
+    backend: &str,
+    meshes: &mut Meshes,
+    limit: usize,
+    views: &[CameraView<WatercolorCamera>],
+) -> PipelineResult<NativeViews> {
     let mut api = Options::parse(
         backend,
         ["--window", "--neutral"].map(str::to_owned).into_iter(),
     )?
     .api;
+    let programs = WatercolorPrograms::load(api.shader_format(), &crate::artist::shader_root())?;
+    let pipeline = WatercolorPipeline::<Extras>::new(programs, limit, 128)?;
+    let mut renderer = ViewRenderer::new();
+    let mut prep = Preparation::new(NonZeroUsize::MIN);
+    meshes.reserve(&mut prep)?;
+    let group = renderer.prepare_pipeline(
+        pipeline,
+        views[0].extent,
+        NonZeroUsize::new(views.len()).unwrap(),
+        None,
+        &mut prep,
+    )?;
+    for camera in views {
+        renderer.register_view(group, camera)?;
+        prep.reserve_readback(CAPTURE)?;
+    }
+    api.fit_preparation(&prep, 1 << 20, 1 << 20)?;
+    let limits = prep.runtime_limits(Default::default())?;
+    let mut pool = GraphPool::new(limits.graph, 1)?;
+    let mut runtime = Runtime::new(api, limits, prep.working_set())?;
+    if let Some(id) = meshes.prepare_gpu(&mut runtime, &mut pool)? {
+        wait(&mut runtime, id)?;
+    }
+    if let Some(id) = renderer.initialize_pipeline(group, &mut runtime)? {
+        wait(&mut runtime, id)?;
+    }
+    Ok(NativeViews {
+        renderer,
+        group,
+        pool,
+        runtime,
+    })
+}
+
+fn two_views(backend: &str) -> PipelineResult<()> {
     let mut scene = layers()?;
     let mut paints = WatercolorMaterials::default();
     for paint in &scene.paints {
@@ -33,32 +82,12 @@ fn two_views(backend: &str) -> PipelineResult<()> {
             camera,
         }
     });
-    let programs = WatercolorPrograms::load(api.shader_format(), &crate::artist::shader_root())?;
-    let pipeline = WatercolorPipeline::<Extras>::new(programs, scene.objects.len(), 128)?;
-    let mut renderer = ViewRenderer::new();
-    let mut prep = Preparation::new(NonZeroUsize::MIN);
-    scene.meshes.reserve(&mut prep)?;
-    let group = renderer.prepare_pipeline(
-        pipeline,
-        size,
-        NonZeroUsize::new(2).unwrap(),
-        None,
-        &mut prep,
-    )?;
-    for camera in &views {
-        renderer.register_view(group, camera)?;
-        prep.reserve_readback(CAPTURE)?;
-    }
-    api.fit_preparation(&prep, 1 << 20, 1 << 20)?;
-    let limits = prep.runtime_limits(Default::default())?;
-    let mut pool = GraphPool::new(limits.graph, 1)?;
-    let mut runtime = Runtime::new(api, limits, prep.working_set())?;
-    if let Some(id) = scene.meshes.prepare_gpu(&mut runtime, &mut pool)? {
-        wait(&mut runtime, id)?;
-    }
-    if let Some(id) = renderer.initialize_pipeline(group, &mut runtime)? {
-        wait(&mut runtime, id)?;
-    }
+    let NativeViews {
+        mut renderer,
+        group,
+        mut pool,
+        mut runtime,
+    } = prepare(backend, &mut scene.meshes, scene.objects.len(), &views)?;
     renderer.prepare_all(Geometry::new(&scene.meshes, &paints, &scene.objects))?;
 
     let slot = scene.paints[1].slot;
@@ -77,6 +106,26 @@ fn two_views(backend: &str) -> PipelineResult<()> {
             .is_err()
     );
     renderer.prepare_all(changed)?;
+
+    // A caller can size a replacement pipeline using the same typed limit
+    // as PBR. Exceeding the limit must not poison the next frame.
+    {
+        use sashiko_renderer::core::graph::{GraphCapacityError, GraphCapacityKind};
+        let extra = [scene.objects[0], scene.objects[1], scene.objects[0]];
+        let mut frame = renderer.begin_frame(&mut pool)?;
+        let error = frame
+            .draw_scene(&views[0], Geometry::new(&scene.meshes, &paints, &extra))
+            .err()
+            .ok_or("expected the draw limit")?;
+        assert_eq!(
+            error.capacity(),
+            Some(GraphCapacityError {
+                kind: GraphCapacityKind::Draws,
+                limit: 2,
+                required: Some(3)
+            })
+        );
+    }
 
     for i in 0..10 {
         // Also draw the empty wash, then a hidden shadow caster and a visible surface.

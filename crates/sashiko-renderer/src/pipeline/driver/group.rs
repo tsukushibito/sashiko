@@ -10,7 +10,6 @@ pub(super) trait Group<S: ViewScene>: Any {
     fn check_scene(&self, scene: Input<'_, S>) -> Result<(), GraphError>;
     fn initialize(&mut self, runtime: &mut Runtime) -> PipelineResult<Option<FrameId>>;
     fn release(&mut self, runtime: &mut Runtime) -> PipelineResult<()>;
-    fn prepare_scene(&mut self, scene: Input<'_, S>) -> Result<(), GraphError>;
     fn stage_scene(&mut self, scene: Input<'_, S>) -> Result<(), GraphError>;
     fn publish_scene(&mut self);
     fn remove_pair(
@@ -139,9 +138,6 @@ impl<P: ViewPipeline + 'static> Group<P::Scene> for PreparedGroup<P> {
         self.pipeline.release(runtime)?;
         self.initialized = false;
         Ok(())
-    }
-    fn prepare_scene(&mut self, scene: Input<'_, P::Scene>) -> Result<(), GraphError> {
-        self.pairs.register(&self.pipeline, scene)
     }
     fn stage_scene(&mut self, scene: Input<'_, P::Scene>) -> Result<(), GraphError> {
         self.pairs.stage(&self.pipeline, scene)

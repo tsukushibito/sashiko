@@ -68,10 +68,10 @@ impl ViewData {
         let s = view.settings;
         let l = view.light;
         let [near, far] = cam.near_far();
-        let ortho = if matches!(cam.projection(), Projection::Orthographic) {
-            1.
+        let (eye, ortho) = if matches!(cam.projection(), Projection::Orthographic) {
+            (cam.forward().map(|v| -v as f32), 1.)
         } else {
-            0.
+            (cam.eye(), 0.)
         };
         let Shadow {
             rows: [x, y, z],
@@ -90,7 +90,7 @@ impl ViewData {
             vec4(l.color, s.cangiante),
             vec4(l.shade, s.dilution),
             vec4(s.paper, s.turbulence),
-            vec4(cam.eye(), s.tremor),
+            vec4(eye, s.tremor),
             [near, far, ortho, s.depth_threshold],
             [
                 1. / w as f32,

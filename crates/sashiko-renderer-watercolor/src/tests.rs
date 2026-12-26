@@ -75,6 +75,24 @@ fn artist_controls_reject_nonfinite_and_invalid_values() {
 }
 
 #[test]
+fn packed_view_uses_parallel_rays_only_for_orthographic_cameras() {
+    let eye = [2., 0., -1.];
+    for (projection, depth, expected) in [
+        (Projection::Orthographic, IDENTITY[2], [0., 0., -1.]),
+        (Projection::Perspective, [0., 0., 2., 1.], eye),
+    ] {
+        let mut clip = IDENTITY;
+        clip[2] = depth;
+        clip[3][0] = -eye[0];
+        let camera = Camera::new(clip, eye, [0., 0., 1.], [1., 2.], projection).unwrap();
+        let data = frame::ViewData::pack(WatercolorCamera::new(camera), [64; 2], 512).unwrap();
+        let f = |i: usize| f32::from_le_bytes(data.bytes.as_chunks::<4>().0[i]);
+        assert_eq!([f(44), f(45), f(46)], expected);
+        assert_eq!(f(50) == 1., projection == Projection::Orthographic);
+    }
+}
+
+#[test]
 fn vertical_light_and_odd_extent_keep_the_packed_view_finite() {
     let mut view = camera();
     view.light.direction = [0., 1., 0.];

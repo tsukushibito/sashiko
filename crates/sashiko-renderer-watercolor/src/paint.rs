@@ -11,8 +11,9 @@ use sashiko_renderer::{
 use std::sync::Arc;
 
 /// A linear RGBA8 control image. Clones share ownership of the registration.
-/// UV0 repeats. R scales distortion, G granulation, B moves from dry to wet,
-/// A changes pigment density. [128; 4] leaves the material unchanged.
+/// UV0 repeats. R scales paper distortion and contour tremor, G controls
+/// granulation, B moves from dry to wet and A changes pigment density.
+/// [128; 4] leaves the material unchanged.
 #[derive(Clone)]
 pub struct ControlMap(Arc<ManagedImage>);
 

@@ -22,6 +22,28 @@ pub use skin::{FramePoses, PosedStream};
 pub use upload::MeshCheckpoint;
 pub use upload::MeshUploadProgress;
 
+#[cfg(test)]
+pub(crate) fn skinned_triangle() -> crate::PipelineResult<(Meshes, MeshHandle, [SurfaceVertex; 3])>
+{
+    let mut meshes = Meshes::new(MeshCapacity {
+        meshes: 1,
+        retired_mesh_versions: 1,
+    })?;
+    let vertices = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+        .map(|p| SurfaceVertex::new(p, [0., 0., 1.], [1., 0., 0., 1.], [0.; 2]).unwrap());
+    let joint = JointWeights {
+        joints: [0; 4],
+        weights: [1., 0., 0., 0.],
+    };
+    let mesh = meshes.create(MeshData::skinned_surface(
+        &vertices,
+        &[0, 1, 2],
+        1,
+        &[joint; 3],
+    )?)?;
+    Ok((meshes, mesh, vertices))
+}
+
 const VERTEX_BUFFER: &str = "mesh vertices";
 const INDEX_BUFFER: &str = "mesh indices";
 
@@ -313,6 +335,8 @@ pub struct Meshes {
     #[cfg(feature = "memory-profiling")]
     recorded_pose_bytes: std::sync::atomic::AtomicU64,
     poses: HashMap<SkinPoseId, skin::Pose>,
+    // Stable across moves. Drivers only keep weak keys, never the meshes.
+    pose_key: Option<Arc<()>>,
     registry: MeshRegistry,
     assets: HashMap<MeshHandle, Asset>,
     retired: Vec<RetiredVersion>,
@@ -409,6 +433,7 @@ impl Meshes {
             #[cfg(feature = "memory-profiling")]
             recorded_pose_bytes: 0.into(),
             poses: HashMap::new(),
+            pose_key: None,
             registry,
             assets,
             retired,
