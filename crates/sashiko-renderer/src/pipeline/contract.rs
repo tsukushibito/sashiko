@@ -30,7 +30,7 @@ pub trait ViewScene: 'static {
     type Input<'a>: Copy;
     type Settings;
     fn geometry(input: Self::Input<'_>) -> Geometry<'_, Self::Surface, Self::Materials>;
-    /// Reborrow the same scene with the frame's shared pose streams.
+    /// Reborrow this scene using the driver's cache when the host supplied none.
     fn with_poses<'a, 's: 'a>(
         input: Self::Input<'s>,
         poses: &'a RefCell<FramePoses>,
@@ -58,9 +58,10 @@ impl<M: MaterialBindings + 'static, E: 'static> ViewScene for GeometryScene<M, E
         input: Self::Input<'s>,
         poses: &'a RefCell<FramePoses>,
     ) -> Self::Input<'a> {
-        Geometry {
-            streams: input.streams.with_poses(poses),
-            ..input
+        if input.streams.poses.is_some() {
+            input
+        } else {
+            input.with_poses(poses)
         }
     }
 }

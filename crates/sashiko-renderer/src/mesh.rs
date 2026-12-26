@@ -55,7 +55,8 @@ impl<'a> MeshStreams<'a> {
     ) -> Result<PosedStream, GraphError> {
         self.poses
             .ok_or_else(|| GraphError::invalid_input("record the scene's poses before drawing"))?
-            .borrow_mut()
+            .try_borrow_mut()
+            .map_err(|_| GraphError::invalid_input("pose streams are already in use"))?
             .record(graph, self.meshes, id, mesh)
     }
 }

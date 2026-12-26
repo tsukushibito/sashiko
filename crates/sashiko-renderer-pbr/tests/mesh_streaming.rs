@@ -10,7 +10,7 @@ use sashiko_renderer_core::{
 };
 use sashiko_renderer_pbr::{
     material::{Materials, UnlitParams},
-    mesh::{MeshCapacity, MeshData, MeshHandle, Meshes, unlit::Vertex},
+    mesh::{MeshCapacity, MeshCheckpoint, MeshData, MeshHandle, Meshes, unlit::Vertex},
     scene::RenderObject,
 };
 use std::{error::Error, num::NonZeroUsize, time::Duration};
@@ -152,6 +152,22 @@ fn check(api: RuntimeConfig) -> Result<()> {
     assert!(meshes.import(&mut pool.begin()?, other).is_err());
 
     meshes.update(mesh, data(2.)?)?;
+    // An abandoned multi-call setup keeps the original drawable. The staged
+    // upload is retired on the next collection, even without an explicit cancel.
+    {
+        let mut checkpoint = MeshCheckpoint::begin(&mut meshes, vec![mesh, mesh], &runtime)?;
+        let pending = checkpoint.stream_gpu(&mut runtime, &mut pool, 128)?;
+        wait(
+            &mut runtime,
+            pending.submission.ok_or("missing staged upload")?,
+        )?;
+        assert!(checkpoint.publish().is_err());
+    }
+    meshes.collect_gpu(&mut runtime)?;
+    assert_eq!(
+        first_coordinate(&mut runtime, &mut pool, &meshes, object)?,
+        1.
+    );
     let partial = meshes.stream_gpu(&mut runtime, &mut pool, &[mesh], 129)?;
     assert_eq!(partial.submitted_bytes, 128);
     assert_eq!(partial.published_meshes, 0);

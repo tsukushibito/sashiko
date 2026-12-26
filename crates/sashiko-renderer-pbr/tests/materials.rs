@@ -324,3 +324,36 @@ fn texture_slots_can_be_declared_before_gpu_upload() {
             .is_err()
     );
 }
+
+#[test]
+fn application_slots_survive_style_changes_but_never_reuse_a_material_revision() {
+    use sashiko_renderer::{instance::MaterialTable, pipeline::MaterialBindings};
+    use sashiko_renderer_pbr::material::PbrMaterial;
+    let mut palette = MaterialTable::default();
+    let slot = palette.insert([1., 0.5, 0.25]);
+    let mut standard = Materials::default();
+    let mut alternate = Materials::default();
+    let material = || PbrMaterial::bind(graph::Material::dielectric(), &[]).unwrap();
+    standard.insert_pbr_at(slot, material()).unwrap();
+    let version = standard.revision(slot).unwrap();
+    let stored = standard.snapshot(slot).unwrap();
+    assert!(
+        standard
+            .create_unlit_at(slot, UnlitParams::default())
+            .is_err()
+    );
+    assert!(standard.insert_pbr_at(slot, material()).is_err());
+    assert!(std::sync::Arc::ptr_eq(
+        &stored,
+        &standard.snapshot(slot).unwrap()
+    ));
+    assert_eq!(standard.revision(slot).unwrap(), version);
+    alternate
+        .create_unlit_at(slot, UnlitParams::default())
+        .unwrap();
+    assert_ne!(alternate.revision(slot).unwrap(), version);
+    standard.remove(slot).unwrap();
+    standard.insert_pbr_at(slot, material()).unwrap();
+    assert_ne!(standard.revision(slot).unwrap(), version);
+    assert_eq!(*palette.get(slot).unwrap(), [1., 0.5, 0.25]);
+}

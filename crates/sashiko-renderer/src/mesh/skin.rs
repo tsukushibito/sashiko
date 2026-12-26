@@ -118,7 +118,7 @@ impl Meshes {
     pub fn take_recorded_pose_bytes(&self) -> u64 {
         self.recorded_pose_bytes.swap(0, Ordering::Relaxed)
     }
-    pub(crate) fn pose_count(&self) -> usize {
+    pub fn pose_count(&self) -> usize {
         self.poses.len()
     }
 
@@ -455,6 +455,8 @@ impl PoseSnapshot {
 }
 
 #[derive(Default)]
+/// Graph-local posed vertices. Reserve once during preparation. Call begin
+/// once per Graph before sharing this cache across independently typed scenes.
 pub struct FramePoses {
     streams: HashMap<SkinPoseId, PosedStream>,
     graph: u64,
@@ -667,6 +669,16 @@ mod tests {
             .unwrap();
         let id = meshes.create_pose(mesh).unwrap();
         let mut held = PoseSnapshot::prepare(&meshes, id, mesh).unwrap();
+        let mut rejected_pool = crate::core::graph::GraphPool::new(Default::default(), 1).unwrap();
+        let mut rejected = rejected_pool.begin().unwrap();
+        let mut empty = FramePoses::default();
+        empty.reserve(1);
+        empty.begin(rejected.graph_id());
+        assert!(
+            empty
+                .record_sample(&mut rejected, &meshes, id, mesh, Some(&held))
+                .is_err()
+        );
         held.capture(&meshes).unwrap();
         let moved = Transform::new([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 3.]]).unwrap();
         meshes.set_joint_transforms(id, &[moved]).unwrap();
@@ -689,6 +701,13 @@ mod tests {
         assert_eq!(
             &bytes[..SurfaceVertex::STRIDE as usize],
             &vertices[0].encode()
+        );
+        assert!(meshes.remove_pose(id));
+        assert!(held.capture(&meshes).is_err());
+        assert!(
+            poses
+                .record_sample(&mut graph, &meshes, id, mesh, Some(&held))
+                .is_err()
         );
     }
 

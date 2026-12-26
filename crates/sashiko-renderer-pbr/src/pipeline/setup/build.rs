@@ -159,8 +159,7 @@ impl<'a, R: BorrowMut<Runtime>> RendererBuild<'a, R> {
         if !matches!(self.stage, Stage::Ready) {
             return Err("renderer build is not ready".into());
         }
-        let renderer = self.renderer.as_mut().expect("build owns renderer");
-        self.mesh_checkpoint.finish(true, renderer.runtime())?;
+        self.mesh_checkpoint.publish()?;
         Ok(self.renderer.take().expect("ready renderer"))
     }
 
@@ -173,7 +172,7 @@ impl<'a, R: BorrowMut<Runtime>> RendererBuild<'a, R> {
         let renderer = self.renderer.as_mut().expect("build owns renderer");
         self.material_checkpoint
             .rollback(self.materials, renderer.runtime())?;
-        self.mesh_checkpoint.finish(false, renderer.runtime())?;
+        self.mesh_checkpoint.rollback(renderer.runtime())?;
         renderer.clear()?;
         Ok(self.pending.take())
     }

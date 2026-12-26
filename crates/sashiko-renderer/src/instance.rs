@@ -174,6 +174,13 @@ pub struct Geometry<'a, E, M> {
 }
 
 impl<'a, E, M> Geometry<'a, E, M> {
+    /// Supply the host's shared cache when more than one driver records this graph.
+    #[must_use]
+    pub fn with_poses(mut self, poses: &'a std::cell::RefCell<crate::mesh::FramePoses>) -> Self {
+        self.streams = self.streams.with_poses(poses);
+        self
+    }
+
     pub fn new(
         meshes: &'a crate::mesh::Meshes,
         materials: &'a M,

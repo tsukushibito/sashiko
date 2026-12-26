@@ -227,6 +227,13 @@ pub struct SceneInput<'a> {
     pub reflection_probes: Option<ReflectionProbeInput<'a>>,
 }
 impl<'a> SceneInput<'a> {
+    /// Share posed vertices with another camera driver recording the same graph.
+    #[must_use]
+    pub fn with_poses(mut self, poses: &'a std::cell::RefCell<crate::mesh::FramePoses>) -> Self {
+        self.poses = Some(poses);
+        self
+    }
+
     pub fn with_meadow(mut self, draw: crate::meadow::Draw<'a>) -> Self {
         self.meadow = Some(draw);
         self
@@ -343,7 +350,7 @@ impl super::ViewScene for PbrScene {
         poses: &'a std::cell::RefCell<crate::mesh::FramePoses>,
     ) -> Self::Input<'a> {
         SceneInput {
-            poses: Some(poses),
+            poses: input.poses.or(Some(poses)),
             ..input
         }
     }

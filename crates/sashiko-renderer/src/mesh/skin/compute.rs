@@ -49,7 +49,7 @@ impl MeshData {
         Ok(self)
     }
 
-    /// Pack normalized skin weights and PBR vertices for the compute pass.
+    /// Pack normalized skin weights and surface vertices for the compute pass.
     /// This shader supports up to 128 joints and 65,535 groups of 64 vertices.
     pub fn prepare_compute_skin(
         &self,

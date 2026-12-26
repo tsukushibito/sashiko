@@ -77,7 +77,7 @@ fn hilbert_xz(mut x: u32, mut z: u32) -> u32 {
 }
 
 impl MeshData {
-    /// Create static PBR geometry with additional spatially coherent VSM
+    /// Create static surface geometry with additional spatially coherent VSM
     /// ranges. This trades an index copy and some vertex duplication for
     /// tighter page culling. Use only on complete, rigid meshes.
     pub fn surface_with_shadow_meshlets(

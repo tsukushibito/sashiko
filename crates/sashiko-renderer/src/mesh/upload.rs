@@ -3,7 +3,7 @@ use super::{Asset, Meshes, Resident};
 use crate::AssetPrepareError;
 use sashiko_renderer_core::{
     geometry::{GeometryData, GeometryStream, MeshError, MeshHandle, MeshRegistry},
-    graph::{BufferDesc, BufferHandle, Graph, GraphError, GraphPool},
+    graph::{BufferDesc, BufferHandle, Graph, GraphCapacityKind, GraphError, GraphPool},
     runtime::{ExecutionError, FrameId, Runtime},
 };
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ struct Transfer {
 }
 
 /// Exclusive setup borrows the registry until it publishes or restores these versions.
+/// Dropping an unpublished checkpoint restores the prior versions and queues any
+/// staged buffers for the next [`Meshes::collect_gpu`].
 #[must_use = "publish or roll back the staged versions before releasing the registry"]
 pub struct MeshCheckpoint<'a> {
     meshes: &'a mut Meshes,
@@ -35,10 +37,40 @@ pub struct MeshCheckpoint<'a> {
 impl<'a> MeshCheckpoint<'a> {
     pub fn begin(
         meshes: &'a mut Meshes,
-        selected: Vec<MeshHandle>,
+        mut selected: Vec<MeshHandle>,
         runtime: &Runtime,
     ) -> Result<Self, AssetPrepareError> {
         meshes.check_runtime(&selected, runtime)?;
+        meshes.batch.next_epoch(&mut meshes.assets);
+        selected.retain(|mesh| {
+            let asset = meshes.assets.get_mut(mesh).expect("checked mesh handle");
+            let fresh = asset.selected_epoch != meshes.batch.epoch;
+            asset.selected_epoch = meshes.batch.epoch;
+            fresh
+        });
+        // Reserve the larger of the old versions (publish) and the new,
+        // possibly incomplete version (drop). No fallible work in Drop.
+        let mut needed = meshes.retired.len();
+        for mesh in &selected {
+            let asset = &meshes.assets[mesh];
+            if asset
+                .active
+                .as_ref()
+                .is_none_or(|v| v.revision != asset.revision)
+            {
+                let previous = usize::from(asset.active.is_some())
+                    + usize::from(asset.upload.keys.iter().any(Option::is_some));
+                needed = needed.saturating_add(previous.max(1));
+            }
+        }
+        if needed > meshes.retired.capacity() {
+            return Err(GraphError::capacity_error(
+                GraphCapacityKind::InputRecords("retired mesh versions"),
+                meshes.retired.capacity(),
+                Some(needed),
+            )
+            .into());
+        }
         let mut saved = Vec::new();
         for mesh in &selected {
             let asset = meshes.assets.get_mut(mesh).expect("validated mesh");
@@ -76,46 +108,74 @@ impl<'a> MeshCheckpoint<'a> {
             .stream_gpu(runtime, pool, &self.selected, byte_budget)
     }
 
-    /// Commit after all uploads succeed or restore the previous versions.
-    /// Retry a failed rollback with the same runtime.
-    pub fn finish(&mut self, commit: bool, runtime: &mut Runtime) -> Result<(), ExecutionError> {
-        let meshes = &mut self.meshes;
+    /// Publish all staged meshes together. A partial upload remains retryable.
+    pub fn publish(&mut self) -> Result<(), GraphError> {
+        if self.saved.iter().any(|(mesh, _, _)| {
+            let asset = &self.meshes.assets[mesh];
+            asset
+                .active
+                .as_ref()
+                .is_none_or(|v| v.revision != asset.revision)
+        }) {
+            return Err(GraphError::invalid_input("mesh uploads are incomplete"));
+        }
+        for (_, active, upload) in self.saved.drain(..) {
+            if let Some(active) = active {
+                self.meshes.retired.push(super::RetiredVersion {
+                    keys: active.buffers.map(|b| b.map(|b| b.key())),
+                    _layout: Some(active.layout),
+                });
+            }
+            if upload.keys.iter().any(Option::is_some) {
+                self.meshes.retired.push(super::RetiredVersion {
+                    keys: upload.keys,
+                    _layout: None,
+                });
+            }
+        }
+        self.selected.clear();
+        Ok(())
+    }
+
+    /// Restore previous versions. Retry a failed deletion with the same runtime.
+    pub fn rollback(&mut self, runtime: &mut Runtime) -> Result<(), ExecutionError> {
+        self.selected.clear();
         while let Some((mesh, old_active, old_upload)) = self.saved.last_mut() {
-            let asset = meshes
+            let asset = self
+                .meshes
                 .assets
                 .get_mut(mesh)
-                .expect("exclusively borrowed mesh");
-            if commit {
-                // The previous drawable may still be referenced by a CPU graph.
-                if let Some(active) = old_active.take() {
-                    meshes.retired.push(super::RetiredVersion {
-                        keys: active.buffers.map(|b| b.map(|b| b.key())),
-                        _layout: Some(active.layout),
-                    });
-                }
-                if old_upload.keys.iter().any(Option::is_some) {
-                    meshes.retired.push(super::RetiredVersion {
-                        keys: old_upload.keys,
-                        _layout: None,
-                    });
-                }
-            } else {
-                // Convert a published staging version back to keys for retryable deletion.
-                if let Some(active) = asset.active.take() {
-                    asset.upload.keys = active.buffers.map(|b| b.map(|b| b.key()));
-                }
-                for key in &mut asset.upload.keys {
-                    if let Some(k) = *key {
-                        runtime.delete(k)?;
-                        *key = None;
-                    }
-                }
-                asset.active = old_active.take();
-                asset.upload = std::mem::take(old_upload);
+                .expect("exclusive registry");
+            if let Some(active) = asset.active.take() {
+                asset.upload.keys = active.buffers.map(|b| b.map(|b| b.key()));
             }
+            for key in &mut asset.upload.keys {
+                if let Some(k) = *key {
+                    runtime.delete(k)?;
+                    *key = None;
+                }
+            }
+            asset.active = old_active.take();
+            asset.upload = std::mem::take(old_upload);
             self.saved.pop();
         }
         Ok(())
+    }
+}
+
+impl Drop for MeshCheckpoint<'_> {
+    fn drop(&mut self) {
+        for (mesh, active, upload) in self.saved.drain(..) {
+            let asset = self
+                .meshes
+                .assets
+                .get_mut(&mesh)
+                .expect("exclusive registry");
+            asset.retire_active(&mut self.meshes.retired);
+            asset.retire_upload(&mut self.meshes.retired);
+            asset.active = active;
+            asset.upload = upload;
+        }
     }
 }
 
@@ -136,6 +196,16 @@ impl UploadBatch {
         })
     }
 
+    fn next_epoch(&mut self, assets: &mut HashMap<MeshHandle, Asset>) {
+        if self.epoch == u64::MAX {
+            for asset in assets.values_mut() {
+                asset.selected_epoch = 0;
+            }
+            self.epoch = 0;
+        }
+        self.epoch += 1;
+    }
+
     fn select(
         &mut self,
         registry: &MeshRegistry,
@@ -144,13 +214,7 @@ impl UploadBatch {
         byte_budget: u64,
     ) -> Result<MeshUploadProgress, GraphError> {
         self.transfers.clear();
-        if self.epoch == u64::MAX {
-            for asset in assets.values_mut() {
-                asset.selected_epoch = 0;
-            }
-            self.epoch = 0;
-        }
-        self.epoch += 1;
+        self.next_epoch(assets);
         let mut available = byte_budget / 4 * 4;
         let mut progress = MeshUploadProgress {
             submission: None,

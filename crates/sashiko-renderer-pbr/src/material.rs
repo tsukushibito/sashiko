@@ -515,7 +515,24 @@ pub(crate) struct MaterialRevision {
     pub lod_caster: Option<MaterialHandle>,
 }
 
-/// Handles are unique across registries, including after removal.
+impl MaterialRevision {
+    // Two registries can intentionally bind the same slot. Their versions must
+    // still differ, including after removal and re-registration in one registry.
+    fn fresh() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .expect("material revisions exhausted");
+        Self {
+            id,
+            lod_caster: None,
+        }
+    }
+}
+
+/// The registry allocates fresh slots by default and can also fill slots
+/// selected by the application before a rendering technique is chosen.
 #[derive(Default)]
 pub struct Materials {
     revisions: HashMap<MaterialHandle, MaterialRevision>,
@@ -529,18 +546,15 @@ pub struct Materials {
 impl Materials {
     fn insert(&mut self, instance: Arc<MaterialInstance>) -> MaterialHandle {
         let handle = MaterialHandle::fresh();
+        self.insert_at(handle, instance);
+        handle
+    }
+    fn insert_at(&mut self, handle: MaterialHandle, instance: Arc<MaterialInstance>) {
         if matches!(instance.as_ref(), MaterialInstance::Pbr(p) if p.upload_size().is_some()) {
             self.dirty.insert(handle);
         }
         self.entries.insert(handle, instance);
-        self.revisions.insert(
-            handle,
-            MaterialRevision {
-                id: 1,
-                lod_caster: None,
-            },
-        );
-        handle
+        self.revisions.insert(handle, MaterialRevision::fresh());
     }
     pub(crate) fn revision(&self, handle: MaterialHandle) -> Result<u64, GraphError> {
         Ok(self.revision_info(handle)?.id)
@@ -559,8 +573,7 @@ impl Materials {
             .revisions
             .get_mut(&handle)
             .expect("registered material");
-        rev.id = rev.id.checked_add(1).expect("material revisions exhausted");
-        rev.lod_caster = None;
+        *rev = MaterialRevision::fresh();
     }
     /// Compile the typed CPU description at an asset boundary and bind the
     /// images it names. GPU programs must already have been cooked.
@@ -584,6 +597,26 @@ impl Materials {
     pub fn insert_pbr(&mut self, pbr: PbrMaterial) -> MaterialHandle {
         self.insert(Arc::new(MaterialInstance::Pbr(pbr)))
     }
+    /// Register a validated material under an application slot. Use
+    /// [`Self::replace_pbr`] to edit an existing binding.
+    pub fn insert_pbr_at(
+        &mut self,
+        slot: MaterialHandle,
+        material: PbrMaterial,
+    ) -> Result<(), GraphError> {
+        self.bind_vacant(slot, MaterialInstance::Pbr(material))
+    }
+    fn bind_vacant(
+        &mut self,
+        slot: MaterialHandle,
+        value: MaterialInstance,
+    ) -> Result<(), GraphError> {
+        if self.entries.contains_key(&slot) {
+            return Err(GraphError::invalid_input("material slot is already bound"));
+        }
+        self.insert_at(slot, Arc::new(value));
+        Ok(())
+    }
     pub fn replace_pbr(
         &mut self,
         handle: MaterialHandle,
@@ -605,6 +638,15 @@ impl Materials {
     pub fn create_unlit(&mut self, params: UnlitParams) -> Result<MaterialHandle, GraphError> {
         check_color(params.color)?;
         Ok(self.insert(Arc::new(MaterialInstance::Unlit(params))))
+    }
+    /// Register a vertex-color material in an application-owned slot.
+    pub fn create_unlit_at(
+        &mut self,
+        slot: MaterialHandle,
+        params: UnlitParams,
+    ) -> Result<(), GraphError> {
+        check_color(params.color)?;
+        self.bind_vacant(slot, MaterialInstance::Unlit(params))
     }
     pub fn create_custom(
         &mut self,
