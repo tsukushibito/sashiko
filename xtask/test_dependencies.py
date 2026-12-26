@@ -79,7 +79,14 @@ class Boundaries(unittest.TestCase):
             edge["path"] = str(target)
             self.assertIn(f"sashiko-renderer -> helper -> {target.name}",
                           next(violations(self.metadata)))
+        # Example targets also build the root's dev-dependencies.
+        self.package["dependencies"][0]["kind"] = "dev"
+        self.assertIn("sashiko-renderer -> helper -> sashiko-material",
+                      next(violations(self.metadata)))
+        edge["kind"] = "dev"
+        self.assertFalse(list(violations(self.metadata)))
         self.package["manifest_path"] = str(core / "Cargo.toml")
+        self.package["dependencies"][0]["kind"] = None
         edge.update(kind=None, path=str(shared))
         self.assertIn("sashiko-renderer-core -> helper -> sashiko-renderer",
                       next(violations(self.metadata)))

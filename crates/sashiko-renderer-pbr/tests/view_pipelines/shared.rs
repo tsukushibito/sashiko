@@ -25,9 +25,13 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
     });
     let mesh = meshes.create(MeshData::unlit(&vertices, &[0, 1, 2])?)?;
     let mut materials = Materials::default();
-    let material = materials.create_unlit(UnlitParams {
-        color: [1., 0.2, 0.1, 1.],
-    })?;
+    let material = sashiko_renderer::instance::MaterialSlot::fresh();
+    materials.create_unlit_at(
+        material,
+        UnlitParams {
+            color: [1., 0.2, 0.1, 1.],
+        },
+    )?;
     let objects = [RenderObject::new(mesh, material)];
     let camera = CameraView {
         id: ViewId(0),
@@ -113,34 +117,69 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         Some(programs.clone()),
         &mut prep,
     )?;
-    let toon = driver.prepare_pipeline(
-        super::toon_pipeline::prepare(api, minimap_size, limits, &[], &[])?,
+    // Two scene types can reuse the very same object slice and slot. Here the
+    // minimap has its own camera type and palette, with no standard materials.
+    use super::toon_pipeline::toon::{ToonMaterial, ToonPipeline};
+    use sashiko_renderer::{
+        instance::{Geometry, MaterialTable},
+        pipeline::GeometryScene,
+    };
+    type MapScene =
+        GeometryScene<MaterialTable<ToonMaterial>, sashiko_renderer_pbr::scene::SurfaceInstance>;
+    let mut map_driver = sashiko_renderer::pipeline::ViewRenderer::<MapScene>::new();
+    let mut palette = MaterialTable::default();
+    palette.bind(
+        material,
+        ToonMaterial {
+            color: [1., 0.2, 0.1, 1.],
+        },
+    );
+    let map_input = Geometry::new(&meshes, &palette, &objects);
+    let map_view = sashiko_renderer::view::CameraView {
+        camera: minimap.camera.camera,
+        id: minimap.id,
+        extent: minimap.extent,
+    };
+    let toon = map_driver.prepare_pipeline(
+        ToonPipeline::new(
+            super::views::toon::load_program(api, false)?,
+            limits.max_draws,
+        ),
         minimap_size,
         n,
         Some(programs),
         &mut prep,
     )?;
     rt.prepare_working_set(prep.working_set())?;
-    for (id, view) in [(standard, &camera), (toon, &minimap)] {
-        if let Some(frame) = driver.initialize_pipeline(id, &mut rt)? {
-            drop(
-                rt.wait_for_frame(frame, Duration::from_secs(10))?
-                    .ok_or("reference setup timeout")?,
-            );
-        }
-        driver.register_view(id, view)?;
-        driver.prepare_scene(id, scene)?;
+    if let Some(frame) = driver.initialize_pipeline(standard, &mut rt)? {
+        drop(
+            rt.wait_for_frame(frame, Duration::from_secs(10))?
+                .ok_or("reference setup timeout")?,
+        );
     }
+    assert!(map_driver.initialize_pipeline(toon, &mut rt)?.is_none());
+    driver.register_view(standard, &camera)?;
+    driver.prepare_scene(standard, scene)?;
+    map_driver.register_view(toon, &map_view)?;
+    map_driver.prepare_scene(toon, map_input)?;
+
     let mut pool = sashiko_renderer_core::graph::GraphPool::new(rt.limits().graph, 1)?;
-    let mut frame = driver.begin_frame(&mut pool)?;
-    let mut reads = Vec::new();
-    for (id, view) in [(standard, &camera), (toon, &minimap)] {
-        let scene = frame.bind_scene(id, scene)?;
-        let hdr = frame.draw_view(scene, view)?.color;
-        let color = frame.write_output(view.id, hdr, 1., None)?;
-        reads.push(frame.graph().readback_image("result", color.raw_image())?);
-    }
-    let reference = frame.submit(&mut rt)?;
+    let mut frame = driver.begin_host_frame(pool.begin()?)?;
+    let hdr = frame.draw_scene(&camera, scene)?.color;
+    let color = frame.write_output(camera.id, hdr, 1., None)?;
+    let main_read = frame.graph().readback_image("result", color.raw_image())?;
+    let (graph, mut main_history) = frame.finish_recording()?;
+
+    let mut map = map_driver.begin_host_frame(graph)?;
+    let hdr = map.draw_scene(&map_view, map_input)?.color;
+    let color = map.write_output(map_view.id, hdr, 1., None)?;
+    let map_read = map.graph().readback_image("result", color.raw_image())?;
+    let (graph, mut map_history) = map.finish_recording()?;
+    let reference = rt.submit(&graph.compile()?)?;
+    main_history.publish(&reference)?;
+    map_history.publish(&reference)?;
+    drop((main_history, map_history));
+    let reads = [main_read, map_read];
     let mut result = rt
         .wait_for_frame(reference.id(), Duration::from_secs(10))?
         .ok_or("reference timeout")?;
@@ -150,6 +189,7 @@ pub fn check(api: RuntimeConfig) -> PipelineResult<()> {
         assert_eq!(pixels, expected);
     }
     drop((reference, result));
+    map_driver.clear(&mut rt)?;
     driver.clear(&mut rt)?;
     meshes.release_gpu(&mut rt)?;
     materials.clear(&mut rt)?;

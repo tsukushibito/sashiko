@@ -106,8 +106,16 @@ def rendering_dependencies(root, packages):
         (shared, {pbr, crates / "sashiko-material"}, "Shared renderer depends on a material model"),
         (crates / "sashiko-ui-renderer", {pbr}, "UI depends on standard scene rendering"),
     ])
+    # Cargo builds the root's dev-dependencies when running independent_toon,
+    # but not those of transitive dependencies (core has shared test fixtures).
+    example_helpers = [
+        Path(dep["path"]) for pkg in packages if Path(pkg["manifest_path"]).parent == shared
+        for dep in pkg["dependencies"] if dep["kind"] == "dev" and dep.get("path")
+    ]
     for start, forbidden, reason in rules:
         pending = [(start,)]
+        if start == shared:
+            pending.extend((shared, helper) for helper in example_helpers)
         seen = set()
         while pending:
             route = pending.pop()

@@ -1,15 +1,12 @@
-use sashiko_renderer_core::program::{
-    BlendState, CompareOp, DepthState, ManagedRasterProgram, RasterShaderStages, ShaderBinaries,
-};
-#[cfg(all(windows, feature = "d3d12"))]
-use sashiko_renderer_core::program::{D3D12InlineConstantBinding, D3D12RasterShaders};
+#[path = "../../../sashiko-renderer/examples/support/toon_program.rs"]
+mod program;
+use sashiko_renderer_core::program::ManagedRasterProgram;
 use sashiko_renderer_pbr::material::{AlphaMode, MaterialDefinition, Parameter, Value};
 
-pub fn toon(
+pub fn load_program(
     backend: sashiko_renderer_core::runtime::RuntimeConfig,
     blend: bool,
-) -> Result<MaterialDefinition, Box<dyn std::error::Error>> {
-    use sashiko_renderer_pbr::shader_assets;
+) -> Result<ManagedRasterProgram, Box<dyn std::error::Error>> {
     let format = backend.shader_format();
     let root = std::env::var_os("SASHIKO_EXAMPLE_SHADER_ROOT")
         .map(std::path::PathBuf::from)
@@ -21,44 +18,14 @@ pub fn toon(
         .join(format.asset_directory())
         .join(format!("toon.frag.{}", format.extension()));
     let fragment = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    shader_assets::verify(format, "toon.frag", &fragment)?;
-    let base = ManagedRasterProgram::mesh_hdr();
-    let mut desc = base.descriptor();
-    desc.shaders = match format {
-        #[cfg(feature = "vulkan")]
-        shader_assets::ShaderFormat::SpirV => ShaderBinaries::vulkan(RasterShaderStages {
-            vertex: include_bytes!(
-                "../../../sashiko-renderer-core/shaders/raster/generated/vulkan/mesh.vert.spv"
-            ),
-            fragment: Some(fragment.as_slice()),
-        }),
-        #[cfg(all(windows, feature = "d3d12"))]
-        shader_assets::ShaderFormat::Dxil => ShaderBinaries::d3d12(D3D12RasterShaders {
-            stages: RasterShaderStages {
-                vertex: include_bytes!(
-                    "../../../sashiko-renderer-core/shaders/raster/generated/d3d12/mesh.vert.dxil"
-                ),
-                fragment: Some(fragment.as_slice()),
-            },
-            inline_constants: Some(D3D12InlineConstantBinding {
-                register: 0,
-                space: 0,
-            }),
-        }),
-        _ => return Err("toon example requires an enabled native backend".into()),
-    };
-    if blend {
-        desc.blend = BlendState::Alpha;
-        desc.depth = DepthState::Required {
-            compare: CompareOp::Less,
-            write: false,
-            require_load: true,
-        };
-    }
-    // SAFETY: the unchanged mesh vertex stage consumes its original position/color
-    // layout and 80-byte transform/tint. toon.frag reads only TEXCOORD0 and
-    // writes a single color, with no descriptors, side effects or indexing.
-    let program = unsafe { ManagedRasterProgram::from_trusted_owned_descriptor(desc)? };
+    program::import(format, &fragment, blend)
+}
+
+pub fn toon(
+    backend: sashiko_renderer_core::runtime::RuntimeConfig,
+    blend: bool,
+) -> Result<MaterialDefinition, Box<dyn std::error::Error>> {
+    let program = load_program(backend, blend)?;
     Ok(MaterialDefinition::new(
         program,
         (!blend).then(ManagedRasterProgram::depth_only),
