@@ -1,30 +1,54 @@
 use super::*;
 
 #[test]
-fn far_mips_keep_gaps_in_a_dense_fan_but_not_in_its_support() {
-    // Each 2x2 footprint contains one needle and three openings.
-    // The same area-only alpha would pass or fail every pixel together.
-    let src = Image::build(256, |x, y| {
-        if (x | y) & 1 == 0 {
-            [65, 127, 52, 255]
-        } else {
-            [0; 4]
-        }
+fn far_mips_retain_area_instead_of_selecting_one_needle_or_scaling_for_cutoff() {
+    // A 2x2 cell with one opaque needle, one partial tip and two gaps.
+    // Constant patches at the sides exercise both endpoints.
+    let side = 128;
+    let pixels = Image::build(side, |x, y| {
+        let alpha = match x / 32 {
+            0 => 0,
+            3 => 255,
+            _ => [255, 63, 0, 0][(x % 2) + 2 * (y % 2)],
+        };
+        [65, 127, 52, alpha]
+    })
+    .pixels;
+    let sprays = Sprays::new(Atlas {
+        side,
+        pixels,
+        detail: vec![[128; 4]; side * side],
+        axes: vec![[0; 4]; side * side],
     });
-    let base = [55, 102, 45, 88];
-    let mut kept = 0;
-    for i in 128 * 96..128 * 128 {
-        let pixel = fan_cutout(&src, 128, i, base, 255);
-        kept += usize::from(pixel[3] >= crate::texture::TWIG_ALPHA);
-        if pixel[3] < crate::texture::TWIG_ALPHA {
-            assert_eq!(pixel[..3], base[..3]);
-        }
-        let stem = fan_cutout(&src, 128, i, [105, 75, 52, 42], 0);
-        assert!(stem[3] >= crate::texture::TWIG_ALPHA);
+    let [color, _, _] = sprays.levels();
+    let (pixels, remainder) = color.as_chunks::<4>();
+    assert!(remainder.is_empty());
+    let start = side * side * 3 / 4;
+    assert_eq!(
+        &pixels[start..side * side],
+        &sprays.maps.color.pixels[start..]
+    );
+    for (i, &pixel) in pixels[..start].iter().enumerate() {
+        assert_eq!(pixel, cutout(sprays.maps.color.pixels[i], i, side));
     }
-    assert_eq!(kept, 128 * 32 / 4);
-    assert_eq!(fan_cutout(&src, 256, 0, base, 255), base);
-    assert_eq!(fan_cutout(&src, 32, 0, [0; 4], 0), [0; 4]);
+    let mut offset = side * side;
+    for n in [64, 32, 16, 8, 4] {
+        for i in n * n * 3 / 4..n * n {
+            let expected = [0, 80, 80, 255][4 * (i % n) / n];
+            assert_eq!(pixels[offset + i][3], expected, "side={n} pixel={i}");
+        }
+        offset += n * n;
+    }
+    assert_eq!(pixels.len(), offset);
+}
+
+#[test]
+fn fan_density_matches_the_reference_without_hardening_soft_edges() {
+    let mut samples = [0, 64, 128, 255];
+    calibrate_fans(&mut samples);
+    assert_eq!([samples[0], samples[3]], [0, 255]);
+    assert!(64 < samples[1] && samples[1] < samples[2] && samples[2] < 255);
+    assert!(samples.iter().sum::<u32>().abs_diff(510) <= 1);
 }
 
 #[test]
